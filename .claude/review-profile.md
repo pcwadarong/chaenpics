@@ -15,4 +15,19 @@
 
 ## 검증 명령
 
-아직 코드가 없다. `ios/`와 `api/`를 만드는 이슈에서 실제 명령을 여기에 적는다.
+### ios
+
+`.xcodeproj`와 `Info.plist`는 커밋하지 않는다. 처음 받았거나 `project.yml`, 파일 구성이 바뀌었으면 먼저 만든다.
+
+```bash
+cd ios
+xcodegen generate
+xcodebuild -project Chaenpics.xcodeproj -scheme Chaenpics -destination 'platform=iOS Simulator,name=iPhone 17' build
+xcodebuild -project Chaenpics.xcodeproj -scheme Chaenpics -destination 'platform=iOS Simulator,name=iPhone 17' test
+```
+
+`test`는 번들 글꼴 이름이 실제로 조회되는지와 하단 탭 세 개가 눌리는지를 확인한다. 탭마다 찍은 스크린샷이 결과 번들(`.xcresult`)에 남는다.
+
+### api
+
+아직 코드가 없다. `api/`를 만드는 이슈에서 실제 명령을 여기에 적는다.
