@@ -120,6 +120,20 @@ struct FolderHomeTests {
         #expect(home.memoPhotoCount == 2)
     }
 
+    @Test("만든 폴더가 이미 목록에 있을 때, 다시 넣어도 카드와 폴더 수가 늘지 않아야 한다")
+    func addingExistingFolderDoesNothing() throws {
+        var home = try home(library)
+        let folder = Folder(
+            id: "folder-new", parentId: nil, name: "전시", sortOrder: 5,
+            coverPhotoId: nil, offlinePinned: false, updatedAt: .now
+        )
+        home.addTopLevelFolder(folder)
+        home.addTopLevelFolder(folder)
+
+        #expect(home.cards.count == 5)
+        #expect(home.folderCount == 8)
+    }
+
     @Test("받은 편지함을 찾지 못했을 때, 0장으로 보이지 않고 에러로 알려야 한다")
     func missingInboxThrows() {
         #expect(throws: PhotoRepositoryError.folderNotFound("folder-none")) {

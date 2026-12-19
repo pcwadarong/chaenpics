@@ -1,4 +1,4 @@
-import Foundation
+import Observation
 
 /// 저장소에서 읽어 오는 값의 상태. 실패를 빈 값으로 보여주지 않으려고 따로 둔다.
 enum Loadable<Value: Sendable>: Sendable {
@@ -38,8 +38,9 @@ final class Loader<Value: Sendable> {
             let value = try await fetch()
             if run == latestRun { state = .loaded(value) }
         } catch {
-            // 화면을 떠나며 취소된 읽기는 실패가 아니다.
-            guard run == latestRun, !Self.isCancellation(error) else { return }
+            // 화면을 떠나며 취소된 읽기는 실패가 아니다. 에러 종류로 가르면, 화면에 있는데 요청만 끊겼을 때
+            // 불러오는 중에서 멈춘다.
+            guard run == latestRun, !Task.isCancelled else { return }
             // 이미 보이던 값이 있으면 다시 읽기에 실패해도 지우지 않는다.
             if value == nil { state = .failed }
         }
@@ -50,7 +51,12 @@ final class Loader<Value: Sendable> {
         await load()
     }
 
-    private static func isCancellation(_ error: any Error) -> Bool {
-        error is CancellationError || (error as? URLError)?.code == .cancelled
+    /// 다시 읽기 전에 보이는 값을 먼저 바꾼다. 앞서 시작한 읽기는 이 변경을 모르므로 버린다.
+    func update(_ change: (inout Value) -> Void) {
+        guard var value else { return }
+        change(&value)
+        latestRun += 1
+        isLoading = false
+        state = .loaded(value)
     }
 }

@@ -24,18 +24,43 @@ struct LoaderTests {
         #expect(loader.value == 2)
     }
 
-    @Test("홈을 읽는 중에 폴더를 만들었을 때, 앞서 시작한 읽기가 늦게 끝나도 새 폴더가 목록에 있어야 한다")
-    func createdFolderSurvivesSlowRead() async throws {
-        let repository = SlowFirstReadRepository(base: MockPhotoRepository(library: try .load()))
+    @Test(
+        "다시 읽기가 오래 걸릴 때, 만든 폴더는 기다리지 않고 바로 보이고 앞서 시작한 읽기가 늦게 끝나도 남아야 한다",
+        .timeLimit(.minutes(1))
+    )
+    func createdFolderAppearsBeforeSlowRead() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load())) { $0 == 1 ? .normal : .wait }
         let model = FolderHomeModel(repository: repository)
-        let firstRead = Task { await model.loader.load() }
+        await model.loader.load()
+        let staleRead = Task { await model.loader.load() }
         await repository.gate.waitForCalls(1)
 
         try await model.createFolder(name: "새 폴더")
-        await repository.gate.open(1)
-        await firstRead.value
+        #expect(model.hasFolder("새 폴더"))
+        #expect(model.loader.value?.folderCount == 8)
 
-        #expect(model.loader.value?.cards.contains { $0.folder.name == "새 폴더" } == true)
+        await repository.gate.open(1)
+        await staleRead.value
+        #expect(model.hasFolder("새 폴더"))
+
+        // 만든 뒤의 읽기가 끝나면 두 번 들어가지 않고 서버의 값으로 바뀐다.
+        await repository.gate.waitForCalls(2)
+        await repository.gate.open(2)
+        try await waitUntil { !model.loader.isLoading }
+        #expect(model.loader.value?.folderCount == 8)
+        #expect(model.loader.value?.cards.count == 5)
+    }
+
+    @Test("만든 뒤 다시 읽기만 실패했을 때, 만든 폴더는 목록에 있어야 한다", .timeLimit(.minutes(1)))
+    func createdFolderSurvivesFailedRead() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load())) { $0 == 1 ? .normal : .fail }
+        let model = FolderHomeModel(repository: repository)
+        await model.loader.load()
+
+        try await model.createFolder(name: "새 폴더")
+        try await waitUntil { await repository.reads.count == 2 && !model.loader.isLoading }
+
+        #expect(model.hasFolder("새 폴더"))
     }
 
     @Test("이미 있는 이름이었을 때, 에러를 알리면서 홈도 다시 읽어야 한다")
@@ -71,12 +96,25 @@ struct LoaderTests {
         #expect(!loader.isLoading)
     }
 
-    @Test("네트워크 요청이 취소되었을 때, 실패로 보이지 않아야 한다")
-    func urlCancellationIsNotFailure() async {
+    @Test("읽기를 취소해 네트워크 에러가 났을 때, 실패로 보이지 않아야 한다")
+    func cancelledRequestIsNotFailure() async {
+        let loader = Loader<Int> {
+            try? await Task.sleep(for: .seconds(60))
+            throw URLError(.cancelled)
+        }
+        let reading = Task { await loader.load() }
+        reading.cancel()
+        await reading.value
+
+        #expect(!loader.isFailed)
+    }
+
+    @Test("읽기를 취소하지 않았는데 요청만 끊겼을 때, 불러오는 중에 멈추지 않고 실패로 보여야 한다")
+    func droppedRequestIsFailure() async {
         let loader = Loader<Int> { throw URLError(.cancelled) }
         await loader.load()
 
-        #expect(!loader.isFailed)
+        #expect(loader.isFailed)
     }
 
     @Test("다시 읽기에 실패했을 때, 보이던 값은 남아야 한다")
@@ -118,7 +156,7 @@ struct LoaderTests {
 
 @MainActor
 struct NewFolderFormTests {
-    @Test("저장 중에 다시 저장했을 때, 폴더는 한 번만 만들고 그동안 저장 중으로 보여야 한다")
+    @Test("저장 중에 다시 저장했을 때, 폴더는 한 번만 만들고 그동안 저장 중으로 보여야 한다", .timeLimit(.minutes(1)))
     func savesOnce() async {
         let gate = Gate()
         let form = NewFolderForm()
@@ -171,6 +209,12 @@ struct CountTextTests {
     }
 }
 
+private extension FolderHomeModel {
+    func hasFolder(_ name: String) -> Bool {
+        loader.value?.cards.contains { $0.folder.name == name } == true
+    }
+}
+
 private extension Loader {
     var isFailed: Bool {
         if case .failed = state { true } else { false }
@@ -185,14 +229,15 @@ private actor Gate {
     func enter() async -> Int {
         calls += 1
         let call = calls
-        while !opened.contains(call) { try? await Task.sleep(for: .milliseconds(1)) }
+        // 시간 제한에 걸린 테스트가 끝나도록 취소되면 나간다.
+        while !opened.contains(call), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) }
         return call
     }
 
     func open(_ call: Int) { opened.insert(call) }
 
     func waitForCalls(_ count: Int) async {
-        while calls < count { try? await Task.sleep(for: .milliseconds(1)) }
+        while calls < count, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(1)) }
     }
 }
 
@@ -205,17 +250,30 @@ private actor Counter {
     }
 }
 
-/// 첫 폴더 목록만 늦게 돌려준다. 값은 부른 순간의 것이라, 그 뒤에 만든 폴더가 들어 있지 않다.
-private struct SlowFirstReadRepository: PhotoRepository {
+/// 폴더 목록을 몇 번째로 읽는지에 따라 늦게 돌려주거나 실패한다.
+/// 늦게 돌려주는 값은 부른 순간의 것이라, 그 뒤에 만든 폴더가 들어 있지 않다.
+private struct ScriptedRepository: PhotoRepository {
+    enum Step {
+        case normal, wait, fail
+    }
+
     let base: MockPhotoRepository
     let gate = Gate()
-    private let reads = Counter()
+    let reads = Counter()
+    private let step: @Sendable (_ read: Int) -> Step
 
-    init(base: MockPhotoRepository) { self.base = base }
+    init(base: MockPhotoRepository, step: @escaping @Sendable (_ read: Int) -> Step) {
+        self.base = base
+        self.step = step
+    }
 
     func folders() async throws -> [Folder] {
         let folders = try await base.folders()
-        if await reads.next() == 1 { _ = await gate.enter() }
+        switch step(await reads.next()) {
+        case .normal: break
+        case .wait: _ = await gate.enter()
+        case .fail: throw URLError(.notConnectedToInternet)
+        }
         return folders
     }
 
@@ -233,9 +291,9 @@ private struct SlowFirstReadRepository: PhotoRepository {
 }
 
 @MainActor
-private func waitUntil(_ condition: () -> Bool) async throws {
+private func waitUntil(_ condition: () async -> Bool) async throws {
     for _ in 0..<2_000 {
-        if condition() { return }
+        if await condition() { return }
         try await Task.sleep(for: .milliseconds(1))
     }
     Issue.record("2초 안에 조건이 맞지 않았다")

@@ -9,15 +9,17 @@ struct FolderHomeModel {
         loader = Loader { try await Self.fetchHome(from: repository) }
     }
 
+    /// 만든 폴더를 바로 보여주고, 다시 읽기는 기다리지 않는다.
     func createFolder(name: String) async throws {
         do {
-            _ = try await repository.createFolder(name: name, parentId: nil)
+            let folder = try await repository.createFolder(name: name, parentId: nil)
+            loader.update { $0.addTopLevelFolder(folder) }
         } catch PhotoRepositoryError.folderNameTaken {
             // 보이는 목록에 없는 폴더와 겹쳤을 수 있다. 안내가 늦어지지 않게 기다리지 않는다.
             Task { await loader.load() }
             throw PhotoRepositoryError.folderNameTaken
         }
-        await loader.load()
+        Task { await loader.load() }
     }
 
     /// 사진이 많아도 화면이 멈추지 않게 메인 스레드 밖에서 계산한다.

@@ -3,7 +3,7 @@ import Foundation
 /// 폴더 홈에 보여줄 값. 저장소에서 읽은 목록으로 한 번에 계산한다.
 struct FolderHome: Sendable {
     /// 받은 편지함은 아직 폴더에 넣지 않은 사진이 있는 곳이라 폴더 수에 넣지 않는다.
-    let folderCount: Int
+    private(set) var folderCount: Int
     let photoCount: Int
     let totalBytes: Int
     let inbox: Folder
@@ -11,7 +11,7 @@ struct FolderHome: Sendable {
     let memoPhotoCount: Int
     let favoriteCount: Int
     /// 받은 편지함을 뺀 맨 위 폴더.
-    let cards: [FolderCard]
+    private(set) var cards: [FolderCard]
 
     init(folders: [Folder], photos: [Photo], memos: [Memo], inboxId: Folder.ID) throws {
         guard let inbox = folders.first(where: { $0.id == inboxId }) else {
@@ -42,6 +42,14 @@ struct FolderHome: Sendable {
                     photos: ([folder] + subfolders).flatMap { photosByFolder[$0.id] ?? [] }
                 )
             }
+    }
+
+    /// 방금 만들어 아직 사진이 없는 맨 위 폴더를 넣는다.
+    mutating func addTopLevelFolder(_ folder: Folder) {
+        // 만들기 응답보다 먼저 끝난 읽기에 이미 들어 있을 수 있다.
+        guard !cards.contains(where: { $0.id == folder.id }) else { return }
+        folderCount += 1
+        cards.append(FolderCard(folder: folder, subfolderCount: 0, updatedAt: folder.updatedAt, photos: []))
     }
 }
 
