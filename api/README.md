@@ -27,13 +27,15 @@ npm test
 | `PATCH /photos` | `{photos: [{id, set}], confirmed_count}`. 사진마다 다른 값을 줄 수 있다 |
 | `POST /photos/trash` | `{photo_ids, confirmed_count}` |
 | `POST /photos/restore` | `{photo_ids, confirmed_count}` |
-| `POST /changes/:id/undo` | 위 세 작업을 `change_id`로 되돌린다 |
+| `POST /changes/:id/undo` | `{confirmed_count}`. 위 세 작업을 `change_id`로 되돌린다. 한 장이면 `{}`를 보낸다 |
 | `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다 |
 | `POST /photos` | 업로드가 끝난 사진을 기록한다 |
 
 `set`으로 바꿀 수 있는 값은 `folder_id`, `favorite`, `film_stock`, `roll_no`, `taken_at_override`, `location_override`, `place_name`이다.
 
-두 장 이상이면 사용자가 확인한 장 수를 `confirmed_count`로 보낸다. 없거나 실제 장 수와 다르면 아무것도 바꾸지 않고 409와 `target_count`를 준다.
+되돌리기를 포함해 두 장 이상이면 사용자가 확인한 장 수를 `confirmed_count`로 보낸다. 없거나 실제 장 수와 다르면 아무것도 바꾸지 않고 409와 `target_count`를 준다.
+
+되돌리려는 사진 중 그 뒤에 같은 값이 또 바뀐 것이 있으면 전부 되돌리지 않고 409 `changed_later`와 그 사진의 id를 준다. 장 수 확인보다 먼저 알린다.
 
 본문은 `application/json`만 받고 1,000,000바이트까지다. 한 번에 바꿀 수 있는 사진은 10,000장이다.
 

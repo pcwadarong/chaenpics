@@ -126,7 +126,7 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 | `faces` | id, photo\_id, tag\_id, bbox, embedding | tag\_id | 얼굴 위치와 벡터. 이름을 붙이면 tag\_id가 채워져요 |
 | `similar_groups` / `similar_members` | id, stacked, cover\_photo\_id / group\_id, photo\_id, distance, keep | 없음 | 비슷한 사진 묶음. stacked와 keep은 true/false |
 | `dismissed_suggestions` | kind, target\_id, dismissed\_at | 없음 | 정리 화면에서 "다시 추천 안 함"을 누른 사진·영상·묶음 |
-| `photo_changes` | change\_id, photo\_id, action, before\_json, after\_json, changed\_at, undone\_at | undone\_at | 사진을 바꾼 기록이에요. 작업 한 번이 change\_id 하나이고, 바뀐 사진마다 한 줄씩 남아서 한 번에 되돌려요. action: edit, trash, restore. before\_json과 after\_json에는 바뀐 컬럼만 담아요. undone\_at은 되돌린 시각이에요 |
+| `photo_changes` | change\_id, photo\_id, action, before\_json, after\_json, changed\_at, undone\_at | undone\_at | 사진을 바꾼 기록이에요. 작업 한 번이 change\_id 하나이고, 바뀐 사진마다 한 줄씩 남아서 한 번에 되돌려요. 여러 장을 되돌릴 때도 대상 개수를 보여주고 확인받아요. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 전부 되돌리지 않고 어떤 사진인지 알려줘요. action: edit, trash, restore. before\_json과 after\_json에는 바뀐 컬럼만 담아요. undone\_at은 되돌린 시각이에요 |
 | `export_presets` | name, quality, max\_edge, packaging, write\_dates, strip\_gps | #7에서 정해요 | 자주 쓰는 내보내기 설정 저장 |
 
 ## 기능 명세

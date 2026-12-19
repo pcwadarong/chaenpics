@@ -1,16 +1,20 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { z } from "zod";
 import { undoChange } from "./changes.ts";
 import type { AppEnv } from "./env.ts";
 import { ApiError } from "./errors.ts";
 import { folders } from "./routes/folders.ts";
 import { photos } from "./routes/photos.ts";
 import { uploads } from "./routes/uploads.ts";
+import { parseBody } from "./validate.ts";
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
 
 /** 본문의 값을 D1에 문자열 하나로 넘긴다. D1의 문자열 제한은 2,000,000바이트다. */
 const MAX_BODY_BYTES = 1_000_000;
+
+const undoBody = z.strictObject({ confirmed_count: z.int().optional() });
 
 const app = new Hono<AppEnv>();
 
@@ -25,7 +29,10 @@ app.use(bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "bo
 app.route("/folders", folders);
 app.route("/photos", photos);
 app.route("/uploads", uploads);
-app.post("/changes/:id/undo", async (c) => c.json(await undoChange(c.env.DB, c.req.param("id"))));
+app.post("/changes/:id/undo", async (c) => {
+  const { confirmed_count } = await parseBody(c.req.raw, undoBody);
+  return c.json(await undoChange(c.env.DB, c.req.param("id"), confirmed_count));
+});
 
 app.notFound((c) => c.json({ error: "route_not_found" }, 404));
 app.onError((error, c) => {

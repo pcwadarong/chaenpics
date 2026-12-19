@@ -89,10 +89,11 @@ const UNDO_STATUS = `
 /**
  * 그 뒤에 같은 값을 또 바꾼 사진이 있으면 아무것도 바꾸지 않는다. 나중에 한 수정이 조용히 사라지지 않는다.
  *
+ * 여러 장이면 사용자가 확인한 장 수가 기록의 장 수와 같아야 한다.
  * 확인과 쓰기를 한 트랜잭션에 둔다. 나누면 그 사이에 들어온 수정이나 되돌리기를 덮는다.
  * 되돌려도 되면 첫 UPDATE가 기록에 이번 요청의 표시를 남기고, 뒤의 쓰기는 그 표시가 있는 기록만 따른다.
  */
-export async function undoChange(db: D1Database, changeId: string) {
+export async function undoChange(db: D1Database, changeId: string, confirmedCount: number | undefined) {
   const claim = crypto.randomUUID();
   const now = nowUtc();
   const [status] = await db.batch<{ photo_id: string; undone_at: string | null; changed_later: 0 | 1 }>([
@@ -101,9 +102,10 @@ export async function undoChange(db: D1Database, changeId: string) {
       .prepare(
         `UPDATE photo_changes SET undone_at = ?2
          WHERE change_id = ?1 AND NOT EXISTS (
-           SELECT 1 FROM (${UNDO_STATUS}) WHERE undone_at IS NOT NULL OR changed_later)`,
+           SELECT 1 FROM (${UNDO_STATUS}) WHERE undone_at IS NOT NULL OR changed_later)
+           AND (SELECT count(*) FROM photo_changes WHERE change_id = ?1) IN (1, ?3)`,
       )
-      .bind(changeId, claim),
+      .bind(changeId, claim, confirmedCount ?? null),
     db.prepare(`${writeValues("before_json")} AND c.undone_at = ?2`).bind(changeId, claim),
     // 복구를 되돌리면 다시 휴지통이다. 예전 시각을 그대로 쓰면 30일이 이미 지나 바로 지워질 수 있다.
     db
@@ -120,6 +122,9 @@ export async function undoChange(db: D1Database, changeId: string) {
   if (rows.some(({ undone_at }) => undone_at !== null)) throw new ApiError(409, "already_undone");
   const changedLater = rows.filter(({ changed_later }) => changed_later === 1).map(({ photo_id }) => photo_id);
   if (changedLater.length > 0) throw new ApiError(409, "changed_later", { photo_ids: changedLater });
+  if (rows.length > 1 && confirmedCount !== rows.length) {
+    throw new ApiError(409, "confirmation_required", { target_count: rows.length });
+  }
 
   return {
     change_id: changeId,

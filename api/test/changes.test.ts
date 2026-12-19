@@ -72,7 +72,7 @@ describe("PATCH /photos", () => {
     );
     expect(body.photos.map((p: Json) => p.taken_at_override)).toEqual(["2026-12-18T12:10:00Z", "2026-12-18T12:11:00Z"]);
 
-    const undone = await server.request("POST", `/changes/${body.change_id}/undo`);
+    const undone = await server.request("POST", `/changes/${body.change_id}/undo`, { confirmed_count: 2 });
     expect(undone.status).toBe(200);
     expect([await photo("photo-01"), await photo("photo-02")]).toStrictEqual(before);
   });
@@ -219,21 +219,22 @@ describe("POST /photos/trash, POST /photos/restore", () => {
     await DB.prepare("UPDATE photos SET deleted_at = '2020-01-01T00:00:00Z' WHERE id = 'photo-01'").run();
     const { body } = await restore(["photo-01"]);
     const startedAt = Date.now() - 1000;
-    await server.request("POST", `/changes/${body.change_id}/undo`);
+    await server.request("POST", `/changes/${body.change_id}/undo`, {});
 
     expect(Date.parse((await photo("photo-01")).deleted_at)).toBeGreaterThanOrEqual(startedAt);
   });
 });
 
 describe("POST /changes/:id/undo", () => {
-  const undo = (changeId: string) => server.request("POST", `/changes/${changeId}/undo`);
+  const undo = (changeId: string, confirmed_count?: number) =>
+    server.request("POST", `/changes/${changeId}/undo`, { confirmed_count });
   const ids = ["photo-01", "photo-02", "photo-03"];
 
   it("여러 장을 옮긴 뒤 되돌렸을 때, 모두 원래 폴더로 돌아가고 바꾸기 전 값이 기록에 남아야 한다", async () => {
     const { body } = await move(ids, "folder-keep");
     expect(await idsIn("folder-inbox")).toHaveLength(7);
 
-    expect((await undo(body.change_id)).body.changed_count).toBe(3);
+    expect((await undo(body.change_id, 3)).body.changed_count).toBe(3);
     expect(await idsIn("folder-inbox")).toEqual(expect.arrayContaining(ids));
 
     const { DB } = await server.env();
@@ -252,7 +253,7 @@ describe("POST /changes/:id/undo", () => {
 
   it("휴지통에 넣은 것을 되돌렸을 때, 사진은 다시 폴더에 나와야 한다", async () => {
     const { body } = await server.request("POST", "/photos/trash", { photo_ids: ids, confirmed_count: 3 });
-    await undo(body.change_id);
+    await undo(body.change_id, 3);
 
     expect(await idsIn("folder-inbox")).toHaveLength(10);
   });
@@ -261,7 +262,7 @@ describe("POST /changes/:id/undo", () => {
     const first = await move(ids, "folder-keep");
     const second = await move(["photo-02"], "folder-archive");
 
-    expect(await undo(first.body.change_id)).toEqual({
+    expect(await undo(first.body.change_id, 3)).toEqual({
       status: 409,
       body: { error: "changed_later", photo_ids: ["photo-02"] },
     });
@@ -269,7 +270,7 @@ describe("POST /changes/:id/undo", () => {
     expect((await photo("photo-02")).folder_id).toBe("folder-archive");
 
     expect((await undo(second.body.change_id)).status).toBe(200);
-    expect((await undo(first.body.change_id)).status).toBe(200);
+    expect((await undo(first.body.change_id, 3)).status).toBe(200);
     expect(await idsIn("folder-inbox")).toHaveLength(10);
   });
 
@@ -307,6 +308,30 @@ describe("POST /changes/:id/undo", () => {
     expect((await undo("none")).status).toBe(404);
   });
 
+  it.each([undefined, 1, 2, 4])("세 장인데 확인한 장 수가 %s일 때, 아무것도 되돌리지 않고 실제 장 수를 알려야 한다", async (count) => {
+    const { body } = await move(ids, "folder-keep");
+
+    expect(await undo(body.change_id, count)).toEqual({
+      status: 409,
+      body: { error: "confirmation_required", target_count: 3 },
+    });
+    expect(await idsIn("folder-inbox")).toHaveLength(7);
+    // 거절된 요청이 작업을 되돌린 것으로 표시하지 않아서, 맞는 장 수로 다시 보내면 된다.
+    expect((await undo(body.change_id, 3)).status).toBe(200);
+    expect(await idsIn("folder-inbox")).toHaveLength(10);
+  });
+
+  it("본문 형식이 application/json이 아니거나 본문이 없을 때, 되돌리지 않고 거절해야 한다", async () => {
+    const { body } = await move(["photo-01"], "folder-keep");
+    const path = `/changes/${body.change_id}/undo`;
+    const plain = await server.fetch(path, { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
+
+    expect(plain.status).toBe(415);
+    expect((await server.fetch(path, { method: "POST" })).status).toBe(415);
+    expect((await server.request("POST", path)).status).toBe(400);
+    expect((await photo("photo-01")).folder_id).toBe("folder-keep");
+  });
+
   it("같은 작업의 되돌리기 두 개가 모두 쓰기 직전까지 왔을 때, 하나만 성공하고 나머지는 이미 되돌렸다고 답해야 한다", async () => {
     const { body } = await move(ids, "folder-keep");
     const bothArrived = Promise.withResolvers<void>();
@@ -315,7 +340,7 @@ describe("POST /changes/:id/undo", () => {
       if (++arrived === 2) bothArrived.resolve();
       return bothArrived.promise;
     });
-    const results = await Promise.allSettled([undoChange(db, body.change_id), undoChange(db, body.change_id)]);
+    const results = await Promise.allSettled([undoChange(db, body.change_id, 3), undoChange(db, body.change_id, 3)]);
 
     expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
     expect(results.find(({ status }) => status === "rejected")).toMatchObject({ reason: { code: "already_undone" } });
@@ -326,7 +351,7 @@ describe("POST /changes/:id/undo", () => {
     const { body } = await move(ids, "folder-keep");
     const db = beforeBatch((await server.env()).DB, () => move(["photo-02"], "folder-archive"));
 
-    await expect(undoChange(db, body.change_id)).rejects.toMatchObject({
+    await expect(undoChange(db, body.change_id, 3)).rejects.toMatchObject({
       status: 409,
       code: "changed_later",
       detail: { photo_ids: ["photo-02"] },
@@ -346,7 +371,7 @@ describe("POST /changes/:id/undo", () => {
       await trash();
     });
 
-    await expect(undoChange(db, body.change_id)).rejects.toMatchObject({ code: "already_undone" });
+    await expect(undoChange(db, body.change_id, 1)).rejects.toMatchObject({ code: "already_undone" });
     expect((await photo("photo-01")).deleted_at).not.toBeNull();
   });
 
@@ -364,7 +389,7 @@ describe("POST /changes/:id/undo", () => {
 
     const { body } = await move(bulk, "folder-keep");
     expect(body.changed_count).toBe(5000);
-    expect((await undo(body.change_id)).body.changed_count).toBe(5000);
+    expect((await undo(body.change_id, 5000)).body.changed_count).toBe(5000);
     expect(await idsIn("folder-archive")).toHaveLength(5008);
   });
 });
