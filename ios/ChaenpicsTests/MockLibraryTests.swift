@@ -88,6 +88,24 @@ struct MockLibraryTests {
         #expect(Set(library.photos.compactMap(\.rollNo)) == ["06", "07"])
     }
 
+    /// 선택 필드는 JSON 키가 틀려도 에러 없이 nil이 된다. 값이 있어야 할 사진을 정해 두고 확인한다.
+    @Test("목데이터를 읽었을 때, 사진 앱에서 온 사진은 에셋 id를, 카메라로 찍은 사진은 EXIF 원문을 가져야 한다")
+    func hasSourceMetadata() {
+        for photo in library.photos {
+            #expect((photo.sourceAssetId != nil) == (photo.source == .photoLibrary), "\(photo.id)")
+            #expect((photo.exifJson != nil) == [.photo, .live, .video].contains(photo.kind), "\(photo.id)")
+        }
+    }
+
+    @Test("목데이터를 읽었을 때, 파일 이름의 확장자는 원본 키와 같아야 한다")
+    func fileNamesMatchOriginals() {
+        for photo in library.photos {
+            let fileExtension = URL(filePath: photo.fileName).pathExtension.lowercased()
+            #expect(!fileExtension.isEmpty, "\(photo.id)")
+            #expect(photo.r2Key.hasSuffix(".\(fileExtension)"), "\(photo.id)")
+        }
+    }
+
     @Test("목데이터를 읽었을 때, 묶음 하나는 같은 폴더의 사진을 모으고 대표 사진은 남길 한 장이어야 한다")
     func hasOneStack() throws {
         #expect(library.similarGroups.count == 1)
@@ -108,6 +126,14 @@ struct MockLibraryTests {
 
         let overridden = try #require(library.photos.first { $0.locationOverride != nil })
         #expect(overridden.location == overridden.locationOverride)
+    }
+
+    @Test("목데이터를 읽었을 때, 위도와 경도는 함께 있거나 함께 없고, 장소 이름은 위치가 있을 때만 있어야 한다")
+    func locationFieldsComeTogether() {
+        for photo in library.photos {
+            #expect((photo.lat == nil) == (photo.lng == nil), "\(photo.id)")
+            #expect((photo.placeName == nil) == (photo.location == nil), "\(photo.id)")
+        }
     }
 
     @Test("날짜를 바꾼 사진일 때, 찍은 시각은 바꾼 값이고 원래 파일 날짜는 남아 있어야 한다")

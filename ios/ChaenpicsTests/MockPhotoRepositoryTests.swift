@@ -91,6 +91,8 @@ struct MockPhotoRepositoryTests {
         #expect(photo.kind == .filmScan)
         #expect(photo.filmStock == "Portra 400")
         #expect(photo.rollNo == "07")
+        #expect(photo.fileName == "roll07_14.jpg")
+        #expect(photo.placeName == "애월")
         #expect(photo.favorite)
     }
 

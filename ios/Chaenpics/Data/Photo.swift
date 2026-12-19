@@ -38,9 +38,13 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     let lat: Double?
     let lng: Double?
     let locationOverride: Coordinate?
+    /// `location`의 짧은 이름. "애월"처럼 날짜 옆에 붙는다.
+    let placeName: String?
 
     let source: Source
     let sourceAssetId: String?
+    /// 원본을 가져올 때의 이름. 저장 키는 내용 해시라 여기에만 남고, 서로 같을 수 있다.
+    let fileName: String
     let importedAt: Date
     /// EXIF 원문. 고치거나 걸러내지 않고 문자열 그대로 둔다.
     let exifJson: String?
