@@ -33,8 +33,7 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
 
     let takenAtOriginal: Date
     let takenAtOverride: Date?
-    /// 찍은 곳의 UTC 기준 시차(분). 날짜는 기기 시간대가 아니라 이 값으로 계산해야
-    /// 다른 나라에서 열어도 찍은 날이 바뀌지 않는다.
+    /// 찍은 곳의 UTC 기준 시차(분). 날짜는 `localDay(of:)`로 계산한다.
     let tzOffset: Int
     let lat: Double?
     let lng: Double?
@@ -62,5 +61,12 @@ extension Photo {
         if let locationOverride { return locationOverride }
         guard let lat, let lng else { return nil }
         return Coordinate(lat: lat, lng: lng)
+    }
+
+    /// 찍은 곳 기준의 날짜. "2026-10-02" 형식이라 날짜 메모의 `targetId`와 바로 비교된다.
+    /// 기기 시간대로 계산하면 다른 나라에서 열었을 때 찍은 날이 바뀐다.
+    func localDay(of date: Date) -> String {
+        date.addingTimeInterval(TimeInterval(tzOffset * 60))
+            .formatted(Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day())
     }
 }

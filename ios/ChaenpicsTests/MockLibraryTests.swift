@@ -114,8 +114,8 @@ struct MockLibraryTests {
     func overriddenDateWinsAndOriginalStays() throws {
         let photo = try #require(library.photos.first { $0.id == "photo-40" })
 
-        #expect(localDay(of: photo.takenAt, in: photo) == "2026-10-02")
-        #expect(localDay(of: photo.takenAtOriginal, in: photo) == "2026-11-20")
+        #expect(photo.localDay(of: photo.takenAt) == "2026-10-02")
+        #expect(photo.localDay(of: photo.takenAtOriginal) == "2026-11-20")
     }
 
     @Test("날짜를 바꾸지 않은 사진일 때, 찍은 시각은 원래 파일 날짜여야 한다")
@@ -133,14 +133,14 @@ struct MockLibraryTests {
     func dayFoldersMatchLocalDay(folderId: String, day: String) {
         let photos = library.photos.filter { $0.folderId == folderId }
 
-        #expect(Set(photos.map { localDay(of: $0.takenAt, in: $0) }) == [day])
+        #expect(Set(photos.map { $0.localDay(of: $0.takenAt) }) == [day])
     }
 
     @Test("해외에서 찍은 사진일 때, 날짜는 한국이 아니라 찍은 곳 기준이어야 한다")
     func overseasPhotoUsesItsOwnOffset() throws {
         let photo = try #require(library.photos.first { $0.tzOffset != 540 })
 
-        #expect(localDay(of: photo.takenAt, in: photo) == "2026-05-14")
+        #expect(photo.localDay(of: photo.takenAt) == "2026-05-14")
     }
 
     /// `TEST_RUNNER_TZ`가 시뮬레이터 안까지 전달되지 않으면 이 테스트가 skipped로 나온다.
@@ -153,12 +153,5 @@ struct MockLibraryTests {
         let identifier = try #require(ProcessInfo.processInfo.environment["TZ"])
         let expected = try #require(TimeZone(identifier: identifier))
         #expect(TimeZone.current.secondsFromGMT() == expected.secondsFromGMT())
-    }
-
-    private func localDay(of date: Date, in photo: Photo) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: photo.tzOffset * 60)!
-        let day = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", day.year!, day.month!, day.day!)
     }
 }
