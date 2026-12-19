@@ -37,10 +37,11 @@ struct MockLibraryTests {
         #expect(Set(library.photoTags).count == library.photoTags.count)
     }
 
-    @Test("목데이터를 읽었을 때, 원본 키는 서로 다른 내용 해시로 정해져야 한다")
-    func originalKeysFollowContentHash() {
+    @Test("목데이터를 읽었을 때, 원본 키는 서로 다른 내용 해시로 정해지고 썸네일 키는 겹치지 않아야 한다")
+    func storageKeysAreUnique() {
         #expect(Set(library.photos.map(\.sha256)).count == library.photos.count)
         #expect(library.photos.allSatisfy { $0.r2Key.hasPrefix("originals/\($0.sha256).") })
+        #expect(Set(library.photos.flatMap { [$0.thumbSmKey, $0.thumbLgKey] }).count == library.photos.count * 2)
     }
 
     @Test("목데이터를 읽었을 때, 사진에는 사람, 반려동물, 세 태그 그룹이 모두 붙어 있어야 한다")

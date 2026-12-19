@@ -17,7 +17,9 @@ struct MockPhotoRepositoryTests {
         let paths = try folders.map { folder in
             var names = [folder.name]
             var parentId = folder.parentId
+            var visited: Set = [folder.id]
             while let id = parentId {
+                try #require(visited.insert(id).inserted, "\(folder.id)의 부모가 순환한다")
                 let parent = try #require(byId[id])
                 names.insert(parent.name, at: 0)
                 parentId = parent.parentId
