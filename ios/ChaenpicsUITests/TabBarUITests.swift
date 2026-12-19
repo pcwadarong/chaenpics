@@ -18,7 +18,6 @@ final class TabBarUITests: XCTestCase {
             XCTAssertEqual(labels.filter { app.buttons[$0].isSelected }, [label])
             XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
             XCTAssertGreaterThanOrEqual(tab.frame.width, 44)
-            print("TAB \(label) frame=\(tab.frame)")
 
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = label
