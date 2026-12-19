@@ -39,6 +39,8 @@ enum Theme {
         static let body = Font.subheadline
         /// 버튼과 작은 본문 13pt.
         static let label = Font.footnote
+        /// 시트 제목 20pt.
+        static let sheetTitle = Font.title3.bold()
 
         /// 날짜, 장 수, 용량, EXIF, 필름 정보. 10~13pt 안에서 쓴다.
         static func meta(_ size: CGFloat = 12) -> Font {
