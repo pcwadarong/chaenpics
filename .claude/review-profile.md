@@ -28,6 +28,14 @@ xcodebuild -project Chaenpics.xcodeproj -scheme Chaenpics -destination 'platform
 
 `test`는 번들 글꼴 이름이 실제로 조회되는지와 하단 탭 세 개가 눌리는지를 확인한다. 탭마다 찍은 스크린샷이 결과 번들(`.xcresult`)에 남는다.
 
+날짜를 다루는 코드를 바꿨으면 UTC로 한 번 더 돌린다. 시뮬레이터 안의 테스트 프로세스에는 `TZ`가 아니라 `TEST_RUNNER_TZ`로 넘겨야 전달된다.
+
+```bash
+TEST_RUNNER_TZ=UTC xcodebuild -project Chaenpics.xcodeproj -scheme Chaenpics -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:ChaenpicsTests test
+```
+
+`TZ를 정해 돌렸을 때` 테스트가 skipped가 아니라 passed여야 UTC가 실제로 적용된 것이다.
+
 ### api
 
 아직 코드가 없다. `api/`를 만드는 이슈에서 실제 명령을 여기에 적는다.
