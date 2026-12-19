@@ -98,6 +98,66 @@ struct MockPhotoRepositoryTests {
         #expect(photo.favorite)
     }
 
+    @Test("폴더를 만들었을 때, 같은 부모의 마지막 순서로 목록에 들어가고 사진은 없어야 한다")
+    func createsFolder() async throws {
+        let top = try await repository.createFolder(name: "전시", parentId: nil)
+        let nested = try await repository.createFolder(name: "3일차", parentId: "folder-jeju")
+        let folders = try await repository.folders()
+
+        #expect(folders.count == 10)
+        #expect(folders.contains(top))
+        #expect(folders.contains(nested))
+        #expect(top.parentId == nil)
+        #expect(top.sortOrder == 5)
+        #expect(nested.parentId == "folder-jeju")
+        #expect(nested.sortOrder == 2)
+        #expect(try await repository.photos(in: top.id).isEmpty)
+    }
+
+    @Test("같은 위치에 같은 이름이 있을 때, 공백이나 한글 조합 방식이 달라도 만들지 않아야 한다", arguments: [
+        "여행", "  여행\n", "여행".decomposedStringWithCanonicalMapping,
+    ])
+    func duplicateNameThrows(name: String) async throws {
+        await #expect(throws: PhotoRepositoryError.folderNameTaken) {
+            try await repository.createFolder(name: name, parentId: nil)
+        }
+        #expect(try await repository.folders().count == 8)
+    }
+
+    @Test("다른 폴더 안일 때, 같은 이름으로 만들 수 있고 이름은 공백 없는 완성형으로 저장되어야 한다")
+    func sameNameInAnotherFolder() async throws {
+        let name = " 1일차 ".decomposedStringWithCanonicalMapping
+        let folder = try await repository.createFolder(name: name, parentId: "folder-travel")
+
+        #expect(Array(folder.name.unicodeScalars) == Array("1일차".unicodeScalars))
+    }
+
+    @Test("없는 폴더 안에 만들려고 했을 때, 만들지 않고 어떤 폴더가 없는지 에러로 알려야 한다")
+    func creatingInMissingFolderThrows() async throws {
+        await #expect(throws: PhotoRepositoryError.folderNotFound("folder-none")) {
+            try await repository.createFolder(name: "전시", parentId: "folder-none")
+        }
+        #expect(try await repository.folders().count == 8)
+    }
+
+    @Test("전체 사진을 읽었을 때, 휴지통에 있는 사진은 빠져야 한다")
+    func allPhotosExcludeTrash() async throws {
+        var library = try MockLibrary.load()
+        library.photos[0].deletedAt = .now
+
+        let photos = try await MockPhotoRepository(library: library).allPhotos()
+
+        #expect(photos.count == 59)
+        #expect(!photos.contains { $0.id == library.photos[0].id })
+    }
+
+    @Test("받은 편지함을 물었을 때, 목록에 있는 받은 편지함 폴더여야 한다")
+    func inboxExists() async throws {
+        let inboxId = try await repository.inboxFolderId()
+
+        #expect(try await repository.folders().first { $0.id == inboxId }?.name == "받은 편지함")
+    }
+
     @Test("없는 폴더를 읽었을 때, 빈 목록 대신 어떤 폴더가 없는지 에러로 알려야 한다")
     func missingFolderThrows() async {
         await #expect(throws: PhotoRepositoryError.folderNotFound("folder-none")) {

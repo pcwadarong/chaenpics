@@ -34,6 +34,10 @@ Dec 19, 2026 · @Chloe Park
 | 여행 | 여행 중 사진 전부(필름 포함) | `2026.10 제주`, 안에 `1일차` | 간직 |
 | 간직 | 잘 찍은 사진, 인물 사진, 강아지 | 없음(태그로 구분) | 간직 |
 
+**폴더 이름**은 같은 위치에서 겹칠 수 없어요. 앞뒤 공백을 빼고 한글을 완성형(NFC)으로 맞춰 저장하고, 그 이름이 같으면 "이미 있는 폴더예요"라고 알리고 만들지 않아요. 다른 폴더 안이라면 같은 이름을 쓸 수 있어요(`제주 / 1일차`, `오사카 / 1일차`).
+
+**최근 수정순**은 `updated_at`으로 정렬해요. 부모 폴더는 하위 폴더까지 합쳐 가장 최근 시각을 쓰고, 이 값은 저장하지 않고 정렬할 때 계산해요.
+
 필름 롤은 폴더가 아니라 사진 정보(필름 종류, 롤 번호)로 저장해요. 롤 단위로 날짜를 한 번에 바꾸거나 "롤 07"만 걸러 볼 수 있고, 폴더는 "그때 그랬지"를 돌아보는 단위(여행 등)로 남겨요.
 
 이 규칙이면 폴더 추천도 규칙만으로 돼요. 사진의 날짜·위치가 집에서 멀고 연속된 며칠이면 "여행 / 2026.10 제주에 넣을까요?", 스크린샷이면 "아카이브?"처럼 물어봐요. 사람을 기준으로 폴더를 추천하진 않아요.
@@ -111,7 +115,7 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 
 | 테이블 | 핵심 컬럼 | 비워도 되는 컬럼 | 메모 |
 | --- | --- | --- | --- |
-| `folders` | id, parent\_id, name, sort\_order, cover\_photo\_id, offline\_pinned | parent\_id, cover\_photo\_id | parent\_id로 폴더 안에 폴더. 깊이 제한 없음. parent\_id가 비어 있으면 맨 위 폴더. offline\_pinned는 true/false |
+| `folders` | id, parent\_id, name, sort\_order, cover\_photo\_id, offline\_pinned, updated\_at | parent\_id, cover\_photo\_id | parent\_id로 폴더 안에 폴더. 깊이 제한 없음. parent\_id가 비어 있으면 맨 위 폴더. offline\_pinned는 true/false. updated\_at은 폴더를 만들거나, 이름을 바꾸거나, 사진이 들어오거나 나갈 때 그 폴더만 바꿔요 |
 | `photos` | id, folder\_id, sha256, r2\_key, thumb\_sm\_key, thumb\_lg\_key, mime, bytes, width, height, duration\_ms, kind, favorite | duration\_ms, film\_stock, roll\_no | kind: photo, video, live, screenshot, screen\_recording, film\_scan. 필름이면 film\_stock(예: Portra 400), roll\_no(예: 07)도 저장. bytes는 바이트, duration\_ms는 밀리초, favorite은 true/false |
 | `photos` (시간·위치) | taken\_at\_original, taken\_at\_override, tz\_offset, lat, lng, location\_override, place\_name | taken\_at\_override, lat, lng, location\_override, place\_name | 화면에는 override가 있으면 그걸, 없으면 original을 보여줘요. 시각은 다른 테이블까지 모두 UTC ISO 8601(`2026-10-02T14:30:00Z`)이에요. tz\_offset은 찍은 곳의 UTC 기준 시차이고 분 단위예요(한국 540). location\_override는 `{lat,lng}`예요. place\_name은 화면에 보여주는 위치의 짧은 이름이고(`애월`), 위치가 없거나 이름을 아직 찾지 못했으면 비어 있어요. 지도에 나오는 `애월읍 · 제주` 같은 긴 이름은 #19에서 정해요 |
 | `photos` (출처) | source, source\_asset\_id, file\_name, imported\_at, exif\_json, deleted\_at | source\_asset\_id, exif\_json, deleted\_at | source: photo\_library, film\_scan. file\_name은 원본을 가져올 때의 이름이에요(`roll07_14.jpg`). 저장 키로 쓰지 않고 같은 이름이 있을 수 있어요. exif\_json은 원문 문자열이에요. source\_asset\_id로 같은 사진을 두 번 가져오지 않아요. deleted\_at은 30일 휴지통 |
@@ -213,7 +217,7 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 
 ## 디자인 방향
 
-WIMC의 오프화이트 바탕과 1.5px 잉크 외곽선에, reelful의 각진 모서리·좌우로 좁은 큰 제목·픽셀 모노 라벨을 섞어요. 색은 화면 전체를 칠하지 않고 폴더마다 하나씩 포인트로만 써요.
+WIMC의 오프화이트 바탕과 1.5px 잉크 외곽선에, reelful의 각진 모서리·좌우로 좁은 큰 제목·픽셀 모노 라벨을 섞어요. 색은 화면 전체를 칠하지 않고 포인트로만 써요.
 
 - **모서리**: 0px. 사진, 카드, 버튼 전부 네모. 칩만 예외 없이 네모.
 - **선**: 카드·버튼 외곽선 1.5px 잉크. 그림자 없음.
