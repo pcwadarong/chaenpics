@@ -89,7 +89,7 @@ docs/       PLAN.md, DESIGN.md
 - 모서리 0, 외곽선 1.5px `#1A1A1A`, 그림자 없음, 사진 그리드 간격 2px.
 - 색: 잉크 `#1A1A1A`, 종이 `#F5F5F3`, 화이트 `#FFFFFF`, 연필 `#555555`,
   메인 민트 `#85CED1`(선택·주요 버튼만), 레드 `#C93A15`(삭제만). 그 외 색은 사진이 맡는다.
-- 글꼴: 본문 Pretendard, 큰 영문 제목 Archivo Narrow 600, 날짜·용량·EXIF는 Orbit.
+- 글꼴: 본문 Apple SD Gothic Neo(시스템 글꼴), 제목 느좋체 Bold, 날짜·용량·EXIF는 Orbit.
 - 하단 탭: 폴더 / 정리 / 인물. 내보내기·옮기기는 선택 후 시트로 연다.
 
 ---

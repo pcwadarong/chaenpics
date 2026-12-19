@@ -30,12 +30,15 @@
 
 | 용도 | 글꼴 | 크기 |
 | --- | --- | --- |
-| 탭 제목 (영문 소문자 한 단어: folders, cleanup, people) | Archivo Narrow 600 | 68pt, 자간 -3% |
-| 화면·폴더 제목 (한글) | Pretendard Bold | 28–34pt, 자간 -4% |
-| 본문, 버튼 | Pretendard | 13–15pt |
+| 탭 제목 (영문 소문자 한 단어: folders, cleanup, people) | 느좋체 Bold | 68pt, 자간 -3% |
+| 화면·폴더 제목 (한글) | 느좋체 Bold | 28–34pt, 자간 -4% |
+| 본문, 버튼 | 시스템 글꼴 (한글은 Apple SD Gothic Neo) | 13–15pt |
 | 메타 값 (날짜, 장 수, 용량, EXIF, 필름 정보) | Orbit | 10–13pt |
 
-Pretendard와 Orbit, Archivo Narrow는 앱에 번들로 넣는다(모두 오픈 라이선스).
+본문은 `Font.system`을 쓴다. 한글은 Apple SD Gothic Neo, 영문과 숫자는 SF Pro로 나온다. 아이폰에 이미 있어 번들하지 않는다.
+[느좋체](https://bydisset.com/fonts/neujot) Bold와 Orbit은 라이선스 파일(둘 다 SIL OFL 1.1)과 함께 번들로 넣는다.
+제목의 자간은 전에 쓰던 글꼴에 맞춘 값이라 시뮬레이터에서 보고 다시 정한다.
+시안 파일에는 전에 쓰던 글꼴이 남아 있다. 글꼴은 이 표를 따른다.
 
 ## 컴포넌트 메모
 

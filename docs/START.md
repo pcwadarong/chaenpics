@@ -31,7 +31,7 @@ XcodeGen은 `ios/project.yml` 한 파일로 프로젝트를 만들어서 Claude 
 AGENTS.md, docs/PLAN.md, docs/DESIGN.md를 먼저 읽어줘. 환경은 local이야.
 
 ios/에 XcodeGen(project.yml)으로 SwiftUI 앱 Chaenpics를 만들어줘. iOS 17 이상.
-- docs/DESIGN.md 토큰을 Theme 하나로 정리하고, Pretendard·Orbit·Archivo Narrow를 번들해줘.
+- docs/DESIGN.md 토큰을 Theme 하나로 정리하고, 느좋체 Bold·Orbit을 번들해줘. 본문은 시스템 글꼴을 써줘.
 - PhotoRepository 프로토콜과 MockPhotoRepository를 만들어줘.
   목데이터는 JSON으로: PLAN의 폴더 구조(받은 편지함, 아카이브, 블로그 대기, 여행/2026.10 제주/1일차·2일차, 간직),
   사진 60장(단색 이미지로 생성), 태그, 인물, 메모, 필름 정보, 즐겨찾기, 묶음 하나.
