@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>날짜별 보기 달력</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600&family=Orbit&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1A1A1A}a:hover{color:#555}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F5F5F3; color: #1A1A1A; font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <header style="display: flex; justify-content: space-between; align-items: center; padding: 52px 20px 0">
+    <a href="Main.dc.html" style="font-family: Orbit, monospace; font-size: 12px; text-decoration: none">← folders</a>
+    <span style="font-family: Orbit, monospace; font-size: 12px; color: #555555">8,412장</span>
+  </header>
+  <h1 style="margin: 10px 20px 0; font-size: 34px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.1">날짜별</h1>
+  <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 14px 20px 0; border: 1.5px solid #1A1A1A; background: #FFFFFF">
+    <button style="height: 40px; border: 0; border-right: 1.5px solid #1A1A1A; background: #FFFFFF; font-size: 13px; border-radius: 0; font-family: inherit">연</button>
+    <button style="height: 40px; border: 0; border-right: 1.5px solid #1A1A1A; background: #FFFFFF; font-size: 13px; border-radius: 0; font-family: inherit">월</button>
+    <button style="height: 40px; border: 0; border-right: 1.5px solid #1A1A1A; background: #FFFFFF; font-size: 13px; border-radius: 0; font-family: inherit">주</button>
+    <button style="height: 40px; border: 0; background: #1A1A1A; color: #FFFFFF; font-size: 13px; font-weight: 700; border-radius: 0; font-family: inherit">달력</button>
+  </div>
+  <div style="display: flex; justify-content: space-between; align-items: center; padding: 14px 20px 0">
+    <button aria-label="이전 달" style="width: 44px; height: 40px; border: 1.5px solid #1A1A1A; background: #FFFFFF; border-radius: 0; font-size: 13px">◀</button>
+    <span style="font-family: Orbit, monospace; font-size: 15px">2026.10</span>
+    <button aria-label="다음 달" style="width: 44px; height: 40px; border: 1.5px solid #1A1A1A; background: #FFFFFF; border-radius: 0; font-size: 13px">▶</button>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 16px 20px 4px; font-family: Orbit, monospace; font-size: 11px; color: #555555; text-align: center">
+    <span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; padding: 0 20px">
+    <sc-for list="{{cells}}" as="c" hint-placeholder-count="35">
+      <div style="position: relative; height: 54px; background: {{c.bg}}; box-shadow: {{c.ring}}">
+        <span style="position: absolute; left: 3px; top: 2px; font-family: Orbit, monospace; font-size: 10px; color: {{c.fg}}; background: {{c.tagBg}}; padding: 0 2px">{{c.d}}</span>
+        <sc-if value="{{c.memo}}" hint-placeholder-val="{{ false }}">
+          <span style="position: absolute; right: 3px; bottom: 3px; width: 7px; height: 7px; background: #1A1A1A; border: 1px solid #FFFFFF"></span>
+        </sc-if>
+      </div>
+    </sc-for>
+  </div>
+  <div style="display: flex; gap: 12px; padding: 8px 20px 0; font-size: 11px; color: #555555"><span>칸 = 그날 대표 사진</span><span>■ = 메모 있음</span></div>
+  <div style="margin: 14px 20px 0; border: 1.5px solid #1A1A1A; background: #FFFFFF">
+    <div style="display: flex; justify-content: space-between; align-items: baseline; padding: 10px 14px; border-bottom: 1.5px solid #1A1A1A; background: {{accent}}">
+      <span style="font-size: 15px; font-weight: 700">10.02 금 · 애월</span>
+      <span style="font-family: Orbit, monospace; font-size: 11px">사진 24장</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; padding: 10px 14px 0">
+      <div style="height: 44px; background: #E9D9A8"></div><div style="height: 44px; background: #F0D2B4"></div><div style="height: 44px; background: #B9C7A4"></div><div style="height: 44px; background: #CFE2E3"></div><div style="height: 44px; background: #8FB7BA"></div><div style="height: 44px; background: #E6E6E2; display: flex; align-items: center; justify-content: center; font-family: Orbit, monospace; font-size: 11px">+19</div>
+    </div>
+    <p style="margin: 0; padding: 10px 14px 12px; font-size: 13px; line-height: 1.6">비 그치고 바다 쪽으로. 콩이가 처음으로 파도 보고 짖었다. 카페는 2층 창가가 제일 좋음.</p>
+  </div>
+  <div style="flex: 1"></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#85CED1","options":["#85CED1","#FFBFE8","#F2DE82"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#85CED1';
+    const photo = { 1: '#D8B48C', 2: '#E9D9A8', 3: '#5DB8BC', 4: '#8FB7BA', 7: '#C8A58A', 11: '#A9C79A', 12: '#B9C7A4', 18: '#E8D9C4', 19: '#7FA9C9', 24: '#F0D2B4', 25: '#C5D8EC', 31: '#D9CFEC' };
+    const memos = { 2: 1, 3: 1, 12: 1, 24: 1 };
+    const cells = [];
+    for (let i = 0; i < 4; i++) cells.push({ d: '', bg: 'transparent', fg: '#555555', tagBg: 'transparent', ring: 'none', memo: false });
+    for (let d = 1; d <= 31; d++) {
+      const c = photo[d];
+      cells.push({ d: String(d), bg: c || '#FFFFFF', fg: '#1A1A1A', tagBg: c ? '#FFFFFF' : 'transparent', memo: !!memos[d],
+        ring: d === 2 ? `0 0 0 2px ${accent} inset, 0 0 0 3.5px #1A1A1A inset` : (c ? 'none' : '0 0 0 1px #DCDCD8 inset') });
+    }
+    return { cells, accent };
+  }
+}
+</script>
+</body>
+</html>

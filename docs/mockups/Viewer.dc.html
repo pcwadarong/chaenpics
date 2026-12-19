@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>사진 정보와 날짜</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600&family=Orbit&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1A1A1A}a:hover{color:#555}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F5F5F3; color: #1A1A1A; font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <div style="position: relative; height: 210px; flex: none; background: #E9D2B0; border-bottom: 1.5px solid #1A1A1A">
+    <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 76px; background: #5DB8BC"></div>
+    <div style="position: absolute; left: 150px; top: 90px; width: 90px; height: 44px; background: #8A6A4F"></div>
+    <a href="Folder.dc.html" style="position: absolute; top: 52px; left: 16px; background: #FFFFFF; border: 1.5px solid #1A1A1A; font-family: Orbit, monospace; font-size: 12px; padding: 8px 10px; text-decoration: none">← 2026.10 제주</a>
+    <button aria-label="즐겨찾기" style="position: absolute; top: 52px; right: 16px; width: 44px; height: 36px; background: {{accent}}; border: 1.5px solid #1A1A1A; border-radius: 0; font-size: 16px">★</button>
+  </div>
+  <div style="flex: 1; display: flex; flex-direction: column; padding: 14px 20px 0; gap: 12px; overflow: hidden">
+    <div style="display: flex; justify-content: space-between; align-items: baseline">
+      <h1 style="margin: 0; font-size: 17px; font-weight: 700">정보</h1>
+      <span style="font-family: Orbit, monospace; font-size: 11px; color: #555555">roll07_14.jpg · 4.8MB</span>
+    </div>
+    <div style="border: 1.5px solid #1A1A1A; background: #FFFFFF">
+      <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 1.5px solid #1A1A1A">
+        <span style="display: flex; flex-direction: column; gap: 2px">
+          <span style="font-size: 12px; color: #555555">찍은 날</span>
+          <span style="font-family: Orbit, monospace; font-size: 18px">2026.10.02</span>
+        </span>
+        <span style="font-family: Orbit, monospace; font-size: 11px; color: #555555">파일 날짜 2026.11.20</span>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))">
+        <button style="height: 44px; border: 0; border-right: 1.5px solid #1A1A1A; background: #FFFFFF; font-size: 13px; border-radius: 0; font-family: inherit">날짜 바꾸기</button>
+        <button style="height: 44px; border: 0; background: {{accent}}; font-size: 13px; font-weight: 700; border-radius: 0; font-family: inherit">롤 36장 전부 바꾸기</button>
+      </div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-size: 12px; color: #555555">같이 나온 사람 · 태그</span>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px">
+        <span style="font-size: 13px; padding: 6px 10px; border: 1.5px solid #1A1A1A; background: #FFFFFF">엄마</span>
+        <span style="font-size: 13px; padding: 6px 10px; border: 1.5px solid #1A1A1A; background: #FFFFFF">콩이</span>
+        <span style="font-size: 13px; padding: 6px 10px; border: 1.5px solid #1A1A1A; background: #FFFFFF">가족</span>
+        <span style="font-size: 13px; padding: 6px 10px; border: 1.5px solid #1A1A1A; background: #FFFFFF">바다</span>
+        <button style="font-size: 13px; padding: 6px 10px; border: 1.5px dashed #1A1A1A; background: transparent; border-radius: 0; font-family: inherit">+ 추가</button>
+      </div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <span style="font-size: 12px; color: #555555">메모</span>
+      <div style="background: #FFFFFF; border: 1.5px solid #1A1A1A; padding: 10px 12px; font-size: 13px; line-height: 1.6; white-space: pre-line">애월 카페 2층 창가. 콩이가 처음으로 바다 보고 짖음.
+→ 제주 글 2편에 쓰기</div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <span style="font-size: 12px; color: #555555">링크</span>
+      <a href="#" style="display: flex; justify-content: space-between; align-items: center; background: #FFFFFF; border: 1.5px solid #1A1A1A; padding: 0 12px; height: 44px; text-decoration: none; font-size: 13px"><span><span style="font-family: Orbit, monospace; font-size: 11px; background: {{accent}}; border: 1px solid #1A1A1A; padding: 1px 5px; margin-right: 8px">stockroll</span>롤 #07 기록</span><span style="font-family: Orbit, monospace">↗</span></a>
+      <button style="height: 36px; border: 1.5px dashed #1A1A1A; background: transparent; font-size: 13px; border-radius: 0; font-family: inherit">+ 링크 추가</button>
+    </div>
+    <div style="display: flex; justify-content: space-between; padding: 10px 0 0; border-top: 1.5px solid #1A1A1A; font-family: Orbit, monospace; font-size: 11px; color: #555555"><span>Portra 400 · 롤 07</span><span>여행 / 2026.10 제주</span></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#85CED1","options":["#85CED1","#FFBFE8","#F2DE82"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return { accent: this.props.accent ?? '#85CED1' }; }
+}
+</script>
+</body>
+</html>

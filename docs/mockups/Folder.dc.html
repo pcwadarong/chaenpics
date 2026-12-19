@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>폴더 안 선택 모드</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600&family=Orbit&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1A1A1A}a:hover{color:#555}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F5F5F3; color: #1A1A1A; font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <header style="display: flex; justify-content: space-between; align-items: center; padding: 52px 20px 0">
+    <span style="font-family: Orbit, monospace; font-size: 12px"><a href="Main.dc.html" style="text-decoration: none">folders</a> / <a href="#" style="text-decoration: none">여행</a> /</span>
+    <button style="font-family: Orbit, monospace; font-size: 12px; background: #FFFFFF; color: #1A1A1A; border: 1.5px solid #1A1A1A; border-radius: 0; height: 34px; padding: 0 12px">취소</button>
+  </header>
+  <div style="padding: 10px 20px 0">
+    <h1 style="margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.1">2026.10 제주</h1>
+    <div style="display: flex; align-items: center; gap: 10px; margin-top: 6px">
+      <span style="font-family: Orbit, monospace; font-size: 12px; color: #555555">폴더 2 · 376장 · 2.8GB</span>
+      <span style="font-family: Orbit, monospace; font-size: 11px; background: #1A1A1A; color: #FFFFFF; padding: 3px 7px">기기에 보관 ON</span>
+    </div>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 14px 20px 0">
+    <a href="#" style="display: flex; flex-direction: column; padding: 8px 10px; background: #FFFFFF; border: 1.5px solid #1A1A1A; text-decoration: none"><span style="font-size: 13px; font-weight: 700">1일차</span><span style="font-family: Orbit, monospace; font-size: 11px; color: #555555">138</span></a>
+    <a href="#" style="display: flex; flex-direction: column; padding: 8px 10px; background: #FFFFFF; border: 1.5px solid #1A1A1A; text-decoration: none"><span style="font-size: 13px; font-weight: 700">2일차</span><span style="font-family: Orbit, monospace; font-size: 11px; color: #555555">162</span></a>
+    <button style="display: flex; align-items: center; justify-content: center; padding: 8px 10px; background: transparent; border: 1.5px dashed #1A1A1A; border-radius: 0; font-size: 13px; font-family: inherit">+ 폴더</button>
+  </div>
+  <div style="display: flex; gap: 6px; padding: 12px 20px 10px; overflow: hidden">
+    <span style="font-size: 12px; padding: 6px 10px; background: #1A1A1A; color: #FFFFFF; white-space: nowrap">전체</span>
+    <span style="font-size: 12px; padding: 6px 10px; border: 1.5px solid #1A1A1A; white-space: nowrap">★</span>
+    <span style="font-size: 12px; padding: 6px 10px; border: 1.5px solid #1A1A1A; background: {{accent}}; white-space: nowrap">콩이</span>
+    <span style="font-size: 12px; padding: 6px 10px; border: 1.5px solid #1A1A1A; background: {{accent}}; white-space: nowrap">가족</span>
+    <span style="font-size: 12px; padding: 6px 10px; border: 1.5px solid #1A1A1A; white-space: nowrap">엄마</span>
+    <span style="font-size: 12px; padding: 6px 10px; border: 1.5px solid #1A1A1A; white-space: nowrap">바다</span>
+  </div>
+  <div style="padding: 0 20px 8px; font-family: Orbit, monospace; font-size: 11px; color: #555555">콩이 + 가족이 함께 나온 사진 · 47장</div>
+  <div style="flex: 1; overflow: hidden; display: flex; flex-direction: column; gap: 4px">
+    <sc-for list="{{days}}" as="d" hint-placeholder-count="2">
+      <div>
+        <div style="display: flex; justify-content: space-between; padding: 6px 20px; font-family: Orbit, monospace; font-size: 11px">
+          <span>{{d.date}}</span><span style="color: #555555">{{d.place}}</span>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px">
+          <sc-for list="{{d.photos}}" as="p" hint-placeholder-count="6">
+            <div style="position: relative; height: 122px; background: {{p.c}}; box-shadow: {{p.ring}}">
+              <sc-if value="{{p.sel}}" hint-placeholder-val="{{ false }}">
+                <span style="position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; background: {{p.badge}}; border: 1.5px solid #1A1A1A; font-family: Orbit, monospace; font-size: 11px; display: flex; align-items: center; justify-content: center">{{p.n}}</span>
+              </sc-if>
+              <sc-if value="{{p.stack}}" hint-placeholder-val="{{ false }}">
+                <span style="position: absolute; right: 6px; bottom: 6px; background: #1A1A1A; color: #FFFFFF; font-family: Orbit, monospace; font-size: 11px; padding: 2px 6px; box-shadow: 3px -3px 0 0 #FFFFFF, 3px -3px 0 1px #1A1A1A">▤ {{p.stack}}</span>
+              </sc-if>
+              <sc-if value="{{p.fav}}" hint-placeholder-val="{{ false }}">
+                <span style="position: absolute; left: 6px; bottom: 6px; width: 20px; height: 20px; background: #FFFFFF; border: 1px solid #1A1A1A; font-size: 12px; display: flex; align-items: center; justify-content: center">★</span>
+              </sc-if>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+  <div style="background: #1A1A1A; color: #FFFFFF; padding: 12px 20px 30px; display: flex; flex-direction: column; gap: 10px; flex: none">
+    <span style="font-family: Orbit, monospace; font-size: 12px">3장 선택 · 18.4MB</span>
+    <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px">
+      <a href="Move.dc.html" style="height: 44px; box-sizing: border-box; border: 1.5px solid #FFFFFF; background: {{accent}}; color: #1A1A1A; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; text-decoration: none">이동</a>
+      <button style="height: 44px; border: 1.5px solid #FFFFFF; background: transparent; color: #FFFFFF; font-size: 13px; border-radius: 0; font-family: inherit">태그</button>
+      <button style="height: 44px; border: 1.5px solid #FFFFFF; background: transparent; color: #FFFFFF; font-size: 15px; border-radius: 0; font-family: inherit" aria-label="즐겨찾기">★</button>
+      <a href="Export.dc.html" style="height: 44px; box-sizing: border-box; border: 1.5px solid #FFFFFF; color: #FFFFFF; font-size: 13px; display: flex; align-items: center; justify-content: center; text-decoration: none">내보내기</a>
+      <button style="height: 44px; border: 1.5px solid #FF8A6B; background: transparent; color: #FF8A6B; font-size: 13px; border-radius: 0; font-family: inherit">삭제</button>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#85CED1","options":["#85CED1","#FFBFE8","#F2DE82"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#85CED1';
+    const ring = `0 0 0 3px ${accent} inset, 0 0 0 4.5px #1A1A1A inset`;
+    const mk = (c, n, fav, stack) => ({ c, sel: !!n, n: n || '', ring: n ? ring : 'none', fav: !!fav, badge: accent, stack: stack || '' });
+    const days = [
+      { date: '2026.10.03 토', place: '서귀포', photos: [mk('#5DB8BC', 1, true), mk('#C9E7E8'), mk('#E8D9C4', 2), mk('#A7C4B5', 0, false, '10'), mk('#D9E4E1', 0, true), mk('#6E9FA3')] },
+      { date: '2026.10.02 금', place: '애월', photos: [mk('#E9D9A8'), mk('#F0D2B4', 3), mk('#B9C7A4'), mk('#CFE2E3'), mk('#E6E6E2'), mk('#8FB7BA')] }
+    ];
+    return { days, accent };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+# 이슈와 PR의 담당자를 채우고, PR 제목의 종류를 라벨로 옮긴다.
+# 이슈는 PR 본문의 Closes #번호를 보고 머지할 때 GitHub이 닫으므로 여기서 다루지 않는다.
+name: 담당자·라벨 지정
+
+on:
+  pull_request:
+    types: [opened, reopened, edited]
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  assign-and-label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const KIND = {
+              feat: "enhancement", fix: "bug", refactor: "refactor", perf: "refactor",
+              docs: "docs", test: "test", chore: "chore", ci: "infra", build: "infra",
+            };
+            const pr = context.payload.pull_request;
+            const item = pr ?? context.payload.issue;
+            const target = { ...context.repo, issue_number: item.number };
+
+            if (item.assignees.length === 0 && item.user.type !== "Bot") {
+              await github.rest.issues.addAssignees({ ...target, assignees: [item.user.login] });
+            }
+
+            if (pr) {
+              const kind = KIND[/^(\w+)(\(.+\))?!?:/.exec(pr.title)?.[1]];
+              const hasKind = pr.labels.some((label) => Object.values(KIND).includes(label.name));
+              if (kind && !hasKind) await github.rest.issues.addLabels({ ...target, labels: [kind] });
+            }

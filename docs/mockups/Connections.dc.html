@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>연결 보기</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600&family=Orbit&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1A1A1A}a:hover{color:#555}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F5F5F3; color: #1A1A1A; font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <header style="display: flex; justify-content: space-between; align-items: center; padding: 52px 20px 0">
+    <a href="People.dc.html" style="font-family: Orbit, monospace; font-size: 12px; text-decoration: none">← people</a>
+    <span style="font-family: Orbit, monospace; font-size: 12px; color: #555555">연결 보기</span>
+  </header>
+  <div style="position: relative; height: 290px; margin: 8px 20px 0; flex: none">
+    <svg aria-hidden="true" width="350" height="290" viewBox="0 0 350 290" style="position: absolute; inset: 0">
+      <g stroke="#1A1A1A" fill="none">
+        <line x1="175" y1="145" x2="62" y2="42" stroke-width="3"></line>
+        <line x1="175" y1="145" x2="290" y2="42" stroke-width="2"></line>
+        <line x1="175" y1="145" x2="48" y2="145" stroke-width="1.5"></line>
+        <line x1="175" y1="145" x2="302" y2="145" stroke-width="3"></line>
+        <line x1="175" y1="145" x2="80" y2="248" stroke-width="1.5"></line>
+        <line x1="175" y1="145" x2="280" y2="248" stroke-width="1"></line>
+      </g>
+    </svg>
+    <span style="position: absolute; left: 127px; top: 122px; width: 96px; height: 46px; box-sizing: border-box; background: {{accent}}; border: 2px solid #1A1A1A; display: flex; flex-direction: column; align-items: center; justify-content: center"><span style="font-size: 15px; font-weight: 700; line-height: 1.2">콩이</span><span style="font-family: Orbit, monospace; font-size: 10px">2,410</span></span>
+    <a href="#" style="position: absolute; left: 22px; top: 22px; width: 80px; height: 40px; box-sizing: border-box; background: #FFFFFF; border: 1.5px solid #1A1A1A; display: flex; flex-direction: column; align-items: center; justify-content: center; text-decoration: none"><span style="font-size: 13px; font-weight: 500; line-height: 1.2">가족</span><span style="font-family: Orbit, monospace; font-size: 10px; color: #555555">함께 612</span></a>
+    <a href="#" style="position: absolute; left: 250px; top: 22px; width: 80px; height: 40px; box-sizing: border-box; background: #FFFFFF; border: 1.5px solid #1A1A1A; display: flex; flex-direction: column; align-items: center; justify-content: center; text-decoration: none"><span style="font-size: 13px; font-weight: 500; line-height: 1.2">엄마</span><span style="font-family: Orbit, monospace; font-size: 10px; color: #555555">함께 388</span></a>
+    <a href="#" style="position: absolute; left: 0px; top: 125px; width: 80px; height: 40px; box-sizing: border-box; background: #FFFFFF; border: 1.5px solid #1A1A1A; display: flex; flex-direction: column; align-items: center; justify-content: center; text-decoration: none"><span style="font-size: 13px; font-weight: 500; line-height: 1.2">바다</span><span style="font-family: Orbit, monospace; font-size: 10px; color: #555555">함께 142</span></a>
+    <a href="#" style="position: absolute; left: 262px; top: 125px; width: 88px; height: 40px; box-sizing: border-box; background: #FFFFFF; border: 1.5px solid #1A1A1A; display: flex; flex-direction: column; align-items: center; justify-content: center; text-decoration: none"><span style="font-size: 13px; font-weight: 500; line-height: 1.2">간직</span><span style="font-family: Orbit, monospace; font-size: 10px; color: #555555">폴더 · 640</span></a>
+    <a href="#" style="position: absolute; left: 20px; top: 228px; width: 120px; height: 40px; box-sizing: border-box; background: #FFFFFF; border: 1.5px solid #1A1A1A; display: flex; flex-direction: column; align-items: center; justify-content: center; text-decoration: none"><span style="font-size: 13px; font-weight: 500; line-height: 1.2">2026.10 제주</span><span style="font-family: Orbit, monospace; font-size: 10px; color: #555555">폴더 · 47</span></a>
+    <a href="#" style="position: absolute; left: 236px; top: 228px; width: 88px; height: 40px; box-sizing: border-box; background: #FFFFFF; border: 1.5px dashed #1A1A1A; display: flex; flex-direction: column; align-items: center; justify-content: center; text-decoration: none"><span style="font-size: 13px; font-weight: 500; line-height: 1.2">롤 07</span><span style="font-family: Orbit, monospace; font-size: 10px; color: #555555">필름 · 31</span></a>
+  </div>
+  <div style="display: flex; justify-content: space-between; align-items: baseline; padding: 10px 20px 8px">
+    <span style="display: flex; align-items: center; gap: 6px"><span style="font-size: 13px; font-weight: 700">콩이</span><span style="font-size: 12px; color: #555555">점을 누르면 같이 나온 사진으로 좁혀져요</span></span>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; flex: 1; overflow: hidden; align-content: start">
+    <div style="height: 186px; background: #D8B48C"></div>
+    <div style="height: 186px; background: #5DB8BC"></div>
+    <div style="height: 186px; background: #A9C79A"></div>
+    <div style="height: 186px; background: #E9D9A8"></div>
+    <div style="height: 186px; background: #C8A58A"></div>
+    <div style="height: 186px; background: #8FB7BA"></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#85CED1","options":["#85CED1","#FFBFE8","#F2DE82"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return { accent: this.props.accent ?? '#85CED1' }; }
+}
+</script>
+</body>
+</html>

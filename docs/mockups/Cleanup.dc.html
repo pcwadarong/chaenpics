@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>정리 중복과 용량</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600&family=Orbit&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1A1A1A}a:hover{color:#555}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F5F5F3; color: #1A1A1A; font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <div style="padding: 56px 20px 0">
+    <span style="font-family: Orbit, monospace; font-size: 12px">cleanup</span>
+    <h1 style="margin: 8px 0 0; font-family: 'Archivo Narrow', sans-serif; font-weight: 600; font-size: 68px; line-height: 0.9; letter-spacing: -0.03em">24.6GB</h1>
+    <p style="margin: 6px 0 0; font-size: 14px">정리하면 아낄 수 있는 용량이에요</p>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 16px 20px 0">
+    <sc-for list="{{cats}}" as="c" hint-placeholder-count="4">
+      <a href="#" style="display: flex; flex-direction: column; gap: 1px; background: {{c.bg}}; border: 1.5px solid #1A1A1A; padding: 9px 12px; text-decoration: none; color: #1A1A1A">
+        <span style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-size: 14px; font-weight: 700">{{c.name}}</span><span style="font-family: Orbit, monospace; font-size: 12px">{{c.size}}</span></span>
+        <span style="font-size: 12px; color: #444444">{{c.desc}}</span>
+      </a>
+    </sc-for>
+  </div>
+  <div style="display: flex; justify-content: space-between; align-items: baseline; padding: 20px 20px 8px">
+    <span style="font-size: 13px; font-weight: 700">큰 동영상 · 12개</span>
+    <span style="font-family: Orbit, monospace; font-size: 11px; color: #555555">큰 순서</span>
+  </div>
+  <div style="display: flex; flex-direction: column; gap: 6px; padding: 0 20px">
+    <sc-for list="{{videos}}" as="v" hint-placeholder-count="3">
+      <div style="display: flex; background: #FFFFFF; border: 1.5px solid #1A1A1A">
+        <div style="width: 76px; flex: none; background: {{v.c}}; position: relative; border-right: 1.5px solid #1A1A1A">
+          <span style="position: absolute; left: 4px; bottom: 4px; font-family: Orbit, monospace; font-size: 10px; background: #1A1A1A; color: #FFFFFF; padding: 1px 4px">{{v.len}}</span>
+        </div>
+        <div style="flex: 1; display: flex; flex-direction: column; min-width: 0">
+          <div style="display: flex; justify-content: space-between; padding: 8px 10px 6px; font-family: Orbit, monospace; font-size: 12px"><span>{{v.date}}</span><span>{{v.size}}</span></div>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid #DCDCD8">
+            <button style="height: 40px; border: 0; border-right: 1px solid #DCDCD8; background: #FFFFFF; font-size: 12px; border-radius: 0; font-family: inherit">다시 추천 안 함</button>
+            <button style="height: 40px; border: 0; background: #FFFFFF; color: #C93A15; font-size: 12px; border-radius: 0; font-family: inherit">삭제</button>
+          </div>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+  <a href="#" style="margin: 12px 20px 0; display: flex; justify-content: space-between; font-size: 12px; color: #555555; text-decoration: none"><span>다시 추천 안 하기로 한 항목 23개</span><span style="font-family: Orbit, monospace">보기 →</span></a>
+  <div style="flex: 1"></div>
+  <nav style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1.5px solid #1A1A1A; background: #FFFFFF; height: 84px; padding-bottom: 20px; box-sizing: border-box; flex: none">
+    <a href="Main.dc.html" style="display: flex; align-items: center; justify-content: center; font-size: 13px; text-decoration: none">폴더</a>
+    <a href="Cleanup.dc.html" style="display: flex; align-items: center; justify-content: center; font-size: 13px; text-decoration: none; border-left: 1.5px solid #1A1A1A; background: #1A1A1A; color: #FFFFFF; font-weight: 700">정리</a>
+    <a href="People.dc.html" style="display: flex; align-items: center; justify-content: center; font-size: 13px; text-decoration: none; border-left: 1.5px solid #1A1A1A">인물</a>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#85CED1","options":["#85CED1","#FFBFE8","#F2DE82"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#85CED1';
+    const cats = [
+      { name: '큰 동영상', desc: '1분 넘는 영상 12개', size: '11.8GB', bg: accent },
+      { name: '비슷한 사진', desc: '연사·재저장 86묶음', size: '6.3GB', bg: '#FFFFFF' },
+      { name: '스크린샷', desc: '화면 녹화 포함 1,204장', size: '4.1GB', bg: '#FFFFFF' },
+      { name: '블로그 다 씀?', desc: '대기 30일 넘음 212장', size: '1.6GB', bg: '#FFFFFF' }
+    ];
+    const videos = [
+      { date: '2025.08.14', len: '4:12', size: '1.2GB', c: '#7FA9C9' },
+      { date: '2026.03.01', len: '3:40', size: '1.1GB', c: '#C8A58A' },
+      { date: '2024.12.24', len: '2:58', size: '0.9GB', c: '#A9C79A' }
+    ];
+    return { cats, videos };
+  }
+}
+</script>
+</body>
+</html>

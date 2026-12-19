@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>필름 스캔 가져오기</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600&family=Orbit&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1A1A1A}a:hover{color:#555}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F5F5F3; color: #1A1A1A; font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <header style="display: flex; justify-content: space-between; align-items: center; padding: 52px 20px 0">
+    <a href="Main.dc.html" style="font-family: Orbit, monospace; font-size: 12px; text-decoration: none">← folders</a>
+    <span style="font-family: Orbit, monospace; font-size: 12px; color: #555555">AirDrop으로 들어옴</span>
+  </header>
+  <div style="padding: 10px 20px 0">
+    <h1 style="margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.2">필름 스캔 36장</h1>
+    <p style="margin: 4px 0 0; font-size: 13px; color: #555555">촬영 정보가 없는 사진이 한꺼번에 들어와서 스캔으로 봤어요</p>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 2px; padding: 14px 20px 0">
+    <div style="height: 36px; background: #D8B48C"></div><div style="height: 36px; background: #5DB8BC"></div><div style="height: 36px; background: #E9D9A8"></div><div style="height: 36px; background: #A9C79A"></div><div style="height: 36px; background: #C8A58A"></div><div style="height: 36px; background: #8FB7BA"></div><div style="height: 36px; background: #F0D2B4"></div><div style="height: 36px; background: #B9C7A4"></div><div style="height: 36px; background: #E6E6E2; display: flex; align-items: center; justify-content: center; font-family: Orbit, monospace; font-size: 10px">+27</div>
+  </div>
+  <div style="display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 0">
+    <div style="display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: center">
+      <label for="roll" style="font-size: 13px; font-weight: 700">롤 번호</label>
+      <input id="roll" value="08" style="height: 44px; border: 1.5px solid #1A1A1A; border-radius: 0; padding: 0 12px; font-family: Orbit, monospace; font-size: 15px; background: #FFFFFF; box-sizing: border-box; min-width: 0">
+    </div>
+    <div style="display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: start">
+      <span style="font-size: 13px; font-weight: 700; padding-top: 8px">필름</span>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px">
+        <button style="height: 34px; padding: 0 10px; border: 1.5px solid #1A1A1A; background: #1A1A1A; color: #FFFFFF; font-size: 13px; border-radius: 0; font-family: inherit">Portra 400</button>
+        <button style="height: 34px; padding: 0 10px; border: 1.5px solid #1A1A1A; background: #FFFFFF; font-size: 13px; border-radius: 0; font-family: inherit">Gold 200</button>
+        <button style="height: 34px; padding: 0 10px; border: 1.5px solid #1A1A1A; background: #FFFFFF; font-size: 13px; border-radius: 0; font-family: inherit">ColorPlus 200</button>
+        <button style="height: 34px; padding: 0 10px; border: 1.5px dashed #1A1A1A; background: transparent; font-size: 13px; border-radius: 0; font-family: inherit">+ 직접</button>
+      </div>
+    </div>
+    <div style="display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; align-items: center">
+      <span style="font-size: 13px; font-weight: 700">찍은 날</span>
+      <div style="display: flex; align-items: center; gap: 6px">
+        <span style="flex: 1; height: 44px; box-sizing: border-box; border: 1.5px solid #1A1A1A; background: #FFFFFF; display: flex; align-items: center; padding: 0 10px; font-family: Orbit, monospace; font-size: 13px">2026.10.01</span>
+        <span style="font-size: 12px">~</span>
+        <span style="flex: 1; height: 44px; box-sizing: border-box; border: 1.5px solid #1A1A1A; background: #FFFFFF; display: flex; align-items: center; padding: 0 10px; font-family: Orbit, monospace; font-size: 13px">2026.10.03</span>
+      </div>
+    </div>
+    <p style="margin: -6px 0 0 104px; font-size: 12px; color: #555555">기간이면 순서대로 나눠 넣고, 나중에 한 장씩 고칠 수 있어요</p>
+  </div>
+  <div style="margin: 16px 20px 0; border: 1.5px solid #1A1A1A; background: {{accent}}; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center">
+    <span style="display: flex; flex-direction: column; gap: 2px"><span style="font-family: Orbit, monospace; font-size: 11px">넣을 폴더 · 추천</span><span style="font-size: 15px; font-weight: 700">여행 / 2026.10 제주</span><span style="font-size: 12px">같은 날짜에 찍은 사진이 이미 있어요</span></span>
+    <a href="Move.dc.html" style="font-size: 12px; text-decoration: underline">바꾸기</a>
+  </div>
+  <label style="display: flex; align-items: center; gap: 10px; margin: 14px 20px 0; font-size: 13px"><input type="checkbox" checked style="width: 20px; height: 20px; margin: 0; accent-color: #1A1A1A">가져온 뒤 사진 앱에서 지우기</label>
+  <div style="flex: 1"></div>
+  <div style="padding: 0 20px 34px">
+    <button style="width: 100%; height: 52px; border: 1.5px solid #1A1A1A; background: #1A1A1A; color: #FFFFFF; font-size: 15px; font-weight: 700; border-radius: 0; font-family: inherit">36장 가져오기</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#85CED1","options":["#85CED1","#FFBFE8","#F2DE82"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return { accent: this.props.accent ?? '#85CED1' }; }
+}
+</script>
+</body>
+</html>

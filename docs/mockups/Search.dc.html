@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>검색과 지도</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600&family=Orbit&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1A1A1A}a:hover{color:#555}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F5F5F3; color: #1A1A1A; font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; display: flex; flex-direction: column; overflow: hidden">
+  <div style="display: flex; gap: 6px; padding: 52px 20px 0">
+    <label style="flex: 1; display: flex"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden">검색</span><input value="애월 콩이" style="flex: 1; height: 44px; border: 1.5px solid #1A1A1A; border-radius: 0; padding: 0 12px; font-size: 15px; font-family: inherit; background: #FFFFFF; box-sizing: border-box; min-width: 0"></label>
+    <a href="Main.dc.html" style="height: 44px; padding: 0 12px; display: flex; align-items: center; font-size: 13px; text-decoration: none">취소</a>
+  </div>
+  <div style="display: flex; gap: 6px; padding: 10px 20px 0; flex-wrap: wrap">
+    <span style="font-size: 12px; padding: 5px 8px; border: 1.5px solid #1A1A1A; background: {{accent}}">장소 · 애월</span>
+    <span style="font-size: 12px; padding: 5px 8px; border: 1.5px solid #1A1A1A; background: {{accent}}">반려동물 · 콩이</span>
+    <span style="font-family: Orbit, monospace; font-size: 12px; padding: 5px 0; color: #555555">→ 18장</span>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 14px 20px 0; border: 1.5px solid #1A1A1A; background: #FFFFFF">
+    <button style="height: 38px; border: 0; border-right: 1.5px solid #1A1A1A; background: #FFFFFF; font-size: 13px; border-radius: 0; font-family: inherit">사진</button>
+    <button style="height: 38px; border: 0; background: #1A1A1A; color: #FFFFFF; font-size: 13px; font-weight: 700; border-radius: 0; font-family: inherit">지도</button>
+  </div>
+  <div aria-label="지도: 애월 해안 주변에 사진 18장" role="img" style="position: relative; margin: 10px 20px 0; height: 270px; border: 1.5px solid #1A1A1A; background: #E7EDE6; overflow: hidden; flex: none">
+    <div style="position: absolute; right: -40px; top: -20px; width: 230px; height: 330px; background: #BFDCDD; transform: rotate(18deg)"></div>
+    <div style="position: absolute; left: 30px; top: 150px; width: 230px; height: 3px; background: #FFFFFF; transform: rotate(-14deg)"></div>
+    <div style="position: absolute; left: 70px; top: 40px; width: 3px; height: 200px; background: #FFFFFF"></div>
+    <span style="position: absolute; left: 132px; top: 88px; width: 46px; height: 46px; border: 2px solid #1A1A1A; background: #D8B48C"><span style="position: absolute; right: -10px; top: -10px; background: #1A1A1A; color: #FFFFFF; font-family: Orbit, monospace; font-size: 10px; padding: 1px 4px">12</span></span>
+    <span style="position: absolute; left: 210px; top: 168px; width: 38px; height: 38px; border: 2px solid #1A1A1A; background: #5DB8BC"><span style="position: absolute; right: -10px; top: -10px; background: #1A1A1A; color: #FFFFFF; font-family: Orbit, monospace; font-size: 10px; padding: 1px 4px">5</span></span>
+    <span style="position: absolute; left: 60px; top: 190px; width: 30px; height: 30px; border: 2px solid #1A1A1A; background: #E9D9A8"></span>
+    <span style="position: absolute; left: 10px; bottom: 8px; font-family: Orbit, monospace; font-size: 10px; background: #FFFFFF; padding: 2px 5px; border: 1px solid #1A1A1A">애월읍 · 제주</span>
+  </div>
+  <div style="padding: 16px 20px 6px; font-size: 13px; font-weight: 700">메모에서 찾음</div>
+  <div style="display: flex; flex-direction: column; gap: 6px; padding: 0 20px">
+    <a href="Viewer.dc.html" style="display: flex; gap: 10px; background: #FFFFFF; border: 1.5px solid #1A1A1A; padding: 8px; text-decoration: none">
+      <span style="width: 52px; height: 52px; flex: none; background: #F0D2B4"></span>
+      <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0"><span style="font-size: 13px; line-height: 1.5"><mark style="background: {{accent}}">애월</mark> 카페 2층 창가. <mark style="background: {{accent}}">콩이</mark>가 처음으로 바다 보고 짖음.</span><span style="font-family: Orbit, monospace; font-size: 11px; color: #555555">2026.10.02 · 여행 / 2026.10 제주</span></span>
+    </a>
+    <a href="Calendar.dc.html" style="display: flex; gap: 10px; background: #FFFFFF; border: 1.5px solid #1A1A1A; padding: 8px; text-decoration: none">
+      <span style="width: 52px; height: 52px; flex: none; background: #E9D9A8"></span>
+      <span style="display: flex; flex-direction: column; gap: 2px; min-width: 0"><span style="font-size: 13px; line-height: 1.5">비 그치고 바다 쪽으로. <mark style="background: {{accent}}">콩이</mark>가 처음으로 파도 보고…</span><span style="font-family: Orbit, monospace; font-size: 11px; color: #555555">그날 메모 · 2026.10.02</span></span>
+    </a>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#85CED1","options":["#85CED1","#FFBFE8","#F2DE82"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return { accent: this.props.accent ?? '#85CED1' }; }
+}
+</script>
+</body>
+</html>

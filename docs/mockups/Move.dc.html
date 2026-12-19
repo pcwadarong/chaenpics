@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>옮기기와 새 폴더 시트</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@500;600&family=Orbit&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1A1A1A}a:hover{color:#555}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #F5F5F3; color: #1A1A1A; font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif; position: relative; overflow: hidden">
+  <div aria-hidden="true" style="position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 122px; gap: 2px; padding-top: 40px">
+    <div style="background: #5DB8BC"></div><div style="background: #C9E7E8"></div><div style="background: #E8D9C4"></div>
+  </div>
+  <div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(26,26,26,0.55)"></div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 0; top: 96px; background: #F5F5F3; border-top: 1.5px solid #1A1A1A; display: flex; flex-direction: column">
+    <div style="display: flex; justify-content: space-between; align-items: center; padding: 16px 20px 0">
+      <span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 20px; font-weight: 700; letter-spacing: -0.03em">3장 옮기기</span><span style="font-family: Orbit, monospace; font-size: 12px; color: #555555">지금: 받은 편지함</span></span>
+      <a href="Folder.dc.html" aria-label="닫기" style="width: 44px; height: 44px; box-sizing: border-box; border: 1.5px solid #1A1A1A; display: flex; align-items: center; justify-content: center; text-decoration: none; font-size: 18px; background: #FFFFFF">×</a>
+    </div>
+    <div style="margin: 14px 20px 0; border: 1.5px solid #1A1A1A; background: {{accent}}">
+      <div style="padding: 10px 14px 8px; display: flex; flex-direction: column; gap: 2px">
+        <span style="font-family: Orbit, monospace; font-size: 11px">추천</span>
+        <span style="font-size: 16px; font-weight: 700">여행 / 2026.10 제주</span>
+        <span style="font-size: 12px">10.01–10.03, 제주에서 찍은 사진이라서요</span>
+      </div>
+      <button style="width: 100%; height: 44px; border: 0; border-top: 1.5px solid #1A1A1A; background: #1A1A1A; color: #FFFFFF; font-size: 14px; font-weight: 700; border-radius: 0; font-family: inherit">여기로 옮기기</button>
+    </div>
+    <div style="display: flex; gap: 6px; margin: 12px 20px 0">
+      <label style="flex: 1; display: flex"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden">새 폴더 이름</span><input placeholder="새 폴더 이름" style="flex: 1; height: 44px; border: 1.5px solid #1A1A1A; border-radius: 0; padding: 0 12px; font-size: 14px; font-family: inherit; background: #FFFFFF; box-sizing: border-box; min-width: 0"></label>
+      <button style="height: 44px; padding: 0 14px; border: 1.5px solid #1A1A1A; background: #FFFFFF; font-size: 13px; font-weight: 700; border-radius: 0; font-family: inherit">+ 만들기</button>
+    </div>
+    <span style="margin: 6px 20px 0; font-size: 12px; color: #555555">아래에서 고른 폴더 안에 만들어져요</span>
+    <div style="margin: 12px 20px 0; border: 1.5px solid #1A1A1A; background: #FFFFFF; display: flex; flex-direction: column">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="9">
+        <button style="display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px 0 {{r.pad}}; border: 0; border-bottom: 1px solid #DCDCD8; background: {{r.bg}}; color: #1A1A1A; text-align: left; font-family: inherit; font-size: 14px; border-radius: 0; font-weight: {{r.weight}}">
+          <span style="font-family: Orbit, monospace; font-size: 11px; width: 12px; color: #555555">{{r.arrow}}</span>
+          <span style="flex: 1">{{r.name}}</span>
+          <span style="font-family: Orbit, monospace; font-size: 11px; color: #555555">{{r.n}}</span>
+        </button>
+      </sc-for>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#85CED1","options":["#85CED1","#FFBFE8","#F2DE82"]},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#85CED1';
+    const row = (name, n, depth, arrow, mark) => ({ name, n, arrow, pad: `${12 + depth * 20}px`, bg: mark ? '#EFEFED' : '#FFFFFF', weight: mark ? 700 : 400 });
+    const rows = [
+      row('아카이브', '186', 0, ''),
+      row('블로그 대기', '318', 0, ''),
+      row('여행', '1,842', 0, '▾'),
+      row('2026.10 제주', '376', 1, '▾', true),
+      row('1일차', '138', 2, ''),
+      row('2일차', '162', 2, ''),
+      row('2026.05 오사카', '512', 1, '▸'),
+      row('2024.05 제주', '290', 1, '▸'),
+      row('간직', '2,410', 0, '')
+    ];
+    return { rows, accent };
+  }
+}
+</script>
+</body>
+</html>
