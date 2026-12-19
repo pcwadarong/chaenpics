@@ -18,6 +18,9 @@ export const photoEdits = z.strictObject({
   place_name: z.string().min(1).nullable().optional(),
 });
 
+/** 사진 한 행이 D1의 한 행 제한(2,000,000바이트)에 걸리지 않게 한다. */
+const MAX_EXIF_BYTES = 500_000;
+
 /** 저장 키를 정하는 두 값. */
 export const fileIdentity = z.strictObject({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -30,6 +33,8 @@ export const newPhoto = fileIdentity
     folder_id: z.string().min(1),
     mime: z.string().min(1),
     bytes: z.int().positive(),
+    /** 저장하지 않는다. R2에 있는 원본이 폰의 원본과 같은지 확인할 때만 쓴다. */
+    md5: z.string().regex(/^[0-9a-f]{32}$/),
     width: z.int().positive(),
     height: z.int().positive(),
     duration_ms: z.int().nonnegative().nullable(),
@@ -46,7 +51,10 @@ export const newPhoto = fileIdentity
     place_name: z.string().min(1).nullable(),
     source: z.enum(["photo_library", "film_scan"]),
     source_asset_id: z.string().min(1).nullable(),
-    exif_json: z.string().nullable(),
+    exif_json: z
+      .string()
+      .refine((text) => new TextEncoder().encode(text).length <= MAX_EXIF_BYTES, `${MAX_EXIF_BYTES}바이트를 넘는다`)
+      .nullable(),
   })
   .refine(({ lat, lng }) => (lat === null) === (lng === null), "lat과 lng는 함께 있거나 함께 없어야 한다");
 

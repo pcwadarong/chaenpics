@@ -2,6 +2,8 @@
 
 Cloudflare Worker + D1 + R2. 지금은 로컬에서만 돈다. 로그인이 없어서 `localhost`가 아닌 주소로 온 요청은 모두 거절한다.
 
+이 주소 검사를 배포 환경의 인증으로 쓰면 안 된다. `wrangler dev`에서는 `MF-Original-URL` 헤더로 Worker가 보는 주소를 바꿀 수 있어서, 포트에 닿는 사람은 검사를 통과한다. 배포하기 전에 로그인(#18)이 있어야 한다.
+
 ```bash
 npm ci
 npm run db:setup   # 마이그레이션과 시드. 이미 있는 행은 그대로 둔다
@@ -33,6 +35,8 @@ npm test
 
 두 장 이상이면 사용자가 확인한 장 수를 `confirmed_count`로 보낸다. 없거나 실제 장 수와 다르면 아무것도 바꾸지 않고 409와 `target_count`를 준다.
 
+본문은 `application/json`만 받고 1,000,000바이트까지다. 한 번에 바꿀 수 있는 사진은 10,000장이다.
+
 에러는 `{"error": "photo_not_found", "photo_ids": [...]}`처럼 온다. 앱은 `error`로 구분한다.
 
 ## 업로드
@@ -41,6 +45,6 @@ npm test
 2. `status`가 `exists`면 이미 있는 사진이다. 함께 온 `photo.deleted_at`이 있으면 휴지통에 있는 사진이라 30일 뒤 지워진다.
 3. `upload`면 `uploads`의 `original`, `thumb_sm`, `thumb_lg`를 각각 올린다. `null`은 이미 올라간 파일이다.
 4. 받은 `method`, `url`, `headers`를 그대로 쓴다. 헤더도 서명에 들어가서 빠지면 403이다. 412는 같은 파일이 이미 있다는 뜻이라 성공으로 본다.
-5. 세 파일이 모두 올라간 뒤 `POST /photos`로 기록한다.
+5. 세 파일이 모두 올라간 뒤 `POST /photos`로 기록한다. 폰에 있는 원본의 `md5`를 함께 보낸다. R2에 있는 원본과 크기나 md5가 다르면 409다. 서명된 주소로 올린 파일에는 R2가 SHA-256을 남기지 않아서 md5로 비교한다.
 
 로컬 R2도 서명된 주소를 받는다. wrangler의 실험 기능인 `local_dev.experimental_s3_credentials`를 쓰므로 wrangler를 올릴 때 업로드 테스트를 확인한다.

@@ -22,8 +22,13 @@ export function useServer() {
 
   return {
     env: () => harness.getWorker<Env>().getEnv(),
+    fetch: harness.fetch,
     async request(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
-      const response = await harness.fetch(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+      const response = await harness.fetch(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
       return { status: response.status, body: await response.json() };
     },
   };

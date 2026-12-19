@@ -7,7 +7,13 @@ import { assertFoldersExist, findPhotos, newPhoto, photoEdits, toColumns, toPhot
 import { storageKeys } from "../storage.ts";
 import { nowUtc, parseBody } from "../validate.ts";
 
+/** 목록을 D1에 문자열 하나로 넘긴다. 사진마다 붙는 값까지 더해도 D1의 문자열 제한(2,000,000바이트)보다 작다. */
+const MAX_PHOTOS = 10_000;
+
 const unique = (ids: string[]) => new Set(ids).size === ids.length;
+
+const toHex = (buffer: ArrayBuffer) =>
+  Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 const editBody = z.strictObject({
   photos: z
@@ -18,12 +24,13 @@ const editBody = z.strictObject({
       }),
     )
     .min(1)
+    .max(MAX_PHOTOS)
     .refine((photos) => unique(photos.map(({ id }) => id)), "같은 사진이 두 번 들어 있다"),
   confirmed_count: z.int().optional(),
 });
 
 const trashBody = z.strictObject({
-  photo_ids: z.array(z.string()).min(1).refine(unique, "같은 사진이 두 번 들어 있다"),
+  photo_ids: z.array(z.string()).min(1).max(MAX_PHOTOS).refine(unique, "같은 사진이 두 번 들어 있다"),
   confirmed_count: z.int().optional(),
 });
 
@@ -35,7 +42,7 @@ export const photos = new Hono<AppEnv>()
   })
   /** 업로드가 끝난 사진을 기록한다. 같은 내용이 이미 있으면 새로 만들지 않고 있던 사진을 준다. */
   .post("/", async (c) => {
-    const body = await parseBody(c.req.raw, newPhoto);
+    const { md5, ...body } = await parseBody(c.req.raw, newPhoto);
     await assertFoldersExist(c.env.DB, [body.folder_id]);
 
     const findExisting = () =>
@@ -50,8 +57,13 @@ export const photos = new Hono<AppEnv>()
     );
     const missing = objects.filter(({ object }) => object === null).map(({ name }) => name);
     if (missing.length > 0) throw new ApiError(409, "upload_incomplete", { missing });
-    const storedBytes = objects.find(({ name }) => name === "original")!.object!.size;
-    if (storedBytes !== body.bytes) throw new ApiError(409, "bytes_mismatch", { stored_bytes: storedBytes });
+    // 앱은 이 응답을 믿고 폰의 원본을 지울 수 있다. 크기만 같은 깨진 파일을 성공으로 답하지 않는다.
+    // 서명된 주소로 올린 파일에는 checksums.sha256이 남지 않아, R2가 늘 남기는 md5로 비교한다.
+    const original = objects.find(({ name }) => name === "original")!.object!;
+    const storedMd5 = original.checksums.md5 === undefined ? null : toHex(original.checksums.md5);
+    if (original.size !== body.bytes || storedMd5 !== md5) {
+      throw new ApiError(409, "original_mismatch", { stored_bytes: original.size, stored_md5: storedMd5 });
+    }
 
     const columns = toColumns({
       id: crypto.randomUUID(),

@@ -7,12 +7,15 @@ const UPLOAD_URL_SECONDS = 24 * 60 * 60;
 
 export type StorageKeys = { original: string; thumb_sm: string; thumb_lg: string };
 
+/** 같은 형식을 다르게 적은 확장자. 맞추지 않으면 같은 원본이 이름만 다른 키에 두 벌 생긴다. */
+const EXTENSION_ALIASES: Record<string, string> = { jpeg: "jpg", jpe: "jpg", tiff: "tif" };
+
 /** 키는 내용 해시로만 정한다. 파일 이름에서는 확장자만 쓴다. */
 export function storageKeys(sha256: string, fileName: string): StorageKeys {
   const extension = /\.([a-z0-9]{1,8})$/i.exec(fileName)?.[1]?.toLowerCase();
   if (extension === undefined) throw new ApiError(400, "file_extension_required");
   return {
-    original: `originals/${sha256}.${extension}`,
+    original: `originals/${sha256}.${EXTENSION_ALIASES[extension] ?? extension}`,
     thumb_sm: `thumbs/sm/${sha256}.jpg`,
     thumb_lg: `thumbs/lg/${sha256}.jpg`,
   };

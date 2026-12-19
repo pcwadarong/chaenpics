@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import app from "../src/index.ts";
 import { library } from "../seed/library.ts";
 import { useServer, type Json } from "./server.ts";
 
@@ -7,6 +8,7 @@ const server = useServer();
 
 const content = "단색 목데이터 원본";
 const sha256 = createHash("sha256").update(content).digest("hex");
+const md5 = createHash("md5").update(content).digest("hex");
 const bytes = Buffer.byteLength(content);
 
 const issue = (file_name = "IMG_0001.HEIC") => server.request("POST", "/uploads", { sha256, file_name });
@@ -25,6 +27,7 @@ const newPhoto = {
   sha256,
   mime: "image/heic",
   bytes,
+  md5,
   width: 4032,
   height: 3024,
   duration_ms: null,
@@ -92,6 +95,13 @@ describe("POST /uploads", () => {
     });
   });
 
+  it("같은 내용이 .JPG와 .jpeg로 왔을 때, 원본은 한 벌이어야 한다", async () => {
+    await put((await issue("a.JPG")).body.uploads.original, content);
+
+    expect((await issue("b.jpeg")).body.uploads.original).toBeNull();
+    expect((await (await server.env()).BUCKET.list({ prefix: "originals/" })).objects).toHaveLength(1);
+  });
+
   it("이미 기록된 사진일 때, 주소 대신 그 사진을 주고 휴지통에 있는 것도 알 수 있어야 한다", async () => {
     const existing = library.photos![0]!;
     const body = { sha256: existing.sha256, file_name: "다른 이름.heic" };
@@ -119,8 +129,9 @@ describe("POST /photos", () => {
     const { status, body } = await record();
 
     expect(status).toBe(201);
+    const { md5: _, ...stored } = newPhoto;
     expect(body).toStrictEqual({
-      ...newPhoto,
+      ...stored,
       id: expect.any(String),
       r2_key: `originals/${sha256}.heic`,
       thumb_sm_key: `thumbs/sm/${sha256}.jpg`,
@@ -158,14 +169,54 @@ describe("POST /photos", () => {
     expect((await server.request("GET", "/folders/folder-inbox/photos")).body).toHaveLength(10);
   });
 
-  it("올라간 파일과 크기가 다를 때, 기록하지 않아야 한다", async () => {
+  it("두 기록 요청이 모두 새 사진으로 본 뒤 하나가 먼저 들어갔을 때, 나중 요청도 그 사진을 주어야 한다", async () => {
     await uploadAll();
+    const env = await server.env();
+    let first: Json | undefined;
+    const BUCKET = {
+      head: async (key: string) => {
+        first ??= record();
+        await first;
+        return env.BUCKET.head(key);
+      },
+    };
+    const request = new Request("http://localhost/photos", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(newPhoto),
+    });
+    const response = await app.fetch(request, { ...env, DB: env.DB, BUCKET });
 
-    expect((await record({ bytes: bytes + 1 })).body).toEqual({ error: "bytes_mismatch", stored_bytes: bytes });
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as Json).id).toBe((await first!).body.id);
+  });
+
+  it("올라간 원본이 폰의 원본과 크기나 내용이 다를 때, 기록하지 않아야 한다", async () => {
+    await uploadAll();
+    const mismatch = { status: 409, body: { error: "original_mismatch", stored_bytes: bytes, stored_md5: md5 } };
+
+    expect(await record({ bytes: bytes + 1 })).toEqual(mismatch);
+    expect(await record({ md5: "0".repeat(32) })).toEqual(mismatch);
+    expect((await server.request("GET", "/folders/folder-inbox/photos")).body).toHaveLength(10);
+  });
+
+  it("R2에 원본의 md5가 없을 때, 확인할 수 없으므로 기록하지 않아야 한다", async () => {
+    await uploadAll();
+    const env = await server.env();
+    const BUCKET = { head: async () => ({ size: bytes, checksums: {} }) };
+    const request = new Request("http://localhost/photos", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(newPhoto),
+    });
+    const response = await app.fetch(request, { DB: env.DB, BUCKET });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "original_mismatch", stored_bytes: bytes, stored_md5: null });
   });
 
   it("필수 값이 없거나 앱이 모르는 종류일 때, 400으로 거절해야 한다", async () => {
-    for (const overrides of [{ mime: null }, { file_name: undefined }, { kind: "raw" }, { lat: null }]) {
+    for (const overrides of [{ mime: null }, { file_name: undefined }, { kind: "raw" }, { lat: null }, { exif_json: "가".repeat(170_000) }]) {
       expect((await record(overrides)).status, JSON.stringify(overrides)).toBe(400);
     }
     expect((await record({ folder_id: "folder-none" })).status).toBe(404);

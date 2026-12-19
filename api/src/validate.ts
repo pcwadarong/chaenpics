@@ -9,6 +9,9 @@ export function nowUtc(): string {
 }
 
 export async function parseBody<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+  // 다른 사이트는 JSON 요청을 허락 없이 보낼 수 없지만, text/plain으로는 보낼 수 있다.
+  const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (type !== "application/json") throw new ApiError(415, "json_required");
   const body: unknown = await request.json().catch(() => {
     throw new ApiError(400, "invalid_json");
   });

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { undoChange } from "./changes.ts";
 import type { AppEnv } from "./env.ts";
 import { ApiError } from "./errors.ts";
@@ -8,13 +9,18 @@ import { uploads } from "./routes/uploads.ts";
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
 
+/** 본문의 값을 D1에 문자열 하나로 넘긴다. D1의 문자열 제한은 2,000,000바이트다. */
+const MAX_BODY_BYTES = 1_000_000;
+
 const app = new Hono<AppEnv>();
 
-// 로그인이 아직 없다(#18). 실수로 배포돼도 누구나 사진을 읽고 바꿀 수 없게 로컬 주소만 받는다.
+// 로그인이 아직 없어(#18) 로컬 주소만 받는다. 실수를 막는 장치일 뿐 인증을 대신하지 못한다.
 app.use(async (c, next) => {
   if (!LOCAL_HOSTS.includes(new URL(c.req.url).hostname)) throw new ApiError(403, "local_only");
   await next();
 });
+
+app.use(bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "body_too_large" }, 413) }));
 
 app.route("/folders", folders);
 app.route("/photos", photos);

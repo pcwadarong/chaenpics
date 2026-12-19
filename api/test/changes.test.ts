@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { changePhotos, undoChange } from "../src/changes.ts";
 import { useServer, type Json } from "./server.ts";
 
 const server = useServer();
@@ -13,6 +14,17 @@ const move = (ids: string[], folder_id: string) =>
     ids.map((id) => ({ id, set: { folder_id } })),
     ids.length,
   );
+
+/** 코드가 쓰기(batch)를 시작하기 직전에 다른 요청을 끼워 넣는다. */
+function beforeBatch(db: D1Database, interrupt: () => Promise<unknown>): D1Database {
+  return {
+    prepare: (sql: string) => db.prepare(sql),
+    batch: async (statements: D1PreparedStatement[]) => {
+      await interrupt();
+      return db.batch(statements);
+    },
+  } as D1Database;
+}
 
 const UTC_SECONDS = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 
@@ -101,6 +113,59 @@ describe("PATCH /photos", () => {
   it("JSON이 아니거나 같은 사진이 두 번 들었을 때, 400으로 거절해야 한다", async () => {
     expect((await server.request("PATCH", "/photos")).body).toEqual({ error: "invalid_json" });
     expect((await move(["photo-01", "photo-01"], "folder-keep")).status).toBe(400);
+  });
+});
+
+describe("changePhotos", () => {
+  it("사진을 바꾸다 실패했을 때, 바뀌지 않은 작업이 변경 기록에 남지 않아야 한다", async () => {
+    const { DB } = await server.env();
+    const targets = [{ id: "photo-01", after: { folder_id: "folder-none" } }];
+
+    await expect(changePhotos(DB, "edit", targets, 1)).rejects.toThrow(/FOREIGN KEY/);
+    expect(await DB.prepare("SELECT count(*) AS n FROM photo_changes").first("n")).toBe(0);
+  });
+
+  it("쓰기 직전에 한 장이 없어졌을 때, 나머지도 바꾸지 않아야 한다", async () => {
+    const { DB } = await server.env();
+    const db = beforeBatch(DB, () => DB.prepare("DELETE FROM photos WHERE id = 'photo-02'").run());
+    const targets = ["photo-01", "photo-02"].map((id) => ({ id, after: { folder_id: "folder-keep" } }));
+
+    await expect(changePhotos(db, "edit", targets, 2)).rejects.toMatchObject({ code: "photo_not_found" });
+    expect((await photo("photo-01")).folder_id).toBe("folder-inbox");
+  });
+});
+
+describe("요청 본문", () => {
+  it.each(["text/plain", "application/x-www-form-urlencoded", "text/plain;application/json"])(
+    "본문 형식이 %s일 때, 휴지통 작업을 실행하지 않고 415로 거절해야 한다",
+    async (type) => {
+      const body = JSON.stringify({ photo_ids: ["photo-01"] });
+      const response = await server.fetch("/photos/trash", { method: "POST", headers: { "content-type": type }, body });
+
+      expect(response.status).toBe(415);
+      expect((await photo("photo-01")).deleted_at).toBeNull();
+    },
+  );
+
+  it("본문이나 목록이 한도를 넘었을 때, 실행하지 않고 거절해야 한다", async () => {
+    const photo_ids = Array.from({ length: 10_001 }, (_, i) => `p${i}`);
+    expect((await server.request("POST", "/photos/trash", { photo_ids, confirmed_count: 10_001 })).status).toBe(400);
+    expect((await server.request("POST", "/photos/trash", { photo_ids: ["a".repeat(1_000_000)] })).status).toBe(413);
+  });
+
+  it("한도에 가까운 10,000장을 휴지통에 넣었을 때, D1의 문자열 제한에 걸리지 않아야 한다", async () => {
+    const photo_ids = Array.from({ length: 10_000 }, () => crypto.randomUUID());
+    const { DB } = await server.env();
+    await DB.prepare(
+      `INSERT INTO photos (id, folder_id, sha256, r2_key, thumb_sm_key, thumb_lg_key, mime, bytes, width, height, kind,
+         favorite, taken_at_original, tz_offset, source, file_name, imported_at)
+       SELECT j.value, 'folder-archive', j.value, j.value, '', '', mime, bytes, width, height, kind,
+         favorite, taken_at_original, tz_offset, source, file_name, imported_at
+       FROM json_each(?) j, photos p WHERE p.id = 'photo-01'`,
+    ).bind(JSON.stringify(photo_ids)).run();
+
+    const { status, body } = await server.request("POST", "/photos/trash", { photo_ids, confirmed_count: 10_000 });
+    expect([status, body.changed_count]).toEqual([200, 10_000]);
   });
 });
 
@@ -240,6 +305,49 @@ describe("POST /changes/:id/undo", () => {
 
     expect(await undo(body.change_id)).toEqual({ status: 409, body: { error: "already_undone" } });
     expect((await undo("none")).status).toBe(404);
+  });
+
+  it("같은 작업의 되돌리기 두 개가 모두 쓰기 직전까지 왔을 때, 하나만 성공하고 나머지는 이미 되돌렸다고 답해야 한다", async () => {
+    const { body } = await move(ids, "folder-keep");
+    const bothArrived = Promise.withResolvers<void>();
+    let arrived = 0;
+    const db = beforeBatch((await server.env()).DB, () => {
+      if (++arrived === 2) bothArrived.resolve();
+      return bothArrived.promise;
+    });
+    const results = await Promise.allSettled([undoChange(db, body.change_id), undoChange(db, body.change_id)]);
+
+    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+    expect(results.find(({ status }) => status === "rejected")).toMatchObject({ reason: { code: "already_undone" } });
+    expect(await idsIn("folder-inbox")).toHaveLength(10);
+  });
+
+  it("되돌리기를 쓰기 직전에 한 장이 또 바뀌었을 때, 나중 수정이 남고 나머지도 되돌리지 않아야 한다", async () => {
+    const { body } = await move(ids, "folder-keep");
+    const db = beforeBatch((await server.env()).DB, () => move(["photo-02"], "folder-archive"));
+
+    await expect(undoChange(db, body.change_id)).rejects.toMatchObject({
+      status: 409,
+      code: "changed_later",
+      detail: { photo_ids: ["photo-02"] },
+    });
+    expect((await Promise.all(ids.map(photo))).map(({ folder_id }) => folder_id)).toEqual([
+      "folder-keep",
+      "folder-archive",
+      "folder-keep",
+    ]);
+  });
+
+  it("휴지통을 되돌리기 직전에 다른 되돌리기와 새 휴지통이 끼어들었을 때, 새로 버린 상태가 남아야 한다", async () => {
+    const trash = () => server.request("POST", "/photos/trash", { photo_ids: ["photo-01"] });
+    const { body } = await trash();
+    const db = beforeBatch((await server.env()).DB, async () => {
+      await undo(body.change_id);
+      await trash();
+    });
+
+    await expect(undoChange(db, body.change_id)).rejects.toMatchObject({ code: "already_undone" });
+    expect((await photo("photo-01")).deleted_at).not.toBeNull();
   });
 
   it("수천 장을 한 번에 바꿨을 때도, 작업 하나로 기록되고 되돌려져야 한다", async () => {

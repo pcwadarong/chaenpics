@@ -62,7 +62,9 @@ export async function changePhotos(
         `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
          SELECT ?1, p.id, ?2, ${currentValues("t.value ->> 'after'")}, t.value ->> 'after', ?3
          FROM json_each(?4) t JOIN photos p ON p.id = t.value ->> 'id'
-         WHERE ${ONLY_IF[action]}`,
+         WHERE ${ONLY_IF[action]}
+           -- 위의 확인 뒤에 없어진 사진이 있으면 나머지도 바꾸지 않는다.
+           AND NOT EXISTS (SELECT 1 FROM json_each(?4) m WHERE m.value ->> 'id' NOT IN (SELECT id FROM photos))`,
       )
       .bind(changeId, action, nowUtc(), JSON.stringify(targets)),
     db.prepare(writeValues("after_json")).bind(changeId),
@@ -75,41 +77,53 @@ export async function changePhotos(
   };
 }
 
-/** 그 뒤에 같은 값을 또 바꾼 사진이 있으면 아무것도 바꾸지 않는다. 나중에 한 수정이 조용히 사라지지 않는다. */
+/** 되돌릴 수 있는지를 사진마다 알려준다. 그 뒤에 같은 값을 또 바꿨거나 사진이 없어졌으면 `changed_later`다. */
+const UNDO_STATUS = `
+  SELECT c.photo_id, c.undone_at, (
+    SELECT count(*) FROM json_each(c.after_json) a JOIN json_each(${currentValues("c.after_json")}) n USING (key)
+    WHERE a.value IS NOT n.value
+  ) > 0 OR p.id IS NULL AS changed_later
+  FROM photo_changes c LEFT JOIN photos p ON p.id = c.photo_id
+  WHERE c.change_id = ?1`;
+
+/**
+ * 그 뒤에 같은 값을 또 바꾼 사진이 있으면 아무것도 바꾸지 않는다. 나중에 한 수정이 조용히 사라지지 않는다.
+ *
+ * 확인과 쓰기를 한 트랜잭션에 둔다. 나누면 그 사이에 들어온 수정이나 되돌리기를 덮는다.
+ * 되돌려도 되면 첫 UPDATE가 기록에 이번 요청의 표시를 남기고, 뒤의 쓰기는 그 표시가 있는 기록만 따른다.
+ */
 export async function undoChange(db: D1Database, changeId: string) {
-  const { results } = await db
-    .prepare(
-      `SELECT c.photo_id, c.undone_at, (
-         SELECT count(*) FROM json_each(c.after_json) a JOIN json_each(${currentValues("c.after_json")}) n USING (key)
-         WHERE a.value IS NOT n.value
-       ) > 0 OR p.id IS NULL AS changed_later
-       FROM photo_changes c LEFT JOIN photos p ON p.id = c.photo_id
-       WHERE c.change_id = ?`,
-    )
-    .bind(changeId)
-    .all<{ photo_id: string; undone_at: string | null; changed_later: 0 | 1 }>();
-
-  if (results.length === 0) throw new ApiError(404, "change_not_found", { change_id: changeId });
-  if (results.some(({ undone_at }) => undone_at !== null)) throw new ApiError(409, "already_undone");
-  const changedLater = results.filter(({ changed_later }) => changed_later === 1).map(({ photo_id }) => photo_id);
-  if (changedLater.length > 0) throw new ApiError(409, "changed_later", { photo_ids: changedLater });
-
+  const claim = crypto.randomUUID();
   const now = nowUtc();
-  await db.batch([
-    db.prepare(writeValues("before_json")).bind(changeId),
+  const [status] = await db.batch<{ photo_id: string; undone_at: string | null; changed_later: 0 | 1 }>([
+    db.prepare(UNDO_STATUS).bind(changeId),
+    db
+      .prepare(
+        `UPDATE photo_changes SET undone_at = ?2
+         WHERE change_id = ?1 AND NOT EXISTS (
+           SELECT 1 FROM (${UNDO_STATUS}) WHERE undone_at IS NOT NULL OR changed_later)`,
+      )
+      .bind(changeId, claim),
+    db.prepare(`${writeValues("before_json")} AND c.undone_at = ?2`).bind(changeId, claim),
     // 복구를 되돌리면 다시 휴지통이다. 예전 시각을 그대로 쓰면 30일이 이미 지나 바로 지워질 수 있다.
     db
       .prepare(
-        `UPDATE photos SET deleted_at = ?2 WHERE deleted_at IS NOT NULL AND id IN (
-           SELECT photo_id FROM photo_changes WHERE change_id = ?1 AND action = 'restore')`,
+        `UPDATE photos SET deleted_at = ?3 WHERE deleted_at IS NOT NULL AND id IN (
+           SELECT photo_id FROM photo_changes WHERE change_id = ?1 AND undone_at = ?2 AND action = 'restore')`,
       )
-      .bind(changeId, now),
-    db.prepare("UPDATE photo_changes SET undone_at = ?2 WHERE change_id = ?1").bind(changeId, now),
+      .bind(changeId, claim, now),
+    db.prepare("UPDATE photo_changes SET undone_at = ?3 WHERE change_id = ?1 AND undone_at = ?2").bind(changeId, claim, now),
   ]);
+
+  const rows = status!.results;
+  if (rows.length === 0) throw new ApiError(404, "change_not_found", { change_id: changeId });
+  if (rows.some(({ undone_at }) => undone_at !== null)) throw new ApiError(409, "already_undone");
+  const changedLater = rows.filter(({ changed_later }) => changed_later === 1).map(({ photo_id }) => photo_id);
+  if (changedLater.length > 0) throw new ApiError(409, "changed_later", { photo_ids: changedLater });
 
   return {
     change_id: changeId,
-    changed_count: results.length,
-    photos: (await findPhotos(db, results.map(({ photo_id }) => photo_id))).map(toPhoto),
+    changed_count: rows.length,
+    photos: (await findPhotos(db, rows.map(({ photo_id }) => photo_id))).map(toPhoto),
   };
 }
