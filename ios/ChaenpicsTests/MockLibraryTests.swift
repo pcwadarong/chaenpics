@@ -129,12 +129,13 @@ struct MockLibraryTests {
         #expect(overridden.location == overridden.locationOverride)
     }
 
-    @Test("목데이터를 읽었을 때, 위도와 경도는 함께 있거나 함께 없고, 장소 이름은 위치가 있을 때만 있어야 한다")
+    @Test("목데이터를 읽었을 때, 위도와 경도는 함께 있거나 함께 없고, 장소 이름이 있으면 위치도 있어야 한다")
     func locationFieldsComeTogether() {
         for photo in library.photos {
             #expect((photo.lat == nil) == (photo.lng == nil), "\(photo.id)")
-            #expect((photo.placeName == nil) == (photo.location == nil), "\(photo.id)")
+            #expect(photo.placeName == nil || photo.location != nil, "\(photo.id)")
         }
+        #expect(library.photos.contains { $0.location != nil && $0.placeName == nil })
     }
 
     @Test("날짜를 바꾼 사진일 때, 찍은 시각은 바꾼 값이고 원래 파일 날짜는 남아 있어야 한다")

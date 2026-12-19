@@ -38,7 +38,7 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     let lat: Double?
     let lng: Double?
     let locationOverride: Coordinate?
-    /// `location`의 짧은 이름. "애월"처럼 날짜 옆에 붙는다.
+    /// `location`의 짧은 이름. "애월"처럼 날짜 옆에 붙는다. 위치가 있어도 이름을 아직 찾지 못했으면 nil이다.
     let placeName: String?
 
     let source: Source
