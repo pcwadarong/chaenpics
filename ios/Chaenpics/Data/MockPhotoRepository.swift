@@ -16,7 +16,7 @@ struct MockPhotoRepository: PhotoRepository {
         guard library.folders.contains(where: { $0.id == folderId }) else {
             throw PhotoRepositoryError.folderNotFound(folderId)
         }
-        return library.photos.filter { $0.folderId == folderId }
+        return library.photos.filter { $0.folderId == folderId && $0.deletedAt == nil }
     }
 
     func photo(id: Photo.ID) async throws -> Photo {

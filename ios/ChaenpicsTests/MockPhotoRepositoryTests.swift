@@ -58,6 +58,19 @@ struct MockPhotoRepositoryTests {
         #expect(try await repository.photos(in: "folder-travel").isEmpty)
     }
 
+    @Test("사진이 휴지통에 있을 때, 폴더별 사진에서는 빠지고 나머지 사진은 그대로 나와야 한다")
+    func trashedPhotoIsExcludedFromFolder() async throws {
+        var library = try MockLibrary.load()
+        let index = try #require(library.photos.firstIndex { $0.folderId == "folder-keep" })
+        let trashedId = library.photos[index].id
+        library.photos[index].deletedAt = .now
+
+        let photos = try await MockPhotoRepository(library: library).photos(in: "folder-keep")
+
+        #expect(photos.count == 5)
+        #expect(!photos.contains { $0.id == trashedId })
+    }
+
     @Test("모든 폴더의 사진을 모았을 때, 60장이 빠지거나 겹치지 않고 한 장씩 나와야 한다")
     func everyPhotoIsInExactlyOneFolder() async throws {
         var ids: [Photo.ID] = []

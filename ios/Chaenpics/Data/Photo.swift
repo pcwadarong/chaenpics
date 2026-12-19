@@ -44,7 +44,7 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     let importedAt: Date
     /// EXIF 원문. 고치거나 걸러내지 않고 문자열 그대로 둔다.
     let exifJson: String?
-    let deletedAt: Date?
+    var deletedAt: Date?
 }
 
 struct Coordinate: Hashable, Sendable, Codable {

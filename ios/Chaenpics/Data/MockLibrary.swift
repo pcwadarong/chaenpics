@@ -3,7 +3,7 @@ import Foundation
 /// `library.json` 전체. 키 이름은 `docs/PLAN.md` 데이터 모델의 컬럼 이름과 같다.
 struct MockLibrary: Sendable, Decodable {
     let folders: [Folder]
-    let photos: [Photo]
+    var photos: [Photo]
     let tags: [Tag]
     let photoTags: [PhotoTag]
     let memos: [Memo]
