@@ -1,0 +1,23 @@
+import Foundation
+
+/// `library.json` 전체. 키 이름은 `docs/PLAN.md` 데이터 모델의 컬럼 이름과 같다.
+struct MockLibrary: Sendable, Decodable {
+    let folders: [Folder]
+    let photos: [Photo]
+    let tags: [Tag]
+    let photoTags: [PhotoTag]
+    let memos: [Memo]
+    let links: [PhotoLink]
+    let similarGroups: [SimilarGroup]
+    let similarMembers: [SimilarMember]
+
+    static func load() throws -> MockLibrary {
+        guard let url = Bundle.main.url(forResource: "library", withExtension: "json") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(MockLibrary.self, from: Data(contentsOf: url))
+    }
+}
