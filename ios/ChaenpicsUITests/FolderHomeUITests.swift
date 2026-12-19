@@ -93,10 +93,45 @@ final class FolderHomeUITests: XCTestCase {
             createFolder("폴더 \(number)")
         }
         capture("many-folders-top")
+        XCTAssertLessThan(app.buttons["폴더 16, 0장"].frame.minY, app.buttons["폴더 14, 0장"].frame.minY)
         chooseSort("이름순")
+        XCTAssertLessThan(app.buttons["간직, 6장"].frame.minY, app.buttons["폴더 1, 0장"].frame.minY)
         capture("sort-by-name")
         scrollTo(app.buttons["폴더 16, 0장"])
         capture("many-folders-bottom")
+    }
+
+    /// 저장하는 동안에는 시트를 닫을 수 없고, 저장이 끝나면 닫혀야 한다
+    func testSheetStaysOpenWhileSaving() {
+        app.launchEnvironment = ["MOCK_DELAY": "4"]
+        app.launch()
+        let nameField = app.textFields["새 폴더 이름"]
+        XCTAssertTrue(app.buttons["새 폴더"].waitForExistence(timeout: 10))
+        app.buttons["새 폴더"].tap()
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
+        nameField.typeText("느린 폴더")
+        app.buttons["만들기"].tap()
+        XCTAssertFalse(app.buttons["닫기"].isEnabled)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.95)))
+        XCTAssertTrue(nameField.exists)
+        capture("new-folder-saving")
+
+        XCTAssertTrue(nameField.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["느린 폴더, 0장"].waitForExistence(timeout: 5))
+    }
+
+    /// 읽지 못했을 때, 다시 시도를 누르면 진행 중임을 보이고 목록이 나와야 한다
+    func testRetryRecovers() {
+        app.launchEnvironment = ["MOCK_DELAY": "3", "MOCK_FAILED_READS": "1"]
+        app.launch()
+        XCTAssertTrue(app.buttons["다시 시도"].waitForExistence(timeout: 10))
+        capture("load-failed")
+        app.buttons["다시 시도"].tap()
+        XCTAssertTrue(app.buttons["불러오는 중"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.buttons["불러오는 중"].isEnabled)
+        capture("load-retrying")
+        XCTAssertTrue(app.buttons["새 폴더"].waitForExistence(timeout: 10))
     }
 
     /// 글자 크기를 가장 크게 했을 때도, 만들기까지 할 수 있어야 한다

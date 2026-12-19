@@ -124,6 +124,14 @@ struct MockPhotoRepositoryTests {
         #expect(try await repository.folders().count == 8)
     }
 
+    @Test("이름이 비었거나 공백뿐일 때, 저장소도 폴더를 만들지 않아야 한다", arguments: ["", " \n "])
+    func emptyNameThrows(name: String) async throws {
+        await #expect(throws: PhotoRepositoryError.folderNameEmpty) {
+            try await repository.createFolder(name: name, parentId: nil)
+        }
+        #expect(try await repository.folders().count == 8)
+    }
+
     @Test("다른 폴더 안일 때, 같은 이름으로 만들 수 있고 이름은 공백 없는 완성형으로 저장되어야 한다")
     func sameNameInAnotherFolder() async throws {
         let name = " 1일차 ".decomposedStringWithCanonicalMapping

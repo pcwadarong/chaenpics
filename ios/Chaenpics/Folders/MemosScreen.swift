@@ -3,19 +3,20 @@ import SwiftUI
 struct MemosScreen: View {
     let repository: any PhotoRepository
 
-    @State private var photoMemos = Loadable<[PhotoMemo]>.loading
+    @State private var loader: Loader<[PhotoMemo]>
+
+    init(repository: any PhotoRepository) {
+        self.repository = repository
+        _loader = State(initialValue: Loader {
+            async let photos = repository.allPhotos()
+            async let memos = repository.memos()
+            return try await PhotoMemo.newestFirst(photos: photos, memos: memos)
+        })
+    }
 
     var body: some View {
-        SubScreen(title: "메모", meta: photoMemos.value.map { "\(Set($0.map(\.photo.id)).count)장" }) {
-            LoadableView(
-                state: $photoMemos,
-                failureMessage: "메모를 불러오지 못했어요",
-                load: { [repository] in
-                    async let photos = repository.allPhotos()
-                    async let memos = repository.memos()
-                    return try await PhotoMemo.newestFirst(photos: photos, memos: memos)
-                }
-            ) { photoMemos in
+        SubScreen(title: "메모", meta: loader.value.map { Set($0.map(\.photo.id)).count.photoCountText }) {
+            LoadableView(loader: loader, failureMessage: "메모를 불러오지 못했어요") { photoMemos in
                 if photoMemos.isEmpty {
                     MessageText("메모를 남긴 사진이 없어요")
                 } else {

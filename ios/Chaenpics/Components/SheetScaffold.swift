@@ -3,6 +3,7 @@ import SwiftUI
 /// 시트의 틀. 제목, 닫기 버튼, 위 테두리를 두고 화면 양옆과 아래에 여백 없이 붙인다.
 struct SheetScaffold<Content: View>: View {
     let title: String
+    var isCloseDisabled = false
     @ViewBuilder let content: Content
 
     @Environment(\.dismiss) private var dismiss
@@ -21,7 +22,8 @@ struct SheetScaffold<Content: View>: View {
                     } label: {
                         Text("×").accessibilityLabel("닫기")
                     }
-                    .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, font: Theme.Fonts.sheetTitle))
+                    .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.sheetTitle)))
+                    .disabled(isCloseDisabled)
                 }
                 content
             }
@@ -35,6 +37,7 @@ struct SheetScaffold<Content: View>: View {
         // 이보다 낮은 시트는 iOS 26이 화면 가장자리에서 띄워 그린다.
         .presentationDetents([.large])
         .presentationCornerRadius(Theme.Shape.cornerRadius)
+        .interactiveDismissDisabled(isCloseDisabled)
         .presentationBackground(Theme.Colors.paper)
     }
 }

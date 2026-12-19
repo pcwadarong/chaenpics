@@ -16,7 +16,7 @@ struct SubScreen<Content: View>: View {
                         dismiss()
                     } label: {
                         Text("folders /")
-                            .font(Theme.Fonts.meta())
+                            .centeredMetaFont()
                             .foregroundStyle(Theme.Colors.ink)
                             .frame(minWidth: Theme.Spacing.minTouchTarget, minHeight: Theme.Spacing.minTouchTarget)
                             .contentShape(.rect)

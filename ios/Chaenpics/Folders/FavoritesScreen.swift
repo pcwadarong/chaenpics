@@ -3,15 +3,18 @@ import SwiftUI
 struct FavoritesScreen: View {
     let repository: any PhotoRepository
 
-    @State private var photos = Loadable<[Photo]>.loading
+    @State private var loader: Loader<[Photo]>
+
+    init(repository: any PhotoRepository) {
+        self.repository = repository
+        _loader = State(initialValue: Loader {
+            try await repository.allPhotos().favoritesByNewest
+        })
+    }
 
     var body: some View {
-        SubScreen(title: "즐겨찾기", meta: photos.value.map { "\($0.count)장" }) {
-            LoadableView(
-                state: $photos,
-                failureMessage: "즐겨찾기를 불러오지 못했어요",
-                load: { [repository] in try await repository.allPhotos().favoritesByNewest }
-            ) { photos in
+        SubScreen(title: "즐겨찾기", meta: loader.value?.count.photoCountText) {
+            LoadableView(loader: loader, failureMessage: "즐겨찾기를 불러오지 못했어요") { photos in
                 if photos.isEmpty {
                     MessageText("즐겨찾기한 사진이 없어요")
                 } else {

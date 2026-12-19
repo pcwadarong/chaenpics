@@ -9,7 +9,7 @@ struct TabHeader<Actions: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             AdaptiveStack(spacing: 6) {
                 Text("chaenpics")
-                    .font(Theme.Fonts.meta())
+                    .centeredMetaFont()
                     .foregroundStyle(Theme.Colors.ink)
                     .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
                 actions

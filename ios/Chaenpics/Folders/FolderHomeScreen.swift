@@ -38,20 +38,21 @@ private struct FolderHomeContent: View {
     let repository: any PhotoRepository
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var home = Loadable<FolderHome>.loading
+    @State private var model: FolderHomeModel
     @State private var sort = FolderSort.recent
     @State private var isCreatingFolder = false
+
+    init(repository: any PhotoRepository) {
+        self.repository = repository
+        _model = State(initialValue: FolderHomeModel(repository: repository))
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
                     .padding(.horizontal, Theme.Spacing.screenMargin)
-                LoadableView(
-                    state: $home,
-                    failureMessage: "폴더를 불러오지 못했어요",
-                    load: { [repository] in try await Self.fetchHome(from: repository) }
-                ) { home in
+                LoadableView(loader: model.loader, failureMessage: "폴더를 불러오지 못했어요") { home in
                     loaded(home)
                         .padding(.horizontal, Theme.Spacing.screenMargin)
                 }
@@ -61,27 +62,26 @@ private struct FolderHomeContent: View {
         .background(SwipeBackEnabler())
         .screenBackground()
         .sheet(isPresented: $isCreatingFolder) {
-            NewFolderSheet { [repository] name in
-                _ = try await repository.createFolder(name: name, parentId: nil)
-                home = await Loadable { try await Self.fetchHome(from: repository) }
-            }
+            NewFolderSheet { try await model.createFolder(name: $0) }
         }
     }
 
     private var header: some View {
         TabHeader(tab: .folders) {
             NavigationLink("검색", value: FolderRoute.search)
-                .buttonStyle(OutlineButtonStyle(height: 36, font: Theme.Fonts.meta()))
+                .buttonStyle(OutlineButtonStyle(height: 36, typeface: .meta))
             NavigationLink(value: FolderRoute.importPhotos) {
                 Text("+ 가져오기").accessibilityLabel("가져오기")
             }
-            .buttonStyle(OutlineButtonStyle(height: 36, prominence: .primary, font: Theme.Fonts.meta()))
+            .buttonStyle(OutlineButtonStyle(
+                height: 36, horizontalPadding: 14, prominence: .primary, typeface: .meta
+            ))
         }
     }
 
     private func loaded(_ home: FolderHome) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("폴더 \(home.folderCount) · 사진 \(home.photoCount)장 · \(home.totalBytes.formatted(.byteCount(style: .file)))")
+            Text("폴더 \(home.folderCount.countText) · 사진 \(home.photoCount.photoCountText) · \(home.totalBytes.byteText)")
                 .font(Theme.Fonts.meta())
                 .foregroundStyle(Theme.Colors.pencil)
             inboxBanner(home)
@@ -99,20 +99,21 @@ private struct FolderHomeContent: View {
         NavigationLink(value: FolderRoute.folder(home.inbox)) {
             AdaptiveStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(home.inbox.name) \(home.inboxPhotoCount)장")
-                        .font(Theme.Fonts.body.bold())
+                    Text("\(home.inbox.name) \(home.inboxPhotoCount.photoCountText)")
+                        .font(Theme.Fonts.body.weight(.bold))
                     Text(home.inboxPhotoCount == 0 ? "정리할 사진이 없어요" : "아직 폴더에 안 넣은 사진이에요")
-                        .font(Theme.Fonts.label)
+                        .font(Theme.Fonts.caption)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Text("정리 →")
-                    .font(Theme.Fonts.meta(13))
+                    .centeredMetaFont(13)
                     .accessibilityHidden(true)
             }
             .foregroundStyle(Theme.Colors.ink)
             .multilineTextAlignment(.leading)
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            // 시스템 글꼴은 시안의 글꼴보다 줄이 낮아, 높이가 시안과 같아지게 여백으로 채운다. 아래 카드들도 같다.
+            .padding(.vertical, 15)
             .outlined(fill: Theme.Colors.accent)
             .contentShape(.rect)
         }
@@ -122,8 +123,8 @@ private struct FolderHomeContent: View {
     private func shortcuts(_ home: FolderHome) -> some View {
         AdaptiveStack(spacing: 8) {
             shortcut("날짜별", meta: "연·월·주·달력", route: .days)
-            shortcut("메모", meta: "\(home.memoPhotoCount)장", route: .memos)
-            shortcut("★ 즐겨찾기", spokenTitle: "즐겨찾기", meta: "\(home.favoriteCount)장", route: .favorites)
+            shortcut("메모", meta: home.memoPhotoCount.photoCountText, route: .memos)
+            shortcut("★ 즐겨찾기", spokenTitle: "즐겨찾기", meta: home.favoriteCount.photoCountText, route: .favorites)
         }
     }
 
@@ -136,7 +137,7 @@ private struct FolderHomeContent: View {
         NavigationLink(value: route) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(Theme.Fonts.body.bold())
+                    .cardTitleFont()
                     .foregroundStyle(Theme.Colors.ink)
                 Text(meta)
                     .font(Theme.Fonts.meta(11))
@@ -144,8 +145,8 @@ private struct FolderHomeContent: View {
             }
             .lineLimit(1)
             .minimumScaleFactor(0.7)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
             .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
             .outlined()
             .contentShape(.rect)
@@ -157,7 +158,7 @@ private struct FolderHomeContent: View {
     private var folderListHeader: some View {
         AdaptiveStack(spacing: 12) {
             Text("내 폴더")
-                .font(Theme.Fonts.label.bold())
+                .font(Theme.Fonts.label.weight(.bold))
                 .foregroundStyle(Theme.Colors.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
@@ -167,7 +168,7 @@ private struct FolderHomeContent: View {
                 }
             } label: {
                 Text("\(sort.label) ▾")
-                    .font(Theme.Fonts.meta(11))
+                    .centeredMetaFont(11)
                     .foregroundStyle(Theme.Colors.pencil)
                     .frame(minHeight: Theme.Spacing.minTouchTarget)
                     .contentShape(.rect)
@@ -179,7 +180,9 @@ private struct FolderHomeContent: View {
             } label: {
                 Text("+ 새 폴더").accessibilityLabel("새 폴더")
             }
-            .buttonStyle(OutlineButtonStyle(height: 28))
+            .buttonStyle(OutlineButtonStyle(
+                height: 28, horizontalPadding: 8, typeface: .body(Theme.Fonts.caption.weight(.bold))
+            ))
         }
     }
 
@@ -198,15 +201,6 @@ private struct FolderHomeContent: View {
                 .accessibilityLabel("\(card.folder.name), \(card.meta)")
             }
         }
-    }
-
-    /// 사진이 많아도 화면이 멈추지 않게 메인 스레드 밖에서 계산한다.
-    private nonisolated static func fetchHome(from repository: any PhotoRepository) async throws -> FolderHome {
-        async let folders = repository.folders()
-        async let photos = repository.allPhotos()
-        async let memos = repository.memos()
-        async let inboxId = repository.inboxFolderId()
-        return try await FolderHome(folders: folders, photos: photos, memos: memos, inboxId: inboxId)
     }
 }
 
@@ -232,8 +226,8 @@ private struct FolderCardView: View {
                     .lineLimit(1)
             }
             .padding(.horizontal, 10)
-            .padding(.top, 7)
-            .padding(.bottom, 8)
+            .padding(.top, 8)
+            .padding(.bottom, 9)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .outlined()
@@ -271,6 +265,6 @@ private struct FolderMosaic: View {
 
 private extension FolderCard {
     var meta: String {
-        subfolderCount == 0 ? "\(photoCount)장" : "폴더 \(subfolderCount) · \(photoCount)장"
+        subfolderCount == 0 ? photoCount.photoCountText : "폴더 \(subfolderCount.countText) · \(photoCount.photoCountText)"
     }
 }

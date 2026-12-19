@@ -2,14 +2,13 @@ import SwiftUI
 
 /// 불러오는 중, 실패, 내용을 나눠 보여준다. 나타날 때마다 다시 읽어 다른 화면에서 바꾼 값을 반영한다.
 struct LoadableView<Value: Sendable, Content: View>: View {
-    @Binding var state: Loadable<Value>
+    let loader: Loader<Value>
     let failureMessage: String
-    let load: @Sendable () async throws -> Value
     @ViewBuilder let content: (Value) -> Content
 
     var body: some View {
         Group {
-            switch state {
+            switch loader.state {
             case .loading:
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 200)
@@ -18,10 +17,11 @@ struct LoadableView<Value: Sendable, Content: View>: View {
                     Text(failureMessage)
                         .font(Theme.Fonts.body)
                         .foregroundStyle(Theme.Colors.ink)
-                    Button("다시 시도") {
-                        Task { state = await Loadable(load) }
+                    Button(loader.isLoading ? "불러오는 중" : "다시 시도") {
+                        Task { await loader.retry() }
                     }
                     .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget))
+                    .disabled(loader.isLoading)
                 }
                 .padding(.horizontal, Theme.Spacing.screenMargin)
                 .padding(.top, 16)
@@ -30,6 +30,6 @@ struct LoadableView<Value: Sendable, Content: View>: View {
                 content(value)
             }
         }
-        .task { state = await Loadable(load) }
+        .task { await loader.load() }
     }
 }

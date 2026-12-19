@@ -60,6 +60,43 @@ struct FolderHomeTests {
         #expect(cards.sorted(by: .name).map(\.folder.name) == ["간직", "폴더 2", "폴더 10"])
     }
 
+    @Test("수정 시각이나 이름이 같을 때, 들어온 순서와 상관없이 늘 같은 순서여야 한다", arguments: [
+        (FolderSort.recent, ["c", "b", "a"]), (.name, ["a", "b", "c"]),
+    ])
+    func sortTiesAreStable(sort: FolderSort, expected: [String]) {
+        let cards = ["b", "c", "a"].map { id in
+            FolderCard(
+                folder: Folder(
+                    id: id, parentId: nil, name: "같은 이름", sortOrder: 0,
+                    coverPhotoId: nil, offlinePinned: false, updatedAt: .distantPast
+                ),
+                subfolderCount: 0, updatedAt: .distantPast, photos: []
+            )
+        }
+
+        #expect(cards.sorted(by: sort).map(\.id) == expected)
+        #expect(cards.reversed().sorted(by: sort).map(\.id) == expected)
+    }
+
+    @Test("찍은 시각이 같을 때, 대표 사진과 즐겨찾기는 들어온 순서와 상관없이 늘 같은 순서여야 한다")
+    func photoTiesAreStable() throws {
+        let folder = try #require(library.folders.first { $0.id == "folder-jeju" })
+        let takenAt = Date.now.timeIntervalSinceReferenceDate
+        let sameTime = try library.photos.filter { $0.folderId == folder.id }.map { photo in
+            var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(photo)) as? [String: Any])
+            json["takenAtOverride"] = takenAt
+            json["favorite"] = true
+            return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        func covers(_ photos: [Photo]) -> [Photo.ID] {
+            FolderCard(folder: folder, subfolderCount: 0, updatedAt: .now, photos: photos).coverPhotoIds
+        }
+
+        #expect(covers(sameTime) == covers(sameTime.reversed()))
+        #expect(sameTime.favoritesByNewest == sameTime.reversed().favoritesByNewest)
+        #expect(sameTime.favoritesByNewest.count == 4)
+    }
+
     @Test("폴더에 정해 둔 대표 사진이 있을 때, 그 사진이 맨 앞에 오고 나머지는 최근에 찍은 순서여야 한다")
     func coverPhotoComesFirst() throws {
         let card = try #require(try home(library).cards.first { $0.id == "folder-keep" })

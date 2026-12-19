@@ -7,7 +7,8 @@ protocol PhotoRepository: Sendable {
     /// 새로 가져온 사진이 들어오는 폴더. 이름으로 찾으면 이름을 바꿨을 때 놓치므로 저장소가 알려 준다.
     func inboxFolderId() async throws -> Folder.ID
     /// `parentId`가 nil이면 맨 위 폴더로 만든다. 같은 위치에 같은 이름이 있으면
-    /// `folderNameTaken`을 던진다. 이름은 `Folder.normalizedName(_:)`으로 맞춰 저장하고 비교한다.
+    /// `folderNameTaken`을, 이름이 비었으면 `folderNameEmpty`를 던진다.
+    /// 이름은 `Folder.normalizedName(_:)`으로 맞춰 저장하고 비교한다.
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder
     /// 모든 폴더의 사진. 휴지통에 있는 사진은 뺀다.
     func allPhotos() async throws -> [Photo]
@@ -36,5 +37,6 @@ enum ThumbnailSize: Sendable {
 enum PhotoRepositoryError: Error, Equatable {
     case folderNotFound(Folder.ID)
     case folderNameTaken
+    case folderNameEmpty
     case photoNotFound(Photo.ID)
 }
