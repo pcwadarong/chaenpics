@@ -1,0 +1,46 @@
+# 로컬 서버
+
+Cloudflare Worker + D1 + R2. 지금은 로컬에서만 돈다. 로그인이 없어서 `localhost`가 아닌 주소로 온 요청은 모두 거절한다.
+
+```bash
+npm ci
+npm run db:setup   # 마이그레이션과 시드. 이미 있는 행은 그대로 둔다
+npm run dev        # http://localhost:8787
+npm test
+```
+
+처음 상태로 돌리려면 `.wrangler/`를 지우고 `db:setup`을 다시 실행한다.
+
+시드는 `ios/Chaenpics/Resources/MockData/library.json`을 그대로 읽는다. 목데이터는 그 파일에서만 고친다.
+
+## 라우트
+
+응답의 키와 형식은 `library.json`과 같다. 시각은 초까지만 있는 UTC(`2026-10-02T14:30:00Z`)로 주고받는다.
+
+| 요청 | 하는 일 |
+| --- | --- |
+| `GET /folders` | 폴더 전체 |
+| `GET /folders/:id/photos` | 그 폴더에 바로 든 사진. 휴지통 사진은 뺀다 |
+| `GET /photos/:id` | 사진 한 장. 휴지통 사진도 준다 |
+| `PATCH /photos` | `{photos: [{id, set}], confirmed_count}`. 사진마다 다른 값을 줄 수 있다 |
+| `POST /photos/trash` | `{photo_ids, confirmed_count}` |
+| `POST /photos/restore` | `{photo_ids, confirmed_count}` |
+| `POST /changes/:id/undo` | 위 세 작업을 `change_id`로 되돌린다 |
+| `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다 |
+| `POST /photos` | 업로드가 끝난 사진을 기록한다 |
+
+`set`으로 바꿀 수 있는 값은 `folder_id`, `favorite`, `film_stock`, `roll_no`, `taken_at_override`, `location_override`, `place_name`이다.
+
+두 장 이상이면 사용자가 확인한 장 수를 `confirmed_count`로 보낸다. 없거나 실제 장 수와 다르면 아무것도 바꾸지 않고 409와 `target_count`를 준다.
+
+에러는 `{"error": "photo_not_found", "photo_ids": [...]}`처럼 온다. 앱은 `error`로 구분한다.
+
+## 업로드
+
+1. `POST /uploads`에 해시와 파일 이름을 보낸다.
+2. `status`가 `exists`면 이미 있는 사진이다. 함께 온 `photo.deleted_at`이 있으면 휴지통에 있는 사진이라 30일 뒤 지워진다.
+3. `upload`면 `uploads`의 `original`, `thumb_sm`, `thumb_lg`를 각각 올린다. `null`은 이미 올라간 파일이다.
+4. 받은 `method`, `url`, `headers`를 그대로 쓴다. 헤더도 서명에 들어가서 빠지면 403이다. 412는 같은 파일이 이미 있다는 뜻이라 성공으로 본다.
+5. 세 파일이 모두 올라간 뒤 `POST /photos`로 기록한다.
+
+로컬 R2도 서명된 주소를 받는다. wrangler의 실험 기능인 `local_dev.experimental_s3_credentials`를 쓰므로 wrangler를 올릴 때 업로드 테스트를 확인한다.

@@ -38,4 +38,22 @@ TEST_RUNNER_TZ=UTC xcodebuild -project Chaenpics.xcodeproj -scheme Chaenpics -de
 
 ### api
 
-아직 코드가 없다. `api/`를 만드는 이슈에서 실제 명령을 여기에 적는다.
+Node 22.19 이상이 필요하다. Cloudflare 로그인은 하지 않는다.
+
+```bash
+cd api
+npm ci
+npm run typecheck
+npm test
+TZ=UTC npm test
+```
+
+`test`는 테스트마다 빈 로컬 서버를 띄우고 마이그레이션과 시드를 넣는다. R2 업로드도 서버가 준 서명된 주소로 실제로 요청한다.
+
+스키마, 시드, 실행 방법을 바꿨으면 빈 DB에서 한 번에 되는지도 본다. `.wrangler/`는 로컬 목데이터다.
+
+```bash
+rm -rf .wrangler
+npm run db:setup
+npm run dev
+```
