@@ -1,0 +1,23 @@
+# 비밀 값
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+
+# XcodeGen이 ios/project.yml로 만드는 파일
+*.xcodeproj/
+ios/Chaenpics/Info.plist
+
+# 빌드 결과물
+build/
+dist/
+DerivedData/
+*.xcresult/
+xcuserdata/
+node_modules/
+
+# wrangler 로컬 상태(로컬 D1, R2)
+.wrangler/
+
+.DS_Store
