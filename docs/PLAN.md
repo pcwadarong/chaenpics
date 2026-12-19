@@ -107,19 +107,21 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 
 사진 한 장은 `folder_id` 하나만 가져요. 이게 "폴더" 원칙을 DB에서 지키는 방법이에요. 날짜·위치 수정값은 원래 값과 따로 저장해서 언제든 되돌릴 수 있어요.
 
-| 테이블 | 핵심 컬럼 | 메모 |
-| --- | --- | --- |
-| `folders` | id, parent\_id, name, sort\_order, cover\_photo\_id, offline\_pinned | parent\_id로 폴더 안에 폴더. 깊이 제한 없음 |
-| `photos` | id, folder\_id, sha256, r2\_key, thumb\_sm\_key, thumb\_lg\_key, mime, bytes, width, height, duration\_ms, kind, favorite | kind: photo, video, live, screenshot, screen\_recording, film\_scan. 필름이면 film\_stock(예: Portra 400), roll\_no(예: 07)도 저장 |
-| `photos` (시간·위치) | taken\_at\_original, taken\_at\_override, tz\_offset, lat, lng, location\_override | 화면에는 override가 있으면 그걸, 없으면 original을 보여줘요 |
-| `photos` (출처) | source, source\_asset\_id, imported\_at, exif\_json, deleted\_at | source\_asset\_id로 같은 사진을 두 번 가져오지 않아요. deleted\_at은 30일 휴지통 |
-| `memos` | id, target\_kind, target\_id, body, updated\_at | target\_kind: photo 또는 day(날짜). 캘린더 일기와 사진 메모를 한 테이블에 |
-| `links` | id, photo\_id, url, label, app | app은 stockroll처럼 알아볼 수 있는 내 앱이면 채워져요 |
-| `tags` / `photo_tags` | tag\_id, kind, name, photo\_id | kind: person, pet(인물 탭), topic, occasion, mood. status: fixed 또는 temporary(임시 태그) |
-| `faces` | id, photo\_id, tag\_id, bbox, embedding | 얼굴 위치와 벡터. 이름을 붙이면 tag\_id가 채워져요 |
-| `similar_groups` / `similar_members` | group\_id, photo\_id, distance, keep | 비슷한 사진 묶음 |
-| `dismissed_suggestions` | kind, target\_id, dismissed\_at | 정리 화면에서 "다시 추천 안 함"을 누른 사진·영상·묶음 |
-| `export_presets` | name, quality, max\_edge, packaging, write\_dates, strip\_gps | 자주 쓰는 내보내기 설정 저장 |
+`비워도 되는 컬럼`에 없는 컬럼은 모두 필수예요.
+
+| 테이블 | 핵심 컬럼 | 비워도 되는 컬럼 | 메모 |
+| --- | --- | --- | --- |
+| `folders` | id, parent\_id, name, sort\_order, cover\_photo\_id, offline\_pinned | parent\_id, cover\_photo\_id | parent\_id로 폴더 안에 폴더. 깊이 제한 없음. parent\_id가 비어 있으면 맨 위 폴더. offline\_pinned는 true/false |
+| `photos` | id, folder\_id, sha256, r2\_key, thumb\_sm\_key, thumb\_lg\_key, mime, bytes, width, height, duration\_ms, kind, favorite | duration\_ms, film\_stock, roll\_no | kind: photo, video, live, screenshot, screen\_recording, film\_scan. 필름이면 film\_stock(예: Portra 400), roll\_no(예: 07)도 저장. bytes는 바이트, duration\_ms는 밀리초, favorite은 true/false |
+| `photos` (시간·위치) | taken\_at\_original, taken\_at\_override, tz\_offset, lat, lng, location\_override, place\_name | taken\_at\_override, lat, lng, location\_override, place\_name | 화면에는 override가 있으면 그걸, 없으면 original을 보여줘요. 시각은 다른 테이블까지 모두 UTC ISO 8601(`2026-10-02T14:30:00Z`)이에요. tz\_offset은 찍은 곳의 UTC 기준 시차이고 분 단위예요(한국 540). location\_override는 `{lat,lng}`예요. place\_name은 화면에 보여주는 위치의 짧은 이름이고(`애월`), 위치가 없거나 이름을 아직 찾지 못했으면 비어 있어요. 지도에 나오는 `애월읍 · 제주` 같은 긴 이름은 #19에서 정해요 |
+| `photos` (출처) | source, source\_asset\_id, file\_name, imported\_at, exif\_json, deleted\_at | source\_asset\_id, exif\_json, deleted\_at | source: photo\_library, film\_scan. file\_name은 원본을 가져올 때의 이름이에요(`roll07_14.jpg`). 저장 키로 쓰지 않고 같은 이름이 있을 수 있어요. exif\_json은 원문 문자열이에요. source\_asset\_id로 같은 사진을 두 번 가져오지 않아요. deleted\_at은 30일 휴지통 |
+| `memos` | id, target\_kind, target\_id, body, updated\_at | 없음 | target\_kind: photo 또는 day(날짜). target\_id는 photo면 사진 id, day면 `2026-10-02` 형식의 날짜. 캘린더 일기와 사진 메모를 한 테이블에 |
+| `links` | id, photo\_id, url, label, app | label, app | app은 stockroll처럼 알아볼 수 있는 내 앱이면 채워져요 |
+| `tags` / `photo_tags` | tag\_id, kind, name, photo\_id | 없음 | kind: person, pet(인물 탭), topic, occasion, mood. status: fixed 또는 temporary(임시 태그) |
+| `faces` | id, photo\_id, tag\_id, bbox, embedding | tag\_id | 얼굴 위치와 벡터. 이름을 붙이면 tag\_id가 채워져요 |
+| `similar_groups` / `similar_members` | id, stacked, cover\_photo\_id / group\_id, photo\_id, distance, keep | 없음 | 비슷한 사진 묶음. stacked와 keep은 true/false |
+| `dismissed_suggestions` | kind, target\_id, dismissed\_at | 없음 | 정리 화면에서 "다시 추천 안 함"을 누른 사진·영상·묶음 |
+| `export_presets` | name, quality, max\_edge, packaging, write\_dates, strip\_gps | #7에서 정해요 | 자주 쓰는 내보내기 설정 저장 |
 
 ## 기능 명세
 

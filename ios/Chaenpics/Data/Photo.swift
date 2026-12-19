@@ -1,0 +1,76 @@
+import Foundation
+
+/// `docs/PLAN.md` 데이터 모델의 `photos` 한 줄.
+struct Photo: Identifiable, Hashable, Sendable, Codable {
+    enum Kind: String, Sendable, Codable {
+        case photo, video, live, screenshot
+        case screenRecording = "screen_recording"
+        case filmScan = "film_scan"
+    }
+
+    enum Source: String, Sendable, Codable {
+        case photoLibrary = "photo_library"
+        case filmScan = "film_scan"
+    }
+
+    let id: String
+    let folderId: String
+
+    let sha256: String
+    let r2Key: String
+    let thumbSmKey: String
+    let thumbLgKey: String
+    let mime: String
+    let bytes: Int
+    let width: Int
+    let height: Int
+    let durationMs: Int?
+    let kind: Kind
+    let favorite: Bool
+    let filmStock: String?
+    /// "07"처럼 앞의 0까지 보여주는 이름이라 숫자가 아니다.
+    let rollNo: String?
+
+    let takenAtOriginal: Date
+    let takenAtOverride: Date?
+    /// 찍은 곳의 UTC 기준 시차(분). 날짜는 `localDay(of:)`로 계산한다.
+    let tzOffset: Int
+    let lat: Double?
+    let lng: Double?
+    let locationOverride: Coordinate?
+    /// `location`의 짧은 이름. "애월"처럼 날짜 옆에 붙는다. 위치가 있어도 이름을 아직 찾지 못했으면 nil이다.
+    let placeName: String?
+
+    let source: Source
+    let sourceAssetId: String?
+    /// 원본을 가져올 때의 이름. 저장 키는 내용 해시라 여기에만 남고, 서로 같을 수 있다.
+    let fileName: String
+    let importedAt: Date
+    /// EXIF 원문. 고치거나 걸러내지 않고 문자열 그대로 둔다.
+    let exifJson: String?
+    var deletedAt: Date?
+}
+
+struct Coordinate: Hashable, Sendable, Codable {
+    let lat: Double
+    let lng: Double
+}
+
+extension Photo {
+    /// 화면에 보여줄 찍은 시각. 바꾼 값이 있으면 그 값이 먼저다.
+    var takenAt: Date { takenAtOverride ?? takenAtOriginal }
+
+    /// 화면에 보여줄 위치. 바꾼 값이 있으면 그 값이 먼저다.
+    var location: Coordinate? {
+        if let locationOverride { return locationOverride }
+        guard let lat, let lng else { return nil }
+        return Coordinate(lat: lat, lng: lng)
+    }
+
+    /// 찍은 곳 기준의 날짜. "2026-10-02" 형식이라 날짜 메모의 `targetId`와 바로 비교된다.
+    /// 기기 시간대로 계산하면 다른 나라에서 열었을 때 찍은 날이 바뀐다.
+    func localDay(of date: Date) -> String {
+        date.addingTimeInterval(TimeInterval(tzOffset * 60))
+            .formatted(Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day())
+    }
+}
