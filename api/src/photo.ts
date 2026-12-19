@@ -61,6 +61,7 @@ export const newPhoto = fileIdentity
 export type PhotoRow = {
   id: string;
   sha256: string;
+  r2_key: string;
   favorite: 0 | 1;
   location_override: string | null;
   deleted_at: string | null;

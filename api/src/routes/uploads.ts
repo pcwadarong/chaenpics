@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { fileIdentity, toPhoto, type PhotoRow } from "../photo.ts";
 import type { AppEnv } from "../env.ts";
-import { signUpload, storageKeys } from "../storage.ts";
+import { findStorageKeys, signUpload } from "../storage.ts";
 import { parseBody } from "../validate.ts";
 
 export const uploads = new Hono<AppEnv>()
@@ -11,11 +11,10 @@ export const uploads = new Hono<AppEnv>()
    */
   .post("/", async (c) => {
     const { sha256, file_name } = await parseBody(c.req.raw, fileIdentity);
-    const keys = storageKeys(sha256, file_name);
-
     const existing = await c.env.DB.prepare("SELECT * FROM photos WHERE sha256 = ?").bind(sha256).first<PhotoRow>();
     if (existing !== null) return c.json({ status: "exists", photo: toPhoto(existing) });
 
+    const keys = await findStorageKeys(c.env.BUCKET, sha256, file_name);
     const uploadFor = async (key: string, checksum?: string) =>
       (await c.env.BUCKET.head(key)) === null ? signUpload(c.env, c.req.url, key, checksum) : null;
     const [original, thumb_sm, thumb_lg] = await Promise.all([

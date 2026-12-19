@@ -95,11 +95,21 @@ describe("POST /uploads", () => {
     });
   });
 
-  it("같은 내용이 .JPG와 .jpeg로 왔을 때, 원본은 한 벌이어야 한다", async () => {
-    await put((await issue("a.JPG")).body.uploads.original, content);
+  it.each([
+    ["a.HEIC", "b.heif"],
+    ["a.jfif", "b.jpg"],
+    ["a.mov", "b.mp4"],
+  ])("%s로 올린 내용이 %s로 또 왔을 때, 원본은 한 벌이고 그 원본으로 기록해야 한다", async (first, second) => {
+    const { original, thumb_sm, thumb_lg } = (await issue(first)).body.uploads;
+    await put(original, content);
+    await put(thumb_sm, "sm");
+    await put(thumb_lg, "lg");
 
-    expect((await issue("b.jpeg")).body.uploads.original).toBeNull();
-    expect((await (await server.env()).BUCKET.list({ prefix: "originals/" })).objects).toHaveLength(1);
+    expect((await issue(second)).body.uploads).toEqual({ original: null, thumb_sm: null, thumb_lg: null });
+    const { status, body } = await server.request("POST", "/photos", { ...newPhoto, file_name: second });
+    expect([status, body.file_name]).toEqual([201, second]);
+    const { objects } = await (await server.env()).BUCKET.list({ prefix: "originals/" });
+    expect(objects.map(({ key }) => key)).toEqual([body.r2_key]);
   });
 
   it("이미 기록된 사진일 때, 주소 대신 그 사진을 주고 휴지통에 있는 것도 알 수 있어야 한다", async () => {
@@ -169,50 +179,78 @@ describe("POST /photos", () => {
     expect((await server.request("GET", "/folders/folder-inbox/photos")).body).toHaveLength(10);
   });
 
+  /** R2의 응답만 바꿔 서버 코드를 직접 부른다. */
+  async function recordWith(bucket: (real: R2Bucket) => Json, overrides: Json = {}) {
+    const { DB, BUCKET } = await server.env();
+    const request = new Request("http://localhost/photos", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...newPhoto, ...overrides }),
+    });
+    const real = { list: (options: R2ListOptions) => BUCKET.list(options), head: (key: string) => BUCKET.head(key) };
+    const response = await app.fetch(request, { DB, BUCKET: { ...real, ...bucket(BUCKET) } });
+    return { status: response.status, body: (await response.json()) as Json };
+  }
+
   it("두 기록 요청이 모두 새 사진으로 본 뒤 하나가 먼저 들어갔을 때, 나중 요청도 그 사진을 주어야 한다", async () => {
     await uploadAll();
-    const env = await server.env();
-    let first: Json | undefined;
-    const BUCKET = {
+    let first: ReturnType<typeof record> | undefined;
+    const second = await recordWith((real) => ({
       head: async (key: string) => {
-        first ??= record();
-        await first;
-        return env.BUCKET.head(key);
+        await (first ??= record());
+        return real.head(key);
       },
-    };
-    const request = new Request("http://localhost/photos", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(newPhoto),
-    });
-    const response = await app.fetch(request, { ...env, DB: env.DB, BUCKET });
+    }));
 
-    expect(response.status).toBe(200);
-    expect(((await response.json()) as Json).id).toBe((await first!).body.id);
+    expect(second).toStrictEqual({ status: 200, body: (await first!).body });
   });
 
-  it("올라간 원본이 폰의 원본과 크기나 내용이 다를 때, 기록하지 않아야 한다", async () => {
+  it("다른 요청이 먼저 들어간 뒤 원본이 없어졌을 때, 이미 있는 사진이라고 성공으로 답하지 않아야 한다", async () => {
     await uploadAll();
-    const mismatch = { status: 409, body: { error: "original_mismatch", stored_bytes: bytes, stored_md5: md5 } };
+    let heads = 0;
+    const second = await recordWith((real) => ({
+      head: async (key: string) => {
+        // 새 사진으로 보고 하는 확인(파일 3개와 원본 비교)까지만 원본이 있다.
+        if (++heads === 4) await record();
+        return heads > 4 ? null : real.head(key);
+      },
+    }));
 
-    expect(await record({ bytes: bytes + 1 })).toEqual(mismatch);
-    expect(await record({ md5: "0".repeat(32) })).toEqual(mismatch);
-    expect((await server.request("GET", "/folders/folder-inbox/photos")).body).toHaveLength(10);
+    expect(heads).toBe(5);
+    expect(second).toEqual({ status: 409, body: { error: "upload_incomplete", missing: ["original"] } });
   });
 
-  it("R2에 원본의 md5가 없을 때, 확인할 수 없으므로 기록하지 않아야 한다", async () => {
-    await uploadAll();
-    const env = await server.env();
-    const BUCKET = { head: async () => ({ size: bytes, checksums: {} }) };
-    const request = new Request("http://localhost/photos", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(newPhoto),
-    });
-    const response = await app.fetch(request, { DB: env.DB, BUCKET });
+  it.each([{ bytes: 999 }, { md5: "0".repeat(32) }, { bytes: 999, md5: "0".repeat(32) }])(
+    "올라간 원본이 폰의 원본과 다를 때(%o), 새 사진이든 이미 기록된 사진이든 성공으로 답하지 않아야 한다",
+    async (overrides) => {
+      await uploadAll();
+      const mismatch = { status: 409, body: { error: "original_mismatch", stored_bytes: bytes, stored_md5: md5 } };
 
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({ error: "original_mismatch", stored_bytes: bytes, stored_md5: null });
+      expect(await record(overrides)).toEqual(mismatch);
+      expect((await server.request("GET", "/folders/folder-inbox/photos")).body).toHaveLength(10);
+      expect((await record()).status).toBe(201);
+      expect(await record(overrides)).toEqual(mismatch);
+    },
+  );
+
+  it("이미 기록된 사진인데 R2에 원본이 없을 때, 값이 맞아도 성공으로 답하지 않아야 한다", async () => {
+    await uploadAll();
+    await record();
+
+    expect(await recordWith(() => ({ head: async () => null }))).toEqual({
+      status: 409,
+      body: { error: "upload_incomplete", missing: ["original"] },
+    });
+  });
+
+  it("R2에 원본의 md5가 없을 때, 확인할 수 없으므로 새 사진이든 이미 기록된 사진이든 성공으로 답하지 않아야 한다", async () => {
+    await uploadAll();
+    const withoutMd5 = () => ({ head: async () => ({ size: bytes, checksums: {} }) });
+    const mismatch = { status: 409, body: { error: "original_mismatch", stored_bytes: bytes, stored_md5: null } };
+
+    expect(await recordWith(withoutMd5)).toEqual(mismatch);
+    await record();
+    expect(await recordWith(withoutMd5)).toEqual(mismatch);
   });
 
   it("필수 값이 없거나 앱이 모르는 종류일 때, 400으로 거절해야 한다", async () => {

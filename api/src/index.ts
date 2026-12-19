@@ -11,8 +11,8 @@ import { parseBody } from "./validate.ts";
 
 const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
 
-/** 본문의 값을 D1에 문자열 하나로 넘긴다. D1의 문자열 제한은 2,000,000바이트다. */
-const MAX_BODY_BYTES = 1_000_000;
+/** 본문의 값을 D1에 문자열 하나로 넘긴다. 서버가 더하는 값까지 D1의 문자열 제한(2,000,000바이트)에 들어가야 한다. */
+const MAX_BODY_BYTES = 1_900_000;
 
 const undoBody = z.strictObject({ confirmed_count: z.int().optional() });
 

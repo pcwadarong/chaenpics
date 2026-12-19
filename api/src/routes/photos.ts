@@ -4,16 +4,13 @@ import { changePhotos } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { assertFoldersExist, findPhotos, newPhoto, photoEdits, toColumns, toPhoto, type PhotoRow } from "../photo.ts";
-import { storageKeys } from "../storage.ts";
+import { assertOriginalStored, findStorageKeys } from "../storage.ts";
 import { nowUtc, parseBody } from "../validate.ts";
 
-/** 목록을 D1에 문자열 하나로 넘긴다. 사진마다 붙는 값까지 더해도 D1의 문자열 제한(2,000,000바이트)보다 작다. */
-const MAX_PHOTOS = 10_000;
+/** 모든 장의 값을 한꺼번에 바꿔도 본문 한도(index.ts)에 먼저 걸리지 않는 장 수. 한 장에 380바이트까지 쓸 수 있다. */
+const MAX_PHOTOS = 5_000;
 
 const unique = (ids: string[]) => new Set(ids).size === ids.length;
-
-const toHex = (buffer: ArrayBuffer) =>
-  Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 const editBody = z.strictObject({
   photos: z
@@ -40,30 +37,31 @@ export const photos = new Hono<AppEnv>()
     const [row] = await findPhotos(c.env.DB, [c.req.param("id")]);
     return c.json(toPhoto(row!));
   })
-  /** 업로드가 끝난 사진을 기록한다. 같은 내용이 이미 있으면 새로 만들지 않고 있던 사진을 준다. */
+  /**
+   * 업로드가 끝난 사진을 기록한다. 같은 내용이 이미 있으면 새로 만들지 않고 있던 사진을 준다.
+   * 어느 쪽이든 R2의 원본이 폰의 원본과 같을 때만 성공이다.
+   */
   .post("/", async (c) => {
     const { md5, ...body } = await parseBody(c.req.raw, newPhoto);
     await assertFoldersExist(c.env.DB, [body.folder_id]);
 
-    const findExisting = () =>
-      c.env.DB.prepare("SELECT * FROM photos WHERE sha256 = ?").bind(body.sha256).first<PhotoRow>();
+    const phone = { bytes: body.bytes, md5 };
+    const findExisting = async () => {
+      const row = await c.env.DB.prepare("SELECT * FROM photos WHERE sha256 = ?").bind(body.sha256).first<PhotoRow>();
+      if (row !== null) await assertOriginalStored(c.env.BUCKET, row.r2_key, phone);
+      return row;
+    };
     const existing = await findExisting();
     if (existing !== null) return c.json(toPhoto(existing));
 
-    // 파일이 없는데 기록하면 앱이 올라간 줄 알고 사진 앱에서 원본을 지울 수 있다.
-    const keys = storageKeys(body.sha256, body.file_name);
-    const objects = await Promise.all(
-      Object.entries(keys).map(async ([name, key]) => ({ name, object: await c.env.BUCKET.head(key) })),
-    );
-    const missing = objects.filter(({ object }) => object === null).map(({ name }) => name);
+    const keys = await findStorageKeys(c.env.BUCKET, body.sha256, body.file_name);
+    const missing = (
+      await Promise.all(
+        Object.entries(keys).map(async ([name, key]) => ((await c.env.BUCKET.head(key)) === null ? [name] : [])),
+      )
+    ).flat();
     if (missing.length > 0) throw new ApiError(409, "upload_incomplete", { missing });
-    // 앱은 이 응답을 믿고 폰의 원본을 지울 수 있다. 크기만 같은 깨진 파일을 성공으로 답하지 않는다.
-    // 서명된 주소로 올린 파일에는 checksums.sha256이 남지 않아, R2가 늘 남기는 md5로 비교한다.
-    const original = objects.find(({ name }) => name === "original")!.object!;
-    const storedMd5 = original.checksums.md5 === undefined ? null : toHex(original.checksums.md5);
-    if (original.size !== body.bytes || storedMd5 !== md5) {
-      throw new ApiError(409, "original_mismatch", { stored_bytes: original.size, stored_md5: storedMd5 });
-    }
+    await assertOriginalStored(c.env.BUCKET, keys.original, phone);
 
     const columns = toColumns({
       id: crypto.randomUUID(),

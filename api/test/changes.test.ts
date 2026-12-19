@@ -148,24 +148,41 @@ describe("요청 본문", () => {
   );
 
   it("본문이나 목록이 한도를 넘었을 때, 실행하지 않고 거절해야 한다", async () => {
-    const photo_ids = Array.from({ length: 10_001 }, (_, i) => `p${i}`);
-    expect((await server.request("POST", "/photos/trash", { photo_ids, confirmed_count: 10_001 })).status).toBe(400);
-    expect((await server.request("POST", "/photos/trash", { photo_ids: ["a".repeat(1_000_000)] })).status).toBe(413);
+    const photo_ids = Array.from({ length: 5_001 }, (_, i) => `p${i}`);
+    expect((await server.request("POST", "/photos/trash", { photo_ids, confirmed_count: 5_001 })).status).toBe(400);
+    expect((await server.request("POST", "/photos/trash", { photo_ids: ["a".repeat(1_900_000)] })).status).toBe(413);
   });
 
-  it("한도에 가까운 10,000장을 휴지통에 넣었을 때, D1의 문자열 제한에 걸리지 않아야 한다", async () => {
-    const photo_ids = Array.from({ length: 10_000 }, () => crypto.randomUUID());
+  it("한도인 5,000장의 모든 값을 바꾸고 되돌리고 휴지통에 넣었을 때, 본문과 D1의 제한에 걸리지 않아야 한다", async () => {
+    const photo_ids = Array.from({ length: 5_000 }, () => crypto.randomUUID());
+    const folder_id = crypto.randomUUID();
     const { DB } = await server.env();
-    await DB.prepare(
-      `INSERT INTO photos (id, folder_id, sha256, r2_key, thumb_sm_key, thumb_lg_key, mime, bytes, width, height, kind,
-         favorite, taken_at_original, tz_offset, source, file_name, imported_at)
-       SELECT j.value, 'folder-archive', j.value, j.value, '', '', mime, bytes, width, height, kind,
-         favorite, taken_at_original, tz_offset, source, file_name, imported_at
-       FROM json_each(?) j, photos p WHERE p.id = 'photo-01'`,
-    ).bind(JSON.stringify(photo_ids)).run();
+    await DB.batch([
+      DB.prepare("INSERT INTO folders (id, name, sort_order, offline_pinned) VALUES (?, '새 폴더', 9, 0)").bind(folder_id),
+      DB.prepare(
+        `INSERT INTO photos (id, folder_id, sha256, r2_key, thumb_sm_key, thumb_lg_key, mime, bytes, width, height, kind,
+           favorite, taken_at_original, tz_offset, source, file_name, imported_at)
+         SELECT j.value, 'folder-archive', j.value, j.value, '', '', mime, bytes, width, height, kind,
+           favorite, taken_at_original, tz_offset, source, file_name, imported_at
+         FROM json_each(?) j, photos p WHERE p.id = 'photo-01'`,
+      ).bind(JSON.stringify(photo_ids)),
+    ]);
+    const set = {
+      folder_id,
+      favorite: true,
+      film_stock: "Kodak Portra 400",
+      roll_no: "07",
+      taken_at_override: "2026-10-01T15:30:00Z",
+      location_override: { lat: 33.4631234, lng: 126.3091234 },
+      place_name: "서귀포시 성산읍",
+    };
 
-    const { status, body } = await server.request("POST", "/photos/trash", { photo_ids, confirmed_count: 10_000 });
-    expect([status, body.changed_count]).toEqual([200, 10_000]);
+    const edited = await edit(photo_ids.map((id) => ({ id, set })), 5_000);
+    expect([edited.status, edited.body.changed_count]).toEqual([200, 5_000]);
+    const undone = await server.request("POST", `/changes/${edited.body.change_id}/undo`, { confirmed_count: 5_000 });
+    expect([undone.status, undone.body.changed_count]).toEqual([200, 5_000]);
+    const trashed = await server.request("POST", "/photos/trash", { photo_ids, confirmed_count: 5_000 });
+    expect([trashed.status, trashed.body.changed_count]).toEqual([200, 5_000]);
   });
 });
 
