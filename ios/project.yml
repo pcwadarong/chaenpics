@@ -1,0 +1,66 @@
+name: Chaenpics
+options:
+  bundleIdPrefix: com.pcwadarong
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: ko
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+
+targets:
+  Chaenpics:
+    type: application
+    platform: iOS
+    sources: Chaenpics
+    # Info.plist는 여기 값으로 매번 새로 만들어진다. 파일을 직접 고치면 사라진다.
+    info:
+      path: Chaenpics/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: ko
+        CFBundleDisplayName: Chaenpics
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # 종이 바탕 하나로만 디자인했다. 빼면 다크 모드에서 상태 막대 글자가 바탕에 묻힌다.
+        UIUserInterfaceStyle: Light
+        UIAppFonts: [Neujot-Bold.ttf, Orbit-Regular.ttf]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pcwadarong.chaenpics
+        TARGETED_DEVICE_FAMILY: "1"
+        # 아이콘과 강조색 에셋이 아직 없다. 강조색은 Theme.Colors.accent 하나로 정한다.
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
+
+  ChaenpicsTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: ChaenpicsTests
+    dependencies:
+      - target: Chaenpics
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+  ChaenpicsUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: ChaenpicsUITests
+    dependencies:
+      - target: Chaenpics
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  Chaenpics:
+    build:
+      targets:
+        Chaenpics: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets: [ChaenpicsTests, ChaenpicsUITests]
