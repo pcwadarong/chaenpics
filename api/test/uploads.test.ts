@@ -1,0 +1,173 @@
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { library } from "../seed/library.ts";
+import { useServer, type Json } from "./server.ts";
+
+const server = useServer();
+
+const content = "단색 목데이터 원본";
+const sha256 = createHash("sha256").update(content).digest("hex");
+const bytes = Buffer.byteLength(content);
+
+const issue = (file_name = "IMG_0001.HEIC") => server.request("POST", "/uploads", { sha256, file_name });
+
+/** 앱처럼 서버가 준 주소로 R2에 직접 올린다. */
+const put = async ({ method, url, headers }: Json, body: string) =>
+  (await fetch(url, { method, headers, body })).status;
+
+async function uploadAll() {
+  const { original, thumb_sm, thumb_lg } = (await issue()).body.uploads;
+  expect([await put(original, content), await put(thumb_sm, "sm"), await put(thumb_lg, "lg")]).toEqual([200, 200, 200]);
+}
+
+const newPhoto = {
+  folder_id: "folder-inbox",
+  sha256,
+  mime: "image/heic",
+  bytes,
+  width: 4032,
+  height: 3024,
+  duration_ms: null,
+  kind: "photo",
+  favorite: false,
+  film_stock: null,
+  roll_no: null,
+  taken_at_original: "2026-12-19T15:30:00Z",
+  taken_at_override: null,
+  tz_offset: 540,
+  lat: 37.5663,
+  lng: 126.9779,
+  location_override: null,
+  place_name: null,
+  source: "photo_library",
+  source_asset_id: "asset-new",
+  file_name: "IMG_0001.HEIC",
+  exif_json: '{"Make": "Apple"}',
+};
+
+describe("POST /uploads", () => {
+  it("받은 주소로 올렸을 때, 파일은 내용 해시로 정한 키에 받은 바이트 그대로 있어야 한다", async () => {
+    await uploadAll();
+
+    const { BUCKET } = await server.env();
+    const stored = await BUCKET.get(`originals/${sha256}.heic`);
+    expect(await stored!.text()).toBe(content);
+    expect(await BUCKET.head(`thumbs/sm/${sha256}.jpg`)).not.toBeNull();
+    expect(await BUCKET.head(`thumbs/lg/${sha256}.jpg`)).not.toBeNull();
+  });
+
+  it("같은 주소로 두 번 올렸을 때, 두 번째는 거절되고 처음 파일이 그대로여야 한다", async () => {
+    const { original, thumb_sm } = (await issue()).body.uploads;
+    await put(original, content);
+    await put(thumb_sm, "처음");
+
+    const { BUCKET } = await server.env();
+    const first = await BUCKET.head(`originals/${sha256}.heic`);
+    expect(await put(original, content)).toBe(412);
+    expect(await put(thumb_sm, "다른 내용")).toBe(412);
+    expect((await BUCKET.head(`originals/${sha256}.heic`))!.version).toBe(first!.version);
+    expect(await (await BUCKET.get(`thumbs/sm/${sha256}.jpg`))!.text()).toBe("처음");
+  });
+
+  it("덮어쓰기를 막는 헤더를 뺐을 때, 파일이 있든 없든 올릴 수 없어야 한다", async () => {
+    const { original } = (await issue()).body.uploads;
+    const { "if-none-match": _, ...headers } = original.headers;
+
+    expect(await put({ ...original, headers }, content)).toBe(403);
+  });
+
+  it("해시와 다른 내용을 올렸을 때, 파일은 저장되지 않아야 한다", async () => {
+    const { original } = (await issue()).body.uploads;
+
+    expect(await put(original, "깨진 파일")).toBe(400);
+    expect(await (await server.env()).BUCKET.head(`originals/${sha256}.heic`)).toBeNull();
+  });
+
+  it("올리다 멈췄을 때, 아직 없는 파일의 주소만 다시 주어야 한다", async () => {
+    await put((await issue()).body.uploads.original, content);
+
+    expect((await issue()).body).toEqual({
+      status: "upload",
+      uploads: { original: null, thumb_sm: expect.any(Object), thumb_lg: expect.any(Object) },
+    });
+  });
+
+  it("이미 기록된 사진일 때, 주소 대신 그 사진을 주고 휴지통에 있는 것도 알 수 있어야 한다", async () => {
+    const existing = library.photos![0]!;
+    const body = { sha256: existing.sha256, file_name: "다른 이름.heic" };
+    expect((await server.request("POST", "/uploads", body)).body).toStrictEqual({ status: "exists", photo: existing });
+
+    await server.request("POST", "/photos/trash", { photo_ids: [existing.id] });
+    expect((await server.request("POST", "/uploads", body)).body.photo.deleted_at).not.toBeNull();
+  });
+
+  it.each([
+    { sha256: "../originals/x", file_name: "a.heic" },
+    { sha256: sha256.toUpperCase(), file_name: "a.heic" },
+    { sha256, file_name: "확장자없음" },
+    { sha256, file_name: "a.he/ic" },
+  ])("키로 쓸 수 없는 값 %o일 때, 400으로 거절해야 한다", async (body) => {
+    expect((await server.request("POST", "/uploads", body)).status).toBe(400);
+  });
+});
+
+describe("POST /photos", () => {
+  const record = (overrides: Json = {}) => server.request("POST", "/photos", { ...newPhoto, ...overrides });
+
+  it("업로드를 마치고 기록했을 때, 사진은 폴더에 나오고 필수 값이 모두 채워져야 한다", async () => {
+    await uploadAll();
+    const { status, body } = await record();
+
+    expect(status).toBe(201);
+    expect(body).toStrictEqual({
+      ...newPhoto,
+      id: expect.any(String),
+      r2_key: `originals/${sha256}.heic`,
+      thumb_sm_key: `thumbs/sm/${sha256}.jpg`,
+      thumb_lg_key: `thumbs/lg/${sha256}.jpg`,
+      imported_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
+      deleted_at: null,
+    });
+    expect((await server.request("GET", "/folders/folder-inbox/photos")).body).toContainEqual(body);
+  });
+
+  it("같은 사진을 두 번 기록했을 때, 새로 만들지 않고 처음 사진을 주어야 한다", async () => {
+    await uploadAll();
+    const first = await record();
+    const second = await record({ folder_id: "folder-keep" });
+
+    expect(second).toStrictEqual({ status: 200, body: first.body });
+    expect((await server.request("GET", "/folders/folder-keep/photos")).body).toHaveLength(6);
+  });
+
+  it("같은 사진을 동시에 기록했을 때도, 사진은 한 장이어야 한다", async () => {
+    await uploadAll();
+    const responses = await Promise.all(Array.from({ length: 5 }, () => record()));
+
+    expect(new Set(responses.map(({ body }) => body.id)).size).toBe(1);
+    expect(responses.filter(({ status }) => status === 201)).toHaveLength(1);
+  });
+
+  it("파일이 다 올라가지 않았을 때, 기록하지 않고 빠진 파일을 알려야 한다", async () => {
+    await put((await issue()).body.uploads.original, content);
+
+    expect(await record()).toEqual({
+      status: 409,
+      body: { error: "upload_incomplete", missing: ["thumb_sm", "thumb_lg"] },
+    });
+    expect((await server.request("GET", "/folders/folder-inbox/photos")).body).toHaveLength(10);
+  });
+
+  it("올라간 파일과 크기가 다를 때, 기록하지 않아야 한다", async () => {
+    await uploadAll();
+
+    expect((await record({ bytes: bytes + 1 })).body).toEqual({ error: "bytes_mismatch", stored_bytes: bytes });
+  });
+
+  it("필수 값이 없거나 앱이 모르는 종류일 때, 400으로 거절해야 한다", async () => {
+    for (const overrides of [{ mime: null }, { file_name: undefined }, { kind: "raw" }, { lat: null }]) {
+      expect((await record(overrides)).status, JSON.stringify(overrides)).toBe(400);
+    }
+    expect((await record({ folder_id: "folder-none" })).status).toBe(404);
+  });
+});

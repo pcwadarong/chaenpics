@@ -1,0 +1,100 @@
+import { z } from "zod";
+import { ApiError } from "./errors.ts";
+import { utcTime } from "./validate.ts";
+
+const coordinate = z.strictObject({
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+});
+
+/** 파일에서 온 값은 여기에 없다. 날짜와 위치는 `*_override`에만 쓰고 원래 값을 남긴다(AGENTS.md 0-4). */
+export const photoEdits = z.strictObject({
+  folder_id: z.string().min(1).optional(),
+  favorite: z.boolean().optional(),
+  film_stock: z.string().min(1).nullable().optional(),
+  roll_no: z.string().min(1).nullable().optional(),
+  taken_at_override: utcTime.nullable().optional(),
+  location_override: coordinate.nullable().optional(),
+  place_name: z.string().min(1).nullable().optional(),
+});
+
+/** 저장 키를 정하는 두 값. */
+export const fileIdentity = z.strictObject({
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  file_name: z.string().min(1),
+});
+
+/** 앱이 업로드를 마친 뒤 보내는 값. 저장 키, 가져온 시각, 휴지통 여부는 서버가 정한다. */
+export const newPhoto = fileIdentity
+  .extend({
+    folder_id: z.string().min(1),
+    mime: z.string().min(1),
+    bytes: z.int().positive(),
+    width: z.int().positive(),
+    height: z.int().positive(),
+    duration_ms: z.int().nonnegative().nullable(),
+    kind: z.enum(["photo", "video", "live", "screenshot", "screen_recording", "film_scan"]),
+    favorite: z.boolean(),
+    film_stock: z.string().min(1).nullable(),
+    roll_no: z.string().min(1).nullable(),
+    taken_at_original: utcTime,
+    taken_at_override: utcTime.nullable(),
+    tz_offset: z.int().min(-12 * 60).max(14 * 60),
+    lat: z.number().min(-90).max(90).nullable(),
+    lng: z.number().min(-180).max(180).nullable(),
+    location_override: coordinate.nullable(),
+    place_name: z.string().min(1).nullable(),
+    source: z.enum(["photo_library", "film_scan"]),
+    source_asset_id: z.string().min(1).nullable(),
+    exif_json: z.string().nullable(),
+  })
+  .refine(({ lat, lng }) => (lat === null) === (lng === null), "lat과 lng는 함께 있거나 함께 없어야 한다");
+
+export type PhotoRow = {
+  id: string;
+  sha256: string;
+  favorite: 0 | 1;
+  location_override: string | null;
+  deleted_at: string | null;
+  [column: string]: string | number | null;
+};
+
+/** D1에는 true/false와 객체가 없다. 나머지 컬럼은 저장한 값이 곧 응답이다. */
+export function toPhoto(row: PhotoRow) {
+  return {
+    ...row,
+    favorite: row.favorite === 1,
+    location_override: row.location_override === null ? null : JSON.parse(row.location_override),
+  };
+}
+
+/** `toPhoto`의 반대. */
+export function toColumns(values: Record<string, unknown>): Record<string, string | number | null> {
+  return Object.fromEntries(
+    Object.entries(values).map(([column, value]) => {
+      if (typeof value === "boolean") return [column, value ? 1 : 0];
+      if (typeof value === "object" && value !== null) return [column, JSON.stringify(value)];
+      return [column, value as string | number | null];
+    }),
+  );
+}
+
+export async function assertFoldersExist(db: D1Database, folderIds: string[]): Promise<void> {
+  const { results } = await db
+    .prepare("SELECT value AS id FROM json_each(?) WHERE value NOT IN (SELECT id FROM folders)")
+    .bind(JSON.stringify([...new Set(folderIds)]))
+    .all<{ id: string }>();
+  if (results.length > 0) throw new ApiError(404, "folder_not_found", { folder_ids: results.map(({ id }) => id) });
+}
+
+/** 요청한 순서대로 준다. 하나라도 없으면 무엇이 없는지 알린다. 휴지통에 있는 사진도 준다. */
+export async function findPhotos(db: D1Database, ids: string[]): Promise<PhotoRow[]> {
+  const { results } = await db
+    .prepare("SELECT * FROM photos WHERE id IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(ids))
+    .all<PhotoRow>();
+  const byId = new Map(results.map((row) => [row.id, row]));
+  const missing = ids.filter((id) => !byId.has(id));
+  if (missing.length > 0) throw new ApiError(404, "photo_not_found", { photo_ids: missing });
+  return ids.map((id) => byId.get(id)!);
+}

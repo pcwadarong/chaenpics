@@ -1,0 +1,31 @@
+import { Hono } from "hono";
+import { undoChange } from "./changes.ts";
+import type { AppEnv } from "./env.ts";
+import { ApiError } from "./errors.ts";
+import { folders } from "./routes/folders.ts";
+import { photos } from "./routes/photos.ts";
+import { uploads } from "./routes/uploads.ts";
+
+const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
+
+const app = new Hono<AppEnv>();
+
+// 로그인이 아직 없다(#18). 실수로 배포돼도 누구나 사진을 읽고 바꿀 수 없게 로컬 주소만 받는다.
+app.use(async (c, next) => {
+  if (!LOCAL_HOSTS.includes(new URL(c.req.url).hostname)) throw new ApiError(403, "local_only");
+  await next();
+});
+
+app.route("/folders", folders);
+app.route("/photos", photos);
+app.route("/uploads", uploads);
+app.post("/changes/:id/undo", async (c) => c.json(await undoChange(c.env.DB, c.req.param("id"))));
+
+app.notFound((c) => c.json({ error: "route_not_found" }, 404));
+app.onError((error, c) => {
+  if (error instanceof ApiError) return c.json({ error: error.code, ...error.detail }, error.status);
+  console.error(error);
+  return c.json({ error: "internal" }, 500);
+});
+
+export default app;
