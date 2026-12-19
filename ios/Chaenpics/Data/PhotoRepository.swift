@@ -6,6 +6,7 @@ protocol PhotoRepository: Sendable {
     func folders() async throws -> [Folder]
     /// 이 폴더에 바로 들어 있는 사진만 준다. 하위 폴더의 사진과 휴지통에 있는 사진은 뺀다.
     func photos(in folderId: Folder.ID) async throws -> [Photo]
+    /// 휴지통에 있는 사진도 준다. `thumbnail(for:size:)`도 같다.
     func photo(id: Photo.ID) async throws -> Photo
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
 }
