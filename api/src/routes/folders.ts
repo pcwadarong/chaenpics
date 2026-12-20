@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
-import { assertFoldersExist, toPhoto, type PhotoRow } from "../photo.ts";
+import { assertFoldersExist, readPhotoPage, toPhoto } from "../photo.ts";
 import { nowUtc, parseBody } from "../validate.ts";
 
 type FolderRow = { offline_pinned: 0 | 1; [column: string]: string | number | null };
@@ -62,12 +62,13 @@ export const folders = new Hono<AppEnv>()
     if (created === null) throw new ApiError(409, "folder_name_taken");
     return c.json(toFolder(created), 201);
   })
-  /** 이 폴더에 바로 든 사진만 준다. 하위 폴더와 휴지통은 뺀다. 빈 폴더는 [], 없는 폴더는 404다. */
+  /** 이 폴더에 바로 든 사진만 준다. 하위 폴더와 휴지통은 뺀다. 빈 폴더는 빈 목록, 없는 폴더는 404다. */
   .get("/:id/photos", async (c) => {
     const folderId = c.req.param("id");
     await assertFoldersExist(c.env.DB, [folderId]);
-    const { results } = await c.env.DB.prepare("SELECT * FROM photos WHERE folder_id = ? AND deleted_at IS NULL")
-      .bind(folderId)
-      .all<PhotoRow>();
-    return c.json(results.map(toPhoto));
+    const { items, next_cursor } = await readPhotoPage(c.env.DB, c.req.query("cursor"), {
+      where: "folder_id = ?2 AND deleted_at IS NULL",
+      params: [folderId],
+    });
+    return c.json({ items: items.map(toPhoto), next_cursor });
   });

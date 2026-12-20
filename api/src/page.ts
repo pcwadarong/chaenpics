@@ -1,0 +1,70 @@
+import { ApiError } from "./errors.ts";
+
+/**
+ * 한 번에 주는 행의 수의 기본값. Worker 무료 플랜은 요청 하나에 CPU를 10ms까지 준다.
+ * 사진 1,000장은 약 1MB이고 JSON을 풀고 다시 만드는 데 3ms쯤 걸린다(README "2만 장일 때").
+ */
+export const PAGE_SIZE = 1_000;
+
+/**
+ * 목록을 바꾸는 일이 생길 때마다 달라지는 값. 사진 수정, 휴지통, 복구는 `photo_changes`에 줄을 더하고,
+ * 되돌리기는 `undone_at`을 채우고, 완전히 지우기는 `purge_log`에 줄을 더한다. 세 값 모두 줄어들지 않는다.
+ * 새 사진은 넣지 않았다. 맨 뒤에 붙어서 빠지지 않고, 업로드하는 동안에도 목록을 끝까지 읽을 수 있어야 한다.
+ *
+ * 메모, 링크, 태그를 바꾸는 라우트를 만들 때는 그 변경도 여기에 드러나게 해야 한다.
+ */
+const REVISION = `SELECT
+  (SELECT ifnull(max(rowid), 0) FROM photo_changes) || '.' ||
+  (SELECT count(*) FROM photo_changes WHERE undone_at IS NOT NULL) || '.' ||
+  (SELECT ifnull(max(rowid), 0) FROM purge_log) AS revision`;
+
+export type List = {
+  /** 고정된 SQL만 넣는다. 요청에서 온 값은 `params`로 넘긴다. */
+  from: string;
+  columns?: string;
+  where?: string;
+  /** `where`의 `?2`부터 들어간다. */
+  params?: (string | number)[];
+  /** 앞 장의 마지막 행(rowid가 `?1`) 다음을 고르는 조건과 순서. 기본은 만든 순서다. */
+  after?: string;
+  orderBy?: string;
+  /** 한 행이 사진보다 훨씬 작은 목록만 늘린다. */
+  pageSize?: number;
+};
+
+export type Page<T> = { items: T[]; next_cursor: string | null };
+
+/**
+ * 몇 번째부터가 아니라 마지막으로 준 행의 다음부터 준다. 앞의 행이 없어져도 나머지가 밀리지 않는다.
+ * rowid로 이어 가는 이유는 새 행이 늘 맨 뒤에 붙기 때문이다. 무작위 id 순서면 새 사진이 이미 지나간 곳에 끼어 빠진다.
+ *
+ * 첫 장을 준 뒤에 사진이 바뀌었으면 이어서 주지 않고 409로 처음부터 다시 받게 한다.
+ * 그냥 이어 주면 이미 지나간 곳의 사진이 복구됐을 때 그 사진이 조용히 빠진다.
+ * 확인과 읽기를 한 트랜잭션에 둬서 그 사이에 바뀔 수 없다.
+ */
+export async function readPage<Row>(db: D1Database, cursor: string | undefined, list: List): Promise<Page<Row>> {
+  const { from, columns = "*", where = "TRUE", params = [], pageSize = PAGE_SIZE } = list;
+  const { after = "rowid > ?1", orderBy = "rowid" } = list;
+  const parsed = cursor === undefined ? null : /^(\d+\.\d+\.\d+)-(\d{1,15})$/.exec(cursor);
+  if (cursor !== undefined && parsed === null) throw new ApiError(400, "invalid_cursor");
+
+  // 첫 장과 나머지의 조건을 `OR`로 합치면 SQLite가 장마다 처음부터 다시 훑는다.
+  const [state, page] = await db.batch<Record<string, unknown>>([
+    db.prepare(REVISION),
+    db
+      .prepare(
+        `SELECT rowid AS page_rowid, ${columns} FROM ${from}
+         WHERE ${parsed === null ? "?1 IS NULL" : after} AND ${where} ORDER BY ${orderBy} LIMIT ${pageSize + 1}`,
+      )
+      .bind(parsed === null ? null : Number(parsed[2]), ...params),
+  ]);
+  const revision = state!.results[0]!.revision as string;
+  if (parsed !== null && parsed[1] !== revision) throw new ApiError(409, "list_changed");
+
+  const rows = page!.results.slice(0, pageSize);
+  const hasMore = page!.results.length > pageSize;
+  return {
+    items: rows.map(({ page_rowid: _, ...row }) => row as Row),
+    next_cursor: hasMore ? `${revision}-${rows.at(-1)!.page_rowid}` : null,
+  };
+}

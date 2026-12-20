@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ApiError } from "./errors.ts";
+import { readPage, type List } from "./page.ts";
 import { utcTime } from "./validate.ts";
 
 const coordinate = z.strictObject({
@@ -72,6 +73,21 @@ export type PhotoRow = {
   purge_error: string | null;
   [column: string]: string | number | null;
 };
+
+/**
+ * 목록에 넣는 컬럼. `exif_json`만 없다. 한 장에 몇 KB라 사진 정보의 대부분을 차지하는데 사진 정보 화면에서만 쓴다.
+ * 컬럼을 더하면 여기에도 넣는다. 빠뜨리면 목록을 목데이터와 비교하는 테스트가 실패한다.
+ */
+const LIST_COLUMNS = [
+  ...["id", "folder_id", "sha256", "r2_key", "thumb_sm_key", "thumb_lg_key", "mime", "bytes", "width", "height"],
+  ...["duration_ms", "kind", "favorite", "film_stock", "roll_no", "taken_at_original", "taken_at_override", "tz_offset"],
+  ...["lat", "lng", "location_override", "place_name", "source", "source_asset_id", "file_name", "imported_at"],
+  ...["deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
+].join(", ");
+
+/** 사진 목록 한 장. 목록마다 조건만 다르다. */
+export const readPhotoPage = (db: D1Database, cursor: string | undefined, list: Omit<List, "from" | "columns">) =>
+  readPage<PhotoRow>(db, cursor, { from: "photos", columns: LIST_COLUMNS, ...list });
 
 /** D1에는 true/false와 객체가 없다. 휴지통 비우기의 표시는 빼고, 나머지 컬럼은 저장한 값이 곧 응답이다. */
 export function toPhoto(row: PhotoRow) {

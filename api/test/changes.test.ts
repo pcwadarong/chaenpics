@@ -6,7 +6,7 @@ const server = useServer();
 
 const photo = async (id: string) => (await server.request("GET", `/photos/${id}`)).body;
 const idsIn = async (folderId: string) =>
-  (await server.request("GET", `/folders/${folderId}/photos`)).body.map(({ id }: Json) => id);
+  (await server.readAll(`/folders/${folderId}/photos`)).pages.flat().map(({ id }: Json) => id);
 const edit = (photos: Json[], confirmed_count?: number) =>
   server.request("PATCH", "/photos", { photos, confirmed_count });
 const move = (ids: string[], folder_id: string) =>

@@ -10,6 +10,7 @@ import {
   findPhotos,
   newPhoto,
   photoEdits,
+  readPhotoPage,
   toColumns,
   toPhoto,
   toTrashedPhoto,
@@ -52,12 +53,19 @@ const purgeBody = z.strictObject({
 });
 
 export const photos = new Hono<AppEnv>()
+  /** 모든 폴더의 사진. 휴지통 사진은 뺀다. */
+  .get("/", async (c) => {
+    const { items, next_cursor } = await readPhotoPage(c.env.DB, c.req.query("cursor"), { where: "deleted_at IS NULL" });
+    return c.json({ items: items.map(toPhoto), next_cursor });
+  })
   /** 최근에 버린 사진부터 준다. */
   .get("/trash", async (c) => {
-    const { results } = await c.env.DB.prepare(
-      "SELECT * FROM photos WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id",
-    ).all<PhotoRow>();
-    return c.json(results.map(toTrashedPhoto));
+    const { items, next_cursor } = await readPhotoPage(c.env.DB, c.req.query("cursor"), {
+      where: "deleted_at IS NOT NULL",
+      after: "(deleted_at, rowid) < (SELECT deleted_at, rowid FROM photos WHERE rowid = ?1)",
+      orderBy: "deleted_at DESC, rowid DESC",
+    });
+    return c.json({ items: items.map(toTrashedPhoto), next_cursor });
   })
   /** 휴지통에 있는 사진도 준다. */
   .get("/:id", async (c) => {

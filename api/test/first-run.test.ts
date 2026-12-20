@@ -5,7 +5,10 @@ const server = useServer({ seed: false });
 
 it("시드 없이 마이그레이션만 적용했을 때, 빈 받은 편지함이 있어 앱의 홈을 열 수 있어야 한다", async () => {
   expect(await server.request("GET", "/folders/inbox")).toEqual({ status: 200, body: { id: "folder-inbox" } });
-  expect(await server.request("GET", "/folders/folder-inbox/photos")).toEqual({ status: 200, body: [] });
+  expect(await server.request("GET", "/folders/folder-inbox/photos")).toEqual({
+    status: 200,
+    body: { items: [], next_cursor: null },
+  });
   expect((await server.request("GET", "/folders")).body).toStrictEqual([
     {
       id: "folder-inbox",

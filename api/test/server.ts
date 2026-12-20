@@ -24,16 +24,32 @@ export function useServer({ seed = true } = {}) {
   afterEach(() => harness.reset());
   afterAll(() => harness.close());
 
+  const request = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
+    const response = await harness.fetch(path, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+
   return {
     env: () => harness.getWorker<TestEnv>().getEnv(),
     fetch: harness.fetch,
-    async request(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
-      const response = await harness.fetch(path, {
-        method,
-        headers: { "content-type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      return { status: response.status, body: await response.json() };
+    request,
+    /** 나눠 주는 목록을 앱처럼 끝까지 받는다. `between`은 장과 장 사이에 실행한다. */
+    async readAll(path: string, between: (page: number) => Promise<unknown> = async () => {}) {
+      const pages: Json[][] = [];
+      let cursor: string | null = null;
+      do {
+        if (cursor !== null) await between(pages.length);
+        const query: string = cursor === null ? "" : `?${new URLSearchParams({ cursor })}`;
+        const { status, body } = await request("GET", path + query);
+        if (status !== 200) return { status, error: body.error, pages };
+        pages.push(body.items);
+        cursor = body.next_cursor;
+      } while (cursor !== null);
+      return { status: 200, pages };
     },
   };
 }
