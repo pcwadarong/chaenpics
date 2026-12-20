@@ -30,8 +30,9 @@ enum PeopleEdit: Sendable {
 
 /// 인물 탭에 보여줄 값.
 struct People: Sendable, PhotoEditable {
-    private var photos: [Photo]
-    private var photoTags: Set<PhotoTag>
+    /// 최근에 찍은 순서다.
+    private(set) var photos: [Photo]
+    private(set) var photoTags: Set<PhotoTag>
     private var faces: [Face]
     private var hiddenPersonIds: Set<Tag.ID>
     private var hiddenFaceIds: Set<Face.ID>
@@ -40,11 +41,16 @@ struct People: Sendable, PhotoEditable {
 
     /// 사람과 반려동물이 아닌 태그까지 모두 있다.
     private(set) var tags: [Tag]
+    let folders: [Folder]
+    private(set) var rolls: [FilmRoll] = []
     private(set) var unknownFaces: [UnknownFace] = []
     private(set) var hiddenFaces: [UnknownFace] = []
 
-    init(photos: [Photo], tags: [Tag], photoTags: [PhotoTag], faces: [Face], dismissed: [DismissedSuggestion]) {
+    init(
+        photos: [Photo], folders: [Folder], tags: [Tag], photoTags: [PhotoTag], faces: [Face], dismissed: [DismissedSuggestion]
+    ) {
         self.photos = photos
+        self.folders = folders
         self.tags = tags
         self.photoTags = Set(photoTags)
         self.faces = faces
@@ -107,6 +113,7 @@ struct People: Sendable, PhotoEditable {
 
     private mutating func summarize() {
         photos.sort { ($0.takenAt, $0.id) > ($1.takenAt, $1.id) }
+        rolls = FilmRoll.grouped(photos)
         let order = Dictionary(uniqueKeysWithValues: photos.enumerated().map { ($1.id, $0) })
         let photoIdsByTag = Dictionary(grouping: photoTags.filter { order[$0.photoId] != nil }, by: \.tagId)
             .mapValues { $0.map(\.photoId).sorted { order[$0]! < order[$1]! } }

@@ -16,11 +16,14 @@ struct PhotoInfoView: View {
     let undoRemoval: (RemovedAttachment) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.openConnections) private var openConnections
     @State private var showsExif = false
 
     private var photo: Photo { info.photo }
 
     private static let chipHeight: CGFloat = 34
+    /// 칩의 터치 영역은 44pt로 두고 간격은 보이는 크기로 맞춘다.
+    private static let chipTouchInset = (chipHeight - Theme.Spacing.minTouchTarget) / 2
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -116,13 +119,12 @@ struct PhotoInfoView: View {
         section("같이 나온 사람 · 태그") {
             FlowLayout(spacing: 6) {
                 ForEach(info.tags) { tag in
-                    Text(tag.chipTitle)
-                        .font(Theme.Fonts.label)
-                        .foregroundStyle(Theme.Colors.ink)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .frame(minHeight: Self.chipHeight - Theme.Shape.outline * 2)
-                        .outlined()
+                    Button(tag.chipTitle) { openConnections(tag.id) }
+                        .buttonStyle(OutlineButtonStyle(
+                            height: Self.chipHeight, horizontalPadding: 10, typeface: .body(Theme.Fonts.label)
+                        ))
+                        .accessibilityHint("함께 나온 사진을 봐요")
+                        .padding(.vertical, Self.chipTouchInset)
                 }
                 Button(action: changeTags) {
                     Text("+ 추가").accessibilityLabel("태그 추가")
@@ -130,8 +132,7 @@ struct PhotoInfoView: View {
                 .buttonStyle(OutlineButtonStyle(
                     height: Self.chipHeight, horizontalPadding: 10, prominence: .dashed, typeface: .body(Theme.Fonts.label)
                 ))
-                // 터치 영역은 44pt로 두고 간격은 보이는 크기로 맞춘다.
-                .padding(.vertical, (Self.chipHeight - Theme.Spacing.minTouchTarget) / 2)
+                .padding(.vertical, Self.chipTouchInset)
             }
         }
     }

@@ -5,6 +5,8 @@ enum FolderRoute: Hashable {
     case folder(Folder, parents: [Folder] = [])
     /// `in`은 들어온 화면에 보이던 사진과 순서, `from`은 그 화면의 이름이다.
     case photo(Photo.ID, in: [Photo.ID], from: String)
+    /// 사진 정보의 태그에서 여는 연결 보기.
+    case tag(Tag.ID)
     case memos, favorites, trash
     case days, search, importPhotos
     /// 날짜별 보기를 이 날부터 연다. 날짜를 GMT로 읽은 값이다.
@@ -52,6 +54,7 @@ struct FolderHomeScreen: View {
         .environment(\.returnToDepth) { depth in
             path.removeLast(max(path.count - depth, 0))
         }
+        .environment(\.openConnections) { path.append(.tag($0)) }
     }
 
     @ViewBuilder
@@ -64,6 +67,11 @@ struct FolderHomeScreen: View {
             FolderScreen(folder: folder, parents: parents, repository: repository, editor: editor) { path.append($0) }
         case .photo(let id, let photoIds, let origin):
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
+        case .tag(let id):
+            ConnectionsScreen(
+                tagId: id, origin: .photoInfo, model: PeopleModel(repository: repository, editor: editor), repository: repository,
+                open: { path.append(.photo($0, in: $1, from: $2)) }
+            )
         case .days: DaysScreen(repository: repository, editor: editor) { path.append($0) }
         case .day(let date): DaysScreen(date: date, repository: repository, editor: editor) { path.append($0) }
         // 아래는 다른 이슈에서 만든다. 검색 #11, 가져오기 #15.
