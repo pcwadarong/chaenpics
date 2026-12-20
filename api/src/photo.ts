@@ -75,10 +75,10 @@ export type PhotoRow = {
 };
 
 /**
- * 목록에 넣는 컬럼. `exif_json`만 없다. 한 장에 몇 KB라 사진 정보의 대부분을 차지하는데 사진 정보 화면에서만 쓴다.
+ * 목록과 변경 응답에 넣는 컬럼. `exif_json`만 없다. 한 장에 몇 KB라 사진 정보의 대부분을 차지하는데 사진 정보 화면에서만 쓴다.
  * 컬럼을 더하면 여기에도 넣는다. 빠뜨리면 목록을 목데이터와 비교하는 테스트가 실패한다.
  */
-const LIST_COLUMNS = [
+export const LIST_COLUMNS = [
   ...["id", "folder_id", "sha256", "r2_key", "thumb_sm_key", "thumb_lg_key", "mime", "bytes", "width", "height"],
   ...["duration_ms", "kind", "favorite", "film_stock", "roll_no", "taken_at_original", "taken_at_override", "tz_offset"],
   ...["lat", "lng", "location_override", "place_name", "source", "source_asset_id", "file_name", "imported_at"],
@@ -133,10 +133,10 @@ export async function assertFoldersExist(db: D1Database, folderIds: string[]): P
   if (results.length > 0) throw new ApiError(404, "folder_not_found", { folder_ids: results.map(({ id }) => id) });
 }
 
-/** 요청한 순서대로 준다. 하나라도 없으면 무엇이 없는지 알린다. 휴지통에 있는 사진도 준다. */
-export async function findPhotos(db: D1Database, ids: string[]): Promise<PhotoRow[]> {
+/** 요청한 순서대로 준다. 하나라도 없으면 무엇이 없는지 알린다. 휴지통에 있는 사진도 준다. `columns`에는 `id`가 있어야 한다. */
+export async function findPhotos(db: D1Database, ids: string[], columns = "*"): Promise<PhotoRow[]> {
   const { results } = await db
-    .prepare("SELECT * FROM photos WHERE id IN (SELECT value FROM json_each(?))")
+    .prepare(`SELECT ${columns} FROM photos WHERE id IN (SELECT value FROM json_each(?))`)
     .bind(JSON.stringify(ids))
     .all<PhotoRow>();
   const byId = new Map(results.map((row) => [row.id, row]));

@@ -1,5 +1,5 @@
 import { ApiError } from "./errors.ts";
-import { findPhotos, toPhoto } from "./photo.ts";
+import { findPhotos, LIST_COLUMNS, toPhoto } from "./photo.ts";
 import { nowUtc } from "./validate.ts";
 
 /** 변경 기록으로 바꾸고 되돌릴 수 있는 컬럼. 아래 SQL은 이 목록으로만 만든다. */
@@ -29,6 +29,24 @@ const currentValues = (keys: string) => `(
   SELECT json_group_object(key, CASE key ${COLUMNS.map((c) => `WHEN '${c}' THEN p.${c}`).join(" ")} END)
   FROM json_each(${keys})
 )`;
+
+/**
+ * 사진에 딸린 정보. 변경 기록에는 테이블 이름 아래에 행의 id마다 값을 담고, 없는 행은 null이다.
+ * 예: `{"photo_tags": {"tag-sea": null}}` → `{"photo_tags": {"tag-sea": {}}}`는 바다 태그를 붙인 기록이다.
+ * 아래 SQL은 이 목록으로만 만든다.
+ */
+const ATTACHED = {
+  memos: { key: "id", photo: "target_id", columns: ["body", "updated_at"], only: "AND r.target_kind = 'photo'" },
+  links: { key: "id", photo: "photo_id", columns: ["url", "label", "app"], only: "" },
+  photo_tags: { key: "tag_id", photo: "photo_id", columns: [] as string[], only: "" },
+} as const;
+
+export type AttachedTable = keyof typeof ATTACHED;
+const ATTACHED_TABLES = Object.keys(ATTACHED) as AttachedTable[];
+
+/** 요청한 사진이 모두 있고 지우는 중인 사진이 없는지. 쓰기와 같은 트랜잭션에서 봐야 그 사이에 바뀔 수 없다. */
+const allChangeable = (ids: string) => `NOT EXISTS (
+  SELECT 1 FROM json_each(${ids}) m LEFT JOIN photos q ON q.id = m.value WHERE q.id IS NULL OR q.purge_run_id IS NOT NULL)`;
 
 type Source = "before_json" | "after_json";
 
@@ -62,10 +80,38 @@ const touchFolders = (source: Source, claimed: "" | "AND c.undone_at = ?3" = "")
     UNION SELECT new_folder FROM moved WHERE old_folder IS NOT new_folder)`;
 
 /**
- * 사진을 바꾸는 유일한 길. 바꾸기 전 값을 같은 트랜잭션에서 기록한 뒤, 그 기록대로 사진을 바꾼다.
+ * 바꾸기 전에 지킬 것을 한곳에서 확인한다. `statements`의 첫 문장은 `photo_changes`에 기록하고, 나머지는 그 기록대로 쓴다.
  * 여러 장이면 사용자가 확인한 장 수가 실제 대상 수와 같아야 실행한다(AGENTS.md 0-6).
- * 지우는 중인 사진이 섞여 있으면 아무것도 바꾸지 않는다. 확인과 쓰기가 한 트랜잭션이라 그 사이에 지우기가 시작될 수 없다.
+ * 지우는 중인 사진이 섞여 있으면 아무것도 바꾸지 않는다. 첫 문장이 `allChangeable`을 조건으로 가져야 한다.
  */
+async function runChange(
+  db: D1Database,
+  ids: string[],
+  confirmedCount: number | undefined,
+  statements: (changeId: string, now: string) => D1PreparedStatement[],
+) {
+  await findPhotos(db, ids, "id");
+  if (ids.length > 1 && confirmedCount !== ids.length) {
+    throw new ApiError(409, "confirmation_required", { target_count: ids.length });
+  }
+  const changeId = crypto.randomUUID();
+  const [purging, recorded] = await db.batch<{ id: string }>([
+    db
+      .prepare("SELECT id FROM photos WHERE purge_run_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(ids)),
+    ...statements(changeId, nowUtc()),
+  ]);
+  if (purging!.results.length > 0) {
+    throw new ApiError(409, "photo_purging", { photo_ids: purging!.results.map(({ id }) => id) });
+  }
+  const changedCount = recorded!.meta.changes;
+  return { change_id: changedCount > 0 ? changeId : null, changed_count: changedCount };
+}
+
+/** 바꾼 뒤의 사진. `exif_json`은 뺀다. 바뀌지 않는 값인데 5,000장이면 약 20MB다. */
+const changedPhotos = async (db: D1Database, ids: string[]) => (await findPhotos(db, ids, LIST_COLUMNS)).map(toPhoto);
+
+/** `photos`의 값을 바꾸는 유일한 길. 바꾸기 전 값을 같은 트랜잭션에서 기록한 뒤, 그 기록대로 사진을 바꾼다. */
 export async function changePhotos(
   db: D1Database,
   action: Action,
@@ -73,54 +119,114 @@ export async function changePhotos(
   confirmedCount: number | undefined,
 ) {
   const ids = targets.map(({ id }) => id);
-  await findPhotos(db, ids);
-  if (targets.length > 1 && confirmedCount !== targets.length) {
-    throw new ApiError(409, "confirmation_required", { target_count: targets.length });
-  }
-
-  const changeId = crypto.randomUUID();
-  const now = nowUtc();
-  const [purging, recorded] = await db.batch<{ id: string }>([
-    db
-      .prepare("SELECT id FROM photos WHERE purge_run_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))")
-      .bind(JSON.stringify(ids)),
+  const change = await runChange(db, ids, confirmedCount, (changeId, now) => [
     db
       .prepare(
         `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
          SELECT ?1, p.id, ?2, ${currentValues("t.value ->> 'after'")}, t.value ->> 'after', ?3
          FROM json_each(?4) t JOIN photos p ON p.id = t.value ->> 'id'
-         WHERE ${ONLY_IF[action]}
-           -- 위의 확인 뒤에 없어진 사진이 있으면 나머지도 바꾸지 않는다.
-           AND NOT EXISTS (SELECT 1 FROM json_each(?4) m WHERE m.value ->> 'id' NOT IN (SELECT id FROM photos))
-           AND NOT EXISTS (
-             SELECT 1 FROM json_each(?4) m JOIN photos q ON q.id = m.value ->> 'id' WHERE q.purge_run_id IS NOT NULL)`,
+         WHERE ${ONLY_IF[action]} AND ${allChangeable("?5")}`,
       )
-      .bind(changeId, action, now, JSON.stringify(targets)),
+      .bind(changeId, action, now, JSON.stringify(targets), JSON.stringify(ids)),
     db.prepare(touchFolders("after_json")).bind(changeId, now),
     db.prepare(writeValues("after_json")).bind(changeId),
   ]);
-
-  if (purging!.results.length > 0) {
-    throw new ApiError(409, "photo_purging", { photo_ids: purging!.results.map(({ id }) => id) });
-  }
-  return {
-    change_id: recorded!.meta.changes > 0 ? changeId : null,
-    changed_count: recorded!.meta.changes,
-    photos: (await findPhotos(db, ids)).map(toPhoto),
-  };
+  return { ...change, photos: await changedPhotos(db, ids) };
 }
 
-/** 되돌릴 수 있는지를 사진마다 알려준다. 그 뒤에 같은 값을 또 바꿨거나 사진이 없어졌으면 `changed_later`, 지우는 중이면 `purging`이다. */
+/** 기록대로 딸린 정보를 쓴다. 있던 행은 고쳐 써서 목록의 순서(rowid)가 그대로다. `claimed`의 뜻은 `touchFolders`와 같다. */
+function writeAttached(table: AttachedTable, source: Source, claimed: "" | "AND c.undone_at = ?2" = ""): string[] {
+  const { key, photo, columns, only } = ATTACHED[table];
+  const entries = `FROM photo_changes c, json_each(c.${source}, '$.${table}') a WHERE c.change_id = ?1 ${claimed}`;
+  const names = [key, photo, ...(table === "memos" ? ["target_kind"] : []), ...columns];
+  const values = ["a.key", "c.photo_id", ...(table === "memos" ? ["'photo'"] : []), ...columns.map((c) => `a.value ->> '${c}'`)];
+  const update = columns.map((column) => `${column} = excluded.${column}`).join(", ");
+  return [
+    `${REMOVE[table]} AS r WHERE (r.${key}, r.${photo}) IN (SELECT a.key, c.photo_id ${entries} AND a.type = 'null') ${only}`,
+    `INSERT INTO ${table} (${names.join(", ")}) SELECT ${values.join(", ")} ${entries} AND a.type <> 'null'
+     ON CONFLICT (${table === "photo_tags" ? "photo_id, tag_id" : key}) DO ${update === "" ? "NOTHING" : `UPDATE SET ${update}`}`,
+  ];
+}
+
+/** 테이블 이름을 그대로 적는다. test/safety.test.ts가 이 세 테이블 말고는 지우는 SQL이 없는지 글자로 확인한다. */
+const REMOVE: Record<AttachedTable, string> = {
+  memos: "DELETE FROM memos",
+  links: "DELETE FROM links",
+  photo_tags: "DELETE FROM photo_tags",
+};
+
+type AttachedChange = {
+  photoIds: string[];
+  /** 행의 id마다 쓸 값. null이면 없앤다. 적지 않은 컬럼은 지금 값을 둔다. 모든 사진에 똑같이 적용한다. */
+  after: Record<string, AttachedRow | null>;
+  /** 지금 있는 행만 바꾼다. 그 사이에 없앤 메모를 늦게 온 수정이 되살리지 않는다. */
+  existingOnly?: boolean;
+  confirmedCount?: number;
+};
+
+type AttachedRow = Record<string, string | null>;
+type AttachedResult = { change_id: string | null; changed_count: number } & Partial<Record<AttachedTable, AttachedRow[]>>;
+
+/**
+ * 메모, 링크, 사진에 붙은 태그를 바꾸는 유일한 길. 사진의 값과 같은 기록에 남겨서 같은 방법으로 되돌리고 `revision`도 바뀐다.
+ * 이미 그 상태인 것은 기록하지 않는다. 기록하면 되돌릴 때 원래 붙어 있던 태그까지 나중 변경과 부딪힌다.
+ */
+export async function changeAttached(db: D1Database, table: AttachedTable, change: AttachedChange): Promise<AttachedResult> {
+  const { photoIds, after, existingOnly = false, confirmedCount } = change;
+  const { key, photo, columns, only } = ATTACHED[table];
+  const next = (column: string) =>
+    `CASE WHEN json_type(a.value, '$.${column}') IS NULL THEN r.${column} ELSE a.value ->> '${column}' END`;
+  const row = (value: (column: string) => string) => `json_object(${columns.map((c) => `'${c}', ${value(c)}`).join(", ")})`;
+  const differs = ["(a.type = 'null') <> (r.rowid IS NULL)", ...columns.map((c) => `a.type <> 'null' AND ${next(c)} IS NOT r.${c}`)];
+
+  const result = await runChange(db, photoIds, confirmedCount, (changeId, now) => [
+    db
+      .prepare(
+        `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
+         SELECT ?1, p.id, 'edit',
+           json_object('${table}', json_group_object(a.key, json(iif(r.rowid IS NULL, 'null', ${row((c) => `r.${c}`)})))),
+           json_object('${table}', json_group_object(a.key, json(iif(a.type = 'null', 'null', ${row(next)})))), ?2
+         FROM json_each(?3) t JOIN photos p ON p.id = t.value JOIN json_each(?4) a
+         LEFT JOIN ${table} r ON r.${key} = a.key AND r.${photo} = p.id ${only}
+         WHERE (${differs.join(" OR ")}) AND (?5 = 0 OR r.rowid IS NOT NULL) AND ${allChangeable("?3")}
+         GROUP BY p.id`,
+      )
+      .bind(changeId, now, JSON.stringify(photoIds), JSON.stringify(after), existingOnly ? 1 : 0),
+    ...writeAttached(table, "after_json").map((sql) => db.prepare(sql).bind(changeId)),
+  ]);
+  return { ...result, [table]: await readAttached(db, table, photoIds) };
+}
+
+/** 이 사진들에 딸린 행 전부. 앱은 이 사진들의 것을 통째로 바꿔 끼우면 된다. */
+async function readAttached(db: D1Database, table: AttachedTable, photoIds: string[]): Promise<AttachedRow[]> {
+  const { photo, only } = ATTACHED[table];
+  const { results } = await db
+    .prepare(`SELECT * FROM ${table} r WHERE r.${photo} IN (SELECT value FROM json_each(?)) ${only} ORDER BY r.rowid`)
+    .bind(JSON.stringify(photoIds))
+    .all<AttachedRow>();
+  return results;
+}
+
+/** 딸린 정보의 지금 값이 기록대로 쓴 값과 다른지. */
+const attachedChangedLater = (table: AttachedTable) => {
+  const { key, photo, columns, only } = ATTACHED[table];
+  const differs = ["(a.type = 'null') <> (r.rowid IS NULL)", ...columns.map((c) => `a.value ->> '${c}' IS NOT r.${c}`)];
+  return `EXISTS (SELECT 1 FROM json_each(c.after_json, '$.${table}') a
+    LEFT JOIN ${table} r ON r.${key} = a.key AND r.${photo} = c.photo_id ${only} WHERE ${differs.join(" OR ")})`;
+};
+
+/** 되돌릴 수 있는지를 사진마다 알려준다. 지금 값이 기록대로 쓴 값과 다르거나 사진이 없어졌으면 `changed_later`, 지우는 중이면 `purging`이다. */
 const UNDO_STATUS = `
   SELECT c.photo_id, c.undone_at, (
     SELECT count(*) FROM json_each(c.after_json) a JOIN json_each(${currentValues("c.after_json")}) n USING (key)
-    WHERE a.value IS NOT n.value
-  ) > 0 OR p.id IS NULL AS changed_later, p.purge_run_id IS NOT NULL AS purging
+    WHERE a.key IN (${COLUMNS.map((column) => `'${column}'`).join(", ")}) AND a.value IS NOT n.value
+  ) > 0 OR ${ATTACHED_TABLES.map(attachedChangedLater).join(" OR ")} OR p.id IS NULL AS changed_later, p.purge_run_id IS NOT NULL AS purging
   FROM photo_changes c LEFT JOIN photos p ON p.id = c.photo_id
   WHERE c.change_id = ?1`;
 
 /**
- * 그 뒤에 같은 값을 또 바꾼 사진이 있으면 아무것도 바꾸지 않는다. 나중에 한 수정이 조용히 사라지지 않는다.
+ * 지금 값이 그 변경을 한 직후와 다른 사진이 있으면 아무것도 바꾸지 않는다. 나중에 바꾼 값이 조용히 사라지지 않는다.
+ * 기록이 아니라 지금 값을 비교하므로, 그사이에 바뀌었다가 같은 값으로 돌아왔으면 되돌린다.
  *
  * 여러 장이면 사용자가 확인한 장 수가 기록의 장 수와 같아야 한다.
  * 확인과 쓰기를 한 트랜잭션에 둔다. 나누면 그 사이에 들어온 수정이나 되돌리기를 덮는다.
@@ -142,6 +248,9 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
       .bind(changeId, claim, confirmedCount ?? null),
     db.prepare(touchFolders("before_json", "AND c.undone_at = ?3")).bind(changeId, now, claim),
     db.prepare(`${writeValues("before_json")} AND c.undone_at = ?2`).bind(changeId, claim),
+    ...ATTACHED_TABLES.flatMap((table) => writeAttached(table, "before_json", "AND c.undone_at = ?2")).map((sql) =>
+      db.prepare(sql).bind(changeId, claim),
+    ),
     // 복구를 되돌리면 다시 휴지통이다. 예전 시각을 그대로 쓰면 30일이 이미 지나 바로 지워질 수 있다.
     db
       .prepare(
@@ -163,9 +272,16 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
     throw new ApiError(409, "confirmation_required", { target_count: rows.length });
   }
 
+  const ids = rows.map(({ photo_id }) => photo_id);
+  const { results: changed } = await db
+    .prepare("SELECT DISTINCT a.key FROM photo_changes c, json_each(c.after_json) a WHERE c.change_id = ?")
+    .bind(changeId)
+    .all<{ key: string }>();
+  const attached = ATTACHED_TABLES.filter((table) => changed.some(({ key }) => key === table));
   return {
     change_id: changeId,
     changed_count: rows.length,
-    photos: (await findPhotos(db, rows.map(({ photo_id }) => photo_id))).map(toPhoto),
+    photos: await changedPhotos(db, ids),
+    ...Object.fromEntries(await Promise.all(attached.map(async (table) => [table, await readAttached(db, table, ids)] as const))),
   };
 }

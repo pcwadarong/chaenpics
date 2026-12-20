@@ -42,8 +42,27 @@ describe("PATCH /photos", () => {
     const { status, body } = await edit([{ id: "photo-01", set }]);
 
     expect(status).toBe(200);
-    expect(body.photos).toStrictEqual([{ ...before, ...set }]);
+    const { exif_json, ...listed } = before;
+    expect(exif_json).not.toBeNull();
+    expect(body.photos).toStrictEqual([{ ...listed, ...set }]);
     expect(await photo("photo-01")).toStrictEqual({ ...before, ...set });
+  });
+
+  it("수정, 휴지통, 복구, 되돌리기를 했을 때, 응답에 EXIF 원문은 없고 저장된 원문은 그대로여야 한다", async () => {
+    const { exif_json } = await photo("photo-01");
+    const edited = await edit([{ id: "photo-01", set: { favorite: true } }]);
+    const photo_ids = ["photo-01"];
+    const responses = [
+      edited,
+      await server.request("POST", `/changes/${edited.body.change_id}/undo`, {}),
+      await server.request("POST", "/photos/trash", { photo_ids }),
+      await server.request("POST", "/photos/restore", { photo_ids }),
+    ];
+
+    for (const { status, body } of responses) {
+      expect([status, body.photos.length, "exif_json" in body.photos[0]]).toEqual([200, 1, false]);
+    }
+    expect((await photo("photo-01")).exif_json).toBe(exif_json);
   });
 
   it("null을 보냈을 때, 바꾼 값은 지워지고 원래 파일 날짜는 남아야 한다", async () => {
