@@ -2,13 +2,18 @@ import SwiftUI
 
 struct TakenDateSheet: View {
     let photo: Photo
+    let showShift: () -> Void
     let store: (PhotoEdits.Override<Date>) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var form: TakenDateForm
 
-    init(photo: Photo, store: @escaping (PhotoEdits.Override<Date>) async throws -> Void) {
+    init(
+        photo: Photo, showShift: @escaping () -> Void,
+        store: @escaping (PhotoEdits.Override<Date>) async throws -> Void
+    ) {
         self.photo = photo
+        self.showShift = showShift
         self.store = store
         _form = State(initialValue: TakenDateForm(photo: photo))
     }
@@ -41,6 +46,7 @@ struct TakenDateSheet: View {
                 ))
                 .disabled(!form.canRevert)
             }
+            TimeShiftButton(action: showShift).disabled(!form.canPickDay)
         }
     }
 }

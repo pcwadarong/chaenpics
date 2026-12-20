@@ -5,6 +5,11 @@ import Observation
 struct SavedEdit: Sendable {
     let photoId: Photo.ID
     let edits: PhotoEdits
+
+    /// 저장소에서 방금 받은 사진의 찍은 시각을 화면에 맞출 때 쓴다.
+    static func currentTakenAt(of photo: Photo) -> SavedEdit {
+        SavedEdit(photoId: photo.id, edits: photo.currentValues(of: PhotoEdits(takenAtOverride: .clear)))
+    }
 }
 
 /// 저장한 수정을 다시 읽지 않고 바로 반영할 수 있는 값.
@@ -15,6 +20,11 @@ protocol PhotoEditable {
 /// 사용자가 확인한 사진과 지금 롤의 사진이 다르다. 아무것도 바꾸지 않았다.
 struct RollChangedError: Error {
     let roll: FilmRoll
+}
+
+/// 확인한 사진이 그 사이에 빠지거나 늘었거나, 찍은 시각이 달라졌다. 아무것도 바꾸지 않았다.
+struct TimeShiftTargetChangedError: Error {
+    let target: TimeShiftTarget
 }
 
 /// 사진을 바꾸는 한 곳. 화면마다 따로 읽은 값에 저장한 수정이 빠지지 않게 여기에 모아 둔다.
@@ -57,9 +67,23 @@ final class PhotoEditor {
         try await change(roll.photos, rollNo: roll.rollNo, action: .day(DayText.dotted(day.gmtDay))) { $0.takenAtMoved(to: day) }
     }
 
+    /// 사진마다 지금 보이는 시각에서 같은 만큼 민다.
+    /// 저장된 뒤에 응답만 받지 못하고 다시 누르면 두 번 밀린다. 그래서 사진뿐 아니라 시각도 확인한 값과 맞춰 본다.
+    func shiftTime(of confirmed: TimeShiftTarget, byMinutes minutes: Int) async throws {
+        let target = try confirmed.refreshed(from: try await repository.allPhotos())
+        guard target.takenAtById == confirmed.takenAtById else {
+            // 화면도 예전 시각을 들고 있었다는 뜻이라 방금 읽은 값으로 맞춘다.
+            savedEdits += target.photos.map(SavedEdit.currentTakenAt)
+            throw TimeShiftTargetChangedError(target: target)
+        }
+        try await change(target.photos, rollNo: target.rollNo, action: .shift(minutes: minutes)) {
+            $0.takenAtShifted(byMinutes: minutes)
+        }
+    }
+
     /// 기록 하나로 저장해 한 번에 되돌릴 수 있게 한다. `photos`는 확인한 사진과 같은지 맞춰 본 뒤에 넘긴다.
     private func change(
-        _ photos: [Photo], rollNo: String, action: DateChange.Action,
+        _ photos: [Photo], rollNo: String?, action: DateChange.Action,
         takenAt: (Photo) -> PhotoEdits.Override<Date>
     ) async throws {
         let edits = photos.map { ($0.id, PhotoEdits(takenAtOverride: takenAt($0))) }
@@ -83,7 +107,7 @@ final class PhotoEditor {
             // 되돌린 뒤에 응답만 받지 못한 경우다. 되돌아간 값을 읽어 와야 화면이 예전 날짜로 남지 않는다.
             photos = try await repository.allPhotos().filter { change.photoIds.contains($0.id) }
         }
-        savedEdits += photos.map { SavedEdit(photoId: $0.id, edits: $0.currentValues(of: PhotoEdits(takenAtOverride: .clear))) }
+        savedEdits += photos.map(SavedEdit.currentTakenAt)
         dateChanges.removeAll { $0.id == change.id }
     }
 

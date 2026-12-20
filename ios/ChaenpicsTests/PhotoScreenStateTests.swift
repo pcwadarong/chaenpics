@@ -176,7 +176,7 @@ struct TakenDateSheetTests {
     @Test("날짜를 저장하지 못했을 때, 이유를 보이고 다시 저장할 수 있어야 하며 지우는 중인 사진이면 더 누를 수 없어야 한다", .timeLimit(.minutes(1)))
     func showsFailure() async throws {
         var errors: [any Error] = [URLError(.timedOut), PhotoRepositoryError.photoPurging(["photo-40"])]
-        let screen = try HostedScreen(TakenDateSheet(photo: photo) { _ in throw errors.removeFirst() })
+        let screen = try HostedScreen(TakenDateSheet(photo: photo, showShift: {}) { _ in throw errors.removeFirst() })
         #expect(try await !screen.find("이 날짜로 바꾸기").isEnabled)
         try await waitUntil { screen.window.descendant(UIDatePicker.self) != nil }
         let picker = try #require(screen.window.descendant(UIDatePicker.self))

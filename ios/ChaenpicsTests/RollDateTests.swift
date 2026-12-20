@@ -3,11 +3,11 @@ import Testing
 import UIKit
 @testable import Chaenpics
 
-private let rollIds: Set<Photo.ID> = ["photo-40", "photo-41", "photo-42", "photo-43", "photo-52", "photo-53", "photo-54"]
+let rollIds: Set<Photo.ID> = ["photo-40", "photo-41", "photo-42", "photo-43", "photo-52", "photo-53", "photo-54"]
 
-private func gmtDay(_ day: String) throws -> Date { try Date("\(day)T00:00:00Z", strategy: .iso8601) }
+func gmtDay(_ day: String) throws -> Date { try Date("\(day)T00:00:00Z", strategy: .iso8601) }
 
-private extension Photo {
+extension Photo {
     /// `Photo`는 롤 정보를 바꿀 수 없어, 목데이터처럼 JSON으로 다시 읽어 만든다.
     func changing(id: String, _ values: [String: Any?]) throws -> Photo {
         var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as? [String: Any])
@@ -300,7 +300,7 @@ struct RollDateFormTests {
         _ = await form.undo(
             with: { throw PhotoRepositoryError.changedLater(["photo-41", "photo-42"]) }, fileName: { names[$0] }
         )
-        #expect(form.errorMessage == "그 뒤에 날짜를 또 바꾼 사진이 2장 있어 하나도 되돌리지 않았어요\nroll07_15.jpg\n휴지통에 있는 사진")
+        #expect(form.errorMessage == "그 뒤에 날짜나 시간을 또 바꾼 사진이 2장 있어 하나도 되돌리지 않았어요\nroll07_15.jpg\n휴지통에 있는 사진")
 
         let gate = Gate()
         let saving = Task { await form.undo(with: { _ = await gate.enter() }, fileName: { _ in nil }) }
@@ -328,7 +328,7 @@ struct RollDateSheetTests {
         let photo = try #require(photos.first { $0.id == "photo-40" })
         let roll = try #require(FilmRoll.grouped(photos).first { $0.photoIds == rollIds })
         var stored: [(Date, FilmRoll)] = []
-        let screen = try HostedScreen(RollDateSheet(photo: photo, roll: roll) { stored.append(($0, $1)) })
+        let screen = try HostedScreen(RollDateSheet(photo: photo, roll: roll, showShift: {}) { stored.append(($0, $1)) })
         try await waitUntil { screen.window.descendant(UIDatePicker.self) != nil }
         let picker = try #require(screen.window.descendant(UIDatePicker.self))
         picker.date = try Date("2026-10-05T12:00:00Z", strategy: .iso8601)

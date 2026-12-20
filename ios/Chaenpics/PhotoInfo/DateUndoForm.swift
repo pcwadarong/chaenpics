@@ -22,7 +22,7 @@ final class DateUndoForm {
             isUndone = true
             return true
         } catch PhotoRepositoryError.changedLater(let photoIds) {
-            errorMessage = "그 뒤에 날짜를 또 바꾼 사진이 \(photoIds.count.photoCountText) 있어 하나도 되돌리지 않았어요\n"
+            errorMessage = "그 뒤에 날짜나 시간을 또 바꾼 사진이 \(photoIds.count.photoCountText) 있어 하나도 되돌리지 않았어요\n"
                 // 휴지통으로 간 사진은 화면이 이름을 모른다.
                 + photoIds.map { fileName($0) ?? "휴지통에 있는 사진" }.joined(separator: "\n")
         } catch PhotoRepositoryError.photoPurging {
