@@ -16,9 +16,13 @@ struct ChaenpicsApp: App {
     /// UI 테스트가 느리거나 실패하는 저장소를 고른다.
     private static var trouble: MockPhotoRepository.Trouble {
         let environment = ProcessInfo.processInfo.environment
+        let count = { (name: String) in Int(environment[name] ?? "") ?? 0 }
         return MockPhotoRepository.Trouble(
             delay: .seconds(Double(environment["MOCK_DELAY"] ?? "") ?? 0),
-            failedReadCount: Int(environment["MOCK_FAILED_READS"] ?? "") ?? 0
+            readsBeforeFailure: count("MOCK_READS_BEFORE_FAILURE"),
+            failedReadCount: count("MOCK_FAILED_READS"),
+            failedEditCount: count("MOCK_FAILED_EDITS"),
+            failedLargeThumbnailCount: count("MOCK_FAILED_LARGE_THUMBNAILS")
         )
     }
 
