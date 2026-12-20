@@ -151,7 +151,7 @@ final class FolderUITests: AppUITestCase {
     }
 
     /// 사진이 없는 빈칸을 쓸어도 스크롤되고, 돌아온 첫 줄을 끌어 고르거나 뺄 수 있어야 한다.
-    /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 삭제하거나 새 폴더로 옮겼을 때, 고른 사진만 폴더에서 빠지고 한 번에 되돌릴 수 있어야 한다.
+    /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 삭제하거나, 새 폴더로 옮기거나, 날짜를 바꿨을 때, 고른 사진만 바뀌고 한 번에 되돌릴 수 있어야 한다.
     /// 다시 버린 사진은 휴지통에서 복구할 수 있어야 한다
     func testSelectTrashAndUndo() {
         app.launch()
@@ -231,6 +231,22 @@ final class FolderUITests: AppUITestCase {
         assertText("사진 5장을 연사 폴더로 옮겼어요")
         XCTAssertTrue(stack.disappears(within: 5))
         XCTAssertEqual(photoButtons.count, 6)
+        open("되돌리기")
+        open("5장 모두 되돌리기")
+        XCTAssertTrue(stack.appears(within: 5))
+
+        // 같은 날짜를 넣으면 새 날짜 아래로 옮겨지고, 되돌리면 제자리로 온다.
+        open("선택")
+        stack.tap()
+        open("고른 사진 날짜와 시간")
+        let day = app.datePickers.firstMatch.buttons.matching(NSPredicate(format: "label CONTAINS ' 25일'")).firstMatch
+        XCTAssertTrue(day.appears(within: 5))
+        day.tap()
+        capture("batch-date")
+        open("5장 날짜 바꾸기")
+        assertText("사진 5장을 2026.10.25로 바꿨어요")
+        XCTAssertTrue(app.buttons["묶음 5장, 사진, 2026.10.25 · 서귀포, 즐겨찾기"].appears(within: 5))
+        capture("batch-dated")
         open("되돌리기")
         open("5장 모두 되돌리기")
         XCTAssertTrue(stack.appears(within: 5))
