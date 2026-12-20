@@ -45,13 +45,21 @@ final class PhotoScreenUITests: XCTestCase {
         app.launch()
         openDay1()
         XCTAssertTrue(photoButtons.firstMatch.waitForExistence(timeout: 5))
-        let labels = photoButtons.allElementsBoundByIndex.map(\.label)
-        XCTAssertEqual(labels.count, 12)
+        // 작은 화면에서는 아래쪽 칸이 아직 만들어지지 않아, 위에서 본 앞쪽과 끝까지 내려서 본 뒤쪽으로 나눠 읽는다.
+        let first = photoButtons.allElementsBoundByIndex.map(\.label)
+        app.swipeUp()
+        app.swipeUp()
+        let last = photoButtons.allElementsBoundByIndex.map(\.label)
+        XCTAssertGreaterThanOrEqual(first.count + last.count, 12)
+        app.swipeDown()
+        app.swipeDown()
         photoButtons.firstMatch.tap()
 
-        for (index, label) in labels.enumerated() {
+        for index in 0..<12 {
             let photo = page("12장 중 \(index + 1)번째")
-            XCTAssertEqual(photo.label, spoken(label))
+            if index < first.count { XCTAssertEqual(photo.label, spoken(first[index])) }
+            let lastIndex = index - (12 - last.count)
+            if lastIndex >= 0 { XCTAssertEqual(photo.label, spoken(last[lastIndex])) }
             photo.swipeLeft()
         }
         page("12장 중 12번째").swipeRight()
@@ -435,7 +443,11 @@ final class PhotoScreenUITests: XCTestCase {
 
     private func open(_ label: String) {
         let button = app.buttons[label].firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 5), label)
+        // 작은 화면에서는 아래쪽 칸이 스크롤하기 전까지 만들어지지 않는다.
+        if !button.waitForExistence(timeout: 5) {
+            for _ in 0..<4 where !button.exists { app.swipeUp() }
+        }
+        XCTAssertTrue(button.exists, label)
         button.tap()
     }
 
