@@ -358,6 +358,17 @@ struct BatchEditTests {
         #expect(editor.failedFavoriteIds.isEmpty && editor.unsavedFavorites.isEmpty)
     }
 
+    @Test("별을 끄지 못한 사진이 이미 즐겨찾기라 건너뛰었을 때도, 나중에 별을 다시 끄지 않아야 한다")
+    func batchForgetsFailedFavoriteOfSkippedPhoto() async throws {
+        let base = MockPhotoRepository(library: library, trouble: .init(failedEditCount: 1))
+        let editor = PhotoEditor(repository: base)
+        editor.setFavorite(false, for: "photo-40")
+        try await waitUntil { editor.failedFavoriteIds == ["photo-40"] }
+        #expect(await BatchForm(target: .favorites(of: picked(["photo-40", "photo-41"])), editor: editor).save())
+        #expect(editor.failedFavoriteIds.isEmpty && editor.unsavedFavorites.isEmpty)
+        #expect(try await base.photo(id: "photo-40").favorite)
+    }
+
     @Test("되돌린 뒤 응답만 받지 못해 다시 눌렀을 때, 사진이 화면에 돌아오고 기록이 없어져야 한다")
     func lostUndoResponse() async throws {
         let repository = ScriptedRepository(base: base, undoStep: { $0 == 1 ? .succeedThenFail : .normal })

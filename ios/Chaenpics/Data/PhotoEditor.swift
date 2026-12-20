@@ -205,7 +205,8 @@ extension PhotoEditor {
                 confirmedCount: photoIds.count, changeId: changeId
             )
             savedEdits += change.photos.map(SavedEdit.currentFavorite)
-            forgetFailedFavorites(of: photoIds)
+            // 이미 그 상태라 보내지 않은 사진에도 저장하지 못한 별이 남아 있을 수 있다.
+            forgetFailedFavorites(of: Set(target.photos.map(\.id)))
             saved = (change.id, photoIds.count, change.isUndone)
         case .trash:
             let change = try await repository.trashPhotos(photoIds, confirmedCount: photoIds.count, changeId: changeId)
