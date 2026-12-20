@@ -4,6 +4,7 @@ import Foundation
 struct BatchTarget: Hashable, Sendable {
     enum Action: Hashable, Sendable {
         case favorite(Bool)
+        case move(to: Folder)
         case trash
     }
 
@@ -15,6 +16,7 @@ struct BatchTarget: Hashable, Sendable {
     var changingPhotos: [Photo] {
         switch action {
         case .favorite(let isOn): photos.filter { $0.favorite != isOn }
+        case .move(let folder): photos.filter { $0.folderId != folder.id }
         case .trash: photos
         }
     }
@@ -26,6 +28,13 @@ struct BatchTarget: Hashable, Sendable {
         BatchTarget(action: .favorite(!photos.allSatisfy(\.favorite)), photos: photos)
     }
 
+    /// 다시 읽은 대상이 확인한 것과 같은지. 그 사이에 다른 폴더로 옮겨진 사진까지 옮기면, 되돌려도 사용자가 본 폴더로 가지 않는다.
+    func isSame(as confirmed: BatchTarget) -> Bool {
+        guard photos.count == confirmed.photos.count, changingIds == confirmed.changingIds else { return false }
+        guard case .move = action else { return true }
+        return photos.folderIdsByPhoto == confirmed.photos.folderIdsByPhoto
+    }
+
     /// 방금 읽은 사진으로 다시 만든 대상. 휴지통으로 간 사진은 빠지고, 고르지 않은 사진은 들어오지 않는다.
     func refreshed(from allPhotos: [Photo]) -> BatchTarget {
         let photoIds = Set(photos.map(\.id))
@@ -33,7 +42,11 @@ struct BatchTarget: Hashable, Sendable {
     }
 }
 
-/// 확인한 사진이 그 사이에 휴지통으로 갔거나 즐겨찾기가 달라졌다. 아무것도 바꾸지 않았다.
+private extension [Photo] {
+    var folderIdsByPhoto: [Photo.ID: Folder.ID] { Dictionary(uniqueKeysWithValues: map { ($0.id, $0.folderId) }) }
+}
+
+/// 확인한 사진이 그 사이에 휴지통으로 갔거나, 즐겨찾기나 폴더가 달라졌다. 아무것도 바꾸지 않았다.
 struct BatchTargetChangedError: Error {
     let target: BatchTarget
 }
@@ -56,6 +69,7 @@ extension BatchChange {
         switch action {
         case .favorite(true): "\(target) 즐겨찾기에 넣었어요"
         case .favorite(false): "\(target) 즐겨찾기에서 뺐어요"
+        case .move(let folder): "\(target) \(folder.name) 폴더로 옮겼어요"
         case .trash: "\(target) 휴지통으로 보냈어요"
         }
     }
@@ -63,6 +77,7 @@ extension BatchChange {
     var undoTitle: String {
         switch action {
         case .favorite: "즐겨찾기 되돌리기"
+        case .move: "옮기기 되돌리기"
         case .trash: "휴지통에서 꺼내기"
         }
     }
@@ -72,13 +87,14 @@ extension BatchChange {
         return switch action {
         case .favorite(true): "\(target) 즐겨찾기에서 다시 빼요"
         case .favorite(false): "\(target) 즐겨찾기에 다시 넣어요"
-        case .trash: "\(target) 원래 있던 폴더로 되돌려요"
+        case .move, .trash: "\(target) 원래 있던 폴더로 되돌려요"
         }
     }
 
     var laterChange: String {
         switch action {
         case .favorite: "즐겨찾기를 또 바꾼"
+        case .move: "다른 폴더로 또 옮긴"
         case .trash: "휴지통에서 꺼냈거나 다시 버린"
         }
     }

@@ -25,6 +25,8 @@ struct FolderDetail: Sendable, PhotoEditable {
     }
 
     let folder: Folder
+    /// 이 폴더만이 아니라 모든 폴더와 사진. 옮길 곳을 고를 때 쓴다.
+    let tree: FolderTree
     /// 받은 편지함은 아직 폴더에 넣지 않은 사진이 있는 곳이라 하위 폴더를 두지 않는다.
     let allowsSubfolders: Bool
     /// 바로 아래 폴더.
@@ -40,6 +42,8 @@ struct FolderDetail: Sendable, PhotoEditable {
     let tags: [Tag]
     private let coverIdByStack: [SimilarGroup.ID: Photo.ID]
     private var source: Source
+
+    var inboxId: Folder.ID { source.inboxId }
 
     init(
         folderId: Folder.ID,
@@ -89,6 +93,7 @@ struct FolderDetail: Sendable, PhotoEditable {
 
         self.folder = folder
         self.source = source
+        self.tree = tree
         allowsSubfolders = folder.id != source.inboxId
         subfolders = tree.children(of: folder.id)
             .sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
@@ -106,8 +111,8 @@ struct FolderDetail: Sendable, PhotoEditable {
         self.coverIdByStack = coverIdByStack
     }
 
-    /// 방금 만들어 아직 사진이 없는 하위 폴더를 넣는다.
-    mutating func addSubfolder(_ folder: Folder) {
+    /// 방금 만들어 아직 사진이 없는 폴더를 넣는다. 이 폴더 밖에 만든 것은 `tree`에만 나온다.
+    mutating func addFolder(_ folder: Folder) {
         // 만들기 응답보다 먼저 끝난 읽기에 이미 들어 있을 수 있다.
         guard !source.folders.contains(where: { $0.id == folder.id }) else { return }
         source.folders.append(folder)

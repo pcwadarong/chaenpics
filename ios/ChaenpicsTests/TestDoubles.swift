@@ -157,3 +157,15 @@ func waitUntil(_ condition: () async -> Bool) async throws {
     }
     Issue.record("2초 안에 조건이 맞지 않았다")
 }
+
+/// 누른 일이 끝날 때까지 기다린다.
+extension NewFolderForm {
+    func save(with create: @escaping (_ name: String) async throws -> Void) async -> Bool {
+        await startSaving(with: create)?.value ?? false
+    }
+}
+
+extension MoveForm {
+    func move() async -> Bool { await startMoving()?.value ?? false }
+    func moveToRecommended() async -> Bool { await startMovingToRecommended()?.value ?? false }
+}

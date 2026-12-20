@@ -74,8 +74,8 @@ struct FolderDetailTests {
             id: "folder-new", parentId: "folder-jeju", name: "3일차", sortOrder: 2,
             coverPhotoId: nil, offlinePinned: false, updatedAt: .now
         )
-        jeju.addSubfolder(folder)
-        jeju.addSubfolder(folder)
+        jeju.addFolder(folder)
+        jeju.addFolder(folder)
 
         #expect(jeju.subfolders.map(\.folder.name) == ["1일차", "2일차", "3일차"])
         #expect(jeju.subfolderCount == 3)

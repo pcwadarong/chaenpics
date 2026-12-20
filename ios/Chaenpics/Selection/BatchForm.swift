@@ -19,6 +19,10 @@ final class BatchForm: Identifiable {
             failureMessage: "즐겨찾기를 바꾸지 못했어요. 다시 시도해 주세요",
             purgingMessage: "완전히 지우는 중인 사진이 있어 즐겨찾기를 바꿀 수 없어요"
         )
+        case .move: ConfirmedSave(
+            failureMessage: "사진을 옮기지 못했어요. 다시 시도해 주세요",
+            purgingMessage: "완전히 지우는 중인 사진이 있어 옮길 수 없어요"
+        )
         case .trash: ConfirmedSave(
             failureMessage: "휴지통으로 보내지 못했어요. 다시 시도해 주세요",
             purgingMessage: "완전히 지우는 중인 사진이 있어 휴지통으로 보낼 수 없어요"
@@ -71,6 +75,7 @@ extension BatchTarget {
     var title: String {
         switch action {
         case .favorite: "즐겨찾기"
+        case .move: "\(photos.count.photoCountText) 옮기기"
         case .trash: "휴지통으로 보내기"
         }
     }
@@ -84,6 +89,11 @@ extension BatchTarget {
             let rest = (photos.count - count).photoCountText
             return "\(target) 중 \(count.photoCountText)을 즐겨찾기"
                 + (isOn ? "에 넣어요. \(rest)은 이미 들어 있어요" : "에서 빼요. \(rest)은 이미 빠져 있어요")
+        case .move(let folder):
+            if count == 0 { return "\(target)은 이미 \(folder.name) 폴더에 있어요" }
+            guard count < photos.count else { return "\(target)을 \(folder.name) 폴더로 옮겨요" }
+            return "\(target) 중 \(count.photoCountText)을 \(folder.name) 폴더로 옮겨요. "
+                + "\((photos.count - count).photoCountText)은 이미 그 폴더에 있어요"
         case .trash:
             return "\(target)을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요"
         }
@@ -94,6 +104,7 @@ extension BatchTarget {
         return switch action {
         case .favorite(true): "\(countText) 즐겨찾기에 넣기"
         case .favorite(false): "\(countText) 즐겨찾기에서 빼기"
+        case .move: "\(countText) 옮기기"
         case .trash: "\(countText) 휴지통으로 보내기"
         }
     }
@@ -102,10 +113,14 @@ extension BatchTarget {
     func changedMessage(from confirmed: BatchTarget) -> String {
         if photos.isEmpty { return "고른 사진이 모두 이미 휴지통에 있어요" }
         if photos.count != confirmed.photos.count { return .pickedPhotosChanged(from: confirmed.photos.count, to: photos.count) }
-        if changingPhotos.isEmpty {
-            return action == .favorite(true) ? "고른 사진이 모두 이미 즐겨찾기에 있어요" : "고른 사진이 모두 이미 즐겨찾기에서 빠져 있어요"
+        let isDone = changingPhotos.isEmpty
+        return switch action {
+        case .favorite(true) where isDone: "고른 사진이 모두 이미 즐겨찾기에 있어요"
+        case .favorite(false) where isDone: "고른 사진이 모두 이미 즐겨찾기에서 빠져 있어요"
+        case .move where isDone: "고른 사진이 모두 이미 그 폴더에 있어요"
+        case .move: "그 사이에 다른 폴더로 옮긴 사진이 있어서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
+        case .favorite, .trash: "그 사이에 즐겨찾기가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         }
-        return "그 사이에 즐겨찾기가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
     }
 }
 

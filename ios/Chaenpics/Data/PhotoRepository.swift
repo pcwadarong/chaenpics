@@ -29,7 +29,7 @@ protocol PhotoRepository: Sendable {
     func similarMembers() async throws -> [SimilarMember]
     /// 사진마다 다른 값으로 한 번에 바꾸고, 되돌릴 수 있게 기록한다. 하나라도 없는 사진이면 아무것도 바꾸지 않는다.
     /// 두 장 이상이면 사용자가 확인한 장 수가 실제 장 수와 같아야 하고, 다르면 `confirmationRequired`를 던진다.
-    /// 지우는 중인 사진이 섞여 있으면 `photoPurging`을 던진다.
+    /// 지우는 중인 사진이 섞여 있으면 `photoPurging`을, 옮길 폴더가 없으면 `folderNotFound`를 던진다.
     /// `changeId`는 보내는 쪽이 정하고, 응답을 받지 못했을 때 다시 보내는 방법은 `editMemo`와 같다.
     func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> PhotoChange
     /// 휴지통으로 보낸다. 원본 파일은 그대로 있다. 이미 휴지통에 있는 사진은 건너뛰어 버린 시각을 지킨다.

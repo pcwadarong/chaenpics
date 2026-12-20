@@ -149,6 +149,10 @@ actor MockPhotoRepository: PhotoRepository {
                 isUndone: changes[changeId]?.isUndone ?? false
             )
         }
+        let folderIds = Set(library.folders.map(\.id))
+        if let missing = edits.values.compactMap(\.folderId).first(where: { !folderIds.contains($0) }) {
+            throw PhotoRepositoryError.folderNotFound(missing)
+        }
         let after = edits.mapValues { Values(photo: $0) }
         let before = try currentValues(of: after)
         try Self.confirm(confirmedCount, targetCount: edits.count)
@@ -367,11 +371,11 @@ actor MockPhotoRepository: PhotoRepository {
     private func write(_ edits: [Photo.ID: Values]) throws -> [Photo] {
         try edits.map { id, values in
             let index = try index(of: id)
+            let folderBefore = Self.shownFolderId(of: library.photos[index])
             library.photos[index].apply(values.photo)
-            if let deletedAt = values.deletedAt, deletedAt != library.photos[index].deletedAt {
-                library.photos[index].deletedAt = deletedAt
-                touchFolder(library.photos[index].folderId)
-            }
+            if let deletedAt = values.deletedAt { library.photos[index].deletedAt = deletedAt }
+            let folderAfter = Self.shownFolderId(of: library.photos[index])
+            if folderBefore != folderAfter { [folderBefore, folderAfter].compactMap(\.self).forEach(touchFolder) }
             library.photoTags.removeAll { $0.photoId == id && values.tags[$0.tagId] != nil }
             Self.write(values.memos, to: &library.memos)
             Self.write(values.links, to: &library.links)
@@ -380,7 +384,9 @@ actor MockPhotoRepository: PhotoRepository {
         }
     }
 
-    /// 휴지통에 들어가고 나온 것도 폴더에서 사진이 나가고 들어온 것이다.
+    /// 휴지통에 있는 사진은 어느 폴더에도 없는 것으로 본다. 들어가고 나온 것도 폴더에서 사진이 나가고 들어온 것이다.
+    private static func shownFolderId(of photo: Photo) -> Folder.ID? { photo.deletedAt == nil ? photo.folderId : nil }
+
     private func touchFolder(_ id: Folder.ID) {
         guard let index = library.folders.firstIndex(where: { $0.id == id }) else { return }
         library.folders[index].updatedAt = .now

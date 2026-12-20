@@ -5,6 +5,8 @@ struct SelectionBar: View {
     let selected: SelectedCells
     var isDisabled = false
     let start: (BatchTarget) -> Void
+    /// 옮길 폴더는 시트에서 고르기 때문에 아직 할 일이 정해지지 않았다.
+    let move: ([Photo]) -> Void
 
     private static let spacing: CGFloat = 6
 
@@ -16,9 +18,9 @@ struct SelectionBar: View {
                 .font(Theme.Fonts.meta())
                 .foregroundStyle(Theme.Colors.white)
             HStack(spacing: Self.spacing) {
-                // 이동과 태그는 #6의 다음 작업, 내보내기는 #7에서 연결한다.
-                button("이동", prominence: .accentOnInk) {}
-                    .disabled(true)
+                button("이동", spokenTitle: "고른 사진 이동", prominence: .accentOnInk) { move(selected.photos) }
+                    .disabled(isEmpty || isDisabled)
+                // 태그는 #6의 다음 작업, 내보내기는 #7에서 연결한다.
                 button("태그") {}
                     .disabled(true)
                 button("★", spokenTitle: "고른 사진 즐겨찾기", font: Theme.Fonts.body) { start(.favorites(of: selected.photos)) }

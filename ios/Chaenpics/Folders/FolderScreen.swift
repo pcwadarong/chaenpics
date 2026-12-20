@@ -17,6 +17,7 @@ struct FolderScreen: View {
     /// 고르는 중이 아니면 nil이다.
     @State private var selection: PhotoSelection?
     @State private var batchForm: BatchForm?
+    @State private var moveForm: MoveForm?
     @State private var isSavingOnePhoto = false
 
     init(
@@ -44,7 +45,9 @@ struct FolderScreen: View {
         VStack(spacing: 0) {
             screen(current, grid: grid, filter: filter)
             if let selected {
-                SelectionBar(selected: selected, isDisabled: isSavingOnePhoto, start: start)
+                SelectionBar(selected: selected, isDisabled: isSavingOnePhoto, start: start) {
+                    moveForm = MoveForm(photos: $0, model: model, editor: editor)
+                }
             }
         }
         .sheet(isPresented: $isCreatingFolder) {
@@ -52,6 +55,10 @@ struct FolderScreen: View {
         }
         .sheet(item: $batchForm) { form in
             BatchSheet(form: form) { selection = nil }
+                .onDisappear { if form.isUncertain { Task { await model.loader.load() } } }
+        }
+        .sheet(item: $moveForm) { form in
+            MoveSheet(form: form) { selection = nil }
                 .onDisappear { if form.isUncertain { Task { await model.loader.load() } } }
         }
         .onChange(of: selected?.photos.map(\.id)) { selection?.limit(to: grid?.cells ?? []) }
