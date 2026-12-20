@@ -3,37 +3,61 @@ import UniformTypeIdentifiers
 
 /// 동영상의 사본을 만든다. 화면과 소리는 다시 압축하지 않고, 받은 파일은 읽기만 한다.
 enum VideoCopy {
-    static func hasLocation(_ url: URL) throws -> Bool {
-        try LocationMarkers.isFound(in: MovieFile(url).metadataBytes())
-    }
-
+    /// 위치를 빼면 화면과 소리 트랙, 찍은 날만 남긴다. 자막과 시간별 정보 트랙에도 좌표가 들어갈 수 있고 이름은 카메라마다 다르다.
     static func rewrite(_ url: URL, to copy: URL, date: ShotTime?, removesLocation: Bool) async throws {
-        let asset = AVURLAsset(url: url)
+        let original = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let asset = removesLocation ? try await pictureAndSound(of: original) : original
         guard let type = UTType(filenameExtension: url.pathExtension).map({ AVFileType($0.identifier) }),
               let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough),
               session.supportedFileTypes.contains(type)
         else { throw ExportCopyError.unsupported }
         let sourceCreation = try MovieFile(url).creationTime()
 
-        var items: [AVMetadataItem] = []
-        for format in try await asset.load(.availableMetadataFormats) {
-            items += try await asset.loadMetadata(for: format)
+        var items = try await metadata(of: original)
+        if removesLocation {
+            items = try await items.filter(isCreationDate).asyncCompactMap { item in
+                // 날짜 자리에 다른 글이 있으면 옮기지 않는다.
+                guard let text = try await item.load(.stringValue), isDateText(text) else { return nil }
+                return creationDate(text, in: type)
+            }
         }
-        if removesLocation { items.removeAll(where: isLocation) }
         if let date {
             items.removeAll(where: isCreationDate)
-            items.append(creationDate(date, in: type))
+            items.append(creationDate(date.quickTimeText, in: type))
         }
         session.metadata = items
-        // 빈 목록은 정하지 않은 것으로 여겨 원본의 정보를 위치까지 모두 복사한다.
-        if items.isEmpty { session.metadataItemFilter = .forSharing() }
         session.outputURL = copy
         session.outputFileType = type
         try await run(session)
 
         // 내보내면 만든 시각이 지금으로 바뀐다. 날짜를 바꾸지 않았으면 원본의 값을 다시 적는다.
         try MovieFile(copy).setCreationTime(date.map { MovieFile.movieTime(of: $0.date) } ?? sourceCreation)
-        if removesLocation, try hasLocation(copy) { throw ExportCopyError.notApplied }
+        if removesLocation {
+            let kept = try await metadata(of: AVURLAsset(url: copy))
+            let texts = try await kept.asyncCompactMap { try await $0.load(.stringValue) ?? "" }
+            guard kept.allSatisfy(isCreationDate), texts.allSatisfy(isDateText), try MovieFile(copy).hasOnlyPictureAndSound()
+            else { throw ExportCopyError.otherInfoRemains }
+        }
+    }
+
+    private static func pictureAndSound(of original: AVAsset) async throws -> AVAsset {
+        let composition = AVMutableComposition()
+        for track in try await original.load(.tracks) where [.video, .audio].contains(track.mediaType) {
+            let (range, transform, isEnabled) = try await track.load(.timeRange, .preferredTransform, .isEnabled)
+            guard let copy = composition.addMutableTrack(withMediaType: track.mediaType, preferredTrackID: track.trackID)
+            else { throw ExportCopyError.notApplied }
+            try copy.insertTimeRange(range, of: track, at: range.start)
+            // 세로로 찍은 화면을 바로 세우는 값이다.
+            copy.preferredTransform = transform
+            // 기기가 하나만 골라 재생하는 소리 트랙은 나머지가 꺼져 있다. 모두 켜면 겹쳐 들린다.
+            copy.isEnabled = isEnabled
+        }
+        guard !composition.tracks.isEmpty else { throw ExportCopyError.unsupported }
+        return composition
+    }
+
+    private static func metadata(of asset: AVAsset) async throws -> [AVMetadataItem] {
+        try await asset.load(.availableMetadataFormats).asyncFlatMap { try await asset.loadMetadata(for: $0) }
     }
 
     private static func run(_ session: AVAssetExportSession) async throws {
@@ -47,21 +71,20 @@ enum VideoCopy {
         guard session.status == .completed else { throw session.error ?? ExportCopyError.notApplied }
     }
 
-    private static func isLocation(_ item: AVMetadataItem) -> Bool {
-        let identifier = item.identifier?.rawValue.lowercased() ?? ""
-        return item.commonKey == .commonKeyLocation
-            || ["location", "xyz", "loci", "gps", "gpmf"].contains(where: identifier.contains)
-    }
-
     private static func isCreationDate(_ item: AVMetadataItem) -> Bool {
         item.commonKey == .commonKeyCreationDate || item.identifier == .quickTimeMetadataCreationDate
     }
 
-    private static func creationDate(_ date: ShotTime, in type: AVFileType) -> AVMetadataItem {
+    /// "2026-10-02T14:37:00+0900"에 나오는 글자만 있고 날짜로 시작하는지.
+    private static func isDateText(_ text: String) -> Bool {
+        text.count <= 32 && text.wholeMatch(of: /\d{4}(-\d{2}(-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?)?)?/) != nil
+    }
+
+    private static func creationDate(_ text: String, in type: AVFileType) -> AVMetadataItem {
         let item = AVMutableMetadataItem()
         item.identifier = type == .mov ? .quickTimeMetadataCreationDate : .commonIdentifierCreationDate
         item.dataType = kCMMetadataBaseDataType_UTF8 as String
-        item.value = date.quickTimeText as NSString
+        item.value = text as NSString
         return item
     }
 }
@@ -70,7 +93,6 @@ enum VideoCopy {
 struct MovieFile {
     private struct Box {
         let type: String
-        let start: UInt64
         let contentStart: UInt64
         let end: UInt64
     }
@@ -82,12 +104,38 @@ struct MovieFile {
     /// 1904년부터 세는 초.
     static func movieTime(of date: Date) -> UInt64 { UInt64(max(0, date.timeIntervalSince1970 + 2_082_844_800)) }
 
-    /// 화면과 소리(`mdat`)를 뺀 나머지. 긴 동영상도 몇 MB다.
-    func metadataBytes() throws -> Data {
+    /// 상자마다 그 안에 있어도 되는 상자. 화면과 소리를 재생하는 데 쓰는 것과 날짜가 들어가는 `udta`, `meta`뿐이다.
+    private static let playback: [String: Set<String>] = [
+        "": ["ftyp", "wide", "free", "mdat", "moov"],
+        "moov": ["mvhd", "trak", "udta", "meta"],
+        "trak": ["tkhd", "edts", "tapt", "tref", "mdia"],
+        "edts": ["elst"],
+        "tapt": ["clef", "prof", "enof"],
+        "mdia": ["mdhd", "elng", "hdlr", "minf"],
+        "minf": ["vmhd", "smhd", "hdlr", "dinf", "stbl"],
+        "stbl": ["stsd", "stts", "ctts", "cslg", "stss", "stps", "sdtp", "sgpd", "sbgp", "stsc", "stsz", "stz2", "stco", "co64"],
+        "udta": ["date", "\u{FFFD}day", "meta"],
+        "meta": ["hdlr", "keys", "ilst"],
+    ]
+
+    /// 상자를 끝까지 따라가 화면, 소리, 날짜 말고 다른 것이 없는지 본다. `meta`와 `udta` 안의 값은 AVFoundation으로 따로 읽는다.
+    func hasOnlyPictureAndSound() throws -> Bool {
         try withHandle { handle in
-            try topBoxes(handle).filter { $0.type != "mdat" }.reduce(into: Data()) { bytes, box in
-                bytes += try read(handle, from: box.start, to: box.end)
+            func isOnlyPlayback(_ parent: String, from start: UInt64, to end: UInt64) throws -> Bool {
+                try boxes(handle, from: start, to: end).allSatisfy { box in
+                    guard Self.playback[parent]?.contains(box.type) == true else { return false }
+                    switch box.type {
+                    case "hdlr" where parent == "mdia":
+                        let kind = try read(handle, from: box.contentStart + 8, to: box.contentStart + 12)
+                        return [Data("vide".utf8), Data("soun".utf8)].contains(kind)
+                    case "free", "wide":
+                        return try read(handle, from: box.contentStart, to: box.end).allSatisfy { $0 == 0 }
+                    default:
+                        return try Self.playback[box.type] == nil || isOnlyPlayback(box.type, from: box.contentStart, to: box.end)
+                    }
+                }
             }
+            return try isOnlyPlayback("", from: 0, to: handle.seekToEnd())
         }
     }
 
@@ -153,7 +201,7 @@ struct MovieFile {
             guard size >= headerSize, size <= end - position else { throw ExportCopyError.unsupported }
             boxes.append(Box(
                 type: String(decoding: header.suffix(4), as: UTF8.self),
-                start: position, contentStart: position + headerSize, end: position + size
+                contentStart: position + headerSize, end: position + size
             ))
             position += size
         }
@@ -161,10 +209,24 @@ struct MovieFile {
     }
 
     private func read(_ handle: FileHandle, from start: UInt64, to end: UInt64) throws -> Data {
+        // 빈 상자를 읽으면 nil을 주어 파일이 잘린 것과 구별되지 않는다.
+        guard end > start else { return Data() }
         try handle.seek(toOffset: start)
         guard let data = try handle.read(upToCount: Int(end - start)), data.count == Int(end - start)
         else { throw ExportCopyError.unsupported }
         return data
+    }
+}
+
+private extension Sequence {
+    func asyncFlatMap<Value>(_ transform: (Element) async throws -> [Value]) async rethrows -> [Value] {
+        var values: [Value] = []
+        for element in self { values += try await transform(element) }
+        return values
+    }
+
+    func asyncCompactMap<Value>(_ transform: (Element) async throws -> Value?) async rethrows -> [Value] {
+        try await asyncFlatMap { try await transform($0).map { [$0] } ?? [] }
     }
 }
 

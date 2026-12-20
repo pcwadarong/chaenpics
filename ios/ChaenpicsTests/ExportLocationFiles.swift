@@ -1,0 +1,265 @@
+import AVFoundation
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+@testable import Chaenpics
+
+/// 시험 파일에 넣는 위치. 실제로 간 곳이 아니라 이 시험에서만 찾는 값이다.
+enum SecretPlace {
+    static let latitude = "33.46123"
+    static let longitude = "126.31123"
+    static let city = "SECRETCITY"
+
+    /// 글자 방식이 달라도 찾는다. 앱의 판정을 쓰지 않고 바이트를 그대로 본다. `loci`는 MP4가 좌표를 숫자로 적는 상자다.
+    static func isFound(in data: Data) -> Bool {
+        [latitude, longitude, city, "33:27:36", "33,27.6N", "+33.46", "126.31", "loci"].contains { text in
+            [String.Encoding.utf8, .utf16LittleEndian, .utf16BigEndian].contains { data.range(of: text.data(using: $0)!) != nil }
+        }
+    }
+
+    static let geo = "<geo:lat>\(latitude)</geo:lat><geo:long>\(longitude)</geo:long>"
+    static let gps = "<exif:GPSLatitude>33,27.6N</exif:GPSLatitude><exif:GPSLongitude>126,18.6E</exif:GPSLongitude>"
+
+    static func xmp(_ body: String) -> String {
+        """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+        <rdf:Description rdf:about="" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" \
+        xmlns:geo="http://www.w3.org/2003/01/geo/wgs84_pos#" xmlns:xmpNote="http://ns.adobe.com/xmp/note/">\(body)</rdf:Description>\
+        </rdf:RDF></x:xmpmeta>
+        """
+    }
+}
+
+/// 위치를 사진 파일의 여러 자리에 넣는다. 카메라와 편집 앱마다 쓰는 자리와 이름이 다르다.
+enum HiddenPhotoPlace: String, CaseIterable, Sendable {
+    case geoXMP, geoXMPWithEXIF, cityXMP, utf16XMP, extendedXMP, placeNameIPTC, makerNote, comment, unknownSegment, secondEXIF
+
+    var jpeg: Data {
+        let header = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
+        func xmp(_ body: String) -> Data { segment(0xE1, header + Data(SecretPlace.xmp(body).utf8)) }
+        return switch self {
+        case .geoXMP: plainJPEG(with: xmp(SecretPlace.geo))
+        case .geoXMPWithEXIF: plainJPEG(with: exif(maker: "none") + xmp(SecretPlace.geo))
+        case .cityXMP: plainJPEG(with: xmp("<photoshop:City>\(SecretPlace.city)</photoshop:City>"))
+        case .utf16XMP: plainJPEG(with: segment(0xE1, header + SecretPlace.xmp(SecretPlace.gps).data(using: .utf16)!))
+        case .extendedXMP: {
+            let body = Data(SecretPlace.xmp(SecretPlace.gps).utf8)
+            let id = String(repeating: "A", count: 32)
+            return plainJPEG(with: xmp("<xmpNote:HasExtendedXMP>\(id)</xmpNote:HasExtendedXMP>")
+                + segment(0xE1, joined(Data("http://ns.adobe.com/xmp/extension/\0\(id)".utf8), body.count.bytes(4), 0.bytes(4), body)))
+        }()
+        // 2:27은 도시(2:90)와 다른 "내용이 가리키는 곳의 이름"이다.
+        case .placeNameIPTC: {
+            let record = Data([0x1C, 2, 27]) + SecretPlace.city.utf8.count.bytes(2) + Data(SecretPlace.city.utf8)
+            let padded = record + Data(count: record.count % 2)
+            return plainJPEG(with: segment(0xED, joined(
+                Data("Photoshop 3.0\08BIM".utf8), 0x0404.bytes(2), 0.bytes(2), padded.count.bytes(4), padded
+            )))
+        }()
+        case .makerNote: plainJPEG(with: exif(maker: SecretPlace.city))
+        case .comment: plainJPEG(with: segment(0xFE, Data(SecretPlace.latitude.utf8)))
+        case .unknownSegment: plainJPEG(with: segment(0xEB, Data("place\0\(SecretPlace.city)".utf8)))
+        case .secondEXIF: plainJPEG(with: exif(maker: "none") + exif(maker: SecretPlace.city))
+        }
+    }
+
+    /// 촬영 정보와 제조사 정보(0x927C)만 있는 EXIF.
+    private func exif(maker: String) -> Data {
+        let note = Data(maker.utf8) + Data(count: 4)
+        func table(_ tag: Int, type: Int, count: Int, value: Int) -> Data {
+            joined(1.bytes(2), tag.bytes(2), type.bytes(2), count.bytes(4), value.bytes(4), 0.bytes(4))
+        }
+        return segment(0xE1, joined(
+            Data("Exif\0\0MM".utf8), 42.bytes(2), 8.bytes(4),
+            table(0x8769, type: 4, count: 1, value: 26), table(0x927C, type: 7, count: note.count, value: 44), note
+        ))
+    }
+
+    private func segment(_ marker: UInt8, _ body: Data) -> Data { Data([0xFF, marker]) + (body.count + 2).bytes(2) + body }
+
+    /// 정보를 모두 걷어 낸 JPG 앞에 `segments`를 붙인다.
+    private func plainJPEG(with segments: Data) -> Data {
+        let jpeg = [UInt8](imageData(.jpeg, hasLocation: false))
+        var (position, rest) = (2, Data())
+        while jpeg[position + 1] != 0xDA {
+            let end = position + 2 + Int(jpeg[position + 2]) << 8 + Int(jpeg[position + 3])
+            if !(0xE0...0xEF).contains(jpeg[position + 1]) { rest += jpeg[position..<end] }
+            position = end
+        }
+        return Data([0xFF, 0xD8]) + segments + rest + jpeg[position...]
+    }
+}
+
+/// `tEXt` 조각에 장소를 적은 PNG. ImageIO는 이 조각을 위치로 알려 주지 않는다.
+func pngWithPlaceText() -> Data {
+    let body = Data("tEXtLocation\0\(SecretPlace.city)".utf8)
+    var crc: UInt32 = 0xFFFF_FFFF
+    for byte in body {
+        crc ^= UInt32(byte)
+        for _ in 0..<8 { crc = crc & 1 == 1 ? crc >> 1 ^ 0xEDB8_8320 : crc >> 1 }
+    }
+    var png = imageData(.png, hasLocation: false)
+    // 서명 8바이트와 IHDR 25바이트 뒤.
+    png.insert(contentsOf: (body.count - 4).bytes(4) + body + Int(~crc).bytes(4), at: 33)
+    return png
+}
+
+/// 그림이 여러 장 든 파일.
+func multiImageData(_ type: UTType) -> Data {
+    let data = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 2, nil)!
+    for height in [240, 200] {
+        let source = CGImageSourceCreateWithData(imageData(.png, height: height, hasLocation: false) as CFData, nil)!
+        CGImageDestinationAddImage(destination, CGImageSourceCreateImageAtIndex(source, 0, nil)!, nil)
+    }
+    precondition(CGImageDestinationFinalize(destination))
+    return data as Data
+}
+
+/// 밝기를 올리는 지도(게인맵)가 붙은 사진. 아이폰이 찍은 HDR 사진의 구조다.
+func hdrImageData(_ type: UTType) -> Data {
+    let source = CGImageSourceCreateWithData(imageData(type) as CFData, nil)!
+    let metadata = CGImageMetadataCreateMutable()
+    CGImageMetadataRegisterNamespaceForPrefix(metadata, "http://ns.apple.com/HDRGainMap/1.0/" as CFString, "HDRGainMap" as CFString, nil)
+    CGImageMetadataSetValueWithPath(metadata, nil, "HDRGainMap:HDRGainMapVersion" as CFString, "65536" as CFString)
+    let gainMap: [CFString: Any] = [
+        kCGImageAuxiliaryDataInfoData: Data((0..<160 * 120).map { UInt8($0 % 251) }),
+        kCGImageAuxiliaryDataInfoDataDescription: [
+            "PixelFormat": kCVPixelFormatType_OneComponent8, "Width": 160, "Height": 120, "BytesPerRow": 160,
+        ],
+        kCGImageAuxiliaryDataInfoMetadata: metadata,
+    ]
+    let data = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+    CGImageDestinationAddAuxiliaryDataInfo(destination, kCGImageAuxiliaryDataTypeHDRGainMap, gainMap as CFDictionary)
+    precondition(CGImageDestinationFinalize(destination))
+    return data as Data
+}
+
+/// 게인맵의 밝기 값. 줄 끝을 채우는 바이트는 읽을 때마다 달라서 뺀다.
+func gainMap(of data: Data) -> [Data]? {
+    let source = CGImageSourceCreateWithData(data as CFData, nil)!
+    let info = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) as? [CFString: Any]
+    guard let bytes = info?[kCGImageAuxiliaryDataInfoData] as? Data,
+          let shape = info?[kCGImageAuxiliaryDataInfoDataDescription] as? [String: Any],
+          let width = shape["Width"] as? Int, let height = shape["Height"] as? Int, let rowSize = shape["BytesPerRow"] as? Int
+    else { return nil }
+    return (0..<height).map { bytes.subdata(in: $0 * rowSize..<$0 * rowSize + width) }
+}
+
+/// 위치를 동영상의 여러 자리에 넣는다.
+enum HiddenVideoPlace: String, CaseIterable, Sendable {
+    /// 드론처럼 자막에 좌표를 적는다.
+    case subtitle
+    /// 시간별 정보 트랙. 이름만으로는 위치인지 알 수 없다.
+    case timedMetadata
+    /// 소니 카메라처럼 파일 끝의 XML에 적는다.
+    case cameraXML
+    case xmpBox
+    case placeName
+
+    func movie() async throws -> Data {
+        switch self {
+        case .subtitle: return try await videoData(.mov, extra: .subtitle("[latitude: \(SecretPlace.latitude)] [longitude: \(SecretPlace.longitude)]"))
+        case .timedMetadata: return try await videoData(.mov, extra: .timedMetadata("\(SecretPlace.latitude) \(SecretPlace.longitude)"))
+        case .cameraXML:
+            let xml = #"<NonRealTimeMeta><Group name="ExifGPS"><Item name="Latitude" value="33:27:36.123"/></Group></NonRealTimeMeta>"#
+            let handler = box("hdlr", Data(count: 8) + Data("nrtm".utf8) + Data(count: 13))
+            return try await videoData(.mp4, hasLocation: false) + box("meta", Data(count: 4) + handler + box("xml ", Data(count: 4) + Data(xml.utf8)))
+        case .xmpBox:
+            let id: [UInt8] = [0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8, 0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC]
+            return try await videoData(.mp4, hasLocation: false) + box("uuid", Data(id) + Data(SecretPlace.xmp(SecretPlace.geo).utf8))
+        case .placeName: return try await videoData(.mov, extra: .placeName(SecretPlace.city))
+        }
+    }
+
+    var fileExtension: String { [.cameraXML, .xmpBox].contains(self) ? "mp4" : "mov" }
+
+    private func box(_ type: String, _ content: Data) -> Data { (content.count + 8).bytes(4) + Data(type.utf8) + content }
+}
+
+/// `videoData`가 화면 옆에 함께 넣는 것.
+enum ExtraTrack {
+    case sound
+    case subtitle(String)
+    case timedMetadata(String)
+    case placeName(String)
+
+    private static let duration = CMTimeRange(start: .zero, duration: CMTime(value: 5, timescale: 30))
+    private static let timedIdentifier = "mdta/com.example.camera-state"
+
+    /// 쓰기를 시작하기 전에 트랙을 더하고, 시작한 뒤 내용을 넣는 일을 돌려준다.
+    func add(to writer: AVAssetWriter) throws -> () throws -> Void {
+        switch self {
+        case .placeName: return {}
+        case .sound:
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1,
+            ])
+            writer.add(input)
+            return {
+                let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 44_100, channels: 1, interleaved: true)!
+                let bytes = Data((0..<7_350).flatMap { [UInt8($0 % 100), UInt8($0 % 20)] })
+                input.append(try sample(bytes, format.formatDescription, count: 7_350, each: CMTime(value: 1, timescale: 44_100), size: 2))
+                input.markAsFinished()
+            }
+        case .subtitle(let text):
+            let font = joined(18.bytes(4), Data("ftab".utf8), 1.bytes(2), 1.bytes(2), Data([5]), Data("Serif".utf8))
+            let style = joined(Data(count: 4), 1.bytes(2), Data([0, 18, 255, 255, 255, 255]))
+            let content = joined(Data("tx3g".utf8), Data(count: 6), 1.bytes(2), Data(count: 4), Data([1, 0xFF]), Data(count: 12), style, font)
+            let description = (content.count + 4).bytes(4) + content
+            var format: CMFormatDescription?
+            let status = description.withUnsafeBytes {
+                CMTextFormatDescriptionCreateFromBigEndianTextDescriptionData(
+                    allocator: nil, bigEndianTextDescriptionData: $0.baseAddress!.assumingMemoryBound(to: UInt8.self),
+                    size: description.count, flavor: nil, mediaType: kCMMediaType_Subtitle, formatDescriptionOut: &format
+                )
+            }
+            guard status == noErr, let format else { throw CocoaError(.featureUnsupported) }
+            let input = AVAssetWriterInput(mediaType: .subtitle, outputSettings: nil, sourceFormatHint: format)
+            writer.add(input)
+            return {
+                let bytes = text.utf8.count.bytes(2) + Data(text.utf8)
+                input.append(try sample(bytes, format, count: 1, each: Self.duration.duration, size: bytes.count))
+                input.markAsFinished()
+            }
+        case .timedMetadata(let text):
+            var format: CMFormatDescription?
+            CMMetadataFormatDescriptionCreateWithMetadataSpecifications(
+                allocator: nil, metadataType: kCMMetadataFormatType_Boxed,
+                metadataSpecifications: [[
+                    kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier: Self.timedIdentifier,
+                    kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType: kCMMetadataBaseDataType_UTF8,
+                ]] as CFArray, formatDescriptionOut: &format
+            )
+            let input = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: format)
+            let adaptor = AVAssetWriterInputMetadataAdaptor(assetWriterInput: input)
+            writer.add(input)
+            return {
+                let item = AVMutableMetadataItem()
+                item.identifier = AVMetadataIdentifier(Self.timedIdentifier)
+                item.dataType = kCMMetadataBaseDataType_UTF8 as String
+                item.value = text as NSString
+                adaptor.append(AVTimedMetadataGroup(items: [item], timeRange: Self.duration))
+                input.markAsFinished()
+            }
+        }
+    }
+
+    private func sample(_ data: Data, _ format: CMFormatDescription, count: Int, each: CMTime, size: Int) throws -> CMSampleBuffer {
+        let block = try CMBlockBuffer(length: data.count)
+        try data.withUnsafeBytes { try block.replaceDataBytes(with: $0) }
+        return try CMSampleBuffer(
+            dataBuffer: block, formatDescription: format, numSamples: count,
+            sampleTimings: [CMSampleTimingInfo(duration: each, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)], sampleSizes: [size]
+        )
+    }
+}
+
+private func joined(_ parts: Data...) -> Data { parts.reduce(Data(), +) }
+
+private extension Int {
+    /// 큰 자리부터 적은 바이트.
+    func bytes(_ count: Int) -> Data { Data((0..<count).reversed().map { UInt8(truncatingIfNeeded: self >> ($0 * 8)) }) }
+}

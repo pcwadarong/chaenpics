@@ -46,15 +46,6 @@ struct ExportTests {
         #expect(leftovers.isEmpty)
     }
 
-    @Test("위치 빼기를 켰지만 파일에 위치가 없을 때, 원본과 바이트가 같아야 한다")
-    func noLocationToRemove() async throws {
-        let data = imageData(.heic, hasLocation: false)
-        var settings = original
-        settings.removesLocation = true
-        let result = try await export([.exported("a", data: data, fileExtension: "heic", mime: "image/heic")], ["a": data], settings)
-        #expect(try only(result) == data)
-    }
-
     // MARK: 위치와 날짜
 
     @Test("원본에서 위치를 빼고 날짜를 쓸 때, 사본에는 위치가 없고 바꾼 날짜가 있으며 픽셀은 원본과 같아야 한다", arguments: [
@@ -75,13 +66,14 @@ struct ExportTests {
         let copy = try only(result)
         let (before, after) = (try ReadImage(data), try ReadImage(copy))
         #expect(!after.hasLocation)
-        #expect(!LocationMarkers.isFound(in: copy) && copy.range(of: Data("Jeju".utf8)) == nil)
+        #expect(!SecretPlace.isFound(in: copy) && copy.range(of: Data("Jeju".utf8)) == nil)
         #expect(latitude.allSatisfy { copy.range(of: $0) == nil })
         #expect(after.shotAt == "2026:10:04 23:30:20")
         #expect(after.offset == "+09:00")
         #expect(after.pixels == before.pixels && after.size == before.size && after.orientation == 6)
         #expect(after.exif[kCGImagePropertyExifLensModel] as? String == "Test Lens")
-        #expect(after.exif[kCGImagePropertyExifDateTimeDigitized] as? String == "2026:10:01 10:00:00")
+        // 남기기로 한 정보가 아니면 위치가 아니어도 뺀다.
+        #expect(after.exif[kCGImagePropertyExifDateTimeDigitized] == nil)
     }
 
     @Test("기기에 보관한 원본에서 날짜와 위치를 바꿔 내보낼 때, 보관한 파일은 그대로 남아야 한다", arguments: [
@@ -130,7 +122,7 @@ struct ExportTests {
     ])
     func rewriteVideo(_ type: AVFileType, _ fileExtension: String) async throws {
         let data = try await videoData(type)
-        #expect(LocationMarkers.isFound(in: data))
+        #expect(SecretPlace.isFound(in: data))
         var settings = original
         settings.removesLocation = true
         func copy(override: Date?) async throws -> (data: Data, metadata: [String]) {
@@ -158,29 +150,29 @@ struct ExportTests {
         #expect(!dated.metadata.contains { $0.contains("2026-10-01") })
         #expect(stripped.metadata.contains("2026-10-01T10:00:00+0900"))
         #expect(dated.metadata.contains("2026-10-04T23:30:20+0900"))
-        if type == .mov { #expect(stripped.metadata.contains("Test")) }
+        #expect(!stripped.metadata.contains("Test"))
     }
 
     @Test("동영상의 정보가 위치뿐일 때, 빼고 나서 원본의 정보가 다시 복사되지 않아야 한다", arguments: [(AVFileType.mov, "mov"), (.mp4, "mp4")])
     func videoWithOnlyLocation(_ type: AVFileType, _ fileExtension: String) async throws {
         let data = try await videoData(type, onlyLocation: true)
-        #expect(LocationMarkers.isFound(in: data))
+        #expect(SecretPlace.isFound(in: data))
         var settings = original
         settings.removesLocation = true
         let photo = Photo.exported("a", data: data, fileExtension: fileExtension, mime: "video/\(fileExtension)", kind: .video)
         let result = try await export([photo], ["a": data], settings)
         #expect(result.failures.isEmpty)
-        #expect(try !LocationMarkers.isFound(in: only(result)))
+        #expect(try !SecretPlace.isFound(in: only(result)))
     }
 
     /// 압축된 채로 읽은 화면.
-    private func samples(_ data: Data, _ fileExtension: String) async throws -> [Data] {
+    private func samples(_ data: Data, _ fileExtension: String, of type: AVMediaType = .video) async throws -> [Data] {
         let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).\(fileExtension)")
         try data.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         let asset = AVURLAsset(url: url)
         let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: try #require(await asset.loadTracks(withMediaType: .video).first), outputSettings: nil)
+        let output = AVAssetReaderTrackOutput(track: try #require(await asset.loadTracks(withMediaType: type).first), outputSettings: nil)
         reader.add(output)
         reader.startReading()
         var samples: [Data] = []
@@ -191,20 +183,109 @@ struct ExportTests {
         return samples
     }
 
-    @Test("위치를 뺄 수 없는 파일일 때, 위치가 남은 채로 넣지 않고 빼면서 이유를 알려야 한다")
+    @Test("사진의 어느 자리에 위치가 있더라도, 위치를 빼고 만든 사본에는 남지 않고 픽셀은 원본과 같아야 한다", arguments: HiddenPhotoPlace.allCases)
+    func hiddenPhotoPlaces(_ place: HiddenPhotoPlace) async throws {
+        let data = place.jpeg
+        #expect(SecretPlace.isFound(in: data))
+        let copies = try await stripped(data, "jpg")
+        #expect(!SecretPlace.isFound(in: copies.original) && !SecretPlace.isFound(in: copies.compressed))
+        #expect(try ReadImage(copies.original).pixels == ReadImage(data).pixels)
+    }
+
+    @Test("위치를 나타내는 줄 모르는 이름으로 좌표를 적었을 때, 형식과 상관없이 사본에 남지 않아야 한다", arguments: [
+        (UTType.jpeg, "jpg"), (.heic, "heic"), (.png, "png"), (.tiff, "tiff"),
+    ])
+    func geoTags(_ type: UTType, _ fileExtension: String) async throws {
+        let data = imageData(type, hasLocation: false, hasGeoTags: true)
+        #expect(try ReadImage(data).tagNames.contains("lat"))
+        let copies = try await stripped(data, fileExtension)
+        for copy in [copies.original, copies.compressed] {
+            #expect(!SecretPlace.isFound(in: copy))
+            #expect(try !ReadImage(copy).tagNames.contains { ["lat", "long"].contains($0) })
+        }
+        #expect(try ReadImage(copies.original).pixels == ReadImage(data).pixels)
+    }
+
+    @Test("PNG의 글 조각에 장소가 있을 때, 사본에 남지 않아야 한다")
+    func pngText() async throws {
+        let data = pngWithPlaceText()
+        #expect(SecretPlace.isFound(in: data))
+        let copies = try await stripped(data, "png")
+        #expect(!SecretPlace.isFound(in: copies.original) && copies.original.range(of: Data("tEXt".utf8)) == nil)
+        #expect(try ReadImage(copies.original).pixels == ReadImage(data).pixels)
+    }
+
+    @Test("JPG 뒤에 영상이 붙은 사진일 때, 위치를 빼면 영상은 잘라 내고 사진은 그대로여야 한다")
+    func motionPhoto() async throws {
+        let data = imageData(.jpeg) + (try await videoData(.mp4))
+        let copies = try await stripped(data, "jpg")
+        #expect(!SecretPlace.isFound(in: copies.original) && copies.original.range(of: Data("moov".utf8)) == nil)
+        #expect(try ReadImage(copies.original).pixels == ReadImage(data).pixels)
+    }
+
+    @Test("HDR 사진에서 위치를 뺄 때, 밝기를 올리는 정보는 원본과 같아야 한다", arguments: [(UTType.jpeg, "jpg"), (.heic, "heic")])
+    func hdr(_ type: UTType, _ fileExtension: String) async throws {
+        let data = hdrImageData(type)
+        let before = try #require(gainMap(of: data))
+        let copy = try await stripped(data, fileExtension).original
+        #expect(gainMap(of: copy) == before)
+        #expect(try !ReadImage(copy).hasLocation && ReadImage(copy).pixels == ReadImage(data).pixels)
+    }
+
+    @Test("동영상의 어느 자리에 위치가 있더라도, 위치를 빼고 만든 사본에는 화면만 남아야 한다", arguments: HiddenVideoPlace.allCases)
+    func hiddenVideoPlaces(_ place: HiddenVideoPlace) async throws {
+        let data = try await place.movie()
+        #expect(SecretPlace.isFound(in: data))
+        let copy = try await stripped(data, place.fileExtension, kind: .video).original
+        #expect(!SecretPlace.isFound(in: copy))
+        #expect(try await tracks(copy, place.fileExtension).map(\.type) == [.video])
+        #expect(try await samples(copy, place.fileExtension) == samples(data, place.fileExtension))
+    }
+
+    @Test("소리가 있고 세로로 찍은 동영상에서 위치를 뺄 때, 소리와 방향은 원본과 같아야 한다")
+    func videoWithSound() async throws {
+        let data = try await videoData(.mov, extra: .sound)
+        let copy = try await stripped(data, "mov", kind: .video).original
+        let (before, after) = (try await tracks(data, "mov"), try await tracks(copy, "mov"))
+        #expect(after.map(\.type) == [.video, .audio])
+        #expect(after.map(\.transform) == before.map(\.transform) && after[0].transform != .identity)
+        #expect(try await samples(copy, "mov", of: .audio) == samples(data, "mov", of: .audio))
+    }
+
+    /// 위치 빼기를 켜고 원본 화질과 압축으로 만든 사본.
+    private func stripped(_ data: Data, _ fileExtension: String, kind: Photo.Kind = .photo) async throws -> (original: Data, compressed: Data) {
+        let photo = Photo.exported("a", data: data, fileExtension: fileExtension, mime: "\(kind == .video ? "video" : "image")/\(fileExtension)", kind: kind)
+        func copy(_ quality: ExportSettings.Quality) async throws -> Data {
+            try await only(export([photo], ["a": data], ExportSettings(quality: quality, packaging: .each, removesLocation: true)))
+        }
+        return (try await copy(.original), try await copy(.compressed(maxEdge: 160)))
+    }
+
+    private func tracks(_ data: Data, _ fileExtension: String) async throws -> [(type: AVMediaType, transform: CGAffineTransform)] {
+        let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).\(fileExtension)")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var tracks: [(AVMediaType, CGAffineTransform)] = []
+        for track in try await AVURLAsset(url: url).load(.tracks) { tracks.append((track.mediaType, try await track.load(.preferredTransform))) }
+        return tracks
+    }
+
+    @Test("위치를 뺐는지 확인할 수 없는 파일일 때, 넣지 않고 빼면서 이유를 알려야 한다")
     func locationNotRemovable() async throws {
-        // 움직이는 사진은 JPG 뒤에 영상이 붙어 있고, 사진 정보를 바꿔도 뒤의 영상은 그대로 남는다.
-        let motion = imageData(.jpeg) + (try await videoData(.mp4))
         let broken = Data("not a photo".utf8)
-        let good = imageData(.jpeg)
+        let files = [
+            "broken": broken, "cut": imageData(.heic).dropLast(2_000), "gif": imageData(.gif, hasLocation: false),
+            "pages": multiImageData(.tiff), "good": imageData(.jpeg), "clip": broken,
+        ]
         var settings = original
         settings.removesLocation = true
-        let result = try await export(
-            [.exported("motion", data: motion), .exported("broken", data: broken), .exported("good", data: good),
-             .exported("clip", data: broken, fileExtension: "mov", mime: "video/quicktime", kind: .video)],
-            ["motion": motion, "broken": broken, "good": good, "clip": broken], settings
-        )
-        #expect(result.failures == ["motion", "broken", "clip"].map { .init(photoId: $0, reason: .locationNotRemovable) })
+        let result = try await export([
+            .exported("broken", data: broken), .exported("cut", data: files["cut"]!, fileExtension: "heic"),
+            .exported("gif", data: files["gif"]!, fileExtension: "gif"), .exported("pages", data: files["pages"]!, fileExtension: "tiff"),
+            .exported("good", data: files["good"]!),
+            .exported("clip", data: broken, fileExtension: "mov", mime: "video/quicktime", kind: .video),
+        ], files, settings)
+        #expect(result.failures == ["broken", "cut", "gif", "pages", "clip"].map { .init(photoId: $0, reason: .locationNotRemovable) })
         #expect(result.exported.map(\.photoId) == ["good"] && result.files.count == 1)
     }
 
@@ -235,11 +316,21 @@ struct ExportTests {
         #expect(bytes.starts(with: [0xFF, 0xD8]) && result.files.first?.lastPathComponent == "20261004_2330.jpg")
         // 옆으로 누운 320×240이라 똑바로 세우면 세로가 길다.
         #expect(copy.size.max() == 160 && copy.size[1] == 160 && copy.orientation == 1)
-        #expect(!copy.hasLocation && !LocationMarkers.isFound(in: bytes))
+        #expect(!copy.hasLocation && !SecretPlace.isFound(in: bytes))
         #expect(copy.shotAt == "2026:10:04 23:30:20" && copy.offset == "+09:00")
 
         settings.quality = .compressed(maxEdge: 2048)
         #expect(try await ReadImage(only(export([photo], ["a": data], settings))).size.max() == 320)
+    }
+
+    @Test("여러 장이 든 TIFF나 움직이는 GIF를 압축할 때, 첫 장만 넣었다고 알려야 한다", arguments: [(UTType.tiff, "tiff"), (.gif, "gif")])
+    func onlyFirstImage(_ type: UTType, _ fileExtension: String) async throws {
+        let settings = ExportSettings(quality: .compressed(maxEdge: 160), packaging: .each)
+        func notices(_ data: Data) async throws -> [ExportResult.Notice]? {
+            try await export([.exported("a", data: data, fileExtension: fileExtension)], ["a": data], settings).exported.first?.notices
+        }
+        #expect(try await notices(multiImageData(type)) == [.onlyFirstImage])
+        #expect(try await notices(imageData(type)) == [])
     }
 
     @Test("압축에 동영상이 섞였을 때, 줄이지 않고 넣고 알리되 위치는 빼야 한다")
@@ -252,7 +343,7 @@ struct ExportTests {
         #expect(result.exported == [.init(photoId: "a", path: "20261002_1437.mov", notices: [.videoNotCompressed])])
 
         settings.removesLocation = true
-        #expect(try await !LocationMarkers.isFound(in: only(export([photo], ["a": video], settings))))
+        #expect(try await !SecretPlace.isFound(in: only(export([photo], ["a": video], settings))))
     }
 
     // MARK: 실패와 취소
@@ -303,6 +394,20 @@ struct ExportTests {
         )
         await #expect(throws: CocoaError.self) { try await exporter.export([.exported("a"), .exported("b")], settings: ExportSettings()) }
         #expect(leftovers.isEmpty)
+    }
+
+    @Test("사본을 쓰지 못한 까닭을 모를 때, 빈 공간이 모자라면 전체를 멈추고 넉넉하면 그 사진만 빼야 한다")
+    func outOfSpaceWhileCopying() async throws {
+        let broken = Data("not a photo".utf8)
+        func exporter(free: Int) -> PhotoExporter {
+            PhotoExporter(originals: TestOriginals(data: ["a": broken]), folders: [], workspace: workspace, freeSpace: { _ in free })
+        }
+        let error = await #expect(throws: CocoaError.self) {
+            try await exporter(free: 1_000_000).export([.exported("a", data: broken)], settings: ExportSettings())
+        }
+        #expect(error?.code == .fileWriteOutOfSpace && leftovers.isEmpty)
+        let result = try await exporter(free: 1_000_000_000).export([.exported("a", data: broken)], settings: ExportSettings())
+        #expect(result.failures == [.init(photoId: "a", reason: .notCompressible)])
     }
 
     // MARK: 이름과 폴더

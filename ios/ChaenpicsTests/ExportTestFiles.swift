@@ -48,7 +48,7 @@ extension Data {
 }
 
 /// 코드로 그린 작은 사진. 위치는 EXIF와 XMP(좌표, 도시, 드론 회사의 이름)에 모두 넣는다.
-func imageData(_ type: UTType, width: Int = 320, height: Int = 240, hasLocation: Bool = true) -> Data {
+func imageData(_ type: UTType, width: Int = 320, height: Int = 240, hasLocation: Bool = true, hasGeoTags: Bool = false) -> Data {
     let context = CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
         space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
@@ -74,6 +74,11 @@ func imageData(_ type: UTType, width: Int = 320, height: Int = 240, hasLocation:
         set(kCGImagePropertyIPTCDictionary, kCGImagePropertyIPTCCity, "Jeju")
         CGImageMetadataRegisterNamespaceForPrefix(metadata, "http://example.com/drone/" as CFString, "drone" as CFString, nil)
         CGImageMetadataSetValueWithPath(metadata, nil, "drone:GpsLatitude" as CFString, "33.46" as CFString)
+    }
+    if hasGeoTags {
+        CGImageMetadataRegisterNamespaceForPrefix(metadata, "http://www.w3.org/2003/01/geo/wgs84_pos#" as CFString, "geo" as CFString, nil)
+        CGImageMetadataSetValueWithPath(metadata, nil, "geo:lat" as CFString, SecretPlace.latitude as CFString)
+        CGImageMetadataSetValueWithPath(metadata, nil, "geo:long" as CFString, SecretPlace.longitude as CFString)
     }
     let data = NSMutableData()
     let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)!
@@ -108,7 +113,8 @@ struct ReadImage {
 }
 
 /// 위치를 두 곳에 넣은 아주 짧은 동영상. 만든 시각은 2014년으로 적는다.
-func videoData(_ type: AVFileType, onlyLocation: Bool = false) async throws -> Data {
+func videoData(_ type: AVFileType, hasLocation: Bool = true, onlyLocation: Bool = false, extra: ExtraTrack? = nil) async throws -> Data {
+    let hasLocation = hasLocation && extra == nil
     let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).\(type == .mov ? "mov" : "mp4")")
     defer { try? FileManager.default.removeItem(at: url) }
     let writer = try AVAssetWriter(outputURL: url, fileType: type)
@@ -119,11 +125,14 @@ func videoData(_ type: AVFileType, onlyLocation: Bool = false) async throws -> D
         item.dataType = kCMMetadataBaseDataType_UTF8 as String
         return item
     }
-    writer.metadata = [item(.quickTimeUserDataLocationISO6709, "+33.4600+126.3100/")] + (onlyLocation ? [] : [
-        item(.quickTimeMetadataLocationISO6709, "+33.4600+126.3100/"),
-        item(.quickTimeMetadataCreationDate, "2026-10-01T10:00:00+0900"),
-        item(.quickTimeMetadataMake, "Test"),
-    ])
+    writer.metadata = hasLocation ? [item(.quickTimeUserDataLocationISO6709, "+33.4600+126.3100/")] : []
+    if !onlyLocation {
+        if hasLocation { writer.metadata.append(item(.quickTimeMetadataLocationISO6709, "+33.4600+126.3100/")) }
+        writer.metadata += [item(.quickTimeMetadataCreationDate, "2026-10-01T10:00:00+0900"), item(.quickTimeMetadataMake, "Test")]
+    }
+    if case .placeName(let name) = extra {
+        writer.metadata.append(item(AVMetadataIdentifier("mdta/com.apple.quicktime.location.name"), name))
+    }
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 240,
     ])
@@ -131,9 +140,13 @@ func videoData(_ type: AVFileType, onlyLocation: Bool = false) async throws -> D
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
         kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 240,
     ])
+    // 세로로 든 폰으로 찍은 것처럼 돌려 둔다.
+    input.transform = CGAffineTransform(rotationAngle: .pi / 2)
     writer.add(input)
+    let addExtra = try extra?.add(to: writer)
     writer.startWriting()
     writer.startSession(atSourceTime: .zero)
+    try addExtra?()
     for frame in 0..<5 {
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)

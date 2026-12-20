@@ -1,3 +1,4 @@
+import AVFoundation
 import CryptoKit
 import Foundation
 
@@ -22,6 +23,8 @@ struct ExportResult: Sendable {
         case videoNotCompressed
         /// 날짜를 쓸 수 없는 형식이라 파일의 날짜가 그대로 남았다.
         case dateNotWritten
+        /// 여러 장이 든 TIFF나 움직이는 사진이라 첫 장만 JPG로 만들었다.
+        case onlyFirstImage
         /// 라이브 포토의 사진만 넣었다. 짧은 영상은 아직 저장하지 않아 내보낼 파일이 없다.
         case livePhotoVideoMissing
     }
@@ -32,7 +35,7 @@ struct ExportResult: Sendable {
             case originalUnavailable
             /// 받은 파일의 SHA-256이 저장할 때와 다르다.
             case originalDamaged
-            /// 위치를 뺄 수 없는 파일. 위치가 남은 채로 내보내지 않으려고 뺐다.
+            /// 정보를 끝까지 읽거나 바꿀 수 없어, 위치를 모두 뺐다고 확인하지 못한 파일.
             case locationNotRemovable
             /// 열 수 없는 사진이라 JPG로 줄이지 못했다.
             case notCompressible
@@ -56,11 +59,14 @@ struct PhotoExporter: Sendable {
     private let originals: any OriginalFiles
     private let folders: FolderTree
     private let workspace: URL
+    private let freeSpace: @Sendable (URL) -> Int?
 
     init(
         originals: any OriginalFiles, folders: [Folder],
-        workspace: URL = .temporaryDirectory.appending(path: "export", directoryHint: .isDirectory)
+        workspace: URL = .temporaryDirectory.appending(path: "export", directoryHint: .isDirectory),
+        freeSpace: @escaping @Sendable (URL) -> Int? = { try? $0.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity }
     ) {
+        self.freeSpace = freeSpace
         self.originals = originals
         self.folders = FolderTree(folders: folders, photos: [])
         self.workspace = workspace
@@ -143,27 +149,24 @@ struct PhotoExporter: Sendable {
         switch settings.treatment(of: photo) {
         case .compress(let maxEdge):
             let jpeg = work.appending(path: "copy.jpg")
-            try await orFail(.notCompressible) {
+            let imageCount = try await orFail(.notCompressible, needing: photo) {
                 try autoreleasepool {
                     try ImageCopy.compress(
                         original, to: jpeg, maxEdge: maxEdge, date: date, removesLocation: settings.removesLocation
                     )
                 }
             }
-            return (jpeg, notices)
+            return (jpeg, notices + (imageCount > 1 ? [.onlyFirstImage] : []))
         case .keepVideo: notices.append(.videoNotCompressed)
         case .keep: break
         }
 
-        // 뺄 위치가 없으면 파일을 다시 쓰지 않아 원본과 바이트가 같다.
-        let removesLocation = try await orFail(.locationNotRemovable) {
-            guard settings.removesLocation else { return false }
-            return try photo.isVideoFile ? VideoCopy.hasLocation(original) : ImageCopy.hasLocation(original)
-        }
+        // 위치 빼기를 켜면 위치가 없어 보여도 늘 사본을 만든다. 없다고 잘못 판단하면 좌표가 그대로 나간다.
+        let removesLocation = settings.removesLocation
         guard removesLocation || date != nil else { return (original, notices) }
         let copy = work.appending(path: "copy.\(original.pathExtension)")
         do {
-            try await orFail(.locationNotRemovable) {
+            try await orFail(.locationNotRemovable, needing: photo) {
                 if photo.isVideoFile {
                     try await VideoCopy.rewrite(original, to: copy, date: date, removesLocation: removesLocation)
                 } else {
@@ -178,8 +181,9 @@ struct PhotoExporter: Sendable {
         }
     }
 
+    /// 사본을 만드는 일이면 `photo`를 준다. ImageIO는 왜 못 썼는지 알려 주지 않아서, 실패하면 빈 공간을 직접 본다.
     private func orFail<Value>(
-        _ reason: ExportResult.Failure.Reason, _ make: () async throws -> Value
+        _ reason: ExportResult.Failure.Reason, needing photo: Photo? = nil, _ make: () async throws -> Value
     ) async throws -> Value {
         do {
             return try await make()
@@ -187,6 +191,10 @@ struct PhotoExporter: Sendable {
             // 취소하면 URLSession은 URLError를 던진다.
             try Task.checkCancellation()
             if error.isOutOfSpace { throw error }
+            if let photo, let free = freeSpace(workspace), free < max(photo.bytes, photo.width * photo.height * 4) {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            if case ExportCopyError.otherInfoRemains = error { throw CopyFailure(reason: .locationNotRemovable) }
             throw CopyFailure(reason: reason)
         }
     }
@@ -234,6 +242,7 @@ private extension Error {
     var isOutOfSpace: Bool {
         let error = self as NSError
         if error.domain == NSCocoaErrorDomain, error.code == CocoaError.fileWriteOutOfSpace.rawValue { return true }
+        if error.domain == AVFoundationErrorDomain, error.code == AVError.diskFull.rawValue { return true }
         if error.domain == NSPOSIXErrorDomain, error.code == Int(ENOSPC) { return true }
         return error.underlyingErrors.contains { $0.isOutOfSpace }
     }
