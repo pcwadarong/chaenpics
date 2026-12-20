@@ -170,6 +170,20 @@
     {"id": "link-2", "photo_id": "photo-40", "url": "https://blog.example/jeju-2", "label": "제주 글 2편", "app": null},
     {"id": "link-3", "photo_id": "photo-21", "url": "https://cafe.example/menu", "label": null, "app": null}
   ],
+  "faces": [
+    {"id": "face-mom-1", "photo_id": "photo-28", "tag_id": "tag-mom", "bbox": {"x": 0.3, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.9, 0.1, 0.0]},
+    {"id": "face-mom-2", "photo_id": "photo-34", "tag_id": "tag-mom", "bbox": {"x": 0.3, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.9, 0.1, 0.0]},
+    {"id": "face-mom-3", "photo_id": "photo-40", "tag_id": "tag-mom", "bbox": {"x": 0.3, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.9, 0.1, 0.0]},
+    {"id": "face-jimin-1", "photo_id": "photo-24", "tag_id": "tag-jimin", "bbox": {"x": 0.3, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.1, 0.9, 0.0]},
+    {"id": "face-a-1", "photo_id": "photo-28", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.2, 0.1, 0.9]},
+    {"id": "face-a-2", "photo_id": "photo-29", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.2, 0.1, 0.9]},
+    {"id": "face-a-3", "photo_id": "photo-31", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.2, 0.1, 0.9]},
+    {"id": "face-a-4", "photo_id": "photo-39", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.2, 0.1, 0.9]},
+    {"id": "face-b-1", "photo_id": "photo-25", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.7, 0.6, 0.1]},
+    {"id": "face-b-2", "photo_id": "photo-55", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.7, 0.6, 0.1]},
+    {"id": "face-c-1", "photo_id": "photo-26", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.4, 0.4, 0.6]}
+  ],
+  "dismissed_suggestions": [],
   "similar_groups": [
     {"id": "group-1", "stacked": true, "cover_photo_id": "photo-46"}
   ],

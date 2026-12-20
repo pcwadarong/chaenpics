@@ -12,7 +12,7 @@ struct Tag: Identifiable, Hashable, Sendable, Codable {
 
     let id: String
     let kind: Kind
-    let name: String
+    var name: String
     let status: Status
 }
 
@@ -46,6 +46,9 @@ extension Tag.Kind {
     /// 직접 만들 수 있는 종류. 사람과 반려동물은 인물 탭에서 따로 만든다.
     static let creatable: [Tag.Kind] = [.topic, .occasion, .mood]
 
+    /// 인물 탭에서 이름을 붙이고 숨기는 종류.
+    var isPerson: Bool { self == .person || self == .pet }
+
     /// 화면에 태그를 늘어놓는 순서. 사람과 반려동물이 먼저다.
     var chipOrder: Int {
         switch self {
@@ -76,6 +79,21 @@ extension [Tag] {
     func taken(name: String) -> Tag? {
         let name = Folder.normalizedName(name)
         return first { Tag.Kind.creatable.contains($0.kind) && Folder.normalizedName($0.name) == name }
+    }
+
+    /// 이 이름을 이미 쓰는 같은 종류의 사람이나 반려동물. 사람과 반려동물끼리는 이름이 겹쳐도 된다.
+    /// `excluding`은 이름을 바꾸는 본인이다.
+    func takenPerson(name: String, kind: Tag.Kind, excluding id: Tag.ID? = nil) -> Tag? {
+        let name = Folder.normalizedName(name)
+        return first { $0.kind == kind && $0.id != id && Folder.normalizedName($0.name) == name }
+    }
+
+    /// 이름이 같은 다른 사람에게 채워 줄 이름. "이나무"이 있으면 "이나무(2)", 그것도 있으면 "이나무(3)"이다.
+    func numberedPersonName(from name: String, kind: Tag.Kind, excluding id: Tag.ID? = nil) -> String {
+        let base = Folder.normalizedName(name).replacing(/\s*\([0-9]+\)$/, with: "")
+        var number = 2
+        while takenPerson(name: "\(base)(\(number))", kind: kind, excluding: id) != nil { number += 1 }
+        return "\(base)(\(number))"
     }
 
     /// 한쪽 이름이 다른 쪽에 들어 있는 태그. 사람과 반려동물도 본다. 띄어쓰기와 대소문자는 보지 않는다.

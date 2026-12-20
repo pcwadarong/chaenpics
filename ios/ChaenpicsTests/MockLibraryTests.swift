@@ -30,9 +30,10 @@ struct MockLibraryTests {
             + library.links.map(\.photoId)
             + library.similarGroups.map(\.coverPhotoId)
             + library.similarMembers.map(\.photoId)
+            + library.faces.map(\.photoId)
 
         #expect(Set(referencedPhotoIds).isSubset(of: photoIds))
-        #expect(Set(library.photoTags.map(\.tagId)).isSubset(of: tagIds))
+        #expect(Set(library.photoTags.map(\.tagId) + library.faces.compactMap(\.tagId)).isSubset(of: tagIds))
         #expect(Set(library.similarMembers.map(\.groupId)).isSubset(of: groupIds))
         #expect(Set(library.photoTags).count == library.photoTags.count)
     }

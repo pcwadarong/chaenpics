@@ -106,6 +106,29 @@ struct ScriptedRepository: PhotoRepository {
     func links() async throws -> [PhotoLink] { try await base.links() }
     func similarGroups() async throws -> [SimilarGroup] { try await base.similarGroups() }
     func similarMembers() async throws -> [SimilarMember] { try await base.similarMembers() }
+    func faces() async throws -> [Face] { try await base.faces() }
+    func dismissedSuggestions() async throws -> [DismissedSuggestion] { try await base.dismissedSuggestions() }
+    func renamePerson(id: Chaenpics.Tag.ID, name: String) async throws -> Chaenpics.Tag {
+        try await edit { try await base.renamePerson(id: id, name: name) }
+    }
+    func createPet(name: String) async throws -> Chaenpics.Tag { try await edit { try await base.createPet(name: name) } }
+    func setHidden(_ isHidden: Bool, kind: DismissedSuggestion.Kind, targetIds: Set<String>) async throws {
+        try await edit { try await base.setHidden(isHidden, kind: kind, targetIds: targetIds) }
+    }
+    func nameFaces(
+        _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
+    ) async throws -> PersonChange {
+        try await edit {
+            try await base.nameFaces(faceIds, as: name, confirmedCount: confirmedCount, changeId: changeId)
+        }
+    }
+    func mergePerson(
+        id: Chaenpics.Tag.ID, into otherId: Chaenpics.Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
+    ) async throws -> PersonChange {
+        try await edit {
+            try await base.mergePerson(id: id, into: otherId, confirmedCount: confirmedCount, changeId: changeId)
+        }
+    }
     func editPhotos(
         _ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> PhotoChange {
