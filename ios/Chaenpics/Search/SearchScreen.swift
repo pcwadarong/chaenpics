@@ -177,7 +177,7 @@ struct SearchScreen: View {
                 caption("이렇게 바꾸면 찾을 수 있어요")
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(result.relaxations) { relaxation in
-                        Button(relaxation.title) { relax(relaxation, in: result) }
+                        Button(relaxation.title) { query = relaxation.change.applied(to: query) }
                             .buttonStyle(OutlineButtonStyle(height: 36))
                     }
                 }
@@ -190,13 +190,6 @@ struct SearchScreen: View {
     private func leave(to route: FolderRoute) {
         isFocused = false
         open(route)
-    }
-
-    private func relax(_ relaxation: SearchRelaxation, in result: SearchResult) {
-        switch relaxation.change {
-        case .drop(let word): query.text = result.text(replacing: word.key)
-        case .leaveFolder: query.scopeId = nil
-        }
     }
 
     private func memos(_ result: SearchResult) -> some View {

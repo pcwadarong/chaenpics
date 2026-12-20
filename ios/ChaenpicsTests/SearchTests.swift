@@ -110,11 +110,107 @@ struct SearchLibraryTests {
         #expect(both.titles == ["장소 · 애월", "태그 · 애월"])
         #expect(both.photoIds.isSuperset(of: places) && both.photoIds.contains("photo-55"))
 
-        let place = SearchMeaning.ID(key: "애월", kind: .place), tag = SearchMeaning.ID(key: "애월", kind: .tag)
+        let place = SearchMeaning.ID(keys: ["애월"], kinds: [.place]), tag = SearchMeaning.ID(keys: ["애월"], kinds: [.tag])
         #expect(search.find("애월", off: [tag]).photoIds == places)
         // 모두 끈 낱말은 조건에서 빠진다.
         #expect(search.find("애월 콩이", off: [place, tag]).photoIds == search.find("콩이").photoIds)
         #expect(!search.find("애월", off: [place, tag]).hasFilters)
+    }
+
+    private func folder(_ name: String, id: Folder.ID, in parentId: Folder.ID? = nil) -> Folder {
+        Folder(id: id, parentId: parentId, name: name, sortOrder: 9, coverPhotoId: nil, offlinePinned: false, updatedAt: .now)
+    }
+
+    private mutating func move(_ photoId: Photo.ID, to folderId: Folder.ID) throws {
+        let index = try #require(library.photos.firstIndex { $0.id == photoId })
+        library.photos[index].folderId = folderId
+    }
+
+    @Test("띄어 쓴 말이 통째로도, 나눠서도 이름일 때, 둘 다 찾고 칩으로 하나씩 끌 수 있어야 한다")
+    mutating func wholeAndSplit() throws {
+        let split = SearchLibrary(library).find("애월 콩이")
+        library.folders.append(folder("애월 콩이", id: "folder-both"))
+        #expect(SearchLibrary(library).find("애월 콩이").photoIds == split.photoIds)
+        try move("photo-01", to: "folder-both")
+
+        let search = SearchLibrary(library)
+        let result = search.find("애월 콩이")
+        #expect(result.titles == ["폴더 · 애월 콩이", "장소 · 애월 + 반려동물 · 콩이"])
+        #expect(result.photoIds == split.photoIds.union(["photo-01"]))
+        // 나눠 읽은 말도 메모에서 찾고 강조한다.
+        #expect(result.memos.map(\.id) == split.memos.map(\.id))
+        #expect(result.memos.first?.excerpt.matches == ["애월", "콩이"])
+        #expect(search.suggestedNames(for: "애월 콩이") == [])
+
+        let ids = result.meanings.map(\.id)
+        try #require(ids.count == 2)
+        #expect(search.find("애월 콩이", off: [ids[0]]).photoIds == split.photoIds)
+        let whole = search.find("애월 콩이", off: [ids[1]])
+        #expect(whole.photoIds == ["photo-01"])
+        #expect(whole.memos.isEmpty)
+        #expect(!search.find("애월 콩이", off: Set(ids)).hasFilters)
+        // 다른 말과 함께 써도 같다.
+        #expect(search.find("엄마 애월 콩이").photoIds == search.find("엄마 콩이 애월").photoIds)
+    }
+
+    @Test("나눠 읽은 뜻으로 하루 메모를 찾을 때, 메모에 없는 말은 그날 사진이 채워야 한다")
+    mutating func splitDayMemo() {
+        library.folders.append(folder("애월 콩이", id: "folder-both"))
+        library.memos = [memo("콩이가 신났다", on: .day("2026-10-02"))]
+        #expect(SearchLibrary(library).find("애월 콩이").memos.map(\.keys) == [["콩이"]])
+        library.memos = [memo("콩이가 신났다", on: .day("2026-12-18"))]
+        #expect(SearchLibrary(library).find("애월 콩이").memos.isEmpty)
+    }
+
+    @Test("나눈 말 중에 이름이 아닌 말이 있거나 함께 맞는 사진이 있을 수 없을 때, 통째로만 봐야 한다")
+    mutating func wholeOnly() {
+        add("콩이 생일날", .occasion, id: "tag-party", to: ["photo-01"])
+        library.folders.append(folder("2026.10 부산", id: "folder-busan"))
+        library.folders.append(folder("2025.05 제주", id: "folder-old-jeju"))
+        library.folders.append(folder("애월 파리", id: "folder-places"))
+        let search = SearchLibrary(library)
+        #expect(search.find("콩이 생일날").titles == ["태그 · 콩이 생일날"])
+        #expect(search.find("콩이 생일날").photoIds == ["photo-01"])
+        #expect(search.find("2026.10 제주").titles == ["폴더 · 2026.10 제주"])
+        #expect(search.find("애월 파리").titles == ["폴더 · 애월 파리"])
+        #expect(search.find("portra 400").titles == ["필름 · Portra 400"])
+    }
+
+    @Test("통째로도 나눠서도 결과가 없을 때, 나눈 말을 하나씩 뺀 것도 바꿔볼 것으로 알려야 한다")
+    mutating func splitRelaxations() {
+        library.folders.append(folder("파리 콩이", id: "folder-empty"))
+        let search = SearchLibrary(library)
+        #expect(search.find("파리 콩이").relaxations.map(\.title) == [
+            "‘파리’ 빼고 찾기 · \(search.find("콩이").photoCount.photoCountText)",
+            "‘콩이’ 빼고 찾기 · \(search.find("파리").photoCount.photoCountText)",
+        ])
+    }
+
+    @Test("이름이 똑같은 폴더가 있어도, 그 말이 들어간 폴더까지 함께 찾아야 한다")
+    mutating func exactAndPartial() throws {
+        let photoIds = SearchLibrary(library).find("제주").photoIds
+        library.folders.append(folder("제주", id: "folder-plain"))
+        #expect(SearchLibrary(library).find("제주").photoIds == photoIds)
+        #expect(SearchLibrary(library).find("제주").titles == ["폴더 · 제주 2곳"])
+
+        let film = try #require(library.photos.first { $0.filmStock == "Portra 400" })
+        library.photos.append(try film.changing(id: "photo-portra", ["filmStock": "Portra"]))
+        let films = SearchLibrary(library).find("portra")
+        #expect(films.titles == ["필름 · portra 2종"])
+        #expect(films.photoIds.isSuperset(of: [film.id, "photo-portra"]))
+    }
+
+    @Test("괄호 번호 앞을 띄어 썼을 때도, 그 번호의 이름만 찾아야 한다")
+    mutating func spacedNumber() {
+        add("이나무", .person, id: "a", to: ["photo-01"])
+        add("이나무(2)", .person, id: "b", to: ["photo-02"])
+        library.folders.append(folder("부산 (2)", id: "folder-busan"))
+        let search = SearchLibrary(library)
+        #expect(search.find("이나무 (2)").titles == ["사람 · 이나무(2)"])
+        #expect(search.find("이나무 (2)").photoIds == ["photo-02"])
+        #expect(search.suggestedNames(for: "이나무 (2)") == ["이나무"])
+        #expect(search.find("부산(2)").titles == ["폴더 · 부산 (2)"])
+        #expect(search.find("부산").titles == ["폴더 · 부산 (2)"])
     }
 
     @Test("폴더 이름으로 찾거나 폴더 안에서 찾을 때, 하위 폴더까지 나오고 다른 폴더의 사진은 없어야 한다")
@@ -131,10 +227,7 @@ struct SearchLibraryTests {
         #expect(!scoped.photoIds.isEmpty && scoped.photoCount < search.find("콩이").photoCount)
 
         // 이름이 같은 다른 여행의 폴더는 범위에 섞이지 않는다.
-        library.folders.append(Folder(
-            id: "folder-other", parentId: nil, name: "1일차", sortOrder: 9, coverPhotoId: nil, offlinePinned: false,
-            updatedAt: .now
-        ))
+        library.folders.append(folder("1일차", id: "folder-other"))
         #expect(SearchLibrary(library).find("1일차").titles == ["폴더 · 1일차 2곳"])
     }
 
@@ -189,7 +282,7 @@ struct SearchLibraryTests {
             "‘파리’ 빼고 찾기 · \(search.find("콩이").photoCount.photoCountText)",
             "‘콩이’ 빼고 찾기 · \(search.find("파리").photoCount.photoCountText)",
         ])
-        #expect(result.text(replacing: "콩이") == "파리")
+        #expect(result.relaxations.map(\.change) == [.drop("파리", text: "콩이"), .drop("콩이", text: "파리")])
 
         let scoped = search.find("파리", in: "folder-jeju")
         #expect(scoped.relaxations.map(\.change) == [.leaveFolder])
@@ -303,6 +396,21 @@ struct SearchScreenTests {
         try await screen.tap("반려동물 · 콩이")
         try await screen.find("꺼 둔 칩을 누르면 다시 찾아요")
         try await waitUntil { !screen.exists("고른 사진 삭제") }
+    }
+
+    @Test("사진을 고른 뒤 하루 메모만 남았을 때, 고르기가 끝나고 메모를 열 수 있어야 한다", .timeLimit(.minutes(1)))
+    func selectionEndsWithDayMemo() async throws {
+        var library = library
+        library.memos = [memo("파리에서 만난 콩이 닮은 개", on: .day("2026-10-02"))]
+        let screen = try screen("파리 콩이", repository: MockPhotoRepository(library: library))
+        try await screen.tap("반려동물 · 콩이")
+        try await screen.tap("선택")
+        try await screen.find("고른 사진 삭제")
+        try await screen.tap("반려동물 · 콩이")
+        try await screen.find("메모에만 있고, 모두 맞는 사진은 없어요")
+        try await waitUntil { !screen.exists("고른 사진 삭제") }
+        let card = try #require(screen.elements.first { $0.accessibilityLabel?.contains("그날 메모") == true })
+        #expect(card.isEnabled)
     }
 
     @Test("메모를 눌렀을 때, 사진 메모는 사진을 열고 하루 메모는 그날을 열어야 한다", .timeLimit(.minutes(1)))
