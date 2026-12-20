@@ -74,7 +74,7 @@ struct PhotoMemos: Sendable, PhotoEditable {
 
     mutating func apply(_ savedEdits: [SavedEdit]) {
         for index in list.indices {
-            for saved in savedEdits where saved.photoId == list[index].photo.id { list[index].photo.apply(saved.edits) }
+            for case .photo(list[index].photo.id, let edits) in savedEdits { list[index].photo.apply(edits) }
         }
     }
 }

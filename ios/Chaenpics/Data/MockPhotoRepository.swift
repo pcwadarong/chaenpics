@@ -16,9 +16,15 @@ actor MockPhotoRepository: PhotoRepository {
         var purgingPhotoIds: Set<Photo.ID> = []
     }
 
+    /// 사진 한 장에서 바꾼 값. 사진의 값과 태그를 같은 기록에 남겨 같은 방법으로 되돌린다.
+    private struct Values: Hashable {
+        var photo = PhotoEdits()
+        var tags: [Tag.ID: Bool] = [:]
+    }
+
     private struct ChangeRecord {
-        let before: [Photo.ID: PhotoEdits]
-        let after: [Photo.ID: PhotoEdits]
+        let before: [Photo.ID: Values]
+        let after: [Photo.ID: Values]
         var isUndone = false
     }
 
@@ -120,13 +126,50 @@ actor MockPhotoRepository: PhotoRepository {
             trouble.failedEditCount -= 1
             throw URLError(.notConnectedToInternet)
         }
-        let before = try currentValues(of: edits)
+        let after = edits.mapValues { Values(photo: $0) }
+        let before = try currentValues(of: after)
         try Self.confirm(confirmedCount, targetCount: edits.count)
         try checkNotPurging(edits.keys)
+        return PhotoChange(id: record(before: before, after: after), photos: try write(after))
+    }
 
-        let id = UUID().uuidString.lowercased()
-        changes[id] = ChangeRecord(before: before, after: edits)
-        return PhotoChange(id: id, photos: try write(edits))
+    func createTag(name: String, kind: Tag.Kind) async throws -> Tag {
+        guard Tag.Kind.creatable.contains(kind) else { throw PhotoRepositoryError.invalidRequest }
+        try await Task.sleep(for: trouble.delay)
+        let name = Folder.normalizedName(name)
+        if name.isEmpty { throw PhotoRepositoryError.tagNameEmpty }
+        if name.unicodeScalars.count > 100 { throw PhotoRepositoryError.tagNameTooLong }
+        if let taken = library.tags.taken(name: name) { throw PhotoRepositoryError.tagNameTaken(taken) }
+        let tag = Tag(id: UUID().uuidString.lowercased(), kind: kind, name: name, status: .temporary)
+        library.tags.append(tag)
+        return tag
+    }
+
+    func editTags(_ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?) async throws -> TagChange {
+        guard !photoIds.isEmpty, (1...maxTagsPerEdit).contains(choices.count) else {
+            throw PhotoRepositoryError.invalidRequest
+        }
+        try await Task.sleep(for: trouble.delay)
+        if trouble.failedEditCount > 0 {
+            trouble.failedEditCount -= 1
+            throw URLError(.notConnectedToInternet)
+        }
+        let missing = Set(choices.keys).subtracting(library.tags.map(\.id)).sorted()
+        if !missing.isEmpty { throw PhotoRepositoryError.tagNotFound(missing) }
+        let requested = Dictionary(uniqueKeysWithValues: photoIds.map { ($0, Values(tags: choices)) })
+        let current = try currentValues(of: requested)
+        try Self.confirm(confirmedCount, targetCount: photoIds.count)
+        try checkNotPurging(photoIds)
+
+        // 원래 붙어 있던 태그까지 기록하면, 되돌릴 때 그 태그도 떨어진다.
+        let after = current.compactMapValues { current -> Values? in
+            let changed = choices.filter { current.tags[$0.key] != $0.value }
+            return changed.isEmpty ? nil : Values(tags: changed)
+        }
+        guard !after.isEmpty else { return TagChange(id: nil, changedCount: 0, photoTags: tags(of: photoIds)) }
+        let id = record(before: try currentValues(of: after), after: after)
+        _ = try write(after)
+        return TagChange(id: id, changedCount: after.count, photoTags: tags(of: photoIds))
     }
 
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
@@ -139,7 +182,19 @@ actor MockPhotoRepository: PhotoRepository {
         try Self.confirm(confirmedCount, targetCount: change.after.count)
 
         changes[id]?.isUndone = true
-        return PhotoChange(id: id, photos: try write(change.before))
+        let photos = try write(change.before)
+        let hasTags = change.before.values.contains { !$0.tags.isEmpty }
+        return PhotoChange(id: id, photos: photos, photoTags: hasTags ? tags(of: Set(change.before.keys)) : nil)
+    }
+
+    private func record(before: [Photo.ID: Values], after: [Photo.ID: Values]) -> PhotoChange.ID {
+        let id = UUID().uuidString.lowercased()
+        changes[id] = ChangeRecord(before: before, after: after)
+        return id
+    }
+
+    private func tags(of photoIds: Set<Photo.ID>) -> [PhotoTag] {
+        library.photoTags.filter { photoIds.contains($0.photoId) }
     }
 
     private static func confirm(_ confirmedCount: Int?, targetCount: Int) throws {
@@ -153,16 +208,24 @@ actor MockPhotoRepository: PhotoRepository {
         if !purging.isEmpty { throw PhotoRepositoryError.photoPurging(purging) }
     }
 
-    private func currentValues(of edits: [Photo.ID: PhotoEdits]) throws -> [Photo.ID: PhotoEdits] {
+    private func currentValues(of edits: [Photo.ID: Values]) throws -> [Photo.ID: Values] {
         try edits.reduce(into: [:]) { values, edit in
-            values[edit.key] = library.photos[try index(of: edit.key)].currentValues(of: edit.value)
+            let (photoId, edited) = edit
+            values[photoId] = Values(
+                photo: library.photos[try index(of: photoId)].currentValues(of: edited.photo),
+                tags: Dictionary(uniqueKeysWithValues: edited.tags.keys.map { tagId in
+                    (tagId, library.photoTags.contains(PhotoTag(photoId: photoId, tagId: tagId)))
+                })
+            )
         }
     }
 
-    private func write(_ edits: [Photo.ID: PhotoEdits]) throws -> [Photo] {
+    private func write(_ edits: [Photo.ID: Values]) throws -> [Photo] {
         try edits.map { id, values in
             let index = try index(of: id)
-            library.photos[index].apply(values)
+            library.photos[index].apply(values.photo)
+            library.photoTags.removeAll { $0.photoId == id && values.tags[$0.tagId] != nil }
+            library.photoTags += values.tags.filter(\.value).map { PhotoTag(photoId: id, tagId: $0.key) }
             return library.photos[index]
         }
     }

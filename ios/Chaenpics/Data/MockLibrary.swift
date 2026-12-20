@@ -4,8 +4,8 @@ import Foundation
 struct MockLibrary: Sendable, Decodable {
     var folders: [Folder]
     var photos: [Photo]
-    let tags: [Tag]
-    let photoTags: [PhotoTag]
+    var tags: [Tag]
+    var photoTags: [PhotoTag]
     let memos: [Memo]
     let links: [PhotoLink]
     let similarGroups: [SimilarGroup]

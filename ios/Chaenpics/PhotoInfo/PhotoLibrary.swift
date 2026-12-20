@@ -17,7 +17,8 @@ struct PhotoInfo: Sendable {
 struct PhotoLibrary: Sendable, PhotoEditable {
     private var photosById: [Photo.ID: Photo]
     private let foldersById: [Folder.ID: Folder]
-    private let tagsByPhoto: [Photo.ID: [Tag]]
+    private var tagsById: [Tag.ID: Tag]
+    private var tagIdsByPhoto: [Photo.ID: Set<Tag.ID>]
     private let memosByPhoto: [Photo.ID: [Memo]]
     private let linksByPhoto: [Photo.ID: [PhotoLink]]
     /// 날짜를 바꿀 때마다 다시 묶지 않게, 롤에 든 사진의 id만 들고 있는다.
@@ -28,10 +29,8 @@ struct PhotoLibrary: Sendable, PhotoEditable {
     ) {
         photosById = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
         foldersById = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
-        let tagsById = Dictionary(uniqueKeysWithValues: tags.map { ($0.id, $0) })
-        tagsByPhoto = Dictionary(grouping: photoTags, by: \.photoId).mapValues { photoTags in
-            photoTags.compactMap { tagsById[$0.tagId] }.sorted { ($0.kind.chipOrder, $0.name) < ($1.kind.chipOrder, $1.name) }
-        }
+        tagsById = Dictionary(uniqueKeysWithValues: tags.map { ($0.id, $0) })
+        tagIdsByPhoto = Dictionary(grouping: photoTags, by: \.photoId).mapValues { Set($0.map(\.tagId)) }
         memosByPhoto = Dictionary(grouping: memos.filter { $0.targetKind == .photo }, by: \.targetId)
             .mapValues { $0.sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) } }
         linksByPhoto = Dictionary(grouping: links, by: \.photoId)
@@ -41,13 +40,18 @@ struct PhotoLibrary: Sendable, PhotoEditable {
         })
     }
 
-    /// 휴지통으로 간 사진처럼 더는 목록에 없으면 nil이다.
-    func info(of photoId: Photo.ID) -> PhotoInfo? {
+    /// 아무 사진에도 붙지 않은 태그까지. 사람과 반려동물이 먼저다.
+    var tags: [Tag] { Array(tagsById.values).inChipOrder }
+
+    /// 휴지통으로 간 사진처럼 더는 목록에 없으면 nil이다. `unsavedTags`는 저장된 태그보다 먼저 보여준다.
+    func info(of photoId: Photo.ID, unsavedTags: [Tag.ID: Bool] = [:]) -> PhotoInfo? {
         guard let photo = photosById[photoId] else { return nil }
+        var tagIds = tagIdsByPhoto[photoId] ?? []
+        tagIds.apply(unsavedTags)
         return PhotoInfo(
             photo: photo,
             folderPath: folderPath(to: photo.folderId),
-            tags: tagsByPhoto[photoId] ?? [],
+            tags: tagIds.compactMap { tagsById[$0] }.inChipOrder,
             memos: memosByPhoto[photoId] ?? [],
             links: linksByPhoto[photoId] ?? [],
             roll: rollsByPhoto[photoId].map { FilmRoll(rollNo: $0.rollNo, photos: $0.photoIds.compactMap { photosById[$0] }) }
@@ -55,7 +59,13 @@ struct PhotoLibrary: Sendable, PhotoEditable {
     }
 
     mutating func apply(_ savedEdits: [SavedEdit]) {
-        for saved in savedEdits { photosById[saved.photoId]?.apply(saved.edits) }
+        for saved in savedEdits {
+            switch saved {
+            case .photo(let photoId, let edits): photosById[photoId]?.apply(edits)
+            case .tags(let photoId, let choices): tagIdsByPhoto[photoId, default: []].apply(choices)
+            case .newTag(let tag): tagsById[tag.id] = tag
+            }
+        }
     }
 
     private func folderPath(to folderId: Folder.ID) -> [String] {

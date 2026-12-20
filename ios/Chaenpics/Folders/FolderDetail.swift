@@ -6,8 +6,8 @@ struct FolderDetail: Sendable, PhotoEditable {
     private struct Source {
         var folders: [Folder]
         var photos: [Photo]
-        let tags: [Tag]
-        let photoTags: [PhotoTag]
+        var tags: [Tag]
+        var tagIdsByPhoto: [Photo.ID: Set<Tag.ID>]
         let similarGroups: [SimilarGroup]
         let similarMembers: [SimilarMember]
         let inboxId: Folder.ID
@@ -55,7 +55,8 @@ struct FolderDetail: Sendable, PhotoEditable {
             throw PhotoRepositoryError.folderNotFound(folderId)
         }
         self.init(folder: folder, source: Source(
-            folders: folders, photos: photos, tags: tags, photoTags: photoTags,
+            folders: folders, photos: photos, tags: tags,
+            tagIdsByPhoto: Dictionary(grouping: photoTags, by: \.photoId).mapValues { Set($0.map(\.tagId)) },
             similarGroups: similarGroups, similarMembers: similarMembers, inboxId: inboxId
         ))
     }
@@ -63,7 +64,6 @@ struct FolderDetail: Sendable, PhotoEditable {
     private init(folder: Folder, source: Source) {
         let tree = FolderTree(folders: source.folders, photos: source.photos)
         let allPhotos = tree.allPhotos(in: folder)
-        let tagIdsByPhoto = Dictionary(grouping: source.photoTags, by: \.photoId).mapValues { Set($0.map(\.tagId)) }
         let coverIdByStack = Dictionary(
             uniqueKeysWithValues: source.similarGroups.filter(\.stacked).map { ($0.id, $0.coverPhotoId) }
         )
@@ -78,7 +78,7 @@ struct FolderDetail: Sendable, PhotoEditable {
                     photo: photo,
                     isDirect: photo.folderId == folder.id,
                     day: photo.localDay(of: photo.takenAt),
-                    tagIds: tagIdsByPhoto[photo.id] ?? [],
+                    tagIds: source.tagIdsByPhoto[photo.id] ?? [],
                     stackId: stackIdByPhoto[photo.id]
                 )
             }
@@ -116,6 +116,13 @@ struct FolderDetail: Sendable, PhotoEditable {
 
     mutating func apply(_ savedEdits: [SavedEdit]) {
         source.photos.apply(savedEdits)
+        for saved in savedEdits {
+            switch saved {
+            case .photo: break
+            case .tags(let photoId, let choices): source.tagIdsByPhoto[photoId, default: []].apply(choices)
+            case .newTag(let tag): if !source.tags.contains(where: { $0.id == tag.id }) { source.tags.append(tag) }
+            }
+        }
         self = FolderDetail(folder: folder, source: source)
     }
 }
@@ -222,16 +229,6 @@ extension [Photo] {
 
 extension Tag.Kind {
     fileprivate var isPersonOrPet: Bool { self == .person || self == .pet }
-
-    /// 화면에 태그를 늘어놓는 순서. 사람과 반려동물이 먼저다.
-    var chipOrder: Int {
-        switch self {
-        case .person, .pet: 0
-        case .topic: 1
-        case .occasion: 2
-        case .mood: 3
-        }
-    }
 }
 
 private extension String {
