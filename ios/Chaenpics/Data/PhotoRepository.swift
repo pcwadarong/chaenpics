@@ -27,6 +27,9 @@ protocol PhotoRepository: Sendable {
     /// 비슷한 사진 묶음. 한 칸으로 겹쳐 보이지 않게 푼 묶음(`stacked`가 false)도 들어 있다.
     func similarGroups() async throws -> [SimilarGroup]
     func similarMembers() async throws -> [SimilarMember]
+    /// 모든 사진에서 찾은 얼굴. 휴지통에 있는 사진의 얼굴도 들어 있다.
+    func faces() async throws -> [Face]
+    func dismissedSuggestions() async throws -> [DismissedSuggestion]
     /// 사진마다 다른 값으로 한 번에 바꾸고, 되돌릴 수 있게 기록한다. 하나라도 없는 사진이면 아무것도 바꾸지 않는다.
     /// 두 장 이상이면 사용자가 확인한 장 수가 실제 장 수와 같아야 하고, 다르면 `confirmationRequired`를 던진다.
     /// 지우는 중인 사진이 섞여 있으면 `photoPurging`을, 옮길 폴더가 없으면 `folderNotFound`를 던진다.
@@ -59,7 +62,25 @@ protocol PhotoRepository: Sendable {
     func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo>
     /// 링크 하나를 더하거나 고치거나 없앤다. 하루에는 링크를 달 수 없어 `invalidRequest`다. 다시 보내는 방법은 `editMemo`와 같다.
     func editLink(_ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink>
-    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `editTags`, `editMemo`, `editLink`로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
+    /// 사람이나 반려동물의 이름만 바꾼다. 같은 종류에서 다른 사람이 쓰는 이름이면 바꾸지 않고 그 태그를 담아 `tagNameTaken`을 던진다.
+    func renamePerson(id: Tag.ID, name: String) async throws -> Tag
+    /// 사진이 없는 반려동물을 더한다. 같은 이름은 `renamePerson`과 같다.
+    func createPet(name: String) async throws -> Tag
+    /// 종류가 같은 두 사람을 합친다. `id`의 사진과 얼굴은 모두 `otherId`의 것이 되고 `id`는 없어진다. 휴지통에 있는 사진도 옮긴다.
+    /// 장 수 확인과 다시 보내는 방법은 `nameFaces`와 같다. `undoChange`로 되돌리면 두 사람과 각자의 사진이 합치기 전으로 돌아간다.
+    /// 그사이에 없어진 사람의 이름을 다른 사람이 쓰면 되돌리지 않고 `tagNameTaken`을 던진다.
+    func mergePerson(
+        id: Tag.ID, into otherId: Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
+    ) async throws -> PersonChange
+    /// 인물 탭에서 숨기거나 다시 보이게 한다. 사진과 태그는 바꾸지 않는다. 이미 그 상태면 그대로 둔다.
+    func setHidden(_ isHidden: Bool, kind: DismissedSuggestion.Kind, targetIds: Set<String>) async throws
+    /// 이름 없는 얼굴에 이름을 붙이고, 그 얼굴이 나온 사진 모두에 태그를 붙인다. `new`의 이름을 쓰는 사람이 있으면 합치지 않고 `tagNameTaken`을 던진다.
+    /// 그사이에 이름이 붙은 얼굴이 있으면 `facesChanged`를 던진다. 한 장이어도 사용자가 확인한 장 수가 실제와 같아야 한다.
+    /// 다시 보내는 방법은 `editMemo`와 같다. `undoChange`로 되돌리면 얼굴은 다시 이름이 없어지고, 이때 만든 이름은 쓰는 사진이 없으면 함께 없어진다.
+    func nameFaces(
+        _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
+    ) async throws -> PersonChange
+    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `editTags`, `editMemo`, `editLink`, `nameFaces`, `mergePerson`으로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
     /// `changedLater`를 던진다. `changedLater`, `photoPurging`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
@@ -105,6 +126,8 @@ enum PhotoRepositoryError: Error, Equatable {
     case tagNameEmpty
     case tagNameTooLong
     case tagNotFound([Tag.ID])
+    /// 이름을 붙이거나 숨기려는 얼굴이 없어졌거나 이미 이름이 붙었다.
+    case facesChanged
     case photoNotFound(Photo.ID)
     case memoNotFound(Memo.ID)
     case memoEmpty

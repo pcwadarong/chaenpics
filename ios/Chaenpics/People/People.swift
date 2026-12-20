@@ -1,0 +1,143 @@
+import Foundation
+
+/// 인물 탭의 타일 하나. 사람이나 반려동물이다.
+struct Person: Identifiable, Hashable, Sendable {
+    let tag: Tag
+    let photoCount: Int
+    /// 타일에 보일 사진. 태그가 붙은 사진이 없으면 nil이다.
+    let facePhotoId: Photo.ID?
+
+    var id: Tag.ID { tag.id }
+}
+
+/// 아직 이름이 없는, 같은 사람으로 묶인 얼굴들.
+struct UnknownFace: Identifiable, Hashable, Sendable {
+    let faceIds: Set<Face.ID>
+    /// 최근에 찍은 순서다.
+    let photoIds: [Photo.ID]
+
+    /// 묶음은 저장하지 않아서 id가 없다.
+    var id: Face.ID { faceIds.min() ?? "" }
+}
+
+/// 인물 탭에서만 보이는 것을 바꾼 것. 사진에 붙은 태그와 이름은 다른 탭도 읽어서 `SavedEdit`으로 알린다.
+enum PeopleEdit: Sendable {
+    /// nil이면 다시 이름 없는 얼굴이 된다.
+    case faces(Set<Face.ID>, Tag.ID?)
+    case removed(Tag.ID)
+    case hidden(DismissedSuggestion.Kind, Set<String>, Bool)
+}
+
+/// 인물 탭에 보여줄 값.
+struct People: Sendable, PhotoEditable {
+    private var photos: [Photo]
+    private var photoTags: Set<PhotoTag>
+    private var faces: [Face]
+    private var hiddenPersonIds: Set<Tag.ID>
+    private var hiddenFaceIds: Set<Face.ID>
+    /// 숨긴 사람까지. 사진이 많은 사람부터다.
+    private var everyone: [Person] = []
+
+    /// 사람과 반려동물이 아닌 태그까지 모두 있다.
+    private(set) var tags: [Tag]
+    private(set) var unknownFaces: [UnknownFace] = []
+    private(set) var hiddenFaces: [UnknownFace] = []
+
+    init(photos: [Photo], tags: [Tag], photoTags: [PhotoTag], faces: [Face], dismissed: [DismissedSuggestion]) {
+        self.photos = photos
+        self.tags = tags
+        self.photoTags = Set(photoTags)
+        self.faces = faces
+        hiddenPersonIds = Set(dismissed.filter { $0.kind == .hiddenPerson }.map(\.targetId))
+        hiddenFaceIds = Set(dismissed.filter { $0.kind == .hiddenFace }.map(\.targetId))
+        summarize()
+    }
+
+    var persons: [Person] { everyone.filter { $0.tag.kind == .person && !isHidden($0.id) } }
+    var pets: [Person] { everyone.filter { $0.tag.kind == .pet && !isHidden($0.id) } }
+    var hiddenPeople: [Person] { everyone.filter { isHidden($0.id) } }
+
+    func isHidden(_ id: Tag.ID) -> Bool { hiddenPersonIds.contains(id) }
+    /// 숨긴 사람도 준다.
+    func person(_ id: Tag.ID) -> Person? { everyone.first { $0.id == id } }
+
+    /// 폴더와 상관없이 이 사람이 나온 사진. 최근에 찍은 순서다.
+    func photos(of id: Tag.ID) -> [Photo] { photos.filter { photoTags.contains(PhotoTag(photoId: $0.id, tagId: id)) } }
+    /// 이 사람의 태그가 붙은 장 수와, 그중 휴지통에 있는 장 수. 합치면 휴지통에 있는 사진의 태그도 바뀐다.
+    func taggedCount(of id: Tag.ID) -> (all: Int, trashed: Int) {
+        let all = photoTags.count { $0.tagId == id }
+        return (all, all - photos(of: id).count)
+    }
+    func fileName(of photoId: Photo.ID) -> String? { photos.first { $0.id == photoId }?.fileName }
+
+    mutating func apply(_ savedEdits: [SavedEdit]) {
+        photos.apply(savedEdits)
+        for saved in savedEdits {
+            switch saved {
+            case .tags(let photoId, let choices):
+                for (tagId, isOn) in choices {
+                    let photoTag = PhotoTag(photoId: photoId, tagId: tagId)
+                    if isOn { photoTags.insert(photoTag) } else { photoTags.remove(photoTag) }
+                }
+            case .newTag(let tag):
+                if let index = tags.firstIndex(where: { $0.id == tag.id }) { tags[index] = tag } else { tags.append(tag) }
+            default: break
+            }
+        }
+        summarize()
+    }
+
+    mutating func apply(_ edit: PeopleEdit) {
+        defer { summarize() }
+        switch edit {
+        case .faces(let faceIds, let tagId): setTag(tagId, of: faceIds)
+        case .removed(let tagId):
+            tags.removeAll { $0.id == tagId }
+            hiddenPersonIds.remove(tagId)
+        case .hidden(.hiddenPerson, let ids, let isHidden):
+            hiddenPersonIds = isHidden ? hiddenPersonIds.union(ids) : hiddenPersonIds.subtracting(ids)
+        case .hidden(.hiddenFace, let ids, let isHidden):
+            hiddenFaceIds = isHidden ? hiddenFaceIds.union(ids) : hiddenFaceIds.subtracting(ids)
+        }
+    }
+
+    private mutating func setTag(_ tagId: Tag.ID?, of faceIds: Set<Face.ID>) {
+        for index in faces.indices where faceIds.contains(faces[index].id) { faces[index].tagId = tagId }
+    }
+
+    private mutating func summarize() {
+        photos.sort { ($0.takenAt, $0.id) > ($1.takenAt, $1.id) }
+        let order = Dictionary(uniqueKeysWithValues: photos.enumerated().map { ($1.id, $0) })
+        let photoIdsByTag = Dictionary(grouping: photoTags.filter { order[$0.photoId] != nil }, by: \.tagId)
+            .mapValues { $0.map(\.photoId).sorted { order[$0]! < order[$1]! } }
+        let facePhotoIdsByTag = Dictionary(grouping: faces.filter { $0.tagId != nil }, by: \.tagId!)
+            .mapValues { Set($0.map(\.photoId)) }
+
+        everyone = tags.filter(\.kind.isPerson).map { tag in
+            let photoIds = photoIdsByTag[tag.id] ?? []
+            let facePhotoIds = facePhotoIdsByTag[tag.id] ?? []
+            return Person(
+                tag: tag, photoCount: photoIds.count,
+                facePhotoId: photoIds.first(where: facePhotoIds.contains) ?? photoIds.first
+            )
+        }
+        .sorted { ($1.photoCount, $0.tag.name, $0.id) < ($0.photoCount, $1.tag.name, $1.id) }
+
+        // 휴지통에 있는 사진의 얼굴은 확인할 장 수에 들어가지 않게 뺀다.
+        let unnamed = faces.filter { $0.tagId == nil && order[$0.photoId] != nil }
+        unknownFaces = Self.grouped(unnamed.filter { !hiddenFaceIds.contains($0.id) }, order: order)
+        hiddenFaces = Self.grouped(unnamed.filter { hiddenFaceIds.contains($0.id) }, order: order)
+    }
+
+    /// 목데이터는 같은 사람의 벡터가 모두 같다. 실제 얼굴을 거리로 묶는 것은 #17에서 만든다.
+    private static func grouped(_ faces: [Face], order: [Photo.ID: Int]) -> [UnknownFace] {
+        Dictionary(grouping: faces, by: \.embedding).values
+            .map { faces in
+                UnknownFace(
+                    faceIds: Set(faces.map(\.id)),
+                    photoIds: Set(faces.map(\.photoId)).sorted { order[$0]! < order[$1]! }
+                )
+            }
+            .sorted { ($1.photoIds.count, $0.id) < ($0.photoIds.count, $1.id) }
+    }
+}

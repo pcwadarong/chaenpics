@@ -34,6 +34,7 @@ actor MockPhotoRepository: PhotoRepository {
         let after: [Photo.ID: Values]
         var isRestore = false
         var isUndone = false
+        var person: PersonRequest?
     }
 
     /// 저장한 요청. 같은 id로 다시 오면 또 바꾸지 않는다.
@@ -54,6 +55,19 @@ actor MockPhotoRepository: PhotoRepository {
         case trash(Set<Photo.ID>, confirmedCount: Int?)
         case restore(Set<Photo.ID>, confirmedCount: Int?)
         case tags([Tag.ID: Bool], Set<Photo.ID>, confirmedCount: Int?)
+    }
+
+    /// 얼굴에 이름을 붙이거나 두 사람을 합친 요청과 결과.
+    private struct PersonRequest {
+        enum Edit: Hashable {
+            case name(Set<Face.ID>, PersonName, confirmedCount: Int)
+            case merge(Tag.ID, into: Tag.ID, confirmedCount: Int)
+        }
+
+        let edit: Edit
+        let result: PersonChange
+        /// 없어진 사람을 숨긴 기록. 되돌리면 다시 숨긴다.
+        var hidden: [DismissedSuggestion] = []
     }
 
     private var library: MockLibrary
@@ -154,6 +168,14 @@ actor MockPhotoRepository: PhotoRepository {
 
     func similarMembers() async throws -> [SimilarMember] {
         library.similarMembers
+    }
+
+    func faces() async throws -> [Face] {
+        library.faces
+    }
+
+    func dismissedSuggestions() async throws -> [DismissedSuggestion] {
+        library.dismissedSuggestions
     }
 
     func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> PhotoChange {
@@ -270,6 +292,9 @@ actor MockPhotoRepository: PhotoRepository {
         let purgedOwners = Set(result.purgedIds.map(AttachmentOwner.photo))
         library.memos.removeAll { purgedOwners.contains($0.owner) }
         library.links.removeAll { result.purgedIds.contains($0.photoId) }
+        let purgedFaceIds = Set(library.faces.filter { result.purgedIds.contains($0.photoId) }.map(\.id))
+        library.faces.removeAll { purgedFaceIds.contains($0.id) }
+        library.dismissedSuggestions.removeAll { $0.kind == .hiddenFace && purgedFaceIds.contains($0.targetId) }
         for id in result.purgedIds { purgeStates[id] = nil }
         return result
     }
@@ -335,6 +360,157 @@ actor MockPhotoRepository: PhotoRepository {
         record(changeId, before: try currentValues(of: after), after: after)
         _ = try write(after)
         return TagChange(id: changeId, changedCount: after.count, photoTags: tags(of: photoIds))
+    }
+
+    func renamePerson(id: Tag.ID, name: String) async throws -> Tag {
+        try await waitForEdit()
+        guard let index = library.tags.firstIndex(where: { $0.id == id && $0.kind.isPerson }) else {
+            throw PhotoRepositoryError.tagNotFound([id])
+        }
+        library.tags[index].name = try personName(name, kind: library.tags[index].kind, excluding: id)
+        return library.tags[index]
+    }
+
+    func createPet(name: String) async throws -> Tag {
+        try await waitForEdit()
+        let pet = try newPerson(name, kind: .pet)
+        library.tags.append(pet)
+        return pet
+    }
+
+    func setHidden(_ isHidden: Bool, kind: DismissedSuggestion.Kind, targetIds: Set<String>) async throws {
+        try await waitForEdit()
+        switch kind {
+        case .hiddenPerson:
+            let missing = targetIds.subtracting(library.tags.filter(\.kind.isPerson).map(\.id)).sorted()
+            if !missing.isEmpty { throw PhotoRepositoryError.tagNotFound(missing) }
+        case .hiddenFace:
+            let unnamedIds = Set(library.faces.filter { $0.tagId == nil }.map(\.id))
+            guard targetIds.isSubset(of: unnamedIds) else { throw PhotoRepositoryError.facesChanged }
+        }
+        library.dismissedSuggestions.removeAll { $0.kind == kind && targetIds.contains($0.targetId) }
+        if isHidden {
+            library.dismissedSuggestions += targetIds.map { DismissedSuggestion(kind: kind, targetId: $0, dismissedAt: .now) }
+        }
+    }
+
+    func nameFaces(
+        _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
+    ) async throws -> PersonChange {
+        try await waitForEdit()
+        let edit = PersonRequest.Edit.name(faceIds, name, confirmedCount: confirmedCount)
+        if try finishedRequest(changeId, content: edit) != nil, let person = changes[changeId]?.person { return person.result }
+        let faces = library.faces.filter { faceIds.contains($0.id) && $0.tagId == nil }
+        guard !faces.isEmpty, faces.count == faceIds.count else { throw PhotoRepositoryError.facesChanged }
+        let photoIds = Set(faces.map(\.photoId))
+        guard confirmedCount == photoIds.count else {
+            throw PhotoRepositoryError.confirmationRequired(targetCount: photoIds.count)
+        }
+        try checkNotPurging(photoIds)
+        let tag = switch name {
+        case .new(let name): try newPerson(name, kind: .person)
+        case .existing(let id): try person(id)
+        }
+        guard tag.kind == .person else { throw PhotoRepositoryError.invalidRequest }
+
+        // 이미 이 사람의 태그가 있던 사진까지 기록하면, 되돌릴 때 그 태그도 떨어진다.
+        let untagged = photoIds.filter { !library.photoTags.contains(PhotoTag(photoId: $0, tagId: tag.id)) }
+        let result = PersonChange(id: changeId, tag: tag, faceIds: faceIds, photoIds: untagged)
+        try record(
+            PersonRequest(edit: edit, result: result),
+            after: Dictionary(uniqueKeysWithValues: untagged.map { ($0, Values(tags: [tag.id: true])) })
+        )
+        if case .new = name { library.tags.append(tag) }
+        return result
+    }
+
+    func mergePerson(
+        id: Tag.ID, into otherId: Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
+    ) async throws -> PersonChange {
+        try await waitForEdit()
+        let edit = PersonRequest.Edit.merge(id, into: otherId, confirmedCount: confirmedCount)
+        if try finishedRequest(changeId, content: edit) != nil, let person = changes[changeId]?.person { return person.result }
+        let merged = try person(id)
+        let tag = try person(otherId)
+        guard id != otherId, merged.kind == tag.kind else { throw PhotoRepositoryError.invalidRequest }
+        let photoIds = Set(library.photoTags.filter { $0.tagId == id }.map(\.photoId))
+        guard confirmedCount == photoIds.count else {
+            throw PhotoRepositoryError.confirmationRequired(targetCount: photoIds.count)
+        }
+        try checkNotPurging(photoIds)
+
+        let hidden = library.dismissedSuggestions.filter { $0.kind == .hiddenPerson && $0.targetId == id }
+        let result = PersonChange(
+            id: changeId, tag: tag, faceIds: Set(library.faces.filter { $0.tagId == id }.map(\.id)),
+            photoIds: photoIds, merged: merged, wasMergedHidden: !hidden.isEmpty
+        )
+        // 두 사람이 함께 나온 사진은 바꾸기 전 값에 둘 다 남아서, 되돌리면 둘 다 다시 붙는다.
+        try record(
+            PersonRequest(edit: edit, result: result, hidden: hidden),
+            after: Dictionary(uniqueKeysWithValues: photoIds.map { ($0, Values(tags: [id: false, otherId: true])) })
+        )
+        library.tags.removeAll { $0.id == id }
+        library.dismissedSuggestions.removeAll { $0.kind == .hiddenPerson && $0.targetId == id }
+        return result
+    }
+
+    private func record(_ request: PersonRequest, after: [Photo.ID: Values]) throws {
+        let before = try currentValues(of: after)
+        _ = try write(after)
+        setTag(request.result.tag.id, of: request.result.faceIds)
+        let id = request.result.id
+        changes[id] = ChangeRecord(before: before, after: after, person: request)
+        finishedRequests[id] = FinishedRequest(content: request.edit, photoIds: Set(after.keys), changedCount: after.count)
+    }
+
+    /// 되돌리면 다른 사람의 얼굴을 가져오거나 같은 이름이 둘이 되는지 먼저 본다.
+    private func checkUndo(of change: PersonChange) throws {
+        let moved = library.faces.filter { change.faceIds.contains($0.id) && $0.tagId != change.tag.id }
+        if !moved.isEmpty { throw PhotoRepositoryError.changedLater(Set(moved.map(\.photoId)).sorted()) }
+        guard let merged = change.merged else { return }
+        if let taken = library.tags.takenPerson(name: merged.name, kind: merged.kind) {
+            throw PhotoRepositoryError.tagNameTaken(taken)
+        }
+    }
+
+    private func undo(_ request: PersonRequest) {
+        let change = request.result
+        setTag(change.merged?.id, of: change.faceIds)
+        if let merged = change.merged {
+            library.tags.append(merged)
+            library.dismissedSuggestions += request.hidden
+        }
+        // 그 뒤에 다른 사진이나 얼굴에도 쓴 이름이면 남긴다. 지우면 그 사진의 태그까지 사라진다.
+        guard case .name(_, .new, _) = request.edit, !library.photoTags.contains(where: { $0.tagId == change.tag.id }),
+              !library.faces.contains(where: { $0.tagId == change.tag.id })
+        else { return }
+        library.tags.removeAll { $0.id == change.tag.id }
+        library.dismissedSuggestions.removeAll { $0.kind == .hiddenPerson && $0.targetId == change.tag.id }
+    }
+
+    private func person(_ id: Tag.ID) throws -> Tag {
+        guard let person = library.tags.first(where: { $0.id == id && $0.kind.isPerson }) else {
+            throw PhotoRepositoryError.tagNotFound([id])
+        }
+        return person
+    }
+
+    private func setTag(_ tagId: Tag.ID?, of faceIds: Set<Face.ID>) {
+        for index in library.faces.indices where faceIds.contains(library.faces[index].id) {
+            library.faces[index].tagId = tagId
+        }
+    }
+
+    private func newPerson(_ name: String, kind: Tag.Kind) throws -> Tag {
+        Tag(id: UUID().uuidString.lowercased(), kind: kind, name: try personName(name, kind: kind), status: .fixed)
+    }
+
+    private func personName(_ name: String, kind: Tag.Kind, excluding id: Tag.ID? = nil) throws -> String {
+        let name = Folder.normalizedName(name)
+        if name.isEmpty { throw PhotoRepositoryError.tagNameEmpty }
+        if name.unicodeScalars.count > 100 { throw PhotoRepositoryError.tagNameTooLong }
+        if let taken = library.tags.takenPerson(name: name, kind: kind, excluding: id) { throw PhotoRepositoryError.tagNameTaken(taken) }
+        return name
     }
 
     func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> {
@@ -422,15 +598,22 @@ actor MockPhotoRepository: PhotoRepository {
         // 완전히 지운 사진도 나중에 바뀐 것으로 알린다.
         let remaining = change.after.filter { id, values in values.isDay || library.photos.contains { $0.id == id } }
         let current = try currentValues(of: remaining)
-        let changedLater = change.after.keys.filter { current[$0] != change.after[$0] }.sorted()
+        // 그사이에 없어진 사람을 다시 붙이면 이름 없는 태그가 사진에 남는다.
+        let tagIds = Set(library.tags.map(\.id)).union([change.person?.result.merged?.id].compactMap(\.self))
+        let changedLater = change.after.keys.filter { photoId in
+            current[photoId] != change.after[photoId]
+                || change.before[photoId]?.tags.contains { $0.value && !tagIds.contains($0.key) } == true
+        }.sorted()
         if !changedLater.isEmpty { throw PhotoRepositoryError.changedLater(changedLater) }
         try checkNotPurging(change.after.keys)
         try Self.confirm(confirmedCount, targetCount: change.after.count)
+        if let person = change.person { try checkUndo(of: person.result) }
 
         changes[id]?.isUndone = true
         // 예전 시각을 그대로 쓰면 30일이 이미 지나 바로 지워질 수 있다.
         let deletedAt = now()
         let photos = try write(change.isRestore ? change.before.mapValues { _ in Values(deletedAt: deletedAt) } : change.before)
+        if let person = change.person { undo(person) }
         let photoIds = Set(change.before.keys)
         let values = change.before.values
         return PhotoChange(

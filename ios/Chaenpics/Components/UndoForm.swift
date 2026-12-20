@@ -32,6 +32,10 @@ final class UndoForm {
         } catch PhotoRepositoryError.photoPurging {
             isPurging = true
             errorMessage = "완전히 지우는 중인 사진이 있어 되돌릴 수 없어요"
+        } catch PhotoRepositoryError.tagNameTaken(let tag) {
+            errorMessage = "그 뒤에 \(tag.name) 이름을 다른 곳에 써서 되돌리지 않았어요. 그 이름을 먼저 바꿔 주세요"
+        } catch is UnsavedTagsError {
+            errorMessage = "아직 저장하지 못한 태그가 있어요. 태그를 먼저 저장해야 해서 되돌리지 않았어요. 다시 시도해 주세요"
         } catch {
             errorMessage = "되돌리지 못했어요. 다시 시도해 주세요"
         }

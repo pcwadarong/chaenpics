@@ -6,7 +6,7 @@ enum SavedEdit: Sendable {
     case photo(Photo.ID, PhotoEdits)
     /// 붙인 태그는 true, 뗀 태그는 false.
     case tags(Photo.ID, [Tag.ID: Bool])
-    /// 새로 만든 태그. 같은 이름이 이미 있어 서버가 알려준 태그일 수도 있다.
+    /// 새로 만들었거나 이름을 바꾼 태그. 같은 이름이 이미 있어 서버가 알려준 태그일 수도 있다.
     case newTag(Tag)
     /// 이 사진이나 하루에 딸린 메모 전부. 한 곳의 메모는 앞 요청의 답을 받은 뒤에 다음 것을 보내서, 늦게 온 답이 나중 메모를 덮지 않는다.
     case memos(AttachmentOwner, [Memo])
@@ -45,6 +45,9 @@ struct TimeShiftTargetChangedError: Error {
     let target: TimeShiftTarget
 }
 
+/// 저장하지 못한 태그가 있어, 먼저 저장해야 하는 일을 하지 않았다.
+struct UnsavedTagsError: Error {}
+
 /// 사진을 바꾸는 한 곳. 화면마다 따로 읽은 값에 저장한 수정이 빠지지 않게 여기에 모아 둔다.
 /// 화면을 떠난 뒤에 끝난 저장도 알려야 해서 사진 정보 화면보다 오래 산다.
 @MainActor @Observable
@@ -56,12 +59,18 @@ final class PhotoEditor {
     private(set) var failedFavoriteIds: Set<Photo.ID> = []
     /// 완전히 지우는 중이라 즐겨찾기를 바꾸지 못한 사진. 다시 시도해도 되지 않아 고른 값은 버리고 알리기만 한다.
     private(set) var purgingFavoriteIds: Set<Photo.ID> = []
+    /// 이미 완전히 지워서 즐겨찾기를 저장할 수 없는 사진. 고른 값은 버리고 알리기만 한다.
+    private(set) var purgedFavoriteIds: Set<Photo.ID> = []
 
     /// 사진마다 아직 저장이 확인되지 않은 태그. 붙일 태그는 true, 뗄 태그는 false다. 저장된 값보다 먼저 보여준다.
     private(set) var unsavedTags: [Photo.ID: [Tag.ID: Bool]] = [:]
     private(set) var failedTagPhotoIds: Set<Photo.ID> = []
     /// 완전히 지우는 중이라 태그를 바꾸지 못한 사진. 즐겨찾기처럼 고른 값은 버리고 알리기만 한다.
     private(set) var purgingTagPhotoIds: Set<Photo.ID> = []
+    /// 이미 완전히 지워서 태그를 저장할 수 없는 사진. 고른 값은 버리고 알리기만 한다.
+    private(set) var purgedTagPhotoIds: Set<Photo.ID> = []
+    /// 고른 태그가 없어진 사진. 없어진 태그만 버리고, 같은 사진의 다른 태그는 저장한다.
+    private(set) var missingTagPhotoIds: Set<Photo.ID> = []
 
     /// 아직 되돌리지 않은 한꺼번에 바꾸기. 바꾼 순서대로라, 같은 사진을 여러 번 바꿨으면 마지막 것부터 되돌린다.
     /// 앱을 다시 켜면 비어 있다.
@@ -69,6 +78,9 @@ final class PhotoEditor {
 
     /// 고른 사진을 바꾼 순서대로. 마지막 것부터 되돌린다.
     private(set) var batchChanges: [BatchChange] = []
+
+    /// 얼굴에 이름을 붙이거나 사람을 합친 순서대로. 마지막 것부터 되돌린다.
+    private(set) var personChanges: [PersonChange] = []
 
     /// 지운 순서대로.
     private(set) var removedAttachments: [RemovedAttachment] = []
@@ -80,6 +92,9 @@ final class PhotoEditor {
     init(repository: any PhotoRepository) {
         self.repository = repository
     }
+
+    /// 다른 곳에서 저장한 수정을 모든 화면에 알린다.
+    func record(_ edits: [SavedEdit]) { savedEdits += edits }
 
     func save(_ edits: PhotoEdits, for photoId: Photo.ID) async throws {
         _ = try await repository.editPhotos([photoId: edits], confirmedCount: nil)
@@ -168,6 +183,7 @@ final class PhotoEditor {
     }
 
     func dismissPurgingNotice() { purgingFavoriteIds = [] }
+    func dismissPurgedFavoriteNotice() { purgedFavoriteIds = [] }
 
     private func saveFavorite(of photoId: Photo.ID) async {
         while let choice = unsavedFavorites[photoId] {
@@ -177,6 +193,9 @@ final class PhotoEditor {
             } catch PhotoRepositoryError.photoPurging {
                 unsavedFavorites[photoId] = nil
                 purgingFavoriteIds.insert(photoId)
+            } catch PhotoRepositoryError.photoNotFound {
+                unsavedFavorites[photoId] = nil
+                purgedFavoriteIds.insert(photoId)
             } catch {
                 // 저장하는 동안 다시 눌렀으면 실패한 값은 이미 필요 없으니 새로 고른 값을 보낸다.
                 if unsavedFavorites[photoId] == choice {
@@ -377,6 +396,7 @@ extension PhotoEditor {
     private func forgetChanges(of purgedIds: Set<Photo.ID>) {
         batchChanges.removeAll { !purgedIds.isDisjoint(with: $0.fileNames.keys) }
         dateChanges.removeAll { !purgedIds.isDisjoint(with: $0.photoIds) }
+        personChanges.removeAll { !purgedIds.isDisjoint(with: $0.photoIds) }
         let purgedOwners = Set(purgedIds.map(AttachmentOwner.photo))
         removedAttachments.removeAll { purgedOwners.contains($0.owner) }
     }
@@ -400,6 +420,7 @@ extension PhotoEditor {
     func setTag(_ tagId: Tag.ID, isOn: Bool, for photoId: Photo.ID) {
         unsavedTags[photoId, default: [:]][tagId] = isOn
         purgingTagPhotoIds.remove(photoId)
+        missingTagPhotoIds.remove(photoId)
         sendTags(of: photoId)
     }
 
@@ -407,7 +428,22 @@ extension PhotoEditor {
         for photoId in failedTagPhotoIds { sendTags(of: photoId) }
     }
 
+    /// 저장하지 못했거나 저장하는 중인 태그를 모두 저장하고 나서 끝난다. 하나라도 남으면 `UnsavedTagsError`를 던진다.
+    func saveUnsavedTags() async throws {
+        retryTags()
+        while let save = tagSaves.values.first { await save.value }
+        guard unsavedTags.isEmpty else { throw UnsavedTagsError() }
+    }
+
     func dismissPurgingTagNotice() { purgingTagPhotoIds = [] }
+    func dismissPurgedTagNotice() { purgedTagPhotoIds = [] }
+    func dismissMissingTagNotice() { missingTagPhotoIds = [] }
+
+    func keep(_ change: PersonChange) { personChanges.append(change) }
+    func forget(_ change: PersonChange) { personChanges.removeAll { $0.id == change.id } }
+
+    /// 되돌리기 알림을 닫으면 앞의 것도 함께 잊는다. 하나만 지우면 지난 알림이 다시 나온다.
+    func dismissPersonChanges() { personChanges = [] }
 
     private func sendTags(of photoId: Photo.ID) {
         failedTagPhotoIds.remove(photoId)
@@ -430,7 +466,15 @@ extension PhotoEditor {
             } catch PhotoRepositoryError.photoPurging {
                 unsavedTags[photoId] = nil
                 purgingTagPhotoIds.insert(photoId)
+            } catch PhotoRepositoryError.photoNotFound {
+                unsavedTags[photoId] = nil
+                purgedTagPhotoIds.insert(photoId)
             } catch {
+                if case PhotoRepositoryError.tagNotFound(let ids) = error {
+                    let left = (unsavedTags[photoId] ?? [:]).filter { !ids.contains($0.key) }
+                    if left.count < unsavedTags[photoId]?.count ?? 0 { missingTagPhotoIds.insert(photoId) }
+                    unsavedTags[photoId] = left.isEmpty ? nil : left
+                }
                 if unsavedTags[photoId] == unsaved {
                     failedTagPhotoIds.insert(photoId)
                     return

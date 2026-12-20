@@ -102,7 +102,7 @@ struct FolderScreenStateTests {
     @Test("즐겨찾기를 저장하지 못했을 때, 화면을 떠나도 알리고 다시 저장하면 사라져야 한다", .timeLimit(.minutes(1)))
     func failedFavoriteNotice() async throws {
         let repository = MockPhotoRepository(library: library, trouble: .init(failedEditCount: 1))
-        let screen = try HostedScreen(FolderHomeScreen(repository: repository))
+        let screen = try HostedScreen(FolderHomeScreen(repository: repository, editor: PhotoEditor(repository: repository)))
         try await screen.tap(Self.inbox)
         try await screen.tap("사진, 2026.12.18 · 서울")
         try await screen.find("정보")
@@ -126,7 +126,7 @@ struct FolderScreenStateTests {
     @Test("완전히 지우는 중인 사진의 별을 눌렀을 때, 이유를 알리고 다시 저장하라고 하지 않아야 한다", .timeLimit(.minutes(1)))
     func purgingFavoriteNotice() async throws {
         let repository = MockPhotoRepository(library: library, trouble: .init(purgingPhotoIds: ["photo-01"]))
-        let screen = try HostedScreen(FolderHomeScreen(repository: repository))
+        let screen = try HostedScreen(FolderHomeScreen(repository: repository, editor: PhotoEditor(repository: repository)))
         try await screen.tap(Self.inbox)
         try await screen.tap("사진, 2026.12.18 · 서울")
         try await screen.find("정보")
