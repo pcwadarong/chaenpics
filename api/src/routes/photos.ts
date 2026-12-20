@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { changePhotos } from "../changes.ts";
+import { changeOnce, changePhotos } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { emptyTrash } from "../jobs/purgeTrash.ts";
@@ -18,7 +18,7 @@ import {
   type PhotoRow,
 } from "../photo.ts";
 import { assertOriginalStored, findStorageKeys, signDownload } from "../storage.ts";
-import { MAX_PHOTOS, nowUtc, parseBody, photoIds, unique } from "../validate.ts";
+import { changeId, MAX_PHOTOS, nowUtc, parseBody, photoIds, unique } from "../validate.ts";
 
 const KEY_COLUMNS = { original: "r2_key", thumb_sm: "thumb_sm_key", thumb_lg: "thumb_lg_key" } as const;
 
@@ -33,6 +33,7 @@ const SERVED_TYPES = [
 const originalType = (mime: string) => (SERVED_TYPES.includes(mime) ? mime : "application/octet-stream");
 
 const editBody = z.strictObject({
+  change_id: changeId,
   photos: z
     .array(
       z.strictObject({
@@ -47,6 +48,7 @@ const editBody = z.strictObject({
 });
 
 const trashBody = z.strictObject({
+  change_id: changeId,
   photo_ids: photoIds,
   confirmed_count: z.int().optional(),
 });
@@ -154,23 +156,34 @@ export const photos = new Hono<AppEnv>()
   })
   .patch("/", async (c) => {
     const body = await parseBody(c.req.raw, editBody);
-    await assertFoldersExist(
-      c.env.DB,
-      body.photos.flatMap(({ set }) => set.folder_id ?? []),
-    );
     const targets = body.photos.map(({ id, set }) => ({ id, after: toColumns(set) }));
-    return c.json(await changePhotos(c.env.DB, "edit", targets, body.confirmed_count));
+    const result = await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: targets.map(({ id }) => id) }, async (request) => {
+      await assertFoldersExist(
+        c.env.DB,
+        body.photos.flatMap(({ set }) => set.folder_id ?? []),
+      );
+      return changePhotos(c.env.DB, "edit", targets, body.confirmed_count, request);
+    });
+    return c.json(result);
   })
   .post("/trash", async (c) => {
     const body = await parseBody(c.req.raw, trashBody);
     const deleted_at = nowUtc();
     const targets = body.photo_ids.map((id) => ({ id, after: { deleted_at } }));
-    return c.json(await changePhotos(c.env.DB, "trash", targets, body.confirmed_count));
+    return c.json(
+      await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: body.photo_ids }, (request) =>
+        changePhotos(c.env.DB, "trash", targets, body.confirmed_count, request),
+      ),
+    );
   })
   .post("/restore", async (c) => {
     const body = await parseBody(c.req.raw, trashBody);
     const targets = body.photo_ids.map((id) => ({ id, after: { deleted_at: null } }));
-    return c.json(await changePhotos(c.env.DB, "restore", targets, body.confirmed_count));
+    return c.json(
+      await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: body.photo_ids }, (request) =>
+        changePhotos(c.env.DB, "restore", targets, body.confirmed_count, request),
+      ),
+    );
   })
   /** 되돌릴 수 없다. 다른 작업과 달리 한 장이어도 장 수를 확인받는다. */
   .post("/purge", async (c) => {

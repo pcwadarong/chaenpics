@@ -1,5 +1,5 @@
 import { ApiError } from "./errors.ts";
-import { findPhotos, LIST_COLUMNS, toPhoto } from "./photo.ts";
+import { findPhotos, findRemainingPhotos, LIST_COLUMNS, toPhoto } from "./photo.ts";
 import { nowUtc } from "./validate.ts";
 
 /** 변경 기록으로 바꾸고 되돌릴 수 있는 컬럼. 아래 SQL은 이 목록으로만 만든다. */
@@ -79,6 +79,31 @@ const touchFolders = (source: Source, claimed: "" | "AND c.undone_at = ?3" = "")
     SELECT old_folder FROM moved WHERE old_folder IS NOT new_folder
     UNION SELECT new_folder FROM moved WHERE old_folder IS NOT new_folder)`;
 
+/** 앱이 정한 변경 id로 온 요청. `fingerprint`가 같으면 같은 요청이다. */
+type ChangeRequest = { id: string; fingerprint: string };
+
+/**
+ * 앱이 정한 id로 온 요청마다 `photo_changes`에 한 줄을 더 남긴다. 바뀐 것이 없는 요청도 다시 왔을 때 알아볼 수 있다.
+ * `change_id` 앞에 이 글자를 붙여서, 사진의 기록을 읽고 되돌리는 SQL에는 걸리지 않는다.
+ */
+const REQUEST = "'request:' || ?1";
+
+/**
+ * 이미 있는 id면 기본 키가 겹쳐 트랜잭션 전체가 실패한다. 뒤의 문장이 예전 기록대로 다시 써서 나중 변경을 덮는 일을 막으므로,
+ * 쓰기보다 먼저 실행해야 하고 `ON CONFLICT`를 붙이면 안 된다.
+ * 거절할 요청은 남기지 않는다. 앱이 같은 id로 고쳐서 다시 보낼 수 있다.
+ */
+const recordRequest = (required?: RequiredRow) => `
+  INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
+  SELECT ${REQUEST}, '', 'request', '{}', json_object('fingerprint', ?2, 'photo_id', ?3 ->> '$[0]'), ?4
+  WHERE EXISTS (SELECT 1 FROM photo_changes WHERE change_id = ${REQUEST}) OR (${allChangeable("?3")}
+    AND ${required === undefined ? "?5 IS NULL" : `EXISTS (SELECT 1 FROM ${required.table} WHERE id = ?5)`})`;
+
+/** 바꾸려면 쓰는 순간에도 있어야 하는 메모나 링크. */
+type RequiredRow = { table: "memos" | "links"; id: string };
+
+type RunOptions = { confirmedCount: number | undefined; request: ChangeRequest | undefined; required?: RequiredRow | undefined };
+
 /**
  * 바꾸기 전에 지킬 것을 한곳에서 확인한다. `statements`의 첫 문장은 `photo_changes`에 기록하고, 나머지는 그 기록대로 쓴다.
  * 여러 장이면 사용자가 확인한 장 수가 실제 대상 수와 같아야 실행한다(AGENTS.md 0-6).
@@ -87,24 +112,28 @@ const touchFolders = (source: Source, claimed: "" | "AND c.undone_at = ?3" = "")
 async function runChange(
   db: D1Database,
   ids: string[],
-  confirmedCount: number | undefined,
+  { confirmedCount, request, required }: RunOptions,
   statements: (changeId: string, now: string) => D1PreparedStatement[],
 ) {
   await findPhotos(db, ids, "id");
   if (ids.length > 1 && confirmedCount !== ids.length) {
     throw new ApiError(409, "confirmation_required", { target_count: ids.length });
   }
-  const changeId = crypto.randomUUID();
-  const [purging, recorded] = await db.batch<{ id: string }>([
+  const changeId = request?.id ?? crypto.randomUUID();
+  const now = nowUtc();
+  const [purging, ...results] = await db.batch<{ id: string }>([
     db
       .prepare("SELECT id FROM photos WHERE purge_run_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))")
       .bind(JSON.stringify(ids)),
-    ...statements(changeId, nowUtc()),
+    ...(request === undefined
+      ? []
+      : [db.prepare(recordRequest(required)).bind(changeId, request.fingerprint, JSON.stringify(ids), now, required?.id ?? null)]),
+    ...statements(changeId, now),
   ]);
   if (purging!.results.length > 0) {
     throw new ApiError(409, "photo_purging", { photo_ids: purging!.results.map(({ id }) => id) });
   }
-  const changedCount = recorded!.meta.changes;
+  const changedCount = results[request === undefined ? 0 : 1]!.meta.changes;
   return { change_id: changedCount > 0 ? changeId : null, changed_count: changedCount };
 }
 
@@ -117,9 +146,10 @@ export async function changePhotos(
   action: Action,
   targets: Target[],
   confirmedCount: number | undefined,
+  request?: ChangeRequest,
 ) {
   const ids = targets.map(({ id }) => id);
-  const change = await runChange(db, ids, confirmedCount, (changeId, now) => [
+  const change = await runChange(db, ids, { confirmedCount, request }, (changeId, now) => [
     db
       .prepare(
         `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
@@ -161,7 +191,8 @@ type AttachedChange = {
   after: Record<string, AttachedRow | null>;
   /** 지금 있는 행만 바꾼다. 그 사이에 없앤 메모를 늦게 온 수정이 되살리지 않는다. */
   existingOnly?: boolean;
-  confirmedCount?: number;
+  confirmedCount?: number | undefined;
+  request?: ChangeRequest | undefined;
 };
 
 type AttachedRow = Record<string, string | null>;
@@ -172,14 +203,17 @@ type AttachedResult = { change_id: string | null; changed_count: number } & Part
  * 이미 그 상태인 것은 기록하지 않는다. 기록하면 되돌릴 때 원래 붙어 있던 태그까지 나중 변경과 부딪힌다.
  */
 export async function changeAttached(db: D1Database, table: AttachedTable, change: AttachedChange): Promise<AttachedResult> {
-  const { photoIds, after, existingOnly = false, confirmedCount } = change;
+  const { photoIds, after, existingOnly = false, confirmedCount, request } = change;
   const { key, photo, columns, only } = ATTACHED[table];
   const next = (column: string) =>
     `CASE WHEN json_type(a.value, '$.${column}') IS NULL THEN r.${column} ELSE a.value ->> '${column}' END`;
   const row = (value: (column: string) => string) => `json_object(${columns.map((c) => `'${c}', ${value(c)}`).join(", ")})`;
-  const differs = ["(a.type = 'null') <> (r.rowid IS NULL)", ...columns.map((c) => `a.type <> 'null' AND ${next(c)} IS NOT r.${c}`)];
+  // 메모는 글이 그대로여도 고친 시각이 바뀌므로 늘 기록한다. `findReplay`가 이 기록의 글로 같은 요청인지 확인한다.
+  const changes = table === "memos" ? ["a.type <> 'null'"] : columns.map((c) => `a.type <> 'null' AND ${next(c)} IS NOT r.${c}`);
+  const differs = ["(a.type = 'null') <> (r.rowid IS NULL)", ...changes];
+  const required = existingOnly && table !== "photo_tags" ? { table, id: Object.keys(after)[0]! } : undefined;
 
-  const result = await runChange(db, photoIds, confirmedCount, (changeId, now) => [
+  const result = await runChange(db, photoIds, { confirmedCount, request, required }, (changeId, now) => [
     db
       .prepare(
         `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
@@ -283,5 +317,85 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
     changed_count: rows.length,
     photos: await changedPhotos(db, ids),
     ...Object.fromEntries(await Promise.all(attached.map(async (table) => [table, await readAttached(db, table, ids)] as const))),
+  };
+}
+
+/**
+ * 앱이 다시 만든 JSON은 순서가 다를 수 있다. 키는 스키마를 거치면서 같은 순서가 되고, 배열은 여기서 맞춘다.
+ * 변경 요청의 배열(사진, 태그)은 모두 순서에 뜻이 없다.
+ */
+const canonical = (body: unknown) =>
+  JSON.stringify(body, (_, value) => (Array.isArray(value) ? value.map((item) => JSON.stringify(item)).sort() : value));
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+type Reply = {
+  table: "photos" | AttachedTable;
+  /** 응답에 넣을 사진. 메모나 링크의 id로 온 요청은 사진을 모르므로, 처음 요청이 남긴 사진을 쓴다. */
+  photoIds?: string[];
+};
+
+/**
+ * 변경 요청을 실행한다. 앱이 정한 `change_id`로 이미 끝난 요청이면 다시 바꾸지 않고, 그때의 결과와 지금 값을 준다.
+ * `run`에는 사진, 폴더, 태그가 있는지 보는 것까지 넣는다. 밖에 두면 같은 요청이 그 사이에 바꾼 것을 보고 "없다"고 답할 수 있다.
+ */
+export async function changeOnce<T>(
+  db: D1Database,
+  { method, path }: { method: string; path: string },
+  { change_id, ...body }: { change_id?: string | undefined } & Record<string, unknown>,
+  reply: Reply,
+  run: (request: ChangeRequest | undefined) => Promise<T>,
+) {
+  if (change_id === undefined) return run(undefined);
+  // 짧은 글은 해시로도 맞혀 볼 수 있다. 사진을 완전히 지운 뒤에 남지 않게 메모 글은 빼고, 변경 기록의 글과 직접 비교한다.
+  const memoBody = reply.table === "memos" ? (body.body as string | undefined) : undefined;
+  const content = reply.table === "memos" ? { ...body, body: undefined } : body;
+  const request = { id: change_id, fingerprint: await sha256(`${method} ${path} ${canonical(content)}`) };
+
+  const replay = await findReplay(db, request, memoBody, reply);
+  if (replay !== null) return replay;
+  try {
+    return await run(request);
+  } catch (error) {
+    // 같은 id의 다른 요청이 먼저 끝났거나, 저장한 뒤에 실패했을 수 있다.
+    const finished = await findReplay(db, request, memoBody, reply);
+    if (finished !== null) return finished;
+    throw error;
+  }
+}
+
+/** 이 id로 끝난 요청이 없으면 null. 내용이 다르면 거절한다. 읽기만 한다. */
+async function findReplay(db: D1Database, request: ChangeRequest, memoBody: string | undefined, { table, photoIds }: Reply) {
+  type Found = { request_json: string | null; changed_count: number; undone: 0 | 1; memo_body: string | null };
+  const found = (await db
+    .prepare(
+      `SELECT (SELECT after_json FROM photo_changes WHERE change_id = ${REQUEST}) AS request_json,
+         count(*) AS changed_count, count(undone_at) > 0 AS undone,
+         (SELECT a.value ->> 'body' FROM photo_changes c, json_each(c.after_json, '$.memos') a WHERE c.change_id = ?1) AS memo_body
+       FROM photo_changes WHERE change_id = ?1`,
+    )
+    .bind(request.id)
+    .first<Found>())!;
+  const reused = new ApiError(409, "change_id_reused", { change_id: request.id });
+  if (found.request_json === null) {
+    // 앱이 보낸 id가 아니라 서버가 만든 id다.
+    if (found.changed_count > 0) throw reused;
+    return null;
+  }
+  const first = JSON.parse(found.request_json) as { fingerprint: string; photo_id: string };
+  // 사진을 완전히 지웠으면 기록의 글도 없어서 비교할 수 없다.
+  const sameMemo = memoBody === undefined || found.memo_body === null || found.memo_body === memoBody;
+  if (first.fingerprint !== request.fingerprint || !sameMemo) throw reused;
+
+  const ids = photoIds ?? [first.photo_id];
+  return {
+    change_id: found.changed_count > 0 ? request.id : null,
+    changed_count: found.changed_count,
+    replayed: true,
+    undone: found.undone === 1,
+    [table]: table === "photos" ? (await findRemainingPhotos(db, ids, LIST_COLUMNS)).map(toPhoto) : await readAttached(db, table, ids),
   };
 }

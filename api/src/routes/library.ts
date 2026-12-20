@@ -1,10 +1,10 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { changeAttached } from "../changes.ts";
+import { changeAttached, changeOnce } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { mapPage, readPage } from "../page.ts";
-import { normalizeName, parseBody, nowUtc, photoIds, unique } from "../validate.ts";
+import { changeId, normalizeName, parseBody, nowUtc, photoIds, unique } from "../validate.ts";
 
 type Row = Record<string, string | number | null>;
 
@@ -44,20 +44,21 @@ const webUrl = z.string().transform((value) => {
 
 const shortText = text.refine((value) => value.trim() !== "" && value.length <= 200, "비었거나 200자를 넘는다").nullable();
 
-const newMemo = z.strictObject({ photo_id: z.string(), body: memoBody });
-const memoEdits = z.strictObject({ body: memoBody });
-const newLink = z.strictObject({ photo_id: z.string(), url: webUrl, label: shortText, app: shortText });
+const newMemo = z.strictObject({ change_id: changeId, photo_id: z.string(), body: memoBody });
+const memoEdits = z.strictObject({ change_id: changeId, body: memoBody });
+const newLink = z.strictObject({ change_id: changeId, photo_id: z.string(), url: webUrl, label: shortText, app: shortText });
 const linkEdits = z
-  .strictObject({ url: webUrl.optional(), label: shortText.optional(), app: shortText.optional() })
-  .refine((edits) => Object.keys(edits).length > 0, "바꿀 값이 없다");
+  .strictObject({ change_id: changeId, url: webUrl.optional(), label: shortText.optional(), app: shortText.optional() })
+  .refine(({ change_id: _, ...edits }) => Object.keys(edits).length > 0, "바꿀 값이 없다");
 /** 값이 없어도 본문을 받는다. 다른 사이트가 보낸 요청을 `parseBody`가 걸러낸다. */
-const noValues = z.strictObject({});
+const noValues = z.strictObject({ change_id: changeId });
 
 /** 사람과 반려동물은 인물 탭에서 따로 만든다. */
 const newTag = z.strictObject({ kind: z.enum(["topic", "occasion", "mood"]), name: text });
 const tagIds = z.array(z.string());
 const photoTagEdits = z
   .strictObject({
+    change_id: changeId,
     photo_ids: photoIds,
     add_tag_ids: tagIds.default([]),
     remove_tag_ids: tagIds.default([]),
@@ -72,22 +73,31 @@ const photoTagEdits = z
  * 메모나 링크 하나를 고치거나(`values`) 없앤다(null). 날짜 메모는 사진의 변경 기록에 남길 수 없어서 아직 바꾸지 않고, 없는 것으로 답한다.
  * 처음 확인한 뒤에 다른 요청이 없앴을 때도 없다고 답한다.
  */
-async function changeOne(db: D1Database, table: "memos" | "links", id: string, values: Record<string, string | null> | null) {
-  const notFound =
-    table === "memos" ? new ApiError(404, "memo_not_found", { memo_id: id }) : new ApiError(404, "link_not_found", { link_id: id });
-  const photoId = await db
-    .prepare(
-      table === "memos"
-        ? "SELECT target_id AS photo_id FROM memos WHERE id = ? AND target_kind = 'photo'"
-        : "SELECT photo_id FROM links WHERE id = ?",
-    )
-    .bind(id)
-    .first<string>("photo_id");
-  if (photoId === null) throw notFound;
-  const result = await changeAttached(db, table, { photoIds: [photoId], after: { [id]: values }, existingOnly: true });
-  const gone = values === null ? result.changed_count === 0 : !result[table]!.some((row) => row.id === id);
-  if (gone) throw notFound;
-  return result;
+function changeOne(
+  c: Context<AppEnv, "/:id">,
+  table: "memos" | "links",
+  body: { change_id?: string | undefined },
+  values: Record<string, string | null> | null,
+) {
+  return changeOnce(c.env.DB, c.req, body, { table }, async (request) => {
+    const db = c.env.DB;
+    const id = c.req.param("id");
+    const notFound =
+      table === "memos" ? new ApiError(404, "memo_not_found", { memo_id: id }) : new ApiError(404, "link_not_found", { link_id: id });
+    const photoId = await db
+      .prepare(
+        table === "memos"
+          ? "SELECT target_id AS photo_id FROM memos WHERE id = ? AND target_kind = 'photo'"
+          : "SELECT photo_id FROM links WHERE id = ?",
+      )
+      .bind(id)
+      .first<string>("photo_id");
+    if (photoId === null) throw notFound;
+    const result = await changeAttached(db, table, { photoIds: [photoId], after: { [id]: values }, existingOnly: true, request });
+    const gone = values === null ? result.changed_count === 0 : !result[table]!.some((row) => row.id === id);
+    if (gone) throw notFound;
+    return result;
+  });
 }
 
 /**
@@ -115,46 +125,59 @@ export const library = new Hono<AppEnv>()
   )
   /** 고른 사진 모두에 같은 태그를 붙이고 뗀다. 이미 그 상태인 사진은 건너뛴다. */
   .patch("/photo-tags", async (c) => {
-    const { photo_ids, add_tag_ids, remove_tag_ids, confirmed_count } = await parseBody(c.req.raw, photoTagEdits);
-    const { results: missing } = await c.env.DB.prepare(
-      "SELECT value AS id FROM json_each(?) WHERE value NOT IN (SELECT id FROM tags)",
-    )
-      .bind(JSON.stringify([...add_tag_ids, ...remove_tag_ids]))
-      .all<{ id: string }>();
-    if (missing.length > 0) throw new ApiError(404, "tag_not_found", { tag_ids: missing.map(({ id }) => id) });
+    const body = await parseBody(c.req.raw, photoTagEdits);
+    const { photo_ids, add_tag_ids, remove_tag_ids, confirmed_count } = body;
     const after = Object.fromEntries([...add_tag_ids.map((id) => [id, {}]), ...remove_tag_ids.map((id) => [id, null])]);
-    return c.json(
-      await changeAttached(c.env.DB, "photo_tags", { photoIds: photo_ids, after, confirmedCount: confirmed_count }),
-    );
+    const result = await changeOnce(c.env.DB, c.req, body, { table: "photo_tags", photoIds: photo_ids }, async (request) => {
+      const { results: missing } = await c.env.DB.prepare(
+        "SELECT value AS id FROM json_each(?) WHERE value NOT IN (SELECT id FROM tags)",
+      )
+        .bind(JSON.stringify([...add_tag_ids, ...remove_tag_ids]))
+        .all<{ id: string }>();
+      if (missing.length > 0) throw new ApiError(404, "tag_not_found", { tag_ids: missing.map(({ id }) => id) });
+      return changeAttached(c.env.DB, "photo_tags", { photoIds: photo_ids, after, confirmedCount: confirmed_count, request });
+    });
+    return c.json(result);
   })
   /** 사진 메모와 날짜 메모. */
   .get("/memos", async (c) => c.json(await readPage(c.env.DB, c.req.query("cursor"), { from: "memos" })))
   .post("/memos", async (c) => {
-    const { photo_id, body } = await parseBody(c.req.raw, newMemo);
-    const after = { [crypto.randomUUID()]: { body, updated_at: nowUtc() } };
-    return c.json(await changeAttached(c.env.DB, "memos", { photoIds: [photo_id], after }));
+    const body = await parseBody(c.req.raw, newMemo);
+    const photoIds = [body.photo_id];
+    const after = { [crypto.randomUUID()]: { body: body.body, updated_at: nowUtc() } };
+    return c.json(
+      await changeOnce(c.env.DB, c.req, body, { table: "memos", photoIds }, (request) =>
+        changeAttached(c.env.DB, "memos", { photoIds, after, request }),
+      ),
+    );
   })
   .patch("/memos/:id", async (c) => {
-    const { body } = await parseBody(c.req.raw, memoEdits);
-    return c.json(await changeOne(c.env.DB, "memos", c.req.param("id"), { body, updated_at: nowUtc() }));
+    const body = await parseBody(c.req.raw, memoEdits);
+    return c.json(await changeOne(c, "memos", body, { body: body.body, updated_at: nowUtc() }));
   })
   .post("/memos/:id/remove", async (c) => {
-    await parseBody(c.req.raw, noValues);
-    return c.json(await changeOne(c.env.DB, "memos", c.req.param("id"), null));
+    return c.json(await changeOne(c, "memos", await parseBody(c.req.raw, noValues), null));
   })
   .get("/links", async (c) => c.json(await readPage(c.env.DB, c.req.query("cursor"), { from: "links" })))
   /** `app`(내 앱 이름)은 앱이 정해서 보낸다. 서버는 주소로 짐작하지 않는다. */
   .post("/links", async (c) => {
-    const { photo_id, ...link } = await parseBody(c.req.raw, newLink);
-    return c.json(await changeAttached(c.env.DB, "links", { photoIds: [photo_id], after: { [crypto.randomUUID()]: link } }));
+    const body = await parseBody(c.req.raw, newLink);
+    const { change_id: _, photo_id, ...link } = body;
+    const photoIds = [photo_id];
+    const after = { [crypto.randomUUID()]: link };
+    return c.json(
+      await changeOnce(c.env.DB, c.req, body, { table: "links", photoIds }, (request) =>
+        changeAttached(c.env.DB, "links", { photoIds, after, request }),
+      ),
+    );
   })
   .patch("/links/:id", async (c) => {
-    const edits = await parseBody(c.req.raw, linkEdits);
-    return c.json(await changeOne(c.env.DB, "links", c.req.param("id"), edits));
+    const body = await parseBody(c.req.raw, linkEdits);
+    const { change_id: _, ...edits } = body;
+    return c.json(await changeOne(c, "links", body, edits));
   })
   .post("/links/:id/remove", async (c) => {
-    await parseBody(c.req.raw, noValues);
-    return c.json(await changeOne(c.env.DB, "links", c.req.param("id"), null));
+    return c.json(await changeOne(c, "links", await parseBody(c.req.raw, noValues), null));
   })
   /** 한 칸으로 겹치지 않게 푼 묶음(`stacked`가 false)도 준다. */
   .get("/similar-groups", async (c) => {

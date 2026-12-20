@@ -13,6 +13,9 @@ export const nowUtc = () => toUtcSeconds(Date.now());
 /** 모든 장의 값을 한꺼번에 바꿔도 본문 한도(index.ts)에 먼저 걸리지 않는 장 수. 한 장에 380바이트까지 쓸 수 있다. */
 export const MAX_PHOTOS = 5_000;
 
+/** 앱이 정해서 보내는 변경 id. Swift의 `UUID`는 대문자로 나오고 서버가 만드는 id는 소문자라서 소문자로 맞춘다. */
+export const changeId = z.uuid().toLowerCase().optional();
+
 export const unique = (ids: string[]) => new Set(ids).size === ids.length;
 
 export const photoIds = z.array(z.string()).min(1).max(MAX_PHOTOS).refine(unique, "같은 사진이 두 번 들어 있다");
