@@ -34,7 +34,7 @@ enum ImageCopy {
             let base = removesLocation
                 ? try ImageInfoBlocks.erased(bytes, type: type).flatMap { CGImageSourceCreateWithData(Data($0) as CFData, nil) }
                 : source
-            guard let base else { throw ExportCopyError.notApplied }
+            guard let base, CGImageSourceGetCount(base) > 0 else { throw ExportCopyError.unsupported }
             let options = [kCGImageDestinationMetadata: metadata] as CFDictionary
             isWritten = CGImageDestinationCopyImageSource(destination, base, options, nil)
             if isWritten, removesLocation, gainMaps(of: source).contains(1), let hdr = AppleHDR(source) {
@@ -54,13 +54,15 @@ enum ImageCopy {
         }
         guard isWritten else { throw ExportCopyError.notApplied }
         guard try shape(of: reopen(copy)) == shape(of: source) else { throw ExportCopyError.notApplied }
-        try verify(copy, type: type, date: date, removesLocation: removesLocation)
+        // 원본부터 구조를 따라갈 수 없는 파일이면 사본이 잘렸는지도 이 방법으로는 알 수 없다.
+        let isReadable = !removesLocation && (try? ImageInfoBlocks([UInt8](Data(contentsOf: url)), type: type)) != nil
+        try verify(copy, type: type, date: date, removesLocation: removesLocation, isReadable: isReadable)
         return keepsHDR
     }
 
     /// ImageIO가 쓴 EXIF에 밝기 값을 더해, 정보를 지운 원본의 EXIF 자리에 적는다. EXIF가 길어지면 사진의 위치가 밀려서 원래 자리에만 적는다.
     private static func addHDR(_ hdr: AppleHDR, to copy: URL, original: [UInt8], type: UTType) throws -> Bool {
-        guard let exif = try ImageInfoBlocks.firstEXIF([UInt8](Data(contentsOf: copy)), type: type).flatMap(hdr.added),
+        guard let exif = try readingCopy({ try ImageInfoBlocks.firstEXIF([UInt8](Data(contentsOf: copy)), type: type) }).flatMap(hdr.added),
               let bytes = try ImageInfoBlocks.erased(original, type: type, writing: exif) else { return false }
         try Data(bytes).write(to: copy)
         guard try AppleHDR(reopen(copy)) == hdr else { throw ExportCopyError.notApplied }
@@ -105,12 +107,25 @@ enum ImageCopy {
         do { return try open(copy) } catch { throw ExportCopyError.notApplied }
     }
 
-    private static func verify(_ copy: URL, type: UTType, date: ShotTime?, removesLocation: Bool) throws {
-        if removesLocation, try !ImageInfoBlocks.hasOnlyKept(Data(contentsOf: copy, options: .mappedIfSafe), type: type) {
-            throw ExportCopyError.otherInfoRemains
+    /// 사본의 구조를 읽지 못하는 것도 쓰기의 문제다. `unsupported`로 두면 빈 공간을 보지 않고 그 사진만 뺀다.
+    private static func readingCopy<Value>(_ read: () throws -> Value) throws -> Value {
+        do { return try read() } catch ExportCopyError.unsupported { throw ExportCopyError.notApplied }
+    }
+
+    /// ImageIO는 공간이 모자라 빈 파일을 만들고도 성공했다고 한다. 그래서 바꾼 것이 없어도 사본을 다시 읽는다.
+    /// 잘린 JPG와 HEIC도 ImageIO로는 열려서, `isReadable`이면 구조가 끝까지 있는지도 본다.
+    static func verify(_ copy: URL, type: UTType, date: ShotTime?, removesLocation: Bool, isReadable: Bool = true) throws {
+        let source = try reopen(copy)
+        try readingCopy {
+            let data = try Data(contentsOf: copy, options: .mappedIfSafe)
+            if removesLocation {
+                guard try ImageInfoBlocks.hasOnlyKept(data, type: type) else { throw ExportCopyError.otherInfoRemains }
+            } else if isReadable {
+                _ = try ImageInfoBlocks([UInt8](data), type: type)
+            }
         }
         guard let date else { return }
-        let properties = try CGImageSourceCopyPropertiesAtIndex(reopen(copy), 0, nil) as? [CFString: Any]
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let exif = properties?[kCGImagePropertyExifDictionary] as? [CFString: Any]
         guard exif?[kCGImagePropertyExifDateTimeOriginal] as? String == date.exifText else { throw ExportCopyError.notApplied }
     }

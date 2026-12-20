@@ -475,15 +475,37 @@ struct ExportTests {
         #expect(result.failures == [.init(photoId: "a", reason: .notCompressible)])
     }
 
+    @Test("사본이 비었거나 잘렸을 때, 바꿀 것이 없어도 원본의 형식이 아니라 쓰기의 문제로 봐야 한다", arguments: [
+        UTType.jpeg, .heic, .png,
+    ], [0, 50, 99])
+    func cutCopy(_ type: UTType, percent: Int) throws {
+        let whole = imageData(type, hasLocation: false)
+        let copy = URL.temporaryDirectory.appending(path: "cut-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try whole.write(to: copy)
+        try ImageCopy.verify(copy, type: type, date: nil, removesLocation: false)
+        try whole.prefix(whole.count * percent / 100).write(to: copy)
+        for removesLocation in [false, true] {
+            #expect(throws: ExportCopyError.notApplied) {
+                try ImageCopy.verify(copy, type: type, date: nil, removesLocation: removesLocation)
+            }
+        }
+    }
+
     @Test("빈 공간이 적어도 지원하지 않는 형식이라 실패했을 때, 그 사진만 빼고 나머지는 넣어야 한다")
     func unsupportedWithLittleSpace() async throws {
-        let data = ["gif": imageData(.gif, hasLocation: false), "jpg": imageData(.jpeg), "mov": Data("not a movie".utf8)]
+        let data = [
+            "gif": imageData(.gif, hasLocation: false), "jpg": imageData(.jpeg), "mov": Data("not a movie".utf8),
+            // ImageIO로는 열리지만 구조가 끝까지 있지 않은 원본.
+            "cut": imageData(.heic).dropLast(2_000),
+        ]
         let exporter = PhotoExporter(originals: TestOriginals(data: data), folders: [], workspace: workspace, freeSpace: { _ in 40_000_000 })
         let result = try await exporter.export([
-            .exported("gif", data: data["gif"]!, fileExtension: "gif"), .exported("jpg", data: data["jpg"]!),
+            .exported("gif", data: data["gif"]!, fileExtension: "gif"), .exported("cut", data: data["cut"]!, fileExtension: "heic"),
+            .exported("jpg", data: data["jpg"]!),
             .exported("mov", data: data["mov"]!, fileExtension: "mov", mime: "video/quicktime", kind: .video),
         ], settings: ExportSettings(quality: .original, packaging: .each, removesLocation: true))
-        #expect(result.failures == ["gif", "mov"].map { .init(photoId: $0, reason: .locationNotRemovable) })
+        #expect(result.failures == ["gif", "cut", "mov"].map { .init(photoId: $0, reason: .locationNotRemovable) })
         #expect(result.exported.map(\.photoId) == ["jpg"])
     }
 

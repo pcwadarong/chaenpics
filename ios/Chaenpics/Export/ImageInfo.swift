@@ -265,9 +265,11 @@ struct ImageInfoBlocks {
                 filler = 0x20
             // 빈 포토샵 칸이 있으면 ImageIO가 거기에 머리말 없이 적는다. 쓰지 않는 칸(APP15)으로 바꾼다.
             case .photoshop: copy[range.lowerBound - 3] = 0xEF
+            case .xmpType: content = xmpType
             case .other: break
             }
-            guard content.count <= range.count else { throw ExportCopyError.notApplied }
+            // 사본을 쓰기 전이라 빈 공간과 상관없는 원본의 문제다.
+            guard content.count <= range.count else { throw ExportCopyError.unsupported }
             copy.replaceSubrange(range, with: content + [UInt8](repeating: filler, count: range.count - content.count))
         }
         return Array(copy[..<found.end])
