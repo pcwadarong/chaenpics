@@ -14,7 +14,7 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     }
 
     let id: String
-    let folderId: String
+    var folderId: String
 
     let sha256: String
     let r2Key: String

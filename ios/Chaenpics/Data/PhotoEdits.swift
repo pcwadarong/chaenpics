@@ -9,6 +9,7 @@ struct PhotoEdits: Hashable, Sendable {
         case clear
     }
 
+    var folderId: Folder.ID?
     var favorite: Bool?
     var takenAtOverride: Override<Date>?
 }
@@ -41,6 +42,7 @@ struct TrashChange: Hashable, Sendable {
 
 extension Photo {
     mutating func apply(_ edits: PhotoEdits) {
+        if let folderId = edits.folderId { self.folderId = folderId }
         if let favorite = edits.favorite { self.favorite = favorite }
         switch edits.takenAtOverride {
         case .set(let date): takenAtOverride = date
@@ -52,6 +54,7 @@ extension Photo {
     /// `edits`가 바꾸는 값들의 지금 값. 그대로 다시 적용하면 바꾸기 전으로 돌아간다.
     func currentValues(of edits: PhotoEdits) -> PhotoEdits {
         PhotoEdits(
+            folderId: edits.folderId.map { _ in folderId },
             favorite: edits.favorite.map { _ in favorite },
             takenAtOverride: edits.takenAtOverride.map { _ in takenAtOverride.map { .set($0) } ?? .clear }
         )

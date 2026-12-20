@@ -20,6 +20,10 @@ enum SavedEdit: Sendable {
         .photo(photo.id, PhotoEdits(favorite: photo.favorite))
     }
 
+    static func currentFolder(of photo: Photo) -> SavedEdit {
+        .photo(photo.id, PhotoEdits(folderId: photo.folderId))
+    }
+
     /// 저장소에서 방금 받은 사진의 찍은 시각을 화면에 맞출 때 쓴다.
     static func currentTakenAt(of photo: Photo) -> SavedEdit {
         .photo(photo.id, photo.currentValues(of: PhotoEdits(takenAtOverride: .clear)))
@@ -186,10 +190,10 @@ extension PhotoEditor {
             for photo in confirmed.photos { await favoriteSaves[photo.id]?.value }
         }
         let target = confirmed.refreshed(from: try await repository.allPhotos())
-        guard target.photos.count == confirmed.photos.count, target.changingIds == confirmed.changingIds else {
+        guard target.isSame(as: confirmed) else {
             // 화면도 예전 값을 들고 있었다는 뜻이라 방금 읽은 값으로 맞춘다.
             savedEdits.append(.trashed(Set(confirmed.photos.map(\.id)).subtracting(target.photos.map(\.id))))
-            savedEdits += target.photos.map(SavedEdit.currentFavorite)
+            savedEdits += target.photos.map { .photo($0.id, PhotoEdits(folderId: $0.folderId, favorite: $0.favorite)) }
             throw BatchTargetChangedError(target: target)
         }
     }
@@ -207,6 +211,13 @@ extension PhotoEditor {
             savedEdits += change.photos.map(SavedEdit.currentFavorite)
             // 이미 그 상태라 보내지 않은 사진에도 저장하지 못한 별이 남아 있을 수 있다.
             forgetFailedFavorites(of: Set(target.photos.map(\.id)))
+            saved = (change.id, photoIds.count, change.isUndone)
+        case .move(let folder):
+            let change = try await repository.editPhotos(
+                Dictionary(uniqueKeysWithValues: photoIds.map { ($0, PhotoEdits(folderId: folder.id)) }),
+                confirmedCount: photoIds.count, changeId: changeId
+            )
+            savedEdits += change.photos.map(SavedEdit.currentFolder)
             saved = (change.id, photoIds.count, change.isUndone)
         case .trash:
             let change = try await repository.trashPhotos(photoIds, confirmedCount: photoIds.count, changeId: changeId)
@@ -230,6 +241,7 @@ extension PhotoEditor {
         }
         switch change.action {
         case .favorite: savedEdits += photos.map(SavedEdit.currentFavorite)
+        case .move: savedEdits += photos.map(SavedEdit.currentFolder)
         case .trash: savedEdits.append(.restored(photos.filter { $0.deletedAt == nil }))
         }
         batchChanges.removeAll { $0.id == change.id }
