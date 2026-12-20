@@ -9,7 +9,7 @@ final class PhotoScreenUITests: AppUITestCase {
     ]
 
     /// 사진을 눌렀을 때, 정보 대신 사진이 화면을 채우고 그대로 넘기며 별을 켤 수 있고 다시 누르면 정보가 나와야 한다.
-    /// 그 사진의 태그를 바꾸고 돌아가면 폴더의 칩과 거르기가 바로 맞아야 한다
+    /// 그 사진에 메모를 쓰다 닫으려 하면 글이 남아 이어서 저장할 수 있고, 태그를 바꾸고 돌아가면 폴더의 칩과 거르기가 바로 맞아야 한다
     func testPhotoExpands() {
         app.launch()
         openInbox()
@@ -42,6 +42,23 @@ final class PhotoScreenUITests: AppUITestCase {
         app.buttons["닫기"].tap()
         assertText("바다")
         XCTAssertFalse(app.staticTexts["콩이"].exists)
+
+        open("메모 추가")
+        let memo = app.textFields["메모"]
+        XCTAssertTrue(memo.appears(within: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.appears(within: 5))
+        memo.typeText("첫 줄\n둘째 줄")
+        capture("memo-sheet")
+        XCTAssertTrue(app.buttons["저장"].isHittable, "키보드가 저장 버튼을 가렸다")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.9)))
+        app.buttons["닫기"].tap()
+        assertText("저장하지 않은 글이 있어요. 닫으면 사라져요")
+        capture("memo-unsaved")
+        app.buttons["계속 쓰기"].tap()
+        app.buttons["저장"].tap()
+        XCTAssertTrue(app.buttons["첫 줄\n둘째 줄"].appears(within: 5))
+        capture("memo-saved")
         back(to: "받은 편지함")
         open("바다")
         assertText("바다 사진 · 1장")

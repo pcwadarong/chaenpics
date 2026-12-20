@@ -41,7 +41,7 @@ final class FolderUITests: AppUITestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS '애월 카페'")).firstMatch.tap()
         page("3장 중 2번째").swipeLeft()
         page("3장 중 3번째")
-        assertText("딸기 케이크. 초가 자꾸 꺼져서 세 번 다시 켬.")
+        XCTAssertTrue(app.buttons["딸기 케이크. 초가 자꾸 꺼져서 세 번 다시 켬."].appears(within: 5))
         back(to: "메모")
         assertText("3장")
     }

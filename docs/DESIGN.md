@@ -58,9 +58,9 @@
 | --- | --- |
 | `TabHeader` | 탭 첫 화면의 앱 이름, 큰 제목, 오른쪽 위 버튼 |
 | `SubScreen` | 안으로 들어간 화면의 돌아가는 경로, 제목, 장 수, 오른쪽 위 버튼 |
-| `SheetScaffold` | 시트의 제목, 닫기 버튼, 위 테두리 |
+| `SheetScaffold` | 시트의 제목, 닫기 버튼, 위 테두리. 쓰던 글이 있으면 `askBeforeClosing`을 정해 닫기 전에 물어본다 |
 | `OutlineButtonStyle`, `outlined()` | 버튼, 카드와 입력창의 외곽선. 새로 만드는 버튼은 `.dashed`로 점선을 쓴다 |
-| `OutlineTextField` | 입력창 |
+| `OutlineTextField` | 입력창. `lines`를 정하면 여러 줄을 쓴다 |
 | `ErrorText` | 시트에서 저장하지 못한 이유. 나타날 때 VoiceOver가 읽는다 |
 | `centeredMetaFont()` | 버튼 안이나 다른 글자 옆의 Orbit. 그냥 쓰면 글자가 가운데보다 낮다 |
 | `countText`, `photoCountText`, `byteText` | 쉼표가 들어간 개수, 장 수, 소수 한 자리 용량 |
