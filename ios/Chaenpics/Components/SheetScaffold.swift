@@ -4,6 +4,8 @@ import SwiftUI
 struct SheetScaffold<Content: View>: View {
     let title: String
     var isCloseDisabled = false
+    /// 쓰던 글이 있어 바로 닫으면 안 될 때 정한다. 쓸어내려 닫지 못하고, 닫기 버튼은 시트를 닫는 대신 이것을 부른다.
+    var askBeforeClosing: (() -> Void)?
     @ViewBuilder let content: Content
 
     @Environment(\.dismiss) private var dismiss
@@ -21,7 +23,7 @@ struct SheetScaffold<Content: View>: View {
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button {
-                        dismiss()
+                        if let askBeforeClosing { askBeforeClosing() } else { dismiss() }
                     } label: {
                         Text("×").accessibilityLabel("닫기")
                     }
@@ -40,7 +42,7 @@ struct SheetScaffold<Content: View>: View {
         // 이보다 낮은 시트는 iOS 26이 화면 가장자리에서 띄워 그린다.
         .presentationDetents([.large])
         .presentationCornerRadius(Theme.Shape.cornerRadius)
-        .interactiveDismissDisabled(isCloseDisabled)
+        .interactiveDismissDisabled(isCloseDisabled || askBeforeClosing != nil)
         .presentationBackground(Theme.Colors.paper)
     }
 }

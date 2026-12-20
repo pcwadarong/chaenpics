@@ -4,7 +4,7 @@ import Foundation
 struct FolderHome: Sendable, PhotoEditable {
     private var folders: [Folder]
     private var photos: [Photo]
-    private let memos: [Memo]
+    private var memos: [Memo]
 
     /// 받은 편지함은 아직 폴더에 넣지 않은 사진이 있는 곳이라 폴더 수에 넣지 않는다.
     let folderCount: Int
@@ -51,6 +51,7 @@ struct FolderHome: Sendable, PhotoEditable {
 
     mutating func apply(_ savedEdits: [SavedEdit]) {
         photos.apply(savedEdits)
+        memos.apply(savedEdits)
         self = FolderHome(folders: folders, photos: photos, memos: memos, inbox: inbox)
     }
 }
@@ -84,11 +85,5 @@ struct FolderCard: Identifiable, Hashable, Sendable {
             }
             .prefix(Self.coverCount)
             .map(\.id)
-    }
-}
-
-extension [Memo] {
-    var photoIds: Set<Photo.ID> {
-        Set(filter { $0.targetKind == .photo }.map(\.targetId))
     }
 }

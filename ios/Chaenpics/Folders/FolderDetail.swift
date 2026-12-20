@@ -118,7 +118,7 @@ struct FolderDetail: Sendable, PhotoEditable {
         source.photos.apply(savedEdits)
         for saved in savedEdits {
             switch saved {
-            case .photo: break
+            case .photo, .memos, .links: break
             case .tags(let photoId, let choices): source.tagIdsByPhoto[photoId, default: []].apply(choices)
             case .newTag(let tag): if !source.tags.contains(where: { $0.id == tag.id }) { source.tags.append(tag) }
             }

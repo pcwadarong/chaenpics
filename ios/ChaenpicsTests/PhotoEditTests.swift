@@ -250,7 +250,7 @@ struct PhotoEditorTests {
         let day1 = FolderDetailModel(folderId: "folder-jeju-day1", repository: repository, editor: editor)
         let favorites = Loader(editor: editor) { [base] in try await FavoritePhotos(all: base.allPhotos()) }
         let memos = Loader(editor: editor) { [base] in
-            try await PhotoMemos(list: PhotoMemo.newestFirst(photos: base.allPhotos(), memos: base.memos()))
+            try await PhotoMemos(photos: base.allPhotos(), memos: base.memos())
         }
         await home.loader.load()
         await day1.loader.load()

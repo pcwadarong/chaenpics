@@ -19,6 +19,8 @@ struct PhotoScreen: View {
     @State private var datedRoll: DatedRoll?
     @State private var undoneChange: DateChange?
     @State private var taggedPhoto: Photo?
+    @State private var editedMemo: AttachmentTarget<Memo>?
+    @State private var editedLink: AttachmentTarget<PhotoLink>?
 
     /// 롤 날짜를 바꾸러 들어온 사진과 그 롤.
     private struct DatedRoll: Identifiable {
@@ -74,7 +76,16 @@ struct PhotoScreen: View {
                                     changeDate: { datedPhoto = info.photo },
                                     changeRollDate: { datedRoll = DatedRoll(photo: info.photo, roll: $0) },
                                     undoDateChange: { undoneChange = $0 },
-                                    changeTags: { taggedPhoto = info.photo }
+                                    changeTags: { taggedPhoto = info.photo },
+                                    editMemo: {
+                                        editedMemo = AttachmentTarget(photoId: info.photo.id, item: $0, items: info.memos)
+                                    },
+                                    editLink: {
+                                        editedLink = AttachmentTarget(photoId: info.photo.id, item: $0, items: info.links)
+                                    },
+                                    removedMemo: editor.lastRemoved(.memo, of: photoId),
+                                    removedLink: editor.lastRemoved(.link, of: photoId),
+                                    undoRemoval: { removed in Task { await editor.undo(removed) } }
                                 )
                             } else {
                                 MessageText("사진을 찾을 수 없어요")
@@ -112,7 +123,11 @@ struct PhotoScreen: View {
             }
         }
         .sheet(item: $taggedPhoto) { TagSheet(photoId: $0.id, loader: loader, editor: editor) }
+        .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor, reload: reload) }
+        .sheet(item: $editedLink) { LinkSheet(target: $0, editor: editor, reload: reload) }
     }
+
+    private func reload() { Task { await loader.load() } }
 
     private func shiftTime(byMinutes minutes: Int, confirmed: TimeShiftTarget) async throws {
         try await editor.shiftTime(of: confirmed, byMinutes: minutes)

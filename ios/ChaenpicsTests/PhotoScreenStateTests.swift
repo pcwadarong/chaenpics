@@ -41,12 +41,14 @@ struct PhotoScreenStateTests {
         for label in ["roll07_14.jpg · 4.8MB", "파일 날짜 2026.11.20", "폴더 여행, 2026.10 제주, 1일차"] {
             #expect(screen.exists(label), "\(label)")
         }
-        for label in ["받은 편지함 화면으로 돌아가기", "즐겨찾기", "날짜 바꾸기", "롤 7장 전부 바꾸기", "태그 추가", "링크 추가"] {
+        for label in ["받은 편지함 화면으로 돌아가기", "즐겨찾기", "날짜 바꾸기", "롤 7장 전부 바꾸기", "태그 추가", "링크 추가", "제주 글 2편 링크 고치기"] {
             let frame = try await screen.find(label).accessibilityFrame
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }
         #expect(!screen.exists("롤 7장 되돌리기"))
-        #expect(screen.element("링크 추가")?.isEnabled == false)
+        #expect(screen.element("링크 추가")?.isEnabled == true)
+        // 시안처럼 메모가 있으면 추가 버튼이 없고, 메모를 눌러 고친다.
+        #expect(!screen.exists("메모 추가"))
     }
 
     @Test("끝까지 넘겼을 때, 폴더 안의 순서대로 몇 번째인지 읽고 양 끝에서는 더 넘어가지 않아야 한다", .timeLimit(.minutes(1)))
