@@ -392,6 +392,41 @@ struct PurgeFormTests {
         #expect(editor.batchChanges.map(\.count) == [2])
     }
 
+    @Test("메모를 쓴 날의 사진을 모두 완전히 지웠을 때, 사진 메모만 함께 지워지고 하루 메모와 그 되돌리기는 남아야 한다")
+    func purgeKeepsDayMemos() async throws {
+        let editor = PhotoEditor(repository: base)
+        let photo = try #require(library.photos.first { $0.id == "photo-55" })
+        let date = Calendar.gmtDays.startOfDay(for: photo.localClock)
+        let owner = AttachmentOwner.day(date.gmtDay)
+        let ids = Set(PhotoDays(photos: try await base.allPhotos(), memos: []).day(date).photos.map(\.id))
+        let dayMemos = try await editor.saveMemo(.add(owner, "생일 파티"), of: owner, changeId: "1")
+        let photoMemos = library.memos.filter { $0.owner == .photo("photo-55") }
+        #expect(dayMemos.count == 1 && photoMemos.count == 1)
+        let dayMemoId = try #require(dayMemos.first?.id)
+        let removedPhotoMemo = try await editor.saveMemo(.add(.photo("photo-55"), "지울 글"), of: .photo("photo-55"), changeId: "2")
+            .first { !photoMemos.contains($0) }
+        _ = try await editor.saveMemo(
+            .remove(try #require(removedPhotoMemo?.id)), of: .photo("photo-55"), changeId: "3"
+        )
+        #expect(editor.lastRemoved(.memo, of: .photo("photo-55")) != nil)
+
+        clock.advance(60 * 24 * 60 * 60)
+        try await base.trash(ids)
+        #expect(await PurgeForm(target: try await base.target(ids), editor: editor).purge())
+        let expected = library.memos.filter { !photoMemos.contains($0) } + dayMemos
+        #expect(try await base.memos() == expected)
+        #expect(PhotoDays(photos: try await base.allPhotos(), memos: expected).day(date).photos.isEmpty)
+        #expect(editor.lastRemoved(.memo, of: .photo("photo-55")) == nil)
+
+        _ = try await editor.saveMemo(.remove(dayMemoId), of: owner, changeId: "4")
+        #expect(try await base.memos() == library.memos.filter { !photoMemos.contains($0) })
+        // 지운 뒤에 다른 사진을 비워도 하루 메모의 되돌리기는 남는다.
+        try await base.trash(["photo-58"])
+        #expect(await PurgeForm(target: try await base.target(["photo-58"]), editor: editor).purge())
+        await editor.undo(try #require(editor.lastRemoved(.memo, of: owner)))
+        #expect(try await base.memos() == expected && editor.lastRemoved(.memo, of: owner) == nil)
+    }
+
     @Test("비웠는데 응답만 받지 못했을 때, 지워진 사진의 되돌리기만 사라지고 다른 곳에서 복구한 사진의 기록은 남아야 한다")
     func forgetsImpossibleUndoAfterLostResponse() async throws {
         let editor = PhotoEditor(repository: ScriptedRepository(base: base, editStep: { $0 == 3 ? .succeedThenFail : .normal }))

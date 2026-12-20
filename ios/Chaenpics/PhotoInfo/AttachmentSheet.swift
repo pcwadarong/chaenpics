@@ -1,14 +1,14 @@
 import SwiftUI
 
-/// 시트를 열 때의 사진과 고칠 것. 뒤의 화면이 바뀌어도 이 사진에 저장한다.
+/// 시트를 열 때의 사진이나 하루와 고칠 것. 뒤의 화면이 바뀌어도 여기에 저장한다.
 struct AttachmentTarget<Item: PhotoAttachment>: Identifiable {
-    let photoId: Photo.ID
+    let owner: AttachmentOwner
     /// 새로 쓰면 nil이다.
     let item: Item?
-    /// 지금 이 사진에 딸린 것 전부.
+    /// 지금 같은 곳에 딸린 것 전부.
     let items: [Item]
 
-    var id: String { "\(photoId) \(item?.id ?? "")" }
+    var id: String { "\(owner) \(item?.id ?? "")" }
 }
 
 struct MemoSheet: View {
@@ -19,8 +19,14 @@ struct MemoSheet: View {
     var body: some View {
         AttachmentSheet(
             target: target, reload: reload,
-            store: { try await editor.saveMemo($0, of: target.photoId, changeId: $1) },
+            store: { try await editor.saveMemo($0, of: target.owner, changeId: $1) },
             fields: { (draft: Binding<MemoDraft>, isFocused) in
+                // 시트가 달력을 가려서, 쓰는 동안에도 어느 날의 메모인지 보이게 한다.
+                if case .day(let day) = target.owner {
+                    Text(DayText.withWeekday(day))
+                        .font(Theme.Fonts.meta())
+                        .foregroundStyle(Theme.Colors.pencil)
+                }
                 OutlineTextField(label: "메모", text: draft.text, lines: 5...10)
                     .focused(isFocused)
             }
@@ -36,7 +42,7 @@ struct LinkSheet: View {
     var body: some View {
         AttachmentSheet(
             target: target, reload: reload,
-            store: { try await editor.saveLink($0, of: target.photoId, changeId: $1) },
+            store: { try await editor.saveLink($0, of: target.owner, changeId: $1) },
             fields: { (draft: Binding<LinkDraft>, isFocused) in
                 OutlineTextField(label: "주소", text: draft.address)
                     .keyboardType(.URL)
@@ -90,7 +96,7 @@ private struct AttachmentSheet<Draft: AttachmentDraft, Fields: View>: View {
         self.store = store
         self.fields = fields
         title = "\(Draft.kind.name) \(target.item == nil ? "추가" : "고치기")"
-        _form = State(initialValue: AttachmentForm(target.item, of: target.photoId, among: target.items))
+        _form = State(initialValue: AttachmentForm(target.item, of: target.owner, among: target.items))
     }
 
     var body: some View {

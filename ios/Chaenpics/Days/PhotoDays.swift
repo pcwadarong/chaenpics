@@ -12,18 +12,14 @@ struct PhotoDays: Sendable, PhotoEditable {
     }
 
     private var photos: [Photo]
-    private let memosByDay: [Date: [Memo]]
+    private var memos: [Memo]
     /// 사진이나 메모가 있는 날. 최근 날짜가 먼저다.
     private(set) var days: [Day]
 
     init(photos: [Photo], memos: [Memo]) {
         self.photos = photos
-        memosByDay = Dictionary(grouping: memos.filter { $0.targetKind == .day }, by: \.targetId)
-            .reduce(into: [:]) { result, entry in
-                guard let date = DayText.date(of: entry.key) else { return }
-                result[date] = entry.value.newestFirst
-            }
-        days = Self.days(photos: photos, memosByDay: memosByDay)
+        self.memos = memos
+        days = Self.days(photos: photos, memos: memos)
     }
 
     var photoCount: Int { photos.count }
@@ -70,10 +66,16 @@ struct PhotoDays: Sendable, PhotoEditable {
 
     mutating func apply(_ savedEdits: [SavedEdit]) {
         photos.apply(savedEdits)
-        days = Self.days(photos: photos, memosByDay: memosByDay)
+        memos.apply(savedEdits)
+        days = Self.days(photos: photos, memos: memos)
     }
 
-    private static func days(photos: [Photo], memosByDay: [Date: [Memo]]) -> [Day] {
+    private static func days(photos: [Photo], memos: [Memo]) -> [Day] {
+        var memosByDay: [Date: [Memo]] = [:]
+        for memo in memos.newestFirst {
+            guard let date = memo.day else { continue }
+            memosByDay[date, default: []].append(memo)
+        }
         var photosByDay: [Date: [Photo]] = [:]
         for photo in photos {
             photosByDay[Calendar.gmtDays.startOfDay(for: photo.localClock), default: []].append(photo)
@@ -88,7 +90,14 @@ struct PhotoDays: Sendable, PhotoEditable {
     }
 }
 
+extension Memo {
+    /// 메모를 남긴 날. 날짜를 GMT로 읽은 값이고, 사진 메모면 nil이다.
+    var day: Date? { targetKind == .day ? DayText.date(of: targetId) : nil }
+}
+
 extension PhotoDays.Day {
+    var owner: AttachmentOwner { .day(date.gmtDay) }
+
     /// 달력 칸에 보이는 사진. 즐겨찾기가 먼저이고, 폴더의 대표 사진처럼 최근에 찍은 것을 쓴다.
     var cover: Photo? { photos.first(where: \.favorite) ?? photos.first }
 

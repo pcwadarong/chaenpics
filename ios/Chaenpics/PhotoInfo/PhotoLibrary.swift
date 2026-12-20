@@ -74,8 +74,9 @@ struct PhotoLibrary: Sendable, PhotoEditable {
                 rollsByPhoto = Self.rollsByPhoto(Array(photosById.values))
             case .tags(let photoId, let choices): tagIdsByPhoto[photoId, default: []].apply(choices)
             case .newTag(let tag): tagsById[tag.id] = tag
-            case .memos(let photoId, let memos): memosByPhoto[photoId] = memos.newestFirst
-            case .links(let photoId, let links): linksByPhoto[photoId] = links
+            case .memos(.photo(let photoId), let memos): memosByPhoto[photoId] = memos.newestFirst
+            case .links(.photo(let photoId), let links): linksByPhoto[photoId] = links
+            case .memos(.day, _), .links(.day, _): break
             }
         }
     }

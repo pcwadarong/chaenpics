@@ -250,7 +250,7 @@ struct PhotoEditorTests {
         let day1 = FolderDetailModel(folderId: "folder-jeju-day1", repository: repository, editor: editor)
         let favorites = Loader(editor: editor) { [base] in try await FavoritePhotos(all: base.allPhotos()) }
         let memos = Loader(editor: editor) { [base] in
-            try await PhotoMemos(photos: base.allPhotos(), memos: base.memos())
+            try await MemoCollection(photos: base.allPhotos(), memos: base.memos())
         }
         await home.loader.load()
         await day1.loader.load()
@@ -276,7 +276,7 @@ struct PhotoEditorTests {
         #expect(grid.sections.map(\.header?.day) == ["2026.12.31 목", "2026.11.20 금", "2026.10.02 금"])
         #expect(grid.photoIds.prefix(2) == ["photo-41", "photo-40"])
         #expect(favorites.value?.photos.first?.id == "photo-41")
-        #expect(memos.value?.list.first { $0.photo.id == "photo-40" }?.photo.dayAndPlace == "2026.11.20 · 애월")
+        #expect(memos.value?.entries.first { $0.photo?.id == "photo-40" }?.caption == "2026.11.20 · 애월")
     }
 
     @Test("날짜를 바꿨다가 되돌렸을 때, 바꾼 값이 비고 파일의 날짜가 나와야 한다")

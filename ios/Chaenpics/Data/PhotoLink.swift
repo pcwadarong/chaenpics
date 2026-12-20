@@ -23,7 +23,7 @@ struct LinkContent: Hashable, Sendable {
 }
 
 extension PhotoLink: PhotoAttachment {
-    var attachedPhotoId: Photo.ID? { photoId }
+    var owner: AttachmentOwner { .photo(photoId) }
 
     /// 저장된 주소는 다듬은 것이라 보낸 주소와 다를 수 있어 비교하지 않는다.
     func isMade(from content: LinkContent) -> Bool { label == content.label && app == content.app }

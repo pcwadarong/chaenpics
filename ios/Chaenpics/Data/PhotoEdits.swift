@@ -22,7 +22,8 @@ struct PhotoChange: Identifiable, Hashable, Sendable {
     let photos: [Photo]
     /// 태그를 바꾼 것을 되돌렸을 때만 있다. `photos`에 붙어 있는 태그 전부다.
     var photoTags: [PhotoTag]?
-    /// 메모를 바꾼 것을 되돌렸을 때만 있다. `photos`에 딸린 메모 전부다. `links`도 같다.
+    /// 메모를 바꾼 것을 되돌렸을 때만 있다. `photos`에 딸린 메모 전부이고, 날짜 메모였으면 `photos`는 비고 그날의 메모 전부다.
+    /// `links`도 사진의 메모와 같다.
     var memos: [Memo]?
     var links: [PhotoLink]?
     /// 다시 보낸 요청이고, 처음 바꾼 뒤에 이미 되돌려졌다.

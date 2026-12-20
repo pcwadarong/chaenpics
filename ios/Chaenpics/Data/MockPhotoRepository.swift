@@ -25,6 +25,8 @@ actor MockPhotoRepository: PhotoRepository {
         /// 없는 것은 nil이다.
         var memos: [Memo.ID: Memo?] = [:]
         var links: [PhotoLink.ID: PhotoLink?] = [:]
+        /// 하루의 메모를 바꾼 기록. 사진 id 대신 날짜로 남기고 사진은 건드리지 않는다.
+        var isDay = false
     }
 
     private struct ChangeRecord {
@@ -263,7 +265,9 @@ actor MockPhotoRepository: PhotoRepository {
         }
         library.photos.removeAll { result.purgedIds.contains($0.id) }
         library.photoTags.removeAll { result.purgedIds.contains($0.photoId) }
-        library.memos.removeAll { $0.attachedPhotoId.map(result.purgedIds.contains) ?? false }
+        // 하루 메모는 그날 사진을 모두 지워도 남는다.
+        let purgedOwners = Set(result.purgedIds.map(AttachmentOwner.photo))
+        library.memos.removeAll { purgedOwners.contains($0.owner) }
         library.links.removeAll { result.purgedIds.contains($0.photoId) }
         for id in result.purgedIds { purgeStates[id] = nil }
         return result
@@ -327,10 +331,16 @@ actor MockPhotoRepository: PhotoRepository {
         try await editAttachment(
             edit, changeId: changeId, in: \.memos, notFound: PhotoRepositoryError.memoNotFound,
             values: { Values(memos: $0) },
-            make: { id, photoId, body in
+            make: { id, owner, body in
                 if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw PhotoRepositoryError.memoEmpty }
                 if body.utf16.count > Memo.maxLength { throw PhotoRepositoryError.memoTooLong }
-                return Memo(id: id, targetKind: .photo, targetId: photoId, body: body, updatedAt: .now)
+                switch owner {
+                case .photo(let photoId):
+                    return Memo(id: id, targetKind: .photo, targetId: photoId, body: body, updatedAt: .now)
+                case .day(let day):
+                    guard DayText.date(of: day)?.gmtDay == day else { throw PhotoRepositoryError.invalidRequest }
+                    return Memo(id: id, targetKind: .day, targetId: day, body: body, updatedAt: .now)
+                }
             }
         )
     }
@@ -339,7 +349,8 @@ actor MockPhotoRepository: PhotoRepository {
         try await editAttachment(
             edit, changeId: changeId, in: \.links, notFound: PhotoRepositoryError.linkNotFound,
             values: { Values(links: $0) },
-            make: { id, photoId, content in
+            make: { id, owner, content in
+                guard case .photo(let photoId) = owner else { throw PhotoRepositoryError.invalidRequest }
                 guard let url = URL(webAddress: content.address) else { throw PhotoRepositoryError.linkURLInvalid }
                 let names = [content.label, content.app].compactMap(\.self)
                 guard names.allSatisfy({
@@ -353,10 +364,10 @@ actor MockPhotoRepository: PhotoRepository {
     private func editAttachment<Item: PhotoAttachment>(
         _ edit: AttachmentEdit<Item>, changeId: PhotoChange.ID, in list: WritableKeyPath<MockLibrary, [Item]>,
         notFound: (Item.ID) -> PhotoRepositoryError, values: ([Item.ID: Item?]) -> Values,
-        make: (Item.ID, Photo.ID, Item.Content) throws -> Item
+        make: (Item.ID, AttachmentOwner, Item.Content) throws -> Item
     ) async throws -> AttachmentChange<Item> {
         try await waitForEdit()
-        let items = { (photoId: Photo.ID) in self.library[keyPath: list].filter { $0.attachedPhotoId == photoId } }
+        let items = { (key: String) in self.attached(self.library[keyPath: list], to: [key]) }
         if let finished = try finishedRequest(changeId, content: edit) {
             return AttachmentChange(
                 id: finished.changedCount > 0 ? changeId : nil, items: finished.photoIds.flatMap(items),
@@ -364,40 +375,42 @@ actor MockPhotoRepository: PhotoRepository {
             )
         }
 
-        func attachedPhotoId(of id: Item.ID) throws -> Photo.ID {
-            guard let photoId = library[keyPath: list].first(where: { $0.id == id })?.attachedPhotoId else { throw notFound(id) }
-            return photoId
+        func currentOwner(of id: Item.ID) throws -> AttachmentOwner {
+            guard let item = library[keyPath: list].first(where: { $0.id == id }) else { throw notFound(id) }
+            return item.owner
         }
-        let photoId: Photo.ID
-        let after: Values
+        let owner: AttachmentOwner
+        var after: Values
         switch edit {
         case .add(let target, let content):
-            photoId = target
+            owner = target
             let id = UUID().uuidString.lowercased()
             after = values([id: try make(id, target, content)])
         case .update(let id, let content):
-            photoId = try attachedPhotoId(of: id)
-            after = values([id: try make(id, photoId, content)])
+            owner = try currentOwner(of: id)
+            after = values([id: try make(id, owner, content)])
         case .remove(let id):
-            photoId = try attachedPhotoId(of: id)
+            owner = try currentOwner(of: id)
             after = values([id: nil])
         }
-        let before = try currentValues(of: [photoId: after])
-        try checkNotPurging([photoId])
-        let didChange = before != [photoId: after]
+        if case .day = owner { after.isDay = true }
+        let key = owner.recordKey
+        let before = try currentValues(of: [key: after])
+        try checkNotPurging([key])
+        let didChange = before != [key: after]
         if didChange {
-            record(changeId, before: before, after: [photoId: after])
-            _ = try write([photoId: after])
+            record(changeId, before: before, after: [key: after])
+            _ = try write([key: after])
         }
-        finishedRequests[changeId] = FinishedRequest(content: edit, photoIds: [photoId], changedCount: didChange ? 1 : 0)
-        return AttachmentChange(id: didChange ? changeId : nil, items: items(photoId))
+        finishedRequests[changeId] = FinishedRequest(content: edit, photoIds: [key], changedCount: didChange ? 1 : 0)
+        return AttachmentChange(id: didChange ? changeId : nil, items: items(key))
     }
 
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
         guard let change = changes[id] else { throw PhotoRepositoryError.changeNotFound(id) }
         if change.isUndone { throw PhotoRepositoryError.alreadyUndone }
         // 완전히 지운 사진도 나중에 바뀐 것으로 알린다.
-        let remaining = change.after.filter { id, _ in library.photos.contains { $0.id == id } }
+        let remaining = change.after.filter { id, values in values.isDay || library.photos.contains { $0.id == id } }
         let current = try currentValues(of: remaining)
         let changedLater = change.after.keys.filter { current[$0] != change.after[$0] }.sorted()
         if !changedLater.isEmpty { throw PhotoRepositoryError.changedLater(changedLater) }
@@ -427,7 +440,7 @@ actor MockPhotoRepository: PhotoRepository {
     }
 
     private func attached<Item: PhotoAttachment>(_ items: [Item], to photoIds: Set<Photo.ID>) -> [Item] {
-        items.filter { $0.attachedPhotoId.map(photoIds.contains) ?? false }
+        items.filter { photoIds.contains($0.owner.recordKey) }
     }
 
     private static func confirm(_ confirmedCount: Int?, targetCount: Int) throws {
@@ -444,6 +457,10 @@ actor MockPhotoRepository: PhotoRepository {
     private func currentValues(of edits: [Photo.ID: Values]) throws -> [Photo.ID: Values] {
         try edits.reduce(into: [:]) { values, edit in
             let (photoId, edited) = edit
+            if edited.isDay {
+                values[photoId] = Values(memos: Self.current(edited.memos, in: library.memos), isDay: true)
+                return
+            }
             let photo = library.photos[try index(of: photoId)]
             values[photoId] = Values(
                 photo: photo.currentValues(of: edited.photo),
@@ -458,7 +475,11 @@ actor MockPhotoRepository: PhotoRepository {
     }
 
     private func write(_ edits: [Photo.ID: Values]) throws -> [Photo] {
-        try edits.map { id, values in
+        try edits.compactMap { id, values in
+            if values.isDay {
+                Self.write(values.memos, to: &library.memos)
+                return nil
+            }
             let index = try index(of: id)
             let folderBefore = Self.shownFolderId(of: library.photos[index])
             library.photos[index].apply(values.photo)
@@ -547,4 +568,14 @@ actor MockPhotoRepository: PhotoRepository {
 private extension Date {
     /// 서버는 시각을 초 단위로 비교한다.
     var wholeSeconds: Int { Int(timeIntervalSince1970.rounded(.down)) }
+}
+
+private extension AttachmentOwner {
+    /// 변경 기록의 사진 id 자리에 넣는 값.
+    var recordKey: String {
+        switch self {
+        case .photo(let photoId): photoId
+        case .day(let day): day
+        }
+    }
 }

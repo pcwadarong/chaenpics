@@ -24,15 +24,23 @@ struct DaysScreen: View {
     }
 
     let repository: any PhotoRepository
+    let editor: PhotoEditor
     let open: (FolderRoute) -> Void
 
     @State private var loader: Loader<PhotoDays>
     @State private var mode = Mode.calendar
     /// 달력에서 고른 날. 다른 보기로 바꾸면 이 날이 든 기간을 보여준다. 처음 읽은 뒤에 정한다.
     @State private var date: Date?
+    /// 시트를 연 순간의 날짜를 들고 있어서, 뒤의 달력이 달라져도 처음 고른 날에 저장한다.
+    @State private var editedMemo: AttachmentTarget<Memo>?
 
-    init(repository: any PhotoRepository, editor: PhotoEditor, open: @escaping (FolderRoute) -> Void) {
+    /// `date`를 정하면 그날부터 보여준다.
+    init(
+        date: Date? = nil, repository: any PhotoRepository, editor: PhotoEditor, open: @escaping (FolderRoute) -> Void
+    ) {
+        _date = State(initialValue: date)
         self.repository = repository
+        self.editor = editor
         self.open = open
         _loader = State(initialValue: Loader(editor: editor) {
             async let photos = repository.allPhotos()
@@ -53,10 +61,13 @@ struct DaysScreen: View {
                 }
             }
         }
+        // 고른 날이 바뀌면 그날 칸을 새로 만들어서, 거기에 달면 쓰던 시트가 닫힌다.
+        .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor) { Task { await loader.load() } } }
     }
 
     private func loaded(_ days: PhotoDays, date: Date) -> some View {
         let period = DayPeriod(mode.unit, containing: date)
+        let day = days.day(date)
 
         return VStack(alignment: .leading, spacing: 0) {
             SegmentPicker(options: Mode.allCases, selection: $mode, title: \.label)
@@ -66,9 +77,14 @@ struct DaysScreen: View {
                 .padding(.vertical, 12)
             if mode == .calendar {
                 DayCalendar(month: period, days: days, selected: date, repository: repository) { self.date = $0 }
-                DayPanel(day: days.day(date), repository: repository) { photo in
-                    open(.photo(photo.id, in: days.day(date).photos.map(\.id), from: "날짜별"))
-                }
+                DayPanel(
+                    day: day,
+                    removedMemo: editor.lastRemoved(.memo, of: day.owner),
+                    repository: repository,
+                    open: { open(.photo($0.id, in: day.photos.map(\.id), from: "날짜별")) },
+                    editMemo: { editedMemo = AttachmentTarget(owner: day.owner, item: $0, items: day.memos) },
+                    undoRemoval: { removed in Task { await editor.undo(removed) } }
+                )
                 .id(date)
                 .padding(.top, 14)
             } else {
@@ -78,9 +94,12 @@ struct DaysScreen: View {
     }
 
     private func periodRow(_ period: DayPeriod, in days: PhotoDays) -> some View {
-        HStack(spacing: 8) {
+        // 달력에서는 사진이 없는 달에도 메모를 쓸 수 있어 끝없이 넘긴다.
+        let isEndless = mode == .calendar
+
+        return HStack(spacing: 8) {
             stepButton("◀", to: period.previous, label: "이전 \(period.unit.name)", in: days)
-                .disabled(!days.hasDays(before: period))
+                .disabled(!isEndless && !days.hasDays(before: period))
             Text(period.title)
                 .centeredMetaFont(15)
                 .foregroundStyle(Theme.Colors.ink)
@@ -89,7 +108,7 @@ struct DaysScreen: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
             stepButton("▶", to: period.next, label: "다음 \(period.unit.name)", in: days)
-                .disabled(!days.hasDays(after: period))
+                .disabled(!isEndless && !days.hasDays(after: period))
         }
     }
 
@@ -224,8 +243,11 @@ private struct SelectionRing: View {
 /// 고른 날의 사진과 메모.
 private struct DayPanel: View {
     let day: PhotoDays.Day
+    let removedMemo: RemovedAttachment?
     let repository: any PhotoRepository
     let open: (Photo) -> Void
+    let editMemo: (Memo?) -> Void
+    let undoRemoval: (RemovedAttachment) -> Void
 
     @State private var showsAll = false
 
@@ -260,13 +282,9 @@ private struct DayPanel: View {
                 } else {
                     photoRow
                 }
-                ForEach(day.memos) { memo in
-                    Text(memo.body)
-                        .font(Theme.Fonts.label)
-                        .foregroundStyle(Theme.Colors.ink)
-                        .lineSpacing(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                MemoList(
+                    memos: day.memos, removed: removedMemo, isOutlined: false, edit: editMemo, undoRemoval: undoRemoval
+                )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)

@@ -71,16 +71,37 @@ struct MockAttachmentRepositoryTests {
         #expect(Set(try await repository.links()) == Set(library.links))
     }
 
+    @Test("사진이 없는 날에 메모를 쓰고 고치고 지웠다가 되돌렸을 때, 그날에만 남고 사진과 다른 날은 그대로여야 한다")
+    func dayMemoChangesOnlyItsDay() async throws {
+        let day = AttachmentOwner.day("2026-10-05")
+        let added = try await repository.editMemo(.add(day, "쉬는 날"), changeId: "1")
+        let memo = try #require(added.items.first)
+        #expect(added.items.count == 1 && memo.targetKind == .day && memo.targetId == "2026-10-05")
+        #expect(try await repository.editMemo(.add(day, "쉬는 날"), changeId: "1").items == added.items)
+        let edited = try await repository.editMemo(.update(memo.id, "비 온 날"), changeId: "2")
+        #expect(edited.items.map(\.body) == ["비 온 날"] && edited.items.map(\.id) == [memo.id])
+        #expect(try await repository.editMemo(.remove(memo.id), changeId: "3").items.isEmpty)
+        #expect(try await repository.memos() == library.memos)
+
+        await #expect(throws: PhotoRepositoryError.changedLater(["2026-10-05"])) {
+            try await repository.undoChange(id: "2", confirmedCount: nil)
+        }
+        let undone = try await repository.undoChange(id: "3", confirmedCount: nil)
+        #expect(undone.memos == edited.items && undone.photos.isEmpty)
+        #expect(try await repository.memos() == library.memos + edited.items)
+        #expect(try await repository.allPhotos() == library.photos.filter { $0.deletedAt == nil })
+    }
+
     @Test("같은 변경 id로 다시 보냈을 때, 두 번 바꾸지 않고 지금 값을 주며 내용이 다르면 거절해야 한다")
     func replaysSameRequest() async throws {
-        let first = try await repository.editMemo(.add("photo-01", "글"), changeId: "1")
-        let again = try await repository.editMemo(.add("photo-01", "글"), changeId: "1")
+        let first = try await repository.editMemo(.add(.photo("photo-01"), "글"), changeId: "1")
+        let again = try await repository.editMemo(.add(.photo("photo-01"), "글"), changeId: "1")
         #expect(again.items == first.items && again.id == "1" && !again.isUndone)
         await #expect(throws: PhotoRepositoryError.changeIdReused) {
-            try await repository.editMemo(.add("photo-01", "다른 글"), changeId: "1")
+            try await repository.editMemo(.add(.photo("photo-01"), "다른 글"), changeId: "1")
         }
         _ = try await repository.undoChange(id: "1", confirmedCount: nil)
-        let undone = try await repository.editMemo(.add("photo-01", "글"), changeId: "1")
+        let undone = try await repository.editMemo(.add(.photo("photo-01"), "글"), changeId: "1")
         #expect(undone.isUndone && undone.items.isEmpty)
     }
 
@@ -88,19 +109,20 @@ struct MockAttachmentRepositoryTests {
     func rejects() async throws {
         await repository.startPurging(["photo-02"])
         let memos: [(AttachmentEdit<Memo>, PhotoRepositoryError)] = [
-            (.add("photo-01", " \n"), .memoEmpty),
-            (.add("photo-01", String(repeating: "가", count: 20_001)), .memoTooLong),
-            (.add("photo-none", "글"), .photoNotFound("photo-none")),
-            (.add("photo-02", "글"), .photoPurging(["photo-02"])),
-            // 날짜 메모는 서버가 없는 것으로 답한다.
-            (.update("memo-4", "글"), .memoNotFound("memo-4")), (.remove("memo-none"), .memoNotFound("memo-none")),
+            (.add(.photo("photo-01"), " \n"), .memoEmpty),
+            (.add(.photo("photo-01"), String(repeating: "가", count: 20_001)), .memoTooLong),
+            (.add(.photo("photo-none"), "글"), .photoNotFound("photo-none")),
+            (.add(.photo("photo-02"), "글"), .photoPurging(["photo-02"])),
+            (.add(.day("2026-2-30"), "글"), .invalidRequest), (.add(.day("2026-02-30"), "글"), .invalidRequest),
+            (.remove("memo-none"), .memoNotFound("memo-none")),
         ]
         for (edit, error) in memos {
             await #expect(throws: error) { try await repository.editMemo(edit, changeId: UUID().uuidString) }
         }
         let links: [(AttachmentEdit<PhotoLink>, PhotoRepositoryError)] = [
-            (.add("photo-01", LinkContent(address: "ftp://a.example", label: nil, app: nil)), .linkURLInvalid),
-            (.add("photo-01", LinkContent(address: "https://a.example", label: " ", app: nil)), .invalidRequest),
+            (.add(.photo("photo-01"), LinkContent(address: "ftp://a.example", label: nil, app: nil)), .linkURLInvalid),
+            (.add(.photo("photo-01"), LinkContent(address: "https://a.example", label: " ", app: nil)), .invalidRequest),
+            (.add(.day("2026-10-02"), LinkContent(address: "https://a.example", label: nil, app: nil)), .invalidRequest),
             (.remove("link-none"), .linkNotFound("link-none")),
         ]
         for (edit, error) in links {
@@ -122,21 +144,21 @@ struct AttachmentFormTests {
         base = MockPhotoRepository(library: library)
     }
 
-    private func memoForm(_ memoId: Memo.ID? = nil, of photoId: Photo.ID) -> AttachmentForm<MemoDraft> {
-        let memos = library.memos.filter { $0.attachedPhotoId == photoId }
-        return AttachmentForm(memos.first { $0.id == memoId }, of: photoId, among: memos)
+    private func memoForm(_ memoId: Memo.ID? = nil, of owner: AttachmentOwner) -> AttachmentForm<MemoDraft> {
+        let memos = library.memos.filter { $0.owner == owner }
+        return AttachmentForm(memos.first { $0.id == memoId }, of: owner, among: memos)
     }
 
-    private func store(_ editor: PhotoEditor, _ photoId: Photo.ID) -> AttachmentForm<MemoDraft>.Store {
-        { try await editor.saveMemo($0, of: photoId, changeId: $1) }
+    private func store(_ editor: PhotoEditor, _ owner: AttachmentOwner) -> AttachmentForm<MemoDraft>.Store {
+        { try await editor.saveMemo($0, of: owner, changeId: $1) }
     }
 
-    private func bodies(of photoId: Photo.ID) async throws -> [String] {
-        try await base.memos().filter { $0.attachedPhotoId == photoId }.map(\.body)
+    private func bodies(of owner: AttachmentOwner) async throws -> [String] {
+        try await base.memos().filter { $0.owner == owner }.map(\.body)
     }
 
-    private func expectOthersUnchanged(except photoId: Photo.ID) async throws {
-        #expect(try await base.memos().filter { $0.attachedPhotoId != photoId } == library.memos.filter { $0.attachedPhotoId != photoId })
+    private func expectOthersUnchanged(except owner: AttachmentOwner) async throws {
+        #expect(try await base.memos().filter { $0.owner != owner } == library.memos.filter { $0.owner != owner })
     }
 
     @Test("저장에 실패했을 때, 쓴 글이 남고 다시 저장하면 그 사진에만 한 번 저장되어야 한다", arguments: [
@@ -145,31 +167,86 @@ struct AttachmentFormTests {
     func retryKeepsOneMemo(failure: ScriptedRepository.Step, secondText: String) async throws {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? failure : .normal })
         let editor = PhotoEditor(repository: repository)
-        let form = memoForm(of: "photo-01")
+        let form = memoForm(of: .photo("photo-01"))
         form.draft.text = "처음 쓴 글"
 
-        #expect(await !form.save(with: store(editor, "photo-01")))
+        #expect(await !form.save(with: store(editor, .photo("photo-01"))))
         #expect(form.draft.text == "처음 쓴 글" && form.hasUnsavedText && form.isUncertain)
         #expect(form.errorMessage == "메모를 저장하지 못했어요. 쓴 글은 그대로 있어요")
         form.draft.text = secondText
-        #expect(await form.save(with: store(editor, "photo-01")))
+        #expect(await form.save(with: store(editor, .photo("photo-01"))))
         #expect(!form.hasUnsavedText && !form.isUncertain)
-        #expect(try await bodies(of: "photo-01") == [secondText])
-        try await expectOthersUnchanged(except: "photo-01")
+        #expect(try await bodies(of: .photo("photo-01")) == [secondText])
+        try await expectOthersUnchanged(except: .photo("photo-01"))
+    }
+
+    @Test("하루 메모의 응답을 잃고 다시 저장했을 때, 그날에 하나만 남고 다른 날과 사진의 메모는 그대로여야 한다", arguments: [
+        "2026-10-05", "2026-10-02",
+    ], ["처음 쓴 글", "더 고친 글"])
+    func retryKeepsOneDayMemo(day: String, secondText: String) async throws {
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let owner = AttachmentOwner.day(day)
+        let before = try await bodies(of: owner)
+        let form = memoForm(of: owner)
+        form.draft.text = "처음 쓴 글"
+        #expect(await !form.save(with: store(editor, owner)))
+        #expect(form.draft.text == "처음 쓴 글" && form.hasUnsavedText && form.isUncertain)
+        form.draft.text = secondText
+        #expect(await form.save(with: store(editor, owner)))
+        #expect(try await bodies(of: owner) == before + [secondText])
+        try await expectOthersUnchanged(except: owner)
+    }
+
+    @Test("하루 메모를 지웠을 때, 그날에만 되돌리기가 나오고 응답을 잃어도 되돌리면 달력과 모아보기에 다시 보여야 한다", arguments: [
+        ScriptedRepository.Step.normal, .fail, .succeedThenFail,
+    ])
+    func undoDayRemoval(step: ScriptedRepository.Step) async throws {
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? step : .normal }, undoStep: { $0 == 1 ? step : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let home = FolderHomeModel(repository: base, editor: editor)
+        let memos = Loader(editor: editor) { [base] in try await MemoCollection(photos: base.allPhotos(), memos: base.memos()) }
+        let days = Loader(editor: editor) { [base] in try await PhotoDays(photos: base.allPhotos(), memos: base.memos()) }
+        await home.loader.load()
+        await memos.load()
+        await days.load()
+        let owner = AttachmentOwner.day("2026-10-02")
+        func dayMemoIds() throws -> [Memo.ID] {
+            home.loader.applySavedEdits()
+            memos.applySavedEdits()
+            days.applySavedEdits()
+            let ids = try #require(days.value).day(gmtDay("2026-10-02")).memos.map(\.id)
+            #expect(memos.value?.entries.filter { $0.day != nil }.map(\.id) == ids)
+            #expect(home.loader.value?.dayMemoCount == ids.count)
+            return ids
+        }
+        #expect(try dayMemoIds() == ["memo-4"])
+
+        let form = memoForm("memo-4", of: owner)
+        if case .normal = step {} else { #expect(await !form.remove(with: store(editor, owner))) }
+        #expect(await form.remove(with: store(editor, owner)))
+        #expect(try dayMemoIds().isEmpty)
+        #expect(editor.lastRemoved(.memo, of: .day("2026-10-03")) == nil)
+
+        await editor.undo(try #require(editor.lastRemoved(.memo, of: owner)))
+        if let failed = editor.lastRemoved(.memo, of: owner) { await editor.undo(failed) }
+        #expect(editor.removedAttachments.isEmpty)
+        #expect(try dayMemoIds() == ["memo-4"])
+        #expect(Set(try await base.memos()) == Set(library.memos))
     }
 
     @Test("고친 글의 응답을 받지 못하고 또 고쳤을 때, 마지막 글로 남고 처음 글로 되돌려도 다시 저장할 수 있어야 한다", arguments: ["마지막 글", nil])
     func retryKeepsLastEdit(lastText: String?) async throws {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
         let editor = PhotoEditor(repository: repository)
-        let form = memoForm("memo-1", of: "photo-40")
+        let form = memoForm("memo-1", of: .photo("photo-40"))
         let original = form.draft.text
         form.draft.text = "중간 글"
-        #expect(await !form.save(with: store(editor, "photo-40")))
+        #expect(await !form.save(with: store(editor, .photo("photo-40"))))
         form.draft.text = lastText ?? original
-        #expect(await form.save(with: store(editor, "photo-40")))
-        #expect(try await bodies(of: "photo-40") == [lastText ?? original])
-        try await expectOthersUnchanged(except: "photo-40")
+        #expect(await form.save(with: store(editor, .photo("photo-40"))))
+        #expect(try await bodies(of: .photo("photo-40")) == [lastText ?? original])
+        try await expectOthersUnchanged(except: .photo("photo-40"))
     }
 
     @Test("링크의 응답을 받지 못하고 주소와 라벨을 고쳤을 때, 링크는 하나만 생기고 서버가 다듬은 주소로 보여야 한다")
@@ -177,8 +254,8 @@ struct AttachmentFormTests {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
         let editor = PhotoEditor(repository: repository)
         let before = library.links.filter { $0.photoId == "photo-40" }
-        let form = AttachmentForm<LinkDraft>(nil, of: "photo-40", among: before)
-        let store: AttachmentForm<LinkDraft>.Store = { try await editor.saveLink($0, of: "photo-40", changeId: $1) }
+        let form = AttachmentForm<LinkDraft>(nil, of: .photo("photo-40"), among: before)
+        let store: AttachmentForm<LinkDraft>.Store = { try await editor.saveLink($0, of: .photo("photo-40"), changeId: $1) }
         form.draft.address = "https://blog.example/1"
         #expect(await !form.save(with: store))
         form.draft.address = "https://blog.example/제주"
@@ -193,34 +270,34 @@ struct AttachmentFormTests {
     func repeatedTapsSaveOnce() async throws {
         let repository = ScriptedRepository(base: base, editStep: { _ in .wait })
         let editor = PhotoEditor(repository: repository)
-        let form = memoForm(of: "photo-01")
+        let form = memoForm(of: .photo("photo-01"))
         form.draft.text = "글"
-        let saving = Task { await form.save(with: store(editor, "photo-01")) }
+        let saving = Task { await form.save(with: store(editor, .photo("photo-01"))) }
         await repository.editGate.waitForCalls(1)
-        #expect(await !form.save(with: store(editor, "photo-01")))
+        #expect(await !form.save(with: store(editor, .photo("photo-01"))))
         await repository.editGate.open(1)
         #expect(await saving.value)
-        #expect(await !form.save(with: store(editor, "photo-01")))
+        #expect(await !form.save(with: store(editor, .photo("photo-01"))))
         #expect(await repository.editCalls.count == 1)
-        #expect(try await bodies(of: "photo-01") == ["글"])
+        #expect(try await bodies(of: .photo("photo-01")) == ["글"])
     }
 
     @Test("저장할 수 없는 글일 때, 보내지 않고 이유를 알리며 글은 남아야 한다")
     func rejectsBeforeSending() async throws {
         let repository = ScriptedRepository(base: base)
         let editor = PhotoEditor(repository: repository)
-        let memo = memoForm(of: "photo-01")
+        let memo = memoForm(of: .photo("photo-01"))
         memo.draft.text = " \n"
         #expect(!memo.canSave && !memo.hasUnsavedText)
         // 이모지 하나가 UTF-16으로 2자다.
         memo.draft.text = String(repeating: "🐶", count: 10_001)
-        #expect(await !memo.save(with: store(editor, "photo-01")))
+        #expect(await !memo.save(with: store(editor, .photo("photo-01"))))
         #expect(memo.errorMessage == "메모는 20,000자까지 쓸 수 있어요. 지금은 20,002자예요")
         #expect(memo.hasUnsavedText)
 
-        let link = AttachmentForm<LinkDraft>(nil, of: "photo-01", among: [])
+        let link = AttachmentForm<LinkDraft>(nil, of: .photo("photo-01"), among: [])
         link.draft.address = "blog.example"
-        #expect(await !link.save(with: { try await editor.saveLink($0, of: "photo-01", changeId: $1) }))
+        #expect(await !link.save(with: { try await editor.saveLink($0, of: .photo("photo-01"), changeId: $1) }))
         #expect(link.errorMessage?.hasPrefix("http://나 https://로 시작하는 주소만") == true)
         #expect(await repository.editCalls.count == 0)
     }
@@ -231,19 +308,19 @@ struct AttachmentFormTests {
         let loader = PhotoLibrary.loader(repository: base, editor: editor)
         await loader.load()
         _ = try await base.editMemo(.remove("memo-1"), changeId: "elsewhere")
-        let form = memoForm("memo-1", of: "photo-40")
+        let form = memoForm("memo-1", of: .photo("photo-40"))
         form.draft.text = "고친 글"
-        #expect(await !form.save(with: store(editor, "photo-40")))
+        #expect(await !form.save(with: store(editor, .photo("photo-40"))))
         #expect(form.errorMessage == "다른 곳에서 지운 메모예요. 다시 저장하면 새 메모로 남아요")
         loader.applySavedEdits()
         #expect(loader.value?.info(of: "photo-40")?.memos.isEmpty == true)
-        #expect(await form.save(with: store(editor, "photo-40")))
-        #expect(try await bodies(of: "photo-40") == ["고친 글"])
+        #expect(await form.save(with: store(editor, .photo("photo-40"))))
+        #expect(try await bodies(of: .photo("photo-40")) == ["고친 글"])
 
         await base.startPurging(["photo-21"])
-        let purging = memoForm("memo-2", of: "photo-21")
+        let purging = memoForm("memo-2", of: .photo("photo-21"))
         purging.draft.text = "고친 글"
-        #expect(await !purging.save(with: store(editor, "photo-21")))
+        #expect(await !purging.save(with: store(editor, .photo("photo-21"))))
         #expect(purging.errorMessage == "완전히 지우는 중인 사진이라 메모를 바꿀 수 없어요")
         #expect(!purging.canSave && !purging.canRemove && purging.hasUnsavedText)
     }
@@ -254,20 +331,20 @@ struct AttachmentFormTests {
     func savingAfterFailedRemoval(failure: ScriptedRepository.Step) async throws {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? failure : .normal })
         let editor = PhotoEditor(repository: repository)
-        let form = memoForm("memo-1", of: "photo-40")
-        #expect(await !form.remove(with: store(editor, "photo-40")))
+        let form = memoForm("memo-1", of: .photo("photo-40"))
+        #expect(await !form.remove(with: store(editor, .photo("photo-40"))))
         #expect(form.errorMessage == "메모를 지우지 못했어요. 다시 시도해 주세요")
         form.draft.text = "남길 글"
-        let isSaved = await form.save(with: store(editor, "photo-40"))
+        let isSaved = await form.save(with: store(editor, .photo("photo-40")))
         if case .fail = failure {
             // 지워지지 않았으므로 같은 메모를 고친다.
             #expect(isSaved)
-            #expect(try await base.memos().filter { $0.attachedPhotoId == "photo-40" }.map(\.id) == ["memo-1"])
+            #expect(try await base.memos().filter { $0.owner == .photo("photo-40") }.map(\.id) == ["memo-1"])
         } else {
             #expect(!isSaved)
-            #expect(await form.save(with: store(editor, "photo-40")))
+            #expect(await form.save(with: store(editor, .photo("photo-40"))))
         }
-        #expect(try await bodies(of: "photo-40") == ["남길 글"])
+        #expect(try await bodies(of: .photo("photo-40")) == ["남길 글"])
     }
 
     /// 대상이 없어졌다는 안내가 나온 뒤에, 처음 글 그대로여도 안내대로 저장할 수 있는지.
@@ -280,18 +357,18 @@ struct AttachmentFormTests {
     @Test("지우기의 응답을 받지 못하고 글을 그대로 저장했을 때, 닫기 전에 묻고 다시 저장하면 새로 남아야 한다")
     func savingSameTextAfterLostRemoval() async throws {
         let memoEditor = PhotoEditor(repository: ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal }))
-        let memo = memoForm("memo-1", of: "photo-40")
+        let memo = memoForm("memo-1", of: .photo("photo-40"))
         let text = memo.draft.text
-        #expect(await !memo.remove(with: store(memoEditor, "photo-40")))
-        #expect(await !memo.save(with: store(memoEditor, "photo-40")))
-        await expectSavesAsNew(memo, with: store(memoEditor, "photo-40"))
-        #expect(try await bodies(of: "photo-40") == [text])
+        #expect(await !memo.remove(with: store(memoEditor, .photo("photo-40"))))
+        #expect(await !memo.save(with: store(memoEditor, .photo("photo-40"))))
+        await expectSavesAsNew(memo, with: store(memoEditor, .photo("photo-40")))
+        #expect(try await bodies(of: .photo("photo-40")) == [text])
 
         let linkEditor = PhotoEditor(repository: ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal }))
         let links = library.links.filter { $0.photoId == "photo-21" }
         let original = try #require(links.first { $0.id == "link-3" })
-        let link = AttachmentForm<LinkDraft>(original, of: "photo-21", among: links)
-        let linkStore: AttachmentForm<LinkDraft>.Store = { try await linkEditor.saveLink($0, of: "photo-21", changeId: $1) }
+        let link = AttachmentForm<LinkDraft>(original, of: .photo("photo-21"), among: links)
+        let linkStore: AttachmentForm<LinkDraft>.Store = { try await linkEditor.saveLink($0, of: .photo("photo-21"), changeId: $1) }
         #expect(await !link.remove(with: linkStore))
         #expect(await !link.save(with: linkStore))
         await expectSavesAsNew(link, with: linkStore)
@@ -303,25 +380,25 @@ struct AttachmentFormTests {
     func savingOriginalTextAfterRemovalElsewhere() async throws {
         let editor = PhotoEditor(repository: base)
         _ = try await base.editMemo(.remove("memo-1"), changeId: "elsewhere")
-        let form = memoForm("memo-1", of: "photo-40")
+        let form = memoForm("memo-1", of: .photo("photo-40"))
         let text = form.draft.text
         form.draft.text = "고친 글"
-        #expect(await !form.save(with: store(editor, "photo-40")))
+        #expect(await !form.save(with: store(editor, .photo("photo-40"))))
         form.draft.text = text
         #expect(form.canSave && form.hasUnsavedText)
-        #expect(await form.save(with: store(editor, "photo-40")))
-        #expect(try await bodies(of: "photo-40") == [text])
+        #expect(await form.save(with: store(editor, .photo("photo-40"))))
+        #expect(try await bodies(of: .photo("photo-40")) == [text])
     }
 
     @Test("지우기의 응답을 받지 못하고 저장도 실패한 뒤 다시 지웠을 때, 되돌릴 수 있어야 한다")
     func removingAgainKeepsUndo() async throws {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : $0 == 2 ? .fail : .normal })
         let editor = PhotoEditor(repository: repository)
-        let form = memoForm("memo-1", of: "photo-40")
-        #expect(await !form.remove(with: store(editor, "photo-40")))
-        #expect(await !form.save(with: store(editor, "photo-40")))
-        #expect(await form.remove(with: store(editor, "photo-40")))
-        await editor.undo(try #require(editor.lastRemoved(.memo, of: "photo-40")))
+        let form = memoForm("memo-1", of: .photo("photo-40"))
+        #expect(await !form.remove(with: store(editor, .photo("photo-40"))))
+        #expect(await !form.save(with: store(editor, .photo("photo-40"))))
+        #expect(await form.remove(with: store(editor, .photo("photo-40"))))
+        await editor.undo(try #require(editor.lastRemoved(.memo, of: .photo("photo-40"))))
         #expect(editor.removedAttachments.isEmpty)
         #expect(Set(try await base.memos()) == Set(library.memos))
     }
@@ -330,12 +407,12 @@ struct AttachmentFormTests {
     func keepsLinkAddedElsewhere() async throws {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
         let editor = PhotoEditor(repository: repository)
-        let form = AttachmentForm<LinkDraft>(nil, of: "photo-01", among: [])
-        let store: AttachmentForm<LinkDraft>.Store = { try await editor.saveLink($0, of: "photo-01", changeId: $1) }
+        let form = AttachmentForm<LinkDraft>(nil, of: .photo("photo-01"), among: [])
+        let store: AttachmentForm<LinkDraft>.Store = { try await editor.saveLink($0, of: .photo("photo-01"), changeId: $1) }
         form.draft.address = "https://mine.example/1"
         #expect(await !form.save(with: store))
         let other = LinkContent(address: "https://other.example/keep", label: nil, app: nil)
-        _ = try await base.editLink(.add("photo-01", other), changeId: "elsewhere")
+        _ = try await base.editLink(.add(.photo("photo-01"), other), changeId: "elsewhere")
         form.draft.address = "https://mine.example/2"
         #expect(await form.save(with: store))
         // 어느 것이 내 링크인지 알 수 없어 앞의 것도 남는다. 남은 것은 지울 수 있지만 덮어쓴 것은 찾을 수 없다.
@@ -346,7 +423,7 @@ struct AttachmentFormTests {
     @Test("링크의 라벨만 썼을 때도, 닫기 전에 묻고 저장하면 주소가 필요하다고 알려야 한다", arguments: [nil, "link-3"])
     func labelOnlyIsUnsaved(linkId: PhotoLink.ID?) async throws {
         let links = library.links.filter { $0.photoId == "photo-21" }
-        let form = AttachmentForm<LinkDraft>(links.first { $0.id == linkId }, of: "photo-21", among: links)
+        let form = AttachmentForm<LinkDraft>(links.first { $0.id == linkId }, of: .photo("photo-21"), among: links)
         form.draft.address = ""
         form.draft.label = "새 라벨"
         #expect(form.hasUnsavedText)
@@ -367,7 +444,7 @@ struct AttachmentFormTests {
         let editor = PhotoEditor(repository: repository)
         let loader = PhotoLibrary.loader(repository: base, editor: editor)
         let home = FolderHomeModel(repository: base, editor: editor)
-        let memos = Loader(editor: editor) { [base] in try await PhotoMemos(photos: base.allPhotos(), memos: base.memos()) }
+        let memos = Loader(editor: editor) { [base] in try await MemoCollection(photos: base.allPhotos(), memos: base.memos()) }
         await loader.load()
         await home.loader.load()
         await memos.load()
@@ -377,16 +454,16 @@ struct AttachmentFormTests {
             memos.applySavedEdits()
         }
 
-        #expect(await memoForm("memo-1", of: "photo-40").remove(with: store(editor, "photo-40")))
+        #expect(await memoForm("memo-1", of: .photo("photo-40")).remove(with: store(editor, .photo("photo-40"))))
         applyAll()
         #expect(loader.value?.info(of: "photo-40")?.memos.isEmpty == true)
         #expect(home.loader.value?.memoPhotoCount == 2)
         #expect(memos.value?.photoIds == ["photo-21", "photo-55"])
-        #expect(editor.lastRemoved(.memo, of: "photo-21") == nil && editor.lastRemoved(.link, of: "photo-40") == nil)
+        #expect(editor.lastRemoved(.memo, of: .photo("photo-21")) == nil && editor.lastRemoved(.link, of: .photo("photo-40")) == nil)
 
-        await editor.undo(try #require(editor.lastRemoved(.memo, of: "photo-40")))
+        await editor.undo(try #require(editor.lastRemoved(.memo, of: .photo("photo-40"))))
         if case .normal = step {} else {
-            let failed = try #require(editor.lastRemoved(.memo, of: "photo-40"))
+            let failed = try #require(editor.lastRemoved(.memo, of: .photo("photo-40")))
             #expect(failed.message == "메모를 되돌리지 못했어요. 다시 시도해 주세요")
             await editor.undo(failed)
         }
@@ -403,14 +480,14 @@ struct AttachmentFormTests {
         let editor = PhotoEditor(repository: base)
         let loader = PhotoLibrary.loader(repository: base, editor: editor)
         let home = FolderHomeModel(repository: base, editor: editor)
-        let memos = Loader(editor: editor) { [base] in try await PhotoMemos(photos: base.allPhotos(), memos: base.memos()) }
+        let memos = Loader(editor: editor) { [base] in try await MemoCollection(photos: base.allPhotos(), memos: base.memos()) }
         await loader.load()
         await home.loader.load()
         await memos.load()
-        _ = try await editor.saveMemo(.add("photo-01", "새 글"), of: "photo-01", changeId: "1")
-        _ = try await editor.saveMemo(.update("memo-3", "고친 글"), of: "photo-55", changeId: "2")
+        _ = try await editor.saveMemo(.add(.photo("photo-01"), "새 글"), of: .photo("photo-01"), changeId: "1")
+        _ = try await editor.saveMemo(.update("memo-3", "고친 글"), of: .photo("photo-55"), changeId: "2")
         let content = LinkContent(address: "https://stockroll.example/8", label: "롤 #08", app: "stockroll")
-        _ = try await editor.saveLink(.add("photo-01", content), of: "photo-01", changeId: "3")
+        _ = try await editor.saveLink(.add(.photo("photo-01"), content), of: .photo("photo-01"), changeId: "3")
         loader.applySavedEdits()
         home.loader.applySavedEdits()
         memos.applySavedEdits()
@@ -418,7 +495,7 @@ struct AttachmentFormTests {
         #expect(loader.value?.info(of: "photo-01")?.links.map(\.app) == ["stockroll"])
         #expect(loader.value?.info(of: "photo-40")?.links.count == 2)
         #expect(home.loader.value?.memoPhotoCount == 4)
-        #expect(memos.value?.list.map(\.memo.body).prefix(2) == ["고친 글", "새 글"])
+        #expect(memos.value?.entries.map(\.memo.body).prefix(2) == ["고친 글", "새 글"])
     }
 }
 

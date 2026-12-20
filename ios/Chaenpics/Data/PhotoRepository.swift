@@ -50,11 +50,12 @@ protocol PhotoRepository: Sendable {
     /// 고른 사진 모두에 같은 태그를 붙이고(true) 뗀다(false). 적지 않은 태그는 그대로 둔다. 한 번에 `maxTagsPerEdit`개까지다.
     /// 이미 그 상태인 사진은 건너뛰고 기록하지 않는다. 장 수 확인과 `photoPurging`은 `editPhotos`와 같다.
     func editTags(_ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?) async throws -> TagChange
-    /// 사진의 메모 하나를 더하거나 고치거나 없앤다. 날짜 메모는 바꿀 수 없어 `memoNotFound`다.
+    /// 사진이나 하루의 메모 하나를 더하거나 고치거나 없앤다. 사진이 없는 날에도 쓸 수 있다.
+    /// 지금 서버에는 날짜 메모를 바꾸는 길이 아직 없다.
     /// `changeId`는 보내는 쪽이 소문자 UUID로 정한다. 응답을 받지 못했으면 같은 id와 같은 내용으로 다시 보낸다.
     /// 이미 저장됐으면 또 바꾸지 않고 지금 값을 준다. 저장소의 에러를 받았으면 저장되지 않은 것이다.
     func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo>
-    /// 링크 하나를 더하거나 고치거나 없앤다. 다시 보내는 방법은 `editMemo`와 같다.
+    /// 링크 하나를 더하거나 고치거나 없앤다. 하루에는 링크를 달 수 없어 `invalidRequest`다. 다시 보내는 방법은 `editMemo`와 같다.
     func editLink(_ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink>
     /// `editPhotos`, `trashPhotos`, `restorePhotos`, `editTags`, `editMemo`, `editLink`로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
     /// `changedLater`를 던진다. `changedLater`, `photoPurging`, 장 수의 순서로 확인한다.

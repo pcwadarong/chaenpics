@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Chaenpics
 
 /// 날짜별 보기가 고른 보기와 날짜에 따라 무엇을 보여주는지.
@@ -17,7 +18,9 @@ struct DaysScreenTests {
         try await screen.find("2026.12")
         #expect(screen.element("달력")?.isSelected == true)
         #expect(screen.element("2026.12.18 금, 사진 2장")?.isSelected == true)
-        #expect(screen.element("다음 달")?.isEnabled == false)
+        try await screen.tap("월")
+        #expect(try await !screen.find("다음 달").isEnabled)
+        try await screen.tap("달력")
         try await screen.tap("이전 달")
         try await screen.tap("이전 달")
         try await screen.tap("2026.10.02 금, 사진 12장, 메모 있음")
@@ -72,6 +75,67 @@ struct DaysScreenTests {
         }
         try await screen.find("2026.12.01 화, 사진 2장")
         #expect(screen.element("2026.12.18 금, 사진 없음")?.isSelected == true)
+    }
+
+    @Test("사진이 없는 날에 메모를 쓰는 동안 뒤의 달력이 다른 날과 달로 넘어가도, 처음 고른 날에만 저장되고 바로 보여야 한다", .timeLimit(.minutes(1)))
+    func savesToFirstDay() async throws {
+        let library = try MockLibrary.load()
+        let repository = MockPhotoRepository(library: library)
+        let screen = try HostedScreen(
+            DaysScreen(date: gmtDay("2026-10-05"), repository: repository, editor: PhotoEditor(repository: repository)) { _ in }
+        )
+        #expect(try await screen.find("2026.10.05 월, 사진 없음").isSelected)
+        let otherDay = try await screen.find("2026.10.02 금, 사진 12장, 메모 있음")
+        let nextMonth = try await screen.find("다음 달")
+        try await screen.tap("메모 추가")
+        try await waitUntil { screen.window.descendant(UITextView.self) != nil }
+        let field = try #require(screen.window.descendant(UITextView.self))
+        field.insertText("쉬는 날")
+        try await waitUntil { screen.element("저장")?.isEnabled == true }
+        #expect(otherDay.accessibilityActivate())
+        try await screen.find("10.02 금 · 애월 · 협재")
+        #expect(nextMonth.accessibilityActivate())
+        try await screen.find("2026.11")
+        #expect(screen.window.descendant(UITextView.self)?.text == "쉬는 날")
+        #expect(screen.exists("2026.10.05 월"))
+        #expect(screen.element("저장")?.isEnabled == true)
+        try await screen.tap("저장")
+        try await waitUntil { screen.window.descendant(UITextView.self) == nil }
+
+        let added = try await repository.memos().filter { !library.memos.contains($0) }
+        #expect(added.map(\.body) == ["쉬는 날"] && added.map(\.owner) == [.day("2026-10-05")])
+        #expect(try await repository.memos().count == library.memos.count + 1)
+        try await screen.tap("이전 달")
+        try await screen.tap("2026.10.05 월, 사진 없음, 메모 있음")
+        try await screen.tap("쉬는 날")
+        try await screen.tap("메모 지우기")
+        try await screen.find("메모를 지웠어요")
+        try await screen.find("2026.10.05 월, 사진 없음")
+        try await screen.tap("2026.10.02 금, 사진 12장, 메모 있음")
+        try await waitUntil { !screen.exists("메모를 지웠어요") }
+        #expect(try await repository.memos() == library.memos)
+    }
+
+    @Test("사진이 끝난 달 뒤에서도, 달력은 넘어가서 메모를 쓸 수 있어야 한다", .timeLimit(.minutes(1)))
+    func calendarPassesLastPhoto() async throws {
+        let screen = try screen(.load())
+        try await screen.tap("다음 달")
+        try await screen.find("2027.01")
+        #expect(try await screen.find("2027.01.01 금, 사진 없음").isSelected)
+        #expect(try await screen.find("메모 추가").isEnabled)
+        try await screen.tap("월")
+        try await screen.find("이 달에 찍은 사진이 없어요")
+        #expect(screen.element("이전 달")?.isEnabled == true && screen.element("다음 달")?.isEnabled == false)
+    }
+
+    @Test("메모 모아보기에서 하루 메모를 눌렀을 때, 사진 화면이 아니라 그날이 열려야 한다", .timeLimit(.minutes(1)))
+    func memosOpenDay() async throws {
+        var opened: [FolderRoute] = []
+        let repository = MockPhotoRepository(library: try .load())
+        let screen = try HostedScreen(MemosScreen(repository: repository, editor: PhotoEditor(repository: repository)) { opened.append($0) })
+        try await screen.find("3장 · 하루 1개")
+        try await screen.tap("그날 메모 · 2026.10.02, 제주 첫날. 바람이 많이 불었지만 바다는 맑았다.")
+        #expect(opened == [.day(try gmtDay("2026-10-02"))])
     }
 
     @Test("사진도 메모도 없을 때, 달력 대신 아직 사진이 없다고 알려야 한다", .timeLimit(.minutes(1)))
