@@ -290,7 +290,6 @@ struct PhotoPagerAccessibilityTests {
 
     @Test("큰 사진을 읽는 중이거나 읽지 못했을 때도, VoiceOver로 앞뒤 사진으로 넘길 수 있어야 한다", arguments: [true, false])
     func turnsPageWithoutImage(isLoading: Bool) async throws {
-        try enableAccessibility()
         let thumbnails = LargeThumbnails { _ in
             if isLoading { try await Task.sleep(for: .seconds(60)) }
             throw URLError(.notConnectedToInternet)
@@ -301,30 +300,19 @@ struct PhotoPagerAccessibilityTests {
             photoId: Binding { shownId } set: { shownId = $0 },
             thumbnails: thumbnails, showsWholePhoto: false, photo: { _ in nil }, toggleSize: {}
         )
-        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: pager)
-        window.isHidden = false
-        defer { window.isHidden = true }
+        let screen = try HostedScreen(pager)
         if !isLoading {
             try await waitUntil { if case .failed = thumbnails.images[photoIds[0]] { true } else { false } }
         }
 
-        try await waitUntil { window.adjustableElement != nil }
-        let element = try #require(window.adjustableElement)
+        let adjustable = { screen.elements.first { $0.accessibilityTraits.contains(.adjustable) } }
+        try await waitUntil { adjustable() != nil }
+        let element = try #require(adjustable())
         #expect(element.accessibilityValue == "3장 중 1번째")
         element.accessibilityIncrement()
         #expect(shownId == photoIds[1])
         element.accessibilityDecrement()
         #expect(shownId == photoIds[0])
-    }
-
-    /// SwiftUI는 VoiceOver나 UI 테스트가 켜져 있을 때만 접근성 요소를 만든다. UI 테스트에는 조절 동작을 부르는 방법이 없어
-    /// 여기서 공개되지 않은 함수로 켠다. 앱에는 들어가지 않는다.
-    private func enableAccessibility() throws {
-        let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
-        let function = try #require(dlsym(library, "_AXSSetAutomationEnabled"))
-        unsafeBitCast(function, to: (@convention(c) (Int32) -> Void).self)(1)
     }
 }
 
@@ -415,14 +403,6 @@ struct VisibleSectionsTests {
             visible.frames[section.id] = CGRect(x: 0, y: top, width: 390, height: height)
             top += height + 2
         }
-    }
-}
-
-private extension NSObject {
-    var adjustableElement: NSObject? {
-        if accessibilityTraits.contains(.adjustable) { return self }
-        let elements = (accessibilityElements ?? []) + ((self as? UIView)?.subviews ?? [])
-        return elements.lazy.compactMap { ($0 as? NSObject)?.adjustableElement }.first
     }
 }
 
