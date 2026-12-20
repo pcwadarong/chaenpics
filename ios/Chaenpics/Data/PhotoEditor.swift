@@ -75,7 +75,7 @@ final class PhotoEditor {
 
     private let repository: any PhotoRepository
     private var favoriteSaves: [Photo.ID: Task<Void, Never>] = [:]
-    private var savingTagPhotoIds: Set<Photo.ID> = []
+    private var tagSaves: [Photo.ID: Task<Void, Never>] = [:]
 
     init(repository: any PhotoRepository) {
         self.repository = repository
@@ -139,7 +139,13 @@ final class PhotoEditor {
             photos = try await repository.allPhotos().filter { change.photoIds.contains($0.id) }
         }
         savedEdits += photos.map(SavedEdit.currentTakenAt)
-        dateChanges.removeAll { $0.id == change.id }
+        forget(change.id)
+    }
+
+    /// 골라서 바꾼 날짜는 화면 아래의 알림과 사진 정보 양쪽에서 되돌릴 수 있다. 한쪽에 남으면 이미 되돌린 것을 또 보여준다.
+    private func forget(_ changeId: PhotoChange.ID) {
+        dateChanges.removeAll { $0.id == changeId }
+        batchChanges.removeAll { $0.id == changeId }
     }
 
     /// 빠르게 여러 번 눌러도 사진마다 한 번에 하나씩만 보내고, 마지막에 고른 값까지 저장한다.
@@ -185,20 +191,28 @@ final class PhotoEditor {
 extension PhotoEditor {
     /// 바꾸기 직전에 다시 읽어, 확인한 사진과 바뀔 사진이 하나라도 다르면 `BatchTargetChangedError`를 던진다.
     func check(_ confirmed: BatchTarget) async throws {
-        // 사진 화면에서 누른 별이 아직 저장되는 중이면, 나중에 도착해서 고른 값을 덮을 수 있다.
-        if case .favorite = confirmed.action {
-            for photo in confirmed.photos { await favoriteSaves[photo.id]?.value }
+        // 사진 화면에서 누른 별이나 태그가 아직 저장되는 중이면, 나중에 도착해서 고른 값을 덮을 수 있다.
+        switch confirmed.action {
+        case .favorite: for photo in confirmed.photos { await favoriteSaves[photo.id]?.value }
+        case .tags: for photo in confirmed.photos { await tagSaves[photo.id]?.value }
+        case .move, .day, .shift, .trash, .restore: break
         }
         if confirmed.action == .restore {
             let target = confirmed.refreshed(from: try await repository.trashedPhotos().map(\.photo))
             guard target.photos.count == confirmed.photos.count else { throw BatchTargetChangedError(target: target) }
             return
         }
-        let target = confirmed.refreshed(from: try await repository.allPhotos())
+        let photoTags = if case .tags = confirmed.action { try await repository.photoTags() } else { [PhotoTag]() }
+        let target = confirmed.refreshed(from: try await repository.allPhotos(), photoTags: photoTags)
         guard target.isSame(as: confirmed) else {
             // 화면도 예전 값을 들고 있었다는 뜻이라 방금 읽은 값으로 맞춘다.
             savedEdits.append(.trashed(Set(confirmed.photos.map(\.id)).subtracting(target.photos.map(\.id))))
-            savedEdits += target.photos.map { .photo($0.id, PhotoEdits(folderId: $0.folderId, favorite: $0.favorite)) }
+            savedEdits += target.photos.map {
+                .photo($0.id, $0.currentValues(
+                    of: PhotoEdits(folderId: $0.folderId, favorite: $0.favorite, takenAtOverride: .clear)
+                ))
+            }
+            showTags(confirmed.tagChoices.keys, of: target.photos.map(\.id), in: photoTags)
             throw BatchTargetChangedError(target: target)
         }
     }
@@ -224,6 +238,18 @@ extension PhotoEditor {
             )
             savedEdits += change.photos.map(SavedEdit.currentFolder)
             saved = (change.id, photoIds.count, change.isUndone)
+        case .tags:
+            let choices = target.tagChoices
+            let change = try await repository.editTags(
+                choices, of: photoIds, confirmedCount: photoIds.count, changeId: changeId
+            )
+            showTags(choices.keys, of: photoIds, in: change.photoTags)
+            forgetFailedTags(choices.keys, of: target.photos.map(\.id))
+            saved = (change.id, change.changedCount, change.isUndone)
+        case .day(let day):
+            saved = try await setTakenAt(of: target, changeId: changeId) { $0.takenAtMoved(to: day) }
+        case .shift(let minutes):
+            saved = try await setTakenAt(of: target, changeId: changeId) { $0.takenAtShifted(byMinutes: minutes) }
         case .trash:
             let change = try await repository.trashPhotos(photoIds, confirmedCount: photoIds.count, changeId: changeId)
             savedEdits.append(.trashed(Set(change.photos.filter { $0.deletedAt != nil }.map(\.id))))
@@ -238,12 +264,47 @@ extension PhotoEditor {
             id: id, action: target.action, count: saved.count,
             fileNames: Dictionary(uniqueKeysWithValues: target.changingPhotos.map { ($0.id, $0.fileName) })
         ))
+        // 사진 정보에도 남긴다. 거기에 앞서 바꾼 롤 날짜만 보이면, 이미 더 바뀐 사진이라 되돌리기가 늘 거절된다.
+        let dateAction: DateChange.Action? = switch target.action {
+        case .day(let day): .day(DayText.dotted(day.gmtDay))
+        case .shift(let minutes): .shift(minutes: minutes)
+        case .favorite, .move, .tags, .trash, .restore: nil
+        }
+        if let dateAction {
+            dateChanges.append(DateChange(id: id, rollNo: nil, photoIds: photoIds, action: dateAction))
+        }
+    }
+
+    private func setTakenAt(
+        of target: BatchTarget, changeId: PhotoChange.ID, _ takenAt: (Photo) -> PhotoEdits.Override<Date>
+    ) async throws -> (id: PhotoChange.ID?, count: Int, isUndone: Bool) {
+        let photos = target.changingPhotos
+        let change = try await repository.editPhotos(
+            Dictionary(uniqueKeysWithValues: photos.map { ($0.id, PhotoEdits(takenAtOverride: takenAt($0))) }),
+            confirmedCount: photos.count, changeId: changeId
+        )
+        savedEdits += change.photos.map(SavedEdit.currentTakenAt)
+        return (change.id, photos.count, change.isUndone)
+    }
+
+    /// 저장소에서 방금 받은 `photoTags`에 맞춰, 화면의 사진에 이 태그들이 붙고 떨어지게 한다.
+    private func showTags(_ tagIds: some Collection<Tag.ID>, of photoIds: some Sequence<Photo.ID>, in photoTags: [PhotoTag]) {
+        guard !tagIds.isEmpty else { return }
+        let attached = Set(photoTags)
+        savedEdits += photoIds.map { photoId in
+            .tags(photoId, Dictionary(uniqueKeysWithValues: tagIds.map {
+                ($0, attached.contains(PhotoTag(photoId: photoId, tagId: $0)))
+            }))
+        }
     }
 
     func undo(_ change: BatchChange) async throws {
         let photos: [Photo]
+        var photoTags: [PhotoTag]?
         do {
-            photos = try await repository.undoChange(id: change.id, confirmedCount: change.count).photos
+            let undone = try await repository.undoChange(id: change.id, confirmedCount: change.count)
+            photos = undone.photos
+            photoTags = undone.photoTags
         } catch PhotoRepositoryError.alreadyUndone {
             // 되돌린 뒤에 응답만 받지 못한 경우다.
             let all = change.action == .restore
@@ -253,10 +314,14 @@ extension PhotoEditor {
         switch change.action {
         case .favorite: savedEdits += photos.map(SavedEdit.currentFavorite)
         case .move: savedEdits += photos.map(SavedEdit.currentFolder)
+        case .tags(let adding, let removing):
+            let current = if let photoTags { photoTags } else { try await repository.photoTags() }
+            showTags((adding + removing).map(\.id), of: change.fileNames.keys, in: current)
+        case .day, .shift: savedEdits += photos.map(SavedEdit.currentTakenAt)
         case .trash: savedEdits.append(.restored(photos.filter { $0.deletedAt == nil }))
         case .restore: savedEdits.append(.trashed(Set(photos.filter { $0.deletedAt != nil }.map(\.id))))
         }
-        batchChanges.removeAll { $0.id == change.id }
+        forget(change.id)
     }
 
     /// 되돌리기 알림을 닫으면 앞의 것도 함께 잊는다. 하나만 지우면 지난 알림이 다시 나온다.
@@ -266,6 +331,15 @@ extension PhotoEditor {
     private func forgetFailedFavorites(of photoIds: Set<Photo.ID>) {
         for photoId in failedFavoriteIds.intersection(photoIds) { unsavedFavorites[photoId] = nil }
         failedFavoriteIds.subtract(photoIds)
+    }
+
+    /// 같은 태그만 잊는다. 이번에 바꾸지 않은 태그는 다시 저장할 수 있게 남긴다.
+    private func forgetFailedTags(_ tagIds: some Collection<Tag.ID>, of photoIds: [Photo.ID]) {
+        for photoId in failedTagPhotoIds.intersection(photoIds) {
+            let left = (unsavedTags[photoId] ?? [:]).filter { !tagIds.contains($0.key) }
+            unsavedTags[photoId] = left.isEmpty ? nil : left
+            if left.isEmpty { failedTagPhotoIds.remove(photoId) }
+        }
     }
 }
 
@@ -337,12 +411,14 @@ extension PhotoEditor {
 
     private func sendTags(of photoId: Photo.ID) {
         failedTagPhotoIds.remove(photoId)
-        guard savingTagPhotoIds.insert(photoId).inserted else { return }
-        Task { await saveTags(of: photoId) }
+        guard tagSaves[photoId] == nil else { return }
+        tagSaves[photoId] = Task {
+            await saveTags(of: photoId)
+            tagSaves[photoId] = nil
+        }
     }
 
     private func saveTags(of photoId: Photo.ID) async {
-        defer { savingTagPhotoIds.remove(photoId) }
         while let unsaved = unsavedTags[photoId] {
             let choices = Dictionary(uniqueKeysWithValues: unsaved.prefix(maxTagsPerEdit).map { ($0.key, $0.value) })
             do {

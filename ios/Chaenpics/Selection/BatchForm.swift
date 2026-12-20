@@ -23,6 +23,18 @@ final class BatchForm: Identifiable {
             failureMessage: "사진을 옮기지 못했어요. 다시 시도해 주세요",
             purgingMessage: "완전히 지우는 중인 사진이 있어 옮길 수 없어요"
         )
+        case .tags: ConfirmedSave(
+            failureMessage: "태그를 바꾸지 못했어요. 다시 시도해 주세요",
+            purgingMessage: "완전히 지우는 중인 사진이 있어 태그를 바꿀 수 없어요"
+        )
+        case .day: ConfirmedSave(
+            failureMessage: "날짜를 바꾸지 못했어요. 다시 시도해 주세요",
+            purgingMessage: "완전히 지우는 중인 사진이 있어 날짜를 바꿀 수 없어요"
+        )
+        case .shift: ConfirmedSave(
+            failureMessage: "시간을 밀지 못했어요. 다시 시도해 주세요",
+            purgingMessage: "완전히 지우는 중인 사진이 있어 시간을 밀 수 없어요"
+        )
         case .trash: ConfirmedSave(
             failureMessage: "휴지통으로 보내지 못했어요. 다시 시도해 주세요",
             purgingMessage: "완전히 지우는 중인 사진이 있어 휴지통으로 보낼 수 없어요"
@@ -80,6 +92,9 @@ extension BatchTarget {
         switch action {
         case .favorite: "즐겨찾기"
         case .move: "\(photos.count.photoCountText) 옮기기"
+        case .tags: "\(photos.count.photoCountText) 태그"
+        case .day: "\(photos.count.photoCountText) 날짜 바꾸기"
+        case .shift: "\(photos.count.photoCountText) 시간 밀기"
         case .trash: "휴지통으로 보내기"
         case .restore: "복구"
         }
@@ -99,6 +114,21 @@ extension BatchTarget {
             guard count < photos.count else { return "\(target)을 \(folder.name) 폴더로 옮겨요" }
             return "\(target) 중 \(count.photoCountText)을 \(folder.name) 폴더로 옮겨요. "
                 + "\((photos.count - count).photoCountText)은 이미 그 폴더에 있어요"
+        case .tags(let adding, let removing):
+            if count == 0 { return "\(target)은 이미 고른 태그대로예요" }
+            let rest = count < photos.count ? " \((photos.count - count).photoCountText)은 이미 그대로예요" : ""
+            let scope = count < photos.count ? "\(target) 중 \(count.photoCountText)" : target
+            let lists = [("붙이기", adding), ("떼기", removing)].filter { !$0.1.isEmpty }
+                .map { "\($0.0): \($0.1.map(\.name).joined(separator: ", "))" }
+            return (["\(scope)의 태그를 바꿔요.\(rest)"] + lists).joined(separator: "\n")
+        case .day(let day):
+            let dayText = DayText.dotted(day.gmtDay)
+            if count == 0 { return "\(target)은 이미 \(dayText)에 찍은 사진이에요" }
+            guard count < photos.count else { return "\(target)을 \(dayText)로 바꿔요. 시각은 사진마다 그대로예요" }
+            return "\(target) 중 \(count.photoCountText)을 \(dayText)로 바꿔요. 시각은 사진마다 그대로예요. "
+                + "\((photos.count - count).photoCountText)은 이미 그 날짜예요"
+        case .shift(let minutes):
+            return "\(target)을 \(minutes.signedTimeText) 밀어요. 사진 사이의 간격과 순서는 그대로예요"
         case .trash:
             return "\(target)을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요"
         case .restore:
@@ -112,6 +142,9 @@ extension BatchTarget {
         case .favorite(true): "\(countText) 즐겨찾기에 넣기"
         case .favorite(false): "\(countText) 즐겨찾기에서 빼기"
         case .move: "\(countText) 옮기기"
+        case .tags: "\(countText) 태그 바꾸기"
+        case .day: "\(countText) 날짜 바꾸기"
+        case .shift: "\(countText) 시간 밀기"
         case .trash: "\(countText) 휴지통으로 보내기"
         case .restore: "\(countText) 복구하기"
         }
@@ -127,6 +160,13 @@ extension BatchTarget {
         case .favorite(false) where isDone: "고른 사진이 모두 이미 즐겨찾기에서 빠져 있어요"
         case .move where isDone: "고른 사진이 모두 이미 그 폴더에 있어요"
         case .move: "그 사이에 다른 폴더로 옮긴 사진이 있어서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
+        case .tags where isDone: "고른 사진의 태그가 이미 모두 고른 대로예요"
+        case .tags: "그 사이에 태그가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
+        case .day where isDone: "고른 사진이 모두 이미 그 날짜예요"
+        case .shift(let minutes) where photos.values(of: \.takenAt)
+            == confirmed.photos.values(of: \.takenAt).mapValues({ $0.shifted(byMinutes: minutes) }):
+            .alreadyShifted(byMinutes: minutes)
+        case .day, .shift: "그 사이에 사진의 시각이 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         case .favorite, .trash, .restore: "그 사이에 즐겨찾기가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         }
     }
@@ -137,5 +177,10 @@ extension String {
     static func pickedPhotosChanged(from confirmedCount: Int, to count: Int) -> String {
         "고른 사진이 \(confirmedCount.photoCountText)에서 \(count.photoCountText)으로 달라져서 "
             + "아무것도 바꾸지 않았어요. 다시 확인해 주세요"
+    }
+
+    /// 앞에서 응답을 받지 못한 밀기가 저장되어 있어 멈췄을 때의 글.
+    static func alreadyShifted(byMinutes minutes: Int) -> String {
+        "앞에서 누른 \(minutes.signedTimeText)이 이미 저장되어 있어 더 밀지 않았어요"
     }
 }

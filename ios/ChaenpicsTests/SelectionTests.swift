@@ -434,15 +434,15 @@ struct SelectionScreenTests {
         try await screen.find(stack)
         try await screen.tap("선택")
         try await screen.find("0장 선택")
-        let actions = ["고른 사진 이동", "고른 사진 즐겨찾기", "고른 사진 삭제"]
+        let actions = ["고른 사진 이동", "고른 사진 태그", "고른 사진 즐겨찾기", "고른 사진 삭제", "고른 사진 날짜와 시간"]
         for label in actions { #expect(screen.element(label)?.isEnabled == false) }
 
         try await screen.tap(stack)
         try await waitUntil { screen.element(stack)?.isSelected == true }
         try await screen.find("5장 선택 · 15.8MB")
         for label in actions { #expect(screen.element(label)?.isEnabled == true) }
-        for label in ["태그", "내보내기"] { #expect(screen.element(label)?.isEnabled == false) }
-        for label in actions + ["태그", "내보내기", "취소"] {
+        #expect(screen.element("내보내기")?.isEnabled == false)
+        for label in actions + ["내보내기", "취소"] {
             let frame = try await screen.find(label).accessibilityFrame
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }

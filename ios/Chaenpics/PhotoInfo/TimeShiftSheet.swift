@@ -4,7 +4,6 @@ struct TimeShiftSheet: View {
     let store: (_ minutes: Int, _ confirmed: TimeShiftTarget) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var form: TimeShiftForm
 
     init(
@@ -29,16 +28,9 @@ struct TimeShiftSheet: View {
                 .font(Theme.Fonts.meta())
                 .foregroundStyle(Theme.Colors.pencil)
         }
-        HStack(spacing: 6) {
-            direction("+ 늦게", spoken: "늦게", isLater: true)
-            direction("− 이르게", spoken: "이르게", isLater: false)
-        }
-        AdaptiveStack(spacing: dynamicTypeSize.isAccessibilitySize ? 6 : 0) {
-            amount("시간", selection: $form.hours, range: TimeShiftForm.hourRange)
-            amount("분", selection: $form.minutes, range: 0...59)
-        }
-        .disabled(!form.canPick)
-        preview
+        TimeShiftPicker(amount: $form.amount)
+            .disabled(!form.canPick)
+        TimeShiftPreview(current: form.currentText, shifted: form.shiftedText)
         if let errorMessage = form.errorMessage { ErrorText(errorMessage) }
         if form.needsConfirmation {
             Button(action: form.confirm) {
@@ -60,7 +52,7 @@ struct TimeShiftSheet: View {
         )
         .font(Theme.Fonts.body)
         .foregroundStyle(Theme.Colors.ink)
-        preview
+        TimeShiftPreview(current: form.currentText, shifted: form.shiftedText)
         if let errorMessage = form.errorMessage { ErrorText(errorMessage) }
         saveButton("\(countText) 모두 밀기")
         Button(action: form.pickAgain) {
@@ -78,52 +70,5 @@ struct TimeShiftSheet: View {
         }
         .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
         .disabled(!form.canProceed)
-    }
-
-    private func direction(_ title: String, spoken: String, isLater: Bool) -> some View {
-        let isSelected = form.isLater == isLater
-        return FilterChip(
-            title: title, spokenTitle: spoken, prominence: isSelected ? .selected : .normal, isSelected: isSelected
-        ) {
-            form.isLater = isLater
-        }
-        .disabled(!form.canPick)
-    }
-
-    /// 글자가 커서 시트를 스크롤해야 하면 휠을 쓰지 않는다. 쓸어 올리던 손가락이 휠을 돌려 고른 시간이 모르는 사이에 바뀐다.
-    @ViewBuilder
-    private func amount(_ unit: String, selection: Binding<Int>, range: ClosedRange<Int>) -> some View {
-        let picker = Picker(unit, selection: selection) {
-            ForEach(range, id: \.self) { Text("\($0)\(unit)").tag($0) }
-        }
-        if dynamicTypeSize.isAccessibilitySize {
-            picker
-                .pickerStyle(.menu)
-                .tint(Theme.Colors.ink)
-                .frame(minHeight: Theme.Spacing.minTouchTarget)
-                .outlined()
-        } else {
-            picker.pickerStyle(.wheel)
-        }
-    }
-
-    private var preview: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            previewRow("지금", form.currentText, color: Theme.Colors.pencil)
-            previewRow("바꾸면", form.shiftedText, color: Theme.Colors.ink)
-        }
-    }
-
-    private func previewRow(_ label: String, _ time: String, color: Color) -> some View {
-        AdaptiveStack(spacing: 8) {
-            Text(label)
-                .font(Theme.Fonts.caption)
-                .foregroundStyle(Theme.Colors.pencil)
-            Spacer(minLength: 0)
-            Text(time)
-                .centeredMetaFont(13)
-                .foregroundStyle(color)
-        }
-        .accessibilityElement(children: .combine)
     }
 }

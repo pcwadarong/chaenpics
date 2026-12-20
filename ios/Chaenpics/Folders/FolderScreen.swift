@@ -17,6 +17,8 @@ struct FolderScreen: View {
     @State private var selection: PhotoSelection?
     @State private var batchForm: BatchForm?
     @State private var moveForm: MoveForm?
+    @State private var tagForm: BatchTagForm?
+    @State private var dateForm: BatchDateForm?
     @State private var isSavingOnePhoto = false
 
     init(
@@ -44,9 +46,16 @@ struct FolderScreen: View {
         VStack(spacing: 0) {
             screen(current, grid: grid, filter: filter)
             if let selected {
-                SelectionBar(selected: selected, isDisabled: isSavingOnePhoto, start: start) {
-                    moveForm = MoveForm(photos: $0, model: model, editor: editor)
-                }
+                SelectionBar(
+                    selected: selected, isDisabled: isSavingOnePhoto, start: start,
+                    move: { moveForm = MoveForm(photos: $0, model: model, editor: editor) },
+                    changeTags: { photos in
+                        tagForm = model.loader.value.map {
+                            BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: editor)
+                        }
+                    },
+                    changeDates: { dateForm = BatchDateForm(photos: $0, editor: editor) }
+                )
             }
         }
         .sheet(isPresented: $isCreatingFolder) {
@@ -59,6 +68,14 @@ struct FolderScreen: View {
         .sheet(item: $moveForm) { form in
             MoveSheet(form: form) { selection = nil }
                 .onDisappear { if form.isUncertain { Task { await model.loader.load() } } }
+        }
+        .sheet(item: $tagForm) { form in
+            BatchTagSheet(form: form) { selection = nil }
+                .onDisappear { if form.picker.isUncertain { Task { await model.loader.load() } } }
+        }
+        .sheet(item: $dateForm) { form in
+            BatchDateSheet(form: form) { selection = nil }
+                .onDisappear { if form.picker.isUncertain { Task { await model.loader.load() } } }
         }
         .selectsPhotos($selection, selected: selected, in: grid?.cells ?? [])
     }

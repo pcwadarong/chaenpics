@@ -127,9 +127,9 @@ struct ScriptedRepository: PhotoRepository {
         try await edit { try await base.createTag(name: name, kind: kind) }
     }
     func editTags(
-        _ choices: [Chaenpics.Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?
+        _ choices: [Chaenpics.Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TagChange {
-        try await edit { try await base.editTags(choices, of: photoIds, confirmedCount: confirmedCount) }
+        try await edit { try await base.editTags(choices, of: photoIds, confirmedCount: confirmedCount, changeId: changeId) }
     }
     func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> {
         try await self.edit { try await base.editMemo(edit, changeId: changeId) }

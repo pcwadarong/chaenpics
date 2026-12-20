@@ -5,6 +5,12 @@ struct BatchTarget: Hashable, Sendable {
     enum Action: Hashable, Sendable {
         case favorite(Bool)
         case move(to: Folder)
+        /// 적지 않은 태그는 그대로 둔다.
+        case tags(adding: [Tag], removing: [Tag])
+        /// 시각은 사진마다 그대로 두고 날짜만 옮긴다. `Photo.localClock`처럼 GMT로 읽는다.
+        case day(Date)
+        /// 사진마다 같은 만큼 민다. 이르게 밀면 음수다.
+        case shift(minutes: Int)
         case trash
         case restore
     }
@@ -12,14 +18,30 @@ struct BatchTarget: Hashable, Sendable {
     let action: Action
     /// 고른 사진 전부. 접은 묶음은 안의 사진이 모두 들어 있다.
     let photos: [Photo]
+    /// 사진마다 붙어 있는 태그. 태그를 바꿀 때만 채운다.
+    var tagIds: [Photo.ID: Set<Tag.ID>] = [:]
 
     /// 실제로 바뀌는 사진. 이미 그 상태인 사진까지 보내면 기록에 남아, 그 사진을 나중에 바꿨을 때 전체를 되돌리지 못한다.
     var changingPhotos: [Photo] {
         switch action {
         case .favorite(let isOn): photos.filter { $0.favorite != isOn }
         case .move(let folder): photos.filter { $0.folderId != folder.id }
+        case .tags: photos.filter { !tagChoices(changing: $0).isEmpty }
+        case .day(let day): photos.filter { $0.changesDay(to: day) }
+        case .shift(let minutes): minutes == 0 ? [] : photos
         case .trash, .restore: photos
         }
+    }
+
+    /// 붙일 태그는 true, 뗄 태그는 false.
+    var tagChoices: [Tag.ID: Bool] {
+        guard case .tags(let adding, let removing) = action else { return [:] }
+        return Dictionary(uniqueKeysWithValues: adding.map { ($0.id, true) } + removing.map { ($0.id, false) })
+    }
+
+    /// 이 사진에서 실제로 붙거나 떨어지는 태그.
+    private func tagChoices(changing photo: Photo) -> [Tag.ID: Bool] {
+        tagChoices.filter { (tagIds[photo.id]?.contains($0.key) ?? false) != $0.value }
     }
 
     var changingIds: Set<Photo.ID> { Set(changingPhotos.map(\.id)) }
@@ -32,22 +54,33 @@ struct BatchTarget: Hashable, Sendable {
     /// 다시 읽은 대상이 확인한 것과 같은지. 그 사이에 다른 폴더로 옮겨진 사진까지 옮기면, 되돌려도 사용자가 본 폴더로 가지 않는다.
     func isSame(as confirmed: BatchTarget) -> Bool {
         guard photos.count == confirmed.photos.count, changingIds == confirmed.changingIds else { return false }
-        guard case .move = action else { return true }
-        return photos.folderIdsByPhoto == confirmed.photos.folderIdsByPhoto
+        return switch action {
+        case .move: photos.values(of: \.folderId) == confirmed.photos.values(of: \.folderId)
+        case .tags: photos.allSatisfy { tagChoices(changing: $0) == confirmed.tagChoices(changing: $0) }
+        case .day, .shift: photos.values(of: \.takenAt) == confirmed.photos.values(of: \.takenAt)
+        case .favorite, .trash, .restore: true
+        }
     }
 
-    /// 방금 읽은 사진으로 다시 만든 대상. 사라진 사진은 빠지고, 고르지 않은 사진은 들어오지 않는다.
-    func refreshed(from allPhotos: [Photo]) -> BatchTarget {
+    /// 방금 읽은 사진으로 다시 만든 대상. 사라진 사진은 빠지고, 고르지 않은 사진은 들어오지 않는다. 고른 순서는 그대로다.
+    func refreshed(from allPhotos: [Photo], photoTags: [PhotoTag] = []) -> BatchTarget {
         let photoIds = Set(photos.map(\.id))
-        return BatchTarget(action: action, photos: allPhotos.filter { photoIds.contains($0.id) })
+        let latest = Dictionary(uniqueKeysWithValues: allPhotos.filter { photoIds.contains($0.id) }.map { ($0.id, $0) })
+        return BatchTarget(
+            action: action, photos: photos.compactMap { latest[$0.id] },
+            tagIds: Dictionary(grouping: photoTags.filter { latest[$0.photoId] != nil }, by: \.photoId)
+                .mapValues { Set($0.map(\.tagId)) }
+        )
     }
 }
 
-private extension [Photo] {
-    var folderIdsByPhoto: [Photo.ID: Folder.ID] { Dictionary(uniqueKeysWithValues: map { ($0.id, $0.folderId) }) }
+extension [Photo] {
+    func values<Value>(of keyPath: KeyPath<Photo, Value>) -> [Photo.ID: Value] {
+        Dictionary(uniqueKeysWithValues: map { ($0.id, $0[keyPath: keyPath]) })
+    }
 }
 
-/// 확인한 사진이 그 사이에 휴지통에 들어가거나 나왔거나, 즐겨찾기나 폴더가 달라졌다. 아무것도 바꾸지 않았다.
+/// 확인한 사진이 그 사이에 휴지통에 들어가거나 나왔거나, 바꾸려던 값이 달라졌다. 아무것도 바꾸지 않았다.
 struct BatchTargetChangedError: Error {
     let target: BatchTarget
 }
@@ -71,6 +104,9 @@ extension BatchChange {
         case .favorite(true): "\(target) 즐겨찾기에 넣었어요"
         case .favorite(false): "\(target) 즐겨찾기에서 뺐어요"
         case .move(let folder): "\(target) \(folder.name) 폴더로 옮겼어요"
+        case .tags: "사진 \(count.photoCountText)의 태그를 바꿨어요"
+        case .day(let day): "\(target) \(DayText.dotted(day.gmtDay))로 바꿨어요"
+        case .shift(let minutes): "사진 \(count.photoCountText)의 시각을 \(minutes.signedTimeText) 밀었어요"
         case .trash: "\(target) 휴지통으로 보냈어요"
         case .restore: "\(target) 복구했어요"
         }
@@ -80,6 +116,9 @@ extension BatchChange {
         switch action {
         case .favorite: "즐겨찾기 되돌리기"
         case .move: "옮기기 되돌리기"
+        case .tags: "태그 되돌리기"
+        case .day: "날짜 되돌리기"
+        case .shift: "시간 밀기 되돌리기"
         case .trash: "휴지통에서 꺼내기"
         case .restore: "복구 되돌리기"
         }
@@ -91,6 +130,9 @@ extension BatchChange {
         case .favorite(true): "\(target) 즐겨찾기에서 다시 빼요"
         case .favorite(false): "\(target) 즐겨찾기에 다시 넣어요"
         case .move, .trash: "\(target) 원래 있던 폴더로 되돌려요"
+        case .tags: "\(target) 태그를 바꾸기 전으로 되돌려요"
+        case .day(let day): "\(target) \(DayText.dotted(day.gmtDay))로 바꾸기 전의 날짜로 되돌려요"
+        case .shift(let minutes): "\(target) \(minutes.signedTimeText) 밀기 전의 시각으로 되돌려요"
         case .restore: "\(target) 다시 휴지통으로 보내요. 남은 날은 30일부터 다시 세요"
         }
     }
@@ -99,6 +141,8 @@ extension BatchChange {
         switch action {
         case .favorite: "즐겨찾기를 또 바꾼"
         case .move: "다른 폴더로 또 옮긴"
+        case .tags: "같은 태그를 또 바꾼"
+        case .day, .shift: DateChange.laterChange
         case .trash: "휴지통에서 꺼냈거나, 다시 버렸거나, 완전히 지운"
         case .restore: "다시 휴지통으로 보낸"
         }

@@ -7,24 +7,40 @@ struct SelectionBar: View {
     let start: (BatchTarget) -> Void
     /// 옮길 폴더는 시트에서 고르기 때문에 아직 할 일이 정해지지 않았다.
     let move: ([Photo]) -> Void
+    let changeTags: ([Photo]) -> Void
+    let changeDates: ([Photo]) -> Void
 
     private static let spacing: CGFloat = 6
+    private static let dateButtonHeight: CGFloat = 32
 
     var body: some View {
         let isEmpty = selected.cells.isEmpty
 
         VStack(alignment: .leading, spacing: 10) {
-            Text(selected.summary)
-                .font(Theme.Fonts.meta())
-                .foregroundStyle(Theme.Colors.white)
+            HStack(spacing: 8) {
+                Text(selected.summary)
+                    .font(Theme.Fonts.meta())
+                    .foregroundStyle(Theme.Colors.white)
+                Spacer(minLength: 0)
+                // 시안의 다섯 칸에는 자리가 없다.
+                Button { changeDates(selected.photos) } label: {
+                    Text("날짜").accessibilityLabel("고른 사진 날짜와 시간")
+                }
+                .buttonStyle(OutlineButtonStyle(
+                    height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+                ))
+                // 터치 영역은 44pt로 두고 간격은 보이는 크기로 맞춘다.
+                .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
+                .disabled(isEmpty || isDisabled)
+            }
             HStack(spacing: Self.spacing) {
                 button("이동", spokenTitle: "고른 사진 이동", prominence: .accentOnInk) { move(selected.photos) }
                     .disabled(isEmpty || isDisabled)
-                // 태그는 #6의 다음 작업, 내보내기는 #7에서 연결한다.
-                button("태그") {}
-                    .disabled(true)
+                button("태그", spokenTitle: "고른 사진 태그") { changeTags(selected.photos) }
+                    .disabled(isEmpty || isDisabled)
                 button("★", spokenTitle: "고른 사진 즐겨찾기", font: Theme.Fonts.body) { start(.favorites(of: selected.photos)) }
                     .disabled(isEmpty || isDisabled)
+                // #7에서 연결한다.
                 button("내보내기") {}
                     .disabled(true)
                 button("삭제", spokenTitle: "고른 사진 삭제", prominence: .onInk(Theme.Colors.redOnInk)) {

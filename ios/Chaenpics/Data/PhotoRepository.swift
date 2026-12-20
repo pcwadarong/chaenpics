@@ -48,8 +48,10 @@ protocol PhotoRepository: Sendable {
     /// 그 태그를 담아 `tagNameTaken`을 던진다. 이름은 폴더처럼 맞춰 저장하고 비교한다.
     func createTag(name: String, kind: Tag.Kind) async throws -> Tag
     /// 고른 사진 모두에 같은 태그를 붙이고(true) 뗀다(false). 적지 않은 태그는 그대로 둔다. 한 번에 `maxTagsPerEdit`개까지다.
-    /// 이미 그 상태인 사진은 건너뛰고 기록하지 않는다. 장 수 확인과 `photoPurging`은 `editPhotos`와 같다.
-    func editTags(_ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?) async throws -> TagChange
+    /// 이미 그 상태인 사진은 건너뛰고 기록하지 않는다. 장 수 확인과 `photoPurging`, `changeId`는 `editPhotos`와 같다.
+    func editTags(
+        _ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> TagChange
     /// 사진이나 하루의 메모 하나를 더하거나 고치거나 없앤다. 사진이 없는 날에도 쓸 수 있다.
     /// 지금 서버에는 날짜 메모를 바꾸는 길이 아직 없다.
     /// `changeId`는 보내는 쪽이 소문자 UUID로 정한다. 응답을 받지 못했으면 같은 id와 같은 내용으로 다시 보낸다.
@@ -67,6 +69,10 @@ extension PhotoRepository {
     /// 다시 보낼 일이 없는 변경. 저장하기 전에 지금 값을 다시 읽어 맞춰 보거나, 같은 값을 또 써도 되는 것이다.
     func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?) async throws -> PhotoChange {
         try await editPhotos(edits, confirmedCount: confirmedCount, changeId: PhotoChange.newId())
+    }
+
+    func editTags(_ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?) async throws -> TagChange {
+        try await editTags(choices, of: photoIds, confirmedCount: confirmedCount, changeId: PhotoChange.newId())
     }
 }
 

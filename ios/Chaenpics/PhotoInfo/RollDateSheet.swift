@@ -45,8 +45,8 @@ struct RollDateSheet: View {
         Text("롤 \(form.roll.rollNo)의 사진 \(countText)을 모두 \(form.dayText)로 바꿔요. 시각은 사진마다 그대로예요")
             .font(Theme.Fonts.body)
             .foregroundStyle(Theme.Colors.ink)
-        if let days = form.currentDays {
-            Text("지금은 \(days.first)부터 \(days.last)까지 나뉘어 있어요. 하루로 모으면 찍은 순서가 달라질 수 있어요")
+        if let notice = form.mergedDaysNotice {
+            Text(notice)
                 .font(Theme.Fonts.label)
                 .foregroundStyle(Theme.Colors.pencil)
         }

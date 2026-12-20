@@ -44,6 +44,12 @@ struct FolderDetail: Sendable, PhotoEditable {
     private var source: Source
 
     var inboxId: Folder.ID { source.inboxId }
+    /// 아무 사진에도 붙지 않은 태그까지. 사람과 반려동물이 먼저다.
+    var allTags: [Tag] { source.tags.inChipOrder }
+
+    func tagIds(of photos: [Photo]) -> [Photo.ID: Set<Tag.ID>] {
+        Dictionary(uniqueKeysWithValues: photos.map { ($0.id, source.tagIdsByPhoto[$0.id] ?? []) })
+    }
 
     init(
         folderId: Folder.ID,
