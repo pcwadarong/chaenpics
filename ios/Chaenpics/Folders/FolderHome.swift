@@ -13,6 +13,7 @@ struct FolderHome: Sendable, PhotoEditable {
     let inbox: Folder
     let inboxPhotoCount: Int
     let memoPhotoCount: Int
+    let dayMemoCount: Int
     let favoriteCount: Int
     /// 받은 편지함을 뺀 맨 위 폴더.
     let cards: [FolderCard]
@@ -36,6 +37,7 @@ struct FolderHome: Sendable, PhotoEditable {
         totalBytes = photos.reduce(0) { $0 + $1.bytes }
         inboxPhotoCount = photos.count { $0.folderId == inbox.id }
         memoPhotoCount = Set(photos.map(\.id)).intersection(memos.photoIds).count
+        dayMemoCount = memos.count { $0.day != nil }
         favoriteCount = photos.count(where: \.favorite)
         cards = tree.children(of: nil)
             .filter { $0.id != inbox.id }

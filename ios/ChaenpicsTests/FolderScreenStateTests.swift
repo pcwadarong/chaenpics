@@ -26,7 +26,7 @@ struct FolderScreenStateTests {
         let screen = try HostedScreen(RootView(repository: MockPhotoRepository(library: library)))
         try await screen.find("폴더 7 · 사진 60장 · 1.6GB")
         try await expectTouchable([
-            "검색", "가져오기", Self.inbox, "날짜별, 연·월·주·달력", "메모, 3장", "즐겨찾기, 7장", "폴더 정렬", "새 폴더",
+            "검색", "가져오기", Self.inbox, "날짜별, 연·월·주·달력", "메모, 3장 · 하루 1개", "즐겨찾기, 7장", "폴더 정렬", "새 폴더",
             "여행, 폴더 3 · 27장", "간직, 6장", "블로그 대기, 9장", "아카이브, 8장", "휴지통, 버린 사진을 30일 동안 보관해요", "정리", "인물",
         ], in: screen)
     }

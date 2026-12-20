@@ -8,10 +8,10 @@ enum SavedEdit: Sendable {
     case tags(Photo.ID, [Tag.ID: Bool])
     /// 새로 만든 태그. 같은 이름이 이미 있어 서버가 알려준 태그일 수도 있다.
     case newTag(Tag)
-    /// 이 사진에 딸린 메모 전부. 한 사진의 메모는 앞 요청의 답을 받은 뒤에 다음 것을 보내서, 늦게 온 답이 나중 메모를 덮지 않는다.
-    case memos(Photo.ID, [Memo])
-    /// 이 사진에 딸린 링크 전부. `memos`와 같다.
-    case links(Photo.ID, [PhotoLink])
+    /// 이 사진이나 하루에 딸린 메모 전부. 한 곳의 메모는 앞 요청의 답을 받은 뒤에 다음 것을 보내서, 늦게 온 답이 나중 메모를 덮지 않는다.
+    case memos(AttachmentOwner, [Memo])
+    /// 링크도 `memos`와 같다.
+    case links(AttachmentOwner, [PhotoLink])
     case trashed(Set<Photo.ID>)
     /// 휴지통에서 나온 사진. 화면의 목록에는 없는 사진이라 전체를 담는다.
     case restored([Photo])
@@ -303,7 +303,8 @@ extension PhotoEditor {
     private func forgetChanges(of purgedIds: Set<Photo.ID>) {
         batchChanges.removeAll { !purgedIds.isDisjoint(with: $0.fileNames.keys) }
         dateChanges.removeAll { !purgedIds.isDisjoint(with: $0.photoIds) }
-        removedAttachments.removeAll { purgedIds.contains($0.photoId) }
+        let purgedOwners = Set(purgedIds.map(AttachmentOwner.photo))
+        removedAttachments.removeAll { purgedOwners.contains($0.owner) }
     }
 }
 
@@ -364,38 +365,38 @@ extension PhotoEditor {
 }
 
 extension PhotoEditor {
-    /// 저장한 뒤에 이 사진에 딸린 메모 전부를 준다. 이미 없는 메모를 지우면 지운 것으로 본다.
-    func saveMemo(_ edit: AttachmentEdit<Memo>, of photoId: Photo.ID, changeId: PhotoChange.ID) async throws -> [Memo] {
+    /// 저장한 뒤에 이 사진이나 하루에 딸린 메모 전부를 준다. 이미 없는 메모를 지우면 지운 것으로 본다.
+    func saveMemo(_ edit: AttachmentEdit<Memo>, of owner: AttachmentOwner, changeId: PhotoChange.ID) async throws -> [Memo] {
         do {
             let change = try await repository.editMemo(edit, changeId: changeId)
-            savedEdits.append(.memos(photoId, change.items))
-            if case .remove = edit { keepRemoval(change, .memo, of: photoId) }
+            savedEdits.append(.memos(owner, change.items))
+            if case .remove = edit { keepRemoval(change, .memo, of: owner) }
             return change.items
         } catch PhotoRepositoryError.memoNotFound(let id) {
             // 화면에만 남아 있는 메모다. 다시 읽지 못해도 저장하지 못한 이유는 그대로 알린다.
-            if let memos = try? await readMemos(of: photoId) { savedEdits.append(.memos(photoId, memos)) }
+            if let memos = try? await readMemos(of: owner) { savedEdits.append(.memos(owner, memos)) }
             if edit == .remove(id) { return [] }
             throw PhotoRepositoryError.memoNotFound(id)
         }
     }
 
     /// `saveMemo`와 같다.
-    func saveLink(_ edit: AttachmentEdit<PhotoLink>, of photoId: Photo.ID, changeId: PhotoChange.ID) async throws -> [PhotoLink] {
+    func saveLink(_ edit: AttachmentEdit<PhotoLink>, of owner: AttachmentOwner, changeId: PhotoChange.ID) async throws -> [PhotoLink] {
         do {
             let change = try await repository.editLink(edit, changeId: changeId)
-            savedEdits.append(.links(photoId, change.items))
-            if case .remove = edit { keepRemoval(change, .link, of: photoId) }
+            savedEdits.append(.links(owner, change.items))
+            if case .remove = edit { keepRemoval(change, .link, of: owner) }
             return change.items
         } catch PhotoRepositoryError.linkNotFound(let id) {
-            if let links = try? await readLinks(of: photoId) { savedEdits.append(.links(photoId, links)) }
+            if let links = try? await readLinks(of: owner) { savedEdits.append(.links(owner, links)) }
             if edit == .remove(id) { return [] }
             throw PhotoRepositoryError.linkNotFound(id)
         }
     }
 
-    /// 이 사진에서 되돌릴 수 있는 가장 나중에 지운 것.
-    func lastRemoved(_ kind: RemovedAttachment.Kind, of photoId: Photo.ID) -> RemovedAttachment? {
-        removedAttachments.last { $0.photoId == photoId && $0.kind == kind }
+    /// 이 사진이나 하루에서 되돌릴 수 있는 가장 나중에 지운 것.
+    func lastRemoved(_ kind: RemovedAttachment.Kind, of owner: AttachmentOwner) -> RemovedAttachment? {
+        removedAttachments.last { $0.owner == owner && $0.kind == kind }
     }
 
     /// 지운 메모나 링크를 되살린다. 실패는 `removedAttachments`에 남겨서, 화면을 떠났다 와도 다시 누를 수 있다.
@@ -407,11 +408,11 @@ extension PhotoEditor {
             // 이미 되돌려졌으면 응답에 목록이 없어서 읽어 온다.
             switch removed.kind {
             case .memo:
-                let memos = if let memos = change?.memos { memos } else { try await readMemos(of: removed.photoId) }
-                savedEdits.append(.memos(removed.photoId, memos))
+                let memos = if let memos = change?.memos { memos } else { try await readMemos(of: removed.owner) }
+                savedEdits.append(.memos(removed.owner, memos))
             case .link:
-                let links = if let links = change?.links { links } else { try await readLinks(of: removed.photoId) }
-                savedEdits.append(.links(removed.photoId, links))
+                let links = if let links = change?.links { links } else { try await readLinks(of: removed.owner) }
+                savedEdits.append(.links(removed.owner, links))
             }
             removedAttachments.removeAll { $0.id == removed.id }
         } catch PhotoRepositoryError.photoPurging {
@@ -429,9 +430,9 @@ extension PhotoEditor {
         }
     }
 
-    private func keepRemoval<Item>(_ change: AttachmentChange<Item>, _ kind: RemovedAttachment.Kind, of photoId: Photo.ID) {
+    private func keepRemoval<Item>(_ change: AttachmentChange<Item>, _ kind: RemovedAttachment.Kind, of owner: AttachmentOwner) {
         guard let id = change.id, !change.isUndone else { return }
-        removedAttachments.append(RemovedAttachment(id: id, photoId: photoId, kind: kind))
+        removedAttachments.append(RemovedAttachment(id: id, owner: owner, kind: kind))
     }
 
     private func setUndo(_ undo: RemovedAttachment.Undo, of id: RemovedAttachment.ID) {
@@ -439,12 +440,12 @@ extension PhotoEditor {
         removedAttachments[index].undo = undo
     }
 
-    private func readMemos(of photoId: Photo.ID) async throws -> [Memo] {
-        try await repository.memos().filter { $0.attachedPhotoId == photoId }
+    private func readMemos(of owner: AttachmentOwner) async throws -> [Memo] {
+        try await repository.memos().filter { $0.owner == owner }
     }
 
-    private func readLinks(of photoId: Photo.ID) async throws -> [PhotoLink] {
-        try await repository.links().filter { $0.photoId == photoId }
+    private func readLinks(of owner: AttachmentOwner) async throws -> [PhotoLink] {
+        try await repository.links().filter { $0.owner == owner }
     }
 }
 

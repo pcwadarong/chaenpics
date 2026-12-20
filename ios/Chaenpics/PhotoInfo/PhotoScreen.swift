@@ -78,13 +78,13 @@ struct PhotoScreen: View {
                                     undoDateChange: { undoneChange = $0 },
                                     changeTags: { taggedPhoto = info.photo },
                                     editMemo: {
-                                        editedMemo = AttachmentTarget(photoId: info.photo.id, item: $0, items: info.memos)
+                                        editedMemo = AttachmentTarget(owner: .photo(info.photo.id), item: $0, items: info.memos)
                                     },
                                     editLink: {
-                                        editedLink = AttachmentTarget(photoId: info.photo.id, item: $0, items: info.links)
+                                        editedLink = AttachmentTarget(owner: .photo(info.photo.id), item: $0, items: info.links)
                                     },
-                                    removedMemo: editor.lastRemoved(.memo, of: photoId),
-                                    removedLink: editor.lastRemoved(.link, of: photoId),
+                                    removedMemo: editor.lastRemoved(.memo, of: .photo(photoId)),
+                                    removedLink: editor.lastRemoved(.link, of: .photo(photoId)),
                                     undoRemoval: { removed in Task { await editor.undo(removed) } }
                                 )
                             } else {

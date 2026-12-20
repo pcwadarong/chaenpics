@@ -37,26 +37,40 @@ final class FolderUITests: AppUITestCase {
 
         // 홈에서 한 번 더 쓸어도 화면이 멈추지 않아야 한다.
         swipeFromLeftEdge()
-        open("메모, 3장")
+        open("메모, 3장 · 하루 1개")
         app.buttons.matching(NSPredicate(format: "label CONTAINS '애월 카페'")).firstMatch.tap()
         page("3장 중 2번째").swipeLeft()
         page("3장 중 3번째")
         XCTAssertTrue(app.buttons["딸기 케이크. 초가 자꾸 꺼져서 세 번 다시 켬."].appears(within: 5))
         back(to: "메모")
-        assertText("3장")
+        assertText("3장 · 하루 1개")
+        capture("memos")
 
         open("폴더로 돌아가기")
         open("날짜별, 연·월·주·달력")
         open("이전 달")
         open("이전 달")
         open("2026.10.02 금, 사진 12장, 메모 있음")
-        scrollTo(app.staticTexts["제주 첫날. 바람이 많이 불었지만 바다는 맑았다."])
+        scrollTo(app.buttons["제주 첫날. 바람이 많이 불었지만 바다는 맑았다."])
         capture("days-calendar")
         open("사진 7장 더 보기")
         photoButtons.element(boundBy: 11).tap()
         page("12장 중 12번째")
         back(to: "날짜별")
         XCTAssertTrue(app.buttons["2026.10.02 금, 사진 12장, 메모 있음"].isSelected)
+
+        open("2026.10.05 월, 사진 없음")
+        scrollTo(app.buttons["메모 추가"])
+        app.buttons["메모 추가"].tap()
+        let memo = app.textFields["메모"]
+        XCTAssertTrue(memo.appears(within: 5))
+        memo.typeText("쉬는 날")
+        assertText("2026.10.05 월")
+        capture("day-memo-sheet")
+        open("저장")
+        XCTAssertTrue(app.buttons["2026.10.05 월, 사진 없음, 메모 있음"].appears(within: 5))
+        XCTAssertTrue(app.buttons["쉬는 날"].appears(within: 5))
+        capture("day-memo")
     }
 
     /// 새 폴더와 하위 폴더를 만들었을 때, 바로 보이고 들어갈 수 있으며 고른 순서대로 놓여야 한다

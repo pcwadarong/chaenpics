@@ -19,7 +19,7 @@ protocol AttachmentDraft: Equatable {
 @MainActor @Observable
 final class AttachmentForm<Draft: AttachmentDraft> {
     typealias Item = Draft.Item
-    /// 저장한 뒤에 이 사진에 딸린 것 전부를 준다.
+    /// 저장한 뒤에 같은 사진이나 하루에 딸린 것 전부를 준다.
     typealias Store = (AttachmentEdit<Item>, PhotoChange.ID) async throws -> [Item]
 
     var draft: Draft {
@@ -40,16 +40,17 @@ final class AttachmentForm<Draft: AttachmentDraft> {
     private var isDone = false
     /// 저장돼 있는 글. 대상이 없어졌으면 빈 글이다.
     private var initial: Draft
-    private let photoId: Photo.ID
+    /// 폼을 만들 때 정해지고 바뀌지 않는다. 쓰는 동안 뒤의 화면이 다른 사진이나 날로 넘어가도 처음 고른 곳에 저장한다.
+    private let owner: AttachmentOwner
     private let knownIds: Set<Item.ID>
 
-    /// `items`는 지금 이 사진에 딸린 것 전부.
-    init(_ item: Item?, of photoId: Photo.ID, among items: [Item]) {
+    /// `items`는 지금 같은 사진이나 하루에 딸린 것 전부.
+    init(_ item: Item?, of owner: AttachmentOwner, among items: [Item]) {
         let draft = Draft(item)
         self.draft = draft
         initial = draft
         itemId = item?.id
-        self.photoId = photoId
+        self.owner = owner
         knownIds = Set(items.map(\.id))
     }
 
@@ -78,7 +79,7 @@ final class AttachmentForm<Draft: AttachmentDraft> {
         }
     }
 
-    /// 지웠으면 true. 되돌리기는 사진 정보 화면에 나온다.
+    /// 지웠으면 true. 되돌리기는 시트를 연 화면에 나온다.
     func remove(with store: Store) async -> Bool {
         guard canRemove, let itemId else { return false }
         return await run(failure: "\(name)를 지우지 못했어요. 다시 시도해 주세요") {
@@ -87,7 +88,7 @@ final class AttachmentForm<Draft: AttachmentDraft> {
     }
 
     private func edit(to content: Item.Content) -> AttachmentEdit<Item> {
-        itemId.map { .update($0, content) } ?? .add(photoId, content)
+        itemId.map { .update($0, content) } ?? .add(owner, content)
     }
 
     /// 답을 받지 못한 뒤에 글을 또 고쳤으면, 앞 요청을 그대로 다시 보내 저장됐는지부터 확인한다.

@@ -72,6 +72,8 @@
 | `centeredMetaFont()` | 버튼 안이나 다른 글자 옆의 Orbit. 그냥 쓰면 글자가 가운데보다 낮다 |
 | `countText`, `photoCountText`, `byteText` | 쉼표가 들어간 개수, 장 수, 소수 한 자리 용량 |
 | `clockText`, `DayText` | 동영상 길이, 요일이 붙은 날짜 |
+| `MemoList` | 사진 정보와 달력의 메모. 눌러 고치기, 추가 버튼, 지운 메모 되돌리기 |
+| `AddAttachmentButton`, `UndoRow` | 메모와 링크를 더하는 점선 버튼, 방금 바꾼 것과 되돌리기 버튼이 있는 줄 |
 | `FilterChip` | 사진을 거르는 칩, 사진에 붙이고 떼는 태그, 시간을 미는 방향처럼 여럿 중 하나를 고르는 칩 |
 | `SegmentPicker` | 외곽선 박스를 등분해 하나를 고르는 세그먼트. 고른 칸은 ink 바탕이다 |
 | `PhotoGrid`, `ThumbnailView` | 날짜와 장소로 나눈 사진 그리드와 칸 표시, 썸네일. 사진을 바꿔 줄 수가 달라져도 보던 자리를 지킨다. `selection`을 넘기면 눌러서, 또는 옆으로 끌어서 고른다 |

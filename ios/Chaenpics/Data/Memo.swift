@@ -17,19 +17,25 @@ struct Memo: Identifiable, Hashable, Sendable, Codable {
 }
 
 extension Memo: PhotoAttachment {
-    var attachedPhotoId: Photo.ID? { targetKind == .photo ? targetId : nil }
+    var owner: AttachmentOwner {
+        switch targetKind {
+        case .photo: .photo(targetId)
+        case .day: .day(targetId)
+        }
+    }
 
     func isMade(from content: String) -> Bool { body == content }
 }
 
 extension [Memo] {
-    var photoIds: Set<Photo.ID> { Set(compactMap(\.attachedPhotoId)) }
+    /// 메모가 있는 사진. 날짜 메모는 빠진다.
+    var photoIds: Set<Photo.ID> { Set(filter { $0.targetKind == .photo }.map(\.targetId)) }
 
     var newestFirst: [Memo] { sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) } }
 
     mutating func apply(_ savedEdits: [SavedEdit]) {
-        for case .memos(let photoId, let memos) in savedEdits {
-            removeAll { $0.attachedPhotoId == photoId }
+        for case .memos(let owner, let memos) in savedEdits {
+            removeAll { $0.owner == owner }
             append(contentsOf: memos)
         }
     }

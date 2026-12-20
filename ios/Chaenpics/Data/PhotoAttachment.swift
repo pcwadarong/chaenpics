@@ -1,18 +1,24 @@
 import Foundation
 
-/// 사진에 딸린 메모나 링크 하나. 둘은 더하고 고치고 없애고 되돌리는 규칙이 같다.
+/// 메모나 링크가 딸린 곳. 링크는 사진에만 딸린다.
+enum AttachmentOwner: Hashable, Sendable {
+    case photo(Photo.ID)
+    /// "2026-10-02" 형식의 날짜. 시간대가 없는 글이라 기기 시간대가 바뀌어도 다른 날이 되지 않는다.
+    case day(String)
+}
+
+/// 사진이나 하루에 딸린 메모나 링크 하나. 둘은 더하고 고치고 없애고 되돌리는 규칙이 같다.
 protocol PhotoAttachment: Identifiable, Hashable, Sendable where ID == String {
     /// 사용자가 쓰는 값.
     associatedtype Content: Hashable & Sendable
 
-    /// 딸린 사진. 날짜 메모는 nil이다.
-    var attachedPhotoId: Photo.ID? { get }
+    var owner: AttachmentOwner { get }
     /// 이 내용을 보내서 생긴 것인지.
     func isMade(from content: Content) -> Bool
 }
 
 enum AttachmentEdit<Item: PhotoAttachment>: Hashable, Sendable {
-    case add(Photo.ID, Item.Content)
+    case add(AttachmentOwner, Item.Content)
     case update(Item.ID, Item.Content)
     case remove(Item.ID)
 }
@@ -21,7 +27,7 @@ enum AttachmentEdit<Item: PhotoAttachment>: Hashable, Sendable {
 struct AttachmentChange<Item: PhotoAttachment>: Sendable {
     /// 되돌릴 때 쓴다. 이미 그 상태여서 바뀐 것이 없으면 nil이다.
     let id: PhotoChange.ID?
-    /// 바꾼 뒤에 이 사진에 딸린 것 전부.
+    /// 바꾼 뒤에 같은 사진이나 하루에 딸린 것 전부.
     let items: [Item]
     /// 다시 보낸 요청이고, 처음 바꾼 뒤에 이미 되돌려졌다.
     var isUndone = false
@@ -47,7 +53,7 @@ struct RemovedAttachment: Identifiable, Hashable, Sendable {
     }
 
     let id: PhotoChange.ID
-    let photoId: Photo.ID
+    let owner: AttachmentOwner
     let kind: Kind
     var undo = Undo.ready
 

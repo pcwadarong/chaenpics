@@ -7,6 +7,8 @@ enum FolderRoute: Hashable {
     case photo(Photo.ID, in: [Photo.ID], from: String)
     case memos, favorites, trash
     case days, search, importPhotos
+    /// 날짜별 보기를 이 날부터 연다. 날짜를 GMT로 읽은 값이다.
+    case day(Date)
 }
 
 struct FolderHomeScreen: View {
@@ -96,6 +98,7 @@ struct FolderHomeScreen: View {
         case .photo(let id, let photoIds, let origin):
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
         case .days: DaysScreen(repository: repository, editor: editor) { path.append($0) }
+        case .day(let date): DaysScreen(date: date, repository: repository, editor: editor) { path.append($0) }
         // 아래는 다른 이슈에서 만든다. 검색 #11, 가져오기 #15.
         case .search: UpcomingScreen(title: "검색")
         case .importPhotos: UpcomingScreen(title: "가져오기")
@@ -195,7 +198,7 @@ private struct FolderHomeContent: View {
     private func shortcuts(_ home: FolderHome) -> some View {
         AdaptiveStack(spacing: 8) {
             shortcut("날짜별", meta: "연·월·주·달력", route: .days)
-            shortcut("메모", meta: home.memoPhotoCount.photoCountText, route: .memos)
+            shortcut("메모", meta: memoCountText(photos: home.memoPhotoCount, days: home.dayMemoCount), route: .memos)
             shortcut("★ 즐겨찾기", spokenTitle: "즐겨찾기", meta: home.favoriteCount.photoCountText, route: .favorites)
         }
     }

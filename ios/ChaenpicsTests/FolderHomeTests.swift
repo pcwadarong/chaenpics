@@ -27,6 +27,7 @@ struct FolderHomeTests {
         #expect(home.totalBytes == 1_596_663_710)
         #expect(home.inboxPhotoCount == 10)
         #expect(home.memoPhotoCount == 3)
+        #expect(home.dayMemoCount == 1)
         #expect(home.favoriteCount == 7)
     }
 
@@ -141,12 +142,21 @@ struct FolderHomeTests {
         }
     }
 
-    @Test("메모를 모았을 때, 날짜 메모와 휴지통 사진의 메모를 빼고 최근에 쓴 순서로 나와야 한다")
-    func photoMemosAreNewestFirst() {
-        let photos = library.photos.filter { $0.id != "photo-40" }
+    @Test("메모를 모았을 때, 휴지통 사진의 메모를 빼고 사진과 하루의 메모가 최근에 쓴 순서로 나와야 한다")
+    func memosAreNewestFirst() throws {
+        let all = MemoCollection(photos: library.photos, memos: library.memos)
+        #expect(all.entries.map(\.id) == ["memo-2", "memo-1", "memo-4", "memo-3"])
+        #expect(all.photoIds == ["photo-21", "photo-40", "photo-55"])
+        #expect(all.countText == "3장 · 하루 1개")
+        let day = try #require(all.entries.first { $0.day != nil })
+        #expect(day.caption == "그날 메모 · 2026.10.02")
+        #expect(day.photo?.id == PhotoDays(photos: library.photos, memos: []).day(try gmtDay("2026-10-02")).cover?.id)
 
-        #expect(PhotoMemo.newestFirst(photos: library.photos, memos: library.memos).map(\.id) == ["memo-2", "memo-1", "memo-3"])
-        #expect(PhotoMemo.newestFirst(photos: photos, memos: library.memos).map(\.id) == ["memo-2", "memo-3"])
+        let trashed = MemoCollection(photos: library.photos.filter { $0.id != "photo-40" }, memos: library.memos)
+        #expect(trashed.entries.map(\.id) == ["memo-2", "memo-4", "memo-3"])
+        // 사진이 없는 날의 메모도 남는다.
+        let noPhotos = MemoCollection(photos: [], memos: library.memos)
+        #expect(noPhotos.entries.map(\.id) == ["memo-4"] && noPhotos.entries[0].photo == nil && noPhotos.photoIds.isEmpty)
     }
 
     @Test("즐겨찾기를 모았을 때, 바꾼 날짜까지 반영해 최근에 찍은 순서로 나와야 한다")
