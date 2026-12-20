@@ -6,19 +6,20 @@ import { toUtcSeconds } from "../validate.ts";
  * R2의 파일을 지우는 유일한 코드(AGENTS.md 0-2). 앱에 있는 사진이 유일한 사본일 수 있어서,
  * 확신할 수 없으면 지우지 않고 다음 실행으로 넘긴다. 실패해도 버킷 잠금은 건드리지 않는다.
  *
- * 표시(`purge_run_id`) → 원본 → 썸네일 → 사진 정보 순서로 지운다. 사진 정보를 마지막에 지우므로
- * 어디서 멈춰도 무엇을 지우던 중인지 DB에 남고, 다음 실행이 같은 사진을 처음부터 다시 해도 결과가 같다.
+ * 표시(`purge_run_id`) → 원본이 있는지 확인 → 지우기 시작 기록(`purge_erasing_at`) → 원본 → 썸네일 → 사진 정보 순서다.
+ * 사진 정보를 마지막에 지우므로 어디서 멈춰도 무엇을 지우던 중인지 DB에 남고, 다음 실행이 이어서 지운다.
  */
 
 const TRASH_SECONDS = 30 * 24 * 60 * 60;
 
 /**
- * 한 번에 처리하는 장 수. 한 장에 R2 요청을 5번까지 쓰고, D1 문장은 batch 안까지 모두 세어 40개 안쪽이다.
- * Worker 무료 플랜의 한도(실행마다 Cloudflare 서비스 요청 1,000번, D1 쿼리 50개)보다 작게 둔다.
+ * 한 번에 처리하는 장 수. Worker 무료 플랜은 실행마다 D1 쿼리를 50개까지 받고 `batch` 한 번을 하나로 센다.
+ * "지금 비우기" 확인과 표시에 2개, 묶음마다 최대 8개(시작 기록, 정리, 한 장씩 다시 정리 5, 실패 기록)라서
+ * 모든 묶음에 정리할 수 없는 사진이 있어도 2 + 5 × 8 = 42개다.
  */
-const PHOTOS_PER_RUN = 100;
+const PHOTOS_PER_RUN = 25;
 
-/** 동시에 지우는 장 수. Worker는 연결을 동시에 6개까지만 연다. */
+/** 동시에 지우고 한 번에 정리하는 장 수. Worker는 연결을 동시에 6개까지만 연다. */
 const PHOTOS_AT_ONCE = 5;
 
 /** 이 시간이 지나면 R2에 새로 지우기를 요청하지 않는다. */
@@ -30,22 +31,36 @@ const RUN_SECONDS = 5 * 60;
  */
 const TAKEOVER_SECONDS = 60 * 60;
 
-/** 휴지통에 있고, 30일이 지났거나 사용자가 "지금 비우기"를 확인했다. 정확히 30일인 사진은 아직 지우지 않는다. */
-const purgeable = (cutoff: string) => `deleted_at IS NOT NULL
-  AND (purge_requested_at IS NOT NULL OR unixepoch(deleted_at) < ${cutoff})`;
+/**
+ * 휴지통에 있고, 30일이 지났거나 사용자가 "지금 비우기"를 확인했다. 정확히 30일인 사진은 아직 지우지 않는다.
+ * 모양을 먼저 보는 이유는 `unixepoch()`가 "2026"이나 "12:00"도 아주 오래된 시각으로 읽기 때문이다.
+ * 숫자인지는 `unixepoch()`가 본다(아니면 null). D1은 GLOB 패턴을 50바이트까지만 받는다.
+ */
+const purgeable = (cutoff: string) => `deleted_at IS NOT NULL AND (purge_requested_at IS NOT NULL
+  OR (deleted_at GLOB '????-??-??T??:??:??*'
+    AND unixepoch(deleted_at) < ${cutoff}))`;
 
-type ClaimedPhoto = { id: string; r2_key: string; thumb_sm_key: string; thumb_lg_key: string };
-
-type Failure = {
-  photo_id: string;
-  /**
-   * - `original_remains`: 원본이 남아 있다. 버킷 잠금이면 잠금이 풀린 뒤에 지워진다
-   * - `unconfirmed`: 원본이나 썸네일이 지워졌는지 확인하지 못했다
-   * - `thumbs_remain`: 원본은 지웠고 썸네일이 남았다
-   * - `record_failed`: 파일은 다 지웠고 사진 정보가 남았다
-   */
-  reason: "original_remains" | "unconfirmed" | "thumbs_remain" | "record_failed";
+type ClaimedPhoto = {
+  id: string;
+  r2_key: string;
+  thumb_sm_key: string;
+  thumb_lg_key: string;
+  purge_erasing_at: string | null;
 };
+
+/**
+ * - `original_remains`: 원본이 남아 있다. 버킷 잠금이면 잠금이 풀린 뒤에 지워진다
+ * - `original_missing`: 지우기 시작한 적이 없는데 원본이 없다. 엉뚱한 버킷에 연결됐을 수 있어 사진 정보를 남긴다
+ * - `unconfirmed`: 원본이나 썸네일이 지워졌는지 확인하지 못했다
+ * - `thumbs_remain`: 원본은 지웠고 썸네일이 남았다
+ * - `record_failed`: 파일은 다 지웠고 사진 정보가 남았다
+ */
+type Reason = "original_remains" | "original_missing" | "unconfirmed" | "thumbs_remain" | "record_failed";
+
+type Failure = { photo_id: string; reason: Reason };
+
+/** 원본이 남아 있거나 지우기 시작한 적이 없어서 표시를 풀어도 되는 이유. */
+const RELEASED: Reason[] = ["original_remains", "original_missing"];
 
 type PurgeResult = { purged_photo_ids: string[]; failed: Failure[] };
 
@@ -68,31 +83,66 @@ export async function purgeTrash(env: Env, { photoIds, clock = Date.now }: Purge
     await bucket.delete(keys);
   };
 
+  const result: PurgeResult = { purged_photo_ids: [], failed: [] };
   const claimed = await claimPhotos(env.DB, { runId, startedAt, cutoff, photoIds });
-  const erased: string[] = [];
-  const failed: Failure[] = [];
   for (let start = 0; start < claimed.length; start += PHOTOS_AT_ONCE) {
+    // 묶음마다 DB까지 정리한다. 실행이 죽어도 원본 없이 표시만 남는 사진이 한 묶음을 넘지 않는다.
     const group = claimed.slice(start, start + PHOTOS_AT_ONCE);
-    // 여기서 DB 오류로 멈추면 앞에서 지운 사진의 기록까지 다음 실행으로 밀리므로, 확인하지 못한 묶음만 건너뛴다.
-    const stillMine = await findStillMine(env.DB, { runId, cutoff, ids: group.map(({ id }) => id) }).catch(logError);
-    await Promise.all(
-      group.map(async (photo) => {
-        const reason = await eraseFiles(bucket, erase, photo, stillMine?.has(photo.id) ?? false).catch((error) => {
-          logError(error);
-          return "unconfirmed" as const;
-        });
-        if (reason === null) erased.push(photo.id);
-        else failed.push({ photo_id: photo.id, reason });
-      }),
+    const reasons = await eraseGroup(group);
+    const erased = group.filter(({ id }) => reasons.get(id) === null).map(({ id }) => id);
+    const purged = await removeRows(env.DB, runId, erased);
+    const failed = group
+      .filter(({ id }) => !purged.includes(id))
+      .map(({ id }) => ({ photo_id: id, reason: reasons.get(id) ?? ("record_failed" as const) }));
+    // 기록하지 못해도 표시가 남을 뿐이라 나머지 묶음을 계속한다.
+    await recordFailures(env.DB, runId, failed).catch(logError);
+    result.purged_photo_ids.push(...purged);
+    result.failed.push(...failed);
+  }
+  return result;
+
+  /** 사진마다 다 지웠으면 null, 아니면 이유. */
+  async function eraseGroup(group: ClaimedPhoto[]): Promise<Map<string, Reason | null>> {
+    /** 원본이 있으면 true, 없으면 false, 확인하지 못했으면 undefined. */
+    const present = new Map(
+      await Promise.all(
+        group.map(async ({ id, r2_key }) => {
+          const original = await bucket.head(r2_key).catch(logError);
+          return [id, original === undefined ? undefined : original !== null] as const;
+        }),
+      ),
+    );
+    const erasable = group.filter(
+      ({ id, purge_erasing_at }) => present.get(id) || (present.get(id) === false && purge_erasing_at !== null),
+    );
+    const started = await startErasing(env.DB, {
+      runId,
+      cutoff,
+      now: toUtcSeconds(clock()),
+      ids: erasable.map(({ id }) => id),
+    }).catch(logError);
+
+    return new Map(
+      await Promise.all(
+        group.map(async (photo) => {
+          const erasing = started?.has(photo.id) ?? false;
+          const reason = erasing
+            ? await eraseFiles(bucket, erase, photo).catch((error) => {
+                logError(error);
+                return "unconfirmed" as const;
+              })
+            : reasonToSkip(present.get(photo.id), photo);
+          return [photo.id, reason] as const;
+        }),
+      ),
     );
   }
+}
 
-  const purged = await removeRows(env.DB, runId, erased);
-  failed.push(
-    ...erased.filter((id) => !purged.includes(id)).map((id) => ({ photo_id: id, reason: "record_failed" as const })),
-  );
-  await recordFailures(env.DB, runId, failed);
-  return { purged_photo_ids: purged, failed };
+/** 지우기를 요청하지 않은 사진의 이유. */
+function reasonToSkip(present: boolean | undefined, { purge_erasing_at }: ClaimedPhoto): Reason {
+  if (present) return "original_remains";
+  return present === false && purge_erasing_at === null ? "original_missing" : "unconfirmed";
 }
 
 /**
@@ -101,36 +151,49 @@ export async function purgeTrash(env: Env, { photoIds, clock = Date.now }: Purge
  *
  * 되돌릴 수 없어서 한 장이어도 장 수를 확인받는다. 확인과 쓰기를 한 트랜잭션에 둔다.
  * 나누면 그 사이에 복구한 사진까지 지운다. 화면에 있던 사진의 id로만 지우므로 확인한 뒤 들어온 사진은 남는다.
+ * 화면에서 본 `deleted_at`도 같아야 한다. 늦게 다시 도착한 요청이, 복구했다가 다시 버린 사진을 30일 없이 지우지 않게 한다.
  */
-export async function emptyTrash(env: Env, photoIds: string[], confirmedCount: number | undefined) {
-  const ids = JSON.stringify(photoIds);
-  const [found] = await env.DB.batch<{ id: string; in_trash: 0 | 1 }>([
+export async function emptyTrash(
+  env: Env,
+  photos: { id: string; deleted_at: string }[],
+  confirmedCount: number | undefined,
+) {
+  const seen = JSON.stringify(photos);
+  // 앱이 시각을 다시 적으면서 밀리초나 시간대 표기가 달라질 수 있어 초로 바꿔 비교한다.
+  const sameTrash = "unixepoch(p.deleted_at) = unixepoch(s.value ->> 'deleted_at')";
+  const [found] = await env.DB.batch<{ id: string; found: 0 | 1; in_trash: 0 | 1; same_trash: 0 | 1 | null }>([
     env.DB
-      .prepare("SELECT id, deleted_at IS NOT NULL AS in_trash FROM photos WHERE id IN (SELECT value FROM json_each(?))")
-      .bind(ids),
+      .prepare(
+        `SELECT s.value ->> 'id' AS id, p.id IS NOT NULL AS found, p.deleted_at IS NOT NULL AS in_trash,
+           ${sameTrash} AS same_trash
+         FROM json_each(?) s LEFT JOIN photos p ON p.id = s.value ->> 'id'`,
+      )
+      .bind(seen),
     env.DB
       .prepare(
         `UPDATE photos SET purge_requested_at = ifnull(purge_requested_at, ?2)
-         WHERE id IN (SELECT value FROM json_each(?1)) AND json_array_length(?1) = ?3 AND ?3 = (
-           SELECT count(*) FROM photos WHERE id IN (SELECT value FROM json_each(?1)) AND deleted_at IS NOT NULL)`,
+         WHERE id IN (SELECT value ->> 'id' FROM json_each(?1)) AND json_array_length(?1) = ?3 AND ?3 = (
+           SELECT count(*) FROM json_each(?1) s JOIN photos p ON p.id = s.value ->> 'id' WHERE ${sameTrash})`,
       )
-      .bind(ids, toUtcSeconds(Date.now()), confirmedCount ?? null),
+      .bind(seen, toUtcSeconds(Date.now()), confirmedCount ?? null),
   ]);
 
-  const inTrash = new Map(found!.results.map(({ id, in_trash }) => [id, in_trash === 1]));
-  const missing = photoIds.filter((id) => !inTrash.has(id));
-  if (missing.length > 0) throw new ApiError(404, "photo_not_found", { photo_ids: missing });
-  const restored = photoIds.filter((id) => !inTrash.get(id));
-  if (restored.length > 0) throw new ApiError(409, "not_in_trash", { photo_ids: restored });
-  if (confirmedCount !== photoIds.length) {
-    throw new ApiError(409, "confirmation_required", { target_count: photoIds.length });
+  const rows = found!.results;
+  const reject = (status: 404 | 409, code: string, wrong: typeof rows) => {
+    if (wrong.length > 0) throw new ApiError(status, code, { photo_ids: wrong.map(({ id }) => id) });
+  };
+  reject(404, "photo_not_found", rows.filter((row) => row.found === 0));
+  reject(409, "not_in_trash", rows.filter((row) => row.in_trash === 0));
+  reject(409, "trashed_again", rows.filter((row) => row.same_trash !== 1));
+  if (confirmedCount !== photos.length) {
+    throw new ApiError(409, "confirmation_required", { target_count: photos.length });
   }
 
-  const result = await purgeTrash(env, { photoIds });
+  const result = await purgeTrash(env, { photoIds: photos.map(({ id }) => id) });
   return {
     ...result,
     /** 요청은 남겼지만 이번 실행이 맡지 않은 장 수. 한 번에 처리하는 장 수를 넘었거나 다른 실행이 지우는 중이다. */
-    not_attempted_count: photoIds.length - result.purged_photo_ids.length - result.failed.length,
+    not_attempted_count: photos.length - result.purged_photo_ids.length - result.failed.length,
   };
 }
 
@@ -150,20 +213,28 @@ async function claimPhotos(db: D1Database, { runId, startedAt, cutoff, photoIds 
            AND (purge_run_id IS NULL OR unixepoch(purge_attempted_at) < unixepoch(?2) - ${TAKEOVER_SECONDS})
            AND (?4 IS NULL OR id IN (SELECT value FROM json_each(?4)))
          ORDER BY purge_attempted_at, deleted_at, id LIMIT ${PHOTOS_PER_RUN})
-       RETURNING id, r2_key, thumb_sm_key, thumb_lg_key`,
+       RETURNING id, r2_key, thumb_sm_key, thumb_lg_key, purge_erasing_at`,
     )
     .bind(runId, toUtcSeconds(startedAt), cutoff, photoIds === undefined ? null : JSON.stringify(photoIds))
     .all<ClaimedPhoto>();
   return results;
 }
 
-/** 지우기 직전에 다시 읽는다. 표시를 확인하지 않고 복구하는 코드가 생기거나 손으로 DB를 고쳐도 그 사진은 지우지 않는다. */
-async function findStillMine(db: D1Database, { runId, cutoff, ids }: { runId: string; cutoff: number; ids: string[] }) {
+type Start = { runId: string; cutoff: number; now: string; ids: string[] };
+
+/**
+ * 지우기 직전에 다시 확인하면서 지우기 시작했다고 남긴다. 여기서 돌려준 사진만 지운다.
+ * 표시를 보지 않고 복구하는 코드가 생기거나 손으로 DB를 고쳐도 그 사진은 빠진다.
+ * 이 기록이 있어야 다음 실행이 "앞 실행이 원본을 지웠다"와 "원본이 처음부터 없었다"를 구분한다.
+ */
+async function startErasing(db: D1Database, { runId, cutoff, now, ids }: Start): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
   const { results } = await db
     .prepare(
-      `SELECT id FROM photos WHERE id IN (SELECT value FROM json_each(?1)) AND purge_run_id = ?2 AND ${purgeable("?3")}`,
+      `UPDATE photos SET purge_erasing_at = ifnull(purge_erasing_at, ?4)
+       WHERE id IN (SELECT value FROM json_each(?1)) AND purge_run_id = ?2 AND ${purgeable("?3")} RETURNING id`,
     )
-    .bind(JSON.stringify(ids), runId, cutoff)
+    .bind(JSON.stringify(ids), runId, cutoff, now)
     .all<{ id: string }>();
   return new Set(results.map(({ id }) => id));
 }
@@ -176,11 +247,9 @@ async function eraseFiles(
   bucket: R2Bucket,
   erase: (keys: string | string[]) => Promise<void>,
   photo: ClaimedPhoto,
-  mayErase: boolean,
-): Promise<Failure["reason"] | null> {
-  if (mayErase) await erase(photo.r2_key).catch(logError);
+): Promise<Reason | null> {
+  await erase(photo.r2_key).catch(logError);
   if ((await bucket.head(photo.r2_key)) !== null) return "original_remains";
-  if (!mayErase) return "unconfirmed";
 
   const thumbs = [photo.thumb_sm_key, photo.thumb_lg_key];
   await erase(thumbs).catch(logError);
@@ -232,18 +301,20 @@ async function removeRows(db: D1Database, runId: string, ids: string[]): Promise
 }
 
 /**
- * 이유를 남기고, 원본이 남아 있는 사진만 표시를 풀어 복구할 수 있게 한다.
+ * 이유를 남기고, `RELEASED`인 사진만 표시를 풀어 복구할 수 있게 한다.
  * 나머지는 원본이 없을 수 있어 표시를 남기고 다음 실행이 이어서 지운다.
  */
 async function recordFailures(db: D1Database, runId: string, failed: Failure[]): Promise<void> {
   if (failed.length === 0) return;
+  const rows = failed.map((failure) => ({ ...failure, released: RELEASED.includes(failure.reason) }));
   await db
     .prepare(
       `UPDATE photos SET purge_error = f.value ->> 'reason',
-         purge_run_id = iif(f.value ->> 'reason' = 'original_remains', NULL, purge_run_id)
+         purge_run_id = iif(f.value ->> 'released', NULL, purge_run_id),
+         purge_erasing_at = iif(f.value ->> 'released', NULL, purge_erasing_at)
        FROM json_each(?2) f WHERE photos.id = f.value ->> 'photo_id' AND photos.purge_run_id = ?1`,
     )
-    .bind(runId, JSON.stringify(failed))
+    .bind(runId, JSON.stringify(rows))
     .run();
 }
 

@@ -42,6 +42,15 @@ const trashBody = z.strictObject({
   confirmed_count: z.int().optional(),
 });
 
+const purgeBody = z.strictObject({
+  photos: z
+    .array(z.strictObject({ id: z.string(), deleted_at: z.iso.datetime({ offset: true }) }))
+    .min(1)
+    .max(MAX_PHOTOS)
+    .refine((photos) => unique(photos.map(({ id }) => id)), "같은 사진이 두 번 들어 있다"),
+  confirmed_count: z.int().optional(),
+});
+
 export const photos = new Hono<AppEnv>()
   /** 최근에 버린 사진부터 준다. */
   .get("/trash", async (c) => {
@@ -132,6 +141,6 @@ export const photos = new Hono<AppEnv>()
   })
   /** 되돌릴 수 없다. 다른 작업과 달리 한 장이어도 장 수를 확인받는다. */
   .post("/purge", async (c) => {
-    const { photo_ids, confirmed_count } = await parseBody(c.req.raw, trashBody);
-    return c.json(await emptyTrash(c.env, photo_ids, confirmed_count));
+    const { photos, confirmed_count } = await parseBody(c.req.raw, purgeBody);
+    return c.json(await emptyTrash(c.env, photos, confirmed_count));
   });

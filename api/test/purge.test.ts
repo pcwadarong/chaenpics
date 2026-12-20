@@ -70,8 +70,43 @@ const lockedBucket = (locked: string[]) => (real: R2Bucket) => ({
 
 const restore = (photo_ids: string[]) =>
   server.request("POST", "/photos/restore", { photo_ids, confirmed_count: photo_ids.length });
-const empty = (photo_ids: string[], confirmed_count?: number) =>
-  server.request("POST", "/photos/purge", { photo_ids, confirmed_count });
+/** 휴지통 화면처럼 사진마다 지금의 `deleted_at`을 함께 보낸다. */
+const seenNow = (ids: string[]) =>
+  Promise.all(ids.map(async (id) => ({ id, deleted_at: ((await row(id))?.deleted_at as string) ?? LONG_AGO })));
+const empty = async (ids: string[], confirmed_count?: number) =>
+  server.request("POST", "/photos/purge", { photos: await seenNow(ids), confirmed_count });
+
+/** 휴지통에 든 사진을 파일 없이 여러 장 만든다. 원본은 `o/1`부터다. */
+async function insertTrashed(prefix: string, length: number, deletedAt: string) {
+  await sql(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${length})
+     INSERT INTO photos (id, folder_id, sha256, r2_key, thumb_sm_key, thumb_lg_key, mime, bytes, width, height, kind,
+       favorite, taken_at_original, tz_offset, source, file_name, imported_at, deleted_at)
+     SELECT '${prefix}-' || i, 'folder-archive', '${prefix}-' || i, 'o/' || i, 's/' || i, 'l/' || i, mime, bytes, width,
+       height, kind, favorite, taken_at_original, tz_offset, source, file_name, imported_at, '${deletedAt}'
+     FROM n, photos p WHERE p.id = 'photo-01'`,
+  );
+  return Array.from({ length }, (_, i) => `${prefix}-${i + 1}`);
+}
+
+/** D1이 세는 방식대로 쿼리를 센다. `batch` 한 번이 쿼리 하나다. */
+async function envCountingQueries() {
+  const counts = { queries: 0, requests: 0 };
+  const env = await envWith(
+    (real) => ({
+      head: (key: string) => (counts.requests++, real.head(key)),
+      delete: (keys: string | string[]) => (counts.requests++, real.delete(keys)),
+    }),
+    (real) => ({
+      prepare: (text: string) => (counts.queries++, real.prepare(text)),
+      batch: (statements: D1PreparedStatement[]) => {
+        counts.queries += 1 - statements.length;
+        return real.batch(statements);
+      },
+    }),
+  );
+  return { env, counts };
+}
 
 describe("정기 실행", () => {
   it.each([
@@ -85,6 +120,10 @@ describe("정기 실행", () => {
     ["30일에서 1초 지남(밀리초 있음)", "2026-11-19T23:59:59.000Z", true],
     ["31일", "2026-11-19T00:00:00Z", true],
     ["읽을 수 없는 시각", "작년", false],
+    ["연도만 남은 시각", "2026", false],
+    ["시분만 남은 시각", "12:00", false],
+    ["날짜만 남은 시각", "2026-01-01", false],
+    ["초가 잘린 시각", "2026-01-01T00:00", false],
     ["휴지통에 없음", null, false],
   ])("버린 지 %s인 사진(%s)일 때, 지우는지는 %s여야 한다", async (_, deletedAt, purged) => {
     await trash(["photo-01"], deletedAt);
@@ -136,7 +175,7 @@ describe("정기 실행", () => {
     const env = await envWith(() => ({}), (real) => ({
       prepare: (text: string) => {
         const statement = real.prepare(text);
-        if (!text.startsWith("SELECT id FROM photos WHERE id IN")) return statement;
+        if (!text.startsWith("UPDATE photos SET purge_erasing_at")) return statement;
         return {
           bind: (...values: unknown[]) => ({
             all: async () => {
@@ -193,31 +232,107 @@ describe("정기 실행", () => {
     expect(await run()).toEqual({ purged_photo_ids: [], failed: [] });
   });
 
-  it("한 번에 처리하는 장 수를 넘었을 때, 나머지는 다음 실행이 지우고 D1 문장은 50개를 넘지 않아야 한다", async () => {
-    const { DB } = await server.env();
-    await DB.prepare(
-      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 150)
-       INSERT INTO photos (id, folder_id, sha256, r2_key, thumb_sm_key, thumb_lg_key, mime, bytes, width, height, kind,
-         favorite, taken_at_original, tz_offset, source, file_name, imported_at, deleted_at)
-       SELECT 'bulk-' || i, 'folder-archive', 'bulk-' || i, 'o/' || i, 's/' || i, 'l/' || i, mime, bytes, width, height,
-         kind, favorite, taken_at_original, tz_offset, source, file_name, imported_at, '${LONG_AGO}'
-       FROM n, photos p WHERE p.id = 'photo-01'`,
-    ).run();
-    let statements = 0;
-    let requests = 0;
-    const env = await envWith(
-      (real) => ({
-        head: (key: string) => (requests++, real.head(key)),
-        delete: (keys: string | string[]) => (requests++, real.delete(keys)),
-      }),
-      (real) => ({ prepare: (text: string) => (statements++, real.prepare(text)) }),
-    );
+  it("한 번에 처리하는 장 수를 넘었을 때, 나머지는 다음 실행이 지워야 한다", async () => {
+    const ids = await insertTrashed("bulk", 30, LONG_AGO);
+    await trash(ids);
+    const { env, counts } = await envCountingQueries();
 
-    expect((await purgeTrash(env, at(NOW))).purged_photo_ids).toHaveLength(100);
-    expect(statements).toBeLessThanOrEqual(40);
-    expect(requests).toBe(500);
-    expect((await run()).purged_photo_ids).toHaveLength(50);
+    expect((await purgeTrash(env, at(NOW))).purged_photo_ids).toHaveLength(25);
+    expect(counts).toEqual({ queries: 1 + 5 * 2, requests: 25 * 6 });
+    expect((await run()).purged_photo_ids).toHaveLength(5);
     expect(await count("photos")).toBe(60);
+  });
+
+  it("모든 묶음에 정리할 수 없는 사진이 있어 한 장씩 다시 해도, D1 쿼리는 무료 플랜의 50개 안이어야 한다", async () => {
+    const ids = await insertTrashed("bulk", 25, LONG_AGO);
+    await trash(ids);
+    await sql("CREATE TABLE later (photo_id TEXT REFERENCES photos (id))");
+    await sql("INSERT INTO later SELECT id FROM photos WHERE deleted_at IS NOT NULL");
+    const { env, counts } = await envCountingQueries();
+
+    const { failed } = await emptyTrash(env, await seenNow(ids), 25);
+    expect(failed.map(({ reason }) => reason)).toEqual(Array(25).fill("record_failed"));
+    expect(counts.queries).toBe(42);
+  });
+});
+
+describe("원본이 처음부터 없을 때", () => {
+  it("지우기를 요청하지 않고, 사진 정보와 메모를 남긴 채 복구할 수 있어야 한다", async () => {
+    await trash(["photo-40"]);
+    const keys = await keysOf("photo-40");
+    await (await server.env()).BUCKET.delete(keys[0]);
+    const erase = vi.fn();
+    const env = await envWith(() => ({ delete: erase }));
+    const missing = { purged_photo_ids: [], failed: [{ photo_id: "photo-40", reason: "original_missing" }] };
+
+    // 여러 번 실행해도 앞 실행이 지운 것으로 오해하지 않는다.
+    expect(await purgeTrash(env, at(NOW))).toEqual(missing);
+    expect(await purgeTrash(env, at(NOW + 2 * HOUR))).toEqual(missing);
+    expect(erase).not.toHaveBeenCalled();
+    expect(await stored(keys)).toEqual([false, true, true]);
+    expect(await count("memos", "target_id = 'photo-40'")).toBe(1);
+    expect(await count("purge_log")).toBe(0);
+    expect(await row("photo-40")).toMatchObject({ purge_run_id: null, purge_erasing_at: null, purge_error: "original_missing" });
+    expect((await restore(["photo-40"])).status).toBe(200);
+  });
+
+  it("엉뚱한(빈) 버킷에 연결됐을 때, 맡은 채 멈춘 뒤 다시 실행해도 사진 정보가 하나도 없어지지 않아야 한다", async () => {
+    const ids = ["photo-01", "photo-28", "photo-40"];
+    await trash(ids);
+    const tables = ["photos", "memos", "links", "photo_tags", "similar_members", "folders"];
+    const before = await Promise.all(tables.map((table) => count(table)));
+    // 표시만 남기고 멈춘 실행이 있었다.
+    await sql(`UPDATE photos SET purge_run_id = 'dead', purge_attempted_at = '2026-12-19T00:00:00Z' WHERE id = 'photo-01'`);
+    const wrong = await envWith(() => ({ head: async () => null, delete: async () => {} }));
+
+    for (const hours of [0, 2, 4]) {
+      const { purged_photo_ids, failed } = await purgeTrash(wrong, at(NOW + hours * HOUR));
+      expect(purged_photo_ids).toEqual([]);
+      expect(failed.map(({ reason }) => reason)).toEqual(Array(3).fill("original_missing"));
+    }
+    expect(await Promise.all(tables.map((table) => count(table)))).toEqual(before);
+
+    // 맞는 버킷에 다시 연결하면 이어서 지운다.
+    expect((await run(NOW + 6 * HOUR)).purged_photo_ids.sort()).toEqual(ids);
+  });
+
+  it("원본을 확인하지 못했을 때, 지우기를 요청하지 않아야 한다", async () => {
+    await trash(["photo-01"]);
+    const erase = vi.fn();
+    const env = await envWith(() => ({
+      delete: erase,
+      head: async () => {
+        throw new Error("R2에 닿지 않음");
+      },
+    }));
+    await purgeTrash(env, at(NOW));
+
+    expect(erase).not.toHaveBeenCalled();
+    expect(await row("photo-01")).toMatchObject({ purge_erasing_at: null, purge_error: "unconfirmed" });
+  });
+
+  it("지우기 시작한 것을 기록하지 못했을 때, 지우기를 요청하지 않아야 한다", async () => {
+    await trash(["photo-01"]);
+    const erase = vi.fn();
+    const env = await envWith(() => ({ delete: erase }), (real) => ({
+      prepare: (text: string) => {
+        if (text.startsWith("UPDATE photos SET purge_erasing_at")) throw new Error("D1에 닿지 않음");
+        return real.prepare(text);
+      },
+    }));
+
+    expect((await purgeTrash(env, at(NOW))).failed).toEqual([{ photo_id: "photo-01", reason: "original_remains" }]);
+    expect(erase).not.toHaveBeenCalled();
+  });
+
+  it("잠겨서 지우지 못한 사진의 원본이 그 뒤에 없어졌을 때, 앞 실행이 지운 것으로 보지 않아야 한다", async () => {
+    await trash(["photo-01"]);
+    const [original] = await keysOf("photo-01");
+    await purgeTrash(await envWith(lockedBucket([original])), at(NOW));
+    expect((await row("photo-01"))!.purge_erasing_at).toBeNull();
+    await (await server.env()).BUCKET.delete(original);
+
+    expect((await run()).failed).toEqual([{ photo_id: "photo-01", reason: "original_missing" }]);
   });
 });
 
@@ -292,21 +407,13 @@ describe("원본을 지우지 못했을 때", () => {
   });
 
   it("잠긴 사진이 한 번에 처리하는 장 수만큼 쌓여도, 다른 사진이 다음 실행에서 밀리지 않아야 한다", async () => {
-    const { DB } = await server.env();
-    await DB.prepare(
-      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
-       INSERT INTO photos (id, folder_id, sha256, r2_key, thumb_sm_key, thumb_lg_key, mime, bytes, width, height, kind,
-         favorite, taken_at_original, tz_offset, source, file_name, imported_at, deleted_at)
-       SELECT 'lock-' || i, 'folder-archive', 'lock-' || i, 'o/' || i, 's/' || i, 'l/' || i, mime, bytes, width, height,
-         kind, favorite, taken_at_original, tz_offset, source, file_name, imported_at, '2025-01-01T00:00:00Z'
-       FROM n, photos p WHERE p.id = 'photo-01'`,
-    ).run();
+    await insertTrashed("lock", 25, "2025-01-01T00:00:00Z");
     await trash(["photo-01"]);
     const env = await envWith((real) => ({
       head: async (key: string) => (key.startsWith("o/") ? ({} as R2Object) : real.head(key)),
     }));
 
-    expect((await purgeTrash(env, at(NOW))).failed).toHaveLength(100);
+    expect((await purgeTrash(env, at(NOW))).failed).toHaveLength(25);
     expect((await purgeTrash(env, at(NOW + HOUR))).purged_photo_ids).toEqual(["photo-01"]);
   });
 
@@ -315,7 +422,7 @@ describe("원본을 지우지 못했을 때", () => {
     let time = NOW;
     const env = await envWith(() => ({}), (real) => ({
       prepare: (text: string) => {
-        if (text.startsWith("SELECT id FROM photos WHERE id IN")) time += 6 * 60 * 1000;
+        if (text.startsWith("UPDATE photos SET purge_erasing_at")) time += 6 * 60 * 1000;
         return real.prepare(text);
       },
     }));
@@ -339,7 +446,8 @@ describe("중간에 멈췄을 때", () => {
   }
 
   it.each<[string, boolean[], (stop: () => Promise<never>) => Promise<Env>]>([
-    ["표시한 직후", [true, true, true], (stop) => envWith(() => ({ delete: stop }))],
+    ["표시한 직후", [true, true, true], (stop) => envWith(() => ({ head: stop }))],
+    ["지우기 시작했다고 기록한 직후", [true, true, true], (stop) => envWith(() => ({ delete: stop }))],
     [
       "원본을 지운 직후",
       [false, true, true],
@@ -379,6 +487,20 @@ describe("중간에 멈췄을 때", () => {
     expect(await count("purge_log")).toBe(1);
   });
 
+  it("두 번째 묶음에서 멈췄을 때, 첫 묶음은 사진 정보까지 정리가 끝나 있어야 한다", async () => {
+    await trash(await insertTrashed("bulk", 10, LONG_AGO));
+    let calls = 0;
+    await crash((stop) =>
+      envWith((real) => ({
+        // 한 묶음은 원본 5번, 썸네일 5번이다.
+        delete: async (keys: string | string[]) => (++calls > 10 ? stop() : real.delete(keys)),
+      })),
+    );
+
+    expect([await count("photos", "purge_run_id IS NOT NULL"), await count("purge_log")]).toEqual([5, 5]);
+    expect((await run(NOW + 2 * HOUR)).purged_photo_ids).toHaveLength(5);
+  });
+
   it("DB 정리가 실패했을 때, 사진 정보가 하나도 지워지지 않고 다음 실행이 이어서 지워야 한다", async () => {
     await trash(["photo-40"]);
     const env = await envWith(() => ({}), () => ({
@@ -413,7 +535,7 @@ describe("중간에 멈췄을 때", () => {
       await envWith(() => ({}), (real) => ({
         prepare: (text: string) => {
           const statement = real.prepare(text);
-          if (!text.startsWith("SELECT id FROM photos WHERE id IN")) return statement;
+          if (!text.startsWith("UPDATE photos SET purge_erasing_at")) return statement;
           return {
             bind: (...values: unknown[]) => ({
               all: async () => {
@@ -674,6 +796,36 @@ describe("POST /photos/purge", () => {
     expect(await count("photos", "purge_requested_at IS NULL")).toBe(60);
   });
 
+  it("복구했다가 다시 버린 사진에 예전 요청이 늦게 도착했을 때, 함께 고른 사진까지 아무것도 지우지 않아야 한다", async () => {
+    await trash(["photo-01", "photo-02"], "2026-12-18T00:00:00Z");
+    const photos = await seenNow(["photo-01", "photo-02"]);
+    expect((await restore(["photo-01"])).status).toBe(200);
+    await server.request("POST", "/photos/trash", { photo_ids: ["photo-01"] });
+
+    expect(await server.request("POST", "/photos/purge", { photos, confirmed_count: 2 })).toEqual({
+      status: 409,
+      body: { error: "trashed_again", photo_ids: ["photo-01"] },
+    });
+    expect(await count("photos", "purge_requested_at IS NULL AND purge_run_id IS NULL")).toBe(60);
+  });
+
+  it.each(["2026-12-18T00:00:00.000Z", "2026-12-18T09:00:00+09:00"])("같은 시각을 %s로 적어 보냈을 때, 같은 것으로 보고 지워야 한다", async (deleted_at) => {
+    await trash(["photo-01"], "2026-12-18T00:00:00Z");
+    const request = { photos: [{ id: "photo-01", deleted_at }], confirmed_count: 1 };
+
+    expect((await server.request("POST", "/photos/purge", request)).body.purged_photo_ids).toEqual(["photo-01"]);
+  });
+
+  it("버린 시각이 없거나 시각이 아니거나 같은 사진이 두 번 왔을 때, 400으로 거절해야 한다", async () => {
+    await trash(["photo-01"], "2026-12-18T00:00:00Z");
+    const good = { id: "photo-01", deleted_at: "2026-12-18T00:00:00Z" };
+
+    for (const photos of [[{ id: "photo-01" }], [{ ...good, deleted_at: "2026" }], [good, good], []]) {
+      expect((await server.request("POST", "/photos/purge", { photos, confirmed_count: photos.length })).status).toBe(400);
+    }
+    expect((await row("photo-01"))!.purge_requested_at).toBeNull();
+  });
+
   it("장 수를 확인한 직후에 복구가 끼어들었을 때, 복구한 사진도 나머지도 지우지 않아야 한다", async () => {
     await trash(["photo-01", "photo-02"], JUST_NOW);
     const env = await envWith(() => ({}), (real) => ({
@@ -683,7 +835,7 @@ describe("POST /photos/purge", () => {
       },
     }));
 
-    await expect(emptyTrash(env, ["photo-01", "photo-02"], 2)).rejects.toMatchObject({ code: "not_in_trash" });
+    await expect(emptyTrash(env, await seenNow(["photo-01", "photo-02"]), 2)).rejects.toMatchObject({ code: "not_in_trash" });
     expect(await count("photos", "purge_requested_at IS NOT NULL")).toBe(0);
   });
 
@@ -692,13 +844,13 @@ describe("POST /photos/purge", () => {
     const [original] = await keysOf("photo-01");
     const locked = await envWith(lockedBucket([original]));
 
-    expect(await emptyTrash(locked, ["photo-01"], 1)).toEqual({
+    expect(await emptyTrash(locked, await seenNow(["photo-01"]), 1)).toEqual({
       purged_photo_ids: [],
       failed: [{ photo_id: "photo-01", reason: "original_remains" }],
       not_attempted_count: 0,
     });
     const requestedAt = (await row("photo-01"))!.purge_requested_at;
-    await emptyTrash(locked, ["photo-01"], 1);
+    await emptyTrash(locked, await seenNow(["photo-01"]), 1);
     expect((await row("photo-01"))!.purge_requested_at).toBe(requestedAt);
 
     expect((await run()).purged_photo_ids).toEqual(["photo-01"]);
@@ -709,7 +861,7 @@ describe("POST /photos/purge", () => {
     const originals = await Promise.all(["photo-01", "photo-02"].map(async (id) => (await keysOf(id))[0]));
     const { BUCKET } = await server.env();
     for (const key of originals) await BUCKET.put(key, "원본");
-    await emptyTrash(await envWith(lockedBucket(originals)), ["photo-01", "photo-02"], 2);
+    await emptyTrash(await envWith(lockedBucket(originals)), await seenNow(["photo-01", "photo-02"]), 2);
     expect(await count("photos", "purge_requested_at IS NOT NULL AND purge_error IS NOT NULL")).toBe(2);
 
     // 복구하는 두 길 모두 요청을 취소한다.
@@ -746,7 +898,7 @@ describe("POST /photos/purge", () => {
     const request = new Request("https://chaenpics.example/photos/purge", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ photo_ids: ["photo-01"], confirmed_count: 1 }),
+      body: JSON.stringify({ photos: await seenNow(["photo-01"]), confirmed_count: 1 }),
     });
 
     expect((await worker.fetch(request, await server.env())).status).toBe(403);

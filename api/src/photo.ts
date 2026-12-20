@@ -68,13 +68,14 @@ export type PhotoRow = {
   purge_requested_at: string | null;
   purge_run_id: string | null;
   purge_attempted_at: string | null;
+  purge_erasing_at: string | null;
   purge_error: string | null;
   [column: string]: string | number | null;
 };
 
 /** D1에는 true/false와 객체가 없다. 휴지통 비우기의 표시는 빼고, 나머지 컬럼은 저장한 값이 곧 응답이다. */
 export function toPhoto(row: PhotoRow) {
-  const { purge_requested_at, purge_run_id, purge_attempted_at, purge_error, ...photo } = row;
+  const { purge_requested_at, purge_run_id, purge_attempted_at, purge_erasing_at, purge_error, ...photo } = row;
   return {
     ...photo,
     favorite: row.favorite === 1,
