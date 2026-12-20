@@ -84,6 +84,29 @@ final class PhotoScreenUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["IMG_4322.HEIC · 3.2MB"].exists)
     }
 
+    /// 사진을 눌렀을 때, 정보 대신 사진이 화면을 채우고 넘겨도 그대로이며 다시 누르면 정보가 나와야 한다
+    func testPhotoExpands() {
+        app.launch()
+        openDay1()
+        XCTAssertTrue(photoButtons.firstMatch.waitForExistence(timeout: 5))
+        photoButtons.firstMatch.tap()
+        let height = page("12장 중 1번째").frame.height
+        XCTAssertTrue(app.staticTexts["정보"].waitForExistence(timeout: 5))
+
+        page("12장 중 1번째").tap()
+        XCTAssertTrue(app.staticTexts["정보"].waitForNonExistence(timeout: 5))
+        XCTAssertGreaterThan(page("12장 중 1번째").frame.height, height * 2)
+        capture("whole-photo")
+        page("12장 중 1번째").swipeLeft()
+        let second = page("12장 중 2번째")
+        XCTAssertGreaterThan(second.frame.height, height * 2)
+        XCTAssertTrue(app.buttons["1일차 화면으로 돌아가기"].isHittable)
+        XCTAssertTrue(app.buttons["즐겨찾기"].isHittable)
+        second.tap()
+        XCTAssertTrue(app.staticTexts["정보"].waitForExistence(timeout: 5))
+        XCTAssertEqual(page("12장 중 2번째").frame.height, height, accuracy: 1)
+    }
+
     /// 보던 사진의 날짜를 바꿔 위쪽에 새 날짜가 생겼을 때, 돌아온 그리드에서 다른 사진은 제자리에 있어야 한다
     func testGridKeepsPlaceAfterDateChange() {
         app.launch()
