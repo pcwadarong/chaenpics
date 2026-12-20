@@ -248,6 +248,8 @@ struct PhotoInfoView: View {
             .frame(minHeight: Theme.Spacing.minTouchTarget)
             .contentShape(.rect)
         }
+        // 저장할 때 막지만, 잘못 저장된 값이 다른 앱을 열지 않도록 열 때도 본다.
+        .disabled(!link.url.isWebAddress)
     }
 
     /// 되돌리는 동안에는 같은 사진의 다음 변경을 막는다. 답이 오는 순서가 바뀌면 나중에 쓴 것이 화면에서 빠진다.

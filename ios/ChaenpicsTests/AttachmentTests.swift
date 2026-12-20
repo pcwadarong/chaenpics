@@ -258,10 +258,105 @@ struct AttachmentFormTests {
         #expect(await !form.remove(with: store(editor, "photo-40")))
         #expect(form.errorMessage == "메모를 지우지 못했어요. 다시 시도해 주세요")
         form.draft.text = "남길 글"
-        if await !form.save(with: store(editor, "photo-40")) {
+        let isSaved = await form.save(with: store(editor, "photo-40"))
+        if case .fail = failure {
+            // 지워지지 않았으므로 같은 메모를 고친다.
+            #expect(isSaved)
+            #expect(try await base.memos().filter { $0.attachedPhotoId == "photo-40" }.map(\.id) == ["memo-1"])
+        } else {
+            #expect(!isSaved)
             #expect(await form.save(with: store(editor, "photo-40")))
         }
         #expect(try await bodies(of: "photo-40") == ["남길 글"])
+    }
+
+    /// 대상이 없어졌다는 안내가 나온 뒤에, 처음 글 그대로여도 안내대로 저장할 수 있는지.
+    private func expectSavesAsNew<Draft>(_ form: AttachmentForm<Draft>, with store: AttachmentForm<Draft>.Store) async {
+        #expect(form.itemId == nil && form.canSave && form.hasUnsavedText)
+        #expect(form.errorMessage == "다른 곳에서 지운 \(Draft.kind.name)예요. 다시 저장하면 새 \(Draft.kind.name)로 남아요")
+        #expect(await form.save(with: store))
+    }
+
+    @Test("지우기의 응답을 받지 못하고 글을 그대로 저장했을 때, 닫기 전에 묻고 다시 저장하면 새로 남아야 한다")
+    func savingSameTextAfterLostRemoval() async throws {
+        let memoEditor = PhotoEditor(repository: ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal }))
+        let memo = memoForm("memo-1", of: "photo-40")
+        let text = memo.draft.text
+        #expect(await !memo.remove(with: store(memoEditor, "photo-40")))
+        #expect(await !memo.save(with: store(memoEditor, "photo-40")))
+        await expectSavesAsNew(memo, with: store(memoEditor, "photo-40"))
+        #expect(try await bodies(of: "photo-40") == [text])
+
+        let linkEditor = PhotoEditor(repository: ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal }))
+        let links = library.links.filter { $0.photoId == "photo-21" }
+        let original = try #require(links.first { $0.id == "link-3" })
+        let link = AttachmentForm<LinkDraft>(original, of: "photo-21", among: links)
+        let linkStore: AttachmentForm<LinkDraft>.Store = { try await linkEditor.saveLink($0, of: "photo-21", changeId: $1) }
+        #expect(await !link.remove(with: linkStore))
+        #expect(await !link.save(with: linkStore))
+        await expectSavesAsNew(link, with: linkStore)
+        let saved = try await base.links().filter { $0.photoId == "photo-21" }
+        #expect(saved.map(\.url) == links.map(\.url) && !saved.contains { $0.id == "link-3" })
+    }
+
+    @Test("다른 곳에서 지운 메모라는 안내를 본 뒤 처음 글로 돌려놓았을 때, 다시 저장할 수 있어야 한다")
+    func savingOriginalTextAfterRemovalElsewhere() async throws {
+        let editor = PhotoEditor(repository: base)
+        _ = try await base.editMemo(.remove("memo-1"), changeId: "elsewhere")
+        let form = memoForm("memo-1", of: "photo-40")
+        let text = form.draft.text
+        form.draft.text = "고친 글"
+        #expect(await !form.save(with: store(editor, "photo-40")))
+        form.draft.text = text
+        #expect(form.canSave && form.hasUnsavedText)
+        #expect(await form.save(with: store(editor, "photo-40")))
+        #expect(try await bodies(of: "photo-40") == [text])
+    }
+
+    @Test("지우기의 응답을 받지 못하고 저장도 실패한 뒤 다시 지웠을 때, 되돌릴 수 있어야 한다")
+    func removingAgainKeepsUndo() async throws {
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : $0 == 2 ? .fail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let form = memoForm("memo-1", of: "photo-40")
+        #expect(await !form.remove(with: store(editor, "photo-40")))
+        #expect(await !form.save(with: store(editor, "photo-40")))
+        #expect(await form.remove(with: store(editor, "photo-40")))
+        await editor.undo(try #require(editor.lastRemoved(.memo, of: "photo-40")))
+        #expect(editor.removedAttachments.isEmpty)
+        #expect(Set(try await base.memos()) == Set(library.memos))
+    }
+
+    @Test("링크의 응답을 받지 못한 사이 다른 기기가 같은 사진에 링크를 더했을 때, 그 링크를 덮어쓰지 않아야 한다")
+    func keepsLinkAddedElsewhere() async throws {
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let form = AttachmentForm<LinkDraft>(nil, of: "photo-01", among: [])
+        let store: AttachmentForm<LinkDraft>.Store = { try await editor.saveLink($0, of: "photo-01", changeId: $1) }
+        form.draft.address = "https://mine.example/1"
+        #expect(await !form.save(with: store))
+        let other = LinkContent(address: "https://other.example/keep", label: nil, app: nil)
+        _ = try await base.editLink(.add("photo-01", other), changeId: "elsewhere")
+        form.draft.address = "https://mine.example/2"
+        #expect(await form.save(with: store))
+        // 어느 것이 내 링크인지 알 수 없어 앞의 것도 남는다. 남은 것은 지울 수 있지만 덮어쓴 것은 찾을 수 없다.
+        let addresses = try await base.links().filter { $0.photoId == "photo-01" }.map(\.url.absoluteString)
+        #expect(addresses == ["https://mine.example/1", "https://other.example/keep", "https://mine.example/2"])
+    }
+
+    @Test("링크의 라벨만 썼을 때도, 닫기 전에 묻고 저장하면 주소가 필요하다고 알려야 한다", arguments: [nil, "link-3"])
+    func labelOnlyIsUnsaved(linkId: PhotoLink.ID?) async throws {
+        let links = library.links.filter { $0.photoId == "photo-21" }
+        let form = AttachmentForm<LinkDraft>(links.first { $0.id == linkId }, of: "photo-21", among: links)
+        form.draft.address = ""
+        form.draft.label = "새 라벨"
+        #expect(form.hasUnsavedText)
+        #expect(await !form.save(with: { _, _ in
+            Issue.record("주소가 없는 링크를 보냈다")
+            return []
+        }))
+        #expect(form.errorMessage?.hasPrefix("http://나 https://로 시작하는 주소만") == true)
+        form.draft.label = " "
+        #expect(!form.hasUnsavedText && !form.canSave)
     }
 
     @Test("지운 메모를 되돌렸을 때, 실패해도 다시 되돌릴 수 있고 응답만 받지 못했어도 메모가 다시 보여야 한다", arguments: [
@@ -384,5 +479,20 @@ struct AttachmentSheetTests {
         #expect(try await base.links().contains { $0.id == "link-3" })
         try await screen.tap("저장하지 않고 지우기")
         try await screen.find("링크를 지웠어요")
+    }
+    @Test("웹 주소가 아닌 링크가 저장돼 있을 때, 눌러도 열리지 않고 고칠 수는 있어야 한다", .timeLimit(.minutes(1)))
+    func opensWebOnly() async throws {
+        var library = try MockLibrary.load()
+        let unsafe = try #require(URL(string: "stockroll://rolls/07"))
+        // 서버가 한글을 바꿔 저장하면 보낼 수 있는 길이를 넘을 수 있다. 그래도 열려야 한다.
+        let long = try #require(URL(string: "https://blog.example/" + String(repeating: "%EC", count: 1_000)))
+        library.links = [
+            PhotoLink(id: "unsafe", photoId: "photo-21", url: unsafe, label: "앱 주소", app: nil),
+            PhotoLink(id: "long", photoId: "photo-21", url: long, label: "긴 주소", app: nil),
+        ]
+        let screen = try screen(MockPhotoRepository(library: library), "photo-21")
+        #expect(try await !screen.find("앱 주소").isEnabled)
+        #expect(try await screen.find("긴 주소").isEnabled)
+        #expect(try await screen.find("앱 주소 링크 고치기").isEnabled)
     }
 }

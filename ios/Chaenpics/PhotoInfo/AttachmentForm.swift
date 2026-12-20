@@ -34,9 +34,12 @@ final class AttachmentForm<Draft: AttachmentDraft> {
 
     /// 답을 받지 못해 저장됐는지 모르는 요청. 같은 id로 다시 보내면 두 번 저장되지 않는다.
     private var unanswered: (edit: AttachmentEdit<Item>, changeId: PhotoChange.ID)?
+    /// 답을 받지 못한 채 저장으로 넘어간 지우기. 다시 지울 때 같은 id로 보내야 되돌릴 수 있다.
+    private var unansweredRemoval: (edit: AttachmentEdit<Item>, changeId: PhotoChange.ID)?
     /// 시트가 내려가는 동안에도 버튼이 눌린다. 또 저장하면 같은 글이 두 개 생긴다.
     private var isDone = false
-    private let initial: Draft
+    /// 저장돼 있는 글. 대상이 없어졌으면 빈 글이다.
+    private var initial: Draft
     private let photoId: Photo.ID
     private let knownIds: Set<Item.ID>
 
@@ -94,21 +97,21 @@ final class AttachmentForm<Draft: AttachmentDraft> {
         switch edit {
         case .add(_, let sent):
             // 서버는 새로 생긴 것의 id를 따로 알려주지 않는다.
-            itemId = try await send(edit, with: store).last { !knownIds.contains($0.id) && $0.isMade(from: sent) }?.id
+            let made = try await send(edit, with: store).filter { !knownIds.contains($0.id) && $0.isMade(from: sent) }
+            // 다른 기기가 더한 것과 구별되지 않으면 새로 더한다. 남은 것은 지울 수 있지만 덮어쓴 것은 찾을 수 없다.
+            itemId = made.count == 1 ? made[0].id : nil
         case .update:
             _ = try await send(edit, with: store)
         case .remove:
             // 다시 보내면 마음을 바꿔 남기려는 글을 지운다. 이미 지워졌으면 저장할 때 알게 된다.
+            unansweredRemoval = unanswered
             unanswered = nil
         }
     }
 
     private func send(_ edit: AttachmentEdit<Item>, with store: Store) async throws -> [Item] {
-        let changeId = if let unanswered, unanswered.edit == edit {
-            unanswered.changeId
-        } else {
-            UUID().uuidString.lowercased()
-        }
+        let sent = [unanswered, unansweredRemoval].compactMap(\.self).first { $0.edit == edit }
+        let changeId = sent?.changeId ?? UUID().uuidString.lowercased()
         unanswered = (edit, changeId)
         do {
             let items = try await store(edit, changeId)
@@ -134,6 +137,7 @@ final class AttachmentForm<Draft: AttachmentDraft> {
             errorMessage = "완전히 지우는 중인 사진이라 \(name)를 바꿀 수 없어요"
         } catch PhotoRepositoryError.memoNotFound, PhotoRepositoryError.linkNotFound {
             itemId = nil
+            initial = Draft(nil)
             errorMessage = "다른 곳에서 지운 \(name)예요. 다시 저장하면 새 \(name)로 남아요"
         } catch {
             errorMessage = (error as? PhotoRepositoryError).flatMap { Draft.message(for: $0) } ?? failure
@@ -180,7 +184,8 @@ struct LinkDraft: AttachmentDraft {
     private var trimmedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedLabel: String { label.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    var isEmpty: Bool { trimmedAddress.isEmpty }
+    /// 라벨만 써도 쓰던 글이다. 저장을 누르면 주소가 필요하다고 알린다.
+    var isEmpty: Bool { trimmedAddress.isEmpty && trimmedLabel.isEmpty }
 
     var content: LinkContent {
         // 라벨만 고칠 때는 저장돼 있던 앱 이름을 그대로 둔다.

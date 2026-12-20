@@ -34,11 +34,14 @@ extension URL {
     /// `https://bank.example@evil.example`처럼 아이디가 든 주소는 보이는 것과 다른 곳을 연다.
     init?(webAddress: String) {
         guard webAddress.utf16.count <= PhotoLink.maxAddressLength,
-              let url = URL(string: webAddress),
-              ["http", "https"].contains(url.scheme?.lowercased()),
-              url.host()?.isEmpty == false, url.user() == nil, url.password() == nil
+              let url = URL(string: webAddress), url.isWebAddress
         else { return nil }
         self = url
+    }
+
+    /// 길이는 보지 않는다. 저장된 주소는 서버가 한글을 바꿔 보낼 수 있는 길이보다 길 수 있다.
+    var isWebAddress: Bool {
+        ["http", "https"].contains(scheme?.lowercased()) && host()?.isEmpty == false && user() == nil && password() == nil
     }
 
     /// 주소로 알아본 내 앱의 이름. 앱이 정해서 보내고 서버는 짐작하지 않는다.
