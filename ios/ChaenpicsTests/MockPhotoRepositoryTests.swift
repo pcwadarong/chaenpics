@@ -204,6 +204,24 @@ struct MockPhotoRepositoryTests {
         #expect(image.height == 1200)
     }
 
+    @Test("지우는 중인 사진이 섞였을 때, 나머지 사진도 바꾸거나 되돌리지 않고 그 사진을 알려야 한다")
+    func purgingPhotoStopsEditAndUndo() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let edits = ["photo-01": PhotoEdits(favorite: true), "photo-02": PhotoEdits(favorite: true)]
+        let change = try await repository.editPhotos(edits, confirmedCount: 2)
+        await repository.startPurging(["photo-02"])
+        let before = try await repository.allPhotos()
+
+        await #expect(throws: PhotoRepositoryError.photoPurging(["photo-02"])) {
+            try await repository.editPhotos(edits.mapValues { _ in PhotoEdits(favorite: false) }, confirmedCount: 2)
+        }
+        // 서버는 되돌릴 때 장 수보다 지우는 중인지를 먼저 본다.
+        await #expect(throws: PhotoRepositoryError.photoPurging(["photo-02"])) {
+            try await repository.undoChange(id: change.id, confirmedCount: nil)
+        }
+        #expect(try await repository.allPhotos() == before)
+    }
+
     private func isSolid(_ image: CGImage) throws -> Bool {
         var pixels = [UInt32](repeating: 0, count: image.width * image.height)
         try pixels.withUnsafeMutableBytes { buffer in
@@ -219,5 +237,67 @@ struct MockPhotoRepositoryTests {
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }
         return pixels[0] != 0 && pixels.allSatisfy { $0 == pixels[0] }
+    }
+
+    @Test("두 장 이상을 바꿀 때, 확인한 장 수가 다르면 아무것도 바꾸지 않고 실제 장 수를 알려야 한다", arguments: [nil, 1, 3])
+    func multipleEditsNeedConfirmation(confirmedCount: Int?) async throws {
+        let before = try await repository.allPhotos()
+        let edits = ["photo-01": PhotoEdits(favorite: true), "photo-02": PhotoEdits(favorite: true)]
+
+        await #expect(throws: PhotoRepositoryError.confirmationRequired(targetCount: 2)) {
+            try await repository.editPhotos(edits, confirmedCount: confirmedCount)
+        }
+        #expect(try await repository.allPhotos() == before)
+        #expect(try await repository.editPhotos(edits, confirmedCount: 2).photos.count == 2)
+    }
+
+    @Test("없는 사진이 섞였을 때, 나머지 사진도 바꾸지 않아야 한다")
+    func missingPhotoStopsEdit() async throws {
+        let before = try await repository.allPhotos()
+
+        await #expect(throws: PhotoRepositoryError.photoNotFound("photo-none")) {
+            try await repository.editPhotos(
+                ["photo-01": PhotoEdits(favorite: true), "photo-none": PhotoEdits(favorite: true)], confirmedCount: 2
+            )
+        }
+        #expect(try await repository.allPhotos() == before)
+    }
+
+    @Test("여러 장을 바꾼 것을 되돌렸을 때, 바꾸기 전의 서로 다른 값으로 한 번에 돌아가고 두 번은 되돌릴 수 없어야 한다")
+    func undoRestoresEveryPhoto() async throws {
+        let before = try await repository.allPhotos()
+        // photo-40은 이미 바꾼 날짜가 있고 photo-01은 없다.
+        let edits = ["photo-01": PhotoEdits(takenAtOverride: .set(.now)), "photo-40": PhotoEdits(takenAtOverride: .clear)]
+        let change = try await repository.editPhotos(edits, confirmedCount: 2)
+        #expect(try await repository.allPhotos() != before)
+        // 다른 값만 바꾼 것은 되돌리기를 막지 않고, 되돌려도 남는다.
+        _ = try await repository.editPhotos(["photo-01": PhotoEdits(favorite: true)], confirmedCount: nil)
+
+        await #expect(throws: PhotoRepositoryError.confirmationRequired(targetCount: 2)) {
+            try await repository.undoChange(id: change.id, confirmedCount: nil)
+        }
+        _ = try await repository.undoChange(id: change.id, confirmedCount: 2)
+        var expected = before
+        expected[0].favorite = true
+        #expect(try await repository.allPhotos() == expected)
+        await #expect(throws: PhotoRepositoryError.alreadyUndone) {
+            try await repository.undoChange(id: change.id, confirmedCount: 2)
+        }
+    }
+
+    @Test("되돌리려는 사진 중 같은 값을 나중에 또 바꾼 사진이 있을 때, 아무것도 되돌리지 않고 그 사진을 알려야 한다")
+    func undoStopsWhenChangedLater() async throws {
+        let edits = ["photo-01": PhotoEdits(favorite: true), "photo-02": PhotoEdits(favorite: true)]
+        let change = try await repository.editPhotos(edits, confirmedCount: 2)
+        _ = try await repository.editPhotos(["photo-02": PhotoEdits(favorite: false)], confirmedCount: nil)
+
+        // 장 수 확인보다 먼저 알린다.
+        await #expect(throws: PhotoRepositoryError.changedLater(["photo-02"])) {
+            try await repository.undoChange(id: change.id, confirmedCount: nil)
+        }
+        #expect(try await repository.photo(id: "photo-01").favorite)
+        await #expect(throws: PhotoRepositoryError.changeNotFound("change-none")) {
+            try await repository.undoChange(id: "change-none", confirmedCount: nil)
+        }
     }
 }

@@ -15,6 +15,9 @@ struct SheetScaffold<Content: View>: View {
                     Text(title)
                         .font(Theme.Fonts.sheetTitle)
                         .foregroundStyle(Theme.Colors.ink)
+                        // 좁은 폰에서 글자를 가장 크게 해도 제목은 한 줄로 둔다.
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button {

@@ -4,9 +4,9 @@ struct FolderHomeModel {
     let loader: Loader<FolderHome>
     private let repository: any PhotoRepository
 
-    init(repository: any PhotoRepository) {
+    init(repository: any PhotoRepository, editor: PhotoEditor) {
         self.repository = repository
-        loader = Loader { try await Self.fetchHome(from: repository) }
+        loader = Loader(editor: editor) { try await Self.fetchHome(from: repository) }
     }
 
     func createFolder(name: String) async throws {

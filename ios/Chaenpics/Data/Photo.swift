@@ -26,13 +26,13 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     let height: Int
     let durationMs: Int?
     let kind: Kind
-    let favorite: Bool
+    var favorite: Bool
     let filmStock: String?
     /// "07"처럼 앞의 0까지 보여주는 이름이라 숫자가 아니다.
     let rollNo: String?
 
     let takenAtOriginal: Date
-    let takenAtOverride: Date?
+    var takenAtOverride: Date?
     /// 찍은 곳의 UTC 기준 시차(분). 날짜는 `localDay(of:)`로 계산한다.
     let tzOffset: Int
     let lat: Double?
@@ -70,6 +70,18 @@ extension Photo {
     /// 동영상과 화면 녹화의 길이.
     var duration: Duration? { durationMs.map { .milliseconds($0) } }
 
+    /// 찍은 곳의 달력과 시계를 GMT로 옮긴 시각. 날짜 선택기를 GMT로 두면 어느 나라에서 열어도 찍은 곳의 날짜가 보인다.
+    var localClock: Date { takenAt.addingTimeInterval(TimeInterval(tzOffset * 60)) }
+
+    /// 시각은 지금 보이는 값 그대로 두고 날짜만 옮긴다. `day`는 `localClock`처럼 GMT로 읽는다.
+    /// 파일에 찍힌 시각과 같아지면 바꾼 값을 남기지 않는다.
+    func takenAtMoved(to day: Date) -> PhotoEdits.Override<Date> {
+        let secondsPerDay: TimeInterval = 86_400
+        let dayCount = { (date: Date) in (date.timeIntervalSince1970 / secondsPerDay).rounded(.down) }
+        let moved = takenAt.addingTimeInterval((dayCount(day) - dayCount(localClock)) * secondsPerDay)
+        return moved == takenAtOriginal ? .clear : .set(moved)
+    }
+
     /// 찍은 곳 기준의 날짜. "2026-10-02" 형식이라 날짜 메모의 `targetId`와 바로 비교된다.
     /// 기기 시간대로 계산하면 다른 나라에서 열었을 때 찍은 날이 바뀐다.
     func localDay(of date: Date) -> String {
@@ -79,7 +91,7 @@ extension Photo {
 
     /// "2026.10.02 · 애월"처럼 사진 옆에 붙는 글. 장소 이름이 없으면 날짜만 나온다.
     var dayAndPlace: String {
-        [localDay(of: takenAt).replacing("-", with: "."), placeName].compactMap(\.self).joined(separator: " · ")
+        [DayText.dotted(localDay(of: takenAt)), placeName].compactMap(\.self).joined(separator: " · ")
     }
 
     /// VoiceOver가 사진 칸에서 읽는 글.

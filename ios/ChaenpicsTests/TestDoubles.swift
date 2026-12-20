@@ -38,20 +38,29 @@ actor Counter {
     }
 }
 
-/// 폴더 목록을 몇 번째로 읽는지에 따라 늦게 돌려주거나 실패한다.
+/// 폴더 목록을 몇 번째로 읽는지, 사진을 몇 번째로 바꾸는지에 따라 늦게 끝나거나 실패한다.
 /// 늦게 돌려주는 값은 부른 순간의 것이라, 그 뒤에 만든 폴더가 들어 있지 않다.
 struct ScriptedRepository: PhotoRepository {
     enum Step {
-        case normal, wait, fail
+        case normal, wait, fail, waitThenFail
     }
 
     let base: MockPhotoRepository
     let gate = Gate()
     let reads = Counter()
+    let photoReads = Counter()
+    let editGate = Gate()
+    let editCalls = Counter()
     private let step: @Sendable (_ read: Int) -> Step
+    private let editStep: @Sendable (_ edit: Int) -> Step
 
-    init(base: MockPhotoRepository, step: @escaping @Sendable (_ read: Int) -> Step) {
+    init(
+        base: MockPhotoRepository,
+        step: @escaping @Sendable (_ read: Int) -> Step = { _ in .normal },
+        editStep: @escaping @Sendable (_ edit: Int) -> Step = { _ in .normal }
+    ) {
         self.base = base
+        self.editStep = editStep
         self.step = step
     }
 
@@ -61,6 +70,9 @@ struct ScriptedRepository: PhotoRepository {
         case .normal: break
         case .wait: _ = await gate.enter()
         case .fail: throw URLError(.notConnectedToInternet)
+        case .waitThenFail:
+            _ = await gate.enter()
+            throw URLError(.timedOut)
         }
         return folders
     }
@@ -69,14 +81,32 @@ struct ScriptedRepository: PhotoRepository {
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder {
         try await base.createFolder(name: name, parentId: parentId)
     }
-    func allPhotos() async throws -> [Photo] { try await base.allPhotos() }
+    func allPhotos() async throws -> [Photo] {
+        _ = await photoReads.next()
+        return try await base.allPhotos()
+    }
     func photos(in folderId: Folder.ID) async throws -> [Photo] { try await base.photos(in: folderId) }
     func photo(id: Photo.ID) async throws -> Photo { try await base.photo(id: id) }
     func memos() async throws -> [Memo] { try await base.memos() }
     func tags() async throws -> [Chaenpics.Tag] { try await base.tags() }
     func photoTags() async throws -> [PhotoTag] { try await base.photoTags() }
+    func links() async throws -> [PhotoLink] { try await base.links() }
     func similarGroups() async throws -> [SimilarGroup] { try await base.similarGroups() }
     func similarMembers() async throws -> [SimilarMember] { try await base.similarMembers() }
+    func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?) async throws -> PhotoChange {
+        switch editStep(await editCalls.next()) {
+        case .normal: break
+        case .wait: _ = await editGate.enter()
+        case .fail: throw URLError(.notConnectedToInternet)
+        case .waitThenFail:
+            _ = await editGate.enter()
+            throw URLError(.timedOut)
+        }
+        return try await base.editPhotos(edits, confirmedCount: confirmedCount)
+    }
+    func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
+        try await base.undoChange(id: id, confirmedCount: confirmedCount)
+    }
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage {
         try await base.thumbnail(for: photoId, size: size)
     }

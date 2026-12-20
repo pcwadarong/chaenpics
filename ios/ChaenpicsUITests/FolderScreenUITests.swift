@@ -83,9 +83,8 @@ final class FolderScreenUITests: XCTestCase {
         capture("stack-expanded")
 
         app.buttons["사진, 2026.10.03 · 서귀포, 즐겨찾기"].tap()
-        XCTAssertTrue(app.staticTexts["사진 정보"].waitForExistence(timeout: 5))
-        capture("photo-info")
-        app.buttons["2일차 폴더로 돌아가기"].tap()
+        XCTAssertTrue(app.staticTexts["정보"].waitForExistence(timeout: 5))
+        app.buttons["2일차 화면으로 돌아가기"].tap()
         XCTAssertTrue(app.buttons["묶음 접기"].waitForExistence(timeout: 5))
         app.buttons["묶음 접기"].tap()
         XCTAssertTrue(stack.waitForExistence(timeout: 5))

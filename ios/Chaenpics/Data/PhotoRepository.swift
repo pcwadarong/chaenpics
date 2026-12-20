@@ -1,6 +1,6 @@
 import UIKit
 
-/// 화면이 사진 데이터를 읽는 유일한 통로. 목데이터인지 서버인지 화면은 모른다.
+/// 화면이 사진 데이터를 읽고 바꾸는 유일한 통로. 목데이터인지 서버인지 화면은 모른다.
 /// 정렬은 화면마다 달라서 목록의 순서는 약속하지 않는다.
 protocol PhotoRepository: Sendable {
     func folders() async throws -> [Folder]
@@ -22,9 +22,18 @@ protocol PhotoRepository: Sendable {
     func tags() async throws -> [Tag]
     /// 모든 사진에 붙은 태그. 휴지통에 있는 사진의 태그도 들어 있다.
     func photoTags() async throws -> [PhotoTag]
+    /// 모든 사진에 붙인 링크. 휴지통에 있는 사진의 링크도 들어 있다.
+    func links() async throws -> [PhotoLink]
     /// 비슷한 사진 묶음. 한 칸으로 겹쳐 보이지 않게 푼 묶음(`stacked`가 false)도 들어 있다.
     func similarGroups() async throws -> [SimilarGroup]
     func similarMembers() async throws -> [SimilarMember]
+    /// 사진마다 다른 값으로 한 번에 바꾸고, 되돌릴 수 있게 기록한다. 하나라도 없는 사진이면 아무것도 바꾸지 않는다.
+    /// 두 장 이상이면 사용자가 확인한 장 수가 실제 장 수와 같아야 하고, 다르면 `confirmationRequired`를 던진다.
+    /// 지우는 중인 사진이 섞여 있으면 `photoPurging`을 던진다.
+    func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?) async throws -> PhotoChange
+    /// `editPhotos`로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
+    /// `changedLater`를 던진다. `changedLater`, `photoPurging`, 장 수의 순서로 확인한다.
+    func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
 }
 
@@ -46,4 +55,10 @@ enum PhotoRepositoryError: Error, Equatable {
     case folderNameTaken
     case folderNameEmpty
     case photoNotFound(Photo.ID)
+    case confirmationRequired(targetCount: Int)
+    case changeNotFound(PhotoChange.ID)
+    case alreadyUndone
+    case changedLater([Photo.ID])
+    /// 휴지통에서 완전히 지우는 중인 사진. 다시 시도해도 바꿀 수 없다.
+    case photoPurging([Photo.ID])
 }

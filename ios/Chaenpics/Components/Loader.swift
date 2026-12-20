@@ -15,10 +15,25 @@ final class Loader<Value: Sendable> {
 
     private let fetch: @Sendable () async throws -> Value
     private var latestRun = 0
+    private let editor: PhotoEditor?
+    private let applyEdits: (inout Value, [SavedEdit]) -> Void
+    /// 보이는 값에 반영한 수정의 개수.
+    private(set) var appliedEditCount = 0
 
     init(_ fetch: @escaping @Sendable () async throws -> Value) {
         self.fetch = fetch
+        editor = nil
+        applyEdits = { _, _ in }
     }
+
+    /// 다른 화면에서 저장한 수정까지 반영한다. 다시 읽기가 늦거나 실패해도 바꾼 사진이 예전 값으로 보이지 않는다.
+    init(editor: PhotoEditor, _ fetch: @escaping @Sendable () async throws -> Value) where Value: PhotoEditable {
+        self.fetch = fetch
+        self.editor = editor
+        applyEdits = { $0.apply($1) }
+    }
+
+    var savedEditCount: Int { editor?.savedEdits.count ?? 0 }
 
     var value: Value? {
         guard case .loaded(let value) = state else { return nil }
@@ -29,6 +44,7 @@ final class Loader<Value: Sendable> {
     func load() async {
         latestRun += 1
         let run = latestRun
+        let editCountAtStart = savedEditCount
         isLoading = true
         defer {
             if run == latestRun { isLoading = false }
@@ -36,7 +52,11 @@ final class Loader<Value: Sendable> {
 
         do {
             let value = try await fetch()
-            if run == latestRun { state = .loaded(value) }
+            guard run == latestRun else { return }
+            state = .loaded(value)
+            // 읽는 동안 저장한 수정은 이 값에 없을 수 있다. 이미 들어 있어도 같은 값을 다시 쓸 뿐이다.
+            appliedEditCount = editCountAtStart
+            applySavedEdits()
         } catch {
             // 화면을 떠나며 취소된 읽기는 실패가 아니다. 에러 종류로 가르면, 화면에 있는데 요청만 끊겼을 때
             // 불러오는 중에서 멈춘다.
@@ -49,6 +69,13 @@ final class Loader<Value: Sendable> {
     func retry() async {
         guard !isLoading else { return }
         await load()
+    }
+
+    func applySavedEdits() {
+        guard var value, let editor, appliedEditCount < editor.savedEdits.count else { return }
+        applyEdits(&value, Array(editor.savedEdits[appliedEditCount...]))
+        appliedEditCount = editor.savedEdits.count
+        state = .loaded(value)
     }
 
     /// 다시 읽기 전에 보이는 값을 먼저 바꾼다. 앞서 시작한 읽기는 이 변경을 모르므로 버린다.

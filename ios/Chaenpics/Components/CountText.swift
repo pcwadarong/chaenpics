@@ -38,9 +38,12 @@ extension Duration {
 
 /// 화면에 보이는 날짜.
 enum DayText {
+    /// `Photo.localDay(of:)`의 "2026-10-03"을 "2026.10.03"으로 바꾼다.
+    static func dotted(_ day: String) -> String { day.replacing("-", with: ".") }
+
     /// `Photo.localDay(of:)`의 "2026-10-03"을 "2026.10.03 토"로 바꾼다. 날짜만 있는 글이라 GMT로 읽고 쓴다.
     static func withWeekday(_ day: String) -> String {
-        let dotted = day.replacing("-", with: ".")
+        let dotted = dotted(day)
         guard let date = try? Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day().parse(day) else { return dotted }
         let weekday = Date.FormatStyle(locale: .korean, calendar: Calendar(identifier: .gregorian), timeZone: .gmt)
             .weekday(.abbreviated)

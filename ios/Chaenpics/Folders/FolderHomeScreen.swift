@@ -3,7 +3,8 @@ import SwiftUI
 enum FolderRoute: Hashable {
     /// `parents`는 맨 위 폴더부터 바로 위 폴더까지다.
     case folder(Folder, parents: [Folder] = [])
-    case photo(Photo.ID, parents: [Folder])
+    /// `in`은 들어온 화면에 보이던 사진과 순서, `from`은 그 화면의 이름이다.
+    case photo(Photo.ID, in: [Photo.ID], from: String)
     case memos, favorites
     case days, search, importPhotos
 }
@@ -12,15 +13,38 @@ struct FolderHomeScreen: View {
     let repository: any PhotoRepository
 
     @State private var path: [FolderRoute] = []
+    @State private var editor: PhotoEditor
+
+    init(repository: any PhotoRepository) {
+        self.repository = repository
+        _editor = State(initialValue: PhotoEditor(repository: repository))
+    }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            FolderHomeContent(repository: repository)
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(for: FolderRoute.self) { route in
-                    destination(for: route)
-                        .toolbar(.hidden, for: .navigationBar)
-                }
+        VStack(spacing: 0) {
+            NavigationStack(path: $path) {
+                FolderHomeContent(repository: repository, editor: editor)
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationDestination(for: FolderRoute.self) { route in
+                        destination(for: route)
+                            .toolbar(.hidden, for: .navigationBar)
+                    }
+            }
+            // 저장이 실패하기 전에 사진 정보를 떠났을 수 있어 어느 화면에서든 보이게 한다.
+            if !editor.failedFavoriteIds.isEmpty {
+                FavoriteNotice(
+                    message: "즐겨찾기 \(editor.failedFavoriteIds.count.photoCountText)을 저장하지 못했어요",
+                    buttonTitle: "다시 저장",
+                    action: editor.retryFavorites
+                )
+            }
+            if !editor.purgingFavoriteIds.isEmpty {
+                FavoriteNotice(
+                    message: "완전히 지우는 중인 사진이라 즐겨찾기를 바꿀 수 없어요",
+                    buttonTitle: "닫기",
+                    action: editor.dismissPurgingNotice
+                )
+            }
         }
         .environment(\.returnToDepth) { depth in
             path.removeLast(max(path.count - depth, 0))
@@ -30,16 +54,40 @@ struct FolderHomeScreen: View {
     @ViewBuilder
     private func destination(for route: FolderRoute) -> some View {
         switch route {
-        case .memos: MemosScreen(repository: repository)
-        case .favorites: FavoritesScreen(repository: repository)
+        case .memos: MemosScreen(repository: repository, editor: editor) { path.append($0) }
+        case .favorites: FavoritesScreen(repository: repository, editor: editor) { path.append($0) }
         case .folder(let folder, let parents):
-            FolderScreen(folder: folder, parents: parents, repository: repository) { path.append($0) }
-        // 아래는 다른 이슈에서 만든다. 사진 정보 #5, 날짜별 #10, 검색 #11, 가져오기 #15.
-        case .photo(_, let parents): UpcomingScreen(title: "사진 정보", parents: parents.map(\.name))
+            FolderScreen(folder: folder, parents: parents, repository: repository, editor: editor) { path.append($0) }
+        case .photo(let id, let photoIds, let origin):
+            PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
+        // 아래는 다른 이슈에서 만든다. 날짜별 #10, 검색 #11, 가져오기 #15.
         case .days: UpcomingScreen(title: "날짜별")
         case .search: UpcomingScreen(title: "검색")
         case .importPhotos: UpcomingScreen(title: "가져오기")
         }
+    }
+}
+
+/// 즐겨찾기를 저장하지 못한 이유와 할 수 있는 일.
+private struct FavoriteNotice: View {
+    let message: String
+    let buttonTitle: String
+    let action: () -> Void
+
+    var body: some View {
+        AdaptiveStack(spacing: 12) {
+            Text(message)
+                .font(Theme.Fonts.label)
+                .foregroundStyle(Theme.Colors.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(buttonTitle, action: action)
+                .buttonStyle(OutlineButtonStyle(height: 36))
+        }
+        .padding(.horizontal, Theme.Spacing.screenMargin)
+        .padding(.vertical, 8)
+        .background(Theme.Colors.white)
+        .overlay(alignment: .top) { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
+        .onAppear { AccessibilityNotification.Announcement(message).post() }
     }
 }
 
@@ -51,9 +99,9 @@ private struct FolderHomeContent: View {
     @State private var sort = FolderSort.recent
     @State private var isCreatingFolder = false
 
-    init(repository: any PhotoRepository) {
+    init(repository: any PhotoRepository, editor: PhotoEditor) {
         self.repository = repository
-        _model = State(initialValue: FolderHomeModel(repository: repository))
+        _model = State(initialValue: FolderHomeModel(repository: repository, editor: editor))
     }
 
     var body: some View {

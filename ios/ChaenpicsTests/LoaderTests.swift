@@ -47,7 +47,7 @@ struct LoaderTests {
     )
     func createdFolderAppearsBeforeSlowRead() async throws {
         let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load())) { $0 == 1 ? .normal : .wait }
-        let model = FolderHomeModel(repository: repository)
+        let model = FolderHomeModel(repository: repository, editor: PhotoEditor(repository: repository))
         await model.loader.load()
         let staleRead = Task { await model.loader.load() }
         await repository.gate.waitForCalls(1)
@@ -71,7 +71,7 @@ struct LoaderTests {
     @Test("만든 뒤 다시 읽기만 실패했을 때, 만든 폴더는 목록에 있어야 한다", .timeLimit(.minutes(1)))
     func createdFolderSurvivesFailedRead() async throws {
         let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load())) { $0 == 1 ? .normal : .fail }
-        let model = FolderHomeModel(repository: repository)
+        let model = FolderHomeModel(repository: repository, editor: PhotoEditor(repository: repository))
         await model.loader.load()
 
         try await model.createFolder(name: "새 폴더")
@@ -83,7 +83,7 @@ struct LoaderTests {
     @Test("이미 있는 이름이었을 때, 에러를 알리면서 홈도 다시 읽어야 한다")
     func duplicateNameReloadsHome() async throws {
         let repository = MockPhotoRepository(library: try .load())
-        let model = FolderHomeModel(repository: repository)
+        let model = FolderHomeModel(repository: repository, editor: PhotoEditor(repository: repository))
         await model.loader.load()
         // 홈이 모르는 사이에 만들어진 폴더.
         _ = try await repository.createFolder(name: "전시", parentId: nil)
