@@ -30,6 +30,9 @@ struct LoadableView<Value: Sendable, Content: View>: View {
                 content(value)
             }
         }
+        // 돌아오는 화면이 예전 값으로 한 번 그려지지 않게, 다시 읽기를 기다리지 않고 반영한다.
+        .onAppear { loader.applySavedEdits() }
+        .onChange(of: loader.savedEditCount) { loader.applySavedEdits() }
         .task { await loader.load() }
     }
 }

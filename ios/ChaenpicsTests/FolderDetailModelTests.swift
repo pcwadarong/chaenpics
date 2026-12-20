@@ -11,7 +11,7 @@ struct FolderDetailModelTests {
     func createdSubfolderAppearsBeforeSlowRead() async throws {
         let base = MockPhotoRepository(library: try .load())
         let repository = ScriptedRepository(base: base) { $0 == 1 ? .normal : .wait }
-        let model = FolderDetailModel(folderId: "folder-jeju", repository: repository)
+        let model = FolderDetailModel(folderId: "folder-jeju", repository: repository, editor: PhotoEditor(repository: repository))
         await model.loader.load()
         let staleRead = Task { await model.loader.load() }
         await repository.gate.waitForCalls(1)
@@ -35,7 +35,7 @@ struct FolderDetailModelTests {
     @Test("만든 뒤 다시 읽기만 실패했을 때, 실패 화면으로 바뀌지 않고 만든 폴더와 사진이 보여야 한다", .timeLimit(.minutes(1)))
     func createdSubfolderSurvivesFailedRead() async throws {
         let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load())) { $0 == 1 ? .normal : .fail }
-        let model = FolderDetailModel(folderId: "folder-jeju", repository: repository)
+        let model = FolderDetailModel(folderId: "folder-jeju", repository: repository, editor: PhotoEditor(repository: repository))
         await model.loader.load()
 
         try await model.createSubfolder(name: "3일차")
@@ -48,7 +48,7 @@ struct FolderDetailModelTests {
     @Test("화면을 떠나며 읽기가 취소되었을 때, 보이던 폴더가 실패 화면으로 바뀌지 않아야 한다", .timeLimit(.minutes(1)))
     func cancelledReadKeepsDetail() async throws {
         let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load())) { $0 == 1 ? .normal : .wait }
-        let model = FolderDetailModel(folderId: "folder-jeju", repository: repository)
+        let model = FolderDetailModel(folderId: "folder-jeju", repository: repository, editor: PhotoEditor(repository: repository))
         await model.loader.load()
         let reading = Task { await model.loader.load() }
         await repository.gate.waitForCalls(1)
@@ -62,7 +62,7 @@ struct FolderDetailModelTests {
     @Test("같은 위치에 이미 있는 이름이었을 때만, 만들지 않고 알리면서 다시 읽어야 한다")
     func duplicateNameReloads() async throws {
         let repository = MockPhotoRepository(library: try .load())
-        let model = FolderDetailModel(folderId: "folder-jeju", repository: repository)
+        let model = FolderDetailModel(folderId: "folder-jeju", repository: repository, editor: PhotoEditor(repository: repository))
         await model.loader.load()
         // 화면이 모르는 사이에 만들어진 폴더.
         _ = try await repository.createFolder(name: "3일차", parentId: "folder-jeju")

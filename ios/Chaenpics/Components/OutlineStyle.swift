@@ -4,9 +4,21 @@ extension View {
     /// 흰 바탕에 잉크 외곽선. 카드, 버튼, 입력창이 같이 쓴다. 시안처럼 선 두께만큼 안쪽 내용이 밀린다.
     func outlined(fill: Color = Theme.Colors.white) -> some View {
         padding(Theme.Shape.outline)
-            .background(fill)
+            // 상태 막대에 닿은 버튼의 바탕이 상태 막대까지 번지지 않게 한다.
+            .background(fill, ignoresSafeAreaEdges: [])
             .overlay {
                 Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline)
+            }
+    }
+
+    /// 아직 없는 것을 새로 만드는 버튼의 점선 테두리.
+    func dashedOutline() -> some View {
+        padding(Theme.Shape.outline)
+            .overlay {
+                Rectangle().strokeBorder(
+                    Theme.Colors.ink,
+                    style: StrokeStyle(lineWidth: Theme.Shape.outline, dash: [4.5, 3])
+                )
             }
     }
 }
@@ -16,6 +28,8 @@ struct OutlineButtonStyle: ButtonStyle {
         case normal, primary
         /// 고른 칩.
         case selected
+        /// 새로 만드는 버튼.
+        case dashed
     }
 
     enum Typeface {
@@ -43,12 +57,11 @@ struct OutlineButtonStyle: ButtonStyle {
     private func box(_ label: some View) -> some View {
         switch prominence {
         case .normal, .selected:
-            let innerHeight = height - Theme.Shape.outline * 2
-            text(label)
-                .foregroundStyle(Theme.Colors.ink)
-                .padding(.horizontal, horizontalPadding)
-                .frame(minWidth: innerHeight, minHeight: innerHeight)
+            inkText(label)
                 .outlined(fill: prominence == .selected ? Theme.Colors.accent : Theme.Colors.white)
+        case .dashed:
+            inkText(label)
+                .dashedOutline()
         case .primary:
             text(label)
                 .foregroundStyle(Theme.Colors.white)
@@ -56,6 +69,14 @@ struct OutlineButtonStyle: ButtonStyle {
                 .frame(minWidth: height, minHeight: height)
                 .background(Theme.Colors.ink)
         }
+    }
+
+    private func inkText(_ label: some View) -> some View {
+        let innerHeight = height - Theme.Shape.outline * 2
+        return text(label)
+            .foregroundStyle(Theme.Colors.ink)
+            .padding(.horizontal, horizontalPadding)
+            .frame(minWidth: innerHeight, minHeight: innerHeight)
     }
 
     @ViewBuilder

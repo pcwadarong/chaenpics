@@ -1,9 +1,13 @@
 import Foundation
 
 /// 폴더 홈에 보여줄 값. 저장소에서 읽은 목록으로 한 번에 계산한다.
-struct FolderHome: Sendable {
+struct FolderHome: Sendable, PhotoEditable {
+    private var folders: [Folder]
+    private var photos: [Photo]
+    private let memos: [Memo]
+
     /// 받은 편지함은 아직 폴더에 넣지 않은 사진이 있는 곳이라 폴더 수에 넣지 않는다.
-    private(set) var folderCount: Int
+    let folderCount: Int
     let photoCount: Int
     let totalBytes: Int
     let inbox: Folder
@@ -11,32 +15,43 @@ struct FolderHome: Sendable {
     let memoPhotoCount: Int
     let favoriteCount: Int
     /// 받은 편지함을 뺀 맨 위 폴더.
-    private(set) var cards: [FolderCard]
+    let cards: [FolderCard]
 
     init(folders: [Folder], photos: [Photo], memos: [Memo], inboxId: Folder.ID) throws {
         guard let inbox = folders.first(where: { $0.id == inboxId }) else {
             throw PhotoRepositoryError.folderNotFound(inboxId)
         }
+        self.init(folders: folders, photos: photos, memos: memos, inbox: inbox)
+    }
+
+    private init(folders: [Folder], photos: [Photo], memos: [Memo], inbox: Folder) {
         let tree = FolderTree(folders: folders, photos: photos)
 
+        self.folders = folders
+        self.photos = photos
+        self.memos = memos
         self.inbox = inbox
         folderCount = folders.count - 1
         photoCount = photos.count
         totalBytes = photos.reduce(0) { $0 + $1.bytes }
-        inboxPhotoCount = photos.count { $0.folderId == inboxId }
+        inboxPhotoCount = photos.count { $0.folderId == inbox.id }
         memoPhotoCount = Set(photos.map(\.id)).intersection(memos.photoIds).count
         favoriteCount = photos.count(where: \.favorite)
         cards = tree.children(of: nil)
-            .filter { $0.id != inboxId }
+            .filter { $0.id != inbox.id }
             .map(tree.card)
     }
 
     /// 방금 만들어 아직 사진이 없는 맨 위 폴더를 넣는다.
     mutating func addTopLevelFolder(_ folder: Folder) {
         // 만들기 응답보다 먼저 끝난 읽기에 이미 들어 있을 수 있다.
-        guard !cards.contains(where: { $0.id == folder.id }) else { return }
-        folderCount += 1
-        cards.append(FolderCard(newFolder: folder))
+        guard !folders.contains(where: { $0.id == folder.id }) else { return }
+        self = FolderHome(folders: folders + [folder], photos: photos, memos: memos, inbox: inbox)
+    }
+
+    mutating func apply(_ savedEdits: [SavedEdit]) {
+        photos.apply(savedEdits)
+        self = FolderHome(folders: folders, photos: photos, memos: memos, inbox: inbox)
     }
 }
 
@@ -69,11 +84,6 @@ struct FolderCard: Identifiable, Hashable, Sendable {
             }
             .prefix(Self.coverCount)
             .map(\.id)
-    }
-
-    /// 방금 만들어 아직 사진이 없는 폴더.
-    init(newFolder folder: Folder) {
-        self.init(folder: folder, subfolderCount: 0, updatedAt: folder.updatedAt, photos: [])
     }
 }
 

@@ -1,0 +1,167 @@
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+@testable import Chaenpics
+
+@MainActor
+struct LargeThumbnailsTests {
+    private let photoIds = (1...6).map { "photo-0\($0)" }
+
+    @Test("넘겼을 때, 보이는 사진과 앞뒤만 들고 있고 지나간 사진은 놓아 주어야 한다", .timeLimit(.minutes(1)))
+    func keepsOnlyNearby() async throws {
+        let thumbnails = LargeThumbnails(repository: MockPhotoRepository(library: try .load()))
+
+        thumbnails.show("photo-01", in: photoIds)
+        try await waitUntil { thumbnails.loadedIds == ["photo-01", "photo-02"] }
+        thumbnails.show("photo-02", in: photoIds)
+        try await waitUntil { thumbnails.loadedIds == ["photo-01", "photo-02", "photo-03"] }
+        thumbnails.show("photo-05", in: photoIds)
+        #expect(Set(thumbnails.images.keys) == ["photo-04", "photo-05", "photo-06"])
+        try await waitUntil { thumbnails.loadedIds == ["photo-04", "photo-05", "photo-06"] }
+
+        thumbnails.releaseAll()
+        #expect(thumbnails.images.isEmpty)
+    }
+
+    @Test("읽는 중에 지나갔을 때, 늦게 끝난 사진이 다시 들어오지 않아야 한다", .timeLimit(.minutes(1)))
+    func lateReadIsDropped() async throws {
+        let gate = Gate()
+        let thumbnails = LargeThumbnails { _ in
+            _ = await gate.enter()
+            return UIImage()
+        }
+        thumbnails.show("photo-01", in: photoIds)
+        await gate.waitForCalls(2)
+        thumbnails.show("photo-06", in: photoIds)
+        await gate.waitForCalls(4)
+        for call in 1...4 { await gate.open(call) }
+
+        try await waitUntil { thumbnails.loadedIds.count == 2 }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(Set(thumbnails.images.keys) == ["photo-05", "photo-06"])
+    }
+
+    @Test("한 장을 읽지 못했을 때, 실패로 보이고 다시 읽으면 나와야 한다", .timeLimit(.minutes(1)))
+    func failedImageCanRetry() async throws {
+        let repository = MockPhotoRepository(library: try .load(), trouble: .init(failedLargeThumbnailCount: 1))
+        let thumbnails = LargeThumbnails(repository: repository)
+
+        thumbnails.show("photo-01", in: ["photo-01"])
+        try await waitUntil { if case .failed = thumbnails.images["photo-01"] { true } else { false } }
+        thumbnails.retry("photo-01")
+        try await waitUntil { thumbnails.loadedIds == ["photo-01"] }
+    }
+}
+
+struct PhotoLibraryTests {
+    private let mock: MockLibrary
+    private let library: PhotoLibrary
+
+    init() throws {
+        mock = try .load()
+        library = PhotoLibrary(
+            photos: mock.photos, folders: mock.folders, tags: mock.tags, photoTags: mock.photoTags,
+            memos: mock.memos, links: mock.links
+        )
+    }
+
+    @Test("필름 사진을 열었을 때, 폴더 경로, 사람이 먼저인 태그, 메모, 링크, 같은 롤의 장 수가 나와야 한다")
+    func readsFilmPhoto() throws {
+        let info = try #require(library.info(of: "photo-40"))
+
+        #expect(info.folderPath == ["여행", "2026.10 제주", "1일차"])
+        #expect(info.tags.map(\.name) == ["엄마", "콩이", "카페"])
+        #expect(info.memos.map(\.id) == ["memo-1"])
+        #expect(info.links.map(\.title) == ["롤 #07 기록", "제주 글 2편"])
+        #expect(info.rollPhotoCount == 7)
+        #expect(info.photo.filmText == "Portra 400 · 롤 07")
+    }
+
+    @Test("정보가 거의 없는 사진을 열었을 때, 빈 값으로 나오고 없는 사진은 nil이어야 한다")
+    func readsBarePhoto() throws {
+        let info = try #require(library.info(of: "photo-05"))
+
+        #expect(info.folderPath == ["받은 편지함"])
+        #expect(info.tags.isEmpty && info.memos.isEmpty && info.links.isEmpty)
+        #expect(info.rollPhotoCount == nil)
+        #expect(info.photo.filmText == nil)
+        #expect(info.photo.locationText == nil)
+        #expect(library.info(of: "photo-none") == nil)
+    }
+
+    @Test("이름을 달지 않은 링크와 이름을 찾지 못한 위치는, 주소와 좌표로 보여야 한다")
+    func fallsBackToRawValues() throws {
+        #expect(library.info(of: "photo-21")?.links.map(\.title) == ["cafe.example"])
+        let unnamed = try #require(mock.photos.first { $0.placeName == nil && $0.location != nil })
+        #expect(unnamed.locationText?.wholeMatch(of: /-?\d+\.\d{4}, -?\d+\.\d{4}/) != nil)
+    }
+
+    @Test("아주 긴 EXIF를 나눴을 때, 이어 붙이면 원문과 한 글자도 다르지 않아야 한다", arguments: [0, 1, 999, 1_000, 1_001, 50_000])
+    func chunksKeepText(count: Int) {
+        let text = String(String(repeating: "가{\"a\":1}\n👩‍👩‍👧", count: count / 10 + 1).prefix(count))
+        let chunks = text.chunks(ofCount: 1_000)
+
+        #expect(chunks.joined() == text)
+        #expect(chunks.allSatisfy { $0.count <= 1_000 })
+    }
+}
+
+@MainActor
+struct VisibleCellsTests {
+    private let photos: [Photo]
+    private let cells = VisibleCells()
+
+    init() throws {
+        photos = try MockLibrary.load().photos
+        cells.viewport = .init(gridTop: -150, height: 600)
+    }
+
+    @Test("위쪽에 날짜가 생겼을 때, 온전히 보이던 맨 위의 칸을 보던 높이에 맞춰야 한다")
+    func anchorsTopmostVisibleCell() {
+        cells.frames = [
+            photos[0].id: CGRect(x: 0, y: 30, width: 130, height: 120),
+            photos[1].id: CGRect(x: 0, y: 180, width: 130, height: 120),
+            photos[2].id: CGRect(x: 0, y: 330, width: 130, height: 120),
+        ]
+        let before = [section("b", [0]), section("c", [1]), section("d", [2])]
+        let place = cells.place(from: before, to: [section("a", [3])] + before)
+
+        #expect(place == .init(id: photos[1].id, anchor: UnitPoint(x: 0, y: 30.0 / 480)))
+        #expect(cells.place(from: before, to: before) == nil)
+    }
+
+    @Test("날짜나 줄이 바뀐 칸은, 자리를 맞추는 데 쓰지 않아야 한다")
+    func skipsMovedCells() {
+        for index in 0..<5 {
+            cells.frames[photos[index].id] = CGRect(
+                x: CGFloat(index % 3) * 132, y: 180 + CGFloat(index / 3) * 122, width: 130, height: 120
+            )
+        }
+        // 첫 사진이 다른 날짜로 가면 네 번째 사진은 윗줄로 올라간다.
+        let place = cells.place(from: [section("b", [0, 1, 2, 3, 4])], to: [section("a", [0]), section("b", [1, 2, 3, 4])])
+        #expect(place?.id == photos[1].id)
+        #expect(cells.place(from: [section("b", [0])], to: [section("a", [0])]) == nil)
+    }
+
+    @Test("칸이 사라졌을 때, 스크롤해서 나간 칸만 지우고 다른 화면에 가려진 칸은 남겨야 한다")
+    func removesOnlyScrolledOutCells() {
+        cells.frames = [
+            "above": CGRect(x: 0, y: 20, width: 130, height: 120),
+            "visible": CGRect(x: 0, y: 160, width: 130, height: 120),
+            "below": CGRect(x: 0, y: 760, width: 130, height: 120),
+        ]
+        for id in ["above", "visible", "below"] { cells.removeIfOutside(id) }
+        #expect(Set(cells.frames.keys) == ["visible"])
+    }
+
+    private func section(_ id: String, _ indices: [Int]) -> PhotoGridSection {
+        PhotoGridSection(id: id, cells: indices.map { PhotoGridCell(photo: photos[$0]) })
+    }
+}
+
+private extension LargeThumbnails {
+    var loadedIds: Set<Photo.ID> {
+        Set(images.compactMap { id, image in if case .loaded = image { id } else { nil } })
+    }
+}

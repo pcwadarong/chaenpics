@@ -1,7 +1,18 @@
 import Foundation
 
 /// 폴더 안 화면에 보여줄 값. 날짜와 태그까지 한 번에 계산해 두고, 거르거나 묶음을 펼칠 때는 `grid`만 다시 부른다.
-struct FolderDetail: Sendable {
+struct FolderDetail: Sendable, PhotoEditable {
+    /// 저장소에서 읽은 그대로의 값.
+    private struct Source {
+        var folders: [Folder]
+        var photos: [Photo]
+        let tags: [Tag]
+        let photoTags: [PhotoTag]
+        let similarGroups: [SimilarGroup]
+        let similarMembers: [SimilarMember]
+        let inboxId: Folder.ID
+    }
+
     /// 그리드에 놓을 사진 한 장.
     struct Item: Sendable {
         let photo: Photo
@@ -17,9 +28,9 @@ struct FolderDetail: Sendable {
     /// 받은 편지함은 아직 폴더에 넣지 않은 사진이 있는 곳이라 하위 폴더를 두지 않는다.
     let allowsSubfolders: Bool
     /// 바로 아래 폴더.
-    private(set) var subfolders: [FolderCard]
+    let subfolders: [FolderCard]
     /// 하위 폴더 안의 폴더까지. 폴더 홈의 카드와 같은 수다.
-    private(set) var subfolderCount: Int
+    let subfolderCount: Int
     /// 하위 폴더의 사진까지.
     let photoCount: Int
     let totalBytes: Int
@@ -28,6 +39,7 @@ struct FolderDetail: Sendable {
     /// `items`에 붙은 태그. 사람과 반려동물이 먼저, 같은 종류 안에서는 많이 붙은 태그가 먼저다.
     let tags: [Tag]
     private let coverIdByStack: [SimilarGroup.ID: Photo.ID]
+    private var source: Source
 
     init(
         folderId: Folder.ID,
@@ -42,22 +54,29 @@ struct FolderDetail: Sendable {
         guard let folder = folders.first(where: { $0.id == folderId }) else {
             throw PhotoRepositoryError.folderNotFound(folderId)
         }
-        let tree = FolderTree(folders: folders, photos: photos)
+        self.init(folder: folder, source: Source(
+            folders: folders, photos: photos, tags: tags, photoTags: photoTags,
+            similarGroups: similarGroups, similarMembers: similarMembers, inboxId: inboxId
+        ))
+    }
+
+    private init(folder: Folder, source: Source) {
+        let tree = FolderTree(folders: source.folders, photos: source.photos)
         let allPhotos = tree.allPhotos(in: folder)
-        let tagIdsByPhoto = Dictionary(grouping: photoTags, by: \.photoId).mapValues { Set($0.map(\.tagId)) }
+        let tagIdsByPhoto = Dictionary(grouping: source.photoTags, by: \.photoId).mapValues { Set($0.map(\.tagId)) }
         let coverIdByStack = Dictionary(
-            uniqueKeysWithValues: similarGroups.filter(\.stacked).map { ($0.id, $0.coverPhotoId) }
+            uniqueKeysWithValues: source.similarGroups.filter(\.stacked).map { ($0.id, $0.coverPhotoId) }
         )
         // 사진 한 장이 묶음 두 개에 들어 있어도 한 칸에만 나오게 하나로 정한다.
         let stackIdByPhoto = Dictionary(
-            similarMembers.filter { coverIdByStack[$0.groupId] != nil }.map { ($0.photoId, $0.groupId) },
+            source.similarMembers.filter { coverIdByStack[$0.groupId] != nil }.map { ($0.photoId, $0.groupId) },
             uniquingKeysWith: min
         )
         let items = allPhotos
             .map { photo in
                 Item(
                     photo: photo,
-                    isDirect: photo.folderId == folderId,
+                    isDirect: photo.folderId == folder.id,
                     day: photo.localDay(of: photo.takenAt),
                     tagIds: tagIdsByPhoto[photo.id] ?? [],
                     stackId: stackIdByPhoto[photo.id]
@@ -69,7 +88,8 @@ struct FolderDetail: Sendable {
         for tagId in items.flatMap(\.tagIds) { countByTag[tagId, default: 0] += 1 }
 
         self.folder = folder
-        allowsSubfolders = folder.id != inboxId
+        self.source = source
+        allowsSubfolders = folder.id != source.inboxId
         subfolders = tree.children(of: folder.id)
             .sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
             .map(tree.card)
@@ -77,7 +97,7 @@ struct FolderDetail: Sendable {
         photoCount = allPhotos.count
         totalBytes = allPhotos.reduce(0) { $0 + $1.bytes }
         self.items = items
-        self.tags = tags
+        tags = source.tags
             .compactMap { tag in countByTag[tag.id].map { (tag: tag, count: $0) } }
             .sorted {
                 ($0.tag.kind.chipOrder, $1.count, $0.tag.id) < ($1.tag.kind.chipOrder, $0.count, $1.tag.id)
@@ -89,9 +109,14 @@ struct FolderDetail: Sendable {
     /// 방금 만들어 아직 사진이 없는 하위 폴더를 넣는다.
     mutating func addSubfolder(_ folder: Folder) {
         // 만들기 응답보다 먼저 끝난 읽기에 이미 들어 있을 수 있다.
-        guard !subfolders.contains(where: { $0.id == folder.id }) else { return }
-        subfolderCount += 1
-        subfolders.append(FolderCard(newFolder: folder))
+        guard !source.folders.contains(where: { $0.id == folder.id }) else { return }
+        source.folders.append(folder)
+        self = FolderDetail(folder: self.folder, source: source)
+    }
+
+    mutating func apply(_ savedEdits: [SavedEdit]) {
+        source.photos.apply(savedEdits)
+        self = FolderDetail(folder: folder, source: source)
     }
 }
 
@@ -121,6 +146,9 @@ extension FolderDetail {
         /// 묶음으로 겹친 사진까지 센 장 수.
         let photoCount: Int
         let sections: [PhotoGridSection]
+
+        /// 화면에 보이는 순서. 접은 묶음은 보이는 대표 사진 한 장이다.
+        var photoIds: [Photo.ID] { sections.flatMap(\.cells).map(\.id) }
     }
 
     var directPhotoCount: Int { items.count(where: \.isDirect) }
@@ -192,9 +220,10 @@ extension [Photo] {
     }
 }
 
-private extension Tag.Kind {
-    var isPersonOrPet: Bool { self == .person || self == .pet }
+extension Tag.Kind {
+    fileprivate var isPersonOrPet: Bool { self == .person || self == .pet }
 
+    /// 화면에 태그를 늘어놓는 순서. 사람과 반려동물이 먼저다.
     var chipOrder: Int {
         switch self {
         case .person, .pet: 0

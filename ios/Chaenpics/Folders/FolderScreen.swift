@@ -17,13 +17,14 @@ struct FolderScreen: View {
         folder: Folder,
         parents: [Folder],
         repository: any PhotoRepository,
+        editor: PhotoEditor,
         open: @escaping (FolderRoute) -> Void
     ) {
         self.folder = folder
         self.parents = parents
         self.repository = repository
         self.open = open
-        _model = State(initialValue: FolderDetailModel(folderId: folder.id, repository: repository))
+        _model = State(initialValue: FolderDetailModel(folderId: folder.id, repository: repository, editor: editor))
     }
 
     var body: some View {
@@ -76,12 +77,8 @@ struct FolderScreen: View {
                 // 옆 카드와 높이가 같도록 같은 글을 숨겨 둔다.
                 SubfolderLabel(name: " ", count: " ")
                     .hidden()
-                    .padding(Theme.Shape.outline)
+                    .dashedOutline()
                     .overlay {
-                        Rectangle().strokeBorder(
-                            Theme.Colors.ink,
-                            style: StrokeStyle(lineWidth: Theme.Shape.outline, dash: [4.5, 3])
-                        )
                         Text("+ 폴더")
                             .font(Theme.Fonts.label)
                             .foregroundStyle(Theme.Colors.ink)
@@ -124,8 +121,9 @@ struct FolderScreen: View {
                 PhotoGrid(
                     sections: grid.sections,
                     repository: repository,
+                    editCount: model.loader.appliedEditCount,
                     actions: .init(
-                        open: { open(.photo($0.id, parents: parents + [folder])) },
+                        open: { open(.photo($0.id, in: grid.photoIds, from: detail.folder.name)) },
                         toggleStack: { expandedStackIds.formSymmetricDifference([$0]) }
                     )
                 )

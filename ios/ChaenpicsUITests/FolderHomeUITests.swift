@@ -39,9 +39,8 @@ final class FolderHomeUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["즐겨찾기, 7장"].waitForExistence(timeout: 5))
         app.buttons["즐겨찾기, 7장"].tap()
-        XCTAssertTrue(app.images["필름 사진, 2026.10.02 · 애월, 즐겨찾기"].firstMatch.waitForExistence(timeout: 5))
-        // XCUITest는 VoiceOver에서 숨긴 이미지도 세므로 라벨이 있는 것만 본다.
-        let photos = app.images.matching(NSPredicate(format: "label != ''")).allElementsBoundByIndex
+        XCTAssertTrue(app.buttons["필름 사진, 2026.10.02 · 애월, 즐겨찾기"].firstMatch.waitForExistence(timeout: 5))
+        let photos = app.buttons.matching(NSPredicate(format: "label CONTAINS ', 2026.'")).allElementsBoundByIndex
         XCTAssertEqual(photos.count, 7)
         // 사진이 칸 밖으로 넘치면 VoiceOver 영역이 옆 칸과 겹친다.
         let frames = photos.map(\.frame)

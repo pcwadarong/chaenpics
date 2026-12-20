@@ -5,10 +5,10 @@ struct FolderDetailModel {
     private let folderId: Folder.ID
     private let repository: any PhotoRepository
 
-    init(folderId: Folder.ID, repository: any PhotoRepository) {
+    init(folderId: Folder.ID, repository: any PhotoRepository, editor: PhotoEditor) {
         self.folderId = folderId
         self.repository = repository
-        loader = Loader { try await Self.fetchDetail(of: folderId, from: repository) }
+        loader = Loader(editor: editor) { try await Self.fetchDetail(of: folderId, from: repository) }
     }
 
     func createSubfolder(name: String) async throws {

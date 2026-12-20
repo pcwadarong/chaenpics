@@ -2,26 +2,35 @@ import SwiftUI
 
 struct MemosScreen: View {
     let repository: any PhotoRepository
+    let open: (FolderRoute) -> Void
 
-    @State private var loader: Loader<[PhotoMemo]>
+    @State private var loader: Loader<PhotoMemos>
 
-    init(repository: any PhotoRepository) {
+    init(repository: any PhotoRepository, editor: PhotoEditor, open: @escaping (FolderRoute) -> Void) {
         self.repository = repository
-        _loader = State(initialValue: Loader {
+        self.open = open
+        _loader = State(initialValue: Loader(editor: editor) {
             async let photos = repository.allPhotos()
             async let memos = repository.memos()
-            return try await PhotoMemo.newestFirst(photos: photos, memos: memos)
+            return try await PhotoMemos(list: PhotoMemo.newestFirst(photos: photos, memos: memos))
         })
     }
 
     var body: some View {
-        SubScreen(title: "메모", meta: loader.value.map { Set($0.map(\.photo.id)).count.photoCountText }) {
+        SubScreen(title: "메모", meta: loader.value?.photoIds.count.photoCountText) {
             LoadableView(loader: loader, failureMessage: "메모를 불러오지 못했어요") { photoMemos in
-                if photoMemos.isEmpty {
+                if photoMemos.list.isEmpty {
                     MessageText("메모를 남긴 사진이 없어요")
                 } else {
                     LazyVStack(spacing: 12) {
-                        ForEach(photoMemos) { row($0) }
+                        ForEach(photoMemos.list) { photoMemo in
+                            Button {
+                                open(.photo(photoMemo.photo.id, in: photoMemos.photoIds, from: "메모"))
+                            } label: {
+                                row(photoMemo)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     .padding(.horizontal, Theme.Spacing.screenMargin)
                 }
@@ -42,6 +51,7 @@ struct MemosScreen: View {
                 Text(photoMemo.memo.body)
                     .font(Theme.Fonts.body)
                     .foregroundStyle(Theme.Colors.ink)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(10)
@@ -49,12 +59,28 @@ struct MemosScreen: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .outlined()
-        .accessibilityElement(children: .combine)
+        .contentShape(.rect)
+    }
+}
+
+struct PhotoMemos: Sendable, PhotoEditable {
+    private(set) var list: [PhotoMemo]
+
+    /// 보이는 순서. 메모가 여러 개인 사진은 처음 나온 자리에 한 번만 있다.
+    var photoIds: [Photo.ID] {
+        var seen: Set<Photo.ID> = []
+        return list.map(\.photo.id).filter { seen.insert($0).inserted }
+    }
+
+    mutating func apply(_ savedEdits: [SavedEdit]) {
+        for index in list.indices {
+            for saved in savedEdits where saved.photoId == list[index].photo.id { list[index].photo.apply(saved.edits) }
+        }
     }
 }
 
 struct PhotoMemo: Identifiable, Sendable {
-    let photo: Photo
+    var photo: Photo
     let memo: Memo
 
     var id: Memo.ID { memo.id }

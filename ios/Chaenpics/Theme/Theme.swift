@@ -42,8 +42,12 @@ enum Theme {
         static let caption = Font.caption
         /// 시트 제목 20pt.
         static let sheetTitle = Font.title3.weight(.bold)
+        /// 사진 정보의 제목 17pt.
+        static let infoTitle = Font.body.weight(.bold)
+        /// 버튼 안의 별 16pt.
+        static let symbol = Font.callout
 
-        /// 날짜, 장 수, 용량, EXIF, 필름 정보. 10~13pt 안에서 쓴다.
+        /// 날짜, 장 수, 용량, EXIF, 필름 정보. 10~13pt 안에서 쓰고, 사진 정보의 찍은 날만 18pt다.
         static func meta(_ size: CGFloat = 12) -> Font {
             .custom(FontName.meta, size: size, relativeTo: .caption)
         }
