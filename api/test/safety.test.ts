@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import * as purge from "../src/jobs/purgeTrash.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const PURGE = "api/src/jobs/purgeTrash.ts";
@@ -44,6 +45,18 @@ describe("R2의 파일을 지우는 코드", () => {
 
   it("지울 수 있는 버킷 타입은 purgeTrash.ts와 그 타입을 좁히는 env.ts에만 나와야 한다", () => {
     expect(filesMatching(/\bR2Bucket\b|\bas any\b|@ts-/)).toEqual(["api/src/env.ts", PURGE]);
+  });
+
+  it("purgeTrash.ts는 정해진 두 작업만 내보내고, 그 안의 지우기 함수를 다른 파일에 주지 않아야 한다", () => {
+    // 늘리기 전에 사람에게 확인받는다(AGENTS.md 0-2).
+    expect(Object.keys(purge).sort()).toEqual(["emptyTrash", "purgeTrash"]);
+  });
+
+  it("R2에 직접 쓰는 호출은 없고, 올리는 주소는 덮어쓰기를 막는 storage.ts만 만들어야 한다", () => {
+    expect(filesMatching(/\bput\b|multipart_?upload|(put|copy)_?object/i)).toEqual(["api/src/storage.ts"]);
+    const storage = readFileSync(join(ROOT, "api/src/storage.ts"), "utf8");
+    expect(storage).not.toMatch(/\bput\b|multipart_?upload|(Put|Copy)Object/);
+    expect(storage).toContain('"if-none-match": "*"');
   });
 
   it("버킷 잠금이나 수명 주기를 바꾸는 코드는 어디에도 없어야 한다", () => {
