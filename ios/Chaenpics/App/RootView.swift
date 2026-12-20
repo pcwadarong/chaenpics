@@ -56,7 +56,8 @@ struct RootView: View {
     private func screen(for tab: AppTab) -> some View {
         switch tab {
         case .folders: FolderHomeScreen(repository: repository, editor: editor)
-        case .cleanup, .people: EmptyTabScreen(tab: tab)
+        case .people: PeopleScreen(repository: repository, editor: editor)
+        case .cleanup: EmptyTabScreen(tab: tab)
         }
     }
 }

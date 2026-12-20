@@ -52,6 +52,9 @@ struct TagSheet: View {
         if editor.purgingTagPhotoIds.contains(photoId) {
             ErrorText("완전히 지우는 중인 사진이라 태그를 바꿀 수 없어요")
         }
+        if editor.missingTagPhotoIds.contains(photoId) {
+            ErrorText("고른 태그가 없어져서 저장하지 않았어요")
+        }
     }
 
     @ViewBuilder

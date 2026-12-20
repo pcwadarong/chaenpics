@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// 폴더 홈에서 들어간 화면의 틀. 위에 돌아가는 경로와 제목, 장 수를 둔다.
+/// 탭의 첫 화면에서 들어간 화면의 틀. 위에 돌아가는 경로와 제목, 장 수를 둔다.
 struct SubScreen<Actions: View, Content: View>: View {
     let title: String
+    var tab = AppTab.folders
     /// 폴더 홈과 이 화면 사이의 폴더 이름. 누르면 그 폴더로 돌아간다.
     var parents: [String] = []
     var meta: String?
@@ -46,7 +47,7 @@ struct SubScreen<Actions: View, Content: View>: View {
 
     private var breadcrumbs: some View {
         HStack(spacing: 0) {
-            ForEach(Array((["folders"] + parents).enumerated()), id: \.offset) { depth, name in
+            ForEach(Array(([tab.title] + parents).enumerated()), id: \.offset) { depth, name in
                 Button {
                     returnToDepth(depth)
                 } label: {
@@ -58,7 +59,7 @@ struct SubScreen<Actions: View, Content: View>: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(depth == 0 ? "폴더로 돌아가기" : "\(name) 폴더로 돌아가기")
+                .accessibilityLabel(depth == 0 ? "\(tab.label)로 돌아가기" : "\(name) 폴더로 돌아가기")
             }
         }
         .fixedSize()

@@ -1,0 +1,254 @@
+import SwiftUI
+
+/// 얼굴이나 사람의 이름을 정한다. 이미 있는 이름이면 같은 사람인지 묻고, 사진이 바뀌면 장 수를 확인받는다.
+struct NamingSheet: View {
+    let model: PeopleModel
+    let repository: any PhotoRepository
+    /// 합친 뒤에 남은 사람을 알린다.
+    var didMerge: (Tag.ID) -> Void = { _ in }
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var form: NamingForm
+    @State private var isHiding = false
+    @State private var hideError: String?
+    @FocusState private var isNameFocused: Bool
+
+    init(
+        subject: NamingSubject, name: String = "", model: PeopleModel, repository: any PhotoRepository,
+        didMerge: @escaping (Tag.ID) -> Void = { _ in }
+    ) {
+        self.model = model
+        self.repository = repository
+        self.didMerge = didMerge
+        let form = NamingForm(subject: subject, name: name)
+        // 얼굴의 이름은 카드에서 이미 적고 저장을 눌렀다.
+        if case .face = subject { _ = form.submit(among: model.loader.value?.tags ?? []) }
+        _form = State(initialValue: form)
+    }
+
+    private var tags: [Tag] { model.loader.value?.tags ?? [] }
+    private var kindName: String { form.subject.kind == .pet ? "반려동물" : "사람" }
+
+    private var title: String {
+        switch form.subject {
+        case .face: "이름 붙이기"
+        case .person: "이름 바꾸기"
+        case .newPet: "반려동물 추가"
+        }
+    }
+
+    /// 바뀌는 사진의 장 수. 합칠 때는 휴지통에 있는 사진도 바뀐다.
+    private var count: (all: Int, trashed: Int) {
+        switch form.subject {
+        case .face(let face): (face.photoIds.count, 0)
+        case .person(let tag): model.loader.value?.taggedCount(of: tag.id) ?? (0, 0)
+        case .newPet: (0, 0)
+        }
+    }
+
+    var body: some View {
+        SheetScaffold(title: title, isCloseDisabled: form.saving.isSaving || isHiding) {
+            if case .face(let face) = form.subject { FaceStrip(photoIds: face.photoIds, repository: repository) }
+            switch form.step {
+            case .editing: editing
+            case .asking(let tag): question(tag)
+            case .confirming(let name): confirmation(name)
+            case .outdated: EmptyView()
+            }
+            if let errorMessage = form.saving.errorMessage ?? hideError { ErrorText(errorMessage).id(errorMessage) }
+        }
+        // 저장됐는지 모르는 채로 닫았을 수 있어, 저장된 값을 다시 읽는다.
+        .onDisappear { if form.saving.errorMessage != nil { model.reload() } }
+    }
+
+    @ViewBuilder
+    private var editing: some View {
+        OutlineTextField(label: "이름", text: $form.name)
+            .focused($isNameFocused)
+            .submitLabel(.done)
+            .onSubmit(submit)
+            .disabled(!form.saving.isReady || isHiding)
+            .onAppear { isNameFocused = true }
+        button(form.saving.isSaving ? "저장하는 중" : "저장", prominence: .selected, action: submit)
+            .disabled(!form.canSubmit || isHiding)
+        if case .person(let tag) = form.subject { hiding(tag) }
+    }
+
+    @ViewBuilder
+    private func hiding(_ tag: Tag) -> some View {
+        let isHidden = model.loader.value?.isHidden(tag.id) ?? false
+
+        button(isHidden ? "인물 탭에 다시 보이기" : "인물 탭에서 숨기기") { setHidden(!isHidden, tag.id) }
+            .disabled(!form.saving.isReady || isHiding)
+        if !isHidden {
+            Text("숨겨도 사진과 태그는 그대로예요")
+                .font(Theme.Fonts.caption)
+                .foregroundStyle(Theme.Colors.pencil)
+        }
+    }
+
+    @ViewBuilder
+    private func question(_ tag: Tag) -> some View {
+        message("이미 있는 이름이에요. 같은 \(kindName)인가요?")
+        if let person = model.loader.value?.person(tag.id) {
+            PersonRow(
+                name: person.tag.name, photoCount: person.photoCount, photoId: person.facePhotoId, repository: repository
+            ) {
+                if isHidden(tag.id) { MetaBadge(text: "숨김") }
+            }
+        }
+        button("같은 \(kindName)이에요") {
+            // 이미 있는 반려동물이라 더할 것이 없다.
+            if form.subject == .newPet { dismiss() } else { form.confirmSamePerson() }
+        }
+        button("다른 \(kindName)이에요") { form.chooseDifferentPerson(among: tags) }
+    }
+
+    @ViewBuilder
+    private func confirmation(_ name: PersonName) -> some View {
+        message(confirmationText(name))
+        if case .existing(let id) = name, isHidden(id) { message("숨긴 \(kindName)이라 저장한 뒤에도 숨겨져 있어요") }
+        button(form.saving.isSaving ? "저장하는 중" : confirmationButton(name), prominence: .selected) { save(name) }
+            .disabled(!form.saving.isReady)
+    }
+
+    private func confirmationText(_ name: PersonName) -> String {
+        let countText = count.all.photoCountText + (count.trashed > 0 ? "(휴지통에 있는 \(count.trashed.photoCountText) 포함)" : "")
+        switch name {
+        case .new(let name): return "이 얼굴이 나온 사진 \(countText)에 ‘\(name)’ 이름을 붙여요"
+        case .existing(let id):
+            let other = tags.first { $0.id == id }?.name ?? ""
+            guard case .person(let tag) = form.subject else { return "이 얼굴이 나온 사진 \(countText)을 \(other)에게 더해요" }
+            return "\(tag.name)의 사진 \(countText)을 \(other)에게 합쳐요. 합치면 \(other)만 남아요"
+        }
+    }
+
+    private func confirmationButton(_ name: PersonName) -> String {
+        if case .person = form.subject { return "\(count.all.photoCountText) 합치기" }
+        return "\(count.all.photoCountText)에 이름 붙이기"
+    }
+
+    private func submit() {
+        guard !isHiding, let name = form.submit(among: tags) else { return }
+        save(name)
+    }
+
+    private func save(_ name: PersonName) {
+        // 누른 순간에 보이던 장 수를 보낸다.
+        let confirmedCount = count.all
+        Task {
+            let isSaved = await form.save(name) {
+                try await model.save(form.subject, as: $0, confirmedCount: confirmedCount, changeId: $1)
+            }
+            guard isSaved else { return }
+            dismiss()
+            if case .person = form.subject, case .existing(let id) = name { didMerge(id) }
+        }
+    }
+
+    private func setHidden(_ isHidden: Bool, _ id: Tag.ID) {
+        guard !isHiding else { return }
+        isHiding = true
+        hideError = nil
+        Task {
+            do {
+                try await model.setHidden(isHidden, person: id)
+                dismiss()
+            } catch {
+                hideError = isHidden ? "숨기지 못했어요. 다시 시도해 주세요" : "다시 보이게 하지 못했어요. 다시 시도해 주세요"
+                isHiding = false
+            }
+        }
+    }
+
+    private func isHidden(_ id: Tag.ID) -> Bool { model.loader.value?.isHidden(id) ?? false }
+
+    private func message(_ text: String) -> some View {
+        Text(text)
+            .font(Theme.Fonts.body)
+            .foregroundStyle(Theme.Colors.ink)
+    }
+
+    private func button(
+        _ title: String, prominence: OutlineButtonStyle.Prominence = .normal, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) { Text(title).frame(maxWidth: .infinity) }
+            .buttonStyle(OutlineButtonStyle(
+                height: Theme.Spacing.minTouchTarget, prominence: prominence,
+                typeface: .body(prominence == .selected ? Theme.Fonts.label.weight(.bold) : Theme.Fonts.label)
+            ))
+    }
+}
+
+/// 숨긴 사람과 얼굴을 다시 보이게 한다.
+struct HiddenPeopleSheet: View {
+    let model: PeopleModel
+    let repository: any PhotoRepository
+
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        SheetScaffold(title: "숨긴 인물", isCloseDisabled: isSaving) {
+            if let errorMessage { ErrorText(errorMessage) }
+            if let people = model.loader.value {
+                ForEach(people.hiddenPeople) { person in
+                    row(person.tag.name, count: person.photoCount, photoId: person.facePhotoId) {
+                        try await model.setHidden(false, person: person.id)
+                    }
+                }
+                ForEach(people.hiddenFaces) { face in
+                    row("이름 없는 얼굴", count: face.photoIds.count, photoId: face.photoIds.first) {
+                        try await model.setHidden(false, face: face)
+                    }
+                }
+                if people.hiddenPeople.isEmpty, people.hiddenFaces.isEmpty {
+                    Text("숨긴 인물이 없어요")
+                        .font(Theme.Fonts.body)
+                        .foregroundStyle(Theme.Colors.pencil)
+                }
+            }
+        }
+    }
+
+    private func row(_ name: String, count: Int, photoId: Photo.ID?, show: @escaping () async throws -> Void) -> some View {
+        PersonRow(name: name, photoCount: count, photoId: photoId, repository: repository) {
+            Button("다시 보이기") {
+                isSaving = true
+                errorMessage = nil
+                Task {
+                    do { try await show() } catch { errorMessage = "다시 보이게 하지 못했어요. 다시 시도해 주세요" }
+                    isSaving = false
+                }
+            }
+            .buttonStyle(OutlineButtonStyle(height: 36, typeface: .body(Theme.Fonts.label)))
+            .accessibilityLabel("\(name) 다시 보이기")
+            .disabled(isSaving)
+        }
+    }
+}
+
+private struct PersonRow<Trailing: View>: View {
+    let name: String
+    let photoCount: Int
+    let photoId: Photo.ID?
+    let repository: any PhotoRepository
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 10) {
+            FaceSquare(photoId: photoId, repository: repository)
+                .frame(width: Theme.Spacing.minTouchTarget, height: Theme.Spacing.minTouchTarget)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(Theme.Fonts.body)
+                    .foregroundStyle(Theme.Colors.ink)
+                Text(photoCount.photoCountText)
+                    .font(Theme.Fonts.meta(11))
+                    .foregroundStyle(Theme.Colors.pencil)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing
+        }
+    }
+}

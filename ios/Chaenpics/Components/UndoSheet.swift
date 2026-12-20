@@ -32,7 +32,7 @@ struct UndoSheet: View {
             Button {
                 Task { if await form.undo(with: store, fileName: fileName) { dismiss() } }
             } label: {
-                Text(form.isSaving ? "되돌리는 중" : count == 1 ? "되돌리기" : "\(count.photoCountText) 모두 되돌리기").frame(maxWidth: .infinity)
+                Text(form.isSaving ? "되돌리는 중" : count < 2 ? "되돌리기" : "\(count.photoCountText) 모두 되돌리기").frame(maxWidth: .infinity)
             }
             .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
             .disabled(!form.canUndo)

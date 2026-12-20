@@ -34,5 +34,19 @@ struct SaveNotices: View {
                 action: editor.dismissPurgingTagNotice
             )
         }
+        if !editor.purgedTagPhotoIds.isEmpty {
+            SaveNotice(
+                message: "완전히 지운 사진 \(editor.purgedTagPhotoIds.count.photoCountText)의 태그는 저장하지 않았어요",
+                buttonTitle: "닫기",
+                action: editor.dismissPurgedTagNotice
+            )
+        }
+        if !editor.missingTagPhotoIds.isEmpty {
+            SaveNotice(
+                message: "고른 태그가 없어져서 사진 \(editor.missingTagPhotoIds.count.photoCountText)에 저장하지 않았어요",
+                buttonTitle: "닫기",
+                action: editor.dismissMissingTagNotice
+            )
+        }
     }
 }

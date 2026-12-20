@@ -1,7 +1,7 @@
 import XCTest
 
 final class FolderUITests: AppUITestCase {
-    /// 탭을 오가고 즐겨찾기, 메모, 날짜별에서 사진을 열었을 때, 그 화면의 순서로 넘기고 왼쪽 끝에서 쓸어 돌아올 수 있어야 한다
+    /// 탭을 오가고 인물, 즐겨찾기, 메모, 날짜별에서 사진을 열었을 때, 그 화면의 순서로 넘기고 왼쪽 끝에서 쓸어 돌아올 수 있어야 한다
     func testTabsAndCollections() {
         app.launch()
         // 처음 선택된 폴더도 다른 탭에서 돌아오며 눌러 본다.
@@ -11,6 +11,20 @@ final class FolderUITests: AppUITestCase {
             XCTAssertEqual(["폴더", "정리", "인물"].filter { app.buttons[$0].isSelected }, [label])
         }
         capture("home")
+
+        open("인물")
+        capture("people")
+        open("지민, 2장")
+        assertText("2장")
+        capture("person")
+        photoButtons.firstMatch.tap()
+        page("2장 중 1번째").swipeLeft()
+        page("2장 중 2번째")
+        back(to: "지민")
+        assertText("2장")
+        swipeFromLeftEdge()
+        XCTAssertTrue(app.buttons["콩이, 14장"].appears(within: 5))
+        open("폴더")
 
         open("즐겨찾기, 7장")
         XCTAssertTrue(photoButtons.firstMatch.appears(within: 5))
