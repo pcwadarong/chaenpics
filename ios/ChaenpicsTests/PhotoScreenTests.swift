@@ -356,6 +356,15 @@ struct VisibleSectionsTests {
         #expect(visible.place(from: before, to: [section("z", 1)]) == nil)
     }
 
+    @Test("위쪽 머리글에 장소만 생겼을 때도, 큰 글자에서는 머리글이 길어지니 보던 높이에 맞춰야 한다")
+    func countsPlaceHeaders() {
+        let before = [section("c", 1), section("b", 2), section("a", 1)]
+        layOut(before, scrolledBy: 100)
+
+        let place = visible.place(from: before, to: [section("c", 1, places: "애월"), before[1], before[2]])
+        #expect(place?.id == "b")
+    }
+
     @Test("날짜가 사라졌을 때, 스크롤해서 나간 날짜만 지우고 다른 화면에 가려진 날짜는 남겨야 한다")
     func removesOnlyScrolledOutSections() {
         layOut([section("c", 1), section("b", 2), section("a", 4), section("z", 1)], scrolledBy: 200)
@@ -363,10 +372,10 @@ struct VisibleSectionsTests {
         #expect(Set(visible.frames.keys) == ["b", "a"])
     }
 
-    private func section(_ id: String, _ rowCount: Int) -> PhotoGridSection {
+    private func section(_ id: String, _ rowCount: Int, places: String = "") -> PhotoGridSection {
         PhotoGridSection(
             id: id,
-            header: .init(day: id, places: ""),
+            header: .init(day: id, places: places),
             cells: Array(repeating: PhotoGridCell(photo: photo), count: rowCount * 3)
         )
     }
