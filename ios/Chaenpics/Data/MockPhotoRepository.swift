@@ -48,11 +48,12 @@ actor MockPhotoRepository: PhotoRepository {
         var error: PurgeResult.Reason?
     }
 
-    /// 사진의 값을 바꾸거나 휴지통에 넣고 꺼낸 요청의 내용. 장 수까지 같아야 같은 요청이다.
+    /// 사진의 값이나 태그를 바꾸거나 휴지통에 넣고 꺼낸 요청의 내용. 장 수까지 같아야 같은 요청이다.
     private enum PhotoRequest: Hashable {
         case edit([Photo.ID: PhotoEdits], confirmedCount: Int?)
         case trash(Set<Photo.ID>, confirmedCount: Int?)
         case restore(Set<Photo.ID>, confirmedCount: Int?)
+        case tags([Tag.ID: Bool], Set<Photo.ID>, confirmedCount: Int?)
     }
 
     private var library: MockLibrary
@@ -303,11 +304,20 @@ actor MockPhotoRepository: PhotoRepository {
         return tag
     }
 
-    func editTags(_ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?) async throws -> TagChange {
+    func editTags(
+        _ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> TagChange {
         guard !photoIds.isEmpty, (1...maxTagsPerEdit).contains(choices.count) else {
             throw PhotoRepositoryError.invalidRequest
         }
         try await waitForEdit()
+        let request = PhotoRequest.tags(choices, photoIds, confirmedCount: confirmedCount)
+        if let finished = try finishedRequest(changeId, content: request) {
+            return TagChange(
+                id: finished.changedCount > 0 ? changeId : nil, changedCount: finished.changedCount,
+                photoTags: tags(of: photoIds), isUndone: changes[changeId]?.isUndone ?? false
+            )
+        }
         let missing = Set(choices.keys).subtracting(library.tags.map(\.id)).sorted()
         if !missing.isEmpty { throw PhotoRepositoryError.tagNotFound(missing) }
         let requested = Dictionary(uniqueKeysWithValues: photoIds.map { ($0, Values(tags: choices)) })
@@ -320,11 +330,11 @@ actor MockPhotoRepository: PhotoRepository {
             let changed = choices.filter { current.tags[$0.key] != $0.value }
             return changed.isEmpty ? nil : Values(tags: changed)
         }
+        finishedRequests[changeId] = FinishedRequest(content: request, photoIds: photoIds, changedCount: after.count)
         guard !after.isEmpty else { return TagChange(id: nil, changedCount: 0, photoTags: tags(of: photoIds)) }
-        let id = PhotoChange.newId()
-        record(id, before: try currentValues(of: after), after: after)
+        record(changeId, before: try currentValues(of: after), after: after)
         _ = try write(after)
-        return TagChange(id: id, changedCount: after.count, photoTags: tags(of: photoIds))
+        return TagChange(id: changeId, changedCount: after.count, photoTags: tags(of: photoIds))
     }
 
     func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> {

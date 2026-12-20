@@ -10,7 +10,7 @@ struct DateChange: Identifiable, Hashable, Sendable {
     }
 
     let id: PhotoChange.ID
-    /// 롤 전체를 바꿨을 때만 있다.
+    /// 롤 전체를 바꿨을 때만 있다. 폴더에서 골라 바꾼 사진에는 없다.
     let rollNo: String?
     let photoIds: Set<Photo.ID>
     let action: Action
@@ -44,7 +44,7 @@ extension DateChange {
 
     var undoTitle: String {
         switch action {
-        case .day: "롤 날짜 되돌리기"
+        case .day: rollNo == nil ? "날짜 되돌리기" : "롤 날짜 되돌리기"
         case .shift: "시간 밀기 되돌리기"
         }
     }

@@ -27,8 +27,10 @@ struct TagChange: Hashable, Sendable {
     let id: PhotoChange.ID?
     /// 실제로 바뀐 장 수. 되돌릴 때는 고른 장 수가 아니라 이 수를 확인받는다.
     let changedCount: Int
-    /// 바꾼 뒤에 고른 사진들에 붙어 있는 태그 전부.
+    /// 바꾼 뒤에 고른 사진들에 붙어 있는 태그 전부. 다시 보낸 요청이면 지금 붙어 있는 태그다.
     let photoTags: [PhotoTag]
+    /// 다시 보낸 요청이고, 처음 바꾼 뒤에 이미 되돌려졌다.
+    var isUndone = false
 }
 
 extension Set<Tag.ID> {
