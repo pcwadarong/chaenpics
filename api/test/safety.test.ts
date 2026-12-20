@@ -52,8 +52,16 @@ describe("R2의 파일을 지우는 코드", () => {
     expect(Object.keys(purge).sort()).toEqual(["emptyTrash", "purgeTrash"]);
   });
 
-  it("R2에 직접 쓰는 호출은 없고, 올리는 주소는 덮어쓰기를 막는 storage.ts만 만들어야 한다", () => {
-    expect(filesMatching(/\bput\b|multipart_?upload|(put|copy)_?object/i)).toEqual(["api/src/storage.ts"]);
+  it("R2에 쓰는 코드는 주소를 만드는 storage.ts와 로컬 시드뿐이고, 둘 다 덮어쓰기를 막아야 한다", () => {
+    expect(filesMatching(/\bput\b|multipart_?upload|(put|copy)_?object/i)).toEqual([
+      "api/seed/images.ts",
+      "api/src/env.ts",
+      "api/src/storage.ts",
+    ]);
+    const seed = readFileSync(join(ROOT, "api/seed/images.ts"), "utf8");
+    expect(seed.match(/\bput\b.*/g)).toEqual([expect.stringContaining('{ onlyIf: { etagDoesNotMatch: "*" } }')]);
+    // 쓰기가 되는 타입은 시드에만 준다.
+    expect(filesMatching(/SeedableBucket/)).toEqual(["api/seed/images.ts", "api/seed/run.ts", "api/src/env.ts"]);
     const storage = readFileSync(join(ROOT, "api/src/storage.ts"), "utf8");
     expect(storage).not.toMatch(/\bput\b|multipart_?upload|(Put|Copy)Object/);
     expect(storage).toContain('"if-none-match": "*"');

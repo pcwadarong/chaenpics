@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach } from "vitest";
 import { createTestHarness } from "wrangler";
-import { seedStatements } from "../seed/library.ts";
+import { seedDatabase } from "../seed/library.ts";
 import type { Env } from "../src/env.ts";
 
 /** 테스트는 R2에 목데이터를 직접 넣고 읽는다. */
@@ -19,7 +19,7 @@ export function useServer({ seed = true } = {}) {
     await worker.applyD1Migrations("DB");
     if (!seed) return;
     const { DB } = await worker.getEnv();
-    await DB.batch(seedStatements().map((sql) => DB.prepare(sql)));
+    await seedDatabase(DB);
   });
   afterEach(() => harness.reset());
   afterAll(() => harness.close());
