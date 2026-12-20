@@ -1,0 +1,437 @@
+import Foundation
+import Testing
+import UIKit
+@testable import Chaenpics
+
+private let stackIds: Set<Photo.ID> = ["photo-45", "photo-46", "photo-47", "photo-48", "photo-49"]
+
+@MainActor
+private func detail(
+    _ folderId: Folder.ID, of repository: any PhotoRepository, editor: PhotoEditor? = nil
+) async throws -> Loader<FolderDetail> {
+    let model = FolderDetailModel(folderId: folderId, repository: repository, editor: editor ?? PhotoEditor(repository: repository))
+    await model.loader.load()
+    return model.loader
+}
+
+private extension FolderDetail {
+    func cells(_ filter: PhotoFilter = .init(), expanded: Set<SimilarGroup.ID> = []) -> [PhotoGridCell] {
+        grid(filter: filter, expandedStackIds: expanded).cells
+    }
+}
+
+private extension PhotoSelection {
+    init(_ ids: [PhotoGridCell.ID], in cells: [PhotoGridCell]) {
+        self.init()
+        for id in ids { toggle(cells.first { $0.id == id }!) }
+    }
+}
+
+/// 고른 칸에서 대상이 되는 사진을 뽑는 규칙.
+@MainActor
+struct PhotoSelectionTests {
+    private let library: MockLibrary
+    private let repository: MockPhotoRepository
+
+    init() throws {
+        library = try .load()
+        repository = MockPhotoRepository(library: library)
+    }
+
+    @Test("접은 묶음과 사진 한 장을 골랐을 때, 묶음 안의 사진 전부가 대상이고 장 수와 용량에 들어가야 한다")
+    func stackCountsEveryPhoto() async throws {
+        let cells = try #require(await detail("folder-jeju-day2", of: repository).value).cells()
+        var selection = PhotoSelection(["photo-54", "photo-46"], in: cells)
+        let selected = selection.selected(in: cells)
+
+        #expect(Set(selected.photos.map(\.id)) == stackIds.union(["photo-54"]))
+        #expect(selected.numbers == ["photo-54": 1, "photo-46": 2])
+        let bytes = library.photos.filter { stackIds.contains($0.id) || $0.id == "photo-54" }.reduce(0) { $0 + $1.bytes }
+        #expect(selected.summary == "6장 선택 · \(bytes.byteText)")
+
+        // 먼저 고른 것을 빼면 남은 칸의 번호가 당겨진다.
+        selection.toggle(try #require(cells.first { $0.id == "photo-54" }))
+        #expect(selection.selected(in: cells).numbers == ["photo-46": 1])
+        selection.toggle(try #require(cells.first { $0.id == "photo-46" }))
+        #expect(selection.photoIds.isEmpty)
+        #expect(selection.selected(in: cells).summary == "0장 선택")
+    }
+
+    @Test("태그로 거른 채 묶음을 골랐을 때, 걸러져 안 보이는 사진은 대상이 아니고 하위 폴더에서 나온 사진은 대상이어야 한다")
+    func filteredStackTargetsShownPhotos() async throws {
+        var library = library
+        library.photoTags += ["photo-47", "photo-48"].map { PhotoTag(photoId: $0, tagId: "tag-mom") }
+        let jeju = try #require(await detail("folder-jeju", of: MockPhotoRepository(library: library)).value)
+        let cells = jeju.cells(.init(tagIds: ["tag-mom"]))
+        let selection = PhotoSelection(cells.map(\.id), in: cells)
+
+        #expect(cells.contains { $0.id == "photo-48" && $0.photos.count == 2 })
+        let expected = jeju.items.filter { $0.tagIds.contains("tag-mom") }.map(\.photo.id)
+        #expect(expected.contains("photo-30") && expected.contains("photo-34"))
+        #expect(Set(selection.photoIds) == Set(expected))
+        #expect(selection.selected(in: cells).photos.count == jeju.grid(filter: .init(tagIds: ["tag-mom"]), expandedStackIds: []).photoCount)
+    }
+
+    @Test("고른 뒤 거르기를 바꿨을 때, 안 보이는 사진과 일부만 고른 묶음은 빠지고 거르기를 풀어도 돌아오지 않아야 한다")
+    func hiddenPhotosLeaveSelection() async throws {
+        let dayTwo = try #require(await detail("folder-jeju-day2", of: repository).value)
+        let all = dayTwo.cells()
+        var selection = PhotoSelection(["photo-54", "photo-46"], in: all)
+
+        // 즐겨찾기로 거르면 묶음의 대표 사진 한 장만 보인다.
+        let favorites = dayTwo.cells(.init(favoritesOnly: true))
+        #expect(selection.selected(in: favorites).photos.map(\.id) == ["photo-46"])
+        selection.limit(to: selection.selected(in: favorites))
+        #expect(selection.photoIds == ["photo-46"])
+
+        // 거르기를 풀면 한 칸에 다섯 장이다. 한 장만 고른 묶음은 고른 것으로 보이지도, 대상이 되지도 않는다.
+        #expect(selection.selected(in: all).cells.isEmpty)
+        selection.limit(to: selection.selected(in: all))
+        #expect(selection.photoIds.isEmpty)
+    }
+
+    @Test("고른 사진이 휴지통으로 갔거나 묶음에 새 사진이 들어왔을 때, 고르지 않은 사진이 대상에 들어오지 않아야 한다")
+    func reloadedListDropsPhotos() async throws {
+        let dayTwo = try #require(await detail("folder-jeju-day2", of: repository).value)
+        let selection = PhotoSelection(["photo-54", "photo-46"], in: dayTwo.cells())
+
+        var trashed = library
+        trashed.photos.removeAll { $0.id == "photo-54" || $0.id == "photo-47" }
+        let afterTrash = try #require(await detail("folder-jeju-day2", of: MockPhotoRepository(library: trashed)).value)
+        #expect(Set(selection.selected(in: afterTrash.cells()).photos.map(\.id)) == stackIds.subtracting(["photo-47"]))
+
+        var grown = library
+        grown.photos.append(try #require(library.photos.first { $0.id == "photo-45" }).changing(id: "photo-new", [:]))
+        let members = library.similarMembers + [SimilarMember(groupId: "group-1", photoId: "photo-new", distance: 0, keep: false)]
+        let afterImport = try FolderDetail(
+            folderId: "folder-jeju-day2", folders: grown.folders, photos: grown.photos, tags: grown.tags,
+            photoTags: grown.photoTags, similarGroups: grown.similarGroups, similarMembers: members, inboxId: "folder-inbox"
+        )
+        #expect(selection.selected(in: afterImport.cells()).photos.map(\.id) == ["photo-54"])
+    }
+
+    @Test("드래그했을 때, 지나간 칸이 시작한 칸과 같게 바뀌고 손가락이 돌아오면 지나간 칸은 원래대로여야 한다")
+    func dragSelectsRange() async throws {
+        let cells = try #require(await detail("folder-inbox", of: repository).value).cells()
+        let ids = cells.map(\.id)
+        var selection = PhotoSelection([ids[4]], in: cells)
+
+        selection.drag(from: ids[1], to: ids[5], in: cells)
+        #expect(Set(selection.photoIds) == Set(ids[1...5]))
+        selection.drag(from: ids[1], to: ids[2], in: cells)
+        #expect(selection.photoIds == [ids[4], ids[1], ids[2]])
+        selection.endDrag()
+
+        // 고른 칸에서 시작하면 뺀다.
+        selection.drag(from: ids[4], to: ids[2], in: cells)
+        #expect(selection.photoIds == [ids[1]])
+        selection.endDrag()
+        selection.drag(from: ids[3], to: ids[0], in: cells)
+        #expect(selection.photoIds == [ids[1], ids[3], ids[2], ids[0]])
+    }
+}
+
+/// 고른 사진을 바꾸고 되돌리는 일이 저장소와 화면의 값을 정확히 바꾸는지.
+@MainActor
+struct BatchEditTests {
+    private let library: MockLibrary
+    private let base: MockPhotoRepository
+    /// 묶음 다섯 장과 다른 폴더의 즐겨찾기 한 장.
+    private let pickedIds = stackIds.union(["photo-40"])
+
+    init() throws {
+        library = try .load()
+        base = MockPhotoRepository(library: library)
+    }
+
+    private func picked(_ ids: Set<Photo.ID>) -> [Photo] { library.photos.filter { ids.contains($0.id) } }
+
+    private func trash(_ ids: Set<Photo.ID>) -> BatchTarget { BatchTarget(action: .trash, photos: picked(ids)) }
+
+    @Test("휴지통으로 보냈다가 되돌렸을 때, 고른 사진만 빠지고 모두 그대로 돌아오며 떠 있던 화면도 같은 값이어야 한다")
+    func trashesAndRestores() async throws {
+        let editor = PhotoEditor(repository: base)
+        let home = FolderHomeModel(repository: base, editor: editor).loader
+        await home.load()
+        let dayTwo = try await detail("folder-jeju-day2", of: base, editor: editor)
+        let info = PhotoLibrary.loader(repository: base, editor: editor)
+        await info.load()
+        let before = try await base.allPhotos()
+
+        let form = BatchForm(target: trash(pickedIds), editor: editor)
+        #expect(form.target.detail == "고른 사진 6장을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요")
+        #expect(await form.save())
+        #expect(try await base.allPhotos() == before.filter { !pickedIds.contains($0.id) })
+        for id in pickedIds { #expect(try await base.photo(id: id).deletedAt != nil) }
+        home.applySavedEdits()
+        dayTwo.applySavedEdits()
+        info.applySavedEdits()
+        #expect(home.value?.photoCount == 54)
+        #expect(dayTwo.value?.photoCount == 6)
+        #expect(info.value?.info(of: "photo-40") == nil)
+        #expect(info.value?.info(of: "photo-41")?.roll?.photoIds == rollIds.subtracting(["photo-40"]))
+
+        let change = try #require(editor.batchChanges.last)
+        #expect(change.count == 6 && change.summary == "사진 6장을 휴지통으로 보냈어요")
+        try await editor.undo(change)
+        #expect(try await base.allPhotos() == before)
+        #expect(editor.batchChanges.isEmpty)
+        home.applySavedEdits()
+        dayTwo.applySavedEdits()
+        info.applySavedEdits()
+        #expect(home.value?.photoCount == 60)
+        #expect(dayTwo.value?.cells().first { $0.id == "photo-46" }?.photos.count == 5)
+        #expect(info.value?.info(of: "photo-41")?.roll?.photoIds == rollIds)
+        for photo in before { #expect(info.value?.info(of: photo.id)?.photo == photo) }
+    }
+
+    @Test("폴더의 대표 사진을 휴지통으로 보냈을 때, 홈의 카드에는 폴더의 다른 사진이 나와야 한다")
+    func trashedCoverIsReplaced() async throws {
+        let editor = PhotoEditor(repository: base)
+        let home = FolderHomeModel(repository: base, editor: editor).loader
+        await home.load()
+        let covers = { home.value?.cards.first { $0.id == "folder-keep" }?.coverPhotoIds }
+        #expect(covers()?.first == "photo-56")
+
+        #expect(await BatchForm(target: trash(["photo-56"]), editor: editor).save())
+        home.applySavedEdits()
+        #expect(covers() == ["photo-55", "photo-57", "photo-58"])
+        await home.load()
+        #expect(covers() == ["photo-55", "photo-57", "photo-58"])
+    }
+
+    @Test("일부만 즐겨찾기인 사진을 골랐을 때, 꺼진 사진만 켜고 되돌리면 원래 켜져 있던 사진은 그대로여야 한다")
+    func favoritesChangeOnlyDifferentPhotos() async throws {
+        let editor = PhotoEditor(repository: base)
+        let before = try await base.allPhotos()
+        let form = BatchForm(target: .favorites(of: picked(pickedIds)), editor: editor)
+        #expect(form.target.detail == "고른 사진 6장 중 4장을 즐겨찾기에 넣어요. 2장은 이미 들어 있어요")
+        #expect(form.target.confirmTitle == "4장 즐겨찾기에 넣기")
+        #expect(await form.save())
+        for (old, new) in zip(before, try await base.allPhotos()) {
+            var expected = old
+            if pickedIds.contains(old.id) { expected.favorite = true }
+            #expect(new == expected)
+        }
+
+        // 원래 켜져 있던 사진은 기록에 없어서, 나중에 바꿔도 되돌리기를 막지 않는다.
+        try await editor.save(PhotoEdits(favorite: false), for: "photo-40")
+        let change = try #require(editor.batchChanges.last)
+        #expect(change.count == 4)
+        try await editor.undo(change)
+        for (old, new) in zip(before, try await base.allPhotos()) where old.id != "photo-40" { #expect(new == old) }
+        #expect(try await !base.photo(id: "photo-40").favorite)
+    }
+
+    @Test("모두 즐겨찾기인 사진을 골랐을 때만, 모두 꺼야 한다")
+    func favoritesTurnOffWhenAllOn() {
+        let allOn = BatchTarget.favorites(of: picked(["photo-40", "photo-46"]))
+        #expect(allOn.action == .favorite(false) && allOn.changingPhotos.count == 2)
+        #expect(allOn.detail == "고른 사진 2장을 즐겨찾기에서 빼요")
+        #expect(BatchTarget.favorites(of: picked(["photo-40", "photo-41"])).action == .favorite(true))
+    }
+
+    @Test("바꾼 뒤 한 장이 또 바뀌었을 때, 하나도 되돌리지 않고 그 사진을 알리며 되돌릴 기록은 남아야 한다")
+    func laterChangeStopsUndo() async throws {
+        let editor = PhotoEditor(repository: base)
+        #expect(await BatchForm(target: .favorites(of: picked(["photo-41", "photo-43"])), editor: editor).save())
+        try await editor.save(PhotoEdits(favorite: false), for: "photo-43")
+        let before = try await base.allPhotos()
+        let change = try #require(editor.batchChanges.last)
+
+        let form = UndoForm(laterChange: change.laterChange)
+        #expect(await form.undo(with: { try await editor.undo(change) }, fileName: { change.fileNames[$0] }) == false)
+        let fileName = try #require(library.photos.first { $0.id == "photo-43" }).fileName
+        #expect(form.errorMessage == "그 뒤에 즐겨찾기를 또 바꾼 사진이 1장 있어 하나도 되돌리지 않았어요\n\(fileName)")
+        #expect(try await base.allPhotos() == before)
+        #expect(editor.batchChanges == [change])
+    }
+
+    @Test("확인하는 사이에 고른 사진 한 장이 휴지통으로 갔을 때, 아무것도 바꾸지 않고 새 장 수를 다시 확인받아야 한다")
+    func changedTargetNeedsNewConfirmation() async throws {
+        let editor = PhotoEditor(repository: base)
+        let form = BatchForm(target: trash(pickedIds), editor: editor)
+        _ = try await base.trashPhotos(["photo-45"], confirmedCount: nil, changeId: "other")
+        let before = try await base.allPhotos()
+
+        #expect(await form.save() == false)
+        #expect(form.errorMessage == "고른 사진이 6장에서 5장으로 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요")
+        // 같은 곳을 이어서 눌러도 새 장 수를 보기 전에는 저장하지 않는다.
+        #expect(await form.save() == false)
+        #expect(try await base.allPhotos() == before && editor.batchChanges.isEmpty)
+
+        form.confirmAgain()
+        #expect(form.target.confirmTitle == "5장 휴지통으로 보내기")
+        #expect(await form.save())
+        #expect(editor.batchChanges.last?.count == 5)
+        #expect(try await base.allPhotos() == before.filter { !pickedIds.contains($0.id) })
+
+        let empty = BatchForm(target: trash(["photo-45"]), editor: editor)
+        #expect(await empty.save() == false)
+        #expect(empty.errorMessage == "고른 사진이 모두 이미 휴지통에 있어요" && !empty.hasPhotosToChange)
+        empty.confirmAgain()
+        #expect(!empty.isConfirming)
+    }
+
+    @Test("확인하는 사이에 즐겨찾기가 달라졌을 때, 켜려던 것을 끄는 것으로 바꾸지 않고 다시 확인받아야 한다")
+    func changedFavoritesKeepDirection() async throws {
+        let editor = PhotoEditor(repository: base)
+        let form = BatchForm(target: .favorites(of: picked(["photo-41", "photo-43"])), editor: editor)
+        _ = try await base.editPhotos(["photo-41": PhotoEdits(favorite: true)], confirmedCount: nil)
+        #expect(await form.save() == false)
+        #expect(form.target.changingIds == ["photo-43"])
+        #expect(form.errorMessage == "그 사이에 즐겨찾기가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요")
+
+        _ = try await base.editPhotos(["photo-43": PhotoEdits(favorite: true)], confirmedCount: nil)
+        form.confirmAgain()
+        #expect(await form.save() == false)
+        #expect(form.errorMessage == "고른 사진이 모두 이미 즐겨찾기에 있어요" && !form.hasPhotosToChange)
+        #expect(form.target.action == .favorite(true))
+    }
+
+    @Test("저장됐는데 응답만 받지 못했을 때, 다시 눌러도 한 번만 바뀌고 되돌릴 수 있어야 한다", arguments: [true, false])
+    func lostResponseIsReplayed(isTrash: Bool) async throws {
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let before = try await base.allPhotos()
+        let form = BatchForm(target: isTrash ? trash(pickedIds) : .favorites(of: picked(pickedIds)), editor: editor)
+
+        #expect(await form.save() == false)
+        #expect(form.isUncertain && form.isConfirming)
+        #expect(await form.save())
+        #expect(!form.isUncertain)
+        #expect(editor.batchChanges.map(\.count) == [isTrash ? 6 : 4])
+        try await editor.undo(try #require(editor.batchChanges.last))
+        #expect(try await base.allPhotos() == before)
+    }
+
+    @Test("읽지 못해 보내지도 않았을 때, 다시 누르면 지금 값과 다시 맞춰 봐야 한다")
+    func failedCheckIsNotUncertain() async throws {
+        let base = MockPhotoRepository(library: library, trouble: .init(failedReadCount: 1))
+        let form = BatchForm(target: trash(pickedIds), editor: PhotoEditor(repository: base))
+        #expect(await form.save() == false)
+        #expect(!form.isUncertain && form.errorMessage == "휴지통으로 보내지 못했어요. 다시 시도해 주세요")
+        _ = try await base.trashPhotos(["photo-45"], confirmedCount: nil, changeId: "other")
+        #expect(await form.save() == false)
+        #expect(form.target.photos.count == 5)
+    }
+
+    @Test("저장하는 중이거나 저장한 뒤에 다시 눌렀을 때, 한 번만 보내야 한다", .timeLimit(.minutes(1)))
+    func savesOnce() async throws {
+        let repository = ScriptedRepository(base: base, editStep: { _ in .wait })
+        let editor = PhotoEditor(repository: repository)
+        let form = BatchForm(target: trash(pickedIds), editor: editor)
+        let saving = Task { await form.save() }
+        await repository.editGate.waitForCalls(1)
+        #expect(form.isSaving)
+        #expect(await form.save() == false)
+        await repository.editGate.open(1)
+        #expect(await saving.value)
+        #expect(await form.save() == false)
+        #expect(await repository.editCalls.count == 1)
+        #expect(editor.batchChanges.count == 1)
+    }
+
+    @Test("사진 화면에서 누른 별이 아직 저장되는 중일 때, 그 저장이 끝난 값으로 맞춰 본 뒤에 바꿔야 한다", .timeLimit(.minutes(1)))
+    func waitsForSavingFavorite() async throws {
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .wait : .normal })
+        let editor = PhotoEditor(repository: repository)
+        editor.setFavorite(true, for: "photo-41")
+        await repository.editGate.waitForCalls(1)
+        let form = BatchForm(target: .favorites(of: picked(["photo-41", "photo-43"])), editor: editor)
+        let saving = Task { await form.save() }
+        try await waitUntil { form.isSaving }
+        await repository.editGate.open(1)
+
+        #expect(await saving.value == false)
+        #expect(form.target.changingIds == ["photo-43"])
+        #expect(await repository.editCalls.count == 1)
+    }
+
+    @Test("저장하지 못한 별이 남은 사진의 즐겨찾기를 한꺼번에 바꿨을 때, 예전에 고른 값을 다시 저장하지 않아야 한다")
+    func batchReplacesFailedFavorite() async throws {
+        let base = MockPhotoRepository(library: library, trouble: .init(failedEditCount: 1))
+        let editor = PhotoEditor(repository: base)
+        editor.setFavorite(false, for: "photo-41")
+        try await waitUntil { editor.failedFavoriteIds == ["photo-41"] }
+        #expect(await BatchForm(target: .favorites(of: picked(["photo-41", "photo-43"])), editor: editor).save())
+        #expect(editor.failedFavoriteIds.isEmpty && editor.unsavedFavorites.isEmpty)
+    }
+
+    @Test("되돌린 뒤 응답만 받지 못해 다시 눌렀을 때, 사진이 화면에 돌아오고 기록이 없어져야 한다")
+    func lostUndoResponse() async throws {
+        let repository = ScriptedRepository(base: base, undoStep: { $0 == 1 ? .succeedThenFail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let inbox = try await detail("folder-inbox", of: repository, editor: editor)
+        #expect(await BatchForm(target: trash(["photo-01", "photo-02"]), editor: editor).save())
+        let change = try #require(editor.batchChanges.last)
+        await #expect(throws: URLError.self) { try await editor.undo(change) }
+        try await editor.undo(change)
+        inbox.applySavedEdits()
+        #expect(inbox.value?.photoCount == 10 && editor.batchChanges.isEmpty)
+    }
+}
+
+/// 고르는 화면이 상태에 따라 무엇을 보여주는지. 드래그와 이어지는 흐름은 `FolderUITests`에서 본다.
+@MainActor
+struct SelectionScreenTests {
+    private static let photo = "사진, 2026.12.18 · 서울"
+    private let library: MockLibrary
+
+    init() throws { library = try .load() }
+
+    private func folder(_ id: Folder.ID, _ repository: any PhotoRepository, editor: PhotoEditor) throws -> HostedScreen {
+        try HostedScreen(FolderScreen(
+            folder: try #require(library.folders.first { $0.id == id }), parents: [], repository: repository,
+            editor: editor, open: { _ in Issue.record("고르는 중에 사진이 열렸다") }
+        ))
+    }
+
+    @Test("고르는 중일 때, 고른 상태가 VoiceOver에 전달되고 아직 없는 기능은 누를 수 없으며 버튼은 44pt 이상이어야 한다", .timeLimit(.minutes(1)))
+    func selectionState() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let screen = try folder("folder-jeju-day2", repository, editor: PhotoEditor(repository: repository))
+        let stack = "묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기"
+        try await screen.find(stack)
+        try await screen.tap("선택")
+        try await screen.find("0장 선택")
+        let actions = ["고른 사진 즐겨찾기", "고른 사진 삭제"]
+        for label in actions { #expect(screen.element(label)?.isEnabled == false) }
+
+        try await screen.tap(stack)
+        try await waitUntil { screen.element(stack)?.isSelected == true }
+        try await screen.find("5장 선택 · 15.8MB")
+        for label in actions { #expect(screen.element(label)?.isEnabled == true) }
+        for label in ["이동", "태그", "내보내기"] { #expect(screen.element(label)?.isEnabled == false) }
+        for label in actions + ["이동", "태그", "내보내기", "취소"] {
+            let frame = try await screen.find(label).accessibilityFrame
+            #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
+        }
+        // 거르면 보이는 한 장만 남고, 풀어도 묶음 전체가 다시 골라지지 않는다.
+        try await screen.tap("즐겨찾기")
+        try await screen.find("1장 선택 · 3.2MB")
+        try await screen.tap("전체")
+        try await screen.find("0장 선택")
+        #expect(screen.element(stack)?.isSelected == false)
+        try await screen.tap("취소")
+        try await screen.find("선택")
+        #expect(!screen.exists("고른 사진 삭제"))
+    }
+
+    @Test("한 장의 즐겨찾기를 저장하지 못했을 때, 고른 사진이 남고 시트에서 이유를 보고 다시 저장할 수 있어야 한다", .timeLimit(.minutes(1)))
+    func singleFavoriteFailure() async throws {
+        let repository = MockPhotoRepository(library: library, trouble: .init(failedEditCount: 1))
+        let editor = PhotoEditor(repository: repository)
+        let screen = try folder("folder-inbox", repository, editor: editor)
+        try await screen.find(Self.photo)
+        try await screen.tap("선택")
+        try await screen.tap(Self.photo)
+        try await screen.find("1장 선택 · 2.8MB")
+        try await screen.tap("고른 사진 즐겨찾기")
+        try await screen.find("즐겨찾기를 바꾸지 못했어요. 다시 시도해 주세요")
+        try await screen.tap("1장 즐겨찾기에 넣기")
+        try await screen.find("\(Self.photo), 즐겨찾기")
+        try await screen.find("선택")
+        #expect(editor.batchChanges.map(\.count) == [1])
+    }
+}

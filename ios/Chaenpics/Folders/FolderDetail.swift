@@ -155,7 +155,9 @@ extension FolderDetail {
         let sections: [PhotoGridSection]
 
         /// 화면에 보이는 순서. 접은 묶음은 보이는 대표 사진 한 장이다.
-        var photoIds: [Photo.ID] { sections.flatMap(\.cells).map(\.id) }
+        var photoIds: [Photo.ID] { cells.map(\.id) }
+
+        var cells: [PhotoGridCell] { sections.flatMap(\.cells) }
     }
 
     var directPhotoCount: Int { items.count(where: \.isDirect) }
@@ -174,7 +176,7 @@ extension FolderDetail {
                 // 묶음은 대표 사진의 날짜에서 가장 먼저 나오는 사진의 칸에 둔다. 자정을 넘긴 연사도 대표 사진과 머리글의
                 // 날짜가 같고, 펼치면 같은 날의 나머지가 그 뒤로 들어가 누른 칸이 밀리지 않는다.
                 let anchor = members.first { $0.day == cover.day } ?? cover
-                return (cover: cover.photo, anchorId: anchor.photo.id, count: members.count)
+                return (cover: cover.photo, anchorId: anchor.photo.id, photos: members.map(\.photo))
             }
 
         var cellsByDay: [(day: String, cells: [PhotoGridCell])] = []
@@ -185,7 +187,7 @@ extension FolderDetail {
                 if expandedStackIds.contains(stackId) {
                     cell = PhotoGridCell(photo: item.photo, stack: isAnchor ? .expanded(id: stackId) : nil)
                 } else if isAnchor {
-                    cell = PhotoGridCell(photo: stack.cover, stack: .collapsed(id: stackId, count: stack.count))
+                    cell = PhotoGridCell(photo: stack.cover, stack: .collapsed(id: stackId, photos: stack.photos))
                 } else {
                     continue
                 }

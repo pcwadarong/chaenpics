@@ -136,6 +136,47 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
     }
 
+    /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 삭제했을 때, 고른 사진만 폴더에서 빠지고 한 번에 되돌릴 수 있어야 한다
+    func testSelectTrashAndUndo() {
+        app.launch()
+        open("여행, 폴더 3 · 27장")
+        open("2026.10 제주, 27장")
+        open("2일차, 11장")
+        open("선택")
+        let stack = app.buttons["묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기"]
+        stack.tap()
+        assertText("5장 선택 · 15.8MB")
+        // 위아래로 시작한 드래그는 스크롤이라 고른 것이 그대로다.
+        app.swipeUp()
+        app.swipeDown()
+        assertText("5장 선택 · 15.8MB")
+
+        let cells = photoButtons.allElementsBoundByIndex
+        let row = cells.filter { abs($0.frame.minY - cells[0].frame.minY) < 1 }
+        XCTAssertEqual(row.count, 3)
+        row[2].press(forDuration: 0.05, thenDragTo: row[0])
+        XCTAssertEqual(row.map(\.isSelected), [true, true, true])
+        let picked = cells.filter(\.isSelected).count
+        capture("selecting")
+
+        open("고른 사진 삭제")
+        let count = picked + 4
+        let confirm = app.buttons["\(count)장 휴지통으로 보내기"]
+        XCTAssertTrue(confirm.appears(within: 5))
+        capture("trash-confirm")
+        confirm.tap()
+        assertText("사진 \(count)장을 휴지통으로 보냈어요")
+        XCTAssertTrue(waitUntil(timeout: 5) { self.photoButtons.count == 7 - picked })
+        XCTAssertFalse(stack.exists)
+        capture("trashed")
+
+        open("되돌리기")
+        open("\(count)장 모두 되돌리기")
+        XCTAssertTrue(stack.appears(within: 5))
+        XCTAssertEqual(photoButtons.count, 7)
+        XCTAssertTrue(app.buttons["되돌리기"].disappears(within: 5))
+    }
+
     /// 글자 크기를 가장 크게 했을 때도, 폴더를 만들고 들어가 사진을 거르고 묶음을 펼칠 수 있어야 한다
     func testLargestTextSize() {
         app.launchArguments = Self.largestText

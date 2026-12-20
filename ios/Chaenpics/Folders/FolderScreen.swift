@@ -5,13 +5,19 @@ struct FolderScreen: View {
     let folder: Folder
     let parents: [Folder]
     let repository: any PhotoRepository
+    let editor: PhotoEditor
     let open: (FolderRoute) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isSelectingPhotos) private var isSelectingPhotos
     @State private var model: FolderDetailModel
     @State private var filter = PhotoFilter()
     @State private var expandedStackIds: Set<SimilarGroup.ID> = []
     @State private var isCreatingFolder = false
+    /// 고르는 중이 아니면 nil이다.
+    @State private var selection: PhotoSelection?
+    @State private var batchForm: BatchForm?
+    @State private var isSavingOnePhoto = false
 
     init(
         folder: Folder,
@@ -23,6 +29,7 @@ struct FolderScreen: View {
         self.folder = folder
         self.parents = parents
         self.repository = repository
+        self.editor = editor
         self.open = open
         _model = State(initialValue: FolderDetailModel(folderId: folder.id, repository: repository, editor: editor))
     }
@@ -30,27 +37,60 @@ struct FolderScreen: View {
     var body: some View {
         // 들어올 때 받은 폴더는 그 뒤에 바뀐 이름과 보관 여부를 모른다.
         let current = model.loader.value?.folder ?? folder
+        let filter = filter.limited(to: model.loader.value?.tags ?? [])
+        let grid = model.loader.value?.grid(filter: filter, expandedStackIds: expandedStackIds)
+        let selected = selection?.selected(in: grid?.cells ?? [])
 
+        VStack(spacing: 0) {
+            screen(current, grid: grid, filter: filter)
+            if let selected {
+                SelectionBar(selected: selected, isDisabled: isSavingOnePhoto, start: start)
+            }
+        }
+        .sheet(isPresented: $isCreatingFolder) {
+            NewFolderSheet { try await model.createSubfolder(name: $0) }
+        }
+        .sheet(item: $batchForm) { form in
+            BatchSheet(form: form) { selection = nil }
+                .onDisappear { if form.isUncertain { Task { await model.loader.load() } } }
+        }
+        .onChange(of: selected?.photos.map(\.id)) { if let selected { selection?.limit(to: selected) } }
+        .onChange(of: selection == nil) { isSelectingPhotos.wrappedValue = selection != nil }
+        .onAppear { isSelectingPhotos.wrappedValue = selection != nil }
+        .onDisappear { isSelectingPhotos.wrappedValue = false }
+    }
+
+    /// 한 장의 즐겨찾기는 확인할 장 수가 없어 바로 저장하고, 저장하지 못했을 때만 시트로 알린다.
+    private func start(_ target: BatchTarget) {
+        let form = BatchForm(target: target, editor: editor)
+        guard case .favorite = target.action, target.photos.count == 1 else {
+            batchForm = form
+            return
+        }
+        isSavingOnePhoto = true
+        Task {
+            if await form.save() { selection = nil } else { batchForm = form }
+            isSavingOnePhoto = false
+        }
+    }
+
+    private func screen(_ current: Folder, grid: FolderDetail.Grid?, filter: PhotoFilter) -> some View {
         SubScreen(
             title: current.name,
             parents: parents.map(\.name),
             meta: model.loader.value?.meta,
             metaBadge: current.offlinePinned ? "기기에 보관 ON" : nil
         ) {
-            // 선택 모드는 #6에서 연결한다.
-            Button("선택") {}
+            Button(selection == nil ? "선택" : "취소") { selection = selection == nil ? PhotoSelection() : nil }
                 .buttonStyle(OutlineButtonStyle(height: 34, typeface: .meta))
-                .disabled(true)
+                .disabled(selection == nil && grid?.sections.isEmpty != false)
         } content: {
             LoadableView(loader: model.loader, failureMessage: "폴더를 불러오지 못했어요") { detail in
                 VStack(alignment: .leading, spacing: 0) {
                     if detail.allowsSubfolders { subfolderGrid(detail.subfolders) }
-                    photos(detail)
+                    if let grid { photos(detail, grid: grid, filter: filter) }
                 }
             }
-        }
-        .sheet(isPresented: $isCreatingFolder) {
-            NewFolderSheet { try await model.createSubfolder(name: $0) }
         }
     }
 
@@ -92,14 +132,11 @@ struct FolderScreen: View {
     }
 
     @ViewBuilder
-    private func photos(_ detail: FolderDetail) -> some View {
+    private func photos(_ detail: FolderDetail, grid: FolderDetail.Grid, filter: PhotoFilter) -> some View {
         if detail.items.isEmpty {
             MessageText("아직 사진이 없어요")
                 .padding(.top, 16)
         } else {
-            let filter = filter.limited(to: detail.tags)
-            let grid = detail.grid(filter: filter, expandedStackIds: expandedStackIds)
-
             chips(detail.tags, filter: filter)
                 .padding(.top, detail.allowsSubfolders ? 6 : 0)
             if let countText = detail.countText(filter: filter, photoCount: grid.photoCount) {
@@ -125,7 +162,8 @@ struct FolderScreen: View {
                     actions: .init(
                         open: { open(.photo($0.id, in: grid.photoIds, from: detail.folder.name)) },
                         toggleStack: { expandedStackIds.formSymmetricDifference([$0]) }
-                    )
+                    ),
+                    selection: $selection
                 )
             }
         }

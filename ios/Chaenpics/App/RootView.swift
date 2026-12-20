@@ -23,6 +23,7 @@ enum AppTab: CaseIterable {
 struct RootView: View {
     let repository: any PhotoRepository
     @State private var selection = AppTab.folders
+    @State private var isSelectingPhotos = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,8 +36,10 @@ struct RootView: View {
                         .tag(tab)
                 }
             }
-            AppTabBar(selection: $selection)
+            // 고르는 동안에는 이 자리에 고른 장 수와 할 일이 놓인다.
+            if !isSelectingPhotos { AppTabBar(selection: $selection) }
         }
+        .environment(\.isSelectingPhotos, $isSelectingPhotos)
         .background(Theme.Colors.paper)
         // 키보드가 올라올 때 탭 막대가 그 위로 따라 올라오지 않게 한다.
         .ignoresSafeArea(.keyboard)
@@ -49,6 +52,11 @@ struct RootView: View {
         case .cleanup, .people: EmptyTabScreen(tab: tab)
         }
     }
+}
+
+extension EnvironmentValues {
+    /// 사진을 고르는 화면이 바꾼다. 하단 탭과 되돌리기 알림이 고르는 동안 자리를 비킨다.
+    @Entry var isSelectingPhotos: Binding<Bool> = .constant(false)
 }
 
 private struct EmptyTabScreen: View {

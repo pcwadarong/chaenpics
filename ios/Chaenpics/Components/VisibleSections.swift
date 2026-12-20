@@ -49,16 +49,38 @@ final class VisibleSections {
         return Place(id: id, anchor: UnitPoint(x: 0, y: top(of: frame) / (abs(room) < 1 ? 1 : room)))
     }
 
+    /// `point`에 놓인 칸. 그리드의 왼쪽 위가 원점이다. 머리글이나 빈자리면 nil이다.
+    func cell(at point: CGPoint, in sections: [PhotoGridSection]) -> PhotoGridCell? {
+        for section in sections {
+            guard let frame = frames[section.id], frame.contains(point) else { continue }
+            let y = point.y - firstRowTop(in: frame, rowCount: Self.rowCount(of: section))
+            guard y >= 0 else { return nil }
+            let column = Int((point.x - frame.minX) / frame.width * CGFloat(PhotoGrid.columnCount))
+            let index = Int(y / rowStride(in: frame)) * PhotoGrid.columnCount + min(column, PhotoGrid.columnCount - 1)
+            return section.cells.indices.contains(index) ? section.cells[index] : nil
+        }
+        return nil
+    }
+
+    private static func rowCount(of section: PhotoGridSection) -> Int {
+        (section.cells.count + PhotoGrid.columnCount - 1) / PhotoGrid.columnCount
+    }
+
+    /// 머리글의 높이는 글자 크기에 따라 달라 아래 끝에서부터 센다.
+    private func firstRowTop(in frame: CGRect, rowCount: Int) -> CGFloat {
+        frame.maxY + Theme.Spacing.photoGrid - CGFloat(rowCount) * rowStride(in: frame)
+    }
+
     private func top(of frame: CGRect) -> CGFloat { viewport.gridTop + frame.minY }
 
     private func rowStride(in frame: CGRect) -> CGFloat {
         PhotoGrid.cellHeight(gridWidth: frame.width) + Theme.Spacing.photoGrid
     }
 
-    /// 온전히 보이는 맨 위의 줄. 머리글의 높이는 글자 크기에 따라 달라 아래 끝에서부터 센다.
+    /// 온전히 보이는 맨 위의 줄.
     private func firstVisibleRow(in frame: CGRect, rowCount: Int) -> (index: Int, top: CGFloat)? {
         let stride = rowStride(in: frame)
-        let firstRowTop = top(of: frame) + frame.height + Theme.Spacing.photoGrid - CGFloat(rowCount) * stride
+        let firstRowTop = viewport.gridTop + firstRowTop(in: frame, rowCount: rowCount)
         // 자리를 소수로 재어 맨 위에 딱 맞은 줄이 조금 모자라게 나올 수 있다.
         let index = max(0, Int(((-firstRowTop - 0.5) / stride).rounded(.up)))
         let top = firstRowTop + CGFloat(index) * stride
@@ -82,7 +104,7 @@ final class VisibleSections {
         var slots: [PhotoGridSection.ID: Slot] = [:]
         var above = Above()
         for section in sections {
-            let rowCount = (section.cells.count + PhotoGrid.columnCount - 1) / PhotoGrid.columnCount
+            let rowCount = Self.rowCount(of: section)
             if frames[section.id] != nil { slots[section.id] = Slot(rowCount: rowCount, above: above) }
             above.rowCount += rowCount
             if let header = section.header {

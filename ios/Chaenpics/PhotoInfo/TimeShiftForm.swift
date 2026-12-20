@@ -64,10 +64,9 @@ final class TimeShiftForm {
     private func update(to latest: TimeShiftTarget) -> String {
         let confirmed = target.takenAtById
         let current = latest.takenAtById
-        let message = if current.keys != confirmed.keys {
+        let message: String = if current.keys != confirmed.keys {
             target.rollNo == nil
-                ? "고른 사진이 \(confirmed.count.photoCountText)에서 \(current.count.photoCountText)으로 달라져서 "
-                    + "아무것도 바꾸지 않았어요. 다시 확인해 주세요"
+                ? .pickedPhotosChanged(from: confirmed.count, to: current.count)
                 : .rollChanged(from: confirmed.count, to: current.count)
         } else if current == confirmed.mapValues({ $0.shifted(byMinutes: shift) }) {
             "앞에서 누른 \(shift.signedTimeText)이 이미 저장되어 있어 더 밀지 않았어요"

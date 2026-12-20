@@ -12,6 +12,8 @@ enum Theme {
         static let accent = Color(hex: 0x85CED1)
         /// 삭제에만 쓴다.
         static let red = Color(hex: 0xC93A15)
+        /// 잉크 바탕 위의 삭제. `red`는 잉크와 명암 차이가 3.4:1이라 글자로 읽기 어렵다.
+        static let redOnInk = Color(hex: 0xFF8A6B)
     }
 
     enum Shape {
