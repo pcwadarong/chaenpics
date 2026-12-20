@@ -9,8 +9,8 @@ struct PhotoInfo: Sendable {
     let tags: [Tag]
     let memos: [Memo]
     let links: [PhotoLink]
-    /// 같은 롤의 사진 수. 필름 사진이 아니면 nil이다.
-    let rollPhotoCount: Int?
+    /// 이 사진이 든 롤. 롤 번호가 없으면 nil이다.
+    let roll: FilmRoll?
 }
 
 /// 사진 정보 화면이 읽는 값. 넘길 때마다 읽지 않게 모든 사진의 정보를 한 번에 들고 있는다.
@@ -20,18 +20,8 @@ struct PhotoLibrary: Sendable, PhotoEditable {
     private let tagsByPhoto: [Photo.ID: [Tag]]
     private let memosByPhoto: [Photo.ID: [Memo]]
     private let linksByPhoto: [Photo.ID: [PhotoLink]]
-    private let photoCountByRoll: [Roll: Int]
-
-    private struct Roll: Hashable {
-        let filmStock: String?
-        let rollNo: String
-
-        init?(_ photo: Photo) {
-            guard let rollNo = photo.rollNo else { return nil }
-            self.rollNo = rollNo
-            filmStock = photo.filmStock
-        }
-    }
+    /// 날짜를 바꿀 때마다 다시 묶지 않게, 롤에 든 사진의 id만 들고 있는다.
+    private let rollsByPhoto: [Photo.ID: (rollNo: String, photoIds: [Photo.ID])]
 
     init(
         photos: [Photo], folders: [Folder], tags: [Tag], photoTags: [PhotoTag], memos: [Memo], links: [PhotoLink]
@@ -45,7 +35,10 @@ struct PhotoLibrary: Sendable, PhotoEditable {
         memosByPhoto = Dictionary(grouping: memos.filter { $0.targetKind == .photo }, by: \.targetId)
             .mapValues { $0.sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) } }
         linksByPhoto = Dictionary(grouping: links, by: \.photoId)
-        photoCountByRoll = Dictionary(photos.compactMap { Roll($0).map { ($0, 1) } }, uniquingKeysWith: +)
+        rollsByPhoto = Dictionary(uniqueKeysWithValues: FilmRoll.grouped(photos).flatMap { roll in
+            let photoIds = roll.photos.map(\.id)
+            return photoIds.map { ($0, (rollNo: roll.rollNo, photoIds: photoIds)) }
+        })
     }
 
     /// 휴지통으로 간 사진처럼 더는 목록에 없으면 nil이다.
@@ -57,7 +50,7 @@ struct PhotoLibrary: Sendable, PhotoEditable {
             tags: tagsByPhoto[photoId] ?? [],
             memos: memosByPhoto[photoId] ?? [],
             links: linksByPhoto[photoId] ?? [],
-            rollPhotoCount: Roll(photo).flatMap { photoCountByRoll[$0] }
+            roll: rollsByPhoto[photoId].map { FilmRoll(rollNo: $0.rollNo, photos: $0.photoIds.compactMap { photosById[$0] }) }
         )
     }
 

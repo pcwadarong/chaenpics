@@ -45,7 +45,8 @@ struct PhotoScreenStateTests {
             let frame = try await screen.find(label).accessibilityFrame
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }
-        for label in ["롤 7장 전부 바꾸기", "태그 추가", "링크 추가"] {
+        #expect(!screen.exists("롤 7장 되돌리기"))
+        for label in ["태그 추가", "링크 추가"] {
             #expect(screen.element(label)?.isEnabled == false, "\(label)")
         }
     }
