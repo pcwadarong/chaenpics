@@ -30,14 +30,32 @@ const currentValues = (keys: string) => `(
   FROM json_each(${keys})
 )`;
 
-/** 기록의 JSON에 있는 컬럼만 사진에 쓴다. 키가 없는 것과 값이 null인 것은 다르다. */
-const writeValues = (source: "before_json" | "after_json") => `
-  UPDATE photos SET ${COLUMNS.map(
-    (c) => `${c} = CASE WHEN json_type(c.${source}, '$.${c}') IS NULL THEN photos.${c}
-      ELSE json_extract(c.${source}, '$.${c}') END`,
-  ).join(", ")}
+type Source = "before_json" | "after_json";
+
+/** 기록대로 쓴 뒤의 값. 기록의 JSON에 없는 컬럼은 지금 값이다. 키가 없는 것과 값이 null인 것은 다르다. */
+const nextValue = (source: Source, photo: string, column: (typeof COLUMNS)[number]) =>
+  `CASE WHEN json_type(c.${source}, '$.${column}') IS NULL THEN ${photo}.${column}
+    ELSE json_extract(c.${source}, '$.${column}') END`;
+
+const writeValues = (source: Source) => `
+  UPDATE photos SET ${COLUMNS.map((column) => `${column} = ${nextValue(source, "photos", column)}`).join(", ")}
   FROM photo_changes c
   WHERE c.change_id = ?1 AND c.photo_id = photos.id`;
+
+/**
+ * 사진이 들어오거나 나가는 폴더의 시각을 바꾼다. 휴지통에 있는 사진은 어느 폴더에도 없는 것으로 본다.
+ * 지금 값과 비교하므로 `writeValues`보다 먼저 실행해야 한다. `claimed`를 주면 이번 되돌리기가 표시한 기록만 본다.
+ */
+const touchFolders = (source: Source, claimed: "" | "AND c.undone_at = ?3" = "") => `
+  WITH moved (old_folder, new_folder) AS (
+    SELECT CASE WHEN p.deleted_at IS NULL THEN p.folder_id END,
+      CASE WHEN (${nextValue(source, "p", "deleted_at")}) IS NULL THEN ${nextValue(source, "p", "folder_id")} END
+    FROM photo_changes c JOIN photos p ON p.id = c.photo_id
+    WHERE c.change_id = ?1 ${claimed}
+  )
+  UPDATE folders SET updated_at = ?2 WHERE id IN (
+    SELECT old_folder FROM moved WHERE old_folder IS NOT new_folder
+    UNION SELECT new_folder FROM moved WHERE old_folder IS NOT new_folder)`;
 
 /**
  * 사진을 바꾸는 유일한 길. 바꾸기 전 값을 같은 트랜잭션에서 기록한 뒤, 그 기록대로 사진을 바꾼다.
@@ -56,6 +74,7 @@ export async function changePhotos(
   }
 
   const changeId = crypto.randomUUID();
+  const now = nowUtc();
   const [recorded] = await db.batch([
     db
       .prepare(
@@ -66,7 +85,8 @@ export async function changePhotos(
            -- 위의 확인 뒤에 없어진 사진이 있으면 나머지도 바꾸지 않는다.
            AND NOT EXISTS (SELECT 1 FROM json_each(?4) m WHERE m.value ->> 'id' NOT IN (SELECT id FROM photos))`,
       )
-      .bind(changeId, action, nowUtc(), JSON.stringify(targets)),
+      .bind(changeId, action, now, JSON.stringify(targets)),
+    db.prepare(touchFolders("after_json")).bind(changeId, now),
     db.prepare(writeValues("after_json")).bind(changeId),
   ]);
 
@@ -106,6 +126,7 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
            AND (SELECT count(*) FROM photo_changes WHERE change_id = ?1) IN (1, ?3)`,
       )
       .bind(changeId, claim, confirmedCount ?? null),
+    db.prepare(touchFolders("before_json", "AND c.undone_at = ?3")).bind(changeId, now, claim),
     db.prepare(`${writeValues("before_json")} AND c.undone_at = ?2`).bind(changeId, claim),
     // 복구를 되돌리면 다시 휴지통이다. 예전 시각을 그대로 쓰면 30일이 이미 지나 바로 지워질 수 있다.
     db

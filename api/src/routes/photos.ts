@@ -63,23 +63,29 @@ export const photos = new Hono<AppEnv>()
     if (missing.length > 0) throw new ApiError(409, "upload_incomplete", { missing });
     await assertOriginalStored(c.env.BUCKET, keys.original, phone);
 
+    const id = crypto.randomUUID();
+    const now = nowUtc();
     const columns = toColumns({
-      id: crypto.randomUUID(),
+      id,
       ...body,
       r2_key: keys.original,
       thumb_sm_key: keys.thumb_sm,
       thumb_lg_key: keys.thumb_lg,
-      imported_at: nowUtc(),
+      imported_at: now,
       deleted_at: null,
     });
     const names = Object.keys(columns);
-    const inserted = await c.env.DB.prepare(
-      `INSERT INTO photos (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})
-       ON CONFLICT (sha256) DO NOTHING RETURNING *`,
-    )
-      .bind(...Object.values(columns))
-      .first<PhotoRow>();
-    if (inserted !== null) return c.json(toPhoto(inserted), 201);
+    const [insertion] = await c.env.DB.batch<PhotoRow>([
+      c.env.DB.prepare(
+        `INSERT INTO photos (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})
+         ON CONFLICT (sha256) DO NOTHING RETURNING *`,
+      ).bind(...Object.values(columns)),
+      c.env.DB.prepare(
+        "UPDATE folders SET updated_at = ?1 WHERE id = (SELECT folder_id FROM photos WHERE id = ?2)",
+      ).bind(now, id),
+    ]);
+    const inserted = insertion!.results[0];
+    if (inserted !== undefined) return c.json(toPhoto(inserted), 201);
     // 같은 파일의 기록 요청이 동시에 와서 다른 쪽이 먼저 들어갔다.
     return c.json(toPhoto((await findExisting())!));
   })

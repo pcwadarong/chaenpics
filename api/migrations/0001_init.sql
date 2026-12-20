@@ -12,8 +12,13 @@ CREATE TABLE folders (
   name TEXT NOT NULL,
   sort_order INTEGER NOT NULL,
   cover_photo_id TEXT REFERENCES photos (id),
-  offline_pinned INTEGER NOT NULL CHECK (offline_pinned IN (0, 1))
+  offline_pinned INTEGER NOT NULL CHECK (offline_pinned IN (0, 1)),
+  updated_at TEXT NOT NULL
 );
+
+-- SQLite의 UNIQUE는 null끼리 서로 다르다고 본다. 맨 위 폴더도 막히게 parent_id의 null을 빈 문자열로 바꿔 비교한다.
+-- 앞뒤 공백과 한글 자모(NFC)는 SQLite가 맞출 수 없어서 API가 저장하기 전에 맞춘다.
+CREATE UNIQUE INDEX folders_sibling_name ON folders (ifnull(parent_id, ''), name);
 
 CREATE TABLE photos (
   id TEXT PRIMARY KEY NOT NULL,

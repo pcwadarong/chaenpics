@@ -233,6 +233,26 @@ describe("POST /photos", () => {
     },
   );
 
+  it("이미 기록된 사진을 다른 확장자로 다시 보냈을 때, 요청의 키가 아니라 기록된 r2_key의 원본을 확인해야 한다", async () => {
+    await uploadAll();
+    const { body: recorded } = await record();
+    const other = `originals/${sha256}.heif`;
+    const heads: string[] = [];
+    const again = await recordWith(
+      (real) => ({
+        list: async () => ({ objects: [{ key: other }] }),
+        head: async (key: string) => {
+          heads.push(key);
+          return key === other ? { size: 1, checksums: {} } : real.head(key);
+        },
+      }),
+      { file_name: "IMG_0001.heif" },
+    );
+
+    expect(again).toStrictEqual({ status: 200, body: recorded });
+    expect(heads).toEqual([recorded.r2_key]);
+  });
+
   it("이미 기록된 사진인데 R2에 원본이 없을 때, 값이 맞아도 성공으로 답하지 않아야 한다", async () => {
     await uploadAll();
     await record();

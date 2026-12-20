@@ -158,7 +158,7 @@ describe("요청 본문", () => {
     const folder_id = crypto.randomUUID();
     const { DB } = await server.env();
     await DB.batch([
-      DB.prepare("INSERT INTO folders (id, name, sort_order, offline_pinned) VALUES (?, '새 폴더', 9, 0)").bind(folder_id),
+      DB.prepare("INSERT INTO folders (id, name, sort_order, offline_pinned, updated_at) VALUES (?, '새 폴더', 9, 0, '')").bind(folder_id),
       DB.prepare(
         `INSERT INTO photos (id, folder_id, sha256, r2_key, thumb_sm_key, thumb_lg_key, mime, bytes, width, height, kind,
            favorite, taken_at_original, tz_offset, source, file_name, imported_at)
