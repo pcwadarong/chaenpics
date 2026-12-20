@@ -27,7 +27,14 @@ struct MoveSheet: View {
             }
             .outlined()
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if form.showsMoveBar { moveBar } }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if form.showsMoveBar, let batch = form.batch {
+                BatchBar(
+                    batch: batch, errorMessage: form.errorMessage, isSaving: form.isMoving, canSave: form.canMove,
+                    savingTitle: "옮기는 중"
+                ) { finish(form.startMoving()) }
+            }
+        }
     }
 
     private func recommended(_ recommendation: FolderRecommendation) -> some View {
@@ -105,42 +112,6 @@ struct MoveSheet: View {
         }
         .buttonStyle(.plain)
         .background(isPicked ? Theme.Colors.line.opacity(0.5) : Theme.Colors.white)
-    }
-
-    @ViewBuilder
-    private var moveBar: some View {
-        if let batch = form.batch {
-            VStack(alignment: .leading, spacing: 10) {
-                if let errorMessage = form.errorMessage { ErrorText(errorMessage) }
-                if batch.isConfirming || batch.errorMessage == nil {
-                    Text(batch.target.detail)
-                        .font(Theme.Fonts.label)
-                        .foregroundStyle(Theme.Colors.ink)
-                }
-                if batch.hasPhotosToChange {
-                    if batch.isConfirming {
-                        Button {
-                            finish(form.startMoving())
-                        } label: {
-                            Text(form.isMoving ? "옮기는 중" : batch.target.confirmTitle).frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
-                        .disabled(!form.canMove)
-                    } else {
-                        // 확인 버튼이 있던 곳이라, 이어서 눌러도 바뀐 장 수를 보지 않고 옮기지 않는다.
-                        Button(action: batch.confirmAgain) {
-                            Text("\(batch.target.changingPhotos.count.photoCountText)으로 다시 확인하기").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget))
-                    }
-                }
-            }
-            .padding(.horizontal, Theme.Spacing.screenMargin)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.Colors.paper, ignoresSafeAreaEdges: .bottom)
-            .overlay(alignment: .top) { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
-        }
     }
 
     private func finish(_ moving: Task<Bool, Never>?) {

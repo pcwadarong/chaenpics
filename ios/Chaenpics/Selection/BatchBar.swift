@@ -1,0 +1,60 @@
+import SwiftUI
+
+/// 바꿀 값을 고르는 시트의 맨 아래에서, 무엇이 몇 장 바뀌는지 보여주고 확인받는 막대.
+struct BatchBar: View {
+    let batch: BatchForm
+    let errorMessage: String?
+    let isSaving: Bool
+    let canSave: Bool
+    var savingTitle = "저장하는 중"
+    let save: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let errorMessage { ErrorText(errorMessage) }
+            if batch.isConfirming || batch.errorMessage == nil {
+                Text(batch.target.detail)
+                    .font(Theme.Fonts.label)
+                    .foregroundStyle(Theme.Colors.ink)
+            }
+            if batch.hasPhotosToChange {
+                if batch.isConfirming {
+                    Button(action: save) {
+                        Text(isSaving ? savingTitle : batch.target.confirmTitle).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
+                    .disabled(!canSave)
+                } else {
+                    // 확인 버튼이 있던 곳이라, 이어서 눌러도 바뀐 장 수를 보지 않고 저장되지 않는다.
+                    Button(action: batch.confirmAgain) {
+                        Text("\(batch.target.changingPhotos.count.photoCountText)으로 다시 확인하기").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget))
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Spacing.screenMargin)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.Colors.paper, ignoresSafeAreaEdges: .bottom)
+        .overlay(alignment: .top) { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
+    }
+}
+
+extension View {
+    /// 값을 고르는 시트에 단다. 고른 값이 있을 때만 막대가 나온다.
+    func batchBar(_ picker: BatchPicker, saved: @escaping () -> Void) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            if let batch = picker.batch {
+                BatchBar(
+                    batch: batch,
+                    errorMessage: picker.errorMessage(uncertain: "이미 바뀌었을 수 있어 다른 값은 고를 수 없어요"),
+                    isSaving: picker.isSaving, canSave: picker.canSave
+                ) {
+                    let saving = picker.startSaving()
+                    Task { if await saving?.value == true { saved() } }
+                }
+            }
+        }
+    }
+}
