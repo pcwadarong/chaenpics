@@ -526,6 +526,24 @@ describe("중간에 멈췄을 때", () => {
     expect(result.failed).toEqual([{ photo_id: "photo-02", reason: "record_failed" }]);
   });
 
+  it("첫 묶음의 실패 이유를 기록하지 못했을 때, 다음 묶음은 계속 지우고 기록하지 못한 사진은 표시가 남아야 한다", async () => {
+    const ids = ["photo-01", "photo-02", "photo-03", "photo-04", "photo-05", "photo-06"];
+    await trash(ids);
+    const [locked] = await keysOf("photo-01");
+    const env = await envWith(lockedBucket([locked]), (real) => ({
+      prepare: (text: string) => {
+        if (text.startsWith("UPDATE photos SET purge_error")) throw new Error("D1에 닿지 않음");
+        return real.prepare(text);
+      },
+    }));
+
+    const { purged_photo_ids, failed } = await purgeTrash(env, at(NOW));
+    expect(purged_photo_ids.sort()).toEqual(ids.slice(1));
+    expect(failed).toEqual([{ photo_id: "photo-01", reason: "original_remains" }]);
+    expect((await restore(["photo-01"])).body.error).toBe("photo_purging");
+    expect((await run(NOW + 2 * HOUR)).purged_photo_ids).toEqual(["photo-01"]);
+  });
+
   it("뒤늦게 깨어난 실행이 있을 때, 이미 다른 실행이 맡은 사진의 표시를 풀거나 파일을 지우지 않아야 한다", async () => {
     await trash(["photo-01"]);
     const keys = await keysOf("photo-01");
