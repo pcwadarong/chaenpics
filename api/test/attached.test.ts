@@ -75,14 +75,11 @@ describe("메모", () => {
     expect((await add("가".repeat(20_000))).status).toBe(200);
   });
 
-  it("없는 메모나 날짜 메모일 때, 404로 알리고 날짜 메모는 그대로여야 한다", async () => {
-    const before = await memo("memo-4");
-    for (const id of ["memo-none", "memo-4"]) {
-      const notFound = { status: 404, body: { error: "memo_not_found", memo_id: id } };
-      expect(await request("PATCH", `/memos/${id}`, { body: "x" })).toEqual(notFound);
-      expect(await request("POST", `/memos/${id}/remove`, {})).toEqual(notFound);
-    }
-    expect(await memo("memo-4")).toEqual(before);
+  it("없는 메모일 때, 404로 알리고 기록을 남기지 않아야 한다", async () => {
+    const notFound = { status: 404, body: { error: "memo_not_found", memo_id: "memo-none" } };
+    expect(await request("PATCH", "/memos/memo-none", { body: "x" })).toEqual(notFound);
+    expect(await request("POST", "/memos/memo-none/remove", {})).toEqual(notFound);
+    expect(await recordCount()).toBe(0);
   });
 
   it("고치기 직전에 다른 요청이 지웠을 때, 지운 메모가 되살아나지 않아야 한다", async () => {

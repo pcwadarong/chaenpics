@@ -4,6 +4,9 @@ import { ApiError } from "./errors.ts";
 /** iOS의 `.iso8601` 디코딩은 초 아래 자리가 있으면 실패한다. 초까지만 있는 UTC 시각만 받고 준다. */
 export const utcTime = z.iso.datetime({ precision: 0 });
 
+/** 하루 메모의 날짜. 2월 30일처럼 없는 날은 거절한다. 시각이 아니라 글자라서 어느 시간대로도 바꾸지 않는다. */
+export const realDay = z.iso.date();
+
 export function toUtcSeconds(milliseconds: number): string {
   return new Date(milliseconds).toISOString().replace(/\.\d{3}Z$/, "Z");
 }

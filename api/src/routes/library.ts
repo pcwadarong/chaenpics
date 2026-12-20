@@ -4,7 +4,7 @@ import { changeAttached, changeOnce } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { mapPage, readPage } from "../page.ts";
-import { changeId, normalizeName, parseBody, nowUtc, photoIds, unique } from "../validate.ts";
+import { changeId, normalizeName, parseBody, nowUtc, photoIds, realDay, unique } from "../validate.ts";
 
 type Row = Record<string, string | number | null>;
 
@@ -44,7 +44,9 @@ const webUrl = z.string().transform((value) => {
 
 const shortText = text.refine((value) => value.trim() !== "" && value.length <= 200, "비었거나 200자를 넘는다").nullable();
 
-const newMemo = z.strictObject({ change_id: changeId, photo_id: z.string(), body: memoBody });
+const newMemo = z
+  .strictObject({ change_id: changeId, photo_id: z.string().optional(), day: realDay.optional(), body: memoBody })
+  .refine(({ photo_id, day }) => (photo_id === undefined) !== (day === undefined), "photo_id와 day 중 하나만 있어야 한다");
 const memoEdits = z.strictObject({ change_id: changeId, body: memoBody });
 const newLink = z.strictObject({ change_id: changeId, photo_id: z.string(), url: webUrl, label: shortText, app: shortText });
 const linkEdits = z
@@ -70,7 +72,7 @@ const photoTagEdits = z
   }, `태그가 없거나 ${MAX_TAGS}개를 넘거나 같은 태그가 두 번 들어 있다`);
 
 /**
- * 메모나 링크 하나를 고치거나(`values`) 없앤다(null). 날짜 메모는 사진의 변경 기록에 남길 수 없어서 아직 바꾸지 않고, 없는 것으로 답한다.
+ * 메모나 링크 하나를 고치거나(`values`) 없앤다(null).
  * 처음 확인한 뒤에 다른 요청이 없앴을 때도 없다고 답한다.
  */
 function changeOne(
@@ -84,16 +86,17 @@ function changeOne(
     const id = c.req.param("id");
     const notFound =
       table === "memos" ? new ApiError(404, "memo_not_found", { memo_id: id }) : new ApiError(404, "link_not_found", { link_id: id });
-    const photoId = await db
+    const owner = await db
       .prepare(
         table === "memos"
-          ? "SELECT target_id AS photo_id FROM memos WHERE id = ? AND target_kind = 'photo'"
-          : "SELECT photo_id FROM links WHERE id = ?",
+          ? "SELECT target_kind AS kind, target_id AS id FROM memos WHERE id = ?"
+          : "SELECT 'photo' AS kind, photo_id AS id FROM links WHERE id = ?",
       )
       .bind(id)
-      .first<string>("photo_id");
-    if (photoId === null) throw notFound;
-    const result = await changeAttached(db, table, { photoIds: [photoId], after: { [id]: values }, existingOnly: true, request });
+      .first<{ kind: "photo" | "day"; id: string }>();
+    if (owner === null) throw notFound;
+    const target = owner.kind === "day" ? { day: owner.id } : { photoIds: [owner.id] };
+    const result = await changeAttached(db, table, { ...target, after: { [id]: values }, existingOnly: true, request });
     const gone = values === null ? result.changed_count === 0 : !result[table]!.some((row) => row.id === id);
     if (gone) throw notFound;
     return result;
@@ -139,15 +142,15 @@ export const library = new Hono<AppEnv>()
     });
     return c.json(result);
   })
-  /** 사진 메모와 날짜 메모. */
+  /** 사진 메모와 하루 메모. */
   .get("/memos", async (c) => c.json(await readPage(c.env.DB, c.req.query("cursor"), { from: "memos" })))
   .post("/memos", async (c) => {
     const body = await parseBody(c.req.raw, newMemo);
-    const photoIds = [body.photo_id];
+    const target = body.day === undefined ? { photoIds: [body.photo_id!] } : { day: body.day };
     const after = { [crypto.randomUUID()]: { body: body.body, updated_at: nowUtc() } };
     return c.json(
-      await changeOnce(c.env.DB, c.req, body, { table: "memos", photoIds }, (request) =>
-        changeAttached(c.env.DB, "memos", { photoIds, after, request }),
+      await changeOnce(c.env.DB, c.req, body, { table: "memos", ...target }, (request) =>
+        changeAttached(c.env.DB, "memos", { ...target, after, request }),
       ),
     );
   })
