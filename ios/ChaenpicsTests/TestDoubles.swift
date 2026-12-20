@@ -61,6 +61,8 @@ struct ScriptedRepository: PhotoRepository {
     private let undoStep: @Sendable (_ undo: Int) -> Step
     let trashReads = Counter()
     private let trashStep: @Sendable (_ read: Int) -> Step
+    /// 내보낼 사진과 원본. 정하지 않으면 `base`의 것이다.
+    var exported: (photos: [Photo], originals: TestOriginals)?
 
     init(
         base: MockPhotoRepository,
@@ -187,6 +189,18 @@ struct ScriptedRepository: PhotoRepository {
     }
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
         try await run(undoStep(await undoCalls.next())) { try await base.undoChange(id: id, confirmedCount: confirmedCount) }
+    }
+    func photosToExport(_ photoIds: Set<Photo.ID>) async throws -> [Photo] {
+        if let exported { return exported.photos.filter { photoIds.contains($0.id) } }
+        return try await base.photosToExport(photoIds)
+    }
+    func copyOriginal(of photo: Photo, to url: URL) async throws {
+        if let exported { return try await exported.originals.copyOriginal(of: photo, to: url) }
+        try await base.copyOriginal(of: photo, to: url)
+    }
+    func exportPresets() async throws -> [ExportPreset] { try await base.exportPresets() }
+    func saveExportPreset(_ preset: ExportPreset, replacing: Bool) async throws -> ExportPreset {
+        try await edit { try await base.saveExportPreset(preset, replacing: replacing) }
     }
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage {
         try await base.thumbnail(for: photoId, size: size)
