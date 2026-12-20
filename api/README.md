@@ -11,6 +11,8 @@ npm run dev        # http://localhost:8787
 npm test
 ```
 
+받은 편지함은 시드가 아니라 마이그레이션이 만든다. 실제 DB에도 처음부터 있어야 해서다. 그래서 로컬에서 받은 편지함의 `updated_at`은 목데이터가 아니라 마이그레이션한 시각이다.
+
 처음 상태로 돌리려면 `.wrangler/`를 지우고 `db:setup`을 다시 실행한다.
 
 시드는 `ios/Chaenpics/Resources/MockData/library.json`을 그대로 읽는다. 목데이터는 그 파일에서만 고친다.

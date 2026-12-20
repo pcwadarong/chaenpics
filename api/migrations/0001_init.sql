@@ -53,6 +53,11 @@ CREATE TABLE photos (
 
 CREATE INDEX photos_folder_id ON photos (folder_id);
 
+-- 새 사진이 들어올 폴더라서 시드가 없는 실제 DB에도 처음부터 있어야 한다. 앱은 이 id로 찾는다.
+-- folders가 photos를 참조하므로 photos를 만든 뒤에 넣는다.
+INSERT INTO folders (id, name, sort_order, offline_pinned, updated_at)
+VALUES ('folder-inbox', '받은 편지함', 0, 0, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
+
 CREATE TABLE memos (
   id TEXT PRIMARY KEY NOT NULL,
   target_kind TEXT NOT NULL,

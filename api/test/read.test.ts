@@ -20,7 +20,11 @@ describe("GET /folders", () => {
     const { status, body } = await server.request("GET", "/folders");
 
     expect(status).toBe(200);
-    expect(byId(body)).toStrictEqual(byId(library.folders!));
+    // 받은 편지함은 마이그레이션이 만들어서 시각만 목데이터와 다르다.
+    const expected = library.folders!.map((folder) =>
+      folder.id === "folder-inbox" ? { ...folder, updated_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/) } : folder,
+    );
+    expect(byId(body)).toStrictEqual(byId(expected));
   });
 });
 
