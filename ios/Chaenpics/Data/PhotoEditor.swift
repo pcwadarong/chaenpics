@@ -208,6 +208,16 @@ final class PhotoEditor {
 }
 
 extension PhotoEditor {
+    /// 묶음에서 남기려던 사진이 아직 휴지통 밖에 있는지 본다. 남길 사진이 없는 대상이면 읽지 않는다.
+    func checkKeptPhoto(of confirmed: BatchTarget) async throws {
+        guard let keptId = confirmed.keptPhotoId,
+              !(try await repository.allPhotos().contains { $0.id == keptId })
+        else { return }
+        // 화면의 묶음에서도 빼서, 남은 사진 중에 남길 한 장을 다시 정하게 한다.
+        savedEdits.append(.trashed([keptId]))
+        throw KeptPhotoGoneError()
+    }
+
     /// 바꾸기 직전에 다시 읽어, 확인한 사진과 바뀔 사진이 하나라도 다르면 `BatchTargetChangedError`를 던진다.
     func check(_ confirmed: BatchTarget) async throws {
         // 사진 화면에서 누른 별이나 태그가 아직 저장되는 중이면, 나중에 도착해서 고른 값을 덮을 수 있다.

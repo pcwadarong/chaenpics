@@ -64,6 +64,11 @@ final class BatchForm: Identifiable {
     func save() async -> Bool {
         guard isConfirming, hasPhotosToChange else { return false }
         return await saving.save(store) { error in
+            if error is KeptPhotoGoneError {
+                // 남길 사진을 다시 보지 않고는 이어서 보낼 수 없게 비운다.
+                target = BatchTarget(action: target.action, photos: [])
+                return "남기려던 사진이 그사이에 휴지통으로 갔거나 지워져서 멈췄어요. 닫고 묶음을 다시 확인해 주세요"
+            }
             guard let changed = error as? BatchTargetChangedError else { return nil }
             defer { target = changed.target }
             return changed.target.changedMessage(from: target)
@@ -71,6 +76,7 @@ final class BatchForm: Identifiable {
     }
 
     private func store() async throws {
+        try await editor.checkKeptPhoto(of: target)
         // 응답을 받지 못한 뒤에는 다시 읽어 맞춰 보지 않는다. 이미 저장됐으면 사진이 휴지통에 있어 달라 보인다.
         // 같은 id로 다시 보내면 저장소가 두 번 바꾸지 않는다.
         if !isUncertain { try await editor.check(target) }
@@ -130,7 +136,10 @@ extension BatchTarget {
         case .shift(let minutes):
             return "\(target)을 \(minutes.signedTimeText) 밀어요. 사진 사이의 간격과 순서는 그대로예요"
         case .trash:
-            return "\(target)을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요"
+            let moved = keptPhotoId == nil
+                ? "\(target)을 휴지통으로 보내요"
+                : "비슷한 사진 \((count + 1).photoCountText) 중 \(count.photoCountText)을 휴지통으로 보내고 1장을 남겨요"
+            return "\(moved). 30일이 지나면 원본까지 완전히 지워져요"
         case .restore:
             return "\(target)을 원래 있던 폴더로 되돌려요"
         }

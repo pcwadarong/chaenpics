@@ -20,6 +20,8 @@ struct BatchTarget: Hashable, Sendable {
     let photos: [Photo]
     /// 사진마다 붙어 있는 태그. 태그를 바꿀 때만 채운다.
     var tagIds: [Photo.ID: Set<Tag.ID>] = [:]
+    /// 비슷한 사진 묶음에서 남기는 한 장. 나머지를 보내는 사이에 이 사진도 없어졌으면 묶음 전체가 사라지므로 보내지 않는다.
+    var keptPhotoId: Photo.ID?
 
     /// 실제로 바뀌는 사진. 이미 그 상태인 사진까지 보내면 기록에 남아, 그 사진을 나중에 바꿨을 때 전체를 되돌리지 못한다.
     var changingPhotos: [Photo] {
@@ -69,7 +71,8 @@ struct BatchTarget: Hashable, Sendable {
         return BatchTarget(
             action: action, photos: photos.compactMap { latest[$0.id] },
             tagIds: Dictionary(grouping: photoTags.filter { latest[$0.photoId] != nil }, by: \.photoId)
-                .mapValues { Set($0.map(\.tagId)) }
+                .mapValues { Set($0.map(\.tagId)) },
+            keptPhotoId: keptPhotoId
         )
     }
 }
@@ -84,6 +87,9 @@ extension [Photo] {
 struct BatchTargetChangedError: Error {
     let target: BatchTarget
 }
+
+/// 묶음에서 남기려던 사진이 없어졌다. 아무것도 바꾸지 않았다.
+struct KeptPhotoGoneError: Error {}
 
 /// 고른 사진을 한꺼번에 바꾼 기록 하나. `id`로 한 번에 되돌린다.
 struct BatchChange: Identifiable, Hashable, Sendable {
