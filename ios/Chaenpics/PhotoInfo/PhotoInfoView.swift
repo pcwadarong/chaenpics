@@ -21,7 +21,6 @@ struct PhotoInfoView: View {
     private var photo: Photo { info.photo }
 
     private static let chipHeight: CGFloat = 34
-    private static let addButtonHeight: CGFloat = 36
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -101,27 +100,7 @@ struct PhotoInfoView: View {
     }
 
     private func dateUndo(_ change: DateChange) -> some View {
-        undoRow(change.summary, spokenTitle: "\(change.name) 되돌리기") { undoDateChange(change) }
-    }
-
-    private func undoRow(
-        _ message: String, title: String = "되돌리기", spokenTitle: String, isDisabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        AdaptiveStack(spacing: 8) {
-            Text(message)
-                .font(Theme.Fonts.caption)
-                .foregroundStyle(Theme.Colors.pencil)
-            Spacer(minLength: 0)
-            Button(action: action) {
-                Text(title).accessibilityLabel(spokenTitle)
-            }
-            .buttonStyle(OutlineButtonStyle(height: 36))
-            .disabled(isDisabled)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        UndoRow(message: change.summary, spokenTitle: "\(change.name) 되돌리기") { undoDateChange(change) }
     }
 
     private func dateButtonLabel(_ title: String) -> some View {
@@ -159,31 +138,7 @@ struct PhotoInfoView: View {
 
     private var memos: some View {
         section("메모") {
-            ForEach(info.memos) { memo in
-                Button {
-                    editMemo(memo)
-                } label: {
-                    Text(memo.body)
-                        .font(Theme.Fonts.label)
-                        .foregroundStyle(Theme.Colors.ink)
-                        .multilineTextAlignment(.leading)
-                        .lineSpacing(5)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .frame(
-                            maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget - Theme.Shape.outline * 2,
-                            alignment: .leading
-                        )
-                        .outlined()
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("두 번 탭하면 고칠 수 있어요")
-                .disabled(removedMemo?.undo == .sending)
-            }
-            // 시안처럼 메모가 있으면 추가 버튼을 두지 않는다. 이어 쓸 것은 그 메모를 고쳐서 쓴다.
-            if info.memos.isEmpty { addButton(removedMemo, title: "메모 추가") { editMemo(nil) } }
-            if let removedMemo { removalUndo(removedMemo) }
+            MemoList(memos: info.memos, removed: removedMemo, isOutlined: true, edit: editMemo, undoRemoval: undoRemoval)
         }
     }
 
@@ -212,8 +167,8 @@ struct PhotoInfoView: View {
                 .padding(.vertical, -Theme.Shape.outline)
                 .outlined()
             }
-            addButton(removedLink, title: "링크 추가") { editLink(nil) }
-            if let removedLink { removalUndo(removedLink) }
+            AddAttachmentButton(title: "링크 추가", removed: removedLink) { editLink(nil) }
+            if let removedLink { RemovalUndoRow(removed: removedLink, undo: undoRemoval) }
         }
     }
 
@@ -250,32 +205,6 @@ struct PhotoInfoView: View {
         }
         // 저장할 때 막지만, 잘못 저장된 값이 다른 앱을 열지 않도록 열 때도 본다.
         .disabled(!link.url.isWebAddress)
-    }
-
-    /// 되돌리는 동안에는 같은 사진의 다음 변경을 막는다. 답이 오는 순서가 바뀌면 나중에 쓴 것이 화면에서 빠진다.
-    private func addButton(_ removed: RemovedAttachment?, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text("+ \(title)")
-                .frame(maxWidth: .infinity)
-                .accessibilityLabel(title)
-        }
-        .buttonStyle(OutlineButtonStyle(
-            height: Self.addButtonHeight, prominence: .dashed, typeface: .body(Theme.Fonts.label)
-        ))
-        .padding(.vertical, (Self.addButtonHeight - Theme.Spacing.minTouchTarget) / 2)
-        .disabled(removed?.undo == .sending)
-    }
-
-    private func removalUndo(_ removed: RemovedAttachment) -> some View {
-        undoRow(
-            removed.message, title: removed.undo == .sending ? "되돌리는 중" : "되돌리기",
-            spokenTitle: "지운 \(removed.kind.name) 되돌리기", isDisabled: [.sending, .purging].contains(removed.undo)
-        ) {
-            undoRemoval(removed)
-        }
-        .outlined()
-        // 글자만 바뀌면 VoiceOver는 알아채지 못한다.
-        .onChange(of: removed.message) { _, message in AccessibilityNotification.Announcement(message).post() }
     }
 
     private var filmAndFolder: some View {
