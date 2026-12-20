@@ -95,12 +95,15 @@ private struct PhotoCellView: View {
     /// 시안의 칸. 390pt 폭을 간격 2pt로 셋으로 나눈 너비에 높이 122pt다.
     private static let aspectRatio: CGFloat = (390 - 2 * 2) / 3 / 122
     private static let badgeInset: CGFloat = 6
+    /// 칸의 크기는 그대로라, 이보다 키우면 별과 "접기"가 한 칸에 같이 들어가지 않는다.
+    private static let badgeTypeSizes = ...DynamicTypeSize.xxxLarge
 
     var body: some View {
         ThumbnailView(photoId: cell.photo.id, repository: repository)
             .aspectRatio(Self.aspectRatio, contentMode: .fit)
             .overlay(alignment: .bottom) {
                 badges
+                    .dynamicTypeSize(Self.badgeTypeSizes)
                     .padding(Self.badgeInset)
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
@@ -113,6 +116,7 @@ private struct PhotoCellView: View {
                         actions.toggleStack(id)
                     } label: {
                         badge("▤ 접기")
+                            .dynamicTypeSize(Self.badgeTypeSizes)
                             .padding(Self.badgeInset)
                             .frame(
                                 minWidth: Theme.Spacing.minTouchTarget,
@@ -152,12 +156,7 @@ private struct PhotoCellView: View {
     private var badges: some View {
         HStack(alignment: .bottom, spacing: 4) {
             if cell.photo.favorite {
-                Text("★")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.Colors.ink)
-                    .frame(width: 20, height: 20)
-                    .background(Theme.Colors.white)
-                    .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.divider) }
+                FavoriteBadge()
             }
             Spacer(minLength: 0)
             switch cell.stack {
@@ -193,6 +192,19 @@ private struct PhotoCellView: View {
                     }
                     .offset(x: 3, y: -3)
             }
+    }
+}
+
+private struct FavoriteBadge: View {
+    @ScaledMetric(relativeTo: .caption) private var scale = 1
+
+    var body: some View {
+        Text("★")
+            .font(.system(size: 12 * scale))
+            .foregroundStyle(Theme.Colors.ink)
+            .frame(width: 20 * scale, height: 20 * scale)
+            .background(Theme.Colors.white)
+            .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.divider) }
     }
 }
 

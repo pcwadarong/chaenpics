@@ -134,19 +134,23 @@ extension FolderDetail {
         // 거르고 남은 사진끼리만 묶어야 칸의 장 수를 더한 값이 위에 적은 장 수와 같다.
         let stacks = Dictionary(grouping: matching.filter { $0.stackId != nil }, by: { $0.stackId! })
             .filter { $0.value.count > 1 }
+            .mapValues { [coverIdByStack] members in
+                let cover = members.first { $0.photo.id == coverIdByStack[$0.stackId!] } ?? members[0]
+                // 묶음은 대표 사진의 날짜에서 가장 먼저 나오는 사진의 칸에 둔다. 자정을 넘긴 연사도 대표 사진과 머리글의
+                // 날짜가 같고, 펼치면 같은 날의 나머지가 그 뒤로 들어가 누른 칸이 밀리지 않는다.
+                let anchor = members.first { $0.day == cover.day } ?? cover
+                return (cover: cover.photo, anchorId: anchor.photo.id, count: members.count)
+            }
 
-        // 묶음은 가장 먼저 나오는 사진의 칸에 둔다. 펼치면 나머지가 그 뒤로 들어가 누른 칸이 밀리지 않는다.
-        var seenStackIds: Set<SimilarGroup.ID> = []
         var cellsByDay: [(day: String, cells: [PhotoGridCell])] = []
         for item in matching {
             let cell: PhotoGridCell
-            if let stackId = item.stackId, let members = stacks[stackId] {
-                let isFirst = seenStackIds.insert(stackId).inserted
+            if let stackId = item.stackId, let stack = stacks[stackId] {
+                let isAnchor = item.photo.id == stack.anchorId
                 if expandedStackIds.contains(stackId) {
-                    cell = PhotoGridCell(photo: item.photo, stack: isFirst ? .expanded(id: stackId) : nil)
-                } else if isFirst {
-                    let cover = members.first { $0.photo.id == coverIdByStack[stackId] } ?? item
-                    cell = PhotoGridCell(photo: cover.photo, stack: .collapsed(id: stackId, count: members.count))
+                    cell = PhotoGridCell(photo: item.photo, stack: isAnchor ? .expanded(id: stackId) : nil)
+                } else if isAnchor {
+                    cell = PhotoGridCell(photo: stack.cover, stack: .collapsed(id: stackId, count: stack.count))
                 } else {
                     continue
                 }

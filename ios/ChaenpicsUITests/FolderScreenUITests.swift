@@ -51,6 +51,9 @@ final class FolderScreenUITests: XCTestCase {
         app.buttons["엄마"].tap()
         XCTAssertTrue(app.staticTexts["콩이 + 엄마가 함께 나온 사진 · 3장 · 하위 폴더 포함"].waitForExistence(timeout: 5))
         XCTAssertEqual(photoButtons.count, 3)
+        XCTAssertTrue(app.buttons["콩이"].isSelected)
+        XCTAssertFalse(app.buttons["바다"].isSelected)
+        XCTAssertFalse(app.buttons["전체"].isSelected)
         capture("filter-people")
         app.buttons["즐겨찾기"].tap()
         XCTAssertTrue(app.staticTexts["즐겨찾기 + 콩이 + 엄마 사진 · 2장 · 하위 폴더 포함"].waitForExistence(timeout: 5))
@@ -60,6 +63,7 @@ final class FolderScreenUITests: XCTestCase {
         app.buttons["전체"].tap()
         XCTAssertTrue(app.staticTexts["이 폴더에 바로 든 사진 · 4장"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["콩이"].isSelected)
+        XCTAssertTrue(app.buttons["전체"].isSelected)
     }
 
     /// 묶음을 눌렀을 때 펼쳐지고 다시 접히며, 사진을 누르면 사진 정보로 가고 돌아와도 펼친 채여야 한다
@@ -138,6 +142,14 @@ final class FolderScreenUITests: XCTestCase {
         app.buttons["콩이"].tap()
         app.swipeUp()
         capture("largest-folder-2")
+
+        scrollTo(app.buttons["묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기"])
+        open("묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기")
+        XCTAssertTrue(app.buttons["묶음 접기"].waitForExistence(timeout: 5))
+        capture("largest-folder-stack")
+        // 글자가 커져도 접는 버튼이 칸을 벗어나지 않아야 한다.
+        let cell = app.buttons["사진, 2026.10.03 · 서귀포"].firstMatch.frame
+        XCTAssertTrue(cell.insetBy(dx: -0.5, dy: -0.5).contains(app.buttons["묶음 접기"].frame))
     }
 
     /// 칩을 고르고 풀거나 묶음을 펼쳤을 때, 스크롤하지 않았으면 화면 위쪽이 제자리에 있어야 한다

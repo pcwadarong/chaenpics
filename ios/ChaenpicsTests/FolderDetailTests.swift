@@ -67,6 +67,20 @@ struct FolderDetailTests {
         #expect(throws: PhotoRepositoryError.folderNotFound("folder-none")) { try detail("folder-none") }
     }
 
+    @Test("만든 하위 폴더가 이미 목록에 있을 때, 다시 넣어도 카드와 폴더 수가 늘지 않아야 한다")
+    func addingExistingSubfolderDoesNothing() throws {
+        var jeju = try detail("folder-jeju")
+        let folder = Folder(
+            id: "folder-new", parentId: "folder-jeju", name: "3일차", sortOrder: 2,
+            coverPhotoId: nil, offlinePinned: false, updatedAt: .now
+        )
+        jeju.addSubfolder(folder)
+        jeju.addSubfolder(folder)
+
+        #expect(jeju.subfolders.map(\.folder.name) == ["1일차", "2일차", "3일차"])
+        #expect(jeju.subfolderCount == 3)
+    }
+
     // MARK: - 사진 범위
 
     @Test("칩을 고르지 않았을 때는 바로 든 사진만, 하나라도 고르면 하위 폴더의 사진까지 나와야 한다")
@@ -245,10 +259,41 @@ struct FolderDetailTests {
         #expect(favorites.allSatisfy { $0.stack == nil })
     }
 
+    @Test("연사 묶음이 자정을 넘겼을 때, 접은 묶음은 보이는 대표 사진의 날짜 아래에 있어야 한다")
+    func stackFollowsCoverDay() throws {
+        func at(_ iso: String) throws -> Double {
+            try Date(iso, strategy: .iso8601).timeIntervalSinceReferenceDate
+        }
+        // 한국 시각으로 45, 46(대표)은 10월 3일 23시 59분, 47부터는 10월 4일이다.
+        let photos = try replacing([
+            photo("photo-45", ["takenAtOriginal": at("2026-10-03T14:59:57Z")]),
+            photo("photo-46", ["takenAtOriginal": at("2026-10-03T14:59:58Z")]),
+            photo("photo-47", ["takenAtOriginal": at("2026-10-03T15:00:01Z")]),
+            photo("photo-48", ["takenAtOriginal": at("2026-10-03T15:00:02Z")]),
+            photo("photo-49", ["takenAtOriginal": at("2026-10-03T15:00:03Z")]),
+        ])
+        func stacks(_ detail: FolderDetail, _ filter: PhotoFilter, expanded: Set<SimilarGroup.ID> = []) -> [String] {
+            detail.grid(filter: filter, expandedStackIds: expanded).sections.flatMap { section in
+                section.cells.filter { $0.stack != nil }.map { "\(section.id) \($0.id)" }
+            }
+        }
+        let dayTwo = try detail("folder-jeju-day2", photos: photos)
+        #expect(stacks(dayTwo, .init()) == ["2026-10-03 photo-46"])
+        #expect(stacks(dayTwo, .init(), expanded: ["group-1"]) == ["2026-10-03 photo-46"])
+        #expect(dayTwo.grid(filter: .init(), expandedStackIds: []).sections.map(\.id) == ["2026-10-03"])
+
+        // 대표 사진이 걸러지면 바뀐 대표의 날짜를 따른다.
+        let photoTags = library.photoTags + ["photo-45", "photo-47"].map { PhotoTag(photoId: $0, tagId: "tag-mom") }
+        let withoutCover = try detail("folder-jeju-day2", photos: photos, photoTags: photoTags)
+        #expect(stacks(withoutCover, .init(tagIds: ["tag-mom"])) == ["2026-10-04 photo-47"])
+    }
+
     @Test("묶음을 풀었거나 사진 한 장이 묶음 두 개에 들어 있을 때도, 사진은 빠지거나 겹치지 않아야 한다")
     func unusualGroups() throws {
         let unstacked = [SimilarGroup(id: "group-1", stacked: false, coverPhotoId: "photo-46")]
-        #expect(try detail("folder-jeju-day2", groups: unstacked).photoIds().count == 11)
+        let unstackedGrid = try detail("folder-jeju-day2", groups: unstacked).grid(filter: .init(), expandedStackIds: [])
+        #expect(unstackedGrid.cells.count == 11)
+        #expect(unstackedGrid.cells.allSatisfy { $0.stack == nil })
 
         let groups = library.similarGroups + [SimilarGroup(id: "group-2", stacked: true, coverPhotoId: "photo-50")]
         let members = library.similarMembers + ["photo-49", "photo-50", "photo-51"].map {
