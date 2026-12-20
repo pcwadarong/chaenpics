@@ -226,7 +226,11 @@ extension AppleHDR: Equatable {
 
 /// 사진 파일에서 정보가 든 부분. ImageIO가 읽어 주지 않는 부분까지 파일의 구조를 따라 모두 찾는다.
 struct ImageInfoBlocks {
-    enum Kind { case exif, xmp, photoshop, other }
+    enum Kind {
+        case exif, xmp, photoshop, other
+        /// HEIC가 XMP 항목에 붙인 이름과 종류.
+        case xmpType
+    }
 
     private(set) var blocks: [(kind: Kind, range: Range<Int>)] = []
     /// 사진이 끝나는 곳. 움직이는 사진은 이 뒤에 영상이 붙어 있다.
@@ -289,6 +293,7 @@ struct ImageInfoBlocks {
             case .exif: KeptImageInfo.isOnlyKept(exif: Data(bytes[range]))
             case .xmp: KeptImageInfo.isOnlyKept(xmp: Data(bytes[range]))
             case .photoshop: isOnlyKept(photoshop: bytes[range])
+            case .xmpType: bytes[range].starts(with: xmpType) && bytes[range].dropFirst(xmpType.count).allSatisfy { $0 == 0 }
             case .other: bytes[range].allSatisfy { $0 == 0 }
             }
         }
@@ -419,12 +424,21 @@ struct ImageInfoBlocks {
     private mutating func readHEIF(_ bytes: [UInt8]) throws {
         let top = try Self.boxes(bytes, in: 0..<bytes.count)
         guard let meta = top.first(where: { $0.type == "meta" }), meta.content.count >= 4 else { throw ExportCopyError.unsupported }
-        for box in top where !["ftyp", "meta", "mdat"].contains(box.type) { blocks.append((.other, box.content)) }
+        // 사진의 ftyp과 meta는 하나뿐이다. 또 있으면 뒤에 붙은 영상의 것이다.
+        var seen: Set<String> = []
+        for box in top where box.type != "mdat" && !(["ftyp", "meta"].contains(box.type) && seen.insert(box.type).inserted) {
+            blocks.append((.other, box.content))
+        }
 
         let children = try Self.boxes(bytes, in: meta.content.lowerBound + 4..<meta.content.upperBound)
+        let structure = children.map(\.type).filter(["pitm", "iinf", "iloc", "iref", "idat", "iprp"].contains)
+        // 둘이면 사진을 여는 쪽이 어느 것을 쓰는지 알 수 없다.
+        guard Set(structure).count == structure.count else { throw ExportCopyError.unsupported }
         for box in children {
             switch box.type {
-            case "hdlr", "dinf", "pitm", "iinf", "iloc", "iref", "idat", "grpl": break
+            case "dinf", "pitm", "iinf", "iloc", "iref", "idat", "grpl": break
+            // 버전(4), 빈칸(4), 종류(4) 뒤는 빈칸과 이름이다.
+            case "hdlr": blocks.append((.other, min(box.content.lowerBound + 12, box.content.upperBound)..<box.content.upperBound))
             case "iprp":
                 for inner in try Self.boxes(bytes, in: box.content) where inner.type != "ipma" {
                     guard inner.type == "ipco" else { blocks.append((.other, inner.content)); continue }
@@ -438,8 +452,13 @@ struct ImageInfoBlocks {
         guard let items = children.first(where: { $0.type == "iinf" }), let places = children.first(where: { $0.type == "iloc" })
         else { throw ExportCopyError.unsupported }
         let kinds = try readItems(bytes, items)
-        let idat = children.first { $0.type == "idat" }?.content.lowerBound
-        let ranges = try Self.readPlaces(bytes, places.content, idat: idat)
+        for box in children where box.type == "grpl" {
+            for group in try Self.boxes(bytes, in: box.content) where !Self.isItemList(bytes, group.content, of: kinds) {
+                blocks.append((.other, group.content))
+            }
+        }
+        let idat = children.first { $0.type == "idat" }?.content
+        let ranges = try Self.readPlaces(bytes, places.content, idat: idat?.lowerBound)
         for (id, kind) in kinds.sorted(by: { $0.key < $1.key }) {
             guard let kind else { continue }
             let parts = ranges[id] ?? []
@@ -454,9 +473,42 @@ struct ImageInfoBlocks {
                 let table = range.lowerBound + 4 + Self.number(bytes, range.lowerBound, 4)
                 guard table + 14 <= range.upperBound else { throw ExportCopyError.unsupported }
                 blocks.append((.exif, table..<range.upperBound))
+                let prefix = range.lowerBound + 4..<table
+                if !bytes[prefix].elementsEqual("Exif\0\0".utf8) { blocks.append((.other, prefix)) }
             }
         }
+        try readUnused(in: top.filter { $0.type == "mdat" }.map(\.content) + (idat.map { [$0] } ?? []), items: kinds, ranges)
     }
+
+    /// 항목이 가리키지 않는 바이트. 파일 뒤에 붙은 영상이나 지워진 정보가 여기에 있다.
+    private mutating func readUnused(in areas: [Range<Int>], items: [Int: Kind?], _ ranges: [Int: [Range<Int>]]) throws {
+        let used = items.keys.flatMap { ranges[$0] ?? [] }.sorted { $0.lowerBound < $1.lowerBound }
+        // 상자를 걸치거나 다른 상자에 있는 항목은 어디까지 사진인지 알 수 없다.
+        guard used.allSatisfy({ range in areas.contains { $0.lowerBound <= range.lowerBound && range.upperBound <= $0.upperBound } })
+        else { throw ExportCopyError.unsupported }
+        // 지울 정보가 사진과 겹치면 사진까지 지워진다.
+        let pictures = items.filter { $0.value == nil }.flatMap { ranges[$0.key] ?? [] }
+        guard !blocks.contains(where: { block in pictures.contains { $0.overlaps(block.range) } }) else { throw ExportCopyError.unsupported }
+        for area in areas {
+            var position = area.lowerBound
+            for range in used where area.contains(range.lowerBound) {
+                if range.lowerBound > position { blocks.append((.other, position..<range.lowerBound)) }
+                position = max(position, range.upperBound)
+            }
+            if position < area.upperBound { blocks.append((.other, position..<area.upperBound)) }
+        }
+    }
+
+    /// 버전(4), 묶음 번호(4), 개수(4) 뒤에 이 파일에 있는 항목의 번호만 있는지. HDR 사진은 밝은 사진과 보통 사진을 이렇게 묶는다.
+    private static func isItemList(_ bytes: [UInt8], _ content: Range<Int>, of items: [Int: Kind?]) -> Bool {
+        guard content.count >= 12 else { return false }
+        let count = number(bytes, content.lowerBound + 8, 4)
+        return content.count == 12 + count * 4
+            && (0..<count).allSatisfy { items.keys.contains(number(bytes, content.lowerBound + 12 + $0 * 4, 4)) }
+    }
+
+    /// 빈 이름과 XMP라는 종류. 이름만 0으로 지우면 종류 앞에 빈칸이 늘어, ImageIO가 XMP를 찾지 못한다.
+    private static let xmpType = Array("\0application/rdf+xml".utf8)
 
     /// 크기, 색, 방향, 압축 설정, HDR 밝기처럼 그리는 데 쓰는 속성.
     private static let imageProperties: Set = [
@@ -482,13 +534,17 @@ struct ImageInfoBlocks {
             }
             let type = item.content.lowerBound + 4 + idSize + 2
             let texts = bytes[min(type + 4, item.content.upperBound)..<item.content.upperBound]
-            // 항목에 붙인 이름. 아무 글이나 적을 수 있다.
-            if let nameEnd = texts.firstIndex(of: 0), nameEnd > texts.startIndex { blocks.append((.other, texts.startIndex..<nameEnd)) }
+            let name = String(decoding: bytes[type..<type + 4], as: UTF8.self)
+            // 이름, 종류, 그 밖의 글이 0으로 나뉘어 있다. 이름은 대개 비어 있고, 아무 글이나 적을 수 있다.
+            let parts = texts.split(separator: 0, maxSplits: 2, omittingEmptySubsequences: false)
+            let isXMP = name == "mime" && parts.count > 1 && parts[1].elementsEqual(Self.xmpType.dropFirst())
+            blocks.append((isXMP ? .xmpType : .other, texts.startIndex..<texts.endIndex))
             let id = Self.number(bytes, item.content.lowerBound + 4, idSize)
-            switch String(decoding: bytes[type..<type + 4], as: UTF8.self) {
+            guard !kinds.keys.contains(id) else { throw ExportCopyError.unsupported }
+            switch name {
             case "hvc1", "av01", "avc1", "jpeg", "grid", "iden", "iovl", "tmap": kinds[id] = .some(nil)
             case "Exif": kinds[id] = .exif
-            case "mime": kinds[id] = texts.split(separator: 0).first.map { String(decoding: $0, as: UTF8.self) } == "application/rdf+xml" ? .xmp : .other
+            case "mime": kinds[id] = isXMP ? .xmp : .other
             default: kinds[id] = .other
             }
         }
@@ -512,7 +568,8 @@ struct ImageInfoBlocks {
         for _ in 0..<(try read(version < 2 ? 2 : 4)) {
             let id = try read(version < 2 ? 2 : 4)
             let method = version == 0 ? 0 : try read(2) & 15
-            _ = try read(2)
+            // 0이 아니면 내용이 다른 파일에 있다.
+            guard try read(2) == 0 else { throw ExportCopyError.unsupported }
             var start = try read(baseSize)
             guard start <= bytes.count else { throw ExportCopyError.unsupported }
             switch method {

@@ -244,6 +244,55 @@ struct ExportTests {
         #expect(try !ReadImage(copy).hasLocation && ReadImage(copy).pixels == ReadImage(data).pixels)
     }
 
+    @Test("HDR HEIC에서 사진이 쓰지 않는 바이트에 위치가 있을 때, 그것만 지우고 사진과 밝기는 그대로여야 한다", arguments: UnusedHEIFBytes.allCases)
+    func hdrWithUnusedBytes(_ place: UnusedHEIFBytes) async throws {
+        let photo = hdrImageData(.heic)
+        let data = try await place.added(to: photo)
+        let result = try await export(
+            [.exported("a", data: data, fileExtension: "heic")], ["a": data],
+            ExportSettings(quality: .original, packaging: .each, removesLocation: true)
+        )
+        #expect(result.failures.isEmpty && result.exported.first?.notices == [])
+        let copy = try only(result)
+        #expect(SecretPlace.isFound(in: data) && !SecretPlace.isFound(in: copy))
+        #expect(try ReadImage(copy).pixels == ReadImage(photo).pixels && gainMap(of: copy) == gainMap(of: photo))
+        let maker = try ReadImage(copy).properties[kCGImagePropertyMakerAppleDictionary] as? [String: Any]
+        #expect(Set(try #require(maker).keys) == ["33", "48"])
+    }
+
+    @Test("HEIC의 XMP 항목에 이름이 있을 때, 이름은 지우고 게인맵의 XMP는 남겨야 한다")
+    func namedXMP() async throws {
+        let data = heicWithNamedXMP(hdrImageData(.heic))
+        #expect(data.range(of: Data("\(SecretPlace.city)\0application/rdf+xml".utf8)) != nil)
+        #expect(gainMapTags(of: data).contains("HDRGainMapVersion"))
+        let copy = try await stripped(data, "heic").original
+        #expect(gainMapTags(of: copy).contains("HDRGainMapVersion"))
+        #expect(!SecretPlace.isFound(in: copy))
+        #expect(try ReadImage(copy).pixels == ReadImage(data).pixels)
+    }
+
+    @Test("HEIC에서 사진이 여러 조각이거나 겹칠 때, 사진이 쓰는 바이트는 남기고 나머지만 지워야 한다", arguments: HEIFItems.readable)
+    func unusedHEIFBytes(_ file: HEIFItems) throws {
+        let erased = try #require(try ImageInfoBlocks.erased(file.bytes, type: .heic))
+        #expect(Array(erased[file.mdat]) == file.mdat.map { file.kept.contains($0) ? file.bytes[$0] : 0 })
+        #expect(erased.count == file.bytes.count)
+        #expect(try !ImageInfoBlocks.hasOnlyKept(Data(file.bytes), type: .heic) && ImageInfoBlocks.hasOnlyKept(Data(erased), type: .heic))
+    }
+
+    @Test("HEIC에서 어디까지 사진인지 알 수 없을 때, 바이트를 지우지 않고 읽을 수 없는 파일로 봐야 한다", arguments: HEIFItems.unclear)
+    func unclearHEIF(_ file: HEIFItems) {
+        #expect(throws: ExportCopyError.unsupported) { try ImageInfoBlocks.erased(file.bytes, type: .heic) }
+    }
+
+    @Test("HEIC의 구조 안에 글을 적을 수 있는 자리마다 지명이 있을 때, 모두 지워야 한다", arguments: HEIFItems.withText)
+    func textInHEIF(_ file: HEIFItems) throws {
+        #expect(SecretPlace.isFound(in: Data(file.bytes)))
+        #expect(try !ImageInfoBlocks.hasOnlyKept(Data(file.bytes), type: .heic))
+        let erased = Data(try #require(try ImageInfoBlocks.erased(file.bytes, type: .heic)))
+        #expect(!SecretPlace.isFound(in: erased))
+        #expect(try ImageInfoBlocks.hasOnlyKept(erased, type: .heic))
+    }
+
     @Test("HDR 밝기 값을 적을 자리가 모자랄 때, 사진은 넣고 밝기가 빠졌다고 알려야 한다")
     func hdrWithoutRoom() async throws {
         // 바꾼 날짜와 시차가 들어가면서 EXIF가 원본보다 길어진다.

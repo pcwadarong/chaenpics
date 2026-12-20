@@ -183,6 +183,147 @@ struct HEIFSkeleton: Sendable, CustomTestStringConvertible {
     ]
 }
 
+/// 사진 항목이 가리키지 않는 곳에 위치를 더한다.
+enum UnusedHEIFBytes: String, CaseIterable, Sendable {
+    /// HEIC 뒤에 통째로 붙은 영상.
+    case movie
+    case secondMdat
+    /// 사진과 같은 `mdat`의 끝.
+    case endOfMdat
+
+    func added(to photo: Data) async throws -> Data {
+        let place = Data("\(SecretPlace.city) \(SecretPlace.latitude)".utf8)
+        switch self {
+        case .movie: return photo + (try await HiddenVideoPlace.subtitle.movie())
+        case .secondMdat: return photo + box("mdat", place)
+        case .endOfMdat:
+            let mdat = topBoxes(photo).last!
+            precondition(mdat.type == "mdat" && mdat.range.upperBound == photo.count)
+            let content = photo[mdat.range].dropFirst(mdat.headerSize)
+            // 앞의 크기를 적는 방식을 그대로 두어야 사진의 위치가 밀리지 않는다.
+            let size = mdat.range.count + place.count
+            let header = mdat.headerSize == 16 ? joined(1.bytes(4), Data("mdat".utf8), size.bytes(8)) : size.bytes(4) + Data("mdat".utf8)
+            return joined(photo[..<mdat.range.lowerBound], header, content, place)
+        }
+    }
+}
+
+private func topBoxes(_ data: Data, in range: Range<Int>? = nil) -> [(type: String, range: Range<Int>, headerSize: Int)] {
+    func number(_ start: Int, _ count: Int) -> Int { data[start..<start + count].reduce(0) { $0 << 8 | Int($1) } }
+    var (boxes, position, end) = ([(type: String, range: Range<Int>, headerSize: Int)](), range?.lowerBound ?? 0, range?.upperBound ?? data.count)
+    while position < end {
+        let isLong = number(position, 4) == 1
+        let size = isLong ? number(position + 8, 8) : number(position, 4)
+        boxes.append((String(decoding: data[position + 4..<position + 8], as: UTF8.self), position..<position + size, isLong ? 16 : 8))
+        position += size
+    }
+    return boxes
+}
+
+/// XMP 항목마다 이름으로 지명을 붙인다. 길어진 `meta`는 파일 끝에 새로 적어서 사진의 위치가 밀리지 않는다.
+func heicWithNamedXMP(_ photo: Data) -> Data {
+    let meta = topBoxes(photo).first { $0.type == "meta" }!
+    let children = topBoxes(photo, in: meta.range.lowerBound + 12..<meta.range.upperBound).map { child -> Data in
+        guard child.type == "iinf" else { return photo[child.range] }
+        let items = topBoxes(photo, in: child.range.lowerBound + 14..<child.range.upperBound).map { item -> Data in
+            var content = Data(photo[item.range].dropFirst(8))
+            if let type = content.range(of: Data("\0application/rdf+xml".utf8)) {
+                content.insert(contentsOf: Data(SecretPlace.city.utf8), at: type.lowerBound)
+            }
+            return box("infe", content)
+        }
+        return box("iinf", photo[child.range].dropFirst(8).prefix(6) + items.reduce(Data(), +))
+    }
+    var copy = photo
+    copy.replaceSubrange(meta.range.lowerBound + 4..<meta.range.lowerBound + 8, with: Data("free".utf8))
+    return copy + box("meta", Data(count: 4) + children.reduce(Data(), +))
+}
+
+func gainMapTags(of data: Data) -> [String] {
+    let source = CGImageSourceCreateWithData(data as CFData, nil)!
+    let info = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) as? [CFString: Any]
+    guard let metadata = info?[kCGImageAuxiliaryDataInfoMetadata] else { return [] }
+    let tags = CGImageMetadataCopyTags(metadata as! CGImageMetadata) as? [CGImageMetadataTag] ?? []
+    return tags.compactMap { CGImageMetadataTagCopyName($0) as String? }
+}
+
+/// 항목의 종류와 조각의 위치를 마음대로 적은 HEIC의 뼈대. `mdat`의 내용은 파일의 8번째부터 47번째 바이트이고 모두 0이 아니다.
+struct HEIFItems: Sendable, CustomTestStringConvertible {
+    struct Item: Sendable {
+        var type = "hvc1"
+        var text = Data([0])
+        var isInMeta = false
+        var source = 0
+        /// 시작과 길이.
+        var parts: [[Int]] = []
+    }
+
+    let testDescription: String
+    var items: [Item]
+    /// 남아야 하는 바이트의 파일 안 위치.
+    var kept: Set<Int> = []
+    var handlerName = ""
+    var extra = Data()
+
+    let mdat = 8..<48
+
+    var bytes: [UInt8] {
+        let list = items.enumerated().map { index, item in
+            box("infe", joined(Data([2, 0, 0, 0]), (index + 1).bytes(2), 0.bytes(2), Data(item.type.utf8), item.text))
+        }
+        let places = items.enumerated().map { index, item in
+            joined((index + 1).bytes(2), (item.isInMeta ? 1 : 0).bytes(2), item.source.bytes(2), item.parts.count.bytes(2))
+                + item.parts.map { $0[0].bytes(4) + $0[1].bytes(4) }.reduce(Data(), +)
+        }
+        let handler = joined(Data(count: 8), Data("pict".utf8), Data(count: 12), Data("\(handlerName)\0".utf8))
+        return [UInt8](joined(
+            box("mdat", Data(1...40)),
+            box("meta", joined(
+                Data(count: 4), box("hdlr", handler),
+                box("iinf", joined(Data(count: 4), items.count.bytes(2), list.reduce(Data(), +))),
+                box("iloc", joined(Data([1, 0, 0, 0]), 0x4400.bytes(2), items.count.bytes(2), places.reduce(Data(), +))), extra
+            ))
+        ))
+    }
+
+    static let readable = [
+        HEIFItems(testDescription: "여러 조각", items: [Item(parts: [[30, 5], [10, 8]])], kept: Set(30..<35).union(10..<18)),
+        HEIFItems(testDescription: "겹친 사진", items: [Item(parts: [[10, 20]]), Item(parts: [[20, 15]]), Item(parts: [[12, 3]])], kept: Set(10..<35)),
+        HEIFItems(testDescription: "같은 조각을 쓰는 사진", items: [Item(parts: [[8, 16]]), Item(parts: [[8, 16]])], kept: Set(8..<24)),
+        HEIFItems(testDescription: "글은 지우고 사진은 남김", items: [Item(parts: [[8, 8]]), Item(type: "mime", parts: [[16, 8]])], kept: Set(8..<16)),
+        HEIFItems(testDescription: "내용이 없는 사진", items: [Item(type: "iden"), Item(parts: [[40, 8]])], kept: Set(40..<48)),
+        HEIFItems(
+            testDescription: "idat에 있는 사진", items: [Item(type: "grid", isInMeta: true, parts: [[0, 4]]), Item(parts: [[8, 39]])],
+            kept: Set(8..<47), extra: box("idat", Data([0, 0, 1, 1, 9, 9]))
+        ),
+    ]
+
+    static let unclear = [
+        HEIFItems(testDescription: "길이 0은 끝까지일 수 있다", items: [Item(parts: [[8, 0]])]),
+        HEIFItems(testDescription: "mdat보다 긴 사진", items: [Item(parts: [[8, 41]])]),
+        HEIFItems(testDescription: "mdat보다 먼저 시작하는 사진", items: [Item(parts: [[7, 8]])]),
+        HEIFItems(testDescription: "다른 상자에 있는 사진", items: [Item(parts: [[60, 4]])]),
+        HEIFItems(testDescription: "다른 파일에 있는 사진", items: [Item(source: 1, parts: [[8, 8]])]),
+        HEIFItems(testDescription: "글과 겹친 사진", items: [Item(parts: [[8, 20]]), Item(type: "mime", parts: [[20, 10]])]),
+        HEIFItems(testDescription: "둘인 iloc", items: [Item(parts: [[8, 8]])], extra: box("iloc", Data([1, 0, 0, 0, 0x44, 0, 0, 0]))),
+    ]
+
+    static let withText: [HEIFItems] = {
+        let (place, photo) = (Data(SecretPlace.city.utf8), Item(parts: [[8, 40]]))
+        func texts(_ parts: String...) -> Data { Data(parts.map { $0 + "\0" }.joined().utf8) }
+        func group(_ content: Data) -> Data { box("grpl", box("altr", content)) }
+        return [
+            HEIFItems(testDescription: "사진의 이름", items: [Item(text: texts(SecretPlace.city), parts: [[8, 40]])]),
+            HEIFItems(testDescription: "XMP의 이름", items: [photo, Item(type: "mime", text: texts(SecretPlace.city, "application/rdf+xml"))]),
+            HEIFItems(testDescription: "XMP 종류 뒤", items: [photo, Item(type: "mime", text: texts("", "application/rdf+xml", "", SecretPlace.city))]),
+            HEIFItems(testDescription: "다른 글의 종류", items: [photo, Item(type: "mime", text: texts("application/rdf+xml", SecretPlace.city))]),
+            HEIFItems(testDescription: "hdlr의 이름", items: [photo], handlerName: SecretPlace.city),
+            HEIFItems(testDescription: "묶음의 뒤", items: [photo], extra: group(joined(Data(count: 4), 9.bytes(4), 1.bytes(4), 1.bytes(4), place))),
+            HEIFItems(testDescription: "묶음의 항목 번호", items: [photo], extra: group(joined(Data(count: 4), 9.bytes(4), 3.bytes(4), place, Data(count: 2)))),
+        ]
+    }()
+}
+
 /// 위치를 동영상의 여러 자리에 넣는다.
 enum HiddenVideoPlace: String, CaseIterable, Sendable {
     /// 드론처럼 자막에 좌표를 적는다.
