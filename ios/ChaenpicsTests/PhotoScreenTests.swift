@@ -186,56 +186,84 @@ struct PhotoPagerAccessibilityTests {
     }
 }
 
+/// 폭 390pt에서 칸은 높이 122pt, 한 줄은 간격까지 124pt다. 여기서는 머리글을 24pt로 둔다.
 @MainActor
-struct VisibleCellsTests {
-    private let photos: [Photo]
-    private let cells = VisibleCells()
+struct VisibleSectionsTests {
+    private let photo: Photo
+    private let visible = VisibleSections()
 
     init() throws {
-        photos = try MockLibrary.load().photos
-        cells.viewport = .init(gridTop: -150, height: 600)
+        photo = try #require(try MockLibrary.load().photos.first)
     }
 
-    @Test("위쪽에 날짜가 생겼을 때, 온전히 보이던 맨 위의 칸을 보던 높이에 맞춰야 한다")
-    func anchorsTopmostVisibleCell() {
-        cells.frames = [
-            photos[0].id: CGRect(x: 0, y: 30, width: 130, height: 120),
-            photos[1].id: CGRect(x: 0, y: 180, width: 130, height: 120),
-            photos[2].id: CGRect(x: 0, y: 330, width: 130, height: 120),
-        ]
-        let before = [section("b", [0]), section("c", [1]), section("d", [2])]
-        let place = cells.place(from: before, to: [section("a", [3])] + before)
+    @Test("위쪽에 날짜가 생겼을 때, 온전히 보이는 맨 위의 줄이 있는 날짜를 보던 높이에 맞춰야 한다")
+    func anchorsTopmostVisibleRow() {
+        let before = [section("c", 1), section("b", 2), section("a", 1)]
+        layOut(before, scrolledBy: 100)
 
-        #expect(place == .init(id: photos[1].id, anchor: UnitPoint(x: 0, y: 30.0 / 480)))
-        #expect(cells.place(from: before, to: before) == nil)
+        // 맨 위 날짜는 줄이 화면 위로 걸쳐 있어 두 번째 날짜를 쓴다. 높이는 24 + 2 + 124 * 2 - 2.
+        let place = visible.place(from: before, to: [section("d", 1)] + before)
+        #expect(place == .init(id: "b", anchor: UnitPoint(x: 0, y: 50.0 / (600 - 272))))
     }
 
-    @Test("날짜나 줄이 바뀐 칸은, 자리를 맞추는 데 쓰지 않아야 한다")
-    func skipsMovedCells() {
-        for index in 0..<5 {
-            cells.frames[photos[index].id] = CGRect(
-                x: CGFloat(index % 3) * 132, y: 180 + CGFloat(index / 3) * 122, width: 130, height: 120
-            )
+    @Test("보던 날짜에서 줄이 빠졌을 때, 줄어든 높이로 맞춰야 한다")
+    func usesHeightAfterChange() {
+        let before = [section("b", 3), section("a", 1)]
+        layOut(before, scrolledBy: 0)
+
+        let place = visible.place(from: before, to: [section("c", 1), section("b", 2), section("a", 1)])
+        #expect(place == .init(id: "b", anchor: UnitPoint(x: 0, y: 0)))
+        layOut(before, scrolledBy: 20)
+        let scrolled = visible.place(from: before, to: [section("c", 1), section("b", 2), section("a", 1)])
+        #expect(scrolled == .init(id: "b", anchor: UnitPoint(x: 0, y: -20.0 / (600 - 272))))
+    }
+
+    @Test("보던 줄이 사라졌을 때, 그 아래에서 온전히 보이는 날짜에 맞춰야 한다")
+    func skipsRemovedRow() {
+        let before = [section("c", 2), section("b", 1), section("a", 1)]
+        layOut(before, scrolledBy: 100)
+
+        // 첫 날짜는 둘째 줄부터 온전히 보이는데, 한 장이 다른 날짜로 가며 그 줄이 사라진다.
+        let place = visible.place(from: before, to: [section("d", 1), section("c", 1), section("b", 1), section("a", 1)])
+        #expect(place?.id == "b")
+    }
+
+    @Test("보던 줄의 자리가 그대로일 때, 스크롤하지 않아야 한다")
+    func keepsStillWhenNothingMoves() {
+        let before = [section("c", 1), section("b", 2), section("a", 1)]
+        layOut(before, scrolledBy: 100)
+
+        #expect(visible.place(from: before, to: before) == nil)
+        // 보던 날짜와 그 아래에서만 바뀌었다.
+        #expect(visible.place(from: before, to: [before[0], section("b", 1), section("a", 2)]) == nil)
+        // 위쪽 날짜가 하나 생기고 하나 없어져 줄 수와 머리글 수가 같다.
+        #expect(visible.place(from: before, to: [section("d", 1), before[1], before[2]]) == nil)
+        #expect(visible.place(from: before, to: [section("z", 1)]) == nil)
+    }
+
+    @Test("날짜가 사라졌을 때, 스크롤해서 나간 날짜만 지우고 다른 화면에 가려진 날짜는 남겨야 한다")
+    func removesOnlyScrolledOutSections() {
+        layOut([section("c", 1), section("b", 2), section("a", 4), section("z", 1)], scrolledBy: 200)
+        for id in ["c", "b", "a", "z"] { visible.removeIfOutside(id) }
+        #expect(Set(visible.frames.keys) == ["b", "a"])
+    }
+
+    private func section(_ id: String, _ rowCount: Int) -> PhotoGridSection {
+        PhotoGridSection(
+            id: id,
+            header: .init(day: id, places: ""),
+            cells: Array(repeating: PhotoGridCell(photo: photo), count: rowCount * 3)
+        )
+    }
+
+    private func layOut(_ sections: [PhotoGridSection], scrolledBy offset: CGFloat) {
+        visible.viewport = .init(gridTop: -offset, height: 600)
+        var top: CGFloat = 0
+        for section in sections {
+            let height = 24 + CGFloat(section.cells.count / 3) * 124
+            visible.frames[section.id] = CGRect(x: 0, y: top, width: 390, height: height)
+            top += height + 2
         }
-        // 첫 사진이 다른 날짜로 가면 네 번째 사진은 윗줄로 올라간다.
-        let place = cells.place(from: [section("b", [0, 1, 2, 3, 4])], to: [section("a", [0]), section("b", [1, 2, 3, 4])])
-        #expect(place?.id == photos[1].id)
-        #expect(cells.place(from: [section("b", [0])], to: [section("a", [0])]) == nil)
-    }
-
-    @Test("칸이 사라졌을 때, 스크롤해서 나간 칸만 지우고 다른 화면에 가려진 칸은 남겨야 한다")
-    func removesOnlyScrolledOutCells() {
-        cells.frames = [
-            "above": CGRect(x: 0, y: 20, width: 130, height: 120),
-            "visible": CGRect(x: 0, y: 160, width: 130, height: 120),
-            "below": CGRect(x: 0, y: 760, width: 130, height: 120),
-        ]
-        for id in ["above", "visible", "below"] { cells.removeIfOutside(id) }
-        #expect(Set(cells.frames.keys) == ["visible"])
-    }
-
-    private func section(_ id: String, _ indices: [Int]) -> PhotoGridSection {
-        PhotoGridSection(id: id, cells: indices.map { PhotoGridCell(photo: photos[$0]) })
     }
 }
 

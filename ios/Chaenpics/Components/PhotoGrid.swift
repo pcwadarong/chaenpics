@@ -41,7 +41,7 @@ struct PhotoGrid: View {
     let editCount: Int
     let actions: Actions
 
-    @State private var visibleCells = VisibleCells()
+    @State private var visibleSections = VisibleSections()
 
     private static let columns = Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.photoGrid), count: columnCount)
 
@@ -50,32 +50,35 @@ struct PhotoGrid: View {
         ScrollViewReader { scroll in
             LazyVStack(spacing: Theme.Spacing.photoGrid) {
                 ForEach(sections) { section in
-                    if let header = section.header { headerRow(header) }
-                    LazyVGrid(columns: Self.columns, spacing: Theme.Spacing.photoGrid) {
-                        ForEach(section.cells) { cell in
-                            PhotoCellView(cell: cell, repository: repository, actions: actions)
-                                .onGeometryChange(for: CGRect.self) {
-                                    $0.frame(in: .named(Self.coordinateSpace))
-                                } action: {
-                                    visibleCells.frames[cell.id] = $0
-                                }
-                                .onDisappear { visibleCells.removeIfOutside(cell.id) }
+                    // 날짜 하나를 뷰 하나로 묶는다. 머리글과 칸을 따로 두면 scrollTo가 자리를 세느라 모든 날짜를 만들어 본다.
+                    VStack(spacing: Theme.Spacing.photoGrid) {
+                        if let header = section.header { headerRow(header) }
+                        LazyVGrid(columns: Self.columns, spacing: Theme.Spacing.photoGrid) {
+                            ForEach(section.cells) { cell in
+                                PhotoCellView(cell: cell, repository: repository, actions: actions)
+                            }
                         }
                     }
+                    .onGeometryChange(for: CGRect.self) {
+                        $0.frame(in: .named(Self.coordinateSpace))
+                    } action: {
+                        visibleSections.frames[section.id] = $0
+                    }
+                    .onDisappear { visibleSections.removeIfOutside(section.id) }
                 }
             }
             .coordinateSpace(.named(Self.coordinateSpace))
-            .onGeometryChange(for: VisibleCells.Viewport.self) {
-                VisibleCells.Viewport(
+            .onGeometryChange(for: VisibleSections.Viewport.self) {
+                VisibleSections.Viewport(
                     gridTop: $0.frame(in: .scrollView).minY,
                     height: $0.bounds(of: .scrollView)?.height ?? 0
                 )
             } action: {
-                visibleCells.viewport = $0
+                visibleSections.viewport = $0
             }
             .onChange(of: Layout(sections: sections, editCount: editCount)) { before, after in
                 guard before.editCount != after.editCount,
-                      let place = visibleCells.place(from: before.sections, to: after.sections)
+                      let place = visibleSections.place(from: before.sections, to: after.sections)
                 else { return }
                 scroll.scrollTo(place.id, anchor: place.anchor)
             }
@@ -85,10 +88,24 @@ struct PhotoGrid: View {
     private struct Layout: Equatable {
         let sections: [PhotoGridSection]
         let editCount: Int
+
+        /// 줄의 자리를 정하는 값만 본다. 사진까지 비교하면 장 수만큼 오래 걸린다.
+        static func == (left: Layout, right: Layout) -> Bool {
+            left.editCount == right.editCount && left.sections.elementsEqual(right.sections) {
+                $0.id == $1.id && $0.header == $1.header && $0.cells.count == $1.cells.count
+            }
+        }
     }
 
     private nonisolated static let coordinateSpace = "photoGrid"
     static let columnCount = 3
+    /// 시안의 칸. 390pt 폭을 간격 2pt로 셋으로 나눈 너비에 높이 122pt다.
+    fileprivate static let cellAspectRatio: CGFloat = (390 - 2 * 2) / 3 / 122
+
+    static func cellHeight(gridWidth: CGFloat) -> CGFloat {
+        let gaps = CGFloat(columnCount - 1) * Theme.Spacing.photoGrid
+        return (gridWidth - gaps) / CGFloat(columnCount) / cellAspectRatio
+    }
 
     private func headerRow(_ header: PhotoGridSection.Header) -> some View {
         AdaptiveStack(spacing: 8) {
@@ -129,15 +146,13 @@ private struct PhotoCellView: View {
     let repository: any PhotoRepository
     let actions: PhotoGrid.Actions
 
-    /// 시안의 칸. 390pt 폭을 간격 2pt로 셋으로 나눈 너비에 높이 122pt다.
-    private static let aspectRatio: CGFloat = (390 - 2 * 2) / 3 / 122
     private static let badgeInset: CGFloat = 6
     /// 칸의 크기는 그대로라, 이보다 키우면 별과 "접기"가 한 칸에 같이 들어가지 않는다.
     private static let badgeTypeSizes = ...DynamicTypeSize.xxxLarge
 
     var body: some View {
         ThumbnailView(photoId: cell.photo.id, repository: repository)
-            .aspectRatio(Self.aspectRatio, contentMode: .fit)
+            .aspectRatio(PhotoGrid.cellAspectRatio, contentMode: .fit)
             .overlay(alignment: .bottom) {
                 badges
                     .dynamicTypeSize(Self.badgeTypeSizes)
