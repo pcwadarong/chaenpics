@@ -222,11 +222,11 @@ struct RollDateFormTests {
     func needsDifferentDay() throws {
         // photo-40은 이미 10월 2일이지만 롤에는 3일에 찍은 사진도 있다.
         #expect(RollDateForm(photo: photo, roll: roll).canConfirm)
-        #expect(RollDateForm(photo: photo, roll: roll).currentDays.map { [$0.first, $0.last] } == ["2026.10.02", "2026.10.03"])
+        #expect(RollDateForm(photo: photo, roll: roll).mergedDaysNotice?.hasPrefix("지금은 2026.10.02부터 2026.10.03까지") == true)
 
         let oneDay = FilmRoll(rollNo: "07", photos: roll.photos.filter { $0.localDay(of: $0.takenAt) == "2026-10-02" })
         let form = RollDateForm(photo: photo, roll: oneDay)
-        #expect(!form.canConfirm && form.currentDays == nil)
+        #expect(!form.canConfirm && form.mergedDaysNotice == nil)
         form.day = try gmtDay("2026-10-05")
         #expect(form.canConfirm)
     }

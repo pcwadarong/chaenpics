@@ -30,14 +30,8 @@ struct TagSheet: View {
 
     @ViewBuilder
     private func list(_ tags: [Tag], selectedIds: Set<Tag.ID>) -> some View {
-        let groups = Dictionary(grouping: tags, by: \.kind.chipOrder).sorted { $0.key < $1.key }.map(\.value)
-
-        ForEach(groups, id: \.[0].kind.groupName) { group in
-            section(group[0].kind.groupName) {
-                chips(group, selectedIds: selectedIds) { tag in
-                    editor.setTag(tag.id, isOn: !selectedIds.contains(tag.id), for: photoId)
-                }
-            }
+        TagGroups(tags: tags) { tag in
+            chip(tag, selectedIds: selectedIds) { editor.setTag(tag.id, isOn: !selectedIds.contains(tag.id), for: photoId) }
         }
         Button {
             isCreating = true
@@ -72,13 +66,13 @@ struct TagSheet: View {
             .onAppear { isNameFocused = true }
         if let taken {
             ErrorText("이미 있는 태그예요")
-            chips([taken], selectedIds: selectedIds, action: pick)
+            pickableChips([taken], selectedIds: selectedIds)
         } else if !similar.isEmpty {
-            section("비슷한 태그가 있어요") {
-                chips(similar, selectedIds: selectedIds, action: pick)
+            TagSection(title: "비슷한 태그가 있어요") {
+                pickableChips(similar, selectedIds: selectedIds)
             }
         }
-        section("종류") {
+        TagSection(title: "종류") {
             HStack(spacing: 6) {
                 ForEach(Tag.Kind.creatable, id: \.self) { kind in
                     FilterChip(
@@ -120,27 +114,15 @@ struct TagSheet: View {
         isCreating = false
     }
 
-    private func chips(_ tags: [Tag], selectedIds: Set<Tag.ID>, action: @escaping (Tag) -> Void) -> some View {
-        FlowLayout(spacing: 6) {
-            ForEach(tags) { tag in
-                let isSelected = selectedIds.contains(tag.id)
-                FilterChip(title: tag.chipTitle, prominence: isSelected ? .selected : .normal, isSelected: isSelected) {
-                    action(tag)
-                }
-                // 줄 사이의 간격만큼 줄여, 터치 영역은 겹치지 않고 줄은 덜 벌어지게 한다.
-                .padding(.vertical, -3)
-            }
-        }
-        .disabled(form.isSaving)
+    private func pickableChips(_ tags: [Tag], selectedIds: Set<Tag.ID>) -> some View {
+        TagChips(tags: tags) { tag in chip(tag, selectedIds: selectedIds) { pick(tag) } }
+            .disabled(form.isSaving)
     }
 
-    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(Theme.Fonts.caption)
-                .foregroundStyle(Theme.Colors.pencil)
-                .accessibilityAddTraits(.isHeader)
-            content()
-        }
+    private func chip(_ tag: Tag, selectedIds: Set<Tag.ID>, action: @escaping () -> Void) -> some View {
+        let isSelected = selectedIds.contains(tag.id)
+        return FilterChip(
+            title: tag.chipTitle, prominence: isSelected ? .selected : .normal, isSelected: isSelected, action: action
+        )
     }
 }

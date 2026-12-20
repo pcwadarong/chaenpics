@@ -121,7 +121,7 @@ struct TimeShiftEditTests {
         let store = { (minutes: Int, confirmed: TimeShiftTarget) in
             try await editor.shiftTime(of: confirmed, byMinutes: minutes)
         }
-        form.hours = 9
+        form.amount.hours = 9
         form.confirm()
 
         #expect(await form.save(with: store) == false)
@@ -193,10 +193,10 @@ struct TimeShiftFormTests {
         let form = TimeShiftForm(target: target)
         #expect(form.currentText == "2026.10.02 23:50" && form.shiftedText == form.currentText)
         #expect(!form.canProceed)
-        form.minutes = 10
+        form.amount.minutes = 10
         #expect(form.shift == 10 && form.shiftedText == "2026.10.03 00:00")
-        form.isLater = false
-        form.hours = 24
+        form.amount.isLater = false
+        form.amount.hours = 24
         #expect(form.shift == -1_450 && form.shiftedText == "2026.10.01 23:40")
     }
 
@@ -204,7 +204,7 @@ struct TimeShiftFormTests {
     func confirmsOnlyManyPhotos() async {
         var stored: [Int] = []
         let many = TimeShiftForm(target: target)
-        many.hours = 9
+        many.amount.hours = 9
         #expect(await many.save { minutes, _ in stored.append(minutes) } == false)
         many.confirm()
         many.pickAgain()
@@ -213,7 +213,7 @@ struct TimeShiftFormTests {
 
         let one = TimeShiftForm(target: TimeShiftTarget(photo: target.photo, photos: [target.photo]))
         #expect(await one.save { minutes, _ in stored.append(minutes) } == false)
-        one.hours = 9
+        one.amount.hours = 9
         #expect(await one.save { minutes, _ in stored.append(minutes) })
         #expect(stored == [540])
     }
@@ -222,7 +222,7 @@ struct TimeShiftFormTests {
     func savesOnce(isRoll: Bool) async {
         let gate = Gate()
         let form = TimeShiftForm(target: isRoll ? target : TimeShiftTarget(photo: target.photo, photos: [target.photo]))
-        form.hours = 9
+        form.amount.hours = 9
         form.confirm()
         let saving = Task { await form.save { _, _ in _ = await gate.enter() } }
         await gate.waitForCalls(1)
@@ -239,13 +239,13 @@ struct TimeShiftFormTests {
         let latest = TimeShiftTarget(
             photo: target.photo, roll: FilmRoll(rollNo: "07", photos: target.photos.filter { $0.id != "photo-40" })
         )
-        form.hours = 9
+        form.amount.hours = 9
         form.confirm()
         _ = await form.save { _, _ in throw TimeShiftTargetChangedError(target: latest) }
         #expect(form.errorMessage == "롤의 사진이 7장에서 6장으로 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요")
         #expect(!form.isConfirming && !form.canProceed && form.target == latest)
 
-        form.hours = 9
+        form.amount.hours = 9
         form.confirm()
         _ = await form.save { _, _ in throw PhotoRepositoryError.photoPurging(["photo-41"]) }
         #expect(form.errorMessage == "완전히 지우는 중인 사진이 있어 시간을 밀 수 없어요")

@@ -4,13 +4,7 @@ import Observation
 /// 시간 밀기 시트. 한 장이면 바로, 여러 장이면 장 수를 확인한 뒤에만 저장한다.
 @MainActor @Observable
 final class TimeShiftForm {
-    var isLater = true {
-        didSet { saving.clearError() }
-    }
-    var hours = 0 {
-        didSet { saving.clearError() }
-    }
-    var minutes = 0 {
+    var amount = TimeShiftAmount() {
         didSet { saving.clearError() }
     }
     private(set) var target: TimeShiftTarget
@@ -18,9 +12,6 @@ final class TimeShiftForm {
         failureMessage: "시간을 밀지 못했어요. 다시 시도해 주세요",
         purgingMessage: "완전히 지우는 중인 사진이 있어 시간을 밀 수 없어요"
     )
-
-    /// 가장 먼 두 시간대의 차이가 26시간이고, 날짜까지 하루 틀린 시계도 한 번에 맞출 수 있다.
-    static let hourRange = 0...48
 
     init(target: TimeShiftTarget) {
         self.target = target
@@ -31,7 +22,7 @@ final class TimeShiftForm {
     var errorMessage: String? { saving.errorMessage }
 
     /// 더할 시간(분). 이르게 밀면 음수다.
-    var shift: Int { (isLater ? 1 : -1) * (hours * 60 + minutes) }
+    var shift: Int { amount.total }
 
     var needsConfirmation: Bool { target.photos.count > 1 }
 
@@ -74,8 +65,7 @@ final class TimeShiftForm {
             "그 사이에 사진의 시각이 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         }
         target = latest
-        hours = 0
-        minutes = 0
+        amount = TimeShiftAmount(isLater: amount.isLater)
         return message
     }
 }
