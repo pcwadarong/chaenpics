@@ -1,5 +1,13 @@
 import Observation
 
+/// 사진을 옮길 폴더 나무. 새로 만든 폴더가 바로 나오게 시트를 연 화면이 읽은 값을 그대로 쓴다.
+@MainActor
+protocol MoveDestinations {
+    var tree: FolderTree? { get }
+    var inboxId: Folder.ID? { get }
+    func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder
+}
+
 /// 고른 사진을 옮길 폴더를 고르고 옮기는 순서. 폴더를 새로 만드는 것과 옮기는 것은 따로 저장해서, 옮기기만 실패하면 옮기기만 다시 한다.
 @MainActor @Observable
 final class MoveForm: Identifiable {
@@ -8,11 +16,11 @@ final class MoveForm: Identifiable {
 
     private var expandedIds: Set<Folder.ID> = []
     private let picker: BatchPicker
-    private let model: FolderDetailModel
+    private let destinations: any MoveDestinations
 
-    init(photos: [Photo], model: FolderDetailModel, editor: PhotoEditor) {
+    init(photos: [Photo], model: any MoveDestinations, editor: PhotoEditor) {
         picker = BatchPicker(photos: photos, editor: editor)
-        self.model = model
+        destinations = model
         recommendation = tree.flatMap { FolderRecommendation(for: photos, in: $0) }
         if let recommendation {
             pick(recommendation.folder)
@@ -20,9 +28,8 @@ final class MoveForm: Identifiable {
         }
     }
 
-    /// 새로 만든 폴더가 바로 나오게 폴더 화면이 읽은 값을 그대로 쓴다.
-    private var tree: FolderTree? { model.loader.value?.tree }
-    private var inboxId: Folder.ID? { model.loader.value?.inboxId }
+    private var tree: FolderTree? { destinations.tree }
+    private var inboxId: Folder.ID? { destinations.inboxId }
 
     var photos: [Photo] { picker.photos }
     /// 고른 폴더로 옮기는 일. 고른 폴더가 없으면 nil이다.
@@ -58,7 +65,7 @@ final class MoveForm: Identifiable {
 
     /// 고른 폴더 안에 만들고, 만든 폴더를 고른다. 사진은 아직 옮기지 않는다.
     func createFolder(name: String) async throws {
-        setDestination(try await model.createFolder(name: name, parentId: destination?.id))
+        setDestination(try await destinations.createFolder(name: name, parentId: destination?.id))
     }
 
     private func setDestination(_ folder: Folder) {

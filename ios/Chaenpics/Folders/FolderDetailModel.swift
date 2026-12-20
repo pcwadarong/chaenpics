@@ -1,6 +1,6 @@
 /// 폴더 안 화면이 읽는 값과 폴더 만들기.
 @MainActor
-struct FolderDetailModel {
+struct FolderDetailModel: MoveDestinations {
     let loader: Loader<FolderDetail>
     private let folderId: Folder.ID
     private let repository: any PhotoRepository
@@ -10,6 +10,9 @@ struct FolderDetailModel {
         self.repository = repository
         loader = Loader(editor: editor) { try await Self.fetchDetail(of: folderId, from: repository) }
     }
+
+    var tree: FolderTree? { loader.value?.tree }
+    var inboxId: Folder.ID? { loader.value?.inboxId }
 
     func createSubfolder(name: String) async throws {
         _ = try await createFolder(name: name, parentId: folderId)

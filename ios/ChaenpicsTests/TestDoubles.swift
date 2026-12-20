@@ -51,6 +51,8 @@ struct ScriptedRepository: PhotoRepository {
     let gate = Gate()
     let reads = Counter()
     let photoReads = Counter()
+    /// 전체 사진을 읽은 뒤, 그 값을 돌려주기 전에 부른다. 읽은 값은 이때 바뀐 것을 모른다.
+    var onPhotoRead: (@Sendable (_ read: Int) async -> Void)?
     let editGate = Gate()
     let editCalls = Counter()
     private let step: @Sendable (_ read: Int) -> Step
@@ -95,8 +97,10 @@ struct ScriptedRepository: PhotoRepository {
         try await base.createFolder(name: name, parentId: parentId)
     }
     func allPhotos() async throws -> [Photo] {
-        _ = await photoReads.next()
-        return try await base.allPhotos()
+        let read = await photoReads.next()
+        let photos = try await base.allPhotos()
+        await onPhotoRead?(read)
+        return photos
     }
     func photos(in folderId: Folder.ID) async throws -> [Photo] { try await base.photos(in: folderId) }
     func photo(id: Photo.ID) async throws -> Photo { try await base.photo(id: id) }
@@ -114,6 +118,10 @@ struct ScriptedRepository: PhotoRepository {
     func createPet(name: String) async throws -> Chaenpics.Tag { try await edit { try await base.createPet(name: name) } }
     func setHidden(_ isHidden: Bool, kind: DismissedSuggestion.Kind, targetIds: Set<String>) async throws {
         try await edit { try await base.setHidden(isHidden, kind: kind, targetIds: targetIds) }
+    }
+    func dismissedCleanupItems() async throws -> [DismissedCleanupItem] { try await base.dismissedCleanupItems() }
+    func setDismissed(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) async throws {
+        try await edit { try await base.setDismissed(isDismissed, id) }
     }
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID

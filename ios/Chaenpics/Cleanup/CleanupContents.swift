@@ -1,0 +1,130 @@
+import Foundation
+
+/// 정리 화면의 한 줄. 사진 한 장이거나 비슷한 사진 묶음 하나다.
+struct CleanupItem: Identifiable, Hashable, Sendable {
+    let id: DismissedCleanupItem.ID
+    /// 묶음이면 남길 사진이 맨 앞이다.
+    let photos: [Photo]
+    /// 묶음에서 남길 한 장. 묶음이 아니면 nil이다.
+    let keptPhoto: Photo?
+
+    /// "삭제"를 누르면 휴지통으로 가는 사진.
+    var removablePhotos: [Photo] { photos.filter { $0.id != keptPhoto?.id } }
+    var bytes: Int { removablePhotos.reduce(0) { $0 + $1.bytes } }
+
+    var trashTarget: BatchTarget {
+        BatchTarget(action: .trash, photos: removablePhotos, keptPhotoId: keptPhoto?.id)
+    }
+}
+
+/// 정리 화면에 보여줄 값. 휴지통에 있는 사진은 처음부터 들어오지 않는다.
+struct CleanupContents: Sendable, PhotoEditable {
+    private var photos: [Photo]
+    private var folders: [Folder]
+    private let similarMembers: [SimilarMember]
+    private var dismissedAtById: [DismissedCleanupItem.ID: Date]
+    private let readAt: Date
+    let inboxId: Folder.ID
+
+    /// 옮길 곳을 고를 때 쓴다.
+    private(set) var tree: FolderTree
+    private var itemsByKind: [CleanupKind: [CleanupItem]] = [:]
+    /// 다시 추천 안 하기로 한 항목. 최근에 정한 것이 먼저다. 지금 조건에 맞지 않아 되돌려도 목록에 나오지 않을 것은 빠진다.
+    private(set) var dismissedItems: [CleanupItem] = []
+    /// 보이는 항목을 모두 정리하면 줄어드는 용량. 여러 분류에 걸친 사진도 한 번만 더한다.
+    private(set) var totalBytes = 0
+
+    init(
+        photos: [Photo], folders: [Folder], similarMembers: [SimilarMember], dismissed: [DismissedCleanupItem],
+        inboxId: Folder.ID, readAt: Date
+    ) {
+        self.photos = photos
+        self.folders = folders
+        self.similarMembers = similarMembers
+        dismissedAtById = Dictionary(uniqueKeysWithValues: dismissed.map { ($0.id, $0.dismissedAt) })
+        self.inboxId = inboxId
+        self.readAt = readAt
+        tree = FolderTree(folders: folders, photos: photos)
+        summarize()
+    }
+
+    /// 용량이 큰 것부터.
+    func items(_ kind: CleanupKind) -> [CleanupItem] { itemsByKind[kind] ?? [] }
+
+    mutating func apply(_ savedEdits: [SavedEdit]) {
+        photos.apply(savedEdits)
+        summarize()
+    }
+
+    mutating func setDismissed(_ id: CleanupItem.ID, at date: Date?) {
+        dismissedAtById[id] = date
+        summarize()
+    }
+
+    mutating func addFolder(_ folder: Folder) {
+        // 만들기 응답보다 먼저 끝난 읽기에 이미 들어 있을 수 있다.
+        guard !folders.contains(where: { $0.id == folder.id }) else { return }
+        folders.append(folder)
+        summarize()
+    }
+
+    private mutating func summarize() {
+        tree = FolderTree(folders: folders, photos: photos)
+        let blogPhotos = tree.topFolder(named: "블로그 대기").map(tree.allPhotos) ?? []
+        let all = singles(.largeVideo, photos.filter(\.isLargeVideo))
+            + similarItems
+            + singles(.screenshot, photos.filter(\.isScreenCapture))
+            + singles(.blogWaiting, blogPhotos.filter { $0.hasWaitedLong(at: readAt) })
+
+        let shown = all.filter { dismissedAtById[$0.id] == nil }
+        itemsByKind = Dictionary(grouping: shown, by: \.id.kind)
+            .mapValues { $0.sorted { ($1.bytes, $0.id.targetId) < ($0.bytes, $1.id.targetId) } }
+        dismissedItems = all
+            .compactMap { item in dismissedAtById[item.id].map { (item, $0) } }
+            .sorted { ($1.1, $0.0.id.targetId) < ($0.1, $1.0.id.targetId) }
+            .map(\.0)
+        totalBytes = Set(shown.flatMap(\.removablePhotos)).reduce(0) { $0 + $1.bytes }
+    }
+
+    private func singles(_ kind: CleanupKind, _ photos: [Photo]) -> [CleanupItem] {
+        photos.map { CleanupItem(id: .init(kind: kind, targetId: $0.id), photos: [$0], keptPhoto: nil) }
+    }
+
+    /// 두 장 이상 남은 묶음만. 한 장만 남은 묶음까지 보여주면 마지막 한 장을 지울 수 있다.
+    private var similarItems: [CleanupItem] {
+        let photosById = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
+        // 사진 한 장이 묶음 두 개에 있으면, 한 묶음에서 남긴 사진을 다른 묶음에서 지울 수 있다. 폴더 화면처럼 하나로 정한다.
+        let members = Dictionary(similarMembers.map { ($0.photoId, $0) }) { $0.groupId < $1.groupId ? $0 : $1 }
+        return Dictionary(grouping: members.values.filter { photosById[$0.photoId] != nil }, by: \.groupId)
+            .filter { $1.count > 1 }
+            .map { groupId, members in
+                let photos = members.sorted { $0.isBetter(than: $1, in: photosById) }.compactMap { photosById[$0.photoId] }
+                return CleanupItem(id: .init(kind: .similarGroup, targetId: groupId), photos: photos, keptPhoto: photos.first)
+            }
+    }
+}
+
+private extension SimilarMember {
+    /// 추천해 둔 사진이 휴지통으로 갔으면 남은 사진 중 해상도가 큰 것, 촬영 정보가 있는 것, 대표와 비슷한 것 순으로 남긴다.
+    func isBetter(than other: SimilarMember, in photosById: [Photo.ID: Photo]) -> Bool {
+        func rank(_ member: SimilarMember) -> (Int, Int, Int, Double, String) {
+            let photo = photosById[member.photoId]
+            return (
+                member.keep ? 0 : 1, -(photo.map { $0.width * $0.height } ?? 0), photo?.exifJson == nil ? 1 : 0,
+                member.distance, member.photoId
+            )
+        }
+        return rank(self) < rank(other)
+    }
+}
+
+private extension Photo {
+    /// 1분 넘는 동영상. 화면 녹화는 스크린샷과 함께 모은다.
+    var isLargeVideo: Bool { kind == .video && (durationMs ?? 0) > 60_000 }
+
+    /// 블로그 대기의 30일을 세기 시작하는 시각. 폴더에 들어온 날은 저장하지 않아서 앱에 가져온 때부터 센다. 기준을 바꾸려면 여기만 고친다.
+    var blogWaitingSince: Date { importedAt }
+
+    /// 휴지통처럼 정확히 30일이면 아직이다. 흐른 시간으로 세서 기기의 시간대와 상관없다.
+    func hasWaitedLong(at now: Date) -> Bool { now.timeIntervalSince(blogWaitingSince) > 30 * 24 * 60 * 60 }
+}

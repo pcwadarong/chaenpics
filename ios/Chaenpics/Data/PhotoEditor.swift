@@ -208,6 +208,19 @@ final class PhotoEditor {
 }
 
 extension PhotoEditor {
+    /// 묶음에서 남기려던 사진이 아직 휴지통 밖에 있는지 본다. 남길 사진이 없는 대상이면 읽지 않는다.
+    func checkKeptPhoto(of confirmed: BatchTarget) async throws {
+        guard confirmed.keptPhotoId != nil else { return }
+        try requireKeptPhoto(of: confirmed, in: try await repository.allPhotos())
+    }
+
+    private func requireKeptPhoto(of confirmed: BatchTarget, in photos: [Photo]) throws {
+        guard let keptId = confirmed.keptPhotoId, !photos.contains(where: { $0.id == keptId }) else { return }
+        // 화면의 묶음에서도 빼서, 남은 사진 중에 남길 한 장을 다시 정하게 한다.
+        savedEdits.append(.trashed([keptId]))
+        throw KeptPhotoGoneError()
+    }
+
     /// 바꾸기 직전에 다시 읽어, 확인한 사진과 바뀔 사진이 하나라도 다르면 `BatchTargetChangedError`를 던진다.
     func check(_ confirmed: BatchTarget) async throws {
         // 사진 화면에서 누른 별이나 태그가 아직 저장되는 중이면, 나중에 도착해서 고른 값을 덮을 수 있다.
@@ -222,7 +235,10 @@ extension PhotoEditor {
             return
         }
         let photoTags = if case .tags = confirmed.action { try await repository.photoTags() } else { [PhotoTag]() }
-        let target = confirmed.refreshed(from: try await repository.allPhotos(), photoTags: photoTags)
+        let photos = try await repository.allPhotos()
+        // 보내기 전의 마지막 읽기라 남길 사진도 여기서 다시 본다. 이 뒤에 없어지는 것은 서버만 막을 수 있다.
+        try requireKeptPhoto(of: confirmed, in: photos)
+        let target = confirmed.refreshed(from: photos, photoTags: photoTags)
         guard target.isSame(as: confirmed) else {
             // 화면도 예전 값을 들고 있었다는 뜻이라 방금 읽은 값으로 맞춘다.
             savedEdits.append(.trashed(Set(confirmed.photos.map(\.id)).subtracting(target.photos.map(\.id))))
