@@ -4,7 +4,8 @@ import SwiftUI
 struct NewFolderField: View {
     @Bindable var form: NewFolderForm
     var focusesOnAppear = false
-    var isDisabled = false
+    /// 화면을 그린 때가 아니라 누른 때의 값을 봐야 해서 부를 때마다 묻는다.
+    var canCreate: () -> Bool = { true }
     let create: (_ name: String) async throws -> Void
     var created: () -> Void = {}
 
@@ -24,7 +25,7 @@ struct NewFolderField: View {
                 .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, horizontalPadding: 14))
                 .disabled(!form.canSave)
             }
-            .disabled(isDisabled)
+            .disabled(!canCreate())
             if let errorMessage = form.errorMessage {
                 Text(errorMessage)
                     .font(Theme.Fonts.label)
@@ -35,9 +36,9 @@ struct NewFolderField: View {
     }
 
     private func save() {
-        guard !isDisabled else { return }
+        guard canCreate(), let saving = form.startSaving(with: create) else { return }
         Task {
-            if await form.save(with: create) {
+            if await saving.value {
                 isNameFocused = false
                 created()
             } else if let errorMessage = form.errorMessage {

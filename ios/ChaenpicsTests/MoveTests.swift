@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Chaenpics
 
 /// 사진의 폴더는 바꿀 수 있지만 다른 값은 고정이라, 목데이터의 값을 바꿔 새 사진을 만든다.
@@ -227,7 +228,7 @@ struct MoveFormTests {
         #expect(screen.form.errorMessage == "그 사이에 다른 폴더로 옮긴 사진이 있어서 아무것도 바꾸지 않았어요. 다시 확인해 주세요")
         #expect(await screen.form.move() == false)
         #expect(try await base.allPhotos() == before)
-        #expect(screen.form.showsMoveBar)
+        #expect(screen.form.showsMoveBar && screen.form.canPick && !screen.form.canMove)
 
         // 다른 폴더를 골라도 방금 읽은 사진으로 센다.
         screen.form.toggle(try library.folder("folder-blog"))
@@ -270,6 +271,63 @@ struct MoveFormTests {
         #expect(await repository.editCalls.count == 1)
         #expect(try await base.photo(id: "photo-05").folderId == "folder-keep")
         #expect(screen.editor.batchChanges.count == 1)
+    }
+
+    @Test("옮기기 전에 다시 읽지 못했을 때, 잠금이 풀려 다른 폴더를 고르고 폴더를 만들어 옮길 수 있어야 한다")
+    func failureUnlocks() async throws {
+        let base = MockPhotoRepository(library: library, trouble: .init(readsBeforeFailure: 1, failedReadCount: 1))
+        let form = await open(["photo-01"], in: base).form
+        form.toggle(try library.folder("folder-keep"))
+        #expect(await form.move() == false)
+        #expect(!form.isSaving && form.canPick && form.canMove && form.canCreateFolder)
+        form.toggle(try library.folder("folder-blog"))
+        form.newFolder.name = "연사"
+        #expect(await form.newFolder.save(with: form.createFolder))
+        #expect(form.destination?.parentId == "folder-blog")
+        #expect(await form.move())
+        #expect(try await base.photo(id: "photo-01").folderId == form.destination?.id)
+    }
+
+    /// 화면이 다시 그려지기 전에 두 버튼을 이어 누른다. 간직을 고르고 새 폴더 이름을 적은 시트다.
+    private func pressTogether(_ first: String, _ second: String) async throws -> (form: MoveForm, calls: Int) {
+        let repository = ScriptedRepository(base: base)
+        let opened = await open(["photo-01", "photo-02"], in: repository)
+        opened.form.toggle(try library.folder("folder-keep"))
+        opened.form.newFolder.name = "연사"
+        let screen = try HostedScreen(MoveSheet(form: opened.form) {})
+        try await screen.find("만들기")
+        try await waitUntil { screen.element("만들기")?.isEnabled == true }
+        // 제목도 "2장 옮기기"다.
+        let buttons = try [first, second].map { label in
+            try #require(screen.elements.first { $0.accessibilityLabel == label && $0.accessibilityTraits.contains(.button) })
+        }
+        #expect(buttons.allSatisfy { !$0.accessibilityTraits.contains(.notEnabled) })
+        #expect(buttons[0].accessibilityActivate())
+        // 첫 버튼이 바로 잠가서 눌리지 않을 수 있다. 눌렸는지가 아니라 결과를 본다.
+        _ = buttons[1].accessibilityActivate()
+        // 눌러서 시작한 일이 모두 끝날 때까지 기다린다.
+        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntil { !opened.form.isSaving }
+        return (opened.form, await repository.editCalls.count)
+    }
+
+    @Test("옮기기와 다른 버튼을 같은 순간에 눌렀을 때, 누를 때 고른 폴더로 한 번만 옮기고 폴더를 만들지 않아야 한다",
+          arguments: ["블로그 대기, 9장", "간직, 6장", "만들기"])
+    func pressLocksMove(other: String) async throws {
+        let result = try await pressTogether("2장 옮기기", other)
+        #expect(try await folderIds(of: ["photo-01", "photo-02"]) == ["photo-01": "folder-keep", "photo-02": "folder-keep"])
+        #expect(result.calls == 1 && result.form.destination?.id == "folder-keep")
+        #expect(try await !base.folders().contains { $0.name == "연사" })
+    }
+
+    @Test("만들기와 다른 버튼을 같은 순간에 눌렀을 때, 누를 때 고른 폴더 안에 만들고 사진은 옮기지 않아야 한다",
+          arguments: ["블로그 대기, 9장", "2장 옮기기"])
+    func pressLocksCreation(other: String) async throws {
+        let result = try await pressTogether("만들기", other)
+        #expect(try await base.folders().filter { $0.name == "연사" }.map(\.parentId) == ["folder-keep"])
+        #expect(result.form.destination?.name == "연사" && result.form.canPick && result.form.canMove)
+        #expect(result.calls == 0)
+        #expect(try await folderIds(of: ["photo-01"]) == ["photo-01": "folder-inbox"])
     }
 
     @Test("옮겼는데 응답만 받지 못했을 때, 다른 폴더를 고를 수 없고 다시 누르면 한 번만 옮겨지고 되돌릴 수 있어야 한다")

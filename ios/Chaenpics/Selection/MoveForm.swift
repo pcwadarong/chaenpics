@@ -10,6 +10,8 @@ final class MoveForm: Identifiable {
     private(set) var batch: BatchForm?
     let newFolder = NewFolderForm()
 
+    /// 옮기기를 누른 순간부터 끝날 때까지. `batch`의 저장은 조금 늦게 시작해서, 그 전에 눌린 다른 버튼이 옮길 폴더를 바꿀 수 있다.
+    private(set) var isMoving = false
     private var expandedIds: Set<Folder.ID> = []
     /// 시트가 내려가는 동안에도 다른 폴더의 버튼이 눌린다. 또 옮기면 방금 고른 폴더가 아닌 곳에 들어간다.
     private var isMoved = false
@@ -36,12 +38,12 @@ final class MoveForm: Identifiable {
         return folder
     }
 
-    var isSaving: Bool { batch?.isSaving == true || newFolder.isSaving }
+    var isSaving: Bool { isMoving || newFolder.isSaving }
     /// 응답을 받지 못해 옮겨졌는지 모른다. 이때 다른 폴더를 고르면 앞의 옮기기를 되돌릴 기록이 남지 않아, 같은 폴더로만 다시 보낸다.
     var isUncertain: Bool { batch?.isUncertain == true }
     /// 폴더를 고르거나 만들 수 있는지.
     var canPick: Bool { !isSaving && !isUncertain && !isMoved }
-    var canMove: Bool { batch?.isReady == true && batch?.isConfirming == true && !newFolder.isSaving }
+    var canMove: Bool { batch?.isReady == true && batch?.isConfirming == true && !isSaving }
 
     /// 받은 편지함에는 하위 폴더를 만들지 않는다.
     var canCreateFolder: Bool { canPick && (destination == nil || destination?.id != inboxId) }
@@ -69,9 +71,17 @@ final class MoveForm: Identifiable {
         expandedIds.formUnion(tree?.path(to: folder).dropLast().map(\.id) ?? [])
     }
 
-    /// 옮겼으면 true.
-    func move() async -> Bool {
-        guard canMove, let batch else { return false }
+    /// 누른 순간에 잠그고 옮기기를 시작한다. 옮겼으면 true, 옮길 수 없는 때면 nil이다.
+    func startMoving() -> Task<Bool, Never>? {
+        guard canMove, let batch else { return nil }
+        isMoving = true
+        return Task {
+            defer { isMoving = false }
+            return await move(batch)
+        }
+    }
+
+    private func move(_ batch: BatchForm) async -> Bool {
         let isDone = await batch.save()
         isMoved = isDone
         if !isDone, batch.target.photos != photos {
@@ -81,12 +91,12 @@ final class MoveForm: Identifiable {
         return isDone
     }
 
-    func moveToRecommended() async -> Bool {
-        guard let folder = recommendation?.folder else { return false }
+    func startMovingToRecommended() -> Task<Bool, Never>? {
+        guard let folder = recommendation?.folder else { return nil }
         pick(folder)
         // 다른 폴더로 옮기는 중이면 고른 폴더가 그대로다.
-        guard destination?.id == folder.id else { return false }
-        return await move()
+        guard destination?.id == folder.id else { return nil }
+        return startMoving()
     }
 }
 

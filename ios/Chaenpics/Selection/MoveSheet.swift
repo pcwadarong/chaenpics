@@ -12,7 +12,7 @@ struct MoveSheet: View {
             if let recommendation = form.recommendation { recommended(recommendation) }
             VStack(alignment: .leading, spacing: 6) {
                 NewFolderField(
-                    form: form.newFolder, isDisabled: !form.canCreateFolder,
+                    form: form.newFolder, canCreate: { form.canCreateFolder },
                     create: form.createFolder, created: { form.newFolder.name = "" }
                 )
                 Text(form.creationHint)
@@ -50,10 +50,10 @@ struct MoveSheet: View {
             .padding(.bottom, 8)
             .accessibilityElement(children: .combine)
             Button {
-                Task { finish(await form.moveToRecommended()) }
+                finish(form.startMovingToRecommended())
             } label: {
                 Text(
-                    form.batch?.isSaving == true && form.destination?.id == recommendation.folder.id
+                    form.isMoving && form.destination?.id == recommendation.folder.id
                         ? "옮기는 중" : "\((form.recommendedTarget?.changingPhotos.count ?? 0).photoCountText) 여기로 옮기기"
                 )
                 .frame(maxWidth: .infinity)
@@ -120,9 +120,9 @@ struct MoveSheet: View {
                 if batch.hasPhotosToChange {
                     if batch.isConfirming {
                         Button {
-                            Task { finish(await form.move()) }
+                            finish(form.startMoving())
                         } label: {
-                            Text(batch.isSaving ? "옮기는 중" : batch.target.confirmTitle).frame(maxWidth: .infinity)
+                            Text(form.isMoving ? "옮기는 중" : batch.target.confirmTitle).frame(maxWidth: .infinity)
                         }
                         .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
                         .disabled(!form.canMove)
@@ -143,9 +143,11 @@ struct MoveSheet: View {
         }
     }
 
-    private func finish(_ isMoved: Bool) {
-        guard isMoved else { return }
-        moved()
-        dismiss()
+    private func finish(_ moving: Task<Bool, Never>?) {
+        Task {
+            guard await moving?.value == true else { return }
+            moved()
+            dismiss()
+        }
     }
 }
