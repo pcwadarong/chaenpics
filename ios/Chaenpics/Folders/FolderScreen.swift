@@ -54,7 +54,7 @@ struct FolderScreen: View {
             BatchSheet(form: form) { selection = nil }
                 .onDisappear { if form.isUncertain { Task { await model.loader.load() } } }
         }
-        .onChange(of: selected?.photos.map(\.id)) { if let selected { selection?.limit(to: selected) } }
+        .onChange(of: selected?.photos.map(\.id)) { selection?.limit(to: grid?.cells ?? []) }
         .onChange(of: selection == nil) { isSelectingPhotos.wrappedValue = selection != nil }
         .onAppear { isSelectingPhotos.wrappedValue = selection != nil }
         .onDisappear { isSelectingPhotos.wrappedValue = false }

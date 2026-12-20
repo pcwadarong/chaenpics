@@ -136,9 +136,33 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
     }
 
+    /// 사진이 없는 빈칸을 쓸어도 스크롤되고, 돌아온 첫 줄을 끌어 고르거나 뺄 수 있어야 한다.
     /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 삭제했을 때, 고른 사진만 폴더에서 빠지고 한 번에 되돌릴 수 있어야 한다
     func testSelectTrashAndUndo() {
         app.launch()
+        openInbox()
+        XCTAssertTrue(photoButtons.firstMatch.appears(within: 5))
+        let firstRow = ["사진, 2026.12.18", "사진, 2026.12.18 · 서울"].map { app.buttons[$0] }
+        let top = firstRow[0].frame.minY
+        // 둘째 줄부터는 한 줄에 사진이 한 장이라 오른쪽이 비어 있다.
+        func swipeBlank(from start: CGFloat, to end: CGFloat) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: start))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: end)))
+        }
+        swipeBlank(from: 0.75, to: 0.35)
+        XCTAssertTrue(waitUntil(timeout: 5) { !firstRow[0].exists || firstRow[0].frame.minY < top - 100 }, "빈칸을 쓸어도 스크롤되지 않는다")
+        app.swipeDown()
+        open("선택")
+        for _ in 0..<2 { app.swipeUp() }
+        XCTAssertTrue(waitUntil(timeout: 5) { !firstRow[0].exists || firstRow[0].frame.maxY < 0 })
+        for _ in 0..<4 where !(firstRow[0].exists && abs(firstRow[0].frame.minY - top) < 1) { app.swipeDown() }
+        for isOn in [true, false] {
+            firstRow[0].press(forDuration: 0.05, thenDragTo: firstRow[1])
+            XCTAssertEqual(firstRow.map(\.isSelected), [isOn, isOn])
+        }
+        assertText("0장 선택")
+        open("취소")
+        swipeFromLeftEdge()
         open("여행, 폴더 3 · 27장")
         open("2026.10 제주, 27장")
         open("2일차, 11장")

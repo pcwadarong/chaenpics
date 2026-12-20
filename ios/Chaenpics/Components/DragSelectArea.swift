@@ -47,6 +47,9 @@ struct DragSelectArea: UIViewRepresentable {
             scroll.panGestureRecognizer.require(toFail: pan)
         }
 
+        /// 제스처는 스크롤 뷰에 달려 있다. 여기서 터치를 받으면 사진이 없는 곳을 쓸었을 때 스크롤되지 않는다.
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+
         func detach() { pan.view?.removeGestureRecognizer(pan) }
 
         override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {

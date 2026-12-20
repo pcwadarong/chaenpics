@@ -81,12 +81,12 @@ struct PhotoSelectionTests {
         // 즐겨찾기로 거르면 묶음의 대표 사진 한 장만 보인다.
         let favorites = dayTwo.cells(.init(favoritesOnly: true))
         #expect(selection.selected(in: favorites).photos.map(\.id) == ["photo-46"])
-        selection.limit(to: selection.selected(in: favorites))
+        selection.limit(to: favorites)
         #expect(selection.photoIds == ["photo-46"])
 
         // 거르기를 풀면 한 칸에 다섯 장이다. 한 장만 고른 묶음은 고른 것으로 보이지도, 대상이 되지도 않는다.
         #expect(selection.selected(in: all).cells.isEmpty)
-        selection.limit(to: selection.selected(in: all))
+        selection.limit(to: all)
         #expect(selection.photoIds.isEmpty)
     }
 
@@ -128,6 +128,34 @@ struct PhotoSelectionTests {
         selection.endDrag()
         selection.drag(from: ids[3], to: ids[0], in: cells)
         #expect(selection.photoIds == [ids[1], ids[3], ids[2], ids[0]])
+    }
+
+    @Test("고른 칸에서 드래그를 시작했을 때, 움직일 때마다 안 보이는 사진을 잊어도 지나간 칸이 빠지기만 해야 한다")
+    func dragFromSelectedCellOnlyRemoves() async throws {
+        let cells = try #require(await detail("folder-inbox", of: repository).value).cells()
+        let ids = cells.map(\.id)
+        var selection = PhotoSelection([ids[0], ids[4]], in: cells)
+
+        for current in [0, 1, 2, 1] {
+            selection.drag(from: ids[0], to: ids[current], in: cells)
+            selection.limit(to: cells)
+            #expect(selection.photoIds == [ids[4]], "\(current)번째 칸")
+        }
+    }
+
+    @Test("드래그하는 중에 사진이 안 보이게 됐을 때, 이어서 움직여도 다시 골라지지 않아야 한다")
+    func dragForgetsHiddenPhotos() async throws {
+        let cells = try #require(await detail("folder-inbox", of: repository).value).cells()
+        let ids = cells.map(\.id)
+        var selection = PhotoSelection([ids[0], ids[4], ids[5]], in: cells)
+        selection.drag(from: ids[0], to: ids[4], in: cells)
+
+        // 4번째는 드래그로 빠진 채, 5번째는 고른 채 안 보이게 된다.
+        let shown = Array(cells[..<4])
+        selection.limit(to: shown)
+        selection.drag(from: ids[0], to: ids[1], in: shown)
+        selection.endDrag()
+        #expect(selection.photoIds.isEmpty)
     }
 }
 
@@ -444,5 +472,48 @@ struct SelectionScreenTests {
         try await screen.find("\(Self.photo), 즐겨찾기")
         try await screen.find("선택")
         #expect(editor.batchChanges.map(\.count) == [1])
+    }
+
+    @Test("긴 폴더를 내렸다가 맨 위로 돌아왔을 때, 첫 줄을 끌어 고를 수 있고 사진이 없는 곳의 터치는 막지 않아야 한다", .timeLimit(.minutes(1)))
+    func dragAfterScrollingBack() async throws {
+        var library = library
+        let template = try #require(library.photos.first { $0.id == "photo-01" })
+        library.photos = try (0..<60).map { index in
+            try template.changing(id: "day\(index / 3)-\(index % 3)", [
+                "placeName": "\(index)번",
+                "takenAtOriginal": template.takenAtOriginal.addingTimeInterval(Double(-(index / 3) * 86_400 - index % 3))
+                    .timeIntervalSinceReferenceDate,
+            ])
+        }
+        let repository = MockPhotoRepository(library: library)
+        let screen = try folder("folder-inbox", repository, editor: PhotoEditor(repository: repository))
+        try await waitUntil { screen.element("선택")?.isEnabled == true }
+        try await screen.tap("선택")
+        let area = try #require(screen.window.descendant(DragSelectArea.Area.self))
+        let scroll = try #require(area.pan.view as? UIScrollView)
+        func glide(to offset: CGFloat) async throws {
+            // 한 번에 옮기면 사이의 날짜가 화면에 나오지 않는다.
+            while abs(scroll.contentOffset.y - offset) > 1 {
+                scroll.contentOffset.y += max(-60, min(60, offset - scroll.contentOffset.y))
+                try await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        func cell(_ index: Int) -> NSObject? {
+            screen.elements.first { $0.accessibilityLabel?.wholeMatch(of: /사진, .* · (\d+)번/)?.1 == "\(index)" }
+        }
+        let top = scroll.contentOffset.y
+        try await glide(to: 2_000)
+        #expect(cell(0) == nil)
+        try await glide(to: top)
+        try await waitUntil { cell(0) != nil && cell(2) != nil }
+
+        let points = try [cell(0), cell(2)].map {
+            let frame = try #require($0).accessibilityFrame
+            return area.convert(CGPoint(x: frame.midX, y: frame.midY), from: nil)
+        }
+        area.changed(points[0], points[1])
+        area.ended()
+        try await screen.find("3장 선택 · 8.4MB")
+        #expect(area.hitTest(points[0], with: nil) == nil)
     }
 }

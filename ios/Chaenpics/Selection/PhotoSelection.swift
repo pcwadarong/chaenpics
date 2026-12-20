@@ -23,7 +23,9 @@ struct PhotoSelection: Equatable, Sendable {
 
     /// 지금 보이는 칸 중에 고른 것. 거르거나 다시 읽어 안 보이게 된 사진은 빠진다.
     /// 안의 사진 일부만 고른 묶음도 빠진다. 한 칸으로 보이는데 일부에만 적용되면 확인할 수 없다.
-    func selected(in cells: [PhotoGridCell]) -> SelectedCells {
+    func selected(in cells: [PhotoGridCell]) -> SelectedCells { Self.selected(photoIds, in: cells) }
+
+    private static func selected(_ photoIds: [Photo.ID], in cells: [PhotoGridCell]) -> SelectedCells {
         guard !photoIds.isEmpty else { return SelectedCells(cells: []) }
         let orders = Dictionary(uniqueKeysWithValues: photoIds.enumerated().map { ($1, $0) })
         return SelectedCells(cells: cells
@@ -38,10 +40,15 @@ struct PhotoSelection: Equatable, Sendable {
     }
 
     /// `selected(in:)`에서 빠진 사진을 잊는다. 남겨 두면 거르기를 풀었을 때 고른 채로 다시 나온다.
-    mutating func limit(to selected: SelectedCells) {
-        let shownIds = Set(selected.photos.map(\.id))
-        photoIds.removeAll { !shownIds.contains($0) }
-        idsBeforeDrag?.removeAll { !shownIds.contains($0) }
+    /// 드래그로 뺀 사진은 아직 보이므로 `idsBeforeDrag`에 남긴다. 지우면 다음 움직임이 빼기에서 고르기로 바뀐다.
+    mutating func limit(to cells: [PhotoGridCell]) {
+        photoIds = Self.shown(photoIds, in: cells)
+        idsBeforeDrag = idsBeforeDrag.map { Self.shown($0, in: cells) }
+    }
+
+    private static func shown(_ photoIds: [Photo.ID], in cells: [PhotoGridCell]) -> [Photo.ID] {
+        let shownIds = Set(selected(photoIds, in: cells).photos.map(\.id))
+        return photoIds.filter(shownIds.contains)
     }
 
     private func contains(_ cell: PhotoGridCell) -> Bool { cell.photos.allSatisfy { photoIds.contains($0.id) } }

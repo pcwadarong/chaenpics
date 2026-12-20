@@ -79,7 +79,8 @@ struct PhotoGrid: View {
                     } action: {
                         visibleSections.frames[section.id] = $0
                     }
-                    .onDisappear { visibleSections.removeIfOutside(section.id) }
+                    .onAppear { visibleSections.appeared(section.id) }
+                    .onDisappear { visibleSections.disappeared(section.id) }
                 }
             }
             .coordinateSpace(.named(Self.coordinateSpace))

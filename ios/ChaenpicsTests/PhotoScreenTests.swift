@@ -380,11 +380,26 @@ struct VisibleSectionsTests {
         #expect(place?.id == "b")
     }
 
-    @Test("날짜가 사라졌을 때, 스크롤해서 나간 날짜만 지우고 다른 화면에 가려진 날짜는 남겨야 한다")
+    @Test("날짜가 사라졌을 때, 스크롤해서 나간 날짜만 치우고 다른 화면에 가려진 날짜는 남기며 돌아오면 되살려야 한다")
     func removesOnlyScrolledOutSections() {
         layOut([section("c", 1), section("b", 2), section("a", 4), section("z", 1)], scrolledBy: 200)
-        for id in ["c", "b", "a", "z"] { visible.removeIfOutside(id) }
+        let frames = visible.frames
+        for id in ["c", "b", "a", "z"] { visible.disappeared(id) }
         #expect(Set(visible.frames.keys) == ["b", "a"])
+        for id in ["c", "b", "a", "z"] { visible.appeared(id) }
+        #expect(visible.frames == frames)
+    }
+
+    @Test("거르기로 사라진 날짜의 예전 자리에 다른 날짜가 왔을 때, 보이는 날짜의 칸을 줘야 한다")
+    func ignoresHiddenSections() throws {
+        let hidden = section("b", 1)
+        let shown = PhotoGridSection(id: "a", header: hidden.header, cells: [.init(photo: try photo.changing(id: "shown", [:]))])
+        layOut([hidden], scrolledBy: 0)
+        visible.appeared("b")
+        visible.disappeared("b")
+        visible.frames["a"] = visible.frames["b"]
+        visible.appeared("a")
+        #expect(visible.cell(at: CGPoint(x: 10, y: 80), in: [hidden, shown])?.id == "shown")
     }
 
     private func section(_ id: String, _ rowCount: Int, places: String = "") -> PhotoGridSection {
