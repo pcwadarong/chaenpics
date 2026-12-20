@@ -24,6 +24,13 @@ struct RootView: View {
     let repository: any PhotoRepository
     @State private var selection = AppTab.folders
     @State private var isSelectingPhotos = false
+    /// 한 탭에서 저장한 것이 다른 탭에도 바로 보이게 탭이 같이 쓴다.
+    @State private var editor: PhotoEditor
+
+    init(repository: any PhotoRepository) {
+        self.repository = repository
+        _editor = State(initialValue: PhotoEditor(repository: repository))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,7 +55,7 @@ struct RootView: View {
     @ViewBuilder
     private func screen(for tab: AppTab) -> some View {
         switch tab {
-        case .folders: FolderHomeScreen(repository: repository)
+        case .folders: FolderHomeScreen(repository: repository, editor: editor)
         case .cleanup, .people: EmptyTabScreen(tab: tab)
         }
     }

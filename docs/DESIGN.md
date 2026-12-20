@@ -74,6 +74,7 @@
 | `OutlineTextField` | 입력창. `lines`를 정하면 여러 줄을 쓴다 |
 | `ErrorText` | 시트에서 저장하지 못한 이유. 나타날 때 VoiceOver가 읽는다 |
 | `SaveNotice` | 화면 아래에 뜨는 알림. 저장하거나 다시 읽지 못한 것, 방금 바꾼 것과 그때 누를 버튼을 보여준다 |
+| `SaveNotices` | 저장하지 못한 즐겨찾기와 태그를 알리는 `SaveNotice` 묶음. 사진 정보가 열리는 탭마다 둔다 |
 | `centeredMetaFont()` | 버튼 안이나 다른 글자 옆의 Orbit. 그냥 쓰면 글자가 가운데보다 낮다 |
 | `countText`, `photoCountText`, `byteText` | 쉼표가 들어간 개수, 장 수, 소수 한 자리 용량 |
 | `clockText`, `DayText` | 동영상 길이, 요일이 붙은 날짜 |

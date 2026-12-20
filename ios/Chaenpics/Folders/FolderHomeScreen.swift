@@ -13,16 +13,11 @@ enum FolderRoute: Hashable {
 
 struct FolderHomeScreen: View {
     let repository: any PhotoRepository
+    let editor: PhotoEditor
 
     @State private var path: [FolderRoute] = []
-    @State private var editor: PhotoEditor
     @State private var undoneBatch: BatchChange?
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
-
-    init(repository: any PhotoRepository) {
-        self.repository = repository
-        _editor = State(initialValue: PhotoEditor(repository: repository))
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,35 +29,7 @@ struct FolderHomeScreen: View {
                             .toolbar(.hidden, for: .navigationBar)
                     }
             }
-            // 저장이 실패하기 전에 사진 정보를 떠났을 수 있어 어느 화면에서든 보이게 한다.
-            if !editor.failedFavoriteIds.isEmpty {
-                SaveNotice(
-                    message: "즐겨찾기 \(editor.failedFavoriteIds.count.photoCountText)을 저장하지 못했어요",
-                    buttonTitle: "다시 저장",
-                    action: editor.retryFavorites
-                )
-            }
-            if !editor.purgingFavoriteIds.isEmpty {
-                SaveNotice(
-                    message: "완전히 지우는 중인 사진이라 즐겨찾기를 바꿀 수 없어요",
-                    buttonTitle: "닫기",
-                    action: editor.dismissPurgingNotice
-                )
-            }
-            if !editor.failedTagPhotoIds.isEmpty {
-                SaveNotice(
-                    message: "사진 \(editor.failedTagPhotoIds.count.photoCountText)의 태그를 저장하지 못했어요",
-                    buttonTitle: "다시 저장",
-                    action: editor.retryTags
-                )
-            }
-            if !editor.purgingTagPhotoIds.isEmpty {
-                SaveNotice(
-                    message: "완전히 지우는 중인 사진이라 태그를 바꿀 수 없어요",
-                    buttonTitle: "닫기",
-                    action: editor.dismissPurgingTagNotice
-                )
-            }
+            SaveNotices(editor: editor)
             if let change = editor.batchChanges.last, !isSelectingPhotos.wrappedValue {
                 SaveNotice(
                     message: change.summary,
