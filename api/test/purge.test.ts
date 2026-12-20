@@ -750,9 +750,9 @@ describe("GET /photos/trash", () => {
     await trash(["photo-02"], "2026-12-10T00:00:00Z");
     await sql("UPDATE photos SET purge_requested_at = '2026-12-11T00:00:00Z', purge_error = 'original_remains' WHERE id = 'photo-01'");
     const { body } = await server.request("GET", "/photos/trash");
-    const state = { purge_requested_at: null, purge_error: null, purging: false };
+    const state = { exif_json: undefined, purge_requested_at: null, purge_error: null, purging: false };
 
-    expect(body).toEqual([
+    expect(body.items).toEqual([
       { ...(await server.request("GET", "/photos/photo-02")).body, ...state },
       {
         ...(await server.request("GET", "/photos/photo-01")).body,
@@ -778,7 +778,7 @@ describe("POST /photos/purge", () => {
     expect(body.purged_photo_ids.sort()).toEqual(["photo-01", "photo-02"]);
     expect(await stored(keys)).toEqual([false, false, false]);
     // 확인한 뒤에 들어온 사진과 같다. 30일이 지난 사진이어도 이 요청으로는 지우지 않는다.
-    expect((await server.request("GET", "/photos/trash")).body.map(({ id }: Json) => id)).toEqual(["photo-03", "photo-04"]);
+    expect((await server.request("GET", "/photos/trash")).body.items.map(({ id }: Json) => id)).toEqual(["photo-03", "photo-04"]);
     expect(await count("purge_log", "requested_at IS NOT NULL")).toBe(2);
   });
 

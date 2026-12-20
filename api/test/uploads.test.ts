@@ -149,7 +149,7 @@ describe("POST /photos", () => {
       imported_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
       deleted_at: null,
     });
-    expect((await server.request("GET", "/folders/folder-inbox/photos")).body).toContainEqual(body);
+    expect((await server.request("GET", "/folders/folder-inbox/photos")).body.items).toContainEqual({ ...body, exif_json: undefined });
   });
 
   it("같은 사진을 두 번 기록했을 때, 새로 만들지 않고 처음 사진을 주어야 한다", async () => {
@@ -158,7 +158,7 @@ describe("POST /photos", () => {
     const second = await record({ folder_id: "folder-keep" });
 
     expect(second).toStrictEqual({ status: 200, body: first.body });
-    expect((await server.request("GET", "/folders/folder-keep/photos")).body).toHaveLength(6);
+    expect((await server.request("GET", "/folders/folder-keep/photos")).body.items).toHaveLength(6);
   });
 
   it("같은 사진을 동시에 기록했을 때도, 사진은 한 장이어야 한다", async () => {
@@ -176,7 +176,7 @@ describe("POST /photos", () => {
       status: 409,
       body: { error: "upload_incomplete", missing: ["thumb_sm", "thumb_lg"] },
     });
-    expect((await server.request("GET", "/folders/folder-inbox/photos")).body).toHaveLength(10);
+    expect((await server.request("GET", "/folders/folder-inbox/photos")).body.items).toHaveLength(10);
   });
 
   /** R2의 응답만 바꿔 서버 코드를 직접 부른다. */
@@ -227,7 +227,7 @@ describe("POST /photos", () => {
       const mismatch = { status: 409, body: { error: "original_mismatch", stored_bytes: bytes, stored_md5: md5 } };
 
       expect(await record(overrides)).toEqual(mismatch);
-      expect((await server.request("GET", "/folders/folder-inbox/photos")).body).toHaveLength(10);
+      expect((await server.request("GET", "/folders/folder-inbox/photos")).body.items).toHaveLength(10);
       expect((await record()).status).toBe(201);
       expect(await record(overrides)).toEqual(mismatch);
     },

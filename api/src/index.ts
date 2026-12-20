@@ -6,6 +6,7 @@ import type { AppEnv, Env } from "./env.ts";
 import { ApiError } from "./errors.ts";
 import { purgeTrash } from "./jobs/purgeTrash.ts";
 import { folders } from "./routes/folders.ts";
+import { library } from "./routes/library.ts";
 import { photos } from "./routes/photos.ts";
 import { uploads } from "./routes/uploads.ts";
 import { parseBody } from "./validate.ts";
@@ -30,6 +31,7 @@ app.use(bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "bo
 app.route("/folders", folders);
 app.route("/photos", photos);
 app.route("/uploads", uploads);
+app.route("/", library);
 app.post("/changes/:id/undo", async (c) => {
   const { confirmed_count } = await parseBody(c.req.raw, undoBody);
   return c.json(await undoChange(c.env.DB, c.req.param("id"), confirmed_count));
@@ -38,7 +40,8 @@ app.post("/changes/:id/undo", async (c) => {
 app.notFound((c) => c.json({ error: "route_not_found" }, 404));
 app.onError((error, c) => {
   if (error instanceof ApiError) return c.json({ error: error.code, ...error.detail }, error.status);
-  console.error(error);
+  // 에러 객체를 그대로 찍으면 붙어 있는 값(주소, 키)까지 로그에 남는다.
+  console.error(error.stack ?? error.message);
   return c.json({ error: "internal" }, 500);
 });
 

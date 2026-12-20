@@ -3,6 +3,8 @@ import { library } from "../seed/library.ts";
 import { useServer, type Json } from "./server.ts";
 
 const server = useServer();
+/** 목록에는 EXIF 원문이 없고, 사진 한 장을 읽을 때만 있다. */
+const listedPhotos = library.photos!.map(({ exif_json: _, ...photo }) => photo as Json);
 const byId = (rows: Json[]) => rows.toSorted((a, b) => a.id.localeCompare(b.id));
 
 describe("시드", () => {
@@ -24,25 +26,28 @@ describe("GET /folders", () => {
     const expected = library.folders!.map((folder) =>
       folder.id === "folder-inbox" ? { ...folder, updated_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/) } : folder,
     );
-    expect(byId(body)).toStrictEqual(byId(expected));
+    expect(byId(body.items)).toStrictEqual(byId(expected));
   });
 });
 
 describe("GET /folders/:id/photos", () => {
-  it("모든 폴더의 사진을 읽었을 때, 응답은 iOS 목데이터의 60장과 값과 형식이 모두 같아야 한다", async () => {
+  it("모든 폴더의 사진을 읽었을 때, 응답은 EXIF를 뺀 iOS 목데이터의 60장과 값과 형식이 모두 같아야 한다", async () => {
     const photos: Json[] = [];
     for (const folder of library.folders!) {
       const { body } = await server.request("GET", `/folders/${folder.id}/photos`);
-      expect(body.every((photo: Json) => photo.folder_id === folder.id)).toBe(true);
-      photos.push(...body);
+      expect(body.items.every((photo: Json) => photo.folder_id === folder.id)).toBe(true);
+      photos.push(...body.items);
     }
 
     expect(photos).toHaveLength(60);
-    expect(byId(photos)).toStrictEqual(byId(library.photos!));
+    expect(byId(photos)).toStrictEqual(byId(listedPhotos));
   });
 
   it("하위 폴더에만 사진이 있을 때, 응답은 에러가 아니라 빈 목록이어야 한다", async () => {
-    expect(await server.request("GET", "/folders/folder-travel/photos")).toEqual({ status: 200, body: [] });
+    expect(await server.request("GET", "/folders/folder-travel/photos")).toEqual({
+      status: 200,
+      body: { items: [], next_cursor: null, revision: "0.0.0" },
+    });
   });
 
   it("없는 폴더일 때, 응답은 빈 목록이 아니라 무엇이 없는지 알리는 404여야 한다", async () => {
@@ -70,6 +75,50 @@ describe("GET /photos/:id", () => {
   });
 });
 
+describe("GET /photos", () => {
+  it("모든 사진을 읽었을 때, 응답은 EXIF와 휴지통 사진을 뺀 iOS 목데이터와 값과 형식이 모두 같아야 한다", async () => {
+    await server.request("POST", "/photos/trash", { photo_ids: ["photo-01"] });
+    const { body } = await server.request("GET", "/photos");
+
+    expect(body.next_cursor).toBeNull();
+    expect(byId(body.items)).toStrictEqual(byId(listedPhotos.filter(({ id }) => id !== "photo-01")));
+  });
+});
+
+describe("사진에 딸린 정보", () => {
+  const sorted = (rows: Json[]) => rows.map((row) => JSON.stringify(row, Object.keys(row).sort())).sort();
+  const LISTS = [
+    ["/photo-tags", "photo_tags"],
+    ["/memos", "memos"],
+    ["/links", "links"],
+    ["/similar-groups", "similar_groups"],
+    ["/similar-members", "similar_members"],
+  ] as const;
+
+  it.each(LISTS)("%s를 읽었을 때, 휴지통에 있는 사진의 것까지 iOS 목데이터와 값과 형식이 모두 같아야 한다", async (path, table) => {
+    const photo_ids = library.photos!.map(({ id }) => id);
+    await server.request("POST", "/photos/trash", { photo_ids, confirmed_count: 60 });
+    const { status, body } = await server.request("GET", path);
+
+    expect([status, body.next_cursor]).toEqual([200, null]);
+    expect(sorted(body.items)).toEqual(sorted(library[table]!));
+  });
+
+  it("태그를 읽었을 때, 아무 사진에도 붙지 않은 태그까지 iOS 목데이터와 같아야 한다", async () => {
+    const { DB } = await server.env();
+    await DB.prepare("INSERT INTO tags VALUES ('tag-unused', 'topic', '안 쓴 태그', 'temporary')").run();
+
+    expect(byId((await server.request("GET", "/tags")).body.items)).toStrictEqual(
+      byId([...library.tags!, { id: "tag-unused", kind: "topic", name: "안 쓴 태그", status: "temporary" }]),
+    );
+  });
+
+  it("풀어 둔 묶음일 때도, 목록에 나와야 한다", async () => {
+    await (await server.env()).DB.prepare("UPDATE similar_groups SET stacked = 0").run();
+    expect((await server.request("GET", "/similar-groups")).body.items).toEqual([expect.objectContaining({ stacked: false })]);
+  });
+});
+
 describe("로컬 전용", () => {
   it.each(["https://api.example.com", "http://localhost.example.com"])(
     "로컬이 아닌 주소 %s로 열렸을 때, 모든 요청은 거절되어야 한다",
@@ -77,4 +126,11 @@ describe("로컬 전용", () => {
       expect(await server.request("GET", `${origin}/folders`)).toEqual({ status: 403, body: { error: "local_only" } });
     },
   );
+
+  it.each([
+    ...["/photos", "/photos/trash", "/photos/photo-01/original", "/photos/photo-01/thumb_sm", "/tags", "/photo-tags"],
+    ...["/memos", "/links", "/similar-groups", "/similar-members"],
+  ])("로컬이 아닌 주소로 %s를 읽었을 때도, 거절되어야 한다", async (path) => {
+    expect(await server.request("GET", `https://api.example.com${path}`)).toEqual({ status: 403, body: { error: "local_only" } });
+  });
 });

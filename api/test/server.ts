@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach } from "vitest";
 import { createTestHarness } from "wrangler";
-import { seedStatements } from "../seed/library.ts";
+import { seedDatabase } from "../seed/library.ts";
 import type { Env } from "../src/env.ts";
 
 /** 테스트는 R2에 목데이터를 직접 넣고 읽는다. */
@@ -19,21 +19,37 @@ export function useServer({ seed = true } = {}) {
     await worker.applyD1Migrations("DB");
     if (!seed) return;
     const { DB } = await worker.getEnv();
-    await DB.batch(seedStatements().map((sql) => DB.prepare(sql)));
+    await seedDatabase(DB);
   });
   afterEach(() => harness.reset());
   afterAll(() => harness.close());
 
+  const request = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> => {
+    const response = await harness.fetch(path, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+
   return {
     env: () => harness.getWorker<TestEnv>().getEnv(),
     fetch: harness.fetch,
-    async request(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
-      const response = await harness.fetch(path, {
-        method,
-        headers: { "content-type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      return { status: response.status, body: await response.json() };
+    request,
+    /** 나눠 주는 목록을 앱처럼 끝까지 받는다. `between`은 장과 장 사이에 실행한다. */
+    async readAll(path: string, between: (page: number) => Promise<unknown> = async () => {}) {
+      const pages: Json[][] = [];
+      let cursor: string | null = null;
+      do {
+        if (cursor !== null) await between(pages.length);
+        const query: string = cursor === null ? "" : `?${new URLSearchParams({ cursor })}`;
+        const { status, body } = await request("GET", path + query);
+        if (status !== 200) return { status, error: body.error, pages };
+        pages.push(body.items);
+        cursor = body.next_cursor;
+      } while (cursor !== null);
+      return { status: 200, pages };
     },
   };
 }

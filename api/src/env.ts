@@ -11,4 +11,7 @@ export type Env = {
 
 export type ReadableBucket = Pick<R2Bucket, "head" | "list">;
 
+/** 로컬 시드(seed/)만 쓴다. `Env`에는 넣지 않아서 라우트는 파일을 쓸 수 없다. */
+export type SeedableBucket = Pick<R2Bucket, "list" | "put">;
+
 export type AppEnv = { Bindings: Env };
