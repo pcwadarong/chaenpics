@@ -81,7 +81,7 @@ export const photos = new Hono<AppEnv>()
          ON CONFLICT (sha256) DO NOTHING RETURNING *`,
       ).bind(...Object.values(columns)),
       c.env.DB.prepare(
-        "UPDATE folders SET updated_at = ?1 WHERE id = (SELECT folder_id FROM photos WHERE id = ?2)",
+        "UPDATE folders SET updated_at = max(updated_at, ?1) WHERE id = (SELECT folder_id FROM photos WHERE id = ?2)",
       ).bind(now, id),
     ]);
     const inserted = insertion!.results[0];

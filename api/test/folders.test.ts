@@ -131,6 +131,15 @@ describe("folders.updated_at", () => {
     expect(await touched()).toEqual([]);
   });
 
+  it("폴더의 시각이 이번 요청보다 나중일 때, 옮기고 되돌려도 시각이 뒤로 가지 않아야 한다", async () => {
+    const LATER = "2999-01-01T00:00:00Z";
+    await (await server.env()).DB.prepare("UPDATE folders SET updated_at = ?").bind(LATER).run();
+    const { body } = await move("photo-01", "folder-keep");
+    await server.request("POST", `/changes/${body.change_id}/undo`, {});
+
+    expect(new Set((await folders()).map(({ updated_at }) => updated_at))).toEqual(new Set([LATER]));
+  });
+
   it("사진 변경이 실패했을 때, 폴더의 시각도 바뀌지 않아야 한다", async () => {
     await resetTimes();
     const { DB } = await server.env();
@@ -140,7 +149,7 @@ describe("folders.updated_at", () => {
     expect(await touched()).toEqual([]);
   });
 
-  it("새 사진을 기록했을 때만, 그 폴더의 시각이 바뀌고 이미 있는 사진이면 그대로여야 한다", async () => {
+  it.each([OLD, "2999-01-01T00:00:00Z"])("폴더의 시각이 %s일 때 새 사진을 기록하면, 그 폴더만 더 나중 시각이 되고 이미 있는 사진이면 그대로여야 한다", async (time) => {
     const content = "새 사진";
     const hash = (algorithm: string) => createHash(algorithm).update(content).digest("hex");
     const identity = { sha256: hash("sha256"), file_name: "a.heic" };
@@ -149,9 +158,10 @@ describe("folders.updated_at", () => {
     const { id, r2_key, thumb_sm_key, thumb_lg_key, imported_at, deleted_at, ...base } = library.photos![0]!;
     const photo = { ...base, ...identity, md5: hash("md5"), bytes: Buffer.byteLength(content) };
 
-    await resetTimes();
+    await (await server.env()).DB.prepare("UPDATE folders SET updated_at = ?").bind(time).run();
     expect((await server.request("POST", "/photos", { ...photo, folder_id: "folder-keep" })).status).toBe(201);
-    expect(await touched()).toEqual(["folder-keep"]);
+    const changed = (await folders()).filter(({ updated_at }) => updated_at !== time).map(({ id }) => id);
+    expect(changed).toEqual(time === OLD ? ["folder-keep"] : []);
 
     await resetTimes();
     expect((await server.request("POST", "/photos", { ...photo, folder_id: "folder-blog" })).status).toBe(200);

@@ -44,6 +44,7 @@ const writeValues = (source: Source) => `
 
 /**
  * 사진이 들어오거나 나가는 폴더의 시각을 바꾼다. 휴지통에 있는 사진은 어느 폴더에도 없는 것으로 본다.
+ * 동시에 온 요청이 늦게 실행돼도 시각이 뒤로 가지 않는다.
  * 지금 값과 비교하므로 `writeValues`보다 먼저 실행해야 한다. `claimed`를 주면 이번 되돌리기가 표시한 기록만 본다.
  */
 const touchFolders = (source: Source, claimed: "" | "AND c.undone_at = ?3" = "") => `
@@ -53,7 +54,7 @@ const touchFolders = (source: Source, claimed: "" | "AND c.undone_at = ?3" = "")
     FROM photo_changes c JOIN photos p ON p.id = c.photo_id
     WHERE c.change_id = ?1 ${claimed}
   )
-  UPDATE folders SET updated_at = ?2 WHERE id IN (
+  UPDATE folders SET updated_at = max(updated_at, ?2) WHERE id IN (
     SELECT old_folder FROM moved WHERE old_folder IS NOT new_folder
     UNION SELECT new_folder FROM moved WHERE old_folder IS NOT new_folder)`;
 
