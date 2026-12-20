@@ -11,13 +11,7 @@ struct TakenDayPicker: View {
             .tint(Theme.Colors.ink)
             // 폰이 어느 나라에 있든 찍은 곳의 날짜를 고른다.
             .environment(\.timeZone, .gmt)
-            .environment(\.calendar, Self.calendar)
+            .environment(\.calendar, .gmtDays)
             .environment(\.locale, Locale(identifier: "ko_KR"))
     }
-
-    private static let calendar = {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        return calendar
-    }()
 }

@@ -51,11 +51,26 @@ enum DayText {
     /// `Photo.localDay(of:)`의 "2026-10-03"을 "2026.10.03 토"로 바꾼다. 날짜만 있는 글이라 GMT로 읽고 쓴다.
     static func withWeekday(_ day: String) -> String {
         let dotted = dotted(day)
-        guard let date = try? Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day().parse(day) else { return dotted }
+        guard let date = date(of: day) else { return dotted }
         let weekday = Date.FormatStyle(locale: .korean, calendar: Calendar(identifier: .gregorian), timeZone: .gmt)
             .weekday(.abbreviated)
         return "\(dotted) \(date.formatted(weekday))"
     }
+
+    /// "2026-10-03"의 GMT 자정. `Date.gmtDay`의 반대다. 날짜가 아닌 글이면 nil이다.
+    static func date(of day: String) -> Date? {
+        try? Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day().parse(day)
+    }
+}
+
+extension Calendar {
+    /// GMT로 읽는 날짜를 세는 달력. 한 주는 일요일에 시작한다. 기기의 시간대와 지역 설정을 따르지 않는다.
+    static let gmtDays = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        calendar.firstWeekday = 1
+        return calendar
+    }()
 }
 
 extension Date {
