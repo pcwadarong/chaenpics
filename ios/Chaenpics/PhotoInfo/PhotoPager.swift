@@ -28,11 +28,15 @@ struct PhotoPager: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.Colors.line)
+                .accessibilityElement()
+                .accessibilityLabel("\(spokenLabel(of: id)), 불러오는 중")
+                .modifier(pageTurning(id))
         case .failed:
             VStack(spacing: 8) {
                 Text("사진을 불러오지 못했어요")
                     .font(Theme.Fonts.body)
                     .foregroundStyle(Theme.Colors.ink)
+                    .modifier(pageTurning(id))
                 Button("사진 다시 불러오기") { thumbnails.retry(id) }
                     .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget))
             }
@@ -59,16 +63,13 @@ struct PhotoPager: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(spokenLabel(of: id))
-            .accessibilityValue(spokenPosition(of: id))
             .accessibilityHint(showsWholePhoto ? "두 번 탭하면 정보가 보여요" : "두 번 탭하면 크게 보여요")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: move(by: 1)
-                case .decrement: move(by: -1)
-                @unknown default: break
-                }
-            }
+            .modifier(pageTurning(id))
         }
+    }
+
+    private func pageTurning(_ id: Photo.ID) -> PageTurning {
+        PageTurning(position: spokenPosition(of: id)) { move(by: $0) }
     }
 
     private func spokenLabel(of id: Photo.ID) -> String {
@@ -84,5 +85,23 @@ struct PhotoPager: View {
     private func move(by offset: Int) {
         guard let index = photoIds.firstIndex(of: photoId), photoIds.indices.contains(index + offset) else { return }
         photoId = photoIds[index + offset]
+    }
+}
+
+/// 큰 사진을 읽는 중이거나 읽지 못한 장에서도 VoiceOver로 넘길 수 있게 한다.
+private struct PageTurning: ViewModifier {
+    let position: String
+    let move: (Int) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityValue(position)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: move(1)
+                case .decrement: move(-1)
+                @unknown default: break
+                }
+            }
     }
 }

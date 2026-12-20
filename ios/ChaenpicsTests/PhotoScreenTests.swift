@@ -143,6 +143,50 @@ struct PhotoScreenReadTests {
 }
 
 @MainActor
+struct PhotoPagerAccessibilityTests {
+    private let photoIds = ["photo-01", "photo-02", "photo-03"]
+
+    @Test("큰 사진을 읽는 중이거나 읽지 못했을 때도, VoiceOver로 앞뒤 사진으로 넘길 수 있어야 한다", arguments: [true, false])
+    func turnsPageWithoutImage(isLoading: Bool) async throws {
+        try enableAccessibility()
+        let thumbnails = LargeThumbnails { _ in
+            if isLoading { try await Task.sleep(for: .seconds(60)) }
+            throw URLError(.notConnectedToInternet)
+        }
+        var shownId = photoIds[0]
+        let pager = PhotoPager(
+            photoIds: photoIds,
+            photoId: Binding { shownId } set: { shownId = $0 },
+            thumbnails: thumbnails, showsWholePhoto: false, photo: { _ in nil }, toggleSize: {}
+        )
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: pager)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        if !isLoading {
+            try await waitUntil { if case .failed = thumbnails.images[photoIds[0]] { true } else { false } }
+        }
+
+        try await waitUntil { window.adjustableElement != nil }
+        let element = try #require(window.adjustableElement)
+        #expect(element.accessibilityValue == "3장 중 1번째")
+        element.accessibilityIncrement()
+        #expect(shownId == photoIds[1])
+        element.accessibilityDecrement()
+        #expect(shownId == photoIds[0])
+    }
+
+    /// SwiftUI는 VoiceOver나 UI 테스트가 켜져 있을 때만 접근성 요소를 만든다. UI 테스트에는 조절 동작을 부르는 방법이 없어
+    /// 여기서 공개되지 않은 함수로 켠다. 앱에는 들어가지 않는다.
+    private func enableAccessibility() throws {
+        let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        let function = try #require(dlsym(library, "_AXSSetAutomationEnabled"))
+        unsafeBitCast(function, to: (@convention(c) (Int32) -> Void).self)(1)
+    }
+}
+
+@MainActor
 struct VisibleCellsTests {
     private let photos: [Photo]
     private let cells = VisibleCells()
@@ -192,6 +236,14 @@ struct VisibleCellsTests {
 
     private func section(_ id: String, _ indices: [Int]) -> PhotoGridSection {
         PhotoGridSection(id: id, cells: indices.map { PhotoGridCell(photo: photos[$0]) })
+    }
+}
+
+private extension NSObject {
+    var adjustableElement: NSObject? {
+        if accessibilityTraits.contains(.adjustable) { return self }
+        let elements = (accessibilityElements ?? []) + ((self as? UIView)?.subviews ?? [])
+        return elements.lazy.compactMap { ($0 as? NSObject)?.adjustableElement }.first
     }
 }
 
