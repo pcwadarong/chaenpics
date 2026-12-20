@@ -240,6 +240,34 @@ struct CleanupModelTests {
         #expect(try await base.trashedIds == (losesRequest ? ["photo-46"] : ["photo-45", "photo-46"]))
     }
 
+    @Test("남길 사진이 있는 것을 확인한 직후에 그 사진이 휴지통으로 갔을 때도, 나머지를 보내지 않아야 한다")
+    func stopsWhenKeptPhotoGoesBetweenReads() async throws {
+        let base = MockPhotoRepository(library: library)
+        var repository = ScriptedRepository(base: base)
+        let target = try #require(try await open(repository).contents.group).trashTarget
+        let firstCheck = await repository.photoReads.count + 1
+        repository.onPhotoRead = { read in
+            if read == firstCheck { try? await base.trash(["photo-46"]) }
+        }
+        let form = BatchForm(target: target, editor: PhotoEditor(repository: repository))
+        #expect(await !form.save())
+        #expect(form.errorMessage?.contains("남기려던 사진") == true && !form.hasPhotosToChange)
+        #expect(try await base.trashedIds == ["photo-46"])
+    }
+
+    @Test("보냈는데 응답만 받지 못한 뒤 남긴 사진도 없어졌을 때, 나머지가 이미 휴지통에 있을 수 있다고 알려야 한다")
+    func tellsToCheckTrash() async throws {
+        let base = MockPhotoRepository(library: library)
+        let screen = await open(ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal }))
+        let form = BatchForm(target: try #require(try screen.contents.group).trashTarget, editor: screen.editor)
+        #expect(await !form.save())
+        try await base.trash(["photo-46"])
+        #expect(await !form.save())
+        #expect(form.errorMessage == "남기려던 사진도 휴지통으로 갔거나 지워졌어요. 먼저 보낸 사진이 이미 휴지통에 있을 수 있으니 휴지통을 확인해 주세요")
+        // 시트를 닫으면 화면이 다시 읽는다.
+        #expect(form.isUncertain && !form.hasPhotosToChange)
+    }
+
     @Test("화면을 연 뒤 목록이 달라졌을 때, 본 사진 말고는 휴지통에 가지 않고 달라진 장 수를 다시 확인받아야 한다")
     func trashesOnlyPhotosSeen() async throws {
         let repository = MockPhotoRepository(library: library)

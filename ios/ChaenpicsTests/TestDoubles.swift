@@ -51,6 +51,8 @@ struct ScriptedRepository: PhotoRepository {
     let gate = Gate()
     let reads = Counter()
     let photoReads = Counter()
+    /// 전체 사진을 읽은 뒤, 그 값을 돌려주기 전에 부른다. 읽은 값은 이때 바뀐 것을 모른다.
+    var onPhotoRead: (@Sendable (_ read: Int) async -> Void)?
     let editGate = Gate()
     let editCalls = Counter()
     private let step: @Sendable (_ read: Int) -> Step
@@ -95,8 +97,10 @@ struct ScriptedRepository: PhotoRepository {
         try await base.createFolder(name: name, parentId: parentId)
     }
     func allPhotos() async throws -> [Photo] {
-        _ = await photoReads.next()
-        return try await base.allPhotos()
+        let read = await photoReads.next()
+        let photos = try await base.allPhotos()
+        await onPhotoRead?(read)
+        return photos
     }
     func photos(in folderId: Folder.ID) async throws -> [Photo] { try await base.photos(in: folderId) }
     func photo(id: Photo.ID) async throws -> Photo { try await base.photo(id: id) }
