@@ -18,7 +18,6 @@ struct FolderHomeScreen: View {
     let editor: PhotoEditor
 
     @State private var path: [FolderRoute] = []
-    @State private var undoneBatch: BatchChange?
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
 
     var body: some View {
@@ -32,24 +31,7 @@ struct FolderHomeScreen: View {
                     }
             }
             SaveNotices(editor: editor)
-            if let change = editor.batchChanges.last, !isSelectingPhotos.wrappedValue {
-                SaveNotice(
-                    message: change.summary,
-                    buttonTitle: "되돌리기",
-                    action: { undoneBatch = change },
-                    close: editor.dismissBatchChanges
-                )
-                // 이어서 바꿨을 때도 새로 나타난 것으로 보고 읽어 준다.
-                .id(change.id)
-            }
-        }
-        .sheet(item: $undoneBatch) { change in
-            UndoSheet(
-                title: change.undoTitle, detail: change.undoDetail, count: change.count,
-                laterChange: change.laterChange, fileName: { change.fileNames[$0] }
-            ) {
-                try await editor.undo(change)
-            }
+            BatchUndoNotice(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
         }
         .environment(\.returnToDepth) { depth in
             path.removeLast(max(path.count - depth, 0))

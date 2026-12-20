@@ -26,14 +26,16 @@ struct FolderRecommendation: Equatable, Sendable {
     }
 }
 
-private extension FolderTree {
-    /// 이름을 바꿨으면 찾지 못하고, 그때는 추천하지 않는다.
+extension FolderTree {
+    /// 이름을 바꿨으면 찾지 못하고, 그때는 추천하거나 모아 보여주지 않는다.
     func topFolder(named name: String) -> Folder? { children(of: nil).first { $0.name == name } }
 }
 
-private extension Photo {
+extension Photo {
     var isScreenCapture: Bool { kind == .screenshot || kind == .screenRecording }
+}
 
+private extension Photo {
     /// 찍은 곳 기준의 날짜. "2026-10-02"
     var day: String { localDay(of: takenAt) }
 }
