@@ -163,6 +163,9 @@ extension BatchTarget {
         case .tags where isDone: "고른 사진의 태그가 이미 모두 고른 대로예요"
         case .tags: "그 사이에 태그가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         case .day where isDone: "고른 사진이 모두 이미 그 날짜예요"
+        case .shift(let minutes) where photos.values(of: \.takenAt)
+            == confirmed.photos.values(of: \.takenAt).mapValues({ $0.shifted(byMinutes: minutes) }):
+            .alreadyShifted(byMinutes: minutes)
         case .day, .shift: "그 사이에 사진의 시각이 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         case .favorite, .trash, .restore: "그 사이에 즐겨찾기가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         }
@@ -174,5 +177,10 @@ extension String {
     static func pickedPhotosChanged(from confirmedCount: Int, to count: Int) -> String {
         "고른 사진이 \(confirmedCount.photoCountText)에서 \(count.photoCountText)으로 달라져서 "
             + "아무것도 바꾸지 않았어요. 다시 확인해 주세요"
+    }
+
+    /// 앞에서 응답을 받지 못한 밀기가 저장되어 있어 멈췄을 때의 글.
+    static func alreadyShifted(byMinutes minutes: Int) -> String {
+        "앞에서 누른 \(minutes.signedTimeText)이 이미 저장되어 있어 더 밀지 않았어요"
     }
 }

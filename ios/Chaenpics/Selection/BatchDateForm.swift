@@ -14,6 +14,10 @@ final class BatchDateForm: Identifiable {
         picker = BatchPicker(photos: photos, editor: editor)
         pickedDay = photos[0].localClock
         picker.pick(.day(pickedDay))
+        picker.onCleared = { [weak self] in
+            guard let self else { return }
+            pickedAmount = TimeShiftAmount(isLater: pickedAmount.isLater)
+        }
     }
 
     var title: String { "\(picker.photos.count.photoCountText) \(isShifting ? "시간 밀기" : "날짜 바꾸기")" }

@@ -13,6 +13,9 @@ final class BatchPicker {
     private(set) var isSaving = false
     /// 시트가 내려가는 동안에도 버튼이 눌린다. 또 저장하면 방금 고른 값이 아닌 것으로 바뀐다.
     private var isSaved = false
+    /// 저장하기 직전에 사진이 달라져 고른 시간을 비웠을 때의 이유. 다시 고르면 없어진다.
+    private(set) var clearedMessage: String?
+    @ObservationIgnored var onCleared: () -> Void = {}
     private let editor: PhotoEditor
 
     init(photos: [Photo], tagIds: [Photo.ID: Set<Tag.ID>] = [:], editor: PhotoEditor) {
@@ -29,6 +32,7 @@ final class BatchPicker {
     /// nil이면 고른 것을 푼다.
     func pick(_ action: BatchTarget.Action?) {
         guard canPick else { return }
+        clearedMessage = nil
         batch = action.map {
             BatchForm(target: BatchTarget(action: $0, photos: photos, tagIds: tagIds), editor: editor)
         }
@@ -41,9 +45,21 @@ final class BatchPicker {
         return Task {
             defer { isSaving = false }
             isSaved = await batch.save()
-            if !isSaved { (photos, tagIds) = (batch.target.photos, batch.target.tagIds) }
+            if !isSaved {
+                (photos, tagIds) = (batch.target.photos, batch.target.tagIds)
+                if !batch.isConfirming { clearShift(batch) }
+            }
             return isSaved
         }
+    }
+
+    /// 앞에서 응답을 잃은 밀기가 이미 저장됐을 수 있다. 고른 시간을 남기면 다시 확인했을 때 같은 만큼 또 밀린다.
+    /// 나머지는 같은 값을 다시 넣어도 결과가 같아 남겨 둔다.
+    private func clearShift(_ changed: BatchForm) {
+        guard case .shift = changed.target.action else { return }
+        clearedMessage = changed.errorMessage
+        batch = nil
+        onCleared()
     }
 
     /// 저장됐는지 모르면 왜 다른 값을 고를 수 없는지도 `uncertain`으로 알린다.

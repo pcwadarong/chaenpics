@@ -74,7 +74,7 @@ struct BatchTarget: Hashable, Sendable {
     }
 }
 
-private extension [Photo] {
+extension [Photo] {
     func values<Value>(of keyPath: KeyPath<Photo, Value>) -> [Photo.ID: Value] {
         Dictionary(uniqueKeysWithValues: map { ($0.id, $0[keyPath: keyPath]) })
     }

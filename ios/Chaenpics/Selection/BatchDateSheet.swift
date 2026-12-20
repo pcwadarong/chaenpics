@@ -35,5 +35,6 @@ struct BatchDateSheet: View {
         TimeShiftPicker(amount: $form.amount)
             .disabled(!form.picker.canPick)
         if let times = form.sampleTimes { TimeShiftPreview(current: times.current, shifted: times.shifted) }
+        if let message = form.picker.clearedMessage { ErrorText(message) }
     }
 }

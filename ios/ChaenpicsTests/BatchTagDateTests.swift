@@ -245,6 +245,37 @@ struct BatchTagDateTests {
         }
     }
 
+    @Test("시간을 민 응답을 잃고 예전 시각이 보이는 채로 다시 열어 같은 만큼 밀었을 때, 이미 저장됐다고 알리고 고른 시간을 비워 두 번 밀리지 않아야 한다")
+    func reopenedShiftIsNotDoubled() async throws {
+        let editor = PhotoEditor(repository: ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal }))
+        #expect(await (try pick(.shift, pickedIds, editor: editor)).startSaving()?.value == false)
+        let saved = try await snapshot()
+
+        // 처음 시트를 닫고, 폴더를 다시 읽지 못해 예전 시각을 든 채로 다시 연다.
+        let form = BatchDateForm(photos: picked(pickedIds), editor: editor)
+        form.showShift()
+        form.amount.hours = 9
+        #expect(await form.picker.startSaving()?.value == false)
+        #expect(form.picker.clearedMessage == "앞에서 누른 +9시간이 이미 저장되어 있어 더 밀지 않았어요")
+        #expect(form.amount.total == 0 && form.picker.batch == nil)
+
+        form.picker.batch?.confirmAgain()
+        #expect(await form.picker.startSaving()?.value != true)
+        #expect(try await snapshot() == saved)
+
+        // 미리보기와 다음 밀기는 이미 밀린 시각에서 시작한다.
+        form.amount.minutes = 1
+        #expect(form.picker.clearedMessage == nil)
+        #expect(await form.picker.startSaving()?.value == true)
+        try await editor.undo(try #require(editor.batchChanges.last))
+        #expect(try await snapshot() == saved)
+    }
+
+    /// 시간은 달라진 사진을 보고 다시 골라야 하고, 나머지는 다시 확인하면 된다.
+    private func confirmAgain(_ picker: BatchPicker, _ kind: Kind) {
+        if kind == .shift { picker.pick(.shift(minutes: 540)) } else { picker.batch?.confirmAgain() }
+    }
+
     @Test("확인하는 사이에 고른 사진이 휴지통으로 가거나 값이 달라졌을 때, 아무것도 바꾸지 않고 새 장 수를 다시 확인받아야 한다", arguments: Kind.allCases)
     func changedTargetNeedsNewConfirmation(kind: Kind) async throws {
         let editor = PhotoEditor(repository: base)
@@ -252,10 +283,10 @@ struct BatchTagDateTests {
         _ = try await base.trashPhotos(["photo-45"], confirmedCount: nil, changeId: "other")
         var before = try await snapshot()
         #expect(await picker.startSaving()?.value == false)
-        #expect(picker.batch?.errorMessage == "고른 사진이 7장에서 6장으로 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요")
+        #expect((picker.clearedMessage ?? picker.batch?.errorMessage) == "고른 사진이 7장에서 6장으로 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요")
         #expect(picker.photos.count == 6 && picker.startSaving() == nil)
         #expect(try await snapshot() == before)
-        picker.batch?.confirmAgain()
+        confirmAgain(picker, kind)
 
         // 이번에는 장 수는 같고 바꾸려던 값만 달라진다.
         if kind == .tags {
@@ -267,9 +298,9 @@ struct BatchTagDateTests {
         }
         before = try await snapshot()
         #expect(await picker.startSaving()?.value == false)
-        #expect(picker.batch?.errorMessage?.contains("달라져서 아무것도 바꾸지 않았어요") == true)
+        #expect((picker.clearedMessage ?? picker.batch?.errorMessage)?.contains("달라져서 아무것도 바꾸지 않았어요") == true)
         #expect(try await snapshot() == before && editor.batchChanges.isEmpty)
-        picker.batch?.confirmAgain()
+        confirmAgain(picker, kind)
         #expect(await picker.startSaving()?.value == true)
         let change = try #require(editor.batchChanges.last)
         #expect(change.count == (kind == .tags ? 5 : 6))
