@@ -1,12 +1,69 @@
-import { globSync, readFileSync } from "node:fs";
-import { expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import * as purge from "../src/jobs/purgeTrash.ts";
 
-it("서버 코드를 훑었을 때, R2 파일을 지우는 호출이 없어야 한다", () => {
-  const files = globSync("{src,seed}/**/*.ts", { cwd: `${import.meta.dirname}/..` });
-  const deleting = files.filter((file) =>
-    /\bdelete\s*\(|["'`]delete["'`]|DeleteObject/i.test(readFileSync(`${import.meta.dirname}/../${file}`, "utf8")),
-  );
+const ROOT = join(import.meta.dirname, "../..");
+const PURGE = "api/src/jobs/purgeTrash.ts";
 
-  expect(files).toContain("src/storage.ts");
-  expect(deleting).toEqual([]);
+/**
+ * 문서와 테스트를 뺀 레포 전체. 새 폴더가 생겨도 저절로 들어온다.
+ * iOS는 뺀다. 앱은 서버가 서명한 주소로만 R2에 닿아서, 지우는 주소를 만들 수 있는 서버를 막으면 된다.
+ */
+const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8" })
+  .trim()
+  .split("\n")
+  .filter((file) => !/^(ios|docs|api\/test)\/|\.md$|package-lock\.json$|^\.agents\/|^\.claude\/skills/.test(file));
+
+const filesMatching = (pattern: RegExp) =>
+  files.filter((file) => pattern.test(readFileSync(`${ROOT}/${file}`, "utf8"))).sort();
+
+/**
+ * 호출 모양이 아니라 delete라는 낱말을 찾는다. `bucket["delete"]`, `{ delete: remove }`, `bucket.delete.bind(...)`,
+ * 서명된 주소의 `method: "DELETE"`, SQL의 DELETE까지 걸린다. `deleted_at`은 걸리지 않는다.
+ */
+const DELETE_WORD = /\bdelete\b|delete_?objects?|r2 objects?\b/i;
+
+describe("R2의 파일을 지우는 코드", () => {
+  it("레포를 훑었을 때, purgeTrash.ts 하나에만 있어야 한다", () => {
+    expect(files).toEqual(expect.arrayContaining(["api/src/storage.ts", "api/seed/run.ts", "api/wrangler.jsonc"]));
+    expect(filesMatching(DELETE_WORD)).toEqual([PURGE]);
+  });
+
+  it.each([
+    "await bucket.delete(key)",
+    'bucket["delete"](key)',
+    "const { delete: remove } = env.BUCKET",
+    "const remove = bucket.delete.bind(bucket)",
+    'client.sign(url, { method: "DELETE" })',
+    "new DeleteObjectsCommand({})",
+    "wrangler r2 object delete chaenpics/key",
+  ])("%s처럼 써도 찾아내야 한다", (code) => {
+    expect(code).toMatch(DELETE_WORD);
+  });
+
+  it("지울 수 있는 버킷 타입은 purgeTrash.ts와 그 타입을 좁히는 env.ts에만 나와야 한다", () => {
+    expect(filesMatching(/\bR2Bucket\b|\bas any\b|@ts-/)).toEqual(["api/src/env.ts", PURGE]);
+  });
+
+  it("purgeTrash.ts는 정해진 두 작업만 내보내고, 그 안의 지우기 함수를 다른 파일에 주지 않아야 한다", () => {
+    // 늘리기 전에 사람에게 확인받는다(AGENTS.md 0-2).
+    expect(Object.keys(purge).sort()).toEqual(["emptyTrash", "purgeTrash"]);
+  });
+
+  it("R2에 직접 쓰는 호출은 없고, 올리는 주소는 덮어쓰기를 막는 storage.ts만 만들어야 한다", () => {
+    expect(filesMatching(/\bput\b|multipart_?upload|(put|copy)_?object/i)).toEqual(["api/src/storage.ts"]);
+    const storage = readFileSync(join(ROOT, "api/src/storage.ts"), "utf8");
+    expect(storage).not.toMatch(/\bput\b|multipart_?upload|(Put|Copy)Object/);
+    expect(storage).toContain('"if-none-match": "*"');
+  });
+
+  it("버킷 잠금이나 수명 주기를 바꾸는 코드는 어디에도 없어야 한다", () => {
+    expect(filesMatching(/r2 buckets?\b|\blocks?\b|lifecycle|retention/i)).toEqual([]);
+  });
+
+  it("예약 실행은 아직 켜져 있지 않아야 한다", () => {
+    expect(filesMatching(/"crons"|"triggers"/)).toEqual([]);
+  });
 });

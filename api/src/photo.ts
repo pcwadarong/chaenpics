@@ -65,13 +65,19 @@ export type PhotoRow = {
   favorite: 0 | 1;
   location_override: string | null;
   deleted_at: string | null;
+  purge_requested_at: string | null;
+  purge_run_id: string | null;
+  purge_attempted_at: string | null;
+  purge_erasing_at: string | null;
+  purge_error: string | null;
   [column: string]: string | number | null;
 };
 
-/** D1에는 true/false와 객체가 없다. 나머지 컬럼은 저장한 값이 곧 응답이다. */
+/** D1에는 true/false와 객체가 없다. 휴지통 비우기의 표시는 빼고, 나머지 컬럼은 저장한 값이 곧 응답이다. */
 export function toPhoto(row: PhotoRow) {
+  const { purge_requested_at, purge_run_id, purge_attempted_at, purge_erasing_at, purge_error, ...photo } = row;
   return {
-    ...row,
+    ...photo,
     favorite: row.favorite === 1,
     location_override: row.location_override === null ? null : JSON.parse(row.location_override),
   };
@@ -86,6 +92,21 @@ export function toColumns(values: Record<string, unknown>): Record<string, strin
       return [column, value as string | number | null];
     }),
   );
+}
+
+/** 휴지통 화면에 필요한 상태까지 더한다. */
+export function toTrashedPhoto(row: PhotoRow) {
+  return {
+    ...toPhoto(row),
+    purge_requested_at: row.purge_requested_at,
+    purge_error: row.purge_error,
+    purging: row.purge_run_id !== null,
+  };
+}
+
+/** 지우는 중인 사진은 원본이 이미 없을 수 있다. 있는 사진으로 답하면 앱이 폰의 원본을 지울 수 있다. */
+export function assertNotPurging(row: PhotoRow): void {
+  if (row.purge_run_id !== null) throw new ApiError(409, "photo_purging", { photo_ids: [row.id] });
 }
 
 export async function assertFoldersExist(db: D1Database, folderIds: string[]): Promise<void> {

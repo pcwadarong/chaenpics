@@ -3,7 +3,18 @@ import { z } from "zod";
 import { changePhotos } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
-import { assertFoldersExist, findPhotos, newPhoto, photoEdits, toColumns, toPhoto, type PhotoRow } from "../photo.ts";
+import { emptyTrash } from "../jobs/purgeTrash.ts";
+import {
+  assertFoldersExist,
+  assertNotPurging,
+  findPhotos,
+  newPhoto,
+  photoEdits,
+  toColumns,
+  toPhoto,
+  toTrashedPhoto,
+  type PhotoRow,
+} from "../photo.ts";
 import { assertOriginalStored, findStorageKeys } from "../storage.ts";
 import { nowUtc, parseBody } from "../validate.ts";
 
@@ -31,7 +42,23 @@ const trashBody = z.strictObject({
   confirmed_count: z.int().optional(),
 });
 
+const purgeBody = z.strictObject({
+  photos: z
+    .array(z.strictObject({ id: z.string(), deleted_at: z.iso.datetime({ offset: true }) }))
+    .min(1)
+    .max(MAX_PHOTOS)
+    .refine((photos) => unique(photos.map(({ id }) => id)), "같은 사진이 두 번 들어 있다"),
+  confirmed_count: z.int().optional(),
+});
+
 export const photos = new Hono<AppEnv>()
+  /** 최근에 버린 사진부터 준다. */
+  .get("/trash", async (c) => {
+    const { results } = await c.env.DB.prepare(
+      "SELECT * FROM photos WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id",
+    ).all<PhotoRow>();
+    return c.json(results.map(toTrashedPhoto));
+  })
   /** 휴지통에 있는 사진도 준다. */
   .get("/:id", async (c) => {
     const [row] = await findPhotos(c.env.DB, [c.req.param("id")]);
@@ -48,7 +75,10 @@ export const photos = new Hono<AppEnv>()
     const phone = { bytes: body.bytes, md5 };
     const findExisting = async () => {
       const row = await c.env.DB.prepare("SELECT * FROM photos WHERE sha256 = ?").bind(body.sha256).first<PhotoRow>();
-      if (row !== null) await assertOriginalStored(c.env.BUCKET, row.r2_key, phone);
+      if (row !== null) {
+        assertNotPurging(row);
+        await assertOriginalStored(c.env.BUCKET, row.r2_key, phone);
+      }
       return row;
     };
     const existing = await findExisting();
@@ -108,4 +138,9 @@ export const photos = new Hono<AppEnv>()
     const body = await parseBody(c.req.raw, trashBody);
     const targets = body.photo_ids.map((id) => ({ id, after: { deleted_at: null } }));
     return c.json(await changePhotos(c.env.DB, "restore", targets, body.confirmed_count));
+  })
+  /** 되돌릴 수 없다. 다른 작업과 달리 한 장이어도 장 수를 확인받는다. */
+  .post("/purge", async (c) => {
+    const { photos, confirmed_count } = await parseBody(c.req.raw, purgeBody);
+    return c.json(await emptyTrash(c.env, photos, confirmed_count));
   });
