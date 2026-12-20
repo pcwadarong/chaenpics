@@ -260,8 +260,19 @@ async function eraseFiles(
 /** 이번 실행이 맡은 사진만. 뒤의 문장은 모두 이 목록으로만 지운다. */
 const GONE = "(SELECT id FROM photos WHERE purge_run_id = ?1 AND id IN (SELECT value FROM json_each(?2)))";
 
-/** 사진을 가리키는 곳을 먼저 정리하고 사진을 마지막에 지운다. `photo_changes`는 기록이라 남긴다. */
+/**
+ * 변경 기록의 메모에서 글(`body`)만 뺀다. 메모의 id와 시각은 남기고, 없던 메모를 뜻하는 null도 그대로 둔다.
+ * 메모의 모양은 `changes.ts`의 `ATTACHED`가 정한다. 메모가 없는 기록에서는 `json_replace`가 아무것도 더하지 않는다.
+ */
+const withoutMemoBody = (column: "before_json" | "after_json") => `json_replace(${column}, '$.memos', json((
+     SELECT json_group_object(key, json(iif(type = 'null', 'null', json_remove(value, '$.body'))))
+     FROM json_each(${column}, '$.memos'))))`;
+
+/** 사진을 가리키는 곳을 먼저 정리하고 사진을 마지막에 지운다. `photo_changes`는 기록이라 메모 글만 없애고 줄은 남긴다. */
 const REMOVE_ROWS = [
+  `UPDATE photo_changes SET before_json = ${withoutMemoBody("before_json")}, after_json = ${withoutMemoBody("after_json")}
+   WHERE photo_id IN ${GONE}
+     AND (json_type(before_json, '$.memos') IS NOT NULL OR json_type(after_json, '$.memos') IS NOT NULL)`,
   `UPDATE folders SET cover_photo_id = NULL WHERE cover_photo_id IN ${GONE}`,
   `DELETE FROM memos WHERE target_kind = 'photo' AND target_id IN ${GONE}`,
   `DELETE FROM links WHERE photo_id IN ${GONE}`,
