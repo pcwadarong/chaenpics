@@ -1,6 +1,6 @@
 import { AwsClient } from "aws4fetch";
 import { ApiError } from "./errors.ts";
-import type { Env } from "./env.ts";
+import type { Env, ReadableBucket } from "./env.ts";
 
 /** 와이파이를 기다리는 백그라운드 업로드가 하루 안에 이어질 수 있게 한다. 지나면 다시 발급받는다. */
 const UPLOAD_URL_SECONDS = 24 * 60 * 60;
@@ -12,7 +12,7 @@ export type StorageKeys = { original: string; thumb_sm: string; thumb_lg: string
  * 같은 내용이 다른 확장자로 이미 올라와 있으면 그 키를 쓴다. 원본이 두 벌 생기지 않는다.
  * 확장자가 다른 두 주소를 원본이 올라오기 전에 모두 발급받으면 막지 못한다.
  */
-export async function findStorageKeys(bucket: R2Bucket, sha256: string, fileName: string): Promise<StorageKeys> {
+export async function findStorageKeys(bucket: ReadableBucket, sha256: string, fileName: string): Promise<StorageKeys> {
   const extension = /\.([a-z0-9]{1,8})$/i.exec(fileName)?.[1]?.toLowerCase();
   if (extension === undefined) throw new ApiError(400, "file_extension_required");
   const { objects } = await bucket.list({ prefix: `originals/${sha256}.`, limit: 1 });
@@ -27,7 +27,7 @@ export async function findStorageKeys(bucket: R2Bucket, sha256: string, fileName
  * R2의 원본이 폰의 원본과 같은지 확인한다. 앱은 사진 기록의 성공을 믿고 폰의 원본을 지울 수 있다.
  * 서명된 주소로 올린 파일에는 로컬 R2가 checksums.sha256을 남기지 않아, 늘 남기는 md5로 비교한다.
  */
-export async function assertOriginalStored(bucket: R2Bucket, key: string, phone: { bytes: number; md5: string }) {
+export async function assertOriginalStored(bucket: ReadableBucket, key: string, phone: { bytes: number; md5: string }) {
   const original = await bucket.head(key);
   if (original === null) throw new ApiError(409, "upload_incomplete", { missing: ["original"] });
   const storedMd5 = original.checksums.md5 === undefined ? null : toHex(original.checksums.md5);

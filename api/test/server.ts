@@ -3,6 +3,9 @@ import { createTestHarness } from "wrangler";
 import { seedStatements } from "../seed/library.ts";
 import type { Env } from "../src/env.ts";
 
+/** 테스트는 R2에 목데이터를 직접 넣고 읽는다. */
+type TestEnv = Omit<Env, "BUCKET"> & { BUCKET: R2Bucket };
+
 export type Json = Record<string, any>;
 
 /** `wrangler dev`와 같은 로컬 서버를 쓴다. 서명된 주소까지 실제로 요청해 볼 수 있다. */
@@ -12,7 +15,7 @@ const harness = createTestHarness({ workers: [{ configPath: "./wrangler.jsonc" }
 export function useServer({ seed = true } = {}) {
   beforeEach(async () => {
     await harness.listen();
-    const worker = harness.getWorker<Env>();
+    const worker = harness.getWorker<TestEnv>();
     await worker.applyD1Migrations("DB");
     if (!seed) return;
     const { DB } = await worker.getEnv();
@@ -22,7 +25,7 @@ export function useServer({ seed = true } = {}) {
   afterAll(() => harness.close());
 
   return {
-    env: () => harness.getWorker<Env>().getEnv(),
+    env: () => harness.getWorker<TestEnv>().getEnv(),
     fetch: harness.fetch,
     async request(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
       const response = await harness.fetch(path, {
