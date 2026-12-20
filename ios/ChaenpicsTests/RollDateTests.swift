@@ -3,11 +3,11 @@ import Testing
 import UIKit
 @testable import Chaenpics
 
-private let rollIds: Set<Photo.ID> = ["photo-40", "photo-41", "photo-42", "photo-43", "photo-52", "photo-53", "photo-54"]
+let rollIds: Set<Photo.ID> = ["photo-40", "photo-41", "photo-42", "photo-43", "photo-52", "photo-53", "photo-54"]
 
-private func gmtDay(_ day: String) throws -> Date { try Date("\(day)T00:00:00Z", strategy: .iso8601) }
+func gmtDay(_ day: String) throws -> Date { try Date("\(day)T00:00:00Z", strategy: .iso8601) }
 
-private extension Photo {
+extension Photo {
     /// `Photo`는 롤 정보를 바꿀 수 없어, 목데이터처럼 JSON으로 다시 읽어 만든다.
     func changing(id: String, _ values: [String: Any?]) throws -> Photo {
         var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as? [String: Any])
@@ -108,14 +108,14 @@ struct RollDateEditTests {
             #expect(loader.value?.info(of: new.id)?.photo == new)
         }
 
-        let change = try #require(editor.lastRollDateChange(of: "photo-54"))
-        #expect(change.dayText == "2026.10.05")
-        #expect(editor.lastRollDateChange(of: "photo-59") == nil)
+        let change = try #require(editor.lastDateChange(of: "photo-54"))
+        #expect(change.action == .day("2026.10.05"))
+        #expect(editor.lastDateChange(of: "photo-59") == nil)
         try await editor.undo(change)
         loader.applySavedEdits()
         #expect(try await base.allPhotos() == before)
         for old in before { #expect(loader.value?.info(of: old.id)?.photo == old) }
-        #expect(editor.rollDateChanges.isEmpty)
+        #expect(editor.dateChanges.isEmpty)
     }
 
     @Test("하루에 스캔한 롤을 옮겼을 때, 찍은 순서가 그대로여야 한다")
@@ -149,7 +149,7 @@ struct RollDateEditTests {
             try await editor.moveRoll(of: "photo-41", to: try gmtDay("2026-10-05"), confirmed: roll)
         }
         #expect(try await base.allPhotos() == before)
-        #expect(editor.savedEdits.isEmpty && editor.rollDateChanges.isEmpty)
+        #expect(editor.savedEdits.isEmpty && editor.dateChanges.isEmpty)
     }
 
     @Test("바꾼 뒤 한 장의 날짜를 또 바꿨을 때, 하나도 되돌리지 않고 그 사진을 알리며 되돌릴 기록은 남아야 한다")
@@ -158,11 +158,11 @@ struct RollDateEditTests {
         try await editor.moveRoll(of: "photo-40", to: try gmtDay("2026-10-05"), confirmed: roll)
         try await editor.save(PhotoEdits(takenAtOverride: .clear), for: "photo-42")
         let before = try await base.allPhotos()
-        let change = try #require(editor.lastRollDateChange(of: "photo-40"))
+        let change = try #require(editor.lastDateChange(of: "photo-40"))
 
         await #expect(throws: PhotoRepositoryError.changedLater(["photo-42"])) { try await editor.undo(change) }
         #expect(try await base.allPhotos() == before)
-        #expect(editor.rollDateChanges == [change])
+        #expect(editor.dateChanges == [change])
     }
 
     @Test("같은 롤을 두 번 바꿨을 때, 마지막 것부터 차례로 되돌려 처음 값까지 돌아와야 한다")
@@ -173,8 +173,8 @@ struct RollDateEditTests {
             try await editor.moveRoll(of: "photo-40", to: try gmtDay(day), confirmed: roll)
         }
         for day in ["2026.10.09", "2026.10.05"] {
-            let change = try #require(editor.lastRollDateChange(of: "photo-40"))
-            #expect(change.dayText == day)
+            let change = try #require(editor.lastDateChange(of: "photo-40"))
+            #expect(change.action == .day(day))
             try await editor.undo(change)
         }
         #expect(try await base.allPhotos() == before)
@@ -186,13 +186,13 @@ struct RollDateEditTests {
         let loader = PhotoLibrary.loader(repository: base, editor: editor)
         await loader.load()
         try await editor.moveRoll(of: "photo-40", to: try gmtDay("2026-10-05"), confirmed: roll)
-        let change = try #require(editor.lastRollDateChange(of: "photo-40"))
+        let change = try #require(editor.lastDateChange(of: "photo-40"))
         _ = try await base.undoChange(id: change.id, confirmedCount: 7)
 
         try await editor.undo(change)
         loader.applySavedEdits()
         for photo in library.photos { #expect(loader.value?.info(of: photo.id)?.photo == photo) }
-        #expect(editor.rollDateChanges.isEmpty)
+        #expect(editor.dateChanges.isEmpty)
     }
 }
 
@@ -293,14 +293,14 @@ struct RollDateFormTests {
 
     @Test("되돌리지 못했을 때, 이유와 나중에 바꾼 사진을 알리고 저장 중에는 한 번만 실행해야 한다", .timeLimit(.minutes(1)))
     func undoFailures() async {
-        let form = RollUndoForm()
+        let form = DateUndoForm()
         let names = ["photo-41": "roll07_15.jpg"]
         _ = await form.undo(with: { throw URLError(.timedOut) }, fileName: { names[$0] })
         #expect(form.errorMessage == "되돌리지 못했어요. 다시 시도해 주세요")
         _ = await form.undo(
             with: { throw PhotoRepositoryError.changedLater(["photo-41", "photo-42"]) }, fileName: { names[$0] }
         )
-        #expect(form.errorMessage == "그 뒤에 날짜를 또 바꾼 사진이 2장 있어 하나도 되돌리지 않았어요\nroll07_15.jpg\n휴지통에 있는 사진")
+        #expect(form.errorMessage == "그 뒤에 날짜나 시간을 또 바꾼 사진이 2장 있어 하나도 되돌리지 않았어요\nroll07_15.jpg\n휴지통에 있는 사진")
 
         let gate = Gate()
         let saving = Task { await form.undo(with: { _ = await gate.enter() }, fileName: { _ in nil }) }
@@ -314,7 +314,7 @@ struct RollDateFormTests {
 
     @Test("되돌리려는 사진을 지우는 중일 때, 이유를 알리고 다시 되돌릴 수 없어야 한다")
     func purgingStopsUndo() async {
-        let form = RollUndoForm()
+        let form = DateUndoForm()
         _ = await form.undo(with: { throw PhotoRepositoryError.photoPurging(["photo-41"]) }, fileName: { _ in nil })
         #expect(!form.canUndo && form.errorMessage == "완전히 지우는 중인 사진이 있어 되돌릴 수 없어요")
     }
@@ -328,7 +328,7 @@ struct RollDateSheetTests {
         let photo = try #require(photos.first { $0.id == "photo-40" })
         let roll = try #require(FilmRoll.grouped(photos).first { $0.photoIds == rollIds })
         var stored: [(Date, FilmRoll)] = []
-        let screen = try HostedScreen(RollDateSheet(photo: photo, roll: roll) { stored.append(($0, $1)) })
+        let screen = try HostedScreen(RollDateSheet(photo: photo, roll: roll, showShift: {}) { stored.append(($0, $1)) })
         try await waitUntil { screen.window.descendant(UIDatePicker.self) != nil }
         let picker = try #require(screen.window.descendant(UIDatePicker.self))
         picker.date = try Date("2026-10-05T12:00:00Z", strategy: .iso8601)

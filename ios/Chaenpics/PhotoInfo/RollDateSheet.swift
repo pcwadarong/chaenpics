@@ -1,12 +1,17 @@
 import SwiftUI
 
 struct RollDateSheet: View {
+    let showShift: () -> Void
     let store: (_ day: Date, _ confirmed: FilmRoll) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var form: RollDateForm
 
-    init(photo: Photo, roll: FilmRoll, store: @escaping (_ day: Date, _ confirmed: FilmRoll) async throws -> Void) {
+    init(
+        photo: Photo, roll: FilmRoll, showShift: @escaping () -> Void,
+        store: @escaping (_ day: Date, _ confirmed: FilmRoll) async throws -> Void
+    ) {
+        self.showShift = showShift
         self.store = store
         _form = State(initialValue: RollDateForm(photo: photo, roll: roll))
     }
@@ -31,6 +36,7 @@ struct RollDateSheet: View {
         }
         .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
         .disabled(!form.canConfirm)
+        TimeShiftButton(action: showShift).disabled(!form.canPickAgain)
     }
 
     /// 앞 단계의 버튼보다 훨씬 위에 놓인다. 두 번 이어 눌러도 확인까지 눌리지 않는다.

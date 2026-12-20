@@ -43,6 +43,8 @@ actor Counter {
 struct ScriptedRepository: PhotoRepository {
     enum Step {
         case normal, wait, fail, waitThenFail
+        /// 바꾸기는 저장됐는데 응답을 받지 못한다. 읽기에서는 `fail`과 같다.
+        case succeedThenFail
     }
 
     let base: MockPhotoRepository
@@ -72,7 +74,7 @@ struct ScriptedRepository: PhotoRepository {
             _ = await gate.enter()
             // 진짜 요청처럼, 기다리는 동안 취소되면 값을 주지 않는다.
             try Task.checkCancellation()
-        case .fail: throw URLError(.notConnectedToInternet)
+        case .fail, .succeedThenFail: throw URLError(.notConnectedToInternet)
         case .waitThenFail:
             _ = await gate.enter()
             throw URLError(.timedOut)
@@ -103,6 +105,9 @@ struct ScriptedRepository: PhotoRepository {
         case .fail: throw URLError(.notConnectedToInternet)
         case .waitThenFail:
             _ = await editGate.enter()
+            throw URLError(.timedOut)
+        case .succeedThenFail:
+            _ = try await base.editPhotos(edits, confirmedCount: confirmedCount)
             throw URLError(.timedOut)
         }
         return try await base.editPhotos(edits, confirmedCount: confirmedCount)

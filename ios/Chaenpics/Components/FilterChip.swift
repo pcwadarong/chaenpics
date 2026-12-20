@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 사진을 거르는 칩. "전체"는 늘 잉크 바탕(`primary`), 고른 칩은 메인 색 바탕(`selected`)이다.
+/// 사진을 거르거나 둘 중 하나를 고르는 칩. "전체"는 늘 잉크 바탕(`primary`), 고른 칩은 메인 색 바탕(`selected`)이다.
 struct FilterChip: View {
     let title: String
     var spokenTitle: String?

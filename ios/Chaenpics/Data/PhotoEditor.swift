@@ -5,6 +5,11 @@ import Observation
 struct SavedEdit: Sendable {
     let photoId: Photo.ID
     let edits: PhotoEdits
+
+    /// 저장소에서 방금 받은 사진의 찍은 시각을 화면에 맞출 때 쓴다.
+    static func currentTakenAt(of photo: Photo) -> SavedEdit {
+        SavedEdit(photoId: photo.id, edits: photo.currentValues(of: PhotoEdits(takenAtOverride: .clear)))
+    }
 }
 
 /// 저장한 수정을 다시 읽지 않고 바로 반영할 수 있는 값.
@@ -12,18 +17,14 @@ protocol PhotoEditable {
     mutating func apply(_ savedEdits: [SavedEdit])
 }
 
-/// 롤 전체의 날짜를 바꾼 기록 하나. `id`로 한 번에 되돌린다.
-struct RollDateChange: Identifiable, Hashable, Sendable {
-    let id: PhotoChange.ID
-    let rollNo: String
-    let photoIds: Set<Photo.ID>
-    /// 바꾼 날짜. "2026.10.05"
-    let dayText: String
-}
-
 /// 사용자가 확인한 사진과 지금 롤의 사진이 다르다. 아무것도 바꾸지 않았다.
 struct RollChangedError: Error {
     let roll: FilmRoll
+}
+
+/// 확인한 사진이 그 사이에 빠지거나 늘었거나, 찍은 시각이 달라졌다. 아무것도 바꾸지 않았다.
+struct TimeShiftTargetChangedError: Error {
+    let target: TimeShiftTarget
 }
 
 /// 사진을 바꾸는 한 곳. 화면마다 따로 읽은 값에 저장한 수정이 빠지지 않게 여기에 모아 둔다.
@@ -38,9 +39,9 @@ final class PhotoEditor {
     /// 완전히 지우는 중이라 즐겨찾기를 바꾸지 못한 사진. 다시 시도해도 되지 않아 고른 값은 버리고 알리기만 한다.
     private(set) var purgingFavoriteIds: Set<Photo.ID> = []
 
-    /// 아직 되돌리지 않은 롤 날짜 바꾸기. 바꾼 순서대로라, 같은 롤을 여러 번 바꿨으면 마지막 것부터 되돌린다.
+    /// 아직 되돌리지 않은 한꺼번에 바꾸기. 바꾼 순서대로라, 같은 사진을 여러 번 바꿨으면 마지막 것부터 되돌린다.
     /// 앱을 다시 켜면 비어 있다.
-    private(set) var rollDateChanges: [RollDateChange] = []
+    private(set) var dateChanges: [DateChange] = []
 
     private let repository: any PhotoRepository
     private var savingFavoriteIds: Set<Photo.ID> = []
@@ -63,22 +64,42 @@ final class PhotoEditor {
         }
         guard roll.photoIds == confirmed.photoIds else { throw RollChangedError(roll: roll) }
 
-        let edits = roll.photos.map { ($0.id, PhotoEdits(takenAtOverride: $0.takenAtMoved(to: day))) }
+        try await change(roll.photos, rollNo: roll.rollNo, action: .day(DayText.dotted(day.gmtDay))) { $0.takenAtMoved(to: day) }
+    }
+
+    /// 사진마다 지금 보이는 시각에서 같은 만큼 민다.
+    /// 저장된 뒤에 응답만 받지 못하고 다시 누르면 두 번 밀린다. 그래서 사진뿐 아니라 시각도 확인한 값과 맞춰 본다.
+    func shiftTime(of confirmed: TimeShiftTarget, byMinutes minutes: Int) async throws {
+        let target = try confirmed.refreshed(from: try await repository.allPhotos())
+        guard target.takenAtById == confirmed.takenAtById else {
+            // 화면도 예전 시각을 들고 있었다는 뜻이라 방금 읽은 값으로 맞춘다.
+            savedEdits += target.photos.map(SavedEdit.currentTakenAt)
+            throw TimeShiftTargetChangedError(target: target)
+        }
+        try await change(target.photos, rollNo: target.rollNo, action: .shift(minutes: minutes)) {
+            $0.takenAtShifted(byMinutes: minutes)
+        }
+    }
+
+    /// 기록 하나로 저장해 한 번에 되돌릴 수 있게 한다. `photos`는 확인한 사진과 같은지 맞춰 본 뒤에 넘긴다.
+    private func change(
+        _ photos: [Photo], rollNo: String?, action: DateChange.Action,
+        takenAt: (Photo) -> PhotoEdits.Override<Date>
+    ) async throws {
+        let edits = photos.map { ($0.id, PhotoEdits(takenAtOverride: takenAt($0))) }
         let change = try await repository.editPhotos(
-            Dictionary(uniqueKeysWithValues: edits), confirmedCount: confirmed.photos.count
+            Dictionary(uniqueKeysWithValues: edits), confirmedCount: photos.count
         )
         savedEdits += edits.map(SavedEdit.init)
-        rollDateChanges.append(RollDateChange(
-            id: change.id, rollNo: roll.rollNo, photoIds: roll.photoIds, dayText: DayText.dotted(day.gmtDay)
-        ))
+        dateChanges.append(DateChange(id: change.id, rollNo: rollNo, photoIds: Set(photos.map(\.id)), action: action))
     }
 
-    /// 이 사진에서 되돌릴 수 있는 가장 나중의 롤 날짜 바꾸기.
-    func lastRollDateChange(of photoId: Photo.ID) -> RollDateChange? {
-        rollDateChanges.last { $0.photoIds.contains(photoId) }
+    /// 이 사진에서 되돌릴 수 있는 가장 나중의 한꺼번에 바꾸기.
+    func lastDateChange(of photoId: Photo.ID) -> DateChange? {
+        dateChanges.last { $0.photoIds.contains(photoId) }
     }
 
-    func undo(_ change: RollDateChange) async throws {
+    func undo(_ change: DateChange) async throws {
         let photos: [Photo]
         do {
             photos = try await repository.undoChange(id: change.id, confirmedCount: change.photoIds.count).photos
@@ -86,8 +107,8 @@ final class PhotoEditor {
             // 되돌린 뒤에 응답만 받지 못한 경우다. 되돌아간 값을 읽어 와야 화면이 예전 날짜로 남지 않는다.
             photos = try await repository.allPhotos().filter { change.photoIds.contains($0.id) }
         }
-        savedEdits += photos.map { SavedEdit(photoId: $0.id, edits: $0.currentValues(of: PhotoEdits(takenAtOverride: .clear))) }
-        rollDateChanges.removeAll { $0.id == change.id }
+        savedEdits += photos.map(SavedEdit.currentTakenAt)
+        dateChanges.removeAll { $0.id == change.id }
     }
 
     /// 빠르게 여러 번 눌러도 사진마다 한 번에 하나씩만 보내고, 마지막에 고른 값까지 저장한다.

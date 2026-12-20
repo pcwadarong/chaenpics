@@ -114,7 +114,7 @@ final class PhotoScreenUITests: AppUITestCase {
         assertText("2026.12.25 금, 서울")
     }
 
-    /// 글자 크기를 가장 크게 했을 때도, 한 장과 롤 전체의 날짜를 바꾸고 되돌리며 정보를 끝까지 읽을 수 있어야 한다
+    /// 글자 크기를 가장 크게 했을 때도, 한 장과 롤 전체의 날짜와 시간을 바꾸고 되돌리며 정보를 끝까지 읽을 수 있어야 한다
     func testLargestTextSize() {
         app.launchArguments = Self.largestText
         app.launch()
@@ -165,6 +165,32 @@ final class PhotoScreenUITests: AppUITestCase {
         // 파일 날짜가 아니라 바로 전에 보이던 날짜로 돌아간다.
         assertText("찍은 날, 2026.11.20")
         XCTAssertTrue(app.buttons["롤 7장 되돌리기"].disappears(within: 5))
+
+        // 좁은 폰에서는 버튼이 이미 위로 지나가 있다. showWhole은 아래쪽만 찾는다.
+        info.swipeDown()
+        showWhole(app.buttons["롤 7장 전부 바꾸기"], in: info)
+        app.buttons["롤 7장 전부 바꾸기"].tap()
+        XCTAssertTrue(app.buttons["시간 밀기"].appears(within: 5))
+        scrollTo(app.buttons["시간 밀기"])
+        app.buttons["시간 밀기"].tap()
+        let hours = app.buttons.matching(NSPredicate(format: "label CONTAINS '0시간' OR value CONTAINS '0시간'")).firstMatch
+        XCTAssertTrue(hours.appears(within: 5))
+        hours.tap()
+        let tenHours = app.buttons["10시간"]
+        for _ in 0..<5 where !tenHours.isHittable { app.swipeUp() }
+        tenHours.tap()
+        capture("largest-shift-sheet")
+        scrollTo(app.buttons["이만큼 밀기"])
+        app.buttons["이만큼 밀기"].tap()
+        XCTAssertTrue(app.buttons["7장 모두 밀기"].appears(within: 5))
+        // 시트를 쓸어 올리는 동안 고른 시간이 바뀌지 않는다.
+        assertText("롤 07의 사진 7장을 모두 +10시간 밀어요. 사진 사이의 간격과 순서는 그대로예요")
+        capture("largest-shift-confirm")
+        scrollTo(app.buttons["7장 모두 밀기"])
+        app.buttons["7장 모두 밀기"].tap()
+        assertText("찍은 날, 2026.11.21")
+        showWhole(app.buttons["롤 7장 되돌리기"], in: info)
+        capture("largest-shift-changed")
 
         for label in ["태그 추가", "링크 추가"] {
             showWhole(app.buttons[label], in: info)

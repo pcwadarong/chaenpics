@@ -10,6 +10,13 @@ extension Int {
     /// "1,842장"
     var photoCountText: String { "\(countText)장" }
 
+    /// 앞뒤로 민 분. "+9시간", "−1시간 30분"
+    var signedTimeText: String {
+        let (hours, minutes) = abs(self).quotientAndRemainder(dividingBy: 60)
+        let parts = [hours > 0 ? "\(hours)시간" : nil, minutes > 0 ? "\(minutes)분" : nil].compactMap(\.self)
+        return (self < 0 ? "−" : "+") + parts.joined(separator: " ")
+    }
+
     /// "186.4GB". 시스템 형식은 소수 자릿수를 정할 수 없어 직접 만든다.
     var byteText: String {
         var amount = Double(self) / 1_000
@@ -54,6 +61,16 @@ enum DayText {
 extension Date {
     /// GMT로 읽은 날짜. "2026-10-02" 형식이다.
     var gmtDay: String { formatted(Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()) }
+
+    /// GMT로 읽은 시각. "14:30"
+    var gmtClock: String {
+        formatted(.verbatim(
+            "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+            timeZone: .gmt, calendar: Calendar(identifier: .gregorian)
+        ))
+    }
+
+    func shifted(byMinutes minutes: Int) -> Date { addingTimeInterval(TimeInterval(minutes * 60)) }
 }
 
 private extension Locale {

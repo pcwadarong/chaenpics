@@ -17,7 +17,7 @@ struct PhotoScreen: View {
     @State private var showsWholePhoto = false
     @State private var datedPhoto: Photo?
     @State private var datedRoll: DatedRoll?
-    @State private var undoneChange: RollDateChange?
+    @State private var undoneChange: DateChange?
 
     /// 롤 날짜를 바꾸러 들어온 사진과 그 롤.
     private struct DatedRoll: Identifiable {
@@ -69,10 +69,10 @@ struct PhotoScreen: View {
                             if let info = library.info(of: photoId) {
                                 PhotoInfoView(
                                     info: info,
-                                    rollDateChange: editor.lastRollDateChange(of: photoId),
+                                    dateChange: editor.lastDateChange(of: photoId),
                                     changeDate: { datedPhoto = info.photo },
                                     changeRollDate: { datedRoll = DatedRoll(photo: info.photo, roll: $0) },
-                                    undoRollDate: { undoneChange = $0 }
+                                    undoDateChange: { undoneChange = $0 }
                                 )
                             } else {
                                 MessageText("사진을 찾을 수 없어요")
@@ -91,18 +91,28 @@ struct PhotoScreen: View {
         // 사진을 크게 보면 정보가 사라지고, 넘기면 새로 만들어진다. 그래도 읽기와 별은 이어져야 해서 화면에 단다.
         .loads(loader)
         .sheet(item: $datedPhoto) { photo in
-            TakenDateSheet(photo: photo) { try await editor.save(PhotoEdits(takenAtOverride: $0), for: photo.id) }
+            DateSheet(target: TimeShiftTarget(photo: photo, photos: [photo]), shift: shiftTime) { showShift in
+                TakenDateSheet(photo: photo, showShift: showShift) {
+                    try await editor.save(PhotoEdits(takenAtOverride: $0), for: photo.id)
+                }
+            }
         }
         .sheet(item: $datedRoll) { dated in
-            RollDateSheet(photo: dated.photo, roll: dated.roll) { day, confirmed in
-                try await editor.moveRoll(of: dated.photo.id, to: day, confirmed: confirmed)
+            DateSheet(target: TimeShiftTarget(photo: dated.photo, roll: dated.roll), shift: shiftTime) { showShift in
+                RollDateSheet(photo: dated.photo, roll: dated.roll, showShift: showShift) { day, confirmed in
+                    try await editor.moveRoll(of: dated.photo.id, to: day, confirmed: confirmed)
+                }
             }
         }
         .sheet(item: $undoneChange) { change in
-            RollUndoSheet(change: change, fileName: { loader.value?.info(of: $0)?.photo.fileName }) {
+            DateUndoSheet(change: change, fileName: { loader.value?.info(of: $0)?.photo.fileName }) {
                 try await editor.undo(change)
             }
         }
+    }
+
+    private func shiftTime(byMinutes minutes: Int, confirmed: TimeShiftTarget) async throws {
+        try await editor.shiftTime(of: confirmed, byMinutes: minutes)
     }
 
     private var controls: some View {

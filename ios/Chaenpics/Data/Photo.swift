@@ -79,7 +79,16 @@ extension Photo {
         let secondsPerDay: TimeInterval = 86_400
         let dayCount = { (date: Date) in (date.timeIntervalSince1970 / secondsPerDay).rounded(.down) }
         let moved = takenAt.addingTimeInterval((dayCount(day) - dayCount(localClock)) * secondsPerDay)
-        return moved == takenAtOriginal ? .clear : .set(moved)
+        return override(with: moved)
+    }
+
+    /// 지금 보이는 시각에서 `minutes`만큼 민다. 찍은 곳의 시차는 그대로라, 자정을 넘으면 날짜도 바뀐다.
+    func takenAtShifted(byMinutes minutes: Int) -> PhotoEdits.Override<Date> {
+        override(with: takenAt.shifted(byMinutes: minutes))
+    }
+
+    private func override(with date: Date) -> PhotoEdits.Override<Date> {
+        date == takenAtOriginal ? .clear : .set(date)
     }
 
     /// `day`로 옮기면 보이는 날짜가 달라지는지.
@@ -89,6 +98,11 @@ extension Photo {
     /// 기기 시간대로 계산하면 다른 나라에서 열었을 때 찍은 날이 바뀐다.
     func localDay(of date: Date) -> String {
         date.addingTimeInterval(TimeInterval(tzOffset * 60)).gmtDay
+    }
+
+    /// 찍은 곳 기준의 날짜와 시각. "2026.10.02 14:30"
+    func localTimeText(of date: Date) -> String {
+        "\(DayText.dotted(localDay(of: date))) \(date.addingTimeInterval(TimeInterval(tzOffset * 60)).gmtClock)"
     }
 
     /// "2026.10.02 · 애월"처럼 사진 옆에 붙는 글. 장소 이름이 없으면 날짜만 나온다.
