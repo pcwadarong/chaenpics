@@ -228,6 +228,33 @@ final class PagerTests {
         #expect(try neighbors() == [3, 5])
     }
 
+    @Test("손가락으로 넘기는 중에 바깥에서 다른 장을 골랐을 때, 멈출 때까지 기다렸다가 고른 장을 보여줘야 한다", .timeLimit(.minutes(1)))
+    func waitsWhileMoving() async throws {
+        let coordinator = try #require(pager.delegate as? Pager<Int, Text>.Coordinator)
+        let shown = try #require(pager.viewControllers?.first)
+        coordinator.isMoving = { _ in true }
+        model.selection = 4
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(pager.viewControllers?.first === shown)
+        #expect(model.selection == 4)
+
+        coordinator.isMoving = { _ in false }
+        try await waitUntil { pager.viewControllers?.first !== shown }
+        #expect(try neighbors() == [3, 5])
+        #expect(model.selection == 4)
+    }
+
+    @Test("끝났다는 알림 없이 두 번 이어 넘겼을 때, 두 번 모두 보이는 장으로 값을 맞춰야 한다", .timeLimit(.minutes(1)))
+    func settlesEveryTurnWithoutNotification() async throws {
+        for expected in [2, 3] {
+            let (_, next) = try turn()
+            pager.delegate?.pageViewController?(pager, willTransitionTo: [next])
+            try await waitUntil { model.selection == expected }
+            #expect(model.selection == expected)
+            #expect(pager.viewControllers?.first === next)
+        }
+    }
+
     /// 손을 뗀 직후처럼, 보이는 장은 다음 장인데 끝났다는 알림은 아직 오지 않은 상태로 만든다.
     private func turn() throws -> (old: UIViewController, next: UIViewController) {
         let old = try #require(pager.viewControllers?.first)

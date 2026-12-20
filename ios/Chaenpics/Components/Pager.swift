@@ -51,6 +51,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         /// 다시 그리기만 해도 예전 장을 끼워 넣는다. 이 값과 비교해 바깥에서 고른 때만 가려낸다.
         private var settledId: ID
         private var settling: Task<Void, Never>?
+        /// 손가락으로 넘기는 상태를 단위 테스트에서 만들 수 없어 바꿔 끼운다.
+        var isMoving: @MainActor (UIPageViewController) -> Bool = Coordinator.isScrolling
 
         init(pager: Pager) {
             self.pager = pager
@@ -74,7 +76,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             pager.selection = shown.id
         }
 
-        /// 끝났다는 알림에만 기대면 알림이 빠졌을 때 어긋난 채 남는다. 멈춘 것을 직접 보고 맞춘다.
+        /// 끝났다는 알림이 빠질 때를 대비해, 멈춘 것을 직접 보고도 맞춘다. 늘 맞는다는 보장은 아니다. 손을 댔다 떼며 이어서
+        /// 넘기면 시작 알림이 한 번만 올 때가 있고, 그때 끝났다는 알림까지 빠지면 다음에 넘길 때까지 어긋난 채 남는다.
         private func settleAfterMoving(_ controller: UIPageViewController) {
             guard settling == nil else { return }
             settling = Task { [weak self, weak controller] in
@@ -87,7 +90,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             }
         }
 
-        private func isMoving(_ controller: UIPageViewController) -> Bool {
+        private static func isScrolling(_ controller: UIPageViewController) -> Bool {
             controller.view.subviews.contains { view in
                 guard let scroll = view as? UIScrollView else { return false }
                 return scroll.isTracking || scroll.isDragging || scroll.isDecelerating
