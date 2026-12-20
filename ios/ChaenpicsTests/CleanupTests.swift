@@ -414,4 +414,35 @@ struct CleanupScreenTests {
         try await screen.find("지금은 정리할 것이 없어요")
         #expect(screen.exists("되돌리기"))
     }
+
+    @Test("정리 탭의 사진 정보에서 태그를 눌렀을 때, 연결 보기가 열리고 다른 탭에서 그 사람을 합친 뒤 돌아오면 남은 사람이 보여야 한다",
+          .timeLimit(.minutes(1)))
+    func opensConnections() async throws {
+        var library = try MockLibrary.load()
+        library.photoTags.append(PhotoTag(photoId: "photo-04", tagId: "tag-jimin"))
+        let repository = MockPhotoRepository(library: library)
+        let editor = PhotoEditor(repository: repository)
+        let screen = try HostedScreen(CleanupScreen(repository: repository, editor: editor))
+        try await screen.tap("동영상, 2026.12.16 · 여의도, 12분 34초")
+        try await screen.find("지민")
+        // 화면이 넘어가는 중에는 손가락으로 누를 수 없다. 앞 화면이 사라진 뒤에 누른다.
+        try await waitUntil { !screen.exists("큰 순서") }
+        try await screen.tap("지민")
+        try await screen.find("가운데 지민, 3장")
+        // 이름 바꾸기와 합치기는 되돌리기 알림이 있는 인물 탭에서만 한다.
+        #expect(!screen.exists("이름 · 숨기기"))
+
+        let people = PeopleModel(repository: repository, editor: editor)
+        await people.loader.load()
+        let jimin = try #require(people.loader.value?.person("tag-jimin")).tag
+        try await people.save(.person(jimin), as: .existing("tag-mom"), confirmedCount: 3, changeId: "merge")
+        try await screen.tap("사진 정보로 돌아가기")
+        try await screen.find("태그 추가")
+        try await screen.find("엄마")
+        // 넘어가는 중에는 연결 보기의 지민이 아직 있다.
+        try await waitUntil { !screen.exists("사진 정보로 돌아가기") }
+        #expect(!screen.exists("지민"))
+        try await screen.tap("정리 화면으로 돌아가기")
+        try await screen.find("정리하면 아낄 수 있는 용량이에요")
+    }
 }

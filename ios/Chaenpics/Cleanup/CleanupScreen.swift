@@ -2,6 +2,8 @@ import SwiftUI
 
 enum CleanupRoute: Hashable {
     case photo(Photo.ID, in: [Photo.ID], from: String)
+    /// 사진 정보의 태그에서 여는 연결 보기.
+    case tag(Tag.ID)
     case dismissed
 }
 
@@ -38,6 +40,7 @@ struct CleanupScreen: View {
         .environment(\.returnToDepth) { depth in
             path.removeLast(max(path.count - depth, 0))
         }
+        .environment(\.openConnections) { path.append(.tag($0)) }
     }
 
     @ViewBuilder
@@ -45,6 +48,11 @@ struct CleanupScreen: View {
         switch route {
         case .photo(let id, let photoIds, let origin):
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
+        case .tag(let id):
+            ConnectionsScreen(
+                tagId: id, origin: .photoInfo, model: PeopleModel(repository: repository, editor: editor), repository: repository,
+                open: { path.append(.photo($0, in: $1, from: $2)) }
+            )
         case .dismissed:
             DismissedCleanupScreen(model: model, repository: repository) { path.append($0) }
         }
