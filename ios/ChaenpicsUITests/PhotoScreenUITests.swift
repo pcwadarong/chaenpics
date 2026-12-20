@@ -107,10 +107,54 @@ final class PhotoScreenUITests: XCTestCase {
         XCTAssertEqual(page("12장 중 2번째").frame.height, height, accuracy: 1)
     }
 
+    /// 크게 본 채로 별을 켜고 껐을 때, 누른 대로 보이고 마지막 상태가 저장되어야 한다
+    func testFavoriteInWholePhoto() {
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        let star = app.buttons["즐겨찾기"]
+        XCTAssertTrue(star.waitForExistence(timeout: 5))
+        page("10장 중 2번째").tap()
+        XCTAssertTrue(app.staticTexts["정보"].waitForNonExistence(timeout: 5))
+
+        for isOn in [true, false, true] {
+            star.tap()
+            // 저장이 끝나면 고른 값 대신 저장된 값을 보여준다.
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertEqual(star.isSelected, isOn)
+        }
+        capture("whole-photo-favorite")
+        page("10장 중 2번째").swipeLeft()
+        page("10장 중 3번째")
+        XCTAssertFalse(star.isSelected)
+        star.tap()
+        Thread.sleep(forTimeInterval: 1)
+        star.tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(star.isSelected)
+        back(to: "받은 편지함")
+        XCTAssertTrue(app.buttons["사진, 2026.12.18 · 서울, 즐겨찾기"].waitForExistence(timeout: 5))
+        open("폴더로 돌아가기")
+        XCTAssertTrue(app.buttons["즐겨찾기, 8장"].waitForExistence(timeout: 5))
+    }
+
+    /// 정보를 읽기 전에 크게 봤을 때도, 읽기가 이어져 별과 사진의 이름이 나와야 한다
+    func testWholePhotoBeforeInfoLoads() {
+        app.launchEnvironment = ["MOCK_DELAY": "3"]
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째").tap()
+        XCTAssertFalse(app.buttons["즐겨찾기"].exists)
+        XCTAssertTrue(app.buttons["즐겨찾기"].waitForExistence(timeout: 6))
+        XCTAssertGreaterThan(page("10장 중 2번째").frame.height, app.frame.height / 2)
+        XCTAssertEqual(page("10장 중 2번째").label, "사진, 2026.12.18 · 서울")
+    }
+
     /// 보던 사진의 날짜를 바꿔 위쪽에 새 날짜가 생겼을 때, 돌아온 그리드에서 다른 사진은 제자리에 있어야 한다
     func testGridKeepsPlaceAfterDateChange() {
         app.launch()
-        open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요")
+        openInbox()
         let neighbor = app.buttons["동영상, 2026.12.16 · 여의도, 12분 34초"]
         XCTAssertTrue(app.buttons["전체"].waitForExistence(timeout: 5))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.85))
@@ -194,7 +238,7 @@ final class PhotoScreenUITests: XCTestCase {
     func testRapidFavoriteTaps() {
         app.launchEnvironment = ["MOCK_DELAY": "1"]
         app.launch()
-        open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요")
+        openInbox()
         open("사진, 2026.12.18 · 서울")
         let star = app.buttons["즐겨찾기"]
         XCTAssertTrue(star.waitForExistence(timeout: 8))
@@ -210,7 +254,7 @@ final class PhotoScreenUITests: XCTestCase {
     func testDateRetryAndRevert() {
         app.launchEnvironment = ["MOCK_FAILED_EDITS": "1", "TZ": "Pacific/Honolulu"]
         app.launch()
-        open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요")
+        openInbox()
         open("스크린샷, 2026.12.15")
         XCTAssertTrue(app.staticTexts["찍은 날, 2026.12.15"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["파일 날짜 2026.12.15"].exists)
@@ -239,7 +283,7 @@ final class PhotoScreenUITests: XCTestCase {
         // 폴더 홈, 폴더 안, 사진 정보를 읽은 다음부터 실패한다.
         app.launchEnvironment = ["MOCK_READS_BEFORE_FAILURE": "3", "MOCK_FAILED_READS": "9"]
         app.launch()
-        open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요")
+        openInbox()
         open("사진, 2026.12.18 · 서울")
         changeDay(to: 25)
         app.buttons["즐겨찾기"].tap()
@@ -256,7 +300,7 @@ final class PhotoScreenUITests: XCTestCase {
             "MOCK_READS_BEFORE_FAILURE": "2", "MOCK_FAILED_READS": "1", "MOCK_FAILED_LARGE_THUMBNAILS": "3",
         ]
         app.launch()
-        open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요")
+        openInbox()
         open("동영상, 2026.12.16 · 여의도, 12분 34초")
         XCTAssertTrue(app.staticTexts["사진 정보를 불러오지 못했어요"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["사진 다시 불러오기"].firstMatch.waitForExistence(timeout: 5))
@@ -359,6 +403,8 @@ final class PhotoScreenUITests: XCTestCase {
         open("2026.10 제주, 27장")
         open("1일차, 12장")
     }
+
+    private func openInbox() { open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요") }
 
     private func open(_ label: String) {
         let button = app.buttons[label].firstMatch

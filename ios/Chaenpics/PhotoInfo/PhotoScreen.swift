@@ -55,7 +55,7 @@ struct PhotoScreen: View {
                 .frame(height: showsWholePhoto ? geometry.size.height + statusBar : Self.photoHeight + statusBar)
                 if !showsWholePhoto {
                     ScrollView {
-                        LoadableView(loader: loader, failureMessage: "사진 정보를 불러오지 못했어요") { library in
+                        LoadableContent(loader: loader, failureMessage: "사진 정보를 불러오지 못했어요") { library in
                             if let info = library.info(of: photoId) {
                                 PhotoInfoView(info: info) { datedPhoto = info.photo }
                             } else {
@@ -72,6 +72,8 @@ struct PhotoScreen: View {
             .ignoresSafeArea(edges: .top)
         }
         .background(Theme.Colors.paper)
+        // 사진을 크게 보면 정보가 사라지고, 넘기면 새로 만들어진다. 그래도 읽기와 별은 이어져야 해서 화면에 단다.
+        .loads(loader)
         .sheet(item: $datedPhoto) { photo in
             TakenDateSheet(photo: photo) { try await editor.save(PhotoEdits(takenAtOverride: $0), for: photo.id) }
         }

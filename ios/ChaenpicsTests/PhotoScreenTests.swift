@@ -108,6 +108,41 @@ struct PhotoLibraryTests {
 }
 
 @MainActor
+struct PhotoScreenReadTests {
+    @Test("여러 장을 넘겼을 때, 사진 목록은 들어올 때 한 번만 읽어야 한다", .timeLimit(.minutes(1)))
+    func readsOnceWhilePaging() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load()))
+        let photoIds = (1...6).map { "photo-0\($0)" }
+        let screen = PhotoScreen(
+            photoId: photoIds[0], photoIds: photoIds, origin: "받은 편지함",
+            repository: repository, editor: PhotoEditor(repository: repository)
+        )
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: screen)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await waitUntil { window.rootViewController?.pager != nil }
+        let pager = try #require(window.rootViewController?.pager)
+
+        for _ in photoIds.dropFirst() {
+            let shown = try #require(pager.viewControllers?.first)
+            let next = try #require(pager.dataSource?.pageViewController(pager, viewControllerAfter: shown))
+            pager.setViewControllers([next], direction: .forward, animated: false)
+            pager.delegate?.pageViewController?(
+                pager, didFinishAnimating: true, previousViewControllers: [shown], transitionCompleted: true
+            )
+            // 넘긴 사진의 정보가 그려지며 시작할 읽기를 기다린다.
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(pager.viewControllers?.first === next)
+        }
+        let last = try #require(pager.viewControllers?.first)
+        #expect(pager.dataSource?.pageViewController(pager, viewControllerAfter: last) == nil)
+        #expect(await repository.photoReads.count == 1)
+    }
+}
+
+@MainActor
 struct VisibleCellsTests {
     private let photos: [Photo]
     private let cells = VisibleCells()
@@ -157,6 +192,12 @@ struct VisibleCellsTests {
 
     private func section(_ id: String, _ indices: [Int]) -> PhotoGridSection {
         PhotoGridSection(id: id, cells: indices.map { PhotoGridCell(photo: photos[$0]) })
+    }
+}
+
+private extension UIViewController {
+    var pager: UIPageViewController? {
+        self as? UIPageViewController ?? children.lazy.compactMap(\.pager).first
     }
 }
 

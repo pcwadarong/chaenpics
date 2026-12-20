@@ -69,7 +69,7 @@
 | `MetaBadge` | 사진 위의 동영상 길이와 묶음 장 수 |
 | `FlowLayout` | 폭이 모자라면 다음 줄로 넘어가는 칩 |
 | `Pager` | 한 화면씩 좌우로 넘기는 사진 |
-| `Loader`, `LoadableView` | 저장소 읽기, 불러오는 중, 실패와 다시 시도. `PhotoEditor`를 넘기면 다른 화면에서 저장한 수정도 반영한다 |
+| `Loader`, `LoadableView` | 저장소 읽기, 불러오는 중, 실패와 다시 시도. `PhotoEditor`를 넘기면 다른 화면에서 저장한 수정도 반영한다. 내용이 숨었다 나오는 화면은 `LoadableContent`로 그리고, 계속 떠 있는 바깥에 `loads(_:)`를 단다 |
 | `AdaptiveStack` | 큰 글자에서 세로로 바뀌는 가로 줄 |
 
 ## 시안

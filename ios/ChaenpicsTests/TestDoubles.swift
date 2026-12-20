@@ -48,6 +48,7 @@ struct ScriptedRepository: PhotoRepository {
     let base: MockPhotoRepository
     let gate = Gate()
     let reads = Counter()
+    let photoReads = Counter()
     let editGate = Gate()
     let editCalls = Counter()
     private let step: @Sendable (_ read: Int) -> Step
@@ -80,7 +81,10 @@ struct ScriptedRepository: PhotoRepository {
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder {
         try await base.createFolder(name: name, parentId: parentId)
     }
-    func allPhotos() async throws -> [Photo] { try await base.allPhotos() }
+    func allPhotos() async throws -> [Photo] {
+        _ = await photoReads.next()
+        return try await base.allPhotos()
+    }
     func photos(in folderId: Folder.ID) async throws -> [Photo] { try await base.photos(in: folderId) }
     func photo(id: Photo.ID) async throws -> Photo { try await base.photo(id: id) }
     func memos() async throws -> [Memo] { try await base.memos() }
