@@ -133,14 +133,20 @@ export async function assertFoldersExist(db: D1Database, folderIds: string[]): P
   if (results.length > 0) throw new ApiError(404, "folder_not_found", { folder_ids: results.map(({ id }) => id) });
 }
 
-/** 요청한 순서대로 준다. 하나라도 없으면 무엇이 없는지 알린다. 휴지통에 있는 사진도 준다. `columns`에는 `id`가 있어야 한다. */
-export async function findPhotos(db: D1Database, ids: string[], columns = "*"): Promise<PhotoRow[]> {
+/** 요청한 순서대로 준다. 없는 사진은 뺀다. 휴지통에 있는 사진도 준다. `columns`에는 `id`가 있어야 한다. */
+export async function findRemainingPhotos(db: D1Database, ids: string[], columns = "*"): Promise<PhotoRow[]> {
   const { results } = await db
     .prepare(`SELECT ${columns} FROM photos WHERE id IN (SELECT value FROM json_each(?))`)
     .bind(JSON.stringify(ids))
     .all<PhotoRow>();
   const byId = new Map(results.map((row) => [row.id, row]));
-  const missing = ids.filter((id) => !byId.has(id));
-  if (missing.length > 0) throw new ApiError(404, "photo_not_found", { photo_ids: missing });
-  return ids.map((id) => byId.get(id)!);
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
+/** `findRemainingPhotos`와 같지만, 하나라도 없으면 무엇이 없는지 알린다. */
+export async function findPhotos(db: D1Database, ids: string[], columns = "*"): Promise<PhotoRow[]> {
+  const rows = await findRemainingPhotos(db, ids, columns);
+  if (rows.length === ids.length) return rows;
+  const found = new Set(rows.map(({ id }) => id));
+  throw new ApiError(404, "photo_not_found", { photo_ids: ids.filter((id) => !found.has(id)) });
 }

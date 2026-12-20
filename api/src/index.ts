@@ -34,7 +34,7 @@ app.route("/uploads", uploads);
 app.route("/", library);
 app.post("/changes/:id/undo", async (c) => {
   const { confirmed_count } = await parseBody(c.req.raw, undoBody);
-  return c.json(await undoChange(c.env.DB, c.req.param("id"), confirmed_count));
+  return c.json(await undoChange(c.env.DB, c.req.param("id").toLowerCase(), confirmed_count));
 });
 
 app.notFound((c) => c.json({ error: "route_not_found" }, 404));
