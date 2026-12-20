@@ -61,7 +61,12 @@ final class PhotoScreenUITests: AppUITestCase {
         }
         XCTAssertEqual(mismatches, [])
 
-        let label = page("10장 중 \((shownIndex ?? 0) + 1)번째").label
+        // 앞뒤로 같은 수만큼 넘겨 처음 연 사진에 와 있다. 늘 처음 사진에 저장되는 실수도 잡게 옆 사진의 별을 누른다.
+        let last = shownIndex ?? 0
+        let isAtEnd = last == Self.inboxFiles.count - 1
+        let shown = page("10장 중 \(last + 1)번째")
+        if isAtEnd { shown.swipeRight() } else { shown.swipeLeft() }
+        let label = page("10장 중 \(isAtEnd ? last : last + 2)번째").label
         app.buttons["즐겨찾기"].tap()
         XCTAssertTrue(app.buttons["즐겨찾기"].isSelected)
         back(to: "받은 편지함")

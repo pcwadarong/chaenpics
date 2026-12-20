@@ -42,6 +42,10 @@ xcodebuild -project Chaenpics.xcodeproj -scheme Chaenpics -destination 'platform
   -only-testing:ChaenpicsUITests/PhotoScreenUITests/testGridKeepsPlaceAfterDateChange test
 ```
 
+iPhone SE 시뮬레이터가 없으면 `xcrun simctl create 'iPhone SE (3rd generation)' 'iPhone SE (3rd generation)'`로 만든다.
+
+`Pager.swift`나 `PhotoPager.swift`를 고쳤으면 `testRapidSwipesKeepPhotoAndInfoTogether`를 `TEST_RUNNER_SWIPE_ROUNDS=30`으로 돌린다. 가끔만 어긋나는 문제라 기본 8번으로는 놓칠 수 있다.
+
 테스트를 어디에 둘지는 무엇이 깨질 수 있는지로 정한다.
 
 - **단위(`ChaenpicsTests`)**: 값, 순서, 문구, 상태 바뀜, 저장 실패와 재시도, 저장이 겹치는 순서. 화면이 상태를 제대로 보여주는지도 `HostedScreen`으로 그 화면만 띄워 본다. 저장이나 읽기가 끝나는 때는 지연 시간이 아니라 `Gate`로 정한다.
