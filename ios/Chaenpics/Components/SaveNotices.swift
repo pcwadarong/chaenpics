@@ -20,6 +20,13 @@ struct SaveNotices: View {
                 action: editor.dismissPurgingNotice
             )
         }
+        if !editor.purgedFavoriteIds.isEmpty {
+            SaveNotice(
+                message: "완전히 지운 사진 \(editor.purgedFavoriteIds.count.photoCountText)의 즐겨찾기는 저장하지 않았어요",
+                buttonTitle: "닫기",
+                action: editor.dismissPurgedFavoriteNotice
+            )
+        }
         if !editor.failedTagPhotoIds.isEmpty {
             SaveNotice(
                 message: "사진 \(editor.failedTagPhotoIds.count.photoCountText)의 태그를 저장하지 못했어요",

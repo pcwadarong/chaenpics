@@ -645,16 +645,22 @@ struct UnsavedPersonTagTests {
         expectNothingUnsaved(editor)
     }
 
-    @Test("태그를 저장하지 못한 사진을 완전히 지웠을 때, 그 선택을 버리고 알리며 합치기를 막지 않아야 한다")
+    @Test("태그와 즐겨찾기를 저장하지 못한 사진을 완전히 지웠을 때, 고른 값을 버리고 알리며 합치기를 막지 않아야 한다")
     func dropsChoicesOfPurgedPhoto() async throws {
-        let (model, editor) = try await failed(["tag-jimin": true, "tag-sea": true], of: "photo-01")
+        let (model, editor) = try await failed(["tag-jimin": true, "tag-sea": true], of: "photo-01", failedEdits: [2])
+        editor.setFavorite(true, for: "photo-01")
+        try await waitUntil { editor.failedFavoriteIds == ["photo-01"] }
         _ = try await base.trashPhotos(["photo-01"], confirmedCount: 1, changeId: "t1")
         try await base.purge(["photo-01"])
         try await merge(model)
         #expect(editor.purgedTagPhotoIds == ["photo-01"] && editor.personChanges.count == 1)
         expectNothingUnsaved(editor)
+        editor.retryFavorites()
+        try await waitUntil { editor.purgedFavoriteIds == ["photo-01"] }
+        #expect(editor.unsavedFavorites.isEmpty && editor.failedFavoriteIds.isEmpty)
         editor.dismissPurgedTagNotice()
-        #expect(editor.purgedTagPhotoIds.isEmpty)
+        editor.dismissPurgedFavoriteNotice()
+        #expect(editor.purgedTagPhotoIds.isEmpty && editor.purgedFavoriteIds.isEmpty)
     }
 
     @Test("고른 사람이 이미 없어졌을 때, 그 선택만 버리고 알리며 같은 사진의 다른 태그를 저장하고 합치기도 마쳐야 한다")
@@ -697,6 +703,41 @@ struct UnsavedPersonTagTests {
         try await model.undo(try #require(editor.personChanges.last))
         expected.photoTags.insert(PhotoTag(photoId: "photo-01", tagId: "tag-jimin"))
         #expect(try await Stored(base) == expected)
+    }
+
+    @Test("저장하지 못한 사람이 있는 사진의 태그를 여러 장 바꾸고 합친 뒤 모두 되돌렸을 때, 마지막에 고른 사람만 붙어 있어야 한다", arguments: [true, false])
+    func keepsBatchTags(isAddingMom: Bool) async throws {
+        var expected = try await Stored(base)
+        let (model, editor) = try await failed(["tag-jimin": true], of: "photo-01")
+        let photos = expected.photos.filter { ["photo-01", "photo-24"].contains($0.id) }
+        let tagIds = Dictionary(grouping: expected.photoTags, by: \.photoId).mapValues { Set($0.map(\.tagId)) }
+        let form = BatchTagForm(photos: photos, tags: Array(expected.tags.values), tagIds: tagIds, editor: editor)
+        if isAddingMom {
+            // 지민은 이번에 바꾸지 않아서 photo-01에 붙이던 것이 남는다.
+            form.toggle(try #require(expected.tags["tag-mom"]))
+            expected.photoTags.insert(PhotoTag(photoId: "photo-01", tagId: "tag-jimin"))
+        } else {
+            // 일부에만 붙은 태그라 두 번 눌러야 모두 떼기가 된다. photo-01에 붙이던 것은 잊는다.
+            form.toggle(jimin)
+            form.toggle(jimin)
+        }
+        #expect(await form.picker.startSaving()?.value == true)
+        #expect(editor.unsavedTags == (isAddingMom ? ["photo-01": ["tag-jimin": true]] : [:]))
+        model.loader.applySavedEdits()
+        try await merge(model)
+        #expect(try await self.tagIds(of: "photo-01").contains("tag-mom") == isAddingMom)
+
+        let batch = try #require(editor.batchChanges.last)
+        if !isAddingMom {
+            // 먼저 되돌리면 합쳐서 없어진 지민이 붙는다.
+            let merged = try await Stored(base)
+            await #expect(throws: PhotoRepositoryError.changedLater(["photo-24"])) { try await editor.undo(batch) }
+            #expect(try await Stored(base) == merged)
+        }
+        try await model.undo(try #require(editor.personChanges.last))
+        try await editor.undo(batch)
+        #expect(try await Stored(base) == expected)
+        expectNothingUnsaved(editor)
     }
 
     @Test("합친 뒤 사진을 완전히 지웠을 때, 그 사진이 든 합치기의 되돌리기만 없어져야 한다", arguments: ["photo-24", "photo-01"])

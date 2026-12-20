@@ -59,6 +59,8 @@ final class PhotoEditor {
     private(set) var failedFavoriteIds: Set<Photo.ID> = []
     /// 완전히 지우는 중이라 즐겨찾기를 바꾸지 못한 사진. 다시 시도해도 되지 않아 고른 값은 버리고 알리기만 한다.
     private(set) var purgingFavoriteIds: Set<Photo.ID> = []
+    /// 이미 완전히 지워서 즐겨찾기를 저장할 수 없는 사진. 고른 값은 버리고 알리기만 한다.
+    private(set) var purgedFavoriteIds: Set<Photo.ID> = []
 
     /// 사진마다 아직 저장이 확인되지 않은 태그. 붙일 태그는 true, 뗄 태그는 false다. 저장된 값보다 먼저 보여준다.
     private(set) var unsavedTags: [Photo.ID: [Tag.ID: Bool]] = [:]
@@ -181,6 +183,7 @@ final class PhotoEditor {
     }
 
     func dismissPurgingNotice() { purgingFavoriteIds = [] }
+    func dismissPurgedFavoriteNotice() { purgedFavoriteIds = [] }
 
     private func saveFavorite(of photoId: Photo.ID) async {
         while let choice = unsavedFavorites[photoId] {
@@ -190,6 +193,9 @@ final class PhotoEditor {
             } catch PhotoRepositoryError.photoPurging {
                 unsavedFavorites[photoId] = nil
                 purgingFavoriteIds.insert(photoId)
+            } catch PhotoRepositoryError.photoNotFound {
+                unsavedFavorites[photoId] = nil
+                purgedFavoriteIds.insert(photoId)
             } catch {
                 // 저장하는 동안 다시 눌렀으면 실패한 값은 이미 필요 없으니 새로 고른 값을 보낸다.
                 if unsavedFavorites[photoId] == choice {
