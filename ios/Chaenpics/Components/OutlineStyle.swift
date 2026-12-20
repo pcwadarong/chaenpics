@@ -14,6 +14,8 @@ extension View {
 struct OutlineButtonStyle: ButtonStyle {
     enum Prominence {
         case normal, primary
+        /// 고른 칩.
+        case selected
     }
 
     enum Typeface {
@@ -40,13 +42,13 @@ struct OutlineButtonStyle: ButtonStyle {
     @ViewBuilder
     private func box(_ label: some View) -> some View {
         switch prominence {
-        case .normal:
+        case .normal, .selected:
             let innerHeight = height - Theme.Shape.outline * 2
             text(label)
                 .foregroundStyle(Theme.Colors.ink)
                 .padding(.horizontal, horizontalPadding)
                 .frame(minWidth: innerHeight, minHeight: innerHeight)
-                .outlined()
+                .outlined(fill: prominence == .selected ? Theme.Colors.accent : Theme.Colors.white)
         case .primary:
             text(label)
                 .foregroundStyle(Theme.Colors.white)

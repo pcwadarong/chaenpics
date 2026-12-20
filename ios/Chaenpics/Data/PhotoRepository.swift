@@ -18,6 +18,13 @@ protocol PhotoRepository: Sendable {
     func photo(id: Photo.ID) async throws -> Photo
     /// 사진 메모와 날짜 메모를 모두 준다. 휴지통에 있는 사진의 메모도 들어 있다.
     func memos() async throws -> [Memo]
+    /// 사람과 반려동물까지 모든 태그. 아무 사진에도 붙지 않은 태그도 있다.
+    func tags() async throws -> [Tag]
+    /// 모든 사진에 붙은 태그. 휴지통에 있는 사진의 태그도 들어 있다.
+    func photoTags() async throws -> [PhotoTag]
+    /// 비슷한 사진 묶음. 한 칸으로 겹쳐 보이지 않게 푼 묶음(`stacked`가 false)도 들어 있다.
+    func similarGroups() async throws -> [SimilarGroup]
+    func similarMembers() async throws -> [SimilarMember]
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
 }
 

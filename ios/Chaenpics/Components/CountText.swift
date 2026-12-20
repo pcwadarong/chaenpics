@@ -23,6 +23,31 @@ extension Int {
     }
 }
 
+/// 화면에 보이는 동영상 길이.
+extension Duration {
+    /// "0:21", "12:34", "1:02:03"
+    var clockText: String {
+        formatted(.time(pattern: self < .seconds(3600) ? .minuteSecond : .hourMinuteSecond).locale(.korean))
+    }
+
+    /// VoiceOver가 읽는 "12분 34초".
+    var spokenText: String {
+        formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(.korean))
+    }
+}
+
+/// 화면에 보이는 날짜.
+enum DayText {
+    /// `Photo.localDay(of:)`의 "2026-10-03"을 "2026.10.03 토"로 바꾼다. 날짜만 있는 글이라 GMT로 읽고 쓴다.
+    static func withWeekday(_ day: String) -> String {
+        let dotted = day.replacing("-", with: ".")
+        guard let date = try? Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day().parse(day) else { return dotted }
+        let weekday = Date.FormatStyle(locale: .korean, calendar: Calendar(identifier: .gregorian), timeZone: .gmt)
+            .weekday(.abbreviated)
+        return "\(dotted) \(date.formatted(weekday))"
+    }
+}
+
 private extension Locale {
     static let korean = Locale(identifier: "ko_KR")
 }
