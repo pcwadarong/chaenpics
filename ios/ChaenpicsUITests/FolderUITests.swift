@@ -1,7 +1,7 @@
 import XCTest
 
 final class FolderUITests: AppUITestCase {
-    /// 탭을 오가고 즐겨찾기와 메모에서 사진을 열었을 때, 그 화면의 순서로 넘기고 왼쪽 끝에서 쓸어 돌아올 수 있어야 한다
+    /// 탭을 오가고 즐겨찾기, 메모, 날짜별에서 사진을 열었을 때, 그 화면의 순서로 넘기고 왼쪽 끝에서 쓸어 돌아올 수 있어야 한다
     func testTabsAndCollections() {
         app.launch()
         // 처음 선택된 폴더도 다른 탭에서 돌아오며 눌러 본다.
@@ -44,6 +44,19 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["딸기 케이크. 초가 자꾸 꺼져서 세 번 다시 켬."].appears(within: 5))
         back(to: "메모")
         assertText("3장")
+
+        open("폴더로 돌아가기")
+        open("날짜별, 연·월·주·달력")
+        open("이전 달")
+        open("이전 달")
+        open("2026.10.02 금, 사진 12장, 메모 있음")
+        scrollTo(app.staticTexts["제주 첫날. 바람이 많이 불었지만 바다는 맑았다."])
+        capture("days-calendar")
+        open("사진 7장 더 보기")
+        photoButtons.element(boundBy: 11).tap()
+        page("12장 중 12번째")
+        back(to: "날짜별")
+        XCTAssertTrue(app.buttons["2026.10.02 금, 사진 12장, 메모 있음"].isSelected)
     }
 
     /// 새 폴더와 하위 폴더를 만들었을 때, 바로 보이고 들어갈 수 있으며 고른 순서대로 놓여야 한다
