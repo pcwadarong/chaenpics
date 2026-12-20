@@ -744,6 +744,163 @@ describe("사진 정보 정리", () => {
   });
 });
 
+describe("변경 기록의 메모 글", () => {
+  const changesOf = async (id: string) => {
+    const { DB } = await server.env();
+    const { results } = await DB.prepare("SELECT * FROM photo_changes WHERE photo_id = ? ORDER BY rowid").bind(id).all<Json>();
+    return results;
+  };
+  const addMemo = async (photo_id: string, body: string) =>
+    (await server.request("POST", "/memos", { photo_id, body })).body as { change_id: string; memos: Json[] };
+  const memosOf = async (id: string) => {
+    const { DB } = await server.env();
+    return (await DB.prepare("SELECT * FROM memos WHERE target_id = ? ORDER BY rowid").bind(id).all<Json>()).results;
+  };
+  /** 모든 테이블의 모든 컬럼에서 글을 찾는다. 나중에 메모를 복사해 두는 테이블이 생겨도 걸린다. */
+  const tablesWith = async (text: string) => {
+    const { DB } = await server.env();
+    const { results } = await DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
+    ).all<{ name: string }>();
+    const found = await Promise.all(
+      results.map(async ({ name }) => {
+        const rows = (await DB.prepare(`SELECT * FROM "${name}"`).all()).results;
+        return JSON.stringify(rows).includes(text) ? [name] : [];
+      }),
+    );
+    return found.flat().sort();
+  };
+
+  /** 추가, 수정, 되돌리기, 삭제를 거쳐 before와 after에 모두 글이 남은 사진. `글-번호`마다 다른 글이다. */
+  async function writeMemos(id: string, text: string) {
+    const added = (await addMemo(id, `${text}-1`)).memos.at(-1)!;
+    const edited = await server.request("PATCH", `/memos/${added.id}`, { body: `${text}-2 "따옴표" \\ 🐶\n둘째 줄` });
+    expect((await server.request("POST", `/changes/${edited.body.change_id}/undo`, {})).status).toBe(200);
+    await server.request("PATCH", `/memos/${added.id}`, { body: `${text}-3` });
+    await server.request("POST", `/memos/${added.id}/remove`, {});
+    await addMemo(id, `${text}-4`);
+  }
+
+  it("메모를 쓰고 고치고 지운 사진을 완전히 지웠을 때, 글은 DB 어디에도 없고 다른 사진의 글과 나머지 기록은 그대로여야 한다", async () => {
+    await writeMemos("photo-40", "지울글");
+    await writeMemos("photo-41", "남길글");
+    await server.request("POST", "/links", { photo_id: "photo-40", url: "https://a.example/", label: "링크 이름", app: null });
+    const both = ["photo-40", "photo-41"];
+    await server.request("PATCH", "/photo-tags", { photo_ids: both, add_tag_ids: ["tag-best"], confirmed_count: 2 });
+    const edits = { taken_at_override: "2020-01-01T00:00:00Z", place_name: "제주" };
+    await server.request("PATCH", "/photos", { photos: both.map((id) => ({ id, set: edits })), confirmed_count: 2 });
+    expect(await tablesWith("지울글")).toEqual(["memos", "photo_changes"]);
+    const before = { gone: await changesOf("photo-40"), kept: await changesOf("photo-41"), memos: await memosOf("photo-41") };
+    await trash(["photo-40"]);
+    expect((await run()).purged_photo_ids).toEqual(["photo-40"]);
+
+    expect(await tablesWith("지울글")).toEqual([]);
+    // 글만 빠지고 줄, 메모의 id와 시각, 없던 메모를 뜻하는 null, 링크와 태그와 날짜의 기록은 같다.
+    const withoutBody = (json: string) => JSON.stringify(JSON.parse(json, (key, value) => (key === "body" ? undefined : value)));
+    expect(before.gone).toHaveLength(8);
+    expect(await changesOf("photo-40")).toEqual(
+      before.gone.map((change) => ({
+        ...change,
+        before_json: withoutBody(change.before_json),
+        after_json: withoutBody(change.after_json),
+      })),
+    );
+    expect(await changesOf("photo-41")).toEqual(before.kept);
+    expect(await memosOf("photo-41")).toEqual(before.memos);
+  });
+
+  it("같은 변경에 든 사진 중 한 장만 지웠을 때, 다른 사진의 글과 기록은 바뀌지 않아야 한다", async () => {
+    const after = { shared: { body: "함께 쓴 글", updated_at: "2026-12-20T00:00:00Z" } };
+    // 라우트는 메모를 한 장씩만 바꾼다. 여러 장을 한 번에 바꾸는 기록은 직접 넣는다.
+    for (const id of ["photo-01", "photo-02"]) {
+      await (await server.env()).DB.prepare("INSERT INTO photo_changes VALUES ('both', ?, 'edit', ?, ?, '2026-12-20T00:00:00Z', NULL)")
+        .bind(id, '{"memos":{"shared":null},"favorite":0}', JSON.stringify({ memos: after, favorite: 1 }))
+        .run();
+    }
+    const kept = await changesOf("photo-02");
+    await trash(["photo-01"]);
+    await run();
+
+    expect(await changesOf("photo-02")).toEqual(kept);
+    expect(await changesOf("photo-01")).toEqual([
+      expect.objectContaining({
+        before_json: '{"memos":{"shared":null},"favorite":0}',
+        after_json: '{"memos":{"shared":{"updated_at":"2026-12-20T00:00:00Z"}},"favorite":1}',
+      }),
+    ]);
+  });
+
+  it("원본이 잠겨 지우지 못한 사진이 섞였을 때, 그 사진의 글은 남아 복구한 뒤 메모를 되돌릴 수 있어야 한다", async () => {
+    const [before] = await memosOf("photo-40");
+    const { body } = await server.request("PATCH", `/memos/${before!.id}`, { body: "고친 글" });
+    await addMemo("photo-01", "지울글");
+    await trash(["photo-01", "photo-40"]);
+    const changes = await changesOf("photo-40");
+    const [original] = await keysOf("photo-40");
+    const result = await purgeTrash(await envWith(lockedBucket([original])), at(NOW));
+    expect(result).toEqual({ purged_photo_ids: ["photo-01"], failed: [{ photo_id: "photo-40", reason: "original_remains" }] });
+
+    expect(await tablesWith("지울글")).toEqual([]);
+    expect(await changesOf("photo-40")).toEqual(changes);
+    expect((await restore(["photo-40"])).status).toBe(200);
+    expect((await server.request("POST", `/changes/${body.change_id}/undo`, {})).status).toBe(200);
+    expect(await memosOf("photo-40")).toEqual([before]);
+  });
+
+  it("원본이 지워졌는지 확인하지 못했을 때, 글을 남기고 다 지운 다음 실행에서 없애야 한다", async () => {
+    await addMemo("photo-01", "지울글");
+    await trash(["photo-01"]);
+    const env = await envWith(() => ({
+      head: async () => {
+        throw new Error("R2에 닿지 않음");
+      },
+    }));
+
+    expect((await purgeTrash(env, at(NOW))).failed).toEqual([{ photo_id: "photo-01", reason: "unconfirmed" }]);
+    expect(await tablesWith("지울글")).toEqual(["memos", "photo_changes"]);
+    expect((await run(NOW + 2 * HOUR)).purged_photo_ids).toEqual(["photo-01"]);
+    expect(await tablesWith("지울글")).toEqual([]);
+  });
+
+  it("사진 행을 지우는 마지막 문장이 실패했을 때, 글도 사진 정보도 지워지지 않아야 한다", async () => {
+    await addMemo("photo-01", "지울글");
+    await trash(["photo-01"]);
+    await sql("CREATE TABLE later (photo_id TEXT REFERENCES photos (id))");
+    await sql("INSERT INTO later VALUES ('photo-01')");
+    const before = [await changesOf("photo-01"), await memosOf("photo-01")];
+
+    expect((await run()).failed).toEqual([{ photo_id: "photo-01", reason: "record_failed" }]);
+    expect([await changesOf("photo-01"), await memosOf("photo-01")]).toEqual(before);
+  });
+
+  it("파일을 지운 뒤 다른 실행이 사진을 넘겨받았을 때, 글을 넘겨받은 실행이 지우도록 남겨야 한다", async () => {
+    await addMemo("photo-01", "지울글");
+    await trash(["photo-01"]);
+    const before = await changesOf("photo-01");
+    const env = await envWith(() => ({}), (real) => ({
+      batch: async (statements: D1PreparedStatement[]) => {
+        await sql("UPDATE photos SET purge_run_id = 'next' WHERE id = 'photo-01'");
+        return real.batch(statements);
+      },
+    }));
+
+    expect((await purgeTrash(env, at(NOW))).purged_photo_ids).toEqual([]);
+    expect(await changesOf("photo-01")).toEqual(before);
+  });
+
+  it("글을 지운 기록을 되돌리려 할 때, 글 없는 메모를 만들지 않고 거절해야 한다", async () => {
+    const { change_id } = await addMemo("photo-01", "지울글");
+    await trash(["photo-01"]);
+    await run();
+
+    expect(await server.request("POST", `/changes/${change_id}/undo`, {})).toEqual({
+      status: 409,
+      body: { error: "changed_later", photo_ids: ["photo-01"] },
+    });
+    expect(await memosOf("photo-01")).toEqual([]);
+  });
+});
+
 describe("GET /photos/trash", () => {
   it("휴지통을 열었을 때, 최근에 버린 사진부터 비우기 상태와 함께 나와야 한다", async () => {
     await trash(["photo-01"], "2026-12-01T00:00:00Z");
