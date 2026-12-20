@@ -74,8 +74,8 @@ struct FolderHomeScreen: View {
             FolderScreen(folder: folder, parents: parents, repository: repository, editor: editor) { path.append($0) }
         case .photo(let id, let photoIds, let origin):
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
-        // 아래는 다른 이슈에서 만든다. 날짜별 #10, 검색 #11, 가져오기 #15.
-        case .days: UpcomingScreen(title: "날짜별")
+        case .days: DaysScreen(repository: repository, editor: editor) { path.append($0) }
+        // 아래는 다른 이슈에서 만든다. 검색 #11, 가져오기 #15.
         case .search: UpcomingScreen(title: "검색")
         case .importPhotos: UpcomingScreen(title: "가져오기")
         }
