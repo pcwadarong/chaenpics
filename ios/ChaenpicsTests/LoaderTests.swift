@@ -134,18 +134,21 @@ struct LoaderTests {
         #expect(loader.isFailed)
     }
 
-    @Test("다시 읽기에 실패했을 때, 보이던 값은 남아야 한다")
+    @Test("다시 읽기에 실패했을 때, 보이던 값은 남고 예전 값일 수 있다고 알리며 다음에 성공하면 사라져야 한다")
     func failedReloadKeepsValue() async {
         let calls = Counter()
         let loader = Loader {
             let call = await calls.next()
-            if call > 1 { throw URLError(.notConnectedToInternet) }
+            if call == 2 { throw URLError(.notConnectedToInternet) }
             return call
         }
         await loader.load()
+        #expect(!loader.isReloadFailed)
         await loader.load()
+        #expect(loader.value == 1 && loader.isReloadFailed)
 
-        #expect(loader.value == 1)
+        await loader.retry()
+        #expect(loader.value == 3 && !loader.isReloadFailed)
     }
 
     @Test("다시 시도를 잇달아 눌렀을 때, 한 번만 읽고 성공하면 값이 보여야 한다")

@@ -57,13 +57,17 @@ struct ScriptedRepository: PhotoRepository {
     private let editStep: @Sendable (_ edit: Int) -> Step
     let undoCalls = Counter()
     private let undoStep: @Sendable (_ undo: Int) -> Step
+    let trashReads = Counter()
+    private let trashStep: @Sendable (_ read: Int) -> Step
 
     init(
         base: MockPhotoRepository,
         step: @escaping @Sendable (_ read: Int) -> Step = { _ in .normal },
         editStep: @escaping @Sendable (_ edit: Int) -> Step = { _ in .normal },
-        undoStep: @escaping @Sendable (_ undo: Int) -> Step = { _ in .normal }
+        undoStep: @escaping @Sendable (_ undo: Int) -> Step = { _ in .normal },
+        trashStep: @escaping @Sendable (_ read: Int) -> Step = { _ in .normal }
     ) {
+        self.trashStep = trashStep
         self.undoStep = undoStep
         self.base = base
         self.editStep = editStep
@@ -109,6 +113,15 @@ struct ScriptedRepository: PhotoRepository {
     }
     func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
         try await edit { try await base.trashPhotos(photoIds, confirmedCount: confirmedCount, changeId: changeId) }
+    }
+    func trashedPhotos() async throws -> [TrashedPhoto] {
+        try await run(trashStep(await trashReads.next())) { try await base.trashedPhotos() }
+    }
+    func restorePhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
+        try await edit { try await base.restorePhotos(photoIds, confirmedCount: confirmedCount, changeId: changeId) }
+    }
+    func purgePhotos(_ deletedAtById: [Photo.ID: Date], confirmedCount: Int) async throws -> PurgeResult {
+        try await edit { try await base.purgePhotos(deletedAtById, confirmedCount: confirmedCount) }
     }
     func createTag(name: String, kind: Chaenpics.Tag.Kind) async throws -> Chaenpics.Tag {
         try await edit { try await base.createTag(name: name, kind: kind) }

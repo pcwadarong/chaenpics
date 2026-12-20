@@ -33,18 +33,26 @@ struct SelectionBar: View {
                 .disabled(isEmpty || isDisabled)
             }
         }
-        // 다섯 칸의 폭이 정해져 있어, 이보다 키우면 "내보내기"를 읽을 수 없을 만큼 줄여야 한다.
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .padding(.horizontal, Theme.Spacing.screenMargin)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.ink, ignoresSafeAreaEdges: .bottom)
+        .selectionBarStyle()
     }
 
     private func button(
         _ title: String, spokenTitle: String? = nil, font: Font = Theme.Fonts.label,
         prominence: OutlineButtonStyle.Prominence = .onInk(Theme.Colors.white), action: @escaping () -> Void
     ) -> some View {
+        SelectionBarButton(title: title, spokenTitle: spokenTitle, font: font, prominence: prominence, action: action)
+    }
+}
+
+/// 선택 바에서 같은 폭으로 나눠 놓는 버튼.
+struct SelectionBarButton: View {
+    let title: String
+    var spokenTitle: String?
+    var font = Theme.Fonts.label
+    var prominence = OutlineButtonStyle.Prominence.onInk(Theme.Colors.white)
+    let action: () -> Void
+
+    var body: some View {
         Button(action: action) {
             Text(title)
                 .minimumScaleFactor(0.7)
@@ -54,5 +62,39 @@ struct SelectionBar: View {
         .buttonStyle(OutlineButtonStyle(
             height: Theme.Spacing.minTouchTarget, horizontalPadding: 2, prominence: prominence, typeface: .body(font)
         ))
+    }
+}
+
+extension View {
+    func selectionBarStyle() -> some View {
+        // 버튼의 폭이 정해져 있어, 이보다 키우면 "내보내기"를 읽을 수 없을 만큼 줄여야 한다.
+        dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(.horizontal, Theme.Spacing.screenMargin)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.Colors.ink, ignoresSafeAreaEdges: .bottom)
+    }
+
+    /// 고르는 화면에 단다. 안 보이게 된 사진을 고른 것에서 빼고, 고르는 동안 하단 탭을 숨긴다.
+    func selectsPhotos(
+        _ selection: Binding<PhotoSelection?>, selected: SelectedCells?, in cells: [PhotoGridCell]
+    ) -> some View {
+        modifier(PhotoSelecting(selection: selection, selected: selected, cells: cells))
+    }
+}
+
+private struct PhotoSelecting: ViewModifier {
+    @Binding var selection: PhotoSelection?
+    let selected: SelectedCells?
+    let cells: [PhotoGridCell]
+
+    @Environment(\.isSelectingPhotos) private var isSelectingPhotos
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: selected?.photos.map(\.id)) { selection?.limit(to: cells) }
+            .onChange(of: selection == nil) { isSelectingPhotos.wrappedValue = selection != nil }
+            .onAppear { isSelectingPhotos.wrappedValue = selection != nil }
+            .onDisappear { isSelectingPhotos.wrappedValue = false }
     }
 }

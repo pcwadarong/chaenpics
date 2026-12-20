@@ -189,6 +189,11 @@ extension PhotoEditor {
         if case .favorite = confirmed.action {
             for photo in confirmed.photos { await favoriteSaves[photo.id]?.value }
         }
+        if confirmed.action == .restore {
+            let target = confirmed.refreshed(from: try await repository.trashedPhotos().map(\.photo))
+            guard target.photos.count == confirmed.photos.count else { throw BatchTargetChangedError(target: target) }
+            return
+        }
         let target = confirmed.refreshed(from: try await repository.allPhotos())
         guard target.isSame(as: confirmed) else {
             // 화면도 예전 값을 들고 있었다는 뜻이라 방금 읽은 값으로 맞춘다.
@@ -223,6 +228,10 @@ extension PhotoEditor {
             let change = try await repository.trashPhotos(photoIds, confirmedCount: photoIds.count, changeId: changeId)
             savedEdits.append(.trashed(Set(change.photos.filter { $0.deletedAt != nil }.map(\.id))))
             saved = (change.id, change.changedCount, change.isUndone)
+        case .restore:
+            let change = try await repository.restorePhotos(photoIds, confirmedCount: photoIds.count, changeId: changeId)
+            savedEdits.append(.restored(change.photos.filter { $0.deletedAt == nil }))
+            saved = (change.id, change.changedCount, change.isUndone)
         }
         guard let id = saved.id, !saved.isUndone else { return }
         batchChanges.append(BatchChange(
@@ -237,12 +246,15 @@ extension PhotoEditor {
             photos = try await repository.undoChange(id: change.id, confirmedCount: change.count).photos
         } catch PhotoRepositoryError.alreadyUndone {
             // 되돌린 뒤에 응답만 받지 못한 경우다.
-            photos = try await repository.allPhotos().filter { change.fileNames[$0.id] != nil }
+            let all = change.action == .restore
+                ? try await repository.trashedPhotos().map(\.photo) : try await repository.allPhotos()
+            photos = all.filter { change.fileNames[$0.id] != nil }
         }
         switch change.action {
         case .favorite: savedEdits += photos.map(SavedEdit.currentFavorite)
         case .move: savedEdits += photos.map(SavedEdit.currentFolder)
         case .trash: savedEdits.append(.restored(photos.filter { $0.deletedAt == nil }))
+        case .restore: savedEdits.append(.trashed(Set(photos.filter { $0.deletedAt != nil }.map(\.id))))
         }
         batchChanges.removeAll { $0.id == change.id }
     }
@@ -254,6 +266,44 @@ extension PhotoEditor {
     private func forgetFailedFavorites(of photoIds: Set<Photo.ID>) {
         for photoId in failedFavoriteIds.intersection(photoIds) { unsavedFavorites[photoId] = nil }
         failedFavoriteIds.subtract(photoIds)
+    }
+}
+
+extension PhotoEditor {
+    /// 확인한 사진만 완전히 지운다. 보내기 직전에 휴지통을 다시 읽어, 확인한 사진이 하나라도 달라졌으면 아무것도 지우지 않는다.
+    func purge(_ confirmed: PurgeTarget) async throws -> PurgeResult {
+        let trashed = try await repository.trashedPhotos()
+        let target = confirmed.refreshed(from: trashed)
+        guard target.deletedAtById == confirmed.deletedAtById else {
+            await forgetPurged(confirmed, notIn: trashed)
+            throw PurgeTargetChangedError(target: target)
+        }
+        do {
+            let result = try await repository.purgePhotos(target.deletedAtById, confirmedCount: target.photos.count)
+            forgetChanges(of: result.purgedIds)
+            return result
+        } catch let error as PhotoRepositoryError {
+            // 저장소가 거절했으면 하나도 지우지 않은 것이다.
+            throw error
+        } catch {
+            guard let trashed = try? await repository.trashedPhotos() else { throw PurgeUnansweredError(target: confirmed) }
+            await forgetPurged(confirmed, notIn: trashed)
+            throw PurgeUnansweredError(target: confirmed.refreshed(from: trashed))
+        }
+    }
+
+    /// 휴지통에서 없어진 사진은 완전히 지웠거나 다른 곳에서 복구한 것이다. 복구한 사진의 기록까지 잊지 않게 보관함에도 없는지 본다.
+    private func forgetPurged(_ confirmed: PurgeTarget, notIn trashed: [TrashedPhoto]) async {
+        let goneIds = Set(confirmed.photos.map(\.id)).subtracting(trashed.map(\.id))
+        guard !goneIds.isEmpty, let photos = try? await repository.allPhotos() else { return }
+        forgetChanges(of: goneIds.subtracting(photos.map(\.id)))
+    }
+
+    /// 완전히 지운 사진이 섞인 기록은 저장소가 전부 거절해서, 되돌리기를 보여줘도 할 수 없다.
+    private func forgetChanges(of purgedIds: Set<Photo.ID>) {
+        batchChanges.removeAll { !purgedIds.isDisjoint(with: $0.fileNames.keys) }
+        dateChanges.removeAll { !purgedIds.isDisjoint(with: $0.photoIds) }
+        removedAttachments.removeAll { purgedIds.contains($0.photoId) }
     }
 }
 

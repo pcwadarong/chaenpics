@@ -9,7 +9,6 @@ struct FolderScreen: View {
     let open: (FolderRoute) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.isSelectingPhotos) private var isSelectingPhotos
     @State private var model: FolderDetailModel
     @State private var filter = PhotoFilter()
     @State private var expandedStackIds: Set<SimilarGroup.ID> = []
@@ -61,10 +60,7 @@ struct FolderScreen: View {
             MoveSheet(form: form) { selection = nil }
                 .onDisappear { if form.isUncertain { Task { await model.loader.load() } } }
         }
-        .onChange(of: selected?.photos.map(\.id)) { selection?.limit(to: grid?.cells ?? []) }
-        .onChange(of: selection == nil) { isSelectingPhotos.wrappedValue = selection != nil }
-        .onAppear { isSelectingPhotos.wrappedValue = selection != nil }
-        .onDisappear { isSelectingPhotos.wrappedValue = false }
+        .selectsPhotos($selection, selected: selected, in: grid?.cells ?? [])
     }
 
     /// 한 장의 즐겨찾기는 확인할 장 수가 없어 바로 저장하고, 저장하지 못했을 때만 시트로 알린다.

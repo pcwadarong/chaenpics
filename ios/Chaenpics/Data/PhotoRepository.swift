@@ -35,6 +35,15 @@ protocol PhotoRepository: Sendable {
     /// 휴지통으로 보낸다. 원본 파일은 그대로 있다. 이미 휴지통에 있는 사진은 건너뛰어 버린 시각을 지킨다.
     /// 장 수 확인과 `photoPurging`, `changeId`는 `editPhotos`와 같다.
     func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange
+    /// 휴지통에 있는 사진 전체와 비우기 상태. 상태는 서버가 혼자 바꾸기도 해서, 휴지통 화면을 열 때와 비운 뒤에 다시 읽는다.
+    func trashedPhotos() async throws -> [TrashedPhoto]
+    /// 휴지통에서 원래 폴더로 되돌린다. 비우기를 기다리던 사진이면 비우기도 취소된다. 이미 휴지통에 없는 사진은 건너뛴다.
+    /// 나머지는 `trashPhotos`와 같다. 이것을 `undoChange`로 되돌리면 30일을 처음부터 다시 센다.
+    func restorePhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange
+    /// 30일을 기다리지 않고 완전히 지운다. 되돌릴 수 없다. 화면에서 본 사진의 id와 버린 시각을 보내서, 그 뒤에 복구했다가
+    /// 다시 버린 사진은 지우지 않는다. 한 장이어도 확인한 장 수가 필요하다. 거절하면 하나도 지우지 않는다.
+    /// 변경 id가 없으니 응답을 받지 못했으면 그대로 다시 보내지 말고 `trashedPhotos`를 먼저 읽는다.
+    func purgePhotos(_ deletedAtById: [Photo.ID: Date], confirmedCount: Int) async throws -> PurgeResult
     /// 사람과 반려동물이 아닌 태그를 임시(`temporary`)로 만든다. 종류가 달라도 같은 이름이 있으면 만들지 않고
     /// 그 태그를 담아 `tagNameTaken`을 던진다. 이름은 폴더처럼 맞춰 저장하고 비교한다.
     func createTag(name: String, kind: Tag.Kind) async throws -> Tag
@@ -47,7 +56,7 @@ protocol PhotoRepository: Sendable {
     func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo>
     /// 링크 하나를 더하거나 고치거나 없앤다. 다시 보내는 방법은 `editMemo`와 같다.
     func editLink(_ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink>
-    /// `editPhotos`, `trashPhotos`, `editTags`, `editMemo`, `editLink`로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
+    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `editTags`, `editMemo`, `editLink`로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
     /// `changedLater`를 던진다. `changedLater`, `photoPurging`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
@@ -105,4 +114,8 @@ enum PhotoRepositoryError: Error, Equatable {
     case changedLater([Photo.ID])
     /// 휴지통에서 완전히 지우는 중인 사진. 다시 시도해도 바꿀 수 없다.
     case photoPurging([Photo.ID])
+    /// 비우려는 사진이 그 사이에 휴지통에서 나갔다.
+    case notInTrash([Photo.ID])
+    /// 비우려는 사진을 그 사이에 꺼냈다가 다시 버렸다.
+    case trashedAgain([Photo.ID])
 }

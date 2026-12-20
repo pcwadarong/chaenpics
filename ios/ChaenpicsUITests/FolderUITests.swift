@@ -137,7 +137,8 @@ final class FolderUITests: AppUITestCase {
     }
 
     /// 사진이 없는 빈칸을 쓸어도 스크롤되고, 돌아온 첫 줄을 끌어 고르거나 뺄 수 있어야 한다.
-    /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 삭제하거나 새 폴더로 옮겼을 때, 고른 사진만 폴더에서 빠지고 한 번에 되돌릴 수 있어야 한다
+    /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 삭제하거나 새 폴더로 옮겼을 때, 고른 사진만 폴더에서 빠지고 한 번에 되돌릴 수 있어야 한다.
+    /// 다시 버린 사진은 휴지통에서 복구할 수 있어야 한다
     func testSelectTrashAndUndo() {
         app.launch()
         openInbox()
@@ -219,6 +220,30 @@ final class FolderUITests: AppUITestCase {
         open("되돌리기")
         open("5장 모두 되돌리기")
         XCTAssertTrue(stack.appears(within: 5))
+
+        // 다시 버리고 휴지통 화면에서 복구해도 원래 폴더로 돌아온다.
+        open("선택")
+        stack.tap()
+        open("고른 사진 삭제")
+        open("5장 휴지통으로 보내기")
+        open("폴더로 돌아가기")
+        XCTAssertTrue(app.buttons["여행, 폴더 3 · 22장"].appears(within: 5))
+        let trash = app.buttons["휴지통, 버린 사진을 30일 동안 보관해요"]
+        scrollTo(trash)
+        capture("home-trash")
+        trash.tap()
+        assertText("30일 남음")
+        capture("trash-list")
+        photoButtons.firstMatch.tap()
+        assertText("1장 선택 · 3.2MB")
+        open("모두 선택")
+        capture("trash-selecting")
+        open("고른 사진 복구")
+        open("5장 복구하기")
+        assertText("휴지통이 비어 있어요")
+        assertText("사진 5장을 복구했어요")
+        open("폴더로 돌아가기")
+        XCTAssertTrue(app.buttons["여행, 폴더 3 · 27장"].appears(within: 5))
     }
 
     /// 글자 크기를 가장 크게 했을 때도, 폴더를 만들고 들어가 사진을 거르고 묶음을 펼칠 수 있어야 한다
