@@ -25,10 +25,21 @@ const filesMatching = (pattern: RegExp) =>
  */
 const DELETE_WORD = /\bdelete\b|delete_?objects?|r2 objects?\b/i;
 
+/** 메모, 링크, 사진에 붙은 태그를 없애는 SQL. 변경 기록에 남아 되돌릴 수 있는 이 파일에서만, 이 글자 그대로만 쓴다. */
+const CHANGES = "api/src/changes.ts";
+const ATTACHED_DELETE = /"DELETE FROM (memos|links|photo_tags)"/g;
+
 describe("R2의 파일을 지우는 코드", () => {
   it("레포를 훑었을 때, purgeTrash.ts 하나에만 있어야 한다", () => {
     expect(files).toEqual(expect.arrayContaining(["api/src/storage.ts", "api/seed/run.ts", "api/wrangler.jsonc"]));
-    expect(filesMatching(DELETE_WORD)).toEqual([PURGE]);
+    expect(filesMatching(DELETE_WORD)).toEqual([CHANGES, PURGE]);
+  });
+
+  it("changes.ts가 지우는 것은 메모, 링크, 사진에 붙은 태그의 행뿐이어야 한다", () => {
+    const changes = readFileSync(join(ROOT, CHANGES), "utf8");
+    expect(changes.match(ATTACHED_DELETE)).toHaveLength(3);
+    expect(changes.replaceAll(ATTACHED_DELETE, "")).not.toMatch(DELETE_WORD);
+    expect(changes).not.toMatch(/bucket|storage/i);
   });
 
   it.each([

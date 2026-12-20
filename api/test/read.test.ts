@@ -133,4 +133,17 @@ describe("로컬 전용", () => {
   ])("로컬이 아닌 주소로 %s를 읽었을 때도, 거절되어야 한다", async (path) => {
     expect(await server.request("GET", `https://api.example.com${path}`)).toEqual({ status: 403, body: { error: "local_only" } });
   });
+
+  it.each([
+    ["POST", "/tags"],
+    ["PATCH", "/photo-tags"],
+    ["POST", "/memos"],
+    ["PATCH", "/memos/memo-1"],
+    ["POST", "/memos/memo-1/remove"],
+    ["POST", "/links"],
+    ["PATCH", "/links/link-1"],
+    ["POST", "/links/link-1/remove"],
+  ])("로컬이 아닌 주소로 %s %s를 보냈을 때도, 거절되어야 한다", async (method, path) => {
+    expect(await server.request(method, `https://api.example.com${path}`, {})).toEqual({ status: 403, body: { error: "local_only" } });
+  });
 });

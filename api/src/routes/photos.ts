@@ -18,12 +18,7 @@ import {
   type PhotoRow,
 } from "../photo.ts";
 import { assertOriginalStored, findStorageKeys, signDownload } from "../storage.ts";
-import { nowUtc, parseBody } from "../validate.ts";
-
-/** 모든 장의 값을 한꺼번에 바꿔도 본문 한도(index.ts)에 먼저 걸리지 않는 장 수. 한 장에 380바이트까지 쓸 수 있다. */
-const MAX_PHOTOS = 5_000;
-
-const unique = (ids: string[]) => new Set(ids).size === ids.length;
+import { MAX_PHOTOS, nowUtc, parseBody, photoIds, unique } from "../validate.ts";
 
 const KEY_COLUMNS = { original: "r2_key", thumb_sm: "thumb_sm_key", thumb_lg: "thumb_lg_key" } as const;
 
@@ -52,7 +47,7 @@ const editBody = z.strictObject({
 });
 
 const trashBody = z.strictObject({
-  photo_ids: z.array(z.string()).min(1).max(MAX_PHOTOS).refine(unique, "같은 사진이 두 번 들어 있다"),
+  photo_ids: photoIds,
   confirmed_count: z.int().optional(),
 });
 

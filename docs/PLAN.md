@@ -121,13 +121,13 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 | `photos` (출처) | source, source\_asset\_id, file\_name, imported\_at, exif\_json, deleted\_at | source\_asset\_id, exif\_json, deleted\_at | source: photo\_library, film\_scan. file\_name은 원본을 가져올 때의 이름이에요(`roll07_14.jpg`). 저장 키로 쓰지 않고 같은 이름이 있을 수 있어요. exif\_json은 원문 문자열이에요. source\_asset\_id로 같은 사진을 두 번 가져오지 않아요. deleted\_at은 30일 휴지통 |
 | `photos` (비우기) | purge\_requested\_at, purge\_run\_id, purge\_attempted\_at, purge\_erasing\_at, purge\_error | 전부 | purge\_requested\_at은 "지금 비우기"를 확인한 시각이고 복구하면 비워요. purge\_run\_id가 있으면 지우는 중이라 복구하거나 바꿀 수 없어요. 원본이 남아 있거나 지우기 시작한 적이 없을 때만 비워요. purge\_attempted\_at은 마지막으로 시도한 시각, purge\_erasing\_at은 원본이 있는 것을 보고 지우기 시작한 시각이에요. 이 값 없이 원본이 없으면 처음부터 없던 것이라 사진 정보를 남겨요. purge\_error는 다 지우지 못한 이유예요. 휴지통 목록에서만 보여줘요 |
 | `memos` | id, target\_kind, target\_id, body, updated\_at | 없음 | target\_kind: photo 또는 day(날짜). target\_id는 photo면 사진 id, day면 `2026-10-02` 형식의 날짜. 캘린더 일기와 사진 메모를 한 테이블에 |
-| `links` | id, photo\_id, url, label, app | label, app | app은 stockroll처럼 알아볼 수 있는 내 앱이면 채워져요 |
-| `tags` | id, kind, name, status | 없음 | kind: person, pet(인물 탭), topic, occasion, mood. status: fixed 또는 temporary(임시 태그) |
+| `links` | id, photo\_id, url, label, app | label, app | url은 http와 https 주소만 받아요. app은 stockroll처럼 알아볼 수 있는 내 앱이면 앱이 채워서 보내요 |
+| `tags` | id, kind, name, status | 없음 | kind: person, pet(인물 탭), topic, occasion, mood. status: fixed 또는 temporary(임시 태그). topic, occasion, mood를 통틀어 같은 이름은 하나만 만들어요. 앞뒤 공백과 NFC는 폴더 이름처럼 맞춰요. 사람과 반려동물은 따로 관리해서 이름이 겹쳐도 돼요(하늘) |
 | `photo_tags` | photo\_id, tag\_id | 없음 | 사진 한 장에 같은 태그는 한 번만 붙어요 |
 | `faces` | id, photo\_id, tag\_id, bbox, embedding | tag\_id | 얼굴 위치와 벡터. 이름을 붙이면 tag\_id가 채워져요 |
 | `similar_groups` / `similar_members` | id, stacked, cover\_photo\_id / group\_id, photo\_id, distance, keep | 없음 | 비슷한 사진 묶음. stacked와 keep은 true/false |
 | `dismissed_suggestions` | kind, target\_id, dismissed\_at | 없음 | 정리 화면에서 "다시 추천 안 함"을 누른 사진·영상·묶음 |
-| `photo_changes` | change\_id, photo\_id, action, before\_json, after\_json, changed\_at, undone\_at | undone\_at | 사진을 바꾼 기록이에요. 작업 한 번이 change\_id 하나이고, 바뀐 사진마다 한 줄씩 남아서 한 번에 되돌려요. 여러 장을 되돌릴 때도 대상 개수를 보여주고 확인받아요. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 전부 되돌리지 않고 어떤 사진인지 알려줘요. action: edit, trash, restore. before\_json과 after\_json에는 바뀐 컬럼만 담아요. undone\_at은 되돌린 시각이에요 |
+| `photo_changes` | change\_id, photo\_id, action, before\_json, after\_json, changed\_at, undone\_at | undone\_at | 사진을 바꾼 기록이에요. 작업 한 번이 change\_id 하나이고, 바뀐 사진마다 한 줄씩 남아서 한 번에 되돌려요. 여러 장을 되돌릴 때도 대상 개수를 보여주고 확인받아요. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 전부 되돌리지 않고 어떤 사진인지 알려줘요. action: edit, trash, restore. before\_json과 after\_json에는 바뀐 컬럼만 담아요. 사진의 메모, 링크, 태그를 바꾼 것도 edit으로 남기고, 테이블 이름 아래에 행의 id마다 값을 담아요(`{"photo_tags":{"tag-sea":{}}}`). 없는 행은 null이에요. 날짜 메모는 사진이 아니라서 아직 남기지 못해요. undone\_at은 되돌린 시각이에요 |
 | `purge_log` | photo\_id, run\_id, r2\_key, bytes, deleted\_at, requested\_at, purged\_at | requested\_at | 완전히 지운 사진마다 한 줄이에요. 사진이 없어진 뒤에도 남아요. deleted\_at은 휴지통에 넣은 시각, purged\_at은 다 지운 시각이에요 |
 | `export_presets` | name, quality, max\_edge, packaging, write\_dates, strip\_gps | #7에서 정해요 | 자주 쓰는 내보내기 설정 저장 |
 

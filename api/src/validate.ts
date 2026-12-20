@@ -10,6 +10,39 @@ export function toUtcSeconds(milliseconds: number): string {
 
 export const nowUtc = () => toUtcSeconds(Date.now());
 
+/** 모든 장의 값을 한꺼번에 바꿔도 본문 한도(index.ts)에 먼저 걸리지 않는 장 수. 한 장에 380바이트까지 쓸 수 있다. */
+export const MAX_PHOTOS = 5_000;
+
+export const unique = (ids: string[]) => new Set(ids).size === ids.length;
+
+export const photoIds = z.array(z.string()).min(1).max(MAX_PHOTOS).refine(unique, "같은 사진이 두 번 들어 있다");
+
+/** 저장할 이름의 길이. 유니코드 코드 포인트로 센다(Swift의 `unicodeScalars.count`). */
+const MAX_NAME_LENGTH = 100;
+
+/**
+ * 맞추기 전 이름의 길이(UTF-16). 아래 정규식은 가운데 공백이 길면 길이의 제곱만큼 걸려서 먼저 막는다.
+ * 자모가 풀린 한글은 세 배까지 길어지므로 저장할 길이보다 넉넉히 둔다.
+ */
+const MAX_RAW_NAME_LENGTH = 1_000;
+
+/**
+ * iOS의 `.whitespacesAndNewlines`와 같은 글자. JS의 `trim()`은 U+0085와 U+200B를 남기고 U+FEFF를 지워서,
+ * 그대로 쓰면 앱과 서버가 같은 이름을 다르게 본다.
+ */
+const BLANK = "[\\t-\\r \\x85\\xa0\\u1680\\u2000-\\u200b\\u2028\\u2029\\u202f\\u205f\\u3000]+";
+const EDGE_BLANKS = new RegExp(`^${BLANK}|${BLANK}$`, "g");
+
+/** 앞뒤 공백을 빼고 NFC로 맞춘다. 폴더와 태그의 이름을 비교하고 저장하는 값이다. iOS의 `Folder.normalizedName(_:)`과 같은 규칙이다. */
+export function normalizeName(raw: string, owner: "folder" | "tag"): string {
+  const tooLong = new ApiError(400, `${owner}_name_too_long`, { max_length: MAX_NAME_LENGTH });
+  if (raw.length > MAX_RAW_NAME_LENGTH) throw tooLong;
+  const name = raw.replace(EDGE_BLANKS, "").normalize("NFC");
+  if (name === "") throw new ApiError(400, `${owner}_name_empty`);
+  if ([...name].length > MAX_NAME_LENGTH) throw tooLong;
+  return name;
+}
+
 export async function parseBody<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
   // 다른 사이트는 JSON 요청을 허락 없이 보낼 수 없지만, text/plain으로는 보낼 수 있다.
   const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
