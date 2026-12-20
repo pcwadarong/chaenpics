@@ -24,6 +24,24 @@ struct LoaderTests {
         #expect(loader.value == 2)
     }
 
+    @Test("읽는 중에 값을 바꿨을 때, 앞서 시작한 읽기가 늦게 끝나도 바꾼 값이 남아야 한다", .timeLimit(.minutes(1)))
+    func updateDiscardsEarlierRead() async {
+        let gate = Gate()
+        let loader = Loader { await gate.enter() }
+        await gate.open(1)
+        await loader.load()
+        let reading = Task { await loader.load() }
+        await gate.waitForCalls(2)
+
+        loader.update { $0 = 100 }
+        #expect(loader.value == 100)
+        #expect(!loader.isLoading)
+
+        await gate.open(2)
+        await reading.value
+        #expect(loader.value == 100)
+    }
+
     @Test(
         "다시 읽기가 오래 걸릴 때, 만든 폴더는 기다리지 않고 바로 보이고 앞서 시작한 읽기가 늦게 끝나도 남아야 한다",
         .timeLimit(.minutes(1))
