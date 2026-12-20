@@ -283,7 +283,7 @@ struct SearchScreenTests {
         #expect(screen.element("2026.10 제주 안에서만 찾기")?.isSelected == false)
     }
 
-    @Test("사진을 고른 뒤 다른 곳에서 그 사진이 결과에서 빠졌을 때, 고른 것에서도 빠져야 한다", .timeLimit(.minutes(1)))
+    @Test("사진을 고른 뒤 다른 곳에서 그 사진이 결과에서 빠졌을 때, 고른 것에서도 빠지고 결과가 없어지면 고르기가 끝나야 한다", .timeLimit(.minutes(1)))
     func selectionFollowsResult() async throws {
         let repository = MockPhotoRepository(library: library)
         let editor = PhotoEditor(repository: repository)
@@ -297,6 +297,12 @@ struct SearchScreenTests {
         editor.record([.tags("photo-32", ["tag-kongi": false])])
         try await screen.find("사진 3장")
         try await waitUntil { screen.elements.contains { $0.accessibilityLabel?.hasPrefix("3장 선택") == true } }
+
+        // 결과가 모두 없어지면 고르기도 끝난다.
+        try await screen.tap("장소 · 애월")
+        try await screen.tap("반려동물 · 콩이")
+        try await screen.find("꺼 둔 칩을 누르면 다시 찾아요")
+        try await waitUntil { !screen.exists("고른 사진 삭제") }
     }
 
     @Test("메모를 눌렀을 때, 사진 메모는 사진을 열고 하루 메모는 그날을 열어야 한다", .timeLimit(.minutes(1)))

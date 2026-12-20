@@ -71,6 +71,8 @@ struct SearchScreen: View {
             query.offMeanings.formIntersection(ids)
         }
         .onChange(of: selection == nil) { _, isOver in if !isOver { isFocused = false } }
+        // 결과가 없으면 "선택 취소"도 없다. 고르는 중으로 두면 빈 선택 바만 남고 하단 탭이 돌아오지 않는다.
+        .onChange(of: sections.isEmpty) { _, isEmpty in if isEmpty { selection = nil } }
     }
 
     private var searchBar: some View {
