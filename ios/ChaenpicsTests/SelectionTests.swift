@@ -542,4 +542,28 @@ struct SelectionScreenTests {
 
         #expect((0..<9).filter { cell($0, on: screen) == nil } == [])
     }
+
+    @Test("고른 사진을 드래그로 모두 빼다가 거르기를 바꿨을 때, 손을 떼고 거르기를 풀어도 뺀 사진이 다시 골라지지 않아야 한다", .timeLimit(.minutes(1)))
+    func filterDuringRemovingDrag() async throws {
+        let (screen, area, _) = try await longInbox(count: 6, photosPerDay: 3, favorites: [1])
+        try await screen.tap("선택")
+        try await waitUntil { cell(2, on: screen) != nil }
+        let (first, last) = (try point(of: 0, on: screen, in: area), try point(of: 2, on: screen, in: area))
+        area.changed(first, last)
+        area.ended()
+        try await screen.find("3장 선택 · 8.4MB")
+
+        area.changed(first, last)
+        try await screen.find("0장 선택")
+        try await screen.tap("즐겨찾기")
+        try await waitUntil { cell(0, on: screen) == nil }
+        let remaining = try point(of: 1, on: screen, in: area)
+        area.changed(remaining, remaining)
+        area.ended()
+        try await screen.tap("전체")
+        try await waitUntil { cell(0, on: screen) != nil }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect((0..<3).filter { cell($0, on: screen)?.isSelected == true } == [])
+        #expect(screen.exists("0장 선택"))
+    }
 }

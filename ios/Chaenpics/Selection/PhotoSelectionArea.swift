@@ -49,7 +49,7 @@ struct PhotoSelectionArea<Content: View>: View {
             BatchDateSheet(form: form) { selection = nil }
                 .onDisappear { if form.picker.isUncertain { Task { await reload() } } }
         }
-        .selectsPhotos($selection, selected: selected, in: cells)
+        .selectsPhotos($selection, in: cells)
     }
 
     /// 한 장의 즐겨찾기는 확인할 장 수가 없어 바로 저장하고, 저장하지 못했을 때만 시트로 알린다.

@@ -62,7 +62,7 @@ struct TrashScreen: View {
         }
         // 이 화면에 있는 동안 되돌리기로 다시 들어온 사진은 새로 읽어야 보인다.
         .onChange(of: loader.savedEditCount) { reload() }
-        .selectsPhotos($selection, selected: selected, in: cells)
+        .selectsPhotos($selection, in: cells)
     }
 
     private func reload() { Task { await loader.load() } }
