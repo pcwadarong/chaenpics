@@ -12,6 +12,8 @@ enum Loadable<Value: Sendable>: Sendable {
 final class Loader<Value: Sendable> {
     private(set) var state = Loadable<Value>.loading
     private(set) var isLoading = false
+    /// 마지막 다시 읽기가 실패해서, 보이는 값이 예전 것일 수 있다.
+    private(set) var isReloadFailed = false
 
     private let fetch: @Sendable () async throws -> Value
     private var latestRun = 0
@@ -54,6 +56,7 @@ final class Loader<Value: Sendable> {
             let value = try await fetch()
             guard run == latestRun else { return }
             state = .loaded(value)
+            isReloadFailed = false
             // 읽는 동안 저장한 수정은 이 값에 없을 수 있다. 이미 들어 있어도 같은 값을 다시 쓸 뿐이다.
             appliedEditCount = editCountAtStart
             applySavedEdits()
@@ -62,7 +65,7 @@ final class Loader<Value: Sendable> {
             // 불러오는 중에서 멈춘다.
             guard run == latestRun, !Task.isCancelled else { return }
             // 이미 보이던 값이 있으면 다시 읽기에 실패해도 지우지 않는다.
-            if value == nil { state = .failed }
+            if value == nil { state = .failed } else { isReloadFailed = true }
         }
     }
 

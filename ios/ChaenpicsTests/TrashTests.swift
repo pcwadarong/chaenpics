@@ -216,6 +216,26 @@ struct RestoreTests {
         #expect(try await base.trashedIds == unlocked.union(locked))
     }
 
+    @Test("폴더를 옮긴 사진을 버렸다가 복구했을 때, 옮기기 전이 아니라 옮긴 뒤의 폴더로 돌아와야 한다")
+    func restoresToMovedFolder() async throws {
+        let editor = PhotoEditor(repository: base)
+        let archive = try #require(library.folders.first { $0.id == "folder-archive" })
+        let loaders = ["folder-keep", "folder-archive"].map {
+            FolderDetailModel(folderId: $0, repository: base, editor: editor).loader
+        }
+        for loader in loaders { await loader.load() }
+        let counts = loaders.map { $0.value?.photoCount ?? 0 }
+        let photos = library.photos.filter { $0.id == "photo-55" }
+        for action in [BatchTarget.Action.move(to: archive), .trash, .restore] {
+            #expect(await BatchForm(target: BatchTarget(action: action, photos: photos), editor: editor).save())
+        }
+
+        #expect(try await base.photo(id: "photo-55").folderId == archive.id)
+        #expect(try await base.trashedIds.isEmpty)
+        for loader in loaders { loader.applySavedEdits() }
+        #expect(loaders.map { $0.value?.photoCount } == [counts[0] - 1, counts[1] + 1])
+    }
+
     @Test("지우는 중인 사진이 섞였을 때, 하나도 복구하지 않고 이유를 알리며 다시 누를 수 없어야 한다")
     func purgingStopsRestore() async throws {
         try await base.trash(unlocked)
@@ -371,6 +391,42 @@ struct PurgeFormTests {
         #expect(await PurgeForm(target: try await base.target(["photo-55"]), editor: editor).purge())
         #expect(editor.batchChanges.map(\.count) == [2])
     }
+
+    @Test("비웠는데 응답만 받지 못했을 때, 지워진 사진의 되돌리기만 사라지고 다른 곳에서 복구한 사진의 기록은 남아야 한다")
+    func forgetsImpossibleUndoAfterLostResponse() async throws {
+        let editor = PhotoEditor(repository: ScriptedRepository(base: base, editStep: { $0 == 3 ? .succeedThenFail : .normal }))
+        for ids in [unlocked, locked] {
+            #expect(await BatchForm(
+                target: BatchTarget(action: .trash, photos: library.photos.filter { ids.contains($0.id) }), editor: editor
+            ).save())
+        }
+        let restored = PurgeForm(target: try await base.target(["photo-01"]), editor: editor)
+        try await base.restore(["photo-01"])
+        #expect(await restored.purge() == false)
+        #expect(editor.batchChanges.map(\.count) == [3, 2])
+
+        #expect(await PurgeForm(target: try await base.target(["photo-55"]), editor: editor).purge() == false)
+        #expect(try await base.trashedIds == ["photo-02", "photo-56", "photo-57"])
+        #expect(editor.batchChanges.map(\.count) == [2])
+    }
+
+    @Test("날짜별 보기를 열어 둔 채 복구하거나 비웠을 때, 복구한 사진은 찍은 날에 바로 나오고 지운 사진은 나오지 않아야 한다", .timeLimit(.minutes(1)))
+    func daysScreenFollowsTrash() async throws {
+        clock.advance(60 * day)
+        try await base.trash(locked)
+        let editor = PhotoEditor(repository: base)
+        let screen = try HostedScreen(DaysScreen(repository: base, editor: editor) { _ in })
+        try await screen.find("2026.12.18 금, 사진 없음")
+        let photos = library.photos.filter { locked.contains($0.id) }
+        #expect(await BatchForm(target: BatchTarget(action: .restore, photos: photos), editor: editor).save())
+        try await screen.find("2026.12.18 금, 사진 2장")
+
+        #expect(await BatchForm(target: BatchTarget(action: .trash, photos: [photos[0]]), editor: editor).save())
+        #expect(await PurgeForm(target: try await base.target(["photo-01"]), editor: editor).purge())
+        try await screen.find("2026.12.18 금, 사진 1장")
+        let reopened = try HostedScreen(DaysScreen(repository: base, editor: editor) { _ in })
+        try await reopened.find("2026.12.18 금, 사진 1장")
+    }
 }
 
 /// 휴지통 화면이 상태를 보여주고, 확인 없이 비우지 않는지.
@@ -409,5 +465,26 @@ struct TrashScreenTests {
         try await waitUntil { !screen.exists("30일 남음") }
         #expect(screen.exists("완전히 지우는 중, 복구할 수 없어요"))
         #expect(try await repository.trashedIds == ["photo-60"])
+    }
+
+    @Test("비운 뒤 목록을 다시 읽지 못했을 때, 예전 목록일 수 있다고 알리고 다시 시도하면 지운 사진이 사라져야 한다", .timeLimit(.minutes(1)))
+    func failedReloadIsShown() async throws {
+        let base = MockPhotoRepository(library: try .load())
+        try await base.trash(["photo-57"])
+        // 1은 화면을 열 때, 2는 비우기 직전, 3은 비운 뒤다.
+        let repository = ScriptedRepository(base: base, trashStep: { $0 == 3 ? .fail : .normal })
+        let screen = try HostedScreen(TrashScreen(repository: repository, editor: PhotoEditor(repository: repository)))
+        try await screen.find("30일 남음")
+        try await screen.tap("선택")
+        try await screen.tap("모두 선택")
+        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("1장 완전히 지우기")
+        try await screen.tap("확인")
+        let notice = "휴지통을 다시 불러오지 못해서, 이미 복구했거나 지운 사진이 보일 수 있어요"
+        try await screen.find(notice)
+        #expect(screen.exists("30일 남음"))
+        try await screen.tap("다시 시도")
+        try await screen.find("휴지통이 비어 있어요")
+        #expect(!screen.exists(notice))
     }
 }

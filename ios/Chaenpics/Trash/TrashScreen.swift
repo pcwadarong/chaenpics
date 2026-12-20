@@ -32,6 +32,14 @@ struct TrashScreen: View {
             } content: {
                 LoadableView(loader: loader, failureMessage: "휴지통을 불러오지 못했어요", content: content)
             }
+            // 비운 뒤에 다시 읽지 못하면 이미 지운 사진이 목록에 남는다.
+            if loader.isReloadFailed {
+                SaveNotice(
+                    message: "휴지통을 다시 불러오지 못해서, 이미 복구했거나 지운 사진이 보일 수 있어요",
+                    buttonTitle: loader.isLoading ? "불러오는 중" : "다시 시도",
+                    action: { Task { await loader.retry() } }
+                )
+            }
             if let trash, let selected {
                 TrashSelectionBar(
                     selected: selected,

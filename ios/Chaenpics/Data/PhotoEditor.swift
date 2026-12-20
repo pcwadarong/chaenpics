@@ -272,8 +272,12 @@ extension PhotoEditor {
 extension PhotoEditor {
     /// 확인한 사진만 완전히 지운다. 보내기 직전에 휴지통을 다시 읽어, 확인한 사진이 하나라도 달라졌으면 아무것도 지우지 않는다.
     func purge(_ confirmed: PurgeTarget) async throws -> PurgeResult {
-        let target = confirmed.refreshed(from: try await repository.trashedPhotos())
-        guard target.deletedAtById == confirmed.deletedAtById else { throw PurgeTargetChangedError(target: target) }
+        let trashed = try await repository.trashedPhotos()
+        let target = confirmed.refreshed(from: trashed)
+        guard target.deletedAtById == confirmed.deletedAtById else {
+            await forgetPurged(confirmed, notIn: trashed)
+            throw PurgeTargetChangedError(target: target)
+        }
         do {
             let result = try await repository.purgePhotos(target.deletedAtById, confirmedCount: target.photos.count)
             forgetChanges(of: result.purgedIds)
@@ -282,9 +286,17 @@ extension PhotoEditor {
             // 저장소가 거절했으면 하나도 지우지 않은 것이다.
             throw error
         } catch {
-            let trashed = try? await repository.trashedPhotos()
-            throw PurgeUnansweredError(target: trashed.map(confirmed.refreshed(from:)) ?? confirmed)
+            guard let trashed = try? await repository.trashedPhotos() else { throw PurgeUnansweredError(target: confirmed) }
+            await forgetPurged(confirmed, notIn: trashed)
+            throw PurgeUnansweredError(target: confirmed.refreshed(from: trashed))
         }
+    }
+
+    /// 휴지통에서 없어진 사진은 완전히 지웠거나 다른 곳에서 복구한 것이다. 복구한 사진의 기록까지 잊지 않게 보관함에도 없는지 본다.
+    private func forgetPurged(_ confirmed: PurgeTarget, notIn trashed: [TrashedPhoto]) async {
+        let goneIds = Set(confirmed.photos.map(\.id)).subtracting(trashed.map(\.id))
+        guard !goneIds.isEmpty, let photos = try? await repository.allPhotos() else { return }
+        forgetChanges(of: goneIds.subtracting(photos.map(\.id)))
     }
 
     /// 완전히 지운 사진이 섞인 기록은 저장소가 전부 거절해서, 되돌리기를 보여줘도 할 수 없다.
