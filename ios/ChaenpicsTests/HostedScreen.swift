@@ -1,0 +1,70 @@
+import SwiftUI
+import Testing
+import UIKit
+
+/// 앱을 다시 켜지 않고 화면 하나만 띄워, VoiceOver가 읽는 요소로 보고 누른다.
+/// 손가락이 닿는지, 넘기거나 스크롤할 때 어떻게 움직이는지는 알 수 없어 UI 테스트에서 본다.
+@MainActor
+final class HostedScreen {
+    let window: UIWindow
+
+    init(_ view: some View) throws {
+        try Self.enableAccessibility()
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: view)
+        window.isHidden = false
+    }
+
+    isolated deinit { window.isHidden = true }
+
+    var elements: [NSObject] { window.accessibilityLeaves }
+
+    func element(_ label: String) -> NSObject? { elements.first { $0.accessibilityLabel == label } }
+
+    func exists(_ label: String) -> Bool { element(label) != nil }
+
+    /// 나타날 때까지 기다린다.
+    @discardableResult
+    func find(_ label: String, sourceLocation: SourceLocation = #_sourceLocation) async throws -> NSObject {
+        for _ in 0..<500 {
+            if let element = element(label) { return element }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("\(label)이 없다: \(elements.compactMap(\.accessibilityLabel))", sourceLocation: sourceLocation)
+        throw CancellationError()
+    }
+
+    /// 나타날 때까지 기다려 누른다.
+    func tap(_ label: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let element = try await find(label, sourceLocation: sourceLocation)
+        #expect(element.isEnabled, "\(label)을 누를 수 없다", sourceLocation: sourceLocation)
+        #expect(element.accessibilityActivate(), "\(label)이 눌리지 않는다", sourceLocation: sourceLocation)
+    }
+
+    /// SwiftUI는 VoiceOver나 UI 테스트가 켜져 있을 때만 접근성 요소를 만든다. 공개되지 않은 함수로 켠다. 앱에는 들어가지 않는다.
+    private static func enableAccessibility() throws {
+        let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        let function = try #require(dlsym(library, "_AXSSetAutomationEnabled"))
+        unsafeBitCast(function, to: (@convention(c) (Int32) -> Void).self)(1)
+    }
+}
+
+extension NSObject {
+    var isEnabled: Bool { !accessibilityTraits.contains(.notEnabled) }
+    var isSelected: Bool { accessibilityTraits.contains(.selected) }
+
+    fileprivate var accessibilityLeaves: [NSObject] {
+        if accessibilityElementsHidden || (self as? UIView)?.isHidden == true { return [] }
+        if isAccessibilityElement { return [self] }
+        let elements = (accessibilityElements ?? []).compactMap { $0 as? NSObject }
+        let children = elements.isEmpty ? (self as? UIView)?.subviews ?? [] : elements
+        return children.flatMap(\.accessibilityLeaves)
+    }
+}
+
+extension UIView {
+    func descendant<Target: UIView>(_ type: Target.Type) -> Target? {
+        self as? Target ?? subviews.lazy.compactMap { $0.descendant(type) }.first
+    }
+}

@@ -68,7 +68,10 @@ struct ScriptedRepository: PhotoRepository {
         let folders = try await base.folders()
         switch step(await reads.next()) {
         case .normal: break
-        case .wait: _ = await gate.enter()
+        case .wait:
+            _ = await gate.enter()
+            // 진짜 요청처럼, 기다리는 동안 취소되면 값을 주지 않는다.
+            try Task.checkCancellation()
         case .fail: throw URLError(.notConnectedToInternet)
         case .waitThenFail:
             _ = await gate.enter()
