@@ -11,6 +11,7 @@ actor MockPhotoRepository: PhotoRepository {
         var failedReadCount = 0
         var failedEditCount = 0
         var failedLargeThumbnailCount = 0
+        var largeThumbnailDelay = Duration.zero
         /// 서버가 완전히 지우는 중이라고 답할 사진.
         var purgingPhotoIds: Set<Photo.ID> = []
     }
@@ -171,6 +172,7 @@ actor MockPhotoRepository: PhotoRepository {
             trouble.failedLargeThumbnailCount -= 1
             throw URLError(.notConnectedToInternet)
         }
+        if size == .large { try await Task.sleep(for: trouble.largeThumbnailDelay) }
         let index = try index(of: photoId)
         let photo = library.photos[index]
         let scale = Double(size.maxEdge) / Double(max(photo.width, photo.height))

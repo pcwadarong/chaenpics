@@ -17,12 +17,14 @@ struct ChaenpicsApp: App {
     private static var trouble: MockPhotoRepository.Trouble {
         let environment = ProcessInfo.processInfo.environment
         let count = { (name: String) in Int(environment[name] ?? "") ?? 0 }
+        let seconds = { (name: String) in Duration.seconds(Double(environment[name] ?? "") ?? 0) }
         return MockPhotoRepository.Trouble(
-            delay: .seconds(Double(environment["MOCK_DELAY"] ?? "") ?? 0),
+            delay: seconds("MOCK_DELAY"),
             readsBeforeFailure: count("MOCK_READS_BEFORE_FAILURE"),
             failedReadCount: count("MOCK_FAILED_READS"),
             failedEditCount: count("MOCK_FAILED_EDITS"),
             failedLargeThumbnailCount: count("MOCK_FAILED_LARGE_THUMBNAILS"),
+            largeThumbnailDelay: seconds("MOCK_LARGE_THUMBNAIL_DELAY"),
             purgingPhotoIds: Set((environment["MOCK_PURGING_PHOTOS"] ?? "").split(separator: ",").map(String.init))
         )
     }

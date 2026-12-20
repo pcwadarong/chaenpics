@@ -142,6 +142,121 @@ struct PhotoScreenReadTests {
     }
 }
 
+/// 손가락 대신 `UIPageViewController`가 넘어가는 동안의 상태를 만들어, 값이 어긋나지 않는지 본다.
+@MainActor
+final class PagerTests {
+    @MainActor @Observable
+    final class Model {
+        var selection = 1
+        var redrawCount = 0
+    }
+
+    private struct Screen: View {
+        @Bindable var model: Model
+
+        var body: some View {
+            Pager(ids: Array(1...5), selection: $model.selection) { Text("\($0) \(model.redrawCount)") }
+                .accessibilityLabel("\(model.redrawCount)")
+        }
+    }
+
+    private let model = Model()
+    private let window: UIWindow
+    private let pager: UIPageViewController
+
+    init() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: Screen(model: model))
+        window.isHidden = false
+        try await waitUntil { window.rootViewController?.pager != nil }
+        self.window = window
+        pager = try #require(window.rootViewController?.pager)
+    }
+
+    isolated deinit { window.isHidden = true }
+
+    @Test("넘어가는 동안 다시 그려졌을 때, 넘긴 장을 예전 장으로 바꾸지 않아야 한다", .timeLimit(.minutes(1)))
+    func redrawKeepsTurnedPage() async throws {
+        let (old, next) = try turn()
+        try await redraw()
+        #expect(pager.viewControllers?.first === next)
+
+        finish(from: old, completed: true)
+        #expect(model.selection == 2)
+        try await redraw()
+        #expect(pager.viewControllers?.first === next)
+    }
+
+    @Test("끝났다는 알림이 오지 않았을 때도, 보이는 장으로 값을 맞추고 다음 선택을 받아야 한다", .timeLimit(.minutes(1)))
+    func settlesWithoutNotification() async throws {
+        let (old, next) = try turn()
+        pager.delegate?.pageViewController?(pager, willTransitionTo: [next])
+        try await waitUntil { model.selection == 2 }
+        #expect(pager.viewControllers?.first === next)
+
+        model.selection = 4
+        try await waitUntil { pager.viewControllers?.first !== next }
+        // 늦게 온 알림이 새로 고른 장을 되돌리지 않는다.
+        finish(from: old, completed: true)
+        #expect(model.selection == 4)
+        #expect(try neighbors() == [3, 5])
+    }
+
+    @Test("넘기기를 취소했을 때, 값은 그대로이고 다음 선택을 받아야 한다", .timeLimit(.minutes(1)))
+    func cancelKeepsSelection() async throws {
+        let shown = try #require(pager.viewControllers?.first)
+        let next = try #require(pager.dataSource?.pageViewController(pager, viewControllerAfter: shown))
+        pager.delegate?.pageViewController?(pager, willTransitionTo: [next])
+        finish(from: shown, completed: false)
+        try await redraw()
+        #expect(model.selection == 1)
+        #expect(pager.viewControllers?.first === shown)
+
+        model.selection = 3
+        try await waitUntil { pager.viewControllers?.first !== shown }
+        #expect(try neighbors() == [2, 4])
+    }
+
+    @Test("넘어가는 동안 바깥에서 다른 장을 골랐을 때, 넘긴 장이 아니라 고른 장이 남아야 한다", .timeLimit(.minutes(1)))
+    func outsideChoiceWins() async throws {
+        let (old, _) = try turn()
+        model.selection = 4
+        finish(from: old, completed: true)
+        try await redraw()
+        #expect(model.selection == 4)
+        #expect(try neighbors() == [3, 5])
+    }
+
+    /// 손을 뗀 직후처럼, 보이는 장은 다음 장인데 끝났다는 알림은 아직 오지 않은 상태로 만든다.
+    private func turn() throws -> (old: UIViewController, next: UIViewController) {
+        let old = try #require(pager.viewControllers?.first)
+        let next = try #require(pager.dataSource?.pageViewController(pager, viewControllerAfter: old))
+        pager.setViewControllers([next], direction: .forward, animated: false)
+        return (old, next)
+    }
+
+    private func finish(from old: UIViewController, completed: Bool) {
+        pager.delegate?.pageViewController?(
+            pager, didFinishAnimating: true, previousViewControllers: [old], transitionCompleted: completed
+        )
+    }
+
+    private func redraw() async throws {
+        model.redrawCount += 1
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    /// 보이는 장의 앞뒤.
+    private func neighbors() throws -> [Int] {
+        let shown = try #require(pager.viewControllers?.first)
+        return [
+            pager.dataSource?.pageViewController(pager, viewControllerBefore: shown),
+            pager.dataSource?.pageViewController(pager, viewControllerAfter: shown),
+        ].compactMap { $0.flatMap { Mirror(reflecting: $0).descendant("id") as? Int } }
+    }
+}
+
 @MainActor
 struct PhotoPagerAccessibilityTests {
     private let photoIds = ["photo-01", "photo-02", "photo-03"]

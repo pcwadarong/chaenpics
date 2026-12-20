@@ -22,9 +22,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         let coordinator = context.coordinator
         coordinator.pager = self
         for case let live as PageController in coordinator.livePages.allObjects { live.rootView = page(live.id) }
-        if (controller.viewControllers?.first as? PageController)?.id != selection {
-            controller.setViewControllers([coordinator.makePage(selection)], direction: .forward, animated: false)
-        }
+        coordinator.showSelectionIfChanged(in: controller)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(pager: self) }
@@ -49,8 +47,52 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         var pager: Pager
         /// 미리 만들어 둔 옆 장도 바뀐 값으로 다시 그려야 한다.
         let livePages = NSHashTable<UIViewController>.weakObjects()
+        /// 마지막으로 `selection`과 맞춘 장. 넘어가는 동안에는 `viewControllers`가 이미 새 장이라, 보이는 장과 비교하면
+        /// 다시 그리기만 해도 예전 장을 끼워 넣는다. 이 값과 비교해 바깥에서 고른 때만 가려낸다.
+        private var settledId: ID
+        private var settling: Task<Void, Never>?
 
-        init(pager: Pager) { self.pager = pager }
+        init(pager: Pager) {
+            self.pager = pager
+            settledId = pager.selection
+        }
+
+        /// 바깥에서 다른 장을 골랐으면 보여준다.
+        func showSelectionIfChanged(in controller: UIPageViewController) {
+            guard pager.selection != settledId else { return }
+            // 넘어가는 중에 장을 바꿔 끼우면 화면과 값이 어긋난 채 멈출 수 있다.
+            guard !isMoving(controller) else { return settleAfterMoving(controller) }
+            settledId = pager.selection
+            controller.setViewControllers([makePage(settledId)], direction: .forward, animated: false)
+        }
+
+        /// 넘기기가 끝난 뒤 보이는 장과 `selection`을 맞춘다. 넘기는 동안 바깥에서 고른 장이 있으면 그 장을 보여준다.
+        private func settle(_ controller: UIPageViewController) {
+            guard pager.selection == settledId else { return showSelectionIfChanged(in: controller) }
+            guard let shown = controller.viewControllers?.first as? PageController, shown.id != settledId else { return }
+            settledId = shown.id
+            pager.selection = shown.id
+        }
+
+        /// 끝났다는 알림에만 기대면 알림이 빠졌을 때 어긋난 채 남는다. 멈춘 것을 직접 보고 맞춘다.
+        private func settleAfterMoving(_ controller: UIPageViewController) {
+            guard settling == nil else { return }
+            settling = Task { [weak self, weak controller] in
+                repeat {
+                    try? await Task.sleep(for: .milliseconds(50))
+                } while controller.map { self?.isMoving($0) == true } == true
+                guard let self else { return }
+                settling = nil
+                if let controller { settle(controller) }
+            }
+        }
+
+        private func isMoving(_ controller: UIPageViewController) -> Bool {
+            controller.view.subviews.contains { view in
+                guard let scroll = view as? UIScrollView else { return false }
+                return scroll.isTracking || scroll.isDragging || scroll.isDecelerating
+            }
+        }
 
         func makePage(_ id: ID) -> PageController {
             let page = PageController(id: id, page: pager.page(id))
@@ -71,13 +113,18 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         }
 
         func pageViewController(
+            _ controller: UIPageViewController, willTransitionTo pendingViewControllers: [UIViewController]
+        ) {
+            settleAfterMoving(controller)
+        }
+
+        func pageViewController(
             _ controller: UIPageViewController,
             didFinishAnimating finished: Bool,
             previousViewControllers: [UIViewController],
             transitionCompleted completed: Bool
         ) {
-            guard completed, let shown = controller.viewControllers?.first as? PageController else { return }
-            pager.selection = shown.id
+            settle(controller)
         }
 
         private func neighbor(of viewController: UIViewController, offset: Int) -> UIViewController? {

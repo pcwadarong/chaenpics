@@ -66,6 +66,52 @@ final class PhotoScreenUITests: XCTestCase {
         page("12장 중 11번째")
     }
 
+    /// 큰 사진이 늦게 읽힐 때 이어서 빠르게 넘겨도, 보이는 사진과 정보가 같고 누른 별은 그 사진에 저장되어야 한다
+    func testRapidSwipesKeepPhotoAndInfoTogether() {
+        app.launchEnvironment = ["MOCK_DELAY": "0.3", "MOCK_LARGE_THUMBNAIL_DELAY": "0.3"]
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째").swipeRight()
+        // 천천히 넘기며 몇 번째 사진의 파일 이름이 무엇인지 적어 둔다.
+        var fileTexts: [String] = []
+        for index in 1...10 {
+            page("10장 중 \(index)번째")
+            Thread.sleep(forTimeInterval: 1)
+            fileTexts.append(fileText)
+            if index < 10 { page("10장 중 \(index)번째").swipeLeft() }
+        }
+        XCTAssertEqual(Set(fileTexts).count, 10)
+
+        // 가끔만 어긋나는 문제라, 고칠 때는 TEST_RUNNER_SWIPE_ROUNDS로 더 많이 되풀이해 본다.
+        let rounds = Int(ProcessInfo.processInfo.environment["SWIPE_ROUNDS"] ?? "") ?? 8
+        var mismatches: [String] = []
+        for round in 0..<rounds {
+            let isForward = !round.isMultiple(of: 2)
+            for _ in 0..<5 {
+                app.coordinate(withNormalizedOffset: CGVector(dx: isForward ? 0.9 : 0.2, dy: 0.17)).press(
+                    forDuration: 0.01,
+                    thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: isForward ? 0.2 : 0.9, dy: 0.17)),
+                    withVelocity: 5_000, thenHoldForDuration: 0
+                )
+            }
+            Thread.sleep(forTimeInterval: 2)
+            let shown = settledIndex
+            if fileText != fileTexts[shown] { mismatches.append("\(round)번째: \(shown + 1)번째 사진에 \(fileText)") }
+        }
+        XCTAssertEqual(mismatches, [])
+
+        let star = app.buttons["즐겨찾기"]
+        let label = page("10장 중 \(settledIndex + 1)번째").label
+        star.tap()
+        XCTAssertTrue(star.isSelected)
+        Thread.sleep(forTimeInterval: 1)
+        back(to: "받은 편지함")
+        let saved = app.buttons["\(label), 즐겨찾기"]
+        for _ in 0..<4 where !saved.waitForExistence(timeout: 2) { app.swipeUp() }
+        XCTAssertTrue(saved.exists, label)
+    }
+
     /// 태그로 거른 폴더에서 들어왔을 때, 거른 사진만 넘어가야 하고 접은 묶음은 대표 사진 한 장이어야 한다
     func testSwipeKeepsFilterAndStack() {
         app.launch()
@@ -410,6 +456,18 @@ final class PhotoScreenUITests: XCTestCase {
         dayButton(day).tap()
         app.buttons["이 날짜로 바꾸기"].tap()
         XCTAssertTrue(app.buttons["이 날짜로 바꾸기"].waitForNonExistence(timeout: 5))
+    }
+
+    /// 정보에 적힌 파일 이름과 용량.
+    private var fileText: String {
+        app.staticTexts.matching(NSPredicate(format: "label MATCHES '.+\\\\.(HEIC|MOV|PNG|jpg) · .+'")).firstMatch.label
+    }
+
+    /// 화면 한가운데에 보이는 사진이 열 장 중 몇 번째인지.
+    private var settledIndex: Int {
+        let pages = app.buttons.matching(NSPredicate(format: "value BEGINSWITH '10장 중 '")).allElementsBoundByIndex
+        let shown = pages.first { abs($0.frame.minX) < 1 }?.value as? String ?? ""
+        return (1...10).first { shown == "10장 중 \($0)번째" }.map { $0 - 1 } ?? 0
     }
 
     private static let film = "필름 사진, 2026.10.02 · 애월, 즐겨찾기"
