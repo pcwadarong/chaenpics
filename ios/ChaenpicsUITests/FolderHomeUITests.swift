@@ -103,10 +103,11 @@ final class FolderHomeUITests: XCTestCase {
 
     /// 저장하는 동안에는 시트를 닫을 수 없고, 저장이 끝나면 닫혀야 한다
     func testSheetStaysOpenWhileSaving() {
-        app.launchEnvironment = ["MOCK_DELAY": "4"]
+        // 느린 기기에서도 끌어 내리기를 확인하기 전에 저장이 끝나지 않을 만큼 길게 둔다.
+        app.launchEnvironment = ["MOCK_DELAY": "10"]
         app.launch()
         let nameField = app.textFields["새 폴더 이름"]
-        XCTAssertTrue(app.buttons["새 폴더"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["새 폴더"].waitForExistence(timeout: 25))
         app.buttons["새 폴더"].tap()
         XCTAssertTrue(nameField.waitForExistence(timeout: 5))
         nameField.typeText("느린 폴더")
@@ -117,7 +118,7 @@ final class FolderHomeUITests: XCTestCase {
         XCTAssertTrue(nameField.exists)
         capture("new-folder-saving")
 
-        XCTAssertTrue(nameField.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(nameField.waitForNonExistence(timeout: 25))
         XCTAssertTrue(app.buttons["느린 폴더, 0장"].waitForExistence(timeout: 5))
     }
 
