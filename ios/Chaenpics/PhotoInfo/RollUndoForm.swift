@@ -1,0 +1,36 @@
+import Observation
+
+/// 롤 전체에 바꾼 날짜를 되돌리는 시트의 상태.
+@MainActor @Observable
+final class RollUndoForm {
+    private(set) var isSaving = false
+    /// 시트가 내려가는 동안에도 버튼이 눌린다.
+    private var isUndone = false
+    private(set) var errorMessage: String?
+    private(set) var isPurging = false
+
+    var canUndo: Bool { !isSaving && !isUndone && !isPurging }
+
+    /// 되돌렸으면 true. `fileName`은 되돌리지 못하게 막은 사진을 알리는 데 쓴다.
+    func undo(with store: () async throws -> Void, fileName: (Photo.ID) -> String?) async -> Bool {
+        guard canUndo else { return false }
+        isSaving = true
+        errorMessage = nil
+        defer { isSaving = false }
+        do {
+            try await store()
+            isUndone = true
+            return true
+        } catch PhotoRepositoryError.changedLater(let photoIds) {
+            errorMessage = "그 뒤에 날짜를 또 바꾼 사진이 \(photoIds.count.photoCountText) 있어 하나도 되돌리지 않았어요\n"
+                // 휴지통으로 간 사진은 화면이 이름을 모른다.
+                + photoIds.map { fileName($0) ?? "휴지통에 있는 사진" }.joined(separator: "\n")
+        } catch PhotoRepositoryError.photoPurging {
+            isPurging = true
+            errorMessage = "완전히 지우는 중인 사진이 있어 되돌릴 수 없어요"
+        } catch {
+            errorMessage = "되돌리지 못했어요. 다시 시도해 주세요"
+        }
+        return false
+    }
+}

@@ -21,7 +21,7 @@ final class TakenDateForm {
     }
 
     var canSave: Bool {
-        canPickDay && photo.takenAtMoved(to: day) != photo.takenAtMoved(to: photo.localClock)
+        canPickDay && photo.changesDay(to: day)
     }
 
     var canPickDay: Bool { !isSaving && !isPurging }

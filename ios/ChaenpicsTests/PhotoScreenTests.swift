@@ -74,7 +74,7 @@ struct PhotoLibraryTests {
         #expect(info.tags.map(\.name) == ["엄마", "콩이", "카페"])
         #expect(info.memos.map(\.id) == ["memo-1"])
         #expect(info.links.map(\.title) == ["롤 #07 기록", "제주 글 2편"])
-        #expect(info.rollPhotoCount == 7)
+        #expect(info.roll?.photos.count == 7)
         #expect(info.photo.filmText == "Portra 400 · 롤 07")
     }
 
@@ -84,7 +84,7 @@ struct PhotoLibraryTests {
 
         #expect(info.folderPath == ["받은 편지함"])
         #expect(info.tags.isEmpty && info.memos.isEmpty && info.links.isEmpty)
-        #expect(info.rollPhotoCount == nil)
+        #expect(info.roll == nil)
         #expect(info.photo.filmText == nil)
         #expect(info.photo.locationText == nil)
         #expect(library.info(of: "photo-none") == nil)

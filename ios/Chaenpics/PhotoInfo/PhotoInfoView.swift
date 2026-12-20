@@ -3,7 +3,10 @@ import SwiftUI
 /// 사진 아래의 정보. 시안의 순서대로 찍은 날, 태그, 메모, 링크, 필름과 폴더를 놓고 파일에서 온 값을 그 아래에 둔다.
 struct PhotoInfoView: View {
     let info: PhotoInfo
+    let rollDateChange: RollDateChange?
     let changeDate: () -> Void
+    let changeRollDate: (FilmRoll) -> Void
+    let undoRollDate: (RollDateChange) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showsExif = false
@@ -79,25 +82,47 @@ struct PhotoInfoView: View {
             let isStacked = dynamicTypeSize.isAccessibilitySize
             AdaptiveStack(spacing: 0) {
                 Button(action: changeDate) { dateButtonLabel("날짜 바꾸기") }
-                if let rollPhotoCount = info.rollPhotoCount {
+                if let roll = info.roll {
                     Theme.Colors.ink.frame(
                         width: isStacked ? nil : Theme.Shape.outline,
                         height: isStacked ? Theme.Shape.outline : nil
                     )
-                    // 롤 전체 바꾸기는 #5의 다음 작업에서 연결한다.
-                    Button {} label: {
-                        dateButtonLabel("롤 \(rollPhotoCount.photoCountText) 전부 바꾸기")
+                    Button {
+                        changeRollDate(roll)
+                    } label: {
+                        dateButtonLabel("롤 \(roll.photos.count.photoCountText) 전부 바꾸기")
                             .fontWeight(.bold)
-                            .opacity(0.4)
-                            .background(Theme.Colors.accent.opacity(0.4))
+                            .background(Theme.Colors.accent)
                     }
-                    .disabled(true)
                 }
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: false, vertical: true)
+            if let rollDateChange {
+                Theme.Colors.ink.frame(height: Theme.Shape.outline)
+                rollUndo(rollDateChange)
+            }
         }
         .outlined()
+    }
+
+    private func rollUndo(_ change: RollDateChange) -> some View {
+        let countText = change.photoIds.count.photoCountText
+        return AdaptiveStack(spacing: 8) {
+            Text("롤 \(countText)을 \(change.dayText)로 바꿨어요")
+                .font(Theme.Fonts.caption)
+                .foregroundStyle(Theme.Colors.pencil)
+            Spacer(minLength: 0)
+            Button {
+                undoRollDate(change)
+            } label: {
+                Text("되돌리기").accessibilityLabel("롤 \(countText) 되돌리기")
+            }
+            .buttonStyle(OutlineButtonStyle(height: 36))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func dateButtonLabel(_ title: String) -> some View {

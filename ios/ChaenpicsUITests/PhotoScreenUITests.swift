@@ -114,7 +114,7 @@ final class PhotoScreenUITests: AppUITestCase {
         assertText("2026.12.25 금, 서울")
     }
 
-    /// 글자 크기를 가장 크게 했을 때도, 날짜를 바꾸고 정보를 끝까지 읽을 수 있어야 한다
+    /// 글자 크기를 가장 크게 했을 때도, 한 장과 롤 전체의 날짜를 바꾸고 되돌리며 정보를 끝까지 읽을 수 있어야 한다
     func testLargestTextSize() {
         app.launchArguments = Self.largestText
         app.launch()
@@ -143,7 +143,30 @@ final class PhotoScreenUITests: AppUITestCase {
         revert.tap()
         assertText("찍은 날, 2026.11.20")
 
-        for label in ["롤 7장 전부 바꾸기", "태그 추가", "링크 추가"] {
+        showWhole(app.buttons["롤 7장 전부 바꾸기"], in: info)
+        capture("largest-photo-roll")
+        app.buttons["롤 7장 전부 바꾸기"].tap()
+        let day = app.datePickers.firstMatch.buttons.matching(NSPredicate(format: "label CONTAINS ' 25일'")).firstMatch
+        XCTAssertTrue(day.appears(within: 5))
+        scrollTo(day)
+        day.tap()
+        scrollTo(app.buttons["이 날짜로 바꾸기"])
+        app.buttons["이 날짜로 바꾸기"].tap()
+        XCTAssertTrue(app.buttons["7장 모두 바꾸기"].appears(within: 5))
+        capture("largest-roll-confirm")
+        app.buttons["7장 모두 바꾸기"].tap()
+        assertText("찍은 날, 2026.11.25")
+        showWhole(app.buttons["롤 7장 되돌리기"], in: info)
+        capture("largest-roll-changed")
+        app.buttons["롤 7장 되돌리기"].tap()
+        XCTAssertTrue(app.buttons["7장 모두 되돌리기"].appears(within: 5))
+        capture("largest-roll-undo")
+        app.buttons["7장 모두 되돌리기"].tap()
+        // 파일 날짜가 아니라 바로 전에 보이던 날짜로 돌아간다.
+        assertText("찍은 날, 2026.11.20")
+        XCTAssertTrue(app.buttons["롤 7장 되돌리기"].disappears(within: 5))
+
+        for label in ["태그 추가", "링크 추가"] {
             showWhole(app.buttons[label], in: info)
             capture("largest-photo-\(label)")
         }

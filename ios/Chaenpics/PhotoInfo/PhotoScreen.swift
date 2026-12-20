@@ -16,6 +16,16 @@ struct PhotoScreen: View {
     @State private var thumbnails: LargeThumbnails
     @State private var showsWholePhoto = false
     @State private var datedPhoto: Photo?
+    @State private var datedRoll: DatedRoll?
+    @State private var undoneChange: RollDateChange?
+
+    /// 롤 날짜를 바꾸러 들어온 사진과 그 롤.
+    private struct DatedRoll: Identifiable {
+        let photo: Photo
+        let roll: FilmRoll
+
+        var id: Photo.ID { photo.id }
+    }
 
     /// 시안의 사진 높이 210pt에서 상태 막대 47pt를 뺀 높이.
     private static let photoHeight: CGFloat = 210 - 47
@@ -57,7 +67,13 @@ struct PhotoScreen: View {
                     ScrollView {
                         LoadableContent(loader: loader, failureMessage: "사진 정보를 불러오지 못했어요") { library in
                             if let info = library.info(of: photoId) {
-                                PhotoInfoView(info: info) { datedPhoto = info.photo }
+                                PhotoInfoView(
+                                    info: info,
+                                    rollDateChange: editor.lastRollDateChange(of: photoId),
+                                    changeDate: { datedPhoto = info.photo },
+                                    changeRollDate: { datedRoll = DatedRoll(photo: info.photo, roll: $0) },
+                                    undoRollDate: { undoneChange = $0 }
+                                )
                             } else {
                                 MessageText("사진을 찾을 수 없어요")
                                     .padding(.top, 16)
@@ -76,6 +92,16 @@ struct PhotoScreen: View {
         .loads(loader)
         .sheet(item: $datedPhoto) { photo in
             TakenDateSheet(photo: photo) { try await editor.save(PhotoEdits(takenAtOverride: $0), for: photo.id) }
+        }
+        .sheet(item: $datedRoll) { dated in
+            RollDateSheet(photo: dated.photo, roll: dated.roll) { day, confirmed in
+                try await editor.moveRoll(of: dated.photo.id, to: day, confirmed: confirmed)
+            }
+        }
+        .sheet(item: $undoneChange) { change in
+            RollUndoSheet(change: change, fileName: { loader.value?.info(of: $0)?.photo.fileName }) {
+                try await editor.undo(change)
+            }
         }
     }
 

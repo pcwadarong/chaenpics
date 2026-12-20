@@ -51,6 +51,11 @@ enum DayText {
     }
 }
 
+extension Date {
+    /// GMT로 읽은 날짜. "2026-10-02" 형식이다.
+    var gmtDay: String { formatted(Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()) }
+}
+
 private extension Locale {
     static let korean = Locale(identifier: "ko_KR")
 }
