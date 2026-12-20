@@ -344,6 +344,44 @@ struct BatchTagDateTests {
         #expect(try await base.allPhotos() == before)
     }
 
+    @Test("여러 장의 태그와 날짜를 바꾼 뒤 사진을 옮긴 날의 메모를 지웠을 때, 어느 쪽을 먼저 되돌려도 서로 건드리지 않고 모두 돌아와야 한다", arguments: [true, false])
+    func undoesWithDayMemo(memoFirst: Bool) async throws {
+        let editor = PhotoEditor(repository: base)
+        let owner = AttachmentOwner.day("2026-10-09")
+        let memo = try #require(try await editor.saveMemo(.add(owner, "그날"), of: owner, changeId: "add").first)
+        let before = try await snapshot()
+        let memos = Set(try await base.memos())
+        let days = Loader(editor: editor) { [base] in try await PhotoDays(photos: base.allPhotos(), memos: base.memos()) }
+        await days.load()
+
+        for kind in [Kind.tags, .day] {
+            #expect(await (try pick(kind, pickedIds, editor: editor)).startSaving()?.value == true)
+        }
+        _ = try await editor.saveMemo(.remove(memo.id), of: owner, changeId: "remove")
+        let changed = try await snapshot()
+        days.applySavedEdits()
+        var day = try #require(days.value).day(try gmtDay("2026-10-09"))
+        #expect(pickedIds.isSubset(of: day.photos.map(\.id)) && day.memos.isEmpty)
+
+        func undoMemo() async throws {
+            await editor.undo(try #require(editor.lastRemoved(.memo, of: owner)))
+            #expect(Set(try await base.memos()) == memos)
+        }
+        if memoFirst {
+            try await undoMemo()
+            #expect(try await snapshot() == changed && editor.batchChanges.count == 2)
+        }
+        while let change = editor.batchChanges.last { try await editor.undo(change) }
+        #expect(try await snapshot() == before)
+        if !memoFirst { try await undoMemo() }
+
+        #expect(try await snapshot() == before)
+        #expect(editor.dateChanges.isEmpty && editor.removedAttachments.isEmpty)
+        days.applySavedEdits()
+        day = try #require(days.value).day(try gmtDay("2026-10-09"))
+        #expect(pickedIds.isDisjoint(with: day.photos.map(\.id)) && day.memos == [memo])
+    }
+
     @Test("사진 화면에서 저장하지 못한 태그가 남은 사진을 골라 같은 태그를 바꿨을 때, 예전에 고른 값을 다시 저장하지 않아야 한다")
     func batchReplacesFailedTags() async throws {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .fail : .normal })
