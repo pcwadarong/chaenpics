@@ -22,6 +22,8 @@ npm test
 | 요청 | 하는 일 |
 | --- | --- |
 | `GET /folders` | 폴더 전체 |
+| `GET /folders/inbox` | `{id}`. 새로 가져온 사진이 들어오는 폴더 |
+| `POST /folders` | `{name, parent_id}`. 맨 위 폴더는 `parent_id`가 `null`이다 |
 | `GET /folders/:id/photos` | 그 폴더에 바로 든 사진. 휴지통 사진은 뺀다 |
 | `GET /photos/:id` | 사진 한 장. 휴지통 사진도 준다 |
 | `PATCH /photos` | `{photos: [{id, set}], confirmed_count}`. 사진마다 다른 값을 줄 수 있다 |
@@ -36,6 +38,10 @@ npm test
 되돌리기를 포함해 두 장 이상이면 사용자가 확인한 장 수를 `confirmed_count`로 보낸다. 없거나 실제 장 수와 다르면 아무것도 바꾸지 않고 409와 `target_count`를 준다.
 
 되돌리려는 사진 중 그 뒤에 같은 값이 또 바뀐 것이 있으면 전부 되돌리지 않고 409 `changed_later`와 그 사진의 id를 준다. 장 수 확인보다 먼저 알린다.
+
+폴더 이름은 앞뒤 공백을 빼고 NFC로 맞춰 저장한다. 같은 위치에 그 이름이 있으면 409 `folder_name_taken`, 비었으면 400 `folder_name_empty`다.
+
+사진이 폴더에 들어오거나 나가면 그 폴더의 `updated_at`이 바뀐다. 휴지통에 있는 사진은 폴더에 없는 것으로 본다. 부모 폴더의 시각은 바꾸지 않는다.
 
 본문은 `application/json`만 받고 1,900,000바이트까지다. 한 번에 바꿀 수 있는 사진은 5,000장이다. `exif_json`은 500,000바이트까지다.
 
