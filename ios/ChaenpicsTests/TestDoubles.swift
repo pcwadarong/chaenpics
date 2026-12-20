@@ -115,6 +115,10 @@ struct ScriptedRepository: PhotoRepository {
     func setHidden(_ isHidden: Bool, kind: DismissedSuggestion.Kind, targetIds: Set<String>) async throws {
         try await edit { try await base.setHidden(isHidden, kind: kind, targetIds: targetIds) }
     }
+    func dismissedCleanupItems() async throws -> [DismissedCleanupItem] { try await base.dismissedCleanupItems() }
+    func setDismissed(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) async throws {
+        try await edit { try await base.setDismissed(isDismissed, id) }
+    }
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange {

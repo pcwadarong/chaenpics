@@ -74,6 +74,11 @@ protocol PhotoRepository: Sendable {
     ) async throws -> PersonChange
     /// 인물 탭에서 숨기거나 다시 보이게 한다. 사진과 태그는 바꾸지 않는다. 이미 그 상태면 그대로 둔다.
     func setHidden(_ isHidden: Bool, kind: DismissedSuggestion.Kind, targetIds: Set<String>) async throws
+    /// 정리 화면에서 다시 추천 안 하기로 한 것. 인물 탭에서 숨긴 것은 `dismissedSuggestions`가 준다.
+    func dismissedCleanupItems() async throws -> [DismissedCleanupItem]
+    /// 정리 화면에서 다시 추천하지 않거나, 그것을 되돌린다. 사진은 바꾸지 않는다. 같은 요청을 다시 보내도 결과가 같다.
+    /// 없는 사진이면 `photoNotFound`, 없는 묶음이면 `invalidRequest`를 던진다.
+    func setDismissed(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) async throws
     /// 이름 없는 얼굴에 이름을 붙이고, 그 얼굴이 나온 사진 모두에 태그를 붙인다. `new`의 이름을 쓰는 사람이 있으면 합치지 않고 `tagNameTaken`을 던진다.
     /// 그사이에 이름이 붙은 얼굴이 있으면 `facesChanged`를 던진다. 한 장이어도 사용자가 확인한 장 수가 실제와 같아야 한다.
     /// 다시 보내는 방법은 `editMemo`와 같다. `undoChange`로 되돌리면 얼굴은 다시 이름이 없어지고, 이때 만든 이름은 쓰는 사진이 없으면 함께 없어진다.

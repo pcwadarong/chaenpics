@@ -76,6 +76,7 @@ actor MockPhotoRepository: PhotoRepository {
     private var finishedRequests: [PhotoChange.ID: FinishedRequest] = [:]
     /// "지금 비우기"를 눌렀는데 아직 남아 있는 사진.
     private var purgeStates: [Photo.ID: PurgeState] = [:]
+    private var dismissedCleanupAt: [DismissedCleanupItem.ID: Date] = [:]
     private let now: @Sendable () -> Date
     /// 사진을 비워도 남은 사진의 색이 바뀌지 않게 처음 순서로 정해 둔다.
     private let colorIndexes: [Photo.ID: Int]
@@ -295,6 +296,7 @@ actor MockPhotoRepository: PhotoRepository {
         let purgedFaceIds = Set(library.faces.filter { result.purgedIds.contains($0.photoId) }.map(\.id))
         library.faces.removeAll { purgedFaceIds.contains($0.id) }
         library.dismissedSuggestions.removeAll { $0.kind == .hiddenFace && purgedFaceIds.contains($0.targetId) }
+        dismissedCleanupAt = dismissedCleanupAt.filter { !result.purgedIds.contains($0.key.targetId) }
         for id in result.purgedIds { purgeStates[id] = nil }
         return result
     }
@@ -392,6 +394,20 @@ actor MockPhotoRepository: PhotoRepository {
         if isHidden {
             library.dismissedSuggestions += targetIds.map { DismissedSuggestion(kind: kind, targetId: $0, dismissedAt: .now) }
         }
+    }
+
+    func dismissedCleanupItems() async throws -> [DismissedCleanupItem] {
+        dismissedCleanupAt.map { DismissedCleanupItem(id: $0, dismissedAt: $1) }
+    }
+
+    func setDismissed(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) async throws {
+        try await waitForEdit()
+        if id.kind != .similarGroup {
+            _ = try index(of: id.targetId)
+        } else if !library.similarGroups.contains(where: { $0.id == id.targetId }) {
+            throw PhotoRepositoryError.invalidRequest
+        }
+        dismissedCleanupAt[id] = isDismissed ? now() : nil
     }
 
     func nameFaces(
