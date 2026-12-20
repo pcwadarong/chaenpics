@@ -1,0 +1,95 @@
+import XCTest
+
+/// 앱을 켜서 손가락으로 눌러 보는 테스트가 같이 쓰는 동작. 무엇을 여기서 보는지는 `.claude/review-profile.md`에 있다.
+@MainActor
+class AppUITestCase: XCTestCase {
+    let app = XCUIApplication()
+
+    static let largestText = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    /// 그리드의 칸.
+    var photoButtons: XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS ', 2026.'"))
+    }
+
+    func open(_ label: String) {
+        let button = app.buttons[label].firstMatch
+        // 작은 화면에서는 아래쪽 칸이 스크롤하기 전까지 만들어지지 않는다.
+        if !button.appears(within: 5) {
+            for _ in 0..<4 where !button.exists { app.swipeUp() }
+        }
+        XCTAssertTrue(button.exists, label)
+        button.tap()
+    }
+
+    func openInbox() { open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요") }
+
+    func back(to origin: String) { open("\(origin) 화면으로 돌아가기") }
+
+    func assertText(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.staticTexts[text].appears(within: 5), text, file: file, line: line)
+    }
+
+    /// 화면에 멈춰 선 사진. XCUITest는 화면 밖에 미리 그려 둔 옆 장도 세므로 자리가 맞을 때까지 기다린다.
+    @discardableResult
+    func page(_ position: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let page = app.buttons.matching(NSPredicate(format: "value == %@", position)).firstMatch
+        let isSettled = waitUntil(timeout: 8) { page.exists && abs(page.frame.minX) < 0.5 }
+        XCTAssertTrue(isSettled, position, file: file, line: line)
+        return page
+    }
+
+    func swipeFromLeftEdge() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+    }
+
+    func createFolder(_ name: String, from button: String) {
+        open(button)
+        let field = app.textFields["새 폴더 이름"]
+        XCTAssertTrue(field.appears(within: 5))
+        // 누르지 않고 바로 쓴다. 시트가 열리면 입력창에 커서가 있어야 한다.
+        field.typeText(name)
+        app.buttons["만들기"].tap()
+        XCTAssertTrue(field.disappears(within: 5))
+    }
+
+    func scrollTo(_ element: XCUIElement, in scroll: XCUIElement? = nil) {
+        for _ in 0..<12 where !element.isHittable {
+            // 작은 화면에서는 한 번에 지나칠 수 있어, 위로 지나갔으면 천천히 되돌린다.
+            if element.exists, element.frame.maxY < app.frame.midY {
+                (scroll ?? app).swipeDown(velocity: .slow)
+            } else {
+                (scroll ?? app).swipeUp()
+            }
+        }
+        XCTAssertTrue(element.isHittable, element.debugDescription)
+    }
+
+    func capture(_ name: String) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+}
+
+/// `waitForExistence`와 `XCTNSPredicateExpectation`은 1초를 쉬고 처음 봐서, 이미 나온 요소도 1초씩 기다린다.
+@MainActor
+func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+    let deadline = Date(timeIntervalSinceNow: timeout)
+    while !condition() {
+        guard Date.now < deadline else { return false }
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+    return true
+}
+
+extension XCUIElement {
+    func appears(within timeout: TimeInterval) -> Bool { waitUntil(timeout: timeout) { exists } }
+    func disappears(within timeout: TimeInterval) -> Bool { waitUntil(timeout: timeout) { !exists } }
+}

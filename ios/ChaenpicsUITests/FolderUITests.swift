@@ -1,0 +1,153 @@
+import XCTest
+
+final class FolderUITests: AppUITestCase {
+    /// 탭을 오가고 즐겨찾기와 메모에서 사진을 열었을 때, 그 화면의 순서로 넘기고 왼쪽 끝에서 쓸어 돌아올 수 있어야 한다
+    func testTabsAndCollections() {
+        app.launch()
+        // 처음 선택된 폴더도 다른 탭에서 돌아오며 눌러 본다.
+        for label in ["정리", "인물", "폴더"] {
+            open(label)
+            assertText(label)
+            XCTAssertEqual(["폴더", "정리", "인물"].filter { app.buttons[$0].isSelected }, [label])
+        }
+        capture("home")
+
+        open("즐겨찾기, 7장")
+        XCTAssertTrue(photoButtons.firstMatch.appears(within: 5))
+        let photos = photoButtons.allElementsBoundByIndex
+        XCTAssertEqual(photos.count, 7)
+        // 사진이 칸 밖으로 넘치면 VoiceOver 영역이 옆 칸과 겹친다.
+        let frames = photos.map(\.frame)
+        for (index, frame) in frames.enumerated() {
+            XCTAssertFalse(frames[(index + 1)...].contains { $0.intersects(frame) })
+        }
+        let second = photos[1].label.replacingOccurrences(of: ", 즐겨찾기", with: "")
+        photos[0].tap()
+        page("7장 중 1번째").swipeLeft()
+        XCTAssertEqual(page("7장 중 2번째").label, second)
+        // 즐겨찾기를 꺼도 보던 사진이 사라지지 않고, 돌아가면 목록에서 빠져 있다.
+        app.buttons["즐겨찾기"].tap()
+        XCTAssertFalse(app.buttons["즐겨찾기"].isSelected)
+        page("7장 중 2번째")
+        swipeFromLeftEdge()
+        assertText("6장")
+        XCTAssertEqual(photoButtons.count, 6)
+        swipeFromLeftEdge()
+        XCTAssertTrue(app.buttons["즐겨찾기, 6장"].appears(within: 5))
+
+        // 홈에서 한 번 더 쓸어도 화면이 멈추지 않아야 한다.
+        swipeFromLeftEdge()
+        open("메모, 3장")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS '애월 카페'")).firstMatch.tap()
+        page("3장 중 2번째").swipeLeft()
+        page("3장 중 3번째")
+        assertText("딸기 케이크. 초가 자꾸 꺼져서 세 번 다시 켬.")
+        back(to: "메모")
+        assertText("3장")
+    }
+
+    /// 새 폴더와 하위 폴더를 만들었을 때, 바로 보이고 들어갈 수 있으며 고른 순서대로 놓여야 한다
+    func testCreateFolders() {
+        app.launch()
+        createFolder("빈 폴더", from: "새 폴더")
+        assertText("폴더 8 · 사진 60장 · 1.6GB")
+        let created = app.buttons["빈 폴더, 0장"]
+        let keep = app.buttons["간직, 6장"]
+        XCTAssertLessThan(created.frame.minY, keep.frame.minY, "최근에 만든 폴더가 맨 앞이다")
+        open("폴더 정렬")
+        open("이름순")
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            (keep.frame.minY, keep.frame.minX) < (created.frame.minY, created.frame.minX)
+        })
+
+        created.tap()
+        assertText("아직 사진이 없어요")
+        createFolder("인물", from: "하위 폴더 만들기")
+        open("인물, 0장")
+        XCTAssertTrue(app.buttons["빈 폴더 폴더로 돌아가기"].appears(within: 5))
+        capture("empty-folder")
+    }
+
+    /// 폴더 안에서 거르고, 묶음을 펼치고, 사진을 보고 왔을 때, 위쪽이 밀리지 않고 고른 상태 그대로여야 하며 경로로 돌아올 수 있어야 한다
+    func testFilterStackAndPath() {
+        app.launch()
+        open("여행, 폴더 3 · 27장")
+        assertText("사진 27장은 모두 하위 폴더에 있어요")
+        let home = app.buttons["폴더로 돌아가기"]
+        let top = home.frame.minY
+        open("2026.10 제주, 27장")
+        assertText("이 폴더에 바로 든 사진 · 4장")
+
+        for label in ["콩이", "엄마"] {
+            open(label)
+            XCTAssertEqual(home.frame.minY, top, accuracy: 0.5, label)
+        }
+        assertText("콩이 + 엄마가 함께 나온 사진 · 3장 · 하위 폴더 포함")
+        XCTAssertEqual(photoButtons.count, 3)
+        capture("filter-people")
+        photoButtons.firstMatch.tap()
+        page("3장 중 1번째").swipeLeft()
+        page("3장 중 2번째")
+        back(to: "2026.10 제주")
+        XCTAssertTrue(app.buttons["콩이"].appears(within: 5))
+        XCTAssertTrue(app.buttons["콩이"].isSelected)
+        XCTAssertFalse(app.buttons["전체"].isSelected)
+        for label in ["전체", "바다"] {
+            open(label)
+            XCTAssertEqual(home.frame.minY, top, accuracy: 0.5, label)
+        }
+        XCTAssertFalse(app.buttons["콩이"].isSelected)
+        open("묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기")
+        XCTAssertTrue(app.buttons["묶음 접기"].appears(within: 5))
+        XCTAssertEqual(home.frame.minY, top, accuracy: 0.5)
+
+        open("전체")
+        open("2일차, 11장")
+        let stack = app.buttons["묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기"]
+        XCTAssertTrue(stack.appears(within: 5))
+        XCTAssertEqual(photoButtons.count, 7)
+        stack.tap()
+        XCTAssertTrue(app.buttons["묶음 접기"].appears(within: 5))
+        XCTAssertEqual(photoButtons.count, 11)
+        capture("stack-expanded")
+        app.buttons["필름 사진, 2026.10.03"].firstMatch.tap()
+        page("11장 중 1번째")
+        back(to: "2일차")
+        open("묶음 접기")
+        XCTAssertTrue(stack.appears(within: 5))
+
+        open("여행 폴더로 돌아가기")
+        assertText("사진 27장은 모두 하위 폴더에 있어요")
+        open("2026.10 제주, 27장")
+        open("폴더로 돌아가기")
+        XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
+    }
+
+    /// 글자 크기를 가장 크게 했을 때도, 폴더를 만들고 들어가 사진을 거르고 묶음을 펼칠 수 있어야 한다
+    func testLargestTextSize() {
+        app.launchArguments = Self.largestText
+        app.launch()
+        XCTAssertTrue(app.buttons["검색"].appears(within: 5))
+        capture("largest-home")
+        scrollTo(app.buttons["새 폴더"])
+        createFolder("큰 글자", from: "새 폴더")
+        scrollTo(app.buttons["큰 글자, 0장"])
+        scrollTo(app.buttons["여행, 폴더 3 · 27장"])
+        capture("largest-home-folders")
+
+        open("여행, 폴더 3 · 27장")
+        open("2026.10 제주, 27장")
+        XCTAssertTrue(app.buttons["1일차, 12장"].appears(within: 5))
+        capture("largest-folder")
+        scrollTo(app.buttons["콩이"])
+        app.buttons["콩이"].tap()
+        let stack = app.buttons["묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기"]
+        scrollTo(stack)
+        stack.tap()
+        XCTAssertTrue(app.buttons["묶음 접기"].appears(within: 5))
+        capture("largest-folder-stack")
+        // 글자가 커져도 접는 버튼이 칸을 벗어나지 않아야 한다.
+        let cell = app.buttons["사진, 2026.10.03 · 서귀포"].firstMatch.frame
+        XCTAssertTrue(cell.insetBy(dx: -0.5, dy: -0.5).contains(app.buttons["묶음 접기"].frame))
+    }
+}
