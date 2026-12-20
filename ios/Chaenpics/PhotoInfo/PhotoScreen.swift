@@ -118,7 +118,10 @@ struct PhotoScreen: View {
             }
         }
         .sheet(item: $undoneChange) { change in
-            DateUndoSheet(change: change, fileName: { loader.value?.info(of: $0)?.photo.fileName }) {
+            UndoSheet(
+                title: change.undoTitle, detail: change.undoDetail, count: change.photoIds.count,
+                laterChange: DateChange.laterChange, fileName: { loader.value?.info(of: $0)?.photo.fileName }
+            ) {
                 try await editor.undo(change)
             }
         }

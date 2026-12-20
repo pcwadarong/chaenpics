@@ -293,7 +293,7 @@ struct RollDateFormTests {
 
     @Test("되돌리지 못했을 때, 이유와 나중에 바꾼 사진을 알리고 저장 중에는 한 번만 실행해야 한다", .timeLimit(.minutes(1)))
     func undoFailures() async {
-        let form = DateUndoForm()
+        let form = UndoForm(laterChange: DateChange.laterChange)
         let names = ["photo-41": "roll07_15.jpg"]
         _ = await form.undo(with: { throw URLError(.timedOut) }, fileName: { names[$0] })
         #expect(form.errorMessage == "되돌리지 못했어요. 다시 시도해 주세요")
@@ -314,7 +314,7 @@ struct RollDateFormTests {
 
     @Test("되돌리려는 사진을 지우는 중일 때, 이유를 알리고 다시 되돌릴 수 없어야 한다")
     func purgingStopsUndo() async {
-        let form = DateUndoForm()
+        let form = UndoForm(laterChange: DateChange.laterChange)
         _ = await form.undo(with: { throw PhotoRepositoryError.photoPurging(["photo-41"]) }, fileName: { _ in nil })
         #expect(!form.canUndo && form.errorMessage == "완전히 지우는 중인 사진이 있어 되돌릴 수 없어요")
     }

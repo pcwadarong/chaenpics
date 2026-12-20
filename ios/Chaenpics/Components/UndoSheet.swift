@@ -1,0 +1,41 @@
+import SwiftUI
+
+/// 한꺼번에 바꾼 것을 장 수를 확인받고 되돌리는 시트.
+struct UndoSheet: View {
+    let title: String
+    let detail: String
+    let count: Int
+    let fileName: (Photo.ID) -> String?
+    let store: () async throws -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var form: UndoForm
+
+    init(
+        title: String, detail: String, count: Int, laterChange: String,
+        fileName: @escaping (Photo.ID) -> String?, store: @escaping () async throws -> Void
+    ) {
+        self.title = title
+        self.detail = detail
+        self.count = count
+        self.fileName = fileName
+        self.store = store
+        _form = State(initialValue: UndoForm(laterChange: laterChange))
+    }
+
+    var body: some View {
+        SheetScaffold(title: title, isCloseDisabled: form.isSaving) {
+            Text(detail)
+                .font(Theme.Fonts.body)
+                .foregroundStyle(Theme.Colors.ink)
+            if let errorMessage = form.errorMessage { ErrorText(errorMessage) }
+            Button {
+                Task { if await form.undo(with: store, fileName: fileName) { dismiss() } }
+            } label: {
+                Text(form.isSaving ? "되돌리는 중" : count == 1 ? "되돌리기" : "\(count.photoCountText) 모두 되돌리기").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
+            .disabled(!form.canUndo)
+        }
+    }
+}
