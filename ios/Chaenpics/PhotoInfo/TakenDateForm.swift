@@ -6,10 +6,12 @@ import Observation
 final class TakenDateForm {
     /// 찍은 곳의 달력을 GMT로 옮긴 값. `Photo.localClock`을 본다.
     var day: Date {
-        didSet { errorMessage = nil }
+        didSet { if !isPurging { errorMessage = nil } }
     }
     private(set) var isSaving = false
     private(set) var errorMessage: String?
+    /// 완전히 지우는 중인 사진이라 다시 시도해도 바꿀 수 없다.
+    private(set) var isPurging = false
 
     private let photo: Photo
 
@@ -19,10 +21,12 @@ final class TakenDateForm {
     }
 
     var canSave: Bool {
-        !isSaving && photo.takenAtMoved(to: day) != photo.takenAtMoved(to: photo.localClock)
+        canPickDay && photo.takenAtMoved(to: day) != photo.takenAtMoved(to: photo.localClock)
     }
 
-    var canRevert: Bool { !isSaving && photo.takenAtOverride != nil }
+    var canPickDay: Bool { !isSaving && !isPurging }
+
+    var canRevert: Bool { canPickDay && photo.takenAtOverride != nil }
 
     /// 저장했으면 true. 실패하면 고른 날짜를 그대로 두고 이유를 알린다.
     func save(with store: (PhotoEdits.Override<Date>) async throws -> Void) async -> Bool {
@@ -46,6 +50,10 @@ final class TakenDateForm {
         do {
             try await store(value)
             return true
+        } catch PhotoRepositoryError.photoPurging {
+            isPurging = true
+            errorMessage = "완전히 지우는 중인 사진이라 날짜를 바꿀 수 없어요"
+            return false
         } catch {
             errorMessage = "날짜를 바꾸지 못했어요. 다시 시도해 주세요"
             return false

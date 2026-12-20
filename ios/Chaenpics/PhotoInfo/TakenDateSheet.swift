@@ -23,7 +23,7 @@ struct TakenDateSheet: View {
                 .environment(\.timeZone, .gmt)
                 .environment(\.calendar, Self.calendar)
                 .environment(\.locale, Locale(identifier: "ko_KR"))
-                .disabled(form.isSaving)
+                .disabled(!form.canPickDay)
             if let errorMessage = form.errorMessage {
                 Text(errorMessage)
                     .font(Theme.Fonts.label)

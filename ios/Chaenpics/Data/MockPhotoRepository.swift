@@ -11,6 +11,8 @@ actor MockPhotoRepository: PhotoRepository {
         var failedReadCount = 0
         var failedEditCount = 0
         var failedLargeThumbnailCount = 0
+        /// 서버가 완전히 지우는 중이라고 답할 사진.
+        var purgingPhotoIds: Set<Photo.ID> = []
     }
 
     private struct ChangeRecord {
@@ -26,6 +28,11 @@ actor MockPhotoRepository: PhotoRepository {
     init(library: MockLibrary, trouble: Trouble = Trouble()) {
         self.library = library
         self.trouble = trouble
+    }
+
+    /// 바꾼 뒤에 휴지통을 비우기 시작한 상황을 흉내 낸다.
+    func startPurging(_ photoIds: Set<Photo.ID>) {
+        trouble.purgingPhotoIds.formUnion(photoIds)
     }
 
     func folders() async throws -> [Folder] {
@@ -114,6 +121,7 @@ actor MockPhotoRepository: PhotoRepository {
         }
         let before = try currentValues(of: edits)
         try Self.confirm(confirmedCount, targetCount: edits.count)
+        try checkNotPurging(edits.keys)
 
         let id = UUID().uuidString.lowercased()
         changes[id] = ChangeRecord(before: before, after: edits)
@@ -126,6 +134,7 @@ actor MockPhotoRepository: PhotoRepository {
         let current = try currentValues(of: change.after)
         let changedLater = change.after.keys.filter { current[$0] != change.after[$0] }.sorted()
         if !changedLater.isEmpty { throw PhotoRepositoryError.changedLater(changedLater) }
+        try checkNotPurging(change.after.keys)
         try Self.confirm(confirmedCount, targetCount: change.after.count)
 
         changes[id]?.isUndone = true
@@ -136,6 +145,11 @@ actor MockPhotoRepository: PhotoRepository {
         guard targetCount <= 1 || confirmedCount == targetCount else {
             throw PhotoRepositoryError.confirmationRequired(targetCount: targetCount)
         }
+    }
+
+    private func checkNotPurging(_ photoIds: some Sequence<Photo.ID>) throws {
+        let purging = trouble.purgingPhotoIds.intersection(photoIds).sorted()
+        if !purging.isEmpty { throw PhotoRepositoryError.photoPurging(purging) }
     }
 
     private func currentValues(of edits: [Photo.ID: PhotoEdits]) throws -> [Photo.ID: PhotoEdits] {

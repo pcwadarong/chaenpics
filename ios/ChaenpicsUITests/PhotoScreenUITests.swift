@@ -151,6 +151,33 @@ final class PhotoScreenUITests: XCTestCase {
         XCTAssertEqual(page("10장 중 2번째").label, "사진, 2026.12.18 · 서울")
     }
 
+    /// 완전히 지우는 중인 사진을 바꾸려 했을 때, 이유를 알리고 다시 시도하라고 하지 않아야 한다
+    func testPurgingPhotoCannotChange() {
+        app.launchEnvironment = ["MOCK_PURGING_PHOTOS": "photo-01,photo-02"]
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        XCTAssertTrue(app.buttons["즐겨찾기"].waitForExistence(timeout: 5))
+        app.buttons["즐겨찾기"].tap()
+        let notice = app.staticTexts["완전히 지우는 중인 사진이라 즐겨찾기를 바꿀 수 없어요"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["즐겨찾기"].isSelected)
+        XCTAssertFalse(app.buttons["다시 저장"].exists)
+        capture("favorite-purging")
+        open("닫기")
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
+
+        open("날짜 바꾸기")
+        XCTAssertTrue(app.buttons["이 날짜로 바꾸기"].waitForExistence(timeout: 5))
+        dayButton(25).tap()
+        app.buttons["이 날짜로 바꾸기"].tap()
+        XCTAssertTrue(app.staticTexts["완전히 지우는 중인 사진이라 날짜를 바꿀 수 없어요"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["이 날짜로 바꾸기"].isEnabled)
+        capture("date-purging")
+        open("닫기")
+        XCTAssertTrue(app.staticTexts["찍은 날, 2026.12.18"].waitForExistence(timeout: 5))
+    }
+
     /// 보던 사진의 날짜를 바꿔 위쪽에 새 날짜가 생겼을 때, 돌아온 그리드에서 다른 사진은 제자리에 있어야 한다
     func testGridKeepsPlaceAfterDateChange() {
         app.launch()

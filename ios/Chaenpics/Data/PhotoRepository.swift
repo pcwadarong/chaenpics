@@ -29,9 +29,10 @@ protocol PhotoRepository: Sendable {
     func similarMembers() async throws -> [SimilarMember]
     /// 사진마다 다른 값으로 한 번에 바꾸고, 되돌릴 수 있게 기록한다. 하나라도 없는 사진이면 아무것도 바꾸지 않는다.
     /// 두 장 이상이면 사용자가 확인한 장 수가 실제 장 수와 같아야 하고, 다르면 `confirmationRequired`를 던진다.
+    /// 지우는 중인 사진이 섞여 있으면 `photoPurging`을 던진다.
     func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?) async throws -> PhotoChange
     /// `editPhotos`로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
-    /// `changedLater`를 던진다. 장 수 확인은 `editPhotos`와 같고, `changedLater`보다 나중에 본다.
+    /// `changedLater`를 던진다. `changedLater`, `photoPurging`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
 }
@@ -58,4 +59,6 @@ enum PhotoRepositoryError: Error, Equatable {
     case changeNotFound(PhotoChange.ID)
     case alreadyUndone
     case changedLater([Photo.ID])
+    /// 휴지통에서 완전히 지우는 중인 사진. 다시 시도해도 바꿀 수 없다.
+    case photoPurging([Photo.ID])
 }

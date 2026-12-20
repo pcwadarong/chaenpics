@@ -204,6 +204,24 @@ struct MockPhotoRepositoryTests {
         #expect(image.height == 1200)
     }
 
+    @Test("지우는 중인 사진이 섞였을 때, 나머지 사진도 바꾸거나 되돌리지 않고 그 사진을 알려야 한다")
+    func purgingPhotoStopsEditAndUndo() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let edits = ["photo-01": PhotoEdits(favorite: true), "photo-02": PhotoEdits(favorite: true)]
+        let change = try await repository.editPhotos(edits, confirmedCount: 2)
+        await repository.startPurging(["photo-02"])
+        let before = try await repository.allPhotos()
+
+        await #expect(throws: PhotoRepositoryError.photoPurging(["photo-02"])) {
+            try await repository.editPhotos(edits.mapValues { _ in PhotoEdits(favorite: false) }, confirmedCount: 2)
+        }
+        // 서버는 되돌릴 때 장 수보다 지우는 중인지를 먼저 본다.
+        await #expect(throws: PhotoRepositoryError.photoPurging(["photo-02"])) {
+            try await repository.undoChange(id: change.id, confirmedCount: nil)
+        }
+        #expect(try await repository.allPhotos() == before)
+    }
+
     private func isSolid(_ image: CGImage) throws -> Bool {
         var pixels = [UInt32](repeating: 0, count: image.width * image.height)
         try pixels.withUnsafeMutableBytes { buffer in

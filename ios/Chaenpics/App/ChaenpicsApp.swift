@@ -22,7 +22,8 @@ struct ChaenpicsApp: App {
             readsBeforeFailure: count("MOCK_READS_BEFORE_FAILURE"),
             failedReadCount: count("MOCK_FAILED_READS"),
             failedEditCount: count("MOCK_FAILED_EDITS"),
-            failedLargeThumbnailCount: count("MOCK_FAILED_LARGE_THUMBNAILS")
+            failedLargeThumbnailCount: count("MOCK_FAILED_LARGE_THUMBNAILS"),
+            purgingPhotoIds: Set((environment["MOCK_PURGING_PHOTOS"] ?? "").split(separator: ",").map(String.init))
         )
     }
 

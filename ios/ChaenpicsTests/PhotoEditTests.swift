@@ -80,6 +80,17 @@ struct TakenDateFormTests {
         #expect(form.errorMessage == nil)
     }
 
+    @Test("완전히 지우는 중인 사진일 때, 이유를 알리고 다시 저장하거나 되돌릴 수 없어야 한다")
+    func purgingStopsRetry() async throws {
+        let form = TakenDateForm(photo: photo)
+        form.day = try Date("2026-10-05T00:00:00Z", strategy: .iso8601)
+
+        let isSaved = await form.save { _ in throw PhotoRepositoryError.photoPurging(["photo-40"]) }
+        #expect(!isSaved)
+        #expect(form.errorMessage == "완전히 지우는 중인 사진이라 날짜를 바꿀 수 없어요")
+        #expect(!form.canSave && !form.canRevert && !form.canPickDay)
+    }
+
     @Test("저장하는 중일 때, 다시 저장하거나 되돌릴 수 없어야 한다", .timeLimit(.minutes(1)))
     func savesOnce() async throws {
         let gate = Gate()
@@ -155,6 +166,20 @@ struct PhotoEditorTests {
         #expect(editor.failedFavoriteIds.isEmpty)
         try await waitUntil { editor.unsavedFavorites.isEmpty }
         #expect(try await base.photo(id: "photo-01").favorite)
+    }
+
+    @Test("완전히 지우는 중인 사진일 때, 고른 값을 버리고 다시 저장할 것으로 남기지 않아야 한다", .timeLimit(.minutes(1)))
+    func purgingFavoriteIsDropped() async throws {
+        await base.startPurging(["photo-01"])
+        let editor = PhotoEditor(repository: base)
+
+        editor.setFavorite(true, for: "photo-01")
+        try await waitUntil { !editor.purgingFavoriteIds.isEmpty }
+        #expect(editor.purgingFavoriteIds == ["photo-01"])
+        #expect(editor.unsavedFavorites.isEmpty && editor.failedFavoriteIds.isEmpty && editor.savedEdits.isEmpty)
+
+        editor.dismissPurgingNotice()
+        #expect(editor.purgingFavoriteIds.isEmpty)
     }
 
     @Test("실패한 저장이 끝나기 전에 다시 눌렀을 때, 실패를 알리지 않고 새로 고른 값을 저장해야 한다", .timeLimit(.minutes(1)))

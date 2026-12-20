@@ -32,7 +32,18 @@ struct FolderHomeScreen: View {
             }
             // 저장이 실패하기 전에 사진 정보를 떠났을 수 있어 어느 화면에서든 보이게 한다.
             if !editor.failedFavoriteIds.isEmpty {
-                UnsavedFavoritesNotice(count: editor.failedFavoriteIds.count, retry: editor.retryFavorites)
+                FavoriteNotice(
+                    message: "즐겨찾기 \(editor.failedFavoriteIds.count.photoCountText)을 저장하지 못했어요",
+                    buttonTitle: "다시 저장",
+                    action: editor.retryFavorites
+                )
+            }
+            if !editor.purgingFavoriteIds.isEmpty {
+                FavoriteNotice(
+                    message: "완전히 지우는 중인 사진이라 즐겨찾기를 바꿀 수 없어요",
+                    buttonTitle: "닫기",
+                    action: editor.dismissPurgingNotice
+                )
             }
         }
         .environment(\.returnToDepth) { depth in
@@ -57,10 +68,11 @@ struct FolderHomeScreen: View {
     }
 }
 
-/// 저장하지 못한 즐겨찾기를 알리고 다시 저장하게 한다.
-private struct UnsavedFavoritesNotice: View {
-    let count: Int
-    let retry: () -> Void
+/// 즐겨찾기를 저장하지 못한 이유와 할 수 있는 일.
+private struct FavoriteNotice: View {
+    let message: String
+    let buttonTitle: String
+    let action: () -> Void
 
     var body: some View {
         AdaptiveStack(spacing: 12) {
@@ -68,7 +80,7 @@ private struct UnsavedFavoritesNotice: View {
                 .font(Theme.Fonts.label)
                 .foregroundStyle(Theme.Colors.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("다시 저장", action: retry)
+            Button(buttonTitle, action: action)
                 .buttonStyle(OutlineButtonStyle(height: 36))
         }
         .padding(.horizontal, Theme.Spacing.screenMargin)
@@ -77,8 +89,6 @@ private struct UnsavedFavoritesNotice: View {
         .overlay(alignment: .top) { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
         .onAppear { AccessibilityNotification.Announcement(message).post() }
     }
-
-    private var message: String { "즐겨찾기 \(count.photoCountText)을 저장하지 못했어요" }
 }
 
 private struct FolderHomeContent: View {
