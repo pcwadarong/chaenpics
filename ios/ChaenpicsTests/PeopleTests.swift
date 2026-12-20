@@ -863,7 +863,7 @@ struct PeopleScreenTests {
         try await waitUntil { screen.element("저장")?.isEnabled == true }
         try await screen.tap("저장")
         try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
-        try await screen.find("지민이")
+        try await screen.find("가운데 지민이, 2장")
         try await screen.tap("이름 · 숨기기")
         try await screen.tap("인물 탭에서 숨기기")
         try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
@@ -894,7 +894,7 @@ struct PeopleScreenTests {
         #expect(try await Stored(repository) == before)
         try await screen.tap("2장 합치기")
         try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
-        try await screen.find("9장")
+        try await screen.find("가운데 엄마, 9장")
         try await screen.find("지민 → 엄마 · 합쳤어요")
         try await screen.tap("되돌리기")
         try await screen.find("사진 2장을 엄마에게 합치기 전으로 돌려요. 지민 이름도 다시 생겨요")
@@ -924,7 +924,7 @@ struct PeopleScreenTests {
         #expect(try await base.tags().contains { $0.id == "tag-jimin" })
         try await screen.tap("3장 합치기")
         try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
-        try await screen.find("10장")
+        try await screen.find("가운데 엄마, 10장")
     }
 
     @Test("모르는 얼굴을 숨겼을 때, 그 얼굴만 숨고 다음 얼굴이 나와야 한다", .timeLimit(.minutes(1)))

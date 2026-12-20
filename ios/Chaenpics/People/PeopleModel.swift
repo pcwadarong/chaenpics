@@ -26,7 +26,7 @@ struct PersonCountChangedError: Error {
     let count: Int
 }
 
-/// 인물 탭이 읽는 값과, 이름 붙이기, 합치기, 숨기기.
+/// 인물 탭과 연결 보기가 읽는 값과, 이름 붙이기, 합치기, 숨기기.
 @MainActor @Observable
 final class PeopleModel {
     let loader: Loader<People>
@@ -38,11 +38,14 @@ final class PeopleModel {
         self.editor = editor
         loader = Loader(editor: editor) {
             async let photos = repository.allPhotos()
+            async let folders = repository.folders()
             async let tags = repository.tags()
             async let photoTags = repository.photoTags()
             async let faces = repository.faces()
             async let dismissed = repository.dismissedSuggestions()
-            return try await People(photos: photos, tags: tags, photoTags: photoTags, faces: faces, dismissed: dismissed)
+            return try await People(
+                photos: photos, folders: folders, tags: tags, photoTags: photoTags, faces: faces, dismissed: dismissed
+            )
         }
     }
 

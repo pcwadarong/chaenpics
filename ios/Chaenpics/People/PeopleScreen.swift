@@ -1,8 +1,10 @@
 import SwiftUI
 
 enum PeopleRoute: Hashable {
-    /// 지금은 이 사람의 사진 목록이 열린다. 연결 보기를 만들면 `destination(for:)`에서 그 화면으로 바꾼다.
-    case person(Tag.ID)
+    /// 타일에서 여는 연결 보기. 합친 뒤에 남은 사람을 열 때는 `mergeCount`가 달라서, 같은 사람이어도 새 화면이 된다.
+    case person(Tag.ID, mergeCount: Int = 0)
+    /// 사진 정보의 태그에서 여는 연결 보기.
+    case tag(Tag.ID)
     case photo(Photo.ID, in: [Photo.ID], from: String)
 }
 
@@ -11,6 +13,7 @@ struct PeopleScreen: View {
     let editor: PhotoEditor
 
     @State private var path: [PeopleRoute] = []
+    @State private var mergeCount = 0
     @State private var model: PeopleModel
     @State private var undoneChange: PersonChange?
 
@@ -51,6 +54,7 @@ struct PeopleScreen: View {
         .environment(\.returnToDepth) { depth in
             path.removeLast(max(path.count - depth, 0))
         }
+        .environment(\.openConnections) { path.append(.tag($0)) }
     }
 
     private func summary(of change: PersonChange) -> String {
@@ -72,14 +76,26 @@ struct PeopleScreen: View {
     @ViewBuilder
     private func destination(for route: PeopleRoute) -> some View {
         switch route {
-        case .person(let id):
-            // 합치면 보던 사람이 없어져서 남은 사람으로 바꿔 연다.
-            PersonPhotosScreen(
-                id: id, model: model, repository: repository, open: { path.append($0) }, didMerge: { path = [.person($0)] }
-            )
+        case .person(let id, _):
+            connections(of: id, origin: .people)
+                // 같은 깊이에서 경로만 바뀌면 앞 화면에서 옮겨 둔 가운데가 남는다.
+                .id(route)
+        case .tag(let id): connections(of: id, origin: .photoInfo)
         case .photo(let id, let photoIds, let origin):
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
         }
+    }
+
+    private func connections(of id: Tag.ID, origin: ConnectionsScreen.Origin) -> some View {
+        ConnectionsScreen(
+            tagId: id, origin: origin, model: model, repository: repository,
+            open: { path.append(.photo($0, in: $1, from: $2)) },
+            // 합치면 보던 사람이 없어져서 남은 사람으로 바꿔 연다.
+            didMerge: {
+                mergeCount += 1
+                path = [.person($0, mergeCount: mergeCount)]
+            }
+        )
     }
 }
 

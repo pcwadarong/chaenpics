@@ -36,12 +36,12 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertTrue(sea.appears(within: 5))
         XCTAssertFalse(sea.isSelected)
         sea.tap()
-        XCTAssertTrue(app.buttons["콩이"].isSelected)
-        app.buttons["콩이"].tap()
+        // 시트 뒤의 사진 정보에도 같은 이름의 버튼이 있다.
+        app.buttons.matching(NSPredicate(format: "label == '콩이' AND selected == true")).firstMatch.tap()
         capture("tag-sheet")
         app.buttons["닫기"].tap()
-        assertText("바다")
-        XCTAssertFalse(app.staticTexts["콩이"].exists)
+        XCTAssertTrue(app.buttons["바다"].appears(within: 5))
+        XCTAssertFalse(app.buttons["콩이"].exists)
 
         open("메모 추가")
         let memo = app.textFields["메모"]
