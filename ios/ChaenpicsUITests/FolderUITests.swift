@@ -137,7 +137,7 @@ final class FolderUITests: AppUITestCase {
     }
 
     /// 사진이 없는 빈칸을 쓸어도 스크롤되고, 돌아온 첫 줄을 끌어 고르거나 뺄 수 있어야 한다.
-    /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 삭제했을 때, 고른 사진만 폴더에서 빠지고 한 번에 되돌릴 수 있어야 한다
+    /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 삭제하거나 새 폴더로 옮겼을 때, 고른 사진만 폴더에서 빠지고 한 번에 되돌릴 수 있어야 한다
     func testSelectTrashAndUndo() {
         app.launch()
         openInbox()
@@ -199,6 +199,26 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(stack.appears(within: 5))
         XCTAssertEqual(photoButtons.count, 7)
         XCTAssertTrue(app.buttons["되돌리기"].disappears(within: 5))
+
+        // 새 폴더를 만들어 옮기고 한 번에 되돌린다.
+        open("선택")
+        stack.tap()
+        open("고른 사진 이동")
+        open("간직, 6장")
+        let field = app.textFields["새 폴더 이름"]
+        field.tap()
+        field.typeText("연사")
+        app.buttons["만들기"].tap()
+        XCTAssertTrue(app.buttons["연사, 0장"].appears(within: 5))
+        XCTAssertTrue(app.buttons["연사, 0장"].isSelected)
+        capture("move")
+        open("5장 옮기기")
+        assertText("사진 5장을 연사 폴더로 옮겼어요")
+        XCTAssertTrue(stack.disappears(within: 5))
+        XCTAssertEqual(photoButtons.count, 6)
+        open("되돌리기")
+        open("5장 모두 되돌리기")
+        XCTAssertTrue(stack.appears(within: 5))
     }
 
     /// 글자 크기를 가장 크게 했을 때도, 폴더를 만들고 들어가 사진을 거르고 묶음을 펼칠 수 있어야 한다
