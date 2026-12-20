@@ -402,6 +402,28 @@ struct VisibleSectionsTests {
         #expect(visible.cell(at: CGPoint(x: 10, y: 80), in: [hidden, shown])?.id == "shown")
     }
 
+    @Test("한 날짜에 사진이 많을 때, 여덟 줄씩 나누되 순서와 머리글은 그대로고 위쪽 날짜가 생겨도 보던 높이에 맞춰야 한다")
+    func splitsLongSection() throws {
+        let long = PhotoGridSection(
+            id: "b", header: .init(day: "b", places: ""),
+            cells: try (0..<50).map { .init(photo: try photo.changing(id: "\($0)", [:])) }
+        )
+        #expect(long.blocks.map(\.cells.count) == [24, 24, 2])
+        #expect(long.blocks.flatMap(\.cells) == long.cells)
+        #expect(long.blocks.map(\.header) == [long.header, nil, nil])
+        #expect(Set(long.blocks.map(\.id)).count == 3 && long.blocks[0].id == long.id)
+        #expect(section("a", 8).blocks == [section("a", 8)])
+
+        let before = section("b", 17).blocks
+        layOut(before, scrolledBy: 1_100)
+        // 첫 덩어리는 24 + 124 * 8. 둘째 덩어리의 둘째 줄부터 온전히 보인다.
+        let place = visible.place(from: before, to: section("c", 1).blocks + before)
+        #expect(place?.id == before[1].id)
+        #expect(visible.place(from: before, to: section("b", 16).blocks) == nil)
+        let shown = try #require(place)
+        #expect(abs(shown.anchor.y * (600 - visible.frames[before[1].id]!.height) - (24 + 124 * 8 + 2 - 1_100)) < 0.01)
+    }
+
     private func section(_ id: String, _ rowCount: Int, places: String = "") -> PhotoGridSection {
         PhotoGridSection(
             id: id,
@@ -414,7 +436,7 @@ struct VisibleSectionsTests {
         visible.viewport = .init(gridTop: -offset, height: 600)
         var top: CGFloat = 0
         for section in sections {
-            let height = 24 + CGFloat(section.cells.count / 3) * 124
+            let height = (section.header == nil ? -2 : 24) + CGFloat(section.cells.count / 3) * 124
             visible.frames[section.id] = CGRect(x: 0, y: top, width: 390, height: height)
             top += height + 2
         }

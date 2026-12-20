@@ -474,46 +474,72 @@ struct SelectionScreenTests {
         #expect(editor.batchChanges.map(\.count) == [1])
     }
 
-    @Test("긴 폴더를 내렸다가 맨 위로 돌아왔을 때, 첫 줄을 끌어 고를 수 있고 사진이 없는 곳의 터치는 막지 않아야 한다", .timeLimit(.minutes(1)))
-    func dragAfterScrollingBack() async throws {
+    /// 하루에 `photosPerDay`장씩 든 받은 편지함을 띄운다. 장소 이름은 "0번"부터 놓인 순서다.
+    private func longInbox(
+        count: Int, photosPerDay: Int, favorites: Set<Int> = []
+    ) async throws -> (screen: HostedScreen, area: DragSelectArea.Area, scroll: UIScrollView) {
         var library = library
         let template = try #require(library.photos.first { $0.id == "photo-01" })
-        library.photos = try (0..<60).map { index in
-            try template.changing(id: "day\(index / 3)-\(index % 3)", [
+        library.photos = try (0..<count).map { index in
+            let (day, order) = index.quotientAndRemainder(dividingBy: photosPerDay)
+            return try template.changing(id: "day\(day)-\(order)", [
                 "placeName": "\(index)번",
-                "takenAtOriginal": template.takenAtOriginal.addingTimeInterval(Double(-(index / 3) * 86_400 - index % 3))
+                "favorite": favorites.contains(index),
+                "takenAtOriginal": template.takenAtOriginal.addingTimeInterval(Double(-day * 86_400 - order))
                     .timeIntervalSinceReferenceDate,
             ])
         }
         let repository = MockPhotoRepository(library: library)
         let screen = try folder("folder-inbox", repository, editor: PhotoEditor(repository: repository))
         try await waitUntil { screen.element("선택")?.isEnabled == true }
-        try await screen.tap("선택")
+        try await waitUntil { screen.window.descendant(DragSelectArea.Area.self)?.pan.view != nil }
         let area = try #require(screen.window.descendant(DragSelectArea.Area.self))
-        let scroll = try #require(area.pan.view as? UIScrollView)
-        func glide(to offset: CGFloat) async throws {
-            // 한 번에 옮기면 사이의 날짜가 화면에 나오지 않는다.
-            while abs(scroll.contentOffset.y - offset) > 1 {
-                scroll.contentOffset.y += max(-60, min(60, offset - scroll.contentOffset.y))
-                try await Task.sleep(for: .milliseconds(16))
-            }
-        }
-        func cell(_ index: Int) -> NSObject? {
-            screen.elements.first { $0.accessibilityLabel?.wholeMatch(of: /사진, .* · (\d+)번/)?.1 == "\(index)" }
-        }
-        let top = scroll.contentOffset.y
-        try await glide(to: 2_000)
-        #expect(cell(0) == nil)
-        try await glide(to: top)
-        try await waitUntil { cell(0) != nil && cell(2) != nil }
+        return (screen, area, try #require(area.pan.view as? UIScrollView))
+    }
 
-        let points = try [cell(0), cell(2)].map {
-            let frame = try #require($0).accessibilityFrame
-            return area.convert(CGPoint(x: frame.midX, y: frame.midY), from: nil)
+    private func cell(_ index: Int, on screen: HostedScreen) -> NSObject? {
+        screen.elements.first { $0.accessibilityLabel?.firstMatch(of: /사진, .* · (\d+)번/)?.1 == "\(index)" }
+    }
+
+    private func glide(_ scroll: UIScrollView, to offset: CGFloat) async throws {
+        // 한 번에 옮기면 사이의 날짜가 화면에 나오지 않는다.
+        while abs(scroll.contentOffset.y - offset) > 1 {
+            scroll.contentOffset.y += max(-60, min(60, offset - scroll.contentOffset.y))
+            try await Task.sleep(for: .milliseconds(16))
         }
-        area.changed(points[0], points[1])
+    }
+
+    private func point(of index: Int, on screen: HostedScreen, in area: UIView) throws -> CGPoint {
+        let frame = try #require(cell(index, on: screen)).accessibilityFrame
+        return area.convert(CGPoint(x: frame.midX, y: frame.midY), from: nil)
+    }
+
+    @Test("긴 폴더를 내렸다가 맨 위로 돌아왔을 때, 첫 줄을 끌어 고를 수 있고 사진이 없는 곳의 터치는 막지 않아야 한다", .timeLimit(.minutes(1)))
+    func dragAfterScrollingBack() async throws {
+        let (screen, area, scroll) = try await longInbox(count: 60, photosPerDay: 3)
+        try await screen.tap("선택")
+        let top = scroll.contentOffset.y
+        try await glide(scroll, to: 2_000)
+        #expect(cell(0, on: screen) == nil)
+        try await glide(scroll, to: top)
+        try await waitUntil { cell(0, on: screen) != nil && cell(2, on: screen) != nil }
+
+        let start = try point(of: 0, on: screen, in: area)
+        area.changed(start, try point(of: 2, on: screen, in: area))
         area.ended()
         try await screen.find("3장 선택 · 8.4MB")
-        #expect(area.hitTest(points[0], with: nil) == nil)
+        #expect(area.hitTest(start, with: nil) == nil)
+    }
+
+    /// 화면 밖의 줄을 나중에 만들게 두면, 빠르게 돌아올 때 그 줄이 빈 채로 남을 때가 있었다.
+    @Test("날짜의 마지막 줄만 화면에 남았을 때, 위로 나간 줄의 사진도 모두 만들어져 있어야 한다", .timeLimit(.minutes(1)))
+    func rowsAboveStayBuilt() async throws {
+        let (screen, _, scroll) = try await longInbox(count: 90, photosPerDay: 9)
+        try await waitUntil { cell(8, on: screen) != nil }
+        let lastRowTop = try #require(cell(6, on: screen)).accessibilityFrame.minY
+        try await glide(scroll, to: scroll.contentOffset.y + lastRowTop - scroll.adjustedContentInset.top + 10)
+        try await Task.sleep(for: .milliseconds(200))
+
+        #expect((0..<9).filter { cell($0, on: screen) == nil } == [])
     }
 }

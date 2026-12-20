@@ -32,6 +32,20 @@ struct PhotoGridSection: Identifiable, Hashable {
     let id: String
     var header: Header?
     let cells: [PhotoGridCell]
+
+    /// 한 번에 만드는 덩어리. 사진이 많은 날짜와 머리글 없이 이어지는 목록을 화면 하나쯤의 높이로 나눈다.
+    /// 머리글은 첫 덩어리에만 둔다.
+    var blocks: [PhotoGridSection] {
+        let size = PhotoGrid.blockRowCount * PhotoGrid.columnCount
+        guard cells.count > size else { return [self] }
+        return stride(from: 0, to: cells.count, by: size).map { start in
+            PhotoGridSection(
+                id: start == 0 ? id : "\(id)+\(start)",
+                header: start == 0 ? header : nil,
+                cells: Array(cells[start..<min(start + size, cells.count)])
+            )
+        }
+    }
 }
 
 /// 세 칸짜리 사진 그리드.
@@ -51,20 +65,20 @@ struct PhotoGrid: View {
 
     @State private var visibleSections = VisibleSections()
 
-    private static let columns = Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.photoGrid), count: columnCount)
-
     var body: some View {
         let numbers = selection.wrappedValue?.selected(in: sections.flatMap(\.cells)).numbers
+        let blocks = sections.flatMap(\.blocks)
 
         // 머리글을 LazyVGrid의 Section에 넣으면, 거르거나 펼쳐서 칸 수가 바뀔 때 화면 전체가 위아래로 밀린 채 멈춘다.
         ScrollViewReader { scroll in
             LazyVStack(spacing: Theme.Spacing.photoGrid) {
-                ForEach(sections) { section in
-                    // 날짜 하나를 뷰 하나로 묶는다. 머리글과 칸을 따로 두면 scrollTo가 자리를 세느라 모든 날짜를 만들어 본다.
+                ForEach(blocks) { block in
+                    // 덩어리 하나를 뷰 하나로 묶는다. 머리글과 칸을 따로 두면 scrollTo가 자리를 세느라 모든 날짜를 만들어 본다.
                     VStack(spacing: Theme.Spacing.photoGrid) {
-                        if let header = section.header { headerRow(header) }
-                        LazyVGrid(columns: Self.columns, spacing: Theme.Spacing.photoGrid) {
-                            ForEach(section.cells) { cell in
+                        if let header = block.header { headerRow(header) }
+                        // 여기에 LazyVGrid를 쓰면, 내렸다가 돌아올 때 위쪽 줄을 만들지 않아 빈 채로 남을 때가 있다.
+                        PhotoRows {
+                            ForEach(block.cells) { cell in
                                 PhotoCellView(
                                     cell: cell, repository: repository, actions: actions,
                                     selecting: numbers.map { numbers in
@@ -77,17 +91,17 @@ struct PhotoGrid: View {
                     .onGeometryChange(for: CGRect.self) {
                         $0.frame(in: .named(Self.coordinateSpace))
                     } action: {
-                        visibleSections.frames[section.id] = $0
+                        visibleSections.frames[block.id] = $0
                     }
-                    .onAppear { visibleSections.appeared(section.id) }
-                    .onDisappear { visibleSections.disappeared(section.id) }
+                    .onAppear { visibleSections.appeared(block.id) }
+                    .onDisappear { visibleSections.disappeared(block.id) }
                 }
             }
             .coordinateSpace(.named(Self.coordinateSpace))
             .background {
                 DragSelectArea(isEnabled: numbers != nil) { start, current in
-                    guard let first = visibleSections.cell(at: start, in: sections),
-                          let last = visibleSections.cell(at: current, in: sections)
+                    guard let first = visibleSections.cell(at: start, in: blocks),
+                          let last = visibleSections.cell(at: current, in: blocks)
                     else { return }
                     selection.wrappedValue?.drag(from: first.id, to: last.id, in: sections.flatMap(\.cells))
                 } ended: {
@@ -102,33 +116,35 @@ struct PhotoGrid: View {
             } action: {
                 visibleSections.viewport = $0
             }
-            .onChange(of: Layout(sections: sections, editCount: editCount)) { before, after in
+            .onChange(of: Arrangement(blocks: blocks, editCount: editCount)) { before, after in
                 guard before.editCount != after.editCount,
-                      let place = visibleSections.place(from: before.sections, to: after.sections)
+                      let place = visibleSections.place(from: before.blocks, to: after.blocks)
                 else { return }
                 scroll.scrollTo(place.id, anchor: place.anchor)
             }
         }
     }
 
-    private struct Layout: Equatable {
-        let sections: [PhotoGridSection]
+    private struct Arrangement: Equatable {
+        let blocks: [PhotoGridSection]
         let editCount: Int
 
         /// 줄의 자리를 정하는 값만 본다. 사진까지 비교하면 장 수만큼 오래 걸린다.
-        static func == (left: Layout, right: Layout) -> Bool {
-            left.editCount == right.editCount && left.sections.elementsEqual(right.sections) {
+        static func == (left: Arrangement, right: Arrangement) -> Bool {
+            left.editCount == right.editCount && left.blocks.elementsEqual(right.blocks) {
                 $0.id == $1.id && $0.header == $1.header && $0.cells.count == $1.cells.count
             }
         }
     }
 
     private nonisolated static let coordinateSpace = "photoGrid"
-    static let columnCount = 3
+    nonisolated static let columnCount = 3
+    /// 8줄은 약 1,000pt로 화면 하나보다 조금 높다.
+    nonisolated static let blockRowCount = 8
     /// 시안의 칸. 390pt 폭을 간격 2pt로 셋으로 나눈 너비에 높이 122pt다.
-    fileprivate static let cellAspectRatio: CGFloat = (390 - 2 * 2) / 3 / 122
+    fileprivate nonisolated static let cellAspectRatio: CGFloat = (390 - 2 * 2) / 3 / 122
 
-    static func cellHeight(gridWidth: CGFloat) -> CGFloat {
+    nonisolated static func cellHeight(gridWidth: CGFloat) -> CGFloat {
         let gaps = CGFloat(columnCount - 1) * Theme.Spacing.photoGrid
         return (gridWidth - gaps) / CGFloat(columnCount) / cellAspectRatio
     }
@@ -152,6 +168,31 @@ struct PhotoGrid: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// 칸을 세 열로 놓는다. 줄마다 HStack으로 묶으면 사진 한 장이 빠질 때 다른 줄로 옮겨 간 칸이 썸네일을 다시 읽는다.
+private struct PhotoRows: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions().width
+        let rowCount = (subviews.count + PhotoGrid.columnCount - 1) / PhotoGrid.columnCount
+        let rowStride = PhotoGrid.cellHeight(gridWidth: width) + Theme.Spacing.photoGrid
+        return CGSize(width: width, height: max(0, CGFloat(rowCount) * rowStride - Theme.Spacing.photoGrid))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let height = PhotoGrid.cellHeight(gridWidth: bounds.width)
+        let width = height * PhotoGrid.cellAspectRatio
+        for (index, cell) in subviews.enumerated() {
+            let (row, column) = index.quotientAndRemainder(dividingBy: PhotoGrid.columnCount)
+            cell.place(
+                at: CGPoint(
+                    x: bounds.minX + CGFloat(column) * (width + Theme.Spacing.photoGrid),
+                    y: bounds.minY + CGFloat(row) * (height + Theme.Spacing.photoGrid)
+                ),
+                proposal: ProposedViewSize(width: width, height: height)
+            )
+        }
     }
 }
 
