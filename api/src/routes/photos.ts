@@ -3,6 +3,7 @@ import { z } from "zod";
 import { changePhotos } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
+import { sendFile, type FileName } from "../files.ts";
 import { emptyTrash } from "../jobs/purgeTrash.ts";
 import {
   assertFoldersExist,
@@ -67,6 +68,9 @@ export const photos = new Hono<AppEnv>()
     });
     return c.json({ items: items.map(toTrashedPhoto), next_cursor });
   })
+  .get("/:id/:file{original|thumb_sm|thumb_lg}", async (c) =>
+    sendFile(c.env.DB, c.env.BUCKET, c.req.param("id"), c.req.param("file") as FileName, c.req.raw.headers),
+  )
   /** 휴지통에 있는 사진도 준다. */
   .get("/:id", async (c) => {
     const [row] = await findPhotos(c.env.DB, [c.req.param("id")]);
