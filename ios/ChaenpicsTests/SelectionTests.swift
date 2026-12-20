@@ -426,7 +426,7 @@ struct SelectionScreenTests {
         ))
     }
 
-    @Test("고르는 중일 때, 고른 상태가 VoiceOver에 전달되고 아직 없는 기능은 누를 수 없으며 버튼은 44pt 이상이어야 한다", .timeLimit(.minutes(1)))
+    @Test("고르는 중일 때, 고른 상태가 VoiceOver에 전달되고 버튼은 44pt 이상이어야 한다", .timeLimit(.minutes(1)))
     func selectionState() async throws {
         let repository = MockPhotoRepository(library: library)
         let screen = try folder("folder-jeju-day2", repository, editor: PhotoEditor(repository: repository))
@@ -434,15 +434,16 @@ struct SelectionScreenTests {
         try await screen.find(stack)
         try await screen.tap("선택")
         try await screen.find("0장 선택")
-        let actions = ["고른 사진 이동", "고른 사진 태그", "고른 사진 즐겨찾기", "고른 사진 삭제", "고른 사진 날짜와 시간"]
+        let actions = [
+            "고른 사진 이동", "고른 사진 태그", "고른 사진 즐겨찾기", "고른 사진 내보내기", "고른 사진 삭제", "고른 사진 날짜와 시간",
+        ]
         for label in actions { #expect(screen.element(label)?.isEnabled == false) }
 
         try await screen.tap(stack)
         try await waitUntil { screen.element(stack)?.isSelected == true }
         try await screen.find("5장 선택 · 15.8MB")
         for label in actions { #expect(screen.element(label)?.isEnabled == true) }
-        #expect(screen.element("내보내기")?.isEnabled == false)
-        for label in actions + ["내보내기", "취소"] {
+        for label in actions + ["취소"] {
             let frame = try await screen.find(label).accessibilityFrame
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }

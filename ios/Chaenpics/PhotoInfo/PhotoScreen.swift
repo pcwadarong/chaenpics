@@ -11,6 +11,7 @@ struct PhotoScreen: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.exportPhotos) private var exportPhotos
     @State private var photoId: Photo.ID
     @State private var loader: Loader<PhotoLibrary>
     @State private var thumbnails: LargeThumbnails
@@ -150,6 +151,12 @@ struct PhotoScreen: View {
             if let photo = loader.value?.info(of: photoId)?.photo {
                 let isFavorite = editor.unsavedFavorites[photoId] ?? photo.favorite
 
+                Button { exportPhotos([photo]) } label: {
+                    Text("내보내기")
+                        .minimumScaleFactor(0.5)
+                        .accessibilityLabel("이 사진 내보내기")
+                }
+                .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .body(Theme.Fonts.label)))
                 Button {
                     editor.setFavorite(!isFavorite, for: photoId)
                 } label: {
