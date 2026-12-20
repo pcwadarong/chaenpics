@@ -30,7 +30,11 @@ protocol PhotoRepository: Sendable {
     /// 사진마다 다른 값으로 한 번에 바꾸고, 되돌릴 수 있게 기록한다. 하나라도 없는 사진이면 아무것도 바꾸지 않는다.
     /// 두 장 이상이면 사용자가 확인한 장 수가 실제 장 수와 같아야 하고, 다르면 `confirmationRequired`를 던진다.
     /// 지우는 중인 사진이 섞여 있으면 `photoPurging`을 던진다.
-    func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?) async throws -> PhotoChange
+    /// `changeId`는 보내는 쪽이 정하고, 응답을 받지 못했을 때 다시 보내는 방법은 `editMemo`와 같다.
+    func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> PhotoChange
+    /// 휴지통으로 보낸다. 원본 파일은 그대로 있다. 이미 휴지통에 있는 사진은 건너뛰어 버린 시각을 지킨다.
+    /// 장 수 확인과 `photoPurging`, `changeId`는 `editPhotos`와 같다.
+    func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange
     /// 사람과 반려동물이 아닌 태그를 임시(`temporary`)로 만든다. 종류가 달라도 같은 이름이 있으면 만들지 않고
     /// 그 태그를 담아 `tagNameTaken`을 던진다. 이름은 폴더처럼 맞춰 저장하고 비교한다.
     func createTag(name: String, kind: Tag.Kind) async throws -> Tag
@@ -43,10 +47,22 @@ protocol PhotoRepository: Sendable {
     func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo>
     /// 링크 하나를 더하거나 고치거나 없앤다. 다시 보내는 방법은 `editMemo`와 같다.
     func editLink(_ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink>
-    /// `editPhotos`, `editTags`, `editMemo`, `editLink`로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
+    /// `editPhotos`, `trashPhotos`, `editTags`, `editMemo`, `editLink`로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
     /// `changedLater`를 던진다. `changedLater`, `photoPurging`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
+}
+
+extension PhotoRepository {
+    /// 다시 보낼 일이 없는 변경. 저장하기 전에 지금 값을 다시 읽어 맞춰 보거나, 같은 값을 또 써도 되는 것이다.
+    func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?) async throws -> PhotoChange {
+        try await editPhotos(edits, confirmedCount: confirmedCount, changeId: PhotoChange.newId())
+    }
+}
+
+extension PhotoChange {
+    /// 앱이 정해서 보내는 변경 id. 서버는 소문자로 돌려준다.
+    static func newId() -> ID { UUID().uuidString.lowercased() }
 }
 
 /// 서버가 한 번에 받는 태그 수.

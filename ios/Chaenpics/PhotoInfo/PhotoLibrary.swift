@@ -22,7 +22,7 @@ struct PhotoLibrary: Sendable, PhotoEditable {
     private var memosByPhoto: [Photo.ID: [Memo]]
     private var linksByPhoto: [Photo.ID: [PhotoLink]]
     /// 날짜를 바꿀 때마다 다시 묶지 않게, 롤에 든 사진의 id만 들고 있는다.
-    private let rollsByPhoto: [Photo.ID: (rollNo: String, photoIds: [Photo.ID])]
+    private var rollsByPhoto: [Photo.ID: (rollNo: String, photoIds: [Photo.ID])]
 
     init(
         photos: [Photo], folders: [Folder], tags: [Tag], photoTags: [PhotoTag], memos: [Memo], links: [PhotoLink]
@@ -34,7 +34,11 @@ struct PhotoLibrary: Sendable, PhotoEditable {
         memosByPhoto = Dictionary(grouping: memos.filter { $0.targetKind == .photo }, by: \.targetId)
             .mapValues(\.newestFirst)
         linksByPhoto = Dictionary(grouping: links, by: \.photoId)
-        rollsByPhoto = Dictionary(uniqueKeysWithValues: FilmRoll.grouped(photos).flatMap { roll in
+        rollsByPhoto = Self.rollsByPhoto(photos)
+    }
+
+    private static func rollsByPhoto(_ photos: [Photo]) -> [Photo.ID: (rollNo: String, photoIds: [Photo.ID])] {
+        Dictionary(uniqueKeysWithValues: FilmRoll.grouped(photos).flatMap { roll in
             let photoIds = roll.photos.map(\.id)
             return photoIds.map { ($0, (rollNo: roll.rollNo, photoIds: photoIds)) }
         })
@@ -62,6 +66,12 @@ struct PhotoLibrary: Sendable, PhotoEditable {
         for saved in savedEdits {
             switch saved {
             case .photo(let photoId, let edits): photosById[photoId]?.apply(edits)
+            case .trashed(let photoIds):
+                for photoId in photoIds { photosById[photoId] = nil }
+                rollsByPhoto = Self.rollsByPhoto(Array(photosById.values))
+            case .restored(let photos):
+                for photo in photos { photosById[photo.id] = photo }
+                rollsByPhoto = Self.rollsByPhoto(Array(photosById.values))
             case .tags(let photoId, let choices): tagIdsByPhoto[photoId, default: []].apply(choices)
             case .newTag(let tag): tagsById[tag.id] = tag
             case .memos(let photoId, let memos): memosByPhoto[photoId] = memos.newestFirst

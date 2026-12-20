@@ -19,6 +19,8 @@ actor MockPhotoRepository: PhotoRepository {
     /// 사진 한 장에서 바꾼 값. 사진의 값, 태그, 메모, 링크를 같은 기록에 남겨 같은 방법으로 되돌린다.
     private struct Values: Hashable {
         var photo = PhotoEdits()
+        /// 바꾸지 않으면 nil, 휴지통에서 나왔으면 `.some(nil)`이다.
+        var deletedAt: Date??
         var tags: [Tag.ID: Bool] = [:]
         /// 없는 것은 nil이다.
         var memos: [Memo.ID: Memo?] = [:]
@@ -31,11 +33,17 @@ actor MockPhotoRepository: PhotoRepository {
         var isUndone = false
     }
 
-    /// 메모나 링크를 바꾼 요청. 같은 id로 다시 오면 또 바꾸지 않는다.
+    /// 저장한 요청. 같은 id로 다시 오면 또 바꾸지 않는다.
     private struct FinishedRequest {
-        let edit: AnyHashable
-        let photoId: Photo.ID
-        let didChange: Bool
+        let content: AnyHashable
+        let photoIds: Set<Photo.ID>
+        let changedCount: Int
+    }
+
+    /// 사진의 값을 바꾸거나 휴지통으로 보낸 요청의 내용. 장 수까지 같아야 같은 요청이다.
+    private enum PhotoRequest: Hashable {
+        case edit([Photo.ID: PhotoEdits], confirmedCount: Int?)
+        case trash(Set<Photo.ID>, confirmedCount: Int?)
     }
 
     private var library: MockLibrary
@@ -131,17 +139,63 @@ actor MockPhotoRepository: PhotoRepository {
         library.similarMembers
     }
 
-    func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?) async throws -> PhotoChange {
+    func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> PhotoChange {
+        try await waitForEdit()
+        let request = PhotoRequest.edit(edits, confirmedCount: confirmedCount)
+        let photoIds = Set(edits.keys)
+        if try finishedRequest(changeId, content: request) != nil {
+            return PhotoChange(
+                id: changeId, photos: library.photos.filter { photoIds.contains($0.id) },
+                isUndone: changes[changeId]?.isUndone ?? false
+            )
+        }
+        let after = edits.mapValues { Values(photo: $0) }
+        let before = try currentValues(of: after)
+        try Self.confirm(confirmedCount, targetCount: edits.count)
+        try checkNotPurging(photoIds)
+        record(changeId, before: before, after: after)
+        finishedRequests[changeId] = FinishedRequest(content: request, photoIds: photoIds, changedCount: after.count)
+        return PhotoChange(id: changeId, photos: try write(after))
+    }
+
+    func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
+        guard !photoIds.isEmpty else { throw PhotoRepositoryError.invalidRequest }
+        try await waitForEdit()
+        let request = PhotoRequest.trash(photoIds, confirmedCount: confirmedCount)
+        if let finished = try finishedRequest(changeId, content: request) {
+            return TrashChange(
+                id: finished.changedCount > 0 ? changeId : nil, changedCount: finished.changedCount,
+                photos: library.photos.filter { photoIds.contains($0.id) }, isUndone: changes[changeId]?.isUndone ?? false
+            )
+        }
+        let now = Date.now
+        let requested = Dictionary(uniqueKeysWithValues: photoIds.map { ($0, Values(deletedAt: now)) })
+        let current = try currentValues(of: requested)
+        try Self.confirm(confirmedCount, targetCount: photoIds.count)
+        try checkNotPurging(photoIds)
+        let before = current.filter { $0.value.deletedAt == .some(nil) }
+        let after = requested.filter { before[$0.key] != nil }
+        if !after.isEmpty { record(changeId, before: before, after: after) }
+        finishedRequests[changeId] = FinishedRequest(content: request, photoIds: photoIds, changedCount: after.count)
+        _ = try write(after)
+        return TrashChange(
+            id: after.isEmpty ? nil : changeId, changedCount: after.count,
+            photos: library.photos.filter { photoIds.contains($0.id) }
+        )
+    }
+
+    private func waitForEdit() async throws {
         try await Task.sleep(for: trouble.delay)
         if trouble.failedEditCount > 0 {
             trouble.failedEditCount -= 1
             throw URLError(.notConnectedToInternet)
         }
-        let after = edits.mapValues { Values(photo: $0) }
-        let before = try currentValues(of: after)
-        try Self.confirm(confirmedCount, targetCount: edits.count)
-        try checkNotPurging(edits.keys)
-        return PhotoChange(id: record(before: before, after: after), photos: try write(after))
+    }
+
+    private func finishedRequest(_ changeId: PhotoChange.ID, content: some Hashable & Sendable) throws -> FinishedRequest? {
+        guard let finished = finishedRequests[changeId] else { return nil }
+        guard finished.content == AnyHashable(content) else { throw PhotoRepositoryError.changeIdReused }
+        return finished
     }
 
     func createTag(name: String, kind: Tag.Kind) async throws -> Tag {
@@ -160,11 +214,7 @@ actor MockPhotoRepository: PhotoRepository {
         guard !photoIds.isEmpty, (1...maxTagsPerEdit).contains(choices.count) else {
             throw PhotoRepositoryError.invalidRequest
         }
-        try await Task.sleep(for: trouble.delay)
-        if trouble.failedEditCount > 0 {
-            trouble.failedEditCount -= 1
-            throw URLError(.notConnectedToInternet)
-        }
+        try await waitForEdit()
         let missing = Set(choices.keys).subtracting(library.tags.map(\.id)).sorted()
         if !missing.isEmpty { throw PhotoRepositoryError.tagNotFound(missing) }
         let requested = Dictionary(uniqueKeysWithValues: photoIds.map { ($0, Values(tags: choices)) })
@@ -178,7 +228,8 @@ actor MockPhotoRepository: PhotoRepository {
             return changed.isEmpty ? nil : Values(tags: changed)
         }
         guard !after.isEmpty else { return TagChange(id: nil, changedCount: 0, photoTags: tags(of: photoIds)) }
-        let id = record(before: try currentValues(of: after), after: after)
+        let id = PhotoChange.newId()
+        record(id, before: try currentValues(of: after), after: after)
         _ = try write(after)
         return TagChange(id: id, changedCount: after.count, photoTags: tags(of: photoIds))
     }
@@ -215,16 +266,11 @@ actor MockPhotoRepository: PhotoRepository {
         notFound: (Item.ID) -> PhotoRepositoryError, values: ([Item.ID: Item?]) -> Values,
         make: (Item.ID, Photo.ID, Item.Content) throws -> Item
     ) async throws -> AttachmentChange<Item> {
-        try await Task.sleep(for: trouble.delay)
-        if trouble.failedEditCount > 0 {
-            trouble.failedEditCount -= 1
-            throw URLError(.notConnectedToInternet)
-        }
+        try await waitForEdit()
         let items = { (photoId: Photo.ID) in self.library[keyPath: list].filter { $0.attachedPhotoId == photoId } }
-        if let finished = finishedRequests[changeId] {
-            guard finished.edit == AnyHashable(edit) else { throw PhotoRepositoryError.changeIdReused }
+        if let finished = try finishedRequest(changeId, content: edit) {
             return AttachmentChange(
-                id: finished.didChange ? changeId : nil, items: items(finished.photoId),
+                id: finished.changedCount > 0 ? changeId : nil, items: finished.photoIds.flatMap(items),
                 isUndone: changes[changeId]?.isUndone ?? false
             )
         }
@@ -251,10 +297,10 @@ actor MockPhotoRepository: PhotoRepository {
         try checkNotPurging([photoId])
         let didChange = before != [photoId: after]
         if didChange {
-            changes[changeId] = ChangeRecord(before: before, after: [photoId: after])
+            record(changeId, before: before, after: [photoId: after])
             _ = try write([photoId: after])
         }
-        finishedRequests[changeId] = FinishedRequest(edit: AnyHashable(edit), photoId: photoId, didChange: didChange)
+        finishedRequests[changeId] = FinishedRequest(content: edit, photoIds: [photoId], changedCount: didChange ? 1 : 0)
         return AttachmentChange(id: didChange ? changeId : nil, items: items(photoId))
     }
 
@@ -279,10 +325,8 @@ actor MockPhotoRepository: PhotoRepository {
         )
     }
 
-    private func record(before: [Photo.ID: Values], after: [Photo.ID: Values]) -> PhotoChange.ID {
-        let id = UUID().uuidString.lowercased()
+    private func record(_ id: PhotoChange.ID, before: [Photo.ID: Values], after: [Photo.ID: Values]) {
         changes[id] = ChangeRecord(before: before, after: after)
-        return id
     }
 
     private func tags(of photoIds: Set<Photo.ID>) -> [PhotoTag] {
@@ -307,8 +351,10 @@ actor MockPhotoRepository: PhotoRepository {
     private func currentValues(of edits: [Photo.ID: Values]) throws -> [Photo.ID: Values] {
         try edits.reduce(into: [:]) { values, edit in
             let (photoId, edited) = edit
+            let photo = library.photos[try index(of: photoId)]
             values[photoId] = Values(
-                photo: library.photos[try index(of: photoId)].currentValues(of: edited.photo),
+                photo: photo.currentValues(of: edited.photo),
+                deletedAt: edited.deletedAt.map { _ in photo.deletedAt },
                 tags: Dictionary(uniqueKeysWithValues: edited.tags.keys.map { tagId in
                     (tagId, library.photoTags.contains(PhotoTag(photoId: photoId, tagId: tagId)))
                 }),
@@ -322,12 +368,22 @@ actor MockPhotoRepository: PhotoRepository {
         try edits.map { id, values in
             let index = try index(of: id)
             library.photos[index].apply(values.photo)
+            if let deletedAt = values.deletedAt, deletedAt != library.photos[index].deletedAt {
+                library.photos[index].deletedAt = deletedAt
+                touchFolder(library.photos[index].folderId)
+            }
             library.photoTags.removeAll { $0.photoId == id && values.tags[$0.tagId] != nil }
             Self.write(values.memos, to: &library.memos)
             Self.write(values.links, to: &library.links)
             library.photoTags += values.tags.filter(\.value).map { PhotoTag(photoId: id, tagId: $0.key) }
             return library.photos[index]
         }
+    }
+
+    /// 휴지통에 들어가고 나온 것도 폴더에서 사진이 나가고 들어온 것이다.
+    private func touchFolder(_ id: Folder.ID) {
+        guard let index = library.folders.firstIndex(where: { $0.id == id }) else { return }
+        library.folders[index].updatedAt = .now
     }
 
     private static func current<Item: PhotoAttachment>(_ edited: [Item.ID: Item?], in items: [Item]) -> [Item.ID: Item?] {

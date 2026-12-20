@@ -12,6 +12,13 @@ enum SavedEdit: Sendable {
     case memos(Photo.ID, [Memo])
     /// 이 사진에 딸린 링크 전부. `memos`와 같다.
     case links(Photo.ID, [PhotoLink])
+    case trashed(Set<Photo.ID>)
+    /// 휴지통에서 나온 사진. 화면의 목록에는 없는 사진이라 전체를 담는다.
+    case restored([Photo])
+
+    static func currentFavorite(of photo: Photo) -> SavedEdit {
+        .photo(photo.id, PhotoEdits(favorite: photo.favorite))
+    }
 
     /// 저장소에서 방금 받은 사진의 찍은 시각을 화면에 맞출 때 쓴다.
     static func currentTakenAt(of photo: Photo) -> SavedEdit {
@@ -56,11 +63,14 @@ final class PhotoEditor {
     /// 앱을 다시 켜면 비어 있다.
     private(set) var dateChanges: [DateChange] = []
 
+    /// 고른 사진을 바꾼 순서대로. 마지막 것부터 되돌린다.
+    private(set) var batchChanges: [BatchChange] = []
+
     /// 지운 순서대로.
     private(set) var removedAttachments: [RemovedAttachment] = []
 
     private let repository: any PhotoRepository
-    private var savingFavoriteIds: Set<Photo.ID> = []
+    private var favoriteSaves: [Photo.ID: Task<Void, Never>] = [:]
     private var savingTagPhotoIds: Set<Photo.ID> = []
 
     init(repository: any PhotoRepository) {
@@ -133,10 +143,10 @@ final class PhotoEditor {
         unsavedFavorites[photoId] = isFavorite
         failedFavoriteIds.remove(photoId)
         purgingFavoriteIds.remove(photoId)
-        guard savingFavoriteIds.insert(photoId).inserted else { return }
-        Task {
+        guard favoriteSaves[photoId] == nil else { return }
+        favoriteSaves[photoId] = Task {
             await saveFavorite(of: photoId)
-            savingFavoriteIds.remove(photoId)
+            favoriteSaves[photoId] = nil
         }
     }
 
@@ -165,6 +175,72 @@ final class PhotoEditor {
                 }
             }
         }
+    }
+}
+
+extension PhotoEditor {
+    /// 바꾸기 직전에 다시 읽어, 확인한 사진과 바뀔 사진이 하나라도 다르면 `BatchTargetChangedError`를 던진다.
+    func check(_ confirmed: BatchTarget) async throws {
+        // 사진 화면에서 누른 별이 아직 저장되는 중이면, 나중에 도착해서 고른 값을 덮을 수 있다.
+        if case .favorite = confirmed.action {
+            for photo in confirmed.photos { await favoriteSaves[photo.id]?.value }
+        }
+        let target = confirmed.refreshed(from: try await repository.allPhotos())
+        guard target.photos.count == confirmed.photos.count, target.changingIds == confirmed.changingIds else {
+            // 화면도 예전 값을 들고 있었다는 뜻이라 방금 읽은 값으로 맞춘다.
+            savedEdits.append(.trashed(Set(confirmed.photos.map(\.id)).subtracting(target.photos.map(\.id))))
+            savedEdits += target.photos.map(SavedEdit.currentFavorite)
+            throw BatchTargetChangedError(target: target)
+        }
+    }
+
+    /// 고른 사진을 기록 하나로 바꾼다. `check`를 지난 대상을 넘기고, 응답을 받지 못했으면 같은 `changeId`로 다시 부른다.
+    func apply(_ target: BatchTarget, changeId: PhotoChange.ID) async throws {
+        let photoIds = target.changingIds
+        let saved: (id: PhotoChange.ID?, count: Int, isUndone: Bool)
+        switch target.action {
+        case .favorite(let isOn):
+            let change = try await repository.editPhotos(
+                Dictionary(uniqueKeysWithValues: photoIds.map { ($0, PhotoEdits(favorite: isOn)) }),
+                confirmedCount: photoIds.count, changeId: changeId
+            )
+            savedEdits += change.photos.map(SavedEdit.currentFavorite)
+            forgetFailedFavorites(of: photoIds)
+            saved = (change.id, photoIds.count, change.isUndone)
+        case .trash:
+            let change = try await repository.trashPhotos(photoIds, confirmedCount: photoIds.count, changeId: changeId)
+            savedEdits.append(.trashed(Set(change.photos.filter { $0.deletedAt != nil }.map(\.id))))
+            saved = (change.id, change.changedCount, change.isUndone)
+        }
+        guard let id = saved.id, !saved.isUndone else { return }
+        batchChanges.append(BatchChange(
+            id: id, action: target.action, count: saved.count,
+            fileNames: Dictionary(uniqueKeysWithValues: target.changingPhotos.map { ($0.id, $0.fileName) })
+        ))
+    }
+
+    func undo(_ change: BatchChange) async throws {
+        let photos: [Photo]
+        do {
+            photos = try await repository.undoChange(id: change.id, confirmedCount: change.count).photos
+        } catch PhotoRepositoryError.alreadyUndone {
+            // 되돌린 뒤에 응답만 받지 못한 경우다.
+            photos = try await repository.allPhotos().filter { change.fileNames[$0.id] != nil }
+        }
+        switch change.action {
+        case .favorite: savedEdits += photos.map(SavedEdit.currentFavorite)
+        case .trash: savedEdits.append(.restored(photos.filter { $0.deletedAt == nil }))
+        }
+        batchChanges.removeAll { $0.id == change.id }
+    }
+
+    /// 되돌리기 알림을 닫으면 앞의 것도 함께 잊는다. 하나만 지우면 지난 알림이 다시 나온다.
+    func dismissBatchChanges() { batchChanges = [] }
+
+    /// 전에 저장하지 못한 별을 다시 저장하면, 방금 고른 값이 예전 값으로 돌아간다.
+    private func forgetFailedFavorites(of photoIds: Set<Photo.ID>) {
+        for photoId in failedFavoriteIds.intersection(photoIds) { unsavedFavorites[photoId] = nil }
+        failedFavoriteIds.subtract(photoIds)
     }
 }
 
@@ -312,9 +388,25 @@ extension PhotoEditor {
 extension Array: PhotoEditable where Element == Photo {
     mutating func apply(_ savedEdits: [SavedEdit]) {
         var editsById: [Photo.ID: [PhotoEdits]] = [:]
-        for case .photo(let photoId, let edits) in savedEdits { editsById[photoId, default: []].append(edits) }
-        for index in indices {
-            for edits in editsById[self[index].id] ?? [] { self[index].apply(edits) }
+        func applyEdits() {
+            guard !editsById.isEmpty else { return }
+            for index in indices {
+                for edits in editsById[self[index].id] ?? [] { self[index].apply(edits) }
+            }
+            editsById = [:]
         }
+        for saved in savedEdits {
+            switch saved {
+            case .photo(let photoId, let edits): editsById[photoId, default: []].append(edits)
+            case .trashed(let photoIds): removeAll { photoIds.contains($0.id) }
+            case .restored(let photos):
+                // 앞의 수정은 되돌아온 사진에 이미 들어 있다. 뒤에 쓰면 예전 값으로 덮는다.
+                applyEdits()
+                let knownIds = Set(map(\.id))
+                append(contentsOf: photos.filter { !knownIds.contains($0.id) })
+            case .tags, .newTag, .memos, .links: break
+            }
+        }
+        applyEdits()
     }
 }

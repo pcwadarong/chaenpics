@@ -301,3 +301,68 @@ struct MockPhotoRepositoryTests {
         }
     }
 }
+
+/// 목 저장소의 휴지통이 서버의 `POST /photos/trash`와 같은 약속을 지키는지.
+struct MockTrashTests {
+    private let library: MockLibrary
+    private let repository: MockPhotoRepository
+
+    init() throws {
+        library = try .load()
+        repository = MockPhotoRepository(library: library)
+    }
+
+    @Test("장 수가 다르거나 없는 사진이나 지우는 중인 사진이 섞였을 때, 아무것도 휴지통으로 보내지 않아야 한다")
+    func rejectsWholeRequest() async throws {
+        await #expect(throws: PhotoRepositoryError.confirmationRequired(targetCount: 2)) {
+            try await repository.trashPhotos(["photo-01", "photo-02"], confirmedCount: 1, changeId: "1")
+        }
+        await #expect(throws: PhotoRepositoryError.photoNotFound("photo-none")) {
+            try await repository.trashPhotos(["photo-01", "photo-none"], confirmedCount: 2, changeId: "1")
+        }
+        await repository.startPurging(["photo-02"])
+        await #expect(throws: PhotoRepositoryError.photoPurging(["photo-02"])) {
+            try await repository.trashPhotos(["photo-01", "photo-02"], confirmedCount: 2, changeId: "1")
+        }
+        #expect(try await repository.allPhotos() == library.photos)
+        // 거절된 id는 쓰지 않은 것이라 고쳐서 다시 보낼 수 있다.
+        #expect(try await repository.trashPhotos(["photo-01"], confirmedCount: nil, changeId: "1").changedCount == 1)
+    }
+
+    @Test("이미 휴지통에 있는 사진이 섞였을 때, 그 사진은 버린 시각을 지키고 되돌려도 휴지통에 남아야 한다")
+    func skipsTrashedPhotos() async throws {
+        _ = try await repository.trashPhotos(["photo-01"], confirmedCount: nil, changeId: "1")
+        let trashedAt = try await repository.photo(id: "photo-01").deletedAt
+        let change = try await repository.trashPhotos(["photo-01", "photo-02"], confirmedCount: 2, changeId: "2")
+        #expect(change.id == "2" && change.changedCount == 1)
+        #expect(try await repository.photo(id: "photo-01").deletedAt == trashedAt)
+
+        _ = try await repository.undoChange(id: "2", confirmedCount: 1)
+        #expect(try await repository.photo(id: "photo-01").deletedAt == trashedAt)
+        #expect(try await repository.photo(id: "photo-02").deletedAt == nil)
+        #expect(try await repository.trashPhotos(["photo-01"], confirmedCount: nil, changeId: "3").id == nil)
+    }
+
+    @Test("되돌린 요청이 같은 id로 다시 왔을 때, 또 버리지 않고 내용이 다르면 거절해야 한다")
+    func replaysRequest() async throws {
+        _ = try await repository.trashPhotos(["photo-01", "photo-02"], confirmedCount: 2, changeId: "1")
+        _ = try await repository.undoChange(id: "1", confirmedCount: 2)
+        let replayed = try await repository.trashPhotos(["photo-01", "photo-02"], confirmedCount: 2, changeId: "1")
+        #expect(replayed.isUndone && replayed.photos.allSatisfy { $0.deletedAt == nil })
+        #expect(try await repository.allPhotos() == library.photos)
+        await #expect(throws: PhotoRepositoryError.changeIdReused) {
+            try await repository.trashPhotos(["photo-03"], confirmedCount: nil, changeId: "1")
+        }
+        await #expect(throws: PhotoRepositoryError.changeIdReused) {
+            try await repository.editPhotos(["photo-01": PhotoEdits(favorite: true)], confirmedCount: nil, changeId: "1")
+        }
+    }
+
+    @Test("휴지통에 넣고 꺼냈을 때, 사진이 나가고 들어온 폴더의 수정 시각만 바뀌어야 한다")
+    func touchesFolder() async throws {
+        let before = library.folders
+        _ = try await repository.trashPhotos(["photo-01"], confirmedCount: nil, changeId: "1")
+        let after = try await repository.folders()
+        #expect(zip(before, after).filter { $0.updatedAt != $1.updatedAt }.map(\.0.id) == ["folder-inbox"])
+    }
+}

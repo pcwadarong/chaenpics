@@ -102,8 +102,13 @@ struct ScriptedRepository: PhotoRepository {
     func links() async throws -> [PhotoLink] { try await base.links() }
     func similarGroups() async throws -> [SimilarGroup] { try await base.similarGroups() }
     func similarMembers() async throws -> [SimilarMember] { try await base.similarMembers() }
-    func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?) async throws -> PhotoChange {
-        try await edit { try await base.editPhotos(edits, confirmedCount: confirmedCount) }
+    func editPhotos(
+        _ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> PhotoChange {
+        try await edit { try await base.editPhotos(edits, confirmedCount: confirmedCount, changeId: changeId) }
+    }
+    func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
+        try await edit { try await base.trashPhotos(photoIds, confirmedCount: confirmedCount, changeId: changeId) }
     }
     func createTag(name: String, kind: Chaenpics.Tag.Kind) async throws -> Chaenpics.Tag {
         try await edit { try await base.createTag(name: name, kind: kind) }
