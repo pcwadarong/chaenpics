@@ -82,11 +82,13 @@ extension Photo {
         return moved == takenAtOriginal ? .clear : .set(moved)
     }
 
+    /// `day`로 옮기면 보이는 날짜가 달라지는지.
+    func changesDay(to day: Date) -> Bool { takenAtMoved(to: day) != takenAtMoved(to: localClock) }
+
     /// 찍은 곳 기준의 날짜. "2026-10-02" 형식이라 날짜 메모의 `targetId`와 바로 비교된다.
     /// 기기 시간대로 계산하면 다른 나라에서 열었을 때 찍은 날이 바뀐다.
     func localDay(of date: Date) -> String {
-        date.addingTimeInterval(TimeInterval(tzOffset * 60))
-            .formatted(Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day())
+        date.addingTimeInterval(TimeInterval(tzOffset * 60)).gmtDay
     }
 
     /// "2026.10.02 · 애월"처럼 사진 옆에 붙는 글. 장소 이름이 없으면 날짜만 나온다.

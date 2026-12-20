@@ -61,6 +61,7 @@
 | `SheetScaffold` | 시트의 제목, 닫기 버튼, 위 테두리 |
 | `OutlineButtonStyle`, `outlined()` | 버튼, 카드와 입력창의 외곽선. 새로 만드는 버튼은 `.dashed`로 점선을 쓴다 |
 | `OutlineTextField` | 입력창 |
+| `ErrorText` | 시트에서 저장하지 못한 이유. 나타날 때 VoiceOver가 읽는다 |
 | `centeredMetaFont()` | 버튼 안이나 다른 글자 옆의 Orbit. 그냥 쓰면 글자가 가운데보다 낮다 |
 | `countText`, `photoCountText`, `byteText` | 쉼표가 들어간 개수, 장 수, 소수 한 자리 용량 |
 | `clockText`, `DayText` | 동영상 길이, 요일이 붙은 날짜 |
