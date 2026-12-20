@@ -210,8 +210,9 @@ struct PhotoExporter: Sendable {
         case .original:
             // 내용의 형식이 바뀌지 않았으면 "HEIC" 같은 대문자까지 그대로 둔다.
             let name = photo.fileName as NSString
-            return name.pathExtension.lowercased() == copy.pathExtension
-                ? photo.fileName : "\(name.deletingPathExtension).\(copy.pathExtension)"
+            let fileExtension = name.pathExtension.lowercased() == copy.pathExtension ? name.pathExtension : copy.pathExtension
+            // " .jpg"처럼 쓸 이름이 없으면, 이름을 다듬다가 확장자의 점까지 떼어 낸다. 그래서 확장자를 빼고 다듬는다.
+            return "\(ExportNames.safeName(name.deletingPathExtension)).\(fileExtension)"
         }
     }
 

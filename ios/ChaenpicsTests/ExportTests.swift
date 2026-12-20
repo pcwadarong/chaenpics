@@ -589,10 +589,12 @@ struct ExportTests {
         let data = imageData(.jpeg)
         var settings = original
         settings.naming = .original
-        let names = ["IMG_1.JPG", "img_1.jpg", "../../evil.jpg", "img_1_2.jpg"]
+        let names = ["IMG_1.JPG", "img_1.jpg", "../../evil.jpg", "img_1_2.jpg", " .jpg", ".jpg", Self.longCharacter + ".jpg"]
         let photos = names.enumerated().map { Photo.exported("\($0)", data: data, fileName: $1) }
         let result = try await export(photos, Dictionary(uniqueKeysWithValues: photos.map { ($0.id, data) }), settings)
-        #expect(result.exported.map(\.path) == ["IMG_1.JPG", "img_1_2.jpg", "_.._evil.jpg", "img_1_2_2.jpg"])
+        #expect(result.exported.map(\.path) == [
+            "IMG_1.JPG", "img_1_2.jpg", "_.._evil.jpg", "img_1_2_2.jpg", "이름 없음.jpg", "jpg.jpg", "이름 없음_2.jpg",
+        ])
         #expect(try result.files.allSatisfy { try Data(contentsOf: $0) == data })
 
         settings.quality = .compressed(maxEdge: 160)
@@ -612,6 +614,22 @@ struct ExportTests {
     func longNames() {
         let name = ExportNames.safeName(String(repeating: "가", count: 100) + ".jpg")
         #expect(name.utf8.count <= 240 && name.hasSuffix("가.jpg"))
+        // 잘린 끝에 점이 드러난다.
+        #expect(ExportNames.safeName(String(repeating: "a", count: 239) + ".가나다라마바사") == String(repeating: "a", count: 239))
+    }
+
+    /// 기호를 200개 붙여 401바이트가 된 한 글자.
+    private static let longCharacter = "e" + String(repeating: "\u{0301}\u{0323}", count: 100)
+
+    @Test("한 글자가 240바이트를 넘는 폴더 이름일 때, 폴더 단계가 사라져 다른 사진을 덮지 않아야 한다")
+    func longCharacterFolder() async throws {
+        #expect(Self.longCharacter.count == 1 && ExportNames.safeName(Self.longCharacter) == "이름 없음")
+        let files = ["1": Data("1".utf8), "2": Data("2".utf8)]
+        let result = try await export(
+            [.exported("1", data: files["1"]!, folderId: "trip"), .exported("2", data: files["2"]!, folderId: "long")], files,
+            ExportSettings(quality: .original), folders: [Self.folder("trip", "여행"), Self.folder("long", Self.longCharacter, in: "trip")]
+        )
+        #expect(result.exported.map(\.path) == ["여행/20261002_1437.jpg", "여행/이름 없음/20261002_1437.jpg"])
     }
 
     // MARK: 시각과 용량

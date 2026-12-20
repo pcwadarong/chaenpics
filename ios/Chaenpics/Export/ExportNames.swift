@@ -49,8 +49,10 @@ struct ExportNames {
         let start = replaced.drop { $0 == "." || $0.isWhitespace }
         let end = start.lastIndex { $0 != "." && !$0.isWhitespace }
         let trimmed = end.map { String(start[...$0]) } ?? ""
-        return trimmed.isEmpty ? "이름 없음" : shortened(trimmed)
+        return trimmed.isEmpty ? unnamed : shortened(trimmed)
     }
+
+    private static let unnamed = "이름 없음"
 
     /// 파일 시스템이 받는 255바이트에서 겹칠 때 붙일 번호 몫을 남긴다. 한글 100자 폴더 이름은 300바이트다.
     private static func shortened(_ name: String) -> String {
@@ -59,8 +61,12 @@ struct ExportNames {
         // 긴 글이 점으로 이어진 것은 확장자가 아니다.
         let fileExtension = name.lastIndex(of: ".").map { name[$0...] }.flatMap { $0.utf8.count <= 16 ? $0 : nil } ?? ""
         var stem = name.dropLast(fileExtension.count)
-        while stem.utf8.count + fileExtension.utf8.count > maxBytes { stem.removeLast() }
-        return String(stem + fileExtension)
+        // 잘린 끝에 점이나 공백이 드러나면 그것도 뗀다.
+        while let last = stem.last, stem.utf8.count + fileExtension.utf8.count > maxBytes || last == "." || last.isWhitespace {
+            stem.removeLast()
+        }
+        // 한 글자에 기호를 수백 개 붙이면 그 글자만으로 넘친다. 빈 이름은 폴더 단계를 없애고 확장자만 있는 숨긴 파일을 만든다.
+        return (stem.isEmpty ? unnamed : String(stem)) + fileExtension
     }
 
     private static func join(_ directory: String, _ name: String) -> String {
