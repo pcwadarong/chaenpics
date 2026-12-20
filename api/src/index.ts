@@ -2,8 +2,9 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { undoChange } from "./changes.ts";
-import type { AppEnv } from "./env.ts";
+import type { AppEnv, Env } from "./env.ts";
 import { ApiError } from "./errors.ts";
+import { purgeTrash } from "./jobs/purgeTrash.ts";
 import { folders } from "./routes/folders.ts";
 import { photos } from "./routes/photos.ts";
 import { uploads } from "./routes/uploads.ts";
@@ -41,4 +42,11 @@ app.onError((error, c) => {
   return c.json({ error: "internal" }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  /** 예약 실행. 실제로 켜는 설정(`triggers.crons`)은 배포할 때 넣는다(#18). */
+  async scheduled(_: ScheduledController, env: Env) {
+    const { purged_photo_ids, failed } = await purgeTrash(env);
+    console.log(`휴지통 비우기: ${purged_photo_ids.length}장 지움, ${failed.length}장 남음`);
+  },
+};
