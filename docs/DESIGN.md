@@ -32,8 +32,9 @@
 | 탭 제목 (영문 소문자 한 단어: folders, cleanup, people) | 느좋체 Bold | 68pt, 자간 -1% |
 | 화면·폴더 제목 (한글) | 느좋체 Bold | 32pt, 자간 0 |
 | 시트 제목 | 시스템 글꼴 Bold | 20pt |
+| 사진 정보의 "정보" 제목 | 시스템 글꼴 Bold | 17pt |
 | 본문, 버튼 | 시스템 글꼴 (한글은 Apple SD Gothic Neo) | 12–15pt |
-| 메타 값 (날짜, 장 수, 용량, EXIF, 필름 정보) | Orbit | 10–13pt |
+| 메타 값 (날짜, 장 수, 용량, EXIF, 필름 정보) | Orbit | 10–13pt, 사진 정보의 찍은 날만 18pt |
 
 본문은 `Font.system`을 쓴다. 한글은 Apple SD Gothic Neo, 영문과 숫자는 SF Pro로 나온다. 아이폰에 이미 있어 번들하지 않는다.
 [느좋체](https://bydisset.com/fonts/neujot) Bold와 Orbit은 라이선스 파일(둘 다 SIL OFL 1.1)과 함께 번들로 넣는다.
@@ -58,14 +59,17 @@
 | `TabHeader` | 탭 첫 화면의 앱 이름, 큰 제목, 오른쪽 위 버튼 |
 | `SubScreen` | 안으로 들어간 화면의 돌아가는 경로, 제목, 장 수, 오른쪽 위 버튼 |
 | `SheetScaffold` | 시트의 제목, 닫기 버튼, 위 테두리 |
-| `OutlineButtonStyle`, `outlined()` | 버튼, 카드와 입력창의 외곽선 |
+| `OutlineButtonStyle`, `outlined()` | 버튼, 카드와 입력창의 외곽선. 새로 만드는 버튼은 `.dashed`로 점선을 쓴다 |
 | `OutlineTextField` | 입력창 |
 | `centeredMetaFont()` | 버튼 안이나 다른 글자 옆의 Orbit. 그냥 쓰면 글자가 가운데보다 낮다 |
 | `countText`, `photoCountText`, `byteText` | 쉼표가 들어간 개수, 장 수, 소수 한 자리 용량 |
 | `clockText`, `DayText` | 동영상 길이, 요일이 붙은 날짜 |
 | `FilterChip` | 사진을 거르는 칩 |
-| `PhotoGrid`, `ThumbnailView` | 날짜와 장소로 나눈 사진 그리드와 칸 표시, 썸네일 |
-| `Loader`, `LoadableView` | 저장소 읽기, 불러오는 중, 실패와 다시 시도 |
+| `PhotoGrid`, `ThumbnailView` | 날짜와 장소로 나눈 사진 그리드와 칸 표시, 썸네일. 사진을 바꿔 줄 수가 달라져도 보던 자리를 지킨다 |
+| `MetaBadge` | 사진 위의 동영상 길이와 묶음 장 수 |
+| `FlowLayout` | 폭이 모자라면 다음 줄로 넘어가는 칩 |
+| `Pager` | 한 화면씩 좌우로 넘기는 사진 |
+| `Loader`, `LoadableView` | 저장소 읽기, 불러오는 중, 실패와 다시 시도. `PhotoEditor`를 넘기면 다른 화면에서 저장한 수정도 반영한다 |
 | `AdaptiveStack` | 큰 글자에서 세로로 바뀌는 가로 줄 |
 
 ## 시안
