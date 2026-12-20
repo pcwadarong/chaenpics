@@ -19,8 +19,8 @@ struct PhotoLibrary: Sendable, PhotoEditable {
     private let foldersById: [Folder.ID: Folder]
     private var tagsById: [Tag.ID: Tag]
     private var tagIdsByPhoto: [Photo.ID: Set<Tag.ID>]
-    private let memosByPhoto: [Photo.ID: [Memo]]
-    private let linksByPhoto: [Photo.ID: [PhotoLink]]
+    private var memosByPhoto: [Photo.ID: [Memo]]
+    private var linksByPhoto: [Photo.ID: [PhotoLink]]
     /// 날짜를 바꿀 때마다 다시 묶지 않게, 롤에 든 사진의 id만 들고 있는다.
     private let rollsByPhoto: [Photo.ID: (rollNo: String, photoIds: [Photo.ID])]
 
@@ -32,7 +32,7 @@ struct PhotoLibrary: Sendable, PhotoEditable {
         tagsById = Dictionary(uniqueKeysWithValues: tags.map { ($0.id, $0) })
         tagIdsByPhoto = Dictionary(grouping: photoTags, by: \.photoId).mapValues { Set($0.map(\.tagId)) }
         memosByPhoto = Dictionary(grouping: memos.filter { $0.targetKind == .photo }, by: \.targetId)
-            .mapValues { $0.sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) } }
+            .mapValues(\.newestFirst)
         linksByPhoto = Dictionary(grouping: links, by: \.photoId)
         rollsByPhoto = Dictionary(uniqueKeysWithValues: FilmRoll.grouped(photos).flatMap { roll in
             let photoIds = roll.photos.map(\.id)
@@ -64,6 +64,8 @@ struct PhotoLibrary: Sendable, PhotoEditable {
             case .photo(let photoId, let edits): photosById[photoId]?.apply(edits)
             case .tags(let photoId, let choices): tagIdsByPhoto[photoId, default: []].apply(choices)
             case .newTag(let tag): tagsById[tag.id] = tag
+            case .memos(let photoId, let memos): memosByPhoto[photoId] = memos.newestFirst
+            case .links(let photoId, let links): linksByPhoto[photoId] = links
             }
         }
     }

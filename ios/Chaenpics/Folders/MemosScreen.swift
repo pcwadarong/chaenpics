@@ -12,7 +12,7 @@ struct MemosScreen: View {
         _loader = State(initialValue: Loader(editor: editor) {
             async let photos = repository.allPhotos()
             async let memos = repository.memos()
-            return try await PhotoMemos(list: PhotoMemo.newestFirst(photos: photos, memos: memos))
+            return try await PhotoMemos(photos: photos, memos: memos)
         })
     }
 
@@ -64,7 +64,16 @@ struct MemosScreen: View {
 }
 
 struct PhotoMemos: Sendable, PhotoEditable {
+    /// 지운 메모를 되돌리면 목록에서 빠졌던 사진이 다시 들어와서 모든 사진을 들고 있는다.
+    private var photos: [Photo]
+    private var memos: [Memo]
     private(set) var list: [PhotoMemo]
+
+    init(photos: [Photo], memos: [Memo]) {
+        self.photos = photos
+        self.memos = memos
+        list = PhotoMemo.newestFirst(photos: photos, memos: memos)
+    }
 
     /// 보이는 순서. 메모가 여러 개인 사진은 처음 나온 자리에 한 번만 있다.
     var photoIds: [Photo.ID] {
@@ -73,14 +82,14 @@ struct PhotoMemos: Sendable, PhotoEditable {
     }
 
     mutating func apply(_ savedEdits: [SavedEdit]) {
-        for index in list.indices {
-            for case .photo(list[index].photo.id, let edits) in savedEdits { list[index].photo.apply(edits) }
-        }
+        photos.apply(savedEdits)
+        memos.apply(savedEdits)
+        list = PhotoMemo.newestFirst(photos: photos, memos: memos)
     }
 }
 
 struct PhotoMemo: Identifiable, Sendable {
-    var photo: Photo
+    let photo: Photo
     let memo: Memo
 
     var id: Memo.ID { memo.id }
@@ -88,9 +97,8 @@ struct PhotoMemo: Identifiable, Sendable {
     /// 사진에 남긴 메모. 날짜에 남긴 메모는 날짜별 보기에서 읽는다. 최근에 쓴 순서다.
     static func newestFirst(photos: [Photo], memos: [Memo]) -> [PhotoMemo] {
         let photosById = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
-        return memos
-            .filter { $0.targetKind == .photo }
-            .compactMap { memo in photosById[memo.targetId].map { PhotoMemo(photo: $0, memo: memo) } }
-            .sorted { ($0.memo.updatedAt, $0.id) > ($1.memo.updatedAt, $1.id) }
+        return memos.newestFirst.compactMap { memo in
+            memo.attachedPhotoId.flatMap { photosById[$0] }.map { PhotoMemo(photo: $0, memo: memo) }
+        }
     }
 }

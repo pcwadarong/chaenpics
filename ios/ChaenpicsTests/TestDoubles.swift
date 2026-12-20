@@ -55,12 +55,16 @@ struct ScriptedRepository: PhotoRepository {
     let editCalls = Counter()
     private let step: @Sendable (_ read: Int) -> Step
     private let editStep: @Sendable (_ edit: Int) -> Step
+    let undoCalls = Counter()
+    private let undoStep: @Sendable (_ undo: Int) -> Step
 
     init(
         base: MockPhotoRepository,
         step: @escaping @Sendable (_ read: Int) -> Step = { _ in .normal },
-        editStep: @escaping @Sendable (_ edit: Int) -> Step = { _ in .normal }
+        editStep: @escaping @Sendable (_ edit: Int) -> Step = { _ in .normal },
+        undoStep: @escaping @Sendable (_ undo: Int) -> Step = { _ in .normal }
     ) {
+        self.undoStep = undoStep
         self.base = base
         self.editStep = editStep
         self.step = step
@@ -109,8 +113,17 @@ struct ScriptedRepository: PhotoRepository {
     ) async throws -> TagChange {
         try await edit { try await base.editTags(choices, of: photoIds, confirmedCount: confirmedCount) }
     }
+    func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> {
+        try await self.edit { try await base.editMemo(edit, changeId: changeId) }
+    }
+    func editLink(_ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink> {
+        try await self.edit { try await base.editLink(edit, changeId: changeId) }
+    }
     private func edit<Change>(_ change: () async throws -> Change) async throws -> Change {
-        switch editStep(await editCalls.next()) {
+        try await run(editStep(await editCalls.next()), change)
+    }
+    private func run<Change>(_ step: Step, _ change: () async throws -> Change) async throws -> Change {
+        switch step {
         case .normal: break
         case .wait: _ = await editGate.enter()
         case .fail: throw URLError(.notConnectedToInternet)
@@ -124,7 +137,7 @@ struct ScriptedRepository: PhotoRepository {
         return try await change()
     }
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
-        try await base.undoChange(id: id, confirmedCount: confirmedCount)
+        try await run(undoStep(await undoCalls.next())) { try await base.undoChange(id: id, confirmedCount: confirmedCount) }
     }
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage {
         try await base.thumbnail(for: photoId, size: size)

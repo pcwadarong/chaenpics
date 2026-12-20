@@ -6,8 +6,8 @@ struct MockLibrary: Sendable, Decodable {
     var photos: [Photo]
     var tags: [Tag]
     var photoTags: [PhotoTag]
-    let memos: [Memo]
-    let links: [PhotoLink]
+    var memos: [Memo]
+    var links: [PhotoLink]
     let similarGroups: [SimilarGroup]
     let similarMembers: [SimilarMember]
 
