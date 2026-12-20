@@ -70,6 +70,7 @@
 | `OutlineButtonStyle`, `outlined()` | 버튼, 카드와 입력창의 외곽선. 새로 만드는 버튼은 `.dashed`로 점선을, 시트의 삭제 버튼은 `.destructive`, ink 바탕 위의 버튼은 `.onInk`와 `.accentOnInk`를 쓴다 |
 | `ConfirmedSave` | 장 수를 확인받고 저장하는 순서. 저장하는 동안과 저장한 뒤에 다시 눌러도 한 번만 저장한다 |
 | `BatchBar`, `batchBar(_:saved:)` | 바꿀 값을 고르는 시트의 맨 아래. 무엇이 몇 장 바뀌는지와 저장 버튼을 보여주고, 사진이 달라졌으면 다시 확인받는다. 옮기기, 태그, 날짜 시트가 같이 쓴다. 파일은 `ios/Chaenpics/Selection/`에 있다 |
+| `PhotoSelectionArea` | 사진을 고르는 화면의 틀. 선택 바와 거기서 여는 시트를 맡는다. 폴더 안이 쓴다. 파일은 `ios/Chaenpics/Selection/`에 있다 |
 | `TagGroups`, `TagSection`, `TagChips` | 종류별로 나눈 태그 칩 |
 | `TimeShiftPicker`, `TimeShiftPreview` | 밀 방향과 시간, 사진 한 장이 몇 시에서 몇 시로 바뀌는지. 파일은 `ios/Chaenpics/PhotoInfo/`에 있다 |
 | `UndoSheet` | 한꺼번에 바꾼 것을 장 수를 확인받고 되돌리는 시트. 되돌리지 못하면 막은 사진의 파일 이름을 알린다 |

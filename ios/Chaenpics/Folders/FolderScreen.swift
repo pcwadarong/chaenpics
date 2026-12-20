@@ -15,11 +15,6 @@ struct FolderScreen: View {
     @State private var isCreatingFolder = false
     /// 고르는 중이 아니면 nil이다.
     @State private var selection: PhotoSelection?
-    @State private var batchForm: BatchForm?
-    @State private var moveForm: MoveForm?
-    @State private var tagForm: BatchTagForm?
-    @State private var dateForm: BatchDateForm?
-    @State private var isSavingOnePhoto = false
 
     init(
         folder: Folder,
@@ -41,56 +36,20 @@ struct FolderScreen: View {
         let current = model.loader.value?.folder ?? folder
         let filter = filter.limited(to: model.loader.value?.tags ?? [])
         let grid = model.loader.value?.grid(filter: filter, expandedStackIds: expandedStackIds)
-        let selected = selection?.selected(in: grid?.cells ?? [])
 
-        VStack(spacing: 0) {
+        PhotoSelectionArea(
+            selection: $selection, cells: grid?.cells ?? [], destinations: model, editor: editor,
+            tagForm: { photos in
+                model.loader.value.map {
+                    BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: editor)
+                }
+            },
+            reload: model.loader.load
+        ) {
             screen(current, grid: grid, filter: filter)
-            if let selected {
-                SelectionBar(
-                    selected: selected, isDisabled: isSavingOnePhoto, start: start,
-                    move: { moveForm = MoveForm(photos: $0, model: model, editor: editor) },
-                    changeTags: { photos in
-                        tagForm = model.loader.value.map {
-                            BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: editor)
-                        }
-                    },
-                    changeDates: { dateForm = BatchDateForm(photos: $0, editor: editor) }
-                )
-            }
         }
         .sheet(isPresented: $isCreatingFolder) {
             NewFolderSheet { try await model.createSubfolder(name: $0) }
-        }
-        .sheet(item: $batchForm) { form in
-            BatchSheet(form: form) { selection = nil }
-                .onDisappear { if form.isUncertain { Task { await model.loader.load() } } }
-        }
-        .sheet(item: $moveForm) { form in
-            MoveSheet(form: form) { selection = nil }
-                .onDisappear { if form.isUncertain { Task { await model.loader.load() } } }
-        }
-        .sheet(item: $tagForm) { form in
-            BatchTagSheet(form: form) { selection = nil }
-                .onDisappear { if form.picker.isUncertain { Task { await model.loader.load() } } }
-        }
-        .sheet(item: $dateForm) { form in
-            BatchDateSheet(form: form) { selection = nil }
-                .onDisappear { if form.picker.isUncertain { Task { await model.loader.load() } } }
-        }
-        .selectsPhotos($selection, selected: selected, in: grid?.cells ?? [])
-    }
-
-    /// 한 장의 즐겨찾기는 확인할 장 수가 없어 바로 저장하고, 저장하지 못했을 때만 시트로 알린다.
-    private func start(_ target: BatchTarget) {
-        let form = BatchForm(target: target, editor: editor)
-        guard case .favorite = target.action, target.photos.count == 1 else {
-            batchForm = form
-            return
-        }
-        isSavingOnePhoto = true
-        Task {
-            if await form.save() { selection = nil } else { batchForm = form }
-            isSavingOnePhoto = false
         }
     }
 
