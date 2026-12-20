@@ -1,4 +1,4 @@
-/// 폴더 안 화면이 읽는 값과 하위 폴더 만들기.
+/// 폴더 안 화면이 읽는 값과 폴더 만들기.
 @MainActor
 struct FolderDetailModel {
     let loader: Loader<FolderDetail>
@@ -12,7 +12,12 @@ struct FolderDetailModel {
     }
 
     func createSubfolder(name: String) async throws {
-        try await loader.createFolder(name: name, parentId: folderId, in: repository) { $0.addSubfolder($1) }
+        _ = try await createFolder(name: name, parentId: folderId)
+    }
+
+    /// 사진을 옮길 폴더는 이 폴더 밖에도 만든다.
+    func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder {
+        try await loader.createFolder(name: name, parentId: parentId, in: repository) { $0.addFolder($1) }
     }
 
     /// 사진이 많아도 화면이 멈추지 않게 메인 스레드 밖에서 계산한다.
