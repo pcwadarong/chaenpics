@@ -108,14 +108,14 @@ struct RollDateEditTests {
             #expect(loader.value?.info(of: new.id)?.photo == new)
         }
 
-        let change = try #require(editor.lastRollDateChange(of: "photo-54"))
-        #expect(change.dayText == "2026.10.05")
-        #expect(editor.lastRollDateChange(of: "photo-59") == nil)
+        let change = try #require(editor.lastDateChange(of: "photo-54"))
+        #expect(change.action == .day("2026.10.05"))
+        #expect(editor.lastDateChange(of: "photo-59") == nil)
         try await editor.undo(change)
         loader.applySavedEdits()
         #expect(try await base.allPhotos() == before)
         for old in before { #expect(loader.value?.info(of: old.id)?.photo == old) }
-        #expect(editor.rollDateChanges.isEmpty)
+        #expect(editor.dateChanges.isEmpty)
     }
 
     @Test("하루에 스캔한 롤을 옮겼을 때, 찍은 순서가 그대로여야 한다")
@@ -149,7 +149,7 @@ struct RollDateEditTests {
             try await editor.moveRoll(of: "photo-41", to: try gmtDay("2026-10-05"), confirmed: roll)
         }
         #expect(try await base.allPhotos() == before)
-        #expect(editor.savedEdits.isEmpty && editor.rollDateChanges.isEmpty)
+        #expect(editor.savedEdits.isEmpty && editor.dateChanges.isEmpty)
     }
 
     @Test("바꾼 뒤 한 장의 날짜를 또 바꿨을 때, 하나도 되돌리지 않고 그 사진을 알리며 되돌릴 기록은 남아야 한다")
@@ -158,11 +158,11 @@ struct RollDateEditTests {
         try await editor.moveRoll(of: "photo-40", to: try gmtDay("2026-10-05"), confirmed: roll)
         try await editor.save(PhotoEdits(takenAtOverride: .clear), for: "photo-42")
         let before = try await base.allPhotos()
-        let change = try #require(editor.lastRollDateChange(of: "photo-40"))
+        let change = try #require(editor.lastDateChange(of: "photo-40"))
 
         await #expect(throws: PhotoRepositoryError.changedLater(["photo-42"])) { try await editor.undo(change) }
         #expect(try await base.allPhotos() == before)
-        #expect(editor.rollDateChanges == [change])
+        #expect(editor.dateChanges == [change])
     }
 
     @Test("같은 롤을 두 번 바꿨을 때, 마지막 것부터 차례로 되돌려 처음 값까지 돌아와야 한다")
@@ -173,8 +173,8 @@ struct RollDateEditTests {
             try await editor.moveRoll(of: "photo-40", to: try gmtDay(day), confirmed: roll)
         }
         for day in ["2026.10.09", "2026.10.05"] {
-            let change = try #require(editor.lastRollDateChange(of: "photo-40"))
-            #expect(change.dayText == day)
+            let change = try #require(editor.lastDateChange(of: "photo-40"))
+            #expect(change.action == .day(day))
             try await editor.undo(change)
         }
         #expect(try await base.allPhotos() == before)
@@ -186,13 +186,13 @@ struct RollDateEditTests {
         let loader = PhotoLibrary.loader(repository: base, editor: editor)
         await loader.load()
         try await editor.moveRoll(of: "photo-40", to: try gmtDay("2026-10-05"), confirmed: roll)
-        let change = try #require(editor.lastRollDateChange(of: "photo-40"))
+        let change = try #require(editor.lastDateChange(of: "photo-40"))
         _ = try await base.undoChange(id: change.id, confirmedCount: 7)
 
         try await editor.undo(change)
         loader.applySavedEdits()
         for photo in library.photos { #expect(loader.value?.info(of: photo.id)?.photo == photo) }
-        #expect(editor.rollDateChanges.isEmpty)
+        #expect(editor.dateChanges.isEmpty)
     }
 }
 
@@ -293,7 +293,7 @@ struct RollDateFormTests {
 
     @Test("되돌리지 못했을 때, 이유와 나중에 바꾼 사진을 알리고 저장 중에는 한 번만 실행해야 한다", .timeLimit(.minutes(1)))
     func undoFailures() async {
-        let form = RollUndoForm()
+        let form = DateUndoForm()
         let names = ["photo-41": "roll07_15.jpg"]
         _ = await form.undo(with: { throw URLError(.timedOut) }, fileName: { names[$0] })
         #expect(form.errorMessage == "되돌리지 못했어요. 다시 시도해 주세요")
@@ -314,7 +314,7 @@ struct RollDateFormTests {
 
     @Test("되돌리려는 사진을 지우는 중일 때, 이유를 알리고 다시 되돌릴 수 없어야 한다")
     func purgingStopsUndo() async {
-        let form = RollUndoForm()
+        let form = DateUndoForm()
         _ = await form.undo(with: { throw PhotoRepositoryError.photoPurging(["photo-41"]) }, fileName: { _ in nil })
         #expect(!form.canUndo && form.errorMessage == "완전히 지우는 중인 사진이 있어 되돌릴 수 없어요")
     }

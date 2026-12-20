@@ -3,10 +3,10 @@ import SwiftUI
 /// 사진 아래의 정보. 시안의 순서대로 찍은 날, 태그, 메모, 링크, 필름과 폴더를 놓고 파일에서 온 값을 그 아래에 둔다.
 struct PhotoInfoView: View {
     let info: PhotoInfo
-    let rollDateChange: RollDateChange?
+    let dateChange: DateChange?
     let changeDate: () -> Void
     let changeRollDate: (FilmRoll) -> Void
-    let undoRollDate: (RollDateChange) -> Void
+    let undoDateChange: (DateChange) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showsExif = false
@@ -98,25 +98,24 @@ struct PhotoInfoView: View {
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: false, vertical: true)
-            if let rollDateChange {
+            if let dateChange {
                 Theme.Colors.ink.frame(height: Theme.Shape.outline)
-                rollUndo(rollDateChange)
+                dateUndo(dateChange)
             }
         }
         .outlined()
     }
 
-    private func rollUndo(_ change: RollDateChange) -> some View {
-        let countText = change.photoIds.count.photoCountText
-        return AdaptiveStack(spacing: 8) {
-            Text("롤 \(countText)을 \(change.dayText)로 바꿨어요")
+    private func dateUndo(_ change: DateChange) -> some View {
+        AdaptiveStack(spacing: 8) {
+            Text(change.summary)
                 .font(Theme.Fonts.caption)
                 .foregroundStyle(Theme.Colors.pencil)
             Spacer(minLength: 0)
             Button {
-                undoRollDate(change)
+                undoDateChange(change)
             } label: {
-                Text("되돌리기").accessibilityLabel("롤 \(countText) 되돌리기")
+                Text("되돌리기").accessibilityLabel("\(change.name) 되돌리기")
             }
             .buttonStyle(OutlineButtonStyle(height: 36))
         }

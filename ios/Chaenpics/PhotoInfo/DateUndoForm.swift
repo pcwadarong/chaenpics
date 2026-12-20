@@ -1,8 +1,8 @@
 import Observation
 
-/// 롤 전체에 바꾼 날짜를 되돌리는 시트의 상태.
+/// 한꺼번에 바꾼 날짜를 되돌리는 시트의 상태.
 @MainActor @Observable
-final class RollUndoForm {
+final class DateUndoForm {
     private(set) var isSaving = false
     /// 시트가 내려가는 동안에도 버튼이 눌린다.
     private var isUndone = false
