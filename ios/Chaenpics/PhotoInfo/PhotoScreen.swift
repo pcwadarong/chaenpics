@@ -18,6 +18,7 @@ struct PhotoScreen: View {
     @State private var datedPhoto: Photo?
     @State private var datedRoll: DatedRoll?
     @State private var undoneChange: DateChange?
+    @State private var taggedPhoto: Photo?
 
     /// 롤 날짜를 바꾸러 들어온 사진과 그 롤.
     private struct DatedRoll: Identifiable {
@@ -66,13 +67,14 @@ struct PhotoScreen: View {
                 if !showsWholePhoto {
                     ScrollView {
                         LoadableContent(loader: loader, failureMessage: "사진 정보를 불러오지 못했어요") { library in
-                            if let info = library.info(of: photoId) {
+                            if let info = library.info(of: photoId, unsavedTags: editor.unsavedTags[photoId] ?? [:]) {
                                 PhotoInfoView(
                                     info: info,
                                     dateChange: editor.lastDateChange(of: photoId),
                                     changeDate: { datedPhoto = info.photo },
                                     changeRollDate: { datedRoll = DatedRoll(photo: info.photo, roll: $0) },
-                                    undoDateChange: { undoneChange = $0 }
+                                    undoDateChange: { undoneChange = $0 },
+                                    changeTags: { taggedPhoto = info.photo }
                                 )
                             } else {
                                 MessageText("사진을 찾을 수 없어요")
@@ -109,6 +111,7 @@ struct PhotoScreen: View {
                 try await editor.undo(change)
             }
         }
+        .sheet(item: $taggedPhoto) { TagSheet(photoId: $0.id, loader: loader, editor: editor) }
     }
 
     private func shiftTime(byMinutes minutes: Int, confirmed: TimeShiftTarget) async throws {

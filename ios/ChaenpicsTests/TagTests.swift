@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Chaenpics
 
 struct TagNameTests {
@@ -234,6 +235,26 @@ struct TagEditorTests {
         #expect(Set(try await base.photoTags()) == before.union([PhotoTag(photoId: "photo-01", tagId: tag.id)]))
     }
 
+    @Test("태그를 만들었는데 응답만 받지 못했을 때, 다시 만들면 이미 있는 그 태그를 목록에서 고를 수 있어야 한다", .timeLimit(.minutes(1)))
+    func lostCreationResponse() async throws {
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let loader = await loadedLibrary(editor)
+        let form = NewTagForm()
+        form.name = "바닷가"
+
+        #expect(await form.save(with: editor.createTag) == nil)
+        #expect(form.errorMessage == "태그를 만들지 못했어요. 다시 시도해 주세요")
+        #expect(form.name == "바닷가")
+        #expect(await form.save(with: editor.createTag) == nil)
+        #expect(form.errorMessage == nil)
+        loader.applySavedEdits()
+        let tags = try #require(loader.value?.tags)
+        #expect(tags.taken(name: form.name)?.status == .temporary)
+        #expect(!form.canSave(in: tags))
+        #expect(try await base.tags().filter { $0.name == "바닷가" }.count == 1)
+    }
+
     @Test("태그를 바꿨을 때, 다시 읽지 않아도 폴더의 칩과 거르기에 반영되어야 한다", .timeLimit(.minutes(1)))
     func folderFollowsTags() async throws {
         let editor = PhotoEditor(repository: base)
@@ -249,5 +270,41 @@ struct TagEditorTests {
         let detail = try #require(model.loader.value)
         #expect(detail.tags.contains(tag) && !detail.tags.contains { $0.id == "tag-kongi" })
         #expect(detail.grid(filter: PhotoFilter(tagIds: [tag.id]), expandedStackIds: []).photoIds == ["photo-01"])
+    }
+}
+
+@MainActor
+struct TagSheetTests {
+    @Test("태그 시트에서 새 태그를 만들 때, 비슷한 태그를 먼저 보여주고 그래도 만들면 임시로 붙으며 실패하면 다시 저장할 수 있어야 한다", .timeLimit(.minutes(1)))
+    func createsAndRetries() async throws {
+        let base = MockPhotoRepository(library: try .load())
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 2 ? .fail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-03", photoIds: ["photo-03"], origin: "받은 편지함", repository: repository, editor: editor
+        ))
+        try await screen.tap("태그 추가")
+        try await screen.find("새 태그")
+        // 시트 뒤의 정보 화면에도 같은 글이 있어 고른 칩인지로 가린다.
+        let isSelected = { (label: String) in screen.elements.contains { $0.accessibilityLabel == label && $0.isSelected } }
+        #expect(isSelected("콩이") && !isSelected("바다"))
+        #expect(screen.exists("노을 · 임시"))
+
+        try await screen.tap("새 태그")
+        #expect(try await !screen.find("만들어서 붙이기").isEnabled)
+        try await waitUntil { screen.window.descendant(UITextField.self) != nil }
+        let field = try #require(screen.window.descendant(UITextField.self))
+        field.insertText("바다")
+        try await screen.find("이미 있는 태그예요")
+        field.insertText("색")
+        try await screen.find("비슷한 태그가 있어요")
+        #expect(screen.exists("바다"))
+        try await screen.tap("그래도 만들어서 붙이기")
+        try await screen.find("태그를 저장하지 못했어요. 고른 것은 그대로 있어요")
+        #expect(isSelected("바다색 · 임시"))
+        try await screen.tap("다시 저장")
+        try await waitUntil { editor.unsavedTags.isEmpty }
+        try await waitUntil { !screen.exists("다시 저장") }
+        #expect(isSelected("바다색 · 임시") && isSelected("콩이"))
     }
 }

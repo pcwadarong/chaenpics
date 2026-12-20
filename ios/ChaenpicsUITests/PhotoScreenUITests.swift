@@ -8,7 +8,8 @@ final class PhotoScreenUITests: AppUITestCase {
         "IMG_4070.HEIC · 14.2MB", "IMG_4063.HEIC · 2.8MB",
     ]
 
-    /// 사진을 눌렀을 때, 정보 대신 사진이 화면을 채우고 그대로 넘기며 별을 켤 수 있고 다시 누르면 정보가 나와야 한다
+    /// 사진을 눌렀을 때, 정보 대신 사진이 화면을 채우고 그대로 넘기며 별을 켤 수 있고 다시 누르면 정보가 나와야 한다.
+    /// 그 사진의 태그를 바꾸고 돌아가면 폴더의 칩과 거르기가 바로 맞아야 한다
     func testPhotoExpands() {
         app.launch()
         openInbox()
@@ -29,7 +30,23 @@ final class PhotoScreenUITests: AppUITestCase {
         next.tap()
         assertText("정보")
         XCTAssertEqual(page("10장 중 3번째").frame.height, height, accuracy: 1)
+
+        open("태그 추가")
+        let sea = app.buttons["바다"]
+        XCTAssertTrue(sea.appears(within: 5))
+        XCTAssertFalse(sea.isSelected)
+        sea.tap()
+        XCTAssertTrue(app.buttons["콩이"].isSelected)
+        app.buttons["콩이"].tap()
+        capture("tag-sheet")
+        app.buttons["닫기"].tap()
+        assertText("바다")
+        XCTAssertFalse(app.staticTexts["콩이"].exists)
         back(to: "받은 편지함")
+        open("바다")
+        assertText("바다 사진 · 1장")
+        XCTAssertFalse(app.buttons["콩이"].exists)
+        open("전체")
         XCTAssertTrue(app.buttons["사진, 2026.12.18 · 서울, 즐겨찾기"].appears(within: 5))
     }
 

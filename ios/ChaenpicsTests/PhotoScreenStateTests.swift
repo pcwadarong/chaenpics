@@ -46,9 +46,7 @@ struct PhotoScreenStateTests {
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }
         #expect(!screen.exists("롤 7장 되돌리기"))
-        for label in ["태그 추가", "링크 추가"] {
-            #expect(screen.element(label)?.isEnabled == false, "\(label)")
-        }
+        #expect(screen.element("링크 추가")?.isEnabled == false)
     }
 
     @Test("끝까지 넘겼을 때, 폴더 안의 순서대로 몇 번째인지 읽고 양 끝에서는 더 넘어가지 않아야 한다", .timeLimit(.minutes(1)))

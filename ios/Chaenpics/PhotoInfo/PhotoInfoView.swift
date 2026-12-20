@@ -7,6 +7,7 @@ struct PhotoInfoView: View {
     let changeDate: () -> Void
     let changeRollDate: (FilmRoll) -> Void
     let undoDateChange: (DateChange) -> Void
+    let changeTags: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showsExif = false
@@ -137,7 +138,7 @@ struct PhotoInfoView: View {
         section("같이 나온 사람 · 태그") {
             FlowLayout(spacing: 6) {
                 ForEach(info.tags) { tag in
-                    Text(tag.name)
+                    Text(tag.chipTitle)
                         .font(Theme.Fonts.label)
                         .foregroundStyle(Theme.Colors.ink)
                         .padding(.horizontal, 10)
@@ -145,8 +146,7 @@ struct PhotoInfoView: View {
                         .frame(minHeight: Self.chipHeight - Theme.Shape.outline * 2)
                         .outlined()
                 }
-                // 태그, 메모, 링크 붙이기는 #5의 마지막 작업에서 연결한다.
-                Button {} label: {
+                Button(action: changeTags) {
                     Text("+ 추가").accessibilityLabel("태그 추가")
                 }
                 .buttonStyle(OutlineButtonStyle(
@@ -154,7 +154,6 @@ struct PhotoInfoView: View {
                 ))
                 // 터치 영역은 44pt로 두고 간격은 보이는 크기로 맞춘다.
                 .padding(.vertical, (Self.chipHeight - Theme.Spacing.minTouchTarget) / 2)
-                .disabled(true)
             }
         }
     }
@@ -191,6 +190,7 @@ struct PhotoInfoView: View {
                     .contentShape(.rect)
                 }
             }
+            // 메모와 링크 바꾸기는 #5의 마지막 작업에서 연결한다.
             Button {} label: {
                 Text("+ 링크 추가")
                     .frame(maxWidth: .infinity)
