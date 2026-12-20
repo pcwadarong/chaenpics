@@ -3,7 +3,6 @@ import { z } from "zod";
 import { changePhotos } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
-import { sendFile, type FileName } from "../files.ts";
 import { emptyTrash } from "../jobs/purgeTrash.ts";
 import {
   assertFoldersExist,
@@ -17,13 +16,19 @@ import {
   toTrashedPhoto,
   type PhotoRow,
 } from "../photo.ts";
-import { assertOriginalStored, findStorageKeys } from "../storage.ts";
+import { assertOriginalStored, findStorageKeys, signDownload } from "../storage.ts";
 import { nowUtc, parseBody } from "../validate.ts";
 
 /** 모든 장의 값을 한꺼번에 바꿔도 본문 한도(index.ts)에 먼저 걸리지 않는 장 수. 한 장에 380바이트까지 쓸 수 있다. */
 const MAX_PHOTOS = 5_000;
 
 const unique = (ids: string[]) => new Set(ids).size === ids.length;
+
+const KEY_COLUMNS = { original: "r2_key", thumb_sm: "thumb_sm_key", thumb_lg: "thumb_lg_key" } as const;
+
+/** mime은 앱이 보낸 글자 그대로라, 브라우저가 실행할 수 있는 형식으로는 주지 않는다. SVG도 스크립트를 담을 수 있다. */
+const originalType = (mime: string) =>
+  /^(image|video)\/(?!svg)[\w.+-]+$/i.test(mime) ? mime : "application/octet-stream";
 
 const editBody = z.strictObject({
   photos: z
@@ -68,9 +73,22 @@ export const photos = new Hono<AppEnv>()
     });
     return c.json({ items: items.map(toTrashedPhoto), next_cursor });
   })
-  .get("/:id/:file{original|thumb_sm|thumb_lg}", async (c) =>
-    sendFile(c.env.DB, c.env.BUCKET, c.req.param("id"), c.req.param("file") as FileName, c.req.raw.headers),
-  )
+  /**
+   * 파일은 R2에서 직접 받게 넘긴다. 키는 DB에서 찾고 요청에서는 받지 않는다. 휴지통에 있는 사진도 넘긴다.
+   * 파일이 있는지는 보지 않는다. 없으면 넘어간 R2가 404를 준다.
+   */
+  .get("/:id/:file{original|thumb_sm|thumb_lg}", async (c) => {
+    const id = c.req.param("id");
+    const file = c.req.param("file") as keyof typeof KEY_COLUMNS;
+    const photo = await c.env.DB.prepare(`SELECT ${KEY_COLUMNS[file]} AS key, mime FROM photos WHERE id = ?`)
+      .bind(id)
+      .first<{ key: string; mime: string }>();
+    if (photo === null) throw new ApiError(404, "photo_not_found", { photo_ids: [id] });
+    const type = file === "original" ? originalType(photo.mime) : "image/jpeg";
+    // 저장해 두면 주소가 만료된 뒤에 다시 쓴다.
+    c.header("cache-control", "no-store");
+    return c.redirect(await signDownload(c.env, c.req.url, photo.key, type));
+  })
   /** 휴지통에 있는 사진도 준다. */
   .get("/:id", async (c) => {
     const [row] = await findPhotos(c.env.DB, [c.req.param("id")]);

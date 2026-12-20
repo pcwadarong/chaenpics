@@ -5,6 +5,12 @@ import type { Env, ReadableBucket } from "./env.ts";
 /** 와이파이를 기다리는 백그라운드 업로드가 하루 안에 이어질 수 있게 한다. 지나면 다시 발급받는다. */
 const UPLOAD_URL_SECONDS = 24 * 60 * 60;
 
+/**
+ * 앱은 주소를 받자마자 쓴다. R2는 요청이 시작될 때만 만료를 봐서 받는 중에는 끊기지 않는다.
+ * 동영상의 다음 부분을 받을 때는 이 Worker의 주소부터 다시 요청한다.
+ */
+const DOWNLOAD_URL_SECONDS = 5 * 60;
+
 export type StorageKeys = { original: string; thumb_sm: string; thumb_lg: string };
 
 /**
@@ -45,16 +51,40 @@ export async function signUpload(env: Env, requestUrl: string, key: string, sha2
   const headers: Record<string, string> = { "if-none-match": "*" };
   if (sha256 !== undefined) headers["x-amz-checksum-sha256"] = hexToBase64(sha256);
 
+  const url = await presign(env, requestUrl, key, { method: "PUT", seconds: UPLOAD_URL_SECONDS, headers });
+  return { method: "PUT", url, headers };
+}
+
+/**
+ * 앱이 R2에서 직접 받을 주소. 이 키를 GET으로 받는 데만 쓸 수 있고, 형식을 바꿔도 서명이 맞지 않는다.
+ * 로컬 R2는 `response-content-type`을 따르지 않고 늘 `application/octet-stream`으로 준다(README "파일 내려받기").
+ */
+export const signDownload = (env: Env, requestUrl: string, key: string, contentType: string) =>
+  presign(env, requestUrl, key, {
+    method: "GET",
+    seconds: DOWNLOAD_URL_SECONDS,
+    query: { "response-content-type": contentType },
+  });
+
+type Presign = {
+  method: "GET" | "PUT";
+  seconds: number;
+  headers?: Record<string, string>;
+  query?: Record<string, string>;
+};
+
+/** 메서드, 키, 만료 시각, `headers`, `query`가 모두 서명에 들어간다. 주소 자체가 열쇠라서 로그에 남기지 않는다. */
+async function presign(env: Env, requestUrl: string, key: string, { method, seconds, headers, query }: Presign) {
   const url = new URL(`${env.R2_S3_ENDPOINT}/${env.R2_BUCKET}/${key}`, requestUrl);
-  url.searchParams.set("X-Amz-Expires", String(UPLOAD_URL_SECONDS));
+  for (const [name, value] of Object.entries(query ?? {})) url.searchParams.set(name, value);
+  url.searchParams.set("X-Amz-Expires", String(seconds));
   const client = new AwsClient({
     accessKeyId: env.R2_ACCESS_KEY_ID,
     secretAccessKey: env.R2_SECRET_ACCESS_KEY,
     service: "s3",
     region: "auto",
   });
-  const signed = await client.sign(url, { method: "PUT", headers, aws: { signQuery: true, allHeaders: true } });
-  return { method: "PUT", url: signed.url, headers };
+  return (await client.sign(url, { method, headers, aws: { signQuery: true, allHeaders: true } })).url;
 }
 
 function hexToBase64(hex: string): string {

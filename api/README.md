@@ -45,8 +45,8 @@ node seed/run.ts --persist-to <폴더>
 | `GET /photos` | 모든 폴더의 사진. 휴지통 사진은 뺀다. 나눠 준다 |
 | `GET /photos/trash` | 휴지통 사진 전체. 최근에 버린 것부터. 나눠 준다 |
 | `GET /photos/:id` | 사진 한 장. 휴지통 사진도 준다. 목록과 달리 `exif_json`도 준다 |
-| `GET /photos/:id/original` | 원본 파일 |
-| `GET /photos/:id/thumb_sm`, `/thumb_lg` | 긴 변이 512px, 1600px인 썸네일 |
+| `GET /photos/:id/original` | 원본을 받을 R2 주소로 넘긴다 |
+| `GET /photos/:id/thumb_sm`, `/thumb_lg` | 긴 변이 512px, 1600px인 썸네일을 받을 R2 주소로 넘긴다 |
 | `GET /tags` | 태그 전체. 사람, 반려동물, 안 쓴 태그도 있다 |
 | `GET /photo-tags` | 사진에 붙은 태그 전체. 나눠 준다 |
 | `GET /memos` | 사진 메모와 날짜 메모 전체. 나눠 준다 |
@@ -122,12 +122,39 @@ node seed/run.ts --persist-to <폴더>
 
 ## 파일 내려받기
 
-- 사진 id와 파일 종류로만 요청한다. R2 키는 서버가 DB에서 찾는다. 휴지통에 있는 사진의 파일도 준다.
-- 파일은 바뀌지 않아서 `Cache-Control: private, max-age=31536000, immutable`과 `ETag`를 준다. `If-None-Match`가 같으면 304다.
-- `Range`는 범위 하나만 받는다. 206으로 주고, 파일에 없는 범위면 416이다. `If-Range`가 지금 파일과 다르면 전체를 준다.
-- 404 `photo_not_found`는 사진이 없는 것이고, 404 `file_not_found`(`photo_id`, `file`)는 사진 정보는 있는데 R2에 파일이 없는 것이다.
+`GET /photos/:id/original`처럼 사진 id와 파일 종류로 요청하면, 서버는 DB에서 키를 찾아 5분 동안 쓸 수 있는 서명된 R2 주소로 넘긴다(302). 파일은 앱이 R2에서 직접 받는다. `Range`, `ETag`, 304, 416도 R2가 맡는다.
 
-지금은 Worker가 R2에서 받는 대로 흘려보낸다. `docs/PLAN.md`는 서명된 주소로 R2에서 직접 받는다고 정했으므로, 배포할 때 이 라우트가 서명된 주소로 넘기게 바꿀지 정한다(#18). URLSession은 넘긴 주소를 따라가서 앱의 요청 주소는 그대로 쓸 수 있다.
+| 받은 응답 | 뜻 | 앱이 할 일 |
+| --- | --- | --- |
+| 404, `application/json` | 사진이 없음(`photo_not_found`). 서버가 답했다 | 목록을 다시 읽는다 |
+| 404, `application/xml` | 사진 정보는 있는데 파일이 없음(`NoSuchKey`). R2가 답했다 | 파일이 없다고 알린다 |
+| 403, `application/xml` | 주소가 만료됨(`ExpiredRequest`) | 서버 주소부터 다시 요청한다 |
+
+서버는 파일이 있는지 미리 보지 않는다. 확인하면 썸네일마다 R2 요청이 하나씩 늘고 그만큼 늦어지는데, 위의 두 404로 이미 구분된다.
+
+### 앱이 지킬 것
+
+- **로그인 헤더는 `URLRequest`마다 넣는다.** `URLSessionConfiguration.httpAdditionalHeaders`에 넣으면 R2로 넘어갈 때도 따라가고, 로컬 R2는 서명된 주소에 `Authorization`이 함께 오면 400으로 거절한다. `URLRequest`에 넣은 것은 넘어갈 때 빠진다. macOS 26.7에서 같은 서버와 다른 서버로 넘길 때 모두 확인했다.
+- **파일의 캐시는 앱이 사진 id와 파일 종류로 맡는다.** 서명된 주소는 요청할 때마다 달라서 URLCache로는 다시 찾을 수 없다. 한 번 받은 파일은 바뀌지 않으므로 다시 확인하지 않아도 된다. 파일을 받는 세션은 `urlCache`를 `nil`로 둬서 서명된 주소가 폰에 저장되지 않게 한다.
+- **끊긴 다운로드는 서버 주소에 `Range`를 붙여 다시 요청한다.** `resumeData`로 이어받으면 서버를 거치지 않고 전에 받은 서명된 주소로 가서, 5분이 지났으면 403이다.
+- **R2에는 `GET`만 보낸다.** `HEAD`는 서명이 달라 403이다.
+- **서명된 주소를 로그에 남기지 않는다.** `URLError`의 `failingURL`에도 들어 있다. 5분 동안은 주소만 있으면 누구나 그 파일을 받을 수 있다.
+
+### 받는 중에 만료되면
+
+R2는 요청이 시작될 때만 만료를 본다. 로컬 R2에서 3초짜리 주소로 188MB를 7초 동안 받았을 때 끝까지 왔고, 그 뒤의 새 요청은 403이었다. 그래서 긴 동영상도 한 번에 받으면 끊기지 않는다.
+
+AVPlayer는 다른 부분이 필요하면 서버 주소부터 다시 요청한다(macOS 26.7에서 확인). 5분이 넘는 동영상도 부분마다 새 주소를 받는다.
+
+넘기는 응답은 `Cache-Control: no-store`다. 저장해 두면 만료된 주소를 다시 쓰게 된다.
+
+### 로컬 R2와 실제 R2가 다를 수 있는 것
+
+원본의 형식은 기록된 `mime`이고, `image/`나 `video/`가 아니거나 SVG면 `application/octet-stream`이다. 이 값을 `response-content-type`으로 서명에 넣는다.
+
+로컬 R2는 이 값을 바꾸면 403으로 거절하지만 값을 따르지는 않고, 형식 없이 올린 파일을 늘 `application/octet-stream`으로 준다. 실행될 걱정은 없지만, 로컬에서는 앱이 형식을 응답이 아니라 사진 정보의 `mime`에서 읽어야 한다. Cloudflare의 GetObject 문서에는 `response-content-type`이 적혀 있지 않으므로 실제 R2가 따르는지 #18에서 확인한다. 따르지 않으면 올릴 때의 형식이나 R2가 내용에서 짐작한 형식이 온다.
+
+`If-Range`도 로컬 R2는 보지 않는다. 같은 사진의 파일은 바뀌지 않아서 문제가 되지 않는다.
 
 ## 업로드
 
@@ -249,6 +276,7 @@ curl http://localhost:8787/cdn-cgi/handler/scheduled
 
 ### 배포하기 전에 할 것 (#18)
 
+- 파일 내려받기를 실제 R2에서 확인한다. `response-content-type`을 따르는지, 받는 중에 만료돼도 끝까지 오는지, `Authorization`이 함께 오면 거절하는지를 본다.
 - 로그인을 먼저 붙인다. `localhost` 검사는 인증이 아니라서 그대로 열면 누구나 비우기를 부를 수 있다. `wrangler dev`에서는 `MF-Original-URL` 헤더로 이 검사를 통과할 수도 있다.
 - 정기 실행에는 `localhost` 검사가 없다. `triggers.crons`를 켜면 그 환경의 사진을 바로 지우므로 이 목록의 나머지를 끝낸 뒤 켠다.
 - 지우기 권한을 purge 전용으로 나눈다. 지금은 앱의 라우트와 정기 실행이 한 Worker라 바인딩도 하나다. 별도 Worker로 나누면 `POST /photos/purge`는 요청만 남기고 지우기는 그쪽이 맡으면 된다.

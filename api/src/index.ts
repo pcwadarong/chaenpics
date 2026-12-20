@@ -40,7 +40,8 @@ app.post("/changes/:id/undo", async (c) => {
 app.notFound((c) => c.json({ error: "route_not_found" }, 404));
 app.onError((error, c) => {
   if (error instanceof ApiError) return c.json({ error: error.code, ...error.detail }, error.status);
-  console.error(error);
+  // 에러 객체를 그대로 찍으면 붙어 있는 값(주소, 키)까지 로그에 남는다.
+  console.error(error.stack ?? error.message);
   return c.json({ error: "internal" }, 500);
 });
 
