@@ -8,7 +8,9 @@ enum FolderRoute: Hashable {
     /// 사진 정보의 태그에서 여는 연결 보기.
     case tag(Tag.ID)
     case memos, favorites, trash
-    case days, search, importPhotos
+    case days, importPhotos
+    /// `in`이 있으면 그 폴더와 하위 폴더에서만 찾는다.
+    case search(in: Folder? = nil)
     /// 날짜별 보기를 이 날부터 연다. 날짜를 GMT로 읽은 값이다.
     case day(Date)
 }
@@ -56,8 +58,9 @@ struct FolderHomeScreen: View {
             )
         case .days: DaysScreen(repository: repository, editor: editor) { path.append($0) }
         case .day(let date): DaysScreen(date: date, repository: repository, editor: editor) { path.append($0) }
-        // 아래는 다른 이슈에서 만든다. 검색 #11, 가져오기 #15.
-        case .search: UpcomingScreen(title: "검색")
+        case .search(let folder):
+            SearchScreen(scope: folder, repository: repository, editor: editor) { path.append($0) }
+        // 다른 이슈에서 만든다. #15.
         case .importPhotos: UpcomingScreen(title: "가져오기")
         }
     }
@@ -97,7 +100,7 @@ private struct FolderHomeContent: View {
 
     private var header: some View {
         TabHeader(tab: .folders) {
-            NavigationLink("검색", value: FolderRoute.search)
+            NavigationLink("검색", value: FolderRoute.search())
                 .buttonStyle(OutlineButtonStyle(height: 36, typeface: .meta))
             NavigationLink(value: FolderRoute.importPhotos) {
                 Text("+ 가져오기").accessibilityLabel("가져오기")

@@ -60,6 +60,10 @@ struct FolderScreen: View {
             meta: model.loader.value?.meta,
             metaBadge: current.offlinePinned ? "기기에 보관 ON" : nil
         ) {
+            if selection == nil {
+                Button("검색") { open(.search(in: current)) }
+                    .buttonStyle(OutlineButtonStyle(height: 34, typeface: .meta))
+            }
             Button(selection == nil ? "선택" : "취소") { selection = selection == nil ? PhotoSelection() : nil }
                 .buttonStyle(OutlineButtonStyle(height: 34, typeface: .meta))
                 .disabled(selection == nil && grid?.sections.isEmpty != false)

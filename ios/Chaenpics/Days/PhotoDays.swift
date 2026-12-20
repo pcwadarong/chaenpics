@@ -54,13 +54,7 @@ struct PhotoDays: Sendable, PhotoEditable {
                 )
             }
         case .month, .week:
-            return days.map { day in
-                PhotoGridSection(
-                    id: day.date.gmtDay,
-                    header: .init(day: DayText.withWeekday(day.date.gmtDay), places: day.placeText),
-                    cells: day.photos.map { PhotoGridCell(photo: $0) }
-                )
-            }
+            return days.map(\.section)
         }
     }
 
@@ -103,6 +97,15 @@ extension PhotoDays.Day {
 
     /// 찍은 순서대로 적은 장소. "애월 · 협재"
     var placeText: String { photos.reversed().placeText }
+
+    /// 날짜와 장소를 머리글에 적은 그리드의 하루.
+    var section: PhotoGridSection {
+        PhotoGridSection(
+            id: date.gmtDay,
+            header: .init(day: DayText.withWeekday(date.gmtDay), places: placeText),
+            cells: photos.map { PhotoGridCell(photo: $0) }
+        )
+    }
 
     /// "10.02 금 · 애월". 해는 위에 적힌 달에 있다.
     var title: String {

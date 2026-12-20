@@ -110,7 +110,8 @@ extension [Tag] {
     var inChipOrder: [Tag] { sorted { ($0.kind.chipOrder, $0.name, $0.id) < ($1.kind.chipOrder, $1.name, $1.id) } }
 }
 
-private extension String {
+extension String {
+    /// 비슷한 이름을 찾을 때 비교하는 글자. 한글은 자모로 풀고 띄어쓰기는 뺀다.
     var comparableLetters: [Unicode.Scalar] {
         lowercased().decomposedStringWithCanonicalMapping.unicodeScalars.filter { !$0.properties.isWhitespace }
     }
