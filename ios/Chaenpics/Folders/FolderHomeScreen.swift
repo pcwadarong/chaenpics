@@ -5,7 +5,7 @@ enum FolderRoute: Hashable {
     case folder(Folder, parents: [Folder] = [])
     /// `in`은 들어온 화면에 보이던 사진과 순서, `from`은 그 화면의 이름이다.
     case photo(Photo.ID, in: [Photo.ID], from: String)
-    case memos, favorites
+    case memos, favorites, trash
     case days, search, importPhotos
 }
 
@@ -90,6 +90,7 @@ struct FolderHomeScreen: View {
         switch route {
         case .memos: MemosScreen(repository: repository, editor: editor) { path.append($0) }
         case .favorites: FavoritesScreen(repository: repository, editor: editor) { path.append($0) }
+        case .trash: TrashScreen(repository: repository, editor: editor)
         case .folder(let folder, let parents):
             FolderScreen(folder: folder, parents: parents, repository: repository, editor: editor) { path.append($0) }
         case .photo(let id, let photoIds, let origin):
@@ -191,6 +192,9 @@ private struct FolderHomeContent: View {
                 .padding(.top, 12)
             folderGrid(home.cards.sorted(by: sort))
                 .padding(.top, dynamicTypeSize.isAccessibilitySize ? 12 : 2)
+            // 가끔만 여는 곳이라 폴더 아래에 둔다.
+            shortcut("휴지통", meta: "버린 사진을 30일 동안 보관해요", route: .trash)
+                .padding(.top, 12)
         }
     }
 

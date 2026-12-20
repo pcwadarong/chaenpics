@@ -9,6 +9,8 @@ struct PhotoSelection: Equatable, Sendable {
 
     mutating func toggle(_ cell: PhotoGridCell) { set([cell], isOn: !contains(cell)) }
 
+    mutating func selectAll(_ cells: [PhotoGridCell]) { set(cells, isOn: true) }
+
     /// 시작한 칸부터 지금 칸까지 시작한 칸과 같게 고르거나 뺀다.
     mutating func drag(from startId: PhotoGridCell.ID, to currentId: PhotoGridCell.ID, in cells: [PhotoGridCell]) {
         if let idsBeforeDrag { photoIds = idsBeforeDrag } else { idsBeforeDrag = photoIds }
