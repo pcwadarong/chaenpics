@@ -34,7 +34,7 @@ Dec 19, 2026 · @Chloe Park
 | 여행 | 여행 중 사진 전부(필름 포함) | `2026.10 제주`, 안에 `1일차` | 간직 |
 | 간직 | 잘 찍은 사진, 인물 사진, 강아지 | 없음(태그로 구분) | 간직 |
 
-**폴더 이름**은 같은 위치에서 겹칠 수 없어요. 앞뒤 공백을 빼고 한글을 완성형(NFC)으로 맞춰 저장하고, 그 이름이 같으면 "이미 있는 폴더예요"라고 알리고 만들지 않아요. 다른 폴더 안이라면 같은 이름을 쓸 수 있어요(`제주 / 1일차`, `오사카 / 1일차`).
+**폴더 이름**은 같은 위치에서 겹칠 수 없어요. 앞뒤 공백을 빼고 한글을 완성형(NFC)으로 맞춰 저장하고, 그 이름이 같으면 "이미 있는 폴더예요"라고 알리고 만들지 않아요. 이름은 100자까지예요(유니코드 코드 포인트로 세요). 다른 폴더 안이라면 같은 이름을 쓸 수 있어요(`제주 / 1일차`, `오사카 / 1일차`).
 
 **최근 수정순**은 `updated_at`으로 정렬해요. 부모 폴더는 하위 폴더까지 합쳐 가장 최근 시각을 쓰고, 이 값은 저장하지 않고 정렬할 때 계산해요.
 
@@ -121,10 +121,12 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 | `photos` (출처) | source, source\_asset\_id, file\_name, imported\_at, exif\_json, deleted\_at | source\_asset\_id, exif\_json, deleted\_at | source: photo\_library, film\_scan. file\_name은 원본을 가져올 때의 이름이에요(`roll07_14.jpg`). 저장 키로 쓰지 않고 같은 이름이 있을 수 있어요. exif\_json은 원문 문자열이에요. source\_asset\_id로 같은 사진을 두 번 가져오지 않아요. deleted\_at은 30일 휴지통 |
 | `memos` | id, target\_kind, target\_id, body, updated\_at | 없음 | target\_kind: photo 또는 day(날짜). target\_id는 photo면 사진 id, day면 `2026-10-02` 형식의 날짜. 캘린더 일기와 사진 메모를 한 테이블에 |
 | `links` | id, photo\_id, url, label, app | label, app | app은 stockroll처럼 알아볼 수 있는 내 앱이면 채워져요 |
-| `tags` / `photo_tags` | tag\_id, kind, name, photo\_id | 없음 | kind: person, pet(인물 탭), topic, occasion, mood. status: fixed 또는 temporary(임시 태그) |
+| `tags` | id, kind, name, status | 없음 | kind: person, pet(인물 탭), topic, occasion, mood. status: fixed 또는 temporary(임시 태그) |
+| `photo_tags` | photo\_id, tag\_id | 없음 | 사진 한 장에 같은 태그는 한 번만 붙어요 |
 | `faces` | id, photo\_id, tag\_id, bbox, embedding | tag\_id | 얼굴 위치와 벡터. 이름을 붙이면 tag\_id가 채워져요 |
 | `similar_groups` / `similar_members` | id, stacked, cover\_photo\_id / group\_id, photo\_id, distance, keep | 없음 | 비슷한 사진 묶음. stacked와 keep은 true/false |
 | `dismissed_suggestions` | kind, target\_id, dismissed\_at | 없음 | 정리 화면에서 "다시 추천 안 함"을 누른 사진·영상·묶음 |
+| `photo_changes` | change\_id, photo\_id, action, before\_json, after\_json, changed\_at, undone\_at | undone\_at | 사진을 바꾼 기록이에요. 작업 한 번이 change\_id 하나이고, 바뀐 사진마다 한 줄씩 남아서 한 번에 되돌려요. 여러 장을 되돌릴 때도 대상 개수를 보여주고 확인받아요. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 전부 되돌리지 않고 어떤 사진인지 알려줘요. action: edit, trash, restore. before\_json과 after\_json에는 바뀐 컬럼만 담아요. undone\_at은 되돌린 시각이에요 |
 | `export_presets` | name, quality, max\_edge, packaging, write\_dates, strip\_gps | #7에서 정해요 | 자주 쓰는 내보내기 설정 저장 |
 
 ## 기능 명세

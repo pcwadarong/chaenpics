@@ -1,0 +1,36 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "chaenpics-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "dev": { "port": 8787 },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "chaenpics",
+      // 실제 DB의 id가 아니다. 실수로 원격 명령이나 배포를 해도 연결할 곳이 없다.
+      "database_id": "local"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "chaenpics-local",
+      // wrangler dev가 이 값으로 서명된 주소를 검사한다. 아래 vars의 키와 같아야 한다.
+      "local_dev": {
+        "experimental_s3_credentials": {
+          "accessKeyId": "local",
+          "secretAccessKey": "local"
+        }
+      }
+    }
+  ],
+  // 로컬에서만 통하는 가짜 키다. 실제 환경의 키는 여기에 적지 않는다.
+  "vars": {
+    "R2_BUCKET": "chaenpics-local",
+    "R2_S3_ENDPOINT": "/cdn-cgi/local/r2/s3",
+    "R2_ACCESS_KEY_ID": "local",
+    "R2_SECRET_ACCESS_KEY": "local"
+  }
+}
