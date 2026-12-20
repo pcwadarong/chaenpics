@@ -1,15 +1,61 @@
 import UIKit
 
 /// 서버 없이 화면을 만들 때 쓰는 저장소. 사진은 파일로 두지 않고 부를 때 단색으로 그린다.
-struct MockPhotoRepository: PhotoRepository {
-    private let library: MockLibrary
+/// 만든 폴더는 앱이 켜져 있는 동안만 남는다.
+actor MockPhotoRepository: PhotoRepository {
+    /// 느리거나 실패하는 서버를 흉내 낸다. 시뮬레이터에서 기다리는 화면과 실패 화면을 볼 때 쓴다.
+    struct Trouble: Sendable {
+        var delay = Duration.zero
+        var failedReadCount = 0
+    }
 
-    init(library: MockLibrary) {
+    private var library: MockLibrary
+    private var trouble: Trouble
+
+    init(library: MockLibrary, trouble: Trouble = Trouble()) {
         self.library = library
+        self.trouble = trouble
     }
 
     func folders() async throws -> [Folder] {
         library.folders
+    }
+
+    func inboxFolderId() async throws -> Folder.ID {
+        "folder-inbox"
+    }
+
+    func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder {
+        if let parentId, !library.folders.contains(where: { $0.id == parentId }) {
+            throw PhotoRepositoryError.folderNotFound(parentId)
+        }
+        try await Task.sleep(for: trouble.delay)
+        let siblings = library.folders.filter { $0.parentId == parentId }
+        let name = Folder.normalizedName(name)
+        if name.isEmpty { throw PhotoRepositoryError.folderNameEmpty }
+        if siblings.contains(where: { Folder.normalizedName($0.name) == name }) {
+            throw PhotoRepositoryError.folderNameTaken
+        }
+        let folder = Folder(
+            id: "folder-\(UUID().uuidString.lowercased())",
+            parentId: parentId,
+            name: name,
+            sortOrder: (siblings.map(\.sortOrder).max() ?? -1) + 1,
+            coverPhotoId: nil,
+            offlinePinned: false,
+            updatedAt: .now
+        )
+        library.folders.append(folder)
+        return folder
+    }
+
+    func allPhotos() async throws -> [Photo] {
+        try await Task.sleep(for: trouble.delay)
+        if trouble.failedReadCount > 0 {
+            trouble.failedReadCount -= 1
+            throw URLError(.notConnectedToInternet)
+        }
+        return library.photos.filter { $0.deletedAt == nil }
     }
 
     func photos(in folderId: Folder.ID) async throws -> [Photo] {
@@ -21,6 +67,10 @@ struct MockPhotoRepository: PhotoRepository {
 
     func photo(id: Photo.ID) async throws -> Photo {
         library.photos[try index(of: id)]
+    }
+
+    func memos() async throws -> [Memo] {
+        library.memos
     }
 
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage {

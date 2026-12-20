@@ -21,6 +21,7 @@ enum AppTab: CaseIterable {
 }
 
 struct RootView: View {
+    let repository: any PhotoRepository
     @State private var selection = AppTab.folders
 
     var body: some View {
@@ -29,7 +30,7 @@ struct RootView: View {
             // TabView 자체는 남겨야 탭을 오가도 각 탭의 스크롤과 화면 이동 상태가 유지된다.
             TabView(selection: $selection) {
                 ForEach(AppTab.allCases, id: \.self) { tab in
-                    EmptyTabScreen(tab: tab)
+                    screen(for: tab)
                         .toolbar(.hidden, for: .tabBar)
                         .tag(tab)
                 }
@@ -37,6 +38,16 @@ struct RootView: View {
             AppTabBar(selection: $selection)
         }
         .background(Theme.Colors.paper)
+        // 키보드가 올라올 때 탭 막대가 그 위로 따라 올라오지 않게 한다.
+        .ignoresSafeArea(.keyboard)
+    }
+
+    @ViewBuilder
+    private func screen(for tab: AppTab) -> some View {
+        switch tab {
+        case .folders: FolderHomeScreen(repository: repository)
+        case .cleanup, .people: EmptyTabScreen(tab: tab)
+        }
     }
 }
 
@@ -44,20 +55,9 @@ private struct EmptyTabScreen: View {
     let tab: AppTab
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("chaenpics")
-                .font(Theme.Fonts.meta())
-                .foregroundStyle(Theme.Colors.ink)
-            Text(tab.title)
-                .titleStyle(.tab)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .accessibilityLabel(tab.label)
-                .accessibilityAddTraits(.isHeader)
-        }
-        .padding(.horizontal, Theme.Spacing.screenMargin)
-        .padding(.top, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Theme.Colors.paper)
+        TabHeader(tab: tab)
+            .padding(.horizontal, Theme.Spacing.screenMargin)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Theme.Colors.paper)
     }
 }

@@ -12,7 +12,6 @@ enum Theme {
         static let accent = Color(hex: 0x85CED1)
         /// 삭제에만 쓴다.
         static let red = Color(hex: 0xC93A15)
-        static let dim = ink.opacity(0.55)
     }
 
     enum Shape {
@@ -39,6 +38,10 @@ enum Theme {
         static let body = Font.subheadline
         /// 버튼과 작은 본문 13pt.
         static let label = Font.footnote
+        /// 배너 설명과 작은 버튼 12pt.
+        static let caption = Font.caption
+        /// 시트 제목 20pt.
+        static let sheetTitle = Font.title3.weight(.bold)
 
         /// 날짜, 장 수, 용량, EXIF, 필름 정보. 10~13pt 안에서 쓴다.
         static func meta(_ size: CGFloat = 12) -> Font {
@@ -74,6 +77,40 @@ enum Theme {
 extension View {
     func titleStyle(_ style: Theme.TitleStyle) -> some View {
         modifier(TitleModifier(style: style))
+    }
+}
+
+extension View {
+    /// 작은 카드의 제목 14pt. 이 크기의 시스템 스타일이 없어 글자 크기 설정을 직접 곱한다.
+    func cardTitleFont() -> some View {
+        modifier(CardTitleModifier())
+    }
+
+    /// 메타 글꼴을 버튼이나 다른 글자 옆에서 세로 가운데에 맞춘다.
+    func centeredMetaFont(_ size: CGFloat = 12) -> some View {
+        modifier(CenteredMetaModifier(size: size))
+    }
+}
+
+private struct CardTitleModifier: ViewModifier {
+    @ScaledMetric(relativeTo: .subheadline) private var size = 14
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size, weight: .bold))
+    }
+}
+
+private struct CenteredMetaModifier: ViewModifier {
+    let size: CGFloat
+    @ScaledMetric(relativeTo: .caption) private var scale = 1
+
+    /// Orbit은 글자 위 여백이 아래보다 넓어, 한글의 가운데가 줄의 가운데보다 글자 크기의 11.5%만큼 낮다.
+    private static let drop = 0.115
+
+    func body(content: Content) -> some View {
+        content
+            .font(Theme.Fonts.meta(size))
+            .offset(y: -size * scale * Self.drop)
     }
 }
 

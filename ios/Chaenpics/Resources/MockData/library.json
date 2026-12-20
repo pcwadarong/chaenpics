@@ -1,13 +1,13 @@
 {
   "folders": [
-    {"id": "folder-inbox", "parent_id": null, "name": "받은 편지함", "sort_order": 0, "cover_photo_id": null, "offline_pinned": false},
-    {"id": "folder-archive", "parent_id": null, "name": "아카이브", "sort_order": 1, "cover_photo_id": null, "offline_pinned": false},
-    {"id": "folder-blog", "parent_id": null, "name": "블로그 대기", "sort_order": 2, "cover_photo_id": "photo-19", "offline_pinned": false},
-    {"id": "folder-travel", "parent_id": null, "name": "여행", "sort_order": 3, "cover_photo_id": null, "offline_pinned": false},
-    {"id": "folder-jeju", "parent_id": "folder-travel", "name": "2026.10 제주", "sort_order": 0, "cover_photo_id": "photo-28", "offline_pinned": true},
-    {"id": "folder-jeju-day1", "parent_id": "folder-jeju", "name": "1일차", "sort_order": 0, "cover_photo_id": "photo-40", "offline_pinned": false},
-    {"id": "folder-jeju-day2", "parent_id": "folder-jeju", "name": "2일차", "sort_order": 1, "cover_photo_id": "photo-46", "offline_pinned": false},
-    {"id": "folder-keep", "parent_id": null, "name": "간직", "sort_order": 4, "cover_photo_id": "photo-56", "offline_pinned": false}
+    {"id": "folder-inbox", "parent_id": null, "name": "받은 편지함", "sort_order": 0, "cover_photo_id": null, "offline_pinned": false, "updated_at": "2026-12-19T03:11:00Z"},
+    {"id": "folder-archive", "parent_id": null, "name": "아카이브", "sort_order": 1, "cover_photo_id": null, "offline_pinned": false, "updated_at": "2026-12-11T00:12:00Z"},
+    {"id": "folder-blog", "parent_id": null, "name": "블로그 대기", "sort_order": 2, "cover_photo_id": "photo-19", "offline_pinned": false, "updated_at": "2026-12-12T09:00:00Z"},
+    {"id": "folder-travel", "parent_id": null, "name": "여행", "sort_order": 3, "cover_photo_id": null, "offline_pinned": false, "updated_at": "2026-09-30T12:00:00Z"},
+    {"id": "folder-jeju", "parent_id": "folder-travel", "name": "2026.10 제주", "sort_order": 0, "cover_photo_id": "photo-28", "offline_pinned": true, "updated_at": "2026-10-05T04:40:00Z"},
+    {"id": "folder-jeju-day1", "parent_id": "folder-jeju", "name": "1일차", "sort_order": 0, "cover_photo_id": "photo-40", "offline_pinned": false, "updated_at": "2026-11-22T12:00:00Z"},
+    {"id": "folder-jeju-day2", "parent_id": "folder-jeju", "name": "2일차", "sort_order": 1, "cover_photo_id": "photo-46", "offline_pinned": false, "updated_at": "2026-12-18T13:20:00Z"},
+    {"id": "folder-keep", "parent_id": null, "name": "간직", "sort_order": 4, "cover_photo_id": "photo-56", "offline_pinned": false, "updated_at": "2026-12-15T11:30:00Z"}
   ],
   "photos": [
     {"id": "photo-01", "folder_id": "folder-inbox", "sha256": "e917a837e16baf91a47ee5abd5bca0fa0faf9d04e066909dea63f489ff7dfebe", "r2_key": "originals/e917a837e16baf91a47ee5abd5bca0fa0faf9d04e066909dea63f489ff7dfebe.heic", "thumb_sm_key": "thumbs/sm/e917a837e16baf91a47ee5abd5bca0fa0faf9d04e066909dea63f489ff7dfebe.jpg", "thumb_lg_key": "thumbs/lg/e917a837e16baf91a47ee5abd5bca0fa0faf9d04e066909dea63f489ff7dfebe.jpg", "mime": "image/heic", "bytes": 2801237, "width": 4032, "height": 3024, "duration_ms": null, "kind": "photo", "favorite": false, "film_stock": null, "roll_no": null, "taken_at_original": "2026-12-18T03:10:00Z", "taken_at_override": null, "tz_offset": 540, "lat": 37.5663, "lng": 126.9779, "location_override": null, "place_name": "서울", "source": "photo_library", "source_asset_id": "mock-asset-01", "file_name": "IMG_4007.HEIC", "imported_at": "2026-12-19T03:10:00Z", "exif_json": "{\"Make\": \"Apple\", \"Model\": \"iPhone 17 Pro\", \"DateTimeOriginal\": \"2026:12:18 12:10:00\", \"OffsetTimeOriginal\": \"+09:00\"}", "deleted_at": null},

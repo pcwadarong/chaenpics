@@ -73,4 +73,21 @@ extension Photo {
         date.addingTimeInterval(TimeInterval(tzOffset * 60))
             .formatted(Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day())
     }
+
+    /// "2026.10.02 · 애월"처럼 사진 옆에 붙는 글. 장소 이름이 없으면 날짜만 나온다.
+    var dayAndPlace: String {
+        [localDay(of: takenAt).replacing("-", with: "."), placeName].compactMap(\.self).joined(separator: " · ")
+    }
+
+    /// VoiceOver가 사진 칸에서 읽는 글.
+    var spokenSummary: String {
+        let kindName = switch kind {
+        case .photo, .live: "사진"
+        case .video: "동영상"
+        case .screenshot: "스크린샷"
+        case .screenRecording: "화면 녹화"
+        case .filmScan: "필름 사진"
+        }
+        return "\(kindName), \(dayAndPlace)"
+    }
 }
