@@ -130,7 +130,7 @@ node seed/run.ts --persist-to <폴더>
 
 응답은 `{change_id, changed_count}`에 바꾼 종류의 목록을 더한 것이다. 메모를 바꾸면 `memos`, 링크는 `links`, 태그는 `photo_tags`다. 목록에는 요청한 사진에 딸린 것이 모두 들어 있어서, 앱은 그 사진들의 것을 통째로 바꿔 끼우면 된다. 되돌리기의 응답에는 `photos`가 늘 있고, 되돌린 종류의 목록이 같은 이름으로 더해진다.
 
-- 이미 그 상태면 기록하지 않는다. `changed_count`에서 빠지고, 바뀐 것이 하나도 없으면 `change_id`가 `null`이다. 되돌릴 때 확인할 장 수는 고른 장 수가 아니라 `changed_count`다.
+- 이미 그 상태면 기록하지 않는다. `changed_count`에서 빠지고, 바뀐 것이 하나도 없으면 `change_id`가 `null`이다. 되돌릴 때 확인할 장 수는 고른 장 수가 아니라 `changed_count`다. 메모 수정은 글이 같아도 고친 시각이 바뀌므로 늘 기록하고 `changed_count`가 1이다.
 - 휴지통에 있는 사진의 것도 바꿀 수 있고, 지우는 중인 사진이 섞이면 409 `photo_purging`이다.
 - 메모는 공백만 있으면 400 `memo_empty`, UTF-16으로 20,000을 넘으면 400 `memo_too_long`과 `max_length`다.
 - 날짜 메모는 아직 바꿀 수 없고 404 `memo_not_found`다. 변경 기록이 사진마다 남아서 날짜 메모를 담지 못한다.
