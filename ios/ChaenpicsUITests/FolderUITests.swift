@@ -12,6 +12,16 @@ final class FolderUITests: AppUITestCase {
         }
         capture("home")
 
+        open("정리")
+        XCTAssertTrue(app.buttons["큰 동영상, 1분 넘는 영상 1개, 1.2GB"].appears(within: 5))
+        capture("cleanup")
+        open("비슷한 사진, 연사·재저장 1묶음, 12.6MB")
+        open("사진, 2026.10.03 · 서귀포, 남길 사진")
+        page("5장 중 1번째")
+        swipeFromLeftEdge()
+        XCTAssertTrue(app.buttons["비슷한 사진, 연사·재저장 1묶음, 12.6MB"].appears(within: 5))
+        capture("cleanup-similar")
+
         open("인물")
         capture("people")
         open("지민, 2장")

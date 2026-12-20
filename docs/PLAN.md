@@ -135,7 +135,7 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 | `photo_tags` | photo\_id, tag\_id | 없음 | 사진 한 장에 같은 태그는 한 번만 붙어요 |
 | `faces` | id, photo\_id, tag\_id, bbox, embedding | tag\_id | 얼굴 위치와 벡터. 이름을 붙이면 tag\_id가 채워져요. 사진을 완전히 지우면 그 사진의 줄도 지워요 |
 | `similar_groups` / `similar_members` | id, stacked, cover\_photo\_id / group\_id, photo\_id, distance, keep | 없음 | 비슷한 사진 묶음. stacked와 keep은 true/false |
-| `dismissed_suggestions` | kind, target\_id, dismissed\_at | 없음 | 정리 화면에서 "다시 추천 안 함"을 누른 사진·영상·묶음. 인물 탭에서 숨긴 것도 여기에 남겨요. kind가 hidden\_person이면 target\_id는 사람이나 반려동물의 태그 id, hidden\_face면 이름 없는 얼굴의 id예요. 다시 보이게 하면 그 줄을 없애요. 정리 화면은 이 두 kind를 빼고 읽어요 |
+| `dismissed_suggestions` | kind, target\_id, dismissed\_at | 없음 | 정리 화면에서 "다시 추천 안 함"을 누른 사진·영상·묶음. 인물 탭에서 숨긴 것도 여기에 남겨요. kind가 hidden\_person이면 target\_id는 사람이나 반려동물의 태그 id, hidden\_face면 이름 없는 얼굴의 id예요. 다시 보이게 하면 그 줄을 없애요. 정리 화면은 이 두 kind를 빼고 large\_video(큰 동영상), similar\_group(비슷한 사진), screenshot(스크린샷), blog\_waiting(블로그 대기) 네 가지만 읽어요. similar\_group이면 target\_id는 묶음 id, 나머지는 사진 id예요 |
 | `photo_changes` | change\_id, photo\_id, action, before\_json, after\_json, changed\_at, undone\_at | undone\_at | 사진을 바꾼 기록이에요. 작업 한 번이 change\_id 하나이고, 바뀐 사진마다 한 줄씩 남아서 한 번에 되돌려요. 여러 장을 되돌릴 때도 대상 개수를 보여주고 확인받아요. 지금 값이 그 변경을 한 직후와 다른 사진이 있으면 전부 되돌리지 않고 어떤 사진인지 알려줘요. 그사이에 바뀌었어도 지금 값이 같으면 되돌려요(태그를 붙이고, 떼고, 다시 붙인 뒤 첫 붙이기를 되돌리면 태그가 떨어져요). action: edit, trash, restore. before\_json과 after\_json에는 바뀐 컬럼만 담아요. 사진의 메모, 링크, 태그를 바꾼 것도 edit으로 남기고, 테이블 이름 아래에 행의 id마다 값을 담아요(`{"photo_tags":{"tag-sea":{}}}`). 없는 행은 null이에요. 하루 메모는 photo\_id에 사진 id 대신 `day:2026-10-02`처럼 적어요. 지운 하루 메모는 30일이 지나면 그 메모의 모든 줄에서 글(body)만 없애고, 그 뒤에는 되돌릴 수 없어요. 지금 있는 메모의 줄은 그대로 둬요. 사진을 완전히 지우면 그 사진의 줄에서 메모 글(body)만 없애고, 줄과 나머지 값은 남겨요. undone\_at은 되돌린 시각이에요. 앱이 change\_id를 정해서 보낸 요청은 한 줄을 더 남겨요. change\_id는 `request:`를 붙인 값, photo\_id는 빈 글자, action은 request이고, after\_json에 요청 내용의 해시와 첫 사진의 id를 담아요. 응답을 못 받은 앱이 같은 요청을 다시 보내도 또 바꾸지 않으려고 남겨요. 해시에는 메모 글을 넣지 않아요 |
 | `purge_log` | photo\_id, run\_id, r2\_key, bytes, deleted\_at, requested\_at, purged\_at | requested\_at | 완전히 지운 사진마다 한 줄이에요. 사진이 없어진 뒤에도 남아요. deleted\_at은 휴지통에 넣은 시각, purged\_at은 다 지운 시각이에요 |
 | `export_presets` | name, quality, max\_edge, packaging, write\_dates, strip\_gps | #7에서 정해요 | 자주 쓰는 내보내기 설정 저장 |
@@ -216,11 +216,14 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 
 ### 정리함 (용량 아끼기)
 
-- 모아 보여주는 대상: 큰 동영상, 비슷한 사진, 스크린샷(화면 녹화 포함), 흐린 사진.
-- 항목마다 **다시 추천 안 함** 버튼이 있어요. 누른 건 `dismissed_suggestions`에 남아서 다음부터 그 목록에 안 나와요. 매번 같은 영상을 다시 추천하는 다른 앱의 문제를 막는 장치예요.
+- 모아 보여주는 대상: 큰 동영상, 비슷한 사진, 스크린샷(화면 녹화 포함), 30일 넘은 `블로그 대기` 사진. 흐린 사진은 폰에서 흐림을 가려낸 뒤에 더해요(#17). 휴지통에 있는 사진은 빼요.
+- 큰 동영상은 1분이 넘는 영상이에요. 화면 녹화는 길어도 스크린샷에만 나와요.
+- `블로그 대기`는 하위 폴더까지 보고, 가져온 날(`imported_at`)부터 30일이 지난 사진을 모아요. 이 폴더로 옮긴 날은 따로 저장하지 않아서, 오래전에 가져온 사진을 옮기면 바로 나와요.
+- 비슷한 사진은 묶음마다 한 장을 남겨요. 남길 한 장은 묶음에서 정한 사진이고, 정한 사진이 없으면 중복 찾기의 추천 순서로 골라요. 확인하는 사이 남길 사진이 휴지통으로 갔으면 나머지도 지우지 않고 알려요. 이동은 묶음 전체에 적용돼요.
+- 항목마다 **다시 추천 안 함** 버튼이 있어요. 누른 건 `dismissed_suggestions`에 남아서 다음부터 그 목록에 안 나와요. 여러 목록에 걸린 사진은 누른 목록에서만 빠져요. 매번 같은 영상을 다시 추천하는 다른 앱의 문제를 막는 장치예요.
 - "다시 추천 안 하기로 한 항목"은 따로 모아 볼 수 있고, 거기서 되돌릴 수 있어요.
 - 할 수 있는 일: 삭제(휴지통), 다시 추천 안 함, 다른 폴더로 이동.
-- 상단에 "정리하면 아낄 수 있는 용량"을 크게 보여줘요.
+- 상단에 "정리하면 아낄 수 있는 용량"을 크게 보여줘요. 여러 목록에 걸린 사진도 용량은 한 번만 더하고, 묶음에서 남길 사진은 더하지 않아요.
 
 ### 인물
 

@@ -57,7 +57,7 @@ struct RootView: View {
         switch tab {
         case .folders: FolderHomeScreen(repository: repository, editor: editor)
         case .people: PeopleScreen(repository: repository, editor: editor)
-        case .cleanup: EmptyTabScreen(tab: tab)
+        case .cleanup: CleanupScreen(repository: repository, editor: editor)
         }
     }
 }
@@ -65,15 +65,4 @@ struct RootView: View {
 extension EnvironmentValues {
     /// 사진을 고르는 화면이 바꾼다. 하단 탭과 되돌리기 알림이 고르는 동안 자리를 비킨다.
     @Entry var isSelectingPhotos: Binding<Bool> = .constant(false)
-}
-
-private struct EmptyTabScreen: View {
-    let tab: AppTab
-
-    var body: some View {
-        TabHeader(tab: tab)
-            .padding(.horizontal, Theme.Spacing.screenMargin)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Theme.Colors.paper)
-    }
 }

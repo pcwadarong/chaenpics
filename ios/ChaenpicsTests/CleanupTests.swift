@@ -1,0 +1,417 @@
+import Foundation
+import Testing
+@testable import Chaenpics
+
+private let today = try! Date("2026-12-21T03:00:00Z", strategy: .iso8601)
+private let days30: TimeInterval = 30 * 24 * 60 * 60
+private let stackIds: Set<Photo.ID> = ["photo-45", "photo-46", "photo-47", "photo-48", "photo-49"]
+private let video = CleanupItem.ID(kind: .largeVideo, targetId: "photo-04")
+private let group = CleanupItem.ID(kind: .similarGroup, targetId: "group-1")
+
+private extension MockLibrary {
+    func photo(_ id: Photo.ID) throws -> Photo { try #require(photos.first { $0.id == id }) }
+
+    mutating func replace(_ id: Photo.ID, _ values: [String: Any?]) throws {
+        let index = try #require(photos.firstIndex { $0.id == id })
+        photos[index] = try photos[index].changing(id: id, values)
+    }
+
+    func contents(members: [SimilarMember]? = nil, dismissed: [CleanupItem.ID] = []) -> CleanupContents {
+        CleanupContents(
+            photos: photos.filter { $0.deletedAt == nil }, folders: folders, similarMembers: members ?? similarMembers,
+            dismissed: dismissed.map { DismissedCleanupItem(id: $0, dismissedAt: today) }, inboxId: "folder-inbox", readAt: today
+        )
+    }
+}
+
+private extension CleanupContents {
+    func ids(_ kind: CleanupKind) -> [String] { items(kind).map(\.id.targetId) }
+    var group: CleanupItem? { items(.similarGroup).first }
+}
+
+private extension MockPhotoRepository {
+    func trash(_ ids: Set<Photo.ID>) async throws {
+        _ = try await trashPhotos(ids, confirmedCount: ids.count, changeId: PhotoChange.newId())
+    }
+
+    var trashedIds: Set<Photo.ID> {
+        get async throws { Set(try await trashedPhotos().map(\.id)) }
+    }
+}
+
+/// 무엇을 모아 보여주고 용량을 어떻게 더하는지.
+struct CleanupContentsTests {
+    private var library: MockLibrary
+
+    init() throws { library = try .load() }
+
+    @Test("목데이터를 읽었을 때, 시안의 네 분류에 맞는 사진만 용량이 큰 것부터 나와야 한다")
+    func collectsByKind() {
+        let contents = library.contents()
+        #expect(contents.ids(.largeVideo) == ["photo-04"])
+        #expect(contents.ids(.similarGroup) == ["group-1"])
+        #expect(contents.ids(.screenshot) == [
+            "photo-17", "photo-16", "photo-15", "photo-14", "photo-05", "photo-13", "photo-12", "photo-11",
+        ])
+        #expect(contents.ids(.blogWaiting) == ["photo-27", "photo-26", "photo-25", "photo-24"])
+    }
+
+    @Test("동영상이 1분일 때는 아니고, 1분을 넘을 때만 큰 동영상이어야 한다")
+    func largeVideoIsOverOneMinute() throws {
+        var library = library
+        try library.replace("photo-27", ["durationMs": 60_000])
+        try library.replace("photo-38", ["durationMs": 60_001])
+        #expect(library.contents().ids(.largeVideo) == ["photo-04", "photo-38"])
+    }
+
+    @Test("한 사진이 여러 분류에 걸렸을 때, 분류마다 나오지만 전체 용량에는 한 번만 더해야 한다")
+    func countsSharedPhotoOnce() throws {
+        let before = library.contents().totalBytes
+        var library = library
+        let old = today.addingTimeInterval(-days30 * 2).timeIntervalSinceReferenceDate
+        // 큰 동영상이면서 블로그 대기, 묶음에서 지울 사진이면서 블로그 대기.
+        try library.replace("photo-04", ["folderId": "folder-blog", "importedAt": old])
+        try library.replace("photo-45", ["folderId": "folder-blog", "importedAt": old])
+        let contents = library.contents()
+        #expect(Set(contents.ids(.blogWaiting)).isSuperset(of: ["photo-04", "photo-45"]))
+        #expect(contents.ids(.largeVideo) == ["photo-04"])
+        #expect(contents.totalBytes == before)
+    }
+
+    @Test("한 분류에서만 다시 추천 안 하기로 했을 때, 다른 분류에는 남고 용량도 그대로여야 한다")
+    func dismissalIsPerKind() throws {
+        var library = library
+        try library.replace("photo-04", ["folderId": "folder-blog", "importedAt": today.timeIntervalSinceReferenceDate - days30 * 2])
+        let before = library.contents().totalBytes
+        var contents = library.contents(dismissed: [video])
+        #expect(contents.items(.largeVideo).isEmpty && contents.ids(.blogWaiting).contains("photo-04"))
+        #expect(contents.totalBytes == before)
+        let blog = CleanupItem.ID(kind: .blogWaiting, targetId: "photo-04")
+        contents.setDismissed(blog, at: today + 1)
+        #expect(contents.totalBytes == before - 1_240_004_948)
+        #expect(contents.dismissedItems.map(\.id) == [blog, video], "최근에 정한 것이 먼저다")
+    }
+
+    @Test("사진이 휴지통에 있을 때, 목록과 용량과 다시 추천 안 하는 목록에 모두 나오지 않아야 한다")
+    func trashedPhotosAreNotCounted() throws {
+        var library = library
+        let before = library.contents().totalBytes
+        try library.replace("photo-04", ["deletedAt": today.timeIntervalSinceReferenceDate])
+        let contents = library.contents()
+        #expect(contents.items(.largeVideo).isEmpty)
+        #expect(contents.totalBytes == before - 1_240_004_948)
+        #expect(library.contents(dismissed: [video]).dismissedItems.isEmpty)
+    }
+
+    /// 시간대와 상관없이 같은지 보려고 UTC로도 돌린다.
+    @Test("블로그 대기에 있는 사진을 가져온 지 정확히 30일일 때는 아니고, 1초라도 넘었을 때 나와야 한다")
+    func blogWaitsOver30Days() throws {
+        var library = library
+        for (id, age) in [("photo-19", days30 - 1), ("photo-20", days30), ("photo-21", days30 + 1)] {
+            try library.replace(id, ["importedAt": today.addingTimeInterval(-age).timeIntervalSinceReferenceDate])
+        }
+        let ids = library.contents().ids(.blogWaiting)
+        #expect(ids.contains("photo-21") && !ids.contains("photo-20") && !ids.contains("photo-19"))
+    }
+
+    @Test("블로그 대기의 하위 폴더에 있을 때도 나오고, 다른 폴더 안의 같은 이름이면 나오지 않아야 한다")
+    func blogIncludesSubfolders() throws {
+        var library = library
+        func folder(_ id: String, _ name: String, in parentId: String) -> Folder {
+            Folder(id: id, parentId: parentId, name: name, sortOrder: 0, coverPhotoId: nil, offlinePinned: false, updatedAt: today)
+        }
+        library.folders += [folder("topic", "제주 글", in: "folder-blog"), folder("other", "블로그 대기", in: "folder-keep")]
+        try library.replace("photo-55", ["folderId": "topic"])
+        try library.replace("photo-56", ["folderId": "other"])
+        let ids = library.contents().ids(.blogWaiting)
+        #expect(ids.contains("photo-55") && !ids.contains("photo-56"))
+    }
+
+    @Test("묶음을 보여줄 때, 추천해 둔 한 장을 남기고 나머지만 지울 대상과 용량에 넣어야 한다")
+    func keepsRecommendedPhoto() throws {
+        let item = try #require(library.contents().group)
+        #expect(item.keptPhoto?.id == "photo-46" && item.photos.first?.id == "photo-46")
+        #expect(Set(item.removablePhotos.map(\.id)) == stackIds.subtracting(["photo-46"]))
+        #expect(item.bytes == library.photos.filter { stackIds.contains($0.id) && $0.id != "photo-46" }.reduce(0) { $0 + $1.bytes })
+        #expect(item.trashTarget.keptPhotoId == "photo-46")
+    }
+
+    @Test("추천해 둔 사진이 휴지통으로 갔을 때, 해상도, 촬영 정보, 비슷한 정도의 순서로 다시 정하고 한 장만 남으면 나오지 않아야 한다")
+    func choosesNextPhotoToKeep() throws {
+        var library = library
+        library.photos.removeAll { $0.id == "photo-46" }
+        #expect(library.contents().group?.keptPhoto?.id == "photo-47", "거리가 가장 가깝다")
+        try library.replace("photo-47", ["exifJson": NSNull()])
+        #expect(library.contents().group?.keptPhoto?.id == "photo-45", "촬영 정보가 있다")
+        try library.replace("photo-49", ["width": 8_064])
+        #expect(library.contents().group?.keptPhoto?.id == "photo-49", "해상도가 가장 크다")
+        library.photos.removeAll { ["photo-45", "photo-47", "photo-48"].contains($0.id) }
+        #expect(library.contents().items(.similarGroup).isEmpty)
+    }
+
+    @Test("한 사진이 묶음 두 개에 있을 때, 한 묶음에서 남긴 사진이 다른 묶음에서 지워지지 않아야 한다")
+    func sharedMemberStaysInOneGroup() throws {
+        let members = library.similarMembers + [
+            SimilarMember(groupId: "group-2", photoId: "photo-46", distance: 0.1, keep: false),
+            SimilarMember(groupId: "group-2", photoId: "photo-50", distance: 0, keep: true),
+            SimilarMember(groupId: "group-2", photoId: "photo-51", distance: 0.2, keep: false),
+        ]
+        let items = library.contents(members: members).items(.similarGroup)
+        #expect(items.count == 2)
+        let keptIds = Set(items.compactMap(\.keptPhoto?.id))
+        #expect(keptIds == ["photo-46", "photo-50"])
+        #expect(keptIds.isDisjoint(with: items.flatMap(\.removablePhotos).map(\.id)))
+    }
+}
+
+/// 정리 화면에서 보내고, 옮기고, 다시 추천하지 않는 순서.
+@MainActor
+struct CleanupModelTests {
+    @MainActor
+    private struct Screen {
+        let model: CleanupModel
+        let editor: PhotoEditor
+        var contents: CleanupContents { get throws { try #require(model.loader.value) } }
+    }
+
+    private let library: MockLibrary
+
+    init() throws { library = try .load() }
+
+    private func open(_ repository: any PhotoRepository) async -> Screen {
+        let editor = PhotoEditor(repository: repository)
+        let model = CleanupModel(repository: repository, editor: editor, now: { today })
+        await model.loader.load()
+        return Screen(model: model, editor: editor)
+    }
+
+    @Test("묶음을 휴지통으로 보냈다가 되돌렸을 때, 남길 사진은 그대로고 목록과 용량이 처음과 같아야 한다")
+    func trashesGroupAndUndoes() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let screen = await open(repository)
+        let before = try screen.contents
+        let item = try #require(before.group)
+        let form = BatchForm(target: item.trashTarget, editor: screen.editor)
+        #expect(form.target.detail == "비슷한 사진 5장 중 4장을 휴지통으로 보내고 1장을 남겨요. 30일이 지나면 원본까지 완전히 지워져요")
+        #expect(form.target.confirmTitle == "4장 휴지통으로 보내기")
+
+        #expect(await form.save())
+        #expect(try await repository.trashedIds == stackIds.subtracting(["photo-46"]))
+        screen.model.loader.applySavedEdits()
+        #expect(try screen.contents.items(.similarGroup).isEmpty)
+        #expect(try screen.contents.totalBytes == before.totalBytes - item.bytes)
+
+        try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
+        screen.model.loader.applySavedEdits()
+        #expect(try await repository.trashedIds.isEmpty)
+        #expect(try screen.contents.group == item && screen.contents.totalBytes == before.totalBytes)
+    }
+
+    @Test("확인하는 사이에 남길 사진이 휴지통으로 갔을 때, 나머지를 하나도 보내지 않고 이어서 누를 수도 없어야 한다")
+    func stopsWhenKeptPhotoIsGone() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let screen = await open(repository)
+        let form = BatchForm(target: try #require(try screen.contents.group).trashTarget, editor: screen.editor)
+        try await repository.trash(["photo-46"])
+
+        #expect(await !form.save())
+        #expect(form.errorMessage?.contains("남기려던 사진") == true && !form.hasPhotosToChange)
+        form.confirmAgain()
+        #expect(await !form.save())
+        #expect(try await repository.trashedIds == ["photo-46"])
+        screen.model.loader.applySavedEdits()
+        let item = try #require(try screen.contents.group)
+        #expect(item.keptPhoto?.id == "photo-47" && item.photos.count == 4)
+    }
+
+    @Test("보내지 못해 다시 누르는 사이나 장 수를 다시 확인하는 사이에 남길 사진이 없어졌을 때도, 보내지 않아야 한다", arguments: [true, false])
+    func stopsWhenKeptPhotoIsGoneLater(_ losesRequest: Bool) async throws {
+        let base = MockPhotoRepository(library: library)
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 && losesRequest ? .fail : .normal })
+        let screen = await open(repository)
+        let form = BatchForm(target: try #require(try screen.contents.group).trashTarget, editor: screen.editor)
+        if !losesRequest { try await base.trash(["photo-45"]) }
+        #expect(await !form.save())
+        if !losesRequest { form.confirmAgain() }
+        #expect(form.isConfirming && form.hasPhotosToChange)
+
+        try await base.trash(["photo-46"])
+        #expect(await !form.save())
+        #expect(try await base.trashedIds == (losesRequest ? ["photo-46"] : ["photo-45", "photo-46"]))
+    }
+
+    @Test("화면을 연 뒤 목록이 달라졌을 때, 본 사진 말고는 휴지통에 가지 않고 달라진 장 수를 다시 확인받아야 한다")
+    func trashesOnlyPhotosSeen() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let screen = await open(repository)
+        let seen = try #require(try screen.contents.group).trashTarget
+        let videoForm = BatchForm(target: try #require(try screen.contents.items(.largeVideo).first).trashTarget, editor: screen.editor)
+        try await repository.trash(["photo-04", "photo-45"])
+        await screen.model.loader.load()
+
+        #expect(await !videoForm.save())
+        #expect(try await repository.trashedIds == ["photo-04", "photo-45"])
+        let form = BatchForm(target: seen, editor: screen.editor)
+        #expect(await !form.save() && !form.isConfirming)
+        form.confirmAgain()
+        #expect(form.target.confirmTitle == "3장 휴지통으로 보내기")
+        #expect(await form.save())
+        #expect(try await repository.trashedIds == stackIds.subtracting(["photo-46"]).union(["photo-04"]))
+    }
+
+    @Test("다른 폴더로 옮겼다가 되돌렸을 때, 블로그 대기 목록에서 빠졌다가 돌아와야 한다")
+    func movesOutOfBlog() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let screen = await open(repository)
+        let item = try #require(try screen.contents.items(.blogWaiting).first)
+        let form = MoveForm(photos: item.photos, model: screen.model, editor: screen.editor)
+        form.pick(try #require(library.folders.first { $0.id == "folder-keep" }))
+        #expect(await form.move())
+        screen.model.loader.applySavedEdits()
+        #expect(try !screen.contents.ids(.blogWaiting).contains(item.id.targetId))
+        #expect(try await repository.photo(id: item.id.targetId).folderId == "folder-keep")
+
+        try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
+        screen.model.loader.applySavedEdits()
+        #expect(try screen.contents.items(.blogWaiting).first == item)
+    }
+
+    @Test("시트에서 새 폴더를 만들었을 때, 다시 읽기 전에도 옮길 곳에 바로 나와야 한다")
+    func createsFolderWhileMoving() async throws {
+        let screen = await open(MockPhotoRepository(library: library))
+        let form = MoveForm(photos: try screen.contents.items(.largeVideo)[0].photos, model: screen.model, editor: screen.editor)
+        try await form.createFolder(name: "영상")
+        #expect(form.destination?.name == "영상" && form.rows.contains { $0.folder.name == "영상" })
+    }
+
+    @Test("다시 추천 안 함을 저장했을 때, 화면을 새로 열어도 나오지 않고 되돌리면 다시 나와야 한다")
+    func dismissalSurvivesReopening() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let first = await open(repository)
+        let before = try first.contents
+        await first.model.setDismissed(true, video)
+        await first.model.setDismissed(true, group)
+        #expect(try first.contents.items(.largeVideo).isEmpty)
+
+        let second = await open(repository)
+        #expect(try second.contents.items(.largeVideo).isEmpty && second.contents.items(.similarGroup).isEmpty)
+        #expect(Set(try second.contents.dismissedItems.map(\.id)) == [video, group])
+        #expect(try second.contents.totalBytes == first.contents.totalBytes)
+        #expect(try await repository.trashedIds.isEmpty)
+
+        await second.model.setDismissed(false, video)
+        await second.model.setDismissed(false, group)
+        let third = await open(repository)
+        #expect(try third.contents.dismissedItems.isEmpty && third.contents.totalBytes == before.totalBytes)
+        #expect(try third.contents.group == before.group)
+    }
+
+    @Test("다시 추천 안 함을 저장하지 못했을 때, 목록에 그대로 있고 알리며 다시 저장하면 빠져야 한다")
+    func failedDismissalStays() async throws {
+        let base = MockPhotoRepository(library: library)
+        let screen = await open(ScriptedRepository(base: base, editStep: { $0 == 1 || $0 == 3 ? .fail : .normal }))
+        let before = try screen.contents.totalBytes
+        await screen.model.setDismissed(true, video)
+        #expect(try screen.contents.ids(.largeVideo) == ["photo-04"] && screen.contents.dismissedItems.isEmpty)
+        #expect(try screen.contents.totalBytes == before)
+        #expect(screen.model.failureMessage == "다시 추천 안 함 1개를 저장하지 못했어요")
+        #expect(try await base.dismissedCleanupItems().isEmpty)
+
+        screen.model.retry()
+        try await waitUntil { (try? screen.contents.dismissedItems.count) == 1 }
+        #expect(screen.model.failureMessage == nil)
+
+        await screen.model.setDismissed(false, video)
+        #expect(try screen.contents.dismissedItems.map(\.id) == [video] && screen.contents.items(.largeVideo).isEmpty)
+        #expect(screen.model.failureMessage == "다시 추천하기 1개를 저장하지 못했어요")
+    }
+
+    @Test("저장됐는데 응답만 받지 못했을 때, 다시 읽으면 빠지고 실패 알림도 없어져야 한다")
+    func lostResponseIsReconciled() async throws {
+        let screen = await open(ScriptedRepository(
+            base: MockPhotoRepository(library: library), editStep: { $0 == 1 ? .succeedThenFail : .normal }
+        ))
+        await screen.model.setDismissed(true, video)
+        #expect(screen.model.failureMessage != nil)
+        await screen.model.loader.load()
+        #expect(try screen.contents.items(.largeVideo).isEmpty && screen.model.failureMessage == nil)
+    }
+
+    @Test("저장하는 중에는 목록에서 빼지 않고, 또 눌러도 한 번만 보내야 한다", .timeLimit(.minutes(1)))
+    func dismissalWaitsForAnswer() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: library), editStep: { _ in .wait })
+        let screen = await open(repository)
+        let saving = Task { await screen.model.setDismissed(true, video) }
+        await repository.editGate.waitForCalls(1)
+        #expect(screen.model.savingIds == [video])
+        #expect(try screen.contents.ids(.largeVideo) == ["photo-04"])
+        await screen.model.setDismissed(true, video)
+        await repository.editGate.open(1)
+        await saving.value
+        #expect(await repository.editCalls.count == 1)
+        #expect(try screen.contents.items(.largeVideo).isEmpty && screen.model.savingIds.isEmpty)
+    }
+
+    @Test("없는 사진이나 묶음을 보냈을 때 거절하고, 사진을 완전히 지우면 그 기록도 없애며 인물 탭의 숨김과 섞이지 않아야 한다")
+    func mockStoresDismissals() async throws {
+        let repository = MockPhotoRepository(library: library, now: { today })
+        await #expect(throws: PhotoRepositoryError.photoNotFound("none")) {
+            try await repository.setDismissed(true, .init(kind: .screenshot, targetId: "none"))
+        }
+        await #expect(throws: PhotoRepositoryError.invalidRequest) {
+            try await repository.setDismissed(true, .init(kind: .similarGroup, targetId: "none"))
+        }
+        let old = CleanupItem.ID(kind: .blogWaiting, targetId: "photo-26")
+        try await repository.setDismissed(true, old)
+        try await repository.setDismissed(true, video)
+        #expect(try await repository.dismissedSuggestions().isEmpty)
+
+        try await repository.trash(["photo-26"])
+        let target = PurgeTarget(photos: try await repository.trashedPhotos())
+        _ = try await repository.purgePhotos(target.deletedAtById, confirmedCount: 1)
+        #expect(try await repository.dismissedCleanupItems().map(\.id) == [video])
+    }
+}
+
+/// 화면이 상태를 제대로 보여주는지.
+@MainActor
+struct CleanupScreenTests {
+    private func screen(_ repository: any PhotoRepository) throws -> HostedScreen {
+        try HostedScreen(CleanupScreen(repository: repository, editor: PhotoEditor(repository: repository)))
+    }
+
+    @Test("다시 추천 안 함을 저장하지 못했다가 다시 저장했을 때, 실패한 동안은 남아 있고 그 뒤에 모아 보는 화면에서 되돌릴 수 있어야 한다",
+          .timeLimit(.minutes(1)))
+    func dismissesAndRestores() async throws {
+        let screen = try screen(MockPhotoRepository(library: .load(), trouble: .init(failedEditCount: 1)))
+        let title = "동영상, 2026.12.16 · 여의도"
+        let dismiss = try await screen.find("다시 추천 안 함, \(title)")
+        for label in ["다시 추천 안 함, \(title)", "이동, \(title)", "삭제, \(title)"] {
+            #expect(try #require(screen.element(label)).accessibilityFrame.height >= 44, "\(label)")
+        }
+        #expect(dismiss.isEnabled)
+        try await screen.tap("다시 추천 안 함, \(title)")
+        try await screen.find("다시 추천 안 함 1개를 저장하지 못했어요")
+        #expect(screen.exists("삭제, \(title)") && !screen.exists("다시 추천 안 하기로 한 항목 1개"))
+
+        try await screen.tap("다시 저장")
+        try await screen.tap("다시 추천 안 하기로 한 항목 1개")
+        try await screen.tap("다시 추천하기, \(title)")
+        try await screen.find("다시 추천 안 하기로 한 항목이 없어요")
+        try await screen.tap("정리로 돌아가기")
+        try await screen.find("삭제, \(title)")
+    }
+
+    @Test("비슷한 사진을 골라 지웠을 때, 남길 사진을 알리고 장 수를 확인받은 뒤 되돌리기가 나와야 한다", .timeLimit(.minutes(1)))
+    func trashesSimilarPhotos() async throws {
+        let screen = try screen(MockPhotoRepository(library: .load()))
+        try await screen.tap("비슷한 사진, 연사·재저장 1묶음, 12.6MB")
+        try await screen.find("사진, 2026.10.03 · 서귀포, 남길 사진")
+        #expect(try #require(screen.element("비슷한 사진, 연사·재저장 1묶음, 12.6MB")).isSelected)
+        try await screen.tap("4장 삭제, 묶음 5장, 사진, 2026.10.03 · 서귀포")
+        try await screen.tap("4장 휴지통으로 보내기")
+        try await screen.find("사진 4장을 휴지통으로 보냈어요")
+        try await screen.find("지금은 정리할 것이 없어요")
+        #expect(screen.exists("되돌리기"))
+    }
+}
