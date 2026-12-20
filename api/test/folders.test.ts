@@ -73,6 +73,23 @@ describe("POST /folders", () => {
     });
   });
 
+  it("이름이 100자일 때까지만, 코드 포인트로 세어 만들 수 있어야 한다", async () => {
+    const tooLong = { status: 400, body: { error: "folder_name_too_long", max_length: 100 } };
+
+    expect((await create(` ${"각".repeat(100).normalize("NFD")} `)).body.name).toBe("각".repeat(100));
+    expect((await create("🐶".repeat(100))).status).toBe(201);
+    expect(await create("가".repeat(101))).toEqual(tooLong);
+    expect(await create("🐶".repeat(101))).toEqual(tooLong);
+  });
+
+  it("가운데 공백이 아주 길 때, 서버가 멈추지 않고 바로 거절해야 한다", async () => {
+    const startedAt = performance.now();
+    const { status, body } = await create(`a${" ".repeat(300_000)}b`);
+
+    expect([status, body.error]).toEqual([400, "folder_name_too_long"]);
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
+  });
+
   it.each([null, "folder-travel"])("부모가 %s인 같은 폴더를 동시에 만들었을 때, 하나만 생겨야 한다", async (parentId) => {
     const responses = await Promise.all(Array.from({ length: 5 }, () => create("오사카", parentId)));
 

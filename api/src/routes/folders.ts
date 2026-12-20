@@ -12,6 +12,15 @@ const toFolder = (row: FolderRow) => ({ ...row, offline_pinned: row.offline_pinn
 /** 새로 가져온 사진이 들어오는 폴더. 첫 마이그레이션이 만든다. 이름은 바뀔 수 있어서 id로 정해 둔다. */
 const INBOX_FOLDER_ID = "folder-inbox";
 
+/** 저장할 이름의 길이. 유니코드 코드 포인트로 센다(Swift의 `unicodeScalars.count`). */
+const MAX_NAME_LENGTH = 100;
+
+/**
+ * 맞추기 전 이름의 길이(UTF-16). 아래 정규식은 가운데 공백이 길면 길이의 제곱만큼 걸려서 먼저 막는다.
+ * 자모가 풀린 한글은 세 배까지 길어지므로 저장할 길이보다 넉넉히 둔다.
+ */
+const MAX_RAW_NAME_LENGTH = 1_000;
+
 /**
  * iOS의 `.whitespacesAndNewlines`와 같은 글자. JS의 `trim()`은 U+0085와 U+200B를 남기고 U+FEFF를 지워서,
  * 그대로 쓰면 앱과 서버가 같은 이름을 다르게 본다.
@@ -36,9 +45,12 @@ export const folders = new Hono<AppEnv>()
   /** 같은 위치의 맨 뒤에 만든다. 이름이 겹치는지는 DB의 유니크 인덱스가 정해서, 동시에 만들어도 하나만 생긴다. */
   .post("/", async (c) => {
     const { name: rawName, parent_id } = await parseBody(c.req.raw, newFolder);
+    const tooLong = new ApiError(400, "folder_name_too_long", { max_length: MAX_NAME_LENGTH });
+    if (rawName.length > MAX_RAW_NAME_LENGTH) throw tooLong;
     if (parent_id !== null) await assertFoldersExist(c.env.DB, [parent_id]);
     const name = normalizedName(rawName);
     if (name === "") throw new ApiError(400, "folder_name_empty");
+    if ([...name].length > MAX_NAME_LENGTH) throw tooLong;
 
     const created = await c.env.DB.prepare(
       `INSERT INTO folders (id, parent_id, name, sort_order, offline_pinned, updated_at)
