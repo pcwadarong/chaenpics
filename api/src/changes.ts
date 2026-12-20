@@ -207,7 +207,7 @@ async function readAttached(db: D1Database, table: AttachedTable, photoIds: stri
   return results;
 }
 
-/** 기록대로 쓴 뒤로 딸린 정보가 또 바뀌었는지. */
+/** 딸린 정보의 지금 값이 기록대로 쓴 값과 다른지. */
 const attachedChangedLater = (table: AttachedTable) => {
   const { key, photo, columns, only } = ATTACHED[table];
   const differs = ["(a.type = 'null') <> (r.rowid IS NULL)", ...columns.map((c) => `a.value ->> '${c}' IS NOT r.${c}`)];
@@ -215,7 +215,7 @@ const attachedChangedLater = (table: AttachedTable) => {
     LEFT JOIN ${table} r ON r.${key} = a.key AND r.${photo} = c.photo_id ${only} WHERE ${differs.join(" OR ")})`;
 };
 
-/** 되돌릴 수 있는지를 사진마다 알려준다. 그 뒤에 같은 값을 또 바꿨거나 사진이 없어졌으면 `changed_later`, 지우는 중이면 `purging`이다. */
+/** 되돌릴 수 있는지를 사진마다 알려준다. 지금 값이 기록대로 쓴 값과 다르거나 사진이 없어졌으면 `changed_later`, 지우는 중이면 `purging`이다. */
 const UNDO_STATUS = `
   SELECT c.photo_id, c.undone_at, (
     SELECT count(*) FROM json_each(c.after_json) a JOIN json_each(${currentValues("c.after_json")}) n USING (key)
@@ -225,7 +225,8 @@ const UNDO_STATUS = `
   WHERE c.change_id = ?1`;
 
 /**
- * 그 뒤에 같은 값을 또 바꾼 사진이 있으면 아무것도 바꾸지 않는다. 나중에 한 수정이 조용히 사라지지 않는다.
+ * 지금 값이 그 변경을 한 직후와 다른 사진이 있으면 아무것도 바꾸지 않는다. 나중에 바꾼 값이 조용히 사라지지 않는다.
+ * 기록이 아니라 지금 값을 비교하므로, 그사이에 바뀌었다가 같은 값으로 돌아왔으면 되돌린다.
  *
  * 여러 장이면 사용자가 확인한 장 수가 기록의 장 수와 같아야 한다.
  * 확인과 쓰기를 한 트랜잭션에 둔다. 나누면 그 사이에 들어온 수정이나 되돌리기를 덮는다.
