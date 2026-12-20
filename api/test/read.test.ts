@@ -26,7 +26,7 @@ describe("GET /folders", () => {
     const expected = library.folders!.map((folder) =>
       folder.id === "folder-inbox" ? { ...folder, updated_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/) } : folder,
     );
-    expect(byId(body)).toStrictEqual(byId(expected));
+    expect(byId(body.items)).toStrictEqual(byId(expected));
   });
 });
 
@@ -46,7 +46,7 @@ describe("GET /folders/:id/photos", () => {
   it("하위 폴더에만 사진이 있을 때, 응답은 에러가 아니라 빈 목록이어야 한다", async () => {
     expect(await server.request("GET", "/folders/folder-travel/photos")).toEqual({
       status: 200,
-      body: { items: [], next_cursor: null },
+      body: { items: [], next_cursor: null, revision: "0.0.0" },
     });
   });
 
@@ -108,7 +108,7 @@ describe("사진에 딸린 정보", () => {
     const { DB } = await server.env();
     await DB.prepare("INSERT INTO tags VALUES ('tag-unused', 'topic', '안 쓴 태그', 'temporary')").run();
 
-    expect(byId((await server.request("GET", "/tags")).body)).toStrictEqual(
+    expect(byId((await server.request("GET", "/tags")).body.items)).toStrictEqual(
       byId([...library.tags!, { id: "tag-unused", kind: "topic", name: "안 쓴 태그", status: "temporary" }]),
     );
   });

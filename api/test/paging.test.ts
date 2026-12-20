@@ -20,6 +20,27 @@ const ids = (pages: Json[][]) => pages.flat().map(({ id }) => id as string);
 const storedIds = async (where: string) =>
   (await (await server.env()).DB.prepare(`SELECT id FROM photos WHERE ${where}`).all<{ id: string }>()).results.map(({ id }) => id);
 
+/** 목록을 끝까지 받으며 D1이 읽는 행의 수. 무료 플랜의 한도는 준 행이 아니라 읽은 행으로 센다. */
+async function countRowsRead(path: string) {
+  const { DB } = await server.env();
+  let rowsRead = 0;
+  const counting = {
+    prepare: (text: string) => DB.prepare(text),
+    batch: async (statements: D1PreparedStatement[]) => {
+      const results = await DB.batch(statements);
+      for (const { meta } of results) rowsRead += meta.rows_read;
+      return results;
+    },
+  };
+  let cursor: string | null = null;
+  do {
+    const query: string = cursor === null ? "" : `?${new URLSearchParams({ cursor })}`;
+    const response = await app.fetch(new Request(`http://localhost${path}${query}`), { DB: counting });
+    ({ next_cursor: cursor } = (await response.json()) as Json as { next_cursor: string | null });
+  } while (cursor !== null);
+  return rowsRead;
+}
+
 describe("나눠 받기", () => {
   it.each([
     ["/photos", "deleted_at IS NULL"],
@@ -50,28 +71,27 @@ describe("나눠 받기", () => {
     async (path) => {
       await insertPhotos(1, 3_000);
       await insertPhotos(3_001, 6_000, "folder-inbox", "'2026-12-01T00:00:00Z'");
-      const { DB } = await server.env();
-      let rowsRead = 0;
-      const counting = {
-        prepare: (text: string) => DB.prepare(text),
-        batch: async (statements: D1PreparedStatement[]) => {
-          const results = await DB.batch(statements);
-          for (const { meta } of results) rowsRead += meta.rows_read;
-          return results;
-        },
-      };
-      let cursor: string | null = null;
-      do {
-        const query: string = cursor === null ? "" : `?cursor=${cursor}`;
-        const response = await app.fetch(new Request(`http://localhost${path}${query}`), { DB: counting });
-        ({ next_cursor: cursor } = (await response.json()) as Json as { next_cursor: string | null });
-      } while (cursor !== null);
+      const rowsRead = await countRowsRead(path);
 
       // 휴지통 사진 3,000장을 지나가는 것까지 한 번씩이다. 장마다 처음부터 훑으면 10,000행을 넘는다.
       expect(rowsRead).toBeGreaterThan(3_000);
       expect(rowsRead).toBeLessThan(6_200);
     },
   );
+
+  it("변경 기록이 많이 쌓였을 때도, 되돌린 기록이 아니면 목록을 받으며 읽지 않아야 한다", async () => {
+    await insertPhotos(1, 3_000);
+    await sql(`INSERT INTO photo_changes SELECT 'c', id, 'edit', '{}', '{}', '2026-12-01T00:00:00Z', NULL FROM photos`);
+
+    expect(await countRowsRead("/memos")).toBeLessThan(50);
+  });
+
+  it("한꺼번에 버린 사진을 나눠 받을 때, 인덱스가 정해 주는 순서에 기대지 않고 한 번씩 주어야 한다", async () => {
+    await insertPhotos(1, 2_100, "folder-inbox", "'2026-12-01T00:00:00Z'");
+    await sql("DROP INDEX photos_deleted_at");
+
+    expect(new Set(ids((await readAll("/photos/trash")).pages)).size).toBe(2_100);
+  });
 
   it("휴지통을 나눠 받을 때도, 최근에 버린 사진부터 나와야 한다", async () => {
     await insertPhotos(1, 900, "folder-inbox", "'2026-12-10T00:00:00Z'");
@@ -146,10 +166,65 @@ describe("나눠 받기", () => {
     expect(new Set(pages.flat().map((row) => JSON.stringify(row))).size).toBe(69 + 5_100);
   });
 
-  it.each(["", "1000", "1.0.0", "a.b.c-1", "1.0.0-1;", "0.0.0-99999999999999999999"])(
+  it.each(["", "1000", "1.0.0", "a.b.c-1", "0.0.0-1000", "0.0.0-99999999999999999999-photos"])(
     "서버가 주지 않은 cursor(%j)일 때, 처음부터 주지 않고 400으로 알려야 한다",
     async (cursor) => {
       expect(await server.request("GET", `/photos?${new URLSearchParams({ cursor })}`)).toEqual({ status: 400, body: { error: "invalid_cursor" } });
     },
   );
+
+  it.each(["/photos/trash", "/folders/folder-keep/photos", "/folders", "/tags", "/photo-tags", "/memos", "/similar-groups"])(
+    "모든 사진의 cursor를 %s에 보냈을 때, 빈 목록이 아니라 400으로 알려야 한다",
+    async (path) => {
+      await insertPhotos(1, 1_100);
+      const { next_cursor: cursor } = (await server.request("GET", "/photos")).body;
+
+      expect(await server.request("GET", `${path}?${new URLSearchParams({ cursor })}`)).toEqual({
+        status: 400,
+        body: { error: "invalid_cursor" },
+      });
+    },
+  );
+
+  it("한 폴더의 cursor를 다른 폴더에 보냈을 때도, 400으로 알려야 한다", async () => {
+    await insertPhotos(1, 1_100);
+    const { next_cursor } = (await server.request("GET", "/folders/folder-keep/photos")).body;
+    const read = (folder: string) =>
+      server.request("GET", `/folders/${folder}/photos?${new URLSearchParams({ cursor: next_cursor })}`);
+
+    expect((await read("folder-keep")).status).toBe(200);
+    expect((await read("folder-inbox")).status).toBe(400);
+  });
+});
+
+describe("목록끼리 시점 맞추기", () => {
+  const LISTS = [
+    ...["/folders", "/folders/folder-inbox/photos", "/photos", "/photos/trash", "/tags", "/photo-tags", "/memos", "/links"],
+    ...["/similar-groups", "/similar-members"],
+  ];
+  const revisions = async () =>
+    new Set(await Promise.all(LISTS.map(async (path) => (await server.request("GET", path)).body.revision as string)));
+
+  it("사진이 바뀌지 않았을 때, 모든 목록의 revision은 같아야 한다", async () => {
+    await server.request("POST", "/photos/trash", { photo_ids: ["photo-01"] });
+    expect([...(await revisions())]).toEqual([expect.stringMatching(/^\d+\.\d+\.\d+$/)]);
+  });
+
+  it("사진 목록과 휴지통을 받는 사이에 사진을 복구했을 때, 두 revision이 달라 앱이 알 수 있어야 한다", async () => {
+    await server.request("POST", "/photos/trash", { photo_ids: ["photo-01"] });
+    const photos = (await server.request("GET", "/photos")).body;
+    await server.request("POST", "/photos/restore", { photo_ids: ["photo-01"] });
+    const trash = (await server.request("GET", "/photos/trash")).body;
+
+    expect([...photos.items, ...trash.items].some(({ id }) => id === "photo-01")).toBe(false);
+    expect(trash.revision).not.toBe(photos.revision);
+  });
+
+  it("새 사진이나 새 폴더만 생겼을 때, revision은 그대로여서 받던 것을 버리지 않아야 한다", async () => {
+    const before = await revisions();
+    await insertPhotos(1, 1);
+    await server.request("POST", "/folders", { name: "새 폴더", parent_id: null });
+
+    expect(await revisions()).toEqual(before);
+  });
 });

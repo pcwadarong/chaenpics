@@ -4,6 +4,7 @@ import { changePhotos } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { emptyTrash } from "../jobs/purgeTrash.ts";
+import { mapPage } from "../page.ts";
 import {
   assertFoldersExist,
   assertNotPurging,
@@ -26,9 +27,15 @@ const unique = (ids: string[]) => new Set(ids).size === ids.length;
 
 const KEY_COLUMNS = { original: "r2_key", thumb_sm: "thumb_sm_key", thumb_lg: "thumb_lg_key" } as const;
 
-/** mime은 앱이 보낸 글자 그대로라, 브라우저가 실행할 수 있는 형식으로는 주지 않는다. SVG도 스크립트를 담을 수 있다. */
-const originalType = (mime: string) =>
-  /^(image|video)\/(?!svg)[\w.+-]+$/i.test(mime) ? mime : "application/octet-stream";
+/**
+ * 원본을 이 형식으로만 준다. mime은 앱이 보낸 글자 그대로라 무엇이든 올 수 있고, SVG처럼 스크립트를 담는 형식도 `image/`로 시작한다.
+ * 여기에 없는 형식(카메라마다 다른 RAW 등)도 받을 수는 있고, 앱은 형식을 사진 정보에서 읽는다.
+ */
+const SERVED_TYPES = [
+  ...["image/heic", "image/heif", "image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/tiff"],
+  ...["image/x-adobe-dng", "video/quicktime", "video/mp4", "video/x-m4v"],
+];
+const originalType = (mime: string) => (SERVED_TYPES.includes(mime) ? mime : "application/octet-stream");
 
 const editBody = z.strictObject({
   photos: z
@@ -61,17 +68,18 @@ const purgeBody = z.strictObject({
 export const photos = new Hono<AppEnv>()
   /** 모든 폴더의 사진. 휴지통 사진은 뺀다. */
   .get("/", async (c) => {
-    const { items, next_cursor } = await readPhotoPage(c.env.DB, c.req.query("cursor"), { where: "deleted_at IS NULL" });
-    return c.json({ items: items.map(toPhoto), next_cursor });
+    const page = await readPhotoPage(c.env.DB, c.req.query("cursor"), { where: "deleted_at IS NULL" });
+    return c.json(mapPage(page, toPhoto));
   })
   /** 최근에 버린 사진부터 준다. */
   .get("/trash", async (c) => {
-    const { items, next_cursor } = await readPhotoPage(c.env.DB, c.req.query("cursor"), {
+    const page = await readPhotoPage(c.env.DB, c.req.query("cursor"), {
+      name: "trash",
       where: "deleted_at IS NOT NULL",
       after: "(deleted_at, rowid) < (SELECT deleted_at, rowid FROM photos WHERE rowid = ?1)",
       orderBy: "deleted_at DESC, rowid DESC",
     });
-    return c.json({ items: items.map(toTrashedPhoto), next_cursor });
+    return c.json(mapPage(page, toTrashedPhoto));
   })
   /**
    * 파일은 R2에서 직접 받게 넘긴다. 키는 DB에서 찾고 요청에서는 받지 않는다. 휴지통에 있는 사진도 넘긴다.

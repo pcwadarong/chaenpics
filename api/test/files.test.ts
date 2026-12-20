@@ -58,7 +58,7 @@ describe("GET /photos/:id/:file", () => {
 
   it("브라우저가 실행할 수 있는 형식으로 기록된 원본일 때, 그 형식으로 서명하지 않아야 한다", async () => {
     const { DB } = await server.env();
-    for (const mime of ["text/html", "image/svg+xml", "image/png\nx: y", "image/"]) {
+    for (const mime of ["text/html", "image/svg+xml", "image/x-svg+xml", "image/a+xml", "image/png\nx: y", "image/"]) {
       await DB.prepare("UPDATE photos SET mime = ? WHERE id = ?").bind(mime, photo.id).run();
       expect(await typeOf(), mime).toBe("application/octet-stream");
     }
@@ -98,9 +98,18 @@ describe("서명된 내려받기 주소", () => {
     }
   });
 
-  it("5분이 지났을 때, 더 쓸 수 없어야 한다", async () => {
+  it.each([
+    [4, 200],
+    [6, 403],
+  ])("받은 지 %s분 된 주소로 요청했을 때, R2의 응답은 %s이어야 한다", async (minutes, status) => {
     await store(photo.r2_key);
-    expect((await signedUrl()).searchParams.get("X-Amz-Expires")).toBe("300");
+    const env = await server.env();
+    const { origin } = await signedUrl();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() - minutes * 60 * 1000 });
+    const request = new Request(`${origin}/photos/${photo.id}/original`);
+    const response = await Promise.resolve(app.fetch(request, env)).finally(() => vi.useRealTimers());
+
+    expect((await fetch(response.headers.get("location")!)).status).toBe(status);
   });
 
   it("성공하든 실패하든, 주소와 키는 로그에 남지 않아야 한다", async () => {

@@ -6,7 +6,7 @@ import { useServer, type Json } from "./server.ts";
 
 const server = useServer();
 
-const folders = async (): Promise<Json[]> => (await server.request("GET", "/folders")).body;
+const folders = async (): Promise<Json[]> => (await server.request("GET", "/folders")).body.items;
 const create = (name: string, parent_id: string | null = null) => server.request("POST", "/folders", { name, parent_id });
 
 describe("GET /folders/inbox", () => {

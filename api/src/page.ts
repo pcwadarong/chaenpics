@@ -9,9 +9,9 @@ export const PAGE_SIZE = 1_000;
 /**
  * 목록을 바꾸는 일이 생길 때마다 달라지는 값. 사진 수정, 휴지통, 복구는 `photo_changes`에 줄을 더하고,
  * 되돌리기는 `undone_at`을 채우고, 완전히 지우기는 `purge_log`에 줄을 더한다. 세 값 모두 줄어들지 않는다.
- * 새 사진은 넣지 않았다. 맨 뒤에 붙어서 빠지지 않고, 업로드하는 동안에도 목록을 끝까지 읽을 수 있어야 한다.
+ * 새 사진과 새 폴더는 넣지 않았다. 맨 뒤에 붙을 뿐 이미 준 행을 바꾸지 않고, 업로드하는 동안에도 목록을 끝까지 읽을 수 있어야 한다.
  *
- * 메모, 링크, 태그를 바꾸는 라우트를 만들 때는 그 변경도 여기에 드러나게 해야 한다.
+ * 메모, 링크, 태그를 바꾸거나 폴더의 이름, 위치를 바꾸고 지우는 라우트를 만들 때는 그 변경도 여기에 드러나게 해야 한다.
  */
 const REVISION = `SELECT
   (SELECT ifnull(max(rowid), 0) FROM photo_changes) || '.' ||
@@ -21,6 +21,8 @@ const REVISION = `SELECT
 export type List = {
   /** 고정된 SQL만 넣는다. 요청에서 온 값은 `params`로 넘긴다. */
   from: string;
+  /** 다른 목록의 cursor를 거절할 때 쓴다. 같은 테이블을 조건만 다르게 읽는 목록은 따로 정한다. 기본은 `from`이다. */
+  name?: string;
   columns?: string;
   where?: string;
   /** `where`의 `?2`부터 들어간다. */
@@ -32,7 +34,10 @@ export type List = {
   pageSize?: number;
 };
 
-export type Page<T> = { items: T[]; next_cursor: string | null };
+/** `revision`이 같은 응답끼리는 사진의 변경이 사이에 끼지 않았다. 앱이 여러 목록의 시점을 맞출 때 비교한다. */
+export type Page<T> = { items: T[]; next_cursor: string | null; revision: string };
+
+export const mapPage = <T, U>(page: Page<T>, toItem: (item: T) => U): Page<U> => ({ ...page, items: page.items.map(toItem) });
 
 /**
  * 몇 번째부터가 아니라 마지막으로 준 행의 다음부터 준다. 앞의 행이 없어져도 나머지가 밀리지 않는다.
@@ -43,10 +48,10 @@ export type Page<T> = { items: T[]; next_cursor: string | null };
  * 확인과 읽기를 한 트랜잭션에 둬서 그 사이에 바뀔 수 없다.
  */
 export async function readPage<Row>(db: D1Database, cursor: string | undefined, list: List): Promise<Page<Row>> {
-  const { from, columns = "*", where = "TRUE", params = [], pageSize = PAGE_SIZE } = list;
+  const { from, columns = "*", name = from, where = "TRUE", params = [], pageSize = PAGE_SIZE } = list;
   const { after = "rowid > ?1", orderBy = "rowid" } = list;
-  const parsed = cursor === undefined ? null : /^(\d+\.\d+\.\d+)-(\d{1,15})$/.exec(cursor);
-  if (cursor !== undefined && parsed === null) throw new ApiError(400, "invalid_cursor");
+  const parsed = cursor === undefined ? null : /^(\d+\.\d+\.\d+)-(\d{1,15})-(.+)$/.exec(cursor);
+  if (cursor !== undefined && parsed?.[3] !== name) throw new ApiError(400, "invalid_cursor");
 
   // 첫 장과 나머지의 조건을 `OR`로 합치면 SQLite가 장마다 처음부터 다시 훑는다.
   const [state, page] = await db.batch<Record<string, unknown>>([
@@ -65,6 +70,7 @@ export async function readPage<Row>(db: D1Database, cursor: string | undefined, 
   const hasMore = page!.results.length > pageSize;
   return {
     items: rows.map(({ page_rowid: _, ...row }) => row as Row),
-    next_cursor: hasMore ? `${revision}-${rows.at(-1)!.page_rowid}` : null,
+    next_cursor: hasMore ? `${revision}-${rows.at(-1)!.page_rowid}-${name}` : null,
+    revision,
   };
 }

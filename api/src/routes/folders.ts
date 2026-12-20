@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
+import { mapPage, readPage } from "../page.ts";
 import { assertFoldersExist, readPhotoPage, toPhoto } from "../photo.ts";
 import { nowUtc, parseBody } from "../validate.ts";
 
@@ -35,8 +36,8 @@ const newFolder = z.strictObject({ name: z.string(), parent_id: z.string().min(1
 
 export const folders = new Hono<AppEnv>()
   .get("/", async (c) => {
-    const { results } = await c.env.DB.prepare("SELECT * FROM folders ORDER BY sort_order, id").all<FolderRow>();
-    return c.json(results.map(toFolder));
+    const page = await readPage<FolderRow>(c.env.DB, c.req.query("cursor"), { from: "folders" });
+    return c.json(mapPage(page, toFolder));
   })
   .get("/inbox", async (c) => {
     await assertFoldersExist(c.env.DB, [INBOX_FOLDER_ID]);
@@ -66,9 +67,10 @@ export const folders = new Hono<AppEnv>()
   .get("/:id/photos", async (c) => {
     const folderId = c.req.param("id");
     await assertFoldersExist(c.env.DB, [folderId]);
-    const { items, next_cursor } = await readPhotoPage(c.env.DB, c.req.query("cursor"), {
+    const page = await readPhotoPage(c.env.DB, c.req.query("cursor"), {
+      name: `folder:${folderId}`,
       where: "folder_id = ?2 AND deleted_at IS NULL",
       params: [folderId],
     });
-    return c.json({ items: items.map(toPhoto), next_cursor });
+    return c.json(mapPage(page, toPhoto));
   });

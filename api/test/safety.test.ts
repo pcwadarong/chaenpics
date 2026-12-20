@@ -60,6 +60,10 @@ describe("R2의 파일을 지우는 코드", () => {
     ]);
     const seed = readFileSync(join(ROOT, "api/seed/images.ts"), "utf8");
     expect(seed.match(/\bput\b.*/g)).toEqual([expect.stringContaining('{ onlyIf: { etagDoesNotMatch: "*" } }')]);
+    const env = readFileSync(join(ROOT, "api/src/env.ts"), "utf8");
+    expect(env.match(/.*(\bput\b|multipart_?upload|(put|copy)_?object).*/gi)).toEqual([
+      'export type SeedableBucket = Pick<R2Bucket, "list" | "put">;',
+    ]);
     // 쓰기가 되는 타입은 시드에만 준다.
     expect(filesMatching(/SeedableBucket/)).toEqual(["api/seed/images.ts", "api/seed/run.ts", "api/src/env.ts"]);
     const storage = readFileSync(join(ROOT, "api/src/storage.ts"), "utf8");
