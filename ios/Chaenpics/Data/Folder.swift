@@ -9,7 +9,7 @@ struct Folder: Identifiable, Hashable, Sendable, Codable {
     let coverPhotoId: String?
     let offlinePinned: Bool
     /// 만들거나, 이름을 바꾸거나, 사진이 들어오고 나간 마지막 시각. 하위 폴더의 변화는 들어 있지 않다.
-    let updatedAt: Date
+    var updatedAt: Date
 }
 
 extension Folder {

@@ -3,7 +3,8 @@ import SwiftUI
 /// 그리드의 한 칸. 묶음은 대표 사진 한 장으로 겹쳐 보인다.
 struct PhotoGridCell: Identifiable, Hashable {
     enum Stack: Hashable {
-        case collapsed(id: SimilarGroup.ID, count: Int)
+        /// `photos`는 대표 사진까지 안의 사진 전부다.
+        case collapsed(id: SimilarGroup.ID, photos: [Photo])
         /// 펼친 묶음의 첫 사진. 다시 접는 버튼이 붙는다.
         case expanded(id: SimilarGroup.ID)
     }
@@ -12,6 +13,11 @@ struct PhotoGridCell: Identifiable, Hashable {
     var stack: Stack?
 
     var id: Photo.ID { photo.id }
+
+    /// 이 칸을 고르면 대상이 되는 사진.
+    var photos: [Photo] {
+        if case .collapsed(_, let photos) = stack { photos } else { [photo] }
+    }
 }
 
 /// 머리글 하나에 딸린 칸들.
@@ -40,12 +46,16 @@ struct PhotoGrid: View {
     /// `Loader.appliedEditCount`. 사진을 바꿔서 `sections`가 달라졌을 때만 보던 자리를 지킨다.
     let editCount: Int
     let actions: Actions
+    /// nil이 아니면 칸을 눌러 사진을 열거나 묶음을 펼치는 대신 고른다.
+    var selection: Binding<PhotoSelection?> = .constant(nil)
 
     @State private var visibleSections = VisibleSections()
 
     private static let columns = Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.photoGrid), count: columnCount)
 
     var body: some View {
+        let numbers = selection.wrappedValue?.selected(in: sections.flatMap(\.cells)).numbers
+
         // 머리글을 LazyVGrid의 Section에 넣으면, 거르거나 펼쳐서 칸 수가 바뀔 때 화면 전체가 위아래로 밀린 채 멈춘다.
         ScrollViewReader { scroll in
             LazyVStack(spacing: Theme.Spacing.photoGrid) {
@@ -55,7 +65,12 @@ struct PhotoGrid: View {
                         if let header = section.header { headerRow(header) }
                         LazyVGrid(columns: Self.columns, spacing: Theme.Spacing.photoGrid) {
                             ForEach(section.cells) { cell in
-                                PhotoCellView(cell: cell, repository: repository, actions: actions)
+                                PhotoCellView(
+                                    cell: cell, repository: repository, actions: actions,
+                                    selecting: numbers.map { numbers in
+                                        .init(number: numbers[cell.id]) { selection.wrappedValue?.toggle(cell) }
+                                    }
+                                )
                             }
                         }
                     }
@@ -64,10 +79,21 @@ struct PhotoGrid: View {
                     } action: {
                         visibleSections.frames[section.id] = $0
                     }
-                    .onDisappear { visibleSections.removeIfOutside(section.id) }
+                    .onAppear { visibleSections.appeared(section.id) }
+                    .onDisappear { visibleSections.disappeared(section.id) }
                 }
             }
             .coordinateSpace(.named(Self.coordinateSpace))
+            .background {
+                DragSelectArea(isEnabled: numbers != nil) { start, current in
+                    guard let first = visibleSections.cell(at: start, in: sections),
+                          let last = visibleSections.cell(at: current, in: sections)
+                    else { return }
+                    selection.wrappedValue?.drag(from: first.id, to: last.id, in: sections.flatMap(\.cells))
+                } ended: {
+                    selection.wrappedValue?.endDrag()
+                }
+            }
             .onGeometryChange(for: VisibleSections.Viewport.self) {
                 VisibleSections.Viewport(
                     gridTop: $0.frame(in: .scrollView).minY,
@@ -142,9 +168,17 @@ extension PhotoGrid {
 }
 
 private struct PhotoCellView: View {
+    struct Selecting {
+        /// 고른 순서. 고르지 않았으면 nil이다.
+        let number: Int?
+        let toggle: () -> Void
+    }
+
     let cell: PhotoGridCell
     let repository: any PhotoRepository
     let actions: PhotoGrid.Actions
+    /// 고르는 중일 때만 있다.
+    let selecting: Selecting?
 
     private static let badgeInset: CGFloat = 6
     /// 칸의 크기는 그대로라, 이보다 키우면 별과 "접기"가 한 칸에 같이 들어가지 않는다.
@@ -153,6 +187,15 @@ private struct PhotoCellView: View {
     var body: some View {
         ThumbnailView(photoId: cell.photo.id, repository: repository)
             .aspectRatio(PhotoGrid.cellAspectRatio, contentMode: .fit)
+            .overlay { if selecting?.number != nil { selectionRing } }
+            .overlay(alignment: .topTrailing) {
+                if let number = selecting?.number {
+                    SelectionBadge(number: number)
+                        .dynamicTypeSize(Self.badgeTypeSizes)
+                        .padding(Self.badgeInset)
+                        .accessibilityHidden(true)
+                }
+            }
             .overlay(alignment: .bottom) {
                 badges
                     .dynamicTypeSize(Self.badgeTypeSizes)
@@ -163,7 +206,8 @@ private struct PhotoCellView: View {
             // 썸네일에 바로 달면 VoiceOver 영역이 잘리기 전 사진 크기로 잡혀 옆 칸과 겹친다.
             .overlay { touchArea }
             .overlay(alignment: .bottomTrailing) {
-                if case .expanded(let id) = cell.stack {
+                // 고르는 중에 접으면 안의 일부만 고른 묶음이 생긴다.
+                if selecting == nil, case .expanded(let id) = cell.stack {
                     Button {
                         actions.toggleStack(id)
                     } label: {
@@ -185,7 +229,9 @@ private struct PhotoCellView: View {
 
     private var touchArea: some View {
         Button {
-            if case .collapsed(let id, _) = cell.stack {
+            if let selecting {
+                selecting.toggle()
+            } else if case .collapsed(let id, _) = cell.stack {
                 actions.toggleStack(id)
             } else {
                 actions.open(cell.photo)
@@ -195,6 +241,14 @@ private struct PhotoCellView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(cell.spokenSummary)
+        .accessibilityAddTraits(selecting?.number == nil ? [] : .isSelected)
+    }
+
+    private var selectionRing: some View {
+        Rectangle()
+            .strokeBorder(Theme.Colors.accent, lineWidth: 3)
+            .overlay { Rectangle().inset(by: 3).strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
+            .allowsHitTesting(false)
     }
 
     private var badges: some View {
@@ -204,7 +258,7 @@ private struct PhotoCellView: View {
             }
             Spacer(minLength: 0)
             switch cell.stack {
-            case .collapsed(_, let count): stackBadge(count)
+            case .collapsed(_, let photos): stackBadge(photos.count)
             // 접는 버튼이 오른쪽 아래를 쓴다. 동영상 길이는 VoiceOver와 사진 정보에 남는다.
             case .expanded: EmptyView()
             case nil:
@@ -229,6 +283,23 @@ private struct PhotoCellView: View {
     }
 }
 
+private struct SelectionBadge: View {
+    let number: Int
+
+    @ScaledMetric(relativeTo: .caption) private var size = 22
+
+    var body: some View {
+        Text(number.countText)
+            .centeredMetaFont(11)
+            .foregroundStyle(Theme.Colors.ink)
+            .lineLimit(1)
+            .padding(.horizontal, 4)
+            .frame(minWidth: size, minHeight: size)
+            .background(Theme.Colors.accent)
+            .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
+    }
+}
+
 private struct FavoriteBadge: View {
     @ScaledMetric(relativeTo: .caption) private var scale = 1
 
@@ -246,7 +317,7 @@ private extension PhotoGridCell {
     /// 칸에 그려진 표시까지 VoiceOver로 읽는다. "묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기"
     var spokenSummary: String {
         var parts = [photo.spokenSummary]
-        if case .collapsed(_, let count) = stack { parts.insert("묶음 \(count.photoCountText)", at: 0) }
+        if case .collapsed(_, let photos) = stack { parts.insert("묶음 \(photos.count.photoCountText)", at: 0) }
         if let duration = photo.duration { parts.append(duration.spokenText) }
         if photo.favorite { parts.append("즐겨찾기") }
         return parts.joined(separator: ", ")

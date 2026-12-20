@@ -215,9 +215,9 @@ struct FolderDetailTests {
 
         #expect(collapsed.photoCount == 11)
         #expect(collapsed.cells.count == 7)
-        #expect(collapsed.cells.filter { stackIds.contains($0.id) } == [
-            PhotoGridCell(photo: try photo("photo-46", [:]), stack: .collapsed(id: "group-1", count: 5)),
-        ])
+        let stack = collapsed.cells.filter { stackIds.contains($0.id) }
+        #expect(stack.map(\.id) == ["photo-46"])
+        #expect(stack.first?.photos.map(\.id) == ["photo-49", "photo-48", "photo-47", "photo-46", "photo-45"])
         #expect(expanded.photoCount == 11)
         #expect(expanded.cells.count == 11)
         #expect(expanded.cells.filter { $0.stack != nil }.map(\.id) == ["photo-49"])
@@ -240,7 +240,7 @@ struct FolderDetailTests {
         for expandedStackIds in [[], ["group-1"]] as [Set<SimilarGroup.ID>] {
             let grid = dayTwo.grid(filter: filter, expandedStackIds: expandedStackIds)
             let shownCount = grid.cells.reduce(0) { sum, cell in
-                if case .collapsed(_, let count) = cell.stack { sum + count } else { sum + 1 }
+                if case .collapsed(_, let photos) = cell.stack { sum + photos.count } else { sum + 1 }
             }
             #expect(grid.photoCount == expected)
             #expect(shownCount == expected)
@@ -252,7 +252,7 @@ struct FolderDetailTests {
         let withoutCover = library.photoTags + ["photo-47", "photo-48"].map { PhotoTag(photoId: $0, tagId: "tag-mom") }
         let cells = try detail("folder-jeju-day2", photoTags: withoutCover).grid(filter: .init(tagIds: ["tag-mom"]), expandedStackIds: []).cells
         #expect(cells.first { $0.stack != nil }?.id == "photo-48")
-        #expect(cells.first { $0.stack != nil }?.stack == .collapsed(id: "group-1", count: 2))
+        #expect(cells.first { $0.stack != nil }?.photos.map(\.id) == ["photo-48", "photo-47"])
 
         let favorites = try detail("folder-jeju-day2").grid(filter: .init(favoritesOnly: true), expandedStackIds: []).cells
         #expect(favorites.map(\.id) == ["photo-46"])
@@ -324,8 +324,4 @@ private extension FolderDetail {
     func count(_ filter: PhotoFilter) -> Int {
         grid(filter: filter, expandedStackIds: []).photoCount
     }
-}
-
-private extension FolderDetail.Grid {
-    var cells: [PhotoGridCell] { sections.flatMap(\.cells) }
 }

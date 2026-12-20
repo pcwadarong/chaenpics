@@ -19,11 +19,21 @@ final class VisibleSections {
     /// 그리드 안에서 날짜 하나가 머리글까지 차지하는 자리.
     var frames: [PhotoGridSection.ID: CGRect] = [:]
     var viewport = Viewport()
+    /// 스크롤해서 나간 날짜의 마지막 자리. 돌아온 자리가 그대로면 `onGeometryChange`가 다시 불리지 않아 여기서 되살린다.
+    private var scrolledOutFrames: [PhotoGridSection.ID: CGRect] = [:]
+    private var shownIds: Set<PhotoGridSection.ID> = []
 
-    /// 다른 화면에 가려질 때도 사라졌다고 불리므로, 스크롤해서 나간 날짜만 지운다.
-    func removeIfOutside(_ id: PhotoGridSection.ID) {
-        guard let frame = frames[id] else { return }
-        if top(of: frame) + frame.height <= 0 || top(of: frame) >= viewport.height { frames[id] = nil }
+    func appeared(_ id: PhotoGridSection.ID) {
+        shownIds.insert(id)
+        // 자리가 달라졌으면 새 자리가 먼저 와 있을 수 있다.
+        if let frame = scrolledOutFrames.removeValue(forKey: id), frames[id] == nil { frames[id] = frame }
+    }
+
+    /// 다른 화면에 가려질 때도 사라졌다고 불리므로, 스크롤해서 나간 날짜의 자리만 치운다.
+    func disappeared(_ id: PhotoGridSection.ID) {
+        shownIds.remove(id)
+        guard let frame = frames[id], top(of: frame) + frame.height <= 0 || top(of: frame) >= viewport.height else { return }
+        scrolledOutFrames[id] = frames.removeValue(forKey: id)
     }
 
     /// 바뀐 뒤에 어느 날짜를 어디에 맞추면 보던 자리가 그대로인지. 온전히 보이던 맨 위의 줄이 있는 날짜를 쓴다.
@@ -49,16 +59,39 @@ final class VisibleSections {
         return Place(id: id, anchor: UnitPoint(x: 0, y: top(of: frame) / (abs(room) < 1 ? 1 : room)))
     }
 
+    /// `point`에 놓인 칸. 그리드의 왼쪽 위가 원점이다. 머리글이나 빈자리면 nil이다.
+    /// 거르기로 사라진 날짜는 예전 자리가 남아 있어, 지금 떠 있는 날짜만 본다.
+    func cell(at point: CGPoint, in sections: [PhotoGridSection]) -> PhotoGridCell? {
+        for section in sections {
+            guard shownIds.contains(section.id), let frame = frames[section.id], frame.contains(point) else { continue }
+            let y = point.y - firstRowTop(in: frame, rowCount: Self.rowCount(of: section))
+            guard y >= 0 else { return nil }
+            let column = Int((point.x - frame.minX) / frame.width * CGFloat(PhotoGrid.columnCount))
+            let index = Int(y / rowStride(in: frame)) * PhotoGrid.columnCount + min(column, PhotoGrid.columnCount - 1)
+            return section.cells.indices.contains(index) ? section.cells[index] : nil
+        }
+        return nil
+    }
+
+    private static func rowCount(of section: PhotoGridSection) -> Int {
+        (section.cells.count + PhotoGrid.columnCount - 1) / PhotoGrid.columnCount
+    }
+
+    /// 머리글의 높이는 글자 크기에 따라 달라 아래 끝에서부터 센다.
+    private func firstRowTop(in frame: CGRect, rowCount: Int) -> CGFloat {
+        frame.maxY + Theme.Spacing.photoGrid - CGFloat(rowCount) * rowStride(in: frame)
+    }
+
     private func top(of frame: CGRect) -> CGFloat { viewport.gridTop + frame.minY }
 
     private func rowStride(in frame: CGRect) -> CGFloat {
         PhotoGrid.cellHeight(gridWidth: frame.width) + Theme.Spacing.photoGrid
     }
 
-    /// 온전히 보이는 맨 위의 줄. 머리글의 높이는 글자 크기에 따라 달라 아래 끝에서부터 센다.
+    /// 온전히 보이는 맨 위의 줄.
     private func firstVisibleRow(in frame: CGRect, rowCount: Int) -> (index: Int, top: CGFloat)? {
         let stride = rowStride(in: frame)
-        let firstRowTop = top(of: frame) + frame.height + Theme.Spacing.photoGrid - CGFloat(rowCount) * stride
+        let firstRowTop = viewport.gridTop + firstRowTop(in: frame, rowCount: rowCount)
         // 자리를 소수로 재어 맨 위에 딱 맞은 줄이 조금 모자라게 나올 수 있다.
         let index = max(0, Int(((-firstRowTop - 0.5) / stride).rounded(.up)))
         let top = firstRowTop + CGFloat(index) * stride
@@ -82,7 +115,7 @@ final class VisibleSections {
         var slots: [PhotoGridSection.ID: Slot] = [:]
         var above = Above()
         for section in sections {
-            let rowCount = (section.cells.count + PhotoGrid.columnCount - 1) / PhotoGrid.columnCount
+            let rowCount = Self.rowCount(of: section)
             if frames[section.id] != nil { slots[section.id] = Slot(rowCount: rowCount, above: above) }
             above.rowCount += rowCount
             if let header = section.header {

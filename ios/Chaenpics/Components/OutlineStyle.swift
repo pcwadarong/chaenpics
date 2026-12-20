@@ -2,12 +2,12 @@ import SwiftUI
 
 extension View {
     /// 흰 바탕에 잉크 외곽선. 카드, 버튼, 입력창이 같이 쓴다. 시안처럼 선 두께만큼 안쪽 내용이 밀린다.
-    func outlined(fill: Color = Theme.Colors.white) -> some View {
+    func outlined(fill: Color = Theme.Colors.white, stroke: Color = Theme.Colors.ink) -> some View {
         padding(Theme.Shape.outline)
             // 상태 막대에 닿은 버튼의 바탕이 상태 막대까지 번지지 않게 한다.
             .background(fill, ignoresSafeAreaEdges: [])
             .overlay {
-                Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline)
+                Rectangle().strokeBorder(stroke, lineWidth: Theme.Shape.outline)
             }
     }
 
@@ -24,12 +24,18 @@ extension View {
 }
 
 struct OutlineButtonStyle: ButtonStyle {
-    enum Prominence {
+    enum Prominence: Equatable {
         case normal, primary
         /// 고른 칩.
         case selected
         /// 새로 만드는 버튼.
         case dashed
+        /// 시트의 삭제 버튼.
+        case destructive
+        /// 잉크 바탕 위의 버튼. 글자와 외곽선의 색을 정한다.
+        case onInk(Color)
+        /// 잉크 바탕 위의 주요 버튼.
+        case accentOnInk
     }
 
     enum Typeface {
@@ -56,12 +62,12 @@ struct OutlineButtonStyle: ButtonStyle {
     @ViewBuilder
     private func box(_ label: some View) -> some View {
         switch prominence {
-        case .normal, .selected:
-            inkText(label)
-                .outlined(fill: prominence == .selected ? Theme.Colors.accent : Theme.Colors.white)
-        case .dashed:
-            inkText(label)
-                .dashedOutline()
+        case .normal: innerText(label).outlined()
+        case .selected: innerText(label).outlined(fill: Theme.Colors.accent)
+        case .dashed: innerText(label).dashedOutline()
+        case .destructive: innerText(label, color: Theme.Colors.white).outlined(fill: Theme.Colors.red)
+        case .onInk(let color): innerText(label, color: color).outlined(fill: .clear, stroke: color)
+        case .accentOnInk: innerText(label).outlined(fill: Theme.Colors.accent, stroke: Theme.Colors.white)
         case .primary:
             text(label)
                 .foregroundStyle(Theme.Colors.white)
@@ -71,10 +77,10 @@ struct OutlineButtonStyle: ButtonStyle {
         }
     }
 
-    private func inkText(_ label: some View) -> some View {
+    private func innerText(_ label: some View, color: Color = Theme.Colors.ink) -> some View {
         let innerHeight = height - Theme.Shape.outline * 2
         return text(label)
-            .foregroundStyle(Theme.Colors.ink)
+            .foregroundStyle(color)
             .padding(.horizontal, horizontalPadding)
             .frame(minWidth: innerHeight, minHeight: innerHeight)
     }

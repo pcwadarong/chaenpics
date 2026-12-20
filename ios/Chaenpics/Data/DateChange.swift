@@ -39,6 +39,9 @@ extension DateChange {
         }
     }
 
+    /// 되돌리지 못하게 막은 사진에 무슨 일이 있었는지.
+    static let laterChange = "날짜나 시간을 또 바꾼"
+
     var undoTitle: String {
         switch action {
         case .day: "롤 날짜 되돌리기"

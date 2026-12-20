@@ -24,6 +24,19 @@ struct PhotoChange: Identifiable, Hashable, Sendable {
     /// 메모를 바꾼 것을 되돌렸을 때만 있다. `photos`에 딸린 메모 전부다. `links`도 같다.
     var memos: [Memo]?
     var links: [PhotoLink]?
+    /// 다시 보낸 요청이고, 처음 바꾼 뒤에 이미 되돌려졌다.
+    var isUndone = false
+}
+
+/// 사진을 휴지통으로 보낸 결과.
+struct TrashChange: Hashable, Sendable {
+    /// 되돌릴 때 쓴다. 모두 이미 휴지통에 있어서 바뀐 것이 없으면 nil이다.
+    let id: PhotoChange.ID?
+    /// 이번에 휴지통으로 간 장 수. 되돌릴 때는 고른 장 수가 아니라 이 수를 확인받는다.
+    let changedCount: Int
+    /// 고른 사진의 지금 값. 다시 보낸 요청이면 그 사이에 휴지통에서 나온 사진이 있을 수 있다.
+    let photos: [Photo]
+    var isUndone = false
 }
 
 extension Photo {

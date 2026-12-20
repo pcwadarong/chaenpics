@@ -111,7 +111,7 @@ final class AttachmentForm<Draft: AttachmentDraft> {
 
     private func send(_ edit: AttachmentEdit<Item>, with store: Store) async throws -> [Item] {
         let sent = [unanswered, unansweredRemoval].compactMap(\.self).first { $0.edit == edit }
-        let changeId = sent?.changeId ?? UUID().uuidString.lowercased()
+        let changeId = sent?.changeId ?? PhotoChange.newId()
         unanswered = (edit, changeId)
         do {
             let items = try await store(edit, changeId)

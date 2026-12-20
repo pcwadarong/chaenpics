@@ -14,6 +14,8 @@ struct FolderHomeScreen: View {
 
     @State private var path: [FolderRoute] = []
     @State private var editor: PhotoEditor
+    @State private var undoneBatch: BatchChange?
+    @Environment(\.isSelectingPhotos) private var isSelectingPhotos
 
     init(repository: any PhotoRepository) {
         self.repository = repository
@@ -59,6 +61,24 @@ struct FolderHomeScreen: View {
                     action: editor.dismissPurgingTagNotice
                 )
             }
+            if let change = editor.batchChanges.last, !isSelectingPhotos.wrappedValue {
+                SaveNotice(
+                    message: change.summary,
+                    buttonTitle: "되돌리기",
+                    action: { undoneBatch = change },
+                    close: editor.dismissBatchChanges
+                )
+                // 이어서 바꿨을 때도 새로 나타난 것으로 보고 읽어 준다.
+                .id(change.id)
+            }
+        }
+        .sheet(item: $undoneBatch) { change in
+            UndoSheet(
+                title: change.undoTitle, detail: change.undoDetail, count: change.count,
+                laterChange: change.laterChange, fileName: { change.fileNames[$0] }
+            ) {
+                try await editor.undo(change)
+            }
         }
         .environment(\.returnToDepth) { depth in
             path.removeLast(max(path.count - depth, 0))
@@ -82,11 +102,13 @@ struct FolderHomeScreen: View {
     }
 }
 
-/// 즐겨찾기를 저장하지 못한 이유와 할 수 있는 일.
+/// 저장하지 못한 이유나 방금 바꾼 것과, 그때 할 수 있는 일.
 private struct SaveNotice: View {
     let message: String
     let buttonTitle: String
     let action: () -> Void
+    /// 하지 않고 넘길 수 있을 때만 정한다.
+    var close: (() -> Void)?
 
     var body: some View {
         AdaptiveStack(spacing: 12) {
@@ -96,6 +118,12 @@ private struct SaveNotice: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(buttonTitle, action: action)
                 .buttonStyle(OutlineButtonStyle(height: 36))
+            if let close {
+                Button(action: close) {
+                    Text("×").accessibilityLabel("알림 닫기")
+                }
+                .buttonStyle(OutlineButtonStyle(height: 36, typeface: .body(Theme.Fonts.symbol)))
+            }
         }
         .padding(.horizontal, Theme.Spacing.screenMargin)
         .padding(.vertical, 8)

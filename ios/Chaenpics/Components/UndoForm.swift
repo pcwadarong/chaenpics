@@ -1,13 +1,17 @@
 import Observation
 
-/// 한꺼번에 바꾼 날짜를 되돌리는 시트의 상태.
+/// 한꺼번에 바꾼 것을 되돌리는 시트의 상태.
 @MainActor @Observable
-final class DateUndoForm {
+final class UndoForm {
     private(set) var isSaving = false
     /// 시트가 내려가는 동안에도 버튼이 눌린다.
     private var isUndone = false
     private(set) var errorMessage: String?
     private(set) var isPurging = false
+    /// 되돌리지 못하게 막은 사진에 무슨 일이 있었는지. "날짜나 시간을 또 바꾼"
+    private let laterChange: String
+
+    init(laterChange: String) { self.laterChange = laterChange }
 
     var canUndo: Bool { !isSaving && !isUndone && !isPurging }
 
@@ -22,7 +26,7 @@ final class DateUndoForm {
             isUndone = true
             return true
         } catch PhotoRepositoryError.changedLater(let photoIds) {
-            errorMessage = "그 뒤에 날짜나 시간을 또 바꾼 사진이 \(photoIds.count.photoCountText) 있어 하나도 되돌리지 않았어요\n"
+            errorMessage = "그 뒤에 \(laterChange) 사진이 \(photoIds.count.photoCountText) 있어 하나도 되돌리지 않았어요\n"
                 // 휴지통으로 간 사진은 화면이 이름을 모른다.
                 + photoIds.map { fileName($0) ?? "휴지통에 있는 사진" }.joined(separator: "\n")
         } catch PhotoRepositoryError.photoPurging {
