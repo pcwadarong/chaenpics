@@ -6,6 +6,7 @@ struct BatchTarget: Hashable, Sendable {
         case favorite(Bool)
         case move(to: Folder)
         case trash
+        case restore
     }
 
     let action: Action
@@ -17,7 +18,7 @@ struct BatchTarget: Hashable, Sendable {
         switch action {
         case .favorite(let isOn): photos.filter { $0.favorite != isOn }
         case .move(let folder): photos.filter { $0.folderId != folder.id }
-        case .trash: photos
+        case .trash, .restore: photos
         }
     }
 
@@ -35,7 +36,7 @@ struct BatchTarget: Hashable, Sendable {
         return photos.folderIdsByPhoto == confirmed.photos.folderIdsByPhoto
     }
 
-    /// 방금 읽은 사진으로 다시 만든 대상. 휴지통으로 간 사진은 빠지고, 고르지 않은 사진은 들어오지 않는다.
+    /// 방금 읽은 사진으로 다시 만든 대상. 사라진 사진은 빠지고, 고르지 않은 사진은 들어오지 않는다.
     func refreshed(from allPhotos: [Photo]) -> BatchTarget {
         let photoIds = Set(photos.map(\.id))
         return BatchTarget(action: action, photos: allPhotos.filter { photoIds.contains($0.id) })
@@ -46,7 +47,7 @@ private extension [Photo] {
     var folderIdsByPhoto: [Photo.ID: Folder.ID] { Dictionary(uniqueKeysWithValues: map { ($0.id, $0.folderId) }) }
 }
 
-/// 확인한 사진이 그 사이에 휴지통으로 갔거나, 즐겨찾기나 폴더가 달라졌다. 아무것도 바꾸지 않았다.
+/// 확인한 사진이 그 사이에 휴지통에 들어가거나 나왔거나, 즐겨찾기나 폴더가 달라졌다. 아무것도 바꾸지 않았다.
 struct BatchTargetChangedError: Error {
     let target: BatchTarget
 }
@@ -71,6 +72,7 @@ extension BatchChange {
         case .favorite(false): "\(target) 즐겨찾기에서 뺐어요"
         case .move(let folder): "\(target) \(folder.name) 폴더로 옮겼어요"
         case .trash: "\(target) 휴지통으로 보냈어요"
+        case .restore: "\(target) 복구했어요"
         }
     }
 
@@ -79,6 +81,7 @@ extension BatchChange {
         case .favorite: "즐겨찾기 되돌리기"
         case .move: "옮기기 되돌리기"
         case .trash: "휴지통에서 꺼내기"
+        case .restore: "복구 되돌리기"
         }
     }
 
@@ -88,6 +91,7 @@ extension BatchChange {
         case .favorite(true): "\(target) 즐겨찾기에서 다시 빼요"
         case .favorite(false): "\(target) 즐겨찾기에 다시 넣어요"
         case .move, .trash: "\(target) 원래 있던 폴더로 되돌려요"
+        case .restore: "\(target) 다시 휴지통으로 보내요. 남은 날은 30일부터 다시 세요"
         }
     }
 
@@ -95,7 +99,8 @@ extension BatchChange {
         switch action {
         case .favorite: "즐겨찾기를 또 바꾼"
         case .move: "다른 폴더로 또 옮긴"
-        case .trash: "휴지통에서 꺼냈거나 다시 버린"
+        case .trash: "휴지통에서 꺼냈거나, 다시 버렸거나, 완전히 지운"
+        case .restore: "다시 휴지통으로 보낸"
         }
     }
 }

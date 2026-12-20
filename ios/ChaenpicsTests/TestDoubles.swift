@@ -110,6 +110,13 @@ struct ScriptedRepository: PhotoRepository {
     func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
         try await edit { try await base.trashPhotos(photoIds, confirmedCount: confirmedCount, changeId: changeId) }
     }
+    func trashedPhotos() async throws -> [TrashedPhoto] { try await base.trashedPhotos() }
+    func restorePhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
+        try await edit { try await base.restorePhotos(photoIds, confirmedCount: confirmedCount, changeId: changeId) }
+    }
+    func purgePhotos(_ deletedAtById: [Photo.ID: Date], confirmedCount: Int) async throws -> PurgeResult {
+        try await edit { try await base.purgePhotos(deletedAtById, confirmedCount: confirmedCount) }
+    }
     func createTag(name: String, kind: Chaenpics.Tag.Kind) async throws -> Chaenpics.Tag {
         try await edit { try await base.createTag(name: name, kind: kind) }
     }

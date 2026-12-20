@@ -30,6 +30,7 @@ actor MockPhotoRepository: PhotoRepository {
     private struct ChangeRecord {
         let before: [Photo.ID: Values]
         let after: [Photo.ID: Values]
+        var isRestore = false
         var isUndone = false
     }
 
@@ -40,20 +41,33 @@ actor MockPhotoRepository: PhotoRepository {
         let changedCount: Int
     }
 
-    /// 사진의 값을 바꾸거나 휴지통으로 보낸 요청의 내용. 장 수까지 같아야 같은 요청이다.
+    private struct PurgeState {
+        let requestedAt: Date
+        var error: PurgeResult.Reason?
+    }
+
+    /// 사진의 값을 바꾸거나 휴지통에 넣고 꺼낸 요청의 내용. 장 수까지 같아야 같은 요청이다.
     private enum PhotoRequest: Hashable {
         case edit([Photo.ID: PhotoEdits], confirmedCount: Int?)
         case trash(Set<Photo.ID>, confirmedCount: Int?)
+        case restore(Set<Photo.ID>, confirmedCount: Int?)
     }
 
     private var library: MockLibrary
     private var trouble: Trouble
     private var changes: [PhotoChange.ID: ChangeRecord] = [:]
     private var finishedRequests: [PhotoChange.ID: FinishedRequest] = [:]
+    /// "지금 비우기"를 눌렀는데 아직 남아 있는 사진.
+    private var purgeStates: [Photo.ID: PurgeState] = [:]
+    private let now: @Sendable () -> Date
+    /// 사진을 비워도 남은 사진의 색이 바뀌지 않게 처음 순서로 정해 둔다.
+    private let colorIndexes: [Photo.ID: Int]
 
-    init(library: MockLibrary, trouble: Trouble = Trouble()) {
+    init(library: MockLibrary, trouble: Trouble = Trouble(), now: @escaping @Sendable () -> Date = { .now }) {
         self.library = library
         self.trouble = trouble
+        self.now = now
+        colorIndexes = Dictionary(uniqueKeysWithValues: library.photos.enumerated().map { ($1.id, $0) })
     }
 
     /// 바꾼 뒤에 휴지통을 비우기 시작한 상황을 흉내 낸다.
@@ -163,23 +177,39 @@ actor MockPhotoRepository: PhotoRepository {
     }
 
     func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
+        try await setDeletedAt(
+            now(), of: photoIds, confirmedCount: confirmedCount, changeId: changeId,
+            request: .trash(photoIds, confirmedCount: confirmedCount)
+        )
+    }
+
+    func restorePhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
+        try await setDeletedAt(
+            nil, of: photoIds, confirmedCount: confirmedCount, changeId: changeId,
+            request: .restore(photoIds, confirmedCount: confirmedCount)
+        )
+    }
+
+    /// 이미 그 상태인 사진은 건너뛴다.
+    private func setDeletedAt(
+        _ deletedAt: Date?, of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID, request: PhotoRequest
+    ) async throws -> TrashChange {
         guard !photoIds.isEmpty else { throw PhotoRepositoryError.invalidRequest }
         try await waitForEdit()
-        let request = PhotoRequest.trash(photoIds, confirmedCount: confirmedCount)
         if let finished = try finishedRequest(changeId, content: request) {
             return TrashChange(
                 id: finished.changedCount > 0 ? changeId : nil, changedCount: finished.changedCount,
                 photos: library.photos.filter { photoIds.contains($0.id) }, isUndone: changes[changeId]?.isUndone ?? false
             )
         }
-        let now = Date.now
-        let requested = Dictionary(uniqueKeysWithValues: photoIds.map { ($0, Values(deletedAt: now)) })
+        let requested = Dictionary(uniqueKeysWithValues: photoIds.map { ($0, Values(deletedAt: .some(deletedAt))) })
         let current = try currentValues(of: requested)
         try Self.confirm(confirmedCount, targetCount: photoIds.count)
         try checkNotPurging(photoIds)
-        let before = current.filter { $0.value.deletedAt == .some(nil) }
+        let isRestore = deletedAt == nil
+        let before = current.filter { ($0.value.deletedAt == .some(nil)) != isRestore }
         let after = requested.filter { before[$0.key] != nil }
-        if !after.isEmpty { record(changeId, before: before, after: after) }
+        if !after.isEmpty { changes[changeId] = ChangeRecord(before: before, after: after, isRestore: isRestore) }
         finishedRequests[changeId] = FinishedRequest(content: request, photoIds: photoIds, changedCount: after.count)
         _ = try write(after)
         return TrashChange(
@@ -187,6 +217,61 @@ actor MockPhotoRepository: PhotoRepository {
             photos: library.photos.filter { photoIds.contains($0.id) }
         )
     }
+
+    func trashedPhotos() async throws -> [TrashedPhoto] {
+        try await Task.sleep(for: trouble.delay)
+        return library.photos.compactMap { photo in
+            photo.deletedAt.map { deletedAt in
+                let state = purgeStates[photo.id]
+                return TrashedPhoto(
+                    photo: photo, deletedAt: deletedAt, purgeRequestedAt: state?.requestedAt,
+                    isPurging: trouble.purgingPhotoIds.contains(photo.id), purgeError: state?.error
+                )
+            }
+        }
+    }
+
+    /// 앱 안의 목데이터 목록에서만 뺀다. 파일을 지우는 일은 서버의 `purgeTrash`만 한다.
+    func purgePhotos(_ deletedAtById: [Photo.ID: Date], confirmedCount: Int) async throws -> PurgeResult {
+        guard !deletedAtById.isEmpty else { throw PhotoRepositoryError.invalidRequest }
+        try await waitForEdit()
+        let ids = deletedAtById.keys.sorted()
+        let photosById = Dictionary(uniqueKeysWithValues: try ids.map { ($0, library.photos[try index(of: $0)]) })
+        let outside = ids.filter { photosById[$0]?.deletedAt == nil }
+        if !outside.isEmpty { throw PhotoRepositoryError.notInTrash(outside) }
+        let again = ids.filter { photosById[$0]?.deletedAt?.wholeSeconds != deletedAtById[$0]?.wholeSeconds }
+        if !again.isEmpty { throw PhotoRepositoryError.trashedAgain(again) }
+        guard confirmedCount == ids.count else {
+            throw PhotoRepositoryError.confirmationRequired(targetCount: ids.count)
+        }
+
+        let now = now()
+        // 전에 지우지 못한 사진은 뒤로 보낸다. 잠긴 사진이 많아도 나머지가 밀리지 않는다.
+        let claimed = ids.filter { !trouble.purgingPhotoIds.contains($0) }
+            .sorted { (purgeStates[$0]?.error == nil ? 0 : 1, $0) < (purgeStates[$1]?.error == nil ? 0 : 1, $1) }
+            .prefix(Self.photosPerPurge)
+        for id in ids where purgeStates[id] == nil { purgeStates[id] = PurgeState(requestedAt: now) }
+
+        var result = PurgeResult(notAttemptedCount: ids.count - claimed.count)
+        for id in claimed {
+            if let photo = photosById[id], now.timeIntervalSince(photo.importedAt) < Self.lockDuration {
+                purgeStates[id]?.error = .originalRemains
+                result.failed[id] = .originalRemains
+            } else {
+                result.purgedIds.insert(id)
+            }
+        }
+        library.photos.removeAll { result.purgedIds.contains($0.id) }
+        library.photoTags.removeAll { result.purgedIds.contains($0.photoId) }
+        library.memos.removeAll { $0.attachedPhotoId.map(result.purgedIds.contains) ?? false }
+        library.links.removeAll { result.purgedIds.contains($0.photoId) }
+        for id in result.purgedIds { purgeStates[id] = nil }
+        return result
+    }
+
+    private static let photosPerPurge = 25
+    /// 버킷 잠금. 목데이터에는 올린 시각이 따로 없어 가져온 시각부터 센다.
+    private static let lockDuration: TimeInterval = 30 * 24 * 60 * 60
 
     private func waitForEdit() async throws {
         try await Task.sleep(for: trouble.delay)
@@ -311,14 +396,18 @@ actor MockPhotoRepository: PhotoRepository {
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
         guard let change = changes[id] else { throw PhotoRepositoryError.changeNotFound(id) }
         if change.isUndone { throw PhotoRepositoryError.alreadyUndone }
-        let current = try currentValues(of: change.after)
+        // 완전히 지운 사진도 나중에 바뀐 것으로 알린다.
+        let remaining = change.after.filter { id, _ in library.photos.contains { $0.id == id } }
+        let current = try currentValues(of: remaining)
         let changedLater = change.after.keys.filter { current[$0] != change.after[$0] }.sorted()
         if !changedLater.isEmpty { throw PhotoRepositoryError.changedLater(changedLater) }
         try checkNotPurging(change.after.keys)
         try Self.confirm(confirmedCount, targetCount: change.after.count)
 
         changes[id]?.isUndone = true
-        let photos = try write(change.before)
+        // 예전 시각을 그대로 쓰면 30일이 이미 지나 바로 지워질 수 있다.
+        let deletedAt = now()
+        let photos = try write(change.isRestore ? change.before.mapValues { _ in Values(deletedAt: deletedAt) } : change.before)
         let photoIds = Set(change.before.keys)
         let values = change.before.values
         return PhotoChange(
@@ -373,7 +462,10 @@ actor MockPhotoRepository: PhotoRepository {
             let index = try index(of: id)
             let folderBefore = Self.shownFolderId(of: library.photos[index])
             library.photos[index].apply(values.photo)
-            if let deletedAt = values.deletedAt { library.photos[index].deletedAt = deletedAt }
+            if let deletedAt = values.deletedAt {
+                library.photos[index].deletedAt = deletedAt
+                if deletedAt == nil { purgeStates[id] = nil }
+            }
             let folderAfter = Self.shownFolderId(of: library.photos[index])
             if folderBefore != folderAfter { [folderBefore, folderAfter].compactMap(\.self).forEach(touchFolder) }
             library.photoTags.removeAll { $0.photoId == id && values.tags[$0.tagId] != nil }
@@ -415,8 +507,7 @@ actor MockPhotoRepository: PhotoRepository {
             throw URLError(.notConnectedToInternet)
         }
         if size == .large { try await Task.sleep(for: trouble.largeThumbnailDelay) }
-        let index = try index(of: photoId)
-        let photo = library.photos[index]
+        let photo = library.photos[try index(of: photoId)]
         let scale = Double(size.maxEdge) / Double(max(photo.width, photo.height))
         let pixelSize = CGSize(
             width: (Double(photo.width) * scale).rounded(),
@@ -427,7 +518,7 @@ actor MockPhotoRepository: PhotoRepository {
         format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: pixelSize, format: format).image { context in
-            Self.palette[index % Self.palette.count].setFill()
+            Self.palette[(colorIndexes[photoId] ?? 0) % Self.palette.count].setFill()
             context.fill(CGRect(origin: .zero, size: pixelSize))
         }
     }
@@ -451,4 +542,9 @@ actor MockPhotoRepository: PhotoRepository {
             alpha: 1
         )
     }
+}
+
+private extension Date {
+    /// 서버는 시각을 초 단위로 비교한다.
+    var wholeSeconds: Int { Int(timeIntervalSince1970.rounded(.down)) }
 }

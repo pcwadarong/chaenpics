@@ -27,6 +27,10 @@ final class BatchForm: Identifiable {
             failureMessage: "휴지통으로 보내지 못했어요. 다시 시도해 주세요",
             purgingMessage: "완전히 지우는 중인 사진이 있어 휴지통으로 보낼 수 없어요"
         )
+        case .restore: ConfirmedSave(
+            failureMessage: "복구하지 못했어요. 다시 시도해 주세요",
+            purgingMessage: "완전히 지우는 중인 사진은 복구할 수 없어서, 고른 사진을 하나도 복구하지 않았어요. 그 사진을 빼고 다시 골라 주세요"
+        )
         }
         saving.confirm()
     }
@@ -77,6 +81,7 @@ extension BatchTarget {
         case .favorite: "즐겨찾기"
         case .move: "\(photos.count.photoCountText) 옮기기"
         case .trash: "휴지통으로 보내기"
+        case .restore: "복구"
         }
     }
 
@@ -96,6 +101,8 @@ extension BatchTarget {
                 + "\((photos.count - count).photoCountText)은 이미 그 폴더에 있어요"
         case .trash:
             return "\(target)을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요"
+        case .restore:
+            return "\(target)을 원래 있던 폴더로 되돌려요"
         }
     }
 
@@ -106,12 +113,13 @@ extension BatchTarget {
         case .favorite(false): "\(countText) 즐겨찾기에서 빼기"
         case .move: "\(countText) 옮기기"
         case .trash: "\(countText) 휴지통으로 보내기"
+        case .restore: "\(countText) 복구하기"
         }
     }
 
     /// 확인한 대상과 달라 멈췄을 때의 글.
     func changedMessage(from confirmed: BatchTarget) -> String {
-        if photos.isEmpty { return "고른 사진이 모두 이미 휴지통에 있어요" }
+        if photos.isEmpty { return "고른 사진이 모두 이미 휴지통에 \(action == .restore ? "없어요" : "있어요")" }
         if photos.count != confirmed.photos.count { return .pickedPhotosChanged(from: confirmed.photos.count, to: photos.count) }
         let isDone = changingPhotos.isEmpty
         return switch action {
@@ -119,7 +127,7 @@ extension BatchTarget {
         case .favorite(false) where isDone: "고른 사진이 모두 이미 즐겨찾기에서 빠져 있어요"
         case .move where isDone: "고른 사진이 모두 이미 그 폴더에 있어요"
         case .move: "그 사이에 다른 폴더로 옮긴 사진이 있어서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
-        case .favorite, .trash: "그 사이에 즐겨찾기가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
+        case .favorite, .trash, .restore: "그 사이에 즐겨찾기가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         }
     }
 }
