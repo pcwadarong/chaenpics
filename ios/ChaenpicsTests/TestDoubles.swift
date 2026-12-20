@@ -99,6 +99,17 @@ struct ScriptedRepository: PhotoRepository {
     func similarGroups() async throws -> [SimilarGroup] { try await base.similarGroups() }
     func similarMembers() async throws -> [SimilarMember] { try await base.similarMembers() }
     func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?) async throws -> PhotoChange {
+        try await edit { try await base.editPhotos(edits, confirmedCount: confirmedCount) }
+    }
+    func createTag(name: String, kind: Chaenpics.Tag.Kind) async throws -> Chaenpics.Tag {
+        try await edit { try await base.createTag(name: name, kind: kind) }
+    }
+    func editTags(
+        _ choices: [Chaenpics.Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?
+    ) async throws -> TagChange {
+        try await edit { try await base.editTags(choices, of: photoIds, confirmedCount: confirmedCount) }
+    }
+    private func edit<Change>(_ change: () async throws -> Change) async throws -> Change {
         switch editStep(await editCalls.next()) {
         case .normal: break
         case .wait: _ = await editGate.enter()
@@ -107,10 +118,10 @@ struct ScriptedRepository: PhotoRepository {
             _ = await editGate.enter()
             throw URLError(.timedOut)
         case .succeedThenFail:
-            _ = try await base.editPhotos(edits, confirmedCount: confirmedCount)
+            _ = try await change()
             throw URLError(.timedOut)
         }
-        return try await base.editPhotos(edits, confirmedCount: confirmedCount)
+        return try await change()
     }
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
         try await base.undoChange(id: id, confirmedCount: confirmedCount)

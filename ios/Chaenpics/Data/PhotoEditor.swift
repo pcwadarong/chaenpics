@@ -2,13 +2,16 @@ import Foundation
 import Observation
 
 /// 저장이 끝난 수정 하나. 사진 전체가 아니라 바꾼 값만 들고 있어, 늦게 온 응답이 그 사이에 바꾼 다른 값을 덮지 않는다.
-struct SavedEdit: Sendable {
-    let photoId: Photo.ID
-    let edits: PhotoEdits
+enum SavedEdit: Sendable {
+    case photo(Photo.ID, PhotoEdits)
+    /// 붙인 태그는 true, 뗀 태그는 false.
+    case tags(Photo.ID, [Tag.ID: Bool])
+    /// 새로 만든 태그. 같은 이름이 이미 있어 서버가 알려준 태그일 수도 있다.
+    case newTag(Tag)
 
     /// 저장소에서 방금 받은 사진의 찍은 시각을 화면에 맞출 때 쓴다.
     static func currentTakenAt(of photo: Photo) -> SavedEdit {
-        SavedEdit(photoId: photo.id, edits: photo.currentValues(of: PhotoEdits(takenAtOverride: .clear)))
+        .photo(photo.id, photo.currentValues(of: PhotoEdits(takenAtOverride: .clear)))
     }
 }
 
@@ -39,12 +42,19 @@ final class PhotoEditor {
     /// 완전히 지우는 중이라 즐겨찾기를 바꾸지 못한 사진. 다시 시도해도 되지 않아 고른 값은 버리고 알리기만 한다.
     private(set) var purgingFavoriteIds: Set<Photo.ID> = []
 
+    /// 사진마다 아직 저장이 확인되지 않은 태그. 붙일 태그는 true, 뗄 태그는 false다. 저장된 값보다 먼저 보여준다.
+    private(set) var unsavedTags: [Photo.ID: [Tag.ID: Bool]] = [:]
+    private(set) var failedTagPhotoIds: Set<Photo.ID> = []
+    /// 완전히 지우는 중이라 태그를 바꾸지 못한 사진. 즐겨찾기처럼 고른 값은 버리고 알리기만 한다.
+    private(set) var purgingTagPhotoIds: Set<Photo.ID> = []
+
     /// 아직 되돌리지 않은 한꺼번에 바꾸기. 바꾼 순서대로라, 같은 사진을 여러 번 바꿨으면 마지막 것부터 되돌린다.
     /// 앱을 다시 켜면 비어 있다.
     private(set) var dateChanges: [DateChange] = []
 
     private let repository: any PhotoRepository
     private var savingFavoriteIds: Set<Photo.ID> = []
+    private var savingTagPhotoIds: Set<Photo.ID> = []
 
     init(repository: any PhotoRepository) {
         self.repository = repository
@@ -52,7 +62,7 @@ final class PhotoEditor {
 
     func save(_ edits: PhotoEdits, for photoId: Photo.ID) async throws {
         _ = try await repository.editPhotos([photoId: edits], confirmedCount: nil)
-        savedEdits.append(SavedEdit(photoId: photoId, edits: edits))
+        savedEdits.append(.photo(photoId, edits))
     }
 
     /// 롤의 사진 전부를 `day`로 옮긴다. 시각은 사진마다 그대로 둔다.
@@ -90,7 +100,7 @@ final class PhotoEditor {
         let change = try await repository.editPhotos(
             Dictionary(uniqueKeysWithValues: edits), confirmedCount: photos.count
         )
-        savedEdits += edits.map(SavedEdit.init)
+        savedEdits += edits.map(SavedEdit.photo)
         dateChanges.append(DateChange(id: change.id, rollNo: rollNo, photoIds: Set(photos.map(\.id)), action: action))
     }
 
@@ -151,11 +161,68 @@ final class PhotoEditor {
     }
 }
 
+extension PhotoEditor {
+    /// 만든 태그를 목록에 바로 넣는다. 사진에 붙이는 것은 따로 저장해서, 붙이기만 실패해도 다시 만들지 않는다.
+    func createTag(name: String, kind: Tag.Kind) async throws -> Tag {
+        do {
+            let tag = try await repository.createTag(name: name, kind: kind)
+            savedEdits.append(.newTag(tag))
+            return tag
+        } catch PhotoRepositoryError.tagNameTaken(let tag) {
+            // 만든 뒤에 응답만 받지 못했으면 목록에 아직 없는 태그다.
+            savedEdits.append(.newTag(tag))
+            throw PhotoRepositoryError.tagNameTaken(tag)
+        }
+    }
+
+    /// 빠르게 이어 눌러도 사진마다 한 번에 하나씩만 보내고, 마지막에 고른 상태까지 저장한다.
+    func setTag(_ tagId: Tag.ID, isOn: Bool, for photoId: Photo.ID) {
+        unsavedTags[photoId, default: [:]][tagId] = isOn
+        purgingTagPhotoIds.remove(photoId)
+        sendTags(of: photoId)
+    }
+
+    func retryTags() {
+        for photoId in failedTagPhotoIds { sendTags(of: photoId) }
+    }
+
+    func dismissPurgingTagNotice() { purgingTagPhotoIds = [] }
+
+    private func sendTags(of photoId: Photo.ID) {
+        failedTagPhotoIds.remove(photoId)
+        guard savingTagPhotoIds.insert(photoId).inserted else { return }
+        Task { await saveTags(of: photoId) }
+    }
+
+    private func saveTags(of photoId: Photo.ID) async {
+        defer { savingTagPhotoIds.remove(photoId) }
+        while let unsaved = unsavedTags[photoId] {
+            let choices = Dictionary(uniqueKeysWithValues: unsaved.prefix(maxTagsPerEdit).map { ($0.key, $0.value) })
+            do {
+                _ = try await repository.editTags(choices, of: [photoId], confirmedCount: nil)
+                savedEdits.append(.tags(photoId, choices))
+                // 저장하는 동안 다시 누른 태그는 남겨 이어서 보낸다.
+                let left = (unsavedTags[photoId] ?? [:]).filter { choices[$0.key] != $0.value }
+                unsavedTags[photoId] = left.isEmpty ? nil : left
+            } catch PhotoRepositoryError.photoPurging {
+                unsavedTags[photoId] = nil
+                purgingTagPhotoIds.insert(photoId)
+            } catch {
+                if unsavedTags[photoId] == unsaved {
+                    failedTagPhotoIds.insert(photoId)
+                    return
+                }
+            }
+        }
+    }
+}
+
 extension Array: PhotoEditable where Element == Photo {
     mutating func apply(_ savedEdits: [SavedEdit]) {
-        let editsById = Dictionary(grouping: savedEdits, by: \.photoId)
+        var editsById: [Photo.ID: [PhotoEdits]] = [:]
+        for case .photo(let photoId, let edits) in savedEdits { editsById[photoId, default: []].append(edits) }
         for index in indices {
-            for saved in editsById[self[index].id] ?? [] { self[index].apply(saved.edits) }
+            for edits in editsById[self[index].id] ?? [] { self[index].apply(edits) }
         }
     }
 }

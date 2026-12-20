@@ -31,11 +31,20 @@ protocol PhotoRepository: Sendable {
     /// 두 장 이상이면 사용자가 확인한 장 수가 실제 장 수와 같아야 하고, 다르면 `confirmationRequired`를 던진다.
     /// 지우는 중인 사진이 섞여 있으면 `photoPurging`을 던진다.
     func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?) async throws -> PhotoChange
-    /// `editPhotos`로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
+    /// 사람과 반려동물이 아닌 태그를 임시(`temporary`)로 만든다. 종류가 달라도 같은 이름이 있으면 만들지 않고
+    /// 그 태그를 담아 `tagNameTaken`을 던진다. 이름은 폴더처럼 맞춰 저장하고 비교한다.
+    func createTag(name: String, kind: Tag.Kind) async throws -> Tag
+    /// 고른 사진 모두에 같은 태그를 붙이고(true) 뗀다(false). 적지 않은 태그는 그대로 둔다. 한 번에 `maxTagsPerEdit`개까지다.
+    /// 이미 그 상태인 사진은 건너뛰고 기록하지 않는다. 장 수 확인과 `photoPurging`은 `editPhotos`와 같다.
+    func editTags(_ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?) async throws -> TagChange
+    /// `editPhotos`나 `editTags`로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
     /// `changedLater`를 던진다. `changedLater`, `photoPurging`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
 }
+
+/// 서버가 한 번에 받는 태그 수.
+let maxTagsPerEdit = 20
 
 enum ThumbnailSize: Sendable {
     case small, large
@@ -54,7 +63,13 @@ enum PhotoRepositoryError: Error, Equatable {
     case folderNotFound(Folder.ID)
     case folderNameTaken
     case folderNameEmpty
+    case tagNameTaken(Tag)
+    case tagNameEmpty
+    case tagNameTooLong
+    case tagNotFound([Tag.ID])
     case photoNotFound(Photo.ID)
+    /// 서버의 400 `invalid_body`. 화면이 보내지 않아야 하는 요청이다.
+    case invalidRequest
     case confirmationRequired(targetCount: Int)
     case changeNotFound(PhotoChange.ID)
     case alreadyUndone
