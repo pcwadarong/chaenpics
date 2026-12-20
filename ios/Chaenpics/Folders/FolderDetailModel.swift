@@ -1,0 +1,35 @@
+/// 폴더 안 화면이 읽는 값과 하위 폴더 만들기.
+@MainActor
+struct FolderDetailModel {
+    let loader: Loader<FolderDetail>
+    private let folderId: Folder.ID
+    private let repository: any PhotoRepository
+
+    init(folderId: Folder.ID, repository: any PhotoRepository) {
+        self.folderId = folderId
+        self.repository = repository
+        loader = Loader { try await Self.fetchDetail(of: folderId, from: repository) }
+    }
+
+    func createSubfolder(name: String) async throws {
+        try await loader.createFolder(name: name, parentId: folderId, in: repository) { $0.addSubfolder($1) }
+    }
+
+    /// 사진이 많아도 화면이 멈추지 않게 메인 스레드 밖에서 계산한다.
+    private nonisolated static func fetchDetail(
+        of folderId: Folder.ID,
+        from repository: any PhotoRepository
+    ) async throws -> FolderDetail {
+        async let folders = repository.folders()
+        async let photos = repository.allPhotos()
+        async let tags = repository.tags()
+        async let photoTags = repository.photoTags()
+        async let groups = repository.similarGroups()
+        async let members = repository.similarMembers()
+        async let inboxId = repository.inboxFolderId()
+        return try await FolderDetail(
+            folderId: folderId, folders: folders, photos: photos, tags: tags, photoTags: photoTags,
+            similarGroups: groups, similarMembers: members, inboxId: inboxId
+        )
+    }
+}

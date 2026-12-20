@@ -67,6 +67,9 @@ extension Photo {
         return Coordinate(lat: lat, lng: lng)
     }
 
+    /// 동영상과 화면 녹화의 길이.
+    var duration: Duration? { durationMs.map { .milliseconds($0) } }
+
     /// 찍은 곳 기준의 날짜. "2026-10-02" 형식이라 날짜 메모의 `targetId`와 바로 비교된다.
     /// 기기 시간대로 계산하면 다른 나라에서 열었을 때 찍은 날이 바뀐다.
     func localDay(of date: Date) -> String {

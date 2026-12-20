@@ -1,0 +1,210 @@
+import Foundation
+
+/// 폴더 안 화면에 보여줄 값. 날짜와 태그까지 한 번에 계산해 두고, 거르거나 묶음을 펼칠 때는 `grid`만 다시 부른다.
+struct FolderDetail: Sendable {
+    /// 그리드에 놓을 사진 한 장.
+    struct Item: Sendable {
+        let photo: Photo
+        /// 하위 폴더가 아니라 이 폴더에 바로 들어 있는지.
+        let isDirect: Bool
+        /// 찍은 곳 기준의 날짜. "2026-10-02"
+        let day: String
+        let tagIds: Set<Tag.ID>
+        let stackId: SimilarGroup.ID?
+    }
+
+    let folder: Folder
+    /// 받은 편지함은 아직 폴더에 넣지 않은 사진이 있는 곳이라 하위 폴더를 두지 않는다.
+    let allowsSubfolders: Bool
+    /// 바로 아래 폴더.
+    private(set) var subfolders: [FolderCard]
+    /// 하위 폴더 안의 폴더까지. 폴더 홈의 카드와 같은 수다.
+    private(set) var subfolderCount: Int
+    /// 하위 폴더의 사진까지.
+    let photoCount: Int
+    let totalBytes: Int
+    /// 하위 폴더의 사진까지. 최근 날짜가 먼저, 같은 날 안에서는 최근에 찍은 사진이 먼저다.
+    let items: [Item]
+    /// `items`에 붙은 태그. 사람과 반려동물이 먼저, 같은 종류 안에서는 많이 붙은 태그가 먼저다.
+    let tags: [Tag]
+    private let coverIdByStack: [SimilarGroup.ID: Photo.ID]
+
+    init(
+        folderId: Folder.ID,
+        folders: [Folder],
+        photos: [Photo],
+        tags: [Tag],
+        photoTags: [PhotoTag],
+        similarGroups: [SimilarGroup],
+        similarMembers: [SimilarMember],
+        inboxId: Folder.ID
+    ) throws {
+        guard let folder = folders.first(where: { $0.id == folderId }) else {
+            throw PhotoRepositoryError.folderNotFound(folderId)
+        }
+        let tree = FolderTree(folders: folders, photos: photos)
+        let allPhotos = tree.allPhotos(in: folder)
+        let tagIdsByPhoto = Dictionary(grouping: photoTags, by: \.photoId).mapValues { Set($0.map(\.tagId)) }
+        let coverIdByStack = Dictionary(
+            uniqueKeysWithValues: similarGroups.filter(\.stacked).map { ($0.id, $0.coverPhotoId) }
+        )
+        // 사진 한 장이 묶음 두 개에 들어 있어도 한 칸에만 나오게 하나로 정한다.
+        let stackIdByPhoto = Dictionary(
+            similarMembers.filter { coverIdByStack[$0.groupId] != nil }.map { ($0.photoId, $0.groupId) },
+            uniquingKeysWith: min
+        )
+        let items = allPhotos
+            .map { photo in
+                Item(
+                    photo: photo,
+                    isDirect: photo.folderId == folderId,
+                    day: photo.localDay(of: photo.takenAt),
+                    tagIds: tagIdsByPhoto[photo.id] ?? [],
+                    stackId: stackIdByPhoto[photo.id]
+                )
+            }
+            // 시차가 다른 곳의 사진이 섞이면 찍은 시각의 순서와 날짜의 순서가 다를 수 있어 날짜를 먼저 본다.
+            .sorted { ($0.day, $0.photo.takenAt, $0.photo.id) > ($1.day, $1.photo.takenAt, $1.photo.id) }
+        var countByTag: [Tag.ID: Int] = [:]
+        for tagId in items.flatMap(\.tagIds) { countByTag[tagId, default: 0] += 1 }
+
+        self.folder = folder
+        allowsSubfolders = folder.id != inboxId
+        subfolders = tree.children(of: folder.id)
+            .sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
+            .map(tree.card)
+        subfolderCount = tree.descendants(of: folder).count
+        photoCount = allPhotos.count
+        totalBytes = allPhotos.reduce(0) { $0 + $1.bytes }
+        self.items = items
+        self.tags = tags
+            .compactMap { tag in countByTag[tag.id].map { (tag: tag, count: $0) } }
+            .sorted {
+                ($0.tag.kind.chipOrder, $1.count, $0.tag.id) < ($1.tag.kind.chipOrder, $0.count, $1.tag.id)
+            }
+            .map(\.tag)
+        self.coverIdByStack = coverIdByStack
+    }
+
+    /// 방금 만들어 아직 사진이 없는 하위 폴더를 넣는다.
+    mutating func addSubfolder(_ folder: Folder) {
+        // 만들기 응답보다 먼저 끝난 읽기에 이미 들어 있을 수 있다.
+        guard !subfolders.contains(where: { $0.id == folder.id }) else { return }
+        subfolderCount += 1
+        subfolders.append(FolderCard(newFolder: folder))
+    }
+}
+
+/// 고른 칩. 여러 개를 고르면 모두 맞는 사진만 남는다.
+struct PhotoFilter: Equatable, Sendable {
+    var favoritesOnly = false
+    var tagIds: Set<Tag.ID> = []
+
+    var isEmpty: Bool { !favoritesOnly && tagIds.isEmpty }
+
+    func matches(_ item: FolderDetail.Item) -> Bool {
+        (!favoritesOnly || item.photo.favorite) && tagIds.isSubset(of: item.tagIds)
+    }
+
+    mutating func toggle(_ tagId: Tag.ID) {
+        tagIds.formSymmetricDifference([tagId])
+    }
+
+    /// 다시 읽은 뒤 칩이 사라진 태그로 거르면, 화면에는 고른 것이 없는데 사진이 줄어 있다.
+    func limited(to tags: [Tag]) -> PhotoFilter {
+        PhotoFilter(favoritesOnly: favoritesOnly, tagIds: tagIds.intersection(tags.map(\.id)))
+    }
+}
+
+extension FolderDetail {
+    struct Grid {
+        /// 묶음으로 겹친 사진까지 센 장 수.
+        let photoCount: Int
+        let sections: [PhotoGridSection]
+    }
+
+    var directPhotoCount: Int { items.count(where: \.isDirect) }
+
+    /// 사진을 날짜별 칸으로 나눈다. 평소에는 이 폴더에 바로 든 사진만, 칩을 고르면 하위 폴더까지 찾는다.
+    func grid(
+        filter: PhotoFilter,
+        expandedStackIds: Set<SimilarGroup.ID>
+    ) -> Grid {
+        let matching = items.filter { filter.isEmpty ? $0.isDirect : filter.matches($0) }
+        // 거르고 남은 사진끼리만 묶어야 칸의 장 수를 더한 값이 위에 적은 장 수와 같다.
+        let stacks = Dictionary(grouping: matching.filter { $0.stackId != nil }, by: { $0.stackId! })
+            .filter { $0.value.count > 1 }
+
+        // 묶음은 가장 먼저 나오는 사진의 칸에 둔다. 펼치면 나머지가 그 뒤로 들어가 누른 칸이 밀리지 않는다.
+        var seenStackIds: Set<SimilarGroup.ID> = []
+        var cellsByDay: [(day: String, cells: [PhotoGridCell])] = []
+        for item in matching {
+            let cell: PhotoGridCell
+            if let stackId = item.stackId, let members = stacks[stackId] {
+                let isFirst = seenStackIds.insert(stackId).inserted
+                if expandedStackIds.contains(stackId) {
+                    cell = PhotoGridCell(photo: item.photo, stack: isFirst ? .expanded(id: stackId) : nil)
+                } else if isFirst {
+                    let cover = members.first { $0.photo.id == coverIdByStack[stackId] } ?? item
+                    cell = PhotoGridCell(photo: cover.photo, stack: .collapsed(id: stackId, count: members.count))
+                } else {
+                    continue
+                }
+            } else {
+                cell = PhotoGridCell(photo: item.photo)
+            }
+            if cellsByDay.last?.day != item.day { cellsByDay.append((item.day, [])) }
+            cellsByDay[cellsByDay.count - 1].cells.append(cell)
+        }
+
+        let itemsByDay = Dictionary(grouping: matching, by: \.day)
+        let sections = cellsByDay.map { day, cells in
+            PhotoGridSection(
+                id: day,
+                header: .init(day: DayText.withWeekday(day), places: (itemsByDay[day] ?? []).reversed().map(\.photo).placeText),
+                cells: cells
+            )
+        }
+        return Grid(photoCount: matching.count, sections: sections)
+    }
+
+    /// 거른 조건을 풀어 쓴 글. "콩이 + 엄마가 함께 나온 사진", "즐겨찾기 + 바다 사진"
+    func summary(of filter: PhotoFilter) -> String {
+        let selected = tags.filter { filter.tagIds.contains($0.id) }
+        let names = (filter.favoritesOnly ? ["즐겨찾기"] : []) + selected.map(\.name)
+        let joined = names.joined(separator: " + ")
+        guard !filter.favoritesOnly, selected.count > 1, selected.allSatisfy(\.kind.isPersonOrPet) else {
+            return "\(joined) 사진"
+        }
+        return "\(joined)\(joined.subjectParticle) 함께 나온 사진"
+    }
+}
+
+extension [Photo] {
+    /// 사진이 놓인 순서대로 장소를 한 번씩 적는다. "애월 · 협재". 이름이 없는 사진은 뺀다.
+    var placeText: String {
+        var seen: Set<String> = []
+        return compactMap(\.placeName).filter { seen.insert($0).inserted }.joined(separator: " · ")
+    }
+}
+
+private extension Tag.Kind {
+    var isPersonOrPet: Bool { self == .person || self == .pet }
+
+    var chipOrder: Int {
+        switch self {
+        case .person, .pet: 0
+        case .topic: 1
+        case .occasion: 2
+        case .mood: 3
+        }
+    }
+}
+
+private extension String {
+    /// 받침이 있으면 "이", 없으면 "가". 한글이 아니면 어느 쪽인지 알 수 없어 붙이지 않는다.
+    var subjectParticle: String {
+        guard let code = unicodeScalars.last?.value, (0xAC00...0xD7A3).contains(code) else { return "" }
+        return (code - 0xAC00) % 28 == 0 ? "가" : "이"
+    }
+}

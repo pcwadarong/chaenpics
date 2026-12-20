@@ -1,7 +1,9 @@
 import SwiftUI
 
 enum FolderRoute: Hashable {
-    case folder(Folder)
+    /// `parents`는 맨 위 폴더부터 바로 위 폴더까지다.
+    case folder(Folder, parents: [Folder] = [])
+    case photo(Photo.ID, parents: [Folder])
     case memos, favorites
     case days, search, importPhotos
 }
@@ -9,14 +11,19 @@ enum FolderRoute: Hashable {
 struct FolderHomeScreen: View {
     let repository: any PhotoRepository
 
+    @State private var path: [FolderRoute] = []
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             FolderHomeContent(repository: repository)
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: FolderRoute.self) { route in
                     destination(for: route)
                         .toolbar(.hidden, for: .navigationBar)
                 }
+        }
+        .environment(\.returnToDepth) { depth in
+            path.removeLast(max(path.count - depth, 0))
         }
     }
 
@@ -25,8 +32,10 @@ struct FolderHomeScreen: View {
         switch route {
         case .memos: MemosScreen(repository: repository)
         case .favorites: FavoritesScreen(repository: repository)
-        // 아래는 다른 이슈에서 만든다. 폴더 안 #4, 날짜별 #10, 검색 #11, 가져오기 #15.
-        case .folder(let folder): UpcomingScreen(title: folder.name)
+        case .folder(let folder, let parents):
+            FolderScreen(folder: folder, parents: parents, repository: repository) { path.append($0) }
+        // 아래는 다른 이슈에서 만든다. 사진 정보 #5, 날짜별 #10, 검색 #11, 가져오기 #15.
+        case .photo(_, let parents): UpcomingScreen(title: "사진 정보", parents: parents.map(\.name))
         case .days: UpcomingScreen(title: "날짜별")
         case .search: UpcomingScreen(title: "검색")
         case .importPhotos: UpcomingScreen(title: "가져오기")
