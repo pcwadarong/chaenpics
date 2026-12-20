@@ -8,9 +8,11 @@ export const PAGE_SIZE = 1_000;
 
 /**
  * 목록을 바꾸는 일이 생길 때마다 달라지는 값. 세 값 모두 줄어들지 않는다.
- * - `photo_changes`의 줄: 사진 수정, 휴지통, 복구, 메모와 링크의 추가, 수정, 삭제, 태그 붙이기와 떼기
+ * - `photo_changes`의 줄: 사진 수정, 휴지통, 복구, 메모(하루 메모도)와 링크의 추가, 수정, 삭제, 태그 붙이기와 떼기
  * - `undone_at`을 채운 줄: 되돌리기
  * - `purge_log`의 줄: 완전히 지우기
+ *
+ * 지운 하루 메모의 글을 기록에서 없애는 것(`jobs/eraseDayMemos.ts`)도 넣지 않았다. 이미 목록에 없는 메모라 바뀌는 행이 없다.
  *
  * `memos`, `links`, `photo_tags`를 직접 세지 않는 이유는, 고치기만 하면 행의 수와 rowid가 그대로여서 바뀐 것이 드러나지 않기 때문이다.
  * 그래서 이 세 테이블은 `changes.ts`의 `changeAttached`로만 바꾼다.
@@ -19,7 +21,7 @@ export const PAGE_SIZE = 1_000;
  * 비우기 상태(`purge_requested_at`, `purge_run_id`, `purge_error`)도 넣지 않았다. 사진이 목록 사이를 옮겨 다니지 않아 빠지는 사진이 없는데,
  * 넣으면 잠긴 사진을 다시 시도할 때마다 전체를 처음부터 받게 된다. 대신 앱이 받아 둔 상태는 예전 것일 수 있다(README).
  *
- * 날짜 메모를 바꾸거나, 태그나 폴더의 이름을 바꾸고 지우는 라우트를 만들 때는 그 변경도 여기에 드러나게 해야 한다.
+ * 태그나 폴더의 이름을 바꾸고 지우는 라우트를 만들 때는 그 변경도 여기에 드러나게 해야 한다.
  */
 const REVISION = `SELECT
   (SELECT ifnull(max(rowid), 0) FROM photo_changes) || '.' ||

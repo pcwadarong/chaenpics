@@ -31,22 +31,56 @@ const currentValues = (keys: string) => `(
 )`;
 
 /**
- * 사진에 딸린 정보. 변경 기록에는 테이블 이름 아래에 행의 id마다 값을 담고, 없는 행은 null이다.
+ * 하루 메모의 변경은 `photo_changes.photo_id` 자리에 `day:2026-10-02`처럼 남긴다. 사진과 같은 표에 있어야 되돌리기,
+ * 다시 보내기, `revision`이 함께 따라온다. 사진 id는 서버가 만든 UUID라 겹치지 않는다.
+ */
+const DAY = "day:";
+export const isDay = (id: string) => `${id} GLOB '${DAY}*'`;
+
+/** 바꿀 대상. 앱이 보낸 사진 id가 `day:`로 시작해도 날짜로 읽지 않도록 둘을 나눠 받는다. */
+type AttachedTarget = { photoIds: string[] } | { day: string };
+const recordIds = (target: AttachedTarget) => ("day" in target ? [DAY + target.day] : target.photoIds);
+
+/** 응답에는 기록의 `day:` 글자를 내보내지 않는다. 하루 메모의 변경은 늘 하루에 한 줄이다. */
+const describeTargets = (ids: string[]) =>
+  ids[0]?.startsWith(DAY) ? { photo_ids: [], day: ids[0].slice(DAY.length) } : { photo_ids: ids };
+
+/**
+ * 사진이나 하루에 딸린 정보. 변경 기록에는 테이블 이름 아래에 행의 id마다 값을 담고, 없는 행은 null이다.
  * 예: `{"photo_tags": {"tag-sea": null}}` → `{"photo_tags": {"tag-sea": {}}}`는 바다 태그를 붙인 기록이다.
- * 아래 SQL은 이 목록으로만 만든다.
+ * `owner`는 변경 기록의 `photo_id`에서 그 행의 주인 컬럼을 얻는 SQL이다. 아래 SQL은 이 목록으로만 만든다.
  */
 const ATTACHED = {
-  memos: { key: "id", photo: "target_id", columns: ["body", "updated_at"], only: "AND r.target_kind = 'photo'" },
-  links: { key: "id", photo: "photo_id", columns: ["url", "label", "app"], only: "" },
-  photo_tags: { key: "tag_id", photo: "photo_id", columns: [] as string[], only: "" },
+  memos: {
+    key: "id",
+    owner: {
+      target_kind: (id: string) => `iif(${isDay(id)}, 'day', 'photo')`,
+      target_id: (id: string) => `iif(${isDay(id)}, substr(${id}, ${DAY.length + 1}), ${id})`,
+    },
+    columns: ["body", "updated_at"],
+  },
+  links: { key: "id", owner: { photo_id: (id: string) => id }, columns: ["url", "label", "app"] },
+  photo_tags: { key: "tag_id", owner: { photo_id: (id: string) => id }, columns: [] as string[] },
 } as const;
 
 export type AttachedTable = keyof typeof ATTACHED;
 const ATTACHED_TABLES = Object.keys(ATTACHED) as AttachedTable[];
 
-/** 요청한 사진이 모두 있고 지우는 중인 사진이 없는지. 쓰기와 같은 트랜잭션에서 봐야 그 사이에 바뀔 수 없다. */
+/** 주인 컬럼의 이름과, 변경 기록의 `id`에서 얻은 값. 순서가 같다. */
+const ownerColumns = (table: AttachedTable) => Object.keys(ATTACHED[table].owner);
+const ownerValues = (table: AttachedTable, id: string) => Object.values(ATTACHED[table].owner).map((value) => value(id));
+
+/** `a`가 가리키는 행. 주인까지 맞아야 다른 사진이나 다른 날의 행을 건드리지 않는다. */
+const sameRow = (table: AttachedTable, id: string) =>
+  [`r.${ATTACHED[table].key} = a.key`, ...ownerColumns(table).map((c, i) => `r.${c} = ${ownerValues(table, id)[i]}`)].join(" AND ");
+
+/**
+ * 요청한 사진이 모두 있고 지우는 중인 사진이 없는지. 날짜는 사진이 없어도 된다.
+ * 쓰기와 같은 트랜잭션에서 봐야 그 사이에 바뀔 수 없다.
+ */
 const allChangeable = (ids: string) => `NOT EXISTS (
-  SELECT 1 FROM json_each(${ids}) m LEFT JOIN photos q ON q.id = m.value WHERE q.id IS NULL OR q.purge_run_id IS NOT NULL)`;
+  SELECT 1 FROM json_each(${ids}) m LEFT JOIN photos q ON q.id = m.value
+  WHERE NOT ${isDay("m.value")} AND (q.id IS NULL OR q.purge_run_id IS NOT NULL))`;
 
 type Source = "before_json" | "after_json";
 
@@ -105,7 +139,8 @@ type RequiredRow = { table: "memos" | "links"; id: string };
 type RunOptions = { confirmedCount: number | undefined; request: ChangeRequest | undefined; required?: RequiredRow | undefined };
 
 /**
- * 바꾸기 전에 지킬 것을 한곳에서 확인한다. `statements`의 첫 문장은 `photo_changes`에 기록하고, 나머지는 그 기록대로 쓴다.
+ * 바꾸기 전에 지킬 것을 한곳에서 확인한다. 사진이 있는지는 부르는 쪽이 먼저 본다.
+ * `statements`의 첫 문장은 `photo_changes`에 기록하고, 나머지는 그 기록대로 쓴다.
  * 여러 장이면 사용자가 확인한 장 수가 실제 대상 수와 같아야 실행한다(AGENTS.md 0-6).
  * 지우는 중인 사진이 섞여 있으면 아무것도 바꾸지 않는다. 첫 문장이 `allChangeable`을 조건으로 가져야 한다.
  */
@@ -115,7 +150,6 @@ async function runChange(
   { confirmedCount, request, required }: RunOptions,
   statements: (changeId: string, now: string) => D1PreparedStatement[],
 ) {
-  await findPhotos(db, ids, "id");
   if (ids.length > 1 && confirmedCount !== ids.length) {
     throw new ApiError(409, "confirmation_required", { target_count: ids.length });
   }
@@ -149,6 +183,7 @@ export async function changePhotos(
   request?: ChangeRequest,
 ) {
   const ids = targets.map(({ id }) => id);
+  await findPhotos(db, ids, "id");
   const change = await runChange(db, ids, { confirmedCount, request }, (changeId, now) => [
     db
       .prepare(
@@ -166,13 +201,16 @@ export async function changePhotos(
 
 /** 기록대로 딸린 정보를 쓴다. 있던 행은 고쳐 써서 목록의 순서(rowid)가 그대로다. `claimed`의 뜻은 `touchFolders`와 같다. */
 function writeAttached(table: AttachedTable, source: Source, claimed: "" | "AND c.undone_at = ?2" = ""): string[] {
-  const { key, photo, columns, only } = ATTACHED[table];
+  const { key, columns } = ATTACHED[table];
+  const owner = ownerColumns(table);
+  const ownerOf = ownerValues(table, "c.photo_id");
   const entries = `FROM photo_changes c, json_each(c.${source}, '$.${table}') a WHERE c.change_id = ?1 ${claimed}`;
-  const names = [key, photo, ...(table === "memos" ? ["target_kind"] : []), ...columns];
-  const values = ["a.key", "c.photo_id", ...(table === "memos" ? ["'photo'"] : []), ...columns.map((c) => `a.value ->> '${c}'`)];
+  const names = [key, ...owner, ...columns];
+  const values = ["a.key", ...ownerOf, ...columns.map((c) => `a.value ->> '${c}'`)];
   const update = columns.map((column) => `${column} = excluded.${column}`).join(", ");
   return [
-    `${REMOVE[table]} AS r WHERE (r.${key}, r.${photo}) IN (SELECT a.key, c.photo_id ${entries} AND a.type = 'null') ${only}`,
+    `${REMOVE[table]} AS r WHERE (${[key, ...owner].map((c) => `r.${c}`).join(", ")})
+     IN (SELECT ${["a.key", ...ownerOf].join(", ")} ${entries} AND a.type = 'null')`,
     `INSERT INTO ${table} (${names.join(", ")}) SELECT ${values.join(", ")} ${entries} AND a.type <> 'null'
      ON CONFLICT (${table === "photo_tags" ? "photo_id, tag_id" : key}) DO ${update === "" ? "NOTHING" : `UPDATE SET ${update}`}`,
   ];
@@ -185,9 +223,8 @@ const REMOVE: Record<AttachedTable, string> = {
   photo_tags: "DELETE FROM photo_tags",
 };
 
-type AttachedChange = {
-  photoIds: string[];
-  /** 행의 id마다 쓸 값. null이면 없앤다. 적지 않은 컬럼은 지금 값을 둔다. 모든 사진에 똑같이 적용한다. */
+type AttachedChange = AttachedTarget & {
+  /** 행의 id마다 쓸 값. null이면 없앤다. 적지 않은 컬럼은 지금 값을 둔다. 모든 대상에 똑같이 적용한다. */
   after: Record<string, AttachedRow | null>;
   /** 지금 있는 행만 바꾼다. 그 사이에 없앤 메모를 늦게 온 수정이 되살리지 않는다. */
   existingOnly?: boolean;
@@ -199,12 +236,14 @@ type AttachedRow = Record<string, string | null>;
 type AttachedResult = { change_id: string | null; changed_count: number } & Partial<Record<AttachedTable, AttachedRow[]>>;
 
 /**
- * 메모, 링크, 사진에 붙은 태그를 바꾸는 유일한 길. 사진의 값과 같은 기록에 남겨서 같은 방법으로 되돌리고 `revision`도 바뀐다.
+ * 사진과 하루의 메모, 링크, 사진에 붙은 태그를 바꾸는 유일한 길. 사진의 값과 같은 기록에 남겨서
+ * 같은 방법으로 되돌리고 `revision`도 바뀐다.
  * 이미 그 상태인 것은 기록하지 않는다. 기록하면 되돌릴 때 원래 붙어 있던 태그까지 나중 변경과 부딪힌다.
  */
 export async function changeAttached(db: D1Database, table: AttachedTable, change: AttachedChange): Promise<AttachedResult> {
-  const { photoIds, after, existingOnly = false, confirmedCount, request } = change;
-  const { key, photo, columns, only } = ATTACHED[table];
+  const { after, existingOnly = false, confirmedCount, request } = change;
+  const { columns } = ATTACHED[table];
+  const ids = recordIds(change);
   const next = (column: string) =>
     `CASE WHEN json_type(a.value, '$.${column}') IS NULL THEN r.${column} ELSE a.value ->> '${column}' END`;
   const row = (value: (column: string) => string) => `json_object(${columns.map((c) => `'${c}', ${value(c)}`).join(", ")})`;
@@ -213,48 +252,60 @@ export async function changeAttached(db: D1Database, table: AttachedTable, chang
   const differs = ["(a.type = 'null') <> (r.rowid IS NULL)", ...changes];
   const required = existingOnly && table !== "photo_tags" ? { table, id: Object.keys(after)[0]! } : undefined;
 
-  const result = await runChange(db, photoIds, { confirmedCount, request, required }, (changeId, now) => [
+  if ("photoIds" in change) await findPhotos(db, ids, "id");
+  const result = await runChange(db, ids, { confirmedCount, request, required }, (changeId, now) => [
     db
       .prepare(
         `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
-         SELECT ?1, p.id, 'edit',
+         SELECT ?1, t.value, 'edit',
            json_object('${table}', json_group_object(a.key, json(iif(r.rowid IS NULL, 'null', ${row((c) => `r.${c}`)})))),
            json_object('${table}', json_group_object(a.key, json(iif(a.type = 'null', 'null', ${row(next)})))), ?2
-         FROM json_each(?3) t JOIN photos p ON p.id = t.value JOIN json_each(?4) a
-         LEFT JOIN ${table} r ON r.${key} = a.key AND r.${photo} = p.id ${only}
+         FROM json_each(?3) t JOIN json_each(?4) a
+         LEFT JOIN ${table} r ON ${sameRow(table, "t.value")}
          WHERE (${differs.join(" OR ")}) AND (?5 = 0 OR r.rowid IS NOT NULL) AND ${allChangeable("?3")}
-         GROUP BY p.id`,
+         GROUP BY t.value`,
       )
-      .bind(changeId, now, JSON.stringify(photoIds), JSON.stringify(after), existingOnly ? 1 : 0),
+      .bind(changeId, now, JSON.stringify(ids), JSON.stringify(after), existingOnly ? 1 : 0),
     ...writeAttached(table, "after_json").map((sql) => db.prepare(sql).bind(changeId)),
   ]);
-  return { ...result, [table]: await readAttached(db, table, photoIds) };
+  return { ...result, [table]: await readAttached(db, table, ids) };
 }
 
-/** 이 사진들에 딸린 행 전부. 앱은 이 사진들의 것을 통째로 바꿔 끼우면 된다. */
-async function readAttached(db: D1Database, table: AttachedTable, photoIds: string[]): Promise<AttachedRow[]> {
-  const { photo, only } = ATTACHED[table];
+/** 이 사진들이나 이 날에 딸린 행 전부. 앱은 이 대상의 것을 통째로 바꿔 끼우면 된다. */
+async function readAttached(db: D1Database, table: AttachedTable, ids: string[]): Promise<AttachedRow[]> {
   const { results } = await db
-    .prepare(`SELECT * FROM ${table} r WHERE r.${photo} IN (SELECT value FROM json_each(?)) ${only} ORDER BY r.rowid`)
-    .bind(JSON.stringify(photoIds))
+    .prepare(
+      `SELECT * FROM ${table} WHERE (${ownerColumns(table).join(", ")})
+       IN (SELECT ${ownerValues(table, "value").join(", ")} FROM json_each(?)) ORDER BY rowid`,
+    )
+    .bind(JSON.stringify(ids))
     .all<AttachedRow>();
   return results;
 }
 
 /** 딸린 정보의 지금 값이 기록대로 쓴 값과 다른지. */
 const attachedChangedLater = (table: AttachedTable) => {
-  const { key, photo, columns, only } = ATTACHED[table];
+  const { columns } = ATTACHED[table];
   const differs = ["(a.type = 'null') <> (r.rowid IS NULL)", ...columns.map((c) => `a.value ->> '${c}' IS NOT r.${c}`)];
   return `EXISTS (SELECT 1 FROM json_each(c.after_json, '$.${table}') a
-    LEFT JOIN ${table} r ON r.${key} = a.key AND r.${photo} = c.photo_id ${only} WHERE ${differs.join(" OR ")})`;
+    LEFT JOIN ${table} r ON ${sameRow(table, "c.photo_id")} WHERE ${differs.join(" OR ")})`;
 };
 
-/** 되돌릴 수 있는지를 사진마다 알려준다. 지금 값이 기록대로 쓴 값과 다르거나 사진이 없어졌으면 `changed_later`, 지우는 중이면 `purging`이다. */
+/** 지운 지 30일이 지나 글을 없앤 하루 메모의 기록인지(`jobs/eraseDayMemos.ts`). 되돌리면 글 없는 메모를 만들게 된다. */
+const memoErased = `${isDay("c.photo_id")} AND EXISTS (
+  SELECT 1 FROM (SELECT * FROM json_each(c.before_json, '$.memos') UNION ALL SELECT * FROM json_each(c.after_json, '$.memos'))
+  WHERE type <> 'null' AND json_type(value, '$.body') IS NULL)`;
+
+/**
+ * 되돌릴 수 있는지를 사진(하루 메모면 날짜)마다 알려준다. 지금 값이 기록대로 쓴 값과 다르거나 사진이 없어졌으면 `changed_later`,
+ * 지우는 중이면 `purging`, 되돌릴 글이 없으면 `erased`다.
+ */
 const UNDO_STATUS = `
   SELECT c.photo_id, c.undone_at, (
     SELECT count(*) FROM json_each(c.after_json) a JOIN json_each(${currentValues("c.after_json")}) n USING (key)
     WHERE a.key IN (${COLUMNS.map((column) => `'${column}'`).join(", ")}) AND a.value IS NOT n.value
-  ) > 0 OR ${ATTACHED_TABLES.map(attachedChangedLater).join(" OR ")} OR p.id IS NULL AS changed_later, p.purge_run_id IS NOT NULL AS purging
+  ) > 0 OR ${ATTACHED_TABLES.map(attachedChangedLater).join(" OR ")} OR (p.id IS NULL AND NOT ${isDay("c.photo_id")}) AS changed_later,
+    p.purge_run_id IS NOT NULL AS purging, ${memoErased} AS erased
   FROM photo_changes c LEFT JOIN photos p ON p.id = c.photo_id
   WHERE c.change_id = ?1`;
 
@@ -269,14 +320,14 @@ const UNDO_STATUS = `
 export async function undoChange(db: D1Database, changeId: string, confirmedCount: number | undefined) {
   const claim = crypto.randomUUID();
   const now = nowUtc();
-  type Status = { photo_id: string; undone_at: string | null; changed_later: 0 | 1; purging: 0 | 1 };
+  type Status = { photo_id: string; undone_at: string | null; changed_later: 0 | 1; purging: 0 | 1; erased: 0 | 1 };
   const [status] = await db.batch<Status>([
     db.prepare(UNDO_STATUS).bind(changeId),
     db
       .prepare(
         `UPDATE photo_changes SET undone_at = ?2
          WHERE change_id = ?1 AND NOT EXISTS (
-           SELECT 1 FROM (${UNDO_STATUS}) WHERE undone_at IS NOT NULL OR changed_later OR purging)
+           SELECT 1 FROM (${UNDO_STATUS}) WHERE undone_at IS NOT NULL OR changed_later OR purging OR erased)
            AND (SELECT count(*) FROM photo_changes WHERE change_id = ?1) IN (1, ?3)`,
       )
       .bind(changeId, claim, confirmedCount ?? null),
@@ -298,8 +349,10 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
   const rows = status!.results;
   if (rows.length === 0) throw new ApiError(404, "change_not_found", { change_id: changeId });
   if (rows.some(({ undone_at }) => undone_at !== null)) throw new ApiError(409, "already_undone");
+  const erased = rows.filter((row) => row.erased === 1).map(({ photo_id }) => photo_id);
+  if (erased.length > 0) throw new ApiError(409, "memo_erased", describeTargets(erased));
   const changedLater = rows.filter(({ changed_later }) => changed_later === 1).map(({ photo_id }) => photo_id);
-  if (changedLater.length > 0) throw new ApiError(409, "changed_later", { photo_ids: changedLater });
+  if (changedLater.length > 0) throw new ApiError(409, "changed_later", describeTargets(changedLater));
   const purging = rows.filter((row) => row.purging === 1).map(({ photo_id }) => photo_id);
   if (purging.length > 0) throw new ApiError(409, "photo_purging", { photo_ids: purging });
   if (rows.length > 1 && confirmedCount !== rows.length) {
@@ -315,7 +368,7 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
   return {
     change_id: changeId,
     changed_count: rows.length,
-    photos: await changedPhotos(db, ids),
+    photos: await changedPhotos(db, describeTargets(ids).photo_ids),
     ...Object.fromEntries(await Promise.all(attached.map(async (table) => [table, await readAttached(db, table, ids)] as const))),
   };
 }
@@ -332,11 +385,8 @@ async function sha256(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-type Reply = {
-  table: "photos" | AttachedTable;
-  /** 응답에 넣을 사진. 메모나 링크의 id로 온 요청은 사진을 모르므로, 처음 요청이 남긴 사진을 쓴다. */
-  photoIds?: string[];
-};
+/** 응답에 넣을 종류와 그 사진이나 날짜. 메모나 링크의 id로 온 요청은 주인을 모르므로, 처음 요청이 남긴 것을 쓴다. */
+type Reply = { table: "photos" | AttachedTable } & (AttachedTarget | { photoIds?: never });
 
 /**
  * 변경 요청을 실행한다. 앱이 정한 `change_id`로 이미 끝난 요청이면 다시 바꾸지 않고, 그때의 결과와 지금 값을 준다.
@@ -368,7 +418,7 @@ export async function changeOnce<T>(
 }
 
 /** 이 id로 끝난 요청이 없으면 null. 내용이 다르면 거절한다. 읽기만 한다. */
-async function findReplay(db: D1Database, request: ChangeRequest, memoBody: string | undefined, { table, photoIds }: Reply) {
+async function findReplay(db: D1Database, request: ChangeRequest, memoBody: string | undefined, { table, ...target }: Reply) {
   type Found = { request_json: string | null; changed_count: number; undone: 0 | 1; memo_body: string | null };
   const found = (await db
     .prepare(
@@ -386,11 +436,11 @@ async function findReplay(db: D1Database, request: ChangeRequest, memoBody: stri
     return null;
   }
   const first = JSON.parse(found.request_json) as { fingerprint: string; photo_id: string };
-  // 사진을 완전히 지웠으면 기록의 글도 없어서 비교할 수 없다.
+  // 사진을 완전히 지웠거나 하루 메모를 지운 지 30일이 지났으면 기록의 글도 없어서 비교할 수 없다.
   const sameMemo = memoBody === undefined || found.memo_body === null || found.memo_body === memoBody;
   if (first.fingerprint !== request.fingerprint || !sameMemo) throw reused;
 
-  const ids = photoIds ?? [first.photo_id];
+  const ids = "day" in target || target.photoIds !== undefined ? recordIds(target) : [first.photo_id];
   return {
     change_id: found.changed_count > 0 ? request.id : null,
     changed_count: found.changed_count,
