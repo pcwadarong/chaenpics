@@ -56,6 +56,17 @@ describe("GET /photos/:id/:file", () => {
     }
   });
 
+  it.each(["image/jpeg", "image/png", "video/quicktime", "video/mp4"])(
+    "원본이 %s로 기록됐을 때, 그 형식으로 서명하고 R2가 파일을 주어야 한다",
+    async (mime) => {
+      await store(photo.r2_key);
+      await (await server.env()).DB.prepare("UPDATE photos SET mime = ? WHERE id = ?").bind(mime, photo.id).run();
+
+      expect(await typeOf()).toBe(mime);
+      expect(await (await fetch(await signedUrl())).text()).toBe(CONTENT);
+    },
+  );
+
   it("브라우저가 실행할 수 있는 형식으로 기록된 원본일 때, 그 형식으로 서명하지 않아야 한다", async () => {
     const { DB } = await server.env();
     for (const mime of ["text/html", "image/svg+xml", "image/x-svg+xml", "image/a+xml", "image/png\nx: y", "image/"]) {
