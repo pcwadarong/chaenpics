@@ -1,5 +1,7 @@
 import AVFoundation
+import CoreImage
 import Foundation
+import ImageIO
 import Testing
 import UniformTypeIdentifiers
 @testable import Chaenpics
@@ -229,7 +231,59 @@ struct ExportTests {
         let before = try #require(gainMap(of: data))
         let copy = try await stripped(data, fileExtension).original
         #expect(gainMap(of: copy) == before)
+        // 게인맵이 남아도 밝기 값이 없으면 1.0, 곧 HDR이 아닌 사진으로 열린다.
+        if #available(iOS 18, *) {
+            let headroom = try #require(CIImage(data: data, options: [.expandToHDR: true])).contentHeadroom
+            #expect(headroom > 1)
+            #expect(CIImage(data: copy, options: [.expandToHDR: true])?.contentHeadroom == headroom)
+        }
+        #expect(try ReadImage(copy).shotAt == "2026:10:01 10:00:00")
+        #expect(try ReadImage(copy).exif[kCGImagePropertyExifLensModel] as? String == "Test Lens")
+        let maker = try #require(ReadImage(copy).properties[kCGImagePropertyMakerAppleDictionary] as? [String: Any])
+        #expect(Set(maker.keys) == ["33", "48"] && SecretPlace.isFound(in: data) && !SecretPlace.isFound(in: copy))
         #expect(try !ReadImage(copy).hasLocation && ReadImage(copy).pixels == ReadImage(data).pixels)
+    }
+
+    @Test("HDR 밝기 값을 적을 자리가 모자랄 때, 사진은 넣고 밝기가 빠졌다고 알려야 한다")
+    func hdrWithoutRoom() async throws {
+        // 바꾼 날짜와 시차가 들어가면서 EXIF가 원본보다 길어진다.
+        let data = hdrImageData(.heic, hasOtherInfo: false)
+        let photo = Photo.exported("a", data: data, fileExtension: "heic", override: changed)
+        let result = try await export([photo], ["a": data], ExportSettings(quality: .original, packaging: .each, removesLocation: true))
+        #expect(result.exported.first?.notices == [.hdrBrightnessLost])
+        #expect(try gainMap(of: only(result)) == gainMap(of: data))
+    }
+
+    @Test("제조사 정보에 HDR 밝기 두 값 말고 다른 것이 있을 때, 남겨도 되는 정보로 보지 않아야 한다")
+    func makerNoteWithOtherInfo() throws {
+        let source = try #require(CGImageSourceCreateWithData(hdrImageData(.heic) as CFData, nil))
+        // 표가 둘뿐인 EXIF. 뒤의 60바이트가 제조사 정보가 된다.
+        let empty: [UInt8] = [0x4D, 0x4D, 0, 0x2A, 0, 0, 0, 8, 0, 1, 0x87, 0x69, 0, 4, 0, 0, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let exif = Data(try #require(AppleHDR(source)?.added(to: empty)))
+        #expect(KeptImageInfo.isOnlyKept(exif: exif))
+        let note = Data(exif.suffix(60))
+        #expect(AppleHDR.isOnlyBrightness(note))
+        // 항목의 번호, 종류, 자리와 분수의 아래쪽. 값(위쪽)만 무엇이든 된다.
+        for index in note.indices where !(44..<48).contains(index) && !(52..<56).contains(index) {
+            var changed = note
+            changed[index] ^= 0x10
+            #expect(!AppleHDR.isOnlyBrightness(changed), "\(index)")
+        }
+        #expect(!AppleHDR.isOnlyBrightness(note + Data([0])) && !AppleHDR.isOnlyBrightness(note.dropLast()))
+        #expect(!AppleHDR.isOnlyBrightness(Data()))
+    }
+
+    @Test("크기를 적은 값이 이상한 HEIC일 때, 앱이 꺼지지 않고 읽을 수 없는 파일로 봐야 한다", arguments: HEIFSkeleton.damaged)
+    func damagedHEIF(_ file: HEIFSkeleton) throws {
+        #expect(throws: ExportCopyError.self) { try ImageInfoBlocks(file.bytes, type: .heic) }
+    }
+
+    @Test("HEIC의 빈 속성에 글이 있을 때, 지우고 나서 남은 것이 없다고 봐야 한다")
+    func freeProperty() throws {
+        let bytes = HEIFSkeleton(testDescription: "", property: Data(SecretPlace.city.utf8)).bytes
+        #expect(try !ImageInfoBlocks.hasOnlyKept(Data(bytes), type: .heic))
+        let erased = try #require(try ImageInfoBlocks.erased(bytes, type: .heic))
+        #expect(!SecretPlace.isFound(in: Data(erased)))
     }
 
     @Test("동영상의 어느 자리에 위치가 있더라도, 위치를 빼고 만든 사본에는 화면만 남아야 한다", arguments: HiddenVideoPlace.allCases)
@@ -396,18 +450,41 @@ struct ExportTests {
         #expect(leftovers.isEmpty)
     }
 
+    /// 사본을 쓸 자리를 폴더가 차지하고 있어, 열 수 있는 사진인데 쓰지 못한다.
+    private struct BlockedOriginals: OriginalFiles {
+        let data: Data
+
+        func copyOriginal(of photo: Photo, to url: URL) async throws {
+            try data.write(to: url)
+            let copy = url.deletingLastPathComponent().appending(path: "copy.jpg", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: copy.appending(path: "blocked"), withIntermediateDirectories: true)
+        }
+    }
+
     @Test("사본을 쓰지 못한 까닭을 모를 때, 빈 공간이 모자라면 전체를 멈추고 넉넉하면 그 사진만 빼야 한다")
     func outOfSpaceWhileCopying() async throws {
-        let broken = Data("not a photo".utf8)
+        let data = imageData(.jpeg)
         func exporter(free: Int) -> PhotoExporter {
-            PhotoExporter(originals: TestOriginals(data: ["a": broken]), folders: [], workspace: workspace, freeSpace: { _ in free })
+            PhotoExporter(originals: BlockedOriginals(data: data), folders: [], workspace: workspace, freeSpace: { _ in free })
         }
         let error = await #expect(throws: CocoaError.self) {
-            try await exporter(free: 1_000_000).export([.exported("a", data: broken)], settings: ExportSettings())
+            try await exporter(free: 1_000_000).export([.exported("a", data: data)], settings: ExportSettings())
         }
         #expect(error?.code == .fileWriteOutOfSpace && leftovers.isEmpty)
-        let result = try await exporter(free: 1_000_000_000).export([.exported("a", data: broken)], settings: ExportSettings())
+        let result = try await exporter(free: 1_000_000_000).export([.exported("a", data: data)], settings: ExportSettings())
         #expect(result.failures == [.init(photoId: "a", reason: .notCompressible)])
+    }
+
+    @Test("빈 공간이 적어도 지원하지 않는 형식이라 실패했을 때, 그 사진만 빼고 나머지는 넣어야 한다")
+    func unsupportedWithLittleSpace() async throws {
+        let data = ["gif": imageData(.gif, hasLocation: false), "jpg": imageData(.jpeg), "mov": Data("not a movie".utf8)]
+        let exporter = PhotoExporter(originals: TestOriginals(data: data), folders: [], workspace: workspace, freeSpace: { _ in 40_000_000 })
+        let result = try await exporter.export([
+            .exported("gif", data: data["gif"]!, fileExtension: "gif"), .exported("jpg", data: data["jpg"]!),
+            .exported("mov", data: data["mov"]!, fileExtension: "mov", mime: "video/quicktime", kind: .video),
+        ], settings: ExportSettings(quality: .original, packaging: .each, removesLocation: true))
+        #expect(result.failures == ["gif", "mov"].map { .init(photoId: $0, reason: .locationNotRemovable) })
+        #expect(result.exported.map(\.photoId) == ["jpg"])
     }
 
     // MARK: 이름과 폴더

@@ -38,10 +38,10 @@ enum KeptImageInfo {
         0x9207, 0x9208, 0x9209, 0x920A, 0x9291, 0xA000, 0xA001, 0xA002, 0xA003, 0xA217, 0xA402, 0xA403, 0xA404, 0xA405, 0xA406,
         0xA432, 0xA433, 0xA434,
     ]
-    /// TIFF에서 픽셀과 색을 읽는 데 필요한 번호. 0x02BC는 XMP, 0x83BB는 IPTC라 내용을 따로 본다.
+    /// TIFF에서 픽셀과 색을 읽는 데 필요한 번호. XMP(0x02BC)와 IPTC(0x83BB)는 내용을 따로 본다.
     private static let tiffTags: Set<Int> = exifTags.union([
         0x00FE, 0x0100, 0x0101, 0x0102, 0x0103, 0x0106, 0x010A, 0x0111, 0x0115, 0x0116, 0x0117, 0x011C, 0x013D, 0x013E, 0x013F,
-        0x0140, 0x0142, 0x0143, 0x0144, 0x0145, 0x0152, 0x0153, 0x02BC, 0x83BB, 0x8773,
+        0x0140, 0x0142, 0x0143, 0x0144, 0x0145, 0x0152, 0x0153, 0x8773,
     ])
 
     /// 원본에서 남길 정보만 새로 적은 것.
@@ -109,17 +109,21 @@ enum KeptImageInfo {
             let part = bytes[start..<start + count]
             return (isLittle ? Array(part.reversed()) : Array(part)).reduce(0) { $0 << 8 | Int($1) }
         }
+        func part(_ start: Int, _ length: Int) -> Data? {
+            start + length <= bytes.count ? bytes.subdata(in: start..<start + length) : nil
+        }
         func isKept(table start: Int, isRoot: Bool) -> Bool {
             guard let count = number(start, 2), number(start + 2 + count * 12, 4) == 0 else { return false }
             return (0..<count).allSatisfy { index in
                 let entry = start + 2 + index * 12
-                guard let tag = number(entry, 2), let length = number(entry + 4, 4), let value = number(entry + 8, 4),
-                      (isTIFFFile && isRoot ? tiffTags : exifTags).contains(tag) else { return false }
+                guard let tag = number(entry, 2), let length = number(entry + 4, 4), let value = number(entry + 8, 4)
+                else { return false }
                 switch tag {
                 case 0x8769: return isRoot && isKept(table: value, isRoot: false)
-                case 0x02BC: return value + length <= bytes.count && isOnlyKept(xmp: bytes.subdata(in: value..<value + length))
-                case 0x83BB: return value + length <= bytes.count && isOnlyKept(iptc: bytes.subdata(in: value..<value + length))
-                default: return true
+                case AppleHDR.makerNoteTag: return !isRoot && part(value, length).map(AppleHDR.isOnlyBrightness) == true
+                case 0x02BC where isTIFFFile && isRoot: return part(value, length).map(isOnlyKept(xmp:)) == true
+                case 0x83BB where isTIFFFile && isRoot: return part(value, length).map(isOnlyKept(iptc:)) == true
+                default: return (isTIFFFile && isRoot ? tiffTags : exifTags).contains(tag)
                 }
             }
         }
@@ -138,6 +142,86 @@ enum KeptImageInfo {
         (metadata.flatMap(CGImageMetadataCopyTags) as? [CGImageMetadataTag] ?? [])
             .filter { CGImageMetadataTagCopyPrefix($0) as String? != "iio" }
     }
+}
+
+/// 아이폰이 게인맵을 얼마나 밝게 그릴지 제조사 정보에 적은 두 값. 게인맵만 남기면 HDR로 보이지 않는다.
+/// 제조사 정보에는 다른 값도 많아서 통째로 남기지 않고, 이 두 값만 든 것을 새로 만든다.
+struct AppleHDR {
+    static let makerNoteTag = 0x927C
+    private static let tags = [33, 48]
+    private static let header = Data("Apple iOS\0\0\u{1}MM".utf8)
+    private static let denominator = 1_000_000.0
+
+    private let values: [(tag: Int, numerator: Int32)]
+
+    /// 값이 하나도 없으면 nil이다.
+    init?(_ source: CGImageSource) {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let maker = properties?[kCGImagePropertyMakerAppleDictionary] as? [String: Any]
+        values = Self.tags.compactMap { tag in
+            (maker?["\(tag)"] as? Double).flatMap { Int32(exactly: ($0 * Self.denominator).rounded()) }.map { (tag, $0) }
+        }
+        if values.isEmpty { return nil }
+    }
+
+    /// ImageIO가 쓴 EXIF에 이 두 값을 더한다. ImageIO로 두 값을 쓰면 ISO 같은 다른 정보가 빠진다.
+    /// 앞의 바이트는 그대로 두고 촬영 정보 표만 뒤에 새로 적어, 다른 값의 자리가 바뀌지 않는다.
+    func added(to exif: [UInt8]) -> [UInt8]? {
+        func number(_ start: Int, _ count: Int) -> Int? {
+            start + count <= exif.count ? exif[start..<start + count].reduce(0) { $0 << 8 | Int($1) } : nil
+        }
+        func entries(at table: Int) -> [[UInt8]]? {
+            guard let count = number(table, 2), table + 2 + count * 12 <= exif.count else { return nil }
+            return (0..<count).map { Array(exif[(table + 2 + $0 * 12)...].prefix(12)) }
+        }
+        guard exif.starts(with: [0x4D, 0x4D, 0, 0x2A]), let root = number(4, 4), let rootEntries = entries(at: root),
+              let pointer = rootEntries.firstIndex(where: { $0.starts(with: Self.bytes(0x8769, 2)) }).map({ root + 2 + $0 * 12 + 8 }),
+              let shooting = number(pointer, 4).flatMap(entries) else { return nil }
+
+        let start = exif.count + exif.count % 2
+        let note = [UInt8](Self.makerNote(values))
+        let notePosition = start + 2 + (shooting.count + 1) * 12 + 4
+        let added = Self.bytes(Self.makerNoteTag, 2) + Self.bytes(7, 2) + Self.bytes(note.count, 4) + Self.bytes(notePosition, 4)
+        // 표의 항목은 번호 순서여야 한다.
+        let table = (shooting + [added]).sorted { $0.lexicographicallyPrecedes($1) }
+        var copy = exif + [UInt8](repeating: 0, count: start - exif.count)
+        copy.replaceSubrange(pointer..<pointer + 4, with: Self.bytes(start, 4))
+        return copy + Self.bytes(table.count, 2) + table.joined() + Self.bytes(0, 4) + note
+    }
+
+    /// 두 값을 읽어 다시 만들었을 때 바이트가 같은지 본다. 다른 번호나 남는 바이트가 있으면 다르다.
+    static func isOnlyBrightness(_ note: Data) -> Bool {
+        let bytes = [UInt8](note)
+        let start = header.count + 2
+        guard bytes.count > start else { return false }
+        let count = Int(bytes[start - 1])
+        guard tags.indices.contains(count - 1), bytes.count == start + count * 20 + 4 else { return false }
+        let values = (0..<count).map { index in
+            let numerator = bytes[(start + count * 12 + 4 + index * 8)...].prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+            return (tag: Int(bytes[start + index * 12 + 1]), numerator: Int32(bitPattern: numerator))
+        }
+        return values.allSatisfy { tags.contains($0.tag) } && makerNote(values) == note
+    }
+
+    /// 애플 제조사 정보는 머리말, 항목 수, 항목(번호, 종류, 개수, 자리), 0, 분수 값 순이다. 자리는 머리말부터 센다.
+    private static func makerNote(_ values: [(tag: Int, numerator: Int32)]) -> Data {
+        let firstValue = header.count + 2 + values.count * 12 + 4
+        var note = [UInt8](header) + bytes(values.count, 2)
+        for (index, value) in values.enumerated() {
+            note += bytes(value.tag, 2) + bytes(10, 2) + bytes(1, 4) + bytes(firstValue + index * 8, 4)
+        }
+        note += bytes(0, 4)
+        for value in values { note += bytes(Int(value.numerator), 4) + bytes(Int(denominator), 4) }
+        return Data(note)
+    }
+
+    private static func bytes(_ number: Int, _ count: Int) -> [UInt8] {
+        (0..<count).reversed().map { UInt8(truncatingIfNeeded: number >> ($0 * 8)) }
+    }
+}
+
+extension AppleHDR: Equatable {
+    static func == (first: Self, second: Self) -> Bool { makerNote(first.values) == makerNote(second.values) }
 }
 
 /// 사진 파일에서 정보가 든 부분. ImageIO가 읽어 주지 않는 부분까지 파일의 구조를 따라 모두 찾는다.
@@ -160,15 +244,22 @@ struct ImageInfoBlocks {
 
     /// 정보를 모두 지운다. 자리의 크기를 바꾸지 않아서 사진이 있는 위치를 적은 값이 그대로 맞는다.
     /// HDR 게인맵의 XMP는 사진을 쓰는 쪽이 다시 적을 수 없어 남긴다.
-    static func erased(_ bytes: [UInt8], type: UTType) throws -> [UInt8] {
+    /// `exif`를 주면 첫 EXIF 자리에 적고, 자리가 없거나 모자라면 nil을 돌려준다.
+    static func erased(_ bytes: [UInt8], type: UTType, writing exif: [UInt8]? = nil) throws -> [UInt8]? {
         var copy = bytes
         let found = try ImageInfoBlocks(bytes, type: type)
-        for (kind, range) in found.blocks {
+        let first = found.blocks.firstIndex { $0.kind == .exif }
+        if let exif {
+            guard let first, exif.count <= found.blocks[first].range.count else { return nil }
+        }
+        for (index, (kind, range)) in found.blocks.enumerated() {
             var content: [UInt8] = []
             var filler: UInt8 = 0
             switch kind {
-            // 항목이 하나도 없는 EXIF.
-            case .exif: content = [0x4D, 0x4D, 0, 0x2A, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0]
+            case .exif:
+                // 항목이 하나도 없는 EXIF.
+                let empty: [UInt8] = [0x4D, 0x4D, 0, 0x2A, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0]
+                content = index == first ? exif ?? empty : empty
             case .xmp:
                 content = try KeptImageInfo.hdrOnly(Data(bytes[range])).map { [UInt8]($0) } ?? []
                 filler = 0x20
@@ -180,6 +271,10 @@ struct ImageInfoBlocks {
             copy.replaceSubrange(range, with: content + [UInt8](repeating: filler, count: range.count - content.count))
         }
         return Array(copy[..<found.end])
+    }
+
+    static func firstEXIF(_ bytes: [UInt8], type: UTType) throws -> [UInt8]? {
+        try ImageInfoBlocks(bytes, type: type).blocks.first { $0.kind == .exif }.map { Array(bytes[$0.range]) }
     }
 
     /// 남기기로 한 정보만 있는지. 구조를 끝까지 읽지 못하면 던진다.
@@ -343,7 +438,7 @@ struct ImageInfoBlocks {
         let kinds = try readItems(bytes, items)
         let idat = children.first { $0.type == "idat" }?.content.lowerBound
         let ranges = try Self.readPlaces(bytes, places.content, idat: idat)
-        for (id, kind) in kinds {
+        for (id, kind) in kinds.sorted(by: { $0.key < $1.key }) {
             guard let kind else { continue }
             let parts = ranges[id] ?? []
             for (index, range) in parts.enumerated() {
@@ -364,17 +459,21 @@ struct ImageInfoBlocks {
     /// 크기, 색, 방향, 압축 설정, HDR 밝기처럼 그리는 데 쓰는 속성.
     private static let imageProperties: Set = [
         "hvcC", "lhvC", "av1C", "avcC", "ispe", "pixi", "colr", "pasp", "irot", "imir", "clap", "auxC", "clli", "mdcv", "cclv", "amve",
-        "a1op", "a1lx", "lsel", "rloc", "free",
+        "a1op", "a1lx", "lsel", "rloc",
     ]
 
     /// 사진이 아닌 항목의 번호와 종류. 사진이면 nil이다.
     private mutating func readItems(_ bytes: [UInt8], _ box: Box) throws -> [Int: Kind?] {
-        let countSize = bytes[box.content.lowerBound] == 0 ? 2 : 4
+        guard let version = bytes[box.content].first else { throw ExportCopyError.unsupported }
+        let headerSize = version == 0 ? 6 : 8
+        guard box.content.count >= headerSize else { throw ExportCopyError.unsupported }
         var kinds: [Int: Kind?] = [:]
-        for item in try Self.boxes(bytes, in: box.content.lowerBound + 4 + countSize..<box.content.upperBound) {
-            guard item.type == "infe", item.content.count >= 12 else { throw ExportCopyError.unsupported }
+        for item in try Self.boxes(bytes, in: box.content.lowerBound + headerSize..<box.content.upperBound) {
+            // 버전과 표시(4), 번호(2나 4), 보호(2), 종류(4).
+            guard item.type == "infe", let version = bytes[item.content].first, item.content.count >= (version == 3 ? 14 : 12)
+            else { throw ExportCopyError.unsupported }
             let idSize: Int
-            switch bytes[item.content.lowerBound] {
+            switch version {
             case 2: idSize = 2
             case 3: idSize = 4
             default: throw ExportCopyError.unsupported
@@ -406,13 +505,14 @@ struct ImageInfoBlocks {
         guard version <= 2 else { throw ExportCopyError.unsupported }
         let sizes = try read(2)
         let (offsetSize, lengthSize, baseSize, indexSize) = (sizes >> 12, sizes >> 8 & 15, sizes >> 4 & 15, version == 0 ? 0 : sizes & 15)
+        guard [offsetSize, lengthSize, baseSize, indexSize].allSatisfy([0, 4, 8].contains) else { throw ExportCopyError.unsupported }
         var places: [Int: [Range<Int>]] = [:]
         for _ in 0..<(try read(version < 2 ? 2 : 4)) {
             let id = try read(version < 2 ? 2 : 4)
             let method = version == 0 ? 0 : try read(2) & 15
             _ = try read(2)
-            let base = try read(baseSize)
-            var start = base
+            var start = try read(baseSize)
+            guard start <= bytes.count else { throw ExportCopyError.unsupported }
             switch method {
             case 0: break
             case 1:
@@ -424,7 +524,10 @@ struct ImageInfoBlocks {
                 _ = try read(indexSize)
                 let offset = try read(offsetSize)
                 let length = try read(lengthSize)
-                guard start + offset + length <= bytes.count else { throw ExportCopyError.unsupported }
+                // 8바이트로 적은 큰 값은 더하기만 해도 앱이 꺼진다. 하나씩 파일 크기와 비교한 뒤 더한다.
+                // 길이 0은 "파일 끝까지"라는 뜻일 수 있어, 비어 있다고 보지 않는다.
+                guard offset <= bytes.count, 1...bytes.count ~= length, start + offset + length <= bytes.count
+                else { throw ExportCopyError.unsupported }
                 places[id, default: []].append(start + offset..<start + offset + length)
             }
         }
@@ -452,7 +555,8 @@ struct ImageInfoBlocks {
         return boxes
     }
 
+    /// 8바이트까지 읽는다. `Int`보다 큰 값은 `Int.max`로 준다.
     private static func number(_ bytes: [UInt8], _ start: Int, _ size: Int) -> Int {
-        Int(truncatingIfNeeded: bytes[start..<start + size].reduce(UInt64(0)) { $0 << 8 | UInt64($1) } & UInt64(Int.max >> 1))
+        Int(clamping: bytes[start..<start + size].reduce(UInt64(0)) { $0 << 8 | UInt64($1) })
     }
 }

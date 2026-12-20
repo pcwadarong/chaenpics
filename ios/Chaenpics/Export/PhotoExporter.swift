@@ -25,6 +25,8 @@ struct ExportResult: Sendable {
         case dateNotWritten
         /// 여러 장이 든 TIFF나 움직이는 사진이라 첫 장만 JPG로 만들었다.
         case onlyFirstImage
+        /// 위치를 빼면서 HDR을 얼마나 밝게 보일지 적은 값도 빠져, 보통 밝기로 보인다.
+        case hdrBrightnessLost
         /// 라이브 포토의 사진만 넣었다. 짧은 영상은 아직 저장하지 않아 내보낼 파일이 없다.
         case livePhotoVideoMissing
     }
@@ -166,16 +168,17 @@ struct PhotoExporter: Sendable {
         guard removesLocation || date != nil else { return (original, notices) }
         let copy = work.appending(path: "copy.\(original.pathExtension)")
         do {
-            try await orFail(.locationNotRemovable, needing: photo) {
+            let keepsHDR = try await orFail(.locationNotRemovable, needing: photo) {
                 if photo.isVideoFile {
                     try await VideoCopy.rewrite(original, to: copy, date: date, removesLocation: removesLocation)
+                    return true
                 } else {
-                    try autoreleasepool {
+                    return try autoreleasepool {
                         try ImageCopy.rewrite(original, to: copy, date: date, removesLocation: removesLocation)
                     }
                 }
             }
-            return (copy, notices)
+            return (copy, notices + (keepsHDR ? [] : [.hdrBrightnessLost]))
         } catch is CopyFailure where !removesLocation {
             return (original, notices + [.dateNotWritten])
         }
@@ -191,10 +194,12 @@ struct PhotoExporter: Sendable {
             // 취소하면 URLSession은 URLError를 던진다.
             try Task.checkCancellation()
             if error.isOutOfSpace { throw error }
+            // 다른 정보가 남은 사본은 다 쓰고 나서 안 것이다.
+            if case ExportCopyError.otherInfoRemains = error { throw CopyFailure(reason: .locationNotRemovable) }
+            if error.isUnsupportedFormat { throw CopyFailure(reason: reason) }
             if let photo, let free = freeSpace(workspace), free < max(photo.bytes, photo.width * photo.height * 4) {
                 throw CocoaError(.fileWriteOutOfSpace)
             }
-            if case ExportCopyError.otherInfoRemains = error { throw CopyFailure(reason: .locationNotRemovable) }
             throw CopyFailure(reason: reason)
         }
     }
@@ -238,6 +243,13 @@ struct PhotoExporter: Sendable {
 }
 
 private extension Error {
+    /// 원본을 열거나 읽지 못해서, 사본을 쓰기 전에 실패했다.
+    var isUnsupportedFormat: Bool {
+        if let error = self as? ExportCopyError, case .unsupported = error { return true }
+        let error = self as NSError
+        return error.domain == AVFoundationErrorDomain && [AVError.fileFormatNotRecognized, .fileFailedToParse].map(\.rawValue).contains(error.code)
+    }
+
     /// 다음 사진도 실패하므로 한 장씩 넘기지 않는다.
     var isOutOfSpace: Bool {
         let error = self as NSError

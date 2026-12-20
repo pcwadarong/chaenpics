@@ -16,23 +16,30 @@ enum ImageCopy {
     private static let jpegQuality = 0.85
 
     /// 픽셀은 다시 압축하지 않고 정보만 바꾼다. 위치를 빼면 `KeptImageInfo`만 남긴다.
-    static func rewrite(_ url: URL, to copy: URL, date: ShotTime?, removesLocation: Bool) throws {
+    /// HDR을 얼마나 밝게 보일지 적은 값을 사본에 옮기지 못했으면 false를 돌려준다.
+    static func rewrite(_ url: URL, to copy: URL, date: ShotTime?, removesLocation: Bool) throws -> Bool {
         let source = try open(url)
         guard let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }),
-              let destination = CGImageDestinationCreateWithURL(copy as CFURL, type.identifier as CFString, 1, nil)
-        else { throw ExportCopyError.unsupported }
+              [.jpeg, .heic, .heif, .png, .tiff].contains(type) else { throw ExportCopyError.unsupported }
+        guard let destination = CGImageDestinationCreateWithURL(copy as CFURL, type.identifier as CFString, 1, nil)
+        else { throw ExportCopyError.notApplied }
         let metadata = try metadata(of: source, date: date, removesLocation: removesLocation)
 
         let isWritten: Bool
+        var keepsHDR = true
         switch type {
         case .jpeg, .heic, .heif:
             // ImageIO는 제조사 정보나 사진 뒤에 붙은 영상처럼 모르는 것을 그대로 옮긴다. 그래서 모두 지운 것에 새로 적는다.
+            let bytes = removesLocation ? [UInt8](try Data(contentsOf: url)) : []
             let base = removesLocation
-                ? CGImageSourceCreateWithData(Data(try ImageInfoBlocks.erased([UInt8](Data(contentsOf: url)), type: type)) as CFData, nil)
+                ? try ImageInfoBlocks.erased(bytes, type: type).flatMap { CGImageSourceCreateWithData(Data($0) as CFData, nil) }
                 : source
             guard let base else { throw ExportCopyError.notApplied }
             let options = [kCGImageDestinationMetadata: metadata] as CFDictionary
             isWritten = CGImageDestinationCopyImageSource(destination, base, options, nil)
+            if isWritten, removesLocation, gainMaps(of: source).contains(1), let hdr = AppleHDR(source) {
+                keepsHDR = try addHDR(hdr, to: copy, original: bytes, type: type)
+            }
         case .png, .tiff:
             // 위의 방법은 성공했다고 하면서 PNG의 EXIF를 그대로 두고, TIFF 안에는 예전 위치가 든 바이트를 남긴다.
             // 둘 다 무손실이라 다시 써도 픽셀이 같다. 여러 장이 든 파일은 첫 장만 남게 되므로 바꾸지 않는다.
@@ -46,8 +53,18 @@ enum ImageCopy {
             throw ExportCopyError.unsupported
         }
         guard isWritten else { throw ExportCopyError.notApplied }
-        guard try shape(of: open(copy)) == shape(of: source) else { throw ExportCopyError.notApplied }
+        guard try shape(of: reopen(copy)) == shape(of: source) else { throw ExportCopyError.notApplied }
         try verify(copy, type: type, date: date, removesLocation: removesLocation)
+        return keepsHDR
+    }
+
+    /// ImageIO가 쓴 EXIF에 밝기 값을 더해, 정보를 지운 원본의 EXIF 자리에 적는다. EXIF가 길어지면 사진의 위치가 밀려서 원래 자리에만 적는다.
+    private static func addHDR(_ hdr: AppleHDR, to copy: URL, original: [UInt8], type: UTType) throws -> Bool {
+        guard let exif = try ImageInfoBlocks.firstEXIF([UInt8](Data(contentsOf: copy)), type: type).flatMap(hdr.added),
+              let bytes = try ImageInfoBlocks.erased(original, type: type, writing: exif) else { return false }
+        try Data(bytes).write(to: copy)
+        guard try AppleHDR(reopen(copy)) == hdr else { throw ExportCopyError.notApplied }
+        return true
     }
 
     /// 파일에 든 사진의 수를 돌려준다. 여러 장이어도 JPG에는 첫 장만 들어간다.
@@ -60,9 +77,10 @@ enum ImageCopy {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxEdge,
         ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let destination = CGImageDestinationCreateWithURL(copy as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else { throw ExportCopyError.unsupported }
+        guard let destination = CGImageDestinationCreateWithURL(copy as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        else { throw ExportCopyError.notApplied }
         let metadata = try metadata(of: source, date: date, removesLocation: removesLocation)
         CGImageMetadataSetValueMatchingImageProperty(
             metadata, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, 1 as CFNumber
@@ -82,12 +100,17 @@ enum ImageCopy {
         return source
     }
 
+    /// 방금 쓴 사본이 열리지 않으면 형식이 아니라 쓰기의 문제다.
+    private static func reopen(_ copy: URL) throws -> CGImageSource {
+        do { return try open(copy) } catch { throw ExportCopyError.notApplied }
+    }
+
     private static func verify(_ copy: URL, type: UTType, date: ShotTime?, removesLocation: Bool) throws {
         if removesLocation, try !ImageInfoBlocks.hasOnlyKept(Data(contentsOf: copy, options: .mappedIfSafe), type: type) {
             throw ExportCopyError.otherInfoRemains
         }
         guard let date else { return }
-        let properties = try CGImageSourceCopyPropertiesAtIndex(open(copy), 0, nil) as? [CFString: Any]
+        let properties = try CGImageSourceCopyPropertiesAtIndex(reopen(copy), 0, nil) as? [CFString: Any]
         let exif = properties?[kCGImagePropertyExifDictionary] as? [CFString: Any]
         guard exif?[kCGImagePropertyExifDateTimeOriginal] as? String == date.exifText else { throw ExportCopyError.notApplied }
     }

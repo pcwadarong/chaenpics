@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import ImageIO
+import Testing
 import UniformTypeIdentifiers
 @testable import Chaenpics
 
@@ -116,9 +117,9 @@ func multiImageData(_ type: UTType) -> Data {
     return data as Data
 }
 
-/// 밝기를 올리는 지도(게인맵)가 붙은 사진. 아이폰이 찍은 HDR 사진의 구조다.
-func hdrImageData(_ type: UTType) -> Data {
-    let source = CGImageSourceCreateWithData(imageData(type) as CFData, nil)!
+/// 밝기를 올리는 지도(게인맵)가 붙은 사진. 얼마나 밝힐지는 아이폰처럼 애플 제조사 정보 33번과 48번에 적고, 17번에는 지명을 넣는다.
+func hdrImageData(_ type: UTType, hasOtherInfo: Bool = true) -> Data {
+    let source = CGImageSourceCreateWithData(imageData(type, hasLocation: hasOtherInfo) as CFData, nil)!
     let metadata = CGImageMetadataCreateMutable()
     CGImageMetadataRegisterNamespaceForPrefix(metadata, "http://ns.apple.com/HDRGainMap/1.0/" as CFString, "HDRGainMap" as CFString, nil)
     CGImageMetadataSetValueWithPath(metadata, nil, "HDRGainMap:HDRGainMapVersion" as CFString, "65536" as CFString)
@@ -131,7 +132,9 @@ func hdrImageData(_ type: UTType) -> Data {
     ]
     let data = NSMutableData()
     let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)!
-    CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+    var maker: [String: Any] = ["33": 1.0, "48": 0.0]
+    if hasOtherInfo { maker["17"] = SecretPlace.city }
+    CGImageDestinationAddImageFromSource(destination, source, 0, [kCGImagePropertyMakerAppleDictionary: maker] as CFDictionary)
     CGImageDestinationAddAuxiliaryDataInfo(destination, kCGImageAuxiliaryDataTypeHDRGainMap, gainMap as CFDictionary)
     precondition(CGImageDestinationFinalize(destination))
     return data as Data
@@ -146,6 +149,38 @@ func gainMap(of data: Data) -> [Data]? {
           let width = shape["Width"] as? Int, let height = shape["Height"] as? Int, let rowSize = shape["BytesPerRow"] as? Int
     else { return nil }
     return (0..<height).map { bytes.subdata(in: $0 * rowSize..<$0 * rowSize + width) }
+}
+
+/// EXIF 항목 하나만 든 HEIC의 뼈대. 크기를 적는 값만 바꿔 깨진 파일을 만든다.
+struct HEIFSkeleton: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var base = 0
+    var offset = 8
+    var length = 18
+    var itemList: Data?
+    var property = Data(count: 4)
+
+    var bytes: [UInt8] {
+        let item = box("infe", joined(Data([2, 0, 0, 0]), 1.bytes(2), 0.bytes(2), Data("Exif\0".utf8)))
+        let items = box("iinf", itemList ?? joined(Data(count: 4), 1.bytes(2), item))
+        let places = box("iloc", joined(
+            Data([1, 0, 0, 0]), 0x8880.bytes(2), 1.bytes(2), 1.bytes(2), 0.bytes(2), 0.bytes(2), base.bytes(8),
+            1.bytes(2), offset.bytes(8), length.bytes(8)
+        ))
+        let properties = box("iprp", box("ipco", box("free", property)))
+        // `mdat`의 내용 18바이트를 EXIF로 가리킨다. 앞의 4바이트는 표까지의 거리이고 여기서는 0이다.
+        return [UInt8](joined(box("mdat", Data(count: 24)), box("meta", joined(Data(count: 4), items, places, properties))))
+    }
+
+    static let damaged = [
+        HEIFSkeleton(testDescription: "모두 2^62-1", base: Int.max >> 1, offset: Int.max >> 1, length: Int.max >> 1),
+        HEIFSkeleton(testDescription: "시작", base: Int.max), HEIFSkeleton(testDescription: "거리", offset: Int.max),
+        HEIFSkeleton(testDescription: "길이", length: Int.max), HEIFSkeleton(testDescription: "음수로 읽히는 값", base: -1),
+        HEIFSkeleton(testDescription: "길이 0", length: 0), HEIFSkeleton(testDescription: "파일보다 긴 길이", length: 4_000),
+        HEIFSkeleton(testDescription: "빈 항목 목록", itemList: Data()), HEIFSkeleton(testDescription: "짧은 항목 목록", itemList: Data(count: 5)),
+        HEIFSkeleton(testDescription: "짧은 항목", itemList: joined(Data(count: 4), 1.bytes(2), box("infe", Data([3]) + Data(count: 11)))),
+        HEIFSkeleton(testDescription: "빈 항목", itemList: joined(Data(count: 4), 1.bytes(2), box("infe", Data()))),
+    ]
 }
 
 /// 위치를 동영상의 여러 자리에 넣는다.
@@ -175,8 +210,6 @@ enum HiddenVideoPlace: String, CaseIterable, Sendable {
     }
 
     var fileExtension: String { [.cameraXML, .xmpBox].contains(self) ? "mp4" : "mov" }
-
-    private func box(_ type: String, _ content: Data) -> Data { (content.count + 8).bytes(4) + Data(type.utf8) + content }
 }
 
 /// `videoData`가 화면 옆에 함께 넣는 것.
@@ -256,6 +289,8 @@ enum ExtraTrack {
         )
     }
 }
+
+private func box(_ type: String, _ content: Data) -> Data { (content.count + 8).bytes(4) + Data(type.utf8) + content }
 
 private func joined(_ parts: Data...) -> Data { parts.reduce(Data(), +) }
 
