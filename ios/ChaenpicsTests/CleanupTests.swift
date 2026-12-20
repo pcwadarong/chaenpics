@@ -365,6 +365,23 @@ struct CleanupModelTests {
         #expect(try screen.contents.items(.largeVideo).isEmpty && screen.model.failureMessage == nil)
     }
 
+    @Test("다시 읽는 중에 다른 항목을 다시 추천 안 하기로 했을 때, 그 읽기가 버려져도 휴지통에 간 사진이 목록과 용량에 남지 않아야 한다", .timeLimit(.minutes(1)))
+    func dismissalKeepsReading() async throws {
+        let base = MockPhotoRepository(library: library)
+        let repository = ScriptedRepository(base: base, step: { $0 == 2 ? .wait : .normal })
+        let screen = await open(repository)
+        try await base.trash(stackIds.subtracting(["photo-46"]))
+        let reading = Task { await screen.model.loader.load() }
+        await repository.gate.waitForCalls(1)
+        await screen.model.setDismissed(true, video)
+        await repository.gate.open(1)
+        await reading.value
+        try await waitUntil { (try? screen.contents.group) == nil }
+        let fresh = await open(base)
+        #expect(try screen.contents.totalBytes == fresh.contents.totalBytes)
+        #expect(try screen.contents.dismissedItems.map(\.id) == [video])
+    }
+
     @Test("저장하는 중에는 목록에서 빼지 않고, 또 눌러도 한 번만 보내야 한다", .timeLimit(.minutes(1)))
     func dismissalWaitsForAnswer() async throws {
         let repository = ScriptedRepository(base: MockPhotoRepository(library: library), editStep: { _ in .wait })

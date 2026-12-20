@@ -40,6 +40,8 @@ final class CleanupModel: MoveDestinations {
         do {
             try await repository.setDismissed(isDismissed, id)
             loader.update { $0.setDismissed(id, at: isDismissed ? now() : nil) }
+            // 읽는 중이었으면 그 읽기가 버려져서, 다른 곳에서 바뀐 사진을 놓친다.
+            reload()
         } catch {
             failedChoices[id] = isDismissed
             // 저장소가 거절했으면 화면의 항목이 이미 없어진 것이다.
