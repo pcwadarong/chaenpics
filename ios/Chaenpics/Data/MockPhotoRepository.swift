@@ -73,6 +73,22 @@ actor MockPhotoRepository: PhotoRepository {
         library.memos
     }
 
+    func tags() async throws -> [Tag] {
+        library.tags
+    }
+
+    func photoTags() async throws -> [PhotoTag] {
+        library.photoTags
+    }
+
+    func similarGroups() async throws -> [SimilarGroup] {
+        library.similarGroups
+    }
+
+    func similarMembers() async throws -> [SimilarMember] {
+        library.similarMembers
+    }
+
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage {
         let index = try index(of: photoId)
         let photo = library.photos[index]
