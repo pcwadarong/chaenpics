@@ -26,6 +26,9 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     let height: Int
     let durationMs: Int?
     let kind: Kind
+    /// 라이브 포토의 짧은 영상이 있는 R2 키. `live/{영상의 sha256}.mov`라 영상의 해시도 여기서 읽는다.
+    /// 라이브 포토가 아니거나 영상 없이 기록한 사진이면 nil이다.
+    var liveVideoKey: String?
     var favorite: Bool
     let filmStock: String?
     /// "07"처럼 앞의 0까지 보여주는 이름이라 숫자가 아니다.
@@ -67,6 +70,16 @@ extension Photo {
         if let locationOverride { return locationOverride }
         guard let lat, let lng else { return nil }
         return Coordinate(lat: lat, lng: lng)
+    }
+
+    /// 길게 눌러 재생할 짧은 영상이 있는지. 영상 없이 기록한 라이브 포토는 사진으로만 다룬다.
+    var hasLiveVideo: Bool { kind == .live && liveVideoSha256 != nil }
+
+    /// 받은 영상이 이 사진의 것인지 맞춰 볼 해시. 키의 모양이 다르면 맞춰 볼 수 없어서 영상이 없는 것으로 본다.
+    var liveVideoSha256: String? {
+        guard let liveVideoKey, liveVideoKey.hasPrefix("live/"), liveVideoKey.hasSuffix(".mov") else { return nil }
+        let hash = liveVideoKey.dropFirst("live/".count).dropLast(".mov".count).lowercased()
+        return hash.count == 64 && hash.allSatisfy(\.isHexDigit) ? hash : nil
     }
 
     /// 동영상과 화면 녹화의 길이.
@@ -112,10 +125,17 @@ extension Photo {
         [DayText.dotted(localDay(of: takenAt)), placeName].compactMap(\.self).joined(separator: " · ")
     }
 
+    /// 사진 칸과 큰 사진의 오른쪽 아래에 얹는 글. 동영상은 길이, 길게 눌러 재생할 영상이 있는 라이브 포토는 LIVE.
+    var badgeText: String? {
+        if let duration { return duration.clockText }
+        return hasLiveVideo ? "LIVE" : nil
+    }
+
     /// VoiceOver가 사진 칸에서 읽는 글.
     var spokenSummary: String {
         let kindName = switch kind {
-        case .photo, .live: "사진"
+        case .photo: "사진"
+        case .live: hasLiveVideo ? "라이브 포토" : "사진"
         case .video: "동영상"
         case .screenshot: "스크린샷"
         case .screenRecording: "화면 녹화"

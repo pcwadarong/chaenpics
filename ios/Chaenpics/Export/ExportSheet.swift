@@ -50,6 +50,7 @@ struct ExportSheet: View {
             }
             if form.draft.isCompressed { edge }
             if form.draft.isCompressed, form.hasVideos { video }
+            if form.draft.isCompressed, form.hasLivePhotos { caption(ExportText.livePhotosAsStills) }
         }
         section("저장 방식") {
             AdaptiveStack(spacing: 6) {

@@ -311,6 +311,11 @@ private struct CountedOriginals: OriginalFiles {
         await started(photo)
         try await base.copyOriginal(of: photo, to: url)
     }
+
+    /// 영상은 사진을 받은 뒤 같은 장에서 받으니 다시 세지 않는다.
+    func copyLiveVideo(of photo: Photo, to url: URL) async throws {
+        try await base.copyLiveVideo(of: photo, to: url)
+    }
 }
 
 /// 시트에 보이는 글.
@@ -356,4 +361,7 @@ extension ExportForm {
 
     /// 고른 사진에 동영상이 있어 영상 화질 줄을 보여 줄지.
     var hasVideos: Bool { photos.contains(where: \.isVideoFile) }
+
+    /// 고른 사진에 라이브 포토가 있어, 압축하면 사진만 넣는다고 미리 알릴지.
+    var hasLivePhotos: Bool { photos.contains(where: \.hasLiveVideo) }
 }

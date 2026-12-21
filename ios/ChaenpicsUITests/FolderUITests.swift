@@ -200,8 +200,8 @@ final class FolderUITests: AppUITestCase {
         assertText("사진 4장")
         XCTAssertTrue(["장소 · 애월", "반려동물 · 콩이"].allSatisfy { app.buttons[$0].isSelected })
         capture("search")
-        // 메모 카드에도 날짜가 있어 칸만 고른다. 첫 칸은 필름 사진이라 둘째 칸이 열린다.
-        let found = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '사진, 2026.'"))
+        // 메모 카드에도 날짜가 있어 칸만 고른다. 첫 칸은 필름 사진이라 둘째 칸(라이브 포토)이 열린다.
+        let found = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '사진, 2026.' OR label BEGINSWITH '라이브 포토, 2026.'"))
         scrollTo(found.firstMatch)
         found.firstMatch.tap()
         page("4장 중 2번째")

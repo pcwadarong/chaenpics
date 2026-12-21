@@ -801,7 +801,10 @@ actor MockPhotoRepository: PhotoRepository {
         try await Task.sleep(for: trouble.delay)
         var photos: [Photo] = []
         for photo in library.photos where photoIds.contains(photo.id) && photo.deletedAt == nil {
-            photos.append(photo.matching(try await originals.data(of: photo, color: color(of: photo.id))))
+            let color = color(of: photo.id)
+            photos.append(photo.matching(
+                try await originals.data(of: photo, color: color), liveVideo: try await originals.liveVideo(of: photo, color: color)
+            ))
         }
         return photos
     }
@@ -809,6 +812,14 @@ actor MockPhotoRepository: PhotoRepository {
     func copyOriginal(of photo: Photo, to url: URL) async throws {
         if trouble.missingOriginalIds.contains(photo.id) { throw URLError(.notConnectedToInternet) }
         try await originals.data(of: photo, color: color(of: photo.id)).write(to: url)
+    }
+
+    func copyLiveVideo(of photo: Photo, to url: URL) async throws {
+        if trouble.missingOriginalIds.contains(photo.id) { throw URLError(.notConnectedToInternet) }
+        guard let data = try await originals.liveVideo(of: photo, color: color(of: photo.id)) else {
+            throw URLError(.fileDoesNotExist)
+        }
+        try data.write(to: url)
     }
 
     func exportPresets() async throws -> [ExportPreset] {

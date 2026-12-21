@@ -27,6 +27,10 @@ final class PhotoScreenUITests: AppUITestCase {
         let next = page("10장 중 3번째")
         XCTAssertGreaterThan(next.frame.height, height * 2)
         XCTAssertFalse(app.buttons["즐겨찾기"].isSelected)
+        // 라이브 포토다. 길게 누르면 영상만 재생하고 크게 보기는 그대로다.
+        XCTAssertTrue(next.label.hasPrefix("라이브 포토"))
+        next.press(forDuration: 1)
+        XCTAssertFalse(app.staticTexts["정보"].exists)
         next.tap()
         assertText("정보")
         XCTAssertEqual(page("10장 중 3번째").frame.height, height, accuracy: 1)

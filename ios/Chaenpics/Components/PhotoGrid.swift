@@ -332,7 +332,7 @@ private struct PhotoCellView: View {
             // 접는 버튼이 오른쪽 아래를 쓴다. 동영상 길이는 VoiceOver와 사진 정보에 남는다.
             case .expanded: EmptyView()
             case nil:
-                if let duration = cell.photo.duration { MetaBadge(text: duration.clockText) }
+                if let text = cell.photo.badgeText { MetaBadge(text: text) }
             }
         }
     }

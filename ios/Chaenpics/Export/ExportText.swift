@@ -7,7 +7,8 @@ extension ExportResult.Notice {
         case .dateNotWritten: "바꾼 날짜를 쓰지 못해 파일에는 예전 날짜가 남아 있어요"
         case .onlyFirstImage: "여러 장이 든 파일이라 첫 장만 넣었어요"
         case .hdrBrightnessLost: "위치를 빼면서 HDR 밝기 정보도 빠졌어요. 보통 밝기로 보여요"
-        case .livePhotoVideoMissing: "라이브 포토는 사진만 넣었어요. 짧은 영상은 아직 저장하지 않아요"
+        case .liveVideoUnavailable: "라이브 포토의 짧은 영상을 받지 못해 사진만 넣었어요"
+        case .liveVideoLocationNotRemovable: "짧은 영상의 위치를 모두 뺐는지 확인할 수 없어 사진만 넣었어요"
         }
     }
 }
@@ -27,6 +28,8 @@ extension ExportResult.Failure.Reason {
 enum ExportText {
     /// 압축에서 영상을 줄일 때, 영상 줄 아래에 늘 보인다.
     static let videosAfterPhotos = "사진을 먼저 주고, 영상은 하나씩 줄여서 따로 줘요. HDR 영상은 보통 밝기(SDR)로 바뀌어요"
+    /// 압축을 골랐고 라이브 포토가 있을 때, 화질 줄 아래에 늘 보인다. 파일마다 따로 멈춰 알리지 않는다.
+    static let livePhotosAsStills = "라이브 포토는 사진만 넣어요"
     static let videoRestarting = "앱을 벗어나서 이 영상은 처음부터 다시 줄여요"
     static let videoStopped = "앱을 벗어나 두 번 멈춰서 기다리고 있어요"
     static let notFound = "그 사이에 휴지통으로 갔거나 지워진 사진이에요"

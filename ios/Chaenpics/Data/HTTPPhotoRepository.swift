@@ -144,5 +144,9 @@ struct HTTPPhotoRepository: PhotoRepository {
         try await client.download("\(Self.photoPath(photo.id))/original", to: url)
     }
 
+    func copyLiveVideo(of photo: Photo, to url: URL) async throws {
+        try await client.download("\(Self.photoPath(photo.id))/live_video", to: url)
+    }
+
     private static func photoPath(_ id: Photo.ID) -> String { "/photos/\(id)" }
 }

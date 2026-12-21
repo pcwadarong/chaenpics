@@ -781,7 +781,7 @@ struct ExportTests {
         #expect(result.failures == [
             .init(photoId: "missing", reason: .originalUnavailable), .init(photoId: "damaged", reason: .originalDamaged),
         ])
-        #expect(result.exported == [.init(photoId: "live", path: "20261002_1437.jpg", notices: [.livePhotoVideoMissing])])
+        #expect(result.exported == [.init(photoId: "live", path: "20261002_1437.jpg", notices: [])])
         #expect(try readZip(#require(result.files.first)) == ["20261002_1437.jpg": data])
         // 중간 파일은 남지 않고 ZIP 하나만 있다.
         #expect(leftovers.filter { $0.contains(".") }.count == 1)
@@ -826,6 +826,8 @@ struct ExportTests {
             let copy = url.deletingLastPathComponent().appending(path: "copy.jpg", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: copy.appending(path: "blocked"), withIntermediateDirectories: true)
         }
+
+        func copyLiveVideo(of photo: Photo, to url: URL) async throws { throw URLError(.fileDoesNotExist) }
     }
 
     @Test("사본을 쓰지 못한 까닭을 모를 때, 빈 공간이 모자라면 전체를 멈추고 넉넉하면 그 사진만 빼야 한다")
