@@ -83,7 +83,7 @@ describe("이름 바꾸기", () => {
     const before = await revision();
     const { status, body } = await rename("tag-jimin", "  민지 ");
 
-    expect([status, body]).toEqual([200, { id: "tag-jimin", kind: "person", name: "민지", status: "fixed" }]);
+    expect([status, body]).toEqual([200, { id: "tag-jimin", kind: "person", name: "민지", status: "fixed", created_at: null }]);
     expect(await tag("tag-jimin")).toEqual(body);
     expect(await revision()).not.toBe(before);
   });
@@ -92,7 +92,7 @@ describe("이름 바꾸기", () => {
     const before = await snapshot();
     expect(await rename("tag-jimin", "엄마")).toEqual({
       status: 409,
-      body: { error: "tag_name_taken", tag: { id: "tag-mom", kind: "person", name: "엄마", status: "fixed" } },
+      body: { error: "tag_name_taken", tag: { id: "tag-mom", kind: "person", name: "엄마", status: "fixed", created_at: null } },
     });
     expect(await snapshot()).toEqual(before);
   });
@@ -119,7 +119,7 @@ describe("이름 바꾸기", () => {
 describe("반려동물 더하기", () => {
   it("더했을 때, 임시가 아닌 반려동물로 만들어져야 한다", async () => {
     const { status, body } = await request("POST", "/people", { kind: "pet", name: "보리" });
-    expect([status, body]).toEqual([201, { id: expect.any(String), kind: "pet", name: "보리", status: "fixed" }]);
+    expect([status, body]).toEqual([201, { id: expect.any(String), kind: "pet", name: "보리", status: "fixed", created_at: null }]);
     expect(await tag(body.id)).toEqual(body);
   });
 

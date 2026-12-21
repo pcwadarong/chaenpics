@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { library } from "../seed/library.ts";
 import app from "../src/index.ts";
 import { PAGE_SIZE } from "../src/page.ts";
 import { useServer, type Json } from "./server.ts";
@@ -162,8 +163,9 @@ describe("나눠 받기", () => {
       sql("DELETE FROM photo_tags WHERE rowid IN (SELECT rowid FROM photo_tags ORDER BY rowid LIMIT 50)"),
     );
 
-    expect(pages.map((page) => page.length)).toEqual([5_000, 69 + 100]);
-    expect(new Set(pages.flat().map((row) => JSON.stringify(row))).size).toBe(69 + 5_100);
+    const seeded = library.photo_tags!.length;
+    expect(pages.map((page) => page.length)).toEqual([5_000, seeded + 100]);
+    expect(new Set(pages.flat().map((row) => JSON.stringify(row))).size).toBe(seeded + 5_100);
   });
 
   it.each(["", "1000", "1.0.0", "a.b.c-1", "0.0.0-1000", "0.0.0-99999999999999999999-photos"])(

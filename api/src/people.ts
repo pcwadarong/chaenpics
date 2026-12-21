@@ -71,7 +71,7 @@ export const PERSON_UNDO_STATUS = `
   SELECT c.undone_at,
     (SELECT json_group_array(DISTINCT x.photo_id) FROM json_each(c.after_json, '$.faces') f
      JOIN faces x ON x.id = f.key WHERE x.tag_id IS NOT f.value ->> 'tag_id') AS moved,
-    (SELECT json_object('id', o.id, 'kind', o.kind, 'name', o.name, 'status', o.status)
+    (SELECT json_object('id', o.id, 'kind', o.kind, 'name', o.name, 'status', o.status, 'created_at', o.created_at)
      FROM json_each(c.before_json, '$.tags') t JOIN tags o ON o.kind = t.value ->> 'kind' AND o.name = t.value ->> 'name' AND o.id <> t.key
      WHERE t.type <> 'null' LIMIT 1) AS taken
   FROM person_changes c WHERE c.change_id = ?1 AND c.action IN ('name', 'merge')`;

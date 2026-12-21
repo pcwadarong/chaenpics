@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { library } from "../seed/library.ts";
 import { changeAttached } from "../src/changes.ts";
 import app from "../src/index.ts";
 import { useServer, type Json } from "./server.ts";
@@ -180,7 +181,10 @@ describe("POST /tags", () => {
 
   it("새 이름일 때, 앞뒤 공백을 빼고 NFC로 맞춘 임시 태그가 생겨야 한다", async () => {
     const { status, body } = await create(" 바닷가 ".normalize("NFD"), "mood");
-    expect([status, body]).toEqual([201, { id: expect.any(String), kind: "mood", name: "바닷가", status: "temporary" }]);
+    expect([status, body]).toEqual([
+      201,
+      { id: expect.any(String), kind: "mood", name: "바닷가", status: "temporary", created_at: expect.any(String) },
+    ]);
     expect(await rows("/tags")).toContainEqual(body);
   });
 
@@ -188,10 +192,10 @@ describe("POST /tags", () => {
     for (const name of ["바다", " 바다\n", "바다".normalize("NFD")]) {
       expect(await create(name, "mood")).toEqual({
         status: 409,
-        body: { error: "tag_name_taken", tag: { id: "tag-sea", kind: "topic", name: "바다", status: "fixed" } },
+        body: { error: "tag_name_taken", tag: { id: "tag-sea", kind: "topic", name: "바다", status: "fixed", created_at: null } },
       });
     }
-    expect(await rows("/tags")).toHaveLength(15);
+    expect(await rows("/tags")).toHaveLength(library.tags!.length);
   });
 
   it("같은 이름을 동시에 만들었을 때, 하나만 생겨야 한다", async () => {
@@ -301,7 +305,7 @@ describe("PATCH /photo-tags", () => {
       SELECT 'bulk-' || i, 'folder-keep', 'b' || i, 'b' || i, '', '', mime, bytes, width, height, kind, favorite,
         taken_at_original, tz_offset, source, file_name, imported_at FROM n, photos p WHERE p.id = 'photo-01'`);
     await sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20)
-      INSERT INTO tags SELECT 'bulk-tag-' || i, 'topic', '태그 ' || i, 'temporary' FROM n`);
+      INSERT INTO tags (id, kind, name, status) SELECT 'bulk-tag-' || i, 'topic', '태그 ' || i, 'temporary' FROM n`);
     const bulk = Array.from({ length: 5_000 }, (_, i) => `bulk-${i + 1}`);
     const add_tag_ids = Array.from({ length: 20 }, (_, i) => `bulk-tag-${i + 1}`);
 

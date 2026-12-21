@@ -115,15 +115,19 @@ function changeOne(
 export const library = new Hono<AppEnv>()
   /** 사람과 반려동물, 아무 사진에도 붙지 않은 태그도 있다. */
   .get("/tags", async (c) => c.json(await readPage(c.env.DB, c.req.query("cursor"), { from: "tags" })))
-  /** 같은 이름이 있으면 만들지 않고 그 태그를 알려준다. 사람 이름과는 겹쳐도 된다("하늘"). 확인과 쓰기가 한 문장이라 동시에 와도 하나만 생긴다. */
+  /**
+   * 같은 이름이 있으면 만들지 않고 그 태그를 알려준다. 사람 이름과는 겹쳐도 된다("하늘"). 확인과 쓰기가 한 문장이라 동시에 와도 하나만 생긴다.
+   * 만든 시각을 남겨서 30일 뒤에 정리 화면이 지울지 묻는다(routes/temporaryTags.ts).
+   */
   .post("/tags", async (c) => {
     const { kind, name: rawName } = await parseBody(c.req.raw, newTag);
     const name = normalizeName(rawName, "tag");
     const SAME_NAME = "FROM tags WHERE name = ?1 AND kind IN ('topic', 'occasion', 'mood')";
     const created = await c.env.DB.prepare(
-      `INSERT INTO tags (id, kind, name, status) SELECT ?2, ?3, ?1, 'temporary' WHERE NOT EXISTS (SELECT 1 ${SAME_NAME}) RETURNING *`,
+      `INSERT INTO tags (id, kind, name, status, created_at) SELECT ?2, ?3, ?1, 'temporary', ?4
+       WHERE NOT EXISTS (SELECT 1 ${SAME_NAME}) RETURNING *`,
     )
-      .bind(name, crypto.randomUUID(), kind)
+      .bind(name, crypto.randomUUID(), kind, nowUtc())
       .first<Row>();
     if (created !== null) return c.json(created, 201);
     throw new ApiError(409, "tag_name_taken", { tag: await c.env.DB.prepare(`SELECT * ${SAME_NAME}`).bind(name).first<Row>() });
