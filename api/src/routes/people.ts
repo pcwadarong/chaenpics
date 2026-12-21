@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { allChangeable, changeAttached, changeRequest, readAttached, type ChangeRequest, type Linked } from "../changes.ts";
+import { allChangeable, changeAttached, changeRequest, readAttached } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { mapPage, readPage } from "../page.ts";
-import { PERSON_KINDS, personWrites } from "../people.ts";
+import { linked, PERSON_KINDS, personOnce, personWrites, retrying, UNUSED_ID } from "../people.ts";
 import { MAX_PHOTOS, normalizeName, nowUtc, parseBody, unique } from "../validate.ts";
 
 type Row = Record<string, string | number | null>;
@@ -52,19 +52,6 @@ const sameName = (db: D1Database, kind: string, name: string, excluding: string 
 
 const nameTaken = (tag: Tag) => new ApiError(409, "tag_name_taken", { tag });
 
-/** 기록을 남기는 문장이 다른 변경의 id를 쓰지 않게 막는다. 사진의 변경과 같은 id면 기록이 섞인다. */
-const UNUSED_ID = "NOT EXISTS (SELECT 1 FROM photo_changes WHERE change_id IN (?1, 'request:' || ?1))";
-
-/** 이번 요청이 인물 기록을 남겼을 때만 사진의 기록을 남긴다. */
-const linked = (record: (changeId: string, now: string) => D1PreparedStatement, db: D1Database): Linked => {
-  const { first, last } = personWrites("after_json");
-  return {
-    first: (changeId, now) => [record(changeId, now), ...first.map((sql) => db.prepare(sql).bind(changeId))],
-    guard: "EXISTS (SELECT 1 FROM person_changes WHERE change_id = ?1)",
-    last: (changeId) => last.map((sql) => db.prepare(sql).bind(changeId)),
-  };
-};
-
 /**
  * 얼굴에 이름을 붙이거나 합친 결과. 처음 응답과 다시 보낸 요청의 응답이 같은 모양이다.
  * `tag`와 `photo_tags`는 지금 값이고, 나머지는 그때 바꾼 것이다.
@@ -104,54 +91,6 @@ async function personChange(db: D1Database, changeId: string) {
 }
 
 type Json = Record<string, any>;
-
-/**
- * `changes.ts`의 `changeOnce`와 같다. 앱이 정한 id로 이미 끝난 요청이면 다시 바꾸지 않고 그때의 결과를 준다.
- * 사진의 변경과 같은 `request:` 기록으로 알아봐서, 사진의 변경에 쓴 id를 인물에 쓰거나 그 반대여도 거절한다.
- */
-async function personOnce(db: D1Database, request: ChangeRequest, run: () => Promise<void>) {
-  const replay = await findReplay(db, request);
-  if (replay !== null) return replay;
-  try {
-    await run();
-  } catch (error) {
-    const finished = await findReplay(db, request);
-    if (finished !== null) return finished;
-    throw error;
-  }
-  const { undone: _, ...result } = await personChange(db, request.id);
-  return result;
-}
-
-async function findReplay(db: D1Database, request: ChangeRequest) {
-  const found = (await db
-    .prepare(
-      `SELECT (SELECT after_json ->> 'fingerprint' FROM photo_changes WHERE change_id = 'request:' || ?1) AS fingerprint,
-         EXISTS (SELECT 1 FROM photo_changes WHERE change_id = ?1) OR EXISTS (SELECT 1 FROM person_changes WHERE change_id = ?1) AS used,
-         EXISTS (SELECT 1 FROM person_changes WHERE change_id = ?1) AS person`,
-    )
-    .bind(request.id)
-    .first<{ fingerprint: string | null; used: 0 | 1; person: 0 | 1 }>())!;
-  const reused = new ApiError(409, "change_id_reused", { change_id: request.id });
-  if (found.fingerprint === null) {
-    if (found.used === 1) throw reused;
-    return null;
-  }
-  if (found.fingerprint !== request.fingerprint || found.person === 0) throw reused;
-  return { ...(await personChange(db, request.id)), replayed: true };
-}
-
-/**
- * 확인한 것과 쓰는 순간의 상태가 다르면 기록이 남지 않고 아무것도 바뀌지 않는다. 다시 확인해서 이유를 알리고,
- * 이유가 없으면(그사이에 바뀌었다가 돌아왔으면) 한 번 더 한다.
- */
-async function retrying(db: D1Database, changeId: string, attempt: () => Promise<void>) {
-  for (let tries = 0; tries < 3; tries++) {
-    await attempt();
-    if ((await db.prepare("SELECT 1 FROM person_changes WHERE change_id = ?").bind(changeId).first()) !== null) return;
-  }
-  throw new Error("인물 기록을 남기지 못했다");
-}
 
 export const people = new Hono<AppEnv>()
   /**
@@ -312,17 +251,21 @@ export const people = new Hono<AppEnv>()
     };
 
     return c.json(
-      await personOnce(db, request, () =>
-        retrying(db, request.id, async () => {
-          const photoIds = await plan();
-          await changeAttached(db, "photo_tags", {
-            photoIds,
-            after: { [tagId]: {} },
-            confirmedCount: body.confirmed_count,
-            request,
-            linked: linked(record(JSON.stringify(photoIds)), db),
-          });
-        }),
+      await personOnce(
+        db,
+        request,
+        () =>
+          retrying(db, request.id, async () => {
+            const photoIds = await plan();
+            await changeAttached(db, "photo_tags", {
+              photoIds,
+              after: { [tagId]: {} },
+              confirmedCount: body.confirmed_count,
+              request,
+              linked: linked(record(JSON.stringify(photoIds)), db),
+            });
+          }),
+        personChange,
       ),
     );
   })
@@ -369,17 +312,21 @@ export const people = new Hono<AppEnv>()
     };
 
     return c.json(
-      await personOnce(db, request, () =>
-        retrying(db, request.id, async () => {
-          const photoIds = await plan();
-          await changeAttached(db, "photo_tags", {
-            photoIds,
-            after: { [id]: null, [body.into]: {} },
-            confirmedCount: body.confirmed_count,
-            request,
-            linked: linked(record(JSON.stringify(photoIds)), db),
-          });
-        }),
+      await personOnce(
+        db,
+        request,
+        () =>
+          retrying(db, request.id, async () => {
+            const photoIds = await plan();
+            await changeAttached(db, "photo_tags", {
+              photoIds,
+              after: { [id]: null, [body.into]: {} },
+              confirmedCount: body.confirmed_count,
+              request,
+              linked: linked(record(JSON.stringify(photoIds)), db),
+            });
+          }),
+        personChange,
       ),
     );
   });

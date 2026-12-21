@@ -47,7 +47,7 @@ node seed/run.ts --persist-to <폴더>
 | `GET /photos/:id` | 사진 한 장. 휴지통 사진도 준다. 목록과 달리 `exif_json`도 준다 |
 | `GET /photos/:id/original` | 원본을 받을 R2 주소로 넘긴다 |
 | `GET /photos/:id/thumb_sm`, `/thumb_lg` | 긴 변이 512px, 1600px인 썸네일을 받을 R2 주소로 넘긴다 |
-| `GET /tags` | 태그 전체. 사람, 반려동물, 안 쓴 태그도 있다. 나눠 준다 |
+| `GET /tags` | 태그 전체. 사람, 반려동물, 안 쓴 태그도 있다. `created_at`(만든 시각)은 비어 있을 수 있다. 나눠 준다 |
 | `GET /photo-tags` | 사진에 붙은 태그 전체. 나눠 준다 |
 | `GET /memos` | 사진 메모와 하루 메모 전체. 나눠 준다 |
 | `GET /links` | 사진에 붙은 링크 전체. 나눠 준다 |
@@ -66,12 +66,14 @@ node seed/run.ts --persist-to <폴더>
 | `POST /links/:id/remove` | `{}`. 링크를 없앤다 |
 | `POST /tags` | `{kind, name}`. 새 태그는 `temporary`다. `kind`는 `topic`, `occasion`, `mood` 중 하나다 |
 | `PATCH /photo-tags` | `{photo_ids, add_tag_ids, remove_tag_ids, confirmed_count}`. 고른 사진 모두에 같은 태그를 붙이고 뗀다 |
+| `POST /temporary-tags/keep` | `{tag_ids}`. 정리 화면에서 남기기로 한 임시 태그를 고정 태그로 바꾼다 |
+| `POST /temporary-tags/remove` | `{change_id, tags: [{id, photo_ids}], confirmed_count}`. 임시 태그를 없애고 붙어 있던 사진에서 뗀다. 사진은 그대로다 |
 | `POST /people` | `{kind: "pet", name}`. 반려동물을 더한다. 사람은 얼굴에 이름을 붙여 만든다 |
 | `PATCH /people/:id` | `{name}`. 사람이나 반려동물의 이름만 바꾼다 |
 | `POST /people/hidden` | `{kind, target_ids, hidden}`. 인물 탭에서 숨기거나 다시 보이게 한다 |
 | `POST /faces/name` | `{change_id, face_ids, name 또는 tag_id, confirmed_count}`. 이름 없는 얼굴에 이름을 붙인다 |
 | `POST /people/:id/merge` | `{change_id, into, confirmed_count}`. 두 사람을 합친다 |
-| `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /tags`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`은 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
+| `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /tags`, `POST /temporary-tags/keep`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`은 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
 | `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다 |
 | `POST /photos` | 업로드가 끝난 사진을 기록한다 |
 
@@ -114,7 +116,7 @@ node seed/run.ts --persist-to <폴더>
 
 앱은 변경을 보내기 전에 UUID를 하나 만들어 `change_id`로 넣고, 응답을 받을 때까지 요청 본문과 함께 저장해 둔다. 응답을 못 받으면 **같은 `change_id`와 같은 내용으로 다시 보낸다.** 서버가 이미 저장했으면 다시 바꾸지 않고, 저장하지 못했으면 이번에 바꾼다.
 
-`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`, `POST /faces/name`, `POST /people/:id/merge`다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다. 인물의 두 요청은 보내지 않으면 400 `invalid_body`다.
+`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`, `POST /faces/name`, `POST /people/:id/merge`, `POST /temporary-tags/remove`다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다. 뒤의 세 요청은 보내지 않으면 400 `invalid_body`다.
 
 이미 끝난 요청이면 처음과 같은 `change_id`, `changed_count`에 두 값을 더해 200으로 답한다.
 
@@ -146,7 +148,7 @@ node seed/run.ts --persist-to <폴더>
 | `POST /changes/:id/undo` | 그대로 다시 보낸다. 409 `already_undone`이면 이미 되돌려졌으니 성공으로 보고 전체를 다시 받는다. 두 번 되돌려지지 않는다 |
 | `POST /photos`, `POST /uploads` | 그대로 다시 보낸다. 같은 파일이면 있는 사진을 준다 |
 | `POST /folders`, `POST /tags`, `POST /people` | 그대로 다시 보낸다. 409 `folder_name_taken`, `tag_name_taken`이면 그 이름이 이미 있는 것이니 목록에서 찾는다 |
-| `PATCH /people/:id`, `POST /people/hidden` | 그대로 다시 보낸다. 이미 그 상태면 바꾸지 않고 지금 값을 준다 |
+| `PATCH /people/:id`, `POST /people/hidden`, `POST /temporary-tags/keep` | 그대로 다시 보낸다. 이미 그 상태면 바꾸지 않고 지금 값을 준다 |
 | `POST /photos/purge` | 다시 보내기 전에 `GET /photos/trash`를 읽는다. 남은 사진은 아래 "휴지통 비우기"대로 한다 |
 
 ### 메모, 링크, 태그 바꾸기
@@ -272,6 +274,61 @@ node seed/run.ts --persist-to <폴더>
 
 사진을 완전히 지우면 그 사진의 얼굴과, 그 얼굴을 숨긴 기록도 지운다.
 
+## 임시 태그
+
+정리 화면은 만든 지 30일이 지났는데 아직 임시이고 5장 미만에 붙은 태그를 모아 지울지 묻는다. 남기기를 누르면 고정 태그가 되어 다시 묻지 않는다. 화면이 거른 조건을 서버도 쓰는 순간에 다시 보고, 맞지 않는 태그가 하나라도 섞이면 아무것도 바꾸지 않는다.
+
+| 조건 | 뜻 |
+| --- | --- |
+| `kind`가 `topic`, `occasion`, `mood` | 사람과 반려동물은 대상이 아니다 |
+| `status`가 `temporary` | 남기기로 한 태그는 다시 묻지 않는다 |
+| `created_at`이 있다 | 이 칸을 더하기 전부터 있던 태그는 언제 만들었는지 몰라서 묻지 않는다. 앱의 `Tag.needsCleanup`과 같다 |
+| 만든 지 30일이 **넘었다** | 정확히 30일(2,592,000초)이면 아직이다. UTC 초로 바꿔 빼므로 시간대와 상관없다 |
+| 붙은 사진이 5장 미만 | 휴지통에 있는 사진도 센다. 지우면 그 사진에서도 떨어지기 때문이다 |
+
+`created_at`은 `POST /tags`가 서버 시각으로 채운다. 사람과 반려동물은 대상이 아니라 비워 둔다.
+
+### 남기기
+
+`POST /temporary-tags/keep`은 `tag_ids`의 임시 태그를 `fixed`로 바꾸고 그 태그들을 `{"tags": [...]}`로 준다. 만든 날은 그대로다. 이미 고정인 태그는 건너뛰므로 다시 보내도 된다. `change_id`가 없고 되돌리지 않는다.
+
+### 지우기
+
+사용자가 확인한 태그와 그때 그 태그가 붙어 있던 사진(휴지통 사진 포함)을 보낸다. `confirmed_count`는 그 사진을 한 번씩 센 장 수이고, 0장이어도 보낸다.
+
+```json
+{ "change_id": "…", "tags": [{ "id": "tag-wave", "photo_ids": ["photo-51", "photo-54"] }], "confirmed_count": 2 }
+```
+
+태그를 없애고 붙어 있던 사진 모두에서 뗀다. 사진은 지우지도 옮기지도 않는다. 응답은 이렇다.
+
+```json
+{
+  "change_id": "…", "changed_count": 2,
+  "tags": [{ "id": "tag-wave", "kind": "topic", "name": "파도", "status": "temporary", "created_at": "2026-10-01T03:00:00Z" }],
+  "photo_ids": ["photo-51", "photo-54"],
+  "photo_tags": ["…"]
+}
+```
+
+`tags`는 지우기 전의 값, `photo_ids`는 태그가 떨어진 사진, `photo_tags`는 그 사진들에 남은 태그다. 다시 보낸 요청에는 `replayed`, `undone`이 더해진다.
+
+되돌리면 태그가 같은 id, 이름, 상태, 만든 날로 돌아오고 원래 사진에 다시 붙는다. 확인할 장 수는 `changed_count`다. 그사이에 `topic`, `occasion`, `mood` 중 어느 것이든 같은 이름의 태그를 만들었으면 되돌리지 않고 409 `tag_name_taken`과 그 `tag`를 준다. 사람과 반려동물의 이름과는 겹쳐도 된다.
+
+| 거절 | 언제 |
+| --- | --- |
+| 404 `tag_not_found`, `tag_ids` | 없는 태그가 섞였다 |
+| 400 `invalid_body` | 사람이나 반려동물이 섞였거나, 같은 태그나 같은 사진을 두 번 보냈다 |
+| 409 `tags_changed`, `tag_ids` | 확인한 뒤 그 태그가 다른 사진에 붙었거나 떨어졌다. 지우기만 본다 |
+| 409 `not_cleanup_target`, `tag_ids` | 위의 조건에 맞지 않는다. 남기기에서는 임시 태그만 본다 |
+| 409 `confirmation_required`, `target_count` | 장 수가 없거나 다르다. 지우기만 본다 |
+
+확인하는 순서는 표의 위에서 아래다. 거절한 요청은 기록하지 않아서 고친 뒤 같은 `change_id`로 다시 보내도 된다.
+
+### 기록
+
+남기기와 지우기는 인물 탭과 같은 `person_changes`에 남는다(`keep`, `remove_tags`). 사람이 아닌 태그지만 없앤 태그를 되살리는 방법과 `revision`을 바꾸는 방법이 같아서 표를 새로 만들지 않았다. 사진에서 뗀 것은 `photo_changes`에 같은 `change_id`로 남는다. 태그의 행을 지우는 SQL은 인물 탭의 것(`src/people.ts`)을 그대로 쓴다. 기록 속 태그가 이제 아무 사진과 얼굴에도 쓰이지 않을 때만 지운다.
+
 ## 나눠 받기
 
 앱이 폰에 캐시하는 목록은 모두 같은 모양이고 한 번에 1,000개씩 준다. 사진에 붙은 태그만 5,000개씩이다. 휴지통 말고는 순서를 약속하지 않는다.
@@ -285,14 +342,14 @@ node seed/run.ts --persist-to <폴더>
 | 받는 중에 일어난 일 | 결과 |
 | --- | --- |
 | 새 사진, 새 폴더, 새 태그가 생김 | 맨 뒤에 붙어서 이번에 같이 받는다. 마지막 장을 받은 뒤면 다음 번에 받는다 |
-| 사진 수정, 휴지통, 복구, 메모와 링크와 태그 바꾸기, 인물 탭의 변경, 되돌리기, 완전히 지우기 | 409 `list_changed`. 받은 것을 버리고 `cursor` 없이 처음부터 다시 받는다 |
+| 사진 수정, 휴지통, 복구, 메모와 링크와 태그 바꾸기, 인물 탭의 변경, 임시 태그 남기기와 지우기, 되돌리기, 완전히 지우기 | 409 `list_changed`. 받은 것을 버리고 `cursor` 없이 처음부터 다시 받는다 |
 | 모양이 틀리거나 다른 목록(다른 폴더 포함)의 `cursor`를 보냄 | 400 `invalid_cursor` |
 
 409를 주는 이유는 D1에서 여러 요청이 같은 시점을 볼 수 없어서다. 그냥 이어 주면 이미 지나간 곳의 사진이 복구됐을 때 그 사진이 조용히 빠진다.
 
 ### 목록끼리 시점 맞추기
 
-`revision`은 사진을 수정하거나, 휴지통에 넣거나, 복구하거나, 메모, 링크, 사진에 붙은 태그를 바꾸거나, 인물 탭에서 이름을 붙이거나 합치거나 이름을 바꾸거나 숨기거나, 되돌리거나, 완전히 지우면 달라진다. 전체를 받을 때 앱은 처음 받은 `revision`과 나머지 모든 응답의 값을 비교하고, 하나라도 다르면 캐시를 바꾸지 않고 처음부터 다시 받는다. 비교하지 않으면 `/photos`를 받은 뒤 복구한 사진이 `/photos/trash`에도 없어서 캐시에서 빠진다.
+`revision`은 사진을 수정하거나, 휴지통에 넣거나, 복구하거나, 메모, 링크, 사진에 붙은 태그를 바꾸거나, 인물 탭에서 이름을 붙이거나 합치거나 이름을 바꾸거나 숨기거나, 임시 태그를 남기거나 지우거나, 되돌리거나, 완전히 지우면 달라진다. 전체를 받을 때 앱은 처음 받은 `revision`과 나머지 모든 응답의 값을 비교하고, 하나라도 다르면 캐시를 바꾸지 않고 처음부터 다시 받는다. 비교하지 않으면 `/photos`를 받은 뒤 복구한 사진이 `/photos/trash`에도 없어서 캐시에서 빠진다.
 
 새 사진, 새 폴더, 새 태그, 새 반려동물은 `revision`을 바꾸지 않는다. 이미 준 것은 그대로인데, 바꾸면 업로드하는 동안 전체를 끝까지 받을 수 없다. 그래서 `revision`이 같아도 새 사진이 없다는 뜻은 아니다.
 
@@ -311,7 +368,7 @@ node seed/run.ts --persist-to <폴더>
 - **자기 변경과 전체 받기를 겹치지 않게 한다.** 받는 동안의 수정, 이동, 휴지통은 받기가 끝난 뒤 보내거나, 보내고 나서 받는다. 장마다 한 번씩 수정이 끼면 409만 이어져 끝나지 않는다.
 - **다시 받는 횟수를 제한한다.** 몇 번 안에 끝나지 않으면 전에 받은 캐시를 그대로 두고 나중에 다시 한다.
 
-사람과 반려동물이 아닌 태그의 이름과 상태를 바꾸고 지우거나, 폴더의 이름과 위치를 바꾸고 지우는 라우트는 아직 없다. 만들 때 그 변경도 `src/page.ts`의 `REVISION`에 드러나게 해야 한다. 인물 탭의 변경은 `person_changes`로 드러난다.
+사람과 반려동물이 아닌 태그의 이름을 바꾸거나, 폴더의 이름과 위치를 바꾸고 지우는 라우트는 아직 없다. 만들 때 그 변경도 `src/page.ts`의 `REVISION`에 드러나게 해야 한다. 인물 탭의 변경과 임시 태그 남기기, 지우기는 `person_changes`로 드러난다.
 
 앱이 받는 도중에는 DB를 내보냈다가 다시 넣거나 테이블을 새로 만들지 않는다. 이어 받는 기준인 rowid가 바뀌어 일부가 빠질 수 있다.
 
