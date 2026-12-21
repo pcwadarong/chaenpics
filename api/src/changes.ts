@@ -83,6 +83,17 @@ export const allChangeable = (ids: string) => `NOT EXISTS (
   SELECT 1 FROM json_each(${ids}) m LEFT JOIN photos q ON q.id = m.value
   WHERE NOT ${isDay("m.value")} AND (q.id IS NULL OR q.purge_run_id IS NOT NULL))`;
 
+/**
+ * 비슷한 사진 묶음에서 지울 때 남길 사진(`keep`)이 휴지통 밖에 있고, 지울 사진(`ids`)이 모두 그 사진과 같은 묶음에 있는지.
+ * `keep`이 NULL이면 묶음에서 온 요청이 아니므로 늘 참이다. 쓰기와 같은 트랜잭션에서 봐야 그 사이에 남길 사진이 휴지통으로 가도 막힌다.
+ */
+const keepsPhoto = (ids: string, keep: string) => `(${keep} IS NULL OR (
+  EXISTS (SELECT 1 FROM photos k WHERE k.id = ${keep} AND k.deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM json_each(${ids}) m WHERE NOT EXISTS (${sameGroup(keep, "m.value")}))))`;
+
+const sameGroup = (keep: string, photo: string) =>
+  `SELECT 1 FROM similar_members a JOIN similar_members b ON b.group_id = a.group_id WHERE a.photo_id = ${keep} AND b.photo_id = ${photo}`;
+
 type Source = "before_json" | "after_json";
 
 /** 기록대로 쓴 뒤의 값. 기록의 JSON에 없는 컬럼은 지금 값이다. 키가 없는 것과 값이 null인 것은 다르다. */
@@ -132,6 +143,7 @@ const recordRequest = (required: RequiredRow | undefined, guard: string) => `
   INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
   SELECT ${REQUEST}, '', 'request', '{}', json_object('fingerprint', ?2, 'photo_id', ?3 ->> '$[0]'), ?4
   WHERE EXISTS (SELECT 1 FROM photo_changes WHERE change_id = ${REQUEST}) OR (${allChangeable("?3")} AND ${guard}
+    AND ${keepsPhoto("?3", "?6")}
     AND ${required === undefined ? "?5 IS NULL" : `EXISTS (SELECT 1 FROM ${required.table} WHERE id = ?5)`})`;
 
 /** 바꾸려면 쓰는 순간에도 있어야 하는 메모나 링크. */
@@ -155,6 +167,8 @@ type RunOptions = {
   request: ChangeRequest | undefined;
   required?: RequiredRow | undefined;
   linked?: Linked | undefined;
+  /** 묶음에서 지울 때 남길 사진. `statements`의 첫 문장도 `keepsPhoto`를 조건으로 가져야 한다. */
+  keep?: string | undefined;
 };
 
 /**
@@ -167,7 +181,7 @@ type RunOptions = {
 async function runChange(
   db: D1Database,
   ids: string[],
-  { confirmedCount, request, required, linked }: RunOptions,
+  { confirmedCount, request, required, linked, keep }: RunOptions,
   statements: (changeId: string, now: string) => D1PreparedStatement[],
 ) {
   if (ids.length > 1 && confirmedCount !== ids.length) {
@@ -176,20 +190,28 @@ async function runChange(
   const changeId = request?.id ?? crypto.randomUUID();
   const now = nowUtc();
   const first = linked?.first(changeId, now) ?? [];
-  const [purging, missing, ...results] = await db.batch<{ id: string }>([
+  const [purging, missing, kept, ...results] = await db.batch<{ id: string }>([
     db
       .prepare("SELECT id FROM photos WHERE purge_run_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))")
       .bind(JSON.stringify(ids)),
     db
       .prepare(`SELECT value AS id FROM json_each(?) WHERE NOT ${isDay("value")} AND value NOT IN (SELECT id FROM photos)`)
       .bind(JSON.stringify(ids)),
+    // 남길 사진이 없으면 id가 남길 사진, 휴지통에 있으면 trashed가 1, 같은 묶음이 아닌 사진이면 그 사진의 id다.
+    db
+      .prepare(
+        `SELECT ?2 AS id, 'missing' AS problem WHERE ?2 IS NOT NULL AND ?2 NOT IN (SELECT id FROM photos)
+         UNION ALL SELECT id, 'trashed' FROM photos WHERE id = ?2 AND deleted_at IS NOT NULL
+         UNION ALL SELECT value, 'apart' FROM json_each(?1) WHERE ?2 IS NOT NULL AND NOT EXISTS (${sameGroup("?2", "value")})`,
+      )
+      .bind(JSON.stringify(ids), keep ?? null),
     ...first,
     ...(request === undefined
       ? []
       : [
           db
             .prepare(recordRequest(required, linked?.guard ?? "TRUE"))
-            .bind(changeId, request.fingerprint, JSON.stringify(ids), now, required?.id ?? null),
+            .bind(changeId, request.fingerprint, JSON.stringify(ids), now, required?.id ?? null, keep ?? null),
         ]),
     ...statements(changeId, now),
     ...(linked?.last(changeId) ?? []),
@@ -200,6 +222,11 @@ async function runChange(
   if (missing!.results.length > 0) {
     throw new ApiError(404, "photo_not_found", { photo_ids: missing!.results.map(({ id }) => id) });
   }
+  const problems = kept!.results as { id: string; problem: "missing" | "trashed" | "apart" }[];
+  const having = (problem: string) => problems.filter((row) => row.problem === problem).map(({ id }) => id);
+  if (having("missing").length > 0) throw new ApiError(404, "photo_not_found", { photo_ids: having("missing") });
+  if (having("trashed").length > 0) throw new ApiError(409, "kept_photo_trashed", { photo_ids: having("trashed") });
+  if (having("apart").length > 0) throw new ApiError(409, "not_in_group", { photo_ids: having("apart") });
   const changedCount = results[first.length + (request === undefined ? 0 : 1)]!.meta.changes;
   return { change_id: changedCount > 0 ? changeId : null, changed_count: changedCount };
 }
@@ -214,18 +241,19 @@ export async function changePhotos(
   targets: Target[],
   confirmedCount: number | undefined,
   request?: ChangeRequest,
+  keep?: string,
 ) {
   const ids = targets.map(({ id }) => id);
   await findPhotos(db, ids, "id");
-  const change = await runChange(db, ids, { confirmedCount, request }, (changeId, now) => [
+  const change = await runChange(db, ids, { confirmedCount, request, keep }, (changeId, now) => [
     db
       .prepare(
         `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
          SELECT ?1, p.id, ?2, ${currentValues("t.value ->> 'after'")}, t.value ->> 'after', ?3
          FROM json_each(?4) t JOIN photos p ON p.id = t.value ->> 'id'
-         WHERE ${ONLY_IF[action]} AND ${allChangeable("?5")}`,
+         WHERE ${ONLY_IF[action]} AND ${allChangeable("?5")} AND ${keepsPhoto("?5", "?6")}`,
       )
-      .bind(changeId, action, now, JSON.stringify(targets), JSON.stringify(ids)),
+      .bind(changeId, action, now, JSON.stringify(targets), JSON.stringify(ids), keep ?? null),
     db.prepare(touchFolders("after_json")).bind(changeId, now),
     db.prepare(writeValues("after_json")).bind(changeId),
   ]);

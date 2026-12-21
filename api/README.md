@@ -55,7 +55,7 @@ node seed/run.ts --persist-to <폴더>
 | `GET /faces` | 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 나눠 준다 |
 | `GET /people/hidden` | 인물 탭에서 숨긴 사람과 얼굴. 나눠 준다 |
 | `PATCH /photos` | `{photos: [{id, set}], confirmed_count}`. 사진마다 다른 값을 줄 수 있다 |
-| `POST /photos/trash` | `{photo_ids, confirmed_count}` |
+| `POST /photos/trash` | `{photo_ids, confirmed_count}`. 비슷한 사진 묶음에서 지울 때는 `keep_photo_id`(남길 사진)를 더한다 |
 | `POST /photos/restore` | `{photo_ids, confirmed_count}` |
 | `POST /photos/purge` | `{photos: [{id, deleted_at}], confirmed_count}`. "지금 비우기". 되돌릴 수 없다 |
 | `POST /memos` | `{photo_id, body}` 또는 `{day, body}`. 사진이나 하루(`2026-10-02`)에 메모를 더한다 |
@@ -96,6 +96,19 @@ node seed/run.ts --persist-to <폴더>
 지우는 중인 사진이 하나라도 섞이면 수정, 휴지통, 복구, 되돌리기는 아무것도 바꾸지 않고, `POST /uploads`와 `POST /photos`도 있는 사진이라고 답하지 않는다. 모두 409 `photo_purging`과 `photo_ids`를 준다.
 
 요청을 받아 사진을 확인한 뒤 쓰기 전에 휴지통 비우기가 그 사진을 완전히 지웠으면, 수정, 휴지통, 복구와 메모, 링크, 태그 바꾸기는 아무것도 바꾸지 않고 404 `photo_not_found`와 `photo_ids`를 준다. 바뀐 것이 없는 200으로 답하지 않는다. 메모나 링크를 id로 고치거나 지울 때는 그것도 사진과 함께 없어졌으므로 404 `memo_not_found`, `link_not_found`다.
+
+### 묶음에서 남길 사진
+
+정리 화면에서 비슷한 사진 묶음을 지울 때는 남길 한 장을 `keep_photo_id`로 함께 보낸다. 서버는 쓰는 트랜잭션 안에서 아래를 확인하고, 하나라도 어기면 아무것도 휴지통에 넣지 않는다. `keep_photo_id`가 없으면 묶음이 아닌 요청으로 보고 지금처럼 넣는다.
+
+| 어긴 것 | 답 | 앱이 할 일 |
+| --- | --- | --- |
+| 남길 사진이 `photo_ids`에 있다 | 400 `invalid_body` | 앱의 버그다. 묶음을 다시 읽는다 |
+| 남길 사진이 없다 | 404 `photo_not_found`, `photo_ids: [남길 사진]` | 목록을 다시 받는다 |
+| 남길 사진이 휴지통에 있다 | 409 `kept_photo_trashed`, `photo_ids: [남길 사진]` | 나머지도 지우지 않았다고 알리고, 남은 사진 중에 남길 한 장을 다시 정하게 한다 |
+| 남길 사진과 같은 묶음(`similar_members`)에 없는 사진이 있다 | 409 `not_in_group`, 그 사진의 `photo_ids` | 묶음을 다시 받는다 |
+
+확인하는 사이 다른 기기에서 남길 사진을 휴지통에 넣었어도, 쓰는 순간에 다시 보므로 남길 사진 없이 묶음 전체가 휴지통에 가지 않는다. 거절한 요청은 기록하지 않아서 고친 뒤 같은 `change_id`로 다시 보내도 된다.
 
 ### 응답을 못 받았을 때
 
