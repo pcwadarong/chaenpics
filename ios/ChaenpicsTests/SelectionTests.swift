@@ -570,8 +570,11 @@ struct SelectionScreenTests {
         #expect(screen.exists("0장 선택"))
     }
 
-    @Test("긴 날짜를 지나 아래 날짜까지 내린 채 위쪽 날짜의 사진을 버렸다가 되돌렸을 때, 화면이 멈추지 않고 접근성 요소를 다시 읽을 수 있어야 한다", .timeLimit(.minutes(1)))
-    func editAboveWhileScrolled() async throws {
+    /// 위쪽 날짜의 사진에 하는 일. 버리면 그 날짜만 짧아지고, 첫 날짜로 옮기면 두 날짜의 줄 수가 함께 바뀐다.
+    enum EditAbove: CaseIterable { case trash, moveToFirstDay }
+
+    @Test("긴 날짜를 지나 아래 날짜까지 내린 채 위쪽 날짜의 사진을 바꿨다가 되돌렸을 때, 화면이 멈추지 않고 접근성 요소를 다시 읽을 수 있어야 한다", .timeLimit(.minutes(1)), arguments: EditAbove.allCases)
+    func editAboveWhileScrolled(edit: EditAbove) async throws {
         let (screen, _, scroll, editor, repository) = try await longInbox(days: [3, 24, 60])
         // 첫 날짜 한 줄, 둘째 날짜 여덟 줄을 지나 셋째 날짜로 여섯 줄 들어간다.
         try await glide(scroll, to: scroll.contentOffset.y + CGFloat(1 + 8 + 6) * 128 + 100)
@@ -579,7 +582,12 @@ struct SelectionScreenTests {
         _ = screen.elements.count
 
         let photo = try await repository.photo(id: "day1-2")
-        #expect(await BatchForm(target: BatchTarget(action: .trash, photos: [photo]), editor: editor).save())
+        let firstDay = try await repository.photo(id: "day0-0").localClock
+        let action: BatchTarget.Action = switch edit {
+        case .trash: .trash
+        case .moveToFirstDay: .day(firstDay)
+        }
+        #expect(await BatchForm(target: BatchTarget(action: action, photos: [photo]), editor: editor).save())
         try await Task.sleep(for: .milliseconds(500))
         _ = screen.elements.count
         try await editor.undo(try #require(editor.batchChanges.last))
