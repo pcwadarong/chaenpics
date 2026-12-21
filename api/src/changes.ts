@@ -139,7 +139,8 @@ type RequiredRow = { table: "memos" | "links"; id: string };
 type RunOptions = { confirmedCount: number | undefined; request: ChangeRequest | undefined; required?: RequiredRow | undefined };
 
 /**
- * 바꾸기 전에 지킬 것을 한곳에서 확인한다. 사진이 있는지는 부르는 쪽이 먼저 본다.
+ * 바꾸기 전에 지킬 것을 한곳에서 확인한다. 사진이 있는지는 부르는 쪽이 먼저 보고, 쓰는 트랜잭션에서 한 번 더 본다.
+ * 그 사이에 휴지통 비우기가 지웠으면 `allChangeable`이 쓰기를 막는데, 여기서 알리지 않으면 바뀐 것이 없는 200이 된다.
  * `statements`의 첫 문장은 `photo_changes`에 기록하고, 나머지는 그 기록대로 쓴다.
  * 여러 장이면 사용자가 확인한 장 수가 실제 대상 수와 같아야 실행한다(AGENTS.md 0-6).
  * 지우는 중인 사진이 섞여 있으면 아무것도 바꾸지 않는다. 첫 문장이 `allChangeable`을 조건으로 가져야 한다.
@@ -155,9 +156,12 @@ async function runChange(
   }
   const changeId = request?.id ?? crypto.randomUUID();
   const now = nowUtc();
-  const [purging, ...results] = await db.batch<{ id: string }>([
+  const [purging, missing, ...results] = await db.batch<{ id: string }>([
     db
       .prepare("SELECT id FROM photos WHERE purge_run_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(ids)),
+    db
+      .prepare(`SELECT value AS id FROM json_each(?) WHERE NOT ${isDay("value")} AND value NOT IN (SELECT id FROM photos)`)
       .bind(JSON.stringify(ids)),
     ...(request === undefined
       ? []
@@ -166,6 +170,9 @@ async function runChange(
   ]);
   if (purging!.results.length > 0) {
     throw new ApiError(409, "photo_purging", { photo_ids: purging!.results.map(({ id }) => id) });
+  }
+  if (missing!.results.length > 0) {
+    throw new ApiError(404, "photo_not_found", { photo_ids: missing!.results.map(({ id }) => id) });
   }
   const changedCount = results[request === undefined ? 0 : 1]!.meta.changes;
   return { change_id: changedCount > 0 ? changeId : null, changed_count: changedCount };
