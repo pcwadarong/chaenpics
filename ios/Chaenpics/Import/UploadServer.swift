@@ -3,7 +3,8 @@ import Foundation
 /// 업로드에 쓰는 서버 요청 넷(api/README "업로드"). 큐의 규칙은 가짜 서버로 시험하고, HTTP는 로컬 서버로 확인한다.
 protocol UploadServer: Sendable {
     func inboxFolderId() async throws -> Folder.ID
-    func requestUploads(sha256: String, fileName: String) async throws -> UploadsAnswer
+    /// 라이브 포토는 영상의 해시를 `liveVideoSha256`로 더해 영상을 올릴 주소도 받는다.
+    func requestUploads(sha256: String, fileName: String, liveVideoSha256: String?) async throws -> UploadsAnswer
     /// 서명된 요청을 받은 그대로 보낸다. 응답의 상태 코드를 돌려준다.
     func put(_ signed: SignedPut, file: URL) async throws -> Int
     func record(_ photo: NewPhoto, in folderId: Folder.ID) async throws -> RecordedPhoto
@@ -14,7 +15,8 @@ enum UploadsAnswer: Sendable, Equatable {
     /// 같은 해시의 사진이 기록돼 있다. R2의 원본까지 확인한 것은 아니라서 `POST /photos`로 확인한다.
     case exists
     /// 아직 없는 파일만 주소가 있다. nil은 이미 올라간 파일이다.
-    case upload(original: SignedPut?, thumbSmall: SignedPut?, thumbLarge: SignedPut?)
+    /// 기록된 라이브 포토라도 영상이 R2에 없으면 영상만 주소가 온다.
+    case upload(original: SignedPut?, thumbSmall: SignedPut?, thumbLarge: SignedPut?, liveVideo: SignedPut?)
 }
 
 /// 서명된 PUT. 헤더도 서명에 들어가서 하나라도 빼거나 바꾸면 R2가 403으로 거절한다.
@@ -51,14 +53,21 @@ struct HTTPUploadServer: UploadServer {
         return try await client.send(.get, "/folders/inbox", as: Inbox.self).id
     }
 
-    func requestUploads(sha256: String, fileName: String) async throws -> UploadsAnswer {
-        struct Body: Encodable { let sha256: String; let fileName: String }
-        struct Uploads: Decodable { let original: SignedPut?; let thumbSm: SignedPut?; let thumbLg: SignedPut? }
+    func requestUploads(sha256: String, fileName: String, liveVideoSha256: String?) async throws -> UploadsAnswer {
+        // 영상이 없으면 키를 빼고 보낸다(저절로 만든 Encodable은 nil인 칸을 뺀다).
+        struct Body: Encodable { let sha256: String; let fileName: String; let liveVideoSha256: String? }
+        struct Uploads: Decodable {
+            let original: SignedPut?, thumbSm: SignedPut?, thumbLg: SignedPut?, liveVideo: SignedPut?
+        }
         struct Answer: Decodable { let status: String; let uploads: Uploads? }
-        let answer = try await client.send(.post, "/uploads", body: Body(sha256: sha256, fileName: fileName), as: Answer.self)
+        let body = Body(sha256: sha256, fileName: fileName, liveVideoSha256: liveVideoSha256)
+        let answer = try await client.send(.post, "/uploads", body: body, as: Answer.self)
         switch (answer.status, answer.uploads) {
         case ("exists", _): return .exists
-        case let ("upload", uploads?): return .upload(original: uploads.original, thumbSmall: uploads.thumbSm, thumbLarge: uploads.thumbLg)
+        case let ("upload", uploads?):
+            return .upload(
+                original: uploads.original, thumbSmall: uploads.thumbSm, thumbLarge: uploads.thumbLg, liveVideo: uploads.liveVideo
+            )
         default: throw APIError.invalidResponse(status: 200)
         }
     }
@@ -93,6 +102,7 @@ struct PhotoRecordBody: Encodable {
     private enum Key: String, CodingKey {
         case sha256, md5, fileName, folderId, mime, bytes, width, height, durationMs, kind, favorite, filmStock, rollNo
         case takenAtOriginal, takenAtOverride, tzOffset, lat, lng, locationOverride, placeName, source, sourceAssetId, exifJson
+        case liveVideo
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -122,5 +132,7 @@ struct PhotoRecordBody: Encodable {
         try container.encode(photo.sourceAssetId, forKey: .sourceAssetId)
         // EXIF 원문은 아직 꺼내지 않는다. 원본 파일 안에 그대로 있다.
         try container.encode(none, forKey: .exifJson)
+        // 서버는 라이브 포토가 아니면 이 키가 없어야 받는다(null도 거절).
+        try container.encodeIfPresent(photo.liveVideo, forKey: .liveVideo)
     }
 }

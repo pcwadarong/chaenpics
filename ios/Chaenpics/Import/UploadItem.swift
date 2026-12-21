@@ -47,9 +47,10 @@ struct PreparedUpload: Hashable, Sendable, Codable {
     let thumbSmall: String
     let thumbLarge: String
     let photo: NewPhoto
-    /// 꺼냈지만 이번에 올리지 않는 파일(라이브 포토의 영상, RAW와 함께 찍은 JPEG).
-    /// 서버에 한 사진의 파일 키가 원본 하나뿐이라서다(#15의 다음 조각).
+    /// 꺼냈지만 올리지 않는 파일(RAW와 함께 찍은 JPEG). 서버에 그 파일의 자리가 없다.
     let leftOut: [LibraryResource.Role]
+    /// 라이브 포토의 짧은 영상 파일 이름. 원본, 썸네일 둘과 함께 네 번째로 올린다.
+    var liveVideo: String? = nil
 }
 
 /// `POST /photos`의 본문 중 받은 편지함 id를 뺀 것. 받은 편지함은 보낼 때 서버에 묻는다.
@@ -68,6 +69,15 @@ struct NewPhoto: Hashable, Sendable, Codable {
     let lat: Double?
     let lng: Double?
     let sourceAssetId: String
+    /// 라이브 포토의 영상. 서버는 `kind`가 `live`이면 이것이 꼭 있어야 기록한다(api/README "라이브 포토").
+    var liveVideo: StoredFile? = nil
+
+    /// 서버가 R2에 있는 파일과 견주는 값.
+    struct StoredFile: Hashable, Sendable, Codable {
+        let sha256: String
+        let bytes: Int
+        let md5: String
+    }
 }
 
 struct RecordedUpload: Hashable, Sendable, Codable {
@@ -117,6 +127,8 @@ enum NotUploadable: Hashable, Sendable, Codable {
     case assetGone
     /// 사진이나 동영상의 화면을 열지 못해 썸네일을 만들 수 없다.
     case undecodable
+    /// 같은 사진이 영상 없이 이미 기록돼 있어 영상을 붙일 수 없다(409 `live_video_not_recorded`).
+    case recordedWithoutLiveVideo
 }
 
 /// 화면이 보여줄 수. 가져오기 화면(#15의 다음 조각)이 쓴다.

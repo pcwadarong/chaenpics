@@ -5,7 +5,7 @@ import Testing
 import UniformTypeIdentifiers
 @testable import Chaenpics
 
-/// 서버와 R2를 흉내 낸다. 받은 바이트를 그대로 두고, `POST /photos`는 실제 서버처럼 세 파일과 원본의 md5를 확인한다.
+/// 서버와 R2를 흉내 낸다. 받은 바이트를 그대로 두고, `POST /photos`는 실제 서버처럼 파일과 원본(라이브 포토는 영상도)의 md5를 확인한다.
 actor FakeUploadServer: UploadServer {
     struct Stored: Sendable {
         let id: String
@@ -16,7 +16,7 @@ actor FakeUploadServer: UploadServer {
     }
 
     private(set) var photos: [String: Stored] = [:]
-    /// R2. 키는 "original/{sha}", "thumb_sm/{sha}", "thumb_lg/{sha}".
+    /// R2. 키는 "original/{sha}", "thumb_sm/{sha}", "thumb_lg/{sha}", 라이브 포토의 영상은 "live_video/{영상 sha}".
     private(set) var objects: [String: Data] = [:]
     private(set) var uploadRequests: [String] = []
     private(set) var puts: [(key: String, headers: [String: String])] = []
@@ -29,10 +29,20 @@ actor FakeUploadServer: UploadServer {
     private var hold: CheckedContinuation<Void, Never>?
     private var holding: CheckedContinuation<Void, Never>?
     private var issued = 0
+    /// 휴지통 비우기가 이 영상을 쓰는 사진을 지우는 중이다.
+    private var purgingVideos: Set<String> = []
+    /// 다음 기록에서, 확인한 뒤 같은 영상의 비우기가 끝난 것처럼 영상을 지우고 409를 준다. 사진 줄은 남긴다.
+    private var dropVideoOnNextRecord = false
 
     func storePhoto(sha256: String, deletedAt: Date? = nil) {
         photos[sha256] = Stored(id: "existing-\(sha256.prefix(6))", folderId: "folder-trip", md5: "", deletedAt: deletedAt, body: placeholder(sha256))
     }
+
+    func purgeVideo(_ sha256: String, _ isPurging: Bool) {
+        if isPurging { purgingVideos.insert(sha256) } else { purgingVideos.remove(sha256) }
+    }
+
+    func dropVideoWhileRecording() { dropVideoOnNextRecord = true }
 
     func storeObject(_ key: String, _ data: Data) { objects[key] = data }
     func overridePuts(_ statuses: [Int?]) { putOverrides = statuses }
@@ -48,18 +58,24 @@ actor FakeUploadServer: UploadServer {
 
     func inboxFolderId() -> Folder.ID { "folder-inbox" }
 
-    func requestUploads(sha256: String, fileName: String) -> UploadsAnswer {
+    func requestUploads(sha256: String, fileName: String, liveVideoSha256: String?) throws -> UploadsAnswer {
         uploadRequests.append(sha256)
-        if photos[sha256] != nil { return .exists }
-        func signed(_ part: String) -> SignedPut? {
-            guard objects["\(part)/\(sha256)"] == nil else { return nil }
+        if let liveVideoSha256, purgingVideos.contains(liveVideoSha256) { throw APIError.server(status: 409, code: "live_video_purging") }
+        func signed(_ part: String, _ hash: String = sha256) -> SignedPut? {
+            guard objects["\(part)/\(hash)"] == nil else { return nil }
             issued += 1
             return SignedPut(
-                method: "PUT", url: URL(string: "https://r2.test/\(part)/\(sha256)?X-Amz-Signature=\(issued)")!,
+                method: "PUT", url: URL(string: "https://r2.test/\(part)/\(hash)?X-Amz-Signature=\(issued)")!,
                 headers: ["if-none-match": "*", "x-amz-signature-round": "\(issued)"]
             )
         }
-        return .upload(original: signed("original"), thumbSmall: signed("thumb_sm"), thumbLarge: signed("thumb_lg"))
+        let video = liveVideoSha256.flatMap { signed("live_video", $0) }
+        if let existing = photos[sha256] {
+            // 기록된 라이브 포토의 영상이 R2에 없으면 영상 주소만 준다.
+            guard let video, existing.body.liveVideo?.sha256 == liveVideoSha256 else { return .exists }
+            return .upload(original: nil, thumbSmall: nil, thumbLarge: nil, liveVideo: video)
+        }
+        return .upload(original: signed("original"), thumbSmall: signed("thumb_sm"), thumbLarge: signed("thumb_lg"), liveVideo: video)
     }
 
     func put(_ signed: SignedPut, file: URL) async throws -> Int {
@@ -86,7 +102,17 @@ actor FakeUploadServer: UploadServer {
 
     func record(_ photo: NewPhoto, in folderId: Folder.ID) throws -> RecordedPhoto {
         records.append(photo.sha256)
+        guard (photo.kind == .live) == (photo.liveVideo != nil) else { throw APIError.server(status: 400, code: "invalid_body") }
+        func checkVideo() throws {
+            guard let video = photo.liveVideo else { return }
+            guard let stored = objects["live_video/\(video.sha256)"] else { throw APIError.server(status: 409, code: "upload_incomplete") }
+            guard stored.count == video.bytes, stored.md5 == video.md5 else { throw APIError.server(status: 409, code: "live_video_mismatch") }
+        }
         if let existing = photos[photo.sha256] {
+            if photo.liveVideo != nil, existing.body.liveVideo == nil {
+                throw APIError.server(status: 409, code: "live_video_not_recorded")
+            }
+            try checkVideo()
             return RecordedPhoto(id: existing.id, sha256: photo.sha256, deletedAt: existing.deletedAt)
         }
         let missing = ["original", "thumb_sm", "thumb_lg"].filter { objects["\($0)/\(photo.sha256)"] == nil }
@@ -95,9 +121,20 @@ actor FakeUploadServer: UploadServer {
         guard original.count == photo.bytes, original.md5 == photo.md5 else {
             throw APIError.server(status: 409, code: "original_mismatch")
         }
+        try checkVideo()
         let id = "photo-\(photos.count + 1)"
         photos[photo.sha256] = Stored(id: id, folderId: folderId, md5: photo.md5, body: photo)
+        if dropVideoOnNextRecord, let video = photo.liveVideo {
+            dropVideoOnNextRecord = false
+            objects["live_video/\(video.sha256)"] = nil
+            throw APIError.server(status: 409, code: "upload_incomplete")
+        }
         return RecordedPhoto(id: id, sha256: photo.sha256, deletedAt: nil)
+    }
+
+    /// 영상 없이 기록된 사진이 있는 서버.
+    func storeStillOnly(sha256: String) {
+        photos[sha256] = Stored(id: "still-\(sha256.prefix(6))", folderId: "folder-inbox", md5: "", body: placeholder(sha256))
     }
 
     private func placeholder(_ sha256: String) -> NewPhoto {
@@ -213,13 +250,17 @@ struct UploadQueueTests {
         #expect(summary.duplicatesSkipped == 2)
     }
 
-    @Test("라이브 포토는 사진만 올리고, 올리지 않은 영상이 있으니 다 보관된 것으로 보지 않아야 한다")
-    func livePhotoUploadsStillOnly() async throws {
-        let still = jpeg(1)
-        let live = MockPhotoLibrary.Item(asset: asset("live", .live), files: [
-            (LibraryResource(role: .pairedVideo, fileName: "IMG_1.MOV", uti: "com.apple.quicktime-movie"), Data([1, 2, 3])),
-            (LibraryResource(role: .original, fileName: "IMG_1.JPG", uti: "public.jpeg"), still),
+    private func livePhoto(_ id: String, still: Data, motion: Data) -> MockPhotoLibrary.Item {
+        MockPhotoLibrary.Item(asset: asset(id, .live), files: [
+            (LibraryResource(role: .pairedVideo, fileName: "IMG_\(id).MOV", uti: "com.apple.quicktime-movie"), motion),
+            (LibraryResource(role: .original, fileName: "IMG_\(id).JPG", uti: "public.jpeg"), still),
         ])
+    }
+
+    @Test("라이브 포토는 짧은 영상까지 네 파일을 올리고 영상의 크기와 md5를 함께 기록해야 다 보관된 것이다")
+    func livePhotoUploadsVideoToo() async throws {
+        let still = jpeg(1), motion = Data("motion-1".utf8)
+        let live = livePhoto("live", still: still, motion: motion)
         let library = MockPhotoLibrary([live]), server = FakeUploadServer()
         let queue = try await queue(library, server)
         try await queue.add([live.asset])
@@ -227,12 +268,58 @@ struct UploadQueueTests {
         try await queue.run(known: KnownOriginals())
 
         let result = try #require(recorded(await stateById(queue)["live"]))
-        #expect(result.leftOut == [.pairedVideo])
-        #expect(!result.isFullyBackedUp)
-        #expect(await server.puts.map(\.key).sorted() == ["original", "thumb_lg", "thumb_sm"].map { "\($0)/\(still.sha256)" })
+        #expect(result.leftOut.isEmpty)
+        #expect(result.isFullyBackedUp)
+        #expect(await server.objects["live_video/\(motion.sha256)"] == motion)
+        #expect(await server.puts.map(\.key).last == "original/\(still.sha256)", "원본은 마지막에 올린다")
         let body = try #require(await server.photos[still.sha256]?.body)
         #expect(body.kind == .live)
+        #expect(body.liveVideo == NewPhoto.StoredFile(sha256: motion.sha256, bytes: motion.count, md5: motion.md5))
         #expect(body.durationMs == nil)
+    }
+
+    @Test("기록하는 중에 영상이 지워져 409 upload_incomplete면 영상 주소를 다시 받아 영상만 올리고 다시 기록해야 한다")
+    func missingVideoIsUploadedAgain() async throws {
+        let still = jpeg(1), motion = Data("motion-1".utf8)
+        let live = livePhoto("live", still: still, motion: motion)
+        let library = MockPhotoLibrary([live]), server = FakeUploadServer()
+        await server.dropVideoWhileRecording()
+        let queue = try await queue(library, server)
+        try await queue.add([live.asset])
+
+        try await queue.run(known: KnownOriginals())
+
+        #expect(recorded(await stateById(queue)["live"])?.isFullyBackedUp == true)
+        #expect(await server.records == [still.sha256, still.sha256])
+        #expect(await server.puts.map(\.key).filter { $0.hasPrefix("live_video/") } == ["live_video/\(motion.sha256)", "live_video/\(motion.sha256)"])
+        #expect(await server.objects["live_video/\(motion.sha256)"] == motion)
+    }
+
+    @Test("같은 영상을 비우는 중이면 나중에 다시 할 실패로, 영상 없이 기록된 사진이면 이유를 남기고 건너뛰어야 한다")
+    func liveVideoConflicts() async throws {
+        let purging = livePhoto("purging", still: jpeg(1), motion: Data("motion-1".utf8))
+        let stillOnly = livePhoto("still-only", still: jpeg(2), motion: Data("motion-2".utf8))
+        let library = MockPhotoLibrary([purging, stillOnly]), server = FakeUploadServer()
+        await server.purgeVideo(Data("motion-1".utf8).sha256, true)
+        await server.storeStillOnly(sha256: jpeg(2).sha256)
+        let queue = try await queue(library, server)
+        try await queue.add([purging.asset, stillOnly.asset])
+
+        try await queue.run(known: KnownOriginals())
+
+        var states = await stateById(queue)
+        guard case .failed(.purging, prepared: .some) = states["purging"] else {
+            Issue.record("나중에 다시 할 실패로 남지 않음: \(String(describing: states["purging"]))")
+            return
+        }
+        #expect(states["still-only"] == .notUploadable(.recordedWithoutLiveVideo))
+
+        await server.purgeVideo(Data("motion-1".utf8).sha256, false)
+        #expect(try await queue.retryFailed() == 1)
+        try await queue.run(known: KnownOriginals())
+        states = await stateById(queue)
+        #expect(recorded(states["purging"])?.isFullyBackedUp == true)
+        #expect(leftovers.isEmpty)
     }
 
     @Test("휴지통에 있는 사진으로 기록되면 다 보관된 것으로 보지 않아야 한다")
@@ -392,6 +479,59 @@ struct UploadQueueTests {
 
         await #expect(throws: LibraryReadError.noAccess) { try await queue.run(known: KnownOriginals()) }
         #expect(await stateById(queue)["a1"] == .waiting)
+    }
+
+    @Test("도는 중에 다시 시도로 돌린 사진은 이미 가져온 것으로 건너뛰지 않고 서버에 기록해야 한다")
+    func retryDuringRunIsRecorded() async throws {
+        let items = (1...2).map { photo("a\($0)", jpeg($0)) }
+        let library = MockPhotoLibrary(items), server = FakeUploadServer()
+        let queue = try await queue(library, server)
+        try await queue.add(items.map(\.asset))
+        // a1의 첫 PUT이 400(받은 바이트가 키와 다름)이라 다시 꺼낼 실패가 된다.
+        await server.overridePuts([400])
+        await server.holdPut("original/\(items[1].files[0].data.sha256)")
+
+        let running = Task { try await queue.run(known: KnownOriginals()) }
+        await server.waitUntilHeld()
+        #expect(try await queue.retryFailed() == 1)
+        await server.release()
+        try await running.value
+
+        let states = await stateById(queue)
+        #expect(recorded(states["a1"]) != nil, "\(String(describing: states["a1"]))")
+        #expect(await server.photos[items[0].files[0].data.sha256] != nil)
+    }
+
+    @Test("바이트가 같은 앞 사진이 실패하면 뒤 사진은 서버에 없는 중복으로 건너뛰지 않고 스스로 올라가야 한다")
+    func sameBytesAfterFailureIsUploaded() async throws {
+        let data = jpeg(1)
+        let library = MockPhotoLibrary([photo("a1", data), photo("a2", data)]), server = FakeUploadServer()
+        let queue = try await queue(library, server)
+        try await queue.add([asset("a1"), asset("a2")])
+        await server.overridePuts([500])
+
+        try await queue.run(known: KnownOriginals())
+
+        let states = await stateById(queue)
+        guard case .failed = states["a1"] else { Issue.record("a1이 실패로 남지 않음"); return }
+        #expect(recorded(states["a2"]) != nil, "\(String(describing: states["a2"]))")
+        #expect(await server.photos[data.sha256] != nil)
+        #expect(await queue.summary.duplicatesSkipped == 0)
+    }
+
+    @Test("바이트가 같은 앞 사진이 기록된 뒤에는 뒤 사진을 중복으로 건너뛴다")
+    func sameBytesAfterRecordIsSkipped() async throws {
+        let data = jpeg(1)
+        let library = MockPhotoLibrary([photo("a1", data), photo("a2", data)]), server = FakeUploadServer()
+        let queue = try await queue(library, server)
+        try await queue.add([asset("a1"), asset("a2")])
+
+        try await queue.run(known: KnownOriginals())
+
+        let states = await stateById(queue)
+        #expect(recorded(states["a1"]) != nil)
+        #expect(states["a2"] == .skipped(.duplicate(sha256: data.sha256, unreadCompanions: [])))
+        #expect(await server.uploadRequests == [data.sha256])
     }
 
     // MARK: 끊고 다시 열기

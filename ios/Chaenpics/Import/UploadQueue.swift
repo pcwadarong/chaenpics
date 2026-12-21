@@ -128,6 +128,8 @@ actor UploadQueue {
 
     /// 남은 사진을 차례로 올린다. 한 장이 실패해도 다음 장으로 넘어간다.
     /// `known`은 서버에 이미 있는 사진(휴지통은 빼고)이다. 같은 사진 앱 id나 같은 원본 해시면 꺼내지 않는다.
+    /// 실행 중에는 `POST /photos`까지 성공한 사진만 `known`에 더한다. 꺼내기만 한 사진을 더하면, 그 사진이 실패했을 때
+    /// 같은 바이트의 다른 사진이나 다시 시도한 그 사진이 서버에 없는데도 건너뛴 것으로 끝난다.
     /// 사진 앱에 접근할 수 없거나 취소되면 그 자리에서 멈추고, 그 사진은 다음에 이어서 한다.
     /// 이미 도는 중이면 바로 돌아온다. 도는 쪽이 새로 넣은 사진과 다시 시도로 돌린 사진까지 올린다.
     func run(known: KnownOriginals) async throws {
@@ -141,19 +143,21 @@ actor UploadQueue {
             try Task.checkCancellation()
             switch item.state {
             case .waiting:
-                try await prepare(item, reader: reader, known: &known)
+                try await prepare(item, reader: reader, known: known)
             case let .prepared(prepared):
-                try await send(item, prepared)
+                try await send(item, prepared, known: &known)
             default:
                 break
             }
         }
     }
 
-    private func prepare(_ item: UploadItem, reader: LibraryReader, known: inout KnownOriginals) async throws {
+    private func prepare(_ item: UploadItem, reader: LibraryReader, known: KnownOriginals) async throws {
         let read: ReadAsset
+        // `LibraryReader`는 읽은 사진을 `known`에 더한다. 서버에 기록되기 전이라 사본에 더하게 하고 버린다.
+        var readerKnown = known
         do {
-            switch try await reader.read(item.asset, known: &known) {
+            switch try await reader.read(item.asset, known: &readerKnown) {
             case .alreadyImported:
                 return try update(item.id, to: .skipped(.alreadyImported))
             case let .duplicate(duplicate):
@@ -180,10 +184,12 @@ actor UploadQueue {
         do {
             let thumbnails = try await Thumbnails.make(for: read)
             guard let small = thumbnails[.small], let large = thumbnails[.large] else { throw ThumbnailError.notWritten }
+            let video = Self.liveVideo(in: read)
             let prepared = PreparedUpload(
                 folder: read.folder.lastPathComponent, original: read.original.url.lastPathComponent,
                 thumbSmall: small.lastPathComponent, thumbLarge: large.lastPathComponent,
-                photo: Self.newPhoto(read), leftOut: read.files.dropFirst().map(\.role)
+                photo: Self.newPhoto(read), leftOut: read.files.dropFirst().filter { $0 != video }.map(\.role),
+                liveVideo: video?.url.lastPathComponent
             )
             try update(item.id, to: .prepared(prepared))
         } catch {
@@ -196,55 +202,82 @@ actor UploadQueue {
         }
     }
 
-    private func send(_ item: UploadItem, _ prepared: PreparedUpload) async throws {
+    private func send(_ item: UploadItem, _ prepared: PreparedUpload, known: inout KnownOriginals) async throws {
         let folder = filesURL.appending(path: prepared.folder, directoryHint: .isDirectory)
-        let files = [prepared.original, prepared.thumbSmall, prepared.thumbLarge].map { folder.appending(path: $0) }
+        let files = ([prepared.original, prepared.thumbSmall, prepared.thumbLarge] + (prepared.liveVideo.map { [$0] } ?? []))
+            .map { folder.appending(path: $0) }
         // 꺼낸 파일이 없어졌으면 사진 앱에서 다시 꺼낸다.
         guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else {
             try? FileManager.default.removeItem(at: folder)
             return try update(item.id, to: .waiting)
         }
         do {
-            let recorded = try await upload(prepared, original: files[0], thumbSmall: files[1], thumbLarge: files[2])
+            let recorded = try await upload(prepared, in: folder)
             try update(item.id, to: .recorded(recorded))
+            known.insert(assetId: item.id, hash: recorded.sha256)
             try? FileManager.default.removeItem(at: folder)
         } catch is CancellationError {
             throw CancellationError()
+        } catch APIError.server(status: 409, code: "live_video_not_recorded") {
+            try? FileManager.default.removeItem(at: folder)
+            try update(item.id, to: .notUploadable(.recordedWithoutLiveVideo))
         } catch {
             try update(item.id, to: .failed(Self.failure(error), prepared: prepared))
         }
     }
 
-    /// api/README "업로드"의 순서. 서명된 주소가 만료돼 403이면 주소를 다시 받아 남은 파일만 올린다(두 번까지).
-    private func upload(_ prepared: PreparedUpload, original: URL, thumbSmall: URL, thumbLarge: URL) async throws -> RecordedUpload {
+    /// api/README "업로드"의 순서. 다시 요청하는 경우는 둘이고, 합쳐 두 번까지다.
+    /// - 서명된 주소가 만료돼 403이면 주소를 다시 받아 남은 파일만 올린다.
+    /// - `POST /photos`가 409 `upload_incomplete`면(기록 중에 같은 영상이 비워짐) `POST /uploads`부터 다시 해 없는 파일을 올린다.
+    private func upload(_ prepared: PreparedUpload, in folder: URL) async throws -> RecordedUpload {
         let photo = prepared.photo
+        let file = { (name: String) in folder.appending(path: name) }
         var wasDuplicate = false
-        attempts: for attempt in 0..<3 {
-            switch try await server.requestUploads(sha256: photo.sha256, fileName: photo.fileName) {
+        for attempt in 0..<3 {
+            let isLast = attempt == 2
+            let answer = try await server.requestUploads(
+                sha256: photo.sha256, fileName: photo.fileName, liveVideoSha256: photo.liveVideo?.sha256
+            )
+            switch answer {
             case .exists:
-                // 파일은 건너뛰되, R2의 원본이 폰의 것과 같은지는 아래 `POST /photos`가 확인한다.
+                // 파일은 건너뛰되, R2의 원본(과 영상)이 폰의 것과 같은지는 아래 `POST /photos`가 확인한다.
                 wasDuplicate = true
-                break attempts
-            case let .upload(signedOriginal, signedSmall, signedLarge):
-                for (signed, file) in [(signedSmall, thumbSmall), (signedLarge, thumbLarge), (signedOriginal, original)] {
+            case let .upload(signedOriginal, signedSmall, signedLarge, signedVideo):
+                // 서버가 영상 주소를 줬는데 영상 파일이 없으면 보낼 수 없다. 원본은 마지막에 올린다.
+                let video = prepared.liveVideo.map(file)
+                var expired = false
+                puts: for (signed, url) in [
+                    (signedSmall, file(prepared.thumbSmall)), (signedLarge, file(prepared.thumbLarge)),
+                    (signedVideo, video), (signedOriginal, file(prepared.original)),
+                ] {
                     guard let signed else { continue }
+                    guard let url else { throw APIError.invalidResponse(status: 200) }
                     try Task.checkCancellation()
-                    let status = try await server.put(signed, file: file)
+                    let status = try await server.put(signed, file: url)
                     // 412는 같은 키가 이미 있다는 뜻이라 성공이다. 키가 내용 해시라 덮어쓰지 않는다.
                     if (200..<300).contains(status) || status == 412 { continue }
-                    if status == 403, attempt < 2 { continue attempts }
+                    if status == 403, !isLast {
+                        expired = true
+                        break puts
+                    }
                     throw PutRejected(status: status)
                 }
-                break attempts
+                if expired { continue }
             }
+            let recorded: RecordedPhoto
+            do {
+                recorded = try await server.record(photo, in: try await inboxFolderId())
+            } catch APIError.server(status: 409, code: "upload_incomplete") where !isLast {
+                continue
+            }
+            guard recorded.sha256 == photo.sha256 else { throw APIError.invalidResponse(status: 200) }
+            return RecordedUpload(
+                photoId: recorded.id, sha256: photo.sha256, wasDuplicate: wasDuplicate,
+                inTrash: recorded.deletedAt != nil, leftOut: prepared.leftOut
+            )
         }
-        let inbox = try await inboxFolderId()
-        let recorded = try await server.record(photo, in: inbox)
-        guard recorded.sha256 == photo.sha256 else { throw APIError.invalidResponse(status: 200) }
-        return RecordedUpload(
-            photoId: recorded.id, sha256: photo.sha256, wasDuplicate: wasDuplicate,
-            inTrash: recorded.deletedAt != nil, leftOut: prepared.leftOut
-        )
+        // 마지막 차례는 `continue`하지 않고 던져서 여기 오지 않는다.
+        throw APIError.invalidResponse(status: 0)
     }
 
     private func inboxFolderId() async throws -> Folder.ID {
@@ -261,7 +294,8 @@ actor UploadQueue {
         case let error as PutRejected where error.status == 400: .fileChanged
         case let error as PutRejected: .rejected(status: error.status, code: "r2")
         case APIError.unreachable: .unreachable
-        case APIError.server(status: 409, code: "original_mismatch"): .fileChanged
+        case APIError.server(status: 409, code: "original_mismatch"), APIError.server(status: 409, code: "live_video_mismatch"): .fileChanged
+        case APIError.server(status: 409, code: "live_video_purging"): .purging
         case let APIError.server(status, code): .rejected(status: status, code: code)
         case let APIError.invalidResponse(status): .rejected(status: status, code: "invalid_response")
         case PhotoRepositoryError.photoPurging: .purging
@@ -272,24 +306,34 @@ actor UploadQueue {
 
     // MARK: 사진 정보
 
-    /// 꺼낸 원본과 사진 앱의 정보로 `POST /photos`의 값을 만든다. 라이브 포토는 사진 쪽만 올린다.
+    /// 꺼낸 원본과 사진 앱의 정보로 `POST /photos`의 값을 만든다.
+    /// 라이브 포토는 짧은 영상이 있을 때만 `live`로 기록한다. 서버는 영상 없는 `live`를 받지 않고,
+    /// 사진 앱에 영상 파일이 없으면 폰에서 지워도 잃을 영상이 없어 사진으로 기록한다.
     static func newPhoto(_ read: ReadAsset, timeZone: TimeZone = .current, now: Date = .now) -> NewPhoto {
         let asset = read.asset
         let original = read.original
         let takenAt = asset.takenAt ?? now
         let type = UTType(original.uti)
         let isVideo = type?.conforms(to: .movie) == true
+        let video = liveVideo(in: read)
         return NewPhoto(
             sha256: original.sha256, md5: original.md5,
             fileName: fileName(original.fileName, type: type),
             mime: type?.preferredMIMEType ?? "application/octet-stream",
             bytes: original.bytes, width: asset.width, height: asset.height,
             durationMs: isVideo ? asset.duration.map { Int($0 / .milliseconds(1)) } : nil,
-            kind: asset.kind,
+            kind: video != nil ? .live : asset.kind == .live ? .photo : asset.kind,
             takenAtOriginal: Date(timeIntervalSince1970: takenAt.timeIntervalSince1970.rounded(.down)),
             tzOffset: (isVideo ? nil : exifOffset(Thumbnails.picture(in: read).url)) ?? timeZone.secondsFromGMT(for: takenAt) / 60,
-            lat: asset.location?.lat, lng: asset.location?.lng, sourceAssetId: asset.id
+            lat: asset.location?.lat, lng: asset.location?.lng, sourceAssetId: asset.id,
+            liveVideo: video.map { NewPhoto.StoredFile(sha256: $0.sha256, bytes: $0.bytes, md5: $0.md5) }
         )
+    }
+
+    /// 라이브 포토의 짧은 영상. 원본이 사진일 때만 쓴다.
+    static func liveVideo(in read: ReadAsset) -> ReadFile? {
+        guard UTType(read.original.uti)?.conforms(to: .image) == true else { return nil }
+        return read.files.first { $0.role == .pairedVideo }
     }
 
     /// 서버는 확장자로 저장 키를 정한다. 사진 앱의 이름에 확장자가 없으면 형식에서 붙인다.

@@ -31,11 +31,13 @@ struct UploadLocalServerTests {
         let client = APIClient(baseURL: base, login: AnyLogin())
         let server = HTTPUploadServer(client: client)
         let stills = (0..<3).map { _ in randomJPEG() }
+        // 영상은 서버가 열어 보지 않는다. 키가 내용 해시라 돌릴 때마다 다르게 만든다.
+        let motion = Data("motion-\(UUID())".utf8)
         let live = MockPhotoLibrary.Item(
             asset: LibraryAsset(id: "local-live-\(UUID())", kind: .live, takenAt: .now, width: 64, height: 48, duration: nil),
             files: [
                 (LibraryResource(role: .original, fileName: "IMG_L.JPG", uti: "public.jpeg"), stills[2]),
-                (LibraryResource(role: .pairedVideo, fileName: "IMG_L.MOV", uti: "com.apple.quicktime-movie"), Data("motion".utf8)),
+                (LibraryResource(role: .pairedVideo, fileName: "IMG_L.MOV", uti: "com.apple.quicktime-movie"), motion),
             ]
         )
         let items = stills.prefix(2).enumerated().map { index, data in
@@ -87,8 +89,11 @@ struct UploadLocalServerTests {
         let states = await second.items.map(\.state)
         let liveState = states[2]
         guard case let .recorded(recorded) = liveState else { Issue.record("라이브 포토가 기록되지 않음"); return }
-        #expect(recorded.leftOut == [.pairedVideo])
-        #expect(!recorded.isFullyBackedUp)
+        #expect(recorded.leftOut.isEmpty)
+        #expect(recorded.isFullyBackedUp)
+        let video = directory.appending(path: "download-live-video")
+        try await client.download("/photos/\(recorded.photoId)/live_video", to: video)
+        #expect(try Data(contentsOf: video) == motion, "R2의 영상이 사진 앱의 영상과 같다")
         try? FileManager.default.removeItem(at: directory)
     }
 
