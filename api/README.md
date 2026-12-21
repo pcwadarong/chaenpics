@@ -52,6 +52,8 @@ node seed/run.ts --persist-to <폴더>
 | `GET /memos` | 사진 메모와 하루 메모 전체. 나눠 준다 |
 | `GET /links` | 사진에 붙은 링크 전체. 나눠 준다 |
 | `GET /similar-groups`, `/similar-members` | 비슷한 사진 묶음과 구성원. 푼 묶음도 있다. 나눠 준다 |
+| `GET /faces` | 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 나눠 준다 |
+| `GET /people/hidden` | 인물 탭에서 숨긴 사람과 얼굴. 나눠 준다 |
 | `PATCH /photos` | `{photos: [{id, set}], confirmed_count}`. 사진마다 다른 값을 줄 수 있다 |
 | `POST /photos/trash` | `{photo_ids, confirmed_count}` |
 | `POST /photos/restore` | `{photo_ids, confirmed_count}` |
@@ -64,7 +66,12 @@ node seed/run.ts --persist-to <폴더>
 | `POST /links/:id/remove` | `{}`. 링크를 없앤다 |
 | `POST /tags` | `{kind, name}`. 새 태그는 `temporary`다. `kind`는 `topic`, `occasion`, `mood` 중 하나다 |
 | `PATCH /photo-tags` | `{photo_ids, add_tag_ids, remove_tag_ids, confirmed_count}`. 고른 사진 모두에 같은 태그를 붙이고 뗀다 |
-| `POST /changes/:id/undo` | `{confirmed_count}`. `POST /tags`를 뺀 위의 변경을 `change_id`로 되돌린다. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
+| `POST /people` | `{kind: "pet", name}`. 반려동물을 더한다. 사람은 얼굴에 이름을 붙여 만든다 |
+| `PATCH /people/:id` | `{name}`. 사람이나 반려동물의 이름만 바꾼다 |
+| `POST /people/hidden` | `{kind, target_ids, hidden}`. 인물 탭에서 숨기거나 다시 보이게 한다 |
+| `POST /faces/name` | `{change_id, face_ids, name 또는 tag_id, confirmed_count}`. 이름 없는 얼굴에 이름을 붙인다 |
+| `POST /people/:id/merge` | `{change_id, into, confirmed_count}`. 두 사람을 합친다 |
+| `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /tags`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`은 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
 | `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다 |
 | `POST /photos` | 업로드가 끝난 사진을 기록한다 |
 
@@ -94,7 +101,7 @@ node seed/run.ts --persist-to <폴더>
 
 앱은 변경을 보내기 전에 UUID를 하나 만들어 `change_id`로 넣고, 응답을 받을 때까지 요청 본문과 함께 저장해 둔다. 응답을 못 받으면 **같은 `change_id`와 같은 내용으로 다시 보낸다.** 서버가 이미 저장했으면 다시 바꾸지 않고, 저장하지 못했으면 이번에 바꾼다.
 
-`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다.
+`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`, `POST /faces/name`, `POST /people/:id/merge`다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다. 인물의 두 요청은 보내지 않으면 400 `invalid_body`다.
 
 이미 끝난 요청이면 처음과 같은 `change_id`, `changed_count`에 두 값을 더해 200으로 답한다.
 
@@ -125,7 +132,8 @@ node seed/run.ts --persist-to <폴더>
 | --- | --- |
 | `POST /changes/:id/undo` | 그대로 다시 보낸다. 409 `already_undone`이면 이미 되돌려졌으니 성공으로 보고 전체를 다시 받는다. 두 번 되돌려지지 않는다 |
 | `POST /photos`, `POST /uploads` | 그대로 다시 보낸다. 같은 파일이면 있는 사진을 준다 |
-| `POST /folders`, `POST /tags` | 그대로 다시 보낸다. 409 `folder_name_taken`, `tag_name_taken`이면 그 이름이 이미 있는 것이니 목록에서 찾는다 |
+| `POST /folders`, `POST /tags`, `POST /people` | 그대로 다시 보낸다. 409 `folder_name_taken`, `tag_name_taken`이면 그 이름이 이미 있는 것이니 목록에서 찾는다 |
+| `PATCH /people/:id`, `POST /people/hidden` | 그대로 다시 보낸다. 이미 그 상태면 바꾸지 않고 지금 값을 준다 |
 | `POST /photos/purge` | 다시 보내기 전에 `GET /photos/trash`를 읽는다. 남은 사진은 아래 "휴지통 비우기"대로 한다 |
 
 ### 메모, 링크, 태그 바꾸기
@@ -162,12 +170,101 @@ node seed/run.ts --persist-to <폴더>
 
 에러는 `{"error": "photo_not_found", "photo_ids": [...]}`처럼 온다. 앱은 `error`로 구분한다.
 
+## 인물
+
+사람과 반려동물은 `kind`가 `person`, `pet`인 태그다. 사진에 붙은 것은 다른 태그처럼 `/photo-tags`에 있고, 얼굴은 `/faces`, 인물 탭에서 숨긴 것은 `/people/hidden`에 있다.
+
+```json
+{ "id": "face-a-1", "photo_id": "photo-28", "tag_id": null, "bbox": { "x": 0.3, "y": 0.2, "width": 0.2, "height": 0.2 }, "embedding": [0.9, 0.1, 0] }
+{ "kind": "hidden_face", "target_id": "face-a-1", "dismissed_at": "2026-12-21T00:00:00Z" }
+```
+
+`embedding`은 DB에 JSON 배열 글자로 저장된 것을 풀어서 준다. 얼굴을 찾아 벡터를 만드는 #17에서 저장 형식을 정한다. 지금은 JSON이 아닌 값이 있으면 목록 전체가 500이다.
+
+### 이름
+
+사람끼리, 반려동물끼리는 같은 이름을 하나만 쓴다. 사람과 반려동물, 다른 태그와는 겹쳐도 된다. 이름은 폴더 이름처럼 맞춰서 저장하고, 비었거나 길면 `tag_name_empty`, `tag_name_too_long`이다.
+
+새 이름을 쓰는 요청(`POST /people`, `PATCH /people/:id`, 새 이름의 `POST /faces/name`)이 같은 종류의 다른 사람이 쓰는 이름이면 아무것도 바꾸지 않고 409 `tag_name_taken`과 그 사람을 `tag`로 준다. 앱은 그 사람의 얼굴과 장 수를 보여주고 같은 사람인지 묻는다.
+
+| 사용자가 고른 것 | 앱이 보낼 요청 |
+| --- | --- |
+| 같은 사람, 얼굴에 이름을 붙이던 중 | `POST /faces/name`에 `name` 대신 `tag_id` |
+| 같은 사람, 이름을 바꾸던 중 | `POST /people/:id/merge`의 `into`에 그 사람 |
+| 같은 반려동물, 반려동물을 더하던 중 | 보내지 않는다. 더할 것이 없다 |
+| 다른 사람 | "이나무(2)"처럼 번호를 붙인 이름을 채워 주고, 사용자가 고친 이름으로 다시 보낸다 |
+
+번호는 서버가 정하지 않는다. 앱이 이미 받아 둔 태그 목록으로 (2)가 있으면 (3)을 고르고, 그 이름도 그사이에 생겼으면 409를 또 받아 다시 묻는다.
+
+### 얼굴에 이름 붙이기
+
+`POST /faces/name`은 이름 없는 얼굴에 새 이름(`name`)이나 이미 있는 사람(`tag_id`)을 붙이고, 그 얼굴이 나온 사진 모두에 그 사람을 붙인다. 휴지통에 있는 사진도 붙인다. 새 이름의 사람은 임시가 아니다(`fixed`). 반려동물은 얼굴로 붙이지 않는다.
+
+```json
+{ "change_id": "…", "face_ids": ["face-a-1", "face-a-2"], "name": "이나무", "confirmed_count": 2 }
+```
+
+`confirmed_count`는 얼굴이 나온 사진의 장 수이고 한 장이어도 보낸다. 응답은 이렇다.
+
+```json
+{
+  "change_id": "…", "changed_count": 1,
+  "tag": { "id": "…", "kind": "person", "name": "이나무", "status": "fixed" },
+  "face_ids": ["face-a-1", "face-a-2"],
+  "photo_ids": ["photo-29"],
+  "merged": null, "merged_was_hidden": false,
+  "photo_tags": ["…"]
+}
+```
+
+`photo_ids`는 태그가 새로 붙은 사진이다. 이미 그 사람이 붙어 있던 사진은 빠지고, 되돌려도 그 태그는 남는다. 되돌릴 때 확인할 장 수는 `changed_count`다. 모든 사진에 이미 붙어 있어 `changed_count`가 0이어도 얼굴은 바뀌었으므로 `change_id`가 있고 되돌릴 수 있다. `photo_tags`는 얼굴이 나온 사진 모두에 붙은 태그다.
+
+되돌리면 얼굴은 다시 이름이 없어지고 붙인 태그가 떨어진다. 이때 만든 이름은 그 뒤에 다른 사진이나 얼굴에 쓰지 않았으면 함께 없어진다.
+
+### 합치기
+
+`POST /people/:id/merge`는 종류가 같은 두 사람을 합친다. `:id`의 사진과 얼굴은 모두 `into`의 것이 되고 `:id`는 없어진다. 휴지통에 있는 사진도 옮긴다. `confirmed_count`는 `:id`가 붙은 사진의 장 수이고, 0장이어도 0을 보낸다. 응답은 이름 붙이기와 같은 모양이고 `merged`에 없어진 사람, `merged_was_hidden`에 그 사람을 숨겼었는지가 온다.
+
+되돌리면 없어진 사람이 같은 id와 이름으로 돌아오고, 얼굴과 사진도 합치기 전으로 돌아간다. 두 사람이 함께 나온 사진에는 둘 다 다시 붙는다. 숨겼던 사람이면 다시 숨는다. 없어졌다 돌아온 사람은 `/tags`의 맨 뒤에 온다.
+
+### 되돌리지 않는 때
+
+이름 붙이기와 합치기는 `POST /changes/:id/undo`로 되돌린다. 사진의 되돌리기 규칙에 더해 이 둘을 본다.
+
+| 거절 | 언제 |
+| --- | --- |
+| 409 `changed_later`, `photo_ids` | 그 뒤에 얼굴이 다른 사람에게 갔다(그 얼굴의 사진). 되돌리면 그 사람의 얼굴을 가져온다 |
+| 409 `tag_name_taken`, `tag` | 되살릴 사람의 이름을 그 뒤에 같은 종류의 다른 사람이 쓴다 |
+
+확인하는 순서는 `already_undone`, `changed_later`, `photo_purging`, `confirmation_required`, `tag_name_taken`이다. 사진째 완전히 지운 얼굴은 돌려놓을 것이 없어서 보지 않는다. 그 사진은 사진의 기록이 `changed_later`로 알린다.
+
+### 그 밖의 거절
+
+| 거절 | 언제 |
+| --- | --- |
+| 409 `faces_changed`, `face_ids` | 이름을 붙이거나 숨길 얼굴이 없어졌거나 이미 이름이 붙었다 |
+| 404 `tag_not_found`, `tag_ids` | 사람이나 반려동물이 아니거나 없다 |
+| 400 `invalid_body` | 반려동물에 얼굴을 붙이거나, 자기 자신이나 종류가 다른 사람과 합친다 |
+| 409 `confirmation_required`, `target_count` | 장 수가 없거나 다르다 |
+
+### 이름 바꾸기와 숨기기
+
+`PATCH /people/:id`는 이름만 바꾸고 바꾼 사람을 준다. 같은 이름이면 그대로 준다. `POST /people/hidden`은 사람(`hidden_person`, 사람이나 반려동물의 태그 id)이나 이름 없는 얼굴(`hidden_face`, 얼굴 id)을 숨기거나(`hidden: true`) 다시 보이게 한다. 사진과 태그는 그대로다. 이미 그 상태인 것은 건너뛰어서 숨긴 시각이 바뀌지 않는다. 응답은 요청한 것 중 지금 숨겨진 것이다(`{"dismissed_suggestions": [...]}`). 하나라도 아닌 id가 섞이면 아무것도 바꾸지 않는다.
+
+둘 다 `change_id`가 없고 `/changes/:id/undo`로 되돌리지 않는다. 앱이 반대로 한 번 더 보낸다.
+
+### 기록
+
+사진에 붙은 태그는 다른 변경처럼 `photo_changes`에, 사람과 얼굴과 숨긴 기록은 `person_changes`에 같은 `change_id`로 남는다. 둘은 한 트랜잭션에서 쓰고, `person_changes`를 남기지 못하면 사진도 바뀌지 않는다. 이름 바꾸기와 숨기기도 `revision`이 바뀌도록 한 줄씩 남는다.
+
+사진을 완전히 지우면 그 사진의 얼굴과, 그 얼굴을 숨긴 기록도 지운다.
+
 ## 나눠 받기
 
 앱이 폰에 캐시하는 목록은 모두 같은 모양이고 한 번에 1,000개씩 준다. 사진에 붙은 태그만 5,000개씩이다. 휴지통 말고는 순서를 약속하지 않는다.
 
 ```json
-{ "items": ["..."], "next_cursor": "12.0.3-1000-photos", "revision": "12.0.3" }
+{ "items": ["..."], "next_cursor": "12.0.3.0.0-1000-photos", "revision": "12.0.3.0.0" }
 ```
 
 `next_cursor`가 `null`이 될 때까지 `?cursor=`에 그대로 넣어 다시 요청한다. 값의 모양은 바뀔 수 있으니 앱이 만들거나 저장해 두지 않는다.
@@ -175,16 +272,16 @@ node seed/run.ts --persist-to <폴더>
 | 받는 중에 일어난 일 | 결과 |
 | --- | --- |
 | 새 사진, 새 폴더, 새 태그가 생김 | 맨 뒤에 붙어서 이번에 같이 받는다. 마지막 장을 받은 뒤면 다음 번에 받는다 |
-| 사진 수정, 휴지통, 복구, 메모와 링크와 태그 바꾸기, 되돌리기, 완전히 지우기 | 409 `list_changed`. 받은 것을 버리고 `cursor` 없이 처음부터 다시 받는다 |
+| 사진 수정, 휴지통, 복구, 메모와 링크와 태그 바꾸기, 인물 탭의 변경, 되돌리기, 완전히 지우기 | 409 `list_changed`. 받은 것을 버리고 `cursor` 없이 처음부터 다시 받는다 |
 | 모양이 틀리거나 다른 목록(다른 폴더 포함)의 `cursor`를 보냄 | 400 `invalid_cursor` |
 
 409를 주는 이유는 D1에서 여러 요청이 같은 시점을 볼 수 없어서다. 그냥 이어 주면 이미 지나간 곳의 사진이 복구됐을 때 그 사진이 조용히 빠진다.
 
 ### 목록끼리 시점 맞추기
 
-`revision`은 사진을 수정하거나, 휴지통에 넣거나, 복구하거나, 메모, 링크, 사진에 붙은 태그를 바꾸거나, 되돌리거나, 완전히 지우면 달라진다. 전체를 받을 때 앱은 처음 받은 `revision`과 나머지 모든 응답의 값을 비교하고, 하나라도 다르면 캐시를 바꾸지 않고 처음부터 다시 받는다. 비교하지 않으면 `/photos`를 받은 뒤 복구한 사진이 `/photos/trash`에도 없어서 캐시에서 빠진다.
+`revision`은 사진을 수정하거나, 휴지통에 넣거나, 복구하거나, 메모, 링크, 사진에 붙은 태그를 바꾸거나, 인물 탭에서 이름을 붙이거나 합치거나 이름을 바꾸거나 숨기거나, 되돌리거나, 완전히 지우면 달라진다. 전체를 받을 때 앱은 처음 받은 `revision`과 나머지 모든 응답의 값을 비교하고, 하나라도 다르면 캐시를 바꾸지 않고 처음부터 다시 받는다. 비교하지 않으면 `/photos`를 받은 뒤 복구한 사진이 `/photos/trash`에도 없어서 캐시에서 빠진다.
 
-새 사진, 새 폴더, 새 태그는 `revision`을 바꾸지 않는다. 이미 준 것은 그대로인데, 바꾸면 업로드하는 동안 전체를 끝까지 받을 수 없다. 그래서 `revision`이 같아도 새 사진이 없다는 뜻은 아니다.
+새 사진, 새 폴더, 새 태그, 새 반려동물은 `revision`을 바꾸지 않는다. 이미 준 것은 그대로인데, 바꾸면 업로드하는 동안 전체를 끝까지 받을 수 없다. 그래서 `revision`이 같아도 새 사진이 없다는 뜻은 아니다.
 
 지운 하루 메모의 글을 변경 기록에서 없애는 것도 `revision`을 바꾸지 않는다. 이미 목록에 없는 메모라 받아 둔 값이 달라지지 않는다.
 
@@ -195,13 +292,13 @@ node seed/run.ts --persist-to <폴더>
 
 앱이 지킬 것은 이렇다.
 
-- **가리키는 목록을 먼저 받는다.** 사진에 붙은 태그, 메모, 링크, 묶음의 구성원을 받고, 묶음과 태그, `/photos`, `/photos/trash`를 받은 뒤 `/folders`를 마지막에 받는다. 구성원은 묶음을 가리키므로 묶음보다 먼저다. 받는 사이에 새 사진이 들어와도 가리키는 사진과 폴더가 대부분 같이 온다.
+- **가리키는 목록을 먼저 받는다.** 사진에 붙은 태그, 메모, 링크, 묶음의 구성원, 숨긴 인물, 얼굴을 받고, 묶음과 태그, `/photos`, `/photos/trash`를 받은 뒤 `/folders`를 마지막에 받는다. 구성원은 묶음을 가리키므로 묶음보다 먼저다. 받는 사이에 새 사진이 들어와도 가리키는 사진과 폴더가 대부분 같이 온다.
 - **새 사진의 태그, 메모, 링크는 다음 받기에서 맞을 수 있다.** `/photo-tags`를 받은 뒤에 들어온 사진은 `/photos`에만 있고, 그 사진에 태그를 붙이면 `revision`이 달라져 처음부터 다시 받는다. 마지막 응답을 받은 뒤에 붙인 것은 다음에 전체를 받을 때 온다.
 - **그래도 모르는 사진을 가리키는 태그나 메모가 있으면 지우지 않고 화면에서만 뺀다.** 다음에 전체를 받으면 사진이 와서 이어진다. 모르는 폴더에 든 사진이나 모르는 대표 사진도 같다.
 - **자기 변경과 전체 받기를 겹치지 않게 한다.** 받는 동안의 수정, 이동, 휴지통은 받기가 끝난 뒤 보내거나, 보내고 나서 받는다. 장마다 한 번씩 수정이 끼면 409만 이어져 끝나지 않는다.
 - **다시 받는 횟수를 제한한다.** 몇 번 안에 끝나지 않으면 전에 받은 캐시를 그대로 두고 나중에 다시 한다.
 
-태그의 이름과 상태를 바꾸고 지우거나, 폴더의 이름과 위치를 바꾸고 지우는 라우트는 아직 없다. 만들 때 그 변경도 `src/page.ts`의 `REVISION`에 드러나게 해야 한다.
+사람과 반려동물이 아닌 태그의 이름과 상태를 바꾸고 지우거나, 폴더의 이름과 위치를 바꾸고 지우는 라우트는 아직 없다. 만들 때 그 변경도 `src/page.ts`의 `REVISION`에 드러나게 해야 한다. 인물 탭의 변경은 `person_changes`로 드러난다.
 
 앱이 받는 도중에는 DB를 내보냈다가 다시 넣거나 테이블을 새로 만들지 않는다. 이어 받는 기준인 rowid가 바뀌어 일부가 빠질 수 있다.
 
@@ -306,7 +403,7 @@ R2의 파일을 지우는 코드는 `src/jobs/purgeTrash.ts` 하나다. 정기 �
 → 다시 확인하며 지우기 시작 기록(purge_erasing_at)
 → 원본 → 원본이 없는지 확인
 → 썸네일 → 썸네일이 없는지 확인
-→ 사진 정보, 변경 기록의 메모 글, purge_log (한 트랜잭션)
+→ 사진 정보, 얼굴과 그 얼굴을 숨긴 기록, 변경 기록의 메모 글, purge_log (한 트랜잭션)
 ```
 
 | 멈추거나 실패한 때 | 사진의 상태 | 다음 실행 |
