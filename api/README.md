@@ -54,6 +54,7 @@ node seed/run.ts --persist-to <폴더>
 | `GET /similar-groups`, `/similar-members` | 비슷한 사진 묶음과 구성원. 푼 묶음도 있다. 나눠 준다 |
 | `GET /faces` | 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 나눠 준다 |
 | `GET /people/hidden` | 인물 탭에서 숨긴 사람과 얼굴. 나눠 준다 |
+| `GET /cleanup/dismissed` | 정리 화면에서 다시 추천 안 하기로 한 것. 휴지통 사진의 것도 준다. 나눠 준다 |
 | `PATCH /photos` | `{photos: [{id, set}], confirmed_count}`. 사진마다 다른 값을 줄 수 있다 |
 | `POST /photos/trash` | `{photo_ids, confirmed_count}`. 비슷한 사진 묶음에서 지울 때는 `keep_photo_id`(남길 사진)를 더한다 |
 | `POST /photos/restore` | `{photo_ids, confirmed_count}` |
@@ -72,8 +73,10 @@ node seed/run.ts --persist-to <폴더>
 | `PATCH /people/:id` | `{name}`. 사람이나 반려동물의 이름만 바꾼다 |
 | `POST /people/hidden` | `{kind, target_ids, hidden}`. 인물 탭에서 숨기거나 다시 보이게 한다 |
 | `POST /faces/name` | `{change_id, face_ids, name 또는 tag_id, confirmed_count}`. 이름 없는 얼굴에 이름을 붙인다 |
+| `POST /cleanup/dismissed` | `{kind, target_id}`. 정리 화면에서 다시 추천 안 함으로 한다 |
+| `POST /cleanup/dismissed/remove` | `{kind, target_id}`. 다시 추천 안 함을 되돌린다 |
 | `POST /people/:id/merge` | `{change_id, into, confirmed_count}`. 두 사람을 합친다 |
-| `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /tags`, `POST /temporary-tags/keep`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`은 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
+| `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /tags`, `POST /temporary-tags/keep`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove`는 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
 | `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다 |
 | `POST /photos` | 업로드가 끝난 사진을 기록한다 |
 
@@ -148,7 +151,7 @@ node seed/run.ts --persist-to <폴더>
 | `POST /changes/:id/undo` | 그대로 다시 보낸다. 409 `already_undone`이면 이미 되돌려졌으니 성공으로 보고 전체를 다시 받는다. 두 번 되돌려지지 않는다 |
 | `POST /photos`, `POST /uploads` | 그대로 다시 보낸다. 같은 파일이면 있는 사진을 준다 |
 | `POST /folders`, `POST /tags`, `POST /people` | 그대로 다시 보낸다. 409 `folder_name_taken`, `tag_name_taken`이면 그 이름이 이미 있는 것이니 목록에서 찾는다 |
-| `PATCH /people/:id`, `POST /people/hidden`, `POST /temporary-tags/keep` | 그대로 다시 보낸다. 이미 그 상태면 바꾸지 않고 지금 값을 준다 |
+| `PATCH /people/:id`, `POST /people/hidden`, `POST /temporary-tags/keep`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove` | 그대로 다시 보낸다. 이미 그 상태면 바꾸지 않고 지금 값을 준다 |
 | `POST /photos/purge` | 다시 보내기 전에 `GET /photos/trash`를 읽는다. 남은 사진은 아래 "휴지통 비우기"대로 한다 |
 
 ### 메모, 링크, 태그 바꾸기
@@ -184,6 +187,26 @@ node seed/run.ts --persist-to <폴더>
 하루 메모에는 사진을 완전히 지우는 때가 없어서, 지운 지 30일이 넘으면 `src/jobs/eraseDayMemos.ts`가 그 메모의 모든 기록에서 글만 없앤다. 아래 "지운 하루 메모의 글 없애기"에 적었다.
 
 에러는 `{"error": "photo_not_found", "photo_ids": [...]}`처럼 온다. 앱은 `error`로 구분한다.
+
+## 정리 화면의 다시 추천 안 함
+
+정리 화면에서 "다시 추천 안 함"을 누른 것은 인물 탭에서 숨긴 것과 같은 `dismissed_suggestions` 표에 `kind`만 달리해 남는다. 분류마다 따로 남아서, 큰 동영상에서 뺀 영상도 블로그 대기에는 나온다.
+
+```json
+{ "kind": "large_video", "target_id": "photo-40", "dismissed_at": "2026-12-21T00:00:00Z" }
+{ "kind": "similar_group", "target_id": "group-1", "dismissed_at": "2026-12-21T00:00:00Z" }
+```
+
+| `kind` | `target_id` |
+| --- | --- |
+| `large_video`, `screenshot`, `blog_waiting` | 사진 id. 휴지통에 있는 사진도 된다 |
+| `similar_group` | 비슷한 사진 묶음 id |
+
+- 켜고 끄는 두 요청 모두 `{"dismissed_suggestion": 지금 줄 또는 null}`을 준다. 이미 그 상태면 아무것도 쓰지 않아 처음 시각이 그대로다.
+- 바뀌었을 때만 `revision`이 달라진다. 인물 탭의 숨기기와 같은 기록(`person_changes`)을 남기고, `POST /changes/:id/undo`로는 되돌리지 않는다. 앱은 반대 요청을 보낸다.
+- 없는 사진이면 404 `photo_not_found`, 없는 묶음이면 404 `similar_group_not_found`(`group_ids`)이고 아무것도 쓰지 않는다. 되돌릴 때도 같다.
+- `hidden_person`, `hidden_face`는 400 `invalid_body`다. 인물 탭의 것은 `/people/hidden`으로만 바꾼다.
+- 휴지통 비우기가 사진을 지우면 그 사진의 줄과, 사진이 하나도 남지 않아 없어진 묶음의 줄도 함께 없앤다. 그래도 목록은 가리키는 것이 없는 줄을 주지 않는다.
 
 ## 인물
 
@@ -352,7 +375,7 @@ node seed/run.ts --persist-to <폴더>
 
 ### 목록끼리 시점 맞추기
 
-`revision`은 사진을 수정하거나, 휴지통에 넣거나, 복구하거나, 메모, 링크, 사진에 붙은 태그를 바꾸거나, 인물 탭에서 이름을 붙이거나 합치거나 이름을 바꾸거나 숨기거나, 임시 태그를 남기거나 지우거나, 되돌리거나, 완전히 지우면 달라진다. 전체를 받을 때 앱은 처음 받은 `revision`과 나머지 모든 응답의 값을 비교하고, 하나라도 다르면 캐시를 바꾸지 않고 처음부터 다시 받는다. 비교하지 않으면 `/photos`를 받은 뒤 복구한 사진이 `/photos/trash`에도 없어서 캐시에서 빠진다.
+`revision`은 사진을 수정하거나, 휴지통에 넣거나, 복구하거나, 메모, 링크, 사진에 붙은 태그를 바꾸거나, 인물 탭에서 이름을 붙이거나 합치거나 이름을 바꾸거나 숨기거나, 임시 태그를 남기거나 지우거나, 정리 화면에서 다시 추천 안 함을 켜거나 끄거나, 되돌리거나, 완전히 지우면 달라진다. 전체를 받을 때 앱은 처음 받은 `revision`과 나머지 모든 응답의 값을 비교하고, 하나라도 다르면 캐시를 바꾸지 않고 처음부터 다시 받는다. 비교하지 않으면 `/photos`를 받은 뒤 복구한 사진이 `/photos/trash`에도 없어서 캐시에서 빠진다.
 
 새 사진, 새 폴더, 새 태그, 새 반려동물은 `revision`을 바꾸지 않는다. 이미 준 것은 그대로인데, 바꾸면 업로드하는 동안 전체를 끝까지 받을 수 없다. 그래서 `revision`이 같아도 새 사진이 없다는 뜻은 아니다.
 
