@@ -37,7 +37,8 @@ struct APIClient: Sendable {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.baseURL = baseURL
         self.login = login
-        self.session = URLSession(configuration: configuration)
+        // 리다이렉트 규칙을 세션에 두어 JSON 요청과 다운로드가 같은 길을 탄다. 요청마다 붙이면 빠뜨린 곳에서 로그인이 R2로 샌다.
+        self.session = URLSession(configuration: configuration, delegate: DropLoginOnRedirect.shared, delegateQueue: nil)
     }
 
     func send<Response: Decodable>(
@@ -80,7 +81,7 @@ struct APIClient: Sendable {
 
             let file: URL, response: URLResponse
             do {
-                (file, response) = try await session.download(for: request, delegate: DropLoginOnRedirect.shared)
+                (file, response) = try await session.download(for: request)
             } catch let error as URLError {
                 if error.code == .cancelled { throw CancellationError() }
                 throw APIError.unreachable(error.code)

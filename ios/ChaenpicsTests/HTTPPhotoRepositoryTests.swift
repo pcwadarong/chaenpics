@@ -423,6 +423,21 @@ struct HTTPPhotoFileTests {
         #expect(requests[1].value(forHTTPHeaderField: "Authorization") == nil)
     }
 
+    /// JSON 요청도 다른 곳으로 넘어가면 로그인 헤더를 빼고 따라간다. 다운로드와 같은 규칙이다.
+    @Test func jsonRedirectDropsLogin() async throws {
+        let host = FakeServer.start { request in
+            request.url!.host()!.hasPrefix("r2.")
+                ? .json(200, #"{"id":"folder-inbox"}"#)
+                : .redirect(to: Self.r2(request.url!.host()!, "inbox"))
+        }
+
+        #expect(try await makeRepository(host: host).inboxFolderId() == "folder-inbox")
+        let requests = FakeServer.requests(host)
+        #expect(requests.map(\.path) == ["/folders/inbox", "/bucket/inbox"])
+        #expect(requests[0].value(forHTTPHeaderField: "Authorization") == "Bearer test")
+        #expect(requests[1].value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
     /// 만료된 주소(403 XML)면 R2에 다시 가지 않고 서버 주소부터 다시 요청한다.
     @Test func expiredLinkAsksTheServerAgain() async throws {
         let expired = HitCount()
