@@ -72,7 +72,7 @@ struct UploadCenterTests {
         #expect(isRecorded(states["a2"]), "\(String(describing: states["a2"]))")
     }
 
-    @Test("앞에서 시작한 run도 뒤로 간 뒤에 꺼내지 못하면 실패로 남기지 않고 기다림으로 둬야 한다")
+    @Test("앞에서 시작한 run도 뒤로 간 뒤에 꺼내지 못하면 실패로 남기지 않고 기다림으로 두고, 뒤 사진은 올려야 한다")
     func movedToBackgroundDefers() async throws {
         let lifecycle = FakeLifecycle(.active)
         let center = try await center(lifecycle)
@@ -82,7 +82,9 @@ struct UploadCenterTests {
         lifecycle.state = .background
         await center.waitUntilIdle()
 
-        #expect(await states(center) == ["a1": .waiting, "a2": .waiting])
+        let states = await states(center)
+        #expect(states["a1"] == .waiting)
+        #expect(isRecorded(states["a2"]), "\(String(describing: states["a2"]))")
     }
 
     @Test("뒤에서 멈춘 run은 앱이 앞으로 오면 이어 가서 실패한 것만 남기고 뒤 사진을 올려야 한다")
@@ -112,5 +114,35 @@ struct UploadCenterTests {
         #expect(lifecycle.ended.count == 1, "만료 핸들러 안에서 끝내야 iOS가 앱을 죽이지 않는다")
         await center.waitUntilIdle()
         #expect(lifecycle.ended.count == 1, "run이 끝날 때 한 번 더 끝내지 않는다")
+    }
+
+    @Test("앞으로 온 뒤에 백그라운드 시간 만료가 늦게 와도 run을 다시 돌아 남은 사진을 올려야 한다")
+    func lateExpirationInForegroundRunsAgain() async throws {
+        let lifecycle = FakeLifecycle(.background)
+        let center = try await center(lifecycle)
+
+        center.resume()
+        // didBecomeActive가 먼저 처리되고 만료 핸들러가 뒤에 온다.
+        lifecycle.state = .active
+        center.resume()
+        lifecycle.expire()
+        await center.waitUntilIdle()
+
+        let states = await states(center)
+        #expect(states["a1"] == .failed(.libraryUnreadable, prepared: nil))
+        #expect(isRecorded(states["a2"]), "\(String(describing: states["a2"]))")
+    }
+
+    @Test("뒤에서 만료되면 다시 돌지 않고 사진을 그대로 남겨야 한다")
+    func expirationInBackgroundStops() async throws {
+        let lifecycle = FakeLifecycle(.background)
+        let center = try await center(lifecycle)
+
+        center.resume()
+        center.resume()
+        lifecycle.expire()
+        await center.waitUntilIdle()
+
+        #expect(await states(center) == ["a1": .waiting, "a2": .waiting])
     }
 }
