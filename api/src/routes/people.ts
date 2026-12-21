@@ -10,7 +10,7 @@ import { MAX_PHOTOS, normalizeName, nowUtc, parseBody, unique } from "../validat
 type Row = Record<string, string | number | null>;
 type Tag = { id: string; kind: string; name: string; status: string };
 
-/** 인물 탭에서 숨긴 것. 정리 화면에서 다시 추천 안 함을 누른 것(#8)은 다른 kind로 같은 표에 있다. */
+/** 인물 탭에서 숨긴 것. 정리 화면에서 다시 추천 안 함을 누른 것은 다른 kind로 같은 표에 있다(routes/cleanup.ts). */
 const HIDDEN_KINDS = ["hidden_person", "hidden_face"] as const;
 
 const ids = z.array(z.string()).min(1).max(MAX_PHOTOS).refine(unique, "같은 id가 두 번 들어 있다");
