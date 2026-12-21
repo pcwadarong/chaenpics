@@ -7,7 +7,9 @@ actor MockPhotoLibrary: PhotoLibrarySource {
         let files: [(resource: LibraryResource, data: Data)]
     }
 
-    private let items: [Item]
+    private var items: [Item]
+    /// 목록을 준 뒤에 더할 파일. 꺼내기 전에 사진 앱이 바뀐 것을 흉내 낸다.
+    private var addedAfterListing: [LibraryAsset.ID: [(resource: LibraryResource, data: Data)]] = [:]
     private var state: LibraryAccess
     /// 확인창에서 사용자가 누를 답.
     private let answer: LibraryAccess
@@ -31,6 +33,11 @@ actor MockPhotoLibrary: PhotoLibrarySource {
         unreadable.insert(Key(id: id, role: role))
     }
 
+    /// `resources(of:)`가 목록을 돌려준 바로 뒤에 이 파일을 더한다.
+    func add(_ file: (resource: LibraryResource, data: Data), afterListing id: LibraryAsset.ID) {
+        addedAfterListing[id, default: []].append(file)
+    }
+
     func access() -> LibraryAccess { state }
 
     func requestAccess() -> LibraryAccess {
@@ -49,17 +56,21 @@ actor MockPhotoLibrary: PhotoLibrarySource {
     }
 
     func resources(of id: LibraryAsset.ID) throws -> [LibraryResource] {
-        try item(id).files.map(\.resource)
+        let listed = try item(id).files.map(\.resource)
+        if let added = addedAfterListing.removeValue(forKey: id), let index = items.firstIndex(where: { $0.asset.id == id }) {
+            items[index] = Item(asset: items[index].asset, files: items[index].files + added)
+        }
+        return listed
     }
 
     func write(_ resource: LibraryResource, of id: LibraryAsset.ID, to url: URL) throws {
         writes.append((id, resource.role))
-        // `PhotoKitLibrary.write`처럼 역할과 원래 이름으로만 찾는다.
-        let matches = try item(id).files.filter { $0.resource.role == resource.role && $0.resource.fileName == resource.fileName }
-        guard matches.count <= 1 else { throw LibraryReadError.sameNamedResources(id) }
-        guard !unreadable.contains(Key(id: id, role: resource.role)), let data = matches.first?.data
-        else { throw URLError(.notConnectedToInternet) }
-        try data.write(to: url, options: .withoutOverwriting)
+        // `PhotoKitLibrary.write`와 같은 규칙으로 찾는다.
+        let match = try PhotoKitLibrary.match(
+            resource, in: try item(id).files, of: id, role: { $0.resource.role }, fileName: { $0.resource.fileName }
+        )
+        guard !unreadable.contains(Key(id: id, role: resource.role)) else { throw URLError(.notConnectedToInternet) }
+        try match.data.write(to: url, options: .withoutOverwriting)
     }
 
     private func item(_ id: LibraryAsset.ID) throws -> Item {

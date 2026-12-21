@@ -28,6 +28,8 @@ struct ReadFile: Hashable, Sendable {
     let role: LibraryResource.Role
     let url: URL
     let sha256: String
+    /// 서버가 R2의 원본과 견준다. `sha256`과 같은 바이트에서 계산했다.
+    let md5: String
     let bytes: Int
     /// 사진 앱에 남은 원래 이름. 기기에 쓴 파일의 이름과는 다르다.
     let fileName: String
@@ -114,8 +116,9 @@ struct LibraryReader: Sendable {
         let url = folder.appending(path: fileExtension.isEmpty ? "\(index)" : "\(index).\(fileExtension)")
         try await source.write(resource, of: id, to: url)
         let bytes = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
+        let digests = try FileDigest.digests(of: url)
         return ReadFile(
-            role: resource.role, url: url, sha256: try FileDigest.sha256(of: url), bytes: bytes,
+            role: resource.role, url: url, sha256: digests.sha256, md5: digests.md5, bytes: bytes,
             fileName: resource.fileName, uti: resource.uti
         )
     }

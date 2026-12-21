@@ -147,7 +147,7 @@ struct ThumbnailsTests {
         let asset = ReadAsset(
             asset: LibraryAsset(id: "v", kind: .screenRecording, takenAt: nil, width: 240, height: 320, duration: .seconds(1)),
             folder: directory,
-            files: [ReadFile(role: .original, url: movie, sha256: "", bytes: 0, fileName: "RPReplay.MOV", uti: "com.apple.quicktime-movie")]
+            files: [ReadFile(role: .original, url: movie, sha256: "", md5: "", bytes: 0, fileName: "RPReplay.MOV", uti: "com.apple.quicktime-movie")]
         )
         let files = try await Thumbnails.make(for: asset)
 
@@ -308,7 +308,7 @@ struct ThumbnailsTests {
             asset: LibraryAsset(id: "a", kind: kind, takenAt: nil, width: 4032, height: 3024, duration: nil),
             folder: directory,
             files: files.enumerated().map { index, file in
-                ReadFile(role: file.0, url: directory.appending(path: "\(index)"), sha256: "", bytes: 0, fileName: "\(index)", uti: file.1)
+                ReadFile(role: file.0, url: directory.appending(path: "\(index)"), sha256: "", md5: "", bytes: 0, fileName: "\(index)", uti: file.1)
             }
         )
     }
