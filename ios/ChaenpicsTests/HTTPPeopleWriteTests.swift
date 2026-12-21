@@ -132,8 +132,8 @@ struct HTTPPeopleWriteTests {
         #expect(pendingFiles(host).isEmpty)
     }
 
-    /// 다시 보낸 답에서 그 사람이 그사이 다른 사람에게 합쳐져 `tag`가 null이면, 일반 실패가 아니라 다시 확인하라는 쪽으로 알린다.
-    @Test func resentNamingWhosePersonWasMergedAsksToCheckAgain() async throws {
+    /// 다시 보낸 답에서 그 사람이 그사이 다른 사람에게 합쳐져 `tag`가 null이면, 저장은 됐다고 알리고 다시 확인하게 한다.
+    @Test func resentNamingWhosePersonWasMergedSaysItWasSaved() async throws {
         let server = try AttachmentServer()
         let host = FakeServer.start(server.handle)
         let repository = makeRepository(host: host)
@@ -143,7 +143,7 @@ struct HTTPPeopleWriteTests {
             "merged": NSNull(), "merged_was_hidden": false, "photo_tags": [Any](), "undone": false,
         ]))
 
-        await #expect(throws: PhotoRepositoryError.facesChanged) {
+        await #expect(throws: PhotoRepositoryError.savedButPersonMerged) {
             try await repository.nameFaces(["face-c-1"], as: .existing("tag-jimin"), confirmedCount: 1, changeId: changeId)
         }
         #expect(pendingFiles(host).isEmpty)

@@ -82,6 +82,9 @@ final class PeopleModel {
             // 그사이 다른 기기에서 이름을 붙였다. 시트는 다시 확인하라고 알리고, 뒤의 인물 탭은 지금 얼굴로 다시 그린다.
             reload()
             throw PhotoRepositoryError.facesChanged
+        } catch PhotoRepositoryError.savedButPersonMerged {
+            reload()
+            throw PhotoRepositoryError.savedButPersonMerged
         }
     }
 

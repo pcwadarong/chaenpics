@@ -810,6 +810,17 @@ struct NamingFormTests {
         #expect(NamingForm(subject: .newPet, name: "엄마").submit(among: tags) == .new("엄마"))
         #expect(NamingForm(subject: .newPet, name: " ").submit(among: tags) == nil)
     }
+
+    @Test("다시 보낸 이름이 저장됐는데 그 사람이 그사이 합쳐졌을 때, 저장하지 않았다고 하지 않아야 한다")
+    func savedButMergedSaysItWasSaved() async {
+        let form = NamingForm(subject: face, name: "엄마")
+        _ = form.submit(among: tags)
+        form.confirmSamePerson()
+        #expect(await !form.save(.existing("mom")) { _, _ in throw PhotoRepositoryError.savedButPersonMerged })
+        #expect(form.step == .outdated)
+        let message = form.saving.errorMessage ?? ""
+        #expect(message.contains("저장했어요") && !message.contains("저장하지 않았"))
+    }
 }
 
 @MainActor
