@@ -46,7 +46,7 @@ describe("GET /folders/:id/photos", () => {
   it("하위 폴더에만 사진이 있을 때, 응답은 에러가 아니라 빈 목록이어야 한다", async () => {
     expect(await server.request("GET", "/folders/folder-travel/photos")).toEqual({
       status: 200,
-      body: { items: [], next_cursor: null, revision: "0.0.0" },
+      body: { items: [], next_cursor: null, revision: "0.0.0.0.0" },
     });
   });
 
