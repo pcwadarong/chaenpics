@@ -3,8 +3,10 @@ import { library } from "../seed/library.ts";
 import { useServer, type Json } from "./server.ts";
 
 const server = useServer();
+/** 목데이터에서 영상이 없는 사진은 키를 빼 두고, 서버는 null로 준다. 앱은 둘 다 영상이 없다고 읽는다. */
+const servedPhotos = library.photos!.map((photo) => ({ live_video_key: null, ...photo }) as Json);
 /** 목록에는 EXIF 원문이 없고, 사진 한 장을 읽을 때만 있다. */
-const listedPhotos = library.photos!.map(({ exif_json: _, ...photo }) => photo as Json);
+const listedPhotos = servedPhotos.map(({ exif_json: _, ...photo }) => photo);
 const byId = (rows: Json[]) => rows.toSorted((a, b) => a.id.localeCompare(b.id));
 
 describe("시드", () => {
@@ -60,7 +62,7 @@ describe("GET /folders/:id/photos", () => {
 
 describe("GET /photos/:id", () => {
   it("사진 한 장을 읽었을 때, 위치를 바꾼 사진의 위치는 문자열이 아니라 객체여야 한다", async () => {
-    const overridden = library.photos!.find((photo) => photo.location_override !== null)!;
+    const overridden = servedPhotos.find((photo) => photo.location_override !== null)!;
     const { body } = await server.request("GET", `/photos/${overridden.id}`);
 
     expect(body).toStrictEqual(overridden);

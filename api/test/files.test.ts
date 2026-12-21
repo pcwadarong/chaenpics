@@ -32,6 +32,23 @@ describe("GET /photos/:id/:file", () => {
     expect([followed.status, await followed.text()]).toEqual([200, column]);
   });
 
+  it("라이브 포토의 영상을 요청했을 때, QuickTime으로 서명해 넘기고 영상이 없는 사진은 서버가 404로 알려야 한다", async () => {
+    const key = `live/${"a".repeat(64)}.mov`;
+    await store(key, "영상");
+    const { DB } = await server.env();
+    await DB.prepare("UPDATE photos SET kind = 'live', live_video_key = ? WHERE id = ?").bind(key, photo.id).run();
+    const response = await open(`${photo.id}/live_video`);
+
+    expect([response.status, response.headers.get("cache-control")]).toEqual([302, "no-store"]);
+    expect(await typeOf(`${photo.id}/live_video`)).toBe("video/quicktime");
+    expect(await (await fetch(response.headers.get("location")!)).text()).toBe("영상");
+    const other = library.photos![1]!.id as string;
+    expect(await server.request("GET", `/photos/${other}/live_video`)).toEqual({
+      status: 404,
+      body: { error: "live_video_not_found", photo_ids: [other] },
+    });
+  });
+
   it("휴지통에 있는 사진일 때도, 파일을 받을 수 있어야 한다", async () => {
     await store(photo.thumb_sm_key);
     await server.request("POST", "/photos/trash", { photo_ids: [photo.id] });

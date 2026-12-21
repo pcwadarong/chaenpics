@@ -17,10 +17,19 @@ import {
   toTrashedPhoto,
   type PhotoRow,
 } from "../photo.ts";
-import { assertOriginalStored, findStorageKeys, signDownload } from "../storage.ts";
+import { assertStored, findStorageKeys, liveVideoKey, signDownload } from "../storage.ts";
 import { changeId, MAX_PHOTOS, nowUtc, parseBody, photoIds, unique } from "../validate.ts";
 
-const KEY_COLUMNS = { original: "r2_key", thumb_sm: "thumb_sm_key", thumb_lg: "thumb_lg_key" } as const;
+const KEY_COLUMNS = {
+  original: "r2_key",
+  thumb_sm: "thumb_sm_key",
+  thumb_lg: "thumb_lg_key",
+  live_video: "live_video_key",
+} as const;
+
+/** 사진 앱이 주는 라이브 포토의 영상은 늘 QuickTime이다(`liveVideoKey`). */
+const fileType = (file: keyof typeof KEY_COLUMNS, mime: string) =>
+  ({ original: originalType(mime), thumb_sm: "image/jpeg", thumb_lg: "image/jpeg", live_video: "video/quicktime" })[file];
 
 /**
  * 원본을 이 형식으로만 준다. mime은 앱이 보낸 글자 그대로라 무엇이든 올 수 있고, SVG처럼 스크립트를 담는 형식도 `image/`로 시작한다.
@@ -87,17 +96,17 @@ export const photos = new Hono<AppEnv>()
    * 파일은 R2에서 직접 받게 넘긴다. 키는 DB에서 찾고 요청에서는 받지 않는다. 휴지통에 있는 사진도 넘긴다.
    * 파일이 있는지는 보지 않는다. 없으면 넘어간 R2가 404를 준다.
    */
-  .get("/:id/:file{original|thumb_sm|thumb_lg}", async (c) => {
+  .get("/:id/:file{original|thumb_sm|thumb_lg|live_video}", async (c) => {
     const id = c.req.param("id");
     const file = c.req.param("file") as keyof typeof KEY_COLUMNS;
     const photo = await c.env.DB.prepare(`SELECT ${KEY_COLUMNS[file]} AS key, mime FROM photos WHERE id = ?`)
       .bind(id)
-      .first<{ key: string; mime: string }>();
+      .first<{ key: string | null; mime: string }>();
     if (photo === null) throw new ApiError(404, "photo_not_found", { photo_ids: [id] });
-    const type = file === "original" ? originalType(photo.mime) : "image/jpeg";
+    if (photo.key === null) throw new ApiError(404, "live_video_not_found", { photo_ids: [id] });
     // 저장해 두면 주소가 만료된 뒤에 다시 쓴다.
     c.header("cache-control", "no-store");
-    return c.redirect(await signDownload(c.env, c.req.url, photo.key, type));
+    return c.redirect(await signDownload(c.env, c.req.url, photo.key, fileType(file, photo.mime)));
   })
   /** 휴지통에 있는 사진도 준다. */
   .get("/:id", async (c) => {
@@ -106,10 +115,10 @@ export const photos = new Hono<AppEnv>()
   })
   /**
    * 업로드가 끝난 사진을 기록한다. 같은 내용이 이미 있으면 새로 만들지 않고 있던 사진을 준다.
-   * 어느 쪽이든 R2의 원본이 폰의 원본과 같을 때만 성공이다.
+   * 어느 쪽이든 R2의 원본이 폰의 원본과 같을 때만 성공이다. 라이브 포토는 영상도 같아야 한다.
    */
   .post("/", async (c) => {
-    const { md5, ...body } = await parseBody(c.req.raw, newPhoto);
+    const { md5, live_video, ...body } = await parseBody(c.req.raw, newPhoto);
     await assertFoldersExist(c.env.DB, [body.folder_id]);
 
     const phone = { bytes: body.bytes, md5 };
@@ -117,21 +126,30 @@ export const photos = new Hono<AppEnv>()
       const row = await c.env.DB.prepare("SELECT * FROM photos WHERE sha256 = ?").bind(body.sha256).first<PhotoRow>();
       if (row !== null) {
         assertNotPurging(row);
-        await assertOriginalStored(c.env.BUCKET, row.r2_key, phone);
+        await assertStored(c.env.BUCKET, "original", row.r2_key, phone);
+        if (live_video !== undefined) {
+          // 영상 없이 기록된 사진이다. 성공으로 답하면 앱이 폰의 라이브 포토를 지워 영상을 잃는다.
+          if (row.live_video_key === null) throw new ApiError(409, "live_video_not_recorded", { photo_ids: [row.id] });
+          await assertStored(c.env.BUCKET, "live_video", row.live_video_key, live_video);
+        }
       }
       return row;
     };
     const existing = await findExisting();
     if (existing !== null) return c.json(toPhoto(existing));
 
-    const keys = await findStorageKeys(c.env.BUCKET, body.sha256, body.file_name);
+    const keys = {
+      ...(await findStorageKeys(c.env.BUCKET, body.sha256, body.file_name)),
+      ...(live_video === undefined ? {} : { live_video: liveVideoKey(live_video.sha256) }),
+    };
     const missing = (
       await Promise.all(
         Object.entries(keys).map(async ([name, key]) => ((await c.env.BUCKET.head(key)) === null ? [name] : [])),
       )
     ).flat();
     if (missing.length > 0) throw new ApiError(409, "upload_incomplete", { missing });
-    await assertOriginalStored(c.env.BUCKET, keys.original, phone);
+    await assertStored(c.env.BUCKET, "original", keys.original, phone);
+    if (live_video !== undefined) await assertStored(c.env.BUCKET, "live_video", keys.live_video!, live_video);
 
     const id = crypto.randomUUID();
     const now = nowUtc();
@@ -141,23 +159,29 @@ export const photos = new Hono<AppEnv>()
       r2_key: keys.original,
       thumb_sm_key: keys.thumb_sm,
       thumb_lg_key: keys.thumb_lg,
+      live_video_key: keys.live_video ?? null,
       imported_at: now,
       deleted_at: null,
     });
     const names = Object.keys(columns);
     const [insertion] = await c.env.DB.batch<PhotoRow>([
+      // 같은 영상을 쓰는 사진을 휴지통 비우기가 맡았으면 기록하지 않는다. 그 실행은 맡을 때 이 사진을 보지 못해 영상을 지운다.
+      // 위에서 영상이 있는 것을 봤어도 그 뒤에 지워질 수 있어서, 확인과 기록을 한 문장에 둔다.
       c.env.DB.prepare(
-        `INSERT INTO photos (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})
+        `INSERT INTO photos (${names.join(", ")}) SELECT ${names.map(() => "?").join(", ")}
+         WHERE NOT EXISTS (SELECT 1 FROM photos WHERE live_video_key = ? AND purge_run_id IS NOT NULL)
          ON CONFLICT (sha256) DO NOTHING RETURNING *`,
-      ).bind(...Object.values(columns)),
+      ).bind(...Object.values(columns), columns.live_video_key),
       c.env.DB.prepare(
         "UPDATE folders SET updated_at = max(updated_at, ?1) WHERE id = (SELECT folder_id FROM photos WHERE id = ?2)",
       ).bind(now, id),
     ]);
     const inserted = insertion!.results[0];
     if (inserted !== undefined) return c.json(toPhoto(inserted), 201);
-    // 같은 파일의 기록 요청이 동시에 와서 다른 쪽이 먼저 들어갔다.
-    return c.json(toPhoto((await findExisting())!));
+    // 같은 파일의 기록 요청이 동시에 와서 다른 쪽이 먼저 들어갔거나, 같은 영상을 쓰는 사진을 지우는 중이다.
+    const raced = await findExisting();
+    if (raced === null) throw new ApiError(409, "live_video_purging");
+    return c.json(toPhoto(raced));
   })
   .patch("/", async (c) => {
     const body = await parseBody(c.req.raw, editBody);

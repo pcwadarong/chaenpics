@@ -47,6 +47,7 @@ node seed/run.ts --persist-to <폴더>
 | `GET /photos/:id` | 사진 한 장. 휴지통 사진도 준다. 목록과 달리 `exif_json`도 준다 |
 | `GET /photos/:id/original` | 원본을 받을 R2 주소로 넘긴다 |
 | `GET /photos/:id/thumb_sm`, `/thumb_lg` | 긴 변이 512px, 1600px인 썸네일을 받을 R2 주소로 넘긴다 |
+| `GET /photos/:id/live_video` | 라이브 포토의 짧은 영상을 받을 R2 주소로 넘긴다 |
 | `GET /tags` | 태그 전체. 사람, 반려동물, 안 쓴 태그도 있다. `created_at`(만든 시각)은 비어 있을 수 있다. 나눠 준다 |
 | `GET /photo-tags` | 사진에 붙은 태그 전체. 나눠 준다 |
 | `GET /memos` | 사진 메모와 하루 메모 전체. 나눠 준다 |
@@ -77,8 +78,8 @@ node seed/run.ts --persist-to <폴더>
 | `POST /cleanup/dismissed/remove` | `{kind, target_id}`. 다시 추천 안 함을 되돌린다 |
 | `POST /people/:id/merge` | `{change_id, into, confirmed_count}`. 두 사람을 합친다 |
 | `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /tags`, `POST /temporary-tags/keep`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove`는 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
-| `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다 |
-| `POST /photos` | 업로드가 끝난 사진을 기록한다 |
+| `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다. 라이브 포토는 `live_video_sha256`를 더한다 |
+| `POST /photos` | 업로드가 끝난 사진을 기록한다. 라이브 포토는 `live_video: {sha256, bytes, md5}`를 더한다 |
 
 사진에 붙은 태그, 메모, 링크, 묶음에는 휴지통에 있는 사진의 것도 들어 있다.
 
@@ -423,11 +424,12 @@ node seed/run.ts --persist-to <폴더>
 
 ## 파일 내려받기
 
-`GET /photos/:id/original`처럼 사진 id와 파일 종류로 요청하면, 서버는 DB에서 키를 찾아 5분 동안 쓸 수 있는 서명된 R2 주소로 넘긴다(302). 파일은 앱이 R2에서 직접 받는다. `Range`, `ETag`, 304, 416도 R2가 맡는다.
+`GET /photos/:id/original`처럼 사진 id와 파일 종류로 요청하면, 서버는 DB에서 키를 찾아 5분 동안 쓸 수 있는 서명된 R2 주소로 넘긴다(302). 파일은 앱이 R2에서 직접 받는다. `Range`, `ETag`, 304, 416도 R2가 맡는다. 파일 종류는 `original`, `thumb_sm`, `thumb_lg`, `live_video` 네 가지다. 라이브 포토의 영상은 `video/quicktime`으로 서명하고, 나머지 규칙은 원본과 같다.
 
 | 받은 응답 | 뜻 | 앱이 할 일 |
 | --- | --- | --- |
 | 404, `application/json` | 사진이 없음(`photo_not_found`). 서버가 답했다 | 목록을 다시 읽는다 |
+| 404, `application/json` | 라이브 포토가 아니라 영상이 없음(`live_video_not_found`). 서버가 답했다 | 사진만 보여준다 |
 | 404, `application/xml` | 사진 정보는 있는데 파일이 없음(`NoSuchKey`). R2가 답했다 | 파일이 없다고 알린다 |
 | 403, `application/xml` | 주소가 만료됨(`ExpiredRequest`) | 서버 주소부터 다시 요청한다 |
 
@@ -469,6 +471,26 @@ AVPlayer는 다른 부분이 필요하면 서버 주소부터 다시 요청한�
 4. 받은 `method`, `url`, `headers`를 그대로 쓴다. 헤더도 서명에 들어가서 빠지면 403이다. 412는 같은 파일이 이미 있다는 뜻이라 성공으로 본다.
 5. 세 파일이 모두 올라간 뒤 `POST /photos`로 기록한다. 폰에 있는 원본의 `md5`를 함께 보낸다. 이미 기록된 사진이어도 R2에 있는 원본을 확인해서, 없거나 크기나 md5가 다르면 409다.
 
+### 라이브 포토
+
+사진과 짧은 영상을 사진 한 줄로 기록한다. 영상의 키는 `live_video_key`에 남고, 라이브 포토가 아니면 `null`이다.
+
+1. `POST /uploads`에 영상의 해시를 `live_video_sha256`로 더한다. `uploads.live_video`에 영상을 올릴 주소가 온다. 해시를 보내지 않으면 이 키가 없다.
+2. 영상의 키는 `live/{영상의 sha256}.mov`다. 원본처럼 내용 해시로 정하고 덮어쓸 수 없다. 원본(`originals/`)과 경로를 나눠서, 같은 영상을 동영상 사진으로 따로 올려도 그 원본과 키를 함께 쓰지 않는다.
+3. 네 파일이 모두 올라간 뒤 `POST /photos`에 `kind: "live"`와 `live_video: {sha256, bytes, md5}`를 보낸다. 영상도 원본처럼 R2에 있는 파일의 크기와 md5를 확인한다.
+
+| 거절 | 언제 |
+| --- | --- |
+| 400 | `kind`가 `live`인데 `live_video`가 없거나, `live`가 아닌데 있음. 영상이 없는 사진을 라이브 포토로 기록하지 않는다 |
+| 409 `upload_incomplete`, `missing: ["live_video"]` | 영상이 R2에 없다 |
+| 409 `live_video_mismatch`, `stored_bytes`, `stored_md5` | R2의 영상이 폰의 영상과 다르다. 이미 기록된 라이브 포토여도 확인한다 |
+| 409 `live_video_not_recorded`, `photo_ids` | 같은 사진이 영상 없이 이미 기록돼 있다. 폰의 라이브 포토를 지우면 영상을 잃는다 |
+| 409 `live_video_purging` | 같은 영상을 쓰는 다른 사진을 휴지통 비우기가 지우는 중이다. 그 사진이 없어진 뒤 `POST /uploads`부터 다시 한다 |
+
+`live_video` 없이 보낸 사진이 이미 라이브 포토로 기록돼 있으면 원본만 확인하고 그 사진을 준다. 폰에 지울 영상이 없어서다.
+
+목데이터(`library.json`)의 라이브 포토 `photo-03`, `photo-35`는 `live_video_key` 없이 들어 있다. 시드는 `POST /photos`를 거치지 않아서 이 규칙이 걸리지 않는다. 앱은 영상이 없는 라이브 포토를 사진으로 보여주면 된다.
+
 SHA-256이 아니라 md5로 비교하는 이유는 서명된 주소로 올린 파일의 SHA-256이 R2 정보에 남지 않아서다. 로컬 R2에서 확인한 사실이고, 실제 R2는 #18에서 확인한다.
 
 같은 내용이 확장자만 다르게 오면 이미 올라간 원본을 쓴다. 원본이 올라오기 전에 확장자가 다른 주소를 둘 다 발급받으면 원본이 두 벌 생길 수 있다.
@@ -478,6 +500,7 @@ SHA-256이 아니라 md5로 비교하는 이유는 서명된 주소로 올린 �
 - `POST /uploads`의 `exists`만 믿고 폰의 원본을 지우지 않는다. `POST /photos`까지 성공한 사진만 지운다.
 - `POST /photos`가 성공해도 응답에 `deleted_at`이 있으면 지우지 않는다. 휴지통에 있는 사진이라 30일이 지나거나 사용자가 비우면 R2에서도 지워진다.
 - `sha256`과 `md5`는 실제로 올린 바로 그 바이트에서 계산한다.
+- 라이브 포토는 `live_video`를 보내 성공한 것만 지운다. 폰에서 라이브 포토를 지우면 영상도 함께 없어진다.
 - 폰의 원본을 지우기 직전에, 올린 뒤로 원본이 바뀌지 않았는지 확인한다.
 
 로컬 R2도 서명된 주소를 받는다. wrangler의 실험 기능인 `local_dev.experimental_s3_credentials`를 쓰므로 wrangler를 올릴 때 업로드 테스트를 확인한다.
