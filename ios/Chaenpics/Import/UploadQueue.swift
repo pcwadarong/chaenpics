@@ -1,0 +1,331 @@
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// 사진 앱의 사진을 한 장씩 서버에 올리는 큐. 사진마다 지금 단계를 `queue.json`에 남겨, 앱을 다시 열면 남은 것만 이어서 올린다.
+/// 앱이 켜져 있는 동안만 올린다. 앱이 꺼져도 이어지는 백그라운드 전송은 #15의 다음 조각이다.
+///
+/// 사진 앱의 파일은 읽기만 한다. 지우는 것은 큐 폴더에 꺼낸 사본뿐이다.
+actor UploadQueue {
+    enum QueueError: Error, Equatable {
+        /// 저장 파일을 읽지 못했다. 어디까지 올렸는지 모르니 아무것도 보내지 않고, 파일도 덮어쓰지 않는다.
+        case storeDamaged
+        /// `open()`을 먼저 불러야 한다.
+        case notOpened
+    }
+
+    /// 저장 파일의 모양이 바뀌면 올린다. 다른 값이면 깨진 파일과 같게 멈춘다.
+    static let storeVersion = 1
+
+    private let directory: URL
+    private let library: any PhotoLibrarySource
+    private let server: any UploadServer
+    private let onChange: @Sendable ([UploadItem]) -> Void
+    private var loaded: [UploadItem]?
+    /// 이번에 연 뒤로 받아 둔 받은 편지함 id.
+    private var inboxId: Folder.ID?
+    /// actor는 기다리는 동안 다른 호출을 받는다. 두 `run`이 같은 사진을 함께 올리지 않게 막는다.
+    private var isRunning = false
+
+    /// `directory`에 `queue.json`과 꺼낸 파일(`files/`)을 둔다. `onChange`는 단계가 바뀌어 저장할 때마다 불린다.
+    init(
+        directory: URL, library: any PhotoLibrarySource, server: any UploadServer,
+        onChange: @escaping @Sendable ([UploadItem]) -> Void = { _ in }
+    ) {
+        self.directory = directory
+        self.library = library
+        self.server = server
+        self.onChange = onChange
+    }
+
+    /// 앱의 Application Support 아래. 사진 사본이 들어 있어 iCloud 백업에서 뺀다.
+    static func standardDirectory() throws -> URL {
+        var url = URL.applicationSupportDirectory.appending(path: "UploadQueue", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+        return url
+    }
+
+    var items: [UploadItem] { loaded ?? [] }
+    var summary: UploadSummary { UploadSummary(items) }
+
+    private var storeURL: URL { directory.appending(path: "queue.json") }
+    private var filesURL: URL { directory.appending(path: "files", directoryHint: .isDirectory) }
+
+    // MARK: 열기와 저장
+
+    private struct Store: Codable {
+        let version: Int
+        let items: [UploadItem]
+    }
+
+    /// 저장 파일을 읽는다. 없으면 빈 큐다. 어느 사진도 가리키지 않는 꺼낸 파일(꺼내다 앱이 꺼진 것)은 지운다.
+    func open() throws {
+        guard loaded == nil else { return }
+        try FileManager.default.createDirectory(at: filesURL, withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: storeURL.path) {
+            guard let data = try? Data(contentsOf: storeURL),
+                  let store = try? JSONDecoder().decode(Store.self, from: data),
+                  store.version == Self.storeVersion
+            else { throw QueueError.storeDamaged }
+            loaded = store.items
+        } else {
+            loaded = []
+        }
+        let used = Set(items.compactMap { $0.prepared?.folder })
+        for folder in (try? FileManager.default.contentsOfDirectory(atPath: filesURL.path)) ?? [] where !used.contains(folder) {
+            try? FileManager.default.removeItem(at: filesURL.appending(path: folder))
+        }
+    }
+
+    private func save(_ items: [UploadItem]) throws {
+        let data = try JSONEncoder().encode(Store(version: Self.storeVersion, items: items))
+        try data.write(to: storeURL, options: .atomic)
+        loaded = items
+        onChange(items)
+    }
+
+    private func update(_ id: UploadItem.ID, to state: UploadItem.State) throws {
+        guard var items = loaded, let index = items.firstIndex(where: { $0.id == id }) else { throw QueueError.notOpened }
+        items[index].state = state
+        try save(items)
+    }
+
+    // MARK: 넣기와 다시 시도
+
+    /// 큐에 없는 사진만 뒤에 더한다. 이미 있는 사진은 상태를 그대로 둔다. 더한 장 수를 돌려준다.
+    @discardableResult
+    func add(_ assets: [LibraryAsset]) throws -> Int {
+        guard let current = loaded else { throw QueueError.notOpened }
+        var seen = Set(current.map(\.id))
+        let added = assets.filter { seen.insert($0.id).inserted }.map { UploadItem(asset: $0, state: .waiting) }
+        if !added.isEmpty { try save(current + added) }
+        return added.count
+    }
+
+    /// 실패한 것만 다시 올릴 차례로 돌린다. 꺼낸 파일이 바뀌었으면 사진 앱에서 다시 꺼낸다. 돌린 장 수를 돌려준다.
+    @discardableResult
+    func retryFailed() throws -> Int {
+        guard var items = loaded else { throw QueueError.notOpened }
+        var count = 0
+        for index in items.indices {
+            guard case let .failed(failure, prepared) = items[index].state else { continue }
+            if failure == .fileChanged, let prepared {
+                try? FileManager.default.removeItem(at: filesURL.appending(path: prepared.folder))
+                items[index].state = .waiting
+            } else {
+                items[index].state = prepared.map { .prepared($0) } ?? .waiting
+            }
+            count += 1
+        }
+        if count > 0 { try save(items) }
+        return count
+    }
+
+    // MARK: 올리기
+
+    /// 남은 사진을 차례로 올린다. 한 장이 실패해도 다음 장으로 넘어간다.
+    /// `known`은 서버에 이미 있는 사진(휴지통은 빼고)이다. 같은 사진 앱 id나 같은 원본 해시면 꺼내지 않는다.
+    /// 사진 앱에 접근할 수 없거나 취소되면 그 자리에서 멈추고, 그 사진은 다음에 이어서 한다.
+    /// 이미 도는 중이면 바로 돌아온다. 도는 쪽이 새로 넣은 사진과 다시 시도로 돌린 사진까지 올린다.
+    func run(known: KnownOriginals) async throws {
+        guard loaded != nil else { throw QueueError.notOpened }
+        guard !isRunning else { return }
+        isRunning = true
+        defer { isRunning = false }
+        var known = known
+        let reader = LibraryReader(source: library, directory: filesURL)
+        while let item = items.first(where: \.isPending) {
+            try Task.checkCancellation()
+            switch item.state {
+            case .waiting:
+                try await prepare(item, reader: reader, known: &known)
+            case let .prepared(prepared):
+                try await send(item, prepared)
+            default:
+                break
+            }
+        }
+    }
+
+    private func prepare(_ item: UploadItem, reader: LibraryReader, known: inout KnownOriginals) async throws {
+        let read: ReadAsset
+        do {
+            switch try await reader.read(item.asset, known: &known) {
+            case .alreadyImported:
+                return try update(item.id, to: .skipped(.alreadyImported))
+            case let .duplicate(duplicate):
+                return try update(item.id, to: .skipped(.duplicate(
+                    sha256: duplicate.sha256, unreadCompanions: duplicate.unreadCompanions.map(\.role)
+                )))
+            case let .read(asset):
+                read = asset
+            }
+        } catch let error as LibraryReadError {
+            switch error {
+            case .noAccess: throw error
+            case .assetGone: return try update(item.id, to: .notUploadable(.assetGone))
+            case .missingOriginal: return try update(item.id, to: .notUploadable(.missingOriginal))
+            case .multipleOriginals: return try update(item.id, to: .notUploadable(.multipleOriginals))
+            case .sameNamedResources: return try update(item.id, to: .notUploadable(.sameNamedResources))
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return try update(item.id, to: .failed(.libraryUnreadable, prepared: nil))
+        }
+
+        do {
+            let thumbnails = try await Thumbnails.make(for: read)
+            guard let small = thumbnails[.small], let large = thumbnails[.large] else { throw ThumbnailError.notWritten }
+            let prepared = PreparedUpload(
+                folder: read.folder.lastPathComponent, original: read.original.url.lastPathComponent,
+                thumbSmall: small.lastPathComponent, thumbLarge: large.lastPathComponent,
+                photo: Self.newPhoto(read), leftOut: read.files.dropFirst().map(\.role)
+            )
+            try update(item.id, to: .prepared(prepared))
+        } catch {
+            try? FileManager.default.removeItem(at: read.folder)
+            switch error {
+            case is CancellationError: throw error
+            case ThumbnailError.undecodable: try update(item.id, to: .notUploadable(.undecodable))
+            default: try update(item.id, to: .failed(.thumbnailNotWritten, prepared: nil))
+            }
+        }
+    }
+
+    private func send(_ item: UploadItem, _ prepared: PreparedUpload) async throws {
+        let folder = filesURL.appending(path: prepared.folder, directoryHint: .isDirectory)
+        let files = [prepared.original, prepared.thumbSmall, prepared.thumbLarge].map { folder.appending(path: $0) }
+        // 꺼낸 파일이 없어졌으면 사진 앱에서 다시 꺼낸다.
+        guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else {
+            try? FileManager.default.removeItem(at: folder)
+            return try update(item.id, to: .waiting)
+        }
+        do {
+            let recorded = try await upload(prepared, original: files[0], thumbSmall: files[1], thumbLarge: files[2])
+            try update(item.id, to: .recorded(recorded))
+            try? FileManager.default.removeItem(at: folder)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try update(item.id, to: .failed(Self.failure(error), prepared: prepared))
+        }
+    }
+
+    /// api/README "업로드"의 순서. 서명된 주소가 만료돼 403이면 주소를 다시 받아 남은 파일만 올린다(두 번까지).
+    private func upload(_ prepared: PreparedUpload, original: URL, thumbSmall: URL, thumbLarge: URL) async throws -> RecordedUpload {
+        let photo = prepared.photo
+        var wasDuplicate = false
+        attempts: for attempt in 0..<3 {
+            switch try await server.requestUploads(sha256: photo.sha256, fileName: photo.fileName) {
+            case .exists:
+                // 파일은 건너뛰되, R2의 원본이 폰의 것과 같은지는 아래 `POST /photos`가 확인한다.
+                wasDuplicate = true
+                break attempts
+            case let .upload(signedOriginal, signedSmall, signedLarge):
+                for (signed, file) in [(signedSmall, thumbSmall), (signedLarge, thumbLarge), (signedOriginal, original)] {
+                    guard let signed else { continue }
+                    try Task.checkCancellation()
+                    let status = try await server.put(signed, file: file)
+                    // 412는 같은 키가 이미 있다는 뜻이라 성공이다. 키가 내용 해시라 덮어쓰지 않는다.
+                    if (200..<300).contains(status) || status == 412 { continue }
+                    if status == 403, attempt < 2 { continue attempts }
+                    throw PutRejected(status: status)
+                }
+                break attempts
+            }
+        }
+        let inbox = try await inboxFolderId()
+        let recorded = try await server.record(photo, in: inbox)
+        guard recorded.sha256 == photo.sha256 else { throw APIError.invalidResponse(status: 200) }
+        return RecordedUpload(
+            photoId: recorded.id, sha256: photo.sha256, wasDuplicate: wasDuplicate,
+            inTrash: recorded.deletedAt != nil, leftOut: prepared.leftOut
+        )
+    }
+
+    private func inboxFolderId() async throws -> Folder.ID {
+        if let inboxId { return inboxId }
+        let id = try await server.inboxFolderId()
+        inboxId = id
+        return id
+    }
+
+    private struct PutRejected: Error { let status: Int }
+
+    static func failure(_ error: any Error) -> UploadFailure {
+        switch error {
+        case let error as PutRejected where error.status == 400: .fileChanged
+        case let error as PutRejected: .rejected(status: error.status, code: "r2")
+        case APIError.unreachable: .unreachable
+        case APIError.server(status: 409, code: "original_mismatch"): .fileChanged
+        case let APIError.server(status, code): .rejected(status: status, code: code)
+        case let APIError.invalidResponse(status): .rejected(status: status, code: "invalid_response")
+        case PhotoRepositoryError.photoPurging: .purging
+        case let error as PhotoRepositoryError: .rejected(status: 0, code: "\(error)")
+        default: .rejected(status: 0, code: "unknown")
+        }
+    }
+
+    // MARK: 사진 정보
+
+    /// 꺼낸 원본과 사진 앱의 정보로 `POST /photos`의 값을 만든다. 라이브 포토는 사진 쪽만 올린다.
+    static func newPhoto(_ read: ReadAsset, timeZone: TimeZone = .current, now: Date = .now) -> NewPhoto {
+        let asset = read.asset
+        let original = read.original
+        let takenAt = asset.takenAt ?? now
+        let type = UTType(original.uti)
+        let isVideo = type?.conforms(to: .movie) == true
+        return NewPhoto(
+            sha256: original.sha256, md5: original.md5,
+            fileName: fileName(original.fileName, type: type),
+            mime: type?.preferredMIMEType ?? "application/octet-stream",
+            bytes: original.bytes, width: asset.width, height: asset.height,
+            durationMs: isVideo ? asset.duration.map { Int($0 / .milliseconds(1)) } : nil,
+            kind: asset.kind,
+            takenAtOriginal: Date(timeIntervalSince1970: takenAt.timeIntervalSince1970.rounded(.down)),
+            tzOffset: (isVideo ? nil : exifOffset(Thumbnails.picture(in: read).url)) ?? timeZone.secondsFromGMT(for: takenAt) / 60,
+            lat: asset.location?.lat, lng: asset.location?.lng, sourceAssetId: asset.id
+        )
+    }
+
+    /// 서버는 확장자로 저장 키를 정한다. 사진 앱의 이름에 확장자가 없으면 형식에서 붙인다.
+    static func fileName(_ name: String, type: UTType?) -> String {
+        guard (name as NSString).pathExtension.isEmpty, let ext = type?.preferredFilenameExtension else { return name }
+        return "\(name).\(ext)"
+    }
+
+    /// EXIF의 `OffsetTimeOriginal`("+09:00"). 사진 앱은 찍은 곳의 시차를 주지 않는다.
+    static func exifOffset(_ url: URL) -> Int? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
+              let text = exif[kCGImagePropertyExifOffsetTimeOriginal] as? String
+        else { return nil }
+        return offsetMinutes(text)
+    }
+
+    static func offsetMinutes(_ text: String) -> Int? {
+        let parts = text.dropFirst().split(separator: ":")
+        guard let sign = text.first.flatMap({ $0 == "+" ? 1 : $0 == "-" ? -1 : nil }),
+              parts.count == 2, let hours = Int(parts[0]), let minutes = Int(parts[1]),
+              (0...59).contains(minutes)
+        else { return nil }
+        let offset = sign * (hours * 60 + minutes)
+        // 서버가 받는 범위(-12:00 ~ +14:00).
+        return (-12 * 60...14 * 60).contains(offset) ? offset : nil
+    }
+}
+
+private extension UploadItem {
+    var prepared: PreparedUpload? {
+        switch state {
+        case let .prepared(prepared): prepared
+        case let .failed(_, prepared): prepared
+        default: nil
+        }
+    }
+}
