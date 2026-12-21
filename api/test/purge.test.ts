@@ -694,6 +694,20 @@ describe("사진 정보 정리", () => {
     expect(await count("photo_changes", "photo_id = 'photo-40'")).toBe(1);
   });
 
+  it("인물 탭에서 숨긴 얼굴의 사진을 지웠을 때, 그 얼굴을 숨긴 기록도 없어지고 다른 얼굴과 사람의 기록은 남아야 한다", async () => {
+    await sql(`INSERT INTO faces VALUES ('face-1', 'photo-40', NULL, '{}', x'00'), ('face-2', 'photo-41', NULL, '{}', x'00')`);
+    await sql(`INSERT INTO dismissed_suggestions VALUES
+      ('hidden_face', 'face-1', ''), ('hidden_face', 'face-2', ''), ('hidden_person', 'tag-mom', '')`);
+    await trash(ids);
+    expect((await run()).purged_photo_ids.sort()).toEqual(ids);
+
+    const { results } = await (await server.env()).DB.prepare("SELECT kind, target_id FROM dismissed_suggestions ORDER BY target_id").all();
+    expect(results).toEqual([
+      { kind: "hidden_face", target_id: "face-2" },
+      { kind: "hidden_person", target_id: "tag-mom" },
+    ]);
+  });
+
   it("묶음의 대표 사진이 없어졌을 때, 휴지통에 없는 남은 사진이 대표가 되고 사진이 하나도 없으면 묶음도 없어져야 한다", async () => {
     const { DB } = await server.env();
     const members = await DB.prepare("SELECT photo_id FROM similar_members ORDER BY photo_id").all<Json>();

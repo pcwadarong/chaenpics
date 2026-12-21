@@ -277,6 +277,8 @@ const REMOVE_ROWS = [
   `DELETE FROM memos WHERE target_kind = 'photo' AND target_id IN ${GONE}`,
   `DELETE FROM links WHERE photo_id IN ${GONE}`,
   `DELETE FROM photo_tags WHERE photo_id IN ${GONE}`,
+  // 숨긴 얼굴은 사진이 아니라 얼굴의 id로 남아서, 얼굴을 지우기 전에 찾아 지운다.
+  `DELETE FROM dismissed_suggestions WHERE kind = 'hidden_face' AND target_id IN (SELECT id FROM faces WHERE photo_id IN ${GONE})`,
   `DELETE FROM faces WHERE photo_id IN ${GONE}`,
   `DELETE FROM similar_members WHERE photo_id IN ${GONE}`,
   // 대표 사진이 없어지면 남은 사진 중에서 고른다. 휴지통에 없는 것, 남기기로 한 것, 가장 비슷한 것 순이다.
