@@ -56,7 +56,6 @@ protocol PhotoRepository: Sendable {
         _ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TagChange
     /// 사진이나 하루의 메모 하나를 더하거나 고치거나 없앤다. 사진이 없는 날에도 쓸 수 있다.
-    /// 지금 서버에는 날짜 메모를 바꾸는 길이 아직 없다.
     /// `changeId`는 보내는 쪽이 소문자 UUID로 정한다. 응답을 받지 못했으면 같은 id와 같은 내용으로 다시 보낸다.
     /// 이미 저장됐으면 또 바꾸지 않고 지금 값을 준다. 저장소의 에러를 받았으면 저장되지 않은 것이다.
     func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo>

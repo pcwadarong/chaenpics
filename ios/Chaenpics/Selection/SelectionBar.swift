@@ -92,23 +92,21 @@ extension View {
     }
 
     /// 고르는 화면에 단다. 안 보이게 된 사진을 고른 것에서 빼고, 고르는 동안 하단 탭을 숨긴다.
-    func selectsPhotos(
-        _ selection: Binding<PhotoSelection?>, selected: SelectedCells?, in cells: [PhotoGridCell]
-    ) -> some View {
-        modifier(PhotoSelecting(selection: selection, selected: selected, cells: cells))
+    func selectsPhotos(_ selection: Binding<PhotoSelection?>, in cells: [PhotoGridCell]) -> some View {
+        modifier(PhotoSelecting(selection: selection, cells: cells))
     }
 }
 
 private struct PhotoSelecting: ViewModifier {
     @Binding var selection: PhotoSelection?
-    let selected: SelectedCells?
     let cells: [PhotoGridCell]
 
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: selected?.photos.map(\.id)) { selection?.limit(to: cells) }
+            // 고른 사진이 달라질 때만 부르면, 드래그로 모두 뺀 채 거르기를 바꿨을 때 드래그 전 기록에 안 보이는 사진이 남는다.
+            .onChange(of: selection == nil ? [] : cells.map { $0.photos.map(\.id) }) { selection?.limit(to: cells) }
             .onChange(of: selection == nil) { isSelectingPhotos.wrappedValue = selection != nil }
             .onAppear { isSelectingPhotos.wrappedValue = selection != nil }
             .onDisappear { isSelectingPhotos.wrappedValue = false }

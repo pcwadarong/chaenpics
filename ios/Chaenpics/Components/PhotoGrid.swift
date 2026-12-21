@@ -63,16 +63,7 @@ struct PhotoGrid: View {
                     // 날짜 하나를 뷰 하나로 묶는다. 머리글과 칸을 따로 두면 scrollTo가 자리를 세느라 모든 날짜를 만들어 본다.
                     VStack(spacing: Theme.Spacing.photoGrid) {
                         if let header = section.header { headerRow(header) }
-                        LazyVGrid(columns: Self.columns, spacing: Theme.Spacing.photoGrid) {
-                            ForEach(section.cells) { cell in
-                                PhotoCellView(
-                                    cell: cell, repository: repository, actions: actions,
-                                    selecting: numbers.map { numbers in
-                                        .init(number: numbers[cell.id]) { selection.wrappedValue?.toggle(cell) }
-                                    }
-                                )
-                            }
-                        }
+                        cells(of: section, numbers: numbers)
                     }
                     .onGeometryChange(for: CGRect.self) {
                         $0.frame(in: .named(Self.coordinateSpace))
@@ -102,7 +93,7 @@ struct PhotoGrid: View {
             } action: {
                 visibleSections.viewport = $0
             }
-            .onChange(of: Layout(sections: sections, editCount: editCount)) { before, after in
+            .onChange(of: Arrangement(sections: sections, editCount: editCount)) { before, after in
                 guard before.editCount != after.editCount,
                       let place = visibleSections.place(from: before.sections, to: after.sections)
                 else { return }
@@ -111,12 +102,12 @@ struct PhotoGrid: View {
         }
     }
 
-    private struct Layout: Equatable {
+    private struct Arrangement: Equatable {
         let sections: [PhotoGridSection]
         let editCount: Int
 
         /// 줄의 자리를 정하는 값만 본다. 사진까지 비교하면 장 수만큼 오래 걸린다.
-        static func == (left: Layout, right: Layout) -> Bool {
+        static func == (left: Arrangement, right: Arrangement) -> Bool {
             left.editCount == right.editCount && left.sections.elementsEqual(right.sections) {
                 $0.id == $1.id && $0.header == $1.header && $0.cells.count == $1.cells.count
             }
@@ -124,13 +115,35 @@ struct PhotoGrid: View {
     }
 
     private nonisolated static let coordinateSpace = "photoGrid"
-    static let columnCount = 3
+    nonisolated static let columnCount = 3
+    /// 이보다 많은 사진이 든 날짜는 화면에 들어오는 줄만 만든다. 30줄은 화면 네 개쯤이다.
+    static let eagerCellLimit = 90
     /// 시안의 칸. 390pt 폭을 간격 2pt로 셋으로 나눈 너비에 높이 122pt다.
-    fileprivate static let cellAspectRatio: CGFloat = (390 - 2 * 2) / 3 / 122
+    fileprivate nonisolated static let cellAspectRatio: CGFloat = (390 - 2 * 2) / 3 / 122
 
-    static func cellHeight(gridWidth: CGFloat) -> CGFloat {
+    nonisolated static func cellHeight(gridWidth: CGFloat) -> CGFloat {
         let gaps = CGFloat(columnCount - 1) * Theme.Spacing.photoGrid
         return (gridWidth - gaps) / CGFloat(columnCount) / cellAspectRatio
+    }
+
+    /// 날짜가 만들어질 때 그 안의 칸도 모두 만든다. 칸을 LazyVGrid로 나중에 만들면, 내렸다가 돌아올 때 위쪽 줄을 만들지 않아
+    /// 빈 채로 남을 때가 있다. 날짜를 여러 뷰로 나눠 칸 수를 줄이면 접근성 요소를 읽는 중에 사진이 바뀔 때 화면이 멈춰서,
+    /// 사진이 아주 많은 날짜만 예전처럼 LazyVGrid로 그린다.
+    @ViewBuilder
+    private func cells(of section: PhotoGridSection, numbers: [PhotoGridCell.ID: Int]?) -> some View {
+        let content = ForEach(section.cells) { cell in
+            PhotoCellView(
+                cell: cell, repository: repository, actions: actions,
+                selecting: numbers.map { numbers in
+                    .init(number: numbers[cell.id]) { selection.wrappedValue?.toggle(cell) }
+                }
+            )
+        }
+        if section.cells.count <= Self.eagerCellLimit {
+            PhotoRows { content }
+        } else {
+            LazyVGrid(columns: Self.columns, spacing: Theme.Spacing.photoGrid) { content }
+        }
     }
 
     private func headerRow(_ header: PhotoGridSection.Header) -> some View {
@@ -152,6 +165,31 @@ struct PhotoGrid: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// 칸을 세 열로 놓는다. 줄마다 HStack으로 묶으면 사진 한 장이 빠질 때 다른 줄로 옮겨 간 칸이 썸네일을 다시 읽는다.
+private struct PhotoRows: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions().width
+        let rowCount = (subviews.count + PhotoGrid.columnCount - 1) / PhotoGrid.columnCount
+        let rowStride = PhotoGrid.cellHeight(gridWidth: width) + Theme.Spacing.photoGrid
+        return CGSize(width: width, height: max(0, CGFloat(rowCount) * rowStride - Theme.Spacing.photoGrid))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let height = PhotoGrid.cellHeight(gridWidth: bounds.width)
+        let width = height * PhotoGrid.cellAspectRatio
+        for (index, cell) in subviews.enumerated() {
+            let (row, column) = index.quotientAndRemainder(dividingBy: PhotoGrid.columnCount)
+            cell.place(
+                at: CGPoint(
+                    x: bounds.minX + CGFloat(column) * (width + Theme.Spacing.photoGrid),
+                    y: bounds.minY + CGFloat(row) * (height + Theme.Spacing.photoGrid)
+                ),
+                proposal: ProposedViewSize(width: width, height: height)
+            )
+        }
     }
 }
 
