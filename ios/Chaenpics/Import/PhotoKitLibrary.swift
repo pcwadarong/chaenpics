@@ -45,9 +45,12 @@ struct PhotoKitLibrary: PhotoLibrarySource {
 
     func write(_ resource: LibraryResource, of id: LibraryAsset.ID, to url: URL) async throws {
         let asset = try await fetch(id)
-        guard let match = PHAssetResource.assetResources(for: asset).first(where: {
+        let matches = PHAssetResource.assetResources(for: asset).filter {
             Self.role(of: $0.type) == resource.role && $0.originalFilename == resource.fileName
-        }) else { throw LibraryReadError.missingOriginal(id) }
+        }
+        // 읽은 뒤 사진 앱에서 바뀌었을 수도 있어서 `LibraryReader`의 검사와 별개로 다시 막는다.
+        guard matches.count <= 1 else { throw LibraryReadError.sameNamedResources(id) }
+        guard let match = matches.first else { throw LibraryReadError.missingOriginal(id) }
         let options = PHAssetResourceRequestOptions()
         // "iPhone 저장 공간 최적화"를 켜면 원본이 iCloud에만 있다.
         options.isNetworkAccessAllowed = true
