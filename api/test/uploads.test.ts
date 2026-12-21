@@ -151,6 +151,8 @@ describe("POST /photos", () => {
       thumb_sm_key: `thumbs/sm/${sha256}.jpg`,
       thumb_lg_key: `thumbs/lg/${sha256}.jpg`,
       live_video_key: null,
+      // 긴 장소 이름은 올릴 때 받지 않고, 앱이 좌표로 찾아 PATCH /photos로 채운다.
+      place_detail: null,
       imported_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
       deleted_at: null,
     });

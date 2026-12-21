@@ -85,7 +85,9 @@ node seed/run.ts --persist-to <폴더>
 
 없애는 요청이 `DELETE`가 아니라 `POST .../remove`인 이유는, 파일을 지우는 코드가 새로 생겼는지를 `delete`라는 낱말로 찾기 때문이다(`test/safety.test.ts`).
 
-`set`으로 바꿀 수 있는 값은 `folder_id`, `favorite`, `film_stock`, `roll_no`, `taken_at_override`, `location_override`, `place_name`이다.
+`set`으로 바꿀 수 있는 값은 `folder_id`, `favorite`, `film_stock`, `roll_no`, `taken_at_override`, `location_override`, `place_name`, `place_detail`이다.
+
+장소 이름은 두 칸이다. `place_name`은 날짜 옆에 붙는 짧은 이름(`애월`)이고, `place_detail`은 지도에 쓰는 긴 이름(`애월읍 · 제주`, 읍·면·동과 시·도)이다. 서버는 형식을 확인하지 않고, 둘 중 하나만 보내면 다른 하나는 그대로다. `POST /photos`는 `place_detail`을 받지 않아서 새로 올린 사진은 비어 있고, 앱이 좌표로 이름을 찾은 뒤 `PATCH /photos`로 채운다(#19).
 
 되돌리기를 포함해 두 장 이상이면 사용자가 확인한 장 수를 `confirmed_count`로 보낸다. 없거나 실제 장 수와 다르면 아무것도 바꾸지 않고 409와 `target_count`를 준다.
 

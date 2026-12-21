@@ -17,6 +17,7 @@ export const photoEdits = z.strictObject({
   taken_at_override: utcTime.nullable().optional(),
   location_override: coordinate.nullable().optional(),
   place_name: z.string().min(1).nullable().optional(),
+  place_detail: z.string().min(1).nullable().optional(),
 });
 
 /** 사진 한 행이 D1의 한 행 제한(2,000,000바이트)에 걸리지 않게 한다. */
@@ -93,7 +94,7 @@ export type PhotoRow = {
 export const LIST_COLUMNS = [
   ...["id", "folder_id", "sha256", "r2_key", "thumb_sm_key", "thumb_lg_key", "mime", "bytes", "width", "height"],
   ...["duration_ms", "kind", "favorite", "film_stock", "roll_no", "taken_at_original", "taken_at_override", "tz_offset"],
-  ...["lat", "lng", "location_override", "place_name", "source", "source_asset_id", "file_name", "imported_at"],
+  ...["lat", "lng", "location_override", "place_name", "place_detail", "source", "source_asset_id", "file_name", "imported_at"],
   ...["live_video_key", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
 ].join(", ");
 

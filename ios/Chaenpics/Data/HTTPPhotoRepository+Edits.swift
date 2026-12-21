@@ -109,12 +109,12 @@ private struct EditBody: Encodable {
     let confirmedCount: Int?
 }
 
-/// 서버의 `set`. 정하지 않은 값은 넣지 않고, 바꾼 시각을 지우는 것은 `null`로 보낸다.
+/// 서버의 `set`. 정하지 않은 값은 넣지 않고, 바꾼 시각이나 장소 이름을 지우는 것은 `null`로 보낸다.
 private struct SetValues: Encodable {
     let edits: PhotoEdits
 
     private enum CodingKeys: String, CodingKey {
-        case folderId, favorite, takenAtOverride
+        case folderId, favorite, takenAtOverride, placeDetail
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -124,6 +124,11 @@ private struct SetValues: Encodable {
         switch edits.takenAtOverride {
         case .set(let date): try container.encode(date, forKey: .takenAtOverride)
         case .clear: try container.encodeNil(forKey: .takenAtOverride)
+        case nil: break
+        }
+        switch edits.placeDetail {
+        case .set(let name): try container.encode(name, forKey: .placeDetail)
+        case .clear: try container.encodeNil(forKey: .placeDetail)
         case nil: break
         }
     }

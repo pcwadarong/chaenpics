@@ -172,7 +172,7 @@ describe("folders.updated_at", () => {
     const identity = { sha256: hash("sha256"), file_name: "a.heic" };
     const { uploads } = (await server.request("POST", "/uploads", identity)).body;
     for (const { url, method, headers } of Object.values<Json>(uploads)) await fetch(url, { method, headers, body: content });
-    const { id, r2_key, thumb_sm_key, thumb_lg_key, imported_at, deleted_at, ...base } = library.photos![0]!;
+    const { id, r2_key, thumb_sm_key, thumb_lg_key, imported_at, deleted_at, place_detail, ...base } = library.photos![0]!;
     const photo = { ...base, ...identity, md5: hash("md5"), bytes: Buffer.byteLength(content) };
 
     await (await server.env()).DB.prepare("UPDATE folders SET updated_at = ?").bind(time).run();

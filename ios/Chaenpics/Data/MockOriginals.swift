@@ -126,7 +126,7 @@ extension Photo {
             r2Key: r2Key, thumbSmKey: thumbSmKey, thumbLgKey: thumbLgKey, mime: mime, bytes: bytes, width: width, height: height,
             durationMs: durationMs, kind: kind, favorite: favorite, filmStock: filmStock, rollNo: rollNo,
             takenAtOriginal: takenAtOriginal, takenAtOverride: takenAtOverride, tzOffset: tzOffset, lat: lat, lng: lng,
-            locationOverride: locationOverride, placeName: placeName, source: source, sourceAssetId: sourceAssetId,
+            locationOverride: locationOverride, placeName: placeName, placeDetail: placeDetail, source: source, sourceAssetId: sourceAssetId,
             fileName: fileName, importedAt: importedAt, exifJson: exifJson, deletedAt: deletedAt
         )
     }

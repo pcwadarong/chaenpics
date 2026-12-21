@@ -12,6 +12,7 @@ const COLUMNS = [
   "taken_at_override",
   "location_override",
   "place_name",
+  "place_detail",
   "deleted_at",
 ] as const;
 

@@ -12,6 +12,7 @@ struct PhotoEdits: Hashable, Sendable {
     var folderId: Folder.ID?
     var favorite: Bool?
     var takenAtOverride: Override<Date>?
+    var placeDetail: Override<String>?
 }
 
 /// 바꾼 결과.
@@ -53,6 +54,11 @@ extension Photo {
         case .clear: takenAtOverride = nil
         case nil: break
         }
+        switch edits.placeDetail {
+        case .set(let name): placeDetail = name
+        case .clear: placeDetail = nil
+        case nil: break
+        }
     }
 
     /// `edits`가 바꾸는 값들의 지금 값. 그대로 다시 적용하면 바꾸기 전으로 돌아간다.
@@ -60,7 +66,8 @@ extension Photo {
         PhotoEdits(
             folderId: edits.folderId.map { _ in folderId },
             favorite: edits.favorite.map { _ in favorite },
-            takenAtOverride: edits.takenAtOverride.map { _ in takenAtOverride.map { .set($0) } ?? .clear }
+            takenAtOverride: edits.takenAtOverride.map { _ in takenAtOverride.map { .set($0) } ?? .clear },
+            placeDetail: edits.placeDetail.map { _ in placeDetail.map { .set($0) } ?? .clear }
         )
     }
 }

@@ -40,6 +40,8 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     let locationOverride: Coordinate?
     /// `location`의 짧은 이름. "애월"처럼 날짜 옆에 붙는다. 위치가 있어도 이름을 아직 찾지 못했으면 nil이다.
     let placeName: String?
+    /// 지도에 쓰는 긴 이름. "애월읍 · 제주"처럼 읍·면·동과 시·도를 적는다. 없으면 nil이다.
+    var placeDetail: String?
 
     let source: Source
     let sourceAssetId: String?
