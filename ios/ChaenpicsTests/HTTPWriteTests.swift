@@ -255,6 +255,52 @@ struct HTTPWriteTests {
         #expect(pendingFiles(host).isEmpty)
     }
 
+    /// 장소 이름 채우기가 서버에 닿지 못한 변경은 사용자의 수정을 막지 않고 밀려난다.
+    /// 늦게 닿아도 빈 칸을 같은 파생 값으로 채울 뿐이라, 사용자가 하지 않은 변경으로 사용자를 막을 이유가 없다.
+    @Test func undeliveredPlaceFillYieldsToUserEdit() async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in write <= 3 ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        await #expect(throws: (any Error).self) {
+            try await repository.editPhotos(
+                ["photo-02": PhotoEdits(placeDetail: .set("태평로1가 · 서울"), placeName: .set("태평로1가"))],
+                confirmedCount: nil, changeId: PhotoChange.newId()
+            )
+        }
+        #expect(pendingFiles(host).count == 1)
+
+        _ = try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: PhotoChange.newId())
+
+        let saved = try #require(server.photos.first { $0.id == "photo-02" })
+        #expect(saved.favorite && saved.placeDetail == nil)
+        #expect(pendingFiles(host).isEmpty)
+    }
+
+    /// 채우기를 다시 시작할 때 남은 채우기 변경을 정리한다. photo-02는 서버에서 이름이 비어 있어 같은 id와 바이트로 다시 보내고,
+    /// photo-29는 이미 이름이 있어 덮지 않고 파일만 지운다.
+    @Test(arguments: [("photo-02", true), ("photo-29", false)])
+    func unsentPlaceFillIsResentOnlyWhileEmpty(photoId: String, resends: Bool) async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in write <= 3 ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let before = try #require(server.photos.first { $0.id == photoId })
+        await #expect(throws: (any Error).self) {
+            try await repository.editPhotos(
+                [photoId: PhotoEdits(placeDetail: .set("한림읍 · 제주"))], confirmedCount: nil, changeId: PhotoChange.newId()
+            )
+        }
+
+        try await repository.resendUnsentPlaceFills()
+
+        let saved = try #require(server.photos.first { $0.id == photoId })
+        #expect(saved.placeDetail == (resends ? "한림읍 · 제주" : before.placeDetail))
+        #expect(server.writeLog.count == (resends ? 4 : 3))
+        if resends { #expect(server.writeLog[3].bodyData == server.writeLog[0].bodyData) }
+        #expect(pendingFiles(host).isEmpty)
+    }
+
     /// 목록이 계속 바뀌어 서버의 지금 값을 받지 못하면, 전에 받아 둔 값으로 남은 변경이 들어갔다고 여기지 않는다.
     /// 받아 둔 값에서는 photo-02가 아직 즐겨찾기가 아니라, 그것으로 보면 "아니게 바꾸기"가 들어간 것처럼 보인다.
     @Test func unsentChangeIsNotSettledWithAnOldLibrary() async throws {

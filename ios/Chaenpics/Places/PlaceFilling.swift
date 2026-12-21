@@ -11,10 +11,11 @@ enum PlaceFilling {
 
     /// 서버 저장소에서만 돈다. 목데이터는 화면 테스트가 정해 둔 값이라, 이름을 채우면 테스트가 네트워크에 따라 달라진다.
     static func start(for repository: any PhotoRepository) {
-        guard task == nil, repository is HTTPPhotoRepository else { return }
+        guard task == nil, let server = repository as? HTTPPhotoRepository else { return }
         let network = NetworkWatch()
         let filler = PlaceFiller(
-            repository: repository, lookup: AppleGeocoder(), misses: .standard, isOnline: { network.isOnline }
+            repository: repository, lookup: AppleGeocoder(), misses: .standard, isOnline: { network.isOnline },
+            resendUnsent: { try await server.resendUnsentPlaceFills() }
         )
         task = Task.detached(priority: .utility) {
             while !Task.isCancelled {

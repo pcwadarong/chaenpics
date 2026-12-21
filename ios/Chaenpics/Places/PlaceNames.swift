@@ -42,12 +42,16 @@ struct PlaceNames: Hashable, Sendable {
     }
 
     /// 동네 · 도시. 짧은 이름은 도시다. 파리의 "7e Arr."처럼 현지 말로 오는 동네 이름은 그대로 둔다.
+    /// 도쿄처럼 locality가 도시 안의 구("지요다구")로 오면 도시는 한 단계 위(administrativeArea, "도쿄")다.
+    /// 짧은 이름이 구가 되면 "도쿄"로 검색해도 나오지 않는다.
     private static func abroad(_ address: PlaceAddress) -> Parts {
         let neighborhood = address.subLocality.flatMap(nonEmpty)
-        let city = address.locality.flatMap(nonEmpty)
+        let locality = address.locality.flatMap(nonEmpty)
         let region = address.administrativeArea.flatMap(nonEmpty)
-        let first = neighborhood ?? city ?? region
-        let second = neighborhood != nil ? (city ?? region) : (city != nil ? region : nil)
+        let isWard = locality?.hasSuffix("구") == true && region != nil
+        let city = isWard ? region : locality
+        let first = neighborhood ?? locality ?? region
+        let second = neighborhood != nil || isWard ? city : (city != nil ? region : nil)
         return (first, second, city ?? first)
     }
 

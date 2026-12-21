@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 위치가 있는데 장소 이름이 비어 있는 사진에 좌표로 이름을 찾아 채운다(`docs/PLAN.md` "장소 이름과 지도").
@@ -34,6 +35,8 @@ actor PlaceFiller {
         var longestPause: Duration = .seconds(600)
         /// 이만큼 찾으면 저장한다.
         var batchSize = 20
+        /// 한 사진을 연달아 거절당하면 이번에는 그 사진을 건너뛴다. 그 자리만 계속 거절되면 뒤의 사진이 영영 이름을 얻지 못한다.
+        var maxRefusalsPerPhoto = 5
     }
 
     private let repository: any PhotoRepository
@@ -42,13 +45,17 @@ actor PlaceFiller {
     private let isOnline: @Sendable () -> Bool
     private let sleep: @Sendable (Duration) async throws -> Void
     private let pacing: Pacing
+    private let resendUnsent: @Sendable () async throws -> Void
     private var isRunning = false
 
+    /// `resendUnsent`는 앞에서 답을 못 받고 남은 채우기 쓰기를 정리한다. 서버 저장소만 그런 것이 남는다.
     init(
         repository: any PhotoRepository, lookup: any PlaceLookup, misses: PlaceLookupMisses,
         isOnline: @escaping @Sendable () -> Bool, pacing: Pacing = Pacing(),
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        resendUnsent: @escaping @Sendable () async throws -> Void = {}
     ) {
+        self.resendUnsent = resendUnsent
         self.repository = repository
         self.lookup = lookup
         self.misses = misses
@@ -72,13 +79,17 @@ actor PlaceFiller {
         isRunning = true
         defer { isRunning = false }
         guard isOnline() else { return .offline }
+        // 조회와 상관없이 먼저 한다. 다음 조회가 "주소 없음"이면 그 사진은 다시 대상이 되지 않는다.
+        guard (try? await resendUnsent()) != nil else { return isOnline() ? .failed : .offline }
         guard let photos = try? await repository.allPhotos() else { return .failed }
+        misses.keep(only: Set(photos.map(\.id)))
 
         let targets = Self.targets(in: photos, misses: misses)
         // 같은 자리에서 여러 장을 찍으면 한 번만 묻는다.
         var answers: [PlaceLookupMisses.Spot: PlaceNames?] = [:]
         var found: [Photo.ID: Found] = [:]
         var pause = pacing.firstPause
+        var refusals = 0
         var index = 0
         // 네트워크가 없거나 멈추라고 했으면 찾은 것을 쓰지 않고 버린다. 다음에 다시 찾는다.
         // 쓰다가 답을 못 받으면 그 변경이 기기에 남아, 사용자가 그 사진을 고칠 때 먼저 확인하라고 막기 때문이다.
@@ -102,11 +113,20 @@ actor PlaceFiller {
                     found = [:]
                     do { try await sleep(pause) } catch { return .finished }
                     pause = min(pause * 2, pacing.longestPause)
+                    refusals += 1
+                    if refusals >= pacing.maxRefusalsPerPhoto { refusals = 0; index += 1 }
+                    continue
+                } catch is PlaceLookupFailed {
+                    // 이번에는 건너뛰고 다음에 부를 때 다시 묻는다. 주소가 없는 것과 달라 기억하지 않는다.
+                    refusals = 0
+                    index += 1
+                    guard (try? await sleep(pacing.requestGap)) != nil else { return .finished }
                     continue
                 } catch {
                     return .finished
                 }
                 pause = pacing.firstPause
+                refusals = 0
                 answers[spot] = names
             }
             if let names {
@@ -155,7 +175,8 @@ actor PlaceFiller {
 }
 
 /// 주소가 없다고 답한 사진과 그 자리. 앱을 다시 열어도 다시 묻지 않게 기기에 남긴다.
-/// 위치를 바꾸면 자리가 달라져 다시 묻는다.
+/// 위치를 바꾸면 자리가 달라져 다시 묻는다. 좌표는 개인 정보라 자리 키의 해시만 남긴다.
+/// 해시도 약 100m 칸이라 모든 칸을 대어 보면 되짚을 수 있다. 기기 밖으로 보내지 않는 값이라 이 정도로 둔다.
 struct PlaceLookupMisses: Sendable {
     /// 소수 셋째 자리(약 100m)로 맞춘 자리. 같은 자리에서 찍은 사진은 한 번만 묻는다.
     /// 읍·면·동의 경계 근처에서는 100m 안에서도 이름이 바뀔 수 있지만, 그 차이보다 묻는 수를 줄이는 쪽이 낫다.
@@ -164,6 +185,10 @@ struct PlaceLookupMisses: Sendable {
 
         init(_ coordinate: Coordinate) {
             key = String(format: "%.3f,%.3f", coordinate.lat, coordinate.lng)
+        }
+
+        var digest: String {
+            SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         }
     }
 
@@ -181,14 +206,24 @@ struct PlaceLookupMisses: Sendable {
     private var defaults: UserDefaults { suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard }
 
     func contains(_ photoId: Photo.ID, at location: Coordinate) -> Bool {
-        saved[photoId] == Spot(location).key
+        saved[photoId] == Spot(location).digest
     }
 
     func insert(_ photoId: Photo.ID, at location: Coordinate) {
         var all = saved
-        all[photoId] = Spot(location).key
+        all[photoId] = Spot(location).digest
         defaults.set(all, forKey: key)
     }
+
+    /// 없어진 사진의 기록을 지운다. 휴지통에 있는 사진도 빠지는데, 꺼내면 한 번 더 물을 뿐이다.
+    func keep(only photoIds: Set<Photo.ID>) {
+        let all = saved
+        let kept = all.filter { photoIds.contains($0.key) }
+        if kept.count != all.count { defaults.set(kept, forKey: key) }
+    }
+
+    /// 기록된 사진 id. 테스트가 정리를 확인할 때 본다.
+    var photoIds: Set<Photo.ID> { Set(saved.keys) }
 
     private var saved: [Photo.ID: String] {
         defaults.dictionary(forKey: key) as? [Photo.ID: String] ?? [:]

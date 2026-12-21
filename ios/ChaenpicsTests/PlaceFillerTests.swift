@@ -7,6 +7,7 @@ private actor FakeLookup: PlaceLookup {
     enum Answer {
         case address(PlaceAddress?)
         case unavailable
+        case failed
     }
 
     private var answers: [String: [Answer]]
@@ -32,6 +33,7 @@ private actor FakeLookup: PlaceLookup {
         switch answer {
         case .address(let address): return address
         case .unavailable: throw PlaceLookupUnavailable()
+        case .failed: throw PlaceLookupFailed()
         }
     }
 }
@@ -80,11 +82,11 @@ struct PlaceFillerTests {
         repository = MockPhotoRepository(library: library)
     }
 
-    private func filler(_ lookup: FakeLookup, batchSize: Int = 20) -> PlaceFiller {
+    private func filler(_ lookup: FakeLookup, batchSize: Int = 20, maxRefusals: Int = 5) -> PlaceFiller {
         let online = online, sleeps = sleeps
         return PlaceFiller(
             repository: repository, lookup: lookup, misses: misses, isOnline: { online.isOn },
-            pacing: PlaceFiller.Pacing(batchSize: batchSize), sleep: { await sleeps.add($0) }
+            pacing: PlaceFiller.Pacing(batchSize: batchSize, maxRefusalsPerPhoto: maxRefusals), sleep: { await sleeps.add($0) }
         )
     }
 
@@ -197,5 +199,38 @@ struct PlaceFillerTests {
         #expect(PlaceFiller.targets(in: [photo], misses: misses).map(\.id) == ["photo-02"])
         misses.insert(photo.id, at: try #require(photo.location))
         #expect(PlaceFiller.targets(in: [photo], misses: misses).isEmpty)
+    }
+
+    @Test("네트워크가 아닌 이유로 묻지 못했을 때, 그 사진만 이번에 건너뛰고 기억하지 않아야 한다")
+    func skipsFailedLookup() async throws {
+        let first = FakeLookup([Self.cityHall: [.failed], Self.yeouido: [.address(Self.yeouidoAddress)]])
+        #expect(await filler(first).run() == .finished)
+        #expect(try await photo("photo-02").placeDetail == nil)
+        #expect(try await photo("photo-03").placeDetail == "여의도동 · 서울")
+        let pacing = PlaceFiller.Pacing()
+        #expect(await sleeps.all.allSatisfy { $0 == pacing.requestGap })
+
+        let second = lookup
+        #expect(await filler(second).run() == .finished)
+        #expect(await second.asked == [Self.cityHall])
+        #expect(try await photo("photo-02").placeDetail == "태평로1가 · 서울")
+    }
+
+    @Test("한 자리만 계속 거절당할 때, 상한을 넘으면 그 사진을 건너뛰고 다음 사진으로 가야 한다")
+    func capsRefusalsPerPhoto() async throws {
+        let lookup = FakeLookup([Self.cityHall: [.address(Self.cityHallAddress)], Self.yeouido: [.unavailable]])
+        #expect(await filler(lookup, maxRefusals: 2).run() == .finished)
+        // photo-03과 photo-09가 같은 자리라 사진마다 두 번씩 묻고 넘어간다.
+        #expect(await lookup.asked == [Self.cityHall] + Array(repeating: Self.yeouido, count: 4))
+        #expect(try await photo("photo-02").placeDetail == "태평로1가 · 서울")
+        #expect(try await photo("photo-03").placeDetail == nil)
+    }
+
+    @Test("주소가 없다고 기억한 사진이 없어지면, 다음에 돌 때 그 기록을 지워야 한다")
+    func forgetsMissesOfGonePhotos() async throws {
+        misses.insert("photo-gone", at: Coordinate(lat: 33.0, lng: 126.0))
+        let filler = filler(FakeLookup([Self.cityHall: [.address(nil)], Self.yeouido: [.address(Self.yeouidoAddress)]]))
+        #expect(await filler.run() == .finished)
+        #expect(misses.photoIds == ["photo-02"])
     }
 }

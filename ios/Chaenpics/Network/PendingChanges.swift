@@ -382,7 +382,12 @@ actor ChangeSender {
         var blocked: Set<Photo.ID> = []
         for earlier in rest {
             guard earlier.isApplied(in: current) else {
-                blocked.formUnion(earlier.photoIds)
+                // 장소 이름 채우기가 남긴 것은 사용자가 고른 변경이 아니라 밀려나도 된다. 다음 채우기가 다시 찾는다.
+                if earlier.isPlaceFill {
+                    try? store.remove(earlier.changeId)
+                } else {
+                    blocked.formUnion(earlier.photoIds)
+                }
                 continue
             }
             // 값으로는 들어갔어도 요청이 시간 제한 뒤에 늦게 닿을 수 있다. 그 id로 이번 값을 보내면 늦게 닿은 요청이 거절된다.
@@ -395,6 +400,26 @@ actor ChangeSender {
         }
         if !blocked.isEmpty { throw PhotoRepositoryError.pendingChangeNotSent(blocked.sorted()) }
         return replaced?.changeId
+    }
+
+    /// 장소 이름 채우기가 답을 못 받고 남긴 변경을 정리한다. 서버의 그 칸이 아직 비어 있으면 같은 id와 바이트로 다시 보내고,
+    /// 이미 채워졌거나 사진이 없으면 파일만 지운다. 사람이 고른 이름을 덮지 않는다. 보내지 못하면 파일을 남기고 던진다.
+    func resendUnsentPlaceFills() async throws {
+        try await inOrder { try await self.resendPlaceFills() }
+    }
+
+    private func resendPlaceFills() async throws {
+        let fills = try store.all().filter(\.isPlaceFill)
+        guard !fills.isEmpty else { return }
+        let current = try await library.reload()
+        let photos = Dictionary((current.photos + current.trashed.map(\.photo)).map { ($0.id, $0) }) { first, _ in first }
+        for fill in fills {
+            guard !fill.isApplied(to: photos), fill.fillsOnlyEmpty(in: photos) else {
+                try? store.remove(fill.changeId)
+                continue
+            }
+            _ = try await deliver(fill)
+        }
     }
 
     /// 서버가 답하면 4xx여도 파일을 지운다. 4xx는 바꾸지 않았다는 뜻이고 다시 보내도 같다.
@@ -577,6 +602,36 @@ extension PendingChange {
             return false
         }
     }
+
+    /// 장소 이름 채우기가 보내는 모양. 빈 장소 이름 칸에 찾은 이름을 쓰기만 하고 지우지는 않는 수정이다.
+    /// 사람이 장소 이름을 고치는 화면이 생기면 같은 모양이 되므로, 그때는 채우기라는 표시를 따로 남겨야 한다.
+    var isPlaceFill: Bool {
+        guard method == .patch, path == "/photos",
+              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let items = json["photos"] as? [[String: Any]], !items.isEmpty else { return false }
+        return items.allSatisfy { item in
+            guard let set = item["set"] as? [String: Any], !set.isEmpty else { return false }
+            return set.allSatisfy { Self.placeKeys.contains($0.key) && $0.value is String }
+        }
+    }
+
+    /// 이 채우기가 쓰는 칸이 서버에서 모두 비어 있는지. 사진이 없으면 false다.
+    func fillsOnlyEmpty(in photos: [Photo.ID: Photo]) -> Bool {
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let items = json["photos"] as? [[String: Any]] else { return false }
+        return items.allSatisfy { item in
+            guard let id = item["id"] as? String, let photo = photos[id], let set = item["set"] as? [String: Any] else { return false }
+            return set.keys.allSatisfy { key in
+                switch key {
+                case "place_name": photo.placeName == nil
+                case "place_detail": photo.placeDetail == nil
+                default: false
+                }
+            }
+        }
+    }
+
+    private static let placeKeys: Set<String> = ["place_name", "place_detail"]
 
     /// `change`가 이 변경이 바꾸는 사진과 값을 모두 다시 정하는지. 그러면 이 변경의 값은 보낼 필요가 없다.
     func isCovered(by change: PendingChange) -> Bool {

@@ -32,8 +32,9 @@ struct PlaceNamesTests {
     @Test("해외 주소를 받았을 때, 동네 · 도시로 적고 짧은 이름은 도시여야 한다", arguments: [
         (PlaceAddress(countryCode: "FR", administrativeArea: "일드프랑스", locality: "파리", subLocality: "7e Arr."), "7e Arr. · 파리", "파리"),
         (PlaceAddress(countryCode: "US", administrativeArea: "NY", locality: "뉴욕", subLocality: "맨해튼"), "맨해튼 · 뉴욕", "뉴욕"),
-        (PlaceAddress(countryCode: "JP", administrativeArea: "도쿄", locality: "지요다구", subLocality: "마루노우치"), "마루노우치 · 지요다구", "지요다구"),
-        (PlaceAddress(countryCode: "JP", administrativeArea: "도쿄", locality: "지요다구"), "지요다구 · 도쿄", "지요다구"),
+        // locality가 도시 안의 구면 도시는 한 단계 위다. "도쿄"로 찾아야 나온다.
+        (PlaceAddress(countryCode: "JP", administrativeArea: "도쿄", locality: "지요다구", subLocality: "마루노우치"), "마루노우치 · 도쿄", "도쿄"),
+        (PlaceAddress(countryCode: "JP", administrativeArea: "도쿄", locality: "지요다구"), "지요다구 · 도쿄", "도쿄"),
     ])
     func abroad(address: PlaceAddress, detail: String, short: String) throws {
         let names = try #require(PlaceNames(address))
