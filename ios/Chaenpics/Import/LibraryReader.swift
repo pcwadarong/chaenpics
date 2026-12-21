@@ -40,7 +40,15 @@ enum LibraryRead: Sendable {
     /// 같은 사진 앱 id를 이미 가져왔다. 파일을 꺼내지 않았다.
     case alreadyImported
     /// 사진 앱 id는 처음이지만 원본 바이트가 이미 있는 사진과 같다. 꺼낸 파일은 지웠다.
-    case duplicate(sha256: String)
+    case duplicate(DuplicateOriginal)
+}
+
+/// 원본 해시만 같은 사진. 라이브 영상이나 RAW 짝은 꺼내지 않고 버렸다.
+struct DuplicateOriginal: Sendable, Equatable {
+    let sha256: String
+    /// 꺼내지 않은 짝 파일. 이미 있는 사진에 이 파일까지 있는지는 확인하지 않았다.
+    /// 비어 있지 않으면 사진 앱의 이 사진은 다 보관됐다고 볼 수 없다.
+    let unreadCompanions: [LibraryResource]
 }
 
 struct ReadAsset: Sendable {
@@ -77,7 +85,7 @@ struct LibraryReader: Sendable {
             let first = try await write(original, index: 0, of: asset.id, in: folder)
             if known.contains(hash: first.sha256) {
                 try FileManager.default.removeItem(at: folder)
-                return .duplicate(sha256: first.sha256)
+                return .duplicate(DuplicateOriginal(sha256: first.sha256, unreadCompanions: others))
             }
             var files = [first]
             for (offset, resource) in others.enumerated() {

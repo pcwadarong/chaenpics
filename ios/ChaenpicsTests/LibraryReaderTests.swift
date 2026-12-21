@@ -124,10 +124,33 @@ struct LibraryReaderTests {
         // 서버에 대문자로 적혀 있어도 같은 해시다.
         let results = try await readAll(["copy"], from: library, known: KnownOriginals(hashes: [data.sha256.uppercased()]))
 
-        guard case let .duplicate(sha256) = results[0] else { Issue.record("건너뛰지 않음: \(results[0])"); return }
-        #expect(sha256 == data.sha256)
+        guard case let .duplicate(duplicate) = results[0] else { Issue.record("건너뛰지 않음: \(results[0])"); return }
+        #expect(duplicate.sha256 == data.sha256)
         #expect(await library.writes.map(\.role) == [.original])
         #expect(leftovers.isEmpty)
+    }
+
+    @Test("원본 해시만 같아 짝 파일을 버렸으면, 버린 파일을 알려서 다 보관된 사진으로 보지 않게 해야 한다")
+    func duplicateReportsUnreadCompanions() async throws {
+        let still = bytes(1), raw = bytes(2)
+        let motion = LibraryResource(role: .pairedVideo, fileName: "IMG_1.MOV", uti: "com.apple.quicktime-movie")
+        let alternate = LibraryResource(role: .alternate, fileName: "IMG_2.DNG", uti: "com.adobe.raw-image")
+        let library = MockPhotoLibrary([
+            MockPhotoLibrary.Item(asset: asset("live", .live), files: [
+                (LibraryResource(role: .original, fileName: "IMG_1.HEIC", uti: "public.heic"), still), (motion, bytes(9)),
+            ]),
+            MockPhotoLibrary.Item(asset: asset("raw", .photo), files: [
+                (LibraryResource(role: .original, fileName: "IMG_2.JPG", uti: "public.jpeg"), raw), (alternate, bytes(8)),
+            ]),
+            photo("plain", bytes(3)),
+        ])
+        let known = KnownOriginals(hashes: [still.sha256, raw.sha256, bytes(3).sha256])
+        let duplicates = try await readAll(["live", "raw", "plain"], from: library, known: known).map { result in
+            guard case let .duplicate(duplicate) = result else { Issue.record("건너뛰지 않음: \(result)"); return nil as DuplicateOriginal? }
+            return duplicate
+        }
+
+        #expect(duplicates.map { $0?.unreadCompanions } == [[motion], [alternate], []])
     }
 
     @Test("한 번에 고른 사진 중 바이트가 같은 것은 처음 것만 읽어야 한다")
