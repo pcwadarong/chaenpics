@@ -43,7 +43,7 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
             "span",
             {},
             button("검색", () => go(searchFrom(null)), "link-button"),
-            button("전체 빼내기", () => exportPhotos({ kind: "all" }, "전체", library.photos), "link-button"),
+            button("전체 빼내기", () => exportPhotos({ kind: "all", seen: library.photos }, "전체", library.photos), "link-button"),
           ),
         ),
         button("folders", () => go({ kind: "home" }), "tab-title"),
@@ -151,11 +151,8 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
                 if (filtered) exportPhotos({ kind: "photos", photos: detail.photos }, folder.name, detail.photos);
                 else {
                   const ids = folderIdsUnder(library, folder.id);
-                  exportPhotos(
-                    { kind: "folder", folderId: folder.id },
-                    folder.name,
-                    library.photos.filter((photo) => ids.has(photo.folder_id)),
-                  );
+                  const seen = library.photos.filter((photo) => ids.has(photo.folder_id));
+                  exportPhotos({ kind: "folder", folderId: folder.id, seen }, folder.name, seen);
                 }
               },
               "button",
@@ -302,7 +299,8 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
 
   function exportPhotos(scope: ExportRequest["scope"], title: string, photos: readonly Photo[]) {
     const bytes = photos.reduce((sum, photo) => sum + photo.bytes, 0);
-    openExport({ scope, title, count: photos.length, bytes }, exportDeps);
+    const largest = photos.reduce((most, photo) => Math.max(most, photo.bytes), 0);
+    openExport({ scope, title, count: photos.length, bytes, largest }, exportDeps);
   }
 
   function grid(photos: Photo[]) {

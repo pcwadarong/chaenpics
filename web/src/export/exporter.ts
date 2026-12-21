@@ -18,14 +18,19 @@ import { ExportNames, shotFileName } from "./names.ts";
 import { type OriginalOptions, originalChunks } from "./originals.ts";
 import { type Sink, ZipWriter } from "./zip.ts";
 
+/** 시트를 열 때 화면이 본 사진. 다시 읽은 목록과 견줘 그사이 빠진 사진을 이름과 함께 알린다. */
+export type SeenPhoto = Pick<Photo, "id" | "file_name">;
+
 /**
- * 무엇을 내보내나.
+ * 무엇을 내보내나. `seen`과 `photos`는 시트를 열 때 화면이 본 사진이다.
  * - `all`: 전체 빼내기. 원본과 정보 JSON, 목록.
  * - `folder`: 그 폴더와 하위 폴더의 사진. 원본만.
- * - `photos`: 화면에 보이던 사진(거른 폴더, 검색 결과). 원본만. 내보내기 전에 휴지통으로 간 사진을 알리려고 이름까지 받는다.
+ * - `photos`: 화면에 보이던 사진(거른 폴더, 검색 결과). 원본만.
  */
 export type Scope =
-  { kind: "all" } | { kind: "folder"; folderId: string } | { kind: "photos"; photos: readonly Pick<Photo, "id" | "file_name">[] };
+  | { kind: "all"; seen: readonly SeenPhoto[] }
+  | { kind: "folder"; folderId: string; seen: readonly SeenPhoto[] }
+  | { kind: "photos"; photos: readonly SeenPhoto[] };
 
 /** ZIP을 적을 곳. 크롬은 한 파일, 사파리는 `partLimit` 바이트씩 묶음으로 나눈다(`sinks.ts`). */
 export type Destination = {
@@ -39,8 +44,10 @@ export type Destination = {
 export type Progress = { done: number; total: number; bytes: number; totalBytes: number; part: number };
 
 export type ExportResult = {
-  /** 다시 받은 목록에서 대상이 된 장 수. 담은 것과 뺀 것의 합과 같다. */
+  /** 시트를 열 때 본 장 수와 그 뒤 새로 들어온 장 수의 합. 담은 것과 뺀 것의 합과 같다. */
   total: number;
+  /** 시트를 연 뒤 폴더나 전체에 새로 들어와 함께 담으려 한 장 수. */
+  added: number;
   included: Included[];
   excluded: Excluded[];
   parts: number;
@@ -53,6 +60,8 @@ export type ExportOptions = {
   original?: OriginalOptions;
   signal?: AbortSignal;
   onProgress?: (progress: Progress) => void;
+  /** 네트워크 오류나 5xx로 받지 못한 원본을 다시 받기 전에 기다리는 시간. 길이가 다시 받는 횟수다. */
+  retryDelays?: readonly number[];
   now?: () => Date;
 };
 
@@ -63,22 +72,37 @@ export class FolderGoneError extends Error {
   }
 }
 
-/** 대상 사진과 이미 빠진 사진. 폴더 나무 순서(맨 위부터, 앱의 폴더 순서), 폴더 안에서는 먼저 찍은 것부터다. */
-export function planExport(library: Library, scope: Scope): { photos: Photo[]; gone: Excluded[] } {
+/**
+ * 다시 읽은 목록에서 대상 사진과, 시트를 열 때 봤는데 빠진 사진.
+ * 빠진 사진은 휴지통으로 갔거나 지워졌으면 `gone`, 폴더 밖으로 옮겨졌으면 `moved`다(docs/PLAN.md "그 사이에 휴지통으로 간 사진은 빼고 알려요").
+ * 시트를 연 뒤 폴더나 전체에 새로 들어온 사진은 담고 `added`로 센다.
+ * 순서는 폴더 나무 순서(맨 위부터, 앱의 폴더 순서), 폴더 안에서는 먼저 찍은 것부터다.
+ */
+export function planExport(library: Library, scope: Scope): { photos: Photo[]; gone: Excluded[]; seen: number; added: number } {
   const ordered = treeOrder(library);
-  if (scope.kind === "all") return { photos: ordered, gone: [] };
-  if (scope.kind === "folder") {
+  const seen = scope.kind === "photos" ? scope.photos : scope.seen;
+  const photos = (() => {
+    if (scope.kind === "all") return ordered;
+    if (scope.kind === "photos") {
+      const wanted = new Set(seen.map((photo) => photo.id));
+      return ordered.filter((photo) => wanted.has(photo.id));
+    }
     if (!library.folderById.has(scope.folderId)) throw new FolderGoneError();
     const ids = folderIdsUnder(library, scope.folderId);
-    return { photos: ordered.filter((photo) => ids.has(photo.folder_id)), gone: [] };
-  }
-  const wanted = new Set(scope.photos.map((photo) => photo.id));
-  return {
-    photos: ordered.filter((photo) => wanted.has(photo.id)),
-    gone: scope.photos
-      .filter((photo) => !library.photoById.has(photo.id))
-      .map((photo) => ({ photoId: photo.id, fileName: photo.file_name, reason: "gone" })),
-  };
+    return ordered.filter((photo) => ids.has(photo.folder_id));
+  })();
+  const inScope = new Set(photos.map((photo) => photo.id));
+  const seenIds = new Set(seen.map((photo) => photo.id));
+  const gone = seen
+    .filter((photo) => !inScope.has(photo.id))
+    .map(
+      (photo): Excluded => ({
+        photoId: photo.id,
+        fileName: photo.file_name,
+        reason: library.photoById.has(photo.id) ? "moved" : "gone",
+      }),
+    );
+  return { photos, gone, seen: seen.length, added: photos.filter((photo) => !seenIds.has(photo.id)).length };
 }
 
 function treeOrder(library: Library): Photo[] {
@@ -103,16 +127,17 @@ export async function exportZip({
   original = {},
   signal,
   onProgress = () => {},
+  retryDelays = [1_000, 3_000],
   now = () => new Date(),
 }: ExportOptions): Promise<ExportResult> {
   const lists = await readLists();
   const library = buildLibrary(lists);
-  const { photos, gone } = planExport(library, scope);
+  const { photos, gone, seen, added } = planExport(library, scope);
   const withInfo = scope.kind === "all";
   // 고른 사진이 모두 휴지통으로 갔으면 빈 ZIP을 만들지 않는다.
   if (photos.length === 0 && !withInfo) {
     await destination.abort();
-    return { total: gone.length, included: [], excluded: gone, parts: 0 };
+    return { total: gone.length, added, included: [], excluded: gone, parts: 0 };
   }
   const exportedAt = now();
   const names = new ExportNames();
@@ -148,7 +173,7 @@ export async function exportZip({
       }
       const directory = names.directory(folderPath(library, photo.folder_id));
       const path = names.file(shotFileName(photo), directory, withInfo ? [INFO_SUFFIX] : []);
-      const reason = await addOriginal(current.zip, sha256, photo, path, { ...original, signal });
+      const reason = await addOriginal(current.zip, sha256, photo, path, { ...original, signal }, retryDelays);
       doneBytes += photo.bytes;
       if (reason !== null) {
         excluded.push({ photoId: photo.id, fileName: photo.file_name, reason });
@@ -165,7 +190,7 @@ export async function exportZip({
     }
     if (withInfo) {
       const days = lists.memos.filter((memo) => memo.target_kind === "day");
-      const list = manifest({ library, days, exportedAt, included, excluded, parts: part });
+      const list = manifest({ library, lists, days, exportedAt, seen, added, server: photos.length, included, excluded, parts: part });
       await current.zip.add(MANIFEST_NAME, jsonBytes(list));
     }
     // 마지막 묶음의 사진이 모두 빠졌으면 빈 ZIP을 넘기지 않는다.
@@ -180,12 +205,13 @@ export async function exportZip({
     await destination.abort().catch(() => {});
     throw error;
   }
-  return { total: photos.length + gone.length, included, excluded, parts: part };
+  return { total: photos.length + gone.length, added, included, excluded, parts: part };
 }
 
 /**
  * 원본 한 장을 ZIP에 쓴다. 넣지 못했으면 그 이유를 주고, ZIP은 이 장을 쓰기 전과 같다.
- * 취소는 이유가 아니라 그대로 던진다.
+ * 네트워크 오류나 5xx는 잘라 낸 뒤 `retryDelays`만큼 다시 받는다. 2만 장을 받는 중 한 번 끊겼다고 그 장이 빠지면 전체를 다시 돌려야 한다.
+ * 해시나 크기가 다른 것, 서버가 없다고 한 것은 다시 받아도 같아서 다시 받지 않는다. 취소는 이유가 아니라 그대로 던진다.
  */
 async function addOriginal(
   zip: ZipWriter,
@@ -193,7 +219,25 @@ async function addOriginal(
   photo: Photo,
   path: string,
   options: OriginalOptions,
+  retryDelays: readonly number[],
 ): Promise<ExcludedReason | null> {
+  for (let attempt = 0; ; attempt++) {
+    const outcome = await tryOriginal(zip, sha256, photo, path, options);
+    const delay = retryDelays[attempt];
+    if (outcome !== "retry") return outcome;
+    if (delay === undefined) return "failed";
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    options.signal?.throwIfAborted();
+  }
+}
+
+async function tryOriginal(
+  zip: ZipWriter,
+  sha256: IHasher,
+  photo: Photo,
+  path: string,
+  options: OriginalOptions,
+): Promise<ExcludedReason | "retry" | null> {
   sha256.init();
   let written = 0;
   await zip.begin(path, photo.bytes);
@@ -211,9 +255,9 @@ async function addOriginal(
   } catch (error) {
     await zip.drop();
     if (options.signal?.aborted) throw error;
-    return error instanceof FileLoadError && (error.problem === "photo_not_found" || error.problem === "file_missing")
-      ? error.problem
-      : "failed";
+    if (!(error instanceof FileLoadError)) return "retry";
+    if (error.problem === "photo_not_found" || error.problem === "file_missing") return error.problem;
+    return error.problem === "failed" && error.status >= 500 ? "retry" : "failed";
   }
   if (written !== photo.bytes || sha256.digest("hex") !== photo.sha256.toLowerCase()) {
     await zip.drop();

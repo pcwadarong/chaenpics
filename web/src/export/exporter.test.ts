@@ -23,7 +23,8 @@ function lists(change: (lists: LibraryLists) => void = () => {}): LibraryLists {
   return value;
 }
 
-type Reply = { status: number; type?: string; bytes?: Uint8Array };
+/** `status` 0은 네트워크 오류, `cut`은 앞 절반만 주고 끊기. */
+type Reply = { status: number; type?: string; bytes?: Uint8Array; cut?: boolean };
 
 /** `/api/photos/:id/original`에 답하는 가짜 서버. 원본은 두 조각으로 나눠 준다. */
 function fakeFetch(replies: Record<string, Reply[]> = {}) {
@@ -33,6 +34,7 @@ function fakeFetch(replies: Record<string, Reply[]> = {}) {
     requested.push(url);
     const id = decodeURIComponent(/^\/api\/photos\/([^/]+)\/original$/.exec(url)?.[1] ?? "");
     const reply = replies[id]?.shift() ?? { status: 200, bytes: contentOf(id) };
+    if (reply.status === 0) throw new TypeError("Failed to fetch");
     if (reply.status !== 200)
       return new Response("<Error/>", { status: reply.status, headers: { "content-type": reply.type ?? "application/xml" } });
     const bytes = reply.bytes ?? new Uint8Array();
@@ -40,6 +42,10 @@ function fakeFetch(replies: Record<string, Reply[]> = {}) {
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(bytes.slice(0, half));
+        if (reply.cut === true) {
+          controller.error(new TypeError("network error"));
+          return;
+        }
         controller.enqueue(bytes.slice(half));
         controller.close();
       },
@@ -75,6 +81,7 @@ async function run(scope: Scope, options: { lists?: LibraryLists; replies?: Reco
     readLists: async () => value,
     destination: output.destination,
     original: { fetch: server.fetch },
+    retryDelays: [0, 0],
     now: () => new Date(2026, 11, 21, 10, 0, 0),
   });
   const zips = await Promise.all(output.parts.map(async (part) => readZip(await blobBytes(part))));
@@ -86,14 +93,21 @@ const json = (file: ZipFile | undefined) => JSON.parse(new TextDecoder().decode(
 
 describe("전체 빼내기", () => {
   it("서버 목록의 모든 사진을 원본과 정보 JSON으로 담고, 장 수와 SHA-256이 서버와 같다", async () => {
-    const { result, files, lists: server } = await run({ kind: "all" });
+    const server = lists();
+    const { result, files } = await run({ kind: "all", seen: server.photos }, { lists: server });
     expect(result.total).toBe(server.photos.length);
     expect(result.included).toHaveLength(server.photos.length);
     expect(result.excluded).toEqual([]);
 
     const zip = byName(files);
     const list = json(zip.get(MANIFEST_NAME));
-    expect(list.counts).toEqual({ server: server.photos.length, included: server.photos.length, excluded: 0 });
+    expect(list.counts).toEqual({
+      seen: server.photos.length,
+      added: 0,
+      server: server.photos.length,
+      included: server.photos.length,
+      excluded: 0,
+    });
     // ZIP 안의 원본마다 실제 SHA-256을 다시 재서 서버 목록의 그 사진과 견준다.
     const serverSha = new Map(server.photos.map((photo) => [photo.id, photo.sha256]));
     for (const entry of list.photos) {
@@ -108,7 +122,8 @@ describe("전체 빼내기", () => {
   });
 
   it("폴더 구조대로 묶고, 사진 JSON에 날짜 수정, 태그, 메모, 링크, 롤 정보가 있다", async () => {
-    const { files, lists: server } = await run({ kind: "all" });
+    const server = lists();
+    const { files } = await run({ kind: "all", seen: server.photos }, { lists: server });
     const film = server.photos.find((photo) => photo.film_stock !== null && photo.roll_no !== null);
     if (film === undefined) throw new Error("목데이터에 필름 사진이 없어요");
     const list = json(byName(files).get(MANIFEST_NAME));
@@ -128,13 +143,27 @@ describe("전체 빼내기", () => {
     expect(list.day_memos.length).toBe(server.memos.filter((each) => each.target_kind === "day").length);
   });
 
+  it("chaenpics.json에 쓰이지 않는 태그까지 태그 전체와 숨긴 인물 목록이 있다", async () => {
+    const server = lists((each) => {
+      each.tags.push({ id: "tag-안씀", kind: "mood", name: "안 쓴 태그", status: "temporary" });
+      const person = each.tags.find((tag) => tag.kind === "person");
+      if (person !== undefined) each.hidden.push({ kind: "hidden_person", target_id: person.id });
+    });
+    const { files } = await run({ kind: "all", seen: server.photos }, { lists: server });
+    const list = json(byName(files).get(MANIFEST_NAME));
+    expect(list.tags).toHaveLength(server.tags.length);
+    expect(list.tags).toContainEqual(expect.objectContaining({ id: "tag-안씀", kind: "mood", status: "temporary" }));
+    const person = server.tags.find((tag) => tag.kind === "person");
+    expect(list.hidden).toEqual([{ kind: "hidden_person", target_id: person?.id, name: person?.name }]);
+  });
+
   it("바꾼 날짜는 원본을 고치지 않고 JSON에만 적는다", async () => {
     const value = lists((each) => {
       const first = each.photos[0];
       if (first !== undefined) first.taken_at_override = "2026-01-02T03:04:00Z";
     });
     const first = value.photos[0] as Photo;
-    const { files } = await run({ kind: "all" }, { lists: value });
+    const { files } = await run({ kind: "all", seen: value.photos }, { lists: value });
     const list = json(byName(files).get(MANIFEST_NAME));
     const entry = list.photos.find((each: { id: string }) => each.id === first.id);
     expect(byName(files).get(entry.path)?.bytes).toEqual(contentOf(first.id));
@@ -191,7 +220,11 @@ describe("맞지 않는 원본", () => {
         replies: {
           [a.id]: [{ status: 404, type: "application/json" }],
           [b.id]: [{ status: 404, type: "application/xml" }],
-          [c.id]: [{ status: 500, type: "text/plain" }],
+          [c.id]: [
+            { status: 500, type: "text/plain" },
+            { status: 500, type: "text/plain" },
+            { status: 500, type: "text/plain" },
+          ],
         },
       },
     );
@@ -203,6 +236,39 @@ describe("맞지 않는 원본", () => {
       ]),
     );
     expect(result.included).toEqual([]);
+  });
+
+  it("네트워크 오류, 받다 끊김, 5xx는 두 번까지 다시 받아 담는다", async () => {
+    const server = lists();
+    const [a, b, c] = server.photos as [Photo, Photo, Photo];
+    const { result, files, requested } = await run(
+      { kind: "photos", photos: [a, b, c] },
+      {
+        lists: server,
+        replies: {
+          [a.id]: [{ status: 0 }],
+          [b.id]: [
+            { status: 200, bytes: contentOf(b.id), cut: true },
+            { status: 503, type: "text/plain" },
+          ],
+          [c.id]: [{ status: 0 }, { status: 0 }, { status: 0 }],
+        },
+      },
+    );
+    expect(result.included.map((each) => each.photo.id).toSorted()).toEqual([a.id, b.id].toSorted());
+    expect(result.excluded).toEqual([{ photoId: c.id, fileName: c.file_name, reason: "failed" }]);
+    expect(requested.filter((url) => url.includes(`/${c.id}/`))).toHaveLength(3);
+    expect(files.map((file) => sha(file.bytes)).toSorted()).toEqual([a.sha256, b.sha256].toSorted());
+  });
+
+  it("SHA-256이 다른 원본은 다시 받지 않는다", async () => {
+    const server = lists();
+    const [a, b] = server.photos as [Photo, Photo];
+    const { requested } = await run(
+      { kind: "photos", photos: [a] },
+      { lists: server, replies: { [a.id]: [{ status: 200, bytes: contentOf(b.id) }] } },
+    );
+    expect(requested).toEqual([`/api/photos/${a.id}/original`]);
   });
 
   it("주소가 만료되면 서버 주소부터 한 번 더 받는다", async () => {
@@ -250,13 +316,71 @@ describe("맞지 않는 원본", () => {
   });
 });
 
+describe("시트를 연 뒤 바뀐 목록", () => {
+  it("전체 빼내기: 그사이 휴지통으로 간 사진은 이유와 함께 결과와 chaenpics.json에 남는다", async () => {
+    const seen = lists();
+    const [gone] = seen.photos as [Photo];
+    const fresh = lists((each) => {
+      each.photos = each.photos.filter((photo) => photo.id !== gone.id);
+    });
+    const { result, files } = await run({ kind: "all", seen: seen.photos }, { lists: fresh });
+    expect(result.total).toBe(seen.photos.length);
+    expect(result.excluded).toEqual([{ photoId: gone.id, fileName: gone.file_name, reason: "gone" }]);
+    const list = json(byName(files).get(MANIFEST_NAME));
+    expect(list.counts).toEqual({
+      seen: seen.photos.length,
+      added: 0,
+      server: fresh.photos.length,
+      included: fresh.photos.length,
+      excluded: 1,
+    });
+    expect(list.excluded).toEqual([expect.objectContaining({ id: gone.id, reason: "gone" })]);
+  });
+
+  it("폴더: 휴지통으로 간 사진은 gone, 다른 폴더로 옮겨진 사진은 moved로 남고, 새로 들어온 사진은 담고 센다", async () => {
+    const server = lists();
+    const library = buildLibrary(server);
+    const parent = server.folders.find((each) => server.folders.some((child) => child.parent_id === each.id));
+    const outside = server.folders.find((each) => !folderIdsUnder(library, parent?.id ?? "").has(each.id));
+    if (parent === undefined || outside === undefined) throw new Error("목데이터에 폴더가 모자라요");
+    const under = folderIdsUnder(library, parent.id);
+    const seen = server.photos.filter((photo) => under.has(photo.folder_id));
+    const [trashed, moved] = seen as [Photo, Photo];
+    const newcomer = server.photos.find((photo) => !under.has(photo.folder_id)) as Photo;
+    const fresh = lists((each) => {
+      each.photos = each.photos
+        .filter((photo) => photo.id !== trashed.id)
+        .map((photo) =>
+          photo.id === moved.id
+            ? { ...photo, folder_id: outside.id }
+            : photo.id === newcomer.id
+              ? { ...photo, folder_id: parent.id }
+              : photo,
+        );
+    });
+    const { result } = await run({ kind: "folder", folderId: parent.id, seen }, { lists: fresh });
+    expect(new Map(result.excluded.map((each) => [each.photoId, each.reason]))).toEqual(
+      new Map([
+        [trashed.id, "gone"],
+        [moved.id, "moved"],
+      ]),
+    );
+    expect(result.included.map((each) => each.photo.id)).toContain(newcomer.id);
+    expect(result.added).toBe(1);
+    expect(result.total).toBe(result.included.length + result.excluded.length);
+  });
+});
+
 describe("폴더와 묶음", () => {
   it("폴더를 고르면 하위 폴더의 사진까지 담고, 정보 JSON은 넣지 않는다", async () => {
     const server = lists();
     const parent = server.folders.find((each) => server.folders.some((child) => child.parent_id === each.id));
     if (parent === undefined) throw new Error("목데이터에 하위 폴더가 없어요");
     const under = folderIdsUnder(buildLibrary(server), parent.id);
-    const { result, files } = await run({ kind: "folder", folderId: parent.id }, { lists: server });
+    const { result, files } = await run(
+      { kind: "folder", folderId: parent.id, seen: server.photos.filter((photo) => under.has(photo.folder_id)) },
+      { lists: server },
+    );
     const expected = server.photos.filter((photo) => under.has(photo.folder_id));
     expect(result.included.map((each) => each.photo.id).toSorted()).toEqual(expected.map((photo) => photo.id).toSorted());
     expect(files.every((file) => !file.name.endsWith(".json"))).toBe(true);
@@ -264,12 +388,13 @@ describe("폴더와 묶음", () => {
   });
 
   it("없어진 폴더는 시작하지 않는다", async () => {
-    await expect(run({ kind: "folder", folderId: "folder-없음" })).rejects.toBeInstanceOf(FolderGoneError);
+    await expect(run({ kind: "folder", folderId: "folder-없음", seen: [] })).rejects.toBeInstanceOf(FolderGoneError);
   });
 
   it("묶음 한도를 넘으면 나눠 담고, 묶음끼리 이름이 겹치지 않으며 목록은 마지막 묶음에 있다", async () => {
     const limit = 5_000;
-    const { result, zips, lists: server } = await run({ kind: "all" }, { partLimit: limit });
+    const server = lists();
+    const { result, zips } = await run({ kind: "all", seen: server.photos }, { lists: server, partLimit: limit });
     expect(result.parts).toBeGreaterThan(1);
     expect(zips).toHaveLength(result.parts);
     const names = zips.flat().map((file) => file.name.toLowerCase());
@@ -285,7 +410,7 @@ describe("폴더와 묶음", () => {
     const output = memoryDestination();
     const server = fakeFetch();
     const promise = exportZip({
-      scope: { kind: "all" },
+      scope: { kind: "all", seen: lists().photos },
       readLists: async () => lists(),
       destination: output.destination,
       original: { fetch: server.fetch },

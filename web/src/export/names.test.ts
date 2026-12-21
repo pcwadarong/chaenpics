@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Photo } from "../api/types.ts";
 import { folder, mockLists } from "../testing/mockLibrary.ts";
+import { stampText } from "./exportPanel.ts";
 import { ExportNames, fileExtension, safeName, shotFileName } from "./names.ts";
 
 const photo = (change: Partial<Photo>): Photo => ({ ...(mockLists().photos[0] as Photo), ...change });
@@ -85,5 +86,11 @@ describe("shotFileName", () => {
 
   it("확장자는 저장 키의 것을 쓴다", () => {
     expect(fileExtension(photo({ r2_key: "originals/abc.MOV", file_name: "IMG_1.jpg" }))).toBe("mov");
+  });
+});
+
+describe("stampText", () => {
+  it("기본 파일 이름에 이 맥의 날짜와 시각을 분까지 넣는다", () => {
+    expect(stampText(new Date(2026, 11, 22, 9, 5, 59))).toBe("2026-12-22 0905");
   });
 });

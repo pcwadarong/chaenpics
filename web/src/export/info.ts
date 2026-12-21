@@ -7,7 +7,7 @@
  * 키는 서버의 이름을 그대로 쓴다. 다시 가져오는 코드가 생기면 api/README.md와 바로 맞춰 볼 수 있다.
  */
 import type { Folder, Memo, Photo } from "../api/types.ts";
-import { chipOrder, folderPath, type Library } from "../library/library.ts";
+import { chipOrder, folderPath, type Library, type LibraryLists } from "../library/library.ts";
 import { localClock, offsetText } from "./names.ts";
 
 export const MANIFEST_NAME = "chaenpics.json";
@@ -50,11 +50,12 @@ export function photoInfo(library: Library, photo: Photo) {
   };
 }
 
-export type ExcludedReason = "gone" | "photo_not_found" | "file_missing" | "damaged" | "failed";
+export type ExcludedReason = "gone" | "moved" | "photo_not_found" | "file_missing" | "damaged" | "failed";
 
 /** 왜 빠졌는지. 화면과 `chaenpics.json`에 같은 글을 쓴다. */
 export const EXCLUDED_TEXT: Record<ExcludedReason, string> = {
   gone: "내보내기 전에 휴지통으로 갔거나 지워졌어요",
+  moved: "내보내기 전에 이 폴더 밖으로 옮겨졌어요",
   photo_not_found: "받는 사이에 휴지통으로 갔거나 지워졌어요",
   file_missing: "서버에 원본 파일이 없어요",
   damaged: "받은 원본이 서버에 기록된 SHA-256이나 크기와 달라요",
@@ -66,15 +67,25 @@ export type Excluded = { photoId: string; fileName: string; reason: ExcludedReas
 
 export function manifest({
   library,
+  lists,
   days,
   exportedAt,
+  seen,
+  added,
+  server,
   included,
   excluded,
   parts,
 }: {
   library: Library;
+  lists: LibraryLists;
   days: readonly Memo[];
   exportedAt: Date;
+  /** 시트를 열 때 본 장 수와 그 뒤 새로 들어온 장 수. `seen + added = included + excluded`. */
+  seen: number;
+  added: number;
+  /** 다시 읽은 서버 목록에서 대상이 된 장 수. */
+  server: number;
   included: readonly Included[];
   excluded: readonly Excluded[];
   parts: number;
@@ -84,7 +95,7 @@ export function manifest({
     format: "chaenpics-export",
     version: 1,
     exported_at: exportedAt.toISOString().replace(/\.\d{3}Z$/, "Z"),
-    counts: { server: included.length + excluded.length, included: included.length, excluded: excluded.length },
+    counts: { seen, added, server, included: included.length, excluded: excluded.length },
     parts,
     photos: included.map(({ photo, path, part }) => ({
       id: photo.id,
@@ -102,6 +113,14 @@ export function manifest({
     })),
     folders: library.folders.map((folder) => ({ id: folder.id, parent_id: folder.parent_id, name: folder.name, path: pathOf(folder) })),
     day_memos: days.map((memo) => ({ id: memo.id, day: memo.target_id, body: memo.body, updated_at: memo.updated_at })),
+    // 사진에 붙지 않은 태그와 그룹(topic, occasion, mood), 임시 태그 여부까지 남긴다.
+    tags: lists.tags.map((tag) => ({ id: tag.id, kind: tag.kind, name: tag.name, status: tag.status })),
+    // 인물 탭에서 숨긴 사람. 이름은 그 사람의 태그에서 읽는다.
+    hidden: lists.hidden.map((entry) => ({
+      kind: entry.kind,
+      target_id: entry.target_id,
+      name: library.tagById.get(entry.target_id)?.name ?? null,
+    })),
   };
 }
 

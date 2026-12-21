@@ -17,6 +17,8 @@ export type ExportRequest = {
   title: string;
   count: number;
   bytes: number;
+  /** 가장 큰 한 장. 사파리 묶음 한도보다 크면 크롬을 권한다. */
+  largest: number;
 };
 
 export type ExportDeps = {
@@ -34,7 +36,8 @@ type State =
 export function openExport(request: ExportRequest, deps: ExportDeps) {
   const picker = savePicker();
   const isAll = request.scope.kind === "all";
-  const baseName = safeName(isAll ? `chaenpics ${new Date().toLocaleDateString("sv")}` : request.title);
+  // 같은 날 다시 빼내도 아까 만든 백업을 골라 덮어쓰지 않게 시각까지 넣는다.
+  const baseName = safeName(`${isAll ? "chaenpics" : request.title} ${stampText(new Date())}`);
   const body = h("div", { class: "export-body" });
   const dialog = h("dialog", { class: "export-sheet", attrs: { "aria-label": isAll ? "전체 빼내기" : "내보내기" } }, body);
   let state: State = { phase: "ready" };
@@ -163,6 +166,12 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
                 class: "export-warning",
                 text: `이 브라우저는 파일에 바로 쓸 수 없어 ${byteText(PART_LIMIT)}씩 나눠 받아요. 묶음마다 받기를 눌러 주세요.${isAll ? " 전체 빼내기는 크롬이 편해요." : ""}`,
               }),
+            picker === null &&
+              request.largest > PART_LIMIT &&
+              h("li", {
+                class: "export-warning",
+                text: `${byteText(PART_LIMIT)}보다 큰 파일(가장 큰 것 ${byteText(request.largest)})은 통째로 메모리에 담겨요. 크롬에서 내보내 주세요.`,
+              }),
           ),
           state.note !== undefined && h("p", { class: "meta export-problem", text: state.note, attrs: { role: "alert" } }),
           h(
@@ -224,6 +233,8 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
       ...present([
         head(headline, result.parts === 0 ? "담을 사진이 없어 ZIP을 만들지 않았어요" : where, true),
         result.included.length > 0 && h("p", { class: "meta", text: "담은 원본은 모두 SHA-256과 크기가 서버 기록과 같아요." }),
+        result.added > 0 &&
+          h("p", { class: "meta", text: `시트를 연 뒤 새로 들어온 ${photoCountText(result.added)}도 함께 담으려 했어요.` }),
         result.excluded.length > 0 &&
           h(
             "div",
@@ -253,12 +264,25 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
   }
 }
 
+/**
+ * 크롬의 저장 창은 고른 파일을 그 자리에서 만들거나 비운다고 알려져 있다(실제 창은 자동화로 눌러 보지 못했다).
+ * 그래서 파일에 쓰던 중 멈추면 늘 고른 파일이 비어 있을 수 있다고 알린다.
+ */
 function failureText(error: unknown, aborted: boolean, toFile: boolean, delivered: number): string {
-  if (aborted) {
-    if (toFile) return "그만뒀어요. 저장하던 ZIP은 완성되지 않았어요.";
-    return delivered === 0 ? "그만뒀어요." : `그만뒀어요. 이미 받은 묶음 ${delivered}개에는 일부 사진만 있어요.`;
-  }
-  if (error instanceof FolderGoneError) return "그사이 폴더가 없어졌어요. 목록을 새로 읽어 주세요.";
-  if (error instanceof DOMException && error.name === "QuotaExceededError") return "저장 공간이 모자라요. 만들던 파일은 쓰지 마세요.";
-  return "ZIP을 만들다 멈췄어요. 만들던 파일은 쓰지 마세요.";
+  const reason = (() => {
+    if (aborted) {
+      if (toFile) return "그만뒀어요. 저장하던 ZIP은 완성되지 않았어요.";
+      return delivered === 0 ? "그만뒀어요." : `그만뒀어요. 이미 받은 묶음 ${delivered}개에는 일부 사진만 있어요.`;
+    }
+    if (error instanceof FolderGoneError) return "그사이 폴더가 없어졌어요. 목록을 새로 읽어 주세요.";
+    if (error instanceof DOMException && error.name === "QuotaExceededError") return "저장 공간이 모자라요. 만들던 파일은 쓰지 마세요.";
+    return "ZIP을 만들다 멈췄어요. 만들던 파일은 쓰지 마세요.";
+  })();
+  return toFile ? `${reason} 고른 파일은 비어 있을 수 있어요.` : reason;
+}
+
+/** 이 맥의 시계로 "2026-12-22 1530". 파일 이름에 쓴다. */
+export function stampText(date: Date): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}${two(date.getMinutes())}`;
 }

@@ -82,7 +82,7 @@ describe("큰 원본의 메모리", () => {
     const before = process.memoryUsage().rss;
     let peak = before;
     const result = await exportZip({
-      scope: { kind: "all" },
+      scope: { kind: "all", seen: lists.photos },
       readLists: async () => lists,
       destination,
       original: { fetch: streamingFetch(lists) },
@@ -121,7 +121,7 @@ describe("큰 원본의 메모리", () => {
       abort: async () => {},
     };
     await exportZip({
-      scope: { kind: "all" },
+      scope: { kind: "all", seen: lists.photos },
       readLists: async () => lists,
       destination,
       original: { fetch: streamingFetch(lists) },
