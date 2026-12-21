@@ -261,6 +261,92 @@ describe("POST /photos/trash, POST /photos/restore", () => {
   });
 });
 
+describe("POST /photos/trash에 남길 사진(keep_photo_id)을 함께 보냈을 때", () => {
+  const GROUP = ["photo-01", "photo-02", "photo-03"];
+  const trashKeeping = (photo_ids: string[], keep_photo_id: string, change_id: string = crypto.randomUUID()) =>
+    server.request("POST", "/photos/trash", { photo_ids, keep_photo_id, confirmed_count: photo_ids.length, change_id });
+  const trashed = async () =>
+    (await server.readAll("/photos/trash")).pages.flat().map(({ id }: Json) => id as string).sort();
+
+  /** 시드에는 비슷한 사진 묶음이 없어서 테스트마다 만든다. photo-04는 다른 묶음이다. */
+  async function makeGroups() {
+    const { DB } = await server.env();
+    await DB.batch([
+      DB.prepare("INSERT INTO similar_groups VALUES ('group-a', 1, 'photo-01'), ('group-b', 1, 'photo-04')"),
+      DB.prepare(
+        `INSERT INTO similar_members VALUES ('group-a', 'photo-01', 0, 1), ('group-a', 'photo-02', 0.1, 0),
+           ('group-a', 'photo-03', 0.2, 0), ('group-b', 'photo-04', 0, 1), ('group-b', 'photo-05', 0.1, 0)`,
+      ),
+    ]);
+  }
+
+  it("남길 사진이 같은 묶음에 있고 휴지통 밖이면, 나머지만 휴지통에 넣어야 한다", async () => {
+    await makeGroups();
+    const { status, body } = await trashKeeping(["photo-02", "photo-03"], "photo-01");
+
+    expect([status, body.changed_count]).toEqual([200, 2]);
+    expect(await trashed()).toEqual(["photo-02", "photo-03"]);
+  });
+
+  it("남길 사진이 지울 목록에 들어 있으면, 아무것도 휴지통에 넣지 않고 400이어야 한다", async () => {
+    await makeGroups();
+    const { status, body } = await trashKeeping(GROUP, "photo-01");
+
+    expect([status, body.error]).toEqual([400, "invalid_body"]);
+    expect(await trashed()).toEqual([]);
+  });
+
+  it("남길 사진이 이미 휴지통에 있으면, 아무것도 넣지 않고 409 kept_photo_trashed로 알려야 한다", async () => {
+    await makeGroups();
+    await server.request("POST", "/photos/trash", { photo_ids: ["photo-01"] });
+    const changeId = crypto.randomUUID();
+
+    expect(await trashKeeping(["photo-02", "photo-03"], "photo-01", changeId)).toEqual({
+      status: 409,
+      body: { error: "kept_photo_trashed", photo_ids: ["photo-01"] },
+    });
+    expect(await trashed()).toEqual(["photo-01"]);
+
+    // 거절한 요청은 기록하지 않아서, 남길 사진을 꺼낸 뒤 같은 id로 다시 보내면 이번에 넣는다.
+    await server.request("POST", "/photos/restore", { photo_ids: ["photo-01"] });
+    expect((await trashKeeping(["photo-02", "photo-03"], "photo-01", changeId)).body.changed_count).toBe(2);
+  });
+
+  it("남길 사진과 같은 묶음이 아닌 사진이 섞이면, 아무것도 넣지 않고 409 not_in_group으로 그 사진을 알려야 한다", async () => {
+    await makeGroups();
+
+    expect(await trashKeeping(["photo-02", "photo-05", "photo-06"], "photo-01")).toEqual({
+      status: 409,
+      body: { error: "not_in_group", photo_ids: ["photo-05", "photo-06"] },
+    });
+    expect(await trashed()).toEqual([]);
+  });
+
+  it("남길 사진이 없는 사진이면, 아무것도 넣지 않고 404로 알려야 한다", async () => {
+    await makeGroups();
+
+    expect(await trashKeeping(["photo-02"], "photo-none")).toEqual({
+      status: 404,
+      body: { error: "photo_not_found", photo_ids: ["photo-none"] },
+    });
+    expect(await trashed()).toEqual([]);
+  });
+
+  it("확인한 뒤 쓰기 직전에 남길 사진이 휴지통으로 가면, 나머지도 넣지 않아야 한다", async () => {
+    await makeGroups();
+    const { DB } = await server.env();
+    const racing = beforeBatch(DB, () =>
+      DB.prepare("UPDATE photos SET deleted_at = '2026-12-01T00:00:00Z' WHERE id = 'photo-01'").run(),
+    );
+    const targets = ["photo-02", "photo-03"].map((id) => ({ id, after: { deleted_at: "2026-12-21T00:00:00Z" } }));
+
+    await expect(changePhotos(racing, "trash", targets, 2, undefined, "photo-01")).rejects.toMatchObject({
+      code: "kept_photo_trashed",
+    });
+    expect(await trashed()).toEqual(["photo-01"]);
+  });
+});
+
 describe("POST /changes/:id/undo", () => {
   const undo = (changeId: string, confirmed_count?: number) =>
     server.request("POST", `/changes/${changeId}/undo`, { confirmed_count });

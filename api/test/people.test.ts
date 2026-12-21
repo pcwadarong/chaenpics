@@ -55,6 +55,22 @@ describe("읽기", () => {
     });
   });
 
+  it("벡터가 JSON 배열 글자가 아니거나 BLOB일 때, 목록은 200이고 그 얼굴의 벡터만 null이어야 한다", async () => {
+    await sql(`INSERT INTO faces VALUES
+      ('face-blob', 'photo-28', NULL, '{"x":0,"y":0,"width":0.1,"height":0.1}', X'00FF10'),
+      ('face-text', 'photo-28', NULL, '{"x":0,"y":0,"width":0.1,"height":0.1}', 'not json'),
+      ('face-object', 'photo-28', NULL, '{"x":0,"y":0,"width":0.1,"height":0.1}', '{"v":1}')`);
+    const { status, pages } = await server.readAll("/faces");
+    const faces = pages.flat();
+
+    expect(status).toBe(200);
+    expect(faces).toHaveLength(14);
+    for (const id of ["face-blob", "face-text", "face-object"]) {
+      expect(faces.find((row) => row.id === id)).toMatchObject({ id, embedding: null });
+    }
+    expect((await face("face-mom-1"))!.embedding).toEqual([0.9, 0.1, 0]);
+  });
+
   it("숨긴 인물 목록은, 정리 화면에서 다시 추천 안 함을 누른 것을 빼고 줘야 한다", async () => {
     await sql("INSERT INTO dismissed_suggestions VALUES ('large_video', 'photo-01', '2026-12-01T00:00:00Z')");
     await setHidden("hidden_person", ["tag-mom"]);

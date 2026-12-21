@@ -53,6 +53,11 @@ const trashBody = z.strictObject({
   confirmed_count: z.int().optional(),
 });
 
+/** 비슷한 사진 묶음에서 지울 때는 남길 사진을 함께 보낸다. 그 사진이 지울 목록에 있으면 앱의 버그다. */
+const trashKeepingBody = trashBody
+  .extend({ keep_photo_id: z.string().optional() })
+  .refine(({ photo_ids, keep_photo_id }) => keep_photo_id === undefined || !photo_ids.includes(keep_photo_id), "남길 사진이 지울 목록에 있다");
+
 const purgeBody = z.strictObject({
   photos: z
     .array(z.strictObject({ id: z.string(), deleted_at: z.iso.datetime({ offset: true }) }))
@@ -167,12 +172,12 @@ export const photos = new Hono<AppEnv>()
     return c.json(result);
   })
   .post("/trash", async (c) => {
-    const body = await parseBody(c.req.raw, trashBody);
+    const body = await parseBody(c.req.raw, trashKeepingBody);
     const deleted_at = nowUtc();
     const targets = body.photo_ids.map((id) => ({ id, after: { deleted_at } }));
     return c.json(
       await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: body.photo_ids }, (request) =>
-        changePhotos(c.env.DB, "trash", targets, body.confirmed_count, request),
+        changePhotos(c.env.DB, "trash", targets, body.confirmed_count, request, body.keep_photo_id),
       ),
     );
   })

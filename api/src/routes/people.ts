@@ -154,14 +154,23 @@ async function retrying(db: D1Database, changeId: string, attempt: () => Promise
 }
 
 export const people = new Hono<AppEnv>()
-  /** 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 위치와 벡터는 저장된 JSON 글자를 풀어서 준다. */
+  /**
+   * 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 위치와 벡터는 저장된 JSON 글자를 풀어서 준다.
+   * 벡터의 저장 형식은 #17에서 정한다. 그 전에 JSON 배열 글자가 아닌 값(BLOB 등)이 있으면 그 얼굴의 벡터만 null로 준다.
+   * 얼굴을 빼면 숨긴 얼굴이나 이름 붙이기가 없는 얼굴을 가리키게 된다.
+   */
   .get("/faces", async (c) => {
     const page = await readPage<Row>(c.env.DB, c.req.query("cursor"), {
       from: "faces",
-      columns: "id, photo_id, tag_id, bbox, CAST(embedding AS TEXT) AS embedding",
+      columns: `id, photo_id, tag_id, bbox,
+        iif(typeof(embedding) = 'text' AND json_valid(embedding) AND json_type(embedding) = 'array', embedding, NULL) AS embedding`,
     });
     return c.json(
-      mapPage(page, (face) => ({ ...face, bbox: JSON.parse(face.bbox as string), embedding: JSON.parse(face.embedding as string) })),
+      mapPage(page, ({ bbox, embedding, ...face }) => ({
+        ...face,
+        bbox: JSON.parse(bbox as string),
+        embedding: embedding === null ? null : JSON.parse(embedding as string),
+      })),
     );
   })
   .get("/people/hidden", async (c) =>
@@ -212,7 +221,8 @@ export const people = new Hono<AppEnv>()
   })
   /**
    * 인물 탭에서 숨기거나(true) 다시 보이게 한다(false). 사진과 태그는 그대로다. 이미 그 상태인 것은 건너뛴다.
-   * 사람은 사람이나 반려동물의 태그 id, 얼굴은 이름 없는 얼굴의 id다. 하나라도 아니면 아무것도 바꾸지 않는다.
+   * 사람은 사람이나 반려동물의 태그 id, 얼굴은 얼굴 id다. 숨길 때는 이름 없는 얼굴만 받고, 다시 보이게 할 때는 이름이 붙은 얼굴도 받는다.
+   * 하나라도 아니면 아무것도 바꾸지 않는다.
    */
   .post("/people/hidden", async (c) => {
     const db = c.env.DB;
