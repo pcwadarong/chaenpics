@@ -154,14 +154,23 @@ async function retrying(db: D1Database, changeId: string, attempt: () => Promise
 }
 
 export const people = new Hono<AppEnv>()
-  /** 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 위치와 벡터는 저장된 JSON 글자를 풀어서 준다. */
+  /**
+   * 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 위치와 벡터는 저장된 JSON 글자를 풀어서 준다.
+   * 벡터의 저장 형식은 #17에서 정한다. 그 전에 JSON 배열 글자가 아닌 값(BLOB 등)이 있으면 그 얼굴의 벡터만 null로 준다.
+   * 얼굴을 빼면 숨긴 얼굴이나 이름 붙이기가 없는 얼굴을 가리키게 된다.
+   */
   .get("/faces", async (c) => {
     const page = await readPage<Row>(c.env.DB, c.req.query("cursor"), {
       from: "faces",
-      columns: "id, photo_id, tag_id, bbox, CAST(embedding AS TEXT) AS embedding",
+      columns: `id, photo_id, tag_id, bbox,
+        iif(typeof(embedding) = 'text' AND json_valid(embedding) AND json_type(embedding) = 'array', embedding, NULL) AS embedding`,
     });
     return c.json(
-      mapPage(page, (face) => ({ ...face, bbox: JSON.parse(face.bbox as string), embedding: JSON.parse(face.embedding as string) })),
+      mapPage(page, ({ bbox, embedding, ...face }) => ({
+        ...face,
+        bbox: JSON.parse(bbox as string),
+        embedding: embedding === null ? null : JSON.parse(embedding as string),
+      })),
     );
   })
   .get("/people/hidden", async (c) =>

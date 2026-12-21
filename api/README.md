@@ -179,7 +179,7 @@ node seed/run.ts --persist-to <폴더>
 { "kind": "hidden_face", "target_id": "face-a-1", "dismissed_at": "2026-12-21T00:00:00Z" }
 ```
 
-`embedding`은 DB에 JSON 배열 글자로 저장된 것을 풀어서 준다. 얼굴을 찾아 벡터를 만드는 #17에서 저장 형식을 정한다. 지금은 JSON이 아닌 값이 있으면 목록 전체가 500이다.
+`embedding`은 DB에 JSON 배열 글자로 저장된 것을 풀어서 준다. 얼굴을 찾아 벡터를 만드는 #17에서 저장 형식을 정한다. 그 전에 JSON 배열 글자가 아닌 값(BLOB, 깨진 글자, 배열이 아닌 JSON)이 있으면 목록은 그대로 주고 그 얼굴의 `embedding`만 `null`로 준다. 얼굴을 빼지 않는 것은 숨긴 얼굴(`hidden_face`)과 이름 붙이기가 그 얼굴 id를 가리키기 때문이다. 앱은 `null`이면 그 얼굴을 비슷한 얼굴 찾기에서 뺀다.
 
 ### 이름
 
