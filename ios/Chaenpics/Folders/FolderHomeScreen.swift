@@ -39,6 +39,8 @@ struct FolderHomeScreen: View {
             path.removeLast(max(path.count - depth, 0))
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
+        // 앱을 켜면 처음 보이는 탭이라 여기서 시작한다. 한 번 시작하면 탭을 옮겨도 계속 돈다.
+        .fillsPlaceNames(in: repository)
     }
 
     @ViewBuilder
