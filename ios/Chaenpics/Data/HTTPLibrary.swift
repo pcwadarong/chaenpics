@@ -60,6 +60,8 @@ actor HTTPLibrarySync {
     /// 받은 그대로와 화면에 줄 값. 화면 값은 읽을 때마다 거르지 않게 받을 때 한 번 만든다.
     private var received: (library: HTTPLibrary, visible: HTTPLibrary, at: ContinuousClock.Instant)?
     private var loading: Task<HTTPLibrary, any Error>?
+    /// 받는 중인 것을 같이 기다리러 들어온 읽기 수. 테스트가 합류를 지연 시간 없이 기다릴 때 본다.
+    private(set) var joined = 0
 
     init(client: APIClient, maxAge: Duration = .seconds(30)) {
         self.client = client
@@ -77,6 +79,7 @@ actor HTTPLibrarySync {
     /// 다시 받다가 횟수를 넘기면 전에 받은 것을 그대로 준다. 처음 받는 중이거나 서버에 닿지 못하면 던지고, 전에 받은 것은 남는다.
     @discardableResult
     func refresh() async throws -> HTTPLibrary {
+        if loading != nil { joined += 1 }
         let task = loading ?? Task { try await self.loadKeepingPrevious() }
         loading = task
         defer { if loading == task { loading = nil } }

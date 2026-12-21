@@ -148,10 +148,14 @@ private struct SeedServer {
     }
 }
 
-private func makeRepository(host: String, maxAge: Duration = .seconds(30), files: PhotoFileCache? = nil) -> HTTPPhotoRepository {
+private func makeClient(host: String) -> APIClient {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [FakeServer.self]
-    let client = APIClient(baseURL: URL(string: "http://\(host)")!, login: HeaderLogin(), configuration: configuration)
+    return APIClient(baseURL: URL(string: "http://\(host)")!, login: HeaderLogin(), configuration: configuration)
+}
+
+private func makeRepository(host: String, maxAge: Duration = .seconds(30), files: PhotoFileCache? = nil) -> HTTPPhotoRepository {
+    let client = makeClient(host: host)
     let directory = URL.temporaryDirectory.appending(path: "PhotoFileCacheTests-\(host)")
     return HTTPPhotoRepository(client: client, maxAge: maxAge, files: files ?? PhotoFileCache(directory: directory))
 }
@@ -263,24 +267,24 @@ struct HTTPPhotoRepositoryTests {
                 return .json(409, #"{"error":"list_changed"}"#)
             }
         }
-        let repository = makeRepository(host: host, maxAge: .zero)
-        let before = try await repository.allPhotos()
+        let library = HTTPLibrarySync(client: makeClient(host: host), maxAge: .zero)
+        let before = try await library.current()
         let firstPages = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
         #expect(firstPages() == 1)
 
         changing.add()
-        async let first = repository.allPhotos()
+        async let first = library.current()
         await gate.waitForCalls(1)
-        async let second = repository.allPhotos()
-        // 두 번째 읽기가 받는 중인 것을 찾아 같이 기다릴 틈. 받기가 끝난 뒤 오면 새로 받아 네 번째 문에서 멈추고 시간 제한에 걸린다.
-        try await Task.sleep(for: .milliseconds(100))
+        async let second = library.current()
+        // 첫 번째 시도가 문 앞에서 멈춘 사이에 두 번째 읽기가 받는 중인 것에 들어올 때까지 기다린다.
+        while await library.joined < 1 { try await Task.sleep(for: .milliseconds(1)) }
         for call in 1...HTTPLibrarySync.maxAttempts {
             await gate.waitForCalls(call)
             await gate.open(call)
         }
 
-        #expect(try await first == before)
-        #expect(try await second == before)
+        #expect(try await first.photos == before.photos)
+        #expect(try await second.photos == before.photos)
         #expect(await gate.calls == HTTPLibrarySync.maxAttempts)
         #expect(firstPages() == 1 + HTTPLibrarySync.maxAttempts)
     }
@@ -323,10 +327,7 @@ struct HTTPPhotoRepositoryTests {
     @Test func libraryKeepsHiddenRowsForTheNextLoad() async throws {
         let seed = try SeedServer()
         let host = FakeServer.start { seed.reply($0, revision: "r1") }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [FakeServer.self]
-        let client = APIClient(baseURL: URL(string: "http://\(host)")!, login: HeaderLogin(), configuration: configuration)
-        var library = try await HTTPLibrarySync(client: client).refresh()
+        var library = try await HTTPLibrarySync(client: makeClient(host: host)).refresh()
         library.photoTags.append(PhotoTag(photoId: "photo-late", tagId: library.tags[0].id))
 
         #expect(!library.visible.photoTags.contains { $0.photoId == "photo-late" })
