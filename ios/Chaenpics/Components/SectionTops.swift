@@ -124,11 +124,15 @@ struct BuiltRange: Equatable {
         anchor = visible.shownSection(near: top).map { Anchor(id: $0.id, top: $0.frame.minY) }
     }
 
-    /// 보이는 영역에서 새로 잡는다. 기준 날짜는 다음에 스크롤할 때 정한다.
-    /// 날짜들이 방금 바뀌어 적어 둔 자리가 아직 예전 것이라 지금 고르면 어긋난다.
-    init(around viewport: VisibleSections.Viewport) {
-        range = (-viewport.gridTop - viewport.height)...(-viewport.gridTop + 2 * viewport.height)
-        anchor = nil
+    /// 보이는 영역에서 새로 잡는다. 기준 날짜는 보이는 영역 맨 위의 날짜다.
+    /// 날짜들이 방금 바뀌어 적어 둔 자리(`VisibleSections.frames`)는 아직 예전 것이라, 바뀐 `sections`로 계산한 위 끝을 쓴다.
+    /// 기준 날짜가 없으면 스크롤하기 전에 온 편집에서 범위가 보던 날짜를 따라가지 못해 화면이 빈다.
+    init(around viewport: VisibleSections.Viewport, sections: [PhotoGridSection], tops: SectionTops) {
+        let top = -viewport.gridTop
+        range = (top - viewport.height)...(top + 2 * viewport.height)
+        anchor = tops.indices(overlapping: top...(top + viewport.height)).first.map {
+            Anchor(id: sections[$0].id, top: tops.top(of: $0))
+        }
     }
 
     private func shifted(by shift: CGFloat) -> ClosedRange<CGFloat> {

@@ -232,6 +232,51 @@ struct PhotoGridScrollTests {
         let after = try await screen.find(cell: watched).accessibilityFrame.minY
         #expect(abs(after - before) < 1, "보던 사진이 \(before)에서 \(after)로 밀렸다")
     }
+
+    /// 묶음을 펼치거나 거르면 그릴 범위를 보이는 영역에서 새로 잡는다. 그 뒤 스크롤하지 않은 채
+    /// 셋째 날짜의 사진 120장(40줄)을 첫 날짜로 옮겨, 보던 줄 위로 화면 몇 개만큼 줄이 생기게 한다.
+    @Test("펼치거나 거른 뒤 스크롤하지 않고 보던 날짜 위로 줄이 많이 늘었을 때, 보던 사진이 제자리에 있어야 한다",
+          .timeLimit(.minutes(1)), arguments: [Rearrange.expand, .filter])
+    func keepsPlaceAfterRearrangeThenEdit(_ rearrange: Rearrange) async throws {
+        let days = [3, 6, 150]
+        let (screen, scroll, editor, repository) = switch rearrange {
+        case .expand: try await folder(days: days, stack: (0..<6).map { "day1-\($0)" })
+        // 날짜마다 한 장만 빼고 즐겨찾기라, 거르면 칸 수가 바뀐다.
+        case .filter: try await folder(days: days, favoriteOrders: Set(0..<150).subtracting([1]))
+        }
+        scroll.contentOffset.y += 4 * 128
+        try await Task.sleep(for: .milliseconds(300))
+        switch rearrange {
+        case .expand:
+            let stack = try #require(screen.elements.first { $0.accessibilityLabel?.hasPrefix("묶음 6장") == true })
+            #expect(stack.accessibilityActivate())
+        case .filter:
+            try await screen.tap("즐겨찾기")
+        }
+        try await Task.sleep(for: .milliseconds(500))
+
+        // 옮기지 않는 셋째 날짜 앞쪽 30장 가운데 화면 가운데쯤 보이는 칸을 본다.
+        let window = scroll.convert(scroll.bounds, to: nil)
+        let watched = try #require(
+            shownCells(on: screen).filter { $0.key.day == 2 && $0.key.order < 30 && window.insetBy(dx: 0, dy: 150).contains($0.value) }
+                .min { $0.key.order < $1.key.order }
+        )
+        let firstDay = try await repository.photo(id: "day0-0").localClock
+        var moving: [Photo] = []
+        for order in 30..<150 { moving.append(try await repository.photo(id: "day2-\(order)")) }
+        #expect(await BatchForm(target: BatchTarget(action: .day(firstDay), photos: moving), editor: editor).save())
+        try await Task.sleep(for: .milliseconds(600))
+
+        let after = shownCells(on: screen)[watched.key]
+        #expect(after.map { abs($0.minY - watched.value.minY) < 1 } == true,
+                "보던 [2-\(watched.key.order)]이 \(watched.value.minY)에서 \(String(describing: after?.minY))로 밀렸다")
+        #expect(shownCells(on: screen).values.contains { $0.intersects(window) }, "바꾼 뒤 화면 안에 칸이 하나도 없다")
+    }
+
+    enum Rearrange: CustomTestStringConvertible {
+        case expand, filter
+        var testDescription: String { self == .expand ? "펼치기" : "거르기" }
+    }
 }
 
 /// 그리드 폭 390pt에서 칸은 높이 122pt, 한 줄은 간격까지 124pt다. 머리글은 24pt, 장소가 있으면 40pt로 둔다.

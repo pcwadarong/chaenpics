@@ -124,7 +124,10 @@ struct PhotoGrid: View {
                 guard before.editCount != after.editCount,
                       let place = visibleSections.place(from: before.sections, to: after.sections)
                 else {
-                    builtRange = BuiltRange(around: visibleSections.viewport)
+                    builtRange = BuiltRange(
+                        around: visibleSections.viewport, sections: after.sections,
+                        tops: SectionTops(sections: after.sections, gridWidth: gridWidth, headerHeights: headerHeights)
+                    )
                     return
                 }
                 scroll.scrollTo(place.id, anchor: place.anchor)
