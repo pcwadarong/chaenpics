@@ -15,6 +15,10 @@ struct PendingChange: Codable, Equatable, Sendable {
     /// 장소 이름 채우기가 보낸 변경. 사용자가 고른 것이 아니라 사용자의 다음 수정에 밀려나도 된다.
     /// 이 칸이 생기기 전의 파일은 nil로 읽혀 사용자 변경으로 본다. 모르면 막는 쪽이 사용자 수정을 잃지 않는다.
     var isPlaceFill: Bool?
+    /// 메모나 링크를 더하는 변경을 남길 때 그 주인(사진이나 하루)에게 이미 있던 메모나 링크의 id.
+    /// 서버가 새 id를 정해서, 답을 잃으면 이 목록에 없는 것이 생겼는지로 들어갔는지 본다(`isApplied(in:)`).
+    /// 받아 둔 목록이 없었거나 이 표시가 생기기 전 빌드가 남긴 파일이면 nil이고, 짐작하지 않는다.
+    var attachmentIdsBefore: [String]?
 }
 
 /// 지금 보내는 쓰기가 장소 이름 채우기인지. 채우기가 `editPhotos`를 이 안에서 부르면 `ChangeSender`가 대기 파일에 표시한다.
@@ -237,6 +241,7 @@ actor ChangeSender {
         }
         var change = try pending(changeId)
         if let replaced = try await settle(touching: photoIds, before: change) { change = try pending(replaced) }
+        change.attachmentIdsBefore = await library.lastReceived().flatMap(change.attachmentIds(in:))
         delivering = change.changeId
         defer { delivering = nil }
         try store.save(change)
@@ -302,13 +307,12 @@ actor ChangeSender {
     }
 
     /// 보내지 못한 변경 가운데 서버의 지금 값이 이미 그 변경을 한 뒤인 것의 파일을 지운다. 목록을 보여주기 전에 부른다.
-    /// 메모와 링크를 더하는 변경은 값으로 짐작하면 같은 글이 이미 있을 때 틀려서 남긴다. 사용자가 보고 고른다.
     func dropApplied() async throws {
         try await inOrder { try await self.dropAppliedNow() }
     }
 
     private func dropAppliedNow() async throws {
-        let pending = try store.all().filter { !$0.addsAttachment }
+        let pending = try store.all()
         guard !pending.isEmpty else { return }
         let current = try await library.reload()
         for change in pending where change.isApplied(in: current) { try? store.remove(change.changeId) }
@@ -506,16 +510,34 @@ extension PendingChange {
         json["change_id"] = newId
         return PendingChange(
             changeId: newId, method: method, path: path, body: try JSONSerialization.data(withJSONObject: json),
-            photoIds: photoIds, savedAt: savedAt, isPlaceFill: isPlaceFill
+            photoIds: photoIds, savedAt: savedAt, isPlaceFill: isPlaceFill, attachmentIdsBefore: attachmentIdsBefore
         )
     }
 
-    /// 서버가 id를 정하는 메모, 링크 더하기. 값으로 들어갔는지 짐작하기 어렵다.
-    var addsAttachment: Bool { method == .post && (path == "/memos" || path == "/links") }
+    /// 메모나 링크를 더하는 변경이면 그 주인에게 지금 있는 메모나 링크의 id(`attachmentIdsBefore`). 다른 변경이면 nil이다.
+    func attachmentIds(in library: HTTPLibrary) -> [String]? {
+        guard method == .post, let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+        switch path {
+        case "/memos":
+            guard let owner = Self.memoOwner(json) else { return nil }
+            return library.memos.filter { $0.owner == owner }.map(\.id).sorted()
+        case "/links":
+            guard let id = json["photo_id"] as? String else { return nil }
+            return library.links.filter { $0.photoId == id }.map(\.id).sorted()
+        default:
+            return nil
+        }
+    }
+
+    private static func memoOwner(_ json: [String: Any]) -> AttachmentOwner? {
+        if let id = json["photo_id"] as? String { return .photo(id) }
+        if let day = json["day"] as? String { return .day(day) }
+        return nil
+    }
 
     /// `isApplied(to:)`에 태그, 메모, 링크, 인물을 더했다. 사진이나 메모, 링크가 서버에서 없어졌으면 보내도 바꿀 수 없어 들어간 것으로 본다.
     /// 얼굴 이름 붙이기와 합치기는 값을 짐작하지 않고, 서버가 그 요청을 받아들이는 조건이 아직 맞는지로 본다.
-    /// 메모와 링크를 더하는 요청은 서버가 id를 정해서, 같은 주인에게 같은 글(링크는 같은 주소, 이름, 앱)이 있으면 들어간 것으로 본다.
+    /// 메모와 링크를 더하는 요청은 서버가 id를 정해서, 남길 때 없던 것(`attachmentIdsBefore`)이 같은 글로 생겼으면 들어간 것으로 본다.
     func isApplied(in library: HTTPLibrary) -> Bool {
         let photos = Dictionary((library.photos + library.trashed.map(\.photo)).map { ($0.id, $0) }) { first, _ in first }
         guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
@@ -537,18 +559,11 @@ extension PendingChange {
             let tagIds = Set(library.tags.map(\.id))
             return uses.allSatisfy { ($0["id"] as? String).map { !tagIds.contains($0) } ?? false }
         case (.post, "memos", 1):
-            guard let body = json["body"] as? String else { return false }
-            let owner: AttachmentOwner
-            if let id = json["photo_id"] as? String {
-                guard photos[id] != nil else { return true }
-                owner = .photo(id)
-            } else if let day = json["day"] as? String {
-                owner = .day(day)
-            } else {
-                return false
-            }
-            // 서버가 id를 정해서 본문으로만 맞춰 본다. 같은 글의 메모가 이미 있으면 못 보낸 새 메모도 들어간 것으로 보고 파일을 지운다.
-            return library.memos.contains { $0.owner == owner && $0.body == body }
+            guard let body = json["body"] as? String, let owner = Self.memoOwner(json) else { return false }
+            if case .photo(let id) = owner, photos[id] == nil { return true }
+            // 같은 글이 남길 때부터 있었으면 이번 메모가 들어갔는지 모른다. 모르면 남겨서 사용자가 다시 보내 서버에 묻는다.
+            guard let before = attachmentIdsBefore.map(Set.init) else { return false }
+            return library.memos.contains { $0.owner == owner && $0.body == body && !before.contains($0.id) }
         case (.patch, "memos", 2):
             guard let memo = library.memos.first(where: { $0.id == parts[1] }) else { return true }
             return memo.body == json["body"] as? String
@@ -557,7 +572,12 @@ extension PendingChange {
         case (.post, "links", 1):
             guard let id = json["photo_id"] as? String else { return false }
             guard photos[id] != nil else { return true }
-            return library.links.contains { $0.photoId == id && Self.matches($0, json) }
+            // 주소는 견주지 않는다. 서버가 다듬은 주소(점 경로, 따옴표, 한글 도메인)를 앱이 다 따라가지 못한다(`PhotoLink.isMade`).
+            // 남길 때 없던 링크라 이 쓰기가 만든 것이다. 그 사진의 다른 쓰기는 이 변경의 답을 기다리며 막혀 있다.
+            guard let before = attachmentIdsBefore.map(Set.init) else { return false }
+            return library.links.contains {
+                $0.photoId == id && !before.contains($0.id) && $0.label == json["label"] as? String && $0.app == json["app"] as? String
+            }
         case (.patch, "links", 2):
             guard let link = library.links.first(where: { $0.id == parts[1] }) else { return true }
             return Self.matches(link, json)
@@ -585,8 +605,15 @@ extension PendingChange {
     /// 보낸 글자 그대로 비교하면 "https://naver.com"과 저장된 "https://naver.com/"이 달라 그 사진의 쓰기가 계속 막힌다.
     private static func matches(_ link: PhotoLink, _ json: [String: Any]) -> Bool {
         guard let url = json["url"] as? String else { return false }
-        let sameURL = link.url.absoluteString == url || serverForm(url) == serverForm(link.url.absoluteString)
+        let sameURL = isSameAddress(url, link.url.absoluteString)
         return sameURL && link.label == json["label"] as? String && link.app == json["app"] as? String
+    }
+
+    /// 보낸 주소와 저장된 주소가 같은지. 둘 다 읽지 못하면 nil끼리 같다고 보지 않는다. 그러면 고치지 못한 링크의 파일을 지운다.
+    static func isSameAddress(_ sent: String, _ stored: String) -> Bool {
+        if sent == stored { return true }
+        guard let sent = serverForm(sent), let stored = serverForm(stored) else { return false }
+        return sent == stored
     }
 
     /// 서버가 저장하는 모양에 맞춘다. scheme과 호스트는 소문자, 기본 포트는 빼고, 빈 경로는 "/".

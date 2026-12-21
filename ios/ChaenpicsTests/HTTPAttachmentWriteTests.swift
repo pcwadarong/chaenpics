@@ -226,6 +226,54 @@ struct HTTPAttachmentWriteTests {
         #expect(pendingFiles(host).isEmpty)
     }
 
+    /// 같은 사진에 같은 글의 메모가 이미 있어도, 답을 못 받은 새 메모가 들어갔다고 보지 않는다.
+    /// 들어갔다고 보면 서버에 없는 메모의 파일을 지우고 그 사진의 다음 쓰기를 보내, 실패로 알린 메모가 목록에서 사라진다.
+    @Test func lostMemoIsNotTakenForAnEqualMemoThatWasAlreadyThere() async throws {
+        let server = try AttachmentServer()
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let memos = try await repository.memos()
+        let existing = try #require(memos.first { $0.id == "memo-1" })
+        server.on("POST", "/memos", .drop(.networkConnectionLost), .drop(.networkConnectionLost), .drop(.networkConnectionLost))
+
+        await #expect(throws: APIError.unreachable(.networkConnectionLost)) {
+            try await repository.editMemo(.add(existing.owner, existing.body), changeId: PhotoChange.newId())
+        }
+        let left = try #require(try pendingStore(host: host).all().first)
+        #expect(left.attachmentIdsBefore?.contains("memo-1") == true)
+
+        await #expect(throws: PhotoRepositoryError.pendingChangeNotSent(["photo-40"])) {
+            try await repository.editMemo(.add(existing.owner, "다음 글"), changeId: PhotoChange.newId())
+        }
+        #expect(pendingFiles(host) == ["\(left.changeId).json"])
+    }
+
+    /// 서버는 주소를 다듬어 저장해서(점 경로, 따옴표, 한글 도메인) 보낸 주소와 다르다.
+    /// 남길 때 없던 링크가 같은 이름과 앱으로 생겼으면 주소가 달라도 들어간 것으로 보고 그 사진의 다음 쓰기를 보낸다.
+    @Test func lostLinkStoredInAnotherFormUnblocksThePhoto() async throws {
+        let server = try AttachmentServer()
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        _ = try await repository.links()
+        server.on("POST", "/links", .drop(.networkConnectionLost), .drop(.networkConnectionLost), .drop(.networkConnectionLost))
+        let content = LinkContent(address: "https://한국.kr/a/../b?q='1'", label: "가게", app: nil)
+
+        await #expect(throws: APIError.unreachable(.networkConnectionLost)) {
+            try await repository.editLink(.add(.photo("photo-02"), content), changeId: PhotoChange.newId())
+        }
+        #expect(pendingFiles(host).count == 1)
+
+        server.change { library in
+            let stored = URL(string: "https://xn--3e0b707e.kr/b?q=%271%27")!
+            library.links.append(PhotoLink(id: "link-late", photoId: "photo-02", url: stored, label: "가게", app: nil))
+        }
+        server.on("PATCH", "/photos", ok(["change_id": PhotoChange.newId(), "changed_count": 1, "photos": [Any]()]))
+        _ = try await repository.editPhotos(["photo-02": PhotoEdits(favorite: true)], confirmedCount: nil, changeId: PhotoChange.newId())
+
+        #expect(server.writeLog.last?.path == "/photos")
+        #expect(pendingFiles(host).isEmpty)
+    }
+
     /// 처음 보낸 요청이 받은 409는 원래 있던 태그라 그 태그를 담아 던진다(화면은 비슷한 이름으로 보인다).
     /// 답이 끊겨 다시 보낸 끝의 409는 앞의 시도가 만든 태그로 본다.
     @Test(arguments: [false, true])
@@ -297,11 +345,15 @@ struct HTTPAttachmentWriteTests {
 
 /// 답을 못 받은 변경이 서버에 들어갔는지 서버의 지금 값으로 본다(`ChangeSender.settle`).
 struct PendingAttachmentTests {
-    private static func change(_ method: APIClient.Method, _ path: String, _ json: [String: Any]) throws -> PendingChange {
-        PendingChange(
+    private static func change(
+        _ method: APIClient.Method, _ path: String, _ json: [String: Any], before: [String]? = nil
+    ) throws -> PendingChange {
+        var change = PendingChange(
             changeId: PhotoChange.newId(), method: method, path: path,
             body: try JSONSerialization.data(withJSONObject: json), photoIds: [], savedAt: .now
         )
+        change.attachmentIdsBefore = before
+        return change
     }
 
     private static func library() throws -> HTTPLibrary {
@@ -319,20 +371,28 @@ struct PendingAttachmentTests {
             try Self.change(.patch, "/photo-tags", ["photo_ids": ["photo-51"], "add_tag_ids": ["tag-wave"], "remove_tag_ids": ["tag-food"]]),
             // 없어진 태그는 보내도 붙지 않는다.
             try Self.change(.patch, "/photo-tags", ["photo_ids": ["photo-02"], "add_tag_ids": ["tag-gone"], "remove_tag_ids": []]),
-            try Self.change(.post, "/memos", ["photo_id": "photo-40", "body": library.memos.first { $0.id == "memo-1" }!.body]),
-            try Self.change(.post, "/memos", ["day": "2026-10-02", "body": library.memos.first { $0.id == "memo-4" }!.body]),
+            // 남길 때 없던 메모가 같은 글로 생겼다.
+            try Self.change(.post, "/memos", ["photo_id": "photo-40", "body": library.memos.first { $0.id == "memo-1" }!.body], before: []),
+            try Self.change(.post, "/memos", ["day": "2026-10-02", "body": library.memos.first { $0.id == "memo-4" }!.body], before: []),
             // 완전히 지운 사진의 메모는 보내도 남지 않는다.
             try Self.change(.post, "/memos", ["photo_id": "photo-gone", "body": "글"]),
             try Self.change(.post, "/memos/memo-gone/remove", [:]),
             try Self.change(.post, "/links", [
                 "photo_id": "photo-21", "url": link.url.absoluteString, "label": link.label ?? NSNull(), "app": link.app ?? NSNull(),
-            ]),
+            ], before: []),
             try Self.change(.post, "/temporary-tags/remove", ["tags": [["id": "tag-gone", "photo_ids": []]]]),
         ]
         let notApplied: [PendingChange] = [
             try Self.change(.patch, "/photo-tags", ["photo_ids": ["photo-02"], "add_tag_ids": ["tag-wave"], "remove_tag_ids": []]),
             // 같은 글이 다른 사진에 있어도 이 사진에는 들어가지 않았다.
-            try Self.change(.post, "/memos", ["photo_id": "photo-02", "body": library.memos.first { $0.id == "memo-1" }!.body]),
+            try Self.change(.post, "/memos", ["photo_id": "photo-02", "body": library.memos.first { $0.id == "memo-1" }!.body], before: []),
+            // 같은 글의 메모가 남길 때부터 있었다. 이번 메모가 들어갔는지는 모른다.
+            try Self.change(.post, "/memos", ["photo_id": "photo-40", "body": library.memos.first { $0.id == "memo-1" }!.body], before: ["memo-1"]),
+            try Self.change(.post, "/links", [
+                "photo_id": "photo-21", "url": link.url.absoluteString, "label": link.label ?? NSNull(), "app": link.app ?? NSNull(),
+            ], before: ["link-3"]),
+            // 남길 때 있던 것을 적지 않은 옛 파일은 짐작하지 않는다. 사용자가 다시 보내면 서버가 같은 id로 답한다.
+            try Self.change(.post, "/memos", ["photo_id": "photo-40", "body": library.memos.first { $0.id == "memo-1" }!.body]),
             try Self.change(.patch, "/memos/memo-1", ["body": "고친 글"]),
             try Self.change(.post, "/links/link-3/remove", [:]),
             try Self.change(.post, "/temporary-tags/remove", ["tags": [["id": "tag-wave", "photo_ids": ["photo-51"]]]]),
@@ -342,8 +402,8 @@ struct PendingAttachmentTests {
         for change in notApplied { #expect(!change.isApplied(in: library), "\(change.path)") }
     }
 
-    /// 서버는 받은 주소를 `URL.parse(...).href`로 바꿔 저장한다. 사용자가 적은 그대로와 비교하면 이미 들어간 링크를
-    /// 안 들어갔다고 보고, 그 사진의 다음 쓰기가 계속 막힌다.
+    /// 서버는 받은 주소를 `URL.parse(...).href`로 바꿔 저장한다. 사용자가 적은 그대로와 비교하면 이미 고친 링크를
+    /// 안 고쳤다고 보고, 그 사진의 다음 쓰기가 계속 막힌다. 더하기는 주소를 견주지 않는다(위 시험).
     @Test(arguments: [
         ("https://naver.com", "https://naver.com/", true),
         ("https://Naver.COM/a", "https://naver.com/a", true),
@@ -360,9 +420,13 @@ struct PendingAttachmentTests {
             faces: [], hidden: [], dismissed: [], photoTags: [], memos: [], links: [link],
             similarMembers: [], similarGroups: [], tags: [], photos: seed.photos, trashed: [], folders: [], revision: "r1"
         )
-        let added = try Self.change(.post, "/links", ["photo_id": "photo-02", "url": sent, "label": NSNull(), "app": NSNull()])
         let edited = try Self.change(.patch, "/links/link-x", ["url": sent, "label": NSNull(), "app": NSNull()])
-        #expect(added.isApplied(in: library) == applied)
         #expect(edited.isApplied(in: library) == applied)
+    }
+
+    /// 두 주소를 모두 읽지 못하면 같은 주소로 보지 않는다. 같다고 보면 고치지 못한 링크의 파일을 지운다.
+    @Test func unreadableAddressesAreNotTheSame() {
+        #expect(!PendingChange.isSameAddress("http://[a", "http://[b"))
+        #expect(PendingChange.isSameAddress("https://naver.com", "https://naver.com/"))
     }
 }
