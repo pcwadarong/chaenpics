@@ -170,6 +170,30 @@ struct OfflineLibraryTests {
         #expect(await LibraryCache(directory: cache.directory).load() == fresh)
     }
 
+    /// 켜 둔 채 서버에 닿지 못해 메모리의 옛 값을 보였어도 디스크의 값과 같다. 서버가 그 뒤에 바뀌었으면 쓰기를 막고,
+    /// 서버에 닿지 못하면 변경 파일을 남기지 않는다.
+    @Test func oldValueInMemoryAlsoBlocksTheWrite() async throws {
+        let server = try WriteServer()
+        let power = ServerSwitch()
+        let host = FakeServer.start(power.wrap(server.handle))
+        let repository = makeRepository(host: host, maxAge: .zero)
+        _ = try await repository.allPhotos()
+        _ = try await makeRepository(host: host).editPhotos(favoriteOn("photo-03"), confirmedCount: nil, changeId: PhotoChange.newId())
+
+        power.isDown = true
+        #expect(try await repository.allPhotos().first { $0.id == "photo-03" }?.favorite == false)
+        await #expect(throws: APIError.unreachable(.cannotConnectToHost)) {
+            try await repository.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+        #expect(pendingFiles(host).isEmpty)
+
+        power.isDown = false
+        await #expect(throws: LibraryOutdated()) {
+            try await repository.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+        #expect(server.photos.first { $0.id == "photo-02" }?.favorite == false)
+    }
+
     /// 서버의 `revision`이 디스크의 것과 같으면 화면이 본 값이 서버와 같다. 막지 않는다.
     @Test func cacheWithTheServersRevisionLetsTheWriteThrough() async throws {
         let server = try WriteServer()
@@ -327,6 +351,25 @@ struct LibraryCacheTests {
         )
         #expect(await cache.save(next))
         #expect(await LibraryCache(directory: cache.directory).load() == next)
+    }
+
+    /// 여러 장을 한꺼번에 버리면 메모리와 디스크 모두 답의 순서대로 휴지통 맨 앞에 선다.
+    @Test func trashingSeveralKeepsTheSameOrderOnDisk() async throws {
+        let library = try Self.library()
+        let cache = emptyCache()
+        #expect(await cache.save(library))
+        let thrown = library.photos[1...3].map { photo in
+            var photo = photo
+            photo.deletedAt = Date(timeIntervalSince1970: 1_900_000_000)
+            return photo
+        }
+        let patch = LibraryPatch(photos: thrown)
+
+        let patched = library.applying(patch)
+        await cache.apply(patch, trashed: patched.trashed)
+
+        #expect(patched.trashed.map(\.id) == thrown.map(\.id) + library.trashed.map(\.id))
+        #expect(await LibraryCache(directory: cache.directory).load() == patched)
     }
 
     /// 휴지통에서 그대로 있는 사진의 값만 바뀌면 비우기 상태를 지킨다.

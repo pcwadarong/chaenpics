@@ -69,7 +69,7 @@ actor HTTPLibrarySync {
     /// `isStale`은 이 앱이 쓴 뒤에 켠다. 쓴 직후에 받아 둔 옛 값을 주지 않게 다음 읽기에서 다시 받는다.
     /// `isFromDisk`면 이번에 켠 뒤로 서버에서 받지 못해 디스크에서 꺼낸 값이다.
     private var received: (library: HTTPLibrary, visible: HTTPLibrary, at: ContinuousClock.Instant, isStale: Bool, isFromDisk: Bool)?
-    /// 디스크에서 꺼내 화면에 준 값의 `revision`. 서버와 같은지 아직 모른다. 같다고 확인하면 nil이다.
+    /// 서버에서 새로 받지 못해 받아 둔 값(디스크나 메모리)을 화면에 줬을 때 그 `revision`. 서버와 같은지 아직 모른다. 확인하면 nil이다.
     private var unconfirmedRevision: String?
     /// 디스크의 값이 서버와 달랐다. 그 값을 본 화면이 다시 읽을 때까지 쓰기를 막는다.
     private var mustReread = false
@@ -114,15 +114,19 @@ actor HTTPLibrarySync {
             mustReread = false
             return received.visible
         }
+        // 서버에서 새로 받지 못하고 받아 둔 값을 주면, 그 값이 메모리의 것이어도 언제 받은 것인지 모른다.
+        // 디스크의 값처럼 쓰기 앞에서 서버와 맞는지 확인한다.
+        var isFallback = false
         do {
-            try await refresh()
+            isFallback = try await !join().isFresh
         } catch {
             if error is CancellationError || Task.isCancelled { throw error }
             await restoreFromDisk()
             guard received != nil else { throw error }
+            isFallback = true
         }
         let received = received!
-        if received.isFromDisk { unconfirmedRevision = received.library.revision }
+        if isFallback || received.isFromDisk { unconfirmedRevision = received.library.revision }
         mustReread = false
         return received.visible
     }

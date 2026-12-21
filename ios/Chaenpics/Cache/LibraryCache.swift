@@ -139,14 +139,15 @@ actor LibraryCache {
             let trashedById = Dictionary(trashed.map { ($0.id, $0) }) { first, _ in first }
             let encoder = APIClient.encoder
             try database.transaction {
-                for photo in patch.photos {
-                    if photo.deletedAt == nil {
-                        try upsert(.photos, key: photo.id, json: try encoder.encode(photo), atFront: false, in: database)
-                        try database.run("DELETE FROM items WHERE list = ? AND key = ?", .text(List.trashed.rawValue), .text(photo.id))
-                    } else if let row = trashedById[photo.id] {
-                        try upsert(.trashed, key: photo.id, json: try encoder.encode(TrashRow(row)), atFront: true, in: database)
-                        try database.run("DELETE FROM items WHERE list = ? AND key = ?", .text(List.photos.rawValue), .text(photo.id))
-                    }
+                for photo in patch.photos where photo.deletedAt == nil {
+                    try upsert(.photos, key: photo.id, json: try encoder.encode(photo), atFront: false, in: database)
+                    try database.run("DELETE FROM items WHERE list = ? AND key = ?", .text(List.trashed.rawValue), .text(photo.id))
+                }
+                // 맨 앞에 하나씩 넣으므로 뒤에서부터 넣어야 메모리(`applying`)처럼 답의 순서대로 앞에 선다.
+                for photo in patch.photos.reversed() where photo.deletedAt != nil {
+                    guard let row = trashedById[photo.id] else { continue }
+                    try upsert(.trashed, key: photo.id, json: try encoder.encode(TrashRow(row)), atFront: true, in: database)
+                    try database.run("DELETE FROM items WHERE list = ? AND key = ?", .text(List.photos.rawValue), .text(photo.id))
                 }
                 for id in patch.purgedIds {
                     try database.run("DELETE FROM items WHERE list = ? AND key = ?", .text(List.trashed.rawValue), .text(id))
