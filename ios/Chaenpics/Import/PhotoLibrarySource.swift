@@ -26,7 +26,8 @@ enum LibraryAccess: Sendable, Equatable {
 }
 
 /// 사진 앱의 사진이나 동영상 하나.
-struct LibraryAsset: Identifiable, Hashable, Sendable {
+/// 업로드 큐가 디스크에 남기므로 `Codable`이다.
+struct LibraryAsset: Identifiable, Hashable, Sendable, Codable {
     /// 사진 앱이 붙인 id. 서버의 `source_asset_id`로 남아 같은 사진을 두 번 가져오지 않게 한다.
     let id: String
     let kind: Photo.Kind
@@ -35,6 +36,8 @@ struct LibraryAsset: Identifiable, Hashable, Sendable {
     let width: Int
     let height: Int
     let duration: Duration?
+    /// 사진 앱이 아는 찍은 곳. 동영상도 있다. 서버의 `lat`, `lng`가 된다.
+    var location: Coordinate? = nil
 
     /// `period`의 끝은 포함하지 않는다. 하루를 고르면 다음 날 0시에 찍은 사진은 빠진다.
     func isTaken(in period: DateInterval) -> Bool {
@@ -45,7 +48,7 @@ struct LibraryAsset: Identifiable, Hashable, Sendable {
 
 /// 사진 하나를 이루는 원본 파일 하나.
 struct LibraryResource: Hashable, Sendable {
-    enum Role: Hashable, Sendable {
+    enum Role: String, Hashable, Sendable, Codable {
         /// 사진이면 HEIC·JPEG·DNG, 동영상이면 MOV·MP4. 서버의 `sha256`은 이 파일의 해시다.
         case original
         /// RAW와 JPEG를 같이 찍었을 때 나머지 하나.

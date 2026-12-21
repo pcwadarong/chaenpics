@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Photos
 import Testing
@@ -66,6 +67,7 @@ struct LibraryReaderTests {
 
         #expect(result.asset.id == "asset-1")
         #expect(result.original.sha256 == data.sha256)
+        #expect(result.original.md5 == Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined())
         #expect(result.original.bytes == 2_000)
         #expect(result.original.fileName == "IMG_4021.HEIC")
         #expect(try Data(contentsOf: result.original.url) == data)
@@ -238,6 +240,18 @@ struct LibraryReaderTests {
         #expect(!known.contains(assetId: "twins"))
     }
 
+    @Test("목록을 받은 뒤 사진 앱에서 같은 이름의 파일이 생기면, 꺼낼 때 다시 막고 꺼낸 파일을 남기지 않아야 한다")
+    func sameNameAppearsAfterListing() async throws {
+        let library = MockPhotoLibrary([photo("asset-1", bytes(1), name: "IMG_1.HEIC")])
+        let copy = LibraryResource(role: .original, fileName: "IMG_1.HEIC", uti: "public.heic")
+        await library.add((copy, bytes(2)), afterListing: "asset-1")
+
+        await #expect(throws: LibraryReadError.sameNamedResources("asset-1")) {
+            try await readAll(["asset-1"], from: library)
+        }
+        #expect(leftovers.isEmpty)
+    }
+
     @Test("취소하면 파일을 꺼내지 않아야 한다")
     func cancelled() async throws {
         let library = MockPhotoLibrary([photo("asset-1", bytes(1))])
@@ -311,6 +325,22 @@ struct LibraryReaderTests {
         for edited in [PHAssetResourceType.fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo, .adjustmentData, .photoProxy, .audio] {
             #expect(PhotoKitLibrary.role(of: edited) == nil)
         }
+    }
+
+    @Test("꺼낼 파일은 역할과 원래 이름으로 찾고, 같은 것이 둘이면 어느 쪽도 꺼내지 않아야 한다")
+    func photoKitMatch() throws {
+        let original = LibraryResource(role: .original, fileName: "IMG_1.HEIC", uti: "public.heic")
+        func match(_ candidates: [(PHAssetResourceType, String)]) throws -> Int {
+            let numbered = Array(candidates.enumerated())
+            return try PhotoKitLibrary.match(
+                original, in: numbered, of: "a", role: { PhotoKitLibrary.role(of: $0.element.0) }, fileName: { $0.element.1 }
+            ).offset
+        }
+
+        // 이름이 같아도 역할이 다르거나(라이브 영상), 고친 버전이면 다른 파일이다.
+        #expect(try match([(.pairedVideo, "IMG_1.HEIC"), (.fullSizePhoto, "IMG_1.HEIC"), (.photo, "IMG_1.HEIC")]) == 2)
+        #expect(throws: LibraryReadError.sameNamedResources("a")) { try match([(.photo, "IMG_1.HEIC"), (.photo, "IMG_1.HEIC")]) }
+        #expect(throws: LibraryReadError.missingOriginal("a")) { try match([(.photo, "IMG_2.HEIC")]) }
     }
 
     @Test("권한 상태를 옮길 때 제한된 접근은 읽을 수 있고, 막힌 기기는 거절과 같아야 한다")

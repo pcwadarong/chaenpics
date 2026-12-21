@@ -45,12 +45,10 @@ struct PhotoKitLibrary: PhotoLibrarySource {
 
     func write(_ resource: LibraryResource, of id: LibraryAsset.ID, to url: URL) async throws {
         let asset = try await fetch(id)
-        let matches = PHAssetResource.assetResources(for: asset).filter {
-            Self.role(of: $0.type) == resource.role && $0.originalFilename == resource.fileName
-        }
-        // 읽은 뒤 사진 앱에서 바뀌었을 수도 있어서 `LibraryReader`의 검사와 별개로 다시 막는다.
-        guard matches.count <= 1 else { throw LibraryReadError.sameNamedResources(id) }
-        guard let match = matches.first else { throw LibraryReadError.missingOriginal(id) }
+        let match = try Self.match(
+            resource, in: PHAssetResource.assetResources(for: asset), of: id,
+            role: { Self.role(of: $0.type) }, fileName: \.originalFilename
+        )
         let options = PHAssetResourceRequestOptions()
         // "iPhone 저장 공간 최적화"를 켜면 원본이 iCloud에만 있다.
         options.isNetworkAccessAllowed = true
@@ -96,6 +94,18 @@ struct PhotoKitLibrary: PhotoLibrarySource {
         }
     }
 
+    /// `write`가 꺼낼 파일을 역할과 원래 이름으로 찾는다. 목록을 받은 뒤 사진 앱에서 바뀌었을 수도 있어서
+    /// `LibraryReader`의 검사와 별개로 다시 막는다. 같은 것이 둘이면 어느 쪽을 꺼냈는지 알 수 없다.
+    static func match<Candidate>(
+        _ resource: LibraryResource, in candidates: [Candidate], of id: LibraryAsset.ID,
+        role: (Candidate) -> LibraryResource.Role?, fileName: (Candidate) -> String
+    ) throws -> Candidate {
+        let matches = candidates.filter { role($0) == resource.role && fileName($0) == resource.fileName }
+        guard matches.count <= 1 else { throw LibraryReadError.sameNamedResources(id) }
+        guard let match = matches.first else { throw LibraryReadError.missingOriginal(id) }
+        return match
+    }
+
     // MARK: 읽기
 
     /// 공유 앨범이나 다른 사람의 사진은 빼고 내 보관함만.
@@ -110,7 +120,8 @@ struct PhotoKitLibrary: PhotoLibrarySource {
         return LibraryAsset(
             id: asset.localIdentifier, kind: kind, takenAt: asset.creationDate,
             width: asset.pixelWidth, height: asset.pixelHeight,
-            duration: asset.mediaType == .video ? .milliseconds(Int((asset.duration * 1000).rounded())) : nil
+            duration: asset.mediaType == .video ? .milliseconds(Int((asset.duration * 1000).rounded())) : nil,
+            location: asset.location.map { Coordinate(lat: $0.coordinate.latitude, lng: $0.coordinate.longitude) }
         )
     }
 
