@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { changeAttached } from "../src/changes.ts";
+import app from "../src/index.ts";
 import { useServer, type Json } from "./server.ts";
 
 const server = useServer();
@@ -376,5 +377,68 @@ describe("revision", () => {
     await sql("UPDATE photos SET purge_requested_at = '2026-12-20T00:00:00Z', purge_run_id = 'run' WHERE id = 'photo-01'");
 
     expect(await revision()).toBe(before);
+  });
+});
+
+describe("확인한 뒤 쓰기 전에 사진이 완전히 지워졌을 때", () => {
+  /** 휴지통 비우기가 한 장을 지운 것과 같다. 딸린 행부터 지워야 외래 키에 걸리지 않는다. */
+  const ERASE = [
+    "DELETE FROM memos WHERE target_kind = 'photo' AND target_id = ?1",
+    "DELETE FROM links WHERE photo_id = ?1",
+    "DELETE FROM photo_tags WHERE photo_id = ?1",
+    "DELETE FROM faces WHERE photo_id = ?1",
+    "DELETE FROM similar_members WHERE photo_id = ?1 OR group_id IN (SELECT id FROM similar_groups WHERE cover_photo_id = ?1)",
+    "DELETE FROM similar_groups WHERE cover_photo_id = ?1",
+    "UPDATE folders SET cover_photo_id = NULL WHERE cover_photo_id = ?1",
+    "DELETE FROM photos WHERE id = ?1",
+  ];
+  const erasingFirst = (DB: D1Database, photoId: string) =>
+    ({
+      prepare: (text: string) => DB.prepare(text),
+      batch: async (statements: D1PreparedStatement[]) => {
+        await DB.batch(ERASE.map((text) => DB.prepare(text).bind(photoId)));
+        return DB.batch(statements);
+      },
+    }) as D1Database;
+
+  const changes = [
+    ["메모 추가", "memos", ["photo-40"], { "memo-new": { body: "늦은 메모", updated_at: "2026-12-20T00:00:00Z" } }],
+    ["링크 추가", "links", ["photo-40"], { "link-new": { url: "https://a.example", label: null, app: null } }],
+    ["태그 붙이기", "photo_tags", ["photo-01", "photo-40"], { "tag-best": {} }],
+  ] as const;
+  const cases = changes.flatMap(([name, ...change]) => [
+    [name, "change_id 없이", ...change] as const,
+    [name, "change_id와 함께", ...change] as const,
+  ]);
+
+  it.each(cases)("%s를 %s 보내면, 404 photo_not_found를 주고 아무것도 남기지 않아야 한다", async (_, withId, table, photoIds, after) => {
+    const { DB } = await server.env();
+    const request = withId === "change_id와 함께" ? { id: crypto.randomUUID(), fingerprint: "요청" } : undefined;
+    const change = changeAttached(erasingFirst(DB, "photo-40"), table, {
+      photoIds: [...photoIds],
+      after,
+      confirmedCount: photoIds.length,
+      request,
+    });
+
+    await expect(change).rejects.toMatchObject({ status: 404, code: "photo_not_found", detail: { photo_ids: ["photo-40"] } });
+    expect(await recordCount()).toBe(0);
+    expect(await tagsOf("photo-01")).not.toContain("tag-best");
+  });
+
+  it.each([
+    ["PATCH", "/memos/memo-1", { body: "늦은 수정" }, { error: "memo_not_found", memo_id: "memo-1" }],
+    ["POST", "/memos/memo-1/remove", {}, { error: "memo_not_found", memo_id: "memo-1" }],
+    ["PATCH", "/links/link-1", { label: "늦은 이름" }, { error: "link_not_found", link_id: "link-1" }],
+    ["POST", "/links/link-1/remove", {}, { error: "link_not_found", link_id: "link-1" }],
+  ])("%s %s는, 그 메모나 링크가 없다는 404를 주고 아무것도 남기지 않아야 한다", async (method, path, body, error) => {
+    const env = await server.env();
+    const response = await app.fetch(
+      new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      { ...env, DB: erasingFirst(env.DB, "photo-40") },
+    );
+
+    expect([response.status, await response.json()]).toEqual([404, error]);
+    expect(await recordCount()).toBe(0);
   });
 });

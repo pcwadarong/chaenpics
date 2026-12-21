@@ -96,7 +96,12 @@ function changeOne(
       .first<{ kind: "photo" | "day"; id: string }>();
     if (owner === null) throw notFound;
     const target = owner.kind === "day" ? { day: owner.id } : { photoIds: [owner.id] };
-    const result = await changeAttached(db, table, { ...target, after: { [id]: values }, existingOnly: true, request });
+    // 처음 확인한 뒤에 휴지통 비우기가 사진째 지웠으면 메모나 링크도 없다. 앱은 메모나 링크의 id로 물었다.
+    const result = await changeAttached(db, table, { ...target, after: { [id]: values }, existingOnly: true, request }).catch(
+      (error: unknown) => {
+        throw error instanceof ApiError && error.code === "photo_not_found" ? notFound : error;
+      },
+    );
     const gone = values === null ? result.changed_count === 0 : !result[table]!.some((row) => row.id === id);
     if (gone) throw notFound;
     return result;
