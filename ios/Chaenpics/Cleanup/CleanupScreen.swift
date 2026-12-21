@@ -5,6 +5,7 @@ enum CleanupRoute: Hashable {
     /// 사진 정보의 태그에서 여는 연결 보기.
     case tag(Tag.ID)
     case dismissed
+    case temporaryTags
 }
 
 struct CleanupScreen: View {
@@ -36,6 +37,7 @@ struct CleanupScreen: View {
                     .id(message)
             }
             BatchUndoNotice(editor: editor)
+            TagDeletionUndoNotice(editor: editor) { model.loader.value?.fileName(of: $0) }
         }
         .environment(\.returnToDepth) { depth in
             path.removeLast(max(path.count - depth, 0))
@@ -55,6 +57,8 @@ struct CleanupScreen: View {
             )
         case .dismissed:
             DismissedCleanupScreen(model: model, repository: repository) { path.append($0) }
+        case .temporaryTags:
+            TemporaryTagsScreen(model: model, editor: editor)
         }
     }
 }
@@ -131,7 +135,13 @@ private struct CleanupHome: View {
                     }
                 }
             }
-            if !contents.dismissedItems.isEmpty { dismissedLink(count: contents.dismissedItems.count) }
+            if !contents.temporaryTags.isEmpty {
+                link("지울지 물을 임시 태그 \(contents.temporaryTags.count.countText)개", to: .temporaryTags)
+                    .padding(.top, 12)
+            }
+            if !contents.dismissedItems.isEmpty {
+                link("다시 추천 안 하기로 한 항목 \(contents.dismissedItems.count.countText)개", to: .dismissed)
+            }
         }
     }
 
@@ -190,10 +200,10 @@ private struct CleanupHome: View {
         .disabled(isSaving)
     }
 
-    private func dismissedLink(count: Int) -> some View {
-        Button { open(.dismissed) } label: {
+    private func link(_ title: String, to route: CleanupRoute) -> some View {
+        Button { open(route) } label: {
             HStack(spacing: 8) {
-                Text("다시 추천 안 하기로 한 항목 \(count.countText)개")
+                Text(title)
                     .font(Theme.Fonts.caption)
                 Spacer(minLength: 0)
                 Text("보기 →")
@@ -205,7 +215,7 @@ private struct CleanupHome: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("다시 추천 안 하기로 한 항목 \(count.countText)개")
+        .accessibilityLabel(title)
     }
 }
 
