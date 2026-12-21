@@ -67,7 +67,9 @@ export function createFileLoader({
   async function download(photoId: string, kind: FileKind): Promise<Blob> {
     const serverPath = `${API_BASE}/photos/${encodeURIComponent(photoId)}/${kind}`;
     for (let attempt = 1; ; attempt++) {
-      // 로그인 헤더는 요청마다 넣는다. 다른 출처로 넘어갈 때 브라우저가 Authorization을 뺀다(Fetch 표준).
+      // 로그인 헤더는 요청마다 넣는다. 다른 출처(실제 R2)로 넘어갈 때 브라우저가 빼는 것은 Authorization 하나뿐이다(Fetch 표준).
+      // 다른 이름의 헤더는 그대로 따라가 R2가 거절하거나 서명된 주소와 함께 토큰이 R2로 간다. 로그인(#18)은 Authorization만 쓰거나,
+      // redirect: "manual"로 받지 말고 서버가 서명된 주소를 JSON으로 주게 해서 직접 따라가야 한다(manual로 받은 응답은 Location을 읽을 수 없다).
       // 응답의 url에는 서명된 주소가 들어 있어 읽지 않는다.
       const response = await send(serverPath, { headers: headers(), cache: "no-store", credentials: "same-origin" });
       if (response.ok) {
