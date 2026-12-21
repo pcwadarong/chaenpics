@@ -106,11 +106,14 @@ describe("사진에 딸린 정보", () => {
 
   it("태그를 읽었을 때, 아무 사진에도 붙지 않은 태그까지 iOS 목데이터와 같아야 한다", async () => {
     const { DB } = await server.env();
-    await DB.prepare("INSERT INTO tags VALUES ('tag-unused', 'topic', '안 쓴 태그', 'temporary')").run();
+    await DB.prepare("INSERT INTO tags (id, kind, name, status) VALUES ('tag-unused', 'topic', '안 쓴 태그', 'temporary')").run();
+    // 목데이터에서 만든 날이 없는 태그는 키를 빼 두고, 서버는 null로 준다. 앱은 둘 다 만든 날이 없다고 읽는다.
+    const expected = [...library.tags!, { id: "tag-unused", kind: "topic", name: "안 쓴 태그", status: "temporary" }].map((tag) => ({
+      created_at: null,
+      ...tag,
+    }));
 
-    expect(byId((await server.request("GET", "/tags")).body.items)).toStrictEqual(
-      byId([...library.tags!, { id: "tag-unused", kind: "topic", name: "안 쓴 태그", status: "temporary" }]),
-    );
+    expect(byId((await server.request("GET", "/tags")).body.items)).toStrictEqual(byId(expected));
   });
 
   it("풀어 둔 묶음일 때도, 목록에 나와야 한다", async () => {

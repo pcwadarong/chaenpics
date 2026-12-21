@@ -11,7 +11,7 @@ export const PAGE_SIZE = 1_000;
  * - `photo_changes`의 줄: 사진 수정, 휴지통, 복구, 메모(하루 메모도)와 링크의 추가, 수정, 삭제, 태그 붙이기와 떼기
  * - `undone_at`을 채운 줄: 되돌리기
  * - `purge_log`의 줄: 완전히 지우기
- * - `person_changes`의 줄과 `undone_at`을 채운 줄: 인물 탭의 이름 붙이기, 합치기, 이름 바꾸기, 숨기기와 그 되돌리기(`people.ts`)
+ * - `person_changes`의 줄과 `undone_at`을 채운 줄: 인물 탭의 이름 붙이기, 합치기, 이름 바꾸기, 숨기기, 임시 태그 남기기와 지우기, 그 되돌리기(`people.ts`)
  *
  * 지운 하루 메모의 글을 기록에서 없애는 것(`jobs/eraseDayMemos.ts`)도 넣지 않았다. 이미 목록에 없는 메모라 바뀌는 행이 없다.
  *
@@ -22,7 +22,7 @@ export const PAGE_SIZE = 1_000;
  * 비우기 상태(`purge_requested_at`, `purge_run_id`, `purge_error`)도 넣지 않았다. 사진이 목록 사이를 옮겨 다니지 않아 빠지는 사진이 없는데,
  * 넣으면 잠긴 사진을 다시 시도할 때마다 전체를 처음부터 받게 된다. 대신 앱이 받아 둔 상태는 예전 것일 수 있다(README).
  *
- * 사람과 반려동물의 이름은 `person_changes`로 드러난다. 다른 태그나 폴더의 이름을 바꾸고 지우는 라우트를 만들 때도
+ * 사람과 반려동물의 이름, 임시 태그의 상태와 지우기는 `person_changes`로 드러난다. 다른 태그의 이름이나 폴더를 바꾸고 지우는 라우트를 만들 때도
  * 그 변경이 여기에 드러나게 해야 한다.
  */
 const REVISION = `SELECT

@@ -1,5 +1,5 @@
 import { ApiError } from "./errors.ts";
-import { PERSON_UNDO_BLOCKED, PERSON_UNDO_STATUS, personWrites } from "./people.ts";
+import { PERSON_UNDO_BLOCKED, PERSON_UNDO_STATUS, PERSON_UNDOABLE, personWrites } from "./people.ts";
 import { findPhotos, findRemainingPhotos, LIST_COLUMNS, toPhoto } from "./photo.ts";
 import { nowUtc } from "./validate.ts";
 
@@ -380,8 +380,8 @@ const UNDO_STATUS = `
  * 확인과 쓰기를 한 트랜잭션에 둔다. 나누면 그 사이에 들어온 수정이나 되돌리기를 덮는다.
  * 되돌려도 되면 첫 UPDATE가 기록에 이번 요청의 표시를 남기고, 뒤의 쓰기는 그 표시가 있는 기록만 따른다.
  *
- * 인물 탭의 이름 붙이기와 합치기(people.ts)도 같은 change_id로 함께 되돌린다. 얼굴이 그 뒤에 다른 사람에게 갔거나
- * 되살릴 사람의 이름을 다른 사람이 쓰면 되돌리지 않는다.
+ * 인물 탭의 이름 붙이기와 합치기, 임시 태그 지우기(people.ts)도 같은 change_id로 함께 되돌린다. 얼굴이 그 뒤에 다른 사람에게 갔거나
+ * 되살릴 태그의 이름을 다른 태그가 쓰면 되돌리지 않는다.
  */
 export async function undoChange(db: D1Database, changeId: string, confirmedCount: number | undefined) {
   const claim = crypto.randomUUID();
@@ -397,7 +397,7 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
     db
       .prepare(
         `UPDATE person_changes SET undone_at = ?2
-         WHERE change_id = ?1 AND action IN ('name', 'merge') AND undone_at IS NULL AND NOT EXISTS (
+         WHERE change_id = ?1 AND ${PERSON_UNDOABLE} AND undone_at IS NULL AND NOT EXISTS (
            SELECT 1 FROM (${UNDO_STATUS}) WHERE undone_at IS NOT NULL OR changed_later OR purging OR erased)
            AND NOT ${PERSON_UNDO_BLOCKED}
            AND (SELECT count(*) FROM photo_changes WHERE change_id = ?1) IN (0, 1, ?3)`,
