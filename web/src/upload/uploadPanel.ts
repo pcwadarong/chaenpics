@@ -10,7 +10,11 @@ import type { Accepted } from "./sniff.ts";
 import { type Outcome, type Sorted, type Step, sortFiles, uploadFile } from "./uploader.ts";
 
 type Row = { file: File; format: Accepted; state: { step: Step | "waiting"; fraction?: number } | Outcome };
-type Batch = { phase: "confirm"; sorted: Sorted } | { phase: "running" | "done"; rows: Row[]; rejected: Sorted["rejected"]; note?: string };
+type Batch =
+  /** 놓은 파일의 앞부분을 읽는 중. 이 사이에 또 놓으면 두 묶음이 같이 돌므로 받지 않는다. */
+  | { phase: "sorting"; note?: string }
+  | { phase: "confirm"; sorted: Sorted }
+  | { phase: "running" | "done"; rows: Row[]; rejected: Sorted["rejected"]; note?: string };
 
 const STEP_TEXT: Record<Step | "waiting", string> = {
   waiting: "기다리는 중",
@@ -57,11 +61,14 @@ export function mountUploader(root: HTMLElement, client: Client, onReload: () =>
 
   async function receive(files: File[]) {
     if (files.length === 0) return;
-    if (batch?.phase === "running") {
+    if (batch?.phase === "running" || batch?.phase === "sorting") {
       batch.note = "올리는 중이에요. 끝난 뒤 다시 놓아 주세요";
       draw();
       return;
     }
+    // await 전에 막아야 빠르게 두 번 놓았을 때 둘째가 위 검사를 지나지 못한다.
+    batch = { phase: "sorting" };
+    draw();
     const sorted = await sortFiles(files);
     if (sorted.accepted.length >= 2) {
       batch = { phase: "confirm", sorted };
@@ -118,6 +125,14 @@ export function mountUploader(root: HTMLElement, client: Client, onReload: () =>
     const opener = button("사진 올리기", () => input.click(), "button");
     if (batch === null) {
       panel.replaceChildren(h("div", { class: "upload-head" }, opener, h("span", { class: "meta", text: "창에 끌어다 놓아도 돼요" })));
+      return;
+    }
+
+    if (batch.phase === "sorting") {
+      panel.replaceChildren(
+        h("p", { class: "upload-title", text: "파일을 확인하는 중이에요", attrs: { role: "status" } }),
+        batch.note !== undefined ? h("p", { class: "meta", text: batch.note }) : "",
+      );
       return;
     }
 
