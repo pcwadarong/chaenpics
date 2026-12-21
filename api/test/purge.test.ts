@@ -915,6 +915,90 @@ describe("변경 기록의 메모 글", () => {
   });
 });
 
+describe("라이브 포토의 영상", () => {
+  const videoSha = createHash("sha256").update("영상").digest("hex");
+  const VIDEO = `live/${videoSha}.mov`;
+
+  /** 목데이터 사진을 라이브 포토로 바꾸고 영상을 로컬 R2에 넣는다. */
+  async function makeLive(ids: string[], key = VIDEO) {
+    const { BUCKET } = await server.env();
+    await BUCKET.put(key, "영상");
+    for (const id of ids) await sql(`UPDATE photos SET kind = 'live', live_video_key = '${key}' WHERE id = '${id}'`);
+  }
+
+  it("라이브 포토를 비웠을 때, 원본, 썸네일, 영상이 모두 지워지고 휴지통 밖의 사진 파일은 남아야 한다", async () => {
+    await makeLive(["photo-01"]);
+    await trash(["photo-01"]);
+    // 휴지통 밖의 사진. 파일을 넣고 바로 꺼낸다.
+    await trash(["photo-02"]);
+    await sql("UPDATE photos SET deleted_at = NULL WHERE id = 'photo-02'");
+    const keys = await keysOf("photo-01");
+
+    expect(await run()).toEqual({ purged_photo_ids: ["photo-01"], failed: [] });
+    expect(await stored([...keys, VIDEO])).toEqual([false, false, false, false]);
+    expect(await stored(await keysOf("photo-02"))).toEqual([true, true, true]);
+  });
+
+  it.each([
+    ["휴지통 밖", null],
+    ["휴지통에 있지만 30일이 안 됨", "2026-12-19T00:00:00Z"],
+  ])("같은 영상을 다른 사진(%s)이 쓰고 있을 때, 영상은 남기고 그 사진까지 지운 뒤에 지워야 한다", async (_, deletedAt) => {
+    await makeLive(["photo-01", "photo-02"]);
+    await trash(["photo-01"]);
+    await trash(["photo-02"], deletedAt);
+
+    expect((await run()).purged_photo_ids).toEqual(["photo-01"]);
+    expect(await stored([VIDEO, ...(await keysOf("photo-02"))])).toEqual([true, true, true, true]);
+
+    await trash(["photo-02"]);
+    expect((await run()).purged_photo_ids).toEqual(["photo-02"]);
+    expect(await stored([VIDEO])).toEqual([false]);
+  });
+
+  it("영상과 같은 내용의 동영상 사진이 있을 때, 라이브 포토를 비워도 그 동영상의 원본은 남아야 한다", async () => {
+    await makeLive(["photo-01"]);
+    await sql(`UPDATE photos SET sha256 = '${videoSha}', r2_key = 'originals/${videoSha}.mov', kind = 'video' WHERE id = 'photo-02'`);
+    await trash(["photo-02"]);
+    await sql("UPDATE photos SET deleted_at = NULL WHERE id = 'photo-02'");
+    await trash(["photo-01"]);
+
+    expect((await run()).purged_photo_ids).toEqual(["photo-01"]);
+    expect(await stored([VIDEO, `originals/${videoSha}.mov`])).toEqual([false, true]);
+  });
+
+  it("원본이 잠겨 지우지 못했을 때, 복구할 수 있는 사진이므로 영상도 남아야 한다", async () => {
+    await makeLive(["photo-01"]);
+    await trash(["photo-01"]);
+    const keys = await keysOf("photo-01");
+    const result = await purgeTrash(await envWith(lockedBucket([keys[0]])), at(NOW));
+
+    expect(result.failed).toEqual([{ photo_id: "photo-01", reason: "original_remains" }]);
+    expect(await stored([...keys, VIDEO])).toEqual([true, true, true, true]);
+  });
+
+  it("영상만 잠겨 있을 때, 원본이 이미 없으므로 표시를 남기고 다음 실행이 이어서 지워야 한다", async () => {
+    await makeLive(["photo-01"]);
+    await trash(["photo-01"]);
+    const keys = await keysOf("photo-01");
+    const result = await purgeTrash(await envWith(lockedBucket([VIDEO])), at(NOW));
+
+    expect(result.failed).toEqual([{ photo_id: "photo-01", reason: "thumbs_remain" }]);
+    expect(await stored([keys[0], VIDEO])).toEqual([false, true]);
+    expect((await restore(["photo-01"])).body.error).toBe("photo_purging");
+    expect((await run(NOW + 2 * HOUR)).purged_photo_ids).toEqual(["photo-01"]);
+    expect(await stored([...keys, VIDEO])).toEqual([false, false, false, false]);
+  });
+
+  it("같은 영상을 쓰는 두 사진을 한 실행에서 지울 때, 서로를 남은 사진으로 보고 영상을 지우지 않아야 한다", async () => {
+    // 한쪽이 실패해 복구될 수 있어서다. 영상은 R2에 남고 가리키는 사진이 없게 된다(README "라이브 포토의 영상").
+    await makeLive(["photo-01", "photo-02"]);
+    await trash(["photo-01", "photo-02"]);
+
+    expect((await run()).purged_photo_ids.sort()).toEqual(["photo-01", "photo-02"]);
+    expect(await stored([VIDEO])).toEqual([true]);
+  });
+});
+
 describe("GET /photos/trash", () => {
   it("휴지통을 열었을 때, 최근에 버린 사진부터 비우기 상태와 함께 나와야 한다", async () => {
     await trash(["photo-01"], "2026-12-01T00:00:00Z");
