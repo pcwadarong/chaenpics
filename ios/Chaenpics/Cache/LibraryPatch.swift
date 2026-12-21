@@ -22,6 +22,15 @@ struct LibraryPatch: Sendable, Equatable {
     var links: [PhotoLink] = []
     /// 정리 화면의 다시 추천 안 함. 값이 nil이면 되돌린 것이다.
     var dismissed: [DismissedCleanupItem.ID: Date?] = [:]
+    /// 얼굴에 붙은 사람. 값이 nil이면 이름 없는 얼굴이 된다.
+    var faceTags: [Face.ID: Tag.ID?] = [:]
+    /// 인물 탭에서 숨긴 것. 값이 nil이면 다시 보이게 한 것이다.
+    var hidden: [HiddenTarget: Date?] = [:]
+
+    struct HiddenTarget: Hashable, Sendable {
+        let kind: DismissedSuggestion.Kind
+        let targetId: String
+    }
 
     /// 메모리와 디스크에 같은 순서로 넣는다.
     var orderedDismissed: [(id: DismissedCleanupItem.ID, at: Date?)] {
@@ -31,6 +40,7 @@ struct LibraryPatch: Sendable, Equatable {
     var isEmpty: Bool {
         photos.isEmpty && purgedIds.isEmpty && folders.isEmpty && tags.isEmpty && removedTagIds.isEmpty
             && photoTagsOf.isEmpty && memoOwners.isEmpty && linksOf.isEmpty && dismissed.isEmpty
+            && faceTags.isEmpty && hidden.isEmpty
     }
 }
 
@@ -96,8 +106,26 @@ extension HTTPLibrary {
             + patch.links.filter { patch.linksOf.contains($0.photoId) }
         library.dismissed = dismissed.filter { patch.dismissed[$0.id] == nil }
             + patch.orderedDismissed.compactMap { id, at in at.map { DismissedCleanupItem(id: id, dismissedAt: $0) } }
+        library.faces = faces.map { face in
+            guard let tagId = patch.faceTags[face.id] else { return face }
+            var face = face
+            face.tagId = tagId
+            return face
+        }
+        // 이미 숨긴 것은 자리와 시각을 지킨다. 서버도 이미 그 상태인 것은 건너뛴다.
+        let shownAgain = Set(patch.hidden.filter { $0.value == nil }.keys)
+        let stillHidden = hidden.filter { !shownAgain.contains($0.target) }
+        let hiddenKeys = Set(stillHidden.map(\.target))
+        library.hidden = stillHidden + patch.hidden
+            .compactMap { key, at in at.map { DismissedSuggestion(kind: key.kind, targetId: key.targetId, dismissedAt: $0) } }
+            .filter { !hiddenKeys.contains($0.target) }
+            .sorted { ($0.kind.rawValue, $0.targetId) < ($1.kind.rawValue, $1.targetId) }
         return library
     }
+}
+
+extension DismissedSuggestion {
+    var target: LibraryPatch.HiddenTarget { LibraryPatch.HiddenTarget(kind: kind, targetId: targetId) }
 }
 
 extension AttachmentOwner {

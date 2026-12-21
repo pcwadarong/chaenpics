@@ -129,10 +129,13 @@ actor LibraryCache {
     /// 이 앱이 쓴 뒤 서버가 답으로 준 값을 넣는다. 메모리의 `HTTPLibrary.applying(_:)`과 같은 자리에 둔다.
     /// `revision`은 그대로 둔다. 서버의 새 `revision`은 쓰기의 답에 없어서, 다음에 받기 전까지는 디스크가 서버와 같은지 모른다.
     /// 디스크와 같은 값(`saved`)을 알면 휴지통 줄은 그 값에 패치를 넣은 결과로 쓰고, 다음 저장의 비교 기준도 그 결과로 둔다.
-    func apply(_ patch: LibraryPatch, trashed: [TrashedPhoto]) {
+    /// 얼굴과 인물 탭에서 숨긴 것은 항목의 키 없이 순서로 두어서, 바뀌면 메모리에 넣은 결과(`faces`, `hidden`)로 목록째 다시 쓴다.
+    func apply(_ patch: LibraryPatch, trashed: [TrashedPhoto], faces: [Face] = [], hidden: [DismissedSuggestion] = []) {
         guard !patch.isEmpty else { return }
         let result = saved?.applying(patch)
         let trashed = result?.trashed ?? trashed
+        let faces = result?.faces ?? faces
+        let hidden = result?.hidden ?? hidden
         saved = nil
         do {
             let database = try open()
@@ -165,6 +168,8 @@ actor LibraryCache {
                 try replace(.photoTags, of: patch.photoTagsOf, with: patch.photoTags, key: RowKey.photoTag, in: database)
                 try replace(.memos, of: Set(patch.memoOwners.map(\.key)), with: patch.memos, key: RowKey.memo, in: database)
                 try replace(.links, of: patch.linksOf, with: patch.links, key: RowKey.link, in: database)
+                if !patch.faceTags.isEmpty { try rewrite(.faces, faces, in: database) }
+                if !patch.hidden.isEmpty { try rewrite(.hidden, hidden, in: database) }
                 for (id, at) in patch.orderedDismissed {
                     let key = RowKey.dismissed(id.kind, id.targetId)
                     try database.run("DELETE FROM items WHERE list = ? AND key = ?", .text(List.dismissed.rawValue), .text(key))
@@ -216,6 +221,15 @@ actor LibraryCache {
             guard owners.contains(where: { key.hasPrefix($0 + RowKey.separator) }) else { continue }
             try upsert(list, key: key, json: try APIClient.encoder.encode(item), atFront: false, in: database)
         }
+    }
+
+    /// 순번을 키로 쓰는 목록을 통째로 바꾼다(`write`와 같은 모양).
+    private func rewrite<Item: Encodable>(_ list: List, _ items: [Item], in database: SQLiteDatabase) throws {
+        try database.run("DELETE FROM items WHERE list = ?", .text(list.rawValue))
+        let rows: [[SQLiteDatabase.Value]] = try items.enumerated().map { index, item in
+            [.text(list.rawValue), .text(String(index)), .integer(index), .blob(try APIClient.encoder.encode(item))]
+        }
+        try database.run("INSERT OR REPLACE INTO items (list, key, seq, json) VALUES (?, ?, ?, ?)", rows)
     }
 
     /// 있던 줄은 자리를 지키고 값만 바꾼다. 없던 줄은 맨 뒤나 맨 앞에 넣는다.
