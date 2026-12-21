@@ -26,7 +26,7 @@ struct TrashContents: Sendable, PhotoEditable {
             switch saved {
             case .restored(let photos): restoredIds.formUnion(photos.map(\.id))
             case .trashed(let photoIds): restoredIds.subtract(photoIds)
-            case .photo, .tags, .newTag, .memos, .links: break
+            case .photo, .tags, .newTag, .removedTag, .memos, .links: break
             }
         }
         guard !restoredIds.isEmpty else { return }

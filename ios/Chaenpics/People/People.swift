@@ -87,6 +87,7 @@ struct People: Sendable, PhotoEditable {
                 }
             case .newTag(let tag):
                 if let index = tags.firstIndex(where: { $0.id == tag.id }) { tags[index] = tag } else { tags.append(tag) }
+            case .removedTag(let tagId): tags.removeAll { $0.id == tagId }
             default: break
             }
         }

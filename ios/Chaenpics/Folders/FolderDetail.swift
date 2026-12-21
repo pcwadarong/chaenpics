@@ -131,7 +131,10 @@ struct FolderDetail: Sendable, PhotoEditable {
             switch saved {
             case .photo, .trashed, .restored, .memos, .links: break
             case .tags(let photoId, let choices): source.tagIdsByPhoto[photoId, default: []].apply(choices)
-            case .newTag(let tag): if !source.tags.contains(where: { $0.id == tag.id }) { source.tags.append(tag) }
+            case .newTag(let tag):
+                // 남기기로 해서 고정이 된 태그는 "· 임시"가 빠진 이름으로 바꾼다.
+                if let index = source.tags.firstIndex(where: { $0.id == tag.id }) { source.tags[index] = tag } else { source.tags.append(tag) }
+            case .removedTag(let tagId): source.tags.removeAll { $0.id == tagId }
             }
         }
         self = FolderDetail(folder: folder, source: source)

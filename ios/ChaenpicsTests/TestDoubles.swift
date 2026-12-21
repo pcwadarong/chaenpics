@@ -156,6 +156,12 @@ struct ScriptedRepository: PhotoRepository {
     func purgePhotos(_ deletedAtById: [Photo.ID: Date], confirmedCount: Int) async throws -> PurgeResult {
         try await edit { try await base.purgePhotos(deletedAtById, confirmedCount: confirmedCount) }
     }
+    func deleteTags(_ confirmed: [TagUse], changeId: PhotoChange.ID) async throws -> TagDeletion {
+        try await edit { try await base.deleteTags(confirmed, changeId: changeId) }
+    }
+    func keepTags(_ tagIds: Set<Chaenpics.Tag.ID>) async throws -> [Chaenpics.Tag] {
+        try await edit { try await base.keepTags(tagIds) }
+    }
     func createTag(name: String, kind: Chaenpics.Tag.Kind) async throws -> Chaenpics.Tag {
         try await edit { try await base.createTag(name: name, kind: kind) }
     }
