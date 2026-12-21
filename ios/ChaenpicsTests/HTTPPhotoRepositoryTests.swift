@@ -28,9 +28,6 @@ struct HTTPPhotoRepositoryTests {
 
         let folder = try #require(seed.library.photos.first?.folderId)
         #expect(try await repository.photos(in: folder) == seed.library.photos.filter { $0.folderId == folder })
-        await #expect(throws: PhotoRepositoryError.folderNotFound("folder-none")) {
-            try await repository.photos(in: "folder-none")
-        }
 
         // 여러 목록을 읽어도 받기는 한 번이다. 목록마다 두 개씩 나눠 받았다.
         let requests = FakeServer.requests(host)
@@ -43,6 +40,12 @@ struct HTTPPhotoRepositoryTests {
             "/similar-groups", "/tags", "/photos", "/photos/trash", "/folders",
         ])
         #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer test" })
+
+        // 받아 둔 목록에 없는 폴더는 다른 기기에서 막 만들었을 수 있어 한 번 더 받아 본 뒤에 없다고 한다.
+        await #expect(throws: PhotoRepositoryError.folderNotFound("folder-none")) {
+            try await repository.photos(in: "folder-none")
+        }
+        #expect(FakeServer.requests(host).filter { $0.path == "/folders" }.count == 2 * ((seed.library.folders.count + 1) / 2))
     }
 
     @Test func trashKeepsPurgeState() async throws {

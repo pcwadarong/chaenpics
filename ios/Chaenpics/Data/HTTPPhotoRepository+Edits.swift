@@ -1,0 +1,193 @@
+import Foundation
+
+/// 사진을 바꾸고, 휴지통에 넣고 꺼내고, 비우고, 되돌리고, 폴더를 만드는 요청(api/README "라우트").
+/// 모두 `ChangeSender`가 하나씩 보낸다. 다시 보내는 방법은 요청마다 다르다(api/README "응답을 못 받았을 때").
+///
+/// | 요청 | 답을 못 받으면 |
+/// | --- | --- |
+/// | 수정, 휴지통, 복구 | 디스크에 남긴 같은 `change_id`와 본문으로 다시 보낸다 |
+/// | 되돌리기, 폴더 만들기 | 그대로 다시 보낸다 |
+/// | 휴지통 비우기 | 다시 보내지 않는다. 받는 쪽이 휴지통을 먼저 읽는다 |
+extension HTTPPhotoRepository {
+    func editPhotos(
+        _ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> PhotoChange {
+        let items = edits.sorted { $0.key < $1.key }.map { EditBody.Item(id: $0.key, set: SetValues(edits: $0.value)) }
+        let reply = try await sender.send(.patch, "/photos", changeId: changeId, photoIds: Set(edits.keys), as: PhotosReply.self) {
+            try APIClient.encoder.encode(EditBody(changeId: $0, photos: items, confirmedCount: confirmedCount))
+        }
+        // 이미 그 값이라 아무것도 바꾸지 않았으면 서버는 id를 주지 않는다. 그 id로 되돌리면 `changeNotFound`다.
+        return PhotoChange(id: reply.changeId ?? changeId, photos: reply.photos, isUndone: reply.undone == true)
+    }
+
+    func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
+        try await moveTrash("/photos/trash", photoIds, confirmedCount: confirmedCount, changeId: changeId)
+    }
+
+    func restorePhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
+        try await moveTrash("/photos/restore", photoIds, confirmedCount: confirmedCount, changeId: changeId)
+    }
+
+    private func moveTrash(
+        _ path: String, _ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> TrashChange {
+        let sorted = photoIds.sorted()
+        let reply = try await sender.send(.post, path, changeId: changeId, photoIds: photoIds, as: PhotosReply.self) {
+            try APIClient.encoder.encode(TrashBody(changeId: $0, photoIds: sorted, confirmedCount: confirmedCount))
+        }
+        return TrashChange(
+            id: reply.changeId, changedCount: reply.changedCount, photos: reply.photos, isUndone: reply.undone == true
+        )
+    }
+
+    /// 사용자가 확인한 장 수가 보낼 장 수와 같을 때만 보낸다(AGENTS.md 0-6). 다르면 서버에 묻지 않고 거절한다.
+    /// 답을 못 받으면 다시 보내지 않고 던진다. 요청이 남아 일부를 지웠을 수 있어서, 받는 쪽이 휴지통을 다시 읽고 남은 것만 다시 확인받는다.
+    func purgePhotos(_ deletedAtById: [Photo.ID: Date], confirmedCount: Int) async throws -> PurgeResult {
+        guard !deletedAtById.isEmpty, confirmedCount == deletedAtById.count else {
+            throw PhotoRepositoryError.confirmationRequired(targetCount: deletedAtById.count)
+        }
+        let body = PurgeBody(
+            photos: deletedAtById.sorted { $0.key < $1.key }.map { PurgeBody.Item(id: $0.key, deletedAt: $0.value) },
+            confirmedCount: confirmedCount
+        )
+        let (status, data) = try await sender.sendOnce(
+            .post, "/photos/purge", body: try APIClient.encoder.encode(body), photoIds: Set(deletedAtById.keys)
+        )
+        let reply: PurgeReply = try APIClient.decode(status: status, data: data)
+        return PurgeResult(
+            purgedIds: Set(reply.purgedPhotoIds),
+            // 앱이 모르는 이유면 복구할 수 없는 쪽(`unconfirmed`)으로 본다. 복구할 수 있다고 잘못 알리면 원본 없는 사진을 되살리려 한다.
+            failed: Dictionary(reply.failed.map { ($0.photoId, PurgeResult.Reason(rawValue: $0.reason) ?? .unconfirmed) }) { $1 },
+            notAttemptedCount: reply.notAttemptedCount
+        )
+    }
+
+    /// 남은 변경을 모두 보낸 뒤에 보낸다. 되돌릴 변경이 아직 답을 못 받았으면 그것부터 다시 보내 저장됐는지 확인한다.
+    /// 다시 보낸 끝에 409 `already_undone`이면 앞의 시도가 되돌린 것이다. 그대로 던져서 받는 쪽이 지금 값을 다시 읽는다.
+    func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
+        guard PendingChangeStore.isValid(id) else { throw PhotoRepositoryError.changeNotFound(id) }
+        let answer = try await sender.sendRetrying(
+            .post, "/changes/\(id.lowercased())/undo", body: try APIClient.encoder.encode(UndoBody(confirmedCount: confirmedCount)),
+            flushAll: true
+        )
+        let reply: UndoReply = try APIClient.decode(status: answer.status, data: answer.data)
+        return PhotoChange(
+            id: reply.changeId, photos: reply.photos, photoTags: reply.photoTags, memos: reply.memos, links: reply.links
+        )
+    }
+
+    /// 다시 보낸 끝에 409 `folder_name_taken`이면 앞의 시도가 만든 것일 수 있어 목록에서 찾는다.
+    /// 처음 보낸 요청이 받은 409는 원래 있던 폴더라 그대로 던진다.
+    func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder {
+        let answer = try await sender.sendRetrying(
+            .post, "/folders", body: try APIClient.encoder.encode(FolderBody(name: name, parentId: parentId)), flushAll: false
+        )
+        do {
+            return try APIClient.decode(status: answer.status, data: answer.data)
+        } catch PhotoRepositoryError.folderNameTaken where answer.retried {
+            let normalized = Folder.normalizedName(name)
+            let folders = try await library.refresh().folders
+            guard let folder = folders.first(where: { $0.parentId == parentId && $0.name == normalized }) else {
+                throw PhotoRepositoryError.folderNameTaken
+            }
+            return folder
+        }
+    }
+}
+
+private struct EditBody: Encodable {
+    struct Item: Encodable {
+        let id: Photo.ID
+        let set: SetValues
+    }
+
+    let changeId: PhotoChange.ID
+    let photos: [Item]
+    let confirmedCount: Int?
+}
+
+/// 서버의 `set`. 정하지 않은 값은 넣지 않고, 바꾼 시각을 지우는 것은 `null`로 보낸다.
+private struct SetValues: Encodable {
+    let edits: PhotoEdits
+
+    private enum CodingKeys: String, CodingKey {
+        case folderId, favorite, takenAtOverride
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(edits.folderId, forKey: .folderId)
+        try container.encodeIfPresent(edits.favorite, forKey: .favorite)
+        switch edits.takenAtOverride {
+        case .set(let date): try container.encode(date, forKey: .takenAtOverride)
+        case .clear: try container.encodeNil(forKey: .takenAtOverride)
+        case nil: break
+        }
+    }
+}
+
+private struct TrashBody: Encodable {
+    let changeId: PhotoChange.ID
+    let photoIds: [Photo.ID]
+    let confirmedCount: Int?
+}
+
+private struct PurgeBody: Encodable {
+    struct Item: Encodable {
+        let id: Photo.ID
+        let deletedAt: Date
+    }
+
+    let photos: [Item]
+    let confirmedCount: Int
+}
+
+/// 한 장이면 장 수 없이 `{}`를 보낸다.
+private struct UndoBody: Encodable {
+    let confirmedCount: Int?
+}
+
+/// 맨 위 폴더도 `parent_id`를 `null`로 넣어야 서버가 받는다.
+private struct FolderBody: Encodable {
+    let name: String
+    let parentId: Folder.ID?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, parentId
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(parentId, forKey: .parentId)
+    }
+}
+
+/// 수정, 휴지통, 복구의 답. 다시 보낸 요청이면 `replayed`와 `undone`이 더 온다.
+private struct PhotosReply: Decodable, Sendable {
+    let changeId: PhotoChange.ID?
+    let changedCount: Int
+    let photos: [Photo]
+    var replayed: Bool?
+    /// 처음 바꾼 뒤에 이미 되돌려졌다. 화면은 되돌리기를 보여주지 않는다.
+    var undone: Bool?
+}
+
+private struct UndoReply: Decodable {
+    let changeId: PhotoChange.ID
+    let photos: [Photo]
+    var photoTags: [PhotoTag]?
+    var memos: [Memo]?
+    var links: [PhotoLink]?
+}
+
+private struct PurgeReply: Decodable {
+    struct Failure: Decodable {
+        let photoId: Photo.ID
+        let reason: String
+    }
+
+    let purgedPhotoIds: [Photo.ID]
+    let failed: [Failure]
+    let notAttemptedCount: Int
+}

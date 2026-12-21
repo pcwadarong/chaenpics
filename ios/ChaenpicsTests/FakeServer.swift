@@ -10,6 +10,8 @@ final class FakeServer: URLProtocol, @unchecked Sendable {
         case redirect(to: URL)
         /// 테스트가 정한 때까지 기다렸다가 답한다.
         case later(@Sendable () async -> Reply)
+        /// 답 없이 연결이 끊긴다. 서버가 저장한 뒤에 끊겼는지는 handler가 정한다.
+        case drop(URLError.Code)
     }
 
     typealias Handler = @Sendable (URLRequest) -> Reply
@@ -60,6 +62,8 @@ final class FakeServer: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
         case .later(let make):
             Task { self.answer(await make()) }
+        case .drop(let code):
+            client?.urlProtocol(self, didFailWithError: URLError(code))
         }
     }
 
@@ -152,14 +156,45 @@ func makeClient(host: String) -> APIClient {
     return APIClient(baseURL: URL(string: "http://\(host)")!, login: FakeLogin(), configuration: configuration)
 }
 
-func makeRepository(host: String, maxAge: Duration = .seconds(30), files: PhotoFileCache? = nil) -> HTTPPhotoRepository {
+/// 답을 기다리는 변경도 호스트마다 다른 폴더에 남긴다. 다시 보내기 전에 쉬지 않는다.
+func makeRepository(
+    host: String, maxAge: Duration = .seconds(30), files: PhotoFileCache? = nil, pending: PendingChangeStore? = nil
+) -> HTTPPhotoRepository {
     let client = makeClient(host: host)
     let directory = URL.temporaryDirectory.appending(path: "PhotoFileCacheTests-\(host)")
-    return HTTPPhotoRepository(client: client, maxAge: maxAge, files: files ?? PhotoFileCache(directory: directory))
+    return HTTPPhotoRepository(
+        client: client, maxAge: maxAge, files: files ?? PhotoFileCache(directory: directory),
+        pending: pending ?? pendingStore(host: host), retryDelays: [.zero, .zero]
+    )
+}
+
+func pendingStore(host: String) -> PendingChangeStore {
+    PendingChangeStore(directory: URL.temporaryDirectory.appending(path: "PendingChangesTests-\(host)"))
 }
 
 extension URLRequest {
     var path: String { url!.path() }
+
+    /// URLProtocol에는 본문이 `httpBodyStream`으로 온다.
+    var bodyData: Data {
+        if let httpBody { return httpBody }
+        guard let stream = httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let read = stream.read(&buffer, maxLength: buffer.count)
+            guard read > 0 else { break }
+            data.append(buffer, count: read)
+        }
+        return data
+    }
+
+    /// 본문 JSON을 사전으로 읽는다.
+    var json: [String: Any] {
+        (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] ?? [:]
+    }
 }
 
 

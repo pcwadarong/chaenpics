@@ -23,7 +23,7 @@ enum APIError: Error, Equatable {
 
 /// 로컬 서버(`api/`)와 JSON으로 주고받는다. 키는 snake_case, 시각은 초까지만 있는 UTC다(api/README "라우트").
 struct APIClient: Sendable {
-    enum Method: String, Sendable {
+    enum Method: String, Sendable, Codable {
         case get = "GET", post = "POST", patch = "PATCH"
     }
 
@@ -48,13 +48,22 @@ struct APIClient: Sendable {
         _ method: Method, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil,
         as _: Response.Type = Response.self
     ) async throws -> Response {
+        let (status, data) = try await exchange(method, path, query: query, body: try body.map { try Self.encoder.encode($0) })
+        return try Self.decode(status: status, data: data)
+    }
+
+    /// 상태 코드와 본문을 그대로 준다. 다시 보낼 변경은 처음 만든 본문 바이트를 그대로 넣는다(`ChangeSender`).
+    /// 서버에 닿지 못했을 때만 던진다.
+    func exchange(
+        _ method: Method, _ path: String, query: [URLQueryItem] = [], body: Data? = nil
+    ) async throws -> (status: Int, data: Data) {
         var components = URLComponents(url: baseURL.appending(path: path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!)
         request.httpMethod = method.rawValue
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
-            request.httpBody = try Self.encoder.encode(body)
+            request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         try await login.authorize(&request)
@@ -67,9 +76,14 @@ struct APIClient: Sendable {
             throw APIError.unreachable(error.code)
         }
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw APIError.invalidResponse(status: 0) }
+        return (status, data)
+    }
+
+    /// 2xx면 `Response`로 읽고, 아니면 서버의 오류를 `ServerError`로 옮겨 던진다.
+    static func decode<Response: Decodable>(status: Int, data: Data, as _: Response.Type = Response.self) throws -> Response {
         guard (200..<300).contains(status) else { throw ServerError.decode(status: status, data: data) }
         do {
-            return try Self.decoder.decode(Response.self, from: data)
+            return try decoder.decode(Response.self, from: data)
         } catch {
             throw APIError.invalidResponse(status: status)
         }

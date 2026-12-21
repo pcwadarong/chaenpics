@@ -1,7 +1,8 @@
 import UIKit
 
 /// 로컬 서버(`api/`)를 쓰는 저장소. 읽기는 목록 전체를 같은 시점으로 받아 둔 `HTTPLibrarySync`에서 준다.
-/// 쓰기와 내보내기 프리셋은 아직 `NotConnected`로 실패해 화면이 저장하거나 읽지 못했다는 안내를 보인다.
+/// 사진 수정, 휴지통, 복구, 비우기, 되돌리기, 폴더 만들기는 `HTTPPhotoRepository+Edits.swift`에서 보낸다.
+/// 나머지 쓰기와 내보내기 프리셋은 아직 `NotConnected`로 실패해 화면이 저장하거나 읽지 못했다는 안내를 보인다.
 struct HTTPPhotoRepository: PhotoRepository {
     /// 아직 서버에 붙이지 않은 요청.
     struct NotConnected: Error, Equatable {
@@ -9,12 +10,18 @@ struct HTTPPhotoRepository: PhotoRepository {
     }
 
     let client: APIClient
-    private let library: HTTPLibrarySync
+    let library: HTTPLibrarySync
+    let sender: ChangeSender
     private let files: PhotoFileCache
 
-    init(client: APIClient, maxAge: Duration = .seconds(30), files: PhotoFileCache = .standard) {
+    /// `retryDelays`는 답을 못 받은 쓰기를 다시 보내기 전에 쉬는 시간이다. 테스트만 바꾼다.
+    init(
+        client: APIClient, maxAge: Duration = .seconds(30), files: PhotoFileCache = .standard,
+        pending: PendingChangeStore = .standard, retryDelays: [Duration] = [.seconds(1), .seconds(3)]
+    ) {
         self.client = client
         library = HTTPLibrarySync(client: client, maxAge: maxAge)
+        sender = ChangeSender(client: client, store: pending, library: library, retryDelays: retryDelays)
         self.files = files
     }
 
@@ -26,11 +33,15 @@ struct HTTPPhotoRepository: PhotoRepository {
         return try await client.send(.get, "/folders/inbox", as: Inbox.self).id
     }
 
-    func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder { throw notConnected() }
     func allPhotos() async throws -> [Photo] { try await library.current().photos }
 
+    /// 받아 둔 목록에 없는 폴더면 다른 기기에서 막 만들었을 수 있어, 한 번 다시 받아 보고 그래도 없을 때 `folderNotFound`다.
+    /// 이 앱이 만든 폴더는 만든 뒤에 받아 둔 목록을 버려서 여기까지 오지 않는다.
     func photos(in folderId: Folder.ID) async throws -> [Photo] {
-        let current = try await library.current()
+        var current = try await library.current()
+        if !current.folders.contains(where: { $0.id == folderId }) {
+            current = try await library.refresh().visible
+        }
         guard current.folders.contains(where: { $0.id == folderId }) else {
             throw PhotoRepositoryError.folderNotFound(folderId)
         }
@@ -49,14 +60,6 @@ struct HTTPPhotoRepository: PhotoRepository {
     func faces() async throws -> [Face] { try await library.current().faces }
     func dismissedSuggestions() async throws -> [DismissedSuggestion] { try await library.current().hidden }
 
-    func editPhotos(
-        _ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID
-    ) async throws -> PhotoChange { throw notConnected() }
-
-    func trashPhotos(
-        _ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
-    ) async throws -> TrashChange { throw notConnected() }
-
     /// 비우기 상태는 `revision`이 그대로여도 서버가 바꾸므로, 받아 둔 목록이 아니라 서버에서 처음부터 다시 받는다.
     func trashedPhotos() async throws -> [TrashedPhoto] {
         for _ in 0..<HTTPLibrarySync.maxAttempts {
@@ -67,14 +70,6 @@ struct HTTPPhotoRepository: PhotoRepository {
             }
         }
         throw ListChanged()
-    }
-
-    func restorePhotos(
-        _ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
-    ) async throws -> TrashChange { throw notConnected() }
-
-    func purgePhotos(_ deletedAtById: [Photo.ID: Date], confirmedCount: Int) async throws -> PurgeResult {
-        throw notConnected()
     }
 
     func createTag(name: String, kind: Tag.Kind) async throws -> Tag { throw notConnected() }
@@ -112,7 +107,6 @@ struct HTTPPhotoRepository: PhotoRepository {
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange { throw notConnected() }
 
-    func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange { throw notConnected() }
     /// 내보내기 직전의 값이라 받아 둔 목록이 아니라 한 장씩 서버에 묻는다. 없어졌거나 휴지통에 들어간 사진은 뺀다.
     func photosToExport(_ photoIds: Set<Photo.ID>) async throws -> [Photo] {
         try await withThrowingTaskGroup(of: Photo?.self) { group in
