@@ -26,10 +26,13 @@ struct RootView: View {
     @State private var isSelectingPhotos = false
     /// 한 탭에서 저장한 것이 다른 탭에도 바로 보이게 탭이 같이 쓴다.
     @State private var editor: PhotoEditor
+    /// 서버 저장소일 때만 있다. 서버에 닿지 못함, 보내지 못한 변경, 새로 읽어야 함을 탭 막대 위에 알린다.
+    @State private var server: ServerStatusModel?
 
     init(repository: any PhotoRepository) {
         self.repository = repository
         _editor = State(initialValue: PhotoEditor(repository: repository))
+        _server = State(initialValue: (repository as? any ServerConnection).map { ServerStatusModel(connection: $0) })
     }
 
     var body: some View {
@@ -44,8 +47,12 @@ struct RootView: View {
                 }
             }
             // 고르는 동안에는 이 자리에 고른 장 수와 할 일이 놓인다.
-            if !isSelectingPhotos { AppTabBar(selection: $selection) }
+            if !isSelectingPhotos {
+                if let server { ServerNotices(model: server) }
+                AppTabBar(selection: $selection)
+            }
         }
+        .environment(\.serverReloads, server?.reloads ?? 0)
         .environment(\.isSelectingPhotos, $isSelectingPhotos)
         .exportsPhotos(from: repository)
         .background(Theme.Colors.paper)

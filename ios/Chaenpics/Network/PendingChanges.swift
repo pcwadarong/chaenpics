@@ -45,6 +45,18 @@ struct PendingChangeStore: Sendable {
         } catch CocoaError.fileNoSuchFile {}
     }
 
+    /// 읽지 못한 파일을 지우지 않고 이름만 바꿔 치운다. `all()`은 .json만 읽어서 더는 쓰기를 막지 않는다.
+    /// 어느 사진의 무슨 변경인지 모르는 파일이라, 나중에 꺼내 볼 수 있게 남긴다.
+    func setAside(fileName: String) throws {
+        let file = directory.appending(path: fileName)
+        guard file.pathExtension == "json", file.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL
+        else { return }
+        let target = directory.appending(path: "\(fileName).unreadable-\(UUID().uuidString.lowercased())")
+        do {
+            try FileManager.default.moveItem(at: file, to: target)
+        } catch CocoaError.fileNoSuchFile {}
+    }
+
     /// 남긴 순서대로. 하나라도 읽지 못하면 `PendingChangesUnreadable`을 던진다.
     func all() throws -> [PendingChange] {
         let files: [URL]
@@ -82,7 +94,7 @@ struct PendingChangeStore: Sendable {
 ///   같은 값을 다시 고른 재시도는 같은 바이트가 되고, 다른 값이면 앞의 값은 보내지 않는다.
 ///   앞의 요청이 늦게 서버에 닿아도 같은 id라 서버가 `change_id_reused`로 거절해서 이번 값을 덮지 못한다.
 /// - 아니면 서버의 지금 값을 읽어, 이미 들어갔으면 파일만 지우고, 아니면 이번 변경도 보내지 않고 `pendingChangeNotSent`를 던진다.
-///   다시 보내거나 버리는 것은 사용자가 고른다(실패 안내 화면, #14의 다음 조각).
+///   다시 보내거나 버리는 것은 사용자가 고른다(`unsent`, `resend`, `discard`. 화면은 `PendingChangesSheet`).
 actor ChangeSender {
     /// 쓰기 요청 하나를 기다리는 시간. 그동안 전체 받기가 기다리므로 세션 기본값(60초)보다 짧게 둔다.
     /// 휴지통 비우기는 서버가 R2에서 지우는 동안 답이 늦을 수 있어 기본값을 쓴다.
@@ -99,6 +111,10 @@ actor ChangeSender {
     /// 이번에 켠 뒤 보낸 변경이 바꾼 사진. 되돌리기 앞에서 그 사진의 남은 변경만 확인한다.
     /// 앱을 다시 켜면 되돌리기 목록도 비므로 디스크에 남기지 않는다.
     private var photoIdsOfSent: [PhotoChange.ID: Set<Photo.ID>] = [:]
+    /// 파일로 남긴 뒤 답을 기다리는 변경. 보내지 못한 변경 목록(`unsent`)에서 뺀다. 아직 실패하지 않았다.
+    private var delivering: PhotoChange.ID?
+    /// 서버가 받은 변경 수. 버린 변경을 되살릴 때 그사이 다른 변경이 들어갔는지 본다(`keep`).
+    private var deliveredCount = 0
 
     init(client: APIClient, store: PendingChangeStore, library: HTTPLibrarySync, retryDelays: [Duration]) {
         self.client = client
@@ -141,6 +157,8 @@ actor ChangeSender {
         }
         var change = try pending(changeId)
         if let replaced = try await settle(touching: photoIds, before: change) { change = try pending(replaced) }
+        delivering = change.changeId
+        defer { delivering = nil }
         try store.save(change)
         let (status, data) = try await deliver(change)
         if (200..<300).contains(status) { photoIdsOfSent[change.changeId] = photoIds }
@@ -186,11 +204,83 @@ actor ChangeSender {
         let previous = last
         let task = Task {
             await previous?.value
+            // 끝나면 남은 파일이 바뀌었을 수 있다. 실패해서 남았든, 보내서 지웠든 화면 아래 알림이 다시 본다.
+            defer { ServerConnectionNotice.post() }
             return try await work()
         }
         last = Task { _ = await task.result }
         return try await task.value
     }
+
+    /// 사용자에게 보일 보내지 못한 변경. 지금 보내는 중인 것은 아직 실패하지 않아 뺀다. 남긴 순서대로다.
+    /// 읽지 못한 파일이 있으면 `PendingChangesUnreadable`을 던진다. 그 파일을 치우기 전에는 어떤 변경도 보내지 않는다.
+    func unsent() throws -> [PendingChange] {
+        try store.all().filter { $0.changeId != delivering }
+    }
+
+    /// 보내지 못한 변경 가운데 서버의 지금 값이 이미 그 변경을 한 뒤인 것의 파일을 지운다. 목록을 보여주기 전에 부른다.
+    /// 메모와 링크를 더하는 변경은 값으로 짐작하면 같은 글이 이미 있을 때 틀려서 남긴다. 사용자가 보고 고른다.
+    func dropApplied() async throws {
+        try await inOrder { try await self.dropAppliedNow() }
+    }
+
+    private func dropAppliedNow() async throws {
+        let pending = try store.all().filter { !$0.addsAttachment }
+        guard !pending.isEmpty else { return }
+        let current = try await library.reload()
+        for change in pending where change.isApplied(in: current) { try? store.remove(change.changeId) }
+    }
+
+    /// 사용자가 고른 보내지 못한 변경 하나를 같은 id와 같은 바이트로 다시 보낸다. 이미 들어갔으면 서버가 다시 바꾸지 않는다.
+    /// 화면이 지금 본 값으로 고른 쓰기가 아니라 앞서 고른 것을 다시 보내는 것이라 `confirmCurrent`를 거치지 않는다.
+    /// 같은 사진에 그보다 먼저 남은 변경이 있으면 보내지 않고 `pendingChangeNotSent`를 던진다. 순서를 바꾸면 앞의 것이 나중 것을 덮는다.
+    /// 서버가 4xx로 거절하면 파일을 지우고 그 오류를 던진다. 답을 못 받으면 파일을 남기고 던진다.
+    func resend(_ changeId: PhotoChange.ID) async throws {
+        try await inOrder { try await self.resendNow(changeId) }
+    }
+
+    private func resendNow(_ changeId: PhotoChange.ID) async throws {
+        let all = try store.all()
+        guard let index = all.firstIndex(where: { $0.changeId == changeId }) else { return }
+        let change = all[index]
+        let earlier = all[..<index].flatMap { $0.photoIds.intersection(change.photoIds) }
+        if !earlier.isEmpty { throw PhotoRepositoryError.pendingChangeNotSent(Set(earlier).sorted()) }
+        delivering = change.changeId
+        defer { delivering = nil }
+        let (status, data) = try await deliver(change)
+        guard (200..<300).contains(status) else { throw ServerError.decode(status: status, data: data) }
+        photoIdsOfSent[change.changeId] = change.photoIds
+    }
+
+    /// 보내지 못한 변경을 보내지 않기로 하고 파일을 지운다. 서버에 이미 들어갔으면 그 값은 그대로 남는다.
+    /// 돌려준 것으로 `keep`을 부르면 되살린다. 없는 id면 nil이다.
+    func discard(_ changeId: PhotoChange.ID) async throws -> DiscardedChange? {
+        try await inOrder { try await self.discardNow(changeId) }
+    }
+
+    private func discardNow(_ changeId: PhotoChange.ID) throws -> DiscardedChange? {
+        guard let change = try store.all().first(where: { $0.changeId == changeId }) else { return nil }
+        try store.remove(change.changeId)
+        return DiscardedChange(change: change, deliveredCount: deliveredCount)
+    }
+
+    /// 버린 변경을 되살린다. 그사이 서버가 다른 변경을 받았으면 되살리지 않고 `discardedChangeOutdated`를 던진다.
+    /// 되살린 옛 변경을 나중에 다시 보내면 그 뒤에 보낸 변경을 덮을 수 있다.
+    func keep(_ discarded: DiscardedChange) async throws {
+        try await inOrder { try await self.keepNow(discarded) }
+    }
+
+    private func keepNow(_ discarded: DiscardedChange) throws {
+        guard discarded.deliveredCount == deliveredCount else { throw DiscardedChangeOutdated() }
+        try store.save(discarded.change)
+    }
+
+    /// 읽지 못한 변경 파일을 치워 다른 쓰기를 다시 연다. 파일은 지우지 않는다(`PendingChangeStore.setAside`).
+    func setAsideUnreadable(fileName: String) async throws {
+        try await inOrder { try await self.setAsideNow(fileName) }
+    }
+
+    private func setAsideNow(_ fileName: String) throws { try store.setAside(fileName: fileName) }
 
     /// 같은 사진(`photoIds`가 nil이면 모든 사진)에 남은 변경을 이번 변경 앞에서 정리한다. 남은 변경의 옛 값은 보내지 않는다.
     /// 돌려주는 id가 있으면 이번 값을 그 남은 변경의 id로 보낸다(타입 설명). 그 파일은 이번 값으로 덮인다.
@@ -234,6 +324,7 @@ actor ChangeSender {
         if Self.keptStatuses.contains(answer.status) { throw ServerError.decode(status: answer.status, data: answer.data) }
         // 지우지 못해도 다음에 확인할 때 이미 들어간 것으로 보여 지워진다.
         try? store.remove(change.changeId)
+        if (200..<300).contains(answer.status) { deliveredCount += 1 }
         return (answer.status, answer.data)
     }
 
@@ -258,7 +349,19 @@ actor ChangeSender {
     }
 }
 
+/// 버린 변경과 그때까지 서버가 받은 변경 수. 되살릴 때 그사이 다른 변경이 들어갔는지 본다.
+struct DiscardedChange: Equatable, Sendable {
+    let change: PendingChange
+    fileprivate let deliveredCount: Int
+}
+
+/// 버린 뒤에 서버가 다른 변경을 받아, 버린 변경을 되살리지 않았다.
+struct DiscardedChangeOutdated: Error, Equatable {}
+
 extension PendingChange {
+    /// 서버가 id를 정하는 메모, 링크 더하기. 값으로 들어갔는지 짐작하기 어렵다.
+    var addsAttachment: Bool { method == .post && (path == "/memos" || path == "/links") }
+
     /// `isApplied(to:)`에 태그, 메모, 링크, 인물을 더했다. 사진이나 메모, 링크가 서버에서 없어졌으면 보내도 바꿀 수 없어 들어간 것으로 본다.
     /// 얼굴 이름 붙이기와 합치기는 값을 짐작하지 않고, 서버가 그 요청을 받아들이는 조건이 아직 맞는지로 본다.
     /// 메모와 링크를 더하는 요청은 서버가 id를 정해서, 같은 주인에게 같은 글(링크는 같은 주소, 이름, 앱)이 있으면 들어간 것으로 본다.

@@ -1,0 +1,386 @@
+import Foundation
+import Testing
+@testable import Chaenpics
+
+private func favoriteOn(_ id: Photo.ID) -> [Photo.ID: PhotoEdits] { [id: PhotoEdits(favorite: true)] }
+
+/// 서버가 꺼져 있는 동안 즐겨찾기를 누른 것처럼, 답을 못 받아 파일로 남은 변경을 하나 만든다.
+private func leaveUnsentFavorite(
+    _ repository: HTTPPhotoRepository, photoId: Photo.ID = "photo-02"
+) async throws -> PhotoChange.ID {
+    let changeId = PhotoChange.newId()
+    await #expect(throws: APIError.self) {
+        try await repository.editPhotos(favoriteOn(photoId), confirmedCount: nil, changeId: changeId)
+    }
+    return changeId
+}
+
+private func patch(_ photoId: Photo.ID, favorite: Bool, savedAt: Date) throws -> PendingChange {
+    let changeId = PhotoChange.newId()
+    let body = try JSONSerialization.data(withJSONObject: [
+        "change_id": changeId, "photos": [["id": photoId, "set": ["favorite": favorite]]],
+    ])
+    return PendingChange(changeId: changeId, method: .patch, path: "/photos", body: body, photoIds: [photoId], savedAt: savedAt)
+}
+
+/// 보내지 못한 변경을 사용자가 보고 다시 보내거나 버리는 길(`ServerConnection`). 몰래 보내지 않는 규칙은 `HTTPWriteTests`가 본다.
+@Suite(.timeLimit(.minutes(1)))
+struct PendingChangesReviewTests {
+    /// 끝난 기준: 실패로 알린 변경이 목록에 보이고, 다시 보내면 같은 id와 같은 바이트로 한 번만 저장된다.
+    @Test func unsentChangeIsListedAndResentOnce() async throws {
+        let server = try WriteServer()
+        let down = HitCount()
+        server.setMode { _, _ in down.value == 0 ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let changeId = try await leaveUnsentFavorite(repository)
+
+        let state = await repository.state()
+        #expect(state.unsent.map(\.changeId) == [changeId])
+        #expect(state.unsent.first?.summary == "즐겨찾기 바꾸기")
+        #expect(state.unsent.first?.photoCount == 1)
+
+        down.add()
+        try await repository.resend(changeId)
+
+        #expect(server.writeLog.last?.bodyData == server.writeLog.first?.bodyData)
+        #expect(server.appliedCount == 1)
+        #expect(server.photos.first { $0.id == "photo-02" }?.favorite == true)
+        #expect(await repository.state().unsent.isEmpty)
+    }
+
+    /// 답만 끊겼고 실은 저장된 변경을 다시 보내도 서버에서 두 번 바뀌지 않는다.
+    @Test func resendingAChangeThatReachedTheServerChangesNothingMore() async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in write <= 3 ? .saveThenDrop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let changeId = try await leaveUnsentFavorite(repository)
+
+        try await repository.resend(changeId)
+
+        #expect(server.appliedCount == 1)
+        #expect(await repository.state().unsent.isEmpty)
+    }
+
+    /// 다시 보내도 닿지 못하면 파일을 그대로 두고 알린다. 서버가 거절하면 파일을 지우고 그 오류를 알린다.
+    @Test func failedResendKeepsTheFileButRejectionRemovesIt() async throws {
+        let server = try WriteServer()
+        let phase = HitCount()
+        server.setMode { _, _ in
+            switch phase.value {
+            case 0: .drop
+            case 1: .reply(409, #"{"error":"photo_purging","photo_ids":["photo-02"]}"#)
+            default: .normal
+            }
+        }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let changeId = try await leaveUnsentFavorite(repository)
+
+        await #expect(throws: APIError.unreachable(.networkConnectionLost)) { try await repository.resend(changeId) }
+        #expect(await repository.state().unsent.map(\.changeId) == [changeId])
+
+        phase.add()
+        await #expect(throws: PhotoRepositoryError.photoPurging(["photo-02"])) { try await repository.resend(changeId) }
+        #expect(await repository.state().unsent.isEmpty)
+    }
+
+    /// 끝난 기준: 버리면 보내지 않고, 그 사진의 다음 쓰기가 다시 열린다. 버린 것은 되살릴 수 있다.
+    @Test func discardReopensThePhotoAndCanBeKeptAgain() async throws {
+        let server = try WriteServer()
+        let down = HitCount()
+        server.setMode { _, _ in down.value == 0 ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let changeId = try await leaveUnsentFavorite(repository)
+        down.add()
+        let writes = server.writeLog.count
+
+        // 버리기 전에는 같은 사진의 다른 변경을 막는다.
+        await #expect(throws: PhotoRepositoryError.pendingChangeNotSent(["photo-02"])) {
+            try await repository.editPhotos(["photo-02": PhotoEdits(folderId: "folder-keep")], confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+        let discarded = try #require(try await repository.discard(changeId))
+        #expect(server.writeLog.count == writes)
+        #expect(await repository.state().unsent.isEmpty)
+
+        try await repository.keep(discarded)
+        #expect(await repository.state().unsent.map(\.changeId) == [changeId])
+
+        _ = try await repository.discard(changeId)
+        _ = try await repository.editPhotos(["photo-02": PhotoEdits(placeDetail: .set("한림읍"))], confirmedCount: nil, changeId: PhotoChange.newId())
+        // 버린 즐겨찾기는 보내지 않았고, 다음 쓰기는 막히지 않고 저장됐다.
+        #expect(server.photos.first { $0.id == "photo-02" }?.favorite == false)
+        #expect(server.photos.first { $0.id == "photo-02" }?.placeDetail == "한림읍")
+    }
+
+    /// 버린 뒤에 서버가 다른 변경을 받았으면 되살리지 않는다. 되살린 옛 변경을 보내면 그 뒤의 변경을 덮는다.
+    @Test func discardedChangeIsNotKeptAfterAnotherChangeWasSaved() async throws {
+        let server = try WriteServer()
+        let down = HitCount()
+        server.setMode { _, _ in down.value == 0 ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let changeId = try await leaveUnsentFavorite(repository)
+        down.add()
+        let discarded = try #require(try await repository.discard(changeId))
+
+        _ = try await repository.editPhotos(["photo-02": PhotoEdits(favorite: false)], confirmedCount: nil, changeId: PhotoChange.newId())
+
+        await #expect(throws: DiscardedChangeOutdated()) { try await repository.keep(discarded) }
+        #expect(await repository.state().unsent.isEmpty)
+    }
+
+    /// 같은 사진에 먼저 남은 변경이 있으면 나중 것을 먼저 보내지 않는다. 순서가 바뀌면 앞의 값이 나중 값을 덮는다.
+    @Test func resendWaitsForTheEarlierChangeOfTheSamePhoto() async throws {
+        let server = try WriteServer()
+        let host = FakeServer.start(server.handle)
+        let store = pendingStore(host: host)
+        let earlier = try patch("photo-02", favorite: true, savedAt: Date(timeIntervalSince1970: 1))
+        let later = try patch("photo-02", favorite: false, savedAt: Date(timeIntervalSince1970: 2))
+        try store.save(earlier)
+        try store.save(later)
+        let repository = makeRepository(host: host)
+
+        await #expect(throws: PhotoRepositoryError.pendingChangeNotSent(["photo-02"])) { try await repository.resend(later.changeId) }
+        #expect(server.writeLog.isEmpty)
+
+        try await repository.resend(earlier.changeId)
+        try await repository.resend(later.changeId)
+        #expect(server.photos.first { $0.id == "photo-02" }?.favorite == false)
+    }
+
+    /// 보내는 중인 변경은 아직 실패하지 않아 목록에 보이지 않는다.
+    @Test func changeBeingSentIsNotListed() async throws {
+        let server = try WriteServer()
+        let gate = Gate()
+        let host = FakeServer.start { request in
+            guard request.httpMethod == "PATCH" else { return server.handle(request) }
+            return .later { _ = await gate.enter(); return server.handle(request) }
+        }
+        let repository = makeRepository(host: host)
+        let sending = Task { try await repository.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId()) }
+        await gate.waitForCalls(1)
+
+        #expect(await repository.state().unsent.isEmpty)
+        #expect(!pendingFiles(host).isEmpty)
+
+        await gate.open(1)
+        _ = try await sending.value
+        #expect(await repository.state().unsent.isEmpty)
+    }
+
+    /// 목록을 열 때 이미 들어간 변경은 뺀다. 사진이 없는 변경(아무 사진에도 붙지 않은 임시 태그 지우기)도 빠진다.
+    /// 사진으로 줄을 세우는 정리(`settle`)는 이 변경을 만나지 못해서, 이 길이 없으면 목록에 계속 남는다.
+    @Test func appliedChangesAreDroppedBeforeListing() async throws {
+        let server = try WriteServer()
+        let host = FakeServer.start(server.handle)
+        let store = pendingStore(host: host)
+        let tagRemoval = PendingChange(
+            changeId: PhotoChange.newId(), method: .post, path: "/temporary-tags/remove",
+            body: try JSONSerialization.data(withJSONObject: ["tags": [["id": "tag-already-gone", "photo_ids": []]]]),
+            photoIds: [], savedAt: Date(timeIntervalSince1970: 1)
+        )
+        let notApplied = try patch("photo-02", favorite: true, savedAt: Date(timeIntervalSince1970: 2))
+        let applied = try patch("photo-03", favorite: false, savedAt: Date(timeIntervalSince1970: 3))
+        // 같은 글의 메모가 이미 있어도 새 메모를 더하는 변경은 값으로 짐작하지 않고 남긴다.
+        let memo = try #require(server.seedMemo)
+        let memoAdd = PendingChange(
+            changeId: PhotoChange.newId(), method: .post, path: "/memos",
+            body: try JSONSerialization.data(withJSONObject: ["photo_id": memo.targetId, "body": memo.body]),
+            photoIds: [memo.targetId], savedAt: Date(timeIntervalSince1970: 4)
+        )
+        for change in [tagRemoval, notApplied, applied, memoAdd] { try store.save(change) }
+        let repository = makeRepository(host: host)
+
+        try await repository.dropApplied()
+
+        #expect(await repository.state().unsent.map(\.changeId) == [notApplied.changeId, memoAdd.changeId])
+        #expect(server.writeLog.isEmpty)
+    }
+
+    /// 읽지 못한 파일은 모든 쓰기를 막는다. 치우면 다시 쓸 수 있고, 파일은 지우지 않고 남는다.
+    @Test func unreadableFileIsSetAsideNotDeleted() async throws {
+        let server = try WriteServer()
+        let host = FakeServer.start(server.handle)
+        let store = pendingStore(host: host)
+        try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        let name = "\(PhotoChange.newId()).json"
+        try Data("{".utf8).write(to: store.directory.appending(path: name))
+        let repository = makeRepository(host: host)
+        #expect(await repository.state().unreadableFile == name)
+
+        try await repository.setAsideUnreadable(fileName: name)
+
+        #expect(await repository.state().unreadableFile == nil)
+        #expect(pendingFiles(host).contains { $0.hasPrefix("\(name).unreadable-") })
+        _ = try await repository.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
+    }
+
+    /// 서버에 닿지 못해 받아 둔 목록을 보이면 알리고, 다시 연결하면 알림이 사라진다.
+    @Test func savedLibraryIsReportedUntilReconnected() async throws {
+        let server = try WriteServer()
+        let power = ServerSwitch()
+        let host = FakeServer.start(power.wrap(server.handle))
+        let repository = makeRepository(host: host, maxAge: .zero)
+        _ = try await repository.allPhotos()
+        #expect(await repository.state().isShowingSaved == false)
+
+        power.isDown = true
+        _ = try await repository.allPhotos()
+        #expect(await repository.state().isShowingSaved)
+        await #expect(throws: APIError.self) { try await repository.reconnect() }
+
+        power.isDown = false
+        try await repository.reconnect()
+        #expect(await repository.state().isShowingSaved == false)
+    }
+
+    /// 서버를 처음부터 받지 못해 보일 목록이 없으면 화면의 "다시 시도"가 맡는다. 아래 알림은 띄우지 않는다.
+    @Test func nothingSavedIsNotReportedAsSaved() async throws {
+        let power = ServerSwitch()
+        power.isDown = true
+        let server = try WriteServer()
+        let repository = makeRepository(host: FakeServer.start(power.wrap(server.handle)))
+        _ = try? await repository.allPhotos()
+        #expect(await repository.state().isShowingSaved == false)
+    }
+}
+
+@MainActor
+struct PendingChangesTextTests {
+    @Test func summaryNamesWhatChanges() throws {
+        let trash = PendingChange(
+            changeId: "a", method: .post, path: "/photos/trash", body: Data(), photoIds: ["p1", "p2"], savedAt: .now
+        )
+        #expect(trash.summary == "휴지통으로 보내기")
+        let naming = PendingChange(
+            changeId: "b", method: .post, path: "/faces/name", body: Data(), photoIds: ["face:f1", "p1"], savedAt: .now
+        )
+        #expect(naming.summary == "얼굴에 이름 붙이기")
+        // 순서를 정하는 얼굴 키는 사진 수에 넣지 않는다.
+        #expect(naming.photoCount == 1)
+        #expect(try patch("p1", favorite: true, savedAt: .now).summary == "즐겨찾기 바꾸기")
+        let several = PendingChange(changeId: "c", method: .post, path: "/photos/trash", body: Data(),
+                                    photoIds: Set((0..<1_200).map { "p\($0)" }), savedAt: .now)
+        #expect(PendingChangesSheet.discardQuestion(several) == "사진 1,200장의 휴지통으로 보내기 변경을 보내지 않고 버릴까요?")
+    }
+
+    /// 오류 문구는 무엇을 다시 하면 되는지 말한다.
+    @Test func failureTextSaysWhatToDoNext() {
+        #expect(ConfirmedSave.reason(for: LibraryOutdated()) == ConfirmedSave.outdatedMessage)
+        #expect(ConfirmedSave.reason(for: PhotoRepositoryError.pendingChangeNotSent(["p"])) == ConfirmedSave.pendingMessage)
+        #expect(ConfirmedSave.reason(for: APIError.unreachable(.cannotConnectToHost)) == ConfirmedSave.unreachableMessage)
+        #expect(ConfirmedSave.reason(for: APIError.server(status: 503, code: "x")) == ConfirmedSave.unreachableMessage)
+        #expect(ConfirmedSave.reason(for: PhotoRepositoryError.folderNameTaken) == nil)
+
+        #expect(PendingChangesForm.resendFailure(APIError.unreachable(.timedOut)).contains("다시 보내 주세요"))
+        #expect(PendingChangesForm.resendFailure(PhotoRepositoryError.pendingChangeNotSent(["p"])).contains("위의 것을 먼저"))
+        #expect(PendingChangesForm.resendFailure(PhotoRepositoryError.photoPurging(["p"])).contains("목록에서 뺐어요"))
+    }
+
+    @Test func savedTimeUsesThisPhonesClock() {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let parts = Calendar.current.dateComponents([.month, .day, .hour, .minute], from: date)
+        let expected = String(format: "%02d.%02d %02d:%02d", parts.month!, parts.day!, parts.hour!, parts.minute!)
+        #expect(PendingChangesSheet.savedText(date) == expected)
+    }
+}
+
+/// 버리기는 장 수를 보여주고 확인받은 뒤에만 한다. 시트를 닫기 전에는 되살릴 수 있다.
+@MainActor
+struct PendingChangesFormTests {
+    @Test func discardNeedsConfirmationAndCanBeUndone() async throws {
+        let server = try WriteServer()
+        let down = HitCount()
+        server.setMode { _, _ in down.value == 0 ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let changeId = try await leaveUnsentFavorite(repository)
+        let model = ServerStatusModel(connection: repository)
+        let form = PendingChangesForm(model: model)
+        await form.load()
+        #expect(model.state.unsent.count == 1)
+
+        // 확인 없이 버리지 않는다.
+        await form.discard()
+        #expect(model.state.unsent.count == 1)
+
+        form.askDiscard(changeId)
+        #expect(form.confirmingDiscard == changeId)
+        await form.discard()
+        #expect(model.state.unsent.isEmpty)
+        #expect(form.discarded != nil)
+
+        await form.undoDiscard()
+        #expect(model.state.unsent.map(\.changeId) == [changeId])
+
+        down.add()
+        let reloads = model.reloads
+        await form.resend(changeId)
+        #expect(model.state.unsent.isEmpty)
+        #expect(form.message == "보냈어요")
+        // 저장된 값을 보이게 떠 있는 화면이 다시 읽는다.
+        #expect(model.reloads == reloads + 1)
+    }
+
+    @Test func reconnectReloadsScreensOnlyWhenItWorks() async throws {
+        let server = try WriteServer()
+        let power = ServerSwitch()
+        let repository = makeRepository(host: FakeServer.start(power.wrap(server.handle)), maxAge: .zero)
+        _ = try await repository.allPhotos()
+        power.isDown = true
+        _ = try await repository.allPhotos()
+        let model = ServerStatusModel(connection: repository)
+        await model.refresh()
+        #expect(model.state.isShowingSaved)
+
+        await model.reconnect()
+        #expect(model.reconnectFailed && model.reloads == 0)
+
+        power.isDown = false
+        await model.reconnect()
+        #expect(!model.reconnectFailed && model.reloads == 1)
+        #expect(!model.state.isShowingSaved)
+    }
+}
+
+private func pendingFiles(_ host: String) -> [String] {
+    (try? FileManager.default.contentsOfDirectory(atPath: pendingStore(host: host).directory.path())) ?? []
+}
+
+extension WriteServer {
+    /// 사진에 붙은 첫 메모. 같은 글의 새 메모를 더하는 변경을 만들 때 쓴다.
+    var seedMemo: Memo? { (try? MockLibrary.load())?.memos.first { $0.targetKind == .photo } }
+}
+
+/// 알림 화면이 듣기 시작하기 전에 온 상태 변화도 놓치지 않는다. 앱을 켜자마자 받아 둔 목록을 꺼낼 때 그렇다.
+@MainActor
+struct ServerStatusModelTests {
+    @Test func stateChangedWhileStartingIsNotMissed() async throws {
+        let server = try WriteServer()
+        let power = ServerSwitch()
+        let repository = makeRepository(host: FakeServer.start(power.wrap(server.handle)), maxAge: .zero)
+        _ = try await repository.allPhotos()
+        let model = ServerStatusModel(connection: repository)
+        let observing = Task { await model.observe() }
+        defer { observing.cancel() }
+
+        power.isDown = true
+        _ = try await repository.allPhotos()
+
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !model.state.isShowingSaved, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.state.isShowingSaved)
+    }
+}
+
+extension PendingChangesTextTests {
+    @Test func cardShowsHowManyPhotos() throws {
+        let change = try patch("p1", favorite: true, savedAt: Date(timeIntervalSince1970: 0))
+        #expect(PendingChangesSheet.metaText(change).hasPrefix("1장 · "))
+        let noPhoto = PendingChange(changeId: "x", method: .post, path: "/temporary-tags/remove", body: Data(), photoIds: [], savedAt: .now)
+        #expect(!PendingChangesSheet.metaText(noPhoto).contains("장"))
+    }
+}

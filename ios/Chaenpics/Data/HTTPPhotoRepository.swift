@@ -150,3 +150,24 @@ struct HTTPPhotoRepository: PhotoRepository {
 
     private static func photoPath(_ id: Photo.ID) -> String { "/photos/\(id)" }
 }
+
+extension HTTPPhotoRepository: ServerConnection {
+    func state() async -> ServerState {
+        let (isShowingSaved, mustReread) = await library.connection()
+        var state = ServerState(isShowingSaved: isShowingSaved, mustReread: mustReread)
+        do {
+            state.unsent = try await sender.unsent()
+        } catch let error as PendingChangesUnreadable {
+            state.unreadableFile = error.fileName
+        } catch {}
+        return state
+    }
+
+    func reconnect() async throws { try await library.refresh() }
+    func acknowledgeReread() async { await library.acknowledgeReread() }
+    func dropApplied() async throws { try await sender.dropApplied() }
+    func resend(_ changeId: PhotoChange.ID) async throws { try await sender.resend(changeId) }
+    func discard(_ changeId: PhotoChange.ID) async throws -> DiscardedChange? { try await sender.discard(changeId) }
+    func keep(_ discarded: DiscardedChange) async throws { try await sender.keep(discarded) }
+    func setAsideUnreadable(fileName: String) async throws { try await sender.setAsideUnreadable(fileName: fileName) }
+}

@@ -20,8 +20,21 @@ final class ConfirmedSave {
         self.purgingMessage = purgingMessage
     }
 
-    /// 다시 시도해도 같다. 남은 변경을 다시 보내거나 버리는 곳은 실패 안내 화면(#14의 다음 조각)이 만든다.
-    static let pendingMessage = "앞서 저장하지 못한 변경이 있어서 보내지 않았어요"
+    /// 다시 시도해도 같다. 시트에 가려진 화면 아래 알림(`ServerNotices`)에서 그 변경을 다시 보내거나 버려야 풀린다.
+    static let pendingMessage = "앞서 보내지 못한 변경이 남아 있어 보내지 않았어요. 닫고 아래 '보기'에서 그 변경을 다시 보내거나 버린 뒤 다시 해 주세요"
+    /// 새로 읽기 전에는 다시 시도해도 같다(`HTTPLibrarySync.acknowledgeReread`).
+    static let outdatedMessage = "그사이 서버의 값이 바뀌어 보내지 않았어요. 닫고 아래 '새로 불러오기'를 누른 뒤 다시 해 주세요"
+    static let unreachableMessage = "서버에 닿지 못해 저장하지 못했어요. 연결을 확인하고 다시 시도해 주세요"
+
+    /// 다시 시도하기 전에 할 일이 있는 실패면 그것을 말한다. 아니면 nil이라 화면마다 정한 글을 쓴다.
+    static func reason(for error: any Error) -> String? {
+        switch error {
+        case PhotoRepositoryError.pendingChangeNotSent, is PendingChangesUnreadable: pendingMessage
+        case is LibraryOutdated: outdatedMessage
+        case let error where error.isUnreachable: unreachableMessage
+        default: nil
+        }
+    }
 
     /// 값을 다시 고르거나 저장할 수 있는지.
     var isReady: Bool { !isSaving && !isSaved && !isPurging }
@@ -56,15 +69,13 @@ final class ConfirmedSave {
         } catch PhotoRepositoryError.photoPurging {
             isPurging = true
             errorMessage = purgingMessage
-        } catch PhotoRepositoryError.pendingChangeNotSent {
-            errorMessage = Self.pendingMessage
         } catch {
             if let message = changedMessage(error) {
                 errorMessage = message
                 // 달라진 사진을 보지 않고 이어서 누르지 않게 앞 단계로 돌아간다.
                 isConfirming = false
             } else {
-                errorMessage = failureMessage
+                errorMessage = Self.reason(for: error) ?? failureMessage
             }
         }
         return false
