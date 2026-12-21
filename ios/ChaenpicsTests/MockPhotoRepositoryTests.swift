@@ -285,6 +285,20 @@ struct MockPhotoRepositoryTests {
         }
     }
 
+    @Test("긴 장소 이름을 쓰거나 지운 뒤 되돌렸을 때, 바꾸기 전 이름으로 돌아가고 짧은 이름은 그대로여야 한다")
+    func undoRestoresPlaceDetail() async throws {
+        let before = try await repository.allPhotos()
+        // photo-29는 긴 이름이 있고, photo-02는 위치만 있고 이름이 없다.
+        let edits = ["photo-29": PhotoEdits(placeDetail: .clear), "photo-02": PhotoEdits(placeDetail: .set("소공동 · 서울"))]
+        let change = try await repository.editPhotos(edits, confirmedCount: 2)
+        let changed = Dictionary(uniqueKeysWithValues: change.photos.map { ($0.id, $0) })
+        #expect(changed["photo-29"]?.placeDetail == nil && changed["photo-29"]?.placeName == "애월")
+        #expect(changed["photo-02"]?.placeDetail == "소공동 · 서울" && changed["photo-02"]?.placeName == nil)
+
+        _ = try await repository.undoChange(id: try #require(change.id), confirmedCount: 2)
+        #expect(try await repository.allPhotos() == before)
+    }
+
     @Test("되돌리려는 사진 중 같은 값을 나중에 또 바꾼 사진이 있을 때, 아무것도 되돌리지 않고 그 사진을 알려야 한다")
     func undoStopsWhenChangedLater() async throws {
         let edits = ["photo-01": PhotoEdits(favorite: true), "photo-02": PhotoEdits(favorite: true)]

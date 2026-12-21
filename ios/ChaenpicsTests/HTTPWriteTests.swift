@@ -407,7 +407,7 @@ struct HTTPWriteTests {
         #expect(pendingFiles(host).isEmpty)
     }
 
-    /// 수정 본문의 모양. 정하지 않은 값은 넣지 않고, 바꾼 시각을 지우는 것은 `null`이다. 한 장이면 장 수를 넣지 않는다.
+    /// 수정 본문의 모양. 정하지 않은 값은 넣지 않고, 바꾼 시각이나 장소 이름을 지우는 것은 `null`이다. 한 장이면 장 수를 넣지 않는다.
     @Test func editBodyMatchesTheServer() async throws {
         let server = try WriteServer()
         let host = FakeServer.start(server.handle)
@@ -415,7 +415,10 @@ struct HTTPWriteTests {
         let taken = Date(timeIntervalSince1970: 1_800_000_000)
 
         _ = try await repository.editPhotos(
-            ["photo-03": PhotoEdits(takenAtOverride: .clear), "photo-02": PhotoEdits(folderId: "folder-keep", takenAtOverride: .set(taken))],
+            [
+                "photo-03": PhotoEdits(takenAtOverride: .clear, placeDetail: .clear),
+                "photo-02": PhotoEdits(folderId: "folder-keep", takenAtOverride: .set(taken), placeDetail: .set("애월읍 · 제주")),
+            ],
             confirmedCount: 2, changeId: PhotoChange.newId()
         )
         _ = try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: PhotoChange.newId())
@@ -423,9 +426,12 @@ struct HTTPWriteTests {
         let bodies = server.writeLog.map(\.json)
         let items = try #require(bodies[0]["photos"] as? [[String: Any]])
         #expect(items.map { $0["id"] as? String } == ["photo-02", "photo-03"])
-        #expect(items[0]["set"] as? [String: String] == ["folder_id": "folder-keep", "taken_at_override": "2027-01-15T08:00:00Z"])
+        #expect(items[0]["set"] as? [String: String] == [
+            "folder_id": "folder-keep", "taken_at_override": "2027-01-15T08:00:00Z", "place_detail": "애월읍 · 제주",
+        ])
         let cleared = try #require(items[1]["set"] as? [String: Any])
-        #expect(cleared.keys.sorted() == ["taken_at_override"] && cleared["taken_at_override"] is NSNull)
+        #expect(cleared.keys.sorted() == ["place_detail", "taken_at_override"])
+        #expect(cleared["taken_at_override"] is NSNull && cleared["place_detail"] is NSNull)
         #expect(bodies[0]["confirmed_count"] as? Int == 2)
         #expect(bodies[1]["confirmed_count"] == nil)
         #expect(server.writeLog.allSatisfy { $0.httpMethod == "PATCH" && $0.path == "/photos" })

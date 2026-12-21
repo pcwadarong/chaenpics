@@ -135,8 +135,16 @@ struct MockLibraryTests {
         for photo in library.photos {
             #expect((photo.lat == nil) == (photo.lng == nil), "\(photo.id)")
             #expect(photo.placeName == nil || photo.location != nil, "\(photo.id)")
+            #expect(photo.placeDetail == nil || photo.location != nil, "\(photo.id)")
         }
-        #expect(library.photos.contains { $0.location != nil && $0.placeName == nil })
+        #expect(library.photos.contains { $0.location != nil && $0.placeName == nil && $0.placeDetail == nil })
+    }
+
+    @Test("목데이터를 읽었을 때, 짧은 장소 이름과 지도에 쓰는 긴 이름을 따로 읽어야 한다")
+    func readsShortAndLongPlaceNames() throws {
+        let photo = try #require(library.photos.first { $0.id == "photo-29" })
+        #expect(photo.placeName == "애월")
+        #expect(photo.placeDetail == "애월읍 · 제주")
     }
 
     @Test("날짜를 바꾼 사진일 때, 찍은 시각은 바꾼 값이고 원래 파일 날짜는 남아 있어야 한다")
