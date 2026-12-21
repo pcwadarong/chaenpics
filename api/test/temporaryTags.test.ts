@@ -204,6 +204,18 @@ describe("지우기", () => {
     expect(await snapshot()).toEqual(before);
   });
 
+  it("지우는 중인 사진에 붙어 있으면, 하나도 지우지 않고 409 photo_purging이어야 한다", async () => {
+    await temporaryTag("tag-a", daysAgo(31), ["photo-01", "photo-02"]);
+    await sql("UPDATE photos SET deleted_at = ?, purge_run_id = 'run' WHERE id = 'photo-02'", daysAgo(31));
+    const before = await snapshot();
+
+    expect(await remove([{ id: "tag-a", photo_ids: ["photo-01", "photo-02"] }], 2)).toEqual({
+      status: 409,
+      body: { error: "photo_purging", photo_ids: ["photo-02"] },
+    });
+    expect(await snapshot()).toEqual(before);
+  });
+
   it("없는 태그면 404 tag_not_found여야 한다", async () => {
     expect(await remove([{ id: "tag-none", photo_ids: [] }], 0)).toEqual({
       status: 404,
@@ -264,6 +276,16 @@ describe("지운 것 되돌리기", () => {
     expect(await tag("tag-old")).toEqual(original);
     expect(await photosTagged("tag-old")).toEqual(["photo-01", "photo-02"]);
     expect(await undo(body.change_id, 2)).toMatchObject({ status: 409, body: { error: "already_undone" } });
+  });
+
+  it("지운 뒤 그 사진을 비우기 시작했으면, 되돌리지 않고 409 photo_purging이어야 한다", async () => {
+    await temporaryTag("tag-old", daysAgo(31), ["photo-01", "photo-02"]);
+    const { body } = await remove([{ id: "tag-old", photo_ids: ["photo-01", "photo-02"] }], 2);
+    await sql("UPDATE photos SET deleted_at = ?, purge_run_id = 'run' WHERE id = 'photo-02'", daysAgo(31));
+    const before = await snapshot();
+
+    expect(await undo(body.change_id, 2)).toEqual({ status: 409, body: { error: "photo_purging", photo_ids: ["photo-02"] } });
+    expect(await snapshot()).toEqual(before);
   });
 
   it("0장에 붙은 태그를 되돌렸을 때도, 태그가 돌아와야 한다", async () => {
