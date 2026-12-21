@@ -25,18 +25,23 @@ final class WriteServer: @unchecked Sendable {
     /// 실제로 사진을 바꾼 횟수. 다시 보낸 요청이 또 바꾸면 늘어난다.
     private(set) var applied = 0
     var mode: @Sendable (_ request: URLRequest, _ write: Int) -> Mode = { _, _ in .normal }
+    /// 켜면 목록마다 다른 `revision`을 준다. 앱은 끝까지 같은 시점의 목록을 받지 못한다.
+    var listsKeepChanging = false
 
     init() throws { seed = try SeedServer() }
 
     var photos: [Photo] { lock.withLock { seed.library.photos } }
     func markUndone(_ changeId: String) { lock.withLock { _ = undone.insert(changeId) } }
+    func keepChangingLists() { lock.withLock { listsKeepChanging = true } }
     func setMode(_ mode: @escaping @Sendable (_ request: URLRequest, _ write: Int) -> Mode) { lock.withLock { self.mode = mode } }
     var writeLog: [URLRequest] { lock.withLock { writes } }
     var appliedCount: Int { lock.withLock { applied } }
 
     func handle(_ request: URLRequest) -> FakeServer.Reply {
         lock.withLock {
-            guard request.httpMethod != "GET" else { return seed.reply(request, revision: "r\(revision)") }
+            guard request.httpMethod != "GET" else {
+                return seed.reply(request, revision: listsKeepChanging ? UUID().uuidString : "r\(revision)")
+            }
             writes.append(request)
             switch mode(request, writes.count) {
             case .drop: return .drop(.networkConnectionLost)
@@ -197,6 +202,28 @@ struct HTTPWriteTests {
         #expect(server.appliedCount == 2)
         #expect(server.photos.first { $0.id == "photo-02" }?.favorite == false)
         #expect(pendingFiles(host).isEmpty)
+    }
+
+    /// 목록이 계속 바뀌어 서버의 지금 값을 받지 못하면, 전에 받아 둔 값으로 남은 변경이 들어갔다고 여기지 않는다.
+    /// 받아 둔 값에서는 photo-02가 아직 즐겨찾기가 아니라, 그것으로 보면 "아니게 바꾸기"가 들어간 것처럼 보인다.
+    @Test func unsentChangeIsNotSettledWithAnOldLibrary() async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in (2...4).contains(write) ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        _ = try await repository.allPhotos()
+        _ = try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: PhotoChange.newId())
+        let unsent = PhotoChange.newId()
+        await #expect(throws: APIError.unreachable(.networkConnectionLost)) {
+            try await repository.editPhotos(["photo-02": PhotoEdits(favorite: false)], confirmedCount: nil, changeId: unsent)
+        }
+        server.keepChangingLists()
+
+        await #expect(throws: ListChanged.self) {
+            try await repository.editPhotos(["photo-02": PhotoEdits(folderId: "folder-keep")], confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+        #expect(server.writeLog.count == 4)
+        #expect(pendingFiles(host) == ["\(unsent).json"])
     }
 
     /// 401과 429는 서버가 받지 않은 것이라 파일을 남기고 실패로 알린다. 지우면 알린 변경의 기록이 없어진다.

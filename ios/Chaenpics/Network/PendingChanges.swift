@@ -176,7 +176,8 @@ actor ChangeSender {
             return photoIds.map { !$0.isDisjoint(with: earlier.photoIds) } ?? true
         }
         guard !pending.isEmpty else { return }
-        let current = try await library.refresh()
+        // 목록이 계속 바뀌어 새로 받지 못하면 던진다. 남은 파일은 그대로다.
+        let current = try await library.reload()
         let photos = Dictionary((current.photos + current.trashed.map(\.photo)).map { ($0.id, $0) }) { first, _ in first }
         var blocked: Set<Photo.ID> = []
         for earlier in pending {

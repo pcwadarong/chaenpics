@@ -62,7 +62,8 @@ actor HTTPLibrarySync {
     /// 받은 그대로와 화면에 줄 값. 화면 값은 읽을 때마다 거르지 않게 받을 때 한 번 만든다.
     /// `isStale`은 이 앱이 쓴 뒤에 켠다. 쓴 직후에 받아 둔 옛 값을 주지 않게 다음 읽기에서 다시 받는다.
     private var received: (library: HTTPLibrary, visible: HTTPLibrary, at: ContinuousClock.Instant, isStale: Bool)?
-    private var loading: Task<HTTPLibrary, any Error>?
+    /// `isFresh`가 false면 다시 받다가 횟수를 넘겨 전에 받은 것을 준 것이다.
+    private var loading: Task<(library: HTTPLibrary, isFresh: Bool), any Error>?
     /// `SnapshotRead` 한 번에 준 값. 같은 한 번의 다음 읽기에도 이 값을 준다.
     private var pinned: [ObjectIdentifier: (read: WeakRead, library: HTTPLibrary)] = [:]
     /// 보내는 중인 쓰기 수. 0이 될 때까지 새 받기를 시작하지 않는다.
@@ -101,7 +102,17 @@ actor HTTPLibrarySync {
     /// 받은 그대로의 값. 지금 받고 있으면 그 결과를 같이 기다린다.
     /// 다시 받다가 횟수를 넘기면 전에 받은 것을 그대로 준다. 처음 받는 중이거나 서버에 닿지 못하면 던지고, 전에 받은 것은 남는다.
     @discardableResult
-    func refresh() async throws -> HTTPLibrary {
+    func refresh() async throws -> HTTPLibrary { try await join().library }
+
+    /// 서버의 지금 값. `refresh`와 달리 다시 받다가 횟수를 넘기면 전에 받은 것을 주지 않고 `ListChanged`를 던진다.
+    /// 남은 변경이 서버에 들어갔는지 볼 때 쓴다. 옛 값을 보고 들어갔다고 여기면 들어가지 않은 변경의 기록을 지운다.
+    func reload() async throws -> HTTPLibrary {
+        let (library, isFresh) = try await join()
+        guard isFresh else { throw ListChanged() }
+        return library
+    }
+
+    private func join() async throws -> (library: HTTPLibrary, isFresh: Bool) {
         if loading == nil {
             // 쓰는 중이면 끝난 뒤에 받는다. 기다리는 사이에 다른 읽기가 받기를 시작했으면 그것을 같이 기다린다.
             while writing > 0 { await withCheckedContinuation { waitingForWrites.append($0) } }
@@ -135,14 +146,14 @@ actor HTTPLibrarySync {
         return try await write()
     }
 
-    private func loadKeepingPrevious() async throws -> HTTPLibrary {
+    private func loadKeepingPrevious() async throws -> (library: HTTPLibrary, isFresh: Bool) {
         do {
             let library = try await Self.load(from: client)
             received = (library, library.visible, .now, false)
-            return library
+            return (library, true)
         } catch is ListChanged {
             guard let received else { throw ListChanged() }
-            return received.library
+            return (received.library, false)
         }
     }
 
