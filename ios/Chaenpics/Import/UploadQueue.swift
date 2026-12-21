@@ -388,8 +388,12 @@ actor UploadQueue {
     static func offsetMinutes(_ text: String) -> Int? {
         let parts = text.dropFirst().split(separator: ":")
         guard let sign = text.first.flatMap({ $0 == "+" ? 1 : $0 == "-" ? -1 : nil }),
-              parts.count == 2, let hours = Int(parts[0]), let minutes = Int(parts[1]),
-              (0...59).contains(minutes)
+              parts.count == 2,
+              // `Int`는 "+5"나 "-5"도 읽어서 "-+5:00"이 -5시간이 된다. 숫자만 받는다.
+              parts.allSatisfy({ $0.allSatisfy { ("0"..."9").contains($0) } }),
+              let hours = Int(parts[0]), let minutes = Int(parts[1]),
+              // 곱하기 전에 시를 막는다. 아주 큰 시는 `hours * 60`에서 넘쳐 앱이 죽는다.
+              (0...14).contains(hours), (0...59).contains(minutes)
         else { return nil }
         let offset = sign * (hours * 60 + minutes)
         // 서버가 받는 범위(-12:00 ~ +14:00).

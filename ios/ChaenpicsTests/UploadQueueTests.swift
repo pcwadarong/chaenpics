@@ -757,7 +757,8 @@ struct UploadQueueTests {
         #expect(UploadQueue.offsetMinutes("+09:00") == 540)
         #expect(UploadQueue.offsetMinutes("+05:45") == 345)
         #expect(UploadQueue.offsetMinutes("-03:30") == -210)
-        for bad in ["", "09:00", "+9", "+15:00", "-13:00", "+09:60", "Z"] {
+        for bad in ["", "09:00", "+9", "+15:00", "-13:00", "+09:60", "Z", "+-5:00", "-+5:00",
+                    "+9223372036854775807:00", "-9223372036854775807:00"] {
             #expect(UploadQueue.offsetMinutes(bad) == nil, "\(bad)")
         }
     }

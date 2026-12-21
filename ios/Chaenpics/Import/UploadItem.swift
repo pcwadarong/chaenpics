@@ -147,8 +147,9 @@ enum NotUploadable: Hashable, Sendable, Codable {
     case undecodable
     /// 같은 사진이 영상 없이 이미 기록돼 있어 영상을 붙일 수 없다(409 `live_video_not_recorded`).
     case recordedWithoutLiveVideo
-    /// 사진 앱에서 다시 꺼내 올려도 서버의 파일과 계속 다르다. 같은 정지 사진에 다른 영상이 붙은 라이브 포토가
-    /// 이미 기록돼 있으면 생긴다(409 `live_video_mismatch`). 사진 앱의 사진은 그대로 둔다.
+    /// 사진 앱에서 다시 꺼내 올려도 서버의 파일과 계속 다르다(`fileChanged`: 409 `original_mismatch`,
+    /// 409 `live_video_mismatch`, R2 PUT 400). 같은 정지 사진에 다른 영상이 붙은 라이브 포토가 이미 기록돼 있으면
+    /// 계속 생긴다. 사진 앱의 사진은 그대로 둔다.
     case keepsMismatching
 }
 
