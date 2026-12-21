@@ -8,15 +8,33 @@ import UniformTypeIdentifiers
 /// 인코더는 같은 그림도 다른 바이트로 만들 수 있어서, 한 번 만든 파일을 앱이 켜져 있는 동안 들고 있는다.
 actor MockOriginals {
     private var files: [Photo.ID: Data] = [:]
+    private var liveVideos: [Photo.ID: Data] = [:]
 
     func data(of photo: Photo, color: UIColor) async throws -> Data {
         if let data = files[photo.id] { return data }
         let data = photo.isVideoFile
-            ? try await Self.video(of: photo, color: color)
+            ? try await Self.video(
+                of: photo, colors: [color, color], size: (photo.width, photo.height), type: photo.mime == "video/mp4" ? .mp4 : .mov
+            )
             : try autoreleasepool { try Self.image(of: photo, color: color) }
         // 기다리는 동안 먼저 만든 것이 있으면 그 파일의 해시가 이미 나갔다.
         if let first = files[photo.id] { return first }
         files[photo.id] = data
+        return data
+    }
+
+    /// 라이브 포토의 짧은 영상. 재생되는 것이 눈에 보이게 사진보다 어두운 색과 밝은 색이 번갈아 나온다.
+    /// 영상이 없는 사진이면 nil이다.
+    func liveVideo(of photo: Photo, color: UIColor) async throws -> Data? {
+        guard photo.kind == .live, photo.liveVideoKey != nil else { return nil }
+        if let data = liveVideos[photo.id] { return data }
+        // 사진 앱의 라이브 포토 영상처럼 긴 변을 1440으로 줄인다. 사진 크기 그대로면 H.264가 받지 않는 크기다.
+        let scale = 1440 / Double(max(photo.width, photo.height, 1))
+        let size = (width: Int((Double(photo.width) * scale / 2).rounded()) * 2, height: Int((Double(photo.height) * scale / 2).rounded()) * 2)
+        let colors = [0.7, 1.15, 0.7].map { color.scaled(by: $0) }
+        let data = try await Self.video(of: photo, colors: colors, size: size, type: .mov)
+        if let first = liveVideos[photo.id] { return first }
+        liveVideos[photo.id] = data
         return data
     }
 
@@ -52,8 +70,10 @@ actor MockOriginals {
         return data as Data
     }
 
-    private static func video(of photo: Photo, color: UIColor) async throws -> Data {
-        let type = photo.mime == "video/mp4" ? AVFileType.mp4 : .mov
+    /// 1초에 한 장씩 `colors`의 색을 칠한다.
+    private static func video(
+        of photo: Photo, colors: [UIColor], size: (width: Int, height: Int), type: AVFileType
+    ) async throws -> Data {
         let url = URL.temporaryDirectory.appending(path: "mock-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: url) }
         let writer = try AVAssetWriter(outputURL: url, fileType: type)
@@ -62,17 +82,17 @@ actor MockOriginals {
             writer.metadata.append(item(.quickTimeMetadataLocationISO6709, String(format: "%+08.4f%+09.4f/", lat, lng)))
         }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: photo.width, AVVideoHeightKey: photo.height,
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.width, AVVideoHeightKey: size.height,
         ])
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: photo.width, kCVPixelBufferHeightKey as String: photo.height,
+            kCVPixelBufferWidthKey as String: size.width, kCVPixelBufferHeightKey as String: size.height,
         ])
         writer.add(input)
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: .zero)
-        // 길이까지 맞추지는 않는다. 1초짜리 한 색 화면이다.
-        for second in 0...1 {
+        // 길이까지 맞추지는 않는다. 동영상은 1초짜리 한 색 화면이다.
+        for (second, color) in colors.enumerated() {
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
             guard let pool = adaptor.pixelBufferPool, let frame = frame(from: pool, color: color),
                   adaptor.append(frame, withPresentationTime: CMTime(value: CMTimeValue(second), timescale: 1))
@@ -119,15 +139,25 @@ actor MockOriginals {
 
 extension Photo {
     /// 목데이터의 해시는 지어낸 값이라, 만든 파일의 해시로 바꾼다. 실제 저장소의 해시는 처음부터 원본의 것이다.
-    func matching(_ original: Data) -> Photo {
-        Photo(
+    /// 라이브 포토의 영상 키도 영상의 해시로 정해지니 함께 바꾼다.
+    func matching(_ original: Data, liveVideo: Data? = nil) -> Photo {
+        let hash = { (data: Data) in SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+        return Photo(
             id: id, folderId: folderId,
-            sha256: SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined(),
+            sha256: hash(original),
             r2Key: r2Key, thumbSmKey: thumbSmKey, thumbLgKey: thumbLgKey, mime: mime, bytes: bytes, width: width, height: height,
-            durationMs: durationMs, kind: kind, favorite: favorite, filmStock: filmStock, rollNo: rollNo,
+            durationMs: durationMs, kind: kind, liveVideoKey: liveVideo.map { "live/\(hash($0)).mov" } ?? liveVideoKey, favorite: favorite, filmStock: filmStock, rollNo: rollNo,
             takenAtOriginal: takenAtOriginal, takenAtOverride: takenAtOverride, tzOffset: tzOffset, lat: lat, lng: lng,
             locationOverride: locationOverride, placeName: placeName, placeDetail: placeDetail, source: source, sourceAssetId: sourceAssetId,
             fileName: fileName, importedAt: importedAt, exifJson: exifJson, deletedAt: deletedAt
         )
+    }
+}
+
+private extension UIColor {
+    func scaled(by factor: CGFloat) -> UIColor {
+        var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return UIColor(red: min(red * factor, 1), green: min(green * factor, 1), blue: min(blue * factor, 1), alpha: alpha)
     }
 }

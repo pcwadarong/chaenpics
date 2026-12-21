@@ -5,6 +5,8 @@ import Foundation
 protocol OriginalFiles: Sendable {
     /// 원본과 바이트가 같은 사본을 `url`에 만든다. 내보내기는 이 사본만 읽고 지운다.
     func copyOriginal(of photo: Photo, to url: URL) async throws
+    /// 라이브 포토의 짧은 영상을 `url`에 받는다. 받은 쪽이 `Photo.liveVideoSha256`과 맞춰 본다.
+    func copyLiveVideo(of photo: Photo, to url: URL) async throws
 }
 
 /// 내보낸 결과. 공유가 끝나면 `discard()`로 지운다.

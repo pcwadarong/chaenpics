@@ -311,6 +311,11 @@ private struct CountedOriginals: OriginalFiles {
         await started(photo)
         try await base.copyOriginal(of: photo, to: url)
     }
+
+    /// 영상은 사진을 받은 뒤 같은 장에서 받으니 다시 세지 않는다.
+    func copyLiveVideo(of photo: Photo, to url: URL) async throws {
+        try await base.copyLiveVideo(of: photo, to: url)
+    }
 }
 
 /// 시트에 보이는 글.

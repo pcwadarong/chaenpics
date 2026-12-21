@@ -5,6 +5,7 @@ struct PhotoPager: View {
     let photoIds: [Photo.ID]
     @Binding var photoId: Photo.ID
     let thumbnails: LargeThumbnails
+    let liveVideos: LiveVideos
     /// 사진 전체를 보여줄지. 아니면 자리를 가득 채우고 넘치는 부분을 자른다.
     let showsWholePhoto: Bool
     let photo: (Photo.ID) -> Photo?
@@ -17,8 +18,14 @@ struct PhotoPager: View {
                 .accessibilityHidden(id != photoId)
         }
         .onAppear { thumbnails.show(photoId, in: photoIds) }
-        .onChange(of: photoId) { thumbnails.show(photoId, in: photoIds) }
-        .onDisappear { thumbnails.releaseAll() }
+        .onChange(of: photoId) {
+            thumbnails.show(photoId, in: photoIds)
+            liveVideos.release()
+        }
+        .onDisappear {
+            thumbnails.releaseAll()
+            liveVideos.release()
+        }
     }
 
     @ViewBuilder
@@ -44,7 +51,10 @@ struct PhotoPager: View {
             .padding(.bottom, 12)
             .background(Theme.Colors.line)
         case .loaded(let image):
-            Button(action: toggleSize) {
+            Button {
+                // 길게 눌러 재생한 손을 떼도 버튼이 눌린다. 그 누름은 크게 보기를 바꾸지 않는다.
+                if !liveVideos.ignoresTap(on: id) { toggleSize() }
+            } label: {
                 Color.clear
                     .overlay {
                         Image(uiImage: image)
@@ -52,20 +62,31 @@ struct PhotoPager: View {
                             .aspectRatio(contentMode: showsWholePhoto ? .fit : .fill)
                             .allowsHitTesting(false)
                     }
+                    .overlay {
+                        if liveVideos.isPlaying(id), case .loaded(let url) = liveVideos.video {
+                            LiveVideoPlayer(url: url, fills: !showsWholePhoto) { liveVideos.finished(id) }
+                        }
+                    }
                     .clipped()
                     .overlay(alignment: .bottomTrailing) {
-                        if let duration = photo(id)?.duration {
-                            MetaBadge(text: duration.clockText)
+                        if let text = badgeText(of: id) {
+                            MetaBadge(text: text)
                                 .padding(12)
                         }
                     }
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .modifier(LivePhotoHold(photo: photo(id), videos: liveVideos))
             .accessibilityLabel(spokenLabel(of: id))
             .accessibilityHint(showsWholePhoto ? "두 번 탭하면 정보가 보여요" : "두 번 탭하면 크게 보여요")
             .modifier(pageTurning(id))
         }
+    }
+
+    /// 동영상은 길이, 라이브 포토는 LIVE. 영상을 받지 못했으면 그렇게 알리고, 다시 누르면 또 받는다.
+    private func badgeText(of id: Photo.ID) -> String? {
+        guard let photo = photo(id) else { return nil }
+        return photo.hasLiveVideo && liveVideos.failed(id) ? "영상을 불러오지 못했어요" : photo.badgeText
     }
 
     private func pageTurning(_ id: Photo.ID) -> PageTurning {
@@ -85,6 +106,60 @@ struct PhotoPager: View {
     private func move(by offset: Int) {
         guard let index = photoIds.firstIndex(of: photoId), photoIds.indices.contains(index + offset) else { return }
         photoId = photoIds[index + offset]
+    }
+}
+
+/// 라이브 포토를 길게 누르는 동안 짧은 영상을 재생한다. 짧게 누르면 원래대로 크게 보기를 바꾼다.
+/// 따로 제스처를 붙이지 않고 버튼이 눌린 상태를 본다. 제스처를 더하면 좌우로 넘길 때 버튼이 취소되지 않고 눌린다.
+private struct LivePhotoHold: ViewModifier {
+    let photo: Photo?
+    let videos: LiveVideos
+
+    func body(content: Content) -> some View {
+        if let photo, photo.hasLiveVideo {
+            content
+                .buttonStyle(LivePhotoPress(photo: photo, videos: videos))
+                .accessibilityAction(named: "라이브 포토 재생") { videos.playOnce(photo) }
+        } else {
+            content.buttonStyle(.plain)
+        }
+    }
+}
+
+/// 누른 채 `holdDelay`가 지나면 재생을 시작하고, 손을 떼거나 넘기느라 취소되면 멈춘다.
+/// 재생하는 동안 사진이 흐려지지 않게 눌린 모양은 바꾸지 않는다.
+private struct LivePhotoPress: ButtonStyle {
+    let photo: Photo
+    let videos: LiveVideos
+
+    static let holdDelay = Duration.milliseconds(300)
+
+    func makeBody(configuration: Configuration) -> some View {
+        Pressed(label: configuration.label, isPressed: configuration.isPressed, photo: photo, videos: videos)
+    }
+
+    private struct Pressed<Label: View>: View {
+        let label: Label
+        let isPressed: Bool
+        let photo: Photo
+        let videos: LiveVideos
+
+        @State private var isHolding = false
+
+        var body: some View {
+            label.task(id: isPressed) {
+                if isPressed {
+                    // 손을 떼면 이 일이 취소되어 재생하지 않는다.
+                    try? await Task.sleep(for: LivePhotoPress.holdDelay)
+                    guard !Task.isCancelled else { return }
+                    isHolding = true
+                    videos.hold(photo, true)
+                } else if isHolding {
+                    isHolding = false
+                    videos.hold(photo, false)
+                }
+            }
+        }
     }
 }
 

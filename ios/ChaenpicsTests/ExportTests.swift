@@ -826,6 +826,8 @@ struct ExportTests {
             let copy = url.deletingLastPathComponent().appending(path: "copy.jpg", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: copy.appending(path: "blocked"), withIntermediateDirectories: true)
         }
+
+        func copyLiveVideo(of photo: Photo, to url: URL) async throws { throw URLError(.fileDoesNotExist) }
     }
 
     @Test("사본을 쓰지 못한 까닭을 모를 때, 빈 공간이 모자라면 전체를 멈추고 넉넉하면 그 사진만 빼야 한다")

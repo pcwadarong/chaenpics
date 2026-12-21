@@ -15,6 +15,7 @@ struct PhotoScreen: View {
     @State private var photoId: Photo.ID
     @State private var loader: Loader<PhotoLibrary>
     @State private var thumbnails: LargeThumbnails
+    @State private var liveVideos: LiveVideos
     @State private var showsWholePhoto = false
     @State private var datedPhoto: Photo?
     @State private var datedRoll: DatedRoll?
@@ -42,6 +43,7 @@ struct PhotoScreen: View {
         _photoId = State(initialValue: photoId)
         _loader = State(initialValue: PhotoLibrary.loader(repository: repository, editor: editor))
         _thumbnails = State(initialValue: LargeThumbnails(repository: repository))
+        _liveVideos = State(initialValue: LiveVideos(repository: repository))
     }
 
     var body: some View {
@@ -53,6 +55,7 @@ struct PhotoScreen: View {
                     photoIds: photoIds,
                     photoId: $photoId,
                     thumbnails: thumbnails,
+                    liveVideos: liveVideos,
                     showsWholePhoto: showsWholePhoto,
                     photo: { loader.value?.info(of: $0)?.photo },
                     toggleSize: { withAnimation(.easeOut(duration: 0.2)) { showsWholePhoto.toggle() } }

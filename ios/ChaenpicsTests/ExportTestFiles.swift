@@ -13,6 +13,14 @@ struct TestOriginals: OriginalFiles {
     /// 이 사진에서 멈춰 서서 취소를 기다린다.
     var gate: Gate?
     var error: (any Error)?
+    /// 라이브 포토의 짧은 영상.
+    var liveVideos: [Photo.ID: Data] = [:]
+
+    func copyLiveVideo(of photo: Photo, to url: URL) async throws {
+        if let error { throw error }
+        guard let data = liveVideos[photo.id] else { throw URLError(.notConnectedToInternet) }
+        try data.write(to: url)
+    }
 
     func copyOriginal(of photo: Photo, to url: URL) async throws {
         if let gate { _ = await gate.enter() }
@@ -28,12 +36,13 @@ extension Photo {
     static func exported(
         _ id: String, data: Data = Data(), fileExtension: String = "jpg", mime: String = "image/jpeg", kind: Kind = .photo,
         folderId: String = "folder", fileName: String? = nil, takenAt: Date = exportedAt, override: Date? = nil,
-        tzOffset: Int = 540, width: Int = 4000, height: Int = 3000, durationMs: Int? = nil
+        tzOffset: Int = 540, width: Int = 4000, height: Int = 3000, durationMs: Int? = nil, liveVideo: Data? = nil
     ) -> Photo {
         let sha256 = data.sha256
         return Photo(
             id: id, folderId: folderId, sha256: sha256, r2Key: "originals/\(sha256).\(fileExtension)", thumbSmKey: "", thumbLgKey: "",
-            mime: mime, bytes: data.count, width: width, height: height, durationMs: durationMs, kind: kind, favorite: false,
+            mime: mime, bytes: data.count, width: width, height: height, durationMs: durationMs,
+            kind: liveVideo == nil ? kind : .live, liveVideoKey: liveVideo.map { "live/\($0.sha256).mov" }, favorite: false,
             filmStock: nil, rollNo: nil, takenAtOriginal: takenAt, takenAtOverride: override, tzOffset: tzOffset,
             lat: nil, lng: nil, locationOverride: nil, placeName: nil, source: .photoLibrary, sourceAssetId: nil,
             fileName: fileName ?? "\(id).\(fileExtension)", importedAt: takenAt, exifJson: nil, deletedAt: nil

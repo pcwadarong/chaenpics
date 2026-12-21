@@ -208,6 +208,10 @@ struct ScriptedRepository: PhotoRepository {
         if let exported { return try await exported.originals.copyOriginal(of: photo, to: url) }
         try await base.copyOriginal(of: photo, to: url)
     }
+    func copyLiveVideo(of photo: Photo, to url: URL) async throws {
+        if let exported { return try await exported.originals.copyLiveVideo(of: photo, to: url) }
+        try await base.copyLiveVideo(of: photo, to: url)
+    }
     func exportPresets() async throws -> [ExportPreset] { try await base.exportPresets() }
     func saveExportPreset(_ preset: ExportPreset, replacing: Bool) async throws -> ExportPreset {
         try await edit { try await base.saveExportPreset(preset, replacing: replacing) }

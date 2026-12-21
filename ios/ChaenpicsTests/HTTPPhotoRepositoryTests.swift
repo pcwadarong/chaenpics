@@ -248,7 +248,7 @@ struct HTTPPhotoRepositoryTests {
         late = Photo(
             id: "photo-late", folderId: late.folderId, sha256: late.sha256, r2Key: late.r2Key, thumbSmKey: late.thumbSmKey,
             thumbLgKey: late.thumbLgKey, mime: late.mime, bytes: late.bytes, width: late.width, height: late.height,
-            durationMs: late.durationMs, kind: late.kind, favorite: late.favorite, filmStock: late.filmStock, rollNo: late.rollNo,
+            durationMs: late.durationMs, kind: late.kind, liveVideoKey: late.liveVideoKey, favorite: late.favorite, filmStock: late.filmStock, rollNo: late.rollNo,
             takenAtOriginal: late.takenAtOriginal, takenAtOverride: late.takenAtOverride, tzOffset: late.tzOffset,
             lat: late.lat, lng: late.lng, locationOverride: late.locationOverride, placeName: late.placeName,
             source: late.source, sourceAssetId: late.sourceAssetId, fileName: late.fileName, importedAt: late.importedAt,
