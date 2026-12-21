@@ -25,6 +25,13 @@ xcodegen generate
 xcodebuild -project Chaenpics.xcodeproj -scheme Chaenpics -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
+빌드 설정이나 `Network/`를 바꿨으면 Local과 Release도 빌드한다. 가짜 로그인과 평문 HTTP 예외가 Local에만 있는지 빌드의 마지막 단계(`scripts/check-local-only.sh`)가 확인한다.
+
+```bash
+xcodebuild -project Chaenpics.xcodeproj -scheme ChaenpicsLocal -configuration Local -destination 'platform=iOS Simulator,name=iPhone 17' build
+xcodebuild -project Chaenpics.xcodeproj -scheme Chaenpics -configuration Release -destination 'platform=iOS Simulator,name=iPhone 17' build
+```
+
 작은 것에서 큰 것으로 확인한다. UI 다듬기와 최적화는 미리 파지 않고 문제가 생겼을 때 본다. 다만 사진을 잃거나, 다른 사진에 저장되거나, 되돌릴 수 없는 일은 처음부터 꼼꼼히 본다.
 
 | 언제 | 무엇을 | `xcodebuild ... test`에 붙이는 것 |
