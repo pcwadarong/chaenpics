@@ -13,6 +13,10 @@ enum APIError: Error, Equatable {
     case server(status: Int, code: String)
     /// JSON이 아니거나 모양이 다른 답.
     case invalidResponse(status: Int)
+    /// 사진 정보는 있는데 R2에 파일이 없다(404 XML `NoSuchKey`). 다시 받아도 같다.
+    case fileMissing
+    /// 서명된 주소를 다시 받아도 R2가 계속 403을 줬다.
+    case fileLinkRefused
 }
 
 /// 로컬 서버(`api/`)와 JSON으로 주고받는다. 키는 snake_case, 시각은 초까지만 있는 UTC다(api/README "라우트").
@@ -37,9 +41,12 @@ struct APIClient: Sendable {
     }
 
     func send<Response: Decodable>(
-        _ method: Method, _ path: String, body: (any Encodable)? = nil, as _: Response.Type = Response.self
+        _ method: Method, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil,
+        as _: Response.Type = Response.self
     ) async throws -> Response {
-        var request = URLRequest(url: baseURL.appending(path: path))
+        var components = URLComponents(url: baseURL.appending(path: path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { components.queryItems = query }
+        var request = URLRequest(url: components.url!)
         request.httpMethod = method.rawValue
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
@@ -64,6 +71,43 @@ struct APIClient: Sendable {
         }
     }
 
+    /// 서버가 넘겨 주는 서명된 R2 주소에서 파일을 받아 `destination`에 둔다. 이미 있으면 바꾼다.
+    /// 만료된 주소(403 XML)를 받으면 서버 주소부터 두 번까지 다시 요청한다. 서명된 주소는 오류에 담지 않는다.
+    func download(_ path: String, to destination: URL) async throws {
+        for _ in 0..<3 {
+            var request = URLRequest(url: baseURL.appending(path: path))
+            try await login.authorize(&request)
+
+            let file: URL, response: URLResponse
+            do {
+                (file, response) = try await session.download(for: request, delegate: DropLoginOnRedirect.shared)
+            } catch let error as URLError {
+                if error.code == .cancelled { throw CancellationError() }
+                throw APIError.unreachable(error.code)
+            }
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse(status: 0) }
+            let fromR2 = http.value(forHTTPHeaderField: "Content-Type")?.contains("xml") == true
+            switch http.statusCode {
+            case 200:
+                // 같은 썸네일을 두 화면이 함께 받으면 먼저 끝난 쪽이 이미 두었다. 내용이 같으니 바꿔 둔다.
+                do {
+                    try FileManager.default.moveItem(at: file, to: destination)
+                } catch CocoaError.fileWriteFileExists {
+                    _ = try FileManager.default.replaceItemAt(destination, withItemAt: file)
+                }
+                return
+            case 403 where fromR2:
+                continue
+            case 404 where fromR2:
+                throw APIError.fileMissing
+            case let status:
+                throw ServerError.decode(status: status, data: (try? Data(contentsOf: file)) ?? Data())
+            }
+        }
+        throw APIError.fileLinkRefused
+    }
+
     static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -77,4 +121,19 @@ struct APIClient: Sendable {
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }()
+}
+
+/// 요청마다 넣은 로그인 헤더가 R2로 넘어갈 때 따라가지 않게 한다. R2는 서명된 주소에 `Authorization`이 함께 오면 거절한다.
+/// URLSession도 넘길 때 빼지만(api/README "앱이 지킬 것"), 플랫폼이 바뀌어도 같게 여기서 한 번 더 뺀다.
+private final class DropLoginOnRedirect: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = DropLoginOnRedirect()
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        var request = request
+        request.setValue(nil, forHTTPHeaderField: "Authorization")
+        return request
+    }
 }
