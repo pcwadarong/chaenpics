@@ -19,7 +19,7 @@ export const PERSON_KINDS = "('person', 'pet')";
 export const CREATABLE_KINDS = "('topic', 'occasion', 'mood')";
 
 /**
- * `POST /changes/:id/undo`로 되돌리는 기록. 이름 바꾸기, 숨기기, 임시 태그 남기기는 `revision`을 바꾸려고만 남긴다.
+ * `POST /changes/:id/undo`로 되돌리는 기록. 이름 바꾸기, 숨기기, 임시 태그 남기기, 정리 화면의 다시 추천 안 함(`routes/cleanup.ts`)은 `revision`을 바꾸려고만 남긴다.
  * 임시 태그 지우기(`routes/temporaryTags.ts`)도 사람이 아닌 태그지만, 없앤 태그를 되살리는 방법이 같아서 이 기록을 쓴다.
  */
 const UNDOABLE = "('name', 'merge', 'remove_tags')";
