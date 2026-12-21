@@ -129,7 +129,8 @@ final class FolderUITests: AppUITestCase {
         capture("empty-folder")
     }
 
-    /// 폴더 안에서 거르고, 묶음을 펼치고, 사진을 보고 왔을 때, 위쪽이 밀리지 않고 고른 상태 그대로여야 하며 경로로 돌아올 수 있어야 한다
+    /// 폴더 안에서 거르고, 묶음을 펼치고, 사진을 보고 왔을 때, 위쪽이 밀리지 않고 고른 상태 그대로여야 하며 경로로 돌아올 수 있어야 한다.
+    /// 검색에서 사진을 보고 왔을 때도 쓰던 검색어와 결과가 그대로여야 한다
     func testFilterStackAndPath() {
         app.launch()
         open("여행, 폴더 3 · 27장")
@@ -181,6 +182,30 @@ final class FolderUITests: AppUITestCase {
         assertText("사진 27장은 모두 하위 폴더에 있어요")
         open("2026.10 제주, 27장")
         open("폴더로 돌아가기")
+        XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
+
+        open("검색")
+        let field = app.textFields["검색어"]
+        XCTAssertTrue(field.appears(within: 5))
+        // 누르지 않고 바로 쓴다. 검색을 열면 입력창에 커서가 있어야 한다.
+        field.typeText("애월 콩이")
+        assertText("사진 4장")
+        XCTAssertTrue(["장소 · 애월", "반려동물 · 콩이"].allSatisfy { app.buttons[$0].isSelected })
+        capture("search")
+        // 메모 카드에도 날짜가 있어 칸만 고른다. 첫 칸은 필름 사진이라 둘째 칸이 열린다.
+        let found = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '사진, 2026.'"))
+        scrollTo(found.firstMatch)
+        found.firstMatch.tap()
+        page("4장 중 2번째")
+        back(to: "검색")
+        assertText("사진 4장")
+        XCTAssertTrue(app.keyboards.firstMatch.disappears(within: 5), "돌아왔을 때 키보드가 결과를 가린다")
+        capture("search-returned")
+        open("선택")
+        found.firstMatch.tap()
+        XCTAssertTrue(found.firstMatch.isSelected)
+        open("선택 취소")
+        open("검색 닫기")
         XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
     }
 

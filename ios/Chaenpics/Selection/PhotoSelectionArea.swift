@@ -1,0 +1,68 @@
+import SwiftUI
+
+/// 사진을 고르는 화면의 틀. 고르는 동안 아래에 선택 바를 두고, 거기서 여는 시트와 저장하는 순서를 맡는다.
+struct PhotoSelectionArea<Content: View>: View {
+    /// 고르는 중이 아니면 nil이다.
+    @Binding var selection: PhotoSelection?
+    /// 지금 보이는 칸. 여기서 빠진 사진은 고른 것에서도 빠진다.
+    let cells: [PhotoGridCell]
+    let destinations: any MoveDestinations
+    let editor: PhotoEditor
+    let tagForm: ([Photo]) -> BatchTagForm?
+    /// 저장됐는지 모르는 채로 시트를 닫았을 때 다시 읽는다.
+    let reload: () async -> Void
+    @ViewBuilder let content: Content
+
+    @State private var batchForm: BatchForm?
+    @State private var moveForm: MoveForm?
+    @State private var openTagForm: BatchTagForm?
+    @State private var dateForm: BatchDateForm?
+    @State private var isSavingOnePhoto = false
+
+    var body: some View {
+        let selected = selection?.selected(in: cells)
+
+        VStack(spacing: 0) {
+            content
+            if let selected {
+                SelectionBar(
+                    selected: selected, isDisabled: isSavingOnePhoto, start: start,
+                    move: { moveForm = MoveForm(photos: $0, model: destinations, editor: editor) },
+                    changeTags: { openTagForm = tagForm($0) },
+                    changeDates: { dateForm = BatchDateForm(photos: $0, editor: editor) }
+                )
+            }
+        }
+        .sheet(item: $batchForm) { form in
+            BatchSheet(form: form) { selection = nil }
+                .onDisappear { if form.isUncertain { Task { await reload() } } }
+        }
+        .sheet(item: $moveForm) { form in
+            MoveSheet(form: form) { selection = nil }
+                .onDisappear { if form.isUncertain { Task { await reload() } } }
+        }
+        .sheet(item: $openTagForm) { form in
+            BatchTagSheet(form: form) { selection = nil }
+                .onDisappear { if form.picker.isUncertain { Task { await reload() } } }
+        }
+        .sheet(item: $dateForm) { form in
+            BatchDateSheet(form: form) { selection = nil }
+                .onDisappear { if form.picker.isUncertain { Task { await reload() } } }
+        }
+        .selectsPhotos($selection, selected: selected, in: cells)
+    }
+
+    /// 한 장의 즐겨찾기는 확인할 장 수가 없어 바로 저장하고, 저장하지 못했을 때만 시트로 알린다.
+    private func start(_ target: BatchTarget) {
+        let form = BatchForm(target: target, editor: editor)
+        guard case .favorite = target.action, target.photos.count == 1 else {
+            batchForm = form
+            return
+        }
+        isSavingOnePhoto = true
+        Task {
+            if await form.save() { selection = nil } else { batchForm = form }
+            isSavingOnePhoto = false
+        }
+    }
+}
