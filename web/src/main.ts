@@ -1,52 +1,53 @@
 import "./styles/tokens.css";
 import "./styles/app.css";
-import { createClient, SnapshotUnstableError } from "./api/client.ts";
-import { FOLDERS } from "./api/types.ts";
-import { flattenFolders } from "./folders/folderTree.ts";
+import { type Client, createClient, SnapshotUnstableError } from "./api/client.ts";
+import { FOLDERS, HIDDEN_PEOPLE, LINKS, MEMOS, PHOTO_TAGS, PHOTOS, TAGS } from "./api/types.ts";
+import { createFileLoader, type FileLoader } from "./files/fileLoader.ts";
+import { buildLibrary } from "./library/library.ts";
+import { mountApp } from "./ui/app.ts";
+import { button, h } from "./ui/dom.ts";
 
 const app = document.querySelector<HTMLElement>("#app");
 if (app === null) throw new Error("index.html에 #app이 없어요");
 
-const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = "") =>
-  Object.assign(document.createElement(tag), { className, textContent: text });
-
-const content = element("div", "");
-app.append(element("p", "app-name", "chaenpics"), element("h1", "tab-title", "folders"), content);
-
 // 가짜 로그인은 개발 빌드에만 넣는다. 배포 빌드에서는 이 분기가 통째로 빠지고 scripts/check-dist.ts가 확인한다.
 if (import.meta.env.DEV) {
   const { devSession } = await import("./auth/devLogin.ts");
-  app.append(element("p", "dev-badge", devSession.label));
-  showFolders(createClient({ headers: devSession.headers }));
+  document.body.append(h("p", { class: "dev-badge", text: devSession.label }));
+  load(createClient({ headers: devSession.headers }), createFileLoader({ headers: devSession.headers }));
 } else {
-  content.replaceChildren(element("p", "status", "로그인을 아직 만들지 않아서 볼 수 없어요."));
+  app.replaceChildren(h("p", { class: "status", text: "로그인을 아직 만들지 않아서 볼 수 없어요." }));
 }
 
-async function showFolders(client: ReturnType<typeof createClient>) {
-  content.replaceChildren(element("p", "status", "폴더를 불러오는 중이에요"));
+/**
+ * 목록을 같은 시점으로 모두 받은 뒤에 그린다. 하나라도 받지 못하면 그리지 않는다.
+ * 일부만 받은 채로 찾으면 빠진 사진을 없는 사진으로 보여주게 된다.
+ * 순서는 api/README.md "앱이 지킬 것"대로 가리키는 목록 먼저, `/folders`를 마지막에 둔다.
+ */
+async function load(client: Client, files: FileLoader) {
+  if (app === null) return;
+  app.replaceChildren(h("p", { class: "status", text: "사진 정보를 불러오는 중이에요" }));
   try {
-    const [folders] = await client.readSnapshot([FOLDERS]);
-    const rows = flattenFolders(folders);
-    if (rows.length === 0) {
-      content.replaceChildren(element("p", "status", "폴더가 없어요"));
-      return;
-    }
-    const list = element("ul", "folder-tree");
-    list.setAttribute("aria-label", "폴더");
-    list.append(
-      ...rows.map(({ folder, depth }) => {
-        const row = element("li", "", folder.name);
-        row.style.setProperty("--depth", String(depth));
-        return row;
-      }),
-    );
-    content.replaceChildren(list);
+    const [photoTags, memos, links, hidden, tags, photos, folders] = await client.readSnapshot([
+      PHOTO_TAGS,
+      MEMOS,
+      LINKS,
+      HIDDEN_PEOPLE,
+      TAGS,
+      PHOTOS,
+      FOLDERS,
+    ]);
+    mountApp(app, buildLibrary({ folders, photos, tags, photoTags, memos, links, hidden }), files);
   } catch (error) {
+    // 오류에는 서버 주소만 있고 서명된 주소나 토큰은 없다(api/client.ts는 /api 주소만 부른다).
     console.error(error);
     const message =
-      error instanceof SnapshotUnstableError ? "받는 동안 사진이 계속 바뀌었어요. 잠시 뒤 다시 시도해 주세요" : "폴더를 불러오지 못했어요";
-    const retry = element("button", "button", "다시 시도");
-    retry.addEventListener("click", () => showFolders(client));
-    content.replaceChildren(element("p", "status", message), retry);
+      error instanceof SnapshotUnstableError
+        ? "받는 동안 사진이 계속 바뀌었어요. 잠시 뒤 다시 시도해 주세요"
+        : "사진 정보를 불러오지 못했어요";
+    app.replaceChildren(
+      h("p", { class: "status", text: message }),
+      button("다시 시도", () => load(client, files)),
+    );
   }
 }
