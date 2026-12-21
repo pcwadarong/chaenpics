@@ -36,6 +36,21 @@ final class VisibleSections {
         scrolledOutFrames[id] = frames.removeValue(forKey: id)
     }
 
+    /// 지금 떠 있는 날짜의 자리.
+    func shownFrame(of id: PhotoGridSection.ID) -> CGRect? {
+        shownIds.contains(id) ? frames[id] : nil
+    }
+
+    /// 지금 떠 있는 날짜 가운데 그리드 안의 높이 `y`에 가장 가까운 날짜.
+    func shownSection(near y: CGFloat) -> (id: PhotoGridSection.ID, frame: CGRect)? {
+        shownIds.compactMap { id in frames[id].map { (id: id, frame: $0) } }
+            .min { distance($0.frame, y) < distance($1.frame, y) }
+    }
+
+    private func distance(_ frame: CGRect, _ y: CGFloat) -> CGFloat {
+        frame.minY > y ? frame.minY - y : max(0, y - frame.maxY)
+    }
+
     /// 바뀐 뒤에 어느 날짜를 어디에 맞추면 보던 자리가 그대로인지. 온전히 보이던 맨 위의 줄이 있는 날짜를 쓴다.
     /// 그 날짜의 자리가 그대로면 `nil`이다. 맞출 것이 없는데 스크롤하면 사진이 많은 폴더에서 화면이 멈춘다.
     func place(from before: [PhotoGridSection], to after: [PhotoGridSection]) -> Place? {
