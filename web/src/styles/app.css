@@ -42,7 +42,8 @@ img:not([src]) {
   align-self: start;
   max-height: 100vh;
   overflow-y: auto;
-  padding: 24px var(--page-inset);
+  /* 아래는 고정된 업로드 패널이 덮는 만큼 더 비운다. 높이는 uploadPanel.ts가 잰다. */
+  padding: 24px var(--page-inset) calc(24px + var(--upload-panel-height, 0px));
   border-right: var(--outline);
 }
 
@@ -596,6 +597,7 @@ p.meta {
 }
 
 /* 빨강은 삭제에만 쓴다(DESIGN.md). 실패한 장은 회색이 아닌 잉크색으로 눈에 띄게 한다. */
+.upload-notice,
 .upload-row.is-failed .meta,
 .upload-row.is-warning .meta {
   color: var(--ink);

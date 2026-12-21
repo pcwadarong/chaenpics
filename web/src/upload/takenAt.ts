@@ -100,7 +100,11 @@ function readTiff(view: DataView, tiff: number, end: number): ExifDate | null {
   const local = match === null ? null : (match.slice(1).map(Number) as WallClock);
   if (local === null || !isRealTime(local)) return null;
   const offsetMatch = /^([+-])(\d{2}):(\d{2})$/.exec(text(exif.get(0x9011)) ?? "");
-  const offset = offsetMatch === null ? null : (offsetMatch[1] === "-" ? -1 : 1) * (Number(offsetMatch[2]) * 60 + Number(offsetMatch[3]));
+  // 분이 60 이상이면 "+09:99"가 +10:39로 합산되므로 시차로 보지 않는다.
+  const offset =
+    offsetMatch === null || Number(offsetMatch[3]) >= 60
+      ? null
+      : (offsetMatch[1] === "-" ? -1 : 1) * (Number(offsetMatch[2]) * 60 + Number(offsetMatch[3]));
   return { local, offset: offset !== null && offset >= -12 * 60 && offset <= 14 * 60 ? offset : null };
 }
 

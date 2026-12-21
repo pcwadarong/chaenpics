@@ -96,6 +96,11 @@ describe("takenAt", () => {
     expect(takenAt(head, 0, seoul).tz_offset).toBe(540);
   });
 
+  it.each(["+09:99", "-05:60"])("분이 60 이상인 시차(%s)는 합산하지 않고 버린다", (offset) => {
+    const head = jpegWithExif({ date: "2026:12:18 12:10:00", offset });
+    expect(takenAt(head, 0, seoul).tz_offset).toBe(540);
+  });
+
   it.each([
     ["타입이 ASCII", 2, 1, 26],
     ["타입이 BYTE", 1, 1, 26],

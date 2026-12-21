@@ -29,7 +29,13 @@ export function mountUploader(root: HTMLElement, client: Client, onReload: () =>
   const overlay = h("div", { class: "drop-overlay", attrs: { hidden: "" } }, h("p", { text: "놓으면 받은 편지함에 올려요" }));
   const panel = h("section", { class: "upload-panel", attrs: { "aria-label": "사진 올리기" } });
   root.append(input, overlay, panel);
+  // 패널이 사이드바 아래를 덮으므로, 끝까지 내렸을 때 마지막 줄이 패널 위에 오도록 높이만큼 자리를 둔다.
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--upload-panel-height", `${panel.offsetHeight}px`);
+  }).observe(panel);
   let batch: Batch | null = null;
+  /** 묶음이 없을 때 머리 줄 아래에 보이는 오류 안내. 다음에 놓으면 사라진다. */
+  let notice: string | null = null;
 
   input.addEventListener("change", () => {
     void receive([...(input.files ?? [])]);
@@ -62,14 +68,25 @@ export function mountUploader(root: HTMLElement, client: Client, onReload: () =>
   async function receive(files: File[]) {
     if (files.length === 0) return;
     if (batch?.phase === "running" || batch?.phase === "sorting") {
-      batch.note = "올리는 중이에요. 끝난 뒤 다시 놓아 주세요";
+      batch.note =
+        batch.phase === "sorting" ? "파일을 확인하는 중이에요. 끝난 뒤 다시 놓아 주세요" : "올리는 중이에요. 끝난 뒤 다시 놓아 주세요";
       draw();
       return;
     }
+    notice = null;
     // await 전에 막아야 빠르게 두 번 놓았을 때 둘째가 위 검사를 지나지 못한다.
     batch = { phase: "sorting" };
     draw();
-    const sorted = await sortFiles(files);
+    let sorted: Sorted;
+    try {
+      sorted = await sortFiles(files);
+    } catch {
+      // 읽다가 실패해도 sorting에 갇히면 안 된다. 풀고 이유를 알린다.
+      batch = null;
+      notice = "파일을 읽지 못했어요. 다시 시도해 주세요";
+      draw();
+      return;
+    }
     if (sorted.accepted.length >= 2) {
       batch = { phase: "confirm", sorted };
       draw();
@@ -124,7 +141,10 @@ export function mountUploader(root: HTMLElement, client: Client, onReload: () =>
   function draw() {
     const opener = button("사진 올리기", () => input.click(), "button");
     if (batch === null) {
-      panel.replaceChildren(h("div", { class: "upload-head" }, opener, h("span", { class: "meta", text: "창에 끌어다 놓아도 돼요" })));
+      panel.replaceChildren(
+        h("div", { class: "upload-head" }, opener, h("span", { class: "meta", text: "창에 끌어다 놓아도 돼요" })),
+        notice !== null ? h("p", { class: "meta upload-notice", text: notice, attrs: { role: "alert" } }) : "",
+      );
       return;
     }
 
