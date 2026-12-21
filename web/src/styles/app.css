@@ -541,3 +541,90 @@ p.meta {
   font-size: 11px;
   color: var(--pencil);
 }
+
+/* 올리기. 왼쪽 아래에 붙여 두고, 올리는 동안 위로 늘어난다. 그리드는 가리지 않는다. */
+.upload-panel {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  z-index: 10;
+  width: 300px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 12px var(--page-inset);
+  border-top: var(--outline);
+  border-right: var(--outline);
+  background: var(--white);
+}
+
+.upload-head,
+.upload-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.upload-actions {
+  margin-top: 12px;
+}
+
+.button-primary {
+  background: var(--accent);
+}
+
+.upload-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.upload-rows {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.upload-row {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0;
+  border-top: var(--divider);
+}
+
+.upload-name {
+  overflow-wrap: anywhere;
+}
+
+/* 빨강은 삭제에만 쓴다(DESIGN.md). 실패한 장은 회색이 아닌 잉크색으로 눈에 띄게 한다. */
+.upload-row.is-failed .meta,
+.upload-row.is-warning .meta {
+  color: var(--ink);
+}
+
+.upload-rejected {
+  margin-top: 12px;
+}
+
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  border: 6px solid var(--accent);
+  background: rgb(245 245 243 / 0.85);
+  pointer-events: none;
+}
+
+.drop-overlay[hidden] {
+  display: none;
+}
+
+.drop-overlay p {
+  padding: 16px 24px;
+  border: var(--outline);
+  background: var(--white);
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 24px;
+}
