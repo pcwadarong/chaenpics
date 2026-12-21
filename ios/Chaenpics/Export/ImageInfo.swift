@@ -164,11 +164,12 @@ enum KeptImageInfo {
             !text.isEmpty && text.count <= length && text.allSatisfy(characters.contains)
         }
         return switch shape {
-        // Double은 nan, inf 같은 글도 받아서 쓰는 글자를 먼저 본다.
+        // Double은 nan, inf 같은 글도 받아서 쓰는 글자를 먼저 본다. 1e999처럼 커서 무한대가 되는 숫자는 그대로 받는다.
         case .number: only("0123456789.+-eE", upTo: 32) && Double(text) != nil
         case .boolean: ["true", "false"].contains(text.lowercased())
         case .version: only("0123456789.", upTo: 16)
-        case .auxiliaryType: text.hasPrefix("urn:com:apple:photo:") && only("abcdefghijklmnopqrstuvwxyz0123456789:", upTo: 64)
+        // 게인맵을 찾는 데 쓰는 값이라 남기되, 다른 글을 적을 수 없게 정해진 값 하나만 받는다.
+        case .auxiliaryType: text == "urn:com:apple:photo:2020:aux:hdrgainmap"
         }
     }
 

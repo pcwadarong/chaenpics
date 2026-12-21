@@ -289,7 +289,7 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
   - 사진이나 동영상에 찍힌 간판과 글자.
   - 동영상의 압축된 화면 데이터 안에 카메라가 적은 글(H.264와 HEVC의 SEI). 블랙박스 중에 여기에 좌표를 적는 것이 있다고 알려져 있어요. 화면을 다시 압축하지 않고 옮기기 때문에 함께 따라와요.
 - HDR을 얼마나 밝게 보일지는 애플 제조사 정보의 33번과 48번에 적힌 사진이 있어서, 그 두 값만 사본에 다시 적어요. 원본의 EXIF 자리가 모자라 적지 못하면 사진은 넣고 HDR 밝기가 빠졌다고 알려요.
-- 게인맵의 XMP는 정해진 이름의 태그만, 값이 숫자나 참거짓(어도비 Version은 짧은 버전 글)일 때만 새로 적어요. 이름공간만 보면 지어낸 이름의 태그에 적은 글이 남고, 구조나 목록, 딸린 설명(qualifier) 안에는 무엇이든 넣을 수 있어서 빼요. 애플은 HDRGainMapVersion, HDRGainMapHeadroom, 어도비(Ultra HDR)는 Version, GainMapMin, GainMapMax, Gamma, OffsetSDR, OffsetHDR, HDRCapacityMin, HDRCapacityMax, BaseRenditionIsHDR, JPG에 이어 붙인 게인맵 표시는 apdi의 NativeFormat, StoredFormat, AuxiliaryImageType이에요.
+- 게인맵의 XMP는 정해진 이름의 태그만, 값이 숫자나 참거짓(어도비 Version은 짧은 버전 글)일 때만 새로 적어요. 이름공간만 보면 지어낸 이름의 태그에 적은 글이 남고, 구조나 목록, 딸린 설명(qualifier) 안에는 무엇이든 넣을 수 있어서 빼요. 애플은 HDRGainMapVersion, HDRGainMapHeadroom, 어도비(Ultra HDR)는 Version, GainMapMin, GainMapMax, Gamma, OffsetSDR, OffsetHDR, HDRCapacityMin, HDRCapacityMax, BaseRenditionIsHDR, JPG에 이어 붙인 게인맵 표시는 apdi의 NativeFormat, StoredFormat, AuxiliaryImageType(`urn:com:apple:photo:2020:aux:hdrgainmap`일 때만)이에요. 숫자 칸에 좌표를 숫자로 이어 적는 것은 막지 못해요.
 - 앱에서 바꾼 위치를 파일에 쓰는 설정은 없어요.
 
 | 위치 빼기를 켜면 남기는 정보 | 내용 |

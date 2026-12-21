@@ -271,11 +271,11 @@ struct ExportTests {
         #expect(try ReadImage(copy).pixels == ReadImage(data).pixels)
     }
 
-    @Test("사진 XMP의 HDR 이름공간에서 구조, 목록, 지어낸 이름, 모양이 다른 값에 위치가 있을 때, 위치는 빠지고 정해진 HDR 값은 남아야 한다",
+    @Test("사진 XMP의 HDR 이름공간에서 구조, 목록, 지어낸 이름, 모양이 다른 값, 게인맵 표시에 위치가 있을 때, 위치는 빠지고 정해진 HDR 값은 남아야 한다",
           arguments: HDRXMP.allCases, HDRXMP.File.allCases)
     func hdrXMP(_ shape: HDRXMP, _ file: HDRXMP.File) async throws {
         let data = shape.image(file)
-        #expect(SecretPlace.isFound(in: data) == (shape != .numbers))
+        #expect(SecretPlace.isFound(in: data) == shape.hasPlace)
         let copies = try await stripped(data, file.fileExtension)
         for copy in [copies.original, copies.compressed] {
             #expect(!SecretPlace.isFound(in: copy))
@@ -283,6 +283,8 @@ struct ExportTests {
             #expect(values["HDRGainMapVersion"] == "65536")
             #expect(values["HDRGainMapHeadroom"] == (shape == .numbers ? "2.5" : nil))
             #expect(values["Extra"] == nil)
+            let gainMapType = ShortHDRXMP.values(of: copy)["apdi:AuxiliaryImageType"]
+            #expect(gainMapType == (shape == .gainMapType ? HDRXMP.gainMapURN : nil))
         }
     }
 

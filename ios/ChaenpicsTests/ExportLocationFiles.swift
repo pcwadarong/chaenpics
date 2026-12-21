@@ -442,7 +442,11 @@ private extension Int {
 
 /// 사진 XMP에 HDR 이름공간의 태그를 넣는다. 아이폰은 숫자 하나씩만 쓰지만, 구조나 목록 안에는 무엇이든 넣을 수 있다.
 enum HDRXMP: CaseIterable {
-    case numbers, child, qualifier, list, childWithOtherRoot, madeUpName, textInKnownName
+    case numbers, gainMapType, child, qualifier, list, childWithOtherRoot, madeUpName, textInKnownName, textInGainMapType
+
+    static let gainMapURN = "urn:com:apple:photo:2020:aux:hdrgainmap"
+    /// 위치를 넣지 않은 모양.
+    var hasPlace: Bool { ![.numbers, .gainMapType].contains(self) }
 
     private var body: String {
         let version = "<HDRGainMap:HDRGainMapVersion>65536</HDRGainMap:HDRGainMapVersion>"
@@ -459,6 +463,10 @@ enum HDRXMP: CaseIterable {
         case .textInKnownName:
             version + "<HDRGainMap:HDRGainMapHeadroom>\(SecretPlace.latitude),\(SecretPlace.longitude)</HDRGainMap:HDRGainMapHeadroom>"
                 + "<hdrgm:Version>\(SecretPlace.city)</hdrgm:Version><hdrgm:BaseRenditionIsHDR>\(SecretPlace.city)</hdrgm:BaseRenditionIsHDR>"
+        // 게인맵 표시는 정해진 값이어야 남는다. 같은 글자(소문자, 숫자, :)로 좌표와 도시를 적을 수 있다.
+        case .gainMapType: version + "<apdi:AuxiliaryImageType>\(Self.gainMapURN)</apdi:AuxiliaryImageType>"
+        case .textInGainMapType:
+            version + "<apdi:AuxiliaryImageType>urn:com:apple:photo:33:27:36:\(SecretPlace.city.lowercased())</apdi:AuxiliaryImageType>"
         }
     }
 
@@ -467,7 +475,7 @@ enum HDRXMP: CaseIterable {
         <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
         <rdf:Description rdf:about="" xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/" \
         xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" \
-        xmlns:dc="http://purl.org/dc/elements/1.1/">\(body)</rdf:Description></rdf:RDF></x:xmpmeta>
+        xmlns:apdi="http://ns.apple.com/pixeldatainfo/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">\(body)</rdf:Description></rdf:RDF></x:xmpmeta>
         """
     }
 
