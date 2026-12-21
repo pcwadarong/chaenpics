@@ -17,6 +17,8 @@ final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Send
     private var session: URLSession!
     /// 앱을 깨운 이벤트를 다 넘긴 뒤 불러야 하는 것. iOS가 앱의 화면을 다시 찍고 앱을 재운다.
     private var eventsHandler: (() -> Void)?
+    /// 세션이 이벤트를 다 넘겼는데 handler가 아직 오지 않았다. 순서가 바뀌어도 handler를 한 번은 부른다.
+    private var eventsFinished = false
     /// 지난번에 보내다 만 PUT을 장부에 올리는 일. 끝나기 전에 PUT을 받으면 같은 파일을 두 번 보낸다.
     private var adopted: Task<Void, Never>!
     private let wifiOnly: @Sendable () -> Bool
@@ -47,7 +49,12 @@ final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Send
 
     /// 앱 델리게이트가 받은 completion handler. 세션이 이벤트를 다 넘기면 부른다.
     func handleEvents(_ handler: @escaping () -> Void) {
-        lock.withLock { eventsHandler = handler }
+        let finished = lock.withLock {
+            defer { eventsFinished = false }
+            if !eventsFinished { eventsHandler = handler }
+            return eventsFinished
+        }
+        if finished { Self.callOnMain(handler) }
     }
 
     /// 서명된 요청을 받은 그대로 보낸다. 같은 파일이 이미 가는 중이면 새로 보내지 않고 그 결과를 기다린다.
@@ -137,10 +144,14 @@ final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Send
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         let handler = lock.withLock {
             defer { eventsHandler = nil }
+            if eventsHandler == nil { eventsFinished = true }
             return eventsHandler
         }
-        guard let handler else { return }
-        // UIKit이 준 것이라 메인 스레드에서 부른다.
+        if let handler { Self.callOnMain(handler) }
+    }
+
+    /// UIKit이 준 completion handler라 메인 스레드에서 부른다.
+    private static func callOnMain(_ handler: @escaping () -> Void) {
         nonisolated(unsafe) let call = handler
         DispatchQueue.main.async { call() }
     }

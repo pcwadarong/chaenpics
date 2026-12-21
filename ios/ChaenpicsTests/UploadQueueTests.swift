@@ -535,7 +535,7 @@ struct UploadQueueTests {
         try await queue.add(items.map(\.asset))
 
         await #expect(throws: UploadQueue.QueueError.deferredToForeground) {
-            try await queue.run(known: KnownOriginals(), inBackground: true)
+            try await queue.run(known: KnownOriginals(), isInBackground: { true })
         }
         #expect(await stateById(queue) == ["a1": .waiting, "a2": .waiting], "실패한 것만 다시 올리는 목록에 들어가지 않는다")
         #expect(await server.uploadRequests.isEmpty)

@@ -98,6 +98,27 @@ struct BackgroundUploadsTests {
         #expect(throws: APIError.invalidResponse(status: 0)) { try BackgroundUploads.result(status: nil, error: nil).get() }
     }
 
+    @Test("세션이 이벤트를 다 넘긴 뒤에 completion handler가 와도 한 번은 불러야 한다", arguments: [true, false])
+    func eventsHandlerIsCalledInEitherOrder(finishedFirst: Bool) async {
+        let uploads = BackgroundUploads(identifier: "test-events-\(UUID().uuidString)", wifiOnly: { false })
+        let calls = CallCount()
+        let handler = { calls.add() }
+        if finishedFirst {
+            uploads.urlSessionDidFinishEvents(forBackgroundURLSession: .shared)
+            uploads.handleEvents(handler)
+        } else {
+            uploads.handleEvents(handler)
+            uploads.urlSessionDidFinishEvents(forBackgroundURLSession: .shared)
+        }
+        // 메인 스레드에서 부른다.
+        for _ in 0..<40 where calls.value == 0 { try? await Task.sleep(for: .milliseconds(50)) }
+        #expect(calls.value == 1)
+        // 다음 이벤트 없이 또 끝났다고 해도 다시 부르지 않는다.
+        uploads.urlSessionDidFinishEvents(forBackgroundURLSession: .shared)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(calls.value == 1)
+    }
+
     @Test("처음에는 와이파이에서만 올려야 한다")
     func wifiOnlyByDefault() {
         let defaults = UserDefaults.standard
@@ -108,4 +129,11 @@ struct BackgroundUploadsTests {
         defaults.set(false, forKey: UploadSettings.wifiOnlyKey)
         #expect(!UploadSettings.wifiOnly)
     }
+}
+
+private final class CallCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func add() { lock.withLock { count += 1 } }
 }

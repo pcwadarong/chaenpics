@@ -11,20 +11,32 @@ import UIKit
 /// ```
 @MainActor
 final class UploadCenter {
+    /// 앱의 앞뒤 상태와 백그라운드 시간. 앱은 `UIApplication`, 테스트는 가짜를 쓴다.
+    @MainActor
+    protocol Lifecycle: AnyObject, Sendable {
+        var state: UIApplication.State { get }
+        func beginBackgroundTask(expiration: @escaping @MainActor () -> Void) -> UIBackgroundTaskIdentifier
+        func endBackgroundTask(_ id: UIBackgroundTaskIdentifier)
+    }
+
     /// 서버를 쓰는 빌드에만 있다. 목데이터 빌드에는 올릴 곳이 없다.
     private(set) static var shared: UploadCenter?
 
     let queue: UploadQueue
     private let uploads: BackgroundUploads
+    private let lifecycle: any Lifecycle
     private var running: Task<Void, Never>?
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var activeObserver: (any NSObjectProtocol)?
     /// 와이파이 설정을 바꾸는 동안. 옛 설정으로 PUT을 새로 보내지 않게 `resume`을 막는다.
     private var isSwitching = false
+    /// 도는 중에 `resume`을 받았다. 지금 run이 뒤에서 미루고 멈췄을 수 있어 끝나면 한 번 더 돈다.
+    private var rerunRequested = false
 
-    init(queue: UploadQueue, uploads: BackgroundUploads) {
+    init(queue: UploadQueue, uploads: BackgroundUploads, lifecycle: any Lifecycle = UIApplication.shared) {
         self.queue = queue
         self.uploads = uploads
+        self.lifecycle = lifecycle
     }
 
     /// 앱이 켜질 때 한 번 부른다. 백그라운드 세션이 앱을 다시 띄웠을 때도 여기로 온다.
@@ -46,20 +58,29 @@ final class UploadCenter {
         }
     }
 
-    /// 남은 사진을 이어 올린다. 이미 도는 중이면 그대로 둔다.
+    /// 남은 사진을 이어 올린다. 이미 도는 중이면 그 run이 끝난 뒤 한 번 더 돈다.
     /// `known`이 비어 있어도 서버가 같은 해시를 `exists`로 알려 겹쳐 올리지 않는다. 사진 앱에서 한 번 더 꺼낼 뿐이다.
     func resume(known: KnownOriginals = KnownOriginals()) {
-        guard running == nil, !isSwitching else { return }
-        let inBackground = UIApplication.shared.applicationState != .active
+        guard !isSwitching else { return }
+        guard running == nil else {
+            rerunRequested = true
+            return
+        }
+        // 앞뒤는 사진을 꺼내다 실패한 그때 본다. 막 뜨는 중(inactive)은 앞이다.
+        let lifecycle = lifecycle
+        let isInBackground: @Sendable () async -> Bool = { await lifecycle.state == .background }
         // 앱이 뒤로 가도 iOS가 잠시 더 돌게 해 준다. 그 시간이 끝나면 큐를 취소해, 하던 사진을 꺼낸 단계로 남긴다.
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "upload-queue") { [weak self] in
-            MainActor.assumeIsolated { self?.running?.cancel() }
+        // 시간을 바로 돌려줘야 iOS가 앱을 죽이지 않는다. run이 취소를 받아 끝나기를 기다리지 않는다.
+        backgroundTask = lifecycle.beginBackgroundTask { [weak self] in
+            self?.rerunRequested = false
+            self?.running?.cancel()
+            self?.endBackgroundTask()
         }
         let queue = queue
         running = Task { [weak self] in
             do {
                 try await queue.open()
-                try await queue.run(known: known, inBackground: inBackground)
+                try await queue.run(known: known, isInBackground: isInBackground)
             } catch {
                 // 취소, 사진 앱 권한 없음, 백그라운드라 미룬 사진, 깨진 저장 파일. 사진의 단계는 큐가 이미 남겼다.
             }
@@ -81,11 +102,31 @@ final class UploadCenter {
         }
     }
 
+    /// 도는 run이 끝날 때까지 기다린다. 테스트가 쓴다.
+    func waitUntilIdle() async {
+        while let current = running { await current.value }
+    }
+
     private func finish() {
         running = nil
-        if backgroundTask != .invalid {
-            UIApplication.shared.endBackgroundTask(backgroundTask)
-            backgroundTask = .invalid
+        endBackgroundTask()
+        if rerunRequested {
+            rerunRequested = false
+            resume()
         }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        lifecycle.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+}
+
+extension UIApplication: UploadCenter.Lifecycle {
+    var state: UIApplication.State { applicationState }
+
+    func beginBackgroundTask(expiration: @escaping @MainActor () -> Void) -> UIBackgroundTaskIdentifier {
+        beginBackgroundTask(withName: "upload-queue") { MainActor.assumeIsolated { expiration() } }
     }
 }

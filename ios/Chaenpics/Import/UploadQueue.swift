@@ -162,8 +162,9 @@ actor UploadQueue {
     /// 같은 바이트의 다른 사진이나 다시 시도한 그 사진이 서버에 없는데도 건너뛴 것으로 끝난다.
     /// 사진 앱에 접근할 수 없거나 취소되면 그 자리에서 멈추고, 그 사진은 다음에 이어서 한다.
     /// 이미 도는 중이면 바로 돌아온다. 도는 쪽이 새로 넣은 사진과 다시 시도로 돌린 사진까지 올린다.
-    /// `inBackground`면 사진 앱에서 꺼내다 난 실패를 실패로 남기지 않고 멈춘다(`deferredToForeground`).
-    func run(known: KnownOriginals, inBackground: Bool = false) async throws {
+    /// 사진 앱에서 꺼내다 실패한 그때 `isInBackground`가 참이면 실패로 남기지 않고 멈춘다(`deferredToForeground`).
+    /// 도는 중에 앱이 앞뒤로 오가서, 시작할 때가 아니라 실패한 때의 상태로 정한다.
+    func run(known: KnownOriginals, isInBackground: @escaping @Sendable () async -> Bool = { false }) async throws {
         guard loaded != nil else { throw QueueError.notOpened }
         guard !isRunning else { return }
         isRunning = true
@@ -174,7 +175,7 @@ actor UploadQueue {
             try Task.checkCancellation()
             switch item.state {
             case .waiting:
-                try await prepare(item, reader: reader, known: known, inBackground: inBackground)
+                try await prepare(item, reader: reader, known: known, isInBackground: isInBackground)
             case let .prepared(prepared):
                 try await send(item, prepared, known: &known)
             default:
@@ -183,7 +184,9 @@ actor UploadQueue {
         }
     }
 
-    private func prepare(_ item: UploadItem, reader: LibraryReader, known: KnownOriginals, inBackground: Bool) async throws {
+    private func prepare(
+        _ item: UploadItem, reader: LibraryReader, known: KnownOriginals, isInBackground: @Sendable () async -> Bool
+    ) async throws {
         let read: ReadAsset
         // `LibraryReader`는 읽은 사진을 `known`에 더한다. 서버에 기록되기 전이라 사본에 더하게 하고 버린다.
         var readerKnown = known
@@ -209,7 +212,7 @@ actor UploadQueue {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            if inBackground { throw QueueError.deferredToForeground }
+            if await isInBackground() { throw QueueError.deferredToForeground }
             return try update(item.id, to: .failed(.libraryUnreadable, prepared: nil))
         }
 
@@ -230,7 +233,7 @@ actor UploadQueue {
             case is CancellationError: throw error
             case ThumbnailError.undecodable: try update(item.id, to: .notUploadable(.undecodable))
             default:
-                if inBackground { throw QueueError.deferredToForeground }
+                if await isInBackground() { throw QueueError.deferredToForeground }
                 try update(item.id, to: .failed(.thumbnailNotWritten, prepared: nil))
             }
         }
