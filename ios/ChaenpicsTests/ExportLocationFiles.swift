@@ -473,12 +473,7 @@ enum HDRXMP: CaseIterable {
     }
 
     func image(_ file: File) -> Data {
-        if file == .rawJPEG {
-            var bytes = [UInt8](imageData(.jpeg, width: 640, height: 480, hasLocation: false))
-            let payload = Array("http://ns.adobe.com/xap/1.0/\0".utf8) + Array(xmp.utf8)
-            bytes.insert(contentsOf: [0xFF, 0xE1, UInt8((payload.count + 2) >> 8), UInt8((payload.count + 2) & 0xFF)] + payload, at: 2)
-            return Data(bytes)
-        }
+        if file == .rawJPEG { return Self.jpeg(withXMP: xmp, hasLocation: false) }
         let type: UTType = file == .heic ? .heic : .jpeg
         let source = CGImageSourceCreateWithData(imageData(type, width: 640, height: 480, hasLocation: false) as CFData, nil)!
         let data = NSMutableData()
@@ -489,6 +484,14 @@ enum HDRXMP: CaseIterable {
         return data as Data
     }
 
+    /// XMP를 바이트 그대로 JPG의 맨 앞 APP1에 넣는다.
+    static func jpeg(withXMP xmp: String, hasLocation: Bool) -> Data {
+        var bytes = [UInt8](imageData(.jpeg, width: 640, height: 480, hasLocation: hasLocation))
+        let payload = Array("http://ns.adobe.com/xap/1.0/\0".utf8) + Array(xmp.utf8)
+        bytes.insert(contentsOf: [0xFF, 0xE1, UInt8((payload.count + 2) >> 8), UInt8((payload.count + 2) & 0xFF)] + payload, at: 2)
+        return Data(bytes)
+    }
+
     /// 사진 XMP에서 HDR 태그 중 값이 글 하나인 것.
     static func values(of data: Data) -> [String: String] {
         let source = CGImageSourceCreateWithData(data as CFData, nil)!
@@ -497,6 +500,42 @@ enum HDRXMP: CaseIterable {
             guard CGImageMetadataTagCopyPrefix(tag) as String? == "HDRGainMap", let name = CGImageMetadataTagCopyName(tag) as String?,
                   let value = CGImageMetadataTagCopyValue(tag) else { return }
             values[name] = "\(value)"
+        }
+    }
+}
+
+/// HDR 값만 든 XMP를 한 줄로 짧게 적은 것. 안드로이드 Ultra HDR은 hdrgm을 속성 형식으로 적는다.
+enum ShortHDRXMP: CaseIterable {
+    case appleElements, adobeAttributes
+
+    var xmp: String {
+        let head = #"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#
+        return switch self {
+        case .appleElements:
+            head + #"<rdf:Description rdf:about="" xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/">"#
+                + "<HDRGainMap:HDRGainMapVersion>65536</HDRGainMap:HDRGainMapVersion>"
+                + "<HDRGainMap:HDRGainMapHeadroom>2.5</HDRGainMap:HDRGainMapHeadroom></rdf:Description></rdf:RDF></x:xmpmeta>"
+        case .adobeAttributes:
+            head + #"<rdf:Description rdf:about="" xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" "#
+                + #"hdrgm:Version="1.0" hdrgm:GainMapMax="2.3" hdrgm:HDRCapacityMax="2.3"/></rdf:RDF></x:xmpmeta>"#
+        }
+    }
+
+    var values: [String: String] {
+        switch self {
+        case .appleElements: ["HDRGainMap:HDRGainMapVersion": "65536", "HDRGainMap:HDRGainMapHeadroom": "2.5"]
+        case .adobeAttributes: ["hdrgm:Version": "1.0", "hdrgm:GainMapMax": "2.3", "hdrgm:HDRCapacityMax": "2.3"]
+        }
+    }
+
+    /// 사본 XMP의 태그를 "접두사:이름"으로 읽는다.
+    static func values(of data: Data) -> [String: String] {
+        let source = CGImageSourceCreateWithData(data as CFData, nil)!
+        let tags = CGImageSourceCopyMetadataAtIndex(source, 0, nil).flatMap(CGImageMetadataCopyTags) as? [CGImageMetadataTag] ?? []
+        return tags.reduce(into: [:]) { values, tag in
+            guard let prefix = CGImageMetadataTagCopyPrefix(tag) as String?, prefix != "iio",
+                  let name = CGImageMetadataTagCopyName(tag) as String?, let value = CGImageMetadataTagCopyValue(tag) else { return }
+            values["\(prefix):\(name)"] = "\(value)"
         }
     }
 }

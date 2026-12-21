@@ -66,22 +66,30 @@ enum KeptImageInfo {
 
     /// HDR 게인맵의 정보만 새로 적은 XMP. 남길 것이 없으면 nil이다.
     /// 원본 XMP를 그대로 돌려주면 HDR 태그 아래의 구조나 XML 주석에 적힌 글도 따라간다.
+    /// 원본의 칸 안에 적어야 해서 속성 형식 한 줄로 직접 쓴다. ImageIO로 적으면 줄바꿈과 들여쓰기가 붙어
+    /// 한 줄로 짧게 적힌 원본(Ultra HDR의 hdrgm 등)보다 커진다.
     static func hdrOnly(_ xmp: Data) throws -> Data? {
         let metadata = CGImageMetadataCreateFromXMPData(xmp as CFData)
         let kept = tags(of: metadata).filter { hdr.contains(namespace(of: $0)) && isPlain($0) }
         if kept.isEmpty { return nil }
-        let copy = CGImageMetadataCreateMutable()
+        var prefixes: [String: String] = [:]
+        var values = ""
         for tag in kept {
-            guard let namespace = CGImageMetadataTagCopyNamespace(tag), let prefix = CGImageMetadataTagCopyPrefix(tag),
-                  let name = CGImageMetadataTagCopyName(tag), let value = CGImageMetadataTagCopyValue(tag),
-                  let plain = CGImageMetadataTagCreate(namespace, prefix, name, .string, value)
+            guard let prefix = CGImageMetadataTagCopyPrefix(tag) as String?, let name = CGImageMetadataTagCopyName(tag) as String?,
+                  let value = CGImageMetadataTagCopyValue(tag), prefixes[prefix, default: namespace(of: tag)] == namespace(of: tag)
             else { throw ExportCopyError.notApplied }
-            CGImageMetadataRegisterNamespaceForPrefix(copy, namespace, prefix, nil)
-            guard CGImageMetadataSetTagWithPath(copy, nil, "\(prefix):\(name)" as CFString, plain)
-            else { throw ExportCopyError.notApplied }
+            prefixes[prefix] = namespace(of: tag)
+            values += " \(prefix):\(name)=\"\(escaped("\(value)"))\""
         }
-        guard let data = CGImageMetadataCreateXMPData(copy, nil) else { throw ExportCopyError.notApplied }
-        return data as Data
+        let namespaces = prefixes.sorted { $0.key < $1.key }.map { " xmlns:\($0.key)=\"\(escaped($0.value))\"" }.joined()
+        let text = #"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#
+            + #"<rdf:Description rdf:about=""\#(namespaces)\#(values)/></rdf:RDF></x:xmpmeta>"#
+        return Data(text.utf8)
+    }
+
+    private static func escaped(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 
     static func isOnlyKept(xmp: Data) -> Bool {

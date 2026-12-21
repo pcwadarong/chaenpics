@@ -286,6 +286,22 @@ struct ExportTests {
         }
     }
 
+    @Test("HDR 값만 든 XMP가 한 줄로 짧게 적힌 JPG에서 원본 화질로 위치를 뺄 때, 사진이 빠지지 않고 HDR 값은 남아야 한다",
+          arguments: ShortHDRXMP.allCases)
+    func shortHDRXMP(_ shape: ShortHDRXMP) async throws {
+        // 위치를 넣으면 ImageIO가 XMP 칸을 하나 더 만들어, 한 칸짜리 원본을 흉내 내지 못한다.
+        let data = HDRXMP.jpeg(withXMP: shape.xmp, hasLocation: false)
+        let result = try await export(
+            [.exported("a", data: data, fileExtension: "jpg")], ["a": data],
+            ExportSettings(quality: .original, packaging: .each, removesLocation: true)
+        )
+        #expect(result.failures.isEmpty)
+        let copy = try only(result)
+        // EXIF에서 읽어 낸 값도 함께 오므로 HDR 이름공간만 견준다.
+        #expect(ShortHDRXMP.values(of: copy).filter { $0.key.hasPrefix("HDRGainMap:") || $0.key.hasPrefix("hdrgm:") } == shape.values)
+        #expect(try ReadImage(copy).pixels == ReadImage(data).pixels)
+    }
+
     @Test("HEIC에서 사진이 여러 조각이거나 겹칠 때, 사진이 쓰는 바이트는 남기고 나머지만 지워야 한다", arguments: HEIFItems.readable)
     func unusedHEIFBytes(_ file: HEIFItems) throws {
         let erased = try #require(try ImageInfoBlocks.erased(file.bytes, type: .heic))
