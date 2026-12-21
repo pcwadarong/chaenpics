@@ -21,6 +21,14 @@ final class FolderUITests: AppUITestCase {
         swipeFromLeftEdge()
         XCTAssertTrue(app.buttons["비슷한 사진, 연사·재저장 1묶음, 12.6MB"].appears(within: 5))
         capture("cleanup-similar")
+        // 목데이터의 태그는 오늘 날짜로 세서, 날이 지나면 개수가 늘어난다.
+        let temporaryTags = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '지울지 물을 임시 태그'")).firstMatch
+        if !temporaryTags.appears(within: 5) { for _ in 0..<4 where !temporaryTags.exists { app.swipeUp() } }
+        temporaryTags.tap()
+        XCTAssertTrue(app.buttons["지우기, 파도, 2장"].appears(within: 5))
+        capture("cleanup-temporary-tags")
+        swipeFromLeftEdge()
+        XCTAssertTrue(temporaryTags.appears(within: 5))
 
         open("인물")
         capture("people")

@@ -8,6 +8,8 @@ enum SavedEdit: Sendable {
     case tags(Photo.ID, [Tag.ID: Bool])
     /// 새로 만들었거나 이름을 바꾼 태그. 같은 이름이 이미 있어 서버가 알려준 태그일 수도 있다.
     case newTag(Tag)
+    /// 없앤 태그. 사진에서 뗀 것은 `tags`로 따로 온다.
+    case removedTag(Tag.ID)
     /// 이 사진이나 하루에 딸린 메모 전부. 한 곳의 메모는 앞 요청의 답을 받은 뒤에 다음 것을 보내서, 늦게 온 답이 나중 메모를 덮지 않는다.
     case memos(AttachmentOwner, [Memo])
     /// 링크도 `memos`와 같다.
@@ -81,6 +83,8 @@ final class PhotoEditor {
 
     /// 얼굴에 이름을 붙이거나 사람을 합친 순서대로. 마지막 것부터 되돌린다.
     private(set) var personChanges: [PersonChange] = []
+    /// 정리 화면에서 지운 임시 태그. 마지막 것을 되돌리기 알림으로 보여준다.
+    private(set) var tagDeletions: [TagDeletion] = []
 
     /// 지운 순서대로.
     private(set) var removedAttachments: [RemovedAttachment] = []
@@ -413,6 +417,7 @@ extension PhotoEditor {
         batchChanges.removeAll { !purgedIds.isDisjoint(with: $0.fileNames.keys) }
         dateChanges.removeAll { !purgedIds.isDisjoint(with: $0.photoIds) }
         personChanges.removeAll { !purgedIds.isDisjoint(with: $0.photoIds) }
+        tagDeletions.removeAll { !purgedIds.isDisjoint(with: $0.photoIds) }
         let purgedOwners = Set(purgedIds.map(AttachmentOwner.photo))
         removedAttachments.removeAll { purgedOwners.contains($0.owner) }
     }
@@ -454,6 +459,30 @@ extension PhotoEditor {
     func dismissPurgingTagNotice() { purgingTagPhotoIds = [] }
     func dismissPurgedTagNotice() { purgedTagPhotoIds = [] }
     func dismissMissingTagNotice() { missingTagPhotoIds = [] }
+
+    /// 확인한 태그를 지우고 화면마다 태그와 사진에서 뺀다. 응답을 받지 못했으면 같은 `changeId`로 다시 부른다.
+    func deleteTags(_ confirmed: [TagUse], changeId: PhotoChange.ID) async throws {
+        let deletion = try await repository.deleteTags(confirmed, changeId: changeId)
+        showTags(deletion.uses.map(\.id), of: deletion.photoIds, in: [])
+        savedEdits += deletion.uses.map { .removedTag($0.id) }
+        if !deletion.isUndone, !tagDeletions.contains(where: { $0.id == deletion.id }) { tagDeletions.append(deletion) }
+    }
+
+    /// 지운 태그를 되살리고 원래 붙어 있던 사진에 다시 붙인다.
+    func undo(_ deletion: TagDeletion) async throws {
+        do {
+            _ = try await repository.undoChange(id: deletion.id, confirmedCount: deletion.photoIds.count)
+        } catch PhotoRepositoryError.alreadyUndone {
+            // 되돌린 뒤에 응답만 받지 못한 경우다.
+        }
+        savedEdits += deletion.uses.map { .newTag($0.tag) }
+        let restored = deletion.uses.flatMap { use in use.photoIds.map { PhotoTag(photoId: $0, tagId: use.id) } }
+        showTags(deletion.uses.map(\.id), of: deletion.photoIds, in: restored)
+        tagDeletions.removeAll { $0.id == deletion.id }
+    }
+
+    /// 되돌리기 알림을 닫으면 앞의 것도 함께 잊는다. 하나만 지우면 지난 알림이 다시 나온다.
+    func dismissTagDeletions() { tagDeletions = [] }
 
     func keep(_ change: PersonChange) { personChanges.append(change) }
     func forget(_ change: PersonChange) { personChanges.removeAll { $0.id == change.id } }
@@ -604,7 +633,7 @@ extension Array: PhotoEditable where Element == Photo {
                 applyEdits()
                 let knownIds = Set(map(\.id))
                 append(contentsOf: photos.filter { !knownIds.contains($0.id) })
-            case .tags, .newTag, .memos, .links: break
+            case .tags, .newTag, .removedTag, .memos, .links: break
             }
         }
         applyEdits()

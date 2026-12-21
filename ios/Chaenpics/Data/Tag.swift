@@ -13,7 +13,10 @@ struct Tag: Identifiable, Hashable, Sendable, Codable {
     let id: String
     let kind: Kind
     var name: String
-    let status: Status
+    /// 정리 화면에서 남기기로 하면 임시에서 고정이 된다.
+    var status: Status
+    /// 만든 시각. 이 칸을 더하기 전에 만든 태그는 비어 있다.
+    var createdAt: Date? = nil
 }
 
 struct PhotoTag: Hashable, Sendable, Codable {
@@ -31,6 +34,26 @@ struct TagChange: Hashable, Sendable {
     let photoTags: [PhotoTag]
     /// 다시 보낸 요청이고, 처음 바꾼 뒤에 이미 되돌려졌다.
     var isUndone = false
+}
+
+/// 지울지 묻는 임시 태그와 그 태그가 붙어 있던 사진. 사용자가 확인한 순간의 값이라, 저장소가 지금 값과 맞춰 보는 데 쓴다.
+struct TagUse: Identifiable, Hashable, Sendable {
+    let tag: Tag
+    /// 휴지통에 있는 사진도 들어 있다. 지우면 그 사진에서도 떨어지고, 복구한 사진에 없는 태그가 남지 않는다.
+    let photoIds: Set<Photo.ID>
+
+    var id: Tag.ID { tag.id }
+}
+
+/// 임시 태그를 지운 결과. `id`로 한꺼번에 되돌린다.
+struct TagDeletion: Identifiable, Hashable, Sendable {
+    let id: PhotoChange.ID
+    let uses: [TagUse]
+    /// 다시 보낸 요청이고, 처음 지운 뒤에 이미 되돌려졌다.
+    var isUndone = false
+
+    /// 태그가 떨어진 사진. 되돌릴 때 이 장 수를 확인받는다.
+    var photoIds: Set<Photo.ID> { Set(uses.flatMap(\.photoIds)) }
 }
 
 extension Set<Tag.ID> {
@@ -70,6 +93,18 @@ extension Tag.Kind {
 }
 
 extension Tag {
+    /// 임시 태그가 목록에 남으려면 만든 뒤 이 기간 안에 `keepingPhotoCount`장 이상 써야 한다. `docs/PLAN.md` 태그 규칙 5번.
+    static let trialPeriod: TimeInterval = 30 * 24 * 60 * 60
+    static let keepingPhotoCount = 5
+
+    /// 정리 화면에서 지울지 물을 태그. 만든 지 30일이 지났는데 아직 임시이고 5장 미만에 붙어 있다.
+    /// 만든 날이 없는 태그는 이 칸을 더하기 전부터 쓰던 것이라 묻지 않는다. 쓰던 태그를 지우라고 권하면 안 된다.
+    /// 정확히 30일이면 아직이다. 흐른 시간으로 세서 기기의 시간대와 상관없다.
+    func needsCleanup(photoCount: Int, at now: Date) -> Bool {
+        guard status == .temporary, Kind.creatable.contains(kind), let createdAt else { return false }
+        return now.timeIntervalSince(createdAt) > Self.trialPeriod && photoCount < Self.keepingPhotoCount
+    }
+
     /// 사진에 붙이고 뗄 때 보이는 이름. 아직 남길지 정하지 않은 태그는 "노을 · 임시"로 나온다.
     var chipTitle: String { status == .temporary ? "\(name) · 임시" : name }
 }

@@ -118,6 +118,7 @@ struct SearchLibrary: Sendable, PhotoEditable {
                 } else {
                     source.tags.append(tag)
                 }
+            case .removedTag(let tagId): source.tags.removeAll { $0.id == tagId }
             }
         }
         self = SearchLibrary(source: source)

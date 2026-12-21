@@ -55,6 +55,16 @@ protocol PhotoRepository: OriginalFiles {
     func editTags(
         _ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TagChange
+    /// 정리 화면에서 확인한 임시 태그를 없애고, 붙어 있던 사진 모두에서 뗀다. 사진은 지우지 않는다. 휴지통에 있는 사진에서도 뗀다.
+    /// `Tag.needsCleanup`에 맞지 않는 태그(30일이 안 됨, 5장 이상)는 `invalidRequest`다.
+    /// 확인한 뒤에 태그가 바뀌었거나(이름, 고정 태그가 됨) 붙은 사진이 달라졌으면 하나도 지우지 않고 그 태그들을 담아
+    /// `tagsChanged`를 던진다. 없어진 태그는 `tagNotFound`, 지우는 중인 사진이 섞이면 `photoPurging`이다.
+    /// 다시 보내는 방법은 `editMemo`와 같다. `undoChange`로 되돌리면 태그와 사진의 연결이 모두 돌아온다.
+    /// 그사이에 같은 이름의 태그를 만들었으면 되돌리지 않고 `tagNameTaken`을 던진다.
+    func deleteTags(_ confirmed: [TagUse], changeId: PhotoChange.ID) async throws -> TagDeletion
+    /// 정리 화면에서 남기기로 한 임시 태그를 고정 태그로 바꾼다. 다시 묻지 않고 "· 임시" 표시도 없어진다.
+    /// 이미 고정이면 그대로 두고, 없는 태그면 `tagNotFound`를 던진다. 바꾼 태그를 돌려준다.
+    func keepTags(_ tagIds: Set<Tag.ID>) async throws -> [Tag]
     /// 사진이나 하루의 메모 하나를 더하거나 고치거나 없앤다. 사진이 없는 날에도 쓸 수 있다.
     /// `changeId`는 보내는 쪽이 소문자 UUID로 정한다. 응답을 받지 못했으면 같은 id와 같은 내용으로 다시 보낸다.
     /// 이미 저장됐으면 또 바꾸지 않고 지금 값을 준다. 저장소의 에러를 받았으면 저장되지 않은 것이다.
@@ -84,7 +94,7 @@ protocol PhotoRepository: OriginalFiles {
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange
-    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `editTags`, `editMemo`, `editLink`, `nameFaces`, `mergePerson`으로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
+    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `mergePerson`으로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
     /// `changedLater`를 던진다. `changedLater`, `photoPurging`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     /// 내보내기 직전의 사진. 그 사이에 휴지통에 들어갔거나 지워진 사진은 빠지고, 순서는 약속하지 않는다.
@@ -137,6 +147,8 @@ enum PhotoRepositoryError: Error, Equatable {
     case tagNameEmpty
     case tagNameTooLong
     case tagNotFound([Tag.ID])
+    /// 지우려던 태그가 확인한 뒤에 바뀌었거나 다른 사진에 붙었다. 아무것도 지우지 않았다.
+    case tagsChanged([Tag.ID])
     case presetNameEmpty
     case presetNameTaken
     /// 이름을 붙이거나 숨기려는 얼굴이 없어졌거나 이미 이름이 붙었다.

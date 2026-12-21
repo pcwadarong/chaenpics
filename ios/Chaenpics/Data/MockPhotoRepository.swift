@@ -37,6 +37,8 @@ actor MockPhotoRepository: PhotoRepository {
         var isRestore = false
         var isUndone = false
         var person: PersonRequest?
+        /// 이 변경으로 없앤 태그. 되돌리면 다시 만든다.
+        var deletedTags: [Tag] = []
     }
 
     /// 저장한 요청. 같은 id로 다시 오면 또 바꾸지 않는다.
@@ -79,6 +81,7 @@ actor MockPhotoRepository: PhotoRepository {
     /// "지금 비우기"를 눌렀는데 아직 남아 있는 사진.
     private var purgeStates: [Photo.ID: PurgeState] = [:]
     private var dismissedCleanupAt: [DismissedCleanupItem.ID: Date] = [:]
+    private var tagDeletions: [PhotoChange.ID: TagDeletion] = [:]
     private var presets: [ExportPreset] = []
     private let originals = MockOriginals()
     private let now: @Sendable () -> Date
@@ -330,7 +333,7 @@ actor MockPhotoRepository: PhotoRepository {
         if name.isEmpty { throw PhotoRepositoryError.tagNameEmpty }
         if name.unicodeScalars.count > 100 { throw PhotoRepositoryError.tagNameTooLong }
         if let taken = library.tags.taken(name: name) { throw PhotoRepositoryError.tagNameTaken(taken) }
-        let tag = Tag(id: UUID().uuidString.lowercased(), kind: kind, name: name, status: .temporary)
+        let tag = Tag(id: UUID().uuidString.lowercased(), kind: kind, name: name, status: .temporary, createdAt: now())
         library.tags.append(tag)
         return tag
     }
@@ -366,6 +369,55 @@ actor MockPhotoRepository: PhotoRepository {
         record(changeId, before: try currentValues(of: after), after: after)
         _ = try write(after)
         return TagChange(id: changeId, changedCount: after.count, photoTags: tags(of: photoIds))
+    }
+
+    func deleteTags(_ confirmed: [TagUse], changeId: PhotoChange.ID) async throws -> TagDeletion {
+        let tagIds = Set(confirmed.map(\.id))
+        guard !confirmed.isEmpty, tagIds.count == confirmed.count,
+              confirmed.allSatisfy({ $0.tag.status == .temporary && Tag.Kind.creatable.contains($0.tag.kind) })
+        else { throw PhotoRepositoryError.invalidRequest }
+        try await waitForEdit()
+        if try finishedRequest(changeId, content: confirmed) != nil, var deletion = tagDeletions[changeId] {
+            deletion.isUndone = changes[changeId]?.isUndone ?? false
+            return deletion
+        }
+        let missing = tagIds.subtracting(library.tags.map(\.id)).sorted()
+        if !missing.isEmpty { throw PhotoRepositoryError.tagNotFound(missing) }
+        // 이름이 바뀌었거나 남기기로 했거나 다른 사진에 붙은 태그를 지우면, 사용자가 본 것과 다른 것이 사라진다.
+        let changed = confirmed.filter { use in
+            library.tags.first { $0.id == use.id } != use.tag
+                || Set(library.photoTags.filter { $0.tagId == use.id }.map(\.photoId)) != use.photoIds
+        }
+        if !changed.isEmpty { throw PhotoRepositoryError.tagsChanged(changed.map(\.id).sorted()) }
+        // 화면이 거른 조건을 저장소도 본다. 30일이 안 됐거나 5장 이상 쓴 태그는 지울지 물을 대상이 아니다.
+        guard confirmed.allSatisfy({ $0.tag.needsCleanup(photoCount: $0.photoIds.count, at: now()) }) else {
+            throw PhotoRepositoryError.invalidRequest
+        }
+        let deletion = TagDeletion(id: changeId, uses: confirmed)
+        try checkNotPurging(deletion.photoIds)
+
+        let after = Dictionary(uniqueKeysWithValues: deletion.photoIds.map { photoId in
+            (photoId, Values(tags: Dictionary(uniqueKeysWithValues: confirmed.filter { $0.photoIds.contains(photoId) }.map { ($0.id, false) })))
+        })
+        changes[changeId] = ChangeRecord(before: try currentValues(of: after), after: after, deletedTags: confirmed.map(\.tag))
+        _ = try write(after)
+        library.tags.removeAll { tagIds.contains($0.id) }
+        finishedRequests[changeId] = FinishedRequest(content: confirmed, photoIds: deletion.photoIds, changedCount: after.count)
+        tagDeletions[changeId] = deletion
+        return deletion
+    }
+
+    func keepTags(_ tagIds: Set<Tag.ID>) async throws -> [Tag] {
+        guard !tagIds.isEmpty else { throw PhotoRepositoryError.invalidRequest }
+        try await waitForEdit()
+        let indices = library.tags.indices.filter { tagIds.contains(library.tags[$0].id) }
+        let missing = tagIds.subtracting(indices.map { library.tags[$0].id }).sorted()
+        if !missing.isEmpty { throw PhotoRepositoryError.tagNotFound(missing) }
+        guard indices.allSatisfy({ Tag.Kind.creatable.contains(library.tags[$0].kind) }) else {
+            throw PhotoRepositoryError.invalidRequest
+        }
+        for index in indices { library.tags[index].status = .fixed }
+        return indices.map { library.tags[$0] }
     }
 
     func renamePerson(id: Tag.ID, name: String) async throws -> Tag {
@@ -619,7 +671,9 @@ actor MockPhotoRepository: PhotoRepository {
         let remaining = change.after.filter { id, values in values.isDay || library.photos.contains { $0.id == id } }
         let current = try currentValues(of: remaining)
         // 그사이에 없어진 사람을 다시 붙이면 이름 없는 태그가 사진에 남는다.
-        let tagIds = Set(library.tags.map(\.id)).union([change.person?.result.merged?.id].compactMap(\.self))
+        let tagIds = Set(library.tags.map(\.id))
+            .union([change.person?.result.merged?.id].compactMap(\.self))
+            .union(change.deletedTags.map(\.id))
         let changedLater = change.after.keys.filter { photoId in
             current[photoId] != change.after[photoId]
                 || change.before[photoId]?.tags.contains { $0.value && !tagIds.contains($0.key) } == true
@@ -628,8 +682,13 @@ actor MockPhotoRepository: PhotoRepository {
         try checkNotPurging(change.after.keys)
         try Self.confirm(confirmedCount, targetCount: change.after.count)
         if let person = change.person { try checkUndo(of: person.result) }
+        // 없앤 뒤에 같은 이름으로 새 태그를 만들었으면, 되살리면 같은 이름이 둘이 된다.
+        for tag in change.deletedTags {
+            if let taken = library.tags.taken(name: tag.name) { throw PhotoRepositoryError.tagNameTaken(taken) }
+        }
 
         changes[id]?.isUndone = true
+        library.tags += change.deletedTags
         // 예전 시각을 그대로 쓰면 30일이 이미 지나 바로 지워질 수 있다.
         let deletedAt = now()
         let photos = try write(change.isRestore ? change.before.mapValues { _ in Values(deletedAt: deletedAt) } : change.before)

@@ -23,7 +23,10 @@ struct CleanupContents: Sendable, PhotoEditable {
     private var folders: [Folder]
     private let similarMembers: [SimilarMember]
     private var dismissedAtById: [DismissedCleanupItem.ID: Date]
-    private let readAt: Date
+    private var tags: [Tag]
+    private var photoTags: Set<PhotoTag>
+    /// 30일을 세는 기준. 읽은 때로 정해 두어 같은 화면에서 셈이 달라지지 않는다.
+    let readAt: Date
     let inboxId: Folder.ID
 
     /// 옮길 곳을 고를 때 쓴다.
@@ -31,13 +34,17 @@ struct CleanupContents: Sendable, PhotoEditable {
     private var itemsByKind: [CleanupKind: [CleanupItem]] = [:]
     /// 다시 추천 안 하기로 한 항목. 최근에 정한 것이 먼저다. 지금 조건에 맞지 않아 되돌려도 목록에 나오지 않을 것은 빠진다.
     private(set) var dismissedItems: [CleanupItem] = []
+    /// 지울지 물을 임시 태그. 적게 쓴 것부터, 같으면 먼저 만든 것부터.
+    private(set) var temporaryTags: [TagUse] = []
     /// 보이는 항목을 모두 정리하면 줄어드는 용량. 여러 분류에 걸친 사진도 한 번만 더한다.
     private(set) var totalBytes = 0
 
     init(
         photos: [Photo], folders: [Folder], similarMembers: [SimilarMember], dismissed: [DismissedCleanupItem],
-        inboxId: Folder.ID, readAt: Date
+        tags: [Tag] = [], photoTags: [PhotoTag] = [], inboxId: Folder.ID, readAt: Date
     ) {
+        self.tags = tags
+        self.photoTags = Set(photoTags)
         self.photos = photos
         self.folders = folders
         self.similarMembers = similarMembers
@@ -53,6 +60,19 @@ struct CleanupContents: Sendable, PhotoEditable {
 
     mutating func apply(_ savedEdits: [SavedEdit]) {
         photos.apply(savedEdits)
+        for saved in savedEdits {
+            switch saved {
+            case .tags(let photoId, let choices):
+                for (tagId, isOn) in choices {
+                    let photoTag = PhotoTag(photoId: photoId, tagId: tagId)
+                    if isOn { photoTags.insert(photoTag) } else { photoTags.remove(photoTag) }
+                }
+            case .newTag(let tag):
+                if let index = tags.firstIndex(where: { $0.id == tag.id }) { tags[index] = tag } else { tags.append(tag) }
+            case .removedTag(let tagId): tags.removeAll { $0.id == tagId }
+            case .photo, .trashed, .restored, .memos, .links: break
+            }
+        }
         summarize()
     }
 
@@ -84,7 +104,16 @@ struct CleanupContents: Sendable, PhotoEditable {
             .sorted { ($1.1, $0.0.id.targetId) < ($0.1, $1.0.id.targetId) }
             .map(\.0)
         totalBytes = Set(shown.flatMap(\.removablePhotos)).reduce(0) { $0 + $1.bytes }
+
+        let photoIdsByTag = Dictionary(grouping: photoTags, by: \.tagId).mapValues { Set($0.map(\.photoId)) }
+        temporaryTags = tags
+            .map { TagUse(tag: $0, photoIds: photoIdsByTag[$0.id] ?? []) }
+            .filter { $0.tag.needsCleanup(photoCount: $0.photoIds.count, at: readAt) }
+            .sorted { ($0.photoIds.count, $0.tag.createdAt ?? .distantPast, $0.id) < ($1.photoIds.count, $1.tag.createdAt ?? .distantPast, $1.id) }
     }
+
+    /// 지울 태그를 확인할 때 쓰는 이름. 휴지통에 있는 사진은 이 화면에 없어 모른다.
+    func fileName(of photoId: Photo.ID) -> String? { photos.first { $0.id == photoId }?.fileName }
 
     private func singles(_ kind: CleanupKind, _ photos: [Photo]) -> [CleanupItem] {
         photos.map { CleanupItem(id: .init(kind: kind, targetId: $0.id), photos: [$0], keptPhoto: nil) }

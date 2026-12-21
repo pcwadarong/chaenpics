@@ -86,7 +86,10 @@
     {"id": "tag-exhibition", "kind": "occasion", "name": "전시", "status": "fixed"},
     {"id": "tag-best", "kind": "mood", "name": "베스트컷", "status": "fixed"},
     {"id": "tag-retake", "kind": "mood", "name": "다시 찍기", "status": "fixed"},
-    {"id": "tag-low-sun", "kind": "topic", "name": "노을", "status": "temporary"}
+    {"id": "tag-low-sun", "kind": "topic", "name": "노을", "status": "temporary"},
+    {"id": "tag-wave", "kind": "topic", "name": "파도", "status": "temporary", "created_at": "2026-10-01T03:00:00Z"},
+    {"id": "tag-calm", "kind": "mood", "name": "차분함", "status": "temporary", "created_at": "2026-11-02T03:00:00Z"},
+    {"id": "tag-walk", "kind": "occasion", "name": "산책", "status": "temporary", "created_at": "2026-12-10T03:00:00Z"}
   ],
   "photo_tags": [
     {"photo_id": "photo-03", "tag_id": "tag-kongi"},
@@ -144,6 +147,10 @@
     {"photo_id": "photo-51", "tag_id": "tag-sea"},
     {"photo_id": "photo-51", "tag_id": "tag-sky"},
     {"photo_id": "photo-51", "tag_id": "tag-low-sun"},
+    {"photo_id": "photo-51", "tag_id": "tag-wave"},
+    {"photo_id": "photo-54", "tag_id": "tag-wave"},
+    {"photo_id": "photo-09", "tag_id": "tag-calm"},
+    {"photo_id": "photo-09", "tag_id": "tag-walk"},
     {"photo_id": "photo-52", "tag_id": "tag-street"},
     {"photo_id": "photo-53", "tag_id": "tag-mom"},
     {"photo_id": "photo-53", "tag_id": "tag-sea"},

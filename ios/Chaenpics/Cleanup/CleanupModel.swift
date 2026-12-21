@@ -9,11 +9,17 @@ final class CleanupModel: MoveDestinations {
     private(set) var savingIds: Set<CleanupItem.ID> = []
     /// 저장하지 못한 선택. 다시 추천 안 하려던 것은 true, 되돌리려던 것은 false다. 화면에는 저장된 값만 보여준다.
     private var failedChoices: [CleanupItem.ID: Bool] = [:]
+    /// 남기기를 저장하는 중인 임시 태그.
+    private(set) var keepingTagIds: Set<Tag.ID> = []
+    /// 남기기를 저장하지 못한 임시 태그.
+    private var failedKeepIds: Set<Tag.ID> = []
     private let repository: any PhotoRepository
+    private let editor: PhotoEditor
     private let now: @Sendable () -> Date
 
     init(repository: any PhotoRepository, editor: PhotoEditor, now: @escaping @Sendable () -> Date = { .now }) {
         self.repository = repository
+        self.editor = editor
         self.now = now
         loader = Loader(editor: editor) { try await Self.fetch(from: repository, now: now) }
     }
@@ -27,8 +33,11 @@ final class CleanupModel: MoveDestinations {
         async let members = repository.similarMembers()
         async let dismissed = repository.dismissedCleanupItems()
         async let inboxId = repository.inboxFolderId()
+        async let tags = repository.tags()
+        async let photoTags = repository.photoTags()
         return try await CleanupContents(
-            photos: photos, folders: folders, similarMembers: members, dismissed: dismissed, inboxId: inboxId, readAt: now()
+            photos: photos, folders: folders, similarMembers: members, dismissed: dismissed,
+            tags: tags, photoTags: photoTags, inboxId: inboxId, readAt: now()
         )
     }
 
@@ -63,14 +72,42 @@ final class CleanupModel: MoveDestinations {
             let count = choices.count { $0.value == isDismissed }
             return count == 0 ? nil : "\(name) \(count.countText)개"
         }
-        return texts.isEmpty ? nil : texts.joined(separator: ", ") + "를 저장하지 못했어요"
+        let keepCount = pendingKeepIds.count
+        let all = texts + (keepCount == 0 ? [] : ["태그 남기기 \(keepCount.countText)개"])
+        return all.isEmpty ? nil : all.joined(separator: ", ") + "를 저장하지 못했어요"
     }
 
     func retry() {
         for (id, isDismissed) in pendingChoices { Task { await setDismissed(isDismissed, id) } }
+        let tags = loader.value?.temporaryTags.map(\.tag) ?? []
+        for tag in tags where pendingKeepIds.contains(tag.id) { Task { await keep(tag) } }
     }
 
-    func dismissFailures() { failedChoices = [:] }
+    func dismissFailures() {
+        failedChoices = [:]
+        failedKeepIds = []
+    }
+
+    /// 지울지 물은 임시 태그를 남긴다. 남기면 고정 태그가 되어 다시 묻지 않는다.
+    /// 남기기의 뜻(고정 태그로 바꾼다)은 시안에 없어 소유자가 정한 것이라 여기 한 곳에서만 부른다.
+    func keep(_ tag: Tag) async {
+        guard keepingTagIds.insert(tag.id).inserted else { return }
+        failedKeepIds.remove(tag.id)
+        defer { keepingTagIds.remove(tag.id) }
+        do {
+            editor.record(try await repository.keepTags([tag.id]).map(SavedEdit.newTag))
+        } catch PhotoRepositoryError.tagNotFound {
+            // 그사이에 없어진 태그다. 다시 읽어 목록에서 뺀다.
+            await loader.load()
+        } catch {
+            failedKeepIds.insert(tag.id)
+        }
+    }
+
+    /// 다시 읽어 보니 이미 남았거나 없어진 태그는 빠진다.
+    private var pendingKeepIds: Set<Tag.ID> {
+        failedKeepIds.intersection(loader.value?.temporaryTags.map(\.id) ?? [])
+    }
 
     func reload() { Task { await loader.load() } }
 
