@@ -13,7 +13,10 @@ extension HTTPPhotoRepository {
         _ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> PhotoChange {
         let items = edits.sorted { $0.key < $1.key }.map { EditBody.Item(id: $0.key, set: SetValues(edits: $0.value)) }
-        let reply = try await sender.send(.patch, "/photos", changeId: changeId, photoIds: Set(edits.keys), as: PhotosReply.self) {
+        let reply = try await sender.send(
+            .patch, "/photos", changeId: changeId, photoIds: Set(edits.keys), as: PhotosReply.self,
+            patch: { LibraryPatch(photos: $0.photos) }
+        ) {
             try APIClient.encoder.encode(EditBody(changeId: $0, photos: items, confirmedCount: confirmedCount))
         }
         // 보낸 id를 채워 넣지 않는다. 아무것도 바꾸지 않았으면 서버에 그 기록이 없고, 새 id로 다시 보냈으면
@@ -33,7 +36,9 @@ extension HTTPPhotoRepository {
         _ path: String, _ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TrashChange {
         let sorted = photoIds.sorted()
-        let reply = try await sender.send(.post, path, changeId: changeId, photoIds: photoIds, as: PhotosReply.self) {
+        let reply = try await sender.send(
+            .post, path, changeId: changeId, photoIds: photoIds, as: PhotosReply.self, patch: { LibraryPatch(photos: $0.photos) }
+        ) {
             try APIClient.encoder.encode(TrashBody(changeId: $0, photoIds: sorted, confirmedCount: confirmedCount))
         }
         return TrashChange(
@@ -52,7 +57,11 @@ extension HTTPPhotoRepository {
             confirmedCount: confirmedCount
         )
         let (status, data) = try await sender.sendOnce(
-            .post, "/photos/purge", body: try APIClient.encoder.encode(body), photoIds: Set(deletedAtById.keys)
+            .post, "/photos/purge", body: try APIClient.encoder.encode(body), photoIds: Set(deletedAtById.keys),
+            patch: { status, data in
+                let reply: PurgeReply? = try? APIClient.decode(status: status, data: data)
+                return LibraryPatch(purgedIds: Set(reply?.purgedPhotoIds ?? []))
+            }
         )
         let reply: PurgeReply = try APIClient.decode(status: status, data: data)
         return PurgeResult(
@@ -71,7 +80,12 @@ extension HTTPPhotoRepository {
         guard PendingChangeStore.isValid(id) else { throw PhotoRepositoryError.changeNotFound(id) }
         let answer = try await sender.sendRetrying(
             .post, "/changes/\(id.lowercased())/undo", body: try APIClient.encoder.encode(UndoBody(confirmedCount: confirmedCount)),
-            undoing: id
+            undoing: id,
+            // 태그, 메모, 링크는 아직 이 앱이 쓰지 않는다. 그 되돌리기를 보내게 되면(#14 다음 조각) 여기에 더한다.
+            patch: { status, data in
+                let reply: UndoReply? = try? APIClient.decode(status: status, data: data)
+                return LibraryPatch(photos: reply?.photos ?? [])
+            }
         )
         let reply: UndoReply = try APIClient.decode(status: answer.status, data: answer.data)
         return PhotoChange(
@@ -83,7 +97,11 @@ extension HTTPPhotoRepository {
     /// 처음 보낸 요청이 받은 409는 원래 있던 폴더라 그대로 던진다.
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder {
         let answer = try await sender.sendRetrying(
-            .post, "/folders", body: try APIClient.encoder.encode(FolderBody(name: name, parentId: parentId)), undoing: nil
+            .post, "/folders", body: try APIClient.encoder.encode(FolderBody(name: name, parentId: parentId)), undoing: nil,
+            patch: { status, data in
+                let folder: Folder? = try? APIClient.decode(status: status, data: data)
+                return LibraryPatch(folders: folder.map { [$0] } ?? [])
+            }
         )
         do {
             return try APIClient.decode(status: answer.status, data: answer.data)

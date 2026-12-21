@@ -70,6 +70,8 @@ struct PendingChangeStore: Sendable {
     }
 }
 
+/// 보내기 전에 화면이 본 값이 서버보다 오래되지 않았는지 확인한다(`HTTPLibrarySync.confirmCurrent`). 막히면 디스크에 남기지 않는다.
+///
 /// 이 앱의 쓰기를 하나씩 보낸다. 앞의 답을 받은 뒤에 다음을 보내서 같은 사진의 순서가 지켜지고,
 /// 어느 사진을 바꾸는지 모르는 되돌리기도 앞의 변경과 엇갈리지 않는다. 한 사람이 손으로 누르는 쓰기라 줄이 길어지지 않는다.
 ///
@@ -108,19 +110,25 @@ actor ChangeSender {
     /// `change_id`를 받는 변경. 디스크에 남긴 뒤 보내고, 답을 못 받으면 같은 바이트로 다시 보낸다.
     /// 409 `change_id_reused`면 전체를 다시 받아 무엇이 저장됐는지 맞춘 뒤 새 id로 한 번 더 보낸다.
     /// 그래서 답의 `change_id`가 보낸 id와 다를 수 있다. 받는 쪽은 보낸 id가 아니라 답의 id로 되돌린다.
+    /// `patch`는 답에서 받아 둔 목록에 넣을 값이다. 줄 안에서 넣어야 앞 쓰기의 답이 뒤 쓰기의 답을 덮지 않는다.
     func send<Response: Decodable & Sendable>(
         _ method: APIClient.Method, _ path: String, changeId: PhotoChange.ID, photoIds: Set<Photo.ID>,
-        as _: Response.Type, body: @escaping @Sendable (PhotoChange.ID) throws -> Data
+        as _: Response.Type, patch: @escaping @Sendable (Response) -> LibraryPatch,
+        body: @escaping @Sendable (PhotoChange.ID) throws -> Data
     ) async throws -> Response {
         guard PendingChangeStore.isValid(changeId) else { throw PhotoRepositoryError.invalidRequest }
         return try await inOrder { [library] in
+            try await library.confirmCurrent()
+            let response: Response
             do {
-                return try await self.save(method, path, changeId: changeId.lowercased(), photoIds: photoIds, body: body)
+                response = try await self.save(method, path, changeId: changeId.lowercased(), photoIds: photoIds, body: body)
             } catch PhotoRepositoryError.changeIdReused {
                 // 같은 id로 다른 내용이 먼저 저장됐다. 화면이 그 값을 보게 다시 받은 뒤에 이번 내용을 새 id로 보낸다.
                 try await library.refresh()
-                return try await self.save(method, path, changeId: PhotoChange.newId(), photoIds: photoIds, body: body)
+                response = try await self.save(method, path, changeId: PhotoChange.newId(), photoIds: photoIds, body: body)
             }
+            await library.apply(patch(response))
+            return response
         }
     }
 
@@ -143,25 +151,33 @@ actor ChangeSender {
     /// `undoing`이면 되돌릴 변경의 사진에 남은 변경을 먼저 확인한다. 이번에 켠 뒤 보낸 변경이 아니라 사진을 모르면 모두 확인한다.
     /// 돌려주는 `retried`는 답을 못 받아 다시 보낸 적이 있는지다. 그랬으면 앞의 시도가 저장됐을 수 있다.
     func sendRetrying(
-        _ method: APIClient.Method, _ path: String, body: Data, undoing: PhotoChange.ID?
+        _ method: APIClient.Method, _ path: String, body: Data, undoing: PhotoChange.ID?,
+        patch: @escaping @Sendable (_ status: Int, _ data: Data) -> LibraryPatch
     ) async throws -> (status: Int, data: Data, retried: Bool) {
         // 되돌릴 변경은 답을 받은 것이라 앞에 줄 선 쓰기를 기다리지 않아도 사진을 안다.
         let settling: Set<Photo.ID>?? = undoing.map { photoIdsOfSent[$0.lowercased()] }
-        return try await inOrder { [client] in
+        return try await inOrder { [library, client] in
+            try await library.confirmCurrent()
             if let settling { _ = try await self.settle(touching: settling, before: nil) }
-            return try await self.retrying {
+            let answer = try await self.retrying {
                 try await client.exchange(method, path, body: body, timeout: Self.writeTimeout)
             }
+            await library.apply(patch(answer.status, answer.data))
+            return answer
         }
     }
 
     /// 휴지통 비우기. 변경 id가 없어서 답을 못 받아도 다시 보내지 않는다. 받는 쪽이 휴지통을 다시 읽고 남은 사진만 다시 확인받는다.
     func sendOnce(
-        _ method: APIClient.Method, _ path: String, body: Data, photoIds: Set<Photo.ID>
+        _ method: APIClient.Method, _ path: String, body: Data, photoIds: Set<Photo.ID>,
+        patch: @escaping @Sendable (_ status: Int, _ data: Data) -> LibraryPatch
     ) async throws -> (status: Int, data: Data) {
         try await inOrder { [library, client] in
+            try await library.confirmCurrent()
             _ = try await self.settle(touching: photoIds, before: nil)
-            return try await library.whileWriting { try await client.exchange(method, path, body: body) }
+            let answer = try await library.whileWriting { try await client.exchange(method, path, body: body) }
+            await library.apply(patch(answer.status, answer.data))
+            return answer
         }
     }
 

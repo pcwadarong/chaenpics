@@ -157,14 +157,15 @@ func makeClient(host: String) -> APIClient {
 }
 
 /// 답을 기다리는 변경도 호스트마다 다른 폴더에 남긴다. 다시 보내기 전에 쉬지 않는다.
+/// 목록은 `cache`를 줄 때만 디스크에 둔다. 주지 않으면 앞의 테스트가 남긴 캐시를 읽지 않는다.
 func makeRepository(
-    host: String, maxAge: Duration = .seconds(30), files: PhotoFileCache? = nil, pending: PendingChangeStore? = nil,
-    retryDelays: [Duration] = [.zero, .zero]
+    host: String, maxAge: Duration = .seconds(30), files: PhotoFileCache? = nil, cache: LibraryCache? = nil,
+    pending: PendingChangeStore? = nil, retryDelays: [Duration] = [.zero, .zero]
 ) -> HTTPPhotoRepository {
     let client = makeClient(host: host)
     let directory = URL.temporaryDirectory.appending(path: "PhotoFileCacheTests-\(host)")
     return HTTPPhotoRepository(
-        client: client, maxAge: maxAge, files: files ?? PhotoFileCache(directory: directory),
+        client: client, maxAge: maxAge, files: files ?? PhotoFileCache(directory: directory), cache: cache,
         pending: pending ?? pendingStore(host: host), retryDelays: retryDelays
     )
 }
