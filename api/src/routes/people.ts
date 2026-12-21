@@ -219,8 +219,11 @@ export const people = new Hono<AppEnv>()
     const { kind, target_ids, hidden } = await parseBody(c.req.raw, hideBody);
     const changeId = crypto.randomUUID();
     const targets = JSON.stringify(target_ids);
+    // 숨길 때만 이름 없는 얼굴이어야 한다. 숨긴 뒤에 이름을 붙인 얼굴도 다시 보이게 할 수 있어야 숨긴 기록이 남지 않는다.
     const valid =
-      kind === "hidden_person" ? `SELECT id FROM tags WHERE kind IN ${PERSON_KINDS}` : "SELECT id FROM faces WHERE tag_id IS NULL";
+      kind === "hidden_person"
+        ? `SELECT id FROM tags WHERE kind IN ${PERSON_KINDS}`
+        : `SELECT id FROM faces${hidden ? " WHERE tag_id IS NULL" : ""}`;
     const wrong = `SELECT value AS id FROM json_each(?3) WHERE value NOT IN (${valid})`;
     const value = (current: string) => `json(iif(${current}, json_object('dismissed_at', ?5), 'null'))`;
     const [found] = await db.batch<{ id: string }>([

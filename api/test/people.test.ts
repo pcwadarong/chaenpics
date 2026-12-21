@@ -428,6 +428,20 @@ describe("숨기기", () => {
     });
     expect(await hidden()).toEqual([]);
   });
+
+  it("숨긴 얼굴에 그 뒤 이름을 붙였어도, 다시 보이게 하면 숨긴 기록이 없어져야 한다", async () => {
+    await setHidden("hidden_face", FACES_A);
+    const { body } = await name(FACES_A, { name: "이나무" }, 4);
+
+    expect((await setHidden("hidden_face", FACES_A, false)).status).toBe(200);
+    expect(await hidden()).toEqual([]);
+    expect((await undo(body.change_id, 4)).status).toBe(200);
+    expect(Object.values(await faceTags(FACES_A))).toEqual([null, null, null, null]);
+    expect(await hidden()).toEqual([]);
+    // 숨기기는 여전히 이름 없는 얼굴만 받는다.
+    expect((await setHidden("hidden_face", ["face-mom-1"], false)).status).toBe(200);
+    expect((await setHidden("hidden_face", ["face-none"], false)).status).toBe(409);
+  });
 });
 
 describe("휴지통 비우기 뒤", () => {
