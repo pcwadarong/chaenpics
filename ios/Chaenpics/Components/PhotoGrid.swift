@@ -32,20 +32,6 @@ struct PhotoGridSection: Identifiable, Hashable {
     let id: String
     var header: Header?
     let cells: [PhotoGridCell]
-
-    /// 한 번에 만드는 덩어리. 사진이 많은 날짜와 머리글 없이 이어지는 목록을 화면 하나쯤의 높이로 나눈다.
-    /// 머리글은 첫 덩어리에만 둔다.
-    var blocks: [PhotoGridSection] {
-        let size = PhotoGrid.blockRowCount * PhotoGrid.columnCount
-        guard cells.count > size else { return [self] }
-        return stride(from: 0, to: cells.count, by: size).map { start in
-            PhotoGridSection(
-                id: start == 0 ? id : "\(id)+\(start)",
-                header: start == 0 ? header : nil,
-                cells: Array(cells[start..<min(start + size, cells.count)])
-            )
-        }
-    }
 }
 
 /// 세 칸짜리 사진 그리드.
@@ -65,43 +51,34 @@ struct PhotoGrid: View {
 
     @State private var visibleSections = VisibleSections()
 
+    private static let columns = Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.photoGrid), count: columnCount)
+
     var body: some View {
         let numbers = selection.wrappedValue?.selected(in: sections.flatMap(\.cells)).numbers
-        let blocks = sections.flatMap(\.blocks)
 
         // 머리글을 LazyVGrid의 Section에 넣으면, 거르거나 펼쳐서 칸 수가 바뀔 때 화면 전체가 위아래로 밀린 채 멈춘다.
         ScrollViewReader { scroll in
             LazyVStack(spacing: Theme.Spacing.photoGrid) {
-                ForEach(blocks) { block in
-                    // 덩어리 하나를 뷰 하나로 묶는다. 머리글과 칸을 따로 두면 scrollTo가 자리를 세느라 모든 날짜를 만들어 본다.
+                ForEach(sections) { section in
+                    // 날짜 하나를 뷰 하나로 묶는다. 머리글과 칸을 따로 두면 scrollTo가 자리를 세느라 모든 날짜를 만들어 본다.
                     VStack(spacing: Theme.Spacing.photoGrid) {
-                        if let header = block.header { headerRow(header) }
-                        // 여기에 LazyVGrid를 쓰면, 내렸다가 돌아올 때 위쪽 줄을 만들지 않아 빈 채로 남을 때가 있다.
-                        PhotoRows {
-                            ForEach(block.cells) { cell in
-                                PhotoCellView(
-                                    cell: cell, repository: repository, actions: actions,
-                                    selecting: numbers.map { numbers in
-                                        .init(number: numbers[cell.id]) { selection.wrappedValue?.toggle(cell) }
-                                    }
-                                )
-                            }
-                        }
+                        if let header = section.header { headerRow(header) }
+                        cells(of: section, numbers: numbers)
                     }
                     .onGeometryChange(for: CGRect.self) {
                         $0.frame(in: .named(Self.coordinateSpace))
                     } action: {
-                        visibleSections.frames[block.id] = $0
+                        visibleSections.frames[section.id] = $0
                     }
-                    .onAppear { visibleSections.appeared(block.id) }
-                    .onDisappear { visibleSections.disappeared(block.id) }
+                    .onAppear { visibleSections.appeared(section.id) }
+                    .onDisappear { visibleSections.disappeared(section.id) }
                 }
             }
             .coordinateSpace(.named(Self.coordinateSpace))
             .background {
                 DragSelectArea(isEnabled: numbers != nil) { start, current in
-                    guard let first = visibleSections.cell(at: start, in: blocks),
-                          let last = visibleSections.cell(at: current, in: blocks)
+                    guard let first = visibleSections.cell(at: start, in: sections),
+                          let last = visibleSections.cell(at: current, in: sections)
                     else { return }
                     selection.wrappedValue?.drag(from: first.id, to: last.id, in: sections.flatMap(\.cells))
                 } ended: {
@@ -116,9 +93,9 @@ struct PhotoGrid: View {
             } action: {
                 visibleSections.viewport = $0
             }
-            .onChange(of: Arrangement(blocks: blocks, editCount: editCount)) { before, after in
+            .onChange(of: Arrangement(sections: sections, editCount: editCount)) { before, after in
                 guard before.editCount != after.editCount,
-                      let place = visibleSections.place(from: before.blocks, to: after.blocks)
+                      let place = visibleSections.place(from: before.sections, to: after.sections)
                 else { return }
                 scroll.scrollTo(place.id, anchor: place.anchor)
             }
@@ -126,12 +103,12 @@ struct PhotoGrid: View {
     }
 
     private struct Arrangement: Equatable {
-        let blocks: [PhotoGridSection]
+        let sections: [PhotoGridSection]
         let editCount: Int
 
         /// 줄의 자리를 정하는 값만 본다. 사진까지 비교하면 장 수만큼 오래 걸린다.
         static func == (left: Arrangement, right: Arrangement) -> Bool {
-            left.editCount == right.editCount && left.blocks.elementsEqual(right.blocks) {
+            left.editCount == right.editCount && left.sections.elementsEqual(right.sections) {
                 $0.id == $1.id && $0.header == $1.header && $0.cells.count == $1.cells.count
             }
         }
@@ -139,14 +116,34 @@ struct PhotoGrid: View {
 
     private nonisolated static let coordinateSpace = "photoGrid"
     nonisolated static let columnCount = 3
-    /// 8줄은 약 1,000pt로 화면 하나보다 조금 높다.
-    nonisolated static let blockRowCount = 8
+    /// 이보다 많은 사진이 든 날짜는 화면에 들어오는 줄만 만든다. 30줄은 화면 네 개쯤이다.
+    static let eagerCellLimit = 90
     /// 시안의 칸. 390pt 폭을 간격 2pt로 셋으로 나눈 너비에 높이 122pt다.
     fileprivate nonisolated static let cellAspectRatio: CGFloat = (390 - 2 * 2) / 3 / 122
 
     nonisolated static func cellHeight(gridWidth: CGFloat) -> CGFloat {
         let gaps = CGFloat(columnCount - 1) * Theme.Spacing.photoGrid
         return (gridWidth - gaps) / CGFloat(columnCount) / cellAspectRatio
+    }
+
+    /// 날짜가 만들어질 때 그 안의 칸도 모두 만든다. 칸을 LazyVGrid로 나중에 만들면, 내렸다가 돌아올 때 위쪽 줄을 만들지 않아
+    /// 빈 채로 남을 때가 있다. 날짜를 여러 뷰로 나눠 칸 수를 줄이면 접근성 요소를 읽는 중에 사진이 바뀔 때 화면이 멈춰서,
+    /// 사진이 아주 많은 날짜만 예전처럼 LazyVGrid로 그린다.
+    @ViewBuilder
+    private func cells(of section: PhotoGridSection, numbers: [PhotoGridCell.ID: Int]?) -> some View {
+        let content = ForEach(section.cells) { cell in
+            PhotoCellView(
+                cell: cell, repository: repository, actions: actions,
+                selecting: numbers.map { numbers in
+                    .init(number: numbers[cell.id]) { selection.wrappedValue?.toggle(cell) }
+                }
+            )
+        }
+        if section.cells.count <= Self.eagerCellLimit {
+            PhotoRows { content }
+        } else {
+            LazyVGrid(columns: Self.columns, spacing: Theme.Spacing.photoGrid) { content }
+        }
     }
 
     private func headerRow(_ header: PhotoGridSection.Header) -> some View {
