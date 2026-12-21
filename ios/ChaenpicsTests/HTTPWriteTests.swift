@@ -263,18 +263,44 @@ struct HTTPWriteTests {
         let host = FakeServer.start(server.handle)
         let repository = makeRepository(host: host)
         await #expect(throws: (any Error).self) {
-            try await repository.editPhotos(
-                ["photo-02": PhotoEdits(placeDetail: .set("태평로1가 · 서울"), placeName: .set("태평로1가"))],
-                confirmedCount: nil, changeId: PhotoChange.newId()
-            )
+            try await PlaceFillWrite.$isOn.withValue(true) {
+                try await repository.editPhotos(
+                    ["photo-02": PhotoEdits(placeDetail: .set("태평로1가 · 서울"), placeName: .set("태평로1가"))],
+                    confirmedCount: nil, changeId: PhotoChange.newId()
+                )
+            }
         }
         #expect(pendingFiles(host).count == 1)
+        // 사용자가 고른 변경이 아니라 "보내지 못한 변경" 목록에 보이지 않는다.
+        #expect(await repository.state().unsent.isEmpty)
 
         _ = try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: PhotoChange.newId())
 
         let saved = try #require(server.photos.first { $0.id == "photo-02" })
         #expect(saved.favorite && saved.placeDetail == nil)
         #expect(pendingFiles(host).isEmpty)
+    }
+
+    /// 사용자가 장소 이름을 고친 변경은 채우기와 본문 모양이 같아도 밀려나지 않는다. 채우기 표시가 없으면 사용자 변경으로 본다.
+    @Test func undeliveredUserPlaceEditStillBlocks() async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in write <= 3 ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        await #expect(throws: (any Error).self) {
+            try await repository.editPhotos(
+                ["photo-02": PhotoEdits(placeDetail: .set("태평로1가 · 서울"))], confirmedCount: nil, changeId: PhotoChange.newId()
+            )
+        }
+
+        await #expect(throws: PhotoRepositoryError.pendingChangeNotSent(["photo-02"])) {
+            try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+        #expect(pendingFiles(host).count == 1)
+
+        try await repository.resendUnsentPlaceFills()
+        #expect(server.writeLog.count == 3)
+        #expect(pendingFiles(host).count == 1)
     }
 
     /// 채우기를 다시 시작할 때 남은 채우기 변경을 정리한다. photo-02는 서버에서 이름이 비어 있어 같은 id와 바이트로 다시 보내고,
@@ -287,9 +313,11 @@ struct HTTPWriteTests {
         let repository = makeRepository(host: host)
         let before = try #require(server.photos.first { $0.id == photoId })
         await #expect(throws: (any Error).self) {
-            try await repository.editPhotos(
-                [photoId: PhotoEdits(placeDetail: .set("한림읍 · 제주"))], confirmedCount: nil, changeId: PhotoChange.newId()
-            )
+            try await PlaceFillWrite.$isOn.withValue(true) {
+                try await repository.editPhotos(
+                    [photoId: PhotoEdits(placeDetail: .set("한림읍 · 제주"))], confirmedCount: nil, changeId: PhotoChange.newId()
+                )
+            }
         }
 
         try await repository.resendUnsentPlaceFills()

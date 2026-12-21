@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 /// 위치가 있는데 장소 이름이 비어 있는 사진에 좌표로 이름을 찾아 채운다(`docs/PLAN.md` "장소 이름과 지도").
 ///
@@ -37,6 +38,9 @@ actor PlaceFiller {
         var batchSize = 20
         /// 한 사진을 연달아 거절당하면 이번에는 그 사진을 건너뛴다. 그 자리만 계속 거절되면 뒤의 사진이 영영 이름을 얻지 못한다.
         var maxRefusalsPerPhoto = 5
+        /// 네트워크가 아닌 이유로 연달아 이만큼 묻지 못하면 이번 실행을 끝낸다. 애플이 거절을 다른 코드로 줄 때
+        /// 남은 사진 전부를 2초 간격으로 묻지 않게 한다.
+        var maxFailuresInRow = 5
     }
 
     private let repository: any PhotoRepository
@@ -90,6 +94,7 @@ actor PlaceFiller {
         var found: [Photo.ID: Found] = [:]
         var pause = pacing.firstPause
         var refusals = 0
+        var failures = 0
         var index = 0
         // 네트워크가 없거나 멈추라고 했으면 찾은 것을 쓰지 않고 버린다. 다음에 다시 찾는다.
         // 쓰다가 답을 못 받으면 그 변경이 기기에 남아, 사용자가 그 사진을 고칠 때 먼저 확인하라고 막기 때문이다.
@@ -119,6 +124,8 @@ actor PlaceFiller {
                 } catch is PlaceLookupFailed {
                     // 이번에는 건너뛰고 다음에 부를 때 다시 묻는다. 주소가 없는 것과 달라 기억하지 않는다.
                     refusals = 0
+                    failures += 1
+                    if failures >= pacing.maxFailuresInRow { return await save(found) ? .finished : .offline }
                     index += 1
                     guard (try? await sleep(pacing.requestGap)) != nil else { return .finished }
                     continue
@@ -127,6 +134,7 @@ actor PlaceFiller {
                 }
                 pause = pacing.firstPause
                 refusals = 0
+                failures = 0
                 answers[spot] = names
             }
             if let names {
@@ -162,7 +170,10 @@ actor PlaceFiller {
             guard edits != PhotoEdits() else { continue }
             guard isOnline(), !Task.isCancelled else { return false }
             do {
-                _ = try await repository.editPhotos([photoId: edits], confirmedCount: nil)
+                // 채우기라는 표시를 대기 파일에 남겨, 답을 못 받고 남아도 사용자의 다음 수정을 막지 않게 한다.
+                _ = try await PlaceFillWrite.$isOn.withValue(true) {
+                    try await repository.editPhotos([photoId: edits], confirmedCount: nil)
+                }
             } catch is PhotoRepositoryError {
                 // 지우는 중이거나, 없어졌거나, 사용자의 변경이 먼저 남아 있는 사진이다. 이 사진만 건너뛴다.
                 continue
@@ -175,8 +186,9 @@ actor PlaceFiller {
 }
 
 /// 주소가 없다고 답한 사진과 그 자리. 앱을 다시 열어도 다시 묻지 않게 기기에 남긴다.
-/// 위치를 바꾸면 자리가 달라져 다시 묻는다. 좌표는 개인 정보라 자리 키의 해시만 남긴다.
-/// 해시도 약 100m 칸이라 모든 칸을 대어 보면 되짚을 수 있다. 기기 밖으로 보내지 않는 값이라 이 정도로 둔다.
+/// 위치를 바꾸면 자리가 달라져 다시 묻는다.
+/// 좌표는 개인 정보라 자리 키를 이 기기만 아는 키로 HMAC한 값만 남긴다. 키 없이 해시만 두면 약 100m 칸을
+/// 모두 대어 보아 되짚을 수 있다. 키는 Keychain에 이 기기 전용으로 두어 백업에 따라가지 않는다.
 struct PlaceLookupMisses: Sendable {
     /// 소수 셋째 자리(약 100m)로 맞춘 자리. 같은 자리에서 찍은 사진은 한 번만 묻는다.
     /// 읍·면·동의 경계 근처에서는 100m 안에서도 이름이 바뀔 수 있지만, 그 차이보다 묻는 수를 줄이는 쪽이 낫다.
@@ -186,32 +198,37 @@ struct PlaceLookupMisses: Sendable {
         init(_ coordinate: Coordinate) {
             key = String(format: "%.3f,%.3f", coordinate.lat, coordinate.lng)
         }
-
-        var digest: String {
-            SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
-        }
     }
 
     /// nil이면 앱의 기본 설정 저장소다. `UserDefaults`는 `Sendable`이 아니라 이름만 들고 쓸 때 연다.
     private let suiteName: String?
     private let key: String
+    private let secret: SymmetricKey
 
-    static let standard = PlaceLookupMisses(suiteName: nil, key: "placeLookupMisses")
+    /// 앞의 버전이 남긴 기록의 이름. 평문 좌표나 키 없는 해시라 열 때 지운다.
+    static let legacyKeys = ["placeLookupMisses"]
 
-    init(suiteName: String?, key: String) {
+    static let standard: PlaceLookupMisses = {
+        let misses = PlaceLookupMisses(suiteName: nil, key: "placeLookupMisses.v2", secret: DeviceSecret.load())
+        misses.removeLegacy()
+        return misses
+    }()
+
+    init(suiteName: String?, key: String, secret: SymmetricKey = SymmetricKey(size: .bits256)) {
         self.suiteName = suiteName
         self.key = key
+        self.secret = secret
     }
 
     private var defaults: UserDefaults { suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard }
 
     func contains(_ photoId: Photo.ID, at location: Coordinate) -> Bool {
-        saved[photoId] == Spot(location).digest
+        saved[photoId] == digest(of: Spot(location))
     }
 
     func insert(_ photoId: Photo.ID, at location: Coordinate) {
         var all = saved
-        all[photoId] = Spot(location).digest
+        all[photoId] = digest(of: Spot(location))
         defaults.set(all, forKey: key)
     }
 
@@ -222,10 +239,51 @@ struct PlaceLookupMisses: Sendable {
         if kept.count != all.count { defaults.set(kept, forKey: key) }
     }
 
+    func removeLegacy() {
+        Self.legacyKeys.filter { $0 != key }.forEach(defaults.removeObject(forKey:))
+    }
+
     /// 기록된 사진 id. 테스트가 정리를 확인할 때 본다.
     var photoIds: Set<Photo.ID> { Set(saved.keys) }
 
+    func digest(of spot: Spot) -> String {
+        HMAC<SHA256>.authenticationCode(for: Data(spot.key.utf8), using: secret).prefix(16)
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
     private var saved: [Photo.ID: String] {
         defaults.dictionary(forKey: key) as? [Photo.ID: String] ?? [:]
+    }
+}
+
+/// `PlaceLookupMisses`의 키. 설치마다 무작위로 만들어 Keychain에 이 기기 전용으로 둔다.
+/// 읽지도 만들지도 못하면 이번 실행에만 쓰는 키를 준다. 그러면 기록이 다음 실행에 맞지 않아 그 자리를 한 번 더 묻는다.
+enum DeviceSecret {
+    private static let service = "com.pcwadarong.chaenpics.placeLookupMisses"
+    private static let account = "hmac-key"
+
+    static func load() -> SymmetricKey {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+        ]
+        var item: CFTypeRef?
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data, data.count == 32 {
+            return SymmetricKey(data: data)
+        }
+        let key = SymmetricKey(size: .bits256)
+        let data = key.withUnsafeBytes { Data($0) }
+        let attributes: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        SecItemDelete(query.filter { $0.key != kSecReturnData as String } as CFDictionary)
+        SecItemAdd(attributes as CFDictionary, nil)
+        return key
     }
 }

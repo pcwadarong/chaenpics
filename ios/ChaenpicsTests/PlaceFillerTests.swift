@@ -82,11 +82,12 @@ struct PlaceFillerTests {
         repository = MockPhotoRepository(library: library)
     }
 
-    private func filler(_ lookup: FakeLookup, batchSize: Int = 20, maxRefusals: Int = 5) -> PlaceFiller {
+    private func filler(_ lookup: FakeLookup, batchSize: Int = 20, maxRefusals: Int = 5, maxFailures: Int = 5) -> PlaceFiller {
         let online = online, sleeps = sleeps
         return PlaceFiller(
             repository: repository, lookup: lookup, misses: misses, isOnline: { online.isOn },
-            pacing: PlaceFiller.Pacing(batchSize: batchSize, maxRefusalsPerPhoto: maxRefusals), sleep: { await sleeps.add($0) }
+            pacing: PlaceFiller.Pacing(batchSize: batchSize, maxRefusalsPerPhoto: maxRefusals, maxFailuresInRow: maxFailures),
+            sleep: { await sleeps.add($0) }
         )
     }
 
@@ -232,5 +233,32 @@ struct PlaceFillerTests {
         let filler = filler(FakeLookup([Self.cityHall: [.address(nil)], Self.yeouido: [.address(Self.yeouidoAddress)]]))
         #expect(await filler.run() == .finished)
         #expect(misses.photoIds == ["photo-02"])
+    }
+
+    @Test("네트워크가 아닌 이유로 연달아 묻지 못할 때, 상한에 닿으면 남은 사진을 묻지 않고 이번 실행을 끝내야 한다")
+    func stopsAfterFailuresInRow() async throws {
+        let lookup = FakeLookup([Self.cityHall: [.failed], Self.yeouido: [.failed]])
+        #expect(await filler(lookup, maxFailures: 2).run() == .finished)
+        // photo-09는 photo-03과 같은 자리라 상한이 없으면 한 번 더 묻는다.
+        #expect(await lookup.asked == [Self.cityHall, Self.yeouido])
+    }
+
+    @Test("주소 없음 기록을 남길 때, 좌표 대신 이 기기의 키로 만든 값만 남고 옛 기록은 지워져야 한다")
+    func missesKeepOnlyKeyedDigest() throws {
+        let suite = "PlaceLookupMissesTests-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.set(["photo-02": "37.566,126.978"], forKey: "placeLookupMisses")
+        let spot = PlaceLookupMisses.Spot(Coordinate(lat: 37.5663, lng: 126.9779))
+        let mine = PlaceLookupMisses(suiteName: suite, key: "placeLookupMisses.v2")
+        let other = PlaceLookupMisses(suiteName: suite, key: "other")
+        #expect(mine.digest(of: spot) != other.digest(of: spot))
+
+        mine.removeLegacy()
+        mine.insert("photo-02", at: Coordinate(lat: 37.5663, lng: 126.9779))
+        #expect(defaults.object(forKey: "placeLookupMisses") == nil)
+        let stored = try #require(defaults.dictionary(forKey: "placeLookupMisses.v2") as? [String: String])
+        #expect(stored == ["photo-02": mine.digest(of: spot)])
+        #expect(!(stored["photo-02"] ?? "").contains("37"))
+        #expect(mine.contains("photo-02", at: Coordinate(lat: 37.5663, lng: 126.9779)))
     }
 }

@@ -12,6 +12,15 @@ struct PendingChange: Codable, Equatable, Sendable {
     let photoIds: Set<Photo.ID>
     /// 같은 사진의 변경이 여럿 남았으면 먼저 남긴 것부터 보낸다.
     let savedAt: Date
+    /// 장소 이름 채우기가 보낸 변경. 사용자가 고른 것이 아니라 사용자의 다음 수정에 밀려나도 된다.
+    /// 이 칸이 생기기 전의 파일은 nil로 읽혀 사용자 변경으로 본다. 모르면 막는 쪽이 사용자 수정을 잃지 않는다.
+    var isPlaceFill: Bool?
+}
+
+/// 지금 보내는 쓰기가 장소 이름 채우기인지. 채우기가 `editPhotos`를 이 안에서 부르면 `ChangeSender`가 대기 파일에 표시한다.
+/// 저장소 프로토콜에 인자를 더하지 않으려고 task-local로 둔다.
+enum PlaceFillWrite {
+    @TaskLocal static var isOn = false
 }
 
 /// 남겨 둔 변경 파일을 읽지 못했다. 어느 사진의 변경인지 모르므로 파일을 그대로 두고 어떤 변경도 보내지 않는다.
@@ -196,15 +205,20 @@ actor ChangeSender {
         body: @escaping @Sendable (PhotoChange.ID) throws -> Data
     ) async throws -> Response {
         guard PendingChangeStore.isValid(changeId) else { throw PhotoRepositoryError.invalidRequest }
+        let isPlaceFill = PlaceFillWrite.isOn
         return try await inOrder { [library] in
             try await library.confirmCurrent()
             let response: Response
             do {
-                response = try await self.save(method, path, changeId: changeId.lowercased(), photoIds: photoIds, body: body)
+                response = try await self.save(
+                    method, path, changeId: changeId.lowercased(), photoIds: photoIds, isPlaceFill: isPlaceFill, body: body
+                )
             } catch PhotoRepositoryError.changeIdReused {
                 // 같은 id로 다른 내용이 먼저 저장됐다. 화면이 그 값을 보게 다시 받은 뒤에 이번 내용을 새 id로 보낸다.
                 try await library.refresh()
-                response = try await self.save(method, path, changeId: PhotoChange.newId(), photoIds: photoIds, body: body)
+                response = try await self.save(
+                    method, path, changeId: PhotoChange.newId(), photoIds: photoIds, isPlaceFill: isPlaceFill, body: body
+                )
             }
             await library.apply(patch(response))
             return response
@@ -212,11 +226,14 @@ actor ChangeSender {
     }
 
     private func save<Response: Decodable & Sendable>(
-        _ method: APIClient.Method, _ path: String, changeId: PhotoChange.ID, photoIds: Set<Photo.ID>,
+        _ method: APIClient.Method, _ path: String, changeId: PhotoChange.ID, photoIds: Set<Photo.ID>, isPlaceFill: Bool,
         body: @Sendable (PhotoChange.ID) throws -> Data
     ) async throws -> Response {
         func pending(_ id: PhotoChange.ID) throws -> PendingChange {
-            PendingChange(changeId: id, method: method, path: path, body: try body(id), photoIds: photoIds, savedAt: .now)
+            PendingChange(
+                changeId: id, method: method, path: path, body: try body(id), photoIds: photoIds, savedAt: .now,
+                isPlaceFill: isPlaceFill ? true : nil
+            )
         }
         var change = try pending(changeId)
         if let replaced = try await settle(touching: photoIds, before: change) { change = try pending(replaced) }
@@ -279,8 +296,9 @@ actor ChangeSender {
 
     /// 사용자에게 보일 보내지 못한 변경. 지금 보내는 중인 것은 아직 실패하지 않아 뺀다. 남긴 순서대로다.
     /// 읽지 못한 파일이 있으면 `PendingChangesUnreadable`을 던진다. 그 파일을 치우기 전에는 어떤 변경도 보내지 않는다.
+    /// 장소 이름 채우기가 남긴 것은 사용자가 고른 변경이 아니라 보이지 않는다. 다음 채우기가 정리한다(`resendUnsentPlaceFills`).
     func unsent() throws -> [PendingChange] {
-        try store.all().filter { $0.changeId != delivering }
+        try store.all().filter { $0.changeId != delivering && !$0.yieldsToUser }
     }
 
     /// 보내지 못한 변경 가운데 서버의 지금 값이 이미 그 변경을 한 뒤인 것의 파일을 지운다. 목록을 보여주기 전에 부른다.
@@ -309,7 +327,8 @@ actor ChangeSender {
         let all = try store.all()
         guard let index = all.firstIndex(where: { $0.changeId == changeId }) else { return }
         let change = all[index]
-        let earlier = all[..<index].flatMap { $0.photoIds.intersection(change.photoIds) }
+        // 채우기가 남긴 것은 사용자의 변경에 밀려나므로 앞에 있어도 기다리지 않는다. 다시 보낼 때 빈 칸만 채워 이번 값을 덮지 않는다.
+        let earlier = all[..<index].filter { !$0.yieldsToUser }.flatMap { $0.photoIds.intersection(change.photoIds) }
         if !earlier.isEmpty { throw PhotoRepositoryError.pendingChangeNotSent(Set(earlier).sorted()) }
         delivering = change.changeId
         defer { delivering = nil }
@@ -383,7 +402,7 @@ actor ChangeSender {
         for earlier in rest {
             guard earlier.isApplied(in: current) else {
                 // 장소 이름 채우기가 남긴 것은 사용자가 고른 변경이 아니라 밀려나도 된다. 다음 채우기가 다시 찾는다.
-                if earlier.isPlaceFill {
+                if earlier.yieldsToUser {
                     try? store.remove(earlier.changeId)
                 } else {
                     blocked.formUnion(earlier.photoIds)
@@ -409,7 +428,7 @@ actor ChangeSender {
     }
 
     private func resendPlaceFills() async throws {
-        let fills = try store.all().filter(\.isPlaceFill)
+        let fills = try store.all().filter(\.yieldsToUser)
         guard !fills.isEmpty else { return }
         let current = try await library.reload()
         let photos = Dictionary((current.photos + current.trashed.map(\.photo)).map { ($0.id, $0) }) { first, _ in first }
@@ -487,7 +506,7 @@ extension PendingChange {
         json["change_id"] = newId
         return PendingChange(
             changeId: newId, method: method, path: path, body: try JSONSerialization.data(withJSONObject: json),
-            photoIds: photoIds, savedAt: savedAt
+            photoIds: photoIds, savedAt: savedAt, isPlaceFill: isPlaceFill
         )
     }
 
@@ -603,10 +622,10 @@ extension PendingChange {
         }
     }
 
-    /// 장소 이름 채우기가 보내는 모양. 빈 장소 이름 칸에 찾은 이름을 쓰기만 하고 지우지는 않는 수정이다.
-    /// 사람이 장소 이름을 고치는 화면이 생기면 같은 모양이 되므로, 그때는 채우기라는 표시를 따로 남겨야 한다.
-    var isPlaceFill: Bool {
-        guard method == .patch, path == "/photos",
+    /// 사용자의 수정에 밀려나도 되는 변경. 채우기 표시가 있고, 본문도 빈 장소 이름 칸에 찾은 이름을 쓰기만 하는 모양이다.
+    /// 표시만 믿지 않고 모양도 보는 것은, 채우기가 사용자의 변경 id를 넘겨받아 다른 칸을 실은 파일을 지우지 않으려는 것이다.
+    var yieldsToUser: Bool {
+        guard isPlaceFill == true, method == .patch, path == "/photos",
               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let items = json["photos"] as? [[String: Any]], !items.isEmpty else { return false }
         return items.allSatisfy { item in
