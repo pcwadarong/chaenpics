@@ -630,3 +630,136 @@ p.meta {
   font-weight: 700;
   font-size: 24px;
 }
+
+.screen-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* 내보내기 시트. 앱의 시트처럼 화면 양옆과 아래에 여백 없이 붙고 위에만 테두리가 있다(DESIGN.md "시트"). */
+.export-sheet {
+  inset: auto 0 0 0;
+  width: 100%;
+  max-width: none;
+  max-height: 80vh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-top: var(--outline);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.export-sheet::backdrop {
+  background: rgb(26 26 26 / 0.4);
+}
+
+.export-body {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 16px var(--page-inset) 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.export-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.export-title {
+  margin: 0;
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.export-close {
+  min-width: var(--hit);
+  padding: 0;
+  font-size: 20px;
+}
+
+.export-notes {
+  margin: 0;
+  padding: 0 0 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 빨강은 삭제에만 쓴다(DESIGN.md). 알릴 것은 잉크색 굵은 글로 눈에 띄게 한다. */
+.export-warning,
+.export-problem {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+p.export-problem {
+  margin: 0;
+}
+
+/* 브라우저 기본 색(크롬은 초록) 대신 잉크로 칠한다. */
+.export-progress {
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  background: var(--line);
+  color: var(--ink);
+}
+
+.export-progress::-webkit-progress-bar {
+  background: var(--line);
+}
+
+.export-progress::-webkit-progress-value {
+  background: var(--ink);
+}
+
+.export-progress::-moz-progress-bar {
+  background: var(--ink);
+}
+
+.export-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: var(--outline);
+  background: var(--white);
+}
+
+.export-waiting p {
+  margin: 0;
+}
+
+.export-excluded {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+/* 예상 용량과 만들기 버튼은 아래 막대에 붙인다(DESIGN.md "내보내기"). */
+.export-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0 16px;
+  background: var(--paper);
+}
+
+.export-cta {
+  min-height: 52px;
+  padding: 0 24px;
+  background: var(--ink);
+  color: var(--white);
+  font-weight: 700;
+}

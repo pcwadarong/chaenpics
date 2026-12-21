@@ -11,10 +11,14 @@ export type Folder = {
   updated_at: string;
 };
 
-/** `GET /photos`의 항목에서 화면이 쓰는 값. 목록에는 `exif_json`이 없다. */
+/** `GET /photos`의 항목에서 화면과 내보내기가 쓰는 값. 목록에는 `exif_json`이 없다. */
 export type Photo = {
   id: string;
   folder_id: string;
+  /** 원본의 SHA-256(소문자 16진수). 내보낼 때 받은 원본과 맞춰 본다. */
+  sha256: string;
+  /** 원본의 저장 키. 확장자는 올릴 때 정한 것이라 내보내는 파일의 확장자로 쓴다. */
+  r2_key: string;
   mime: string;
   bytes: number;
   width: number;
@@ -29,8 +33,13 @@ export type Photo = {
   taken_at_override: string | null;
   /** 찍은 곳의 UTC 기준 시차(분). */
   tz_offset: number;
+  lat: number | null;
+  lng: number | null;
+  location_override: { lat: number; lng: number } | null;
   place_name: string | null;
+  source: "photo_library" | "film_scan";
   file_name: string;
+  imported_at: string;
 };
 
 export type Tag = {

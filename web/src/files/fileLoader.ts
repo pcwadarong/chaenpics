@@ -120,8 +120,8 @@ export function createFileLoader({
 
 export type FileLoader = ReturnType<typeof createFileLoader>;
 
-/** api/README.md "파일 내려받기"의 표. 서버가 답한 404는 JSON, R2가 답한 것은 XML이다. */
-function problemOf(response: Response): FileProblem {
+/** api/README.md "파일 내려받기"의 표. 서버가 답한 404는 JSON, R2가 답한 것은 XML이다. 원본 내보내기(`export/originals.ts`)도 쓴다. */
+export function problemOf(response: Response): FileProblem {
   const isJson = (response.headers.get("content-type") ?? "").includes("application/json");
   if (response.status === 404) return isJson ? "photo_not_found" : "file_missing";
   if (response.status === 403 && !isJson) return "expired";

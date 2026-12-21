@@ -1,0 +1,288 @@
+/**
+ * 내보내기 시트. 앱의 내보내기 시트(Export 시안)처럼 아래에 붙고, 무엇을 몇 장 내보내는지 보여준 뒤 만든다.
+ * 웹은 원본 ZIP만 만든다. 압축(JPG로 줄이기), 각각 저장, 날짜 쓰기, 위치 빼기는 앱에만 있다.
+ */
+
+import { byteText, photoCountText } from "../library/format.ts";
+import type { LibraryLists } from "../library/library.ts";
+import { button, h, present } from "../ui/dom.ts";
+import { type Delivery, fileDestination, PART_LIMIT, partsDestination, pickZipFile, savePicker } from "./destinations.ts";
+import { type ExportResult, exportZip, FolderGoneError, type Progress, type Scope } from "./exporter.ts";
+import { EXCLUDED_TEXT, MANIFEST_NAME } from "./info.ts";
+import { safeName } from "./names.ts";
+
+export type ExportRequest = {
+  scope: Scope;
+  /** "제주", "검색 결과", "전체" */
+  title: string;
+  count: number;
+  bytes: number;
+  /** 가장 큰 한 장. 사파리 묶음 한도보다 크면 크롬을 권한다. */
+  largest: number;
+};
+
+export type ExportDeps = {
+  readLists: () => Promise<LibraryLists>;
+  headers: () => Record<string, string>;
+};
+
+type Waiting = { part: number; zip: Blob; resolve: () => void; reject: (error: unknown) => void };
+type State =
+  | { phase: "ready"; note?: string }
+  | { phase: "running"; progress: Progress | null; waiting: Waiting | null; savedAs: string | null }
+  | { phase: "done"; result: ExportResult; savedAs: string | null }
+  | { phase: "failed"; message: string };
+
+export function openExport(request: ExportRequest, deps: ExportDeps) {
+  const picker = savePicker();
+  const isAll = request.scope.kind === "all";
+  // 같은 날 다시 빼내도 아까 만든 백업을 골라 덮어쓰지 않게 시각까지 넣는다.
+  const baseName = safeName(`${isAll ? "chaenpics" : request.title} ${stampText(new Date())}`);
+  const body = h("div", { class: "export-body" });
+  const dialog = h("dialog", { class: "export-sheet", attrs: { "aria-label": isAll ? "전체 빼내기" : "내보내기" } }, body);
+  let state: State = { phase: "ready" };
+  let controller: AbortController | null = null;
+  /** 받기를 누른 묶음의 주소. 내려받는 중일 수 있어 다음 묶음을 넘길 때 푼다. */
+  let lastUrl: string | null = null;
+  /** 받기를 누른 묶음 수. */
+  let delivered = 0;
+
+  const isRunning = () => state.phase === "running";
+  const guardUnload = (event: BeforeUnloadEvent) => {
+    if (isRunning()) event.preventDefault();
+  };
+  window.addEventListener("beforeunload", guardUnload);
+  // Esc로 닫으면 만들던 것이 조용히 멈춘다. 만드는 동안은 "그만두기"로만 멈춘다.
+  dialog.addEventListener("cancel", (event) => {
+    if (isRunning()) event.preventDefault();
+  });
+  dialog.addEventListener("close", () => {
+    window.removeEventListener("beforeunload", guardUnload);
+    const url = lastUrl;
+    // 마지막 묶음을 내려받는 중일 수 있어 바로 풀지 않는다.
+    if (url !== null) setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    dialog.remove();
+  });
+
+  document.body.append(dialog);
+  draw();
+  dialog.showModal();
+
+  async function start() {
+    let destination: ReturnType<typeof fileDestination>;
+    let savedAs: string | null = null;
+    if (picker !== null) {
+      // 저장 창은 누른 동작 안에서 열어야 해서 다른 await보다 먼저 부른다.
+      const handle = await pickZipFile(picker, `${baseName}.zip`);
+      if (handle === null) return;
+      destination = fileDestination(handle);
+      savedAs = handle.name;
+    } else {
+      destination = partsDestination(deliver);
+    }
+    controller = new AbortController();
+    state = { phase: "running", progress: null, waiting: null, savedAs };
+    draw();
+    try {
+      const result = await exportZip({
+        scope: request.scope,
+        readLists: deps.readLists,
+        destination,
+        original: { headers: deps.headers },
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (state.phase === "running") state.progress = progress;
+          draw();
+        },
+      });
+      state = { phase: "done", result, savedAs };
+    } catch (error) {
+      // 오류에는 서버 주소와 상태 코드만 있다. 서명된 주소는 originals.ts 밖으로 나오지 않는다.
+      console.error(error);
+      state = { phase: "failed", message: failureText(error, controller.signal.aborted, picker !== null, delivered) };
+    }
+    controller = null;
+    draw();
+  }
+
+  /** 사파리: 묶음이 다 되면 받기를 누를 때까지 기다린다. */
+  const deliver: Delivery = (part, zip) =>
+    new Promise<void>((resolve, reject) => {
+      if (state.phase !== "running") return reject(new DOMException("그만뒀어요", "AbortError"));
+      state.waiting = { part, zip, resolve, reject };
+      draw();
+    });
+
+  function download(waiting: Waiting) {
+    const url = URL.createObjectURL(waiting.zip);
+    const link = h("a", { attrs: { href: url, download: `${baseName}-${waiting.part}.zip`, hidden: "" } });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    if (lastUrl !== null) URL.revokeObjectURL(lastUrl);
+    lastUrl = url;
+    delivered += 1;
+    if (state.phase === "running") state.waiting = null;
+    waiting.resolve();
+    draw();
+  }
+
+  function stop() {
+    if (state.phase !== "running") return;
+    state.waiting?.reject(new DOMException("그만뒀어요", "AbortError"));
+    controller?.abort();
+  }
+
+  function draw() {
+    const close = button("×", () => dialog.close(), "button export-close", { "aria-label": "닫기" });
+    const head = (title: string, meta: string, closable: boolean) =>
+      h(
+        "div",
+        { class: "export-head" },
+        h("div", {}, h("h2", { class: "export-title", text: title }), h("p", { class: "meta", text: meta })),
+        closable && close,
+      );
+    const summary = `${photoCountText(request.count)} · 원본 ${byteText(request.bytes)}`;
+
+    if (state.phase === "ready") {
+      body.replaceChildren(
+        ...present([
+          head(
+            isAll ? "전체 빼내기" : `${photoCountText(request.count)} 내보내기`,
+            `${request.title} · 원본 ${byteText(request.bytes)}`,
+            true,
+          ),
+          h(
+            "ul",
+            { class: "export-notes" },
+            h("li", { text: `받은 그대로의 원본을 폴더 구조대로 ZIP${picker === null ? "으로" : " 하나에"} 묶어요.` }),
+            isAll &&
+              h("li", {
+                text: `사진마다 날짜 수정, 태그, 메모, 링크, 롤 정보를 원본 옆 JSON에, 전체 목록을 맨 위 ${MANIFEST_NAME}에 둬요.`,
+              }),
+            h("li", { text: "받은 원본마다 SHA-256과 크기를 서버 기록과 맞춰 보고, 다르면 넣지 않고 알려요." }),
+            picker === null &&
+              h("li", {
+                class: "export-warning",
+                text: `이 브라우저는 파일에 바로 쓸 수 없어 ${byteText(PART_LIMIT)}씩 나눠 받아요. 묶음마다 받기를 눌러 주세요.${isAll ? " 전체 빼내기는 크롬이 편해요." : ""}`,
+              }),
+            picker === null &&
+              request.largest > PART_LIMIT &&
+              h("li", {
+                class: "export-warning",
+                text: `${byteText(PART_LIMIT)}보다 큰 파일(가장 큰 것 ${byteText(request.largest)})은 통째로 메모리에 담겨요. 크롬에서 내보내 주세요.`,
+              }),
+          ),
+          state.note !== undefined && h("p", { class: "meta export-problem", text: state.note, attrs: { role: "alert" } }),
+          h(
+            "div",
+            { class: "export-bar" },
+            h("span", { class: "meta", text: summary }),
+            button(picker === null ? "ZIP 만들기" : "ZIP 만들어 저장", () => void start(), "button export-cta"),
+          ),
+        ]),
+      );
+      return;
+    }
+
+    if (state.phase === "running") {
+      const { progress, waiting } = state;
+      const percent = progress === null || progress.totalBytes === 0 ? 0 : Math.floor((progress.bytes / progress.totalBytes) * 100);
+      body.replaceChildren(
+        head(
+          "내보내는 중",
+          progress === null ? "사진 목록을 다시 읽는 중이에요" : `${progress.done}/${photoCountText(progress.total)} · ${percent}%`,
+          false,
+        ),
+        h("progress", { class: "export-progress", attrs: { max: "100", value: String(percent), "aria-label": "내보내기 진행" } }),
+        ...present([
+          waiting !== null &&
+            h(
+              "div",
+              { class: "export-waiting", attrs: { role: "status" } },
+              h("p", { text: `${waiting.part}번째 묶음이 준비됐어요 · ${byteText(waiting.zip.size)}` }),
+              button(`${waiting.part}번째 묶음 받기`, () => download(waiting), "button export-cta"),
+            ),
+        ]),
+        h("div", { class: "export-bar" }, h("span", { class: "meta", text: summary }), button("그만두기", stop, "button")),
+      );
+      return;
+    }
+
+    if (state.phase === "failed") {
+      body.replaceChildren(
+        head("내보내지 못했어요", request.title, true),
+        h("p", { class: "export-problem", text: state.message, attrs: { role: "alert" } }),
+        h(
+          "div",
+          { class: "export-bar" },
+          h("span"),
+          button("닫기", () => dialog.close(), "button"),
+        ),
+      );
+      return;
+    }
+
+    const { result, savedAs } = state;
+    const headline =
+      result.excluded.length === 0
+        ? `${photoCountText(result.included.length)}을 모두 담았어요`
+        : `${photoCountText(result.total)} 중 ${photoCountText(result.included.length)}을 담았어요`;
+    const where = savedAs !== null ? `${savedAs}에 저장했어요` : `ZIP ${result.parts}개로 받았어요`;
+    body.replaceChildren(
+      ...present([
+        head(headline, result.parts === 0 ? "담을 사진이 없어 ZIP을 만들지 않았어요" : where, true),
+        result.included.length > 0 && h("p", { class: "meta", text: "담은 원본은 모두 SHA-256과 크기가 서버 기록과 같아요." }),
+        result.added > 0 &&
+          h("p", { class: "meta", text: `시트를 연 뒤 새로 들어온 ${photoCountText(result.added)}도 함께 담으려 했어요.` }),
+        result.excluded.length > 0 &&
+          h(
+            "div",
+            { class: "export-excluded" },
+            h("p", { class: "export-problem", text: `넣지 않은 사진 ${photoCountText(result.excluded.length)}`, attrs: { role: "alert" } }),
+            h(
+              "ol",
+              { class: "upload-rows" },
+              ...result.excluded.map(({ fileName, reason }) =>
+                h(
+                  "li",
+                  { class: "upload-row is-failed" },
+                  h("span", { class: "upload-name", text: fileName }),
+                  h("span", { class: "meta", text: EXCLUDED_TEXT[reason] }),
+                ),
+              ),
+            ),
+          ),
+        h(
+          "div",
+          { class: "export-bar" },
+          h("span"),
+          button("닫기", () => dialog.close(), "button"),
+        ),
+      ]),
+    );
+  }
+}
+
+/**
+ * 크롬의 저장 창은 고른 파일을 그 자리에서 만들거나 비운다고 알려져 있다(실제 창은 자동화로 눌러 보지 못했다).
+ * 그래서 파일에 쓰던 중 멈추면 늘 고른 파일이 비어 있을 수 있다고 알린다.
+ */
+function failureText(error: unknown, aborted: boolean, toFile: boolean, delivered: number): string {
+  const reason = (() => {
+    if (aborted) {
+      if (toFile) return "그만뒀어요. 저장하던 ZIP은 완성되지 않았어요.";
+      return delivered === 0 ? "그만뒀어요." : `그만뒀어요. 이미 받은 묶음 ${delivered}개에는 일부 사진만 있어요.`;
+    }
+    if (error instanceof FolderGoneError) return "그사이 폴더가 없어졌어요. 목록을 새로 읽어 주세요.";
+    if (error instanceof DOMException && error.name === "QuotaExceededError") return "저장 공간이 모자라요. 만들던 파일은 쓰지 마세요.";
+    return "ZIP을 만들다 멈췄어요. 만들던 파일은 쓰지 마세요.";
+  })();
+  return toFile ? `${reason} 고른 파일은 비어 있을 수 있어요.` : reason;
+}
+
+/** 이 맥의 시계로 "2026-12-22 1530". 파일 이름에 쓴다. */
+export function stampText(date: Date): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}${two(date.getMinutes())}`;
+}

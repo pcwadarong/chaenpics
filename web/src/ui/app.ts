@@ -1,8 +1,9 @@
 import type { Folder, Photo } from "../api/types.ts";
+import { type ExportDeps, type ExportRequest, openExport } from "../export/exportPanel.ts";
 import type { FileLoader } from "../files/fileLoader.ts";
 import { folderDetail, NO_FILTER, type PhotoFilter, photoCountUnder } from "../folders/folderDetail.ts";
 import { byteText, countText, photoCountText } from "../library/format.ts";
-import { daySections, folderPath, type Library, newestFirst } from "../library/library.ts";
+import { daySections, folderIdsUnder, folderPath, type Library, newestFirst } from "../library/library.ts";
 import { type SearchIndex, search, searchIndex, words } from "../search/search.ts";
 import { button, h, present } from "./dom.ts";
 import { photoGrid } from "./photoGrid.ts";
@@ -18,7 +19,7 @@ type View =
  * 받은 라이브러리로 그리는 화면 전체. 왼쪽은 폴더 나무, 오른쪽은 폴더 안이나 검색이다.
  * 어느 화면에 있는지는 메모리에만 둔다. 주소에는 아무것도 쓰지 않는다.
  */
-export function mountApp(root: HTMLElement, library: Library, loader: FileLoader) {
+export function mountApp(root: HTMLElement, library: Library, loader: FileLoader, exportDeps: ExportDeps) {
   const index: SearchIndex = searchIndex(library);
   const expanded = new Set(library.folders.map((folder) => folder.id));
   const tree = h("ul", { class: "folder-tree", attrs: { "aria-label": "폴더" } });
@@ -38,7 +39,12 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
           "div",
           { class: "sidebar-head" },
           h("p", { class: "app-name", text: "chaenpics" }),
-          button("검색", () => go(searchFrom(null)), "link-button"),
+          h(
+            "span",
+            {},
+            button("검색", () => go(searchFrom(null)), "link-button"),
+            button("전체 빼내기", () => exportPhotos({ kind: "all", seen: library.photos }, "전체", library.photos), "link-button"),
+          ),
         ),
         button("folders", () => go({ kind: "home" }), "tab-title"),
         tree,
@@ -134,7 +140,24 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
           "div",
           { class: "screen-head" },
           h("h1", { class: "screen-title", text: folder.name }),
-          button("이 폴더에서 검색", () => go(searchFrom(folder.id)), "button"),
+          h(
+            "span",
+            { class: "screen-actions" },
+            button("이 폴더에서 검색", () => go(searchFrom(folder.id)), "button"),
+            // 거르는 중이면 보이는 사진만, 아니면 하위 폴더까지 폴더째로 내보낸다.
+            button(
+              "ZIP으로 내보내기",
+              () => {
+                if (filtered) exportPhotos({ kind: "photos", photos: detail.photos }, folder.name, detail.photos);
+                else {
+                  const ids = folderIdsUnder(library, folder.id);
+                  const seen = library.photos.filter((photo) => ids.has(photo.folder_id));
+                  exportPhotos({ kind: "folder", folderId: folder.id, seen }, folder.name, seen);
+                }
+              },
+              "button",
+            ),
+          ),
         ),
         h("p", { class: "meta", text: detail.meta }),
         detail.subfolders.length > 0 &&
@@ -242,6 +265,9 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
             }),
             result.hasFilters &&
               h("span", { class: "meta", text: `→ ${photoCountText(photos.length)}${hasSubfolders ? " · 하위 폴더 포함" : ""}` }),
+            result.hasFilters &&
+              photos.length > 0 &&
+              button("ZIP으로 내보내기", () => exportPhotos({ kind: "photos", photos }, "검색 결과", photos), "link-button"),
           ),
           ambiguous !== undefined &&
             h("p", { class: "meta count-line", text: `‘${ambiguous.text}’의 뜻이 여러 가지예요. 아닌 칩은 눌러서 꺼 주세요` }),
@@ -269,6 +295,12 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
       input.focus();
     }
     drawResults();
+  }
+
+  function exportPhotos(scope: ExportRequest["scope"], title: string, photos: readonly Photo[]) {
+    const bytes = photos.reduce((sum, photo) => sum + photo.bytes, 0);
+    const largest = photos.reduce((most, photo) => Math.max(most, photo.bytes), 0);
+    openExport({ scope, title, count: photos.length, bytes, largest }, exportDeps);
   }
 
   function grid(photos: Photo[]) {
