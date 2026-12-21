@@ -15,7 +15,12 @@ actor UploadQueue {
     }
 
     /// 저장 파일의 모양이 바뀌면 올린다. 다른 값이면 깨진 파일과 같게 멈춘다.
-    static let storeVersion = 1
+    /// 2판: 라이브 포토의 영상(`PreparedUpload.liveVideo`, `NewPhoto.liveVideo`)과 `UploadItem.mismatches`를 더했다.
+    /// 1판은 받아들이되, 꺼내 둔 사진은 영상 없이 만든 값이라 버리고 사진 앱에서 다시 꺼낸다(`migrated(fromVersion1:)`).
+    static let storeVersion = 2
+
+    /// 서버가 파일이 다르다고 답하면 사진 앱에서 다시 꺼내 올린다. 이 횟수만큼 다르면 그만 시도한다.
+    static let maxMismatches = 3
 
     private let directory: URL
     private let library: any PhotoLibrarySource
@@ -67,10 +72,17 @@ actor UploadQueue {
         try FileManager.default.createDirectory(at: filesURL, withIntermediateDirectories: true)
         if FileManager.default.fileExists(atPath: storeURL.path) {
             guard let data = try? Data(contentsOf: storeURL),
-                  let store = try? JSONDecoder().decode(Store.self, from: data),
-                  store.version == Self.storeVersion
+                  let store = try? JSONDecoder().decode(Store.self, from: data)
             else { throw QueueError.storeDamaged }
-            loaded = store.items
+            switch store.version {
+            case Self.storeVersion:
+                loaded = store.items
+            case 1:
+                // 바로 2판으로 남긴다. 아래에서 버린 사본 폴더가 지워진다.
+                try save(Self.migrated(fromVersion1: store.items))
+            default:
+                throw QueueError.storeDamaged
+            }
         } else {
             loaded = []
         }
@@ -87,9 +99,24 @@ actor UploadQueue {
         onChange(items)
     }
 
-    private func update(_ id: UploadItem.ID, to state: UploadItem.State) throws {
+    /// 1판의 꺼낸 값에는 라이브 포토의 영상이 없다. 그대로 보내면 서버가 400으로 거절해, 꺼낸 단계만 버린다.
+    /// 대기는 그대로, 실패는 실패로 두되 다시 시도할 때 사진 앱에서 다시 꺼낸다. 끝난 사진은 건드리지 않는다.
+    static func migrated(fromVersion1 items: [UploadItem]) -> [UploadItem] {
+        items.map { item in
+            var item = item
+            switch item.state {
+            case .prepared: item.state = .waiting
+            case let .failed(failure, .some): item.state = .failed(failure, prepared: nil)
+            default: break
+            }
+            return item
+        }
+    }
+
+    private func update(_ id: UploadItem.ID, mismatches: Int? = nil, to state: UploadItem.State) throws {
         guard var items = loaded, let index = items.firstIndex(where: { $0.id == id }) else { throw QueueError.notOpened }
         items[index].state = state
+        if let mismatches { items[index].mismatches = mismatches }
         try save(items)
     }
 
@@ -222,7 +249,13 @@ actor UploadQueue {
             try? FileManager.default.removeItem(at: folder)
             try update(item.id, to: .notUploadable(.recordedWithoutLiveVideo))
         } catch {
-            try update(item.id, to: .failed(Self.failure(error), prepared: prepared))
+            let failure = Self.failure(error)
+            guard failure == .fileChanged else { return try update(item.id, to: .failed(failure, prepared: prepared)) }
+            // 다시 꺼내도 다르면 같은 실패가 끝없이 되풀이된다. 몇 번 뒤에는 이유를 남기고 그만둔다.
+            let mismatches = item.mismatches + 1
+            if mismatches >= Self.maxMismatches { try? FileManager.default.removeItem(at: folder) }
+            try update(item.id, mismatches: mismatches, to: mismatches >= Self.maxMismatches
+                ? .notUploadable(.keepsMismatching) : .failed(failure, prepared: prepared))
         }
     }
 

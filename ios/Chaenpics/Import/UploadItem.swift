@@ -12,6 +12,24 @@ struct UploadItem: Identifiable, Hashable, Sendable, Codable {
     var id: LibraryAsset.ID { asset.id }
     let asset: LibraryAsset
     var state: State
+    /// 서버가 R2의 파일과 다르다고 답한 횟수(`fileChanged`). 다시 꺼내도 계속 다르면 그만 시도한다.
+    var mismatches = 0
+
+    init(asset: LibraryAsset, state: State, mismatches: Int = 0) {
+        self.asset = asset
+        self.state = state
+        self.mismatches = mismatches
+    }
+
+    private enum CodingKeys: String, CodingKey { case asset, state, mismatches }
+
+    /// 저장 파일 1판에는 `mismatches`가 없다.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        asset = try container.decode(LibraryAsset.self, forKey: .asset)
+        state = try container.decode(State.self, forKey: .state)
+        mismatches = try container.decodeIfPresent(Int.self, forKey: .mismatches) ?? 0
+    }
 
     enum State: Hashable, Sendable, Codable {
         /// 아직 사진 앱에서 꺼내지 않았다.
@@ -129,6 +147,9 @@ enum NotUploadable: Hashable, Sendable, Codable {
     case undecodable
     /// 같은 사진이 영상 없이 이미 기록돼 있어 영상을 붙일 수 없다(409 `live_video_not_recorded`).
     case recordedWithoutLiveVideo
+    /// 사진 앱에서 다시 꺼내 올려도 서버의 파일과 계속 다르다. 같은 정지 사진에 다른 영상이 붙은 라이브 포토가
+    /// 이미 기록돼 있으면 생긴다(409 `live_video_mismatch`). 사진 앱의 사진은 그대로 둔다.
+    case keepsMismatching
 }
 
 /// 화면이 보여줄 수. 가져오기 화면(#15의 다음 조각)이 쓴다.
