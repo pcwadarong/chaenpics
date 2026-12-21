@@ -3,8 +3,17 @@ import Observation
 
 /// 설정을 고르고, 파일을 만들고, 공유하는 순서.
 /// 설정은 파일이 없을 때만 바꿀 수 있다. 만든 파일을 지워야 설정으로 돌아가서, 예전 설정으로 만든 파일이 공유되지 않는다.
+/// 영상을 줄이면 사진을 먼저 만들어 공유하고, 영상은 그 뒤에 하나씩 줄여 따로 공유한다. 영상이 오래 걸려도 사진을 기다리게 하지 않는다.
 @MainActor @Observable
 final class ExportForm: Identifiable {
+    /// 한 번에 만들어 공유하는 묶음.
+    struct Stage: Sendable {
+        let photos: [Photo]
+        let settings: ExportSettings
+        /// 사진을 공유한 뒤 따로 줄이는 영상. 취소하면 다 줄인 영상은 남긴다.
+        let isVideos: Bool
+    }
+
     enum Phase {
         case choosing
         /// `step`은 지금 만드는 사진이 몇 번째인지. 아직 사진을 읽는 중이면 0이다.
@@ -26,14 +35,34 @@ final class ExportForm: Identifiable {
     let presetForm = ExportPresetForm()
     private(set) var phase = Phase.choosing
     private(set) var errorMessage: String?
+    /// 지금 만드는 묶음. 고르는 중이면 nil이다.
+    private(set) var stage: Stage?
+    /// 영상을 줄이는 동안 알릴 것. 앱을 벗어나 처음부터 다시 줄일 때 보인다.
+    private(set) var makingNotice: String?
+    /// 지금 줄이는 영상이 0에서 1까지 얼마나 됐는지.
+    private(set) var videoProgress: Double?
+    /// 연달아 끊겨서 다시 할지 기다리는 영상.
+    private(set) var stoppedVideo: Photo?
+    /// 영상을 줄이다 취소해서, 다 줄인 영상을 모으는 중.
+    private(set) var isStopping = false
+    let activity = AppActivity()
+    private var nextStages: [Stage] = []
+    /// 원본을 받기 시작한 사진. 앞 영상의 늦은 진행률을 거른다.
+    private var makingPhotoId: Photo.ID?
+    private var retryDecision: CheckedContinuation<Bool, Never>?
     private var savedDraft = ExportDraft()
     private var making: Task<Void, Never>?
     private var isClosed = false
     private let repository: any PhotoRepository
     private let workspace: URL
+    private let compressVideo: VideoCompression.Compress
 
-    init(photos: [Photo], repository: any PhotoRepository, workspace: URL = ExportWorkspace.url) {
+    init(
+        photos: [Photo], repository: any PhotoRepository, workspace: URL = ExportWorkspace.url,
+        compressVideo: @escaping VideoCompression.Compress = VideoCompressor.compress
+    ) {
         self.photos = photos
+        self.compressVideo = compressVideo
         self.repository = repository
         self.workspace = workspace
         choices = Loader {
@@ -59,27 +88,87 @@ final class ExportForm: Identifiable {
     /// 만든다. 알릴 것이 없으면 이어서 공유 시트를 연다.
     func make() {
         guard canMake, let settings = draft.settings else { return }
+        let videoIds = Set(photos.filter { if case .compressVideo = settings.treatment(of: $0) { true } else { false } }.map(\.id))
+        var videoSettings = settings
+        // 영상은 ZIP에 넣지 않고 따로 준다. 다 줄일 때까지 사진 ZIP을 기다리게 하지 않는다.
+        videoSettings.packaging = .each
+        let stages = [
+            Stage(photos: photos.filter { !videoIds.contains($0.id) }, settings: settings, isVideos: false),
+            Stage(photos: photos.filter { videoIds.contains($0.id) }, settings: videoSettings, isVideos: true),
+        ]
+        start(stages.filter { !$0.photos.isEmpty })
+    }
+
+    private func start(_ stages: [Stage]) {
+        guard let stage = stages.first else { return }
+        self.stage = stage
+        nextStages = Array(stages.dropFirst())
         errorMessage = nil
+        makingNotice = nil
+        videoProgress = nil
+        isStopping = false
         phase = .making(step: 0)
         making = Task {
             do {
-                let report = try await export(settings)
-                // 다 만든 순간에 취소했으면 만든 파일은 여기서만 지울 수 있다.
-                guard !Task.isCancelled else { return report.result.discard() }
+                let report = try await export(stage)
+                isStopping = false
+                // 다 만든 순간에 취소했으면 만든 파일은 여기서만 지울 수 있다. 영상은 취소해도 다 줄인 것을 남긴다.
+                guard !isClosed, !Task.isCancelled || stage.isVideos else { return report.result.discard() }
+                if Task.isCancelled, report.exportedCount == 0 {
+                    report.result.discard()
+                    return finishStages()
+                }
                 phase = report.isComplete ? .sharing(report) : .made(report)
             } catch {
-                // 취소한 뒤에 다시 만들기 시작했을 수 있어, 앞의 일이 지금 상태를 바꾸지 않게 한다.
-                guard !Task.isCancelled else { return }
-                phase = .choosing
+                isStopping = false
+                guard !Task.isCancelled else {
+                    // 영상은 cancel()이 단계를 두고 끝나기를 기다리니, 어디서 던졌든 여기서 마무리한다.
+                    // 사진은 cancel()이 이미 설정으로 돌렸고 그 뒤에 다시 만들기 시작했을 수 있어 건드리지 않는다.
+                    if stage.isVideos, !isClosed { finishStages() }
+                    return
+                }
+                finishStages()
                 errorMessage = Self.message(for: error)
             }
         }
     }
 
+    /// 남은 묶음 없이 설정으로 돌아간다.
+    private func finishStages() {
+        phase = .choosing
+        stage = nil
+        nextStages = []
+        stoppedVideo = nil
+    }
+
     func cancel() {
         guard case .making = phase else { return }
         making?.cancel()
-        phase = .choosing
+        if stage?.isVideos == true, !isClosed {
+            // 줄이던 영상만 멈추고, 다 줄인 영상은 모아서 보여 준다.
+            isStopping = true
+        } else {
+            finishStages()
+        }
+    }
+
+    /// 연달아 끊긴 영상을 다시 줄일지(true), 원본 화질로 넣을지(false) 고른다.
+    func decideStoppedVideo(retry: Bool) {
+        stoppedVideo = nil
+        retryDecision?.resume(returning: retry)
+        retryDecision = nil
+    }
+
+    private func askRetry(_ photo: Photo) async -> Bool {
+        makingNotice = nil
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { decision in
+                retryDecision = decision
+                stoppedVideo = photo
+            }
+        } onCancel: {
+            Task { @MainActor in self.decideStoppedVideo(retry: false) }
+        }
     }
 
     /// 만든 파일을 지우고 설정으로 돌아간다.
@@ -87,7 +176,14 @@ final class ExportForm: Identifiable {
         guard case .made(let report) = phase else { return }
         report.result.discard()
         errorMessage = nil
-        phase = .choosing
+        finishStages()
+    }
+
+    /// 사진을 하나도 만들지 못했을 때, 이유를 본 뒤 남은 영상으로 넘어간다.
+    func continueToVideos() {
+        guard case .made(let report) = phase, report.exportedCount == 0, !nextStages.isEmpty else { return }
+        report.result.discard()
+        start(nextStages)
     }
 
     func share() {
@@ -96,7 +192,8 @@ final class ExportForm: Identifiable {
         phase = .sharing(report)
     }
 
-    /// `files`의 공유가 끝났다. 마쳤으면 파일을 지우고 true를 돌려준다. 그만뒀으면 다시 공유할 수 있게 남겨 둔다.
+    /// `files`의 공유가 끝났다. 마쳤으면 파일을 지우고, 남은 영상이 없으면 true를 돌려준다. 남은 영상이 있으면 이어서 줄인다.
+    /// 그만뒀으면 다시 공유할 수 있게 남겨 둔다.
     @discardableResult
     func finishSharing(_ files: [URL], _ outcome: ShareOutcome) -> Bool {
         let report: ExportReport
@@ -110,7 +207,12 @@ final class ExportForm: Identifiable {
         guard report.result.files == files else { return false }
         if outcome == .completed || isClosed {
             report.result.discard()
-            phase = .choosing
+            let next = nextStages
+            finishStages()
+            if outcome == .completed, !isClosed, !next.isEmpty {
+                start(next)
+                return false
+            }
         } else {
             phase = .made(report)
             if outcome == .failed { errorMessage = ExportText.shareFailed }
@@ -139,27 +241,53 @@ final class ExportForm: Identifiable {
         }
     }
 
-    private func export(_ settings: ExportSettings) async throws -> ExportReport {
+    private func export(_ stage: Stage) async throws -> ExportReport {
+        let photos = stage.photos
         // 시트를 열어 둔 사이에 휴지통으로 간 사진은 빼고, 날짜와 폴더는 지금 값으로 쓴다.
         async let folders = repository.folders()
         let latest = Dictionary(
             uniqueKeysWithValues: try await repository.photosToExport(Set(photos.map(\.id))).map { ($0.id, $0) }
         )
         let found = photos.compactMap { latest[$0.id] }
-        guard !found.isEmpty else { throw AllPhotosGoneError() }
+        // 남은 영상이 있으면 멈추지 않고, 사진이 모두 없어졌다는 결과를 보여 준 뒤 영상으로 넘어간다.
+        guard !found.isEmpty || !nextStages.isEmpty else { throw AllPhotosGoneError() }
 
-        let originals = CountedOriginals(base: repository) { [weak self] in await self?.advance() }
-        let result = try await PhotoExporter(originals: originals, folders: try await folders, workspace: workspace)
-            .export(found, settings: settings)
+        let originals = CountedOriginals(base: repository) { [weak self] photo in await self?.advance(to: photo) }
+        let activity = activity
+        let videos = VideoCompression(
+            compress: compressVideo,
+            whileActive: { work in try await activity.whileActive(work) },
+            restarting: { [weak self] _ in await self?.showRestarting() },
+            shouldRetry: { [weak self] photo in await self?.askRetry(photo) ?? false },
+            progress: { [weak self] photoId, value in Task { @MainActor in self?.showProgress(value, of: photoId) } }
+        )
+        let result = try await PhotoExporter(
+            originals: originals, folders: try await folders, workspace: workspace, videos: videos,
+            keepsDoneWhenCancelled: stage.isVideos
+        ).export(found, settings: stage.settings)
         return ExportReport(
-            result: result, settings: settings, picked: photos,
-            goneIds: Set(photos.map(\.id)).subtracting(found.map(\.id))
+            result: result, settings: stage.settings, picked: photos,
+            goneIds: Set(photos.map(\.id)).subtracting(found.map(\.id)), isVideos: stage.isVideos
         )
     }
 
-    private func advance() {
+    private func advance(to photo: Photo) {
         guard !Task.isCancelled, case .making(let step) = phase else { return }
         phase = .making(step: step + 1)
+        makingPhotoId = photo.id
+        makingNotice = nil
+        videoProgress = nil
+    }
+
+    private func showRestarting() {
+        videoProgress = nil
+        makingNotice = ExportText.videoRestarting
+    }
+
+    /// 진행률은 메인으로 넘어오는 사이에 다음 영상이 시작됐을 수 있어, 지금 영상의 것만 보인다.
+    private func showProgress(_ value: Double, of photoId: Photo.ID) {
+        guard case .making = phase, !isStopping, photoId == makingPhotoId else { return }
+        videoProgress = value
     }
 
     private static func message(for error: any Error) -> String {
@@ -177,10 +305,10 @@ private struct AllPhotosGoneError: Error {}
 /// 원본을 하나 받기 시작할 때마다 알린다.
 private struct CountedOriginals: OriginalFiles {
     let base: any OriginalFiles
-    let started: @Sendable () async -> Void
+    let started: @Sendable (Photo) async -> Void
 
     func copyOriginal(of photo: Photo, to url: URL) async throws {
-        await started()
+        await started(photo)
         try await base.copyOriginal(of: photo, to: url)
     }
 }
@@ -201,18 +329,31 @@ extension ExportForm {
     var summary: String {
         guard let settings = draft.settings else { return "긴 변 크기를 적어 주세요" }
         let quality = draft.maxEdge.flatMap { draft.isCompressed ? "긴 변 \($0)px" : nil } ?? "원본"
-        return [photos.count.photoCountText, settings.estimatedSize(of: photos).text, quality].joined(separator: " · ")
+        let video = draft.isCompressed && hasVideos ? ["영상 \(Self.videoTitle(settings.video))"] : []
+        return ([photos.count.photoCountText, settings.estimatedSize(of: photos).text, quality] + video).joined(separator: " · ")
+    }
+
+    /// 영상 화질 칸의 이름.
+    static func videoTitle(_ video: ExportSettings.Video) -> String {
+        video == .original ? "원본" : video.rawValue
     }
 
     var makeTitle: String { draft.isZip ? "ZIP 만들어 저장" : "\(photos.count.photoCountText) 저장하기" }
 
     func makingText(step: Int) -> String {
-        step == 0 ? "사진을 확인하는 중" : "\(photos.count.photoCountText) 중 \(step.countText)번째 만드는 중"
+        let photos = stage?.photos ?? photos
+        guard stage?.isVideos == true else {
+            return step == 0 ? "사진을 확인하는 중" : "\(photos.count.photoCountText) 중 \(step.countText)번째 만드는 중"
+        }
+        if isStopping { return "줄인 영상을 모으는 중" }
+        if step == 0 { return "영상을 확인하는 중" }
+        let percent = videoProgress.map { " · \(Int($0 * 100))%" } ?? ""
+        return "영상 \(step.countText)/\(photos.count.countText) 줄이는 중\(percent)"
     }
 
-    /// 압축을 골랐을 때 줄이지 못하는 동영상의 수.
-    var keptVideoCount: Int {
-        guard let settings = draft.settings else { return 0 }
-        return photos.count { settings.treatment(of: $0) == .keepVideo }
-    }
+    /// 지금 공유하는 사진 다음에 줄일 영상의 수.
+    var waitingVideoCount: Int { nextStages.reduce(0) { $0 + $1.photos.count } }
+
+    /// 고른 사진에 동영상이 있어 영상 화질 줄을 보여 줄지.
+    var hasVideos: Bool { photos.contains(where: \.isVideoFile) }
 }

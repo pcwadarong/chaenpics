@@ -562,17 +562,209 @@ struct ExportTests {
         #expect(try await notices(imageData(type)) == [])
     }
 
-    @Test("압축에 동영상이 섞였을 때, 줄이지 않고 넣고 알리되 위치는 빼야 한다")
-    func compressWithVideo() async throws {
+    @Test("압축에서 영상을 원본으로 고르면, 영상은 원본 화질 그대로 넣고 위치 빼기는 따라야 한다")
+    func compressWithOriginalVideo() async throws {
         let video = try await videoData(.mov)
         let photo = Photo.exported("a", data: video, fileExtension: "mov", mime: "video/quicktime", kind: .video)
-        var settings = ExportSettings(quality: .compressed(maxEdge: 160), packaging: .each)
+        var settings = ExportSettings(quality: .compressed(maxEdge: 160), video: .original, packaging: .each)
         let result = try await export([photo], ["a": video], settings)
         #expect(try only(result) == video)
-        #expect(result.exported == [.init(photoId: "a", path: "20261002_1437.mov", notices: [.videoNotCompressed])])
+        #expect(result.exported == [.init(photoId: "a", path: "20261002_1437.mov", notices: [])])
 
         settings.removesLocation = true
         #expect(try await !SecretPlace.isFound(in: only(export([photo], ["a": video], settings))))
+    }
+
+    // MARK: 영상 줄이기
+
+    private func videoTracks(_ url: URL) async throws -> [(type: AVMediaType, size: CGSize, transform: CGAffineTransform, codec: FourCharCode, duration: Double, transfer: String?)] {
+        var tracks: [(AVMediaType, CGSize, CGAffineTransform, FourCharCode, Double, String?)] = []
+        for track in try await AVURLAsset(url: url).load(.tracks) {
+            let (size, transform, formats, range) = try await track.load(.naturalSize, .preferredTransform, .formatDescriptions, .timeRange)
+            let format = try #require(formats.first)
+            let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+            tracks.append((track.mediaType, size, transform, CMFormatDescriptionGetMediaSubType(format), range.duration.seconds, transfer))
+        }
+        return tracks
+    }
+
+    @Test("영상을 줄일 때, 고른 상자에 맞춘 H.264 MP4가 되고 세로 방향, 소리, 길이를 지키며 원본보다 작아야 한다", arguments: [
+        (ExportSettings.Video.p1080, CGSize(width: 1080, height: 1920)), (.p720, CGSize(width: 720, height: 1280)),
+    ])
+    func compressVideo(_ video: ExportSettings.Video, _ size: CGSize) async throws {
+        // 1920×1080으로 찍고 세로로 돌린 영상이라 1080×1920으로 보인다. 1080p에서는 크기가 그대로다.
+        let data = try await videoData(.mov, extra: .sound, big: BigVideo())
+        let photo = Photo.exported("a", data: data, fileExtension: "mov", mime: "video/quicktime", kind: .video)
+        let result = try await export([photo], ["a": data], ExportSettings(quality: .compressed(maxEdge: 2048), video: video, packaging: .each))
+        #expect(result.exported == [.init(photoId: "a", path: "20261002_1437.mp4", notices: [])])
+        let file = try #require(result.files.first)
+        #expect(try only(result).count < data.count)
+        let tracks = try await videoTracks(file)
+        #expect(tracks.map(\.type) == [.video, .audio])
+        #expect(tracks[0].size == size && tracks[0].transform == .identity && tracks[0].codec == kCMVideoCodecType_H264)
+        #expect(abs(tracks[0].duration - 1) < 0.1)
+        #expect(tracks[1].codec == kAudioFormatMPEG4AAC)
+        // 받은 원본과 중간 파일은 남지 않는다.
+        #expect(leftovers.filter { $0.contains(".") } == ["\(file.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent)/output/20261002_1437.mp4"])
+    }
+
+    @Test("줄일 상자는 원본보다 키우지 않고, 가로와 세로에 상관없이 긴 변과 짧은 변으로 맞추며 짝수여야 한다", arguments: [
+        (ExportSettings.Video.p1080, 320, 240, 320, 240), (.p1080, 3840, 2160, 1920, 1080), (.p1080, 2160, 3840, 1080, 1920),
+        (.p720, 1440, 1080, 960, 720), (.p720, 1920, 1080, 1280, 720), (.p1080, 1001, 501, 1000, 500), (.original, 3840, 2160, 3840, 2160),
+    ])
+    func videoSize(_ video: ExportSettings.Video, _ width: Int, _ height: Int, _ fittedWidth: Int, _ fittedHeight: Int) {
+        let fitted = video.size(fitting: width, height)
+        #expect(fitted.width == fittedWidth && fitted.height == fittedHeight)
+    }
+
+    @Test("줄인 영상이 원본보다 클 때, 원본 화질로 넣고 알려야 한다")
+    func compressedLarger() async throws {
+        let data = try await videoData(.mov)
+        let photo = Photo.exported("a", data: data, fileExtension: "mov", mime: "video/quicktime", kind: .video)
+        let exporter = PhotoExporter(originals: TestOriginals(data: ["a": data]), folders: [], workspace: workspace, videos: VideoCompression(
+            compress: { _, copy, _, _, _, _ in try Data(count: data.count).write(to: copy) }
+        ))
+        let result = try await exporter.export([photo], settings: ExportSettings(quality: .compressed(maxEdge: 2048), packaging: .each))
+        #expect(try only(result) == data)
+        #expect(result.exported == [.init(photoId: "a", path: "20261002_1437.mov", notices: [.videoLargerWhenCompressed])])
+    }
+
+    @Test("줄인 영상에서 위치를 빼고 날짜를 쓸 때, 사본에 위치가 없고 바꾼 날짜가 있어야 하며 끄면 원본의 날짜가 남아야 한다")
+    func compressVideoWithLocationAndDate() async throws {
+        let data = try await videoData(.mov, big: BigVideo(frames: 10))
+        #expect(SecretPlace.isFound(in: data))
+        func copy(removesLocation: Bool, override: Date?) async throws -> (data: Data, metadata: [String]) {
+            let photo = Photo.exported("a", data: data, fileExtension: "mov", mime: "video/quicktime", kind: .video, override: override)
+            let result = try await export([photo], ["a": data], ExportSettings(
+                quality: .compressed(maxEdge: 2048), packaging: .each, removesLocation: removesLocation
+            ))
+            #expect(result.exported.map { ($0.path as NSString).pathExtension } == ["mp4"] && result.exported.first?.notices == [])
+            let asset = AVURLAsset(url: try #require(result.files.first))
+            var values: [String] = []
+            for format in try await asset.load(.availableMetadataFormats) {
+                for item in try await asset.loadMetadata(for: format) { values.append(try await item.load(.stringValue) ?? "") }
+            }
+            return (try only(result), values)
+        }
+
+        let stripped = try await copy(removesLocation: true, override: changed)
+        #expect(!SecretPlace.isFound(in: stripped.data))
+        for trace in ["+33.", "126.3", "ISO6709", "loci"] { #expect(stripped.data.range(of: Data(trace.utf8)) == nil, "\(trace)") }
+        #expect(movieCreation(stripped.data) == changed)
+        #expect(stripped.metadata == ["2026-10-04T23:30:20+0900"])
+
+        let kept = try await copy(removesLocation: false, override: nil)
+        #expect(movieCreation(kept.data) == oldMovieDate)
+        #expect(kept.metadata.contains("2026-10-01T10:00:00+0900"))
+    }
+
+    @Test("원본 영상의 어느 자리에 위치가 있더라도, 줄이면서 위치를 빼면 화면과 찍은 날만 남아야 한다", arguments: HiddenVideoPlace.allCases)
+    func compressHiddenVideoPlaces(_ place: HiddenVideoPlace) async throws {
+        let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).\(place.fileExtension)")
+        let copy = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+        defer { [url, copy].forEach { try? FileManager.default.removeItem(at: $0) } }
+        try await place.movie().write(to: url)
+        try await VideoCompressor.compress(url, to: copy, video: .p720, date: nil, removesLocation: true)
+        #expect(try !SecretPlace.isFound(in: Data(contentsOf: copy)))
+        #expect(try await videoTracks(copy).map(\.type) == [.video])
+    }
+
+    @Test("HDR 영상을 줄일 때, 보통 밝기(BT.709)로 바꿔야 한다")
+    func compressHDR() async throws {
+        let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).mov")
+        let copy = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+        defer { [url, copy].forEach { try? FileManager.default.removeItem(at: $0) } }
+        try await videoData(.mov, big: BigVideo(frames: 5, isHDR: true)).write(to: url)
+        #expect(try await videoTracks(url).first?.transfer == (kCVImageBufferTransferFunction_ITU_R_2100_HLG as String))
+        try await VideoCompressor.compress(url, to: copy, video: .p1080, date: nil, removesLocation: false)
+        #expect(try await videoTracks(copy).first?.transfer == (kCVImageBufferTransferFunction_ITU_R_709_2 as String))
+    }
+
+    /// 앞의 몇 번은 앱이 뒤로 간 것처럼 끊고, 그 뒤로는 그대로 돌린다.
+    private actor Interruptions {
+        private(set) var restarts: [Photo.ID] = []
+        private(set) var asked: [Photo.ID] = []
+        private var remaining: Int
+        private var answers: [Bool]
+
+        init(_ count: Int, answers: [Bool] = []) {
+            remaining = count
+            self.answers = answers
+        }
+
+        func run(_ work: @Sendable () async throws -> Void) async throws {
+            guard remaining == 0 else {
+                remaining -= 1
+                throw VideoInterrupted()
+            }
+            try await work()
+        }
+
+        func restart(_ photo: Photo) { restarts.append(photo.id) }
+
+        func ask(_ photo: Photo) -> Bool {
+            asked.append(photo.id)
+            return answers.isEmpty ? false : answers.removeFirst()
+        }
+    }
+
+    private func exporter(_ interruptions: Interruptions, _ data: [Photo.ID: Data]) -> PhotoExporter {
+        PhotoExporter(originals: TestOriginals(data: data), folders: [], workspace: workspace, videos: VideoCompression(
+            compress: { _, copy, _, _, _, _ in try Data(count: 10).write(to: copy) },
+            whileActive: { try await interruptions.run($0) },
+            restarting: { await interruptions.restart($0) },
+            shouldRetry: { await interruptions.ask($0) }
+        ))
+    }
+
+    @Test("영상을 줄이다 앱이 뒤로 갈 때, 한 번은 처음부터 다시 줄이고 연달아 끊기면 물어서 다시 줄이거나 원본으로 넣어야 한다")
+    func interruptedVideo() async throws {
+        let video = Data(count: 1_000)
+        let photo = Photo.exported("v", data: video, fileExtension: "mov", mime: "video/quicktime", kind: .video)
+        let settings = ExportSettings(quality: .compressed(maxEdge: 2048), packaging: .each)
+
+        let once = Interruptions(1)
+        let restarted = try await exporter(once, ["v": video]).export([photo], settings: settings)
+        #expect(try only(restarted) == Data(count: 10) && restarted.exported.first?.path == "20261002_1437.mp4")
+        #expect(await once.restarts == ["v"])
+        #expect(await once.asked == [])
+
+        // 두 번 끊기면 묻고, 다시 줄이기를 고르면 처음부터 다시 센다. 세 번째로 끊기면 묻지 않고 다시 줄인다.
+        let retried = Interruptions(3, answers: [true])
+        #expect(try await only(exporter(retried, ["v": video]).export([photo], settings: settings)) == Data(count: 10))
+        #expect(await retried.restarts == ["v", "v"])
+        #expect(await retried.asked == ["v"])
+
+        let kept = Interruptions(2, answers: [false])
+        let original = try await exporter(kept, ["v": video]).export([photo], settings: settings)
+        #expect(try only(original) == video)
+        #expect(original.exported == [.init(photoId: "v", path: "20261002_1437.mov", notices: [])])
+        #expect(await kept.asked == ["v"])
+    }
+
+    @Test("영상을 줄이다 취소할 때, 다 줄인 영상은 남기고 남은 영상은 취소했다고 돌려줘야 한다")
+    func cancelKeepsDoneVideos() async throws {
+        let video = Data(count: 1_000)
+        let photos = ["a", "b", "c"].map { Photo.exported($0, data: video, fileExtension: "mov", mime: "video/quicktime", kind: .video) }
+        let gate = Gate()
+        let exporter = PhotoExporter(
+            originals: TestOriginals(data: ["a": video, "b": video, "c": video], gate: gate), folders: [], workspace: workspace,
+            videos: VideoCompression(compress: { _, copy, _, _, _, _ in try Data(count: 10).write(to: copy) }),
+            keepsDoneWhenCancelled: true
+        )
+        let task = Task { try await exporter.export(photos, settings: ExportSettings(quality: .compressed(maxEdge: 2048), packaging: .each)) }
+        await gate.waitForCalls(1)
+        await gate.open(1)
+        await gate.waitForCalls(2)
+        task.cancel()
+        let result = try await task.value
+        #expect(result.exported.map(\.photoId) == ["a"])
+        #expect(result.failures == ["b", "c"].map { .init(photoId: $0, reason: .cancelled) })
+        #expect(try only(result) == Data(count: 10))
+        // 받던 원본은 지우고 다 줄인 파일만 남는다.
+        #expect(leftovers.filter { $0.contains(".") }.count == 1)
+        result.discard()
+        #expect(leftovers.isEmpty)
     }
 
     // MARK: 실패와 취소
@@ -779,10 +971,20 @@ struct ExportTests {
         var settings = original
         settings.removesLocation = true
         #expect(settings.estimatedSize(of: photos).isEstimate)
-        // 4000×3000을 2000×1500으로 줄인다. 동영상은 줄이지 않는다.
+        // 4000×3000을 2000×1500으로 줄인다. 길이를 모르는 동영상은 원본 크기로 본다.
         settings.quality = .compressed(maxEdge: 2000)
         let video = Photo.exported("v", data: Data(count: 7), mime: "video/mp4", kind: .video)
         #expect(settings.estimatedSize(of: [photos[0], video]) == ExportSize(bytes: 1_050_007, isEstimate: true))
+        // 10초짜리 4K 영상은 1080p에서 (6Mbps + 128kbps) × 10초 = 7,660,000바이트, 720p는 화면이 픽셀 수만큼 줄어 3,493,332바이트.
+        let long = Photo.exported("long", data: Data(count: 50_000_000), mime: "video/mp4", kind: .video, width: 3840, height: 2160, durationMs: 10_000)
+        #expect(settings.estimatedSize(of: [long]) == ExportSize(bytes: 7_660_000, isEstimate: true))
+        settings.video = .p720
+        #expect(settings.estimatedSize(of: [long]).bytes == 3_493_332)
+        // 줄여도 원본보다 크면 원본을 넣으니 원본 크기를 넘지 않는다.
+        let small = Photo.exported("small", data: Data(count: 100), mime: "video/mp4", kind: .video, durationMs: 10_000)
+        #expect(settings.estimatedSize(of: [small]).bytes == 100)
+        settings.video = .original
+        #expect(settings.estimatedSize(of: [long]).bytes == 50_000_000)
         #expect(settings.estimatedSize(of: [.exported("s", width: 1000, height: 500)]).bytes == 175_000)
     }
 }

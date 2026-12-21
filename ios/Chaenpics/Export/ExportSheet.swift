@@ -5,6 +5,7 @@ struct ExportSheet: View {
     @Bindable var form: ExportForm
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @FocusState private var isEdgeFocused: Bool
     @FocusState private var isPresetFocused: Bool
 
@@ -31,6 +32,7 @@ struct ExportSheet: View {
             }
         }
         .loads(form.choices)
+        .onChange(of: scenePhase) { _, phase in form.activity.set(isActive: phase != .background) }
     }
 
     // MARK: 설정
@@ -47,7 +49,7 @@ struct ExportSheet: View {
                 }
             }
             if form.draft.isCompressed { edge }
-            if form.keptVideoCount > 0 { caption(ExportText.videoWillBeKept(form.keptVideoCount)) }
+            if form.draft.isCompressed, form.hasVideos { video }
         }
         section("저장 방식") {
             AdaptiveStack(spacing: 6) {
@@ -81,6 +83,14 @@ struct ExportSheet: View {
                 .focused($isEdgeFocused)
                 .onAppear { if form.draft.customEdgeText.isEmpty { isEdgeFocused = true } }
         }
+    }
+
+    /// 영상은 사진의 긴 변과 따로 고른다.
+    @ViewBuilder
+    private var video: some View {
+        caption("영상").padding(.top, 4)
+        SegmentPicker(options: ExportSettings.Video.allCases, selection: $form.draft.video) { ExportForm.videoTitle($0) }
+        if form.draft.video != .original { caption(ExportText.videosAfterPhotos) }
     }
 
     private var options: some View {
@@ -201,12 +211,24 @@ struct ExportSheet: View {
                 }
                 .disabled(!form.canMake)
             case .making(let step):
-                barText(form.makingText(step: step))
-                wideButton("취소", .normal, action: form.cancel)
+                if let video = form.stoppedVideo {
+                    barText("\(ExportText.videoStopped) · \(video.fileName)")
+                    wideButton("다시 줄이기", .primary) { form.decideStoppedVideo(retry: true) }
+                    wideButton("원본 화질로 넣기", .normal) { form.decideStoppedVideo(retry: false) }
+                } else {
+                    if let notice = form.makingNotice { barText(notice) }
+                    barText(form.makingText(step: step))
+                }
+                wideButton("취소", .normal, action: form.cancel).disabled(form.isStopping)
             case .made(let report):
-                if report.exportedCount > 0 { wideButton(report.shareTitle, .primary, action: form.share) }
+                if report.exportedCount > 0 {
+                    wideButton(report.shareTitle, .primary, action: form.share)
+                } else if form.waitingVideoCount > 0 {
+                    wideButton("영상 \(form.waitingVideoCount.countText)개 줄이기", .primary, action: form.continueToVideos)
+                }
                 wideButton("설정 다시 고르기", .normal, action: form.chooseAgain)
-            case .sharing: barText("공유하는 중")
+            case .sharing:
+                barText(form.waitingVideoCount > 0 ? "공유하는 중 · 다음은 영상 \(form.waitingVideoCount.countText)개" : "공유하는 중")
             }
         }
     }

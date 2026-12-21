@@ -17,11 +17,12 @@ struct ExportFormTests {
 
     private func form(
         _ picked: [Photo], _ data: [Photo.ID: Data], latest: [Photo]? = nil, gate: Gate? = nil, error: (any Error)? = nil,
-        _ choose: (inout ExportDraft) -> Void = { _ in }
+        _ choose: (inout ExportDraft) -> Void = { _ in },
+        compress: @escaping VideoCompression.Compress = VideoCompressor.compress
     ) -> ExportForm {
         var repository = repository
         repository.exported = (latest ?? picked, TestOriginals(data: data, gate: gate, error: error))
-        let form = ExportForm(photos: picked, repository: repository, workspace: workspace)
+        let form = ExportForm(photos: picked, repository: repository, workspace: workspace, compressVideo: compress)
         choose(&form.draft)
         return form
     }
@@ -161,6 +162,154 @@ struct ExportFormTests {
         #expect(!FileManager.default.fileExists(atPath: workspace.path))
     }
 
+    // MARK: 영상 줄이기
+
+    private static let video = Data(count: 1_000)
+
+    private static func video(_ id: String) -> Photo {
+        .exported(id, data: video, fileExtension: "mov", mime: "video/quicktime", kind: .video)
+    }
+
+    /// 줄인 영상 대신 작은 파일을 쓴다. `gate`가 있으면 거기서 기다리고, 취소되면 던진다.
+    private static func fakeCompress(_ gate: Gate? = nil) -> VideoCompression.Compress {
+        { _, copy, _, _, _, _ in
+            if let gate { _ = await gate.enter() }
+            try Task.checkCancellation()
+            try Data(count: 10).write(to: copy)
+        }
+    }
+
+    @Test("사진과 줄일 영상을 함께 고를 때, 사진 ZIP을 먼저 공유하고 그 뒤에 영상을 하나씩 줄여 따로 공유해야 한다")
+    func photosThenVideos() async throws {
+        let image = imageData(.jpeg)
+        let picked = [Self.video("v1"), .exported("p", data: image), Self.video("v2")]
+        let form = form(picked, ["p": image, "v1": Self.video, "v2": Self.video], compress: Self.fakeCompress())
+        #expect(form.summary.hasSuffix(" · 긴 변 2048px · 영상 1080p"))
+        form.make()
+        try await finishMaking(form)
+        let photos = try shared(form)
+        #expect(try photos.result.files.map(\.pathExtension) == ["zip"] && readZip(#require(photos.result.files.first)).keys.sorted() == ["20261002_1437.jpg"])
+        #expect(form.waitingVideoCount == 2)
+        // 영상이 남아 있어 시트를 닫지 않고 이어서 줄인다. 공유한 사진 파일은 지운다.
+        #expect(!form.finishSharing(photos.result.files, .completed))
+        #expect(!FileManager.default.fileExists(atPath: photos.result.files[0].path))
+        try await finishMaking(form)
+        let videos = try shared(form)
+        #expect(videos.result.exported.map(\.path) == ["20261002_1437.mp4", "20261002_1437_2.mp4"])
+        #expect(videos.title == "영상 2개를 모두 줄였어요" && videos.shareTitle == "영상 2개 공유하기")
+        #expect(form.makingText(step: 2) == "영상 2/2 줄이는 중")
+        #expect(form.finishSharing(videos.result.files, .completed))
+        #expect(leftovers.isEmpty && form.isChoosing)
+    }
+
+    @Test("영상을 줄이다 취소할 때, 다 줄인 영상은 공유할 수 있게 남기고, 시트를 닫으면 모두 지워야 한다", arguments: [false, true])
+    func stopVideos(_ closes: Bool) async throws {
+        let gate = Gate()
+        let form = form([Self.video("v1"), Self.video("v2")], ["v1": Self.video, "v2": Self.video], compress: Self.fakeCompress(gate))
+        form.make()
+        await gate.waitForCalls(1)
+        await gate.open(1)
+        await gate.waitForCalls(2)
+        if closes {
+            form.close()
+            #expect(form.isChoosing)
+            try await waitUntil { leftovers.isEmpty }
+            return
+        }
+        form.cancel()
+        #expect(form.isStopping && form.makingText(step: 2) == "줄인 영상을 모으는 중")
+        try await finishMaking(form)
+        let report = try made(form)
+        #expect(report.title == "영상 2개 중 1개만 만들었어요" && report.shareTitle == "영상 1개 빼고 1개 공유하기")
+        #expect(report.missing == [.init(message: "취소해서 줄이지 않았어요", fileNames: ["v2.mov"])])
+        form.close()
+        #expect(leftovers.isEmpty)
+    }
+
+    @Test("영상을 줄이다 앱이 뒤로 갈 때, 돌아오면 처음부터 다시 줄이고 연달아 끊기면 멈춰서 기다려야 한다")
+    func interruptedVideo() async throws {
+        let gate = Gate()
+        let form = form([Self.video("v")], ["v": Self.video], compress: Self.fakeCompress(gate))
+        form.make()
+        await gate.waitForCalls(1)
+        form.activity.set(isActive: false)
+        try await waitUntil { form.makingNotice == ExportText.videoRestarting }
+        // 뒤에 있는 동안에는 다시 줄이지 않는다.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await gate.calls == 1)
+        form.activity.set(isActive: true)
+        await gate.waitForCalls(2)
+        form.activity.set(isActive: false)
+        try await waitUntil { form.stoppedVideo?.id == "v" }
+        form.activity.set(isActive: true)
+        form.decideStoppedVideo(retry: true)
+        await gate.waitForCalls(3)
+        #expect(form.stoppedVideo == nil)
+        await gate.open(3)
+        try await finishMaking(form)
+        #expect(try shared(form).result.exported.map(\.path) == ["20261002_1437.mp4"])
+        form.close()
+    }
+
+    @Test("영상을 확인하다가 취소해 저장소 읽기가 멈출 때, 설정으로 돌아가고 다시 만들어 취소할 수 있어야 한다")
+    func cancelWhileReadingVideos() async throws {
+        var repository = ScriptedRepository(base: repository.base, step: { _ in .wait })
+        repository.exported = ([Self.video("v")], TestOriginals(data: ["v": Self.video]))
+        let form = ExportForm(photos: [Self.video("v")], repository: repository, workspace: workspace, compressVideo: Self.fakeCompress())
+        for _ in 0..<2 {
+            let calls = await repository.gate.calls
+            form.make()
+            await repository.gate.waitForCalls(calls + 1)
+            form.cancel()
+            try await waitUntil { form.isChoosing }
+            #expect(!form.isStopping && form.errorMessage == nil)
+        }
+        #expect(leftovers.isEmpty)
+    }
+
+    @Test("사진을 하나도 만들지 못하거나 모두 휴지통에 있을 때, 이유를 보여 주고 남은 영상으로 넘어갈 수 있어야 한다", arguments: [false, true])
+    func noPhotosThenVideos(_ isTrashed: Bool) async throws {
+        let picked = [Photo.exported("p"), Self.video("v")]
+        let form = form(picked, ["v": Self.video], latest: isTrashed ? [Self.video("v")] : picked, compress: Self.fakeCompress())
+        form.make()
+        try await finishMaking(form)
+        let report = try made(form)
+        #expect(report.exportedCount == 0 && report.missing.map(\.message) == [isTrashed ? ExportText.notFound : "원본을 받지 못했어요"])
+        #expect(form.waitingVideoCount == 1)
+        form.continueToVideos()
+        try await finishMaking(form)
+        let videos = try shared(form).result
+        #expect(videos.exported.map(\.path) == ["20261002_1437.mp4"])
+        #expect(form.finishSharing(videos.files, .completed))
+        #expect(leftovers.isEmpty)
+    }
+
+    @Test("연달아 끊긴 영상을 기다리는 중에 취소할 때, 멈추고 남은 파일이 없어야 한다")
+    func cancelWhileStopped() async throws {
+        let gate = Gate()
+        let form = form([Self.video("v")], ["v": Self.video], compress: Self.fakeCompress(gate))
+        form.make()
+        for call in 1...2 {
+            await gate.waitForCalls(call)
+            form.activity.set(isActive: false)
+            form.activity.set(isActive: true)
+        }
+        try await waitUntil { form.stoppedVideo != nil }
+        form.cancel()
+        try await finishMaking(form)
+        #expect(form.isChoosing && form.stoppedVideo == nil)
+        try await waitUntil { leftovers.isEmpty }
+    }
+
+    @Test("공유 시트를 띄우지 못할 때, 실패로 알려 '공유하는 중'에서 멈추지 않아야 한다")
+    func shareSheetNotPresented() {
+        var outcomes: [ShareOutcome] = []
+        // 창에 붙지 않은 화면에서는 띄울 수 없다.
+        let presenter = ShareSheet.Presenter(files: [], finished: { _, outcome in outcomes.append(outcome) })
+        presenter.viewDidAppear(false)
+        #expect(outcomes == [.failed])
+    }
+
     // MARK: 공유하기 전에 알리기
 
     @Test("빠진 사진이나 고른 대로 되지 않은 사진이 있을 때, 공유하지 않고 멈춰서 파일 이름과 이유를 알려야 한다")
@@ -189,12 +338,14 @@ struct ExportFormTests {
             .init(message: "라이브 포토는 사진만 넣었어요. 짧은 영상은 아직 저장하지 않아요", fileNames: ["live.heic"]),
         ])
 
+        // 압축에서 영상을 원본으로 고르면 영상은 사진과 함께 넣고, 고른 대로라 따로 알리지 않는다.
         form.chooseAgain()
         form.draft.isCompressed = true
-        #expect(form.keptVideoCount == 1)
+        form.draft.video = .original
         form.make()
         try await finishMaking(form)
-        #expect(try made(form).notices.contains(.init(message: ExportText.videoKept, fileNames: ["movie.mov"])))
+        #expect(try made(form).notices.allSatisfy { !$0.fileNames.contains("movie.mov") })
+        #expect(try made(form).result.exported.contains { $0.photoId == "movie" })
         form.close()
         #expect(leftovers.isEmpty)
     }
@@ -329,6 +480,8 @@ struct ExportFormTests {
         ExportSettings(quality: .original, packaging: .each, writesChangedDates: false, removesLocation: true, naming: .original),
         ExportSettings(quality: .compressed(maxEdge: 1280), packaging: .zip(keepsFolders: false)),
         ExportSettings(quality: .compressed(maxEdge: 1600), packaging: .zip(keepsFolders: true)),
+        ExportSettings(quality: .compressed(maxEdge: 1080), video: .p720),
+        ExportSettings(quality: .compressed(maxEdge: 2048), video: .original),
     ])
     func presetRoundTrip(_ settings: ExportSettings) async throws {
         #expect(ExportDraft(settings).settings == settings)

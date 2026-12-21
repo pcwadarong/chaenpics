@@ -14,6 +14,7 @@ struct ExportDraft: Hashable, Sendable {
     var customEdgeText = ""
     var isZip: Bool
     var keepsFolders = true
+    var video: ExportSettings.Video
     var writesChangedDates: Bool
     var removesLocation: Bool
     var naming: ExportSettings.Naming
@@ -34,6 +35,7 @@ struct ExportDraft: Hashable, Sendable {
         case .each: isZip = false
         case .zip(let keepsFolders): (isZip, self.keepsFolders) = (true, keepsFolders)
         }
+        video = settings.video
         writesChangedDates = settings.writesChangedDates
         removesLocation = settings.removesLocation
         naming = settings.naming
@@ -57,15 +59,19 @@ struct ExportDraft: Hashable, Sendable {
             quality = .original
         }
         return ExportSettings(
-            quality: quality, packaging: isZip ? .zip(keepsFolders: keepsFolders) : .each,
+            quality: quality, video: video, packaging: isZip ? .zip(keepsFolders: keepsFolders) : .each,
             writesChangedDates: writesChangedDates, removesLocation: removesLocation, naming: naming
         )
     }
 
     /// 이 사진이 받을 이름. 겹쳐서 붙는 번호는 만들어 봐야 안다.
     func exampleName(of photo: Photo) -> String {
-        let isJPEG = isCompressed && !photo.isVideoFile
-        let fileExtension = isJPEG ? "jpg" : (photo.r2Key as NSString).pathExtension.lowercased()
+        let fileExtension = switch (isCompressed, photo.isVideoFile) {
+        case (true, false): "jpg"
+        // 줄인 영상은 MP4다. 줄이다 실패하거나 커져서 원본 화질로 넣으면 원래 확장자가 된다.
+        case (true, true) where video != .original: "mp4"
+        default: (photo.r2Key as NSString).pathExtension.lowercased()
+        }
         switch naming {
         case .takenAt: return "\(ShotTime(of: photo).fileNameText).\(fileExtension)"
         case .original:

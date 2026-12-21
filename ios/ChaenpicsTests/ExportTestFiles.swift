@@ -28,12 +28,12 @@ extension Photo {
     static func exported(
         _ id: String, data: Data = Data(), fileExtension: String = "jpg", mime: String = "image/jpeg", kind: Kind = .photo,
         folderId: String = "folder", fileName: String? = nil, takenAt: Date = exportedAt, override: Date? = nil,
-        tzOffset: Int = 540, width: Int = 4000, height: Int = 3000
+        tzOffset: Int = 540, width: Int = 4000, height: Int = 3000, durationMs: Int? = nil
     ) -> Photo {
         let sha256 = data.sha256
         return Photo(
             id: id, folderId: folderId, sha256: sha256, r2Key: "originals/\(sha256).\(fileExtension)", thumbSmKey: "", thumbLgKey: "",
-            mime: mime, bytes: data.count, width: width, height: height, durationMs: nil, kind: kind, favorite: false,
+            mime: mime, bytes: data.count, width: width, height: height, durationMs: durationMs, kind: kind, favorite: false,
             filmStock: nil, rollNo: nil, takenAtOriginal: takenAt, takenAtOverride: override, tzOffset: tzOffset,
             lat: nil, lng: nil, locationOverride: nil, placeName: nil, source: .photoLibrary, sourceAssetId: nil,
             fileName: fileName ?? "\(id).\(fileExtension)", importedAt: takenAt, exifJson: nil, deletedAt: nil
@@ -112,8 +112,21 @@ struct ReadImage {
     }
 }
 
+/// 줄일 영상을 시험하는 원본. 잡음을 높은 비트레이트로 담아, 줄이면 원본보다 작아진다.
+struct BigVideo {
+    var width = 1920
+    var height = 1080
+    var frames = 30
+    /// HLG로 찍은 HDR 영상처럼 색 정보를 적는다.
+    var isHDR = false
+}
+
 /// 위치를 두 곳에 넣은 아주 짧은 동영상. 만든 시각은 2014년으로 적는다.
-func videoData(_ type: AVFileType, hasLocation: Bool = true, onlyLocation: Bool = false, extra: ExtraTrack? = nil, frames: Int = 5) async throws -> Data {
+func videoData(
+    _ type: AVFileType, hasLocation: Bool = true, onlyLocation: Bool = false, extra: ExtraTrack? = nil, frames: Int = 5,
+    big: BigVideo? = nil
+) async throws -> Data {
+    let (width, height, frames) = big.map { ($0.width, $0.height, $0.frames) } ?? (320, 240, frames)
     let hasLocation = hasLocation && extra == nil
     let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).\(type == .mov ? "mov" : "mp4")")
     defer { try? FileManager.default.removeItem(at: url) }
@@ -133,12 +146,19 @@ func videoData(_ type: AVFileType, hasLocation: Bool = true, onlyLocation: Bool 
     if case .placeName(let name) = extra {
         writer.metadata.append(item(AVMetadataIdentifier("mdta/com.apple.quicktime.location.name"), name))
     }
-    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 240,
-    ])
+    var settings: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height]
+    if big != nil { settings[AVVideoCompressionPropertiesKey] = [AVVideoAverageBitRateKey: 60_000_000] }
+    if big?.isHDR == true {
+        settings[AVVideoColorPropertiesKey] = [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
+        ]
+    }
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-        kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 240,
+        kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
     ])
     // 세로로 든 폰으로 찍은 것처럼 돌려 둔다.
     input.transform = CGAffineTransform(rotationAngle: .pi / 2)
@@ -150,6 +170,7 @@ func videoData(_ type: AVFileType, hasLocation: Bool = true, onlyLocation: Bool 
     for frame in 0..<frames {
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
+        if big != nil { fillWithNoise(buffer!) }
         while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
         adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
     }
@@ -157,6 +178,16 @@ func videoData(_ type: AVFileType, hasLocation: Bool = true, onlyLocation: Bool 
     await writer.finishWriting()
     try MovieFile(url).setCreationTime(MovieFile.movieTime(of: oldMovieDate))
     return try Data(contentsOf: url)
+}
+
+/// 잡음은 압축이 잘 안 돼서, 원본은 크고 줄이면 작아진다.
+private func fillWithNoise(_ buffer: CVPixelBuffer) {
+    CVPixelBufferLockBaseAddress(buffer, [])
+    defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+    let count = CVPixelBufferGetBytesPerRow(buffer) * CVPixelBufferGetHeight(buffer) / 8
+    let words = CVPixelBufferGetBaseAddress(buffer)!.bindMemory(to: UInt64.self, capacity: count)
+    var generator = SystemRandomNumberGenerator()
+    for index in 0..<count { words[index] = generator.next() }
 }
 
 let oldMovieDate = Date(timeIntervalSince1970: 1_400_000_000)
