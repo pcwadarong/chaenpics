@@ -39,7 +39,8 @@ struct APIClient: Sendable {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.baseURL = baseURL
         self.login = login
-        // 리다이렉트 규칙을 세션에 두어 JSON 요청과 다운로드가 같은 길을 탄다. 요청마다 붙이면 빠뜨린 곳에서 로그인이 R2로 샌다.
+        // 리다이렉트 규칙을 요청마다가 아니라 세션에 두어 JSON 요청과 다운로드가 같은 규칙을 지난다. 요청마다 두면 빠뜨린 요청이 생긴다.
+        // 무엇을 빼는지와 왜 URLSession에만 맡기지 않는지는 아래 `DropLoginOnRedirect`에 적었다.
         self.session = URLSession(configuration: configuration, delegate: DropLoginOnRedirect.shared, delegateQueue: nil)
     }
 
@@ -127,7 +128,8 @@ struct APIClient: Sendable {
 }
 
 /// 요청마다 넣은 로그인 헤더가 R2로 넘어갈 때 따라가지 않게 한다. R2는 서명된 주소에 `Authorization`이 함께 오면 거절한다.
-/// URLSession도 넘길 때 빼지만(api/README "앱이 지킬 것"), 플랫폼이 바뀌어도 같게 여기서 한 번 더 뺀다.
+/// URLSession도 `URLRequest`의 헤더는 넘길 때 뺀다(api/README "앱이 지킬 것", macOS 26.7에서 확인). 그 동작은 문서로 약속된 것이
+/// 아니라서 OS가 바뀌어도 같게 여기서 한 번 더 뺀다. 가짜 응답으로 넘기는 테스트는 헤더를 그대로 옮기므로 이 코드만 본다.
 private final class DropLoginOnRedirect: NSObject, URLSessionTaskDelegate, Sendable {
     static let shared = DropLoginOnRedirect()
 

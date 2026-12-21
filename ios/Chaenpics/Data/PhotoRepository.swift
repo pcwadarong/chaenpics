@@ -178,3 +178,14 @@ enum PhotoRepositoryError: Error, Equatable {
     /// 남길 사진과 같은 묶음에 없는 사진이 섞였다. 아무것도 버리지 않았다. 묶음을 다시 읽는다.
     case notInGroup([Photo.ID])
 }
+
+/// 화면 하나를 그리려고 여러 목록을 읽는 한 번. 이 안의 읽기에는 저장소가 같은 시점의 값을 준다.
+/// 목록을 따로 부르면 그 사이에 캐시가 만료되거나 쓰기가 끼어, 한 화면에 앞뒤 시점이 섞인다(예: 사진은 새 값, 태그는 옛 값).
+/// `async let`으로 나눈 읽기도 같은 한 번에 든다. 목데이터 저장소는 늘 한 시점이라 이 표시를 보지 않는다.
+final class SnapshotRead: Sendable {
+    @TaskLocal static var current: SnapshotRead?
+
+    static func together<Value: Sendable>(_ read: @Sendable () async throws -> Value) async throws -> Value {
+        try await $current.withValue(SnapshotRead()) { try await read() }
+    }
+}

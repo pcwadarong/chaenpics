@@ -60,16 +60,33 @@ actor HTTPLibrarySync {
     /// 받은 그대로와 화면에 줄 값. 화면 값은 읽을 때마다 거르지 않게 받을 때 한 번 만든다.
     private var received: (library: HTTPLibrary, visible: HTTPLibrary, at: ContinuousClock.Instant)?
     private var loading: Task<HTTPLibrary, any Error>?
+    /// `SnapshotRead` 한 번에 준 값. 같은 한 번의 다음 읽기에도 이 값을 준다.
+    private var pinned: [ObjectIdentifier: (read: WeakRead, library: HTTPLibrary)] = [:]
+    #if DEBUG
     /// 받는 중인 것을 같이 기다리러 들어온 읽기 수. 테스트가 합류를 지연 시간 없이 기다릴 때 본다.
     private(set) var joined = 0
+    #endif
 
     init(client: APIClient, maxAge: Duration = .seconds(30)) {
         self.client = client
         self.maxAge = maxAge
     }
 
-    /// 화면에 줄 값. 받아 둔 것이 오래됐거나 없으면 새로 받는다.
+    /// 화면에 줄 값. 받아 둔 것이 오래됐거나 없으면 새로 받는다. `SnapshotRead` 안이면 그 한 번에 처음 준 값을 다시 준다.
     func current() async throws -> HTTPLibrary {
+        guard let read = SnapshotRead.current else { return try await latest() }
+        let key = ObjectIdentifier(read)
+        // 주소는 다시 쓰일 수 있어서, 같은 한 번인지는 남아 있는 참조로 확인한다.
+        if let pin = pinned[key], pin.read.value === read { return pin.library }
+        let library = try await latest()
+        // 기다리는 사이에 같은 한 번의 다른 읽기가 먼저 정했을 수 있다.
+        if let pin = pinned[key], pin.read.value === read { return pin.library }
+        pinned = pinned.filter { $0.value.read.value != nil }
+        pinned[key] = (WeakRead(read), library)
+        return library
+    }
+
+    private func latest() async throws -> HTTPLibrary {
         if let received, received.at.duration(to: .now) < maxAge { return received.visible }
         try await refresh()
         return received!.visible
@@ -79,7 +96,9 @@ actor HTTPLibrarySync {
     /// 다시 받다가 횟수를 넘기면 전에 받은 것을 그대로 준다. 처음 받는 중이거나 서버에 닿지 못하면 던지고, 전에 받은 것은 남는다.
     @discardableResult
     func refresh() async throws -> HTTPLibrary {
+        #if DEBUG
         if loading != nil { joined += 1 }
+        #endif
         let task = loading ?? Task { try await self.loadKeepingPrevious() }
         loading = task
         defer { if loading == task { loading = nil } }
@@ -133,6 +152,12 @@ actor HTTPLibrarySync {
         }
         throw ListChanged()
     }
+}
+
+/// 끝난 `SnapshotRead`를 붙잡아 두지 않는다.
+private struct WeakRead {
+    weak var value: SnapshotRead?
+    init(_ value: SnapshotRead) { self.value = value }
 }
 
 /// `GET /cleanup/dismissed`의 한 줄.

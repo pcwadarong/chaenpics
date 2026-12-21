@@ -128,6 +128,27 @@ struct HTTPPhotoRepositoryTests {
         #expect(firstPages() == 1 + HTTPLibrarySync.maxAttempts)
     }
 
+    /// 한 화면이 여러 목록을 읽는 동안에는 받아 둔 것이 만료돼도 같은 시점의 값을 준다. 따로 읽으면 매번 새로 받는다.
+    /// 만료 직전에 읽기 시작한 화면이 사진은 옛 값, 태그는 새 값으로 섞어 그리던 것을 막는다.
+    @Test func oneScreenReadGetsOneSnapshot() async throws {
+        let seed = try SeedServer()
+        let host = FakeServer.start { seed.reply($0, revision: "r1") }
+        let repository = makeRepository(host: host, maxAge: .zero)
+        let fullFetches = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
+
+        _ = try await SnapshotRead.together {
+            async let photos = repository.allPhotos()
+            async let folders = repository.folders()
+            let tags = try await repository.tags()
+            return try await (photos, folders, tags)
+        }
+        #expect(fullFetches() == 1)
+
+        _ = try await repository.allPhotos()
+        _ = try await repository.tags()
+        #expect(fullFetches() == 3)
+    }
+
     /// 서버가 같은 `next_cursor`를 다시 주면 그 자리에서 멈춘다. 계속 받으면 끝나지 않는다.
     @Test func listStopsWhenCursorRepeats() async throws {
         let host = FakeServer.start { _ in .json(200, #"{"items":[],"next_cursor":"same","revision":"r1"}"#) }

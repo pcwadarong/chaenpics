@@ -238,8 +238,11 @@ extension PhotoEditor {
             guard target.photos.count == confirmed.photos.count else { throw BatchTargetChangedError(target: target) }
             return
         }
-        let photoTags = if case .tags = confirmed.action { try await repository.photoTags() } else { [PhotoTag]() }
-        let photos = try await repository.allPhotos()
+        let isTags = if case .tags = confirmed.action { true } else { false }
+        // 두 목록이 다른 시점이면 태그가 이미 바뀐 사진을 바뀔 사진으로 센다.
+        let (photoTags, photos) = try await SnapshotRead.together { [repository] in
+            (isTags ? try await repository.photoTags() : [PhotoTag](), try await repository.allPhotos())
+        }
         // 보내기 전의 마지막 읽기라 남길 사진도 여기서 다시 본다. 이 뒤에 없어지는 것은 서버만 막을 수 있다.
         try requireKeptPhoto(of: confirmed, in: photos)
         let target = confirmed.refreshed(from: photos, photoTags: photoTags)
