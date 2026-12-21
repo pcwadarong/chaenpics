@@ -1,0 +1,41 @@
+/* docs/DESIGN.md의 토큰. 값은 여기에서만 정하고 화면은 변수만 쓴다. */
+
+@font-face {
+  font-family: "Neujot";
+  font-weight: 700;
+  /* 앱과 같은 파일을 쓴다. 라이선스(SIL OFL 1.1)도 같은 폴더에 있다. */
+  src: url("../../../ios/Chaenpics/Resources/Fonts/Neujot-Bold.ttf") format("truetype");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Orbit";
+  src: url("../../../ios/Chaenpics/Resources/Fonts/Orbit-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+:root {
+  --ink: #1a1a1a;
+  --paper: #f5f5f3;
+  --white: #ffffff;
+  --pencil: #555555;
+  --line: #dcdcd8;
+  /* 선택 상태, 추천, 받은 편지함 배너, 주요 버튼 하나에만. 메인 색을 바꿀 때는 이 값만 바꾼다. */
+  --accent: #85ced1;
+  /* 삭제에만. ink 바탕 위의 삭제 버튼은 --red-on-ink(red는 ink 위에서 약 3.4:1). */
+  --red: #c93a15;
+  --red-on-ink: #ff8a6b;
+
+  --radius: 0;
+  --outline: 1.5px solid var(--ink);
+  --divider: 1px solid var(--line);
+  --grid-gap: 2px;
+  --page-inset: 20px;
+  --hit: 44px;
+  --indent: 20px;
+
+  /* 한글은 Apple SD Gothic Neo, 영문과 숫자는 시스템 글꼴. 맥에 이미 있어 번들하지 않는다. */
+  --font-body: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", system-ui, sans-serif;
+  --font-title: "Neujot", var(--font-body);
+  --font-meta: "Orbit", var(--font-body);
+}

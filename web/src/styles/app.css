@@ -1,0 +1,75 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 15px;
+}
+
+main {
+  max-width: 720px;
+  padding: 24px var(--page-inset);
+}
+
+.app-name {
+  margin: 0;
+  font-size: 13px;
+  color: var(--pencil);
+}
+
+.tab-title {
+  margin: 0 0 20px;
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 68px;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+}
+
+.folder-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--white);
+  border: var(--outline);
+}
+
+.folder-tree li {
+  display: flex;
+  align-items: center;
+  min-height: var(--hit);
+  padding: 0 12px 0 calc(12px + var(--depth) * var(--indent));
+}
+
+.folder-tree li + li {
+  border-top: var(--divider);
+}
+
+.status {
+  color: var(--pencil);
+}
+
+.button {
+  min-height: var(--hit);
+  padding: 0 16px;
+  border: var(--outline);
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.dev-badge {
+  margin: 24px 0 0;
+  font-family: var(--font-meta);
+  font-size: 11px;
+  color: var(--pencil);
+}
