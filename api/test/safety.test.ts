@@ -9,12 +9,14 @@ const PURGE = "api/src/jobs/purgeTrash.ts";
 
 /**
  * 문서와 테스트를 뺀 레포 전체. 새 폴더가 생겨도 저절로 들어온다.
- * iOS는 뺀다. 앱은 서버가 서명한 주소로만 R2에 닿아서, 지우는 주소를 만들 수 있는 서버를 막으면 된다.
+ * iOS와 web은 뺀다. 둘 다 서버가 서명한 주소로만 R2에 닿아서, 지우는 주소를 만들 수 있는 서버를 막으면 된다.
+ * web은 브라우저에서 도는 코드라 R2 바인딩(wrangler 설정)도, 서명할 비밀 키도 갖지 않는다.
+ * 거기 있는 delete는 Map·Set의 항목을 빼는 호출이다.
  */
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8" })
   .trim()
   .split("\n")
-  .filter((file) => !/^(ios|docs|api\/test)\/|\.md$|package-lock\.json$|^\.agents\/|^\.claude\/skills/.test(file));
+  .filter((file) => !/^(ios|web|docs|api\/test)\/|\.md$|package-lock\.json$|^\.agents\/|^\.claude\/skills/.test(file));
 
 const filesMatching = (pattern: RegExp) =>
   files.filter((file) => pattern.test(readFileSync(`${ROOT}/${file}`, "utf8"))).sort();
