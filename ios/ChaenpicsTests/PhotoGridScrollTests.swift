@@ -12,11 +12,12 @@ struct PhotoGridScrollTests {
     init() throws { library = try .load() }
 
     /// 날짜마다 `days`의 장 수만큼 사진을 넣은 폴더를 띄운다. 넣은 사진은 폴더에 원래 있던 사진보다 새것이라 위에 온다.
-    /// 장소 이름은 "[날짜-순서]"다.
+    /// 장소 이름은 "[날짜-순서]"다. `stack`의 사진은 한 칸으로 겹친 묶음이 되고, 순서가 `favoriteOrders`에 든 사진은 즐겨찾기다.
     private func folder(
-        _ id: Folder.ID = "folder-inbox", days: [Int], keepingOthers: Bool = false
+        _ id: Folder.ID = "folder-inbox", days: [Int], keepingOthers: Bool = false,
+        stack: [Photo.ID] = [], favoriteOrders: Set<Int> = [], typeSize: DynamicTypeSize? = nil
     ) async throws -> (screen: HostedScreen, scroll: UIScrollView, editor: PhotoEditor, repository: MockPhotoRepository) {
-        var library = library
+        var library = stack.isEmpty ? library : try Self.library(stacking: stack)
         let template = try #require(library.photos.first { $0.id == "photo-01" })
         let added = try days.enumerated().flatMap { day, count in
             try (0..<count).map { order in
@@ -24,7 +25,7 @@ struct PhotoGridScrollTests {
                 let values: [String: Any?] = [
                     "folderId": id,
                     "placeName": "[\(day)-\(order)]",
-                    "favorite": false,
+                    "favorite": favoriteOrders.contains(order),
                     "takenAtOriginal": takenAt.timeIntervalSinceReferenceDate,
                 ]
                 return try template.changing(id: "day\(day)-\(order)", values)
@@ -33,14 +34,89 @@ struct PhotoGridScrollTests {
         library.photos = (keepingOthers ? library.photos : []) + added
         let repository = MockPhotoRepository(library: library)
         let editor = PhotoEditor(repository: repository)
-        let screen = try HostedScreen(FolderScreen(
+        let view = FolderScreen(
             folder: try #require(library.folders.first { $0.id == id }), parents: [], repository: repository,
             editor: editor, open: { _ in }
-        ))
+        )
+        let screen = try typeSize.map { try HostedScreen(view.environment(\.dynamicTypeSize, $0)) } ?? HostedScreen(view)
         try await waitUntil { screen.element("선택")?.isEnabled == true }
         try await waitUntil { screen.window.descendant(DragSelectArea.Area.self)?.pan.view != nil }
         let area = try #require(screen.window.descendant(DragSelectArea.Area.self))
         return (screen, try #require(area.pan.view as? UIScrollView), editor, repository)
+    }
+
+    /// 목데이터에 `photos`를 겹친 묶음 하나를 더한다. 묶음 정보는 `MockLibrary`에서 바꿀 수 없어 JSON으로 다시 읽는다.
+    private static func library(stacking photos: [Photo.ID]) throws -> MockLibrary {
+        let url = try #require(Bundle.main.url(forResource: "library", withExtension: "json"))
+        var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let groups = json["similar_groups"] as? [[String: Any]] ?? []
+        let members = json["similar_members"] as? [[String: Any]] ?? []
+        json["similar_groups"] = groups + [["id": "group-test", "stacked": true, "cover_photo_id": photos[0]]]
+        json["similar_members"] = members + photos.map { ["group_id": "group-test", "photo_id": $0, "distance": 0.0, "keep": false] }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(MockLibrary.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    /// 칸마다 (날짜, 순서)와 화면 위 자리.
+    private struct Place: Hashable { let day: Int, order: Int }
+
+    private func shownCells(on screen: HostedScreen) -> [Place: CGRect] {
+        var cells: [Place: CGRect] = [:]
+        // 머리글에도 장소 이름이 들어 있어 뺀다.
+        for element in screen.elements where !element.accessibilityTraits.contains(.header) {
+            guard let match = element.accessibilityLabel?.firstMatch(of: /\[(\d+)-(\d+)\]/),
+                  let day = Int(match.1), let order = Int(match.2) else { continue }
+            cells[Place(day: day, order: order)] = element.accessibilityFrame
+        }
+        return cells
+    }
+
+    /// 날짜마다 칸이 세 열 격자에 놓였는지, 화면 안에 있어야 할 칸이 빠지지 않았는지, 칸끼리 겹치지 않는지 본다.
+    /// `days`는 지금 칸 수다. 겹친 묶음은 한 칸으로 센다.
+    private func checkCells(_ days: [Int], on screen: HostedScreen, scroll: UIScrollView, _ tag: String) {
+        let cells = shownCells(on: screen)
+        let window = scroll.convert(scroll.bounds, to: nil)
+        let inside = CGRect(
+            x: window.minX, y: window.minY + scroll.adjustedContentInset.top + 4,
+            width: window.width, height: window.height - scroll.adjustedContentInset.top - scroll.adjustedContentInset.bottom - 120
+        )
+        #expect(cells.values.contains { $0.intersects(inside) }, "\(tag): 화면 안에 칸이 하나도 없다")
+        let stride = CGSize(width: (scroll.bounds.width - 4) / 3 + 2, height: PhotoGrid.cellHeight(gridWidth: scroll.bounds.width) + 2)
+        for (day, count) in days.enumerated() {
+            guard let anchor = (0..<count).first(where: { cells[Place(day: day, order: $0)] != nil }),
+                  let anchorFrame = cells[Place(day: day, order: anchor)] else { continue }
+            for order in 0..<count {
+                let expected = anchorFrame.offsetBy(
+                    dx: CGFloat(order % 3 - anchor % 3) * stride.width,
+                    dy: CGFloat(order / 3 - anchor / 3) * stride.height
+                )
+                if let frame = cells[Place(day: day, order: order)] {
+                    #expect(abs(frame.minX - expected.minX) < 1 && abs(frame.minY - expected.minY) < 1,
+                            "\(tag): [\(day)-\(order)]이 제자리가 아니다 \(frame) 예상 \(expected)")
+                } else if inside.contains(expected) {
+                    Issue.record("\(tag): 화면 안에 있어야 할 [\(day)-\(order)]이 없다")
+                }
+            }
+        }
+        let frames = Array(cells.values)
+        let headers = screen.elements.filter { $0.accessibilityTraits.contains(.header) }.map(\.accessibilityFrame)
+        for (index, frame) in frames.enumerated() {
+            let others = frames[(index + 1)...] + headers
+            #expect(!others.contains { $0.insetBy(dx: 1, dy: 1).intersects(frame.insetBy(dx: 1, dy: 1)) }, "\(tag): \(frame)에 겹친 것이 있다")
+        }
+    }
+
+    private func move(_ scroll: UIScrollView, to wanted: CGFloat) async throws {
+        while true {
+            let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+            let offset = max(-scroll.adjustedContentInset.top, min(wanted, bottom))
+            if abs(scroll.contentOffset.y - offset) <= 1 { break }
+            scroll.contentOffset.y += max(-60, min(60, offset - scroll.contentOffset.y))
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        try await Task.sleep(for: .milliseconds(250))
     }
 
     /// 손가락을 놓은 뒤처럼 점점 느려지며 끝까지 내렸다가 맨 위로 돌아온다. 한 번에 옮기면 사이의 날짜가 화면에 나오지 않는다.
@@ -73,6 +149,68 @@ struct PhotoGridScrollTests {
         let (screen, scroll, _, _) = try await folder("folder-blog", days: (0..<14).map { $0 == 2 ? 1 : 6 }, keepingOthers: true)
         try await scrollToEndAndBack(scroll, reading: screen)
         #expect(!screen.elements.isEmpty)
+    }
+
+    private static let mixedDays = [3, 1, 45, 2, 6, 4, 3, 3, 3, 3, 3, 3]
+
+    @Test("아주 큰 글자로 연 폴더를 오르내릴 때, 앱이 죽지 않고 칸이 제자리에 있어야 한다", .timeLimit(.minutes(1)), arguments: [DynamicTypeSize.large, .accessibility3])
+    func scrollsAtTypeSize(_ size: DynamicTypeSize) async throws {
+        let (screen, scroll, _, _) = try await folder(days: Self.mixedDays, typeSize: size)
+        for target in [600.0, 2_000, 100_000, 1_200, -1_000] {
+            try await move(scroll, to: target)
+            checkCells(Self.mixedDays, on: screen, scroll: scroll, "\(size) \(target)")
+        }
+    }
+
+    @Test("보는 중에 글자 크기를 아주 크게 했다가 줄였을 때, 앱이 죽지 않고 칸이 제자리에 있어야 한다", .timeLimit(.minutes(1)))
+    func changesTypeSize() async throws {
+        let (screen, scroll, _, _) = try await folder(days: Self.mixedDays)
+        try await move(scroll, to: 1_500)
+        let host = try #require(screen.window.rootViewController)
+        host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraLarge
+        try await Task.sleep(for: .milliseconds(600))
+        checkCells(Self.mixedDays, on: screen, scroll: scroll, "키운 뒤")
+        for target in [100_000.0, -1_000] {
+            try await move(scroll, to: target)
+            checkCells(Self.mixedDays, on: screen, scroll: scroll, "키운 뒤 \(target)")
+        }
+        host.traitOverrides.preferredContentSizeCategory = .small
+        try await Task.sleep(for: .milliseconds(600))
+        try await move(scroll, to: 100_000)
+        checkCells(Self.mixedDays, on: screen, scroll: scroll, "줄인 뒤 끝")
+    }
+
+    /// 그릴 범위를 잡은 뒤 조금 올려, 범위를 잡을 때 기준으로 삼은 날짜보다 위의 묶음이 화면에 오게 한다.
+    @Test("보던 날짜 위쪽의 묶음을 펼쳤을 때, 화면 안의 칸이 그려져 있어야 한다", .timeLimit(.minutes(1)))
+    func expandsStackAbove() async throws {
+        let days = Array(repeating: 3, count: 5) + [45] + Array(repeating: 3, count: 30)
+        let (screen, scroll, _, _) = try await folder(days: days, stack: (0..<45).map { "day5-\($0)" })
+        let collapsed = { screen.elements.first { $0.accessibilityLabel?.hasPrefix("묶음 45장") == true } }
+        let label = try #require(collapsed())
+        let stackY = label.accessibilityFrame.minY - scroll.convert(scroll.bounds, to: nil).minY + scroll.contentOffset.y
+        try await move(scroll, to: 4_000)
+        scroll.contentOffset.y = stackY + 400
+        try await Task.sleep(for: .milliseconds(300))
+        try await move(scroll, to: stackY + 50)
+        #expect(try #require(collapsed()).accessibilityActivate())
+        try await Task.sleep(for: .milliseconds(600))
+        checkCells(days, on: screen, scroll: scroll, "펼친 뒤")
+        try await move(scroll, to: stackY + 2_000)
+        checkCells(days, on: screen, scroll: scroll, "펼친 뒤 내려서")
+    }
+
+    /// 거른 뒤에도 내용이 보던 높이보다 길어서 스크롤이 끝에 걸리지 않게, 날짜마다 절반을 즐겨찾기로 둔다.
+    @Test("한참 내린 채 즐겨찾기로 거르고 다시 풀었을 때, 화면 안의 칸이 그려져 있어야 한다", .timeLimit(.minutes(1)))
+    func filtersWhileScrolled() async throws {
+        let days = Array(repeating: 6, count: 40)
+        let (screen, scroll, _, _) = try await folder(days: days, favoriteOrders: [0, 1, 2])
+        try await move(scroll, to: 5_000)
+        try await screen.tap("즐겨찾기")
+        try await Task.sleep(for: .milliseconds(600))
+        checkCells(Array(repeating: 3, count: 40), on: screen, scroll: scroll, "거른 뒤")
+        try await screen.tap("전체")
+        try await Task.sleep(for: .milliseconds(600))
+        checkCells(days, on: screen, scroll: scroll, "푼 뒤")
     }
 
     @Test("보던 날짜 위로 화면 두 개 넘게 줄이 늘었을 때, 보던 사진이 제자리에 있어야 한다", .timeLimit(.minutes(1)))

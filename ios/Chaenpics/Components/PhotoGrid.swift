@@ -71,7 +71,7 @@ struct PhotoGrid: View {
                     ForEach(sections[shown]) { section in
                         VStack(spacing: Theme.Spacing.photoGrid) {
                             if let header = section.header {
-                                headerRow(header).frame(height: headerHeights.height(of: header))
+                                headerRow(header).frame(height: headerHeights.isMeasured ? headerHeights.height(of: header) : nil)
                             }
                             let cells = built.map { tops.cells(of: section, overlapping: $0) } ?? 0..<0
                             PhotoRows(count: section.cells.count, first: cells.lowerBound) {
@@ -119,9 +119,14 @@ struct PhotoGrid: View {
                 builtRange = BuiltRange(keeping: builtRange, around: $0, in: visibleSections)
             }
             .onChange(of: Arrangement(sections: sections, editCount: editCount)) { before, after in
+                // 묶음을 펼치거나 거르면 화면은 그대로라, 그릴 범위도 보던 날짜를 따라가지 않고 보이는 영역에서 다시 잡는다.
+                // 따라가면 범위만 밀려 화면 안에 칸이 하나도 남지 않는다.
                 guard before.editCount != after.editCount,
                       let place = visibleSections.place(from: before.sections, to: after.sections)
-                else { return }
+                else {
+                    builtRange = BuiltRange(around: visibleSections.viewport)
+                    return
+                }
                 scroll.scrollTo(place.id, anchor: place.anchor)
             }
         }
@@ -129,11 +134,15 @@ struct PhotoGrid: View {
 
     /// 그리지 않은 날짜의 높이를 셀 수 있게, 장소가 있는 머리글과 없는 머리글을 하나씩 보이지 않게 그려 높이를 잰다.
     /// 장소는 아주 큰 글자에서만 한 줄을 더 쓴다. 날짜와 장소에 한글을 넣어야 한글 글꼴의 줄 높이로 잰다.
+    /// 그리드 높이를 제안받으면 아주 큰 글자에서 세로로 쌓인 머리글의 Spacer가 늘어나, 표본과 그리드가 서로 키우다 죽는다.
+    /// 그래서 글이 필요한 높이로만 잰다.
     private var headerSamples: some View {
         ZStack(alignment: .top) {
             headerRow(.init(day: "2026.01.01 토", places: ""))
+                .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeights.day = $0 }
             headerRow(.init(day: "2026.01.01 토", places: "가"))
+                .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeights.dayAndPlaces = $0 }
         }
         .hidden()

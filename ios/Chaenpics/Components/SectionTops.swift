@@ -17,7 +17,7 @@ struct SectionTops {
         for (index, section) in sections.enumerated() {
             indices[section.id] = index
             tops.append(y)
-            if let header = section.header { y += (headerHeights.height(of: header) ?? 0) + Self.spacing }
+            if let header = section.header { y += headerHeights.height(of: header) + Self.spacing }
             rowTops.append(y)
             let rowCount = Self.rowCount(of: section)
             // 칸이 없어도 날짜 사이의 간격은 남는다.
@@ -49,8 +49,13 @@ struct SectionTops {
     func cells(of section: PhotoGridSection, overlapping range: ClosedRange<CGFloat>) -> Range<Int> {
         guard let index = indices[section.id], rowStride > 0 else { return 0..<0 }
         let rowCount = Self.rowCount(of: section)
-        let firstRow = min(rowCount, max(0, Int(((range.lowerBound - rowTops[index]) / rowStride).rounded(.down))))
-        let endRow = min(rowCount, max(firstRow, Int(((range.upperBound - rowTops[index]) / rowStride).rounded(.up))))
+        // 범위나 자리가 무한대이거나 아주 커도 Int로 바꾸다 죽지 않게, 줄 수 안으로 먼저 줄인다.
+        func row(_ y: CGFloat, _ rule: FloatingPointRoundingRule) -> Int {
+            let row = ((y - rowTops[index]) / rowStride).rounded(rule)
+            return row.isNaN ? 0 : Int(min(CGFloat(rowCount), max(0, row)))
+        }
+        let firstRow = row(range.lowerBound, .down)
+        let endRow = max(firstRow, row(range.upperBound, .up))
         let first = firstRow * PhotoGrid.columnCount
         return first..<max(first, min(section.cells.count, endRow * PhotoGrid.columnCount))
     }
@@ -75,8 +80,12 @@ struct HeaderHeights: Equatable {
     var day: CGFloat?
     var dayAndPlaces: CGFloat?
 
-    func height(of header: PhotoGridSection.Header) -> CGFloat? {
-        header.places.isEmpty ? day : dayAndPlaces
+    var isMeasured: Bool { day != nil && dayAndPlaces != nil }
+
+    /// 재기 전이거나 잰 값이 이상하면 0으로 센다.
+    func height(of header: PhotoGridSection.Header) -> CGFloat {
+        let height = (header.places.isEmpty ? day : dayAndPlaces) ?? 0
+        return height.isFinite && height >= 0 ? height : 0
     }
 }
 
@@ -90,7 +99,7 @@ struct BuiltRange: Equatable {
     let range: ClosedRange<CGFloat>
     /// 범위를 잡을 때 보이던 날짜와 그 위 끝. 사진을 바꿔 위쪽 날짜의 줄 수가 달라지면 이 날짜를 따라 범위를 옮긴다.
     /// 그래야 보던 날짜가 그려진 채로 남아 `scrollTo`가 찾을 수 있다.
-    let anchor: Anchor?
+    private(set) var anchor: Anchor?
 
     func resolved(in tops: SectionTops) -> ClosedRange<CGFloat> {
         shifted(by: anchor.flatMap { anchor in tops.top(of: anchor.id).map { $0 - anchor.top } } ?? 0)
@@ -107,11 +116,19 @@ struct BuiltRange: Equatable {
             let range = current.shifted(by: shift)
             if range.lowerBound <= top - viewport.height / 2, range.upperBound >= bottom + viewport.height / 2 {
                 self = current
+                if anchor == nil { anchor = visible.shownSection(near: top).map { Anchor(id: $0.id, top: $0.frame.minY) } }
                 return
             }
         }
         range = (top - viewport.height)...(bottom + viewport.height)
         anchor = visible.shownSection(near: top).map { Anchor(id: $0.id, top: $0.frame.minY) }
+    }
+
+    /// 보이는 영역에서 새로 잡는다. 기준 날짜는 다음에 스크롤할 때 정한다.
+    /// 날짜들이 방금 바뀌어 적어 둔 자리가 아직 예전 것이라 지금 고르면 어긋난다.
+    init(around viewport: VisibleSections.Viewport) {
+        range = (-viewport.gridTop - viewport.height)...(-viewport.gridTop + 2 * viewport.height)
+        anchor = nil
     }
 
     private func shifted(by shift: CGFloat) -> ClosedRange<CGFloat> {
