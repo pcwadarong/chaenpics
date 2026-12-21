@@ -132,6 +132,23 @@ struct HTTPPeopleWriteTests {
         #expect(pendingFiles(host).isEmpty)
     }
 
+    /// 다시 보낸 답에서 그 사람이 그사이 다른 사람에게 합쳐져 `tag`가 null이면, 일반 실패가 아니라 다시 확인하라는 쪽으로 알린다.
+    @Test func resentNamingWhosePersonWasMergedAsksToCheckAgain() async throws {
+        let server = try AttachmentServer()
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let changeId = PhotoChange.newId()
+        server.on("POST", "/faces/name", .drop(.networkConnectionLost), ok([
+            "change_id": changeId, "changed_count": 1, "tag": NSNull(), "face_ids": ["face-c-1"], "photo_ids": ["photo-26"],
+            "merged": NSNull(), "merged_was_hidden": false, "photo_tags": [Any](), "undone": false,
+        ]))
+
+        await #expect(throws: PhotoRepositoryError.facesChanged) {
+            try await repository.nameFaces(["face-c-1"], as: .existing("tag-jimin"), confirmedCount: 1, changeId: changeId)
+        }
+        #expect(pendingFiles(host).isEmpty)
+    }
+
     /// 끝내 답을 못 받은 이름 붙이기는 파일로 남고, 그 얼굴의 사진에 다음 태그를 보내지 않는다.
     /// 서버에서 그 얼굴에 이름이 붙은 것이 보이면 파일을 지우고 다음 태그를 보낸다. 엉뚱한 사람으로 덮이지 않는다.
     @Test func unansweredNamingHoldsTheNextTagOfThatPhotoUntilTheFacesAreNamed() async throws {
@@ -237,6 +254,10 @@ struct PendingPeopleTests {
         // 다른 사람이 붙었어도 서버는 이 요청을 다시 받지 않는다(`faces_changed`). 보낼 것이 없다.
         #expect(naming.isApplied(in: try Self.library { $0.faces[$0.faces.firstIndex { $0.id == "face-a-2" }!].tagId = "tag-mom" }))
         #expect(naming.isApplied(in: try Self.library { $0.faces.removeAll { $0.id == "face-a-1" } }))
+        // 같은 사람이라고 고른 사람이 그사이 합쳐져 없어졌으면 서버가 404로 거절한다. 그 사진의 다음 쓰기를 막지 않는다.
+        let toExisting = try Self.change("/faces/name", ["face_ids": ["face-a-1"], "tag_id": "tag-jimin", "confirmed_count": 1])
+        #expect(!toExisting.isApplied(in: try Self.library()))
+        #expect(toExisting.isApplied(in: try Self.library { $0.tags.removeAll { $0.id == "tag-jimin" } }))
     }
 
     @Test func mergeIsDoneOnceEitherPersonIsGone() throws {

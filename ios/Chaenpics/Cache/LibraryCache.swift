@@ -130,7 +130,8 @@ actor LibraryCache {
     /// `revision`은 그대로 둔다. 서버의 새 `revision`은 쓰기의 답에 없어서, 다음에 받기 전까지는 디스크가 서버와 같은지 모른다.
     /// 디스크와 같은 값(`saved`)을 알면 휴지통 줄은 그 값에 패치를 넣은 결과로 쓰고, 다음 저장의 비교 기준도 그 결과로 둔다.
     /// 얼굴과 인물 탭에서 숨긴 것은 항목의 키 없이 순서로 두어서, 바뀌면 메모리에 넣은 결과(`faces`, `hidden`)로 목록째 다시 쓴다.
-    func apply(_ patch: LibraryPatch, trashed: [TrashedPhoto], faces: [Face] = [], hidden: [DismissedSuggestion] = []) {
+    /// 기본값을 두지 않는다. 빈 목록을 넘기면 `saved`를 모를 때 디스크의 얼굴이 모두 지워진다.
+    func apply(_ patch: LibraryPatch, trashed: [TrashedPhoto], faces: [Face], hidden: [DismissedSuggestion]) {
         guard !patch.isEmpty else { return }
         let result = saved?.applying(patch)
         let trashed = result?.trashed ?? trashed

@@ -157,7 +157,7 @@ private struct HiddenReply: Decodable {
 /// 얼굴에 이름을 붙이거나 합친 답. 다시 보낸 요청이어도 같은 모양이고, `tag`와 `photo_tags`는 지금 값이다.
 private struct PersonReply: Decodable, Sendable {
     let changeId: PhotoChange.ID
-    /// 그 뒤에 되돌려 이름이 없어졌으면 null이다.
+    /// 다시 보낸 답에서 그 뒤에 되돌려 이름이 없어졌거나, 다른 사람에게 합쳐져 없어졌으면 null이다.
     let tag: Tag?
     let faceIds: [Face.ID]
     /// 태그가 바뀐 사진. 되돌릴 때 이 장 수를 확인받는다.
@@ -186,7 +186,8 @@ private struct PersonReply: Decodable, Sendable {
     /// 다시 보낸 요청인데 그사이 되돌려졌으면, 화면이 저장됐다고 알리면 안 된다. 되돌린 변경이라 다시 되돌릴 것도 없다.
     func change() throws -> PersonChange {
         guard undone != true else { throw PhotoRepositoryError.alreadyUndone }
-        guard let tag else { throw APIError.invalidResponse(status: 200) }
+        // 다시 보낸 답인데 그 사람이 그사이 다른 사람에게 합쳐졌다. 저장은 됐지만 보여줄 사람이 없어, 다시 확인하라고 안내한다.
+        guard let tag else { throw PhotoRepositoryError.facesChanged }
         return PersonChange(
             id: changeId, tag: tag, faceIds: Set(faceIds), photoIds: Set(photoIds), merged: merged, wasMergedHidden: mergedWasHidden
         )

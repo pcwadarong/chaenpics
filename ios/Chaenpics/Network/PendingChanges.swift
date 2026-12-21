@@ -312,7 +312,9 @@ extension PendingChange {
         case (.post, "faces", 2) where parts[1] == "name":
             // 서버는 모든 얼굴이 있고 이름이 없을 때만 붙이고, 하나라도 아니면 아무것도 바꾸지 않는다(`faces_changed`).
             // 그래서 이름 붙은 얼굴이 하나라도 있으면 이 요청이 들어갔거나, 다시 보내도 바뀌는 것이 없다.
+            // 같은 사람이라고 고른 사람(`tag_id`)이 그사이 합쳐져 없어졌으면 서버가 404로 거절한다. 그것도 보낼 것이 없다.
             guard let ids = json["face_ids"] as? [String] else { return false }
+            if let tagId = json["tag_id"] as? String, !library.tags.contains(where: { $0.id == tagId }) { return true }
             let faces = Dictionary(library.faces.map { ($0.id, $0) }) { first, _ in first }
             return !ids.allSatisfy { faces[$0].map { $0.tagId == nil } ?? false }
         case (.post, "people", 3) where parts[2] == "merge":
