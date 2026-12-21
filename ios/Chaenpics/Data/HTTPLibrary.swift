@@ -152,8 +152,9 @@ actor HTTPLibrarySync {
     }
 
     /// 쓰기의 답을 받아 둔 목록에 넣는다. 디스크에도 같은 자리에 넣어 바로 뒤에 서버가 꺼져도 바뀐 값이 남는다.
+    /// 쓴 뒤에 전체 받기가 이미 끝났으면(`isStale`이 꺼짐) 넣지 않는다. 그 받기가 이 쓰기 뒤의 값이라, 답이 그보다 옛 값일 수 있다.
     func apply(_ patch: LibraryPatch) async {
-        guard !patch.isEmpty, let current = received else { return }
+        guard !patch.isEmpty, let current = received, current.isStale else { return }
         let library = current.library.applying(patch)
         received = (library, library.visible, current.at, current.isStale, current.isFromDisk)
         await cache?.apply(patch, trashed: library.trashed)
@@ -210,6 +211,12 @@ actor HTTPLibrarySync {
         do {
             let library = try await Self.load(from: client)
             received = (library, library.visible, .now, false, false)
+            // 서버에서 받았으니 디스크의 값이 맞는지 여기서 안다. 쓰기 앞에서 다시 받지 않는다(`confirmCurrent`).
+            // 달랐으면 디스크의 값을 본 화면이 다시 읽을 때까지 쓰기를 막는다.
+            if let revision = unconfirmedRevision {
+                unconfirmedRevision = nil
+                if library.revision != revision { mustReread = true }
+            }
             // 화면에 주기 전에 디스크에 둔다. 쓰기는 받기가 끝난 뒤에 보내므로, 디스크에서 이 값과 쓰기의 답이 엇갈리지 않는다.
             if await cache?.save(library) == true {
                 files?.removeAll(except: Set(library.photos.map(\.id) + library.trashed.map(\.id)))

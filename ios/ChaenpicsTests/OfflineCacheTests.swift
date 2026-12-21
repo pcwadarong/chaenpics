@@ -130,6 +130,46 @@ struct OfflineLibraryTests {
         #expect(server.photos.first { $0.id == "photo-02" }?.favorite == true)
     }
 
+    /// 디스크의 값을 보인 뒤 서버에서 새로 받아 화면이 그 값을 봤으면, 첫 쓰기를 막지 않고 목록을 또 받지도 않는다.
+    @Test func freshReadAfterTheCacheLetsTheWriteThroughWithoutAnotherFetch() async throws {
+        let server = try WriteServer()
+        let power = ServerSwitch()
+        let host = FakeServer.start(power.wrap(server.handle))
+        let cache = emptyCache()
+        _ = try await makeRepository(host: host, cache: cache).allPhotos()
+        _ = try await makeRepository(host: host).editPhotos(favoriteOn("photo-03"), confirmedCount: nil, changeId: PhotoChange.newId())
+
+        power.isDown = true
+        let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
+        _ = try await restarted.allPhotos()
+        power.isDown = false
+        #expect(try await restarted.allPhotos().first { $0.id == "photo-03" }?.favorite == true)
+        let photoPages = { FakeServer.requests(host).filter { $0.httpMethod == "GET" && $0.path == "/photos" }.count }
+        let before = photoPages()
+
+        _ = try await restarted.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
+
+        #expect(server.photos.first { $0.id == "photo-02" }?.favorite == true)
+        #expect(photoPages() == before)
+    }
+
+    /// 쓴 뒤에 전체 받기가 먼저 끝났으면 쓰기의 답(더 옛 값)으로 덮지 않는다. 메모리도 디스크도 받은 값 그대로다.
+    @Test func writeReplyDoesNotCoverALaterFetch() async throws {
+        let server = try WriteServer()
+        let host = FakeServer.start(server.handle)
+        let cache = emptyCache()
+        let library = HTTPLibrarySync(client: makeClient(host: host), cache: cache)
+        var older = try await library.refresh().photos[1]
+        older.favorite.toggle()
+
+        _ = try await library.whileWriting { 0 }
+        let fresh = try await library.refresh()
+        await library.apply(LibraryPatch(photos: [older]))
+
+        #expect(try await library.current() == fresh.visible)
+        #expect(await LibraryCache(directory: cache.directory).load() == fresh)
+    }
+
     /// 서버의 `revision`이 디스크의 것과 같으면 화면이 본 값이 서버와 같다. 막지 않는다.
     @Test func cacheWithTheServersRevisionLetsTheWriteThrough() async throws {
         let server = try WriteServer()
@@ -205,8 +245,33 @@ struct LibraryCacheTests {
         try Data("not a database".utf8).write(to: file)
 
         #expect(await cache.load() == nil)
-        #expect(!FileManager.default.fileExists(atPath: file.path()))
+        // 깨진 내용은 남지 않는다. 그 자리에 빈 캐시를 새로 만든다.
+        #expect(try Data(contentsOf: file) != Data("not a database".utf8))
         #expect(await cache.save(try Self.library()))
+    }
+
+    /// 서버에 늘 닿아 읽기(`load`)를 거치지 않아도, 저장할 때 깨진 파일을 치우고 새로 만든다.
+    /// 치우지 않으면 저장이 매번 실패해 서버가 꺼진 날 보여줄 캐시가 없다.
+    @Test func saveReplacesAnUnreadableFile() async throws {
+        let cache = emptyCache()
+        try FileManager.default.createDirectory(at: cache.directory, withIntermediateDirectories: true)
+        try Data("not a database".utf8).write(to: cache.directory.appending(path: "library.sqlite"))
+        let library = try Self.library()
+
+        #expect(await cache.save(library))
+        #expect(await LibraryCache(directory: cache.directory).load() == library)
+    }
+
+    /// 표를 만들다 꺼져 `meta`만 있고 버전이 0인 파일도 같다.
+    @Test func saveReplacesAHalfMadeFile() async throws {
+        let cache = emptyCache()
+        try FileManager.default.createDirectory(at: cache.directory, withIntermediateDirectories: true)
+        let database = try SQLiteDatabase(path: cache.directory.appending(path: "library.sqlite").path())
+        try database.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        let library = try Self.library()
+
+        #expect(await cache.save(library))
+        #expect(await LibraryCache(directory: cache.directory).load() == library)
     }
 
     /// 다른 모양으로 쓴 파일은 지우고 다시 만든다.
@@ -251,6 +316,17 @@ struct LibraryCacheTests {
         await cache.apply(LibraryPatch(purgedIds: [trashedNow.id]), trashed: purged.trashed)
         #expect(purged.trashed.isEmpty)
         #expect(await LibraryCache(directory: cache.directory).load() == purged)
+
+        // 다음에 받은 값이 `revision`과 사진 한 장만 다르면 그 목록만 다시 쓴다. 읽으면 받은 값 그대로다.
+        var next = purged
+        next.photos[0].favorite.toggle()
+        next = HTTPLibrary(
+            faces: next.faces, hidden: next.hidden, dismissed: next.dismissed, photoTags: next.photoTags, memos: next.memos,
+            links: next.links, similarMembers: next.similarMembers, similarGroups: next.similarGroups, tags: next.tags,
+            photos: next.photos, trashed: next.trashed, folders: next.folders, revision: "r8"
+        )
+        #expect(await cache.save(next))
+        #expect(await LibraryCache(directory: cache.directory).load() == next)
     }
 
     /// 휴지통에서 그대로 있는 사진의 값만 바뀌면 비우기 상태를 지킨다.

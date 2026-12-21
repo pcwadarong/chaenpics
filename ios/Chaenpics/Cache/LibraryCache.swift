@@ -5,15 +5,17 @@ import Foundation
 /// SQLite 파일 하나에 한 줄에 항목 하나씩 둔다.
 /// - 12개 목록을 한 트랜잭션으로 바꾼다. 같은 `revision`으로 끝까지 받은 것만 들어오고, 쓰다 꺼져도 앞의 캐시가 그대로다.
 /// - 이 앱이 쓴 뒤에는 바뀐 사진의 줄만 고친다. 2만 장이면 목록 전체가 18MB쯤이라 별 하나에 다시 쓰지 않는다.
+/// - 다시 받아 저장할 때도 디스크와 달라진 목록만 다시 쓴다. 쓰기 뒤에 받으면 보통 `revision`만 바뀐다.
 ///
 /// 디스크 오류는 화면에 알리지 않는다. 캐시는 서버의 사본이라, 못 쓰면 다음에 서버에서 다시 받는다.
+/// 열거나 쓰지 못한 파일은 고쳐 쓰지 않고 지운 뒤 새로 만든다. 남겨 두면 서버에 늘 닿는 동안 저장이 매번 실패한다.
 actor LibraryCache {
     /// 줄의 모양이 바뀌면 올린다. 다른 값이 적힌 파일은 지우고 서버에서 다시 받는다.
     static let schemaVersion = 1
 
     nonisolated let directory: URL
     private var database: SQLiteDatabase?
-    /// 마지막으로 디스크에 둔 목록. 같으면 다시 쓰지 않는다. 사진 한 장만 고친 뒤에는 디스크와 달라 nil이다.
+    /// 디스크에 있는 목록. 목록마다 이것과 비교해 달라진 것만 다시 쓴다. 디스크와 같은지 모르면 nil이고, 그때는 모두 쓴다.
     private var saved: HTTPLibrary?
 
     init(directory: URL) {
@@ -66,47 +68,70 @@ actor LibraryCache {
         }
     }
 
-    /// 목록 전체를 바꾼다. 실패하면 앞의 캐시가 그대로 남는다. 디스크에 둔 것과 같아 쓰지 않았거나 실패하면 false다.
+    /// 목록을 바꾼다. 쓰다 실패하면 앞의 캐시가 그대로 남는다. 디스크와 같아 쓰지 않았으면 false다.
+    /// 쓰지 못하면 파일을 지우고 한 번 더 새로 쓴다. 그래도 못 쓰면 파일 없이 false다. 다음에 받을 때 다시 한다.
     @discardableResult
     func save(_ library: HTTPLibrary) -> Bool {
         guard library != saved else { return false }
         do {
-            let database = try open()
-            let encoder = APIClient.encoder
-            func rows<Item: Encodable>(_ name: List, _ items: [Item], key: (Item) -> String?) throws -> [[SQLiteDatabase.Value]] {
-                try items.enumerated().map { index, item in
-                    [.text(name.rawValue), .text(key(item) ?? String(index)), .integer(index), .blob(try encoder.encode(item))]
-                }
-            }
-            let all = try rows(.faces, library.faces) { _ in nil }
-                + rows(.hidden, library.hidden) { _ in nil }
-                + rows(.dismissed, library.dismissed.map(DismissedRow.init)) { _ in nil }
-                + rows(.photoTags, library.photoTags) { _ in nil }
-                + rows(.memos, library.memos) { _ in nil }
-                + rows(.links, library.links) { _ in nil }
-                + rows(.similarMembers, library.similarMembers) { _ in nil }
-                + rows(.similarGroups, library.similarGroups) { _ in nil }
-                + rows(.tags, library.tags) { _ in nil }
-                + rows(.photos, library.photos) { $0.id }
-                + rows(.trashed, library.trashed.map(TrashRow.init)) { $0.photo.id }
-                + rows(.folders, library.folders) { $0.id }
-            try database.transaction {
-                try database.execute("DELETE FROM items")
-                try database.run("INSERT OR REPLACE INTO items (list, key, seq, json) VALUES (?, ?, ?, ?)", all)
-                try database.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('revision', ?)", .text(library.revision))
-            }
-            saved = library
-            return true
+            try write(library, over: saved)
         } catch {
-            saved = nil
-            return false
+            removeAll()
+            do {
+                try write(library, over: nil)
+            } catch {
+                removeAll()
+                return false
+            }
+        }
+        saved = library
+        return true
+    }
+
+    /// `previous`(디스크에 있는 값)와 다른 목록만 지우고 다시 넣는다. `previous`가 nil이면 모두 쓴다.
+    private func write(_ library: HTTPLibrary, over previous: HTTPLibrary?) throws {
+        let database = try open()
+        let encoder = APIClient.encoder
+        var changed: [(list: List, rows: [[SQLiteDatabase.Value]])] = []
+        func add<Item: Equatable & Encodable>(
+            _ name: List, _ items: [Item], was: [Item]?, key: (Item) -> String? = { _ in nil }
+        ) throws {
+            guard items != was else { return }
+            changed.append((name, try items.enumerated().map { index, item in
+                [.text(name.rawValue), .text(key(item) ?? String(index)), .integer(index), .blob(try encoder.encode(item))]
+            }))
+        }
+        try add(.faces, library.faces, was: previous?.faces)
+        try add(.hidden, library.hidden, was: previous?.hidden)
+        try add(.photoTags, library.photoTags, was: previous?.photoTags)
+        try add(.memos, library.memos, was: previous?.memos)
+        try add(.links, library.links, was: previous?.links)
+        try add(.similarMembers, library.similarMembers, was: previous?.similarMembers)
+        try add(.similarGroups, library.similarGroups, was: previous?.similarGroups)
+        try add(.tags, library.tags, was: previous?.tags)
+        try add(.photos, library.photos, was: previous?.photos) { $0.id }
+        try add(.folders, library.folders, was: previous?.folders) { $0.id }
+        let dismissed = library.dismissed.map(DismissedRow.init)
+        try add(.dismissed, dismissed, was: previous?.dismissed.map(DismissedRow.init))
+        let trashed = library.trashed.map(TrashRow.init)
+        try add(.trashed, trashed, was: previous?.trashed.map(TrashRow.init)) { $0.photo.id }
+        try database.transaction {
+            if previous == nil { try database.execute("DELETE FROM items") }
+            for (list, rows) in changed {
+                try database.run("DELETE FROM items WHERE list = ?", .text(list.rawValue))
+                try database.run("INSERT OR REPLACE INTO items (list, key, seq, json) VALUES (?, ?, ?, ?)", rows)
+            }
+            try database.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('revision', ?)", .text(library.revision))
         }
     }
 
     /// 이 앱이 쓴 뒤 서버가 답으로 준 값을 넣는다. 메모리의 `HTTPLibrary.applying(_:)`과 같은 자리에 둔다.
     /// `revision`은 그대로 둔다. 서버의 새 `revision`은 쓰기의 답에 없어서, 다음에 받기 전까지는 디스크가 서버와 같은지 모른다.
+    /// 디스크와 같은 값(`saved`)을 알면 휴지통 줄은 그 값에 패치를 넣은 결과로 쓰고, 다음 저장의 비교 기준도 그 결과로 둔다.
     func apply(_ patch: LibraryPatch, trashed: [TrashedPhoto]) {
         guard !patch.isEmpty else { return }
+        let result = saved?.applying(patch)
+        let trashed = result?.trashed ?? trashed
         saved = nil
         do {
             let database = try open()
@@ -130,6 +155,7 @@ actor LibraryCache {
                     try upsert(.folders, key: folder.id, json: try encoder.encode(folder), atFront: false, in: database)
                 }
             }
+            saved = result
         } catch {
             // 못 넣었으면 디스크에는 쓰기 전 값이 남는다. 서버보다 오래된 값이라 다음에 받으면 바뀐다.
         }
@@ -165,25 +191,38 @@ actor LibraryCache {
         )
     }
 
+    /// 열지 못하거나, 모양이 다르거나, 표를 만들다 꺼진 파일은 지우고 새로 만든다. 서버에서 다시 받으면 된다.
     private func open() throws -> SQLiteDatabase {
         if let database { return database }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var database = try SQLiteDatabase(path: fileURL.path(percentEncoded: false))
-        if try version(of: database) != Self.schemaVersion {
-            // 모양이 다른 파일은 고쳐 쓰지 않고 지운다. 서버에서 다시 받으면 된다.
-            if try version(of: database) != 0 {
-                removeAll()
-                database = try SQLiteDatabase(path: fileURL.path(percentEncoded: false))
-            }
-            try database.execute("""
-                CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                CREATE TABLE items (list TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL, json BLOB NOT NULL, PRIMARY KEY (list, key));
-                CREATE INDEX items_order ON items (list, seq);
-                PRAGMA user_version = \(Self.schemaVersion);
-                """)
+        do {
+            database = try openFile()
+        } catch {
+            removeAll()
+            database = try openFile()
         }
-        self.database = database
-        return database
+        return database!
+    }
+
+    private func openFile() throws -> SQLiteDatabase {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let database = try SQLiteDatabase(path: fileURL.path(percentEncoded: false))
+        switch try version(of: database) {
+        case Self.schemaVersion:
+            return database
+        case 0:
+            // 표와 버전을 한 트랜잭션으로 만든다. 중간에 꺼지면 빈 파일로 남아 다음에 처음부터 만든다.
+            try database.transaction {
+                try database.execute("""
+                    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                    CREATE TABLE items (list TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL, json BLOB NOT NULL, PRIMARY KEY (list, key));
+                    CREATE INDEX items_order ON items (list, seq);
+                    PRAGMA user_version = \(Self.schemaVersion);
+                    """)
+            }
+            return database
+        default:
+            throw SQLiteDatabase.Failure(code: -1)
+        }
     }
 
     private func version(of database: SQLiteDatabase) throws -> Int {
@@ -230,7 +269,7 @@ extension LibraryCache {
 }
 
 /// `TrashedPhoto`를 디스크에 둘 모양. 사진 값에 비우기 상태를 붙인다.
-private struct TrashRow: Codable {
+private struct TrashRow: Codable, Equatable {
     let photo: Photo
     let deletedAt: Date
     let purgeRequestedAt: Date?
@@ -254,7 +293,7 @@ private struct TrashRow: Codable {
 }
 
 /// `DismissedCleanupItem`을 디스크에 둘 모양.
-private struct DismissedRow: Codable {
+private struct DismissedRow: Codable, Equatable {
     let kind: CleanupKind
     let targetId: String
     let dismissedAt: Date
