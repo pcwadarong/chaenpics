@@ -89,7 +89,10 @@ struct BatchTargetChangedError: Error {
 }
 
 /// 묶음에서 남기려던 사진이 없어졌다. 아무것도 바꾸지 않았다.
-struct KeptPhotoGoneError: Error {}
+struct KeptPhotoGoneError: Error {
+    /// 보낸 요청을 서버가 거절했다. 앞에서 답을 못 받은 요청이 있었어도 이번 거절로 아무것도 버리지 않은 것을 안다.
+    var isRefused = false
+}
 
 /// 고른 사진을 한꺼번에 바꾼 기록 하나. `id`로 한 번에 되돌린다.
 struct BatchChange: Identifiable, Hashable, Sendable {

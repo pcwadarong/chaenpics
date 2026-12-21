@@ -207,10 +207,9 @@ actor ChangeSender {
         guard !rest.isEmpty else { return replaced?.changeId }
         // 목록이 계속 바뀌어 새로 받지 못하면 던진다. 남은 파일은 그대로다.
         let current = try await library.reload()
-        let photos = Dictionary((current.photos + current.trashed.map(\.photo)).map { ($0.id, $0) }) { first, _ in first }
         var blocked: Set<Photo.ID> = []
         for earlier in rest {
-            guard earlier.isApplied(to: photos) else {
+            guard earlier.isApplied(in: current) else {
                 blocked.formUnion(earlier.photoIds)
                 continue
             }
@@ -260,6 +259,80 @@ actor ChangeSender {
 }
 
 extension PendingChange {
+    /// `isApplied(to:)`에 태그, 메모, 링크를 더했다. 사진이나 메모, 링크가 서버에서 없어졌으면 보내도 바꿀 수 없어 들어간 것으로 본다.
+    /// 메모와 링크를 더하는 요청은 서버가 id를 정해서, 같은 주인에게 같은 글(링크는 같은 주소, 이름, 앱)이 있으면 들어간 것으로 본다.
+    func isApplied(in library: HTTPLibrary) -> Bool {
+        let photos = Dictionary((library.photos + library.trashed.map(\.photo)).map { ($0.id, $0) }) { first, _ in first }
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
+        let parts = path.split(separator: "/").map(String.init)
+        switch (method, parts.first, parts.count) {
+        case (.patch, "photo-tags", 1):
+            guard let ids = json["photo_ids"] as? [String], let adding = json["add_tag_ids"] as? [String],
+                  let removing = json["remove_tag_ids"] as? [String] else { return false }
+            // 없어진 태그는 붙일 수 없다. 서버가 404로 거절하고 아무것도 바꾸지 않는다.
+            let tagIds = Set(library.tags.map(\.id))
+            let attached = Set(library.photoTags.map { "\($0.photoId)/\($0.tagId)" })
+            return ids.allSatisfy { id in
+                guard photos[id] != nil else { return true }
+                return adding.allSatisfy { !tagIds.contains($0) || attached.contains("\(id)/\($0)") }
+                    && removing.allSatisfy { !attached.contains("\(id)/\($0)") }
+            }
+        case (.post, "temporary-tags", 2) where parts[1] == "remove":
+            guard let uses = json["tags"] as? [[String: Any]] else { return false }
+            let tagIds = Set(library.tags.map(\.id))
+            return uses.allSatisfy { ($0["id"] as? String).map { !tagIds.contains($0) } ?? false }
+        case (.post, "memos", 1):
+            guard let body = json["body"] as? String else { return false }
+            let owner: AttachmentOwner
+            if let id = json["photo_id"] as? String {
+                guard photos[id] != nil else { return true }
+                owner = .photo(id)
+            } else if let day = json["day"] as? String {
+                owner = .day(day)
+            } else {
+                return false
+            }
+            // 서버가 id를 정해서 본문으로만 맞춰 본다. 같은 글의 메모가 이미 있으면 못 보낸 새 메모도 들어간 것으로 보고 파일을 지운다.
+            return library.memos.contains { $0.owner == owner && $0.body == body }
+        case (.patch, "memos", 2):
+            guard let memo = library.memos.first(where: { $0.id == parts[1] }) else { return true }
+            return memo.body == json["body"] as? String
+        case (.post, "memos", 3) where parts[2] == "remove":
+            return !library.memos.contains { $0.id == parts[1] }
+        case (.post, "links", 1):
+            guard let id = json["photo_id"] as? String else { return false }
+            guard photos[id] != nil else { return true }
+            return library.links.contains { $0.photoId == id && Self.matches($0, json) }
+        case (.patch, "links", 2):
+            guard let link = library.links.first(where: { $0.id == parts[1] }) else { return true }
+            return Self.matches(link, json)
+        case (.post, "links", 3) where parts[2] == "remove":
+            return !library.links.contains { $0.id == parts[1] }
+        default:
+            return isApplied(to: photos)
+        }
+    }
+
+    /// 서버는 받은 주소를 `URL.parse(...).href`로 바꿔 저장한다(api/src/routes/library.ts `webUrl`).
+    /// 보낸 글자 그대로 비교하면 "https://naver.com"과 저장된 "https://naver.com/"이 달라 그 사진의 쓰기가 계속 막힌다.
+    private static func matches(_ link: PhotoLink, _ json: [String: Any]) -> Bool {
+        guard let url = json["url"] as? String else { return false }
+        let sameURL = link.url.absoluteString == url || serverForm(url) == serverForm(link.url.absoluteString)
+        return sameURL && link.label == json["label"] as? String && link.app == json["app"] as? String
+    }
+
+    /// 서버가 저장하는 모양에 맞춘다. scheme과 호스트는 소문자, 기본 포트는 빼고, 빈 경로는 "/".
+    /// 한글과 공백의 % 바꾸기는 `URL(string:)`이 서버와 같이 한다. 경로와 쿼리의 대소문자는 서버도 그대로 둔다.
+    private static func serverForm(_ address: String) -> String? {
+        guard let url = URL(string: address), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let scheme = parts.scheme?.lowercased()
+        parts.scheme = scheme
+        parts.percentEncodedHost = parts.percentEncodedHost?.lowercased()
+        if (scheme == "https" && parts.port == 443) || (scheme == "http" && parts.port == 80) { parts.port = nil }
+        if parts.percentEncodedPath.isEmpty { parts.percentEncodedPath = "/" }
+        return parts.string
+    }
+
     /// 서버의 지금 값이 이 변경을 한 뒤의 값과 같은지. 같으면 이미 들어갔거나, 보내도 바뀌는 것이 없다.
     /// 서버에서 없어진(완전히 지운) 사진은 보내도 바꿀 수 없어 들어간 것으로 본다. 모르는 요청이나 값이면 들어가지 않은 것으로 본다.
     func isApplied(to photos: [Photo.ID: Photo]) -> Bool {
@@ -290,9 +363,22 @@ extension PendingChange {
         case (.patch, "/photos"):
             guard let mine = Self.setKeys(in: body), let theirs = Self.setKeys(in: change.body) else { return false }
             return mine.allSatisfy { id, keys in keys.isSubset(of: theirs[id] ?? []) }
+        case (.patch, "/photo-tags"):
+            // 같은 사진의 같은 태그를 다시 붙이거나 떼기로 고른 것이다.
+            guard let mine = Self.tagIds(in: body), let theirs = Self.tagIds(in: change.body) else { return false }
+            return mine.isSubset(of: theirs)
+        case (.patch, _) where path.hasPrefix("/memos/") || path.hasPrefix("/links/"):
+            // 같은 메모나 링크의 글을 다시 정했다. 경로에 그 id가 있다.
+            return true
         default:
             return false
         }
+    }
+
+    private static func tagIds(in body: Data) -> Set<Tag.ID>? {
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let adding = json["add_tag_ids"] as? [String], let removing = json["remove_tag_ids"] as? [String] else { return nil }
+        return Set(adding + removing)
     }
 
     private static func setKeys(in body: Data) -> [Photo.ID: Set<String>]? {

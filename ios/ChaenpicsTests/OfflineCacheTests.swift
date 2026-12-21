@@ -384,6 +384,46 @@ struct LibraryCacheTests {
         #expect(patched.trashed[0].isPurging && patched.trashed[0].purgeError == .originalRemains)
     }
 
+    /// 태그, 메모, 링크, 다시 추천 안 함의 답도 메모리와 디스크에 같은 값으로 들어간다.
+    /// 주인의 줄을 범위로 지우므로, id가 다른 id의 앞부분인 사진(`photo-4`와 `photo-40`)의 줄은 지우지 않는다.
+    @Test func attachmentPatchLandsTheSameInMemoryAndOnDiskAndOnlyForItsOwners() async throws {
+        var library = try Self.library()
+        let at = Date(timeIntervalSince1970: 1_900_000_000)
+        library.memos += [
+            Memo(id: "memo-short", targetKind: .photo, targetId: "photo-4", body: "짧은 id", updatedAt: at),
+        ]
+        library.photoTags += [PhotoTag(photoId: "photo-4", tagId: "tag-sea")]
+        let cache = emptyCache()
+        #expect(await cache.save(library))
+        let photo40Tags = library.photoTags.filter { $0.photoId == "photo-40" }
+        let newTag = Tag(id: "tag-new", kind: .topic, name: "바람", status: .temporary, createdAt: at)
+        var fixed = try #require(library.tags.first { $0.id == "tag-calm" })
+        fixed.status = .fixed
+        let memo = Memo(id: "memo-new", targetKind: .day, targetId: "2026-10-02", body: "새 글", updatedAt: at)
+        let screenshot = DismissedCleanupItem.ID(kind: .screenshot, targetId: library.photos[0].id)
+        let video = DismissedCleanupItem.ID(kind: .largeVideo, targetId: "photo-40")
+        let patch = LibraryPatch(
+            tags: [newTag, fixed], removedTagIds: ["tag-wave"],
+            photoTagsOf: ["photo-4"], photoTags: [PhotoTag(photoId: "photo-4", tagId: "tag-new")],
+            memoOwners: [.photo("photo-4"), .day("2026-10-02")], memos: [memo],
+            linksOf: ["photo-21"], links: [],
+            dismissed: [screenshot: nil, video: at]
+        )
+
+        let patched = library.applying(patch)
+        await cache.apply(patch, trashed: patched.trashed)
+
+        #expect(await LibraryCache(directory: cache.directory).load() == patched)
+        #expect(patched.tags.last == newTag && patched.tags.contains(fixed) && !patched.tags.contains { $0.id == "tag-wave" })
+        #expect(patched.photoTags.filter { $0.photoId == "photo-4" } == [PhotoTag(photoId: "photo-4", tagId: "tag-new")])
+        #expect(patched.photoTags.filter { $0.photoId == "photo-40" } == photo40Tags)
+        #expect(patched.memos.filter { $0.targetId == "photo-4" }.isEmpty)
+        #expect(patched.memos.filter { $0.targetKind == .day } == [memo])
+        #expect(patched.memos.contains { $0.targetId == "photo-40" })
+        #expect(!patched.links.contains { $0.photoId == "photo-21" } && patched.links.contains { $0.photoId == "photo-40" })
+        #expect(patched.dismissed == [DismissedCleanupItem(id: video, dismissedAt: at)])
+    }
+
     /// 끝까지 받은 적이 없으면 쓰기의 답만으로 캐시를 만들지 않는다. 그러면 목록의 일부만 있는 캐시가 된다.
     @Test func patchWithoutSavedLibraryWritesNothing() async throws {
         let library = try Self.library()

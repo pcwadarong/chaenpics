@@ -295,7 +295,17 @@ extension PhotoEditor {
         case .shift(let minutes):
             saved = try await setTakenAt(of: target, changeId: changeId) { $0.takenAtShifted(byMinutes: minutes) }
         case .trash:
-            let change = try await repository.trashPhotos(photoIds, confirmedCount: photoIds.count, changeId: changeId)
+            let change: TrashChange
+            do {
+                change = try await repository.trashPhotos(
+                    photoIds, keeping: target.keptPhotoId, confirmedCount: photoIds.count, changeId: changeId
+                )
+            } catch PhotoRepositoryError.keptPhotoTrashed, PhotoRepositoryError.photoNotFound(target.keptPhotoId ?? "") {
+                // 서버가 쓰는 순간에 본 남길 사진이 휴지통에 있거나 없다. 아무것도 버리지 않았다.
+                // 화면의 묶음에서도 빼서, 남은 사진 중에 남길 한 장을 다시 정하게 한다(`requireKeptPhoto`와 같다).
+                if let keptId = target.keptPhotoId { savedEdits.append(.trashed([keptId])) }
+                throw KeptPhotoGoneError(isRefused: true)
+            }
             savedEdits.append(.trashed(Set(change.photos.filter { $0.deletedAt != nil }.map(\.id))))
             saved = (change.id, change.changedCount, change.isUndone)
         case .restore:

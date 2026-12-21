@@ -11,7 +11,8 @@ import Foundation
 /// 열거나 쓰지 못한 파일은 고쳐 쓰지 않고 지운 뒤 새로 만든다. 남겨 두면 서버에 늘 닿는 동안 저장이 매번 실패한다.
 actor LibraryCache {
     /// 줄의 모양이 바뀌면 올린다. 다른 값이 적힌 파일은 지우고 서버에서 다시 받는다.
-    static let schemaVersion = 1
+    /// 2: 태그, 사진의 태그, 메모, 링크, 다시 추천 안 함의 줄에 순번 대신 항목의 키를 둔다(`RowKey`). 쓰기의 답으로 그 줄만 고친다.
+    static let schemaVersion = 2
 
     nonisolated let directory: URL
     private var database: SQLiteDatabase?
@@ -103,16 +104,16 @@ actor LibraryCache {
         }
         try add(.faces, library.faces, was: previous?.faces)
         try add(.hidden, library.hidden, was: previous?.hidden)
-        try add(.photoTags, library.photoTags, was: previous?.photoTags)
-        try add(.memos, library.memos, was: previous?.memos)
-        try add(.links, library.links, was: previous?.links)
+        try add(.photoTags, library.photoTags, was: previous?.photoTags, key: RowKey.photoTag)
+        try add(.memos, library.memos, was: previous?.memos, key: RowKey.memo)
+        try add(.links, library.links, was: previous?.links, key: RowKey.link)
         try add(.similarMembers, library.similarMembers, was: previous?.similarMembers)
         try add(.similarGroups, library.similarGroups, was: previous?.similarGroups)
-        try add(.tags, library.tags, was: previous?.tags)
+        try add(.tags, library.tags, was: previous?.tags) { $0.id }
         try add(.photos, library.photos, was: previous?.photos) { $0.id }
         try add(.folders, library.folders, was: previous?.folders) { $0.id }
         let dismissed = library.dismissed.map(DismissedRow.init)
-        try add(.dismissed, dismissed, was: previous?.dismissed.map(DismissedRow.init))
+        try add(.dismissed, dismissed, was: previous?.dismissed.map(DismissedRow.init)) { RowKey.dismissed($0.kind, $0.targetId) }
         let trashed = library.trashed.map(TrashRow.init)
         try add(.trashed, trashed, was: previous?.trashed.map(TrashRow.init)) { $0.photo.id }
         try database.transaction {
@@ -155,6 +156,22 @@ actor LibraryCache {
                 for folder in patch.folders {
                     try upsert(.folders, key: folder.id, json: try encoder.encode(folder), atFront: false, in: database)
                 }
+                for id in patch.removedTagIds {
+                    try database.run("DELETE FROM items WHERE list = ? AND key = ?", .text(List.tags.rawValue), .text(id))
+                }
+                for tag in patch.tags where !patch.removedTagIds.contains(tag.id) {
+                    try upsert(.tags, key: tag.id, json: try encoder.encode(tag), atFront: false, in: database)
+                }
+                try replace(.photoTags, of: patch.photoTagsOf, with: patch.photoTags, key: RowKey.photoTag, in: database)
+                try replace(.memos, of: Set(patch.memoOwners.map(\.key)), with: patch.memos, key: RowKey.memo, in: database)
+                try replace(.links, of: patch.linksOf, with: patch.links, key: RowKey.link, in: database)
+                for (id, at) in patch.orderedDismissed {
+                    let key = RowKey.dismissed(id.kind, id.targetId)
+                    try database.run("DELETE FROM items WHERE list = ? AND key = ?", .text(List.dismissed.rawValue), .text(key))
+                    guard let at else { continue }
+                    let row = DismissedRow(DismissedCleanupItem(id: id, dismissedAt: at))
+                    try upsert(.dismissed, key: key, json: try encoder.encode(row), atFront: false, in: database)
+                }
             }
             saved = result
         } catch {
@@ -179,6 +196,25 @@ actor LibraryCache {
         saved = nil
         for suffix in ["", "-journal", "-wal", "-shm"] {
             try? FileManager.default.removeItem(at: directory.appending(path: "library.sqlite\(suffix)"))
+        }
+    }
+
+    /// `owners`(사진 id나 `day:날짜`)에 딸린 줄을 모두 지우고 `items` 중 그 주인의 것을 맨 뒤에 넣는다.
+    /// 줄의 키가 `주인 + RowKey.separator`로 시작해서, 디스크에 무엇이 있는지 읽지 않고 범위로 지운다.
+    private func replace<Item: Encodable>(
+        _ list: List, of owners: Set<String>, with items: [Item], key: (Item) -> String, in database: SQLiteDatabase
+    ) throws {
+        guard !owners.isEmpty else { return }
+        for owner in owners {
+            try database.run(
+                "DELETE FROM items WHERE list = ? AND key >= ? AND key < ?",
+                .text(list.rawValue), .text(owner + RowKey.separator), .text(owner + RowKey.separatorEnd)
+            )
+        }
+        for item in items {
+            let key = key(item)
+            guard owners.contains(where: { key.hasPrefix($0 + RowKey.separator) }) else { continue }
+            try upsert(list, key: key, json: try APIClient.encoder.encode(item), atFront: false, in: database)
         }
     }
 
@@ -267,6 +303,19 @@ extension LibraryCache {
             // 표시를 못 남기면 다음에 켤 때 다시 지우고 받는다. 남의 캐시를 쓰는 것보다 낫다.
         }
     }
+}
+
+/// 순번이 아니라 항목으로 정한 줄의 키. 쓰기의 답으로 그 줄만 지우고 넣는다.
+/// 사진이나 하루에 딸린 것은 주인을 앞에 두어 주인 하나의 줄을 범위로 지운다(`LibraryCache.replace`).
+private enum RowKey {
+    /// id에 들어가지 않는 글자. 범위의 끝은 그다음 글자다.
+    static let separator = "\u{1F}"
+    static let separatorEnd = "\u{20}"
+
+    static func photoTag(_ row: PhotoTag) -> String { row.photoId + separator + row.tagId }
+    static func memo(_ memo: Memo) -> String { memo.owner.key + separator + memo.id }
+    static func link(_ link: PhotoLink) -> String { link.photoId + separator + link.id }
+    static func dismissed(_ kind: CleanupKind, _ targetId: String) -> String { kind.rawValue + separator + targetId }
 }
 
 /// `TrashedPhoto`를 디스크에 둘 모양. 사진 값에 비우기 상태를 붙인다.

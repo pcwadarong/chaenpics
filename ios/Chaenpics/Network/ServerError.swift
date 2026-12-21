@@ -35,6 +35,12 @@ struct ServerError: Decodable, Equatable {
         case "tag_name_empty": .tagNameEmpty
         case "tag_name_too_long": .tagNameTooLong
         case "tag_not_found": tagIds.map { .tagNotFound($0) }
+        case "tags_changed": tagIds.map { .tagsChanged($0) }
+        // 화면이 고를 때는 지울지 물을 태그였는데 쓰는 순간 서버가 보니 아니다(그사이에 남기기로 했거나 사진이 늘었다).
+        // 사용자가 본 태그가 달라진 것이라 `tagsChanged`와 같이 다시 읽고 다시 확인받는다.
+        case "not_cleanup_target": tagIds.map { .tagsChanged($0) }
+        // `PhotoRepository.setDismissed`의 약속대로 없는 묶음은 `invalidRequest`다. 받는 쪽이 목록을 다시 읽는다.
+        case "similar_group_not_found": .invalidRequest
         case "faces_changed": .facesChanged
         // 여러 장이 없어도 화면 오류는 첫 장만 담는다. 받는 쪽은 이 id로 어느 사진이 없는지 고르지 말고 목록을 다시 읽는다.
         // 여러 장을 보내는 쓰기(#14의 쓰기 조각)에서 장마다 알아야 하면 그때 [Photo.ID]로 넓힌다.

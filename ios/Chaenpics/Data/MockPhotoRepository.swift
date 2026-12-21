@@ -209,7 +209,10 @@ actor MockPhotoRepository: PhotoRepository {
         return PhotoChange(id: changeId, photos: try write(after))
     }
 
-    func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
+    /// 남길 사진은 보지 않는다. 화면이 보내기 직전에 읽어 확인한다(`PhotoEditor.check`).
+    func trashPhotos(
+        _ photoIds: Set<Photo.ID>, keeping _: Photo.ID?, confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> TrashChange {
         try await setDeletedAt(
             now(), of: photoIds, confirmedCount: confirmedCount, changeId: changeId,
             request: .trash(photoIds, confirmedCount: confirmedCount)

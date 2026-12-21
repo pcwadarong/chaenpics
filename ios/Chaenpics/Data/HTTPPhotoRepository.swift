@@ -1,8 +1,9 @@
 import UIKit
 
 /// 로컬 서버(`api/`)를 쓰는 저장소. 읽기는 목록 전체를 같은 시점으로 받아 둔 `HTTPLibrarySync`에서 준다.
-/// 사진 수정, 휴지통, 복구, 비우기, 되돌리기, 폴더 만들기는 `HTTPPhotoRepository+Edits.swift`에서 보낸다.
-/// 나머지 쓰기와 내보내기 프리셋은 아직 `NotConnected`로 실패해 화면이 저장하거나 읽지 못했다는 안내를 보인다.
+/// 사진 수정, 휴지통, 복구, 비우기, 되돌리기, 폴더 만들기는 `HTTPPhotoRepository+Edits.swift`에서,
+/// 태그, 메모, 링크와 정리 화면의 쓰기는 `HTTPPhotoRepository+Attachments.swift`에서 보낸다.
+/// 인물 탭의 쓰기와 내보내기 프리셋은 아직 `NotConnected`로 실패해 화면이 저장하거나 읽지 못했다는 안내를 보인다.
 /// 목록과 작은 썸네일은 폰에 남아 서버가 꺼져 있어도 보인다(`LibraryCache`, `PhotoFileCache`).
 struct HTTPPhotoRepository: PhotoRepository {
     /// 아직 서버에 붙이지 않은 요청.
@@ -91,23 +92,6 @@ struct HTTPPhotoRepository: PhotoRepository {
         throw ListChanged()
     }
 
-    func createTag(name: String, kind: Tag.Kind) async throws -> Tag { throw notConnected() }
-
-    func editTags(
-        _ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
-    ) async throws -> TagChange { throw notConnected() }
-
-    func deleteTags(_ confirmed: [TagUse], changeId: PhotoChange.ID) async throws -> TagDeletion { throw notConnected() }
-    func keepTags(_ tagIds: Set<Tag.ID>) async throws -> [Tag] { throw notConnected() }
-
-    func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> {
-        throw notConnected()
-    }
-
-    func editLink(
-        _ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID
-    ) async throws -> AttachmentChange<PhotoLink> { throw notConnected() }
-
     func renamePerson(id: Tag.ID, name: String) async throws -> Tag { throw notConnected() }
     func createPet(name: String) async throws -> Tag { throw notConnected() }
 
@@ -120,7 +104,6 @@ struct HTTPPhotoRepository: PhotoRepository {
     }
 
     func dismissedCleanupItems() async throws -> [DismissedCleanupItem] { try await library.current().dismissed }
-    func setDismissed(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) async throws { throw notConnected() }
 
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID

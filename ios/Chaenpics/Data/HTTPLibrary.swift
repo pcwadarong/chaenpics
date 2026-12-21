@@ -155,6 +155,10 @@ actor HTTPLibrarySync {
         }
     }
 
+    /// 받아 둔 그대로의 값. 서버에 묻지 않는다. 쓰기를 보내기 전에 메모가 어느 사진의 것인지 찾을 때만 쓴다.
+    /// `current()`로 찾으면 쓴 뒤라 다시 받으러 가고, 서버가 꺼져 있으면 디스크의 값을 줘서 쓰기가 확인을 한 번 더 거친다.
+    func lastReceived() -> HTTPLibrary? { received?.library }
+
     /// 쓰기의 답을 받아 둔 목록에 넣는다. 디스크에도 같은 자리에 넣어 바로 뒤에 서버가 꺼져도 바뀐 값이 남는다.
     /// 쓴 뒤에 전체 받기가 이미 끝났으면(`isStale`이 꺼짐) 넣지 않는다. 그 받기가 이 쓰기 뒤의 값이라, 답이 그보다 옛 값일 수 있다.
     func apply(_ patch: LibraryPatch) async {

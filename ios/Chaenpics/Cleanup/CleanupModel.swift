@@ -96,8 +96,8 @@ final class CleanupModel: MoveDestinations {
         defer { keepingTagIds.remove(tag.id) }
         do {
             editor.record(try await repository.keepTags([tag.id]).map(SavedEdit.newTag))
-        } catch PhotoRepositoryError.tagNotFound {
-            // 그사이에 없어진 태그다. 다시 읽어 목록에서 뺀다.
+        } catch PhotoRepositoryError.tagNotFound, PhotoRepositoryError.tagsChanged {
+            // 그사이에 없어졌거나, 다른 곳에서 남겼거나 사진이 늘어 지울지 물을 태그가 아니다. 다시 읽어 목록에서 뺀다.
             await loader.load()
         } catch {
             failedKeepIds.insert(tag.id)

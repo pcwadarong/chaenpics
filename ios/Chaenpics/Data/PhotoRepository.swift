@@ -37,7 +37,12 @@ protocol PhotoRepository: OriginalFiles {
     func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> PhotoChange
     /// 휴지통으로 보낸다. 원본 파일은 그대로 있다. 이미 휴지통에 있는 사진은 건너뛰어 버린 시각을 지킨다.
     /// 장 수 확인과 `photoPurging`, `changeId`는 `editPhotos`와 같다.
-    func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange
+    /// 비슷한 사진 묶음에서 지울 때는 남길 한 장을 `keeping`으로 함께 보낸다. 서버가 쓰는 순간에 그 사진이 휴지통 밖에 있고
+    /// 지울 사진이 모두 같은 묶음인지 다시 보고, 아니면 하나도 버리지 않고 `keptPhotoTrashed`, `notInGroup`,
+    /// 남길 사진이 없으면 `photoNotFound`를 던진다(api/README "묶음에서 남길 사진"). 목데이터 저장소는 보지 않는다.
+    func trashPhotos(
+        _ photoIds: Set<Photo.ID>, keeping keptPhotoId: Photo.ID?, confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> TrashChange
     /// 휴지통에 있는 사진 전체와 비우기 상태. 상태는 서버가 혼자 바꾸기도 해서, 휴지통 화면을 열 때와 비운 뒤에 다시 읽는다.
     func trashedPhotos() async throws -> [TrashedPhoto]
     /// 휴지통에서 원래 폴더로 되돌린다. 비우기를 기다리던 사진이면 비우기도 취소된다. 이미 휴지통에 없는 사진은 건너뛴다.
@@ -111,6 +116,10 @@ extension PhotoRepository {
     /// 다시 보낼 일이 없는 변경. 저장하기 전에 지금 값을 다시 읽어 맞춰 보거나, 같은 값을 또 써도 되는 것이다.
     func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?) async throws -> PhotoChange {
         try await editPhotos(edits, confirmedCount: confirmedCount, changeId: PhotoChange.newId())
+    }
+
+    func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
+        try await trashPhotos(photoIds, keeping: nil, confirmedCount: confirmedCount, changeId: changeId)
     }
 
     func editTags(_ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?) async throws -> TagChange {
