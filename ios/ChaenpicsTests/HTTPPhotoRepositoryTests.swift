@@ -10,6 +10,8 @@ private final class FakeServer: URLProtocol, @unchecked Sendable {
         case file(Int, contentType: String, Data)
         /// 서버가 서명된 R2 주소로 넘기는 302.
         case redirect(to: URL)
+        /// 테스트가 정한 때까지 기다렸다가 답한다.
+        case later(@Sendable () async -> Reply)
     }
 
     typealias Handler = @Sendable (URLRequest) -> Reply
@@ -35,13 +37,17 @@ private final class FakeServer: URLProtocol, @unchecked Sendable {
             Self.logs[host.replacing("r2.", with: ""), default: []].append(request)
             return Self.handlers[host]!
         }
+        answer(handler(request))
+    }
+
+    private func answer(_ reply: Reply) {
         let respond = { (status: Int, headers: [String: String], data: Data) in
             let response = HTTPURLResponse(url: self.request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
             self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             self.client?.urlProtocol(self, didLoad: data)
             self.client?.urlProtocolDidFinishLoading(self)
         }
-        switch handler(request) {
+        switch reply {
         case .json(let status, let text):
             respond(status, ["Content-Type": "application/json"], Data(text.utf8))
         case .file(let status, let contentType, let data):
@@ -54,6 +60,8 @@ private final class FakeServer: URLProtocol, @unchecked Sendable {
             var next = request
             next.url = url
             client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
+        case .later(let make):
+            Task { self.answer(await make()) }
         }
     }
 
@@ -238,6 +246,43 @@ struct HTTPPhotoRepositoryTests {
         changing.add()
         #expect(try await repository.allPhotos() == before)
         #expect(changing.value == 1 + HTTPLibrarySync.maxAttempts)
+    }
+
+    /// 받는 중에 두 화면이 함께 읽어도 받기는 한 벌만 나가고, 횟수를 넘기면 둘 다 전에 받은 것을 받는다.
+    /// 같이 기다리던 쪽이 대체값 대신 `ListChanged`를 받던 버그를 다시 만들면 실패한다.
+    @Test func concurrentReadsShareOneLoadAndBothKeepPrevious() async throws {
+        let seed = try SeedServer()
+        let changing = HitCount()
+        let gate = Gate()
+        let host = FakeServer.start { request in
+            guard changing.value > 0, request.path == "/folders", request.url!.query() == nil else {
+                return seed.reply(request, revision: "r1")
+            }
+            return .later {
+                _ = await gate.enter()
+                return .json(409, #"{"error":"list_changed"}"#)
+            }
+        }
+        let repository = makeRepository(host: host, maxAge: .zero)
+        let before = try await repository.allPhotos()
+        let firstPages = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
+        #expect(firstPages() == 1)
+
+        changing.add()
+        async let first = repository.allPhotos()
+        await gate.waitForCalls(1)
+        async let second = repository.allPhotos()
+        // 두 번째 읽기가 받는 중인 것을 찾아 같이 기다릴 틈. 받기가 끝난 뒤 오면 새로 받아 네 번째 문에서 멈추고 시간 제한에 걸린다.
+        try await Task.sleep(for: .milliseconds(100))
+        for call in 1...HTTPLibrarySync.maxAttempts {
+            await gate.waitForCalls(call)
+            await gate.open(call)
+        }
+
+        #expect(try await first == before)
+        #expect(try await second == before)
+        #expect(await gate.calls == HTTPLibrarySync.maxAttempts)
+        #expect(firstPages() == 1 + HTTPLibrarySync.maxAttempts)
     }
 
     @Test func firstLoadFailsWhenListKeepsChanging() async throws {
