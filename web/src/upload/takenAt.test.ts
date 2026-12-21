@@ -124,3 +124,39 @@ describe("takenAt", () => {
     for (let length = 0; length < head.length; length += 7) expect(() => readExifDate(head.subarray(0, length))).not.toThrow();
   });
 });
+
+describe("takenAt 경계", () => {
+  const lastModified = Date.UTC(2026, 11, 20, 1, 2, 3);
+  const fileTime = { taken_at_original: "2026-12-20T01:02:03Z", tz_offset: 540 };
+
+  it.each(["2026:12:18 12:60:00", "2026:12:18 12:10:60", "2026:12:18 24:00:00", "1899:12:31 23:59:59"])(
+    "찍은 시각의 칸이 범위를 하나 넘으면(%s) 파일 시각으로 간다",
+    (date) => {
+      expect(takenAt(jpegWithExif({ date, offset: "+09:00" }), lastModified, seoul)).toEqual(fileTime);
+    },
+  );
+
+  it.each([
+    ["2026:12:18 12:59:59", "2026-12-18T03:59:59Z"],
+    ["1900:01:01 00:00:00", "1899-12-31T15:00:00Z"],
+  ])("범위 안의 끝 값(%s)은 그대로 읽는다", (date, utc) => {
+    expect(takenAt(jpegWithExif({ date, offset: "+09:00" }), lastModified, seoul).taken_at_original).toBe(utc);
+  });
+
+  it.each([
+    ["+14:00", 840],
+    ["-12:00", -720],
+    ["+09:59", 599],
+    ["+14:01", 540],
+    ["-12:01", 540],
+  ])("시차 %s → %i분 (범위 밖이면 이 맥의 시차)", (offset, minutes) => {
+    expect(takenAt(jpegWithExif({ date: "2026:12:18 12:10:00", offset }), lastModified, seoul).tz_offset).toBe(minutes);
+  });
+
+  it("글이 EXIF 조각의 끝에 딱 맞으면 읽고, 한 바이트 모자라면 그 칸만 버린다", () => {
+    const head = jpegWithExif({ date: "2026:12:18 12:10:00", offset: "+09:00" });
+    // 맨 끝 두 바이트는 SOS 표시라 빼도 EXIF 조각은 그대로다. 시차 글이 조각의 마지막 바이트까지 닿는다.
+    expect(readExifDate(head.subarray(0, head.length - 2))?.offset).toBe(540);
+    expect(readExifDate(head.subarray(0, head.length - 3))).toEqual({ local: [2026, 12, 18, 12, 10, 0], offset: null });
+  });
+});
