@@ -526,6 +526,26 @@ struct UploadQueueTests {
         #expect(await stateById(queue)["a1"] == .failed(.libraryUnreadable, prepared: nil))
     }
 
+    @Test("백그라운드에서 사진 앱에서 꺼내지 못하면 실패로 남기지 않고 멈추고, 앱이 앞에 있을 때 다시 해야 실패가 된다")
+    func unreadableInBackgroundWaitsForForeground() async throws {
+        let items = [photo("a1", jpeg(1)), photo("a2", jpeg(2))]
+        let library = MockPhotoLibrary(items), server = FakeUploadServer()
+        await library.makeUnreadable(.original, of: "a1")
+        let queue = try await queue(library, server)
+        try await queue.add(items.map(\.asset))
+
+        await #expect(throws: UploadQueue.QueueError.deferredToForeground) {
+            try await queue.run(known: KnownOriginals(), isInBackground: { true })
+        }
+        #expect(await stateById(queue) == ["a1": .waiting, "a2": .waiting], "실패한 것만 다시 올리는 목록에 들어가지 않는다")
+        #expect(await server.uploadRequests.isEmpty)
+
+        try await queue.run(known: KnownOriginals())
+        let states = await stateById(queue)
+        #expect(states["a1"] == .failed(.libraryUnreadable, prepared: nil))
+        #expect(recorded(states["a2"]) != nil)
+    }
+
     @Test("사진 앱에 접근할 수 없으면 큐를 멈추고, 사진은 그대로 남겨야 한다")
     func noAccessStopsQueue() async throws {
         let library = MockPhotoLibrary([photo("a1", jpeg(1))], access: .denied), server = FakeUploadServer()

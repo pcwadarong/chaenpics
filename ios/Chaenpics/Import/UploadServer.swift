@@ -37,15 +37,33 @@ struct RecordedPhoto: Sendable, Equatable, Decodable {
 /// 로컬 서버(`api/`)와 R2. JSON은 `APIClient`로, R2로 가는 PUT은 로그인 헤더 없이 따로 보낸다.
 struct HTTPUploadServer: UploadServer {
     let client: APIClient
-    private let session: URLSession
+    private let sendFile: @Sendable (SignedPut, URL) async throws -> Int
 
-    /// `configuration`은 테스트가 가짜 응답을 끼울 때만 바꾼다.
+    /// 앱은 PUT을 백그라운드 세션으로 보내 앱이 멈추거나 꺼져도 이어지게 한다.
+    init(client: APIClient, uploads: BackgroundUploads) {
+        self.client = client
+        sendFile = { try await uploads.put($0, file: $1) }
+    }
+
+    /// 일반 세션으로 보낸다. 백그라운드 세션은 테스트가 끼우는 가짜 응답(`URLProtocol`)을 거치지 않아 테스트가 쓴다.
     init(client: APIClient, configuration: URLSessionConfiguration = .ephemeral) {
         // 서명된 주소가 폰에 남지 않게 캐시를 끈다.
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.client = client
-        session = URLSession(configuration: configuration)
+        let session = URLSession(configuration: configuration)
+        sendFile = { signed, file in
+            do {
+                let request = BackgroundUploads.request(signed, wifiOnly: false)
+                let (_, response) = try await session.upload(for: request, fromFile: file)
+                guard let status = (response as? HTTPURLResponse)?.statusCode else { throw APIError.invalidResponse(status: 0) }
+                return status
+            } catch let error as URLError {
+                // `failingURL`에 서명된 주소가 있어서 코드만 넘긴다.
+                if error.code == .cancelled { throw CancellationError() }
+                throw APIError.unreachable(error.code)
+            }
+        }
     }
 
     func inboxFolderId() async throws -> Folder.ID {
@@ -73,19 +91,7 @@ struct HTTPUploadServer: UploadServer {
     }
 
     func put(_ signed: SignedPut, file: URL) async throws -> Int {
-        var request = URLRequest(url: signed.url)
-        request.httpMethod = signed.method
-        // 로그인 헤더는 넣지 않는다. R2는 서명된 주소에 Authorization이 같이 오면 거절한다.
-        for (name, value) in signed.headers { request.setValue(value, forHTTPHeaderField: name) }
-        do {
-            let (_, response) = try await session.upload(for: request, fromFile: file)
-            guard let status = (response as? HTTPURLResponse)?.statusCode else { throw APIError.invalidResponse(status: 0) }
-            return status
-        } catch let error as URLError {
-            // `failingURL`에 서명된 주소가 있어서 코드만 넘긴다.
-            if error.code == .cancelled { throw CancellationError() }
-            throw APIError.unreachable(error.code)
-        }
+        try await sendFile(signed, file)
     }
 
     func record(_ photo: NewPhoto, in folderId: Folder.ID) async throws -> RecordedPhoto {

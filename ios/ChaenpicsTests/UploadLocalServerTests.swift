@@ -25,11 +25,13 @@ private final class TaskBox: @unchecked Sendable {
 struct UploadLocalServerTests {
     private let directory = URL.temporaryDirectory.appending(path: "upload-local-\(UUID().uuidString)", directoryHint: .isDirectory)
 
-    @Test("목 사진을 올리다 끊고 다시 열면 남은 것까지 받은 편지함에 기록되고, R2의 원본이 사진 앱의 원본과 같아야 한다")
+    @Test("백그라운드 세션으로 목 사진을 올리다 끊고 다시 열면 남은 것까지 받은 편지함에 기록되고, R2의 원본이 사진 앱의 원본과 같아야 한다")
     func uploadsToLocalServer() async throws {
         let base = try #require(URL(string: ProcessInfo.processInfo.environment["CHAENPICS_LOCAL_API"] ?? ""))
         let client = APIClient(baseURL: base, login: AnyLogin())
-        let server = HTTPUploadServer(client: client)
+        // 앱처럼 백그라운드 세션으로 보낸다. 끊은 뒤에도 PUT은 이어 가고, 다시 연 큐는 그 결과를 받거나 남은 것만 보낸다.
+        let uploads = BackgroundUploads(identifier: "test-uploads-\(UUID().uuidString)", wifiOnly: { false })
+        let server = HTTPUploadServer(client: client, uploads: uploads)
         let stills = (0..<3).map { _ in randomJPEG() }
         // 영상은 서버가 열어 보지 않는다. 키가 내용 해시라 돌릴 때마다 다르게 만든다.
         let motion = Data("motion-\(UUID())".utf8)
