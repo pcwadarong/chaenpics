@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -34,7 +35,9 @@ enum Thumbnails {
         var files: [ThumbnailSize: URL] = [:]
         for size in [ThumbnailSize.small, .large] {
             let file = directory.appending(path: "\(size.file.rawValue).jpg")
-            try writeJPEG(frame, fittingIn: size, to: file)
+            // 크기는 푼 그림이 아니라 원본에서 정한다. ImageIO는 4000 × 2999를 1600 × 1199로 줄이는데, 웹은 1600 × 1200이다.
+            let fitted = size.fitted(width: frame.width, height: frame.height)
+            try writeJPEG(frame.image, width: fitted.width, height: fitted.height, to: file)
             files[size] = file
         }
         return files
@@ -50,22 +53,55 @@ enum Thumbnails {
         return processed
     }
 
-    private static func imageFrame(_ url: URL) throws -> CGImage {
+    /// 큰 썸네일 크기 이하로 푼 그림과, 방향을 적용한 원본의 크기.
+    private struct Frame {
+        let image: CGImage
+        let width: Int
+        let height: Int
+    }
+
+    private static func imageFrame(_ url: URL) throws -> Frame {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetCount(source) > 0,
-              let image = ImageCopy.downscaled(source, maxEdge: ThumbnailSize.large.maxEdge)
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0
         else { throw ThumbnailError.undecodable }
-        return image
+        let isRawFile = (CGImageSourceGetType(source) as String?).map(isRaw) ?? false
+        guard let image = (isRawFile ? rawFrame(url, longest: max(width, height)) : nil)
+            ?? ImageCopy.downscaled(source, maxEdge: ThumbnailSize.large.maxEdge)
+        else { throw ThumbnailError.undecodable }
+        // 5~8은 90도 돌아간 방향이라 가로세로가 바뀐다.
+        let isTurned = (5 ... 8).contains(properties[kCGImagePropertyOrientation] as? Int ?? 1)
+        return Frame(image: image, width: isTurned ? height : width, height: isTurned ? width : height)
+    }
+
+    /// RAW는 ImageIO로 줄여 달라고 해도 원본 크기로 현상한 뒤 줄인다. 4800만 화소 ProRAW면 그것만 수백 MB다.
+    /// CIRAWFilter는 줄인 크기로 바로 현상한다(`scaleFactor`, 초안 모드). 방향도 적용한다.
+    /// 이 길로 열지 못하는 RAW는 nil을 돌려 ImageIO로 푼다.
+    private static func rawFrame(_ url: URL, longest: Int) -> CGImage? {
+        guard let filter = CIRAWFilter(imageURL: url) else { return nil }
+        filter.scaleFactor = Float(min(1, Double(ThumbnailSize.large.maxEdge) / Double(longest)))
+        filter.isDraftModeEnabled = true
+        guard let output = filter.outputImage, !output.extent.isEmpty else { return nil }
+        return CIContext(options: [.cacheIntermediates: false]).createCGImage(
+            output, from: output.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)
+        )
     }
 
     /// 웹처럼 첫 화면을 쓴다. 세로로 찍은 영상은 돌려 세운다.
-    private static func videoFrame(_ url: URL) async throws -> CGImage {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+    private static func videoFrame(_ url: URL) async throws -> Frame {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         let edge = ThumbnailSize.large.maxEdge
         generator.maximumSize = CGSize(width: edge, height: edge)
         do {
-            return try await generator.image(at: .zero).image
+            guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ThumbnailError.undecodable }
+            let (natural, transform) = try await track.load(.naturalSize, .preferredTransform)
+            let turned = natural.applying(transform)
+            let image = try await generator.image(at: .zero).image
+            return Frame(image: image, width: Int(abs(turned.width).rounded()), height: Int(abs(turned.height).rounded()))
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -74,8 +110,7 @@ enum Thumbnails {
     }
 
     /// 흰 바탕에 그려 JPEG로 쓴다. 투명한 곳은 웹처럼 그리드 바탕과 같은 흰색이 된다.
-    private static func writeJPEG(_ image: CGImage, fittingIn size: ThumbnailSize, to url: URL) throws {
-        let (width, height) = size.fitted(width: image.width, height: image.height)
+    private static func writeJPEG(_ image: CGImage, width: Int, height: Int, to url: URL) throws {
         guard let context = canvas(width: width, height: height, like: image) else { throw ThumbnailError.notWritten }
         context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))

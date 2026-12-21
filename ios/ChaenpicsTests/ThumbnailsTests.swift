@@ -43,6 +43,24 @@ struct ThumbnailsTests {
         #expect(files[.large]?.lastPathComponent == "thumb_lg.jpg")
     }
 
+    /// ImageIO는 짧은 변을 내림하고 웹은 반올림한다. 크기는 원본에서 정해 웹과 같게 한다.
+    /// 마지막 두 경우는 픽셀을 눕혀 저장하고 방향(6)으로 세운 사진이다.
+    @Test(arguments: [
+        (4000, 2999, 1, 1600, 1200, 512, 384),
+        (4032, 3023, 1, 1600, 1200, 512, 384),
+        (5000, 3333, 1, 1600, 1067, 512, 341),
+        (2999, 4000, 6, 1600, 1200, 512, 384),
+        (3333, 5000, 6, 1600, 1067, 512, 341),
+    ])
+    func sizeMatchesTheWebUploadWhenImageIORoundsDown(_ size: (Int, Int, Int, Int, Int, Int, Int)) async throws {
+        let (width, height, orientation, largeWidth, largeHeight, smallWidth, smallHeight) = size
+        let original = try write(halves(.jpeg, width: width, height: height, orientation: orientation), "0.jpg")
+        let files = try await Thumbnails.make(from: original, isVideo: false, in: directory)
+
+        #expect(try shape(of: files[.large]) == Shape(type: .jpeg, width: largeWidth, height: largeHeight))
+        #expect(try shape(of: files[.small]) == Shape(type: .jpeg, width: smallWidth, height: smallHeight))
+    }
+
     @Test func smallPhotoIsNotEnlarged() async throws {
         let original = try write(halves(.jpeg, width: 320, height: 240, orientation: 1), "0.jpg")
         let files = try await Thumbnails.make(from: original, isVideo: false, in: directory)
@@ -139,20 +157,30 @@ struct ThumbnailsTests {
 
     // MARK: - 메모리
 
-    /// 1억 9천만 화소(16000 × 12000) JPEG. 원본 크기로 풀게 바꿔 보면 1,006MB 늘었고, 지금은 22MB 는다.
-    /// 같은 프로세스에서 다른 시험이 동시에 돌며 최고치를 올려 둘 수 있어서 기준을 그 사이로 넉넉히 둔다.
+    /// 1억 9천만 화소(16000 × 12000) JPEG. 원본 크기의 픽셀만 732MB다. 지금은 22~46MB 늘고, 원본 크기의 비트맵에 그리게 바꿔 보면 1,467MB 늘어 실패한다.
+    /// 기준은 원본 크기의 픽셀 수(732MB)다. 내보내기 시험과 같이 돌면 앞 시험이 최고치를 470MB쯤 올려 두어서 절반으로는 잴 수 없었다.
+    /// 가장 많이 쓴 값은 프로세스가 켜진 뒤로 줄지 않아서, 앞 시험이 기준보다 높여 두었으면
+    /// 이 시험이 쓴 양을 알 수 없다. 그때는 통과도 실패도 아닌 건너뜀으로 남긴다.
     @Test(.timeLimit(.minutes(1)))
     func hugePhotoIsNotDecodedAtFullSize() async throws {
+        let (width, height) = (16000, 12000)
+        let limit = UInt64(width * height * 4)
         let original = directory.appending(path: "0.jpg")
-        try hugeJPEG(width: 16000, height: 12000, to: original)
+        try hugeJPEG(width: width, height: height, to: original)
 
         let before = Footprint.now()
         let files = try await Thumbnails.make(from: original, isVideo: false, in: directory)
         let after = Footprint.now()
 
         #expect(try shape(of: files[.large]) == Shape(type: .jpeg, width: 1600, height: 1200))
+        // 원본 크기로 풀었으면 최고치가 지금 값보다 732MB 넘게 올라간다. 앞 시험의 최고치가 높아도 이 값은 작아지지 않는다.
         let grown = after.peak.subtractingReportingOverflow(before.current).partialValue
-        #expect(grown < 500 << 20, "가장 많이 쓴 때가 \(grown >> 20)MB 늘었다 (전 \(before.current >> 20)MB, 최고 \(before.peak >> 20) → \(after.peak >> 20)MB)")
+        let report = "가장 많이 쓴 때가 \(grown >> 20)MB 늘었다 (전 \(before.current >> 20)MB, 최고 \(before.peak >> 20) → \(after.peak >> 20)MB)"
+        if grown >= limit, after.peak == before.peak {
+            // 이 시험 중에는 최고치가 오르지 않았다. 앞 시험이 남긴 값이라 이 시험이 쓴 양은 모른다.
+            try Test.cancel("앞 시험의 최고치가 기준보다 높아 잴 수 없다. \(report)")
+        }
+        #expect(grown < limit, "\(report)")
     }
 
     // MARK: - 만들기와 읽기
