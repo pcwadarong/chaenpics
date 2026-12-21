@@ -1,10 +1,11 @@
 // 배포 빌드(dist)에 개발 전용 가짜 로그인이 들어가지 않았는지 본다. `npm run build`가 빌드 뒤에 돌린다.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEV_LOGIN_MARKER } from "../src/auth/devLogin.ts";
 
 // DIST는 이 검사가 새는 빌드를 잡는지 확인할 때만 바꾼다(README "가짜 로그인").
-const DIST = process.env.DIST ?? new URL("../dist", import.meta.url).pathname;
+const DIST = process.env.DIST ?? fileURLToPath(new URL("../dist", import.meta.url));
 const FORBIDDEN = [DEV_LOGIN_MARKER, "devLogin", "devSession"];
 
 const files = readdirSync(DIST, { recursive: true, encoding: "utf8" }).filter((file) => /\.(js|html|css|map)$/.test(file));
