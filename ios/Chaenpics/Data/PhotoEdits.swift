@@ -15,9 +15,12 @@ struct PhotoEdits: Hashable, Sendable {
 }
 
 /// 바꾼 결과.
-struct PhotoChange: Identifiable, Hashable, Sendable {
+struct PhotoChange: Hashable, Sendable {
+    typealias ID = String
+
     /// 한 번에 바꾼 사진 전부의 기록. 이 값으로 한꺼번에 되돌린다.
-    let id: String
+    /// 이미 그 값이라 아무것도 바꾸지 않았으면 서버가 기록을 남기지 않아 nil이다. 되돌릴 것이 없다.
+    let id: ID?
     /// 바꾼 뒤의 사진.
     let photos: [Photo]
     /// 태그를 바꾼 것을 되돌렸을 때만 있다. `photos`에 붙어 있는 태그 전부다.

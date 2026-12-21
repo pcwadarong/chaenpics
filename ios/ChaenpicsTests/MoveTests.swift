@@ -182,7 +182,7 @@ struct MoveFormTests {
         }
         #expect(try await touched(since: before) == ["folder-inbox", "folder-keep"])
         let moved = try await base.folders()
-        _ = try await base.undoChange(id: change.id, confirmedCount: nil)
+        _ = try await base.undoChange(id: try #require(change.id), confirmedCount: nil)
         #expect(try await touched(since: moved) == ["folder-inbox", "folder-keep"])
         await #expect(throws: PhotoRepositoryError.folderNotFound("none")) {
             try await base.editPhotos(["photo-01": PhotoEdits(folderId: "none")], confirmedCount: nil)

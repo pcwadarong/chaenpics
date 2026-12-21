@@ -141,7 +141,9 @@ final class PhotoEditor {
             Dictionary(uniqueKeysWithValues: edits), confirmedCount: photos.count
         )
         savedEdits += edits.map(SavedEdit.photo)
-        dateChanges.append(DateChange(id: change.id, rollNo: rollNo, photoIds: Set(photos.map(\.id)), action: action))
+        // 바꾼 것이 없어 기록이 없거나, 다시 보낸 끝에 이미 되돌려진 것이면 되돌리기를 보이지 않는다.
+        guard let id = change.id, !change.isUndone else { return }
+        dateChanges.append(DateChange(id: id, rollNo: rollNo, photoIds: Set(photos.map(\.id)), action: action))
     }
 
     /// 이 사진에서 되돌릴 수 있는 가장 나중의 한꺼번에 바꾸기.
