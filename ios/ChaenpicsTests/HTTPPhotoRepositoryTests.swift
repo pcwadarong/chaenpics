@@ -147,9 +147,18 @@ struct HTTPPhotoRepositoryTests {
         }
         #expect(fullFetches() == 1)
 
+        // 스냅샷 안에서는 모르는 폴더를 만나도 다시 받지 않는다. 받으면 같은 화면의 목록끼리 시점이 섞인다.
+        await #expect(throws: PhotoRepositoryError.folderNotFound("folder-later")) {
+            try await SnapshotRead.together {
+                _ = try await repository.folders()
+                return try await repository.photos(in: "folder-later")
+            }
+        }
+        #expect(fullFetches() == 2)
+
         _ = try await repository.allPhotos()
         _ = try await repository.tags()
-        #expect(fullFetches() == 3)
+        #expect(fullFetches() == 4)
     }
 
     /// 서버가 같은 `next_cursor`를 다시 주면 그 자리에서 멈춘다. 계속 받으면 끝나지 않는다.

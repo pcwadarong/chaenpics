@@ -37,9 +37,10 @@ struct HTTPPhotoRepository: PhotoRepository {
 
     /// 받아 둔 목록에 없는 폴더면 다른 기기에서 막 만들었을 수 있어, 한 번 다시 받아 보고 그래도 없을 때 `folderNotFound`다.
     /// 이 앱이 만든 폴더는 만든 뒤에 받아 둔 목록을 버려서 여기까지 오지 않는다.
+    /// `SnapshotRead` 안에서는 다시 받지 않는다. 받으면 이 읽기만 새 시점이고 같은 화면의 다른 읽기는 옛 시점이다.
     func photos(in folderId: Folder.ID) async throws -> [Photo] {
         var current = try await library.current()
-        if !current.folders.contains(where: { $0.id == folderId }) {
+        if SnapshotRead.current == nil, !current.folders.contains(where: { $0.id == folderId }) {
             current = try await library.refresh().visible
         }
         guard current.folders.contains(where: { $0.id == folderId }) else {
