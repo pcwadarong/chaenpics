@@ -289,6 +289,46 @@ struct HTTPPhotoRepositoryTests {
         #expect(firstPages() == 1 + HTTPLibrarySync.maxAttempts)
     }
 
+    /// 서버가 같은 `next_cursor`를 다시 주면 그 자리에서 멈춘다. 계속 받으면 끝나지 않는다.
+    @Test func listStopsWhenCursorRepeats() async throws {
+        let host = FakeServer.start { _ in .json(200, #"{"items":[],"next_cursor":"same","revision":"r1"}"#) }
+
+        await #expect(throws: APIError.listNeverEnds) { _ = try await makeClient(host: host).fetchList("/tags", as: Chaenpics.Tag.self) }
+        #expect(FakeServer.requests(host).count == 2)
+    }
+
+    /// 매번 다른 `next_cursor`가 와도 장 수가 상한에 닿으면 멈춘다.
+    @Test func listStopsAtPageLimit() async throws {
+        let pages = HitCount()
+        let host = FakeServer.start { _ in
+            pages.add()
+            return .json(200, #"{"items":[],"next_cursor":"c\#(pages.value)","revision":"r1"}"#)
+        }
+
+        await #expect(throws: APIError.listNeverEnds) {
+            _ = try await makeClient(host: host).fetchList("/tags", as: Chaenpics.Tag.self, maxPages: 5)
+        }
+        #expect(pages.value == 5)
+    }
+
+    /// 끝나지 않는 목록을 만나면 읽기는 실패하고, 전에 받은 것은 바뀌지 않고 남는다.
+    @Test func endlessListKeepsPreviousLibrary() async throws {
+        let seed = try SeedServer()
+        let endless = HitCount()
+        let host = FakeServer.start { request in
+            if endless.value > 0, request.path == "/photos" {
+                return .json(200, #"{"items":[],"next_cursor":"same","revision":"r1"}"#)
+            }
+            return seed.reply(request, revision: "r1")
+        }
+        let library = HTTPLibrarySync(client: makeClient(host: host))
+        let before = try await library.current()
+
+        endless.add()
+        await #expect(throws: APIError.listNeverEnds) { _ = try await library.refresh() }
+        #expect(try await library.current().photos == before.photos)
+    }
+
     @Test func firstLoadFailsWhenListKeepsChanging() async throws {
         let host = FakeServer.start { _ in .json(409, #"{"error":"list_changed"}"#) }
 

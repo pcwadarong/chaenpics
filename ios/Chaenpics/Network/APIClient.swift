@@ -17,6 +17,8 @@ enum APIError: Error, Equatable {
     case fileMissing
     /// 서명된 주소를 다시 받아도 R2가 계속 403을 줬다.
     case fileLinkRefused
+    /// 목록이 끝나지 않는다. 받은 적 있는 `next_cursor`가 다시 왔거나 장 수가 상한을 넘었다.
+    case listNeverEnds
 }
 
 /// 로컬 서버(`api/`)와 JSON으로 주고받는다. 키는 snake_case, 시각은 초까지만 있는 UTC다(api/README "라우트").

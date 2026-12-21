@@ -20,11 +20,18 @@ struct ListChanged: Error, Equatable {}
 
 extension APIClient {
     /// `next_cursor`가 nil이 될 때까지 받는다. 서버의 409 `list_changed`와, 장마다 `revision`이 다른 것을 모두 `ListChanged`로 알린다.
-    func fetchList<Item: Decodable>(_ path: String, as _: Item.Type = Item.self) async throws -> FullList<Item> {
+    /// 받은 적 있는 cursor가 다시 오거나 `maxPages`장을 넘으면 `APIError.listNeverEnds`로 멈춘다. 한 장이 1,000개라 기본값은 100만 개다.
+    func fetchList<Item: Decodable>(
+        _ path: String, as _: Item.Type = Item.self, maxPages: Int = 1_000
+    ) async throws -> FullList<Item> {
         var items: [Item] = []
         var cursor: String?
         var revision: String?
+        var seen: Set<String> = []
+        var pages = 0
         repeat {
+            if pages == maxPages { throw APIError.listNeverEnds }
+            pages += 1
             let page: ListPage<Item>
             do {
                 page = try await send(.get, path, query: cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
@@ -35,6 +42,7 @@ extension APIClient {
             revision = page.revision
             items += page.items
             cursor = page.nextCursor
+            if let cursor, !seen.insert(cursor).inserted { throw APIError.listNeverEnds }
         } while cursor != nil
         return FullList(items: items, revision: revision!)
     }
