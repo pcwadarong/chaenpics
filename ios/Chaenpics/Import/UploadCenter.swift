@@ -33,7 +33,7 @@ final class UploadCenter {
     /// 도는 중에 `resume`을 받았다. 지금 run이 뒤에서 사진을 미뤘을 수 있어 끝나면 한 번 더 돈다.
     private var rerunRequested = false
 
-    init(queue: UploadQueue, uploads: BackgroundUploads, lifecycle: any Lifecycle = UIApplication.shared) {
+    init(queue: UploadQueue, uploads: BackgroundUploads, lifecycle: any Lifecycle = ApplicationLifecycle()) {
         self.queue = queue
         self.uploads = uploads
         self.lifecycle = lifecycle
@@ -125,10 +125,25 @@ final class UploadCenter {
     }
 }
 
-extension UIApplication: UploadCenter.Lifecycle {
-    var state: UIApplication.State { applicationState }
+/// 진짜 앱의 앞뒤 상태. `UIApplication.shared`를 쓸 때마다 읽는다.
+///
+/// `UploadCenter`는 `ChaenpicsApp.init`에서 만들어지는데, 그때는 `UIApplication`이 아직 없어 `shared`가 nil이다.
+/// 타입은 nil이 될 수 없다고 적혀 있어 컴파일러가 막지 못하고, 붙잡아 두면 첫 `resume`에서 앱이 죽는다.
+@MainActor
+final class ApplicationLifecycle: UploadCenter.Lifecycle {
+    private let application: @MainActor () -> UIApplication
+
+    init(application: @escaping @MainActor () -> UIApplication = { UIApplication.shared }) {
+        self.application = application
+    }
+
+    var state: UIApplication.State { application().applicationState }
 
     func beginBackgroundTask(expiration: @escaping @MainActor () -> Void) -> UIBackgroundTaskIdentifier {
-        beginBackgroundTask(withName: "upload-queue") { MainActor.assumeIsolated { expiration() } }
+        application().beginBackgroundTask(withName: "upload-queue") { MainActor.assumeIsolated { expiration() } }
+    }
+
+    func endBackgroundTask(_ id: UIBackgroundTaskIdentifier) {
+        application().endBackgroundTask(id)
     }
 }

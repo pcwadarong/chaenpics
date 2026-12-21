@@ -145,4 +145,37 @@ struct UploadCenterTests {
 
         #expect(await states(center) == ["a1": .waiting, "a2": .waiting])
     }
+
+    // 단위 테스트는 앱이 다 뜬 뒤에 돌아 `UIApplication.shared`가 늘 있다. 그래서 앱 시작 때만 nil인 것을 아래 둘로 나눠 본다.
+
+    @Test("진짜 앱의 앞뒤 상태는 만들 때가 아니라 쓸 때 앱을 읽어야 한다(만드는 때는 앱이 아직 없다)")
+    func applicationIsReadWhenUsed() {
+        final class Reads { var count = 0 }
+        let reads = Reads()
+        let lifecycle = ApplicationLifecycle {
+            reads.count += 1
+            return UIApplication.shared
+        }
+        #expect(reads.count == 0)
+
+        _ = lifecycle.state
+        let id = lifecycle.beginBackgroundTask {}
+        lifecycle.endBackgroundTask(id)
+
+        #expect(reads.count == 3)
+    }
+
+    @Test("lifecycle을 넘기지 않은 센터(앱이 쓰는 모양)도 진짜 앱으로 사진을 올리고 백그라운드 시간을 돌려줘야 한다")
+    func defaultLifecycleRuns() async throws {
+        let items = [photo("a1", 1)]
+        let queue = UploadQueue(directory: directory, library: MockPhotoLibrary(items), server: FakeUploadServer())
+        try await queue.open()
+        try await queue.add(items.map(\.asset))
+        let center = UploadCenter(queue: queue, uploads: uploads)
+
+        center.resume()
+        await center.waitUntilIdle()
+
+        #expect(isRecorded(await states(center)["a1"]))
+    }
 }
