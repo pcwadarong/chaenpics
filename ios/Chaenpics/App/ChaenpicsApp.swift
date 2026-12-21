@@ -7,10 +7,24 @@ struct ChaenpicsApp: App {
     init() {
         ExportWorkspace.removeLeftovers()
         do {
-            repository = MockPhotoRepository(library: try .load(), trouble: Self.trouble)
+            repository = try Self.makeRepository(for: AppBackend(info: Bundle.main.infoDictionary ?? [:]))
         } catch {
-            // 앱에 함께 들어 있는 파일이라, 못 읽으면 실행 환경이 아니라 빌드가 잘못된 것이다.
-            fatalError("목데이터를 읽지 못했다: \(error)")
+            // 앱에 함께 들어 있는 파일과 빌드 설정이라, 못 읽으면 실행 환경이 아니라 빌드가 잘못된 것이다.
+            fatalError("저장소를 만들지 못했다: \(error)")
+        }
+    }
+
+    private static func makeRepository(for backend: AppBackend) throws -> any PhotoRepository {
+        switch backend {
+        case .mock:
+            return MockPhotoRepository(library: try .load(), trouble: trouble)
+        case .http(let baseURL):
+            #if LOCAL
+            return HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: LocalLogin()))
+            #else
+            // 진짜 로그인(#18)이 생기기 전에는 서버를 Local 설정 빌드에서만 쓴다.
+            fatalError("로그인이 없는 빌드라 서버 저장소를 쓸 수 없다")
+            #endif
         }
     }
 
