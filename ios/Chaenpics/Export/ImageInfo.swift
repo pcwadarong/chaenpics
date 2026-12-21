@@ -409,7 +409,10 @@ struct ImageInfoBlocks {
         let start = table.startIndex + 10
         guard table.count >= 10 else { return false }
         let count = number(bytes, start - 4, 4)
-        guard count <= (table.count - 10) / 4 else { return false }
+        // 일부만 고르면 어느 표시를 골랐는지로 글을 숨길 수 있어서 scan 안의 표시를 모두 적었는지 본다.
+        // 압축된 픽셀 안의 FF 뒤에는 00이 붙으므로 FF D0~D7은 재시작 표시뿐이다.
+        let markers = scan.dropLast().filter { bytes[$0] == 0xFF && (0xD0...0xD7).contains(bytes[$0 + 1]) }.count
+        guard count == markers, count <= (table.count - 10) / 4 else { return false }
         var previous = -1
         for index in 0..<count {
             // 위치는 작은 자리부터 적는다.

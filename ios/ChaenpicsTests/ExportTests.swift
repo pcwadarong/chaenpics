@@ -501,6 +501,12 @@ struct ExportTests {
             changed[position] ^= 0x41
             #expect(try !ImageInfoBlocks.hasOnlyKept(changed, type: .jpeg), "\(position - table.lowerBound)")
         }
+        // 개수를 하나 줄이고 마지막 위치를 지우면 모양은 맞지만 표시 하나를 빼고 고른 것이다.
+        var fewer = jpeg
+        let last = table.upperBound + 4 + (count - 1) * 4
+        fewer.replaceSubrange(table.upperBound..<(table.upperBound + 4), with: withUnsafeBytes(of: UInt32(count - 1).bigEndian, Array.init))
+        fewer.replaceSubrange(last..<(last + 4), with: [0, 0, 0, 0])
+        #expect(try !ImageInfoBlocks.hasOnlyKept(fewer, type: .jpeg))
     }
 
 
