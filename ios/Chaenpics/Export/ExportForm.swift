@@ -47,6 +47,8 @@ final class ExportForm: Identifiable {
     private(set) var isStopping = false
     let activity = AppActivity()
     private var nextStages: [Stage] = []
+    /// 원본을 받기 시작한 사진. 앞 영상의 늦은 진행률을 거른다.
+    private var makingPhotoId: Photo.ID?
     private var retryDecision: CheckedContinuation<Bool, Never>?
     private var savedDraft = ExportDraft()
     private var making: Task<Void, Never>?
@@ -119,8 +121,12 @@ final class ExportForm: Identifiable {
                 phase = report.isComplete ? .sharing(report) : .made(report)
             } catch {
                 isStopping = false
-                // 취소한 뒤에 다시 만들기 시작했을 수 있어, 앞의 일이 지금 상태를 바꾸지 않게 한다.
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    // 영상은 cancel()이 단계를 두고 끝나기를 기다리니, 어디서 던졌든 여기서 마무리한다.
+                    // 사진은 cancel()이 이미 설정으로 돌렸고 그 뒤에 다시 만들기 시작했을 수 있어 건드리지 않는다.
+                    if stage.isVideos, !isClosed { finishStages() }
+                    return
+                }
                 finishStages()
                 errorMessage = Self.message(for: error)
             }
@@ -171,6 +177,13 @@ final class ExportForm: Identifiable {
         report.result.discard()
         errorMessage = nil
         finishStages()
+    }
+
+    /// 사진을 하나도 만들지 못했을 때, 이유를 본 뒤 남은 영상으로 넘어간다.
+    func continueToVideos() {
+        guard case .made(let report) = phase, report.exportedCount == 0, !nextStages.isEmpty else { return }
+        report.result.discard()
+        start(nextStages)
     }
 
     func share() {
@@ -236,16 +249,17 @@ final class ExportForm: Identifiable {
             uniqueKeysWithValues: try await repository.photosToExport(Set(photos.map(\.id))).map { ($0.id, $0) }
         )
         let found = photos.compactMap { latest[$0.id] }
-        guard !found.isEmpty else { throw AllPhotosGoneError() }
+        // 남은 영상이 있으면 멈추지 않고, 사진이 모두 없어졌다는 결과를 보여 준 뒤 영상으로 넘어간다.
+        guard !found.isEmpty || !nextStages.isEmpty else { throw AllPhotosGoneError() }
 
-        let originals = CountedOriginals(base: repository) { [weak self] in await self?.advance() }
+        let originals = CountedOriginals(base: repository) { [weak self] photo in await self?.advance(to: photo) }
         let activity = activity
         let videos = VideoCompression(
             compress: compressVideo,
             whileActive: { work in try await activity.whileActive(work) },
             restarting: { [weak self] _ in await self?.showRestarting() },
             shouldRetry: { [weak self] photo in await self?.askRetry(photo) ?? false },
-            progress: { [weak self] value in Task { @MainActor in self?.showProgress(value) } }
+            progress: { [weak self] photoId, value in Task { @MainActor in self?.showProgress(value, of: photoId) } }
         )
         let result = try await PhotoExporter(
             originals: originals, folders: try await folders, workspace: workspace, videos: videos,
@@ -257,9 +271,10 @@ final class ExportForm: Identifiable {
         )
     }
 
-    private func advance() {
+    private func advance(to photo: Photo) {
         guard !Task.isCancelled, case .making(let step) = phase else { return }
         phase = .making(step: step + 1)
+        makingPhotoId = photo.id
         makingNotice = nil
         videoProgress = nil
     }
@@ -269,8 +284,9 @@ final class ExportForm: Identifiable {
         makingNotice = ExportText.videoRestarting
     }
 
-    private func showProgress(_ value: Double) {
-        guard case .making = phase, !isStopping else { return }
+    /// 진행률은 메인으로 넘어오는 사이에 다음 영상이 시작됐을 수 있어, 지금 영상의 것만 보인다.
+    private func showProgress(_ value: Double, of photoId: Photo.ID) {
+        guard case .making = phase, !isStopping, photoId == makingPhotoId else { return }
         videoProgress = value
     }
 
@@ -289,10 +305,10 @@ private struct AllPhotosGoneError: Error {}
 /// 원본을 하나 받기 시작할 때마다 알린다.
 private struct CountedOriginals: OriginalFiles {
     let base: any OriginalFiles
-    let started: @Sendable () async -> Void
+    let started: @Sendable (Photo) async -> Void
 
     func copyOriginal(of photo: Photo, to url: URL) async throws {
-        await started()
+        await started(photo)
         try await base.copyOriginal(of: photo, to: url)
     }
 }

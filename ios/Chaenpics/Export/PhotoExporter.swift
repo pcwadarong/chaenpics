@@ -75,8 +75,8 @@ struct VideoCompression: Sendable {
     var restarting: @Sendable (Photo) async -> Void = { _ in }
     /// 같은 영상이 연달아 끊겼다. true면 다시 줄이고, false면 원본 화질로 넣는다.
     var shouldRetry: @Sendable (Photo) async -> Bool = { _ in false }
-    /// 지금 줄이는 영상이 0에서 1까지 얼마나 됐는지.
-    var progress: @Sendable (Double) -> Void = { _ in }
+    /// 줄이는 영상이 0에서 1까지 얼마나 됐는지.
+    var progress: @Sendable (Photo.ID, Double) -> Void = { _, _ in }
 
     /// 연달아 이만큼 끊기면 자동으로 다시 하지 않고 묻는다.
     static let retriesBeforeAsking = 2
@@ -248,7 +248,7 @@ struct PhotoExporter: Sendable {
         while true {
             do {
                 try await videos.whileActive { [videos] in
-                    try await videos.compress(original, copy, video, date, settings.removesLocation, videos.progress)
+                    try await videos.compress(original, copy, video, date, settings.removesLocation) { videos.progress(photo.id, $0) }
                 }
                 let size = try copy.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max
                 guard size < photo.bytes else {

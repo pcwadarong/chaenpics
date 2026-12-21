@@ -251,6 +251,39 @@ struct ExportFormTests {
         form.close()
     }
 
+    @Test("영상을 확인하다가 취소해 저장소 읽기가 멈출 때, 설정으로 돌아가고 다시 만들어 취소할 수 있어야 한다")
+    func cancelWhileReadingVideos() async throws {
+        var repository = ScriptedRepository(base: repository.base, step: { _ in .wait })
+        repository.exported = ([Self.video("v")], TestOriginals(data: ["v": Self.video]))
+        let form = ExportForm(photos: [Self.video("v")], repository: repository, workspace: workspace, compressVideo: Self.fakeCompress())
+        for _ in 0..<2 {
+            let calls = await repository.gate.calls
+            form.make()
+            await repository.gate.waitForCalls(calls + 1)
+            form.cancel()
+            try await waitUntil { form.isChoosing }
+            #expect(!form.isStopping && form.errorMessage == nil)
+        }
+        #expect(leftovers.isEmpty)
+    }
+
+    @Test("사진을 하나도 만들지 못하거나 모두 휴지통에 있을 때, 이유를 보여 주고 남은 영상으로 넘어갈 수 있어야 한다", arguments: [false, true])
+    func noPhotosThenVideos(_ isTrashed: Bool) async throws {
+        let picked = [Photo.exported("p"), Self.video("v")]
+        let form = form(picked, ["v": Self.video], latest: isTrashed ? [Self.video("v")] : picked, compress: Self.fakeCompress())
+        form.make()
+        try await finishMaking(form)
+        let report = try made(form)
+        #expect(report.exportedCount == 0 && report.missing.map(\.message) == [isTrashed ? ExportText.notFound : "원본을 받지 못했어요"])
+        #expect(form.waitingVideoCount == 1)
+        form.continueToVideos()
+        try await finishMaking(form)
+        let videos = try shared(form).result
+        #expect(videos.exported.map(\.path) == ["20261002_1437.mp4"])
+        #expect(form.finishSharing(videos.files, .completed))
+        #expect(leftovers.isEmpty)
+    }
+
     @Test("연달아 끊긴 영상을 기다리는 중에 취소할 때, 멈추고 남은 파일이 없어야 한다")
     func cancelWhileStopped() async throws {
         let gate = Gate()

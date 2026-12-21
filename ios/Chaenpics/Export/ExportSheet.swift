@@ -221,7 +221,11 @@ struct ExportSheet: View {
                 }
                 wideButton("취소", .normal, action: form.cancel).disabled(form.isStopping)
             case .made(let report):
-                if report.exportedCount > 0 { wideButton(report.shareTitle, .primary, action: form.share) }
+                if report.exportedCount > 0 {
+                    wideButton(report.shareTitle, .primary, action: form.share)
+                } else if form.waitingVideoCount > 0 {
+                    wideButton("영상 \(form.waitingVideoCount.countText)개 줄이기", .primary, action: form.continueToVideos)
+                }
                 wideButton("설정 다시 고르기", .normal, action: form.chooseAgain)
             case .sharing:
                 barText(form.waitingVideoCount > 0 ? "공유하는 중 · 다음은 영상 \(form.waitingVideoCount.countText)개" : "공유하는 중")
