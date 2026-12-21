@@ -10,6 +10,7 @@ import { type Delivery, fileDestination, PART_LIMIT, partsDestination, pickZipFi
 import { type ExportResult, exportZip, FolderGoneError, type Progress, type Scope } from "./exporter.ts";
 import { EXCLUDED_TEXT, MANIFEST_NAME } from "./info.ts";
 import { safeName } from "./names.ts";
+import { SessionError } from "./originals.ts";
 
 export type ExportRequest = {
   scope: Scope;
@@ -267,18 +268,18 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
 /**
  * 크롬의 저장 창은 고른 파일을 그 자리에서 만들거나 비운다고 알려져 있다(실제 창은 자동화로 눌러 보지 못했다).
  * 그래서 파일에 쓰던 중 멈추면 늘 고른 파일이 비어 있을 수 있다고 알린다.
+ * 사파리는 묶음을 받는 대로 내려받아 두므로, 어떤 이유로 멈춰도 이미 받은 묶음이 전체가 아니라고 알린다. 모르면 받은 묶음을 백업으로 여긴다.
  */
-function failureText(error: unknown, aborted: boolean, toFile: boolean, delivered: number): string {
+export function failureText(error: unknown, aborted: boolean, toFile: boolean, delivered: number): string {
   const reason = (() => {
-    if (aborted) {
-      if (toFile) return "그만뒀어요. 저장하던 ZIP은 완성되지 않았어요.";
-      return delivered === 0 ? "그만뒀어요." : `그만뒀어요. 이미 받은 묶음 ${delivered}개에는 일부 사진만 있어요.`;
-    }
+    if (aborted) return toFile ? "그만뒀어요. 저장하던 ZIP은 완성되지 않았어요." : "그만뒀어요.";
     if (error instanceof FolderGoneError) return "그사이 폴더가 없어졌어요. 목록을 새로 읽어 주세요.";
+    if (error instanceof SessionError) return "로그인이 풀려 멈췄어요. 다시 로그인한 뒤 처음부터 내보내 주세요.";
     if (error instanceof DOMException && error.name === "QuotaExceededError") return "저장 공간이 모자라요. 만들던 파일은 쓰지 마세요.";
     return "ZIP을 만들다 멈췄어요. 만들던 파일은 쓰지 마세요.";
   })();
-  return toFile ? `${reason} 고른 파일은 비어 있을 수 있어요.` : reason;
+  if (toFile) return `${reason} 고른 파일은 비어 있을 수 있어요.`;
+  return delivered === 0 ? reason : `${reason} 이미 받은 묶음 ${delivered}개에는 일부 사진만 있어요.`;
 }
 
 /** 이 맥의 시계로 "2026-12-22 1530". 파일 이름에 쓴다. */

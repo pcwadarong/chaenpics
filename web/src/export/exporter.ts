@@ -15,7 +15,7 @@ import { FileLoadError } from "../files/fileLoader.ts";
 import { buildLibrary, folderIdsUnder, folderPath, type Library, type LibraryLists, takenAt } from "../library/library.ts";
 import { type Excluded, type ExcludedReason, INFO_SUFFIX, type Included, jsonBytes, MANIFEST_NAME, manifest, photoInfo } from "./info.ts";
 import { ExportNames, shotFileName } from "./names.ts";
-import { type OriginalOptions, originalChunks } from "./originals.ts";
+import { type OriginalOptions, originalChunks, RateLimitedError, SessionError } from "./originals.ts";
 import { type Sink, ZipWriter } from "./zip.ts";
 
 /** 시트를 열 때 화면이 본 사진. 다시 읽은 목록과 견줘 그사이 빠진 사진을 이름과 함께 알린다. */
@@ -62,6 +62,8 @@ export type ExportOptions = {
   onProgress?: (progress: Progress) => void;
   /** 네트워크 오류나 5xx로 받지 못한 원본을 다시 받기 전에 기다리는 시간. 길이가 다시 받는 횟수다. */
   retryDelays?: readonly number[];
+  /** 429로 받지 못한 원본을 다시 받기 전에 기다리는 시간. `Retry-After`가 더 길면 그만큼(최대 5분) 기다린다. 길이가 다시 받는 횟수다. */
+  rateLimitDelays?: readonly number[];
   now?: () => Date;
 };
 
@@ -128,6 +130,7 @@ export async function exportZip({
   signal,
   onProgress = () => {},
   retryDelays = [1_000, 3_000],
+  rateLimitDelays = [2_000, 5_000, 15_000, 30_000, 60_000],
   now = () => new Date(),
 }: ExportOptions): Promise<ExportResult> {
   const lists = await readLists();
@@ -173,7 +176,7 @@ export async function exportZip({
       }
       const directory = names.directory(folderPath(library, photo.folder_id));
       const path = names.file(shotFileName(photo), directory, withInfo ? [INFO_SUFFIX] : []);
-      const reason = await addOriginal(current.zip, sha256, photo, path, { ...original, signal }, retryDelays);
+      const reason = await addOriginal(current.zip, sha256, photo, path, { ...original, signal }, { retryDelays, rateLimitDelays });
       doneBytes += photo.bytes;
       if (reason !== null) {
         excluded.push({ photoId: photo.id, fileName: photo.file_name, reason });
@@ -211,7 +214,9 @@ export async function exportZip({
 /**
  * 원본 한 장을 ZIP에 쓴다. 넣지 못했으면 그 이유를 주고, ZIP은 이 장을 쓰기 전과 같다.
  * 네트워크 오류나 5xx는 잘라 낸 뒤 `retryDelays`만큼 다시 받는다. 2만 장을 받는 중 한 번 끊겼다고 그 장이 빠지면 전체를 다시 돌려야 한다.
- * 해시나 크기가 다른 것, 서버가 없다고 한 것은 다시 받아도 같아서 다시 받지 않는다. 취소는 이유가 아니라 그대로 던진다.
+ * 429는 서버가 잠깐 쉬라는 뜻이라 `rateLimitDelays`로 따로 센다. 네트워크 오류와 한 횟수로 세면 몇 번 쉬라는 말에 사진이 빠진다.
+ * 해시나 크기가 다른 것, 서버가 없다고 한 것은 다시 받아도 같아서 다시 받지 않는다.
+ * 취소와 로그인 실패(`SessionError`)는 이유가 아니라 그대로 던진다. 로그인 실패는 다음 장도 같아서 사진마다 빼면 빈 ZIP이 성공으로 끝난다.
  */
 async function addOriginal(
   zip: ZipWriter,
@@ -219,16 +224,27 @@ async function addOriginal(
   photo: Photo,
   path: string,
   options: OriginalOptions,
-  retryDelays: readonly number[],
+  delays: { retryDelays: readonly number[]; rateLimitDelays: readonly number[] },
 ): Promise<ExcludedReason | null> {
-  for (let attempt = 0; ; attempt++) {
+  let retries = 0;
+  let rateLimited = 0;
+  for (;;) {
     const outcome = await tryOriginal(zip, sha256, photo, path, options);
-    const delay = retryDelays[attempt];
-    if (outcome !== "retry") return outcome;
+    if (outcome === null || typeof outcome === "string") {
+      if (outcome !== "retry") return outcome;
+      const delay = delays.retryDelays[retries++];
+      if (delay === undefined) return "failed";
+      await wait(delay, options.signal);
+      continue;
+    }
+    const delay = delays.rateLimitDelays[rateLimited++];
     if (delay === undefined) return "failed";
-    await wait(delay, options.signal);
+    await wait(Math.max(delay, Math.min(outcome.retryAfter ?? 0, MAX_RETRY_AFTER)), options.signal);
   }
 }
+
+/** `Retry-After`를 따르는 가장 긴 시간. 서버가 한 시간을 말해도 시트를 한 시간 멈춰 두지 않고, 그 뒤에도 429면 그 장을 뺀다. */
+const MAX_RETRY_AFTER = 5 * 60_000;
 
 /** 기다리는 중에 취소되면 바로 끝난다. 3초를 다 채운 뒤에야 멈추면 그만두기가 안 듣는 것처럼 보인다. */
 function wait(ms: number, signal: AbortSignal | undefined): Promise<void> {
@@ -267,7 +283,7 @@ async function tryOriginal(
   photo: Photo,
   path: string,
   options: OriginalOptions,
-): Promise<ExcludedReason | "retry" | null> {
+): Promise<ExcludedReason | "retry" | { retryAfter: number | null } | null> {
   sha256.init();
   let written = 0;
   await zip.begin(path, photo.bytes);
@@ -286,7 +302,8 @@ async function tryOriginal(
     if (!(thrown instanceof DownloadError)) throw thrown;
     const error = thrown.original;
     await zip.drop();
-    if (options.signal?.aborted) throw error;
+    if (options.signal?.aborted || error instanceof SessionError) throw error;
+    if (error instanceof RateLimitedError) return { retryAfter: error.retryAfter };
     if (!(error instanceof FileLoadError)) return "retry";
     if (error.problem === "photo_not_found" || error.problem === "file_missing") return error.problem;
     return error.problem === "failed" && error.status >= 500 ? "retry" : "failed";
