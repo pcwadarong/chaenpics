@@ -217,6 +217,7 @@ private struct UndoReply: Decodable {
     /// 되돌린 종류의 목록만 온다. 그 목록은 되돌린 사진에 딸린 것 전부라 그 사진들의 것을 통째로 바꾼다.
     /// 되살린 태그 자체는 답에 없어서 넣지 못한다. 다음에 받기 전까지 그 태그는 화면에서 빠진다(`HTTPLibrary.visible`).
     /// 하루 메모를 되돌려 그날 메모가 하나도 남지 않았으면 어느 날인지 몰라 넣지 못한다. 다음에 받으면 맞는다.
+    /// 얼굴 이름 붙이기와 합치기를 되돌린 얼굴, 되살린 사람, 다시 숨긴 사람도 답에 없다. 인물 탭이 되돌린 뒤 태그를 다시 읽어 맞춘다.
     var patch: LibraryPatch {
         var patch = LibraryPatch(photos: photos)
         let photoIds = Set(photos.map(\.id))

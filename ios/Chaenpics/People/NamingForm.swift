@@ -72,7 +72,8 @@ final class NamingForm {
             case PhotoRepositoryError.tagNameTooLong:
                 step = .editing
                 return "이름은 100자까지 쓸 수 있어요"
-            case PhotoRepositoryError.facesChanged, PhotoRepositoryError.confirmationRequired, PhotoRepositoryError.tagNotFound:
+            case PhotoRepositoryError.facesChanged, PhotoRepositoryError.confirmationRequired, PhotoRepositoryError.tagNotFound,
+                 PhotoRepositoryError.alreadyUndone:
                 step = .outdated
                 return "그사이에 사진이나 이름이 달라져서 저장하지 않았어요. 닫고 다시 확인해 주세요"
             case is UnsavedTagsError:

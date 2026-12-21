@@ -259,7 +259,8 @@ actor ChangeSender {
 }
 
 extension PendingChange {
-    /// `isApplied(to:)`에 태그, 메모, 링크를 더했다. 사진이나 메모, 링크가 서버에서 없어졌으면 보내도 바꿀 수 없어 들어간 것으로 본다.
+    /// `isApplied(to:)`에 태그, 메모, 링크, 인물을 더했다. 사진이나 메모, 링크가 서버에서 없어졌으면 보내도 바꿀 수 없어 들어간 것으로 본다.
+    /// 얼굴 이름 붙이기와 합치기는 값을 짐작하지 않고, 서버가 그 요청을 받아들이는 조건이 아직 맞는지로 본다.
     /// 메모와 링크를 더하는 요청은 서버가 id를 정해서, 같은 주인에게 같은 글(링크는 같은 주소, 이름, 앱)이 있으면 들어간 것으로 본다.
     func isApplied(in library: HTTPLibrary) -> Bool {
         let photos = Dictionary((library.photos + library.trashed.map(\.photo)).map { ($0.id, $0) }) { first, _ in first }
@@ -308,6 +309,17 @@ extension PendingChange {
             return Self.matches(link, json)
         case (.post, "links", 3) where parts[2] == "remove":
             return !library.links.contains { $0.id == parts[1] }
+        case (.post, "faces", 2) where parts[1] == "name":
+            // 서버는 모든 얼굴이 있고 이름이 없을 때만 붙이고, 하나라도 아니면 아무것도 바꾸지 않는다(`faces_changed`).
+            // 그래서 이름 붙은 얼굴이 하나라도 있으면 이 요청이 들어갔거나, 다시 보내도 바뀌는 것이 없다.
+            guard let ids = json["face_ids"] as? [String] else { return false }
+            let faces = Dictionary(library.faces.map { ($0.id, $0) }) { first, _ in first }
+            return !ids.allSatisfy { faces[$0].map { $0.tagId == nil } ?? false }
+        case (.post, "people", 3) where parts[2] == "merge":
+            // 합치면 앞사람이 없어진다. 둘 중 하나라도 없으면 서버가 404로 거절해 다시 보내도 바뀌는 것이 없다.
+            guard let into = json["into"] as? String else { return false }
+            let tagIds = Set(library.tags.map(\.id))
+            return !tagIds.contains(parts[1]) || !tagIds.contains(into)
         default:
             return isApplied(to: photos)
         }
@@ -369,6 +381,12 @@ extension PendingChange {
             return mine.isSubset(of: theirs)
         case (.patch, _) where path.hasPrefix("/memos/") || path.hasPrefix("/links/"):
             // 같은 메모나 링크의 글을 다시 정했다. 경로에 그 id가 있다.
+            return true
+        case (.post, "/faces/name"):
+            // 같은 얼굴에 다른 이름을 다시 골랐다. 순서 키에 얼굴(`face:id`)이 들어 있어 얼굴이 모두 겹친다.
+            return true
+        case (.post, _) where path.hasPrefix("/people/") && path.hasSuffix("/merge"):
+            // 같은 사람을 다시 합치기로 골랐다. 경로에 그 사람이 있다.
             return true
         default:
             return false
