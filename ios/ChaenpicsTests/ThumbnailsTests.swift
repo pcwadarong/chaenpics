@@ -115,6 +115,36 @@ struct ThumbnailsTests {
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "thumb_sm.jpg").path))
     }
 
+    /// 크기가 0인 파일은 iCloud에서 받다 만 것처럼 열 수 없는 파일이다. 저장 공간 문제(`notWritten`)로 읽히면 다시 시도만 되풀이한다.
+    @Test(arguments: [false, true])
+    func emptyFileIsUndecodable(_ isVideo: Bool) async throws {
+        let original = try write(Data(), isVideo ? "0.mov" : "0.heic")
+
+        await #expect(throws: ThumbnailError.undecodable) {
+            try await Thumbnails.make(from: original, isVideo: isVideo, in: directory)
+        }
+    }
+
+    /// 썸네일은 서버의 다른 경로로도 나간다. 원본에 찍힌 곳이 있어도 썸네일에는 남지 않는다.
+    @Test(arguments: ["jpeg", "heic", "mov"])
+    func thumbnailsCarryNoLocation(_ format: String) async throws {
+        let data: Data = switch format {
+        case "jpeg": imageData(.jpeg, hasLocation: true)
+        case "heic": imageData(.heic, hasLocation: true)
+        default: try await videoData(.mov, hasLocation: true)
+        }
+        if format != "mov" { #expect(try ReadImage(data).hasLocation, "원본에 위치가 있어야 시험이 된다") }
+        let original = try write(data, "0.\(format)")
+
+        let files = try await Thumbnails.make(from: original, isVideo: format == "mov", in: directory)
+
+        for size in [ThumbnailSize.small, .large] {
+            let thumbnail = try Data(contentsOf: try #require(files[size]))
+            #expect(try !ReadImage(thumbnail).hasLocation, "\(size)")
+            #expect(thumbnail.range(of: Data("Jeju".utf8)) == nil, "\(size)")
+        }
+    }
+
     // MARK: - 어느 파일로 만드나
 
     @Test func rawWithJPEGUsesTheJPEG() {

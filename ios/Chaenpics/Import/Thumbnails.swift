@@ -100,6 +100,8 @@ enum Thumbnails {
             guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ThumbnailError.undecodable }
             let (natural, transform) = try await track.load(.naturalSize, .preferredTransform)
             let turned = natural.applying(transform)
+            // 크기가 0인 화면은 그릴 곳이 없어 JPEG를 쓰다 실패한다. 파일이 못 쓰인 게 아니라 열 수 없는 영상이다.
+            guard abs(turned.width) >= 1, abs(turned.height) >= 1 else { throw ThumbnailError.undecodable }
             let image = try await generator.image(at: .zero).image
             return Frame(image: image, width: Int(abs(turned.width).rounded()), height: Int(abs(turned.height).rounded()))
         } catch is CancellationError {
