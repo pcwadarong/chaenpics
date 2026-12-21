@@ -138,7 +138,7 @@ private struct SetValues: Encodable {
     let edits: PhotoEdits
 
     private enum CodingKeys: String, CodingKey {
-        case folderId, favorite, takenAtOverride, placeDetail
+        case folderId, favorite, takenAtOverride, placeDetail, placeName
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -153,6 +153,11 @@ private struct SetValues: Encodable {
         switch edits.placeDetail {
         case .set(let name): try container.encode(name, forKey: .placeDetail)
         case .clear: try container.encodeNil(forKey: .placeDetail)
+        case nil: break
+        }
+        switch edits.placeName {
+        case .set(let name): try container.encode(name, forKey: .placeName)
+        case .clear: try container.encodeNil(forKey: .placeName)
         case nil: break
         }
     }

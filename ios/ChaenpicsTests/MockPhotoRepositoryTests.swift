@@ -299,6 +299,18 @@ struct MockPhotoRepositoryTests {
         #expect(try await repository.allPhotos() == before)
     }
 
+    @Test("짧은 장소 이름을 채운 뒤 되돌렸을 때, 빈 이름으로 돌아가야 한다")
+    func undoRestoresPlaceName() async throws {
+        let before = try await repository.allPhotos()
+        let change = try await repository.editPhotos(
+            ["photo-02": PhotoEdits(placeDetail: .set("태평로1가 · 서울"), placeName: .set("태평로1가"))], confirmedCount: nil
+        )
+        #expect(change.photos.first?.placeName == "태평로1가")
+
+        _ = try await repository.undoChange(id: try #require(change.id), confirmedCount: nil)
+        #expect(try await repository.allPhotos() == before)
+    }
+
     @Test("되돌리려는 사진 중 같은 값을 나중에 또 바꾼 사진이 있을 때, 아무것도 되돌리지 않고 그 사진을 알려야 한다")
     func undoStopsWhenChangedLater() async throws {
         let edits = ["photo-01": PhotoEdits(favorite: true), "photo-02": PhotoEdits(favorite: true)]

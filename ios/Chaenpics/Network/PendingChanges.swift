@@ -633,6 +633,9 @@ extension PendingChange {
         case "place_detail":
             if value is NSNull { return photo.placeDetail == nil }
             return value as? String == photo.placeDetail
+        case "place_name":
+            if value is NSNull { return photo.placeName == nil }
+            return value as? String == photo.placeName
         default:
             return false
         }
