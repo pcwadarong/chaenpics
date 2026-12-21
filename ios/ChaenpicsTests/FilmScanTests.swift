@@ -80,6 +80,32 @@ struct FilmScanBatchTests {
     }
 }
 
+extension FilmScanBatchTests {
+    @Test("두 롤을 쉬지 않고 이어 보냈을 때, 파일 이름의 끝 번호 앞부분이 다르면 롤마다 따로 묶여야 한다")
+    func splitsRollsByFileNamePrefix() {
+        let roll07 = (1...36).map { scan($0, name: "roll07_\($0).jpg", secondsAfter: TimeInterval($0)) }
+        let roll08 = (1...36).map { scan(100 + $0, name: "Roll08_\($0).JPG", secondsAfter: 36 + TimeInterval($0)) }
+        let batches = FilmScanBatch.detected(in: roll08 + roll07)
+
+        #expect(batches.map(\.itemIds) == [roll07.map(\.id), roll08.map(\.id)])
+    }
+
+    @Test("앞부분이 같은 이름이 대소문자만 다를 때, 한 묶음이어야 한다")
+    func keepsSamePrefixIgnoringCase() {
+        let items = (1...8).map { scan($0, name: $0.isMultiple(of: 2) ? "SCAN_\($0).jpg" : "scan_\($0).tif") }
+        #expect(FilmScanBatch.detected(in: items).map(\.items.count) == [8])
+    }
+
+    @Test("이웃 간격은 짧아도 들어온 시간이 1시간을 넘게 이어질 때, 1시간 안쪽까지만 한 묶음이어야 한다")
+    func capsBatchSpan() {
+        let nineMinutes = (0..<8).map { scan($0, secondsAfter: TimeInterval($0 * 9 * 60)) }
+        #expect(FilmScanBatch.detected(in: nineMinutes).isEmpty)
+
+        let fiveMinutes = (0..<30).map { scan($0, secondsAfter: TimeInterval($0 * 5 * 60)) }
+        #expect(FilmScanBatch.detected(in: fiveMinutes).map(\.items.count) == [13, 13])
+    }
+}
+
 struct FilmScanDefaultsTests {
     private let base: Photo
 
@@ -169,8 +195,11 @@ struct FilmScanDatesTests {
         #expect(days == expected)
     }
 
-    @Test("장 수가 날 수로 나누어떨어지지 않을 때, 앞의 날부터 한 장씩 더 받아야 한다")
-    func givesRemainderToEarlierDays() throws {
+    @Test("장 수가 날 수로 나누어떨어지지 않을 때, 남는 장은 기간에 고르게 흩어지고 날짜는 순서대로여야 한다")
+    func spreadsRemainder() throws {
+        let six = try #require(FilmScanDates.days(count: 6, from: "2026-10-01", through: "2026-10-04"))
+        #expect(six == ["2026-10-01", "2026-10-01", "2026-10-02", "2026-10-03", "2026-10-03", "2026-10-04"])
+
         let days = try #require(FilmScanDates.days(count: 10, from: "2026-10-30", through: "2026-11-01"))
         #expect(days == ["2026-10-30", "2026-10-30", "2026-10-30", "2026-10-30",
                          "2026-10-31", "2026-10-31", "2026-10-31",

@@ -22,6 +22,9 @@ struct FilmScanBatch: Hashable, Sendable {
     /// 앞 사진과 이만큼 안에 들어오면 같이 들어온 것으로 본다. 한 롤을 에어드롭으로 보내면 몇 분 안에 다 들어오고,
     /// 이보다 오래 쉬었다 들어온 사진은 따로 보낸 것이다.
     static let arrivalGap: TimeInterval = 10 * 60
+    /// 첫 사진부터 이만큼 지나 들어온 사진은 다른 묶음이다. 이웃 간격만 재면 10분 안쪽으로 조금씩 들어오는 사진이
+    /// 끝없이 이어 붙는다. 한 롤을 보내는 데 1시간은 넉넉하고, 다른 롤이 섞이느니 나뉘는 쪽이 낫다(`FilmRoll`과 같은 원칙).
+    static let maximumSpan: TimeInterval = 60 * 60
 
     /// 파일 이름 순서. 날짜를 나눠 넣는 순서이기도 하다.
     let items: [Item]
@@ -33,17 +36,32 @@ struct FilmScanBatch: Hashable, Sendable {
         let candidates = items
             .filter { $0.exifTakenAt == nil && !$0.isScreenshot && !$0.isVideo && !$0.isFromMessenger }
             .sorted { ($0.addedAt, $0.id) < ($1.addedAt, $1.id) }
-        var groups: [[Item]] = []
+        var arrivals: [[Item]] = []
         for item in candidates {
-            if let last = groups.last?.last, item.addedAt.timeIntervalSince(last.addedAt) <= arrivalGap {
-                groups[groups.count - 1].append(item)
+            if let first = arrivals.last?.first, let last = arrivals.last?.last,
+               item.addedAt.timeIntervalSince(last.addedAt) <= arrivalGap,
+               item.addedAt.timeIntervalSince(first.addedAt) <= maximumSpan {
+                arrivals[arrivals.count - 1].append(item)
             } else {
-                groups.append([item])
+                arrivals.append([item])
             }
         }
-        return groups
+        return arrivals
+            .flatMap(splitByRoll)
             .filter { $0.count >= minimumCount }
             .map { FilmScanBatch(items: $0.sorted(by: Item.fileOrder)) }
+    }
+
+    /// 이어 보낸 두 롤(`roll07_36.jpg` 다음 `roll08_1.jpg`)을 가른다. 끝 번호 앞부분이 다르면 다른 롤이다. 들어온 순서다.
+    private static func splitByRoll(_ items: [Item]) -> [[Item]] {
+        var keys: [String] = []
+        var itemsByKey: [String: [Item]] = [:]
+        for item in items {
+            let key = item.rollKey
+            if itemsByKey[key] == nil { keys.append(key) }
+            itemsByKey[key, default: []].append(item)
+        }
+        return keys.compactMap { itemsByKey[$0] }
     }
 
     /// `id`를 뺀 묶음. 묶음에 없는 사진이면 그대로다.
@@ -60,6 +78,12 @@ extension FilmScanBatch.Item {
     var isFromMessenger: Bool {
         let name = fileName.lowercased()
         return Self.messengerPrefixes.contains { name.hasPrefix($0) }
+    }
+
+    /// 확장자와 끝 번호를 뗀 이름. `Roll07_14.JPG`는 `roll07_`이다.
+    var rollKey: String {
+        let stem = (fileName as NSString).deletingPathExtension
+        return String(stem.reversed().drop { $0.isASCII && $0.isNumber }.reversed()).lowercased()
     }
 
     /// `roll07_2.jpg`가 `roll07_10.jpg`보다 앞이다. 이름이 같으면 들어온 순서다.
