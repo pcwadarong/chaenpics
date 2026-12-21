@@ -74,7 +74,7 @@ const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex
 
 /**
  * DB에 아직 없는 목데이터 사진의 파일을 만든다. 만든 바이트의 해시로 DB의 `sha256`, `bytes`와 R2 키를 정한다.
- * 목데이터의 해시는 지어낸 값이라 파일과 맞지 않고, 인코더가 만드는 바이트는 실행마다 다르다(파일에 만든 시각이 든다).
+ * 목데이터의 해시는 지어낸 값이라 파일과 맞지 않고, 동영상은 실행마다 바이트가 다르다(mov에 만든 시각이 든다).
  * 그래서 파일마다 정해 둔 값으로 만들 수 없고, 만든 뒤에 값을 정한다. 이미 있는 사진은 건드리지 않는다.
  */
 export async function makeMockImages(db: D1Database): Promise<MockImages> {

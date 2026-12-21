@@ -148,4 +148,34 @@ describe.runIf(process.platform === "darwin")("시드 이미지", () => {
     }
     await dispose();
   });
+
+  it("R2에 파일이 남은 채 DB만 비워 다시 넣었을 때, 이미 있는 키는 덮어쓰지 않고 그 바이트가 그대로여야 한다", { timeout: 90_000 }, async () => {
+    expect(run("npx", ["wrangler", "d1", "migrations", "apply", "DB", "--local", "--persist-to", directory]).status).toBe(0);
+    const open = () =>
+      getPlatformProxy<{ DB: D1Database; BUCKET: R2Bucket }>({ persist: { path: join(directory, "v3") }, remoteBindings: false });
+    const snapshot = async () => {
+      const { env, dispose } = await open();
+      const { objects } = await env.BUCKET.list();
+      const bytes = new Map<string, string>();
+      for (const { key } of objects) bytes.set(key, createHash("sha256").update(Buffer.from(await (await env.BUCKET.get(key))!.arrayBuffer())).digest("hex"));
+      await dispose();
+      return bytes;
+    };
+    const written = (output: string) => Number(output.match(/동영상 (\d+)개/)![1]);
+
+    const first = seed(`--persist-to=${directory}`);
+    expect(first.status).toBe(0);
+    const before = await snapshot();
+
+    // 같은 DB에 다시 넣는 경우는 위에서 봤다. 여기서는 DB를 비워 사진이 다시 새것이 되게 한다.
+    rmSync(join(directory, "v3", "d1"), { recursive: true });
+    expect(run("npx", ["wrangler", "d1", "migrations", "apply", "DB", "--local", "--persist-to", directory]).status).toBe(0);
+    const second = seed(`--persist-to=${directory}`);
+    expect(second.status).toBe(0);
+
+    // 같은 내용인 이미지는 같은 키라 건너뛰고, 동영상은 바이트가 달라 새 키로 들어간다.
+    expect(written(second.output)).toBeLessThan(written(first.output));
+    const after = await snapshot();
+    for (const [key, hash] of before) expect(after.get(key), key).toBe(hash);
+  });
 });
