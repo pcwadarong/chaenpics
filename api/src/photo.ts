@@ -22,11 +22,16 @@ export const photoEdits = z.strictObject({
 /** 사진 한 행이 D1의 한 행 제한(2,000,000바이트)에 걸리지 않게 한다. */
 const MAX_EXIF_BYTES = 500_000;
 
+export const contentHash = z.string().regex(/^[0-9a-f]{64}$/);
+
 /** 저장 키를 정하는 두 값. */
 export const fileIdentity = z.strictObject({
-  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  sha256: contentHash,
   file_name: z.string().min(1),
 });
+
+/** 폰의 파일과 R2의 파일이 같은지 확인하는 값. 저장하지 않는다. */
+const md5 = z.string().regex(/^[0-9a-f]{32}$/);
 
 /** 앱이 업로드를 마친 뒤 보내는 값. 저장 키, 가져온 시각, 휴지통 여부는 서버가 정한다. */
 export const newPhoto = fileIdentity
@@ -35,7 +40,7 @@ export const newPhoto = fileIdentity
     mime: z.string().min(1),
     bytes: z.int().positive(),
     /** 저장하지 않는다. R2에 있는 원본이 폰의 원본과 같은지 확인할 때만 쓴다. */
-    md5: z.string().regex(/^[0-9a-f]{32}$/),
+    md5,
     width: z.int().positive(),
     height: z.int().positive(),
     duration_ms: z.int().nonnegative().nullable(),
@@ -56,13 +61,20 @@ export const newPhoto = fileIdentity
       .string()
       .refine((text) => new TextEncoder().encode(text).length <= MAX_EXIF_BYTES, `${MAX_EXIF_BYTES}바이트를 넘는다`)
       .nullable(),
+    /** 라이브 포토의 영상. 키는 `sha256`으로 정하고, `bytes`와 `md5`는 원본처럼 확인에만 쓴다. */
+    live_video: z.strictObject({ sha256: contentHash, bytes: z.int().positive(), md5 }).optional(),
   })
-  .refine(({ lat, lng }) => (lat === null) === (lng === null), "lat과 lng는 함께 있거나 함께 없어야 한다");
+  .refine(({ lat, lng }) => (lat === null) === (lng === null), "lat과 lng는 함께 있거나 함께 없어야 한다")
+  .refine(
+    ({ kind, live_video }) => (kind === "live") === (live_video !== undefined),
+    "라이브 포토는 영상과 함께, 라이브 포토가 아니면 영상 없이 기록한다",
+  );
 
 export type PhotoRow = {
   id: string;
   sha256: string;
   r2_key: string;
+  live_video_key: string | null;
   favorite: 0 | 1;
   location_override: string | null;
   deleted_at: string | null;
@@ -82,7 +94,7 @@ export const LIST_COLUMNS = [
   ...["id", "folder_id", "sha256", "r2_key", "thumb_sm_key", "thumb_lg_key", "mime", "bytes", "width", "height"],
   ...["duration_ms", "kind", "favorite", "film_stock", "roll_no", "taken_at_original", "taken_at_override", "tz_offset"],
   ...["lat", "lng", "location_override", "place_name", "source", "source_asset_id", "file_name", "imported_at"],
-  ...["deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
+  ...["live_video_key", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
 ].join(", ");
 
 /** 사진 목록 한 장. 목록마다 조건만 다르다. */

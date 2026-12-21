@@ -14,6 +14,12 @@ const DOWNLOAD_URL_SECONDS = 5 * 60;
 export type StorageKeys = { original: string; thumb_sm: string; thumb_lg: string };
 
 /**
+ * 라이브 포토의 영상 키. 영상의 내용 해시로 정한다. 사진 앱이 주는 라이브 포토의 영상은 늘 QuickTime이라 확장자를 받지 않는다.
+ * 원본과 경로를 나눠서, 같은 내용을 동영상 사진으로 따로 올려도 그 원본의 키를 함께 쓰지 않는다.
+ */
+export const liveVideoKey = (sha256: string) => `live/${sha256}.mov`;
+
+/**
  * 키는 내용 해시로만 정하고, 파일 이름에서는 확장자만 쓴다.
  * 같은 내용이 다른 확장자로 이미 올라와 있으면 그 키를 쓴다. 원본이 두 벌 생기지 않는다.
  * 확장자가 다른 두 주소를 원본이 올라오기 전에 모두 발급받으면 막지 못한다.
@@ -30,15 +36,21 @@ export async function findStorageKeys(bucket: ReadableBucket, sha256: string, fi
 }
 
 /**
- * R2의 원본이 폰의 원본과 같은지 확인한다. 앱은 사진 기록의 성공을 믿고 폰의 원본을 지울 수 있다.
+ * R2의 파일이 폰의 파일과 같은지 확인한다. 앱은 사진 기록의 성공을 믿고 폰의 원본을 지울 수 있다.
  * 서명된 주소로 올린 파일에는 로컬 R2가 checksums.sha256을 남기지 않아, 늘 남기는 md5로 비교한다.
+ * 라이브 포토의 영상도 원본처럼 확인한다. 폰에서 라이브 포토를 지우면 영상도 함께 없어진다.
  */
-export async function assertOriginalStored(bucket: ReadableBucket, key: string, phone: { bytes: number; md5: string }) {
-  const original = await bucket.head(key);
-  if (original === null) throw new ApiError(409, "upload_incomplete", { missing: ["original"] });
-  const storedMd5 = original.checksums.md5 === undefined ? null : toHex(original.checksums.md5);
-  if (original.size !== phone.bytes || storedMd5 !== phone.md5) {
-    throw new ApiError(409, "original_mismatch", { stored_bytes: original.size, stored_md5: storedMd5 });
+export async function assertStored(
+  bucket: ReadableBucket,
+  file: "original" | "live_video",
+  key: string,
+  phone: { bytes: number; md5: string },
+) {
+  const stored = await bucket.head(key);
+  if (stored === null) throw new ApiError(409, "upload_incomplete", { missing: [file] });
+  const storedMd5 = stored.checksums.md5 === undefined ? null : toHex(stored.checksums.md5);
+  if (stored.size !== phone.bytes || storedMd5 !== phone.md5) {
+    throw new ApiError(409, `${file}_mismatch`, { stored_bytes: stored.size, stored_md5: storedMd5 });
   }
 }
 
