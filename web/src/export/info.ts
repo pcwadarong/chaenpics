@@ -1,0 +1,108 @@
+/**
+ * 전체 빼내기에 함께 넣는 JSON. 이 앱을 안 쓰게 돼도 정리한 것이 남게 한다(docs/PLAN.md "전체 데이터 빼내기").
+ *
+ * - 사진마다 원본 옆에 `<파일 이름>.json`: 날짜 수정, 태그, 메모, 링크, 롤 정보, 위치.
+ * - 맨 위에 `chaenpics.json`: 몇 장을 담고 몇 장을 왜 뺐는지, 폴더 나무, 하루 메모.
+ *
+ * 키는 서버의 이름을 그대로 쓴다. 다시 가져오는 코드가 생기면 api/README.md와 바로 맞춰 볼 수 있다.
+ */
+import type { Folder, Memo, Photo } from "../api/types.ts";
+import { chipOrder, folderPath, type Library } from "../library/library.ts";
+import { localClock, offsetText } from "./names.ts";
+
+export const MANIFEST_NAME = "chaenpics.json";
+export const INFO_SUFFIX = ".json";
+
+/** 사진 한 장의 정보. `taken_at_local`은 찍은 곳의 시각이라 사람이 읽기 쉽게 따로 적는다. */
+export function photoInfo(library: Library, photo: Photo) {
+  const folders = folderPath(library, photo.folder_id);
+  const tags = [...(library.tagIdsByPhoto.get(photo.id) ?? [])]
+    .flatMap((id) => library.tagById.get(id) ?? [])
+    .toSorted((a, b) => chipOrder(a.kind) - chipOrder(b.kind) || a.name.localeCompare(b.name, "ko"));
+  return {
+    id: photo.id,
+    file_name: photo.file_name,
+    sha256: photo.sha256,
+    mime: photo.mime,
+    bytes: photo.bytes,
+    width: photo.width,
+    height: photo.height,
+    duration_ms: photo.duration_ms,
+    kind: photo.kind,
+    favorite: photo.favorite,
+    folder_id: photo.folder_id,
+    folder_path: folders.map((folder) => folder.name),
+    taken_at_original: photo.taken_at_original,
+    taken_at_override: photo.taken_at_override,
+    tz_offset: photo.tz_offset,
+    taken_at_local: `${localClock(photo)}${offsetText(photo.tz_offset)}`,
+    lat: photo.lat,
+    lng: photo.lng,
+    location_override: photo.location_override,
+    place_name: photo.place_name,
+    film_stock: photo.film_stock,
+    roll_no: photo.roll_no,
+    tags: tags.map((tag) => ({ id: tag.id, kind: tag.kind, name: tag.name, status: tag.status })),
+    memos: (library.memosByPhoto.get(photo.id) ?? []).map((memo) => ({ id: memo.id, body: memo.body, updated_at: memo.updated_at })),
+    links: (library.linksByPhoto.get(photo.id) ?? []).map((link) => ({ id: link.id, url: link.url, label: link.label, app: link.app })),
+    source: photo.source,
+    imported_at: photo.imported_at,
+  };
+}
+
+export type ExcludedReason = "gone" | "photo_not_found" | "file_missing" | "damaged" | "failed";
+
+/** 왜 빠졌는지. 화면과 `chaenpics.json`에 같은 글을 쓴다. */
+export const EXCLUDED_TEXT: Record<ExcludedReason, string> = {
+  gone: "내보내기 전에 휴지통으로 갔거나 지워졌어요",
+  photo_not_found: "받는 사이에 휴지통으로 갔거나 지워졌어요",
+  file_missing: "서버에 원본 파일이 없어요",
+  damaged: "받은 원본이 서버에 기록된 SHA-256이나 크기와 달라요",
+  failed: "원본을 받지 못했어요",
+};
+
+export type Included = { photo: Photo; path: string; part: number };
+export type Excluded = { photoId: string; fileName: string; reason: ExcludedReason };
+
+export function manifest({
+  library,
+  days,
+  exportedAt,
+  included,
+  excluded,
+  parts,
+}: {
+  library: Library;
+  days: readonly Memo[];
+  exportedAt: Date;
+  included: readonly Included[];
+  excluded: readonly Excluded[];
+  parts: number;
+}) {
+  const pathOf = (folder: Folder) => folderPath(library, folder.id).map((each) => each.name);
+  return {
+    format: "chaenpics-export",
+    version: 1,
+    exported_at: exportedAt.toISOString().replace(/\.\d{3}Z$/, "Z"),
+    counts: { server: included.length + excluded.length, included: included.length, excluded: excluded.length },
+    parts,
+    photos: included.map(({ photo, path, part }) => ({
+      id: photo.id,
+      path,
+      info_path: path + INFO_SUFFIX,
+      sha256: photo.sha256,
+      bytes: photo.bytes,
+      part,
+    })),
+    excluded: excluded.map(({ photoId, fileName, reason }) => ({
+      id: photoId,
+      file_name: fileName,
+      reason,
+      reason_text: EXCLUDED_TEXT[reason],
+    })),
+    folders: library.folders.map((folder) => ({ id: folder.id, parent_id: folder.parent_id, name: folder.name, path: pathOf(folder) })),
+    day_memos: days.map((memo) => ({ id: memo.id, day: memo.target_id, body: memo.body, updated_at: memo.updated_at })),
+  };
+}
+
+export const jsonBytes = (value: unknown) => new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`);
