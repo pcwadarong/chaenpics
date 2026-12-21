@@ -96,6 +96,24 @@ describe("takenAt", () => {
     expect(takenAt(head, 0, seoul).tz_offset).toBe(540);
   });
 
+  it.each([
+    ["타입이 ASCII", 2, 1, 26],
+    ["타입이 BYTE", 1, 1, 26],
+    // 4바이트를 넘는 ASCII는 값 자리를 위치로 읽는다. 고치기 전에는 파일 밖을 읽어 RangeError로 업로드가 멈췄다.
+    ["타입이 ASCII이고 5바이트", 2, 5, 0xfffffff0],
+    ["위치가 파일 밖", 4, 1, 0xfffffff0],
+    ["개수가 둘", 4, 2, 26],
+  ])("ExifIFD 위치가 깨졌으면(%s) 멈추지 않고 파일 시각으로 간다", (_, type, count, pointer) => {
+    const head = jpegWithExif({ date: "2026:12:18 12:10:00", offset: "+09:00" });
+    // TIFF 머리는 SOI(2) + APP0(6) + APP1 머리(4) + "Exif\0\0"(6) 뒤인 18에서 시작한다. ExifIFD 항목의 타입은 +12, 값은 +18.
+    const view = new DataView(head.buffer);
+    view.setUint16(18 + 12, type, true);
+    view.setUint32(18 + 14, count, true);
+    view.setUint32(18 + 18, pointer, true);
+    const lastModified = Date.UTC(2026, 11, 20, 1, 2, 3);
+    expect(takenAt(head, lastModified, seoul)).toEqual({ taken_at_original: "2026-12-20T01:02:03Z", tz_offset: 540 });
+  });
+
   it("잘린 EXIF에서 멈추지 않는다", () => {
     const head = jpegWithExif({ date: "2026:12:18 12:10:00", offset: "+09:00" });
     for (let length = 0; length < head.length; length += 7) expect(() => readExifDate(head.subarray(0, length))).not.toThrow();

@@ -20,7 +20,7 @@ export type LocalZone = { timezoneOffset: (date: Date) => number };
 const browserZone: LocalZone = { timezoneOffset: (date) => date.getTimezoneOffset() };
 
 export function takenAt(head: Uint8Array, lastModified: number, zone: LocalZone = browserZone): TakenAt {
-  const exif = readExifDate(head);
+  const exif = safely(() => readExifDate(head));
   if (exif !== null) {
     const [y, mo, d, h, mi, s] = exif.local;
     const wallClock = Date.UTC(y, mo - 1, d, h, mi, s);
@@ -29,6 +29,15 @@ export function takenAt(head: Uint8Array, lastModified: number, zone: LocalZone 
   }
   const when = Math.floor(lastModified / 1000) * 1000;
   return { taken_at_original: utcSeconds(when), tz_offset: -zone.timezoneOffset(new Date(when)) };
+}
+
+/** 위에서 막지 못한 깨진 EXIF도 업로드를 멈추지 않고 파일 시각으로 넘어가게 한다. */
+function safely(read: () => ExifDate | null): ExifDate | null {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
 }
 
 const utcSeconds = (milliseconds: number) => new Date(milliseconds).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -81,9 +90,12 @@ function readTiff(view: DataView, tiff: number, end: number): ExifDate | null {
     return String.fromCharCode(...raw).replace(/\0.*$/s, "");
   };
 
+  // ExifIFD 위치는 SHORT(3)나 LONG(4) 하나여야 한다. 다른 타입이면 값 자리가 위치가 아니라서 읽지 않는다.
   const exifPointer = entries(tiff + u32(tiff + 4)).get(0x8769);
-  if (exifPointer === undefined) return null;
-  const exif = entries(tiff + u32(exifPointer.valueAt));
+  if (exifPointer === undefined || exifPointer.count !== 1 || (exifPointer.type !== 3 && exifPointer.type !== 4)) return null;
+  const exifAt = tiff + (exifPointer.type === 3 ? u16(exifPointer.valueAt) : u32(exifPointer.valueAt));
+  if (exifAt + 2 > end) return null;
+  const exif = entries(exifAt);
   const match = /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(text(exif.get(0x9003)) ?? "");
   const local = match === null ? null : (match.slice(1).map(Number) as WallClock);
   if (local === null || !isRealTime(local)) return null;
