@@ -328,6 +328,34 @@ struct PendingChangesReviewTests {
         #expect(pendingFiles(host) == ["\(left.changeId.lowercased()).json"])
     }
 
+    /// 적어 둔 서버 주소를 읽지 못하면 없는 것으로 보지 않는다. 없는 것으로 보면 옛 서버의 파일을 그대로 둔 채
+    /// 새 주소를 적어, 옛 변경이 새 서버의 같은 id 사진으로 간다.
+    @Test func unreadableServerMarkerBlocksEveryWrite() async throws {
+        let server = try WriteServer()
+        let host = FakeServer.start(server.handle)
+        let store = pendingStore(host: host)
+        let left = try patch("photo-02", favorite: true, savedAt: .now)
+        try store.save(left)
+        _ = await makeRepository(host: host).state()
+        let marker = store.directory.deletingLastPathComponent().appending(path: "\(store.directory.lastPathComponent).server")
+        let path = marker.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
+
+        let other = try WriteServer()
+        let moved = makeRepository(host: FakeServer.start(other.handle), pending: store)
+
+        let state = await moved.state()
+        #expect(state.unsent.isEmpty)
+        #expect(state.isServerUnconfirmed)
+        await #expect(throws: PendingChangesServerUnconfirmed()) { try await moved.resend(left.changeId) }
+        await #expect(throws: PendingChangesServerUnconfirmed()) {
+            try await moved.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+        #expect(other.writeLog.isEmpty)
+        #expect(pendingFiles(host) == ["\(left.changeId.lowercased()).json"])
+    }
+
     /// 서버에 닿지 못해 받아 둔 목록을 보이면 알리고, 다시 연결하면 알림이 사라진다.
     @Test func savedLibraryIsReportedUntilReconnected() async throws {
         let server = try WriteServer()
@@ -407,6 +435,10 @@ struct PendingChangesTextTests {
         #expect(PendingChangesForm.resendFailure(APIError.unreachable(.timedOut)).contains("다시 보내 주세요"))
         #expect(PendingChangesForm.resendFailure(PhotoRepositoryError.pendingChangeNotSent(["p"])).contains("위의 것을 먼저"))
         #expect(PendingChangesForm.resendFailure(PhotoRepositoryError.photoPurging(["p"])).contains("목록에서 뺐어요"))
+        // 새 id 파일을 저장하지 못했거나 목록이 계속 바뀌어 받지 못하면 파일이 남는다. 뺐다고 하지 않는다.
+        #expect(PendingChangesForm.resendFailure(CocoaError(.fileWriteOutOfSpace)).contains("그대로 있어요"))
+        #expect(PendingChangesForm.resendFailure(ListChanged()).contains("그대로 있어요"))
+        #expect(PendingChangesForm.resendFailure(PendingChangesServerUnconfirmed()).contains("다시 확인"))
     }
 
     @Test func savedTimeUsesThisPhonesClock() {
@@ -455,6 +487,30 @@ struct PendingChangesFormTests {
         #expect(form.message == "보냈어요")
         // 저장된 값을 보이게 떠 있는 화면이 다시 읽는다.
         #expect(model.reloads == reloads + 1)
+    }
+
+    /// 다른 변경을 다시 보내면 버린 변경은 되살릴 수 없으니, 되살리기를 지우고 버리기를 다시 연다.
+    @Test func resendingAnotherChangeEndsTheUndo() async throws {
+        let server = try WriteServer()
+        let down = HitCount()
+        server.setMode { _, _ in down.value == 0 ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let first = try await leaveUnsentFavorite(repository)
+        let second = try await leaveUnsentFavorite(repository, photoId: "photo-03")
+        down.add()
+        let model = ServerStatusModel(connection: repository)
+        let form = PendingChangesForm(model: model)
+        await form.load()
+        form.askDiscard(first)
+        await form.discard()
+        #expect(form.discarded != nil)
+
+        await form.resend(second)
+
+        #expect(form.discarded == nil)
+        form.askDiscard(first)
+        #expect(form.confirmingDiscard == first)
     }
 
     @Test func reconnectReloadsScreensOnlyWhenItWorks() async throws {

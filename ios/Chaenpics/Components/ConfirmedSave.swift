@@ -29,7 +29,7 @@ final class ConfirmedSave {
     /// 다시 시도하기 전에 할 일이 있는 실패면 그것을 말한다. 아니면 nil이라 화면마다 정한 글을 쓴다.
     static func reason(for error: any Error) -> String? {
         switch error {
-        case PhotoRepositoryError.pendingChangeNotSent, is PendingChangesUnreadable: pendingMessage
+        case PhotoRepositoryError.pendingChangeNotSent, is PendingChangesUnreadable, is PendingChangesServerUnconfirmed: pendingMessage
         case is LibraryOutdated: outdatedMessage
         case let error where error.isUnreachable: unreachableMessage
         default: nil

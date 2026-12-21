@@ -25,6 +25,11 @@ struct ServerState: Equatable, Sendable {
     var unsent: [PendingChange] = []
     /// 읽지 못한 변경 파일. 이것이 있으면 어떤 쓰기도 보내지 않는다.
     var unreadableFile: String?
+    /// 남은 변경이 어느 서버의 것인지 확인하지 못했다. 이것이 있으면 어떤 쓰기도 보내지 않는다.
+    var isServerUnconfirmed = false
+
+    /// 쓰기를 모두 막는 상태. 아래 알림과 시트가 따로 보여준다.
+    var isBlocked: Bool { unreadableFile != nil || isServerUnconfirmed }
 }
 
 /// 화면 아래 알림과 보내지 못한 변경 시트가 같이 보는 상태. 저장소가 상태가 바뀌었다고 알리면(`ServerConnectionNotice`) 다시 묻는다.
@@ -94,7 +99,7 @@ struct ServerNotices: View {
                     Task { await model.reread() }
                 }
             }
-            if model.state.unreadableFile != nil || !model.state.unsent.isEmpty {
+            if model.state.isBlocked || !model.state.unsent.isEmpty {
                 SaveNotice(message: Self.unsentMessage(model.state), buttonTitle: "보기") { isShowingUnsent = true }
             }
             if model.state.isShowingSaved {
@@ -127,6 +132,7 @@ struct ServerNotices: View {
     }
 
     static func unsentMessage(_ state: ServerState) -> String {
+        if state.isServerUnconfirmed { return "남은 변경이 어느 서버의 것인지 확인하지 못해 저장을 멈췄어요" }
         if state.unreadableFile != nil { return "읽지 못한 변경 파일이 있어 저장을 멈췄어요" }
         return "보내지 못한 변경 \(state.unsent.count.countText)개가 있어요"
     }

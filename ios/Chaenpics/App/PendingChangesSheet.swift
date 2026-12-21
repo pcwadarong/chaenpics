@@ -26,10 +26,30 @@ final class PendingChangesForm {
 
     func resend(_ changeId: PhotoChange.ID) async {
         await work {
-            try await model.connection.resend(changeId)
+            do {
+                try await model.connection.resend(changeId)
+            } catch {
+                // 보내 봤으면 그 쓰기가 저장됐을 수 있어 버린 변경은 되살릴 수 없다(`keep`). 버리기를 다시 연다.
+                if Self.wasSent(error) { discarded = nil }
+                throw error
+            }
+            discarded = nil
             model.didResend()
             message = "보냈어요"
         } failed: { Self.resendFailure($0) }
+    }
+
+    /// 보내기 전에 막힌 오류가 아니다.
+    private static func wasSent(_ error: any Error) -> Bool {
+        switch error {
+        case PhotoRepositoryError.pendingChangeNotSent, is PendingChangesUnreadable, is PendingChangesServerUnconfirmed: false
+        default: true
+        }
+    }
+
+    /// 다시 확인한다. 남은 변경을 읽을 때마다 어느 서버의 것인지 다시 확인한다(`PendingChangeStore.claim`).
+    func recheck() async {
+        await work {} failed: { _ in "" }
     }
 
     func askDiscard(_ changeId: PhotoChange.ID) {
@@ -81,19 +101,24 @@ final class PendingChangesForm {
         await model.refresh()
     }
 
-    /// 무엇을 하면 되는지 말한다. 서버가 거절했으면 파일이 지워져 그 변경은 목록에서 빠진다.
+    /// 무엇을 하면 되는지 말한다. 서버가 4xx로 거절했을 때만 파일이 지워져 그 변경은 목록에서 빠진다.
+    /// 그 밖의 실패(파일 저장, 목록 받기)는 파일이 남으므로 남았다고 말한다.
     static func resendFailure(_ error: any Error) -> String {
         switch error {
         case PhotoRepositoryError.pendingChangeNotSent:
             "같은 사진에 먼저 남은 변경이 있어요. 위의 것을 먼저 보내거나 버려 주세요"
         case is PendingChangesUnreadable:
             "읽지 못한 변경 파일을 먼저 치워 주세요"
+        case is PendingChangesServerUnconfirmed:
+            "남은 변경이 어느 서버의 것인지 확인하지 못했어요. 위의 '다시 확인'을 눌러 주세요"
         case APIError.server(let status, _) where status == 401 || status == 429:
             "서버가 지금은 받지 않아요. 잠시 뒤에 다시 보내 주세요"
         case let error where error.isUnreachable:
             "서버에 닿지 못했어요. 연결을 확인하고 다시 보내 주세요"
-        default:
+        case is PhotoRepositoryError, APIError.server, APIError.invalidResponse:
             "서버가 이 변경을 받지 않아 목록에서 뺐어요. 바뀐 것은 없어요. 필요하면 화면에서 다시 바꿔 주세요"
+        default:
+            "보내지 못했어요. 변경은 목록에 그대로 있어요. 잠시 뒤에 다시 보내 주세요"
         }
     }
 }
@@ -110,13 +135,15 @@ struct PendingChangesSheet: View {
             Text("답을 받지 못해 저장됐는지 모르는 변경이에요. 다시 보내도 서버에서 두 번 바뀌지 않아요. 버리면 보내지 않고, 서버에 이미 들어갔으면 그대로 남아요")
                 .font(Theme.Fonts.label)
                 .foregroundStyle(Theme.Colors.pencil)
-            if let fileName = form.model.state.unreadableFile {
+            if form.model.state.isServerUnconfirmed {
+                serverUnconfirmedRow
+            } else if let fileName = form.model.state.unreadableFile {
                 unreadableRow(fileName)
             }
             ForEach(form.model.state.unsent, id: \.changeId) { change in
                 row(change)
             }
-            if form.model.state.unsent.isEmpty, form.model.state.unreadableFile == nil, !form.isWorking {
+            if form.model.state.unsent.isEmpty, !form.model.state.isBlocked, !form.isWorking {
                 Text("남은 변경이 없어요")
                     .font(Theme.Fonts.body)
                     .foregroundStyle(Theme.Colors.ink)
@@ -164,6 +191,21 @@ struct PendingChangesSheet: View {
                 }
                 .disabled(form.isWorking)
             }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .outlined(fill: Theme.Colors.white)
+    }
+
+    /// 치울 파일이 없는 막힘. 주소 파일이나 폴더를 읽지 못한 것이라 다시 읽어 본다.
+    private var serverUnconfirmedRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("남은 변경이 어느 서버의 것인지 확인하지 못해 모든 저장을 멈췄어요. 다른 서버의 변경을 이 서버로 보내지 않으려는 거예요. 다시 확인해도 그대로면 앱을 다시 켜 주세요")
+                .font(Theme.Fonts.label)
+                .foregroundStyle(Theme.Colors.ink)
+            Button("다시 확인") { Task { await form.recheck() } }
+                .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget))
+                .disabled(form.isWorking)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)

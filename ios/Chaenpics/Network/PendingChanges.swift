@@ -20,6 +20,10 @@ struct PendingChangesUnreadable: Error, Equatable {
     let fileName: String
 }
 
+/// 남은 변경이 어느 서버로 갈 것인지 확인하지 못했다(적어 둔 주소나 폴더를 읽지 못했거나, 주소를 적지 못했다).
+/// 파일 하나의 문제가 아니라 치울 것이 없다. 다시 확인될 때까지 어떤 변경도 보내지 않는다.
+struct PendingChangesServerUnconfirmed: Error, Equatable {}
+
 /// 답을 기다리는 변경을 앱을 다시 켜도 남게 파일 하나씩 둔다.
 struct PendingChangeStore: Sendable {
     let directory: URL
@@ -70,17 +74,32 @@ struct PendingChangeStore: Sendable {
     /// 남긴 변경을 이 서버로 보낸다. 적어 둔 주소가 다르면 남은 파일을 지우지 않고 이름만 바꿔 치운다(`all()`이 읽지 않는다).
     /// 다른 서버의 사진 id가 같아도 다른 사진이라, 그대로 보내면 엉뚱한 사진이 바뀐다. `all()`이 읽기 전에 부른다.
     /// 주소를 적어 둔 적이 없으면 이 주소를 적고 파일은 그대로 둔다. 이 표시가 생기기 전 빌드가 남긴 파일이다.
-    /// 치우지 못한 파일이나 적지 못한 주소가 있으면 `PendingChangesUnreadable`을 던져 어떤 변경도 보내지 않는다.
+    /// 치우지 못한 파일이 있으면 `PendingChangesUnreadable`, 주소나 폴더를 읽거나 적지 못하면 `PendingChangesServerUnconfirmed`를
+    /// 던져 어떤 변경도 보내지 않는다. 읽지 못한 것을 없는 것으로 보면 옛 파일을 둔 채 새 주소를 적는다.
     /// 그대로 두면 옛 서버의 파일을 새 서버로 다시 보내거나, 새 서버에 없는 사진이라 들어간 것으로 보고 지운다.
     private func claim() throws {
         guard let server else { return }
         let fileManager = FileManager.default
         let marker = directory.deletingLastPathComponent().appending(path: "\(directory.lastPathComponent).server")
         let name = server.absoluteString
-        let saved = try? String(contentsOf: marker, encoding: .utf8)
+        let saved: String?
+        do {
+            saved = try String(contentsOf: marker, encoding: .utf8)
+        } catch CocoaError.fileReadNoSuchFile {
+            saved = nil
+        } catch {
+            throw PendingChangesServerUnconfirmed()
+        }
         if saved == name { return }
         if saved != nil {
-            let files = (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+            let files: [URL]
+            do {
+                files = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            } catch CocoaError.fileReadNoSuchFile {
+                files = []
+            } catch {
+                throw PendingChangesServerUnconfirmed()
+            }
             let aside = UUID().uuidString.lowercased()
             for file in files where file.pathExtension == "json" {
                 let target = directory.appending(path: "\(file.lastPathComponent).other-server-\(aside)")
@@ -96,7 +115,7 @@ struct PendingChangeStore: Sendable {
             try Data(name.utf8).write(to: marker, options: .atomic)
         } catch {
             // 적지 못하면 다음에 새 서버의 파일까지 옛 서버의 것으로 보고 치운다. 적을 때까지 보내지 않는다.
-            throw PendingChangesUnreadable(fileName: marker.lastPathComponent)
+            throw PendingChangesServerUnconfirmed()
         }
     }
 
@@ -437,8 +456,9 @@ extension PendingChange {
     /// 본문의 `change_id`만 바꾼 같은 변경. 남긴 시각은 그대로라 같은 사진의 순서가 바뀌지 않는다.
     /// 새 id라 서버가 앞의 본문과 바이트를 견주지 않으므로 다시 만든 JSON의 표기가 달라도 된다.
     func renamed(_ newId: PhotoChange.ID) throws -> PendingChange {
+        // 서버의 거절이 아니라 파일을 그대로 남기는 실패라 저장소 오류로 던지지 않는다(시트가 "목록에서 뺐어요"라고 하지 않게).
         guard var json = try JSONSerialization.jsonObject(with: body) as? [String: Any], json["change_id"] != nil
-        else { throw PhotoRepositoryError.invalidRequest }
+        else { throw CocoaError(.fileReadCorruptFile) }
         json["change_id"] = newId
         return PendingChange(
             changeId: newId, method: method, path: path, body: try JSONSerialization.data(withJSONObject: json),

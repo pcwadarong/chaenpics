@@ -160,6 +160,8 @@ extension HTTPPhotoRepository: ServerConnection {
             state.unsent = try await sender.unsent()
         } catch let error as PendingChangesUnreadable {
             state.unreadableFile = error.fileName
+        } catch is PendingChangesServerUnconfirmed {
+            state.isServerUnconfirmed = true
         } catch {}
         return state
     }
