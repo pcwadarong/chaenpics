@@ -54,8 +54,13 @@ final class WriteServer: @unchecked Sendable {
         }
     }
 
-    /// 즐겨찾기만 바꾼다. 이 시험들에는 그것으로 충분하다.
+    /// 즐겨찾기만 바꾼다. 이 시험들에는 그것으로 충분하다. 되돌리기는 끝난 변경인지만 본다.
     private func write(_ request: URLRequest) -> FakeServer.Reply {
+        if request.path.hasPrefix("/changes/") {
+            let changeId = String(request.path.split(separator: "/")[1])
+            guard finished[changeId] != nil else { return .json(404, #"{"error":"change_not_found"}"#) }
+            return .json(200, #"{"change_id":"\#(changeId)","photos":[]}"#)
+        }
         let body = request.json
         guard request.path == "/photos", let changeId = body["change_id"] as? String,
               let items = body["photos"] as? [[String: Any]] else { return .json(404, #"{"error":"route_not_found"}"#) }
@@ -143,7 +148,7 @@ struct HTTPWriteTests {
         #expect(shown == (undone ? [] : [changeId]))
     }
 
-    /// 답을 못 받아 실패로 알린 변경은 파일로 남는다. 같은 사진의 다음 변경 때 서버에 들어가지 않았으면
+    /// 답을 못 받아 실패로 알린 변경은 파일로 남는다. 같은 사진의 다른 값을 바꾸려 할 때 서버에 들어가지 않았으면
     /// 그 변경도 이번 변경도 보내지 않고 알린다. 다른 사진은 막지 않고, 사용자가 같은 변경을 다시 시도하면 그대로 다시 보낸다.
     @Test func unsentChangeBlocksTheSamePhotoUntilTheUserRetries() async throws {
         let server = try WriteServer()
@@ -166,9 +171,9 @@ struct HTTPWriteTests {
         _ = try await repository.editPhotos(favoriteOn(["photo-03"]), confirmedCount: nil, changeId: PhotoChange.newId())
         #expect(server.writeLog.count == 4)
 
-        // 같은 사진의 다른 변경은 보내지 않는다. 앞의 것도 몰래 보내지 않는다.
+        // 같은 사진의 다른 값을 바꾸는 변경은 보내지 않는다. 앞의 것도 몰래 보내지 않는다.
         await #expect(throws: PhotoRepositoryError.pendingChangeNotSent(["photo-02"])) {
-            try await repository.editPhotos(["photo-02": PhotoEdits(favorite: false)], confirmedCount: nil, changeId: PhotoChange.newId())
+            try await repository.editPhotos(["photo-02": PhotoEdits(folderId: "folder-keep")], confirmedCount: nil, changeId: PhotoChange.newId())
         }
         #expect(server.writeLog.count == 4)
         #expect(server.photos.first { $0.id == "photo-02" }?.favorite == false)
@@ -183,7 +188,8 @@ struct HTTPWriteTests {
         #expect(pendingFiles(host).isEmpty)
     }
 
-    /// 실패로 알렸지만 실은 서버에 들어간 변경은 다음 변경 때 목록을 다시 읽어 알아보고, 다시 보내지 않고 파일만 지운다.
+    /// 실패로 알렸지만 실은 서버에 들어간 변경은 다시 보내지 않는다. 다음 변경을 그 id로 보내면 서버가 `change_id_reused`로
+    /// 알려 주고, 목록을 다시 받은 뒤 새 id로 보낸다.
     @Test func unsentChangeThatReachedTheServerIsDroppedNotResent() async throws {
         let server = try WriteServer()
         server.setMode { _, write in write <= 3 ? .saveThenDrop : .normal }
@@ -195,10 +201,12 @@ struct HTTPWriteTests {
         }
         #expect(pendingFiles(host) == ["\(first).json"])
 
-        let next = PhotoChange.newId()
-        _ = try await repository.editPhotos(["photo-02": PhotoEdits(favorite: false)], confirmedCount: nil, changeId: next)
+        _ = try await repository.editPhotos(["photo-02": PhotoEdits(favorite: false)], confirmedCount: nil, changeId: PhotoChange.newId())
 
-        #expect(server.writeLog.map { $0.json["change_id"] as? String }.suffix(2) == [first, next])
+        let later = Array(server.writeLog.dropFirst(3))
+        #expect(later.map { $0.json["change_id"] as? String }.first == first)
+        #expect(later.count == 2 && later[1].json["change_id"] as? String != first)
+        #expect(!later.contains { $0.bodyData == server.writeLog[0].bodyData })
         #expect(server.appliedCount == 2)
         #expect(server.photos.first { $0.id == "photo-02" }?.favorite == false)
         #expect(pendingFiles(host).isEmpty)
@@ -224,6 +232,25 @@ struct HTTPWriteTests {
         }
         #expect(server.writeLog.count == 4)
         #expect(pendingFiles(host) == ["\(unsent).json"])
+    }
+
+    /// 되돌리기는 그 변경의 사진에 남은 변경만 확인한다. 다른 사진 한 장의 남은 변경이 앱 전체의 되돌리기를 막지 않는다.
+    @Test func undoChecksOnlyItsOwnPhotos() async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in (3...5).contains(write) ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let other = try await repository.editPhotos(favoriteOn(["photo-03"]), confirmedCount: nil, changeId: PhotoChange.newId())
+        let same = try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: PhotoChange.newId())
+        await #expect(throws: APIError.unreachable(.networkConnectionLost)) {
+            try await repository.editPhotos(["photo-02": PhotoEdits(folderId: "folder-keep")], confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+
+        _ = try await repository.undoChange(id: try #require(other.id), confirmedCount: nil)
+        await #expect(throws: PhotoRepositoryError.pendingChangeNotSent(["photo-02"])) {
+            try await repository.undoChange(id: try #require(same.id), confirmedCount: nil)
+        }
+        #expect(server.writeLog.filter { $0.path.hasPrefix("/changes/") }.count == 1)
     }
 
     /// 401과 429는 서버가 받지 않은 것이라 파일을 남기고 실패로 알린다. 지우면 알린 변경의 기록이 없어진다.
@@ -551,7 +578,7 @@ struct HTTPWriteWithoutChangeIdTests {
         #expect(FakeServer.requests(host).last?.bodyData == Data("{}".utf8))
     }
 
-    /// 되돌리기는 어느 사진의 것인지 몰라서, 서버에 들어가지 않은 변경이 하나라도 남아 있으면 보내지 않는다.
+    /// 이번에 켠 뒤 보낸 변경이 아니라 사진을 모르는 되돌리기는, 서버에 들어가지 않은 변경이 하나라도 남아 있으면 보내지 않는다.
     @Test func undoStopsWhileAnUnsentChangeRemains() async throws {
         let seed = try SeedServer()
         let host = FakeServer.start { request in
@@ -604,5 +631,55 @@ struct HTTPWriteWithoutChangeIdTests {
 
         #expect(folder.id == "f1")
         #expect(String(decoding: FakeServer.requests(host)[0].bodyData, as: UTF8.self).contains(#""parent_id":null"#))
+    }
+}
+
+/// 화면이 지나는 길. 한 장씩 저장하는 화면은 다시 시도할 때 `change_id`를 직접 넘기지 않는다.
+@MainActor @Suite(.timeLimit(.minutes(1)))
+struct HTTPWriteScreenTests {
+    /// 별을 저장하지 못한 뒤 서버가 살아나 다시 시도하면 앞의 변경을 같은 id와 같은 바이트로 보낸다.
+    @Test func favoriteRetryAfterTheServerComesBackIsSent() async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in write <= 3 ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let editor = PhotoEditor(repository: makeRepository(host: host))
+
+        editor.setFavorite(true, for: "photo-02")
+        try await waitUntil { editor.failedFavoriteIds == ["photo-02"] }
+        editor.retryFavorites()
+        try await waitUntil { editor.unsavedFavorites.isEmpty || !editor.failedFavoriteIds.isEmpty }
+
+        #expect(editor.unsavedFavorites.isEmpty && editor.failedFavoriteIds.isEmpty)
+        #expect(server.writeLog.count == 4)
+        #expect(server.writeLog.last?.bodyData == server.writeLog.first?.bodyData)
+        #expect(server.photos.first { $0.id == "photo-02" }?.favorite == true)
+        #expect(pendingFiles(host).isEmpty)
+    }
+
+    /// 저장하지 못한 별을 다시 끄면 새로 고른 값이 앞의 변경을 대신한다. 앞의 값은 보내지 않고 앞의 id로 보내서,
+    /// 앞의 요청이 늦게 도착해도 서버가 `change_id_reused`로 거절한다.
+    @Test func newChoiceReplacesTheUnsentFavorite() async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in write <= 3 ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let editor = PhotoEditor(repository: makeRepository(host: host))
+
+        editor.setFavorite(true, for: "photo-02")
+        try await waitUntil { editor.failedFavoriteIds == ["photo-02"] }
+        editor.setFavorite(false, for: "photo-02")
+        try await waitUntil { editor.unsavedFavorites.isEmpty || !editor.failedFavoriteIds.isEmpty }
+
+        #expect(editor.unsavedFavorites.isEmpty && editor.failedFavoriteIds.isEmpty)
+        let first = try #require(server.writeLog.first)
+        let sent = Array(server.writeLog.dropFirst(3))
+        #expect(sent.count == 1)
+        #expect(sent.first?.json["change_id"] as? String == first.json["change_id"] as? String)
+        #expect(!sent.contains { $0.bodyData == first.bodyData })
+        #expect(pendingFiles(host).isEmpty)
+
+        // 앞의 요청이 이제야 서버에 닿는다.
+        guard case .json(let status, _) = server.handle(first) else { Issue.record("답이 JSON이 아니다"); return }
+        #expect(status == 409)
+        #expect(server.photos.first { $0.id == "photo-02" }?.favorite == false)
     }
 }

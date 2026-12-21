@@ -5,7 +5,7 @@ import Foundation
 ///
 /// | 요청 | 답을 못 받으면 |
 /// | --- | --- |
-/// | 수정, 휴지통, 복구 | 디스크에 남긴 같은 `change_id`와 본문으로 그 자리에서 두 번 더 보낸다. 그래도 모르면 실패로 알리고, 사용자가 같은 변경을 다시 시도하기 전에는 보내지 않는다 |
+/// | 수정, 휴지통, 복구 | 디스크에 남긴 같은 `change_id`와 본문으로 그 자리에서 두 번 더 보낸다. 그래도 모르면 실패로 알리고, 사용자가 그 사진의 값을 다시 고르기 전에는 보내지 않는다 |
 /// | 되돌리기, 폴더 만들기 | 그대로 다시 보낸다 |
 /// | 휴지통 비우기 | 다시 보내지 않는다. 받는 쪽이 휴지통을 먼저 읽는다 |
 extension HTTPPhotoRepository {
@@ -63,14 +63,15 @@ extension HTTPPhotoRepository {
         )
     }
 
-    /// 남은 변경을 모두 먼저 확인한다. 들어가지 않은 것이 있으면 보내지 않고 `pendingChangeNotSent`다.
+    /// 되돌릴 변경의 사진에 남은 변경을 먼저 확인한다. 들어가지 않은 것이 있으면 보내지 않고 `pendingChangeNotSent`다.
+    /// 다른 사진의 남은 변경은 보지 않는다. 사진 한 장의 실패가 앱 전체의 되돌리기를 막지 않게 한다.
     /// 실패로 알린 변경에는 되돌리기를 보이지 않으니, 되돌릴 변경 자체가 남아 있는 일은 없다.
     /// 다시 보낸 끝에 409 `already_undone`이면 앞의 시도가 되돌린 것이다. 그대로 던져서 받는 쪽이 지금 값을 다시 읽는다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
         guard PendingChangeStore.isValid(id) else { throw PhotoRepositoryError.changeNotFound(id) }
         let answer = try await sender.sendRetrying(
             .post, "/changes/\(id.lowercased())/undo", body: try APIClient.encoder.encode(UndoBody(confirmedCount: confirmedCount)),
-            settleAll: true
+            undoing: id
         )
         let reply: UndoReply = try APIClient.decode(status: answer.status, data: answer.data)
         return PhotoChange(
@@ -82,7 +83,7 @@ extension HTTPPhotoRepository {
     /// 처음 보낸 요청이 받은 409는 원래 있던 폴더라 그대로 던진다.
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder {
         let answer = try await sender.sendRetrying(
-            .post, "/folders", body: try APIClient.encoder.encode(FolderBody(name: name, parentId: parentId)), settleAll: false
+            .post, "/folders", body: try APIClient.encoder.encode(FolderBody(name: name, parentId: parentId)), undoing: nil
         )
         do {
             return try APIClient.decode(status: answer.status, data: answer.data)
