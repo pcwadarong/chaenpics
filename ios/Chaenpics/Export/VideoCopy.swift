@@ -12,7 +12,17 @@ enum VideoCopy {
               session.supportedFileTypes.contains(type)
         else { throw ExportCopyError.unsupported }
         let sourceCreation = try MovieFile(url).creationTime()
+        session.metadata = try await metadata(for: original, type: type, date: date, removesLocation: removesLocation)
+        session.outputURL = copy
+        session.outputFileType = type
+        try await run(session)
+        // 공간이 모자라면 화면이 하나도 없는 파일을 만들고도 끝났다고 한다.
+        guard try await isComplete(copy, comparedTo: original) else { throw ExportCopyError.notApplied }
+        try await finish(copy, sourceCreation: sourceCreation, date: date, removesLocation: removesLocation)
+    }
 
+    /// 사본에 적을 정보. 위치를 빼면 찍은 날만 남기고, 바꾼 날짜가 있으면 그 날짜로 적는다.
+    static func metadata(for original: AVAsset, type: AVFileType, date: ShotTime?, removesLocation: Bool) async throws -> [AVMetadataItem] {
         var items = try await metadata(of: original)
         if removesLocation {
             items = try await items.filter(isCreationDate).asyncCompactMap { item in
@@ -25,13 +35,11 @@ enum VideoCopy {
             items.removeAll(where: isCreationDate)
             items.append(creationDate(date.quickTimeText, in: type))
         }
-        session.metadata = items
-        session.outputURL = copy
-        session.outputFileType = type
-        try await run(session)
-        // 공간이 모자라면 화면이 하나도 없는 파일을 만들고도 끝났다고 한다.
-        guard try await isComplete(copy, comparedTo: original) else { throw ExportCopyError.notApplied }
+        return items
+    }
 
+    /// 다 쓴 사본의 만든 시각을 맞추고, 위치를 뺐으면 화면과 소리, 찍은 날 말고 남은 것이 없는지 본다.
+    static func finish(_ copy: URL, sourceCreation: UInt64, date: ShotTime?, removesLocation: Bool) async throws {
         // 내보내면 만든 시각이 지금으로 바뀐다. 날짜를 바꾸지 않았으면 원본의 값을 다시 적는다.
         try MovieFile(copy).setCreationTime(date.map { MovieFile.movieTime(of: $0.date) } ?? sourceCreation)
         if removesLocation {

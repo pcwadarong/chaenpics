@@ -19,8 +19,10 @@ struct ExportResult: Sendable {
 
     /// 넣었지만 고른 대로 하지 못한 것.
     enum Notice: Hashable, Sendable {
-        /// 동영상이라 줄이지 않고 넣었다.
+        /// 동영상을 줄이지 못해 원본 화질로 넣었다.
         case videoNotCompressed
+        /// 줄이면 오히려 원본보다 커져서 원본 화질로 넣었다.
+        case videoLargerWhenCompressed
         /// 날짜를 쓸 수 없는 형식이라 파일의 날짜가 그대로 남았다.
         case dateNotWritten
         /// 여러 장이 든 TIFF나 움직이는 사진이라 첫 장만 JPG로 만들었다.
@@ -41,6 +43,8 @@ struct ExportResult: Sendable {
             case locationNotRemovable
             /// 열 수 없는 사진이라 JPG로 줄이지 못했다.
             case notCompressible
+            /// 영상을 줄이다 취소해서 만들지 않았다.
+            case cancelled
         }
 
         let photoId: Photo.ID
@@ -56,22 +60,53 @@ struct ExportResult: Sendable {
     func discard() { try? FileManager.default.removeItem(at: directory) }
 }
 
+/// 영상을 줄이는 동안 일어나는 일을 화면에 잇는다. 기본값은 화면 없이 쓸 때의 동작이다.
+struct VideoCompression: Sendable {
+    typealias Compress = @Sendable (
+        _ original: URL, _ copy: URL, _ video: ExportSettings.Video, _ date: ShotTime?, _ removesLocation: Bool,
+        _ progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> Void
+
+    var compress: Compress = VideoCompressor.compress
+    /// 앱이 앞에 있을 때만 `work`를 돌린다. 도는 중에 앱이 뒤로 가면 멈추고 `VideoInterrupted`를 던진다.
+    /// 하드웨어 인코더는 앱이 뒤로 가면 쓸 수 없다.
+    var whileActive: @Sendable (_ work: @escaping @Sendable () async throws -> Void) async throws -> Void = { try await $0() }
+    /// 끊긴 영상을 처음부터 다시 줄이기 전에 부른다.
+    var restarting: @Sendable (Photo) async -> Void = { _ in }
+    /// 같은 영상이 연달아 끊겼다. true면 다시 줄이고, false면 원본 화질로 넣는다.
+    var shouldRetry: @Sendable (Photo) async -> Bool = { _ in false }
+    /// 지금 줄이는 영상이 0에서 1까지 얼마나 됐는지.
+    var progress: @Sendable (Double) -> Void = { _ in }
+
+    /// 연달아 이만큼 끊기면 자동으로 다시 하지 않고 묻는다.
+    static let retriesBeforeAsking = 2
+}
+
+/// 영상을 줄이다 앱이 뒤로 가서 멈췄다.
+struct VideoInterrupted: Error {}
+
 /// 고른 사진을 설정대로 파일이나 ZIP으로 만든다. 원본에는 쓰지 않는다.
 struct PhotoExporter: Sendable {
     private let originals: any OriginalFiles
     private let folders: FolderTree
     private let workspace: URL
     private let freeSpace: @Sendable (URL) -> Int?
+    private let videos: VideoCompression
+    /// 취소하면 다 만든 파일은 남기고, 남은 사진은 `.cancelled`로 돌려준다. 거짓이면 모두 지우고 던진다.
+    private let keepsDoneWhenCancelled: Bool
 
     init(
         originals: any OriginalFiles, folders: [Folder],
         workspace: URL = .temporaryDirectory.appending(path: "export", directoryHint: .isDirectory),
+        videos: VideoCompression = VideoCompression(), keepsDoneWhenCancelled: Bool = false,
         freeSpace: @escaping @Sendable (URL) -> Int? = { try? $0.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity }
     ) {
         self.freeSpace = freeSpace
         self.originals = originals
         self.folders = FolderTree(folders: folders, photos: [])
         self.workspace = workspace
+        self.videos = videos
+        self.keepsDoneWhenCancelled = keepsDoneWhenCancelled
     }
 
     /// 한 장씩 만들고, 실패한 사진은 빼고 이유를 남긴다. 취소하거나 저장 공간이 모자라면 만들던 파일을 모두 지우고 던진다.
@@ -97,7 +132,11 @@ struct PhotoExporter: Sendable {
         var files: [URL] = []
         var exported: [ExportResult.Exported] = []
         var failures: [ExportResult.Failure] = []
-        for photo in photos {
+        for (index, photo) in photos.enumerated() {
+            if keepsDoneWhenCancelled, Task.isCancelled {
+                failures += photos[index...].map { .init(photoId: $0.id, reason: .cancelled) }
+                break
+            }
             try Task.checkCancellation()
             // 한 장이 끝날 때마다 받은 원본과 중간 파일을 지워, 빈 공간이 한 장만큼만 더 든다.
             let work = directory.appending(path: "work", directoryHint: .isDirectory)
@@ -110,6 +149,9 @@ struct PhotoExporter: Sendable {
             } catch let failure as CopyFailure {
                 failures.append(.init(photoId: photo.id, reason: failure.reason))
                 continue
+            } catch where keepsDoneWhenCancelled && Task.isCancelled {
+                failures += photos[index...].map { .init(photoId: $0.id, reason: .cancelled) }
+                break
             }
 
             let path = names.path(
@@ -126,7 +168,7 @@ struct PhotoExporter: Sendable {
             exported.append(.init(photoId: photo.id, path: path, notices: copy.notices))
         }
         try zip?.finish()
-        try Task.checkCancellation()
+        if !keepsDoneWhenCancelled { try Task.checkCancellation() }
         if zip != nil, !exported.isEmpty { files = [zipURL] }
         let result = ExportResult(files: files, exported: exported, failures: failures, directory: directory)
         if files.isEmpty { result.discard() }
@@ -159,7 +201,14 @@ struct PhotoExporter: Sendable {
                 }
             }
             return (jpeg, notices + (imageCount > 1 ? [.onlyFirstImage] : []))
-        case .keepVideo: notices.append(.videoNotCompressed)
+        case .compressVideo(let video):
+            switch try await compressVideo(photo, original, video: video, date: date, settings: settings, in: work) {
+            case .made(let copy): return (copy, notices)
+            case .larger: notices.append(.videoLargerWhenCompressed)
+            case .failed: notices.append(.videoNotCompressed)
+            // 사용자가 원본 화질로 넣기를 골랐다.
+            case .keptByChoice: break
+            }
         case .keep: break
         }
 
@@ -181,6 +230,51 @@ struct PhotoExporter: Sendable {
             return (copy, notices + (keepsHDR ? [] : [.hdrBrightnessLost]))
         } catch is CopyFailure where !removesLocation {
             return (original, notices + [.dateNotWritten])
+        }
+    }
+
+    private enum VideoOutcome {
+        case made(URL)
+        case larger, failed, keptByChoice
+    }
+
+    /// 줄인 영상을 만든다. 줄이지 못하면 원본 화질의 사본으로 돌아가도록 이유만 돌려준다.
+    /// 원본 화질의 사본도 위치와 날짜 규칙과 확인을 그대로 거치니, 줄이다 실패해도 위치가 남은 파일이 나가지 않는다.
+    private func compressVideo(
+        _ photo: Photo, _ original: URL, video: ExportSettings.Video, date: ShotTime?, settings: ExportSettings, in work: URL
+    ) async throws -> VideoOutcome {
+        let copy = work.appending(path: "compressed.mp4")
+        var interruptions = 0
+        while true {
+            do {
+                try await videos.whileActive { [videos] in
+                    try await videos.compress(original, copy, video, date, settings.removesLocation, videos.progress)
+                }
+                let size = try copy.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max
+                guard size < photo.bytes else {
+                    try? FileManager.default.removeItem(at: copy)
+                    return .larger
+                }
+                return .made(copy)
+            } catch {
+                // 멈춘 영상의 반쯤 쓴 파일은 바로 지운다. 다음 시도와 원본 화질의 사본이 그만큼 공간을 쓴다.
+                try? FileManager.default.removeItem(at: copy)
+                try Task.checkCancellation()
+                if error.isOutOfSpace { throw error }
+                guard error is VideoInterrupted else {
+                    if let free = freeSpace(workspace), free < photo.bytes { throw CocoaError(.fileWriteOutOfSpace) }
+                    return .failed
+                }
+                interruptions += 1
+                if interruptions < VideoCompression.retriesBeforeAsking {
+                    await videos.restarting(photo)
+                } else if await videos.shouldRetry(photo) {
+                    interruptions = 0
+                } else {
+                    try Task.checkCancellation()
+                    return .keptByChoice
+                }
+            }
         }
     }
 

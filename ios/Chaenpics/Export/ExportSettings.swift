@@ -21,9 +21,27 @@ struct ExportSettings: Hashable, Sendable {
         case original
     }
 
+    /// 압축을 골랐을 때 동영상의 화질. 사진의 긴 변과 따로 고른다.
+    enum Video: String, Hashable, Sendable, CaseIterable {
+        case p1080 = "1080p"
+        case p720 = "720p"
+        case original
+
+        /// 화면을 이 상자 안에 맞춘다. 가로로 찍었든 세로로 찍었든 긴 변과 짧은 변으로 본다.
+        var box: (long: Int, short: Int)? {
+            switch self {
+            case .p1080: (1920, 1080)
+            case .p720: (1280, 720)
+            case .original: nil
+            }
+        }
+    }
+
     static let maxEdges = [2048, 1600, 1080]
 
     var quality = Quality.compressed(maxEdge: maxEdges[0])
+    /// 프리셋에 이 값이 없던 때의 기본값도 1080p다.
+    var video = Video.p1080
     var packaging = Packaging.zip(keepsFolders: true)
     /// 앱에서 바꾼 날짜가 있는 사진에만 쓴다. 바꾸지 않은 사진은 파일의 날짜가 그대로 남는다.
     var writesChangedDates = true
@@ -36,15 +54,15 @@ extension ExportSettings {
     enum Treatment: Hashable, Sendable {
         case keep
         case compress(maxEdge: Int)
-        /// 줄이기로 골랐지만 JPG로 만들 수 없는 동영상. 줄이지 않고 넣고 결과에 알린다.
-        case keepVideo
+        /// 동영상을 H.264로 다시 압축해 이 상자 안에 맞춘다.
+        case compressVideo(Video)
     }
 
     /// 압축을 골랐을 때 동영상을 어떻게 할지는 여기서만 정한다.
     func treatment(of photo: Photo) -> Treatment {
         switch quality {
         case .original: .keep
-        case .compressed where photo.isVideoFile: .keepVideo
+        case .compressed where photo.isVideoFile: video == .original ? .keep : .compressVideo(video)
         case .compressed(let maxEdge): .compress(maxEdge: maxEdge)
         }
     }
@@ -57,7 +75,7 @@ extension ExportSettings {
     func estimatedSize(of photos: [Photo]) -> ExportSize {
         photos.reduce(into: ExportSize(bytes: 0, isEstimate: packaging != .each)) { size, photo in
             switch treatment(of: photo) {
-            case .keep, .keepVideo:
+            case .keep:
                 size.bytes += photo.bytes
                 // 정보만 바꿔도 파일 크기가 조금 달라진다.
                 size.isEstimate = size.isEstimate || removesLocation || dateToWrite(to: photo) != nil
@@ -65,12 +83,41 @@ extension ExportSettings {
                 let scale = min(1, Double(maxEdge) / Double(max(photo.width, photo.height, 1)))
                 size.bytes += Int(Double(photo.width * photo.height) * scale * scale * Self.compressedBytesPerPixel)
                 size.isEstimate = true
+            case .compressVideo(let video):
+                // 줄인 결과가 원본보다 크면 원본을 넣는다.
+                let seconds = Double(photo.durationMs ?? 0) / 1000
+                let bytes = Int(Double(video.bitRate(width: photo.width, height: photo.height)) * seconds / 8)
+                size.bytes += photo.durationMs == nil ? photo.bytes : min(photo.bytes, bytes)
+                size.isEstimate = true
             }
         }
     }
 
     /// 시안의 예상 용량(14장에 14.6MB, 9.8MB, 4.9MB)을 픽셀 수로 나눈 값이 0.33에서 0.40이다.
     private static let compressedBytesPerPixel = 0.35
+}
+
+extension ExportSettings.Video {
+    /// 화면을 맞출 크기. 원본보다 키우지 않고, 인코더가 받도록 짝수로 맞춘다.
+    func size(fitting width: Int, _ height: Int) -> (width: Int, height: Int) {
+        guard let box, width > 0, height > 0 else { return (width, height) }
+        let (long, short) = (max(width, height), min(width, height))
+        let scale = min(1, Double(box.long) / Double(long), Double(box.short) / Double(short))
+        func even(_ value: Int) -> Int { max(2, Int((Double(value) * scale).rounded()) / 2 * 2) }
+        return (even(width), even(height))
+    }
+
+    /// 화면과 소리를 합한 초당 비트 수. 1080p에서 화면 6Mbps, 720p는 픽셀 수에 비례해 약 2.7Mbps다.
+    func bitRate(width: Int, height: Int) -> Int {
+        videoBitRate(width: width, height: height) + Self.audioBitRate
+    }
+
+    func videoBitRate(width: Int, height: Int) -> Int {
+        let fitted = size(fitting: width, height)
+        return Int(6_000_000 * Double(fitted.width * fitted.height) / Double(1920 * 1080))
+    }
+
+    static let audioBitRate = 128_000
 }
 
 struct ExportSize: Hashable, Sendable {

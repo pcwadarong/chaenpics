@@ -2,7 +2,8 @@
 extension ExportResult.Notice {
     var message: String {
         switch self {
-        case .videoNotCompressed: ExportText.videoKept
+        case .videoNotCompressed: "영상을 줄이지 못해 원본 화질로 넣었어요"
+        case .videoLargerWhenCompressed: "줄이면 오히려 커져서 원본 화질로 넣었어요"
         case .dateNotWritten: "바꾼 날짜를 쓰지 못해 파일에는 예전 날짜가 남아 있어요"
         case .onlyFirstImage: "여러 장이 든 파일이라 첫 장만 넣었어요"
         case .hdrBrightnessLost: "위치를 빼면서 HDR 밝기 정보도 빠졌어요. 보통 밝기로 보여요"
@@ -18,13 +19,16 @@ extension ExportResult.Failure.Reason {
         case .originalDamaged: "받은 파일이 저장한 원본과 달라요"
         case .locationNotRemovable: "위치를 모두 뺐는지 확인할 수 없어요"
         case .notCompressible: "열 수 없는 사진이라 줄이지 못했어요"
+        case .cancelled: "취소해서 줄이지 않았어요"
         }
     }
 }
 
 enum ExportText {
-    static let videoKept = "동영상은 줄일 수 없어 원본 화질 그대로 넣었어요"
-    static func videoWillBeKept(_ count: Int) -> String { "동영상 \(count.countText)개는 줄일 수 없어 원본 화질 그대로 넣어요" }
+    /// 압축에서 영상을 줄일 때, 영상 줄 아래에 늘 보인다.
+    static let videosAfterPhotos = "사진을 먼저 주고, 영상은 하나씩 줄여서 따로 줘요. HDR 영상은 보통 밝기(SDR)로 바뀌어요"
+    static let videoRestarting = "앱을 벗어나서 이 영상은 처음부터 다시 줄여요"
+    static let videoStopped = "앱을 벗어나 두 번 멈춰서 기다리고 있어요"
     static let notFound = "그 사이에 휴지통으로 갔거나 지워진 사진이에요"
     static let allGone = "고른 사진이 모두 휴지통에 있거나 지워져서 내보낼 수 없어요"
     static let outOfSpace = "저장 공간이 모자라서 멈추고, 만들던 파일은 모두 지웠어요"
