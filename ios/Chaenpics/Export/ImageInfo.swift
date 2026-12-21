@@ -10,9 +10,18 @@ enum KeptImageInfo {
     private static let tiff = "http://ns.adobe.com/tiff/1.0/"
     private static let photoshop = "http://ns.adobe.com/photoshop/1.0/"
     /// 애플과 어도비의 HDR 게인맵. 밝기를 어떻게 올릴지 적은 숫자와, 이어 붙인 사진이 게인맵이라는 표시다.
-    private static let hdr: Set = [
-        "http://ns.apple.com/HDRGainMap/1.0/", "http://ns.adobe.com/hdr-gain-map/1.0/", "http://ns.apple.com/pixeldatainfo/1.0/",
+    /// 이름공간만 보면 지어낸 이름의 태그에 적은 글도 남아서, 이름과 값의 모양을 정해 둔다.
+    private enum HDRValue { case number, boolean, version, auxiliaryType }
+    private static let hdrNames: [String: [String: HDRValue]] = [
+        "http://ns.apple.com/HDRGainMap/1.0/": ["HDRGainMapVersion": .number, "HDRGainMapHeadroom": .number],
+        "http://ns.adobe.com/hdr-gain-map/1.0/": [
+            "Version": .version, "GainMapMin": .number, "GainMapMax": .number, "Gamma": .number, "OffsetSDR": .number,
+            "OffsetHDR": .number, "HDRCapacityMin": .number, "HDRCapacityMax": .number, "BaseRenditionIsHDR": .boolean,
+        ],
+        // ImageIO가 JPG에 이어 붙인 게인맵에 적는 픽셀 형식과 보조 사진의 종류.
+        "http://ns.apple.com/pixeldatainfo/1.0/": ["NativeFormat": .number, "StoredFormat": .number, "AuxiliaryImageType": .auxiliaryType],
     ]
+    private static let hdr = Set(hdrNames.keys)
 
     private static let names: [String: Set<String>] = [
         tiff: ["Make", "Model", "Orientation", "XResolution", "YResolution", "ResolutionUnit"],
@@ -70,7 +79,7 @@ enum KeptImageInfo {
     /// 한 줄로 짧게 적힌 원본(Ultra HDR의 hdrgm 등)보다 커진다.
     static func hdrOnly(_ xmp: Data) throws -> Data? {
         let metadata = CGImageMetadataCreateFromXMPData(xmp as CFData)
-        let kept = tags(of: metadata).filter { hdr.contains(namespace(of: $0)) && isPlain($0) }
+        let kept = tags(of: metadata).filter { hdr.contains(namespace(of: $0)) && isKept($0) && isPlain($0) }
         if kept.isEmpty { return nil }
         var prefixes: [String: String] = [:]
         var values = ""
@@ -143,7 +152,24 @@ enum KeptImageInfo {
 
     private static func isKept(_ tag: CGImageMetadataTag) -> Bool {
         let namespace = namespace(of: tag)
-        return hdr.contains(namespace) || names[namespace]?.contains(CGImageMetadataTagCopyName(tag) as String? ?? "") == true
+        let name = CGImageMetadataTagCopyName(tag) as String? ?? ""
+        if let shape = hdrNames[namespace]?[name] {
+            return CGImageMetadataTagCopyValue(tag).map { isHDRValue("\($0)", shape) } == true
+        }
+        return names[namespace]?.contains(name) == true
+    }
+
+    private static func isHDRValue(_ text: String, _ shape: HDRValue) -> Bool {
+        func only(_ characters: String, upTo length: Int) -> Bool {
+            !text.isEmpty && text.count <= length && text.allSatisfy(characters.contains)
+        }
+        return switch shape {
+        // Double은 nan, inf 같은 글도 받아서 쓰는 글자를 먼저 본다.
+        case .number: only("0123456789.+-eE", upTo: 32) && Double(text) != nil
+        case .boolean: ["true", "false"].contains(text.lowercased())
+        case .version: only("0123456789.", upTo: 16)
+        case .auxiliaryType: text.hasPrefix("urn:com:apple:photo:") && only("abcdefghijklmnopqrstuvwxyz0123456789:", upTo: 64)
+        }
     }
 
     /// 값이 글이나 숫자 하나이고 딸린 설명(qualifier)이 없는지. 구조와 qualifier에는 이름공간과 상관없이 무엇이든 넣을 수 있다.

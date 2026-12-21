@@ -271,7 +271,7 @@ struct ExportTests {
         #expect(try ReadImage(copy).pixels == ReadImage(data).pixels)
     }
 
-    @Test("사진 XMP의 HDR 태그 아래 구조나 목록에 위치가 있을 때, 위치는 빠지고 숫자 하나인 HDR 값은 남아야 한다",
+    @Test("사진 XMP의 HDR 이름공간에서 구조, 목록, 지어낸 이름, 모양이 다른 값에 위치가 있을 때, 위치는 빠지고 정해진 HDR 값은 남아야 한다",
           arguments: HDRXMP.allCases, HDRXMP.File.allCases)
     func hdrXMP(_ shape: HDRXMP, _ file: HDRXMP.File) async throws {
         let data = shape.image(file)

@@ -442,7 +442,7 @@ private extension Int {
 
 /// 사진 XMP에 HDR 이름공간의 태그를 넣는다. 아이폰은 숫자 하나씩만 쓰지만, 구조나 목록 안에는 무엇이든 넣을 수 있다.
 enum HDRXMP: CaseIterable {
-    case numbers, child, qualifier, list, childWithOtherRoot
+    case numbers, child, qualifier, list, childWithOtherRoot, madeUpName, textInKnownName
 
     private var body: String {
         let version = "<HDRGainMap:HDRGainMapVersion>65536</HDRGainMap:HDRGainMapVersion>"
@@ -454,6 +454,11 @@ enum HDRXMP: CaseIterable {
             version + #"<HDRGainMap:HDRGainMapHeadroom rdf:parseType="Resource"><rdf:value>2.5</rdf:value>\#(SecretPlace.gps)</HDRGainMap:HDRGainMapHeadroom>"#
         case .list: version + "<hdrgm:GainMapMax><rdf:Seq><rdf:li>\(SecretPlace.city)</rdf:li></rdf:Seq></hdrgm:GainMapMax>"
         case .childWithOtherRoot: "<dc:format>image/jpeg</dc:format>" + version + child
+        case .madeUpName:
+            version + "<HDRGainMap:Place>\(SecretPlace.city) \(SecretPlace.latitude)</HDRGainMap:Place><hdrgm:Place>\(SecretPlace.city)</hdrgm:Place>"
+        case .textInKnownName:
+            version + "<HDRGainMap:HDRGainMapHeadroom>\(SecretPlace.latitude),\(SecretPlace.longitude)</HDRGainMap:HDRGainMapHeadroom>"
+                + "<hdrgm:Version>\(SecretPlace.city)</hdrgm:Version><hdrgm:BaseRenditionIsHDR>\(SecretPlace.city)</hdrgm:BaseRenditionIsHDR>"
         }
     }
 
@@ -517,14 +522,19 @@ enum ShortHDRXMP: CaseIterable {
                 + "<HDRGainMap:HDRGainMapHeadroom>2.5</HDRGainMap:HDRGainMapHeadroom></rdf:Description></rdf:RDF></x:xmpmeta>"
         case .adobeAttributes:
             head + #"<rdf:Description rdf:about="" xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" "#
-                + #"hdrgm:Version="1.0" hdrgm:GainMapMax="2.3" hdrgm:HDRCapacityMax="2.3"/></rdf:RDF></x:xmpmeta>"#
+                + #"hdrgm:Version="1.0" hdrgm:GainMapMin="0" hdrgm:GainMapMax="2.3" hdrgm:Gamma="1" hdrgm:OffsetSDR="0.015625" "#
+                + #"hdrgm:OffsetHDR="0.015625" hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="2.3" hdrgm:BaseRenditionIsHDR="False"/>"#
+                + "</rdf:RDF></x:xmpmeta>"
         }
     }
 
     var values: [String: String] {
         switch self {
         case .appleElements: ["HDRGainMap:HDRGainMapVersion": "65536", "HDRGainMap:HDRGainMapHeadroom": "2.5"]
-        case .adobeAttributes: ["hdrgm:Version": "1.0", "hdrgm:GainMapMax": "2.3", "hdrgm:HDRCapacityMax": "2.3"]
+        case .adobeAttributes: [
+            "hdrgm:Version": "1.0", "hdrgm:GainMapMin": "0", "hdrgm:GainMapMax": "2.3", "hdrgm:Gamma": "1", "hdrgm:OffsetSDR": "0.015625",
+            "hdrgm:OffsetHDR": "0.015625", "hdrgm:HDRCapacityMin": "0", "hdrgm:HDRCapacityMax": "2.3", "hdrgm:BaseRenditionIsHDR": "False",
+        ]
         }
     }
 
