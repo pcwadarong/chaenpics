@@ -11,4 +11,55 @@ export type Folder = {
   updated_at: string;
 };
 
+/** `GET /photos`의 항목에서 화면이 쓰는 값. 목록에는 `exif_json`이 없다. */
+export type Photo = {
+  id: string;
+  folder_id: string;
+  mime: string;
+  bytes: number;
+  width: number;
+  height: number;
+  duration_ms: number | null;
+  kind: "photo" | "video" | "live" | "screenshot" | "screen_recording" | "film_scan";
+  favorite: boolean;
+  film_stock: string | null;
+  roll_no: string | null;
+  /** 초까지만 있는 UTC. `2026-10-02T14:30:00Z` */
+  taken_at_original: string;
+  taken_at_override: string | null;
+  /** 찍은 곳의 UTC 기준 시차(분). */
+  tz_offset: number;
+  place_name: string | null;
+  file_name: string;
+};
+
+export type Tag = {
+  id: string;
+  kind: "person" | "pet" | "topic" | "occasion" | "mood";
+  name: string;
+  status: "fixed" | "temporary";
+};
+
+export type PhotoTag = { photo_id: string; tag_id: string };
+
+/** 사진 메모(`target_kind: "photo"`, `target_id`는 사진 id)와 하루 메모(`"day"`, `target_id`는 `2026-10-02`). */
+export type Memo = {
+  id: string;
+  target_kind: "photo" | "day";
+  target_id: string;
+  body: string;
+  updated_at: string;
+};
+
+export type PhotoLink = { id: string; photo_id: string; url: string; label: string | null; app: string | null };
+
+/** `GET /people/hidden`의 항목. 인물 탭에서 숨긴 사람은 `kind`가 `hidden_person`이고 `target_id`가 태그 id다. */
+export type HiddenEntry = { kind: string; target_id: string };
+
 export const FOLDERS = listPath<Folder>("/folders");
+export const PHOTOS = listPath<Photo>("/photos");
+export const TAGS = listPath<Tag>("/tags");
+export const PHOTO_TAGS = listPath<PhotoTag>("/photo-tags");
+export const MEMOS = listPath<Memo>("/memos");
+export const LINKS = listPath<PhotoLink>("/links");
+export const HIDDEN_PEOPLE = listPath<HiddenEntry>("/people/hidden");
