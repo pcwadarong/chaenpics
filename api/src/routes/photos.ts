@@ -166,7 +166,7 @@ export const photos = new Hono<AppEnv>()
     const names = Object.keys(columns);
     const [insertion] = await c.env.DB.batch<PhotoRow>([
       // 같은 영상을 쓰는 사진을 휴지통 비우기가 맡았으면 기록하지 않는다. 그 실행은 맡을 때 이 사진을 보지 못해 영상을 지운다.
-      // 위에서 영상이 있는 것을 봤어도 그 뒤에 지워질 수 있어서, 확인과 기록을 한 문장에 둔다.
+      // 맡은 실행이 기록하기 전에 끝까지 돌았으면 이 확인을 지나므로, 기록한 뒤에 영상을 한 번 더 본다.
       c.env.DB.prepare(
         `INSERT INTO photos (${names.join(", ")}) SELECT ${names.map(() => "?").join(", ")}
          WHERE NOT EXISTS (SELECT 1 FROM photos WHERE live_video_key = ? AND purge_run_id IS NOT NULL)
@@ -177,7 +177,15 @@ export const photos = new Hono<AppEnv>()
       ).bind(now, id),
     ]);
     const inserted = insertion!.results[0];
-    if (inserted !== undefined) return c.json(toPhoto(inserted), 201);
+    if (inserted !== undefined) {
+      // 영상을 확인한 뒤 기록하기 전에, 같은 영상을 쓰는 사진의 비우기가 끝까지 돌았으면 영상이 없다.
+      // 기록한 뒤에는 이 사진이 같은 영상을 쓰므로 새로 시작하는 비우기가 영상을 지우지 않는다. 그래서 지금 한 번 더 보면 된다.
+      // 줄은 남긴다. 앱이 POST /uploads로 같은 키에 영상을 다시 올리고 다시 보내면 위의 이미 기록된 사진 경로가 확인한다.
+      if (keys.live_video !== undefined && (await c.env.BUCKET.head(keys.live_video)) === null) {
+        throw new ApiError(409, "upload_incomplete", { missing: ["live_video"] });
+      }
+      return c.json(toPhoto(inserted), 201);
+    }
     // 같은 파일의 기록 요청이 동시에 와서 다른 쪽이 먼저 들어갔거나, 같은 영상을 쓰는 사진을 지우는 중이다.
     const raced = await findExisting();
     if (raced === null) throw new ApiError(409, "live_video_purging");

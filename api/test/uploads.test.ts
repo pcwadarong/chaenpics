@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import app from "../src/index.ts";
+import { purgeTrash } from "../src/jobs/purgeTrash.ts";
 import { library } from "../seed/library.ts";
 import { useServer, type Json } from "./server.ts";
 
@@ -391,5 +392,62 @@ describe("라이브 포토", () => {
 
     await DB.prepare("UPDATE photos SET purge_run_id = NULL WHERE id = 'photo-01'").run();
     expect((await record()).status).toBe(201);
+  });
+
+  it("같은 영상을 쓰는 사진을 휴지통 비우기가 맡았을 때, 영상을 다시 올릴 주소도 주지 않아야 한다", async () => {
+    await uploadLive({ withVideo: false });
+    const { DB } = await server.env();
+    await DB.prepare("UPDATE photos SET kind = 'live', live_video_key = ?, purge_run_id = 'run' WHERE id = 'photo-01'")
+      .bind(videoKey)
+      .run();
+
+    expect(await issueLive()).toEqual({ status: 409, body: { error: "live_video_purging" } });
+    expect((await issue()).body.status).toBe("upload");
+  });
+
+  it("영상을 확인한 뒤 기록하기 전에 같은 영상을 쓰는 사진의 비우기가 끝났을 때, 성공으로 답하지 않고 영상을 다시 올려 기록할 수 있어야 한다", async () => {
+    await uploadLive();
+    const env = await server.env();
+    // 같은 영상을 쓰는 오래전에 버린 라이브 포토. 비우기에 필요한 원본과 썸네일도 넣는다.
+    await env.DB.prepare(
+      "UPDATE photos SET kind = 'live', live_video_key = ?, deleted_at = '2026-01-01T00:00:00Z' WHERE id = 'photo-01'",
+    )
+      .bind(videoKey)
+      .run();
+    const trashed = (await env.DB.prepare("SELECT * FROM photos WHERE id = 'photo-01'").first<Json>())!;
+    for (const key of [trashed.r2_key, trashed.thumb_sm_key, trashed.thumb_lg_key]) await env.BUCKET.put(key, "목");
+
+    let videoHeads = 0;
+    const request = new Request("http://localhost/photos", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(livePhoto),
+    });
+    const bucket = {
+      list: (options: R2ListOptions) => env.BUCKET.list(options),
+      head: async (key: string) => {
+        const found = await env.BUCKET.head(key);
+        // 빠진 파일 확인, 폰의 영상과 비교. 그 직후에 비우기가 끝까지 돈다.
+        if (key === videoKey && ++videoHeads === 2) {
+          expect((await purgeTrash(env)).purged_photo_ids).toEqual(["photo-01"]);
+        }
+        return found;
+      },
+    };
+    const response = await app.fetch(request, { ...env, BUCKET: bucket });
+
+    expect([response.status, await response.json()]).toEqual([409, { error: "upload_incomplete", missing: ["live_video"] }]);
+    expect(await env.BUCKET.head(videoKey)).toBeNull();
+
+    // 앱은 처음부터 다시 한다. 기록된 사진이 있어도 빠진 영상의 주소를 받는다.
+    const { body } = await issueLive();
+    expect(body).toEqual({
+      status: "upload",
+      uploads: { original: null, thumb_sm: null, thumb_lg: null, live_video: expect.any(Object) },
+    });
+    expect(await put(body.uploads.live_video, video)).toBe(200);
+    const { status, body: photo } = await record();
+    expect([status, photo.live_video_key, photo.deleted_at]).toEqual([200, videoKey, null]);
+    expect((await issueLive()).body).toEqual({ status: "exists", photo });
   });
 });
