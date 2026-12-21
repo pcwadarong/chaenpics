@@ -6,7 +6,6 @@ struct ExportSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var isEdgeFocused: Bool
-    @State private var isNamingPreset = false
     @FocusState private var isPresetFocused: Bool
 
     var body: some View {
@@ -20,7 +19,7 @@ struct ExportSheet: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Group {
                 // 설정 아래에 두면 이름 칸과 같은 이름이 있다는 안내가 키보드에 가린다.
-                if isNamingPreset { presetName } else { bar }
+                if form.presetForm.isNaming { presetName } else { bar }
             }
             .sheetBarStyle()
         }
@@ -148,9 +147,9 @@ struct ExportSheet: View {
                         }
                     }
                     FilterChip(title: "+ 지금 설정 저장", spokenTitle: "지금 설정을 프리셋으로 저장", prominence: .dashed, isSelected: false) {
-                        isNamingPreset = true
+                        form.presetForm.startNaming()
                     }
-                    .disabled(form.draft.settings == nil || isNamingPreset)
+                    .disabled(form.draft.settings == nil || form.presetForm.isNaming)
                 }
             }
         }
@@ -173,7 +172,7 @@ struct ExportSheet: View {
                 }
                 .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
                 .disabled(!preset.canSave || form.draft.settings == nil)
-                Button("취소") { isNamingPreset = false }
+                Button("취소", action: preset.cancel)
                     .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget))
                     .disabled(preset.isSaving)
             }
@@ -181,8 +180,8 @@ struct ExportSheet: View {
     }
 
     private func savePreset() {
-        guard let settings = form.draft.settings, let saving = form.savePreset(settings) else { return }
-        Task { if await saving.value != nil { isNamingPreset = false } }
+        guard let settings = form.draft.settings else { return }
+        _ = form.savePreset(settings)
     }
 
     // MARK: 아래 막대

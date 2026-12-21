@@ -357,6 +357,29 @@ struct ExportFormTests {
         #expect(await form.savePreset(backup)?.value != nil)
         #expect(form.choices.value?.presets == [ExportPreset(name: "블로그", settings: backup)])
     }
+
+    @Test("같은 이름이라고 알린 뒤 취소했을 때, 다시 이름을 적으면 처음부터 시작하고 묻지 않고 바꾸지 않아야 한다")
+    func presetCancelAfterTaken() async throws {
+        let form = form([.exported("a")], [:])
+        await form.choices.load()
+        let (blog, backup) = (ExportSettings(), ExportSettings(quality: .original))
+        form.presetForm.startNaming()
+        form.presetForm.name = "블로그"
+        _ = await form.savePreset(blog)?.value
+        #expect(!form.presetForm.isNaming)
+        form.presetForm.startNaming()
+        form.presetForm.name = "블로그"
+        _ = await form.savePreset(backup)?.value
+        #expect(form.presetForm.isReplacing)
+
+        form.presetForm.cancel()
+        form.presetForm.startNaming()
+        #expect(form.presetForm.isNaming && form.presetForm.name.isEmpty)
+        #expect(!form.presetForm.isReplacing && form.presetForm.errorMessage == nil)
+        form.presetForm.name = "블로그"
+        #expect(await form.savePreset(backup)?.value == nil)
+        #expect(form.choices.value?.presets.map(\.settings) == [blog])
+    }
 }
 
 /// 선택 바와 사진 한 장에서 시트가 열리고, 빠진 사진이 화면에 보이는지.
