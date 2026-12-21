@@ -33,6 +33,9 @@ actor FakeUploadServer: UploadServer {
     private var purgingVideos: Set<String> = []
     /// 다음 기록에서, 확인한 뒤 같은 영상의 비우기가 끝난 것처럼 영상을 지우고 409를 준다. 사진 줄은 남긴다.
     private var dropVideoOnNextRecord = false
+    /// 다음 `POST /uploads`나 `POST /photos`를 이 횟수만큼 연결 끊김으로 실패시킨다.
+    private var unreachableUploads = 0
+    private var unreachableRecords = 0
 
     func storePhoto(sha256: String, deletedAt: Date? = nil) {
         photos[sha256] = Stored(id: "existing-\(sha256.prefix(6))", folderId: "folder-trip", md5: "", deletedAt: deletedAt, body: placeholder(sha256))
@@ -43,6 +46,9 @@ actor FakeUploadServer: UploadServer {
     }
 
     func dropVideoWhileRecording() { dropVideoOnNextRecord = true }
+
+    func failUploadRequests(_ count: Int) { unreachableUploads = count }
+    func failRecords(_ count: Int) { unreachableRecords = count }
 
     func storeObject(_ key: String, _ data: Data) { objects[key] = data }
     func overridePuts(_ statuses: [Int?]) { putOverrides = statuses }
@@ -60,6 +66,10 @@ actor FakeUploadServer: UploadServer {
 
     func requestUploads(sha256: String, fileName: String, liveVideoSha256: String?) throws -> UploadsAnswer {
         uploadRequests.append(sha256)
+        if unreachableUploads > 0 {
+            unreachableUploads -= 1
+            throw APIError.unreachable(.networkConnectionLost)
+        }
         if let liveVideoSha256, purgingVideos.contains(liveVideoSha256) { throw APIError.server(status: 409, code: "live_video_purging") }
         func signed(_ part: String, _ hash: String = sha256) -> SignedPut? {
             guard objects["\(part)/\(hash)"] == nil else { return nil }
@@ -102,6 +112,10 @@ actor FakeUploadServer: UploadServer {
 
     func record(_ photo: NewPhoto, in folderId: Folder.ID) throws -> RecordedPhoto {
         records.append(photo.sha256)
+        if unreachableRecords > 0 {
+            unreachableRecords -= 1
+            throw APIError.unreachable(.networkConnectionLost)
+        }
         guard (photo.kind == .live) == (photo.liveVideo != nil) else { throw APIError.server(status: 400, code: "invalid_body") }
         // 기록된 사진이면 서버처럼 그 사진에 남은 영상 키의 파일을 폰의 영상과 견준다.
         func checkVideo(key: String? = nil) throws {
@@ -526,7 +540,7 @@ struct UploadQueueTests {
         #expect(await stateById(queue)["a1"] == .failed(.libraryUnreadable, prepared: nil))
     }
 
-    @Test("백그라운드에서 사진 앱에서 꺼내지 못하면 실패로 남기지 않고 멈추고, 앱이 앞에 있을 때 다시 해야 실패가 된다")
+    @Test("백그라운드에서 사진 앱에서 꺼내지 못한 사진은 실패로 남기지 않고 미루고, 뒤 사진은 계속 올려야 한다")
     func unreadableInBackgroundWaitsForForeground() async throws {
         let items = [photo("a1", jpeg(1)), photo("a2", jpeg(2))]
         let library = MockPhotoLibrary(items), server = FakeUploadServer()
@@ -537,13 +551,56 @@ struct UploadQueueTests {
         await #expect(throws: UploadQueue.QueueError.deferredToForeground) {
             try await queue.run(known: KnownOriginals(), isInBackground: { true })
         }
-        #expect(await stateById(queue) == ["a1": .waiting, "a2": .waiting], "실패한 것만 다시 올리는 목록에 들어가지 않는다")
-        #expect(await server.uploadRequests.isEmpty)
+        var states = await stateById(queue)
+        #expect(states["a1"] == .waiting, "실패한 것만 다시 올리는 목록에 들어가지 않는다")
+        #expect(recorded(states["a2"]) != nil, "맨 앞 사진을 미뤄도 뒤 사진은 멈추지 않는다")
 
         try await queue.run(known: KnownOriginals())
-        let states = await stateById(queue)
+        states = await stateById(queue)
         #expect(states["a1"] == .failed(.libraryUnreadable, prepared: nil))
         #expect(recorded(states["a2"]) != nil)
+    }
+
+    @Test("백그라운드에서 서버에 닿지 못하면 꺼낸 단계로 미루고 뒤 사진은 계속 올리며, 다음 run이 저절로 이어야 한다",
+          arguments: ["uploads", "photos"])
+    func unreachableInBackgroundWaitsForNextRun(failing: String) async throws {
+        let items = [photo("a1", jpeg(1)), photo("a2", jpeg(2))]
+        let library = MockPhotoLibrary(items), server = FakeUploadServer()
+        if failing == "uploads" { await server.failUploadRequests(1) } else { await server.failRecords(1) }
+        let queue = try await queue(library, server)
+        try await queue.add(items.map(\.asset))
+
+        await #expect(throws: UploadQueue.QueueError.deferredToForeground) {
+            try await queue.run(known: KnownOriginals(), isInBackground: { true })
+        }
+        var states = await stateById(queue)
+        guard case .prepared = states["a1"] else {
+            Issue.record("a1은 꺼낸 단계로 남아야 한다: \(String(describing: states["a1"]))")
+            return
+        }
+        #expect(recorded(states["a2"]) != nil)
+        #expect(await queue.summary.failed == 0)
+
+        // 다시 시도를 누르지 않아도 다음 run이 이어 올린다.
+        try await queue.run(known: KnownOriginals(), isInBackground: { true })
+        states = await stateById(queue)
+        #expect(recorded(states["a1"]) != nil)
+        #expect(await server.photos.count == 2)
+    }
+
+    @Test("앱이 앞에 있을 때 서버에 닿지 못하면 지금처럼 다시 시도할 수 있는 실패로 남아야 한다")
+    func unreachableInForegroundFails() async throws {
+        let library = MockPhotoLibrary([photo("a1", jpeg(1))]), server = FakeUploadServer()
+        await server.failUploadRequests(1)
+        let queue = try await queue(library, server)
+        try await queue.add([asset("a1")])
+
+        try await queue.run(known: KnownOriginals())
+
+        guard case .failed(.unreachable, .some) = await stateById(queue)["a1"] else {
+            Issue.record("\(String(describing: await stateById(queue)["a1"]))")
+            return
+        }
     }
 
     @Test("사진 앱에 접근할 수 없으면 큐를 멈추고, 사진은 그대로 남겨야 한다")

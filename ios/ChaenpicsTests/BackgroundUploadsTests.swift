@@ -98,11 +98,23 @@ struct BackgroundUploadsTests {
         #expect(throws: APIError.invalidResponse(status: 0)) { try BackgroundUploads.result(status: nil, error: nil).get() }
     }
 
+    /// 세션이 task 하나를 끝냈다고 알린다. 장부에 없는 task라 결과는 버려진다.
+    private func deliverEvent(_ uploads: BackgroundUploads) {
+        let task = URLSession.shared.dataTask(with: URL(string: "https://r2.test/none")!)
+        uploads.urlSession(.shared, task: task, didCompleteWithError: nil)
+    }
+
+    private func settle(_ calls: CallCount, until expected: Int) async {
+        for _ in 0..<40 where calls.value < expected { try? await Task.sleep(for: .milliseconds(50)) }
+        try? await Task.sleep(for: .milliseconds(100))
+    }
+
     @Test("세션이 이벤트를 다 넘긴 뒤에 completion handler가 와도 한 번은 불러야 한다", arguments: [true, false])
     func eventsHandlerIsCalledInEitherOrder(finishedFirst: Bool) async {
         let uploads = BackgroundUploads(identifier: "test-events-\(UUID().uuidString)", wifiOnly: { false })
         let calls = CallCount()
         let handler = { calls.add() }
+        deliverEvent(uploads)
         if finishedFirst {
             uploads.urlSessionDidFinishEvents(forBackgroundURLSession: .shared)
             uploads.handleEvents(handler)
@@ -111,11 +123,29 @@ struct BackgroundUploadsTests {
             uploads.urlSessionDidFinishEvents(forBackgroundURLSession: .shared)
         }
         // 메인 스레드에서 부른다.
-        for _ in 0..<40 where calls.value == 0 { try? await Task.sleep(for: .milliseconds(50)) }
+        await settle(calls, until: 1)
         #expect(calls.value == 1)
         // 다음 이벤트 없이 또 끝났다고 해도 다시 부르지 않는다.
         uploads.urlSessionDidFinishEvents(forBackgroundURLSession: .shared)
-        try? await Task.sleep(for: .milliseconds(100))
+        await settle(calls, until: 2)
+        #expect(calls.value == 1)
+    }
+
+    @Test("넘긴 이벤트 없이 끝났다는 알림만 남았으면 다음 깨움의 handler를 이벤트를 받기 전에 부르지 않아야 한다")
+    func staleFinishDoesNotCallNextHandlerEarly() async {
+        let uploads = BackgroundUploads(identifier: "test-events-\(UUID().uuidString)", wifiOnly: { false })
+        let calls = CallCount()
+        // 지난 깨움: handler 없이 끝났다는 알림만 왔다.
+        uploads.urlSessionDidFinishEvents(forBackgroundURLSession: .shared)
+
+        // 이번 깨움: handler가 먼저 오고, 이벤트는 그 뒤에 온다.
+        uploads.handleEvents { calls.add() }
+        await settle(calls, until: 1)
+        #expect(calls.value == 0, "이벤트를 받기 전에 부르면 iOS가 앱을 일찍 재운다")
+
+        deliverEvent(uploads)
+        uploads.urlSessionDidFinishEvents(forBackgroundURLSession: .shared)
+        await settle(calls, until: 1)
         #expect(calls.value == 1)
     }
 

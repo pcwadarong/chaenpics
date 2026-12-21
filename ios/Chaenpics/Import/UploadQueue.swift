@@ -12,8 +12,9 @@ actor UploadQueue {
         case storeDamaged
         /// `open()`을 먼저 불러야 한다.
         case notOpened
-        /// 백그라운드에서 사진 앱의 원본을 꺼내거나 썸네일을 쓰지 못했다. 잠긴 폰이나 iCloud처럼 앱이 켜지면 풀릴 수 있어
-        /// 실패로 남기지 않고 그 사진을 기다림으로 둔 채 멈춘다.
+        /// 백그라운드에서 사진 앱의 원본을 꺼내거나 썸네일을 쓰지 못했거나, 서버에 닿지 못한 사진이 있다.
+        /// 잠긴 폰, iCloud, 끊긴 연결처럼 다음에 깨거나 앱이 켜지면 풀릴 수 있어 실패로 남기지 않고 그 단계에 둔다.
+        /// 다른 사진은 끝까지 올린 뒤에 던진다.
         case deferredToForeground
     }
 
@@ -162,7 +163,8 @@ actor UploadQueue {
     /// 같은 바이트의 다른 사진이나 다시 시도한 그 사진이 서버에 없는데도 건너뛴 것으로 끝난다.
     /// 사진 앱에 접근할 수 없거나 취소되면 그 자리에서 멈추고, 그 사진은 다음에 이어서 한다.
     /// 이미 도는 중이면 바로 돌아온다. 도는 쪽이 새로 넣은 사진과 다시 시도로 돌린 사진까지 올린다.
-    /// 사진 앱에서 꺼내다 실패한 그때 `isInBackground`가 참이면 실패로 남기지 않고 멈춘다(`deferredToForeground`).
+    /// 사진 앱에서 꺼내다 실패하거나 서버에 닿지 못한 그때 `isInBackground`가 참이면 실패로 남기지 않고 그 사진만 미룬다.
+    /// 미룬 사진은 이번 run에서 다시 잡지 않고, 남은 사진을 다 올린 뒤 `deferredToForeground`를 던진다.
     /// 도는 중에 앱이 앞뒤로 오가서, 시작할 때가 아니라 실패한 때의 상태로 정한다.
     func run(known: KnownOriginals, isInBackground: @escaping @Sendable () async -> Bool = { false }) async throws {
         guard loaded != nil else { throw QueueError.notOpened }
@@ -170,50 +172,61 @@ actor UploadQueue {
         isRunning = true
         defer { isRunning = false }
         var known = known
+        var deferred: Set<UploadItem.ID> = []
         let reader = LibraryReader(source: library, directory: filesURL)
-        while let item = items.first(where: \.isPending) {
+        while let item = items.first(where: { $0.isPending && !deferred.contains($0.id) }) {
             try Task.checkCancellation()
+            let outcome: Outcome
             switch item.state {
             case .waiting:
-                try await prepare(item, reader: reader, known: known, isInBackground: isInBackground)
+                outcome = try await prepare(item, reader: reader, known: known, isInBackground: isInBackground)
             case let .prepared(prepared):
-                try await send(item, prepared, known: &known)
+                outcome = try await send(item, prepared, known: &known, isInBackground: isInBackground)
             default:
-                break
+                outcome = .done
             }
+            if outcome == .deferred { deferred.insert(item.id) }
         }
+        if !deferred.isEmpty { throw QueueError.deferredToForeground }
     }
+
+    /// 한 장을 한 단계 진행한 결과. `deferred`는 상태를 바꾸지 않고 다음 run으로 넘긴 것이다.
+    private enum Outcome { case done, deferred }
 
     private func prepare(
         _ item: UploadItem, reader: LibraryReader, known: KnownOriginals, isInBackground: @Sendable () async -> Bool
-    ) async throws {
+    ) async throws -> Outcome {
         let read: ReadAsset
         // `LibraryReader`는 읽은 사진을 `known`에 더한다. 서버에 기록되기 전이라 사본에 더하게 하고 버린다.
         var readerKnown = known
         do {
             switch try await reader.read(item.asset, known: &readerKnown) {
             case .alreadyImported:
-                return try update(item.id, to: .skipped(.alreadyImported))
+                try update(item.id, to: .skipped(.alreadyImported))
+                return .done
             case let .duplicate(duplicate):
-                return try update(item.id, to: .skipped(.duplicate(
+                try update(item.id, to: .skipped(.duplicate(
                     sha256: duplicate.sha256, unreadCompanions: duplicate.unreadCompanions.map(\.role)
                 )))
+                return .done
             case let .read(asset):
                 read = asset
             }
         } catch let error as LibraryReadError {
             switch error {
             case .noAccess: throw error
-            case .assetGone: return try update(item.id, to: .notUploadable(.assetGone))
-            case .missingOriginal: return try update(item.id, to: .notUploadable(.missingOriginal))
-            case .multipleOriginals: return try update(item.id, to: .notUploadable(.multipleOriginals))
-            case .sameNamedResources: return try update(item.id, to: .notUploadable(.sameNamedResources))
+            case .assetGone: try update(item.id, to: .notUploadable(.assetGone))
+            case .missingOriginal: try update(item.id, to: .notUploadable(.missingOriginal))
+            case .multipleOriginals: try update(item.id, to: .notUploadable(.multipleOriginals))
+            case .sameNamedResources: try update(item.id, to: .notUploadable(.sameNamedResources))
             }
+            return .done
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            if await isInBackground() { throw QueueError.deferredToForeground }
-            return try update(item.id, to: .failed(.libraryUnreadable, prepared: nil))
+            if await isInBackground() { return .deferred }
+            try update(item.id, to: .failed(.libraryUnreadable, prepared: nil))
+            return .done
         }
 
         do {
@@ -233,20 +246,24 @@ actor UploadQueue {
             case is CancellationError: throw error
             case ThumbnailError.undecodable: try update(item.id, to: .notUploadable(.undecodable))
             default:
-                if await isInBackground() { throw QueueError.deferredToForeground }
+                if await isInBackground() { return .deferred }
                 try update(item.id, to: .failed(.thumbnailNotWritten, prepared: nil))
             }
         }
+        return .done
     }
 
-    private func send(_ item: UploadItem, _ prepared: PreparedUpload, known: inout KnownOriginals) async throws {
+    private func send(
+        _ item: UploadItem, _ prepared: PreparedUpload, known: inout KnownOriginals, isInBackground: @Sendable () async -> Bool
+    ) async throws -> Outcome {
         let folder = filesURL.appending(path: prepared.folder, directoryHint: .isDirectory)
         let files = ([prepared.original, prepared.thumbSmall, prepared.thumbLarge] + (prepared.liveVideo.map { [$0] } ?? []))
             .map { folder.appending(path: $0) }
         // 꺼낸 파일이 없어졌으면 사진 앱에서 다시 꺼낸다.
         guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else {
             try? FileManager.default.removeItem(at: folder)
-            return try update(item.id, to: .waiting)
+            try update(item.id, to: .waiting)
+            return .done
         }
         do {
             let recorded = try await upload(prepared, in: folder)
@@ -260,13 +277,20 @@ actor UploadQueue {
             try update(item.id, to: .notUploadable(.recordedWithoutLiveVideo))
         } catch {
             let failure = Self.failure(error)
-            guard failure == .fileChanged else { return try update(item.id, to: .failed(failure, prepared: prepared)) }
+            // 뒤에서 깨어난 짧은 시간에 연결이 끊기면 사본과 꺼낸 단계를 그대로 두고 다음에 깰 때 다시 보낸다.
+            // 실패로 남기면 사용자가 다시 시도를 누를 때까지 멈춘다.
+            if failure == .unreachable, await isInBackground() { return .deferred }
+            guard failure == .fileChanged else {
+                try update(item.id, to: .failed(failure, prepared: prepared))
+                return .done
+            }
             // 다시 꺼내도 다르면 같은 실패가 끝없이 되풀이된다. 몇 번 뒤에는 이유를 남기고 그만둔다.
             let mismatches = item.mismatches + 1
             if mismatches >= Self.maxMismatches { try? FileManager.default.removeItem(at: folder) }
             try update(item.id, mismatches: mismatches, to: mismatches >= Self.maxMismatches
                 ? .notUploadable(.keepsMismatching) : .failed(failure, prepared: prepared))
         }
+        return .done
     }
 
     /// api/README "업로드"의 순서. 다시 요청하는 경우는 둘이고, 합쳐 두 번까지다.

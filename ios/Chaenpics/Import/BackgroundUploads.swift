@@ -19,6 +19,9 @@ final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Send
     private var eventsHandler: (() -> Void)?
     /// 세션이 이벤트를 다 넘겼는데 handler가 아직 오지 않았다. 순서가 바뀌어도 handler를 한 번은 부른다.
     private var eventsFinished = false
+    /// 지난 "다 넘겼다" 뒤로 세션이 넘긴 이벤트가 있다. 넘긴 것 없이 끝났다는 알림은 이번 깨움의 것이 아니라
+    /// `eventsFinished`로 남기지 않는다. 남기면 다음 깨움의 handler를 이벤트를 받기 전에 불러 앱이 일찍 재워진다.
+    private var deliveredSinceFinish = false
     /// 지난번에 보내다 만 PUT을 장부에 올리는 일. 끝나기 전에 PUT을 받으면 같은 파일을 두 번 보낸다.
     private var adopted: Task<Void, Never>!
     private let wifiOnly: @Sendable () -> Bool
@@ -134,6 +137,7 @@ final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Send
     // MARK: URLSessionDelegate
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        lock.withLock { deliveredSinceFinish = true }
         guard let key = task.taskDescription else { return }
         let status = (task.response as? HTTPURLResponse)?.statusCode
         let waiters = lock.withLock { book.complete(key, taskId: task.taskIdentifier, status: error == nil ? status : nil) }
@@ -143,8 +147,11 @@ final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Send
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         let handler = lock.withLock {
-            defer { eventsHandler = nil }
-            if eventsHandler == nil { eventsFinished = true }
+            defer {
+                eventsHandler = nil
+                deliveredSinceFinish = false
+            }
+            if eventsHandler == nil { eventsFinished = deliveredSinceFinish }
             return eventsHandler
         }
         if let handler { Self.callOnMain(handler) }
