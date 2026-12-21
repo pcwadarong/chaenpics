@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct ChaenpicsApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     private let repository: any PhotoRepository
 
     init() {
@@ -20,6 +21,8 @@ struct ChaenpicsApp: App {
             return MockPhotoRepository(library: try .load(), trouble: trouble)
         case .http(let baseURL):
             #if LOCAL
+            // 업로드가 앱이 꺼진 사이에 끝났으면 iOS가 앱을 다시 띄운다. 그때 결과를 받을 세션과 큐를 여기서 만든다.
+            UploadCenter.start(client: APIClient(baseURL: baseURL, login: LocalLogin()))
             return HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: LocalLogin()))
             #else
             // 진짜 로그인(#18)이 생기기 전에는 서버를 Local 설정 빌드에서만 쓴다.

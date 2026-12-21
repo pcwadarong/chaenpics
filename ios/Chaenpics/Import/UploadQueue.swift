@@ -3,7 +3,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// 사진 앱의 사진을 한 장씩 서버에 올리는 큐. 사진마다 지금 단계를 `queue.json`에 남겨, 앱을 다시 열면 남은 것만 이어서 올린다.
-/// 앱이 켜져 있는 동안만 올린다. 앱이 꺼져도 이어지는 백그라운드 전송은 #15의 다음 조각이다.
+/// 파일은 `HTTPUploadServer`가 백그라운드 세션으로 보내 앱이 멈춰도 이어진다. 앱을 깨우고 다시 `run`하는 것은 `UploadCenter`가 한다.
 ///
 /// 사진 앱의 파일은 읽기만 한다. 지우는 것은 큐 폴더에 꺼낸 사본뿐이다.
 actor UploadQueue {
@@ -12,6 +12,9 @@ actor UploadQueue {
         case storeDamaged
         /// `open()`을 먼저 불러야 한다.
         case notOpened
+        /// 백그라운드에서 사진 앱의 원본을 꺼내거나 썸네일을 쓰지 못했다. 잠긴 폰이나 iCloud처럼 앱이 켜지면 풀릴 수 있어
+        /// 실패로 남기지 않고 그 사진을 기다림으로 둔 채 멈춘다.
+        case deferredToForeground
     }
 
     /// 저장 파일의 모양이 바뀌면 올린다. 다른 값이면 깨진 파일과 같게 멈춘다.
@@ -159,7 +162,8 @@ actor UploadQueue {
     /// 같은 바이트의 다른 사진이나 다시 시도한 그 사진이 서버에 없는데도 건너뛴 것으로 끝난다.
     /// 사진 앱에 접근할 수 없거나 취소되면 그 자리에서 멈추고, 그 사진은 다음에 이어서 한다.
     /// 이미 도는 중이면 바로 돌아온다. 도는 쪽이 새로 넣은 사진과 다시 시도로 돌린 사진까지 올린다.
-    func run(known: KnownOriginals) async throws {
+    /// `inBackground`면 사진 앱에서 꺼내다 난 실패를 실패로 남기지 않고 멈춘다(`deferredToForeground`).
+    func run(known: KnownOriginals, inBackground: Bool = false) async throws {
         guard loaded != nil else { throw QueueError.notOpened }
         guard !isRunning else { return }
         isRunning = true
@@ -170,7 +174,7 @@ actor UploadQueue {
             try Task.checkCancellation()
             switch item.state {
             case .waiting:
-                try await prepare(item, reader: reader, known: known)
+                try await prepare(item, reader: reader, known: known, inBackground: inBackground)
             case let .prepared(prepared):
                 try await send(item, prepared, known: &known)
             default:
@@ -179,7 +183,7 @@ actor UploadQueue {
         }
     }
 
-    private func prepare(_ item: UploadItem, reader: LibraryReader, known: KnownOriginals) async throws {
+    private func prepare(_ item: UploadItem, reader: LibraryReader, known: KnownOriginals, inBackground: Bool) async throws {
         let read: ReadAsset
         // `LibraryReader`는 읽은 사진을 `known`에 더한다. 서버에 기록되기 전이라 사본에 더하게 하고 버린다.
         var readerKnown = known
@@ -205,6 +209,7 @@ actor UploadQueue {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            if inBackground { throw QueueError.deferredToForeground }
             return try update(item.id, to: .failed(.libraryUnreadable, prepared: nil))
         }
 
@@ -224,7 +229,9 @@ actor UploadQueue {
             switch error {
             case is CancellationError: throw error
             case ThumbnailError.undecodable: try update(item.id, to: .notUploadable(.undecodable))
-            default: try update(item.id, to: .failed(.thumbnailNotWritten, prepared: nil))
+            default:
+                if inBackground { throw QueueError.deferredToForeground }
+                try update(item.id, to: .failed(.thumbnailNotWritten, prepared: nil))
             }
         }
     }

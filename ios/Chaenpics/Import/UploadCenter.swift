@@ -1,0 +1,91 @@
+import UIKit
+
+/// 앱에 하나뿐인 업로드 큐를 돌린다. 앱이 켜질 때, 다시 앞으로 올 때, 백그라운드 세션이 앱을 깨울 때 남은 사진을 이어 올린다.
+///
+/// 큐는 같은 폴더(`queue.json`)를 쓰는 actor라 둘이면 서로 덮어쓴다. 가져오기 화면도 여기의 `queue`를 쓴다.
+///
+/// ```
+/// 앱이 켜짐 ─resume→ run ─PUT은 백그라운드 세션→ 앱이 뒤로 감 → 30초쯤 뒤 run 취소(사진은 꺼낸 단계로 남음)
+///                                              │
+///      iOS가 PUT을 끝내고 앱을 깨움(꺼졌으면 다시 띄움) ─resume→ run: 남은 파일만 받아 올리고 POST /photos
+/// ```
+@MainActor
+final class UploadCenter {
+    /// 서버를 쓰는 빌드에만 있다. 목데이터 빌드에는 올릴 곳이 없다.
+    private(set) static var shared: UploadCenter?
+
+    let queue: UploadQueue
+    private let uploads: BackgroundUploads
+    private var running: Task<Void, Never>?
+    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    private var activeObserver: (any NSObjectProtocol)?
+    /// 와이파이 설정을 바꾸는 동안. 옛 설정으로 PUT을 새로 보내지 않게 `resume`을 막는다.
+    private var isSwitching = false
+
+    init(queue: UploadQueue, uploads: BackgroundUploads) {
+        self.queue = queue
+        self.uploads = uploads
+    }
+
+    /// 앱이 켜질 때 한 번 부른다. 백그라운드 세션이 앱을 다시 띄웠을 때도 여기로 온다.
+    /// 세션은 여기서 만들어 iOS가 넘길 결과를 받게 하고, 올리기는 앱 델리게이트가 앱을 다 띄운 뒤 `resume`으로 시작한다.
+    static func start(client: APIClient) {
+        guard shared == nil, let directory = try? UploadQueue.standardDirectory() else { return }
+        let uploads = BackgroundUploads.shared
+        let center = UploadCenter(
+            queue: UploadQueue(
+                directory: directory, library: PhotoKitLibrary(), server: HTTPUploadServer(client: client, uploads: uploads)
+            ),
+            uploads: uploads
+        )
+        shared = center
+        center.activeObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { UploadCenter.shared?.resume() }
+        }
+    }
+
+    /// 남은 사진을 이어 올린다. 이미 도는 중이면 그대로 둔다.
+    /// `known`이 비어 있어도 서버가 같은 해시를 `exists`로 알려 겹쳐 올리지 않는다. 사진 앱에서 한 번 더 꺼낼 뿐이다.
+    func resume(known: KnownOriginals = KnownOriginals()) {
+        guard running == nil, !isSwitching else { return }
+        let inBackground = UIApplication.shared.applicationState != .active
+        // 앱이 뒤로 가도 iOS가 잠시 더 돌게 해 준다. 그 시간이 끝나면 큐를 취소해, 하던 사진을 꺼낸 단계로 남긴다.
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "upload-queue") { [weak self] in
+            MainActor.assumeIsolated { self?.running?.cancel() }
+        }
+        let queue = queue
+        running = Task { [weak self] in
+            do {
+                try await queue.open()
+                try await queue.run(known: known, inBackground: inBackground)
+            } catch {
+                // 취소, 사진 앱 권한 없음, 백그라운드라 미룬 사진, 깨진 저장 파일. 사진의 단계는 큐가 이미 남겼다.
+            }
+            self?.finish()
+        }
+    }
+
+    /// 와이파이 설정이 바뀌었다. 가는 PUT을 멈추고 새 설정으로 다시 보낸다.
+    func wifiOnlyChanged() {
+        isSwitching = true
+        Task {
+            while let current = running {
+                current.cancel()
+                await current.value
+            }
+            await uploads.cancelAll()
+            isSwitching = false
+            resume()
+        }
+    }
+
+    private func finish() {
+        running = nil
+        if backgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
+        }
+    }
+}
