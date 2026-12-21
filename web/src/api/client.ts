@@ -52,8 +52,18 @@ export type ClientOptions = {
 };
 
 export function createClient({ fetch: send = globalThis.fetch.bind(globalThis), headers = () => ({}) }: ClientOptions = {}) {
-  async function getJson<T>(path: string): Promise<T> {
-    const response = await send(`${API_BASE}${path}`, { headers: { accept: "application/json", ...headers() } });
+  const getJson = <T>(path: string) => request<T>(path, { headers: { accept: "application/json", ...headers() } });
+
+  /** 쓰는 요청. 본문은 JSON만 보낸다(api/README.md). */
+  const postJson = <T>(path: string, body: unknown) =>
+    request<T>(path, {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json", ...headers() },
+      body: JSON.stringify(body),
+    });
+
+  async function request<T>(path: string, init: RequestInit): Promise<T> {
+    const response = await send(`${API_BASE}${path}`, init);
     const body: unknown = await response.json().catch(() => undefined);
     if (response.ok && body !== undefined) return body as T;
     const error = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
@@ -111,7 +121,7 @@ export function createClient({ fetch: send = globalThis.fetch.bind(globalThis), 
     return lists;
   }
 
-  return { getJson, readList, readSnapshot };
+  return { getJson, postJson, readList, readSnapshot };
 }
 
 export type Client = ReturnType<typeof createClient>;

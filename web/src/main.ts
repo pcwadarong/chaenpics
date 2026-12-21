@@ -6,6 +6,7 @@ import { createFileLoader, type FileLoader } from "./files/fileLoader.ts";
 import { buildLibrary } from "./library/library.ts";
 import { mountApp } from "./ui/app.ts";
 import { button, h } from "./ui/dom.ts";
+import { mountUploader } from "./upload/uploadPanel.ts";
 
 const app = document.querySelector<HTMLElement>("#app");
 if (app === null) throw new Error("index.html에 #app이 없어요");
@@ -14,7 +15,10 @@ if (app === null) throw new Error("index.html에 #app이 없어요");
 if (import.meta.env.DEV) {
   const { devSession } = await import("./auth/devLogin.ts");
   document.body.append(h("p", { class: "dev-badge", text: devSession.label }));
-  load(createClient({ headers: devSession.headers }), createFileLoader({ headers: devSession.headers }));
+  const client = createClient({ headers: devSession.headers });
+  const files = createFileLoader({ headers: devSession.headers });
+  load(client, files);
+  mountUploader(document.body, client, () => load(client, files));
 } else {
   app.replaceChildren(h("p", { class: "status", text: "로그인을 아직 만들지 않아서 볼 수 없어요." }));
 }
