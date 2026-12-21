@@ -210,7 +210,7 @@ final class FolderUITests: AppUITestCase {
     }
 
     /// 사진이 없는 빈칸을 쓸어도 스크롤되고, 돌아온 첫 줄을 끌어 고르거나 뺄 수 있어야 한다.
-    /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 삭제하거나, 새 폴더로 옮기거나, 날짜를 바꿨을 때, 고른 사진만 바뀌고 한 번에 되돌릴 수 있어야 한다.
+    /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 내보내거나, 삭제하거나, 새 폴더로 옮기거나, 날짜를 바꿨을 때, 고른 사진만 바뀌고 한 번에 되돌릴 수 있어야 한다.
     /// 다시 버린 사진은 휴지통에서 복구할 수 있어야 한다
     func testSelectTrashAndUndo() {
         app.launch()
@@ -256,6 +256,20 @@ final class FolderUITests: AppUITestCase {
         XCTAssertEqual(row.map(\.isSelected), [true, true, true])
         let picked = cells.filter(\.isSelected).count
         capture("selecting")
+
+        // 공유 시트를 열었다 닫으면 다시 공유할 수 있고, 내보내기를 닫아도 고른 사진은 그대로다.
+        open("고른 사진 내보내기")
+        open("ZIP 만들어 저장")
+        let share = app.otherElements["ActivityListView"]
+        XCTAssertTrue(share.appears(within: 20))
+        capture("export-share")
+        app.otherElements["PopoverDismissRegion"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["설정 다시 고르기"].appears(within: 5))
+        XCTAssertTrue(share.disappears(within: 5))
+        open("설정 다시 고르기")
+        capture("export")
+        open("닫기")
+        XCTAssertTrue(app.buttons["ZIP 만들어 저장"].disappears(within: 5))
 
         open("고른 사진 삭제")
         let count = picked + 4

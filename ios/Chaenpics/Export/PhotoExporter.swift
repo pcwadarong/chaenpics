@@ -243,7 +243,7 @@ struct PhotoExporter: Sendable {
     }
 }
 
-private extension Error {
+extension Error {
     /// 원본을 열거나 읽지 못해서, 사본을 쓰기 전에 실패했다.
     var isUnsupportedFormat: Bool {
         if let error = self as? ExportCopyError, case .unsupported = error { return true }

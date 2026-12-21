@@ -2,7 +2,7 @@ import UIKit
 
 /// 화면이 사진 데이터를 읽고 바꾸는 유일한 통로. 목데이터인지 서버인지 화면은 모른다.
 /// 정렬은 화면마다 달라서 목록의 순서는 약속하지 않는다.
-protocol PhotoRepository: Sendable {
+protocol PhotoRepository: OriginalFiles {
     func folders() async throws -> [Folder]
     /// 새로 가져온 사진이 들어오는 폴더. 이름으로 찾으면 이름을 바꿨을 때 놓치므로 저장소가 알려 준다.
     func inboxFolderId() async throws -> Folder.ID
@@ -87,6 +87,13 @@ protocol PhotoRepository: Sendable {
     /// `editPhotos`, `trashPhotos`, `restorePhotos`, `editTags`, `editMemo`, `editLink`, `nameFaces`, `mergePerson`으로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
     /// `changedLater`를 던진다. `changedLater`, `photoPurging`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
+    /// 내보내기 직전의 사진. 그 사이에 휴지통에 들어갔거나 지워진 사진은 빠지고, 순서는 약속하지 않는다.
+    /// 원본 파일은 `copyOriginal(of:to:)`로 받고, 여기서 받은 해시와 맞춰 본다.
+    func photosToExport(_ photoIds: Set<Photo.ID>) async throws -> [Photo]
+    func exportPresets() async throws -> [ExportPreset]
+    /// 이름은 `Folder.normalizedName(_:)`으로 맞춰 저장하고 비교한다. 비었으면 `presetNameEmpty`를 던진다.
+    /// 같은 이름이 있으면 `replacing`이 참일 때만 바꾸고, 아니면 `presetNameTaken`을 던진다. 저장한 프리셋을 돌려준다.
+    func saveExportPreset(_ preset: ExportPreset, replacing: Bool) async throws -> ExportPreset
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
 }
 
@@ -130,6 +137,8 @@ enum PhotoRepositoryError: Error, Equatable {
     case tagNameEmpty
     case tagNameTooLong
     case tagNotFound([Tag.ID])
+    case presetNameEmpty
+    case presetNameTaken
     /// 이름을 붙이거나 숨기려는 얼굴이 없어졌거나 이미 이름이 붙었다.
     case facesChanged
     case photoNotFound(Photo.ID)

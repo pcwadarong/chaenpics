@@ -138,7 +138,7 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 | `dismissed_suggestions` | kind, target\_id, dismissed\_at | 없음 | 정리 화면에서 "다시 추천 안 함"을 누른 사진·영상·묶음. 인물 탭에서 숨긴 것도 여기에 남겨요. kind가 hidden\_person이면 target\_id는 사람이나 반려동물의 태그 id, hidden\_face면 이름 없는 얼굴의 id예요. 다시 보이게 하면 그 줄을 없애요. 정리 화면은 이 두 kind를 빼고 large\_video(큰 동영상), similar\_group(비슷한 사진), screenshot(스크린샷), blog\_waiting(블로그 대기) 네 가지만 읽어요. similar\_group이면 target\_id는 묶음 id, 나머지는 사진 id예요 |
 | `photo_changes` | change\_id, photo\_id, action, before\_json, after\_json, changed\_at, undone\_at | undone\_at | 사진을 바꾼 기록이에요. 작업 한 번이 change\_id 하나이고, 바뀐 사진마다 한 줄씩 남아서 한 번에 되돌려요. 여러 장을 되돌릴 때도 대상 개수를 보여주고 확인받아요. 지금 값이 그 변경을 한 직후와 다른 사진이 있으면 전부 되돌리지 않고 어떤 사진인지 알려줘요. 그사이에 바뀌었어도 지금 값이 같으면 되돌려요(태그를 붙이고, 떼고, 다시 붙인 뒤 첫 붙이기를 되돌리면 태그가 떨어져요). action: edit, trash, restore. before\_json과 after\_json에는 바뀐 컬럼만 담아요. 사진의 메모, 링크, 태그를 바꾼 것도 edit으로 남기고, 테이블 이름 아래에 행의 id마다 값을 담아요(`{"photo_tags":{"tag-sea":{}}}`). 없는 행은 null이에요. 하루 메모는 photo\_id에 사진 id 대신 `day:2026-10-02`처럼 적어요. 지운 하루 메모는 30일이 지나면 그 메모의 모든 줄에서 글(body)만 없애고, 그 뒤에는 되돌릴 수 없어요. 지금 있는 메모의 줄은 그대로 둬요. 사진을 완전히 지우면 그 사진의 줄에서 메모 글(body)만 없애고, 줄과 나머지 값은 남겨요. undone\_at은 되돌린 시각이에요. 앱이 change\_id를 정해서 보낸 요청은 한 줄을 더 남겨요. change\_id는 `request:`를 붙인 값, photo\_id는 빈 글자, action은 request이고, after\_json에 요청 내용의 해시와 첫 사진의 id를 담아요. 응답을 못 받은 앱이 같은 요청을 다시 보내도 또 바꾸지 않으려고 남겨요. 해시에는 메모 글을 넣지 않아요 |
 | `purge_log` | photo\_id, run\_id, r2\_key, bytes, deleted\_at, requested\_at, purged\_at | requested\_at | 완전히 지운 사진마다 한 줄이에요. 사진이 없어진 뒤에도 남아요. deleted\_at은 휴지통에 넣은 시각, purged\_at은 다 지운 시각이에요 |
-| `export_presets` | name, quality, max\_edge, packaging, write\_dates, strip\_gps | #7에서 정해요 | 자주 쓰는 내보내기 설정 저장 |
+| `export_presets` | name, quality, max\_edge, packaging, keep\_folders, write\_dates, strip\_gps, naming | max\_edge, keep\_folders | 자주 쓰는 내보내기 설정 저장. 같은 이름은 하나만 있어서 name으로 구별하고, 폴더 이름처럼 앞뒤 공백과 NFC를 맞춰요. quality: original, compressed. max\_edge는 긴 변의 픽셀 수이고 원본이면 비어 있어요. packaging: each, zip. keep\_folders는 ZIP의 폴더 구조를 유지할지이고 각각 저장이면 비어 있어요. write\_dates와 strip\_gps는 true/false. naming: taken\_at(찍은 날짜와 시각), original(원래 파일 이름). 지금은 앱의 목 저장소에만 있고 서버 테이블은 아직 없어요 |
 
 ## 기능 명세
 
@@ -319,6 +319,12 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 - **예상 용량**은 원본을 바꾸지 않고 각각 저장할 때만 정확하고, 나머지는 "약"을 붙이는 추정이에요.
 - 몇 장이 실패해도 나머지는 내보내고, 빠진 사진마다 이유를 알려요. 취소하거나 저장 공간이 모자라면 만들던 파일을 모두 지워요.
 - 사본을 만들면 설정과 상관없이 다시 열어 봐요. iOS가 공간이 모자라 빈 파일을 만들고도 성공했다고 할 때가 있어요.
+- **공유하기 전에 멈춰요.** 빠진 사진이 있거나 고른 대로 되지 않은 사진(줄이지 못한 동영상, 쓰지 못한 날짜, 첫 장만 들어간 파일, 빠진 HDR 밝기, 영상이 없는 라이브 포토)이 있으면 공유 시트를 바로 열지 않고 파일 이름과 이유를 보여줘요. 알릴 것이 없을 때만 이어서 공유 시트를 열어요.
+- **만든 파일이 있으면 설정을 바꿀 수 없어요.** 파일을 지워야 설정으로 돌아가요. 위치를 빼기 전에 만든 파일이 새 설정으로 만든 것처럼 나가지 않게 해요.
+- **임시 파일**은 공유를 마치거나, 취소하거나, 시트를 닫으면 지워요. 공유 시트만 닫으면 다시 공유할 수 있게 남겨요. 공유하는 중에는 지우지 않고, 앱이 꺼져서 남은 파일은 다음에 앱을 켤 때 지워요.
+- **공유 시트에서 "복사"는 빼요.** 복사한 사진은 붙여넣을 때 파일을 읽는데, 그때는 임시 파일을 이미 지운 뒤라 아무것도 붙지 않을 수 있어요.
+- **내보내기 직전에 사진을 다시 읽어요.** 그 사이에 휴지통으로 간 사진은 빼고 알려요.
+- **프리셋**은 이름을 붙여 저장해요. 같은 이름이 있으면 지금 설정으로 바꿀지 물어봐요. 지우는 기능은 아직 없어요.
 - 라이브 포토는 지금 사진 파일만 저장돼 있어서 사진만 내보내고, 짧은 영상은 없다고 알려요.
 
 ## 디자인 방향

@@ -10,6 +10,8 @@ struct SelectionBar: View {
     let changeTags: ([Photo]) -> Void
     let changeDates: ([Photo]) -> Void
 
+    @Environment(\.exportPhotos) private var exportPhotos
+
     private static let spacing: CGFloat = 6
     private static let dateButtonHeight: CGFloat = 32
 
@@ -40,9 +42,9 @@ struct SelectionBar: View {
                     .disabled(isEmpty || isDisabled)
                 button("★", spokenTitle: "고른 사진 즐겨찾기", font: Theme.Fonts.body) { start(.favorites(of: selected.photos)) }
                     .disabled(isEmpty || isDisabled)
-                // #7에서 연결한다.
-                button("내보내기") {}
-                    .disabled(true)
+                // 고르기를 끝내지 않는다. 블로그에 올리려고 내보낸 사진은 이어서 옮기거나 지울 때가 많다.
+                button("내보내기", spokenTitle: "고른 사진 내보내기") { exportPhotos(selected.photos) }
+                    .disabled(isEmpty || isDisabled)
                 button("삭제", spokenTitle: "고른 사진 삭제", prominence: .onInk(Theme.Colors.redOnInk)) {
                     start(BatchTarget(action: .trash, photos: selected.photos))
                 }

@@ -14,6 +14,8 @@ actor MockPhotoRepository: PhotoRepository {
         var largeThumbnailDelay = Duration.zero
         /// 서버가 완전히 지우는 중이라고 답할 사진.
         var purgingPhotoIds: Set<Photo.ID> = []
+        /// 원본을 받지 못하는 사진.
+        var missingOriginalIds: Set<Photo.ID> = []
     }
 
     /// 사진 한 장에서 바꾼 값. 사진의 값, 태그, 메모, 링크를 같은 기록에 남겨 같은 방법으로 되돌린다.
@@ -77,6 +79,8 @@ actor MockPhotoRepository: PhotoRepository {
     /// "지금 비우기"를 눌렀는데 아직 남아 있는 사진.
     private var purgeStates: [Photo.ID: PurgeState] = [:]
     private var dismissedCleanupAt: [DismissedCleanupItem.ID: Date] = [:]
+    private var presets: [ExportPreset] = []
+    private let originals = MockOriginals()
     private let now: @Sendable () -> Date
     /// 사진을 비워도 남은 사진의 색이 바뀌지 않게 처음 순서로 정해 둔다.
     private let colorIndexes: [Photo.ID: Int]
@@ -731,6 +735,40 @@ actor MockPhotoRepository: PhotoRepository {
         }
     }
 
+    func photosToExport(_ photoIds: Set<Photo.ID>) async throws -> [Photo] {
+        try await Task.sleep(for: trouble.delay)
+        var photos: [Photo] = []
+        for photo in library.photos where photoIds.contains(photo.id) && photo.deletedAt == nil {
+            photos.append(photo.matching(try await originals.data(of: photo, color: color(of: photo.id))))
+        }
+        return photos
+    }
+
+    func copyOriginal(of photo: Photo, to url: URL) async throws {
+        if trouble.missingOriginalIds.contains(photo.id) { throw URLError(.notConnectedToInternet) }
+        try await originals.data(of: photo, color: color(of: photo.id)).write(to: url)
+    }
+
+    func exportPresets() async throws -> [ExportPreset] {
+        try await Task.sleep(for: trouble.delay)
+        return presets
+    }
+
+    func saveExportPreset(_ preset: ExportPreset, replacing: Bool) async throws -> ExportPreset {
+        try await waitForEdit()
+        let saved = ExportPreset(name: Folder.normalizedName(preset.name), settings: preset.settings)
+        if saved.name.isEmpty { throw PhotoRepositoryError.presetNameEmpty }
+        if let index = presets.firstIndex(where: { $0.name == saved.name }) {
+            guard replacing else { throw PhotoRepositoryError.presetNameTaken }
+            presets[index] = saved
+        } else {
+            presets.append(saved)
+        }
+        return saved
+    }
+
+    private func color(of photoId: Photo.ID) -> UIColor { Self.palette[(colorIndexes[photoId] ?? 0) % Self.palette.count] }
+
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage {
         if size == .large, trouble.failedLargeThumbnailCount > 0 {
             trouble.failedLargeThumbnailCount -= 1
@@ -744,11 +782,12 @@ actor MockPhotoRepository: PhotoRepository {
             height: (Double(photo.height) * scale).rounded()
         )
 
+        let color = color(of: photoId)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: pixelSize, format: format).image { context in
-            Self.palette[(colorIndexes[photoId] ?? 0) % Self.palette.count].setFill()
+            color.setFill()
             context.fill(CGRect(origin: .zero, size: pixelSize))
         }
     }

@@ -47,6 +47,7 @@ struct RootView: View {
             if !isSelectingPhotos { AppTabBar(selection: $selection) }
         }
         .environment(\.isSelectingPhotos, $isSelectingPhotos)
+        .exportsPhotos(from: repository)
         .background(Theme.Colors.paper)
         // 키보드가 올라올 때 탭 막대가 그 위로 따라 올라오지 않게 한다.
         .ignoresSafeArea(.keyboard)

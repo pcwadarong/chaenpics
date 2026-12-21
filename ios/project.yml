@@ -25,6 +25,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # 종이 바탕 하나로만 디자인했다. 빼면 다크 모드에서 상태 막대 글자가 바탕에 묻힌다.
         UIUserInterfaceStyle: Light
+        # 공유 시트의 "이미지 저장"에 필요하다. 빼면 누르는 순간 앱이 꺼진다.
+        NSPhotoLibraryAddUsageDescription: 내보낸 사진을 사진 앱에 저장할 때 써요
         UIAppFonts: [Neujot-Bold.ttf, Orbit-Regular.ttf]
     settings:
       base:

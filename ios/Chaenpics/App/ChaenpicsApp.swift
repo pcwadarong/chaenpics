@@ -5,6 +5,7 @@ struct ChaenpicsApp: App {
     private let repository: any PhotoRepository
 
     init() {
+        ExportWorkspace.removeLeftovers()
         do {
             repository = MockPhotoRepository(library: try .load(), trouble: Self.trouble)
         } catch {
@@ -18,6 +19,7 @@ struct ChaenpicsApp: App {
         let environment = ProcessInfo.processInfo.environment
         let count = { (name: String) in Int(environment[name] ?? "") ?? 0 }
         let seconds = { (name: String) in Duration.seconds(Double(environment[name] ?? "") ?? 0) }
+        let ids = { (name: String) in Set((environment[name] ?? "").split(separator: ",").map(String.init)) }
         return MockPhotoRepository.Trouble(
             delay: seconds("MOCK_DELAY"),
             readsBeforeFailure: count("MOCK_READS_BEFORE_FAILURE"),
@@ -25,7 +27,8 @@ struct ChaenpicsApp: App {
             failedEditCount: count("MOCK_FAILED_EDITS"),
             failedLargeThumbnailCount: count("MOCK_FAILED_LARGE_THUMBNAILS"),
             largeThumbnailDelay: seconds("MOCK_LARGE_THUMBNAIL_DELAY"),
-            purgingPhotoIds: Set((environment["MOCK_PURGING_PHOTOS"] ?? "").split(separator: ",").map(String.init))
+            purgingPhotoIds: ids("MOCK_PURGING_PHOTOS"),
+            missingOriginalIds: ids("MOCK_MISSING_ORIGINALS")
         )
     }
 

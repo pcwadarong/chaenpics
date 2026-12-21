@@ -33,15 +33,20 @@ struct BatchBar: View {
                 }
             }
         }
-        .padding(.horizontal, Theme.Spacing.screenMargin)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.Colors.paper, ignoresSafeAreaEdges: .bottom)
-        .overlay(alignment: .top) { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
+        .sheetBarStyle()
     }
 }
 
 extension View {
+    /// 시트 맨 아래에 붙여 두는 막대의 여백과 위 테두리.
+    func sheetBarStyle() -> some View {
+        padding(.horizontal, Theme.Spacing.screenMargin)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.Colors.paper, ignoresSafeAreaEdges: .bottom)
+            .overlay(alignment: .top) { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
+    }
+
     /// 값을 고르는 시트에 단다. 고른 값이 있을 때만 막대가 나온다.
     func batchBar(_ picker: BatchPicker, saved: @escaping () -> Void) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {
