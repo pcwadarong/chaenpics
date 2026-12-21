@@ -1,0 +1,62 @@
+import Foundation
+
+/// 서버의 오류 본문. `{"error": "photo_not_found", "photo_ids": [...]}`처럼 `error`로 구분하고
+/// 코드마다 함께 오는 값이 다르다(api/README "라우트", "응답을 못 받았을 때", "휴지통 비우기").
+struct ServerError: Decodable, Equatable {
+    let error: String
+    var photoIds: [String]?
+    var tagIds: [String]?
+    var folderIds: [String]?
+    var targetCount: Int?
+    var tag: Tag?
+    var memoId: String?
+    var linkId: String?
+    var changeId: String?
+
+    init(error: String) { self.error = error }
+
+    /// 2xx가 아닌 답을 화면이 아는 오류로 옮긴다. 표에 없으면 `APIError.server`로 상태와 코드만 넘긴다.
+    static func decode(status: Int, data: Data) -> any Error {
+        guard let body = try? APIClient.decoder.decode(ServerError.self, from: data) else {
+            return APIError.invalidResponse(status: status)
+        }
+        return body.repositoryError ?? APIError.server(status: status, code: body.error)
+    }
+
+    /// 화면이 이미 다루는 오류로 옮긴다. 함께 와야 할 값이 빠졌으면 nil이다.
+    /// 여기 없는 코드(`folder_name_too_long`, `memo_erased`, `list_changed`, `local_only` 등)는
+    /// 화면에 받을 자리가 아직 없어서 `APIError.server`로 남긴다. 그 화면을 서버에 붙일 때 더한다.
+    var repositoryError: PhotoRepositoryError? {
+        switch error {
+        case "folder_not_found": folderIds?.first.map { .folderNotFound($0) }
+        case "folder_name_taken": .folderNameTaken
+        case "folder_name_empty": .folderNameEmpty
+        case "tag_name_taken": tag.map { .tagNameTaken($0) }
+        case "tag_name_empty": .tagNameEmpty
+        case "tag_name_too_long": .tagNameTooLong
+        case "tag_not_found": tagIds.map { .tagNotFound($0) }
+        case "faces_changed": .facesChanged
+        // 여러 장이 없어도 화면 오류는 첫 장만 담는다. 받는 쪽은 이 id로 어느 사진이 없는지 고르지 말고 목록을 다시 읽는다.
+        // 여러 장을 보내는 쓰기(#14의 쓰기 조각)에서 장마다 알아야 하면 그때 [Photo.ID]로 넓힌다.
+        case "photo_not_found": photoIds?.first.map { .photoNotFound($0) }
+        case "memo_not_found": memoId.map { .memoNotFound($0) }
+        case "memo_empty": .memoEmpty
+        case "memo_too_long": .memoTooLong
+        case "link_not_found": linkId.map { .linkNotFound($0) }
+        case "link_url_invalid": .linkURLInvalid
+        case "change_id_reused": .changeIdReused
+        case "invalid_body": .invalidRequest
+        case "confirmation_required": targetCount.map { .confirmationRequired(targetCount: $0) }
+        case "change_not_found": changeId.map { .changeNotFound($0) }
+        case "already_undone": .alreadyUndone
+        // 하루 메모면 사진 id 없이 빈 배열과 `day`가 온다.
+        case "changed_later": photoIds.map { .changedLater($0) }
+        case "photo_purging": photoIds.map { .photoPurging($0) }
+        case "not_in_trash": photoIds.map { .notInTrash($0) }
+        case "trashed_again": photoIds.map { .trashedAgain($0) }
+        case "kept_photo_trashed": photoIds.map { .keptPhotoTrashed($0) }
+        case "not_in_group": photoIds.map { .notInGroup($0) }
+        default: nil
+        }
+    }
+}

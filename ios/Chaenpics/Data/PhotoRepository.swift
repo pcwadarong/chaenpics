@@ -173,4 +173,8 @@ enum PhotoRepositoryError: Error, Equatable {
     case notInTrash([Photo.ID])
     /// 비우려는 사진을 그 사이에 꺼냈다가 다시 버렸다.
     case trashedAgain([Photo.ID])
+    /// 비슷한 사진 묶음을 정리할 때 남기려던 사진이 이미 휴지통에 있다. 아무것도 버리지 않았다. 남길 사진을 다시 고른다.
+    case keptPhotoTrashed([Photo.ID])
+    /// 남길 사진과 같은 묶음에 없는 사진이 섞였다. 아무것도 버리지 않았다. 묶음을 다시 읽는다.
+    case notInGroup([Photo.ID])
 }
