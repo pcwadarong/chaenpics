@@ -11,6 +11,8 @@ struct Job: Decodable {
     /// 0xRRGGBB
     let color: Int
     let durationMs: Int?
+    /// 파일 안에 적어 두는 이름. 사진과 역할마다 달라서 같은 색과 크기여도 파일의 바이트가 겹치지 않는다.
+    let tag: String
 }
 
 struct Failure: Error, CustomStringConvertible {
@@ -27,6 +29,11 @@ let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 let opaque = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 
 func writeImage(_ job: Job, type: String) throws {
+    // PNG는 TIFF 설명을 적는 자리가 달라서 따로 둔다.
+    let properties: [CFString: Any] =
+        type == "public.png"
+        ? [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGDescription: job.tag]]
+        : [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFImageDescription: job.tag]]
     guard
         let context = CGContext(
             data: nil, width: job.width, height: job.height, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
@@ -34,7 +41,7 @@ func writeImage(_ job: Job, type: String) throws {
         let destination = CGImageDestinationCreateWithURL(URL(filePath: job.path) as CFURL, type as CFString, 1, nil)
     else { throw Failure(description: "\(job.path)를 만들 수 없다") }
     fill(context, job)
-    CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+    CGImageDestinationAddImage(destination, context.makeImage()!, properties as CFDictionary)
     guard CGImageDestinationFinalize(destination) else { throw Failure(description: "\(job.path)를 쓰지 못했다") }
 }
 
@@ -48,6 +55,10 @@ func writeVideo(_ job: Job, type: AVFileType) async throws {
         ])
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
     writer.add(input)
+    let title = AVMutableMetadataItem()
+    title.identifier = .commonIdentifierTitle
+    title.value = job.tag as NSString
+    writer.metadata = [title]
     guard writer.startWriting() else { throw writer.error! }
     writer.startSession(atSourceTime: .zero)
 

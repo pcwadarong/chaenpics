@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,13 +7,25 @@ import type { SeedableBucket } from "../src/env.ts";
 import { library } from "./library.ts";
 
 type MockPhoto = {
+  id: string;
   r2_key: string;
-  thumb_sm_key: string;
-  thumb_lg_key: string;
   mime: string;
+  kind: string;
   width: number;
   height: number;
   duration_ms: number | null;
+};
+
+/** 만든 사진 한 장의 DB 값. 이 값을 DB에 넣어야 서버가 알려주는 해시와 크기가 R2의 파일과 같다. */
+export type PhotoPatch = Record<"sha256" | "bytes" | "r2_key" | "thumb_sm_key" | "thumb_lg_key", string | number> & {
+  live_video_key?: string;
+};
+
+export type MockImages = {
+  /** 사진 id마다 DB에 넣을 값 */
+  patches: Map<string, PhotoPatch>;
+  /** 로컬 R2에 넣은 파일 수. 이미 있는 키는 덮어쓰지 않는다. */
+  upload: (bucket: SeedableBucket) => Promise<number>;
 };
 
 /** iOS의 `MockPhotoRepository.palette`와 같은 순서라서, 같은 사진은 앱의 목데이터와 같은 색이다. */
@@ -24,53 +37,101 @@ const PALETTE = [
 const THUMB_SM_EDGE = 512;
 const THUMB_LG_EDGE = 1600;
 
-/** 목데이터 사진마다 원본과 썸네일 두 장. 크기, 비율, 형식, 동영상 길이는 목데이터의 값이다. */
-function mockFiles() {
-  return (library.photos as MockPhoto[]).flatMap((photo, index) => {
-    const color = PALETTE[index % PALETTE.length]!;
-    const thumb = (key: string, edge: number) => {
+/** 라이브 포토의 목 영상. 길이는 실제 라이브 포토쯤이고 크기는 작게 둔다. */
+const LIVE_VIDEO_WIDTH = 160;
+const LIVE_VIDEO_DURATION_MS = 1500;
+
+type Role = "original" | "thumb_sm" | "thumb_lg" | "live_video";
+
+type Job = { photoId: string; role: Role; mime: string; width: number; height: number; color: number; durationMs: number | null; tag: string };
+
+/** 사진마다 원본, 썸네일 두 장, 라이브 포토면 영상. 크기, 비율, 형식, 동영상 길이는 목데이터의 값이다. */
+function jobsFor(photos: MockPhoto[]): Job[] {
+  return photos.flatMap((photo) => {
+    const color = PALETTE[library.photos!.findIndex(({ id }) => id === photo.id) % PALETTE.length]!;
+    const job = (role: Role, mime: string, width: number, height: number, durationMs: number | null): Job => ({
+      photoId: photo.id, role, mime, width, height, color, durationMs,
+      // 같은 색과 크기여도 파일마다 바이트가 달라야 해시가 겹치지 않는다(photos.sha256과 r2_key는 UNIQUE).
+      tag: `chaenpics mock ${photo.id} ${role}`,
+    });
+    const thumb = (role: Role, edge: number) => {
       const scale = edge / Math.max(photo.width, photo.height);
-      const size = { width: Math.round(photo.width * scale), height: Math.round(photo.height * scale) };
-      return { key, mime: "image/jpeg", ...size, color, durationMs: null };
+      return job(role, "image/jpeg", Math.round(photo.width * scale), Math.round(photo.height * scale), null);
     };
-    const { r2_key: key, mime, width, height, duration_ms: durationMs } = photo;
+    const live = photo.kind === "live"
+      ? [job("live_video", "video/quicktime", LIVE_VIDEO_WIDTH, 2 * Math.round((LIVE_VIDEO_WIDTH * photo.height) / photo.width / 2), LIVE_VIDEO_DURATION_MS)]
+      : [];
     return [
-      { key, mime, width, height, color, durationMs },
-      thumb(photo.thumb_sm_key, THUMB_SM_EDGE),
-      thumb(photo.thumb_lg_key, THUMB_LG_EDGE),
+      job("original", photo.mime, photo.width, photo.height, photo.duration_ms),
+      thumb("thumb_sm", THUMB_SM_EDGE),
+      thumb("thumb_lg", THUMB_LG_EDGE),
+      ...live,
     ];
   });
 }
 
-/** 아직 없는 파일만 만들어 넣고, 넣은 수를 준다. */
-export async function seedImages(bucket: SeedableBucket): Promise<number> {
-  const existing = new Set<string>();
-  let cursor: string | undefined;
-  do {
-    const listed = await bucket.list({ cursor });
-    for (const { key } of listed.objects) existing.add(key);
-    cursor = listed.truncated ? listed.cursor : undefined;
-  } while (cursor !== undefined);
+const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
-  const missing = mockFiles().filter(({ key }) => !existing.has(key));
-  if (missing.length === 0) return 0;
+/**
+ * DB에 아직 없는 목데이터 사진의 파일을 만든다. 만든 바이트의 해시로 DB의 `sha256`, `bytes`와 R2 키를 정한다.
+ * 목데이터의 해시는 지어낸 값이라 파일과 맞지 않고, 인코더가 만드는 바이트는 실행마다 다르다(파일에 만든 시각이 든다).
+ * 그래서 파일마다 정해 둔 값으로 만들 수 없고, 만든 뒤에 값을 정한다. 이미 있는 사진은 건드리지 않는다.
+ */
+export async function makeMockImages(db: D1Database): Promise<MockImages> {
+  const { results } = await db.prepare("SELECT id FROM photos").all<{ id: string }>();
+  const known = new Set(results.map(({ id }) => id));
+  const photos = (library.photos as MockPhoto[]).filter(({ id }) => !known.has(id));
+  const patches = new Map<string, PhotoPatch>();
+  const files: { key: string; bytes: Buffer }[] = [];
+  if (photos.length === 0) return { patches, upload: async () => 0 };
 
   const directory = mkdtempSync(join(tmpdir(), "chaenpics-seed-"));
   try {
-    const files = missing.map((file, index) => ({ ...file, path: join(directory, `${index}.${file.key.split(".").at(-1)}`) }));
+    const jobs = jobsFor(photos).map((job, index) => ({ ...job, path: join(directory, `${index}.${job.mime === "image/jpeg" ? "jpg" : job.mime.split("/")[1]}`) }));
     const { status, error } = spawnSync("swift", [join(import.meta.dirname, "images.swift")], {
-      input: JSON.stringify(files),
+      input: JSON.stringify(jobs),
       stdio: ["pipe", "inherit", "inherit"],
     });
     if (status !== 0) {
       throw new Error("목데이터 이미지를 만들지 못했다. macOS와 Xcode의 swift 명령이 필요하다.", { cause: error });
     }
-    for (const { key, path } of files) {
-      // 위에서 본 뒤에 생긴 파일도 덮어쓰지 않는다(AGENTS.md 0-9).
-      await bucket.put(key, readFileSync(path), { onlyIf: { etagDoesNotMatch: "*" } });
+    const made = new Map(jobs.map((job) => [`${job.photoId} ${job.role}`, readFileSync(job.path)]));
+    for (const { id, r2_key } of photos) {
+      const original = made.get(`${id} original`)!;
+      const hash = sha256(original);
+      // 썸네일 키는 원본의 해시를 쓴다(src/storage.ts). 영상 키는 영상 자신의 해시다.
+      const patch: PhotoPatch = {
+        sha256: hash,
+        bytes: original.length,
+        r2_key: `originals/${hash}.${r2_key.split(".").at(-1)}`,
+        thumb_sm_key: `thumbs/sm/${hash}.jpg`,
+        thumb_lg_key: `thumbs/lg/${hash}.jpg`,
+      };
+      files.push(
+        { key: patch.r2_key as string, bytes: original },
+        { key: patch.thumb_sm_key as string, bytes: made.get(`${id} thumb_sm`)! },
+        { key: patch.thumb_lg_key as string, bytes: made.get(`${id} thumb_lg`)! },
+      );
+      const live = made.get(`${id} live_video`);
+      if (live !== undefined) {
+        patch.live_video_key = `live/${sha256(live)}.mov`;
+        files.push({ key: patch.live_video_key, bytes: live });
+      }
+      patches.set(id, patch);
     }
-    return files.length;
   } finally {
     rmSync(directory, { recursive: true });
   }
+
+  return {
+    patches,
+    upload: async (bucket) => {
+      let added = 0;
+      for (const { key, bytes } of files) {
+        // 같은 키가 이미 있으면 덮어쓰지 않고 null을 준다(AGENTS.md 0-9).
+        if ((await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" } })) !== null) added += 1;
+      }
+      return added;
+    },
+  };
 }

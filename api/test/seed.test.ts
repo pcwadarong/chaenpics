@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -90,42 +91,59 @@ describe("시드를 넣을 수 없는 DB", () => {
 });
 
 describe.runIf(process.platform === "darwin")("시드 이미지", () => {
-  it("빈 저장소에 넣었을 때, 사진마다 목데이터의 형식과 크기인 파일이 있고 이미 있던 파일은 그대로여야 한다", { timeout: 60_000 }, async () => {
+  it("빈 저장소에 넣었을 때, DB의 해시와 크기가 R2의 파일과 같고 형식과 크기가 목데이터를 따라야 하며 다시 넣어도 그대로여야 한다", { timeout: 60_000 }, async () => {
     const stateless = ["d1", "migrations", "apply", "DB", "--local", "--persist-to", directory];
     expect(run("npx", ["wrangler", ...stateless]).status).toBe(0);
     const open = () =>
-      getPlatformProxy<{ BUCKET: R2Bucket }>({ persist: { path: join(directory, "v3") }, remoteBindings: false });
+      getPlatformProxy<{ DB: D1Database; BUCKET: R2Bucket }>({ persist: { path: join(directory, "v3") }, remoteBindings: false });
     const photos = library.photos as Json[];
-    const before = await open();
-    await before.env.BUCKET.put(photos[0]!.r2_key, "먼저 있던 파일");
-    await before.dispose();
 
-    expect(seed(`--persist-to=${directory}`)).toMatchObject({ status: 0, output: expect.stringContaining("179개") });
+    // 사진마다 원본, 썸네일 두 장이고, 라이브 포토는 영상이 하나 더 있다.
+    const files = photos.length * 3 + photos.filter(({ kind }) => kind === "live").length;
+    expect(seed(`--persist-to=${directory}`)).toMatchObject({ status: 0, output: expect.stringContaining(`${files}개`) });
     expect(seed(`--persist-to=${directory}`)).toMatchObject({ status: 0, output: expect.stringContaining(" 0개") });
 
     const { env, dispose } = await open();
+    const rows = (await env.DB.prepare("SELECT * FROM photos").all<Json>()).results;
+    const sha256 = (bytes: ArrayBuffer) => createHash("sha256").update(Buffer.from(bytes)).digest("hex");
     const file = join(directory, "image");
-    const save = async (key: string) => writeFileSync(file, await (await env.BUCKET.get(key))!.bytes());
-    const size = async (key: string) => {
-      await save(key);
+    const read = async (key: string) => (await env.BUCKET.get(key))!.arrayBuffer();
+    const info = async (key: string) => {
+      writeFileSync(file, Buffer.from(await read(key)));
       const { output } = run("sips", ["-g", "format", "-g", "pixelWidth", "-g", "pixelHeight", file]);
       return [...output.matchAll(/(?:format|pixelWidth|pixelHeight): (\w+)/g)].map(([, value]) => value);
     };
-    expect(await (await env.BUCKET.get(photos[0]!.r2_key))!.text()).toBe("먼저 있던 파일");
+    expect(rows).toHaveLength(photos.length);
+
+    // 앱의 내보내기가 받은 원본의 해시를 DB의 `sha256`과 비교한다. 모든 사진이 같아야 한다.
+    for (const { id, sha256: hash, bytes, r2_key, thumb_sm_key, thumb_lg_key, live_video_key } of rows) {
+      const original = await read(r2_key);
+      expect({ id, sha256: sha256(original), bytes: original.byteLength }).toEqual({ id, sha256: hash, bytes });
+      expect([r2_key, thumb_sm_key, thumb_lg_key].map((key) => key.match(/([0-9a-f]{64})\.\w+$/)![1])).toEqual([hash, hash, hash]);
+      if (live_video_key !== null) expect(live_video_key).toBe(`live/${sha256(await read(live_video_key))}.mov`);
+    }
+
+    const live = rows.filter(({ kind }) => kind === "live");
+    expect(live.map(({ id }) => id).sort()).toEqual(["photo-03", "photo-35"]);
+    expect(rows.filter(({ live_video_key }) => live_video_key !== null)).toHaveLength(live.length);
+    const clip = Buffer.from(await read(live[0]!.live_video_key));
+    // 파일 앞부분의 종류 표시. mov는 "qt  "다.
+    expect(clip.subarray(4, 12).toString()).toBe("ftypqt  ");
+    expect(clip.length).toBeLessThan(100_000);
+
     const formats: Record<string, string> = { "image/heic": "heic", "image/jpeg": "jpeg", "image/png": "png" };
     // 같은 형식과 크기는 한 장만 본다.
-    const samples = new Map(photos.slice(1).map((photo) => [`${photo.mime} ${photo.width}x${photo.height}`, photo]));
+    const samples = new Map(rows.map((photo) => [`${photo.mime} ${photo.width}x${photo.height}`, photo]));
     for (const { mime, width, height, r2_key, thumb_sm_key, thumb_lg_key } of samples.values()) {
-      if (mime in formats) expect(await size(r2_key)).toEqual([formats[mime], String(width), String(height)]);
+      if (mime in formats) expect(await info(r2_key)).toEqual([formats[mime], String(width), String(height)]);
       else {
-        await save(r2_key);
-        // 파일 앞부분의 종류 표시. mov는 "qt  "다.
+        writeFileSync(file, Buffer.from(await read(r2_key)));
         expect(readFileSync(file).subarray(4, 12).toString()).toBe(mime === "video/quicktime" ? "ftypqt  " : "ftypmp42");
       }
       for (const [key, edge] of [[thumb_sm_key, 512], [thumb_lg_key, 1600]] as const) {
         const scale = edge / Math.max(width, height);
         const expected = [width, height].map((side) => String(Math.round(side * scale)));
-        expect(await size(key)).toEqual(["jpeg", ...expected]);
+        expect(await info(key)).toEqual(["jpeg", ...expected]);
       }
     }
     await dispose();

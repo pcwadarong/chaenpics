@@ -12,13 +12,15 @@ export const library: Record<string, Row[]> = JSON.parse(readFileSync(LIBRARY_PA
 /**
  * 컬럼을 따로 적지 않고 JSON의 키를 그대로 쓴다. 목데이터와 스키마가 어긋나면 시드가 에러로 멈춘다.
  * 이미 있는 행은 덮어쓰지 않아서 로컬에서 고친 값이 남는다.
+ * `photoPatches`는 사진 id마다 목데이터 대신 넣을 값이다. 시드가 R2에 넣은 파일의 해시, 크기, 키를 준다.
  */
-function seedStatements(): string[] {
+function seedStatements(photoPatches: Map<string, Row>): string[] {
   return [
     // 폴더의 대표 사진과 사진의 폴더가 서로를 가리켜서, 다 넣은 뒤에 외래 키를 검사한다.
     "PRAGMA defer_foreign_keys = on",
     ...Object.entries(library).flatMap(([table, rows]) =>
-      rows.map((row) => {
+      rows.map((original) => {
+        const row = table === "photos" ? { ...original, ...photoPatches.get(original.id as string) } : original;
         const columns = Object.keys(row).join(", ");
         const values = Object.values(row).map(toLiteral).join(", ");
         return `INSERT INTO ${table} (${columns}) VALUES (${values}) ON CONFLICT DO NOTHING`;
@@ -36,12 +38,16 @@ function toLiteral(value: unknown): string {
 }
 
 /** 이미 있는 값 때문에 시드를 넣을 수 없으면, DB의 오류 대신 무엇이 문제인지 알린다. 그때는 아무것도 넣지 않는다. */
-export async function seedDatabase(db: D1Database): Promise<void> {
+export async function assertSeedable(db: D1Database): Promise<void> {
   const problems = [...(await findTakenFolderNames(db)), ...(await findPurgedPhotos(db))];
   if (problems.length > 0) {
     throw new Error(`${problems.join("\n")}\n처음 상태로 돌리려면 .wrangler/를 지우고 npm run db:setup을 다시 실행한다.`);
   }
-  await db.batch(seedStatements().map((sql) => db.prepare(sql)));
+}
+
+export async function seedDatabase(db: D1Database, photoPatches: Map<string, Row> = new Map()): Promise<void> {
+  await assertSeedable(db);
+  await db.batch(seedStatements(photoPatches).map((sql) => db.prepare(sql)));
 }
 
 /** 같은 위치에 같은 이름의 폴더가 있으면 시드의 폴더는 건너뛰게 되고, 그 안의 폴더와 사진이 갈 곳을 잃는다. */
