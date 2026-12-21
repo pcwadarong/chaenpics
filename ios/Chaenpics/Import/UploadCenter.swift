@@ -30,7 +30,7 @@ final class UploadCenter {
     private var activeObserver: (any NSObjectProtocol)?
     /// 와이파이 설정을 바꾸는 동안. 옛 설정으로 PUT을 새로 보내지 않게 `resume`을 막는다.
     private var isSwitching = false
-    /// 도는 중에 `resume`을 받았다. 지금 run이 뒤에서 미루고 멈췄을 수 있어 끝나면 한 번 더 돈다.
+    /// 도는 중에 `resume`을 받았다. 지금 run이 뒤에서 사진을 미뤘을 수 있어 끝나면 한 번 더 돈다.
     private var rerunRequested = false
 
     init(queue: UploadQueue, uploads: BackgroundUploads, lifecycle: any Lifecycle = UIApplication.shared) {
@@ -71,10 +71,12 @@ final class UploadCenter {
         let isInBackground: @Sendable () async -> Bool = { await lifecycle.state == .background }
         // 앱이 뒤로 가도 iOS가 잠시 더 돌게 해 준다. 그 시간이 끝나면 큐를 취소해, 하던 사진을 꺼낸 단계로 남긴다.
         // 시간을 바로 돌려줘야 iOS가 앱을 죽이지 않는다. run이 취소를 받아 끝나기를 기다리지 않는다.
+        // 만료가 didBecomeActive보다 늦게 오면 앱은 이미 앞이다. 그때는 취소한 뒤 다시 돌아 앞에서 이어 간다.
         backgroundTask = lifecycle.beginBackgroundTask { [weak self] in
-            self?.rerunRequested = false
-            self?.running?.cancel()
-            self?.endBackgroundTask()
+            guard let self else { return }
+            rerunRequested = lifecycle.state != .background
+            running?.cancel()
+            endBackgroundTask()
         }
         let queue = queue
         running = Task { [weak self] in
