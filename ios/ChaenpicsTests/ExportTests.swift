@@ -418,6 +418,26 @@ struct ExportTests {
         #expect(await !VideoCopy.isComplete(silent, comparedTo: AVURLAsset(url: original)))
     }
 
+    @Test("공간이 모자라 샘플을 다 쓰지 못하고 표만 쓴 사본일 때, 다 쓰지 못한 사본으로 봐야 한다", arguments: [0, 4_000, -1])
+    func cutSamples(_ kept: Int) async throws {
+        let data = try await videoData(.mov, extra: .sound)
+        let original = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).mov")
+        let cut = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).mov")
+        defer { for url in [original, cut] { try? FileManager.default.removeItem(at: url) } }
+        try data.write(to: original)
+        // 디스크가 찼을 때처럼 mdat의 앞부분만 남기고, 표(moov)는 그대로 붙인다. -1이면 마지막 1바이트만 빠진다.
+        let bytes = [UInt8](data)
+        let mdat = try #require(data.range(of: Data("mdat".utf8))).lowerBound - 4
+        let size = bytes[mdat..<(mdat + 4)].reduce(0) { $0 << 8 | Int($1) }
+        let content = kept < 0 ? size - 8 + kept : kept
+        let header = withUnsafeBytes(of: UInt32(8 + content).bigEndian, Array.init) + Array("mdat".utf8)
+        try Data(bytes[..<mdat] + header + bytes[(mdat + 8)..<(mdat + 8 + content)] + bytes[(mdat + size)...]).write(to: cut)
+
+        #expect(try MovieFile(original).hasAllSamples() && !MovieFile(cut).hasAllSamples())
+        #expect(await VideoCopy.isComplete(original, comparedTo: AVURLAsset(url: original)))
+        #expect(await !VideoCopy.isComplete(cut, comparedTo: AVURLAsset(url: original)))
+    }
+
     /// 시뮬레이터 사진 앱에 든 아이폰 샘플(4032×3024). 레포에 넣지 않고, 없으면 시험을 건너뛴다.
     static let iPhoneSample: URL? = {
         let home = NSHomeDirectory()

@@ -42,9 +42,10 @@ enum VideoCopy {
         }
     }
 
-    /// 화면 트랙마다 압축된 화면의 바이트 수와 길이가 원본과 같고, 소리 트랙이 비지 않았는지.
+    /// 표에 적힌 샘플이 모두 파일에 있고, 화면 트랙마다 압축된 화면의 바이트 수와 길이가 원본과 같고, 소리 트랙이 비지 않았는지.
     /// 소리는 내보낼 때 앞뒤의 조각 몇 개가 바뀔 수 있어 길이만 0.1초 안에서 맞춘다.
     static func isComplete(_ copy: URL, comparedTo original: AVAsset) async -> Bool {
+        guard (try? MovieFile(copy).hasAllSamples()) == true else { return false }
         func tracks(_ asset: AVAsset) async throws -> [(type: AVMediaType, bytes: Int64, duration: Double)] {
             try await asset.load(.tracks).filter { [.video, .audio].contains($0.mediaType) }.asyncCompactMap { track in
                 let (bytes, range) = try await track.load(.totalSampleDataLength, .timeRange)
@@ -156,6 +157,72 @@ struct MovieFile {
             }
             return try isOnlyPlayback("", from: 0, to: handle.seekToEnd())
         }
+    }
+
+    /// 표에 적힌 샘플이 모두 `mdat` 안에 있는지. 공간이 모자라면 표는 끝까지 쓰고 샘플의 바이트는 쓰지 못한 채 끝났다고 한다.
+    /// 그래서 표에서 읽는 길이와 바이트 수는 원본과 같고, 샘플이 있어야 할 자리가 파일 밖이거나 다른 상자다.
+    func hasAllSamples() throws -> Bool {
+        try withHandle { handle in
+            func children(_ parent: Box) throws -> [Box] { try boxes(handle, from: parent.contentStart, to: parent.end) }
+            func content(_ boxes: [Box], _ type: String) throws -> Data? {
+                try boxes.first { $0.type == type }.map { try read(handle, from: $0.contentStart, to: $0.end) }
+            }
+            let top = try topBoxes(handle)
+            let samples = top.filter { $0.type == "mdat" }.map { $0.contentStart..<$0.end }
+            var tables: [Box] = top.filter { $0.type == "moov" }
+            for type in ["trak", "mdia", "minf", "stbl"] { tables = try tables.flatMap(children).filter { $0.type == type } }
+            return try tables.allSatisfy { table in
+                let boxes = try children(table)
+                guard let sizes = try content(boxes, "stsz").flatMap(Self.sampleSizes) ?? content(boxes, "stz2").flatMap(Self.compactSampleSizes),
+                      let chunks = try content(boxes, "stco").flatMap({ Self.chunkOffsets($0, size: 4) })
+                          ?? content(boxes, "co64").flatMap({ Self.chunkOffsets($0, size: 8) }),
+                      let runs = try content(boxes, "stsc").flatMap(Self.samplesPerChunk)
+                else { return false }
+                var next = 0, run = 0
+                for (index, offset) in chunks.enumerated() {
+                    // 청크 번호는 1부터 센다. 첫 청크 번호가 같거나 작은 마지막 줄이 이 청크의 샘플 수다.
+                    while run + 1 < runs.count, runs[run + 1].firstChunk <= index + 1 { run += 1 }
+                    guard run < runs.count, runs[run].firstChunk <= index + 1 else { return false }
+                    let count = runs[run].count
+                    guard next + count <= sizes.count else { return false }
+                    let end = offset + sizes[next..<(next + count)].reduce(0, +)
+                    guard samples.contains(where: { $0.contains(offset) && end <= $0.upperBound }) || count == 0 else { return false }
+                    next += count
+                }
+                return next == sizes.count
+            }
+        }
+    }
+
+    /// 버전과 플래그 4바이트 뒤의 값들.
+    private static func entries(_ data: Data, from start: Int, count: Int, size: Int) -> [UInt64]? {
+        guard count >= 0, data.count >= start + count * size else { return nil }
+        return (0..<count).map { data.subdata(in: (start + $0 * size)..<(start + ($0 + 1) * size)).number }
+    }
+
+    private static func sampleSizes(_ data: Data) -> [UInt64]? {
+        guard data.count >= 12 else { return nil }
+        let fixed = data.subdata(in: 4..<8).number, count = Int(data.subdata(in: 8..<12).number)
+        return fixed > 0 ? Array(repeating: fixed, count: count) : entries(data, from: 12, count: count, size: 4)
+    }
+
+    private static func compactSampleSizes(_ data: Data) -> [UInt64]? {
+        guard data.count >= 12 else { return nil }
+        let field = Int(data[data.startIndex + 7]), count = Int(data.subdata(in: 8..<12).number)
+        guard field == 4 else { return [8, 16].contains(field) ? entries(data, from: 12, count: count, size: field / 8) : nil }
+        guard data.count >= 12 + (count + 1) / 2 else { return nil }
+        return (0..<count).map { UInt64(data[data.startIndex + 12 + $0 / 2] >> ($0 % 2 == 0 ? 4 : 0) & 0x0F) }
+    }
+
+    private static func chunkOffsets(_ data: Data, size: Int) -> [UInt64]? {
+        guard data.count >= 8 else { return nil }
+        return entries(data, from: 8, count: Int(data.subdata(in: 4..<8).number), size: size)
+    }
+
+    private static func samplesPerChunk(_ data: Data) -> [(firstChunk: UInt64, count: Int)]? {
+        guard data.count >= 8, let values = entries(data, from: 8, count: Int(data.subdata(in: 4..<8).number) * 3, size: 4)
+        else { return nil }
+        return stride(from: 0, to: values.count, by: 3).map { (values[$0], Int(values[$0 + 1])) }
     }
 
     func creationTime() throws -> UInt64 {
