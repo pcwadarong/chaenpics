@@ -33,7 +33,7 @@ final class PendingChangesForm {
     }
 
     func askDiscard(_ changeId: PhotoChange.ID) {
-        guard !isWorking else { return }
+        guard !isWorking, discarded == nil else { return }
         message = nil
         confirmingDiscard = changeId
     }
@@ -56,7 +56,7 @@ final class PendingChangesForm {
         } failed: { error in
             if error is DiscardedChangeOutdated {
                 self.discarded = nil
-                return "버린 뒤에 다른 변경이 저장돼서 되살리지 않았어요. 필요하면 화면에서 다시 바꿔 주세요"
+                return "버린 뒤에 다른 변경을 보내서 되살리지 않았어요. 필요하면 화면에서 다시 바꿔 주세요"
             }
             return "되살리지 못했어요. 다시 시도해 주세요"
         }
@@ -155,8 +155,10 @@ struct PendingChangesSheet: View {
                 }
             } else {
                 AdaptiveStack(spacing: 8) {
+                    // 되살리기가 하나만 남는다. 그동안 다른 것을 버리면 앞의 것을 되살릴 수 없다.
                     Button("버리기") { form.askDiscard(change.changeId) }
                         .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget))
+                        .disabled(form.discarded != nil)
                     Button(form.isWorking ? "보내는 중" : "다시 보내기") { Task { await form.resend(change.changeId) } }
                         .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .primary))
                 }

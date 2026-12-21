@@ -161,6 +161,25 @@ struct PendingChangesReviewTests {
         #expect(await repository.state().unsent.isEmpty)
     }
 
+    /// 서버에 닿았는데 답만 잃은 쓰기도 저장됐을 수 있다. 그 뒤에는 버린 변경을 되살리지 않는다.
+    @Test func discardedChangeIsNotKeptAfterAWriteWhoseAnswerWasLost() async throws {
+        let server = try WriteServer()
+        let phase = HitCount()
+        server.setMode { _, _ in phase.value == 0 ? .drop : .saveThenDrop }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let changeId = try await leaveUnsentFavorite(repository)
+        phase.add()
+        let discarded = try #require(try await repository.discard(changeId))
+
+        await #expect(throws: APIError.self) {
+            try await repository.editPhotos(favoriteOn("photo-03"), confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+
+        #expect(server.photos.first { $0.id == "photo-03" }?.favorite == true)
+        await #expect(throws: DiscardedChangeOutdated()) { try await repository.keep(discarded) }
+    }
+
     /// 변경 id가 없는 쓰기(되돌리기)도 서버의 값을 바꾼다. 그 뒤에는 버린 변경을 되살리지 않는다.
     @Test func discardedChangeIsNotKeptAfterAnUndo() async throws {
         let server = try WriteServer()
@@ -281,6 +300,34 @@ struct PendingChangesReviewTests {
         #expect(other.writeLog.count == 1)
     }
 
+    /// 옛 서버의 파일을 치우지 못하면 그 파일을 보이지도 보내지도 않고, 어떤 쓰기도 막는다.
+    /// 그대로 두면 새 서버의 같은 id 사진으로 다시 보내거나, 새 서버에 없는 사진이라 들어간 것으로 보고 지운다.
+    @Test func changesThatCannotBeSetAsideBlockEveryWrite() async throws {
+        let server = try WriteServer()
+        let host = FakeServer.start(server.handle)
+        let store = pendingStore(host: host)
+        let left = try patch("photo-02", favorite: true, savedAt: .now)
+        try store.save(left)
+        _ = await makeRepository(host: host).state()
+        let path = store.directory.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+
+        let other = try WriteServer()
+        let moved = makeRepository(host: FakeServer.start(other.handle), pending: store)
+
+        let state = await moved.state()
+        #expect(state.unreadableFile == "\(left.changeId.lowercased()).json")
+        #expect(state.unsent.isEmpty)
+        await #expect(throws: PendingChangesUnreadable.self) { try await moved.resend(left.changeId) }
+        await #expect(throws: PendingChangesUnreadable.self) { try await moved.dropApplied() }
+        await #expect(throws: PendingChangesUnreadable.self) {
+            try await moved.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+        #expect(other.writeLog.isEmpty)
+        #expect(pendingFiles(host) == ["\(left.changeId.lowercased()).json"])
+    }
+
     /// 서버에 닿지 못해 받아 둔 목록을 보이면 알리고, 다시 연결하면 알림이 사라진다.
     @Test func savedLibraryIsReportedUntilReconnected() async throws {
         let server = try WriteServer()
@@ -394,6 +441,9 @@ struct PendingChangesFormTests {
         await form.discard()
         #expect(model.state.unsent.isEmpty)
         #expect(form.discarded != nil)
+        // 되살리기가 남은 동안 다른 것을 버리지 않는다. 버리면 앞의 것을 되살릴 수 없다.
+        form.askDiscard(changeId)
+        #expect(form.confirmingDiscard == nil)
 
         await form.undoDiscard()
         #expect(model.state.unsent.map(\.changeId) == [changeId])

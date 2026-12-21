@@ -23,6 +23,16 @@ struct PendingChangesUnreadable: Error, Equatable {
 /// 답을 기다리는 변경을 앱을 다시 켜도 남게 파일 하나씩 둔다.
 struct PendingChangeStore: Sendable {
     let directory: URL
+    /// 남긴 변경을 보낼 서버(`claim`). nil이면 확인하지 않는다. 시험이 저장소를 만들기 전에 파일을 넣을 때 쓴다.
+    var server: URL?
+
+    init(directory: URL, server: URL? = nil) {
+        self.directory = directory
+        self.server = server
+    }
+
+    /// 이 서버로 보낼 변경만 읽는 같은 저장소.
+    func serving(_ server: URL) -> PendingChangeStore { PendingChangeStore(directory: directory, server: server) }
 
     static let standard = PendingChangeStore(
         directory: URL.applicationSupportDirectory.appending(path: "PendingChanges", directoryHint: .isDirectory)
@@ -58,10 +68,12 @@ struct PendingChangeStore: Sendable {
     }
 
     /// 남긴 변경을 이 서버로 보낸다. 적어 둔 주소가 다르면 남은 파일을 지우지 않고 이름만 바꿔 치운다(`all()`이 읽지 않는다).
-    /// 다른 서버의 사진 id가 같아도 다른 사진이라, 그대로 보내면 엉뚱한 사진이 바뀐다. 앱을 켤 때 한 번 부른다.
+    /// 다른 서버의 사진 id가 같아도 다른 사진이라, 그대로 보내면 엉뚱한 사진이 바뀐다. `all()`이 읽기 전에 부른다.
     /// 주소를 적어 둔 적이 없으면 이 주소를 적고 파일은 그대로 둔다. 이 표시가 생기기 전 빌드가 남긴 파일이다.
-    /// 치우지 못한 파일이 있으면 주소를 적지 않아 다음에 켤 때 다시 치운다.
-    func claim(for server: URL) {
+    /// 치우지 못한 파일이나 적지 못한 주소가 있으면 `PendingChangesUnreadable`을 던져 어떤 변경도 보내지 않는다.
+    /// 그대로 두면 옛 서버의 파일을 새 서버로 다시 보내거나, 새 서버에 없는 사진이라 들어간 것으로 보고 지운다.
+    private func claim() throws {
+        guard let server else { return }
         let fileManager = FileManager.default
         let marker = directory.deletingLastPathComponent().appending(path: "\(directory.lastPathComponent).server")
         let name = server.absoluteString
@@ -70,18 +82,27 @@ struct PendingChangeStore: Sendable {
         if saved != nil {
             let files = (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
             let aside = UUID().uuidString.lowercased()
-            let failed = files.filter { $0.pathExtension == "json" }.contains { file in
+            for file in files where file.pathExtension == "json" {
                 let target = directory.appending(path: "\(file.lastPathComponent).other-server-\(aside)")
-                return (try? fileManager.moveItem(at: file, to: target)) == nil
+                do {
+                    try fileManager.moveItem(at: file, to: target)
+                } catch {
+                    throw PendingChangesUnreadable(fileName: file.lastPathComponent)
+                }
             }
-            if failed { return }
         }
-        try? fileManager.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(name.utf8).write(to: marker, options: .atomic)
+        do {
+            try fileManager.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(name.utf8).write(to: marker, options: .atomic)
+        } catch {
+            // 적지 못하면 다음에 새 서버의 파일까지 옛 서버의 것으로 보고 치운다. 적을 때까지 보내지 않는다.
+            throw PendingChangesUnreadable(fileName: marker.lastPathComponent)
+        }
     }
 
-    /// 남긴 순서대로. 하나라도 읽지 못하면 `PendingChangesUnreadable`을 던진다.
+    /// 남긴 순서대로. 하나라도 읽지 못하거나 다른 서버의 파일을 치우지 못하면 `PendingChangesUnreadable`을 던진다.
     func all() throws -> [PendingChange] {
+        try claim()
         let files: [URL]
         do {
             files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
@@ -136,8 +157,8 @@ actor ChangeSender {
     private var photoIdsOfSent: [PhotoChange.ID: Set<Photo.ID>] = [:]
     /// 파일로 남긴 뒤 답을 기다리는 변경. 보내지 못한 변경 목록(`unsent`)에서 뺀다. 아직 실패하지 않았다.
     private var delivering: PhotoChange.ID?
-    /// 서버가 받은 변경 수. 버린 변경을 되살릴 때 그사이 다른 변경이 들어갔는지 본다(`keep`).
-    private var deliveredCount = 0
+    /// 서버로 보낸 쓰기 수. 버린 변경을 되살릴 때 그사이 다른 쓰기가 들어갔을 수 있는지 본다(`keep`).
+    private var sentCount = 0
 
     init(client: APIClient, store: PendingChangeStore, library: HTTPLibrarySync, retryDelays: [Duration]) {
         self.client = client
@@ -273,14 +294,16 @@ actor ChangeSender {
         if !earlier.isEmpty { throw PhotoRepositoryError.pendingChangeNotSent(Set(earlier).sorted()) }
         delivering = change.changeId
         defer { delivering = nil }
-        var (status, data) = try await deliver(change)
+        var (status, data) = try await deliver(change, keepingReused: true)
         var sent = change
         if case PhotoRepositoryError.changeIdReused? = Self.failure(status: status, data: data) {
             // 같은 사진을 다시 고른 값이 앞의 id로 남았는데(`settle`), 앞의 값이 답 없이 그 id로 저장됐다.
             // 이 파일이 사용자의 마지막 선택이라 지우지 않고 `send`처럼 목록을 다시 받은 뒤 새 id로 한 번 더 보낸다.
+            // 새 파일을 남긴 뒤에 옛 파일을 지운다. 그 사이에 앱이 꺼져도 마지막 선택이 남는다.
             sent = try change.renamed(PhotoChange.newId())
             delivering = sent.changeId
             try store.save(sent)
+            try store.remove(change.changeId)
             try await library.refresh()
             (status, data) = try await deliver(sent)
         }
@@ -301,7 +324,7 @@ actor ChangeSender {
     private func discardNow(_ changeId: PhotoChange.ID) throws -> DiscardedChange? {
         guard let change = try store.all().first(where: { $0.changeId == changeId }) else { return nil }
         try store.remove(change.changeId)
-        return DiscardedChange(change: change, deliveredCount: deliveredCount)
+        return DiscardedChange(change: change, sentCount: sentCount)
     }
 
     /// 버린 변경을 되살린다. 그사이 서버가 다른 변경을 받았으면 되살리지 않고 `discardedChangeOutdated`를 던진다.
@@ -311,7 +334,7 @@ actor ChangeSender {
     }
 
     private func keepNow(_ discarded: DiscardedChange) throws {
-        guard discarded.deliveredCount == deliveredCount else { throw DiscardedChangeOutdated() }
+        guard discarded.sentCount == sentCount else { throw DiscardedChangeOutdated() }
         try store.save(discarded.change)
     }
 
@@ -357,23 +380,27 @@ actor ChangeSender {
 
     /// 서버가 답하면 4xx여도 파일을 지운다. 4xx는 바꾸지 않았다는 뜻이고 다시 보내도 같다.
     /// 401, 429는 서버가 내용을 보지도 않은 것이라 남기고 던진다.
-    private func deliver(_ change: PendingChange) async throws -> (status: Int, data: Data) {
+    /// `keepingReused`면 `change_id_reused`일 때 파일을 남긴다. 받는 쪽이 새 id의 파일을 남긴 뒤 지운다(`resendNow`).
+    private func deliver(_ change: PendingChange, keepingReused: Bool = false) async throws -> (status: Int, data: Data) {
         let answer = try await retrying { [client] in
             try await client.exchange(change.method, change.path, body: change.body, timeout: Self.writeTimeout)
         }
         if Self.keptStatuses.contains(answer.status) { throw ServerError.decode(status: answer.status, data: answer.data) }
+        if keepingReused, case PhotoRepositoryError.changeIdReused? = Self.failure(status: answer.status, data: answer.data) {
+            return (answer.status, answer.data)
+        }
         // 지우지 못해도 다음에 확인할 때 이미 들어간 것으로 보여 지워진다.
         try? store.remove(change.changeId)
         return (answer.status, answer.data)
     }
 
-    /// 서버가 받은 쓰기를 센다(`keep`). 변경 id가 있든 없든(되돌리기, 폴더 만들기, 휴지통 비우기) 서버의 값을 바꿨을 수 있다.
+    /// 서버로 보낸 쓰기를 센다(`keep`). 변경 id가 있든 없든(되돌리기, 폴더 만들기, 휴지통 비우기) 서버의 값을 바꿨을 수 있다.
+    /// 보내기 전에 센다. 서버에 닿았는데 답만 잃은 쓰기도 저장됐을 수 있어, 그 뒤에 옛 변경을 되살리면 덮는다.
     private func counted(
         _ exchange: () async throws -> (status: Int, data: Data)
     ) async rethrows -> (status: Int, data: Data) {
-        let answer = try await exchange()
-        if (200..<300).contains(answer.status) { deliveredCount += 1 }
-        return answer
+        sentCount += 1
+        return try await exchange()
     }
 
     /// 서버에 닿지 못했거나 5xx면 쉬었다가 같은 요청을 다시 보낸다. 끝까지 모르면 마지막 오류를 던진다.
@@ -400,7 +427,7 @@ actor ChangeSender {
 /// 버린 변경과 그때까지 서버가 받은 변경 수. 되살릴 때 그사이 다른 변경이 들어갔는지 본다.
 struct DiscardedChange: Equatable, Sendable {
     let change: PendingChange
-    fileprivate let deliveredCount: Int
+    fileprivate let sentCount: Int
 }
 
 /// 버린 뒤에 서버가 다른 변경을 받아, 버린 변경을 되살리지 않았다.

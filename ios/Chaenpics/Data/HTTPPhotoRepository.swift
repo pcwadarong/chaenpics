@@ -29,12 +29,11 @@ struct HTTPPhotoRepository: PhotoRepository {
             LibraryCache.claim(cache.directory, for: client.baseURL, clearing: [files.kept, files.purgeable])
             Task.detached(priority: .utility) { files.trimLarge() }
         }
-        // 다른 서버에 남긴 변경을 이 서버로 보내지 않는다.
-        pending.claim(for: client.baseURL)
         self.client = client
         self.cache = cache
         library = HTTPLibrarySync(client: client, maxAge: maxAge, cache: cache, files: cache == nil ? nil : files)
-        sender = ChangeSender(client: client, store: pending, library: library, retryDelays: retryDelays)
+        // 다른 서버에 남긴 변경을 이 서버로 보내지 않는다(`PendingChangeStore.claim`).
+        sender = ChangeSender(client: client, store: pending.serving(client.baseURL), library: library, retryDelays: retryDelays)
         self.files = files
     }
 
