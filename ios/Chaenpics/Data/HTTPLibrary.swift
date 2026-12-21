@@ -1,0 +1,166 @@
+import Foundation
+
+/// 서버에서 끝까지 받은 목록 전체. 모든 목록이 같은 `revision`일 때만 만들어진다.
+/// 다른 목록에 없는 것을 가리키는 항목도 그대로 담아 둔다. 다음에 받으면 가리키는 것이 와서 이어진다.
+struct HTTPLibrary: Sendable {
+    var faces: [Face]
+    var hidden: [DismissedSuggestion]
+    var dismissed: [DismissedCleanupItem]
+    var photoTags: [PhotoTag]
+    var memos: [Memo]
+    var links: [PhotoLink]
+    var similarMembers: [SimilarMember]
+    var similarGroups: [SimilarGroup]
+    var tags: [Tag]
+    var photos: [Photo]
+    var trashed: [TrashedPhoto]
+    var folders: [Folder]
+    let revision: String
+
+    /// 화면에 줄 값. 모르는 사진, 폴더, 태그, 묶음을 가리키는 항목은 지우지 않고 여기서만 뺀다(api/README "목록끼리 시점 맞추기").
+    var visible: HTTPLibrary {
+        let folderIds = Set(folders.map(\.id))
+        let shown = photos.filter { folderIds.contains($0.folderId) }
+        let photoIds = Set(shown.map(\.id)).union(trashed.map(\.id))
+        let tagIds = Set(tags.map(\.id))
+        let groups = similarGroups.filter { photoIds.contains($0.coverPhotoId) }
+        let groupIds = Set(groups.map(\.id))
+
+        var visible = self
+        visible.photos = shown
+        visible.photoTags = photoTags.filter { photoIds.contains($0.photoId) && tagIds.contains($0.tagId) }
+        visible.memos = memos.filter { $0.targetKind == .day || photoIds.contains($0.targetId) }
+        visible.links = links.filter { photoIds.contains($0.photoId) }
+        visible.similarGroups = groups
+        visible.dismissed = dismissed.filter { item in
+            item.id.kind == .similarGroup ? groupIds.contains(item.id.targetId) : photoIds.contains(item.id.targetId)
+        }
+        visible.similarMembers = similarMembers.filter { photoIds.contains($0.photoId) && groupIds.contains($0.groupId) }
+        // 모르는 사람의 얼굴을 이름 없는 얼굴로 보이면 이미 이름 붙인 얼굴에 또 이름을 붙이게 된다.
+        visible.faces = faces.filter { photoIds.contains($0.photoId) && ($0.tagId.map(tagIds.contains) ?? true) }
+        visible.folders = folders.map { folder in
+            guard let cover = folder.coverPhotoId, !photoIds.contains(cover) else { return folder }
+            return Folder(
+                id: folder.id, parentId: folder.parentId, name: folder.name, sortOrder: folder.sortOrder,
+                coverPhotoId: nil, offlinePinned: folder.offlinePinned, updatedAt: folder.updatedAt
+            )
+        }
+        return visible
+    }
+}
+
+/// 서버의 목록을 모두 받아 같은 시점의 것으로 맞춘다. 화면이 여러 목록을 한꺼번에 읽어도 받기는 한 번만 한다.
+actor HTTPLibrarySync {
+    /// 받는 동안 목록이 바뀌면 처음부터 다시 받는 횟수. 넘으면 전에 받은 것을 그대로 쓰고 다음 읽기에서 다시 한다.
+    static let maxAttempts = 3
+
+    private let client: APIClient
+    /// 받은 지 이만큼 지나면 다음 읽기에서 다시 받는다. 그 전에는 받아 둔 것을 준다.
+    private let maxAge: Duration
+    /// 받은 그대로와 화면에 줄 값. 화면 값은 읽을 때마다 거르지 않게 받을 때 한 번 만든다.
+    private var received: (library: HTTPLibrary, visible: HTTPLibrary, at: ContinuousClock.Instant)?
+    private var loading: Task<HTTPLibrary, any Error>?
+
+    init(client: APIClient, maxAge: Duration = .seconds(30)) {
+        self.client = client
+        self.maxAge = maxAge
+    }
+
+    /// 화면에 줄 값. 받아 둔 것이 오래됐거나 없으면 새로 받는다.
+    func current() async throws -> HTTPLibrary {
+        if let received, received.at.duration(to: .now) < maxAge { return received.visible }
+        try await refresh()
+        return received!.visible
+    }
+
+    /// 받은 그대로의 값. 지금 받고 있으면 그 결과를 같이 기다린다.
+    /// 다시 받다가 횟수를 넘기면 전에 받은 것을 그대로 준다. 처음 받는 중이거나 서버에 닿지 못하면 던지고, 전에 받은 것은 남는다.
+    @discardableResult
+    func refresh() async throws -> HTTPLibrary {
+        let task = loading ?? Task { try await self.loadKeepingPrevious() }
+        loading = task
+        defer { if loading == task { loading = nil } }
+        return try await task.value
+    }
+
+    private func loadKeepingPrevious() async throws -> HTTPLibrary {
+        do {
+            let library = try await Self.load(from: client)
+            received = (library, library.visible, .now)
+            return library
+        } catch is ListChanged {
+            guard let received else { throw ListChanged() }
+            return received.library
+        }
+    }
+
+    /// 가리키는 목록을 먼저, 폴더를 마지막에 받는다(api/README "목록끼리 시점 맞추기").
+    /// 받는 사이에 들어온 새 사진의 폴더와 대표 사진이 대부분 같이 온다.
+    private static func load(from client: APIClient) async throws -> HTTPLibrary {
+        for _ in 0..<maxAttempts {
+            do {
+                var revisions: Set<String> = []
+                func fetch<Item: Decodable>(_ path: String, as _: Item.Type = Item.self) async throws -> [Item] {
+                    let list = try await client.fetchList(path, as: Item.self)
+                    revisions.insert(list.revision)
+                    if revisions.count > 1 { throw ListChanged() }
+                    return list.items
+                }
+                let faces: [Face] = try await fetch("/faces")
+                let hidden: [DismissedSuggestion] = try await fetch("/people/hidden")
+                let dismissed = try await fetch("/cleanup/dismissed", as: DismissedRow.self).map(\.item)
+                let photoTags: [PhotoTag] = try await fetch("/photo-tags")
+                let memos: [Memo] = try await fetch("/memos")
+                let links: [PhotoLink] = try await fetch("/links")
+                let similarMembers: [SimilarMember] = try await fetch("/similar-members")
+                let similarGroups: [SimilarGroup] = try await fetch("/similar-groups")
+                let tags: [Tag] = try await fetch("/tags")
+                let photos: [Photo] = try await fetch("/photos")
+                let trashed = try await fetch("/photos/trash", as: TrashItem.self).map(\.trashedPhoto)
+                let folders: [Folder] = try await fetch("/folders")
+                return HTTPLibrary(
+                    faces: faces, hidden: hidden, dismissed: dismissed, photoTags: photoTags, memos: memos, links: links,
+                    similarMembers: similarMembers, similarGroups: similarGroups, tags: tags, photos: photos,
+                    trashed: trashed, folders: folders, revision: revisions.first!
+                )
+            } catch is ListChanged {
+                try Task.checkCancellation()
+                continue
+            }
+        }
+        throw ListChanged()
+    }
+}
+
+/// `GET /cleanup/dismissed`의 한 줄.
+private struct DismissedRow: Decodable {
+    let kind: CleanupKind
+    let targetId: String
+    let dismissedAt: Date
+
+    var item: DismissedCleanupItem { DismissedCleanupItem(id: .init(kind: kind, targetId: targetId), dismissedAt: dismissedAt) }
+}
+
+/// `GET /photos/trash`의 한 장. 사진의 값에 비우기 상태가 더 붙어 온다.
+struct TrashItem: Decodable {
+    let trashedPhoto: TrashedPhoto
+
+    private enum CodingKeys: String, CodingKey {
+        case purgeRequestedAt, purging, purgeError
+    }
+
+    init(from decoder: any Decoder) throws {
+        let photo = try Photo(from: decoder)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard let deletedAt = photo.deletedAt else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "휴지통 사진에 버린 시각이 없다"))
+        }
+        trashedPhoto = TrashedPhoto(
+            photo: photo, deletedAt: deletedAt,
+            purgeRequestedAt: try container.decodeIfPresent(Date.self, forKey: .purgeRequestedAt),
+            isPurging: try container.decode(Bool.self, forKey: .purging),
+            // 앱이 모르는 이유면 이유 없이 비우기를 기다리는 사진으로 보인다. 지우는 중이면 `isPurging`이 따로 막는다.
+            purgeError: try container.decodeIfPresent(String.self, forKey: .purgeError).flatMap(PurgeResult.Reason.init)
+        )
+    }
+}

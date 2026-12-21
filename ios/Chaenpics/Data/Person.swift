@@ -6,7 +6,8 @@ struct Face: Identifiable, Hashable, Sendable, Codable {
     let photoId: String
     /// 이름을 붙인 사람. 아직 누구인지 모르면 nil이다.
     var tagId: String?
-    let embedding: [Double]
+    /// 서버는 벡터를 읽지 못하면 얼굴은 두고 이 값만 null로 준다. 저장 형식은 #17에서 정한다.
+    let embedding: [Double]?
 }
 
 /// `dismissed_suggestions` 한 줄. 인물에서 숨긴 것도 여기에 남아서, 사진과 태그는 바뀌지 않는다.
