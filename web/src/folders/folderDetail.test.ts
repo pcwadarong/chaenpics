@@ -61,6 +61,12 @@ describe("폴더 안", () => {
     expect(detail("folder-archive").tags).toEqual([]);
   });
 
+  it("태그가 하나도 없는 폴더여도 사진이 있으면 전체와 ★ 칩을 그려야 한다", () => {
+    expect(detail("folder-archive").tags).toEqual([]);
+    expect(detail("folder-archive").showsChips).toBe(true);
+    expect(detail("folder-travel").showsChips).toBe(true);
+  });
+
   it("고른 태그가 칩에 없으면 그 태그로는 거르지 않아야 한다", () => {
     expect(detail("folder-jeju-day1", { tagIds: new Set(["tag-mom", "tag-birthday"]) }).photos).toEqual(
       detail("folder-jeju-day1", { tagIds: new Set(["tag-mom"]) }).photos,

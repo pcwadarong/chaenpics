@@ -18,6 +18,8 @@ export type FolderDetail = {
   meta: string;
   /** 하위 폴더까지의 사진에 붙은 태그. 사람과 반려동물이 먼저, 같은 종류 안에서는 많이 붙은 태그가 먼저다. */
   tags: Tag[];
+  /** 거르기 칩 줄(전체, ★, 태그)을 그릴지. 앱처럼 하위 폴더까지 사진이 하나라도 있으면 태그가 없어도 그린다. */
+  showsChips: boolean;
   /** 그리드에 놓을 사진. 최근 날짜가 먼저다. */
   photos: Photo[];
   /** 그리드 위에 적는 장 수. 제목 아래의 장 수와 다를 때만 무엇을 센 값인지 함께 적는다. */
@@ -76,6 +78,7 @@ export function folderDetail(library: Library, folder: Folder, filter: PhotoFilt
     })),
     meta,
     tags,
+    showsChips: all.length > 0,
     photos,
     countText: count,
     emptyText:

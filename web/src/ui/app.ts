@@ -147,7 +147,7 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
               return card;
             }),
           ),
-        detail.tags.length > 0 &&
+        detail.showsChips &&
           h(
             "div",
             { class: "chips", attrs: { role: "group", "aria-label": "거르기" } },
