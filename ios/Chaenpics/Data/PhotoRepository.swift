@@ -56,6 +56,7 @@ protocol PhotoRepository: OriginalFiles {
         _ choices: [Tag.ID: Bool], of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TagChange
     /// 정리 화면에서 확인한 임시 태그를 없애고, 붙어 있던 사진 모두에서 뗀다. 사진은 지우지 않는다. 휴지통에 있는 사진에서도 뗀다.
+    /// `Tag.needsCleanup`에 맞지 않는 태그(30일이 안 됨, 5장 이상)는 `invalidRequest`다.
     /// 확인한 뒤에 태그가 바뀌었거나(이름, 고정 태그가 됨) 붙은 사진이 달라졌으면 하나도 지우지 않고 그 태그들을 담아
     /// `tagsChanged`를 던진다. 없어진 태그는 `tagNotFound`, 지우는 중인 사진이 섞이면 `photoPurging`이다.
     /// 다시 보내는 방법은 `editMemo`와 같다. `undoChange`로 되돌리면 태그와 사진의 연결이 모두 돌아온다.

@@ -32,6 +32,14 @@ struct TemporaryTagRuleTests {
         #expect(!tag(kind: .person, age: days30 * 2).needsCleanup(photoCount: 0, at: today))
     }
 
+    @Test("만든 지 30일을 넘긴 태그는 31일째부터 나와, 안내의 \"30일이 지나도\"와 맞아야 한다", arguments: [
+        (days30 + 1, "만든 지 31일째"), (days30 + days30 / 60, "만든 지 31일째"), (days30 * 2 - 1, "만든 지 60일째"),
+        (days30 * 2, "만든 지 61일째"),
+    ])
+    func agesByDayNumber(age: TimeInterval, expected: String) {
+        #expect(TagUse(tag: tag(age: age), photoIds: []).ageText(at: today) == expected)
+    }
+
     @Test("목데이터를 읽었을 때, 만든 날이 있고 30일이 지난 임시 태그만 적게 쓴 것부터 나와야 한다")
     func collectsFromLibrary() throws {
         let library = try MockLibrary.load()
@@ -103,6 +111,23 @@ struct MockTagDeletionTests {
         let after = try await snapshot()
         #expect(after.tags.map(\.id) == before.tags.map(\.id))
         #expect(after.photoTags == before.photoTags.union([PhotoTag(photoId: "photo-01", tagId: "tag-wave")]))
+    }
+
+    @Test("화면을 거치지 않고 30일이 안 됐거나 5장 이상에 붙은 태그를 보냈을 때, 지우지 않아야 한다")
+    func refusesTagsOutsideRule() async throws {
+        // 산책은 만든 지 11일이다.
+        let walk = try await use("tag-walk")
+        await #expect(throws: PhotoRepositoryError.invalidRequest) {
+            try await repository.deleteTags([walk], changeId: PhotoChange.newId())
+        }
+        _ = try await repository.editTags(["tag-wave": true], of: ["photo-01", "photo-02", "photo-03"], confirmedCount: 3)
+        let wave = try await use("tag-wave")
+        #expect(wave.photoIds.count == 5)
+        await #expect(throws: PhotoRepositoryError.invalidRequest) {
+            try await repository.deleteTags([wave], changeId: PhotoChange.newId())
+        }
+        #expect(Set(try await repository.tags().map(\.id)).isSuperset(of: ["tag-walk", "tag-wave"]))
+        #expect(try await repository.photoTags().count { ["tag-walk", "tag-wave"].contains($0.tagId) } == 6)
     }
 
     @Test("응답을 받지 못해 같은 요청을 다시 보냈을 때, 또 지우지 않고 처음 결과를 돌려줘야 한다")

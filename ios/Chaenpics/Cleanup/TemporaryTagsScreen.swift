@@ -49,16 +49,16 @@ struct TemporaryTagsScreen: View {
         let isKeeping = model.keepingTagIds.contains(use.id)
         let meta = [
             use.tag.kind.groupName, use.photoIds.count.photoCountText,
-            use.tag.createdAt.map { "만든 지 \($0.elapsedDays(until: readAt).countText)일" },
+            use.ageText(at: readAt),
         ].compactMap(\.self).joined(separator: " · ")
 
         return VStack(spacing: 0) {
-            AdaptiveStack(spacing: 8) {
-                Text(use.tag.name)
-                    .font(Theme.Fonts.label.weight(.bold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            // 종류, 장 수, 날을 이름 옆에 두면 폭이 모자라 "만든 지"와 날 수가 갈라진다.
+            VStack(alignment: .leading, spacing: 2) {
+                Text(use.tag.name).font(Theme.Fonts.label.weight(.bold))
                 Text(meta).font(Theme.Fonts.meta())
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(Theme.Colors.ink)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -153,7 +153,10 @@ struct TagDeletionUndoNotice: View {
     }
 }
 
-extension Date {
-    /// 지난 날 수. 흐른 시간으로 세서 기기의 시간대와 상관없다.
-    func elapsedDays(until now: Date) -> Int { Int(now.timeIntervalSince(self) / (24 * 60 * 60)) }
+extension TagUse {
+    /// 만든 날을 1일째로 센 날. 지난 날 수로 쓰면 30일 반이 "30일"로 보여 "30일이 지나도"와 어긋난다.
+    /// 흐른 시간으로 세서 기기의 시간대와 상관없다.
+    func ageText(at now: Date) -> String? {
+        tag.createdAt.map { "만든 지 \((Int(now.timeIntervalSince($0) / (24 * 60 * 60)) + 1).countText)일째" }
+    }
 }

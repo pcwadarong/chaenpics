@@ -389,6 +389,10 @@ actor MockPhotoRepository: PhotoRepository {
                 || Set(library.photoTags.filter { $0.tagId == use.id }.map(\.photoId)) != use.photoIds
         }
         if !changed.isEmpty { throw PhotoRepositoryError.tagsChanged(changed.map(\.id).sorted()) }
+        // 화면이 거른 조건을 저장소도 본다. 30일이 안 됐거나 5장 이상 쓴 태그는 지울지 물을 대상이 아니다.
+        guard confirmed.allSatisfy({ $0.tag.needsCleanup(photoCount: $0.photoIds.count, at: now()) }) else {
+            throw PhotoRepositoryError.invalidRequest
+        }
         let deletion = TagDeletion(id: changeId, uses: confirmed)
         try checkNotPurging(deletion.photoIds)
 
