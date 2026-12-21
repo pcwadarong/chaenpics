@@ -16,6 +16,7 @@ extension HTTPPhotoRepository {
         let reply = try await sender.send(.patch, "/photos", changeId: changeId, photoIds: Set(edits.keys), as: PhotosReply.self) {
             try APIClient.encoder.encode(EditBody(changeId: $0, photos: items, confirmedCount: confirmedCount))
         }
+        await library.apply(LibraryPatch(photos: reply.photos))
         // 보낸 id를 채워 넣지 않는다. 아무것도 바꾸지 않았으면 서버에 그 기록이 없고, 새 id로 다시 보냈으면
         // 보낸 id는 서버에서 다른 내용의 변경을 가리킨다. 어느 쪽이든 그 id로 되돌리면 안 된다.
         return PhotoChange(id: reply.changeId, photos: reply.photos, isUndone: reply.undone == true)
@@ -36,6 +37,7 @@ extension HTTPPhotoRepository {
         let reply = try await sender.send(.post, path, changeId: changeId, photoIds: photoIds, as: PhotosReply.self) {
             try APIClient.encoder.encode(TrashBody(changeId: $0, photoIds: sorted, confirmedCount: confirmedCount))
         }
+        await library.apply(LibraryPatch(photos: reply.photos))
         return TrashChange(
             id: reply.changeId, changedCount: reply.changedCount, photos: reply.photos, isUndone: reply.undone == true
         )
@@ -55,6 +57,7 @@ extension HTTPPhotoRepository {
             .post, "/photos/purge", body: try APIClient.encoder.encode(body), photoIds: Set(deletedAtById.keys)
         )
         let reply: PurgeReply = try APIClient.decode(status: status, data: data)
+        await library.apply(LibraryPatch(purgedIds: Set(reply.purgedPhotoIds)))
         return PurgeResult(
             purgedIds: Set(reply.purgedPhotoIds),
             // 앱이 모르는 이유면 복구할 수 없는 쪽(`unconfirmed`)으로 본다. 복구할 수 있다고 잘못 알리면 원본 없는 사진을 되살리려 한다.
@@ -74,6 +77,8 @@ extension HTTPPhotoRepository {
             undoing: id
         )
         let reply: UndoReply = try APIClient.decode(status: answer.status, data: answer.data)
+        // 태그, 메모, 링크는 아직 이 앱이 쓰지 않는다. 그 되돌리기를 보내게 되면(#14 다음 조각) 여기에 더한다.
+        await library.apply(LibraryPatch(photos: reply.photos))
         return PhotoChange(
             id: reply.changeId, photos: reply.photos, photoTags: reply.photoTags, memos: reply.memos, links: reply.links
         )
@@ -86,7 +91,9 @@ extension HTTPPhotoRepository {
             .post, "/folders", body: try APIClient.encoder.encode(FolderBody(name: name, parentId: parentId)), undoing: nil
         )
         do {
-            return try APIClient.decode(status: answer.status, data: answer.data)
+            let folder: Folder = try APIClient.decode(status: answer.status, data: answer.data)
+            await library.apply(LibraryPatch(folders: [folder]))
+            return folder
         } catch PhotoRepositoryError.folderNameTaken where answer.retried {
             let normalized = Folder.normalizedName(name)
             let folders = try await library.refresh().folders

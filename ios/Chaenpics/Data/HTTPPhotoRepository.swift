@@ -3,6 +3,7 @@ import UIKit
 /// 로컬 서버(`api/`)를 쓰는 저장소. 읽기는 목록 전체를 같은 시점으로 받아 둔 `HTTPLibrarySync`에서 준다.
 /// 사진 수정, 휴지통, 복구, 비우기, 되돌리기, 폴더 만들기는 `HTTPPhotoRepository+Edits.swift`에서 보낸다.
 /// 나머지 쓰기와 내보내기 프리셋은 아직 `NotConnected`로 실패해 화면이 저장하거나 읽지 못했다는 안내를 보인다.
+/// 목록과 작은 썸네일은 폰에 남아 서버가 꺼져 있어도 보인다(`LibraryCache`, `PhotoFileCache`).
 struct HTTPPhotoRepository: PhotoRepository {
     /// 아직 서버에 붙이지 않은 요청.
     struct NotConnected: Error, Equatable {
@@ -13,14 +14,23 @@ struct HTTPPhotoRepository: PhotoRepository {
     let library: HTTPLibrarySync
     let sender: ChangeSender
     private let files: PhotoFileCache
+    private let cache: LibraryCache?
 
     /// `retryDelays`는 답을 못 받은 쓰기를 다시 보내기 전에 쉬는 시간이다. 테스트만 바꾼다.
+    /// `cache`가 nil이면 목록을 디스크에 두지 않는다. 테스트가 앞의 테스트의 캐시를 읽지 않게 한다.
     init(
         client: APIClient, maxAge: Duration = .seconds(30), files: PhotoFileCache = .standard,
-        pending: PendingChangeStore = .standard, retryDelays: [Duration] = [.seconds(1), .seconds(3)]
+        cache: LibraryCache? = .standard, pending: PendingChangeStore = .standard,
+        retryDelays: [Duration] = [.seconds(1), .seconds(3)]
     ) {
+        if let cache {
+            // 다른 서버의 캐시면 사진 id가 같아도 다른 사진이다. 썸네일까지 지운다.
+            LibraryCache.claim(cache.directory, for: client.baseURL, clearing: [files.kept, files.purgeable])
+            Task.detached(priority: .utility) { files.trimLarge() }
+        }
         self.client = client
-        library = HTTPLibrarySync(client: client, maxAge: maxAge)
+        self.cache = cache
+        library = HTTPLibrarySync(client: client, maxAge: maxAge, cache: cache, files: cache == nil ? nil : files)
         sender = ChangeSender(client: client, store: pending, library: library, retryDelays: retryDelays)
         self.files = files
     }
@@ -28,9 +38,17 @@ struct HTTPPhotoRepository: PhotoRepository {
     private func notConnected(_ request: String = #function) -> NotConnected { NotConnected(request: request) }
 
     func folders() async throws -> [Folder] { try await library.current().folders }
+    /// 서버에 닿지 못하면 전에 받아 둔 id를 준다. 받은 편지함은 지우거나 바꾸는 라우트가 없어 id가 바뀌지 않는다.
     func inboxFolderId() async throws -> Folder.ID {
         struct Inbox: Decodable { let id: Folder.ID }
-        return try await client.send(.get, "/folders/inbox", as: Inbox.self).id
+        do {
+            let id = try await client.send(.get, "/folders/inbox", as: Inbox.self).id
+            await cache?.saveInboxFolderId(id)
+            return id
+        } catch APIError.unreachable(let code) {
+            guard let id = await cache?.inboxFolderId() else { throw APIError.unreachable(code) }
+            return id
+        }
     }
 
     func allPhotos() async throws -> [Photo] { try await library.current().photos }

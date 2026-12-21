@@ -2,7 +2,7 @@ import Foundation
 
 /// 서버에서 끝까지 받은 목록 전체. 모든 목록이 같은 `revision`일 때만 만들어진다.
 /// 다른 목록에 없는 것을 가리키는 항목도 그대로 담아 둔다. 다음에 받으면 가리키는 것이 와서 이어진다.
-struct HTTPLibrary: Sendable {
+struct HTTPLibrary: Sendable, Equatable {
     var faces: [Face]
     var hidden: [DismissedSuggestion]
     var dismissed: [DismissedCleanupItem]
@@ -52,16 +52,29 @@ struct HTTPLibrary: Sendable {
 /// 서버의 목록을 모두 받아 같은 시점의 것으로 맞춘다. 화면이 여러 목록을 한꺼번에 읽어도 받기는 한 번만 한다.
 /// 이 앱이 보내는 쓰기와 받기는 겹치지 않는다(api/README "목록끼리 시점 맞추기"의 "자기 변경과 전체 받기를 겹치지 않게").
 /// 받는 중에 쓰면 서버가 409 `list_changed`를 주고, 장마다 쓰기가 끼면 받기가 끝나지 않는다.
+///
+/// 끝까지 받은 목록은 디스크(`LibraryCache`)에도 둔다. 서버에 닿지 못하면 받아 둔 값을 준다(메모리에 없으면 디스크).
+/// 디스크의 값은 언제 받은 것인지 모른다. 그 값을 본 화면에서 쓰기 전에 서버의 `revision`과 맞는지 확인한다(`confirmCurrent`).
 actor HTTPLibrarySync {
     /// 받는 동안 목록이 바뀌면 처음부터 다시 받는 횟수. 넘으면 전에 받은 것을 그대로 쓰고 다음 읽기에서 다시 한다.
     static let maxAttempts = 3
 
     private let client: APIClient
+    private let cache: LibraryCache?
+    /// 끝까지 받은 목록에서 빠진 사진의 작은 썸네일을 지운다.
+    private let files: PhotoFileCache?
     /// 받은 지 이만큼 지나면 다음 읽기에서 다시 받는다. 그 전에는 받아 둔 것을 준다.
     private let maxAge: Duration
     /// 받은 그대로와 화면에 줄 값. 화면 값은 읽을 때마다 거르지 않게 받을 때 한 번 만든다.
     /// `isStale`은 이 앱이 쓴 뒤에 켠다. 쓴 직후에 받아 둔 옛 값을 주지 않게 다음 읽기에서 다시 받는다.
-    private var received: (library: HTTPLibrary, visible: HTTPLibrary, at: ContinuousClock.Instant, isStale: Bool)?
+    /// `isFromDisk`면 이번에 켠 뒤로 서버에서 받지 못해 디스크에서 꺼낸 값이다.
+    private var received: (library: HTTPLibrary, visible: HTTPLibrary, at: ContinuousClock.Instant, isStale: Bool, isFromDisk: Bool)?
+    /// 디스크에서 꺼내 화면에 준 값의 `revision`. 서버와 같은지 아직 모른다. 같다고 확인하면 nil이다.
+    private var unconfirmedRevision: String?
+    /// 디스크의 값이 서버와 달랐다. 그 값을 본 화면이 다시 읽을 때까지 쓰기를 막는다.
+    private var mustReread = false
+    /// 디스크에서 꺼내기는 한 번만 한다. 같이 들어온 읽기는 그 결과를 기다린다.
+    private var restoring: Task<HTTPLibrary?, Never>?
     /// `isFresh`가 false면 다시 받다가 횟수를 넘겨 전에 받은 것을 준 것이다.
     private var loading: Task<(library: HTTPLibrary, isFresh: Bool), any Error>?
     /// `SnapshotRead` 한 번에 준 값. 같은 한 번의 다음 읽기에도 이 값을 준다.
@@ -74,9 +87,11 @@ actor HTTPLibrarySync {
     private(set) var joined = 0
     #endif
 
-    init(client: APIClient, maxAge: Duration = .seconds(30)) {
+    init(client: APIClient, maxAge: Duration = .seconds(30), cache: LibraryCache? = nil, files: PhotoFileCache? = nil) {
         self.client = client
         self.maxAge = maxAge
+        self.cache = cache
+        self.files = files
     }
 
     /// 화면에 줄 값. 받아 둔 것이 오래됐거나 없으면 새로 받는다. `SnapshotRead` 안이면 그 한 번에 처음 준 값을 다시 준다.
@@ -93,10 +108,55 @@ actor HTTPLibrarySync {
         return library
     }
 
+    /// 서버에서 받지 못하면 받아 둔 값을 준다. 메모리에 없으면 디스크에서 꺼낸다. 둘 다 없으면 받기의 오류를 던진다.
     private func latest() async throws -> HTTPLibrary {
-        if let received, !received.isStale, received.at.duration(to: .now) < maxAge { return received.visible }
-        try await refresh()
-        return received!.visible
+        if let received, !received.isStale, !received.isFromDisk, received.at.duration(to: .now) < maxAge {
+            mustReread = false
+            return received.visible
+        }
+        do {
+            try await refresh()
+        } catch {
+            if error is CancellationError || Task.isCancelled { throw error }
+            await restoreFromDisk()
+            guard received != nil else { throw error }
+        }
+        let received = received!
+        if received.isFromDisk { unconfirmedRevision = received.library.revision }
+        mustReread = false
+        return received.visible
+    }
+
+    /// 이번에 켠 뒤로 한 번도 받지 못했을 때만 꺼낸다. 디스크의 값을 서버의 값으로 여기지 않게 표시해 둔다.
+    private func restoreFromDisk() async {
+        guard received == nil, let cache else { return }
+        let task = restoring ?? Task { await cache.load() }
+        restoring = task
+        guard let library = await task.value, received == nil else { return }
+        received = (library, library.visible, .now, true, true)
+    }
+
+    /// 쓰기를 보내기 전에 부른다. 화면이 디스크의 값을 봤으면 서버에서 다시 받아 `revision`이 같을 때만 통과한다.
+    /// 다르면 그 화면은 서버보다 오래된 값을 보고 고른 것이라 `LibraryOutdated`를 던진다. 서버에 닿지 못하면 받기의 오류를 던진다.
+    /// 둘 다 아무것도 보내지 않았다. 남는 변경 파일도 없다.
+    /// 같은 `revision`이면 그 사이에 바뀐 것은 새로 올린 사진, 폴더, 태그뿐이다. 화면이 본 사진의 값은 서버와 같다.
+    func confirmCurrent() async throws {
+        if mustReread { throw LibraryOutdated() }
+        guard let revision = unconfirmedRevision else { return }
+        let current = try await reload()
+        unconfirmedRevision = nil
+        guard current.revision == revision else {
+            mustReread = true
+            throw LibraryOutdated()
+        }
+    }
+
+    /// 쓰기의 답을 받아 둔 목록에 넣는다. 디스크에도 같은 자리에 넣어 바로 뒤에 서버가 꺼져도 바뀐 값이 남는다.
+    func apply(_ patch: LibraryPatch) async {
+        guard !patch.isEmpty, let current = received else { return }
+        let library = current.library.applying(patch)
+        received = (library, library.visible, current.at, current.isStale, current.isFromDisk)
+        await cache?.apply(patch, trashed: library.trashed)
     }
 
     /// 받은 그대로의 값. 지금 받고 있으면 그 결과를 같이 기다린다.
@@ -149,7 +209,11 @@ actor HTTPLibrarySync {
     private func loadKeepingPrevious() async throws -> (library: HTTPLibrary, isFresh: Bool) {
         do {
             let library = try await Self.load(from: client)
-            received = (library, library.visible, .now, false)
+            received = (library, library.visible, .now, false, false)
+            // 화면에 주기 전에 디스크에 둔다. 쓰기는 받기가 끝난 뒤에 보내므로, 디스크에서 이 값과 쓰기의 답이 엇갈리지 않는다.
+            if await cache?.save(library) == true {
+                files?.removeAll(except: Set(library.photos.map(\.id) + library.trashed.map(\.id)))
+            }
             return (library, true)
         } catch is ListChanged {
             guard let received else { throw ListChanged() }
@@ -194,6 +258,9 @@ actor HTTPLibrarySync {
         throw ListChanged()
     }
 }
+
+/// 디스크에서 꺼낸 값을 본 화면의 쓰기를 보내지 않았다. 서버의 값이 그 뒤에 바뀌었다. 화면이 다시 읽은 뒤에 다시 고른다.
+struct LibraryOutdated: Error, Equatable {}
 
 /// 끝난 `SnapshotRead`를 붙잡아 두지 않는다.
 private struct WeakRead {

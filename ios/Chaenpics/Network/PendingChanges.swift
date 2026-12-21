@@ -70,6 +70,8 @@ struct PendingChangeStore: Sendable {
     }
 }
 
+/// 보내기 전에 화면이 본 값이 서버보다 오래되지 않았는지 확인한다(`HTTPLibrarySync.confirmCurrent`). 막히면 디스크에 남기지 않는다.
+///
 /// 이 앱의 쓰기를 하나씩 보낸다. 앞의 답을 받은 뒤에 다음을 보내서 같은 사진의 순서가 지켜지고,
 /// 어느 사진을 바꾸는지 모르는 되돌리기도 앞의 변경과 엇갈리지 않는다. 한 사람이 손으로 누르는 쓰기라 줄이 길어지지 않는다.
 ///
@@ -114,6 +116,7 @@ actor ChangeSender {
     ) async throws -> Response {
         guard PendingChangeStore.isValid(changeId) else { throw PhotoRepositoryError.invalidRequest }
         return try await inOrder { [library] in
+            try await library.confirmCurrent()
             do {
                 return try await self.save(method, path, changeId: changeId.lowercased(), photoIds: photoIds, body: body)
             } catch PhotoRepositoryError.changeIdReused {
@@ -147,7 +150,8 @@ actor ChangeSender {
     ) async throws -> (status: Int, data: Data, retried: Bool) {
         // 되돌릴 변경은 답을 받은 것이라 앞에 줄 선 쓰기를 기다리지 않아도 사진을 안다.
         let settling: Set<Photo.ID>?? = undoing.map { photoIdsOfSent[$0.lowercased()] }
-        return try await inOrder { [client] in
+        return try await inOrder { [library, client] in
+            try await library.confirmCurrent()
             if let settling { _ = try await self.settle(touching: settling, before: nil) }
             return try await self.retrying {
                 try await client.exchange(method, path, body: body, timeout: Self.writeTimeout)
@@ -160,6 +164,7 @@ actor ChangeSender {
         _ method: APIClient.Method, _ path: String, body: Data, photoIds: Set<Photo.ID>
     ) async throws -> (status: Int, data: Data) {
         try await inOrder { [library, client] in
+            try await library.confirmCurrent()
             _ = try await self.settle(touching: photoIds, before: nil)
             return try await library.whileWriting { try await client.exchange(method, path, body: body) }
         }
