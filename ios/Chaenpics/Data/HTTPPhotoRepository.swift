@@ -32,7 +32,8 @@ struct HTTPPhotoRepository: PhotoRepository {
         self.client = client
         self.cache = cache
         library = HTTPLibrarySync(client: client, maxAge: maxAge, cache: cache, files: cache == nil ? nil : files)
-        sender = ChangeSender(client: client, store: pending, library: library, retryDelays: retryDelays)
+        // 다른 서버에 남긴 변경을 이 서버로 보내지 않는다(`PendingChangeStore.claim`).
+        sender = ChangeSender(client: client, store: pending.serving(client.baseURL), library: library, retryDelays: retryDelays)
         self.files = files
     }
 
@@ -149,4 +150,27 @@ struct HTTPPhotoRepository: PhotoRepository {
     }
 
     private static func photoPath(_ id: Photo.ID) -> String { "/photos/\(id)" }
+}
+
+extension HTTPPhotoRepository: ServerConnection {
+    func state() async -> ServerState {
+        let (isShowingSaved, isRefused, mustReread) = await library.connection()
+        var state = ServerState(isShowingSaved: isShowingSaved, isRefused: isRefused, mustReread: mustReread)
+        do {
+            state.unsent = try await sender.unsent()
+        } catch let error as PendingChangesUnreadable {
+            state.unreadableFile = error.fileName
+        } catch is PendingChangesServerUnconfirmed {
+            state.isServerUnconfirmed = true
+        } catch {}
+        return state
+    }
+
+    func reconnect() async throws { try await library.refresh() }
+    func acknowledgeReread() async { await library.acknowledgeReread() }
+    func dropApplied() async throws { try await sender.dropApplied() }
+    func resend(_ changeId: PhotoChange.ID) async throws { try await sender.resend(changeId) }
+    func discard(_ changeId: PhotoChange.ID) async throws -> DiscardedChange? { try await sender.discard(changeId) }
+    func keep(_ discarded: DiscardedChange) async throws { try await sender.keep(discarded) }
+    func setAsideUnreadable(fileName: String) async throws { try await sender.setAsideUnreadable(fileName: fileName) }
 }

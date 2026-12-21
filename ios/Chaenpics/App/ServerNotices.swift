@@ -1,0 +1,144 @@
+import Observation
+import SwiftUI
+
+/// 서버 저장소만 있는 것. 목데이터 저장소는 서버에 닿지 못하는 일도, 보내지 못한 변경도 없어 따르지 않는다.
+protocol ServerConnection: Sendable {
+    func state() async -> ServerState
+    /// 서버에서 목록을 다시 받는다. 닿지 못하면 던진다.
+    func reconnect() async throws
+    /// 화면을 모두 새로 읽게 했으니 막아 둔 쓰기를 연다(`HTTPLibrarySync.acknowledgeReread`).
+    func acknowledgeReread() async
+    func dropApplied() async throws
+    func resend(_ changeId: PhotoChange.ID) async throws
+    func discard(_ changeId: PhotoChange.ID) async throws -> DiscardedChange?
+    func keep(_ discarded: DiscardedChange) async throws
+    func setAsideUnreadable(fileName: String) async throws
+}
+
+struct ServerState: Equatable, Sendable {
+    /// 서버에 닿지 못해 폰에 받아 둔 목록을 보이는 중이다.
+    var isShowingSaved = false
+    /// 서버에 닿았는데 목록 요청을 거절했다. 연결을 확인하라고 하면 틀린 안내다.
+    var isRefused = false
+    /// 폰에 받아 둔 값을 본 사이 서버의 값이 바뀌어, 화면을 새로 읽기 전에는 쓰기를 보내지 않는다.
+    var mustReread = false
+    var unsent: [PendingChange] = []
+    /// 읽지 못한 변경 파일. 이것이 있으면 어떤 쓰기도 보내지 않는다.
+    var unreadableFile: String?
+    /// 남은 변경이 어느 서버의 것인지 확인하지 못했다. 이것이 있으면 어떤 쓰기도 보내지 않는다.
+    var isServerUnconfirmed = false
+
+    /// 쓰기를 모두 막는 상태. 아래 알림과 시트가 따로 보여준다.
+    var isBlocked: Bool { unreadableFile != nil || isServerUnconfirmed }
+}
+
+/// 화면 아래 알림과 보내지 못한 변경 시트가 같이 보는 상태. 저장소가 상태가 바뀌었다고 알리면(`ServerConnectionNotice`) 다시 묻는다.
+@MainActor @Observable
+final class ServerStatusModel {
+    let connection: any ServerConnection
+    private(set) var state = ServerState()
+    /// 늘면 떠 있는 화면이 모두 다시 읽는다(`loads(_:)`). 다시 연결했거나 새로 읽기로 했을 때 늘린다.
+    private(set) var reloads = 0
+    private(set) var isReconnecting = false
+    /// 다시 연결하지 못했다. 다음에 상태가 바뀌거나 다시 누르면 지운다.
+    private(set) var reconnectFailed = false
+
+    init(connection: any ServerConnection) {
+        self.connection = connection
+    }
+
+    func refresh() async {
+        state = await connection.state()
+    }
+
+    /// 화면이 떠 있는 동안 상태가 바뀔 때마다 다시 묻는다.
+    /// 처음 묻기 전에 듣기 시작한다. 앱을 켜자마자 받아 둔 목록을 꺼내며 알리면, 묻는 사이에 온 알림을 놓쳐 알림이 뜨지 않는다.
+    func observe() async {
+        let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let observer = NotificationCenter.default.addObserver(
+            forName: ServerConnectionNotice.name, object: nil, queue: nil
+        ) { _ in continuation.yield() }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        await refresh()
+        for await _ in changes { await refresh() }
+    }
+
+    func reconnect() async {
+        guard !isReconnecting else { return }
+        isReconnecting = true
+        reconnectFailed = false
+        defer { isReconnecting = false }
+        do {
+            try await connection.reconnect()
+            reloads += 1
+        } catch {
+            reconnectFailed = true
+        }
+        await refresh()
+    }
+
+    func reread() async {
+        await connection.acknowledgeReread()
+        reloads += 1
+        await refresh()
+    }
+
+    /// 다시 보낸 변경이 저장됐으면 그 값을 보이게 화면을 다시 읽는다.
+    func didResend() { reloads += 1 }
+}
+
+/// 서버와의 상태를 탭 막대 위에 알린다. 시트에 가려지므로 시트의 오류 문구가 "닫고 아래 알림에서"라고 안내한다.
+struct ServerNotices: View {
+    let model: ServerStatusModel
+    @State private var isShowingUnsent = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if model.state.mustReread {
+                SaveNotice(message: Self.rereadMessage, buttonTitle: "새로 불러오기") {
+                    Task { await model.reread() }
+                }
+            }
+            if model.state.isBlocked || !model.state.unsent.isEmpty {
+                SaveNotice(message: Self.unsentMessage(model.state), buttonTitle: "보기") { isShowingUnsent = true }
+            }
+            if model.state.isShowingSaved {
+                SaveNotice(
+                    message: Self.savedMessage(model.state, reconnectFailed: model.reconnectFailed),
+                    buttonTitle: model.isReconnecting ? "연결하는 중" : "다시 연결"
+                ) {
+                    Task { await model.reconnect() }
+                }
+                .disabled(model.isReconnecting)
+            }
+        }
+        .task { await model.observe() }
+        .sheet(isPresented: $isShowingUnsent) { PendingChangesSheet(model: model) }
+    }
+
+    static let rereadMessage = "그사이 서버의 값이 바뀌었어요. 새로 불러온 뒤에 바꿀 수 있어요"
+    static let offlineMessage = "서버에 닿지 못해 폰에 받아 둔 목록을 보여 줘요. 연결되면 바꿀 수 있어요"
+    static let stillOfflineMessage = "아직 서버에 닿지 못했어요. 연결을 확인하고 다시 눌러 주세요"
+    static let refusedMessage = "서버가 목록 요청을 받지 않아 폰에 받아 둔 목록을 보여 줘요. 잠시 뒤에 다시 연결해 주세요"
+    static let stillRefusedMessage = "서버가 아직 요청을 받지 않아요. 잠시 뒤에 다시 눌러 주세요"
+
+    static func savedMessage(_ state: ServerState, reconnectFailed: Bool) -> String {
+        switch (state.isRefused, reconnectFailed) {
+        case (true, false): refusedMessage
+        case (true, true): stillRefusedMessage
+        case (false, false): offlineMessage
+        case (false, true): stillOfflineMessage
+        }
+    }
+
+    static func unsentMessage(_ state: ServerState) -> String {
+        if state.isServerUnconfirmed { return "남은 변경이 어느 서버의 것인지 확인하지 못해 저장을 멈췄어요" }
+        if state.unreadableFile != nil { return "읽지 못한 변경 파일이 있어 저장을 멈췄어요" }
+        return "보내지 못한 변경 \(state.unsent.count.countText)개가 있어요"
+    }
+}
+
+extension EnvironmentValues {
+    /// `ServerStatusModel.reloads`. 늘면 `loads(_:)`를 단 화면이 다시 읽는다.
+    @Entry var serverReloads = 0
+}

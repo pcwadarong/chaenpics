@@ -8,7 +8,7 @@ struct ChaenpicsApp: App {
     init() {
         ExportWorkspace.removeLeftovers()
         do {
-            repository = try Self.makeRepository(for: AppBackend(info: Bundle.main.infoDictionary ?? [:]))
+            repository = try Self.makeRepository(for: AppBackend(info: Self.info))
         } catch {
             // 앱에 함께 들어 있는 파일과 빌드 설정이라, 못 읽으면 실행 환경이 아니라 빌드가 잘못된 것이다.
             fatalError("저장소를 만들지 못했다: \(error)")
@@ -29,6 +29,16 @@ struct ChaenpicsApp: App {
             fatalError("로그인이 없는 빌드라 서버 저장소를 쓸 수 없다")
             #endif
         }
+    }
+
+    /// 빌드 설정이 넣은 값. Local 빌드만 실행 환경의 `CHAENPICS_API_BASE_URL`로 서버 주소를 바꾼다.
+    /// UI 테스트가 끄고 켤 수 있는 중계 서버(`ServerUITests`)나 다른 포트의 로컬 서버에 붙일 때 쓴다.
+    private static var info: [String: Any] {
+        var info = Bundle.main.infoDictionary ?? [:]
+        #if LOCAL
+        if let url = ProcessInfo.processInfo.environment["CHAENPICS_API_BASE_URL"] { info[AppBackend.baseURLKey] = url }
+        #endif
+        return info
     }
 
     /// UI 테스트가 느리거나 실패하는 저장소를 고른다.

@@ -100,8 +100,8 @@ struct OfflineLibraryTests {
         #expect(photos.filter(\.favorite).count == server.photos.filter(\.favorite).count)
     }
 
-    /// 디스크의 값을 본 화면에서 쓰려는데 서버의 값이 그 뒤에 바뀌었으면 보내지 않는다. 다시 읽은 뒤에는 보낸다.
-    @Test func outdatedCacheBlocksTheWriteUntilTheScreenReadsAgain() async throws {
+    /// 디스크의 값을 본 화면에서 쓰려는데 서버의 값이 그 뒤에 바뀌었으면 보내지 않는다. 화면을 모두 새로 읽게 한 뒤에는 보낸다.
+    @Test func outdatedCacheBlocksTheWriteUntilScreensAreReloaded() async throws {
         let server = try WriteServer()
         let power = ServerSwitch()
         let host = FakeServer.start(power.wrap(server.handle))
@@ -126,12 +126,14 @@ struct OfflineLibraryTests {
         #expect(pendingFiles(host).isEmpty)
 
         #expect(try await restarted.allPhotos().first { $0.id == "photo-03" }?.favorite == true)
+        await restarted.acknowledgeReread()
         _ = try await restarted.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
         #expect(server.photos.first { $0.id == "photo-02" }?.favorite == true)
     }
 
-    /// 디스크의 값을 보인 뒤 서버에서 새로 받아 화면이 그 값을 봤으면, 첫 쓰기를 막지 않고 목록을 또 받지도 않는다.
-    @Test func freshReadAfterTheCacheLetsTheWriteThroughWithoutAnotherFetch() async throws {
+    /// 디스크의 값을 보인 뒤 한 화면이 서버에서 새로 받아도 쓰기를 열지 않는다. 디스크의 값을 띄운 다른 화면이 아직 있을 수 있다.
+    /// 그 화면이 옛 값을 본 채로 쓰면 서버의 새 값을 덮는다. 사용자가 화면을 모두 새로 읽게 하면 열고, 목록을 또 받지는 않는다.
+    @Test func freshReadByOneScreenDoesNotOpenWritesUntilScreensAreReloaded() async throws {
         let server = try WriteServer()
         let power = ServerSwitch()
         let host = FakeServer.start(power.wrap(server.handle))
@@ -146,7 +148,13 @@ struct OfflineLibraryTests {
         #expect(try await restarted.allPhotos().first { $0.id == "photo-03" }?.favorite == true)
         let photoPages = { FakeServer.requests(host).filter { $0.httpMethod == "GET" && $0.path == "/photos" }.count }
         let before = photoPages()
+        #expect(await restarted.state().mustReread)
 
+        await #expect(throws: LibraryOutdated()) {
+            try await restarted.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+        await restarted.acknowledgeReread()
+        #expect(await restarted.state().mustReread == false)
         _ = try await restarted.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
 
         #expect(server.photos.first { $0.id == "photo-02" }?.favorite == true)

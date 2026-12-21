@@ -46,11 +46,21 @@ struct LoadableContent<Value: Sendable, Content: View>: View {
 }
 
 extension View {
-    /// 나타날 때마다 읽고, 다른 화면에서 저장한 수정을 반영한다.
+    /// 나타날 때마다 읽고, 다른 화면에서 저장한 수정을 반영한다. 서버에 다시 연결하면(`serverReloads`) 떠 있는 채로 다시 읽는다.
     func loads<Value: Sendable>(_ loader: Loader<Value>) -> some View {
+        modifier(LoadsModifier(loader: loader))
+    }
+}
+
+private struct LoadsModifier<Value: Sendable>: ViewModifier {
+    let loader: Loader<Value>
+    @Environment(\.serverReloads) private var reloads
+
+    func body(content: Content) -> some View {
         // 돌아오는 화면이 예전 값으로 한 번 그려지지 않게, 다시 읽기를 기다리지 않고 반영한다.
-        onAppear { loader.applySavedEdits() }
+        content
+            .onAppear { loader.applySavedEdits() }
             .onChange(of: loader.savedEditCount) { loader.applySavedEdits() }
-            .task { await loader.load() }
+            .task(id: reloads) { await loader.load() }
     }
 }
