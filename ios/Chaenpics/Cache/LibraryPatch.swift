@@ -8,8 +8,30 @@ struct LibraryPatch: Sendable, Equatable {
     /// 휴지통에서 완전히 지운 사진.
     var purgedIds: Set<Photo.ID> = []
     var folders: [Folder] = []
+    /// 만들었거나 바뀐 태그. 같은 id가 있으면 값만 바꾼다.
+    var tags: [Tag] = []
+    var removedTagIds: Set<Tag.ID> = []
+    /// 이 사진들에 붙은 태그를 `photoTags`로 통째로 바꾼다. 서버의 답이 그 사진에 붙은 태그 전부를 준다.
+    var photoTagsOf: Set<Photo.ID> = []
+    var photoTags: [PhotoTag] = []
+    /// 이 사진이나 하루의 메모를 `memos`로 통째로 바꾼다.
+    var memoOwners: Set<AttachmentOwner> = []
+    var memos: [Memo] = []
+    /// 이 사진의 링크를 `links`로 통째로 바꾼다.
+    var linksOf: Set<Photo.ID> = []
+    var links: [PhotoLink] = []
+    /// 정리 화면의 다시 추천 안 함. 값이 nil이면 되돌린 것이다.
+    var dismissed: [DismissedCleanupItem.ID: Date?] = [:]
 
-    var isEmpty: Bool { photos.isEmpty && purgedIds.isEmpty && folders.isEmpty }
+    /// 메모리와 디스크에 같은 순서로 넣는다.
+    var orderedDismissed: [(id: DismissedCleanupItem.ID, at: Date?)] {
+        dismissed.map { ($0.key, $0.value) }.sorted { ($0.id.kind.rawValue, $0.id.targetId) < ($1.id.kind.rawValue, $1.id.targetId) }
+    }
+
+    var isEmpty: Bool {
+        photos.isEmpty && purgedIds.isEmpty && folders.isEmpty && tags.isEmpty && removedTagIds.isEmpty
+            && photoTagsOf.isEmpty && memoOwners.isEmpty && linksOf.isEmpty && dismissed.isEmpty
+    }
 }
 
 extension HTTPLibrary {
@@ -56,6 +78,34 @@ extension HTTPLibrary {
             }
         }
         library.folders = folders
+
+        var tags = library.tags.filter { !patch.removedTagIds.contains($0.id) }
+        for tag in patch.tags where !patch.removedTagIds.contains(tag.id) {
+            if let index = tags.firstIndex(where: { $0.id == tag.id }) {
+                tags[index] = tag
+            } else {
+                tags.append(tag)
+            }
+        }
+        library.tags = tags
+        library.photoTags = photoTags.filter { !patch.photoTagsOf.contains($0.photoId) }
+            + patch.photoTags.filter { patch.photoTagsOf.contains($0.photoId) }
+        library.memos = memos.filter { !patch.memoOwners.contains($0.owner) }
+            + patch.memos.filter { patch.memoOwners.contains($0.owner) }
+        library.links = links.filter { !patch.linksOf.contains($0.photoId) }
+            + patch.links.filter { patch.linksOf.contains($0.photoId) }
+        library.dismissed = dismissed.filter { patch.dismissed[$0.id] == nil }
+            + patch.orderedDismissed.compactMap { id, at in at.map { DismissedCleanupItem(id: id, dismissedAt: $0) } }
         return library
+    }
+}
+
+extension AttachmentOwner {
+    /// 서버가 변경 기록과 디스크 캐시의 줄에 쓰는 이름. 하루 메모는 `day:2026-10-02`다(api/README "하루 메모").
+    var key: String {
+        switch self {
+        case .photo(let id): id
+        case .day(let day): "day:\(day)"
+        }
     }
 }

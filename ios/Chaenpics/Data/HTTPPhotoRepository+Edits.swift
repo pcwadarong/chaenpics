@@ -24,22 +24,29 @@ extension HTTPPhotoRepository {
         return PhotoChange(id: reply.changeId, photos: reply.photos, isUndone: reply.undone == true)
     }
 
-    func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
-        try await moveTrash("/photos/trash", photoIds, confirmedCount: confirmedCount, changeId: changeId)
+    /// 남길 사진은 바꾸지 않으므로 이 변경의 사진(`PendingChange.photoIds`)에 넣지 않는다.
+    func trashPhotos(
+        _ photoIds: Set<Photo.ID>, keeping keptPhotoId: Photo.ID?, confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> TrashChange {
+        // 서버도 400으로 거절하지만, 남길 사진을 버리는 요청은 디스크에 남기지도 않는다.
+        if let keptPhotoId, photoIds.contains(keptPhotoId) { throw PhotoRepositoryError.invalidRequest }
+        return try await moveTrash("/photos/trash", photoIds, keeping: keptPhotoId, confirmedCount: confirmedCount, changeId: changeId)
     }
 
     func restorePhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
-        try await moveTrash("/photos/restore", photoIds, confirmedCount: confirmedCount, changeId: changeId)
+        try await moveTrash("/photos/restore", photoIds, keeping: nil, confirmedCount: confirmedCount, changeId: changeId)
     }
 
     private func moveTrash(
-        _ path: String, _ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
+        _ path: String, _ photoIds: Set<Photo.ID>, keeping keptPhotoId: Photo.ID?, confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TrashChange {
         let sorted = photoIds.sorted()
         let reply = try await sender.send(
             .post, path, changeId: changeId, photoIds: photoIds, as: PhotosReply.self, patch: { LibraryPatch(photos: $0.photos) }
         ) {
-            try APIClient.encoder.encode(TrashBody(changeId: $0, photoIds: sorted, confirmedCount: confirmedCount))
+            try APIClient.encoder.encode(
+                TrashBody(changeId: $0, photoIds: sorted, confirmedCount: confirmedCount, keepPhotoId: keptPhotoId)
+            )
         }
         return TrashChange(
             id: reply.changeId, changedCount: reply.changedCount, photos: reply.photos, isUndone: reply.undone == true
@@ -81,10 +88,9 @@ extension HTTPPhotoRepository {
         let answer = try await sender.sendRetrying(
             .post, "/changes/\(id.lowercased())/undo", body: try APIClient.encoder.encode(UndoBody(confirmedCount: confirmedCount)),
             undoing: id,
-            // 태그, 메모, 링크는 아직 이 앱이 쓰지 않는다. 그 되돌리기를 보내게 되면(#14 다음 조각) 여기에 더한다.
             patch: { status, data in
-                let reply: UndoReply? = try? APIClient.decode(status: status, data: data)
-                return LibraryPatch(photos: reply?.photos ?? [])
+                guard let reply: UndoReply = try? APIClient.decode(status: status, data: data) else { return LibraryPatch() }
+                return reply.patch
             }
         )
         let reply: UndoReply = try APIClient.decode(status: answer.status, data: answer.data)
@@ -152,10 +158,12 @@ private struct SetValues: Encodable {
     }
 }
 
+/// `keep_photo_id`는 비슷한 사진 묶음에서 지울 때만 넣는다. 없으면 묶음이 아닌 요청이다.
 private struct TrashBody: Encodable {
     let changeId: PhotoChange.ID
     let photoIds: [Photo.ID]
     let confirmedCount: Int?
+    let keepPhotoId: Photo.ID?
 }
 
 private struct PurgeBody: Encodable {
@@ -205,6 +213,27 @@ private struct UndoReply: Decodable {
     var photoTags: [PhotoTag]?
     var memos: [Memo]?
     var links: [PhotoLink]?
+
+    /// 되돌린 종류의 목록만 온다. 그 목록은 되돌린 사진에 딸린 것 전부라 그 사진들의 것을 통째로 바꾼다.
+    /// 되살린 태그 자체는 답에 없어서 넣지 못한다. 다음에 받기 전까지 그 태그는 화면에서 빠진다(`HTTPLibrary.visible`).
+    /// 하루 메모를 되돌려 그날 메모가 하나도 남지 않았으면 어느 날인지 몰라 넣지 못한다. 다음에 받으면 맞는다.
+    var patch: LibraryPatch {
+        var patch = LibraryPatch(photos: photos)
+        let photoIds = Set(photos.map(\.id))
+        if let photoTags {
+            patch.photoTagsOf = photoIds
+            patch.photoTags = photoTags
+        }
+        if let memos {
+            patch.memoOwners = Set(photoIds.map(AttachmentOwner.photo)).union(memos.map(\.owner))
+            patch.memos = memos
+        }
+        if let links {
+            patch.linksOf = photoIds
+            patch.links = links
+        }
+        return patch
+    }
 }
 
 private struct PurgeReply: Decodable {

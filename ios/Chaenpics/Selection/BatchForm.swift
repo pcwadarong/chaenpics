@@ -64,10 +64,14 @@ final class BatchForm: Identifiable {
     func save() async -> Bool {
         guard isConfirming, hasPhotosToChange else { return false }
         return await saving.save(store) { error in
-            if error is KeptPhotoGoneError {
+            if case PhotoRepositoryError.notInGroup = error {
+                target = BatchTarget(action: target.action, photos: [])
+                return "그사이에 묶음이 달라져서 아무것도 지우지 않았어요. 닫고 묶음을 다시 확인해 주세요"
+            }
+            if let gone = error as? KeptPhotoGoneError {
                 // 남길 사진을 다시 보지 않고는 이어서 보낼 수 없게 비운다.
                 target = BatchTarget(action: target.action, photos: [])
-                return isUncertain
+                return isUncertain && !gone.isRefused
                     ? "남기려던 사진도 휴지통으로 갔거나 지워졌어요. 먼저 보낸 사진이 이미 휴지통에 있을 수 있으니 휴지통을 확인해 주세요"
                     : "남기려던 사진이 그사이에 휴지통으로 갔거나 지워져서 멈췄어요. 닫고 묶음을 다시 확인해 주세요"
             }
@@ -86,6 +90,9 @@ final class BatchForm: Identifiable {
         do {
             try await editor.apply(target, changeId: changeId)
             isUncertain = false
+        } catch let error as KeptPhotoGoneError where error.isRefused {
+            isUncertain = false
+            throw error
         } catch let error as PhotoRepositoryError {
             // 저장소가 거절했으면 저장되지 않은 것이다.
             isUncertain = false
