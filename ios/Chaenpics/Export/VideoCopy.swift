@@ -29,6 +29,8 @@ enum VideoCopy {
         session.outputURL = copy
         session.outputFileType = type
         try await run(session)
+        // 공간이 모자라면 화면이 하나도 없는 파일을 만들고도 끝났다고 한다.
+        guard try await isComplete(copy, comparedTo: original) else { throw ExportCopyError.notApplied }
 
         // 내보내면 만든 시각이 지금으로 바뀐다. 날짜를 바꾸지 않았으면 원본의 값을 다시 적는다.
         try MovieFile(copy).setCreationTime(date.map { MovieFile.movieTime(of: $0.date) } ?? sourceCreation)
@@ -37,6 +39,23 @@ enum VideoCopy {
             let texts = try await kept.asyncCompactMap { try await $0.load(.stringValue) ?? "" }
             guard kept.allSatisfy(isCreationDate), texts.allSatisfy(isDateText), try MovieFile(copy).hasOnlyPictureAndSound()
             else { throw ExportCopyError.otherInfoRemains }
+        }
+    }
+
+    /// 화면 트랙마다 압축된 화면의 바이트 수와 길이가 원본과 같고, 소리 트랙이 비지 않았는지.
+    /// 소리는 내보낼 때 앞뒤의 조각 몇 개가 바뀔 수 있어 길이만 0.1초 안에서 맞춘다.
+    static func isComplete(_ copy: URL, comparedTo original: AVAsset) async -> Bool {
+        func tracks(_ asset: AVAsset) async throws -> [(type: AVMediaType, bytes: Int64, duration: Double)] {
+            try await asset.load(.tracks).filter { [.video, .audio].contains($0.mediaType) }.asyncCompactMap { track in
+                let (bytes, range) = try await track.load(.totalSampleDataLength, .timeRange)
+                return (track.mediaType, bytes, range.duration.seconds)
+            }
+        }
+        guard let before = try? await tracks(original), let after = try? await tracks(AVURLAsset(url: copy)),
+              before.map(\.type) == after.map(\.type) else { return false }
+        return zip(before, after).allSatisfy { before, after in
+            after.bytes > 0 && abs(before.duration - after.duration) <= (before.type == .video ? 0.001 : 0.1)
+                && (before.type != .video || before.bytes == after.bytes)
         }
     }
 

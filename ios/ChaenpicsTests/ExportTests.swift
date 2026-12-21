@@ -402,6 +402,22 @@ struct ExportTests {
 
     // MARK: 압축
 
+    @Test("사본의 화면 프레임이 원본보다 적을 때, 다 쓰지 못한 사본으로 봐야 한다")
+    func incompleteVideo() async throws {
+        func file(_ data: Data) throws -> URL {
+            let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).mov")
+            try data.write(to: url)
+            return url
+        }
+        let original = try file(try await videoData(.mov, extra: .sound))
+        let fewer = try file(try await videoData(.mov, extra: .sound, frames: 3))
+        let silent = try file(try await videoData(.mov))
+        defer { for url in [original, fewer, silent] { try? FileManager.default.removeItem(at: url) } }
+        #expect(await VideoCopy.isComplete(original, comparedTo: AVURLAsset(url: original)))
+        #expect(await !VideoCopy.isComplete(fewer, comparedTo: AVURLAsset(url: original)))
+        #expect(await !VideoCopy.isComplete(silent, comparedTo: AVURLAsset(url: original)))
+    }
+
     /// 시뮬레이터 사진 앱에 든 아이폰 샘플(4032×3024). 레포에 넣지 않고, 없으면 시험을 건너뛴다.
     static let iPhoneSample: URL? = {
         let home = NSHomeDirectory()
