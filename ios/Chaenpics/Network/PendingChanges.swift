@@ -298,6 +298,9 @@ extension PendingChange {
             if value is NSNull { return photo.takenAtOverride == nil }
             guard let text = value as? String, let date = ISO8601DateFormatter().date(from: text) else { return false }
             return photo.takenAtOverride.map { Int($0.timeIntervalSince1970) == Int(date.timeIntervalSince1970) } ?? false
+        case "place_detail":
+            if value is NSNull { return photo.placeDetail == nil }
+            return value as? String == photo.placeDetail
         default:
             return false
         }

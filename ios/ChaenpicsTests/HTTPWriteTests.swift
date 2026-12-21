@@ -77,6 +77,13 @@ final class WriteServer: @unchecked Sendable {
                 seed.library.photos[index].favorite = favorite
                 count += 1
             }
+            if let value = set["place_detail"] {
+                let name = value as? String
+                if seed.library.photos[index].placeDetail != name {
+                    seed.library.photos[index].placeDetail = name
+                    count += 1
+                }
+            }
         }
         applied += count
         revision += 1
@@ -209,6 +216,29 @@ struct HTTPWriteTests {
         #expect(!later.contains { $0.bodyData == server.writeLog[0].bodyData })
         #expect(server.appliedCount == 2)
         #expect(server.photos.first { $0.id == "photo-02" }?.favorite == false)
+        #expect(pendingFiles(host).isEmpty)
+    }
+
+    /// 긴 장소 이름을 쓰거나 지운 변경이 답 없이 서버에 들어갔으면, 같은 사진의 다른 값 저장을 막지 않는다.
+    /// 다른 값을 고르면 남은 변경을 덮지 않고 서버의 지금 값과 비교하는 길로 간다. photo-02는 긴 이름이 없고, photo-29는 있다.
+    @Test(arguments: [
+        ("photo-02", PhotoEdits.Override<String>.set("한림읍 · 제주")),
+        ("photo-29", PhotoEdits.Override<String>.clear),
+    ])
+    func unsentPlaceDetailThatReachedTheServerIsDropped(photoId: String, name: PhotoEdits.Override<String>) async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in write <= 3 ? .saveThenDrop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        await #expect(throws: APIError.unreachable(.networkConnectionLost)) {
+            try await repository.editPhotos([photoId: PhotoEdits(placeDetail: name)], confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+
+        _ = try await repository.editPhotos(favoriteOn([photoId]), confirmedCount: nil, changeId: PhotoChange.newId())
+
+        let saved = try #require(server.photos.first { $0.id == photoId })
+        let expected: String? = if case .set(let text) = name { text } else { nil }
+        #expect(saved.favorite && saved.placeDetail == expected)
         #expect(pendingFiles(host).isEmpty)
     }
 
