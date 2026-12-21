@@ -402,6 +402,57 @@ struct ExportTests {
 
     // MARK: 압축
 
+    /// 시뮬레이터 사진 앱에 든 아이폰 샘플(4032×3024). 레포에 넣지 않고, 없으면 시험을 건너뛴다.
+    static let iPhoneSample: URL? = {
+        let home = NSHomeDirectory()
+        guard let device = home.range(of: "/data/") else { return nil }
+        let url = URL(filePath: String(home[..<device.upperBound]) + "Media/DCIM/100APPLE/IMG_0006.HEIC")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }()
+
+    @Test("4032×3024 사진에서 위치를 빼고 압축할 때, ImageIO가 넣는 위치 표(AROT)가 있어도 빠지지 않아야 한다", arguments: [
+        ExportSettings.Quality.compressed(maxEdge: 2048), .compressed(maxEdge: 1600), .compressed(maxEdge: 1080), .original,
+    ])
+    func bigPhoto(_ quality: ExportSettings.Quality) async throws {
+        let data = imageData(.heic, width: 4032, height: 3024)
+        let photo = Photo.exported("a", data: data, fileExtension: "heic")
+        let result = try await export([photo], ["a": data], ExportSettings(quality: quality, packaging: .each, removesLocation: true))
+        #expect(result.failures.isEmpty)
+        #expect(try !ReadImage(only(result)).hasLocation)
+    }
+
+    @Test("시뮬레이터의 아이폰 샘플에서 위치를 뺄 때, 압축 크기와 상관없이 빠지지 않아야 한다", .enabled(if: iPhoneSample != nil), arguments: [
+        ExportSettings.Quality.compressed(maxEdge: 2048), .compressed(maxEdge: 1600), .compressed(maxEdge: 1080), .original,
+    ])
+    func iPhonePhoto(_ quality: ExportSettings.Quality) async throws {
+        let data = try Data(contentsOf: #require(Self.iPhoneSample))
+        let photo = Photo.exported("a", data: data, fileExtension: "heic")
+        let result = try await export([photo], ["a": data], ExportSettings(quality: quality, packaging: .each, removesLocation: true))
+        #expect(result.failures.isEmpty)
+        #expect(try !ReadImage(only(result)).hasLocation)
+    }
+
+    @Test("위치 표(AROT)의 모양이 다를 때, 남겨도 되는 정보로 보지 않아야 한다")
+    func restartTable() async throws {
+        let data = imageData(.heic, width: 4032, height: 3024)
+        let result = try await export(
+            [.exported("a", data: data, fileExtension: "heic")], ["a": data],
+            ExportSettings(quality: .compressed(maxEdge: 2048), packaging: .each, removesLocation: true)
+        )
+        let jpeg = try only(result)
+        let table = try #require(jpeg.range(of: Data("AROT\0\0".utf8)))
+        #expect(try ImageInfoBlocks.hasOnlyKept(jpeg, type: .jpeg))
+        let size = Int(jpeg[table.lowerBound - 2]) << 8 + Int(jpeg[table.lowerBound - 1]) - 2
+        let count = jpeg[(table.upperBound)..<(table.upperBound + 4)].reduce(0) { $0 << 8 | Int($1) }
+        // 개수, 첫 위치, 뒤의 빈칸에 글을 넣는다.
+        for position in [table.upperBound + 3, table.upperBound + 4, table.lowerBound + 10 + count * 4] where position < table.lowerBound + size {
+            var changed = jpeg
+            changed[position] ^= 0x41
+            #expect(try !ImageInfoBlocks.hasOnlyKept(changed, type: .jpeg), "\(position - table.lowerBound)")
+        }
+    }
+
+
     @Test("압축할 때, 긴 변이 정한 크기인 똑바로 선 JPG가 되고 위치와 날짜 설정도 따라야 한다", arguments: [
         (UTType.jpeg, "jpg"), (.heic, "heic"), (.png, "png"),
     ])

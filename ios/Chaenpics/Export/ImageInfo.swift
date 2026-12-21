@@ -316,11 +316,16 @@ struct ImageInfoBlocks {
 
     private mutating func readJPEGImage(_ bytes: [UInt8], from start: Int) throws -> Int {
         var position = start
+        // 압축 데이터를 읽기 전에는 위치 표가 맞는지 알 수 없다.
+        var restartTables: [Range<Int>] = []
         while position + 4 <= bytes.count || (position + 2 <= bytes.count && bytes[position + 1] == 0xD9) {
             guard bytes[position] == 0xFF else { throw ExportCopyError.unsupported }
             let marker = bytes[position + 1]
             if marker == 0xFF { position += 1; continue }
-            if marker == 0xD9 { return position + 2 }
+            if marker == 0xD9 {
+                for table in restartTables { blocks.append((.other, table)) }
+                return position + 2
+            }
             let next = position + 2 + Int(bytes[position + 2]) << 8 + Int(bytes[position + 3])
             let content = position + 4
             guard next >= content, next <= bytes.count else { throw ExportCopyError.unsupported }
@@ -331,7 +336,13 @@ struct ImageInfoBlocks {
             case 0xC0...0xCF, 0xDB, 0xDC, 0xDD: break
             case 0xDA:
                 position = Self.endOfScan(bytes, from: next)
+                for table in restartTables where !Self.isRestartTable(bytes[table], in: bytes, scan: next..<position) {
+                    blocks.append((.other, table))
+                }
+                restartTables = []
                 continue
+            // ImageIO가 큰 JPG에 넣는 칸. 압축 데이터의 재시작 표시(RST)가 어디 있는지 적어 여러 조각을 함께 풀게 한다.
+            case 0xEA where skip("AROT\0\0") != nil: restartTables.append(content..<next)
             case 0xE0 where skip("JFIF\0") != nil && next - content == 14: break
             case 0xE2 where skip("ICC_PROFILE\0") ?? skip("MPF\0") ?? skip("urn:iso:std:iso:ts:21496:") != nil: break
             case 0xEE where skip("Adobe") != nil && next - content == 12: break
@@ -372,6 +383,25 @@ struct ImageInfoBlocks {
             position = end + (end - start) % 2
         }
         return true
+    }
+
+    /// "AROT", 빈칸(2), 개수(4) 뒤에 압축 데이터 안의 위치가 커지는 순서로 있고 나머지는 0인지.
+    /// 위치마다 재시작 표시가 있어야 해서, 다른 글을 숨길 자리가 없다.
+    private static func isRestartTable(_ table: ArraySlice<UInt8>, in bytes: [UInt8], scan: Range<Int>) -> Bool {
+        let start = table.startIndex + 10
+        guard table.count >= 10 else { return false }
+        let count = number(bytes, start - 4, 4)
+        guard count <= (table.count - 10) / 4 else { return false }
+        var previous = -1
+        for index in 0..<count {
+            // 위치는 작은 자리부터 적는다.
+            let offset = bytes[(start + index * 4)..<(start + index * 4 + 4)].reversed().reduce(0) { $0 << 8 | Int($1) }
+            let marker = scan.lowerBound + offset
+            guard offset > previous, marker + 1 < scan.upperBound, bytes[marker] == 0xFF, (0xD0...0xD7).contains(bytes[marker + 1])
+            else { return false }
+            previous = offset
+        }
+        return table[(start + count * 4)...].allSatisfy { $0 == 0 }
     }
 
     /// 압축된 픽셀이 끝나고 다음 표시가 시작하는 곳.

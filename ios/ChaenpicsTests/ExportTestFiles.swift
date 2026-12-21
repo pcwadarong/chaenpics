@@ -113,7 +113,7 @@ struct ReadImage {
 }
 
 /// 위치를 두 곳에 넣은 아주 짧은 동영상. 만든 시각은 2014년으로 적는다.
-func videoData(_ type: AVFileType, hasLocation: Bool = true, onlyLocation: Bool = false, extra: ExtraTrack? = nil) async throws -> Data {
+func videoData(_ type: AVFileType, hasLocation: Bool = true, onlyLocation: Bool = false, extra: ExtraTrack? = nil, frames: Int = 5) async throws -> Data {
     let hasLocation = hasLocation && extra == nil
     let url = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).\(type == .mov ? "mov" : "mp4")")
     defer { try? FileManager.default.removeItem(at: url) }
@@ -147,7 +147,7 @@ func videoData(_ type: AVFileType, hasLocation: Bool = true, onlyLocation: Bool 
     writer.startWriting()
     writer.startSession(atSourceTime: .zero)
     try addExtra?()
-    for frame in 0..<5 {
+    for frame in 0..<frames {
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
         while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
