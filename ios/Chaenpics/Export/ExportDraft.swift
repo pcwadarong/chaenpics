@@ -69,11 +69,10 @@ struct ExportDraft: Hashable, Sendable {
         switch naming {
         case .takenAt: return "\(ShotTime(of: photo).fileNameText).\(fileExtension)"
         case .original:
+            // PhotoExporter와 같이 확장자를 빼고 다듬는다. 함께 다듬으면 " .jpg"의 확장자가 이름이 된다.
             let name = photo.fileName as NSString
-            return ExportNames.safeName(
-                name.pathExtension.lowercased() == fileExtension
-                    ? photo.fileName : "\(name.deletingPathExtension).\(fileExtension)"
-            )
+            let kept = name.pathExtension.lowercased() == fileExtension ? name.pathExtension : fileExtension
+            return "\(ExportNames.safeName(name.deletingPathExtension)).\(kept)"
         }
     }
 }

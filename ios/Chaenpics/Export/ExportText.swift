@@ -3,7 +3,7 @@ extension ExportResult.Notice {
     var message: String {
         switch self {
         case .videoNotCompressed: ExportText.videoKept
-        case .dateNotWritten: "바꾼 날짜를 쓸 수 없는 형식이라 파일에는 예전 날짜가 남아 있어요"
+        case .dateNotWritten: "바꾼 날짜를 쓰지 못해 파일에는 예전 날짜가 남아 있어요"
         case .onlyFirstImage: "여러 장이 든 파일이라 첫 장만 넣었어요"
         case .hdrBrightnessLost: "위치를 빼면서 HDR 밝기 정보도 빠졌어요. 보통 밝기로 보여요"
         case .livePhotoVideoMissing: "라이브 포토는 사진만 넣었어요. 짧은 영상은 아직 저장하지 않아요"

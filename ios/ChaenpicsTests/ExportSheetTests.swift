@@ -307,17 +307,20 @@ struct ExportFormTests {
     ], [true, false])
     func exampleName(_ naming: ExportSettings.Naming, _ isCompressed: Bool) async throws {
         let data = imageData(.heic)
-        let photo = Photo.exported("a", data: data, fileExtension: "heic", mime: "image/heic", fileName: "제주/1.HEIC")
-        let form = form([photo], ["a": data]) {
-            $0.naming = naming
-            $0.isCompressed = isCompressed
-            $0.keepsFolders = false
+        // 다듬으면 남는 글자가 없는 이름도 확장자는 남는다.
+        for fileName in ["제주/1.HEIC", " .HEIC"] {
+            let photo = Photo.exported("a", data: data, fileExtension: "heic", mime: "image/heic", fileName: fileName)
+            let form = form([photo], ["a": data]) {
+                $0.naming = naming
+                $0.isCompressed = isCompressed
+                $0.keepsFolders = false
+            }
+            form.make()
+            try await finishMaking(form)
+            let report = try shared(form)
+            #expect(report.result.exported.map(\.path) == [form.draft.exampleName(of: photo)], "\(fileName)")
+            report.result.discard()
         }
-        form.make()
-        try await finishMaking(form)
-        let report = try shared(form)
-        #expect(report.result.exported.map(\.path) == [form.draft.exampleName(of: photo)])
-        report.result.discard()
     }
 
     // MARK: 프리셋
