@@ -423,4 +423,62 @@ describe("폴더와 묶음", () => {
     expect(output.aborted()).toBe(true);
     expect(output.parts).toEqual([]);
   });
+
+  it("다시 받기를 기다리는 동안 취소해도 바로 멈춘다", async () => {
+    const controller = new AbortController();
+    const output = memoryDestination();
+    const [a] = lists().photos as [Photo];
+    const server = fakeFetch({ [a.id]: [{ status: 0 }] });
+    const started = Date.now();
+    const promise = exportZip({
+      scope: { kind: "photos", photos: [a] },
+      readLists: async () => lists(),
+      destination: output.destination,
+      original: {
+        fetch: (async (input: RequestInfo | URL) => {
+          try {
+            return await server.fetch(input);
+          } finally {
+            setTimeout(() => controller.abort(), 0);
+          }
+        }) as typeof fetch,
+      },
+      retryDelays: [60_000],
+      signal: controller.signal,
+    });
+    await expect(promise).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(server.requested).toHaveLength(1);
+    expect(output.aborted()).toBe(true);
+  });
+
+  it("디스크 쓰기 실패는 다시 받지 않고 내보내기를 멈춘다", async () => {
+    const output = memoryDestination();
+    const [a, b] = lists().photos as [Photo, Photo];
+    const server = fakeFetch();
+    const destination: Destination = {
+      ...output.destination,
+      async open(part) {
+        const opened = await output.destination.open(part);
+        let writes = 0;
+        const write = opened.sink.write.bind(opened.sink);
+        opened.sink.write = async (bytes) => {
+          writes += 1;
+          if (writes === 2) throw new DOMException("disk full", "QuotaExceededError");
+          await write(bytes);
+        };
+        return opened;
+      },
+    };
+    const promise = exportZip({
+      scope: { kind: "photos", photos: [a, b] },
+      readLists: async () => lists(),
+      destination,
+      original: { fetch: server.fetch },
+      retryDelays: [0, 0],
+    });
+    await expect(promise).rejects.toThrow("disk full");
+    expect(server.requested).toEqual([`/api/photos/${a.id}/original`]);
+    expect(output.aborted()).toBe(true);
+  });
 });

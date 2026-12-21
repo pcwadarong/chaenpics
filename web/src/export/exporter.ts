@@ -226,8 +226,38 @@ async function addOriginal(
     const delay = retryDelays[attempt];
     if (outcome !== "retry") return outcome;
     if (delay === undefined) return "failed";
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    options.signal?.throwIfAborted();
+    await wait(delay, options.signal);
+  }
+}
+
+/** 기다리는 중에 취소되면 바로 끝난다. 3초를 다 채운 뒤에야 멈추면 그만두기가 안 듣는 것처럼 보인다. */
+function wait(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+}
+
+/** 받는 쪽에서 난 오류. ZIP에 쓰다 난 오류(디스크 가득 참 등)는 다시 받아도 낫지 않으니 이것과 가른다. */
+class DownloadError extends Error {
+  constructor(readonly original: unknown) {
+    super("download failed", { cause: original });
+  }
+}
+
+async function* downloaded(source: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  try {
+    yield* source;
+  } catch (error) {
+    throw new DownloadError(error);
   }
 }
 
@@ -242,7 +272,7 @@ async function tryOriginal(
   let written = 0;
   await zip.begin(path, photo.bytes);
   try {
-    for await (const chunk of originalChunks(photo.id, options)) {
+    for await (const chunk of downloaded(originalChunks(photo.id, options))) {
       // 기록보다 크면 더 받지 않는다. 머리말에 적은 크기를 넘겨 쓰지 않게.
       if (written + chunk.length > photo.bytes) {
         await zip.drop();
@@ -252,7 +282,9 @@ async function tryOriginal(
       written += chunk.length;
       await zip.append(chunk);
     }
-  } catch (error) {
+  } catch (thrown) {
+    if (!(thrown instanceof DownloadError)) throw thrown;
+    const error = thrown.original;
     await zip.drop();
     if (options.signal?.aborted) throw error;
     if (!(error instanceof FileLoadError)) return "retry";
