@@ -271,6 +271,21 @@ struct ExportTests {
         #expect(try ReadImage(copy).pixels == ReadImage(data).pixels)
     }
 
+    @Test("사진 XMP의 HDR 태그 아래 구조나 목록에 위치가 있을 때, 위치는 빠지고 숫자 하나인 HDR 값은 남아야 한다",
+          arguments: HDRXMP.allCases, HDRXMP.File.allCases)
+    func hdrXMP(_ shape: HDRXMP, _ file: HDRXMP.File) async throws {
+        let data = shape.image(file)
+        #expect(SecretPlace.isFound(in: data) == (shape != .numbers))
+        let copies = try await stripped(data, file.fileExtension)
+        for copy in [copies.original, copies.compressed] {
+            #expect(!SecretPlace.isFound(in: copy))
+            let values = HDRXMP.values(of: copy)
+            #expect(values["HDRGainMapVersion"] == "65536")
+            #expect(values["HDRGainMapHeadroom"] == (shape == .numbers ? "2.5" : nil))
+            #expect(values["Extra"] == nil)
+        }
+    }
+
     @Test("HEIC에서 사진이 여러 조각이거나 겹칠 때, 사진이 쓰는 바이트는 남기고 나머지만 지워야 한다", arguments: HEIFItems.readable)
     func unusedHEIFBytes(_ file: HEIFItems) throws {
         let erased = try #require(try ImageInfoBlocks.erased(file.bytes, type: .heic))

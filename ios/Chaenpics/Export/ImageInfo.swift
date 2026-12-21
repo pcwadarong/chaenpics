@@ -47,7 +47,7 @@ enum KeptImageInfo {
     /// 원본에서 남길 정보만 새로 적은 것.
     static func filtered(_ metadata: CGImageMetadata?) throws -> CGMutableImageMetadata {
         let kept = CGImageMetadataCreateMutable()
-        for tag in tags(of: metadata) where isKept(tag) {
+        for tag in tags(of: metadata) where isKept(tag) && isPlain(tag) {
             guard let namespace = CGImageMetadataTagCopyNamespace(tag), let prefix = CGImageMetadataTagCopyPrefix(tag),
                   let name = CGImageMetadataTagCopyName(tag), let value = CGImageMetadataTagCopyValue(tag),
                   // 값만 옮긴다. 원래 태그를 그대로 넣으면 딸린 설명(qualifier)도 따라온다.
@@ -64,18 +64,21 @@ enum KeptImageInfo {
         return kept
     }
 
-    /// HDR 게인맵의 정보만 남긴 XMP. 남길 것이 없으면 nil이다.
+    /// HDR 게인맵의 정보만 새로 적은 XMP. 남길 것이 없으면 nil이다.
+    /// 원본 XMP를 그대로 돌려주면 HDR 태그 아래의 구조나 XML 주석에 적힌 글도 따라간다.
     static func hdrOnly(_ xmp: Data) throws -> Data? {
         let metadata = CGImageMetadataCreateFromXMPData(xmp as CFData)
-        let all = tags(of: metadata)
-        let kept = all.filter { hdr.contains(namespace(of: $0)) }
+        let kept = tags(of: metadata).filter { hdr.contains(namespace(of: $0)) && isPlain($0) }
         if kept.isEmpty { return nil }
-        if kept.count == all.count { return xmp }
         let copy = CGImageMetadataCreateMutable()
         for tag in kept {
-            guard let prefix = CGImageMetadataTagCopyPrefix(tag), let name = CGImageMetadataTagCopyName(tag) else { continue }
-            CGImageMetadataRegisterNamespaceForPrefix(copy, namespace(of: tag) as CFString, prefix, nil)
-            CGImageMetadataSetTagWithPath(copy, nil, "\(prefix):\(name)" as CFString, tag)
+            guard let namespace = CGImageMetadataTagCopyNamespace(tag), let prefix = CGImageMetadataTagCopyPrefix(tag),
+                  let name = CGImageMetadataTagCopyName(tag), let value = CGImageMetadataTagCopyValue(tag),
+                  let plain = CGImageMetadataTagCreate(namespace, prefix, name, .string, value)
+            else { throw ExportCopyError.notApplied }
+            CGImageMetadataRegisterNamespaceForPrefix(copy, namespace, prefix, nil)
+            guard CGImageMetadataSetTagWithPath(copy, nil, "\(prefix):\(name)" as CFString, plain)
+            else { throw ExportCopyError.notApplied }
         }
         guard let data = CGImageMetadataCreateXMPData(copy, nil) else { throw ExportCopyError.notApplied }
         return data as Data
@@ -85,7 +88,7 @@ enum KeptImageInfo {
         if xmp.allSatisfy({ $0 == 0 || $0 == 0x20 }) { return true }
         // 읽지 못하는 XMP에는 무엇이 있는지 모른다.
         guard let metadata = CGImageMetadataCreateFromXMPData(xmp as CFData) else { return false }
-        return tags(of: metadata).allSatisfy(isKept)
+        return tags(of: metadata).allSatisfy { isKept($0) && isPlain($0) }
     }
 
     /// ImageIO는 IPTC를 빼도 글자 종류(1:90)와 버전(2:0)을 적은 빈 칸을 만들고, 찍은 날이 있으면 날짜(2:55)와 시각(2:60)도 적는다.
@@ -133,6 +136,21 @@ enum KeptImageInfo {
     private static func isKept(_ tag: CGImageMetadataTag) -> Bool {
         let namespace = namespace(of: tag)
         return hdr.contains(namespace) || names[namespace]?.contains(CGImageMetadataTagCopyName(tag) as String? ?? "") == true
+    }
+
+    /// 값이 글이나 숫자 하나이고 딸린 설명(qualifier)이 없는지. 구조와 qualifier에는 이름공간과 상관없이 무엇이든 넣을 수 있다.
+    /// EXIF의 ISO나 렌즈 범위는 목록이라 항목마다 같은 기준으로 받는다. HDR 값은 하나짜리만 받는다.
+    private static func isPlain(_ tag: CGImageMetadataTag) -> Bool {
+        guard (CGImageMetadataTagCopyQualifiers(tag) as? [Any] ?? []).isEmpty else { return false }
+        let value = CGImageMetadataTagCopyValue(tag)
+        switch CGImageMetadataTagGetType(tag) {
+        case .string: return value is String || value is NSNumber
+        case .arrayOrdered, .arrayUnordered:
+            return !hdr.contains(namespace(of: tag)) && (value as? [CGImageMetadataTag])?.allSatisfy { item in
+                CGImageMetadataTagGetType(item) == .string && isPlain(item)
+            } == true
+        default: return false
+        }
     }
 
     private static func namespace(of tag: CGImageMetadataTag) -> String { CGImageMetadataTagCopyNamespace(tag) as String? ?? "" }

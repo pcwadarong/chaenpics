@@ -439,3 +439,64 @@ private extension Int {
     /// 큰 자리부터 적은 바이트.
     func bytes(_ count: Int) -> Data { Data((0..<count).reversed().map { UInt8(truncatingIfNeeded: self >> ($0 * 8)) }) }
 }
+
+/// 사진 XMP에 HDR 이름공간의 태그를 넣는다. 아이폰은 숫자 하나씩만 쓰지만, 구조나 목록 안에는 무엇이든 넣을 수 있다.
+enum HDRXMP: CaseIterable {
+    case numbers, child, qualifier, list, childWithOtherRoot
+
+    private var body: String {
+        let version = "<HDRGainMap:HDRGainMapVersion>65536</HDRGainMap:HDRGainMapVersion>"
+        let child = #"<HDRGainMap:Extra rdf:parseType="Resource">\#(SecretPlace.gps)</HDRGainMap:Extra>"#
+        return switch self {
+        case .numbers: version + "<HDRGainMap:HDRGainMapHeadroom>2.5</HDRGainMap:HDRGainMapHeadroom>"
+        case .child: version + child
+        case .qualifier:
+            version + #"<HDRGainMap:HDRGainMapHeadroom rdf:parseType="Resource"><rdf:value>2.5</rdf:value>\#(SecretPlace.gps)</HDRGainMap:HDRGainMapHeadroom>"#
+        case .list: version + "<hdrgm:GainMapMax><rdf:Seq><rdf:li>\(SecretPlace.city)</rdf:li></rdf:Seq></hdrgm:GainMapMax>"
+        case .childWithOtherRoot: "<dc:format>image/jpeg</dc:format>" + version + child
+        }
+    }
+
+    var xmp: String {
+        """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+        <rdf:Description rdf:about="" xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/" \
+        xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" \
+        xmlns:dc="http://purl.org/dc/elements/1.1/">\(body)</rdf:Description></rdf:RDF></x:xmpmeta>
+        """
+    }
+
+    /// `rawJPEG`는 XMP를 바이트 그대로 넣고, 나머지는 ImageIO가 다시 적는다.
+    enum File: CaseIterable {
+        case heic, jpeg, rawJPEG
+        var fileExtension: String { self == .heic ? "heic" : "jpg" }
+    }
+
+    func image(_ file: File) -> Data {
+        if file == .rawJPEG {
+            var bytes = [UInt8](imageData(.jpeg, width: 640, height: 480, hasLocation: false))
+            let payload = Array("http://ns.adobe.com/xap/1.0/\0".utf8) + Array(xmp.utf8)
+            bytes.insert(contentsOf: [0xFF, 0xE1, UInt8((payload.count + 2) >> 8), UInt8((payload.count + 2) & 0xFF)] + payload, at: 2)
+            return Data(bytes)
+        }
+        let type: UTType = file == .heic ? .heic : .jpeg
+        let source = CGImageSourceCreateWithData(imageData(type, width: 640, height: 480, hasLocation: false) as CFData, nil)!
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)!
+        let metadata = CGImageMetadataCreateFromXMPData(Data(xmp.utf8) as CFData)!
+        CGImageDestinationAddImageAndMetadata(destination, CGImageSourceCreateImageAtIndex(source, 0, nil)!, metadata, nil)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    /// 사진 XMP에서 HDR 태그 중 값이 글 하나인 것.
+    static func values(of data: Data) -> [String: String] {
+        let source = CGImageSourceCreateWithData(data as CFData, nil)!
+        let tags = CGImageSourceCopyMetadataAtIndex(source, 0, nil).flatMap(CGImageMetadataCopyTags) as? [CGImageMetadataTag] ?? []
+        return tags.reduce(into: [:]) { values, tag in
+            guard CGImageMetadataTagCopyPrefix(tag) as String? == "HDRGainMap", let name = CGImageMetadataTagCopyName(tag) as String?,
+                  let value = CGImageMetadataTagCopyValue(tag) else { return }
+            values[name] = "\(value)"
+        }
+    }
+}
