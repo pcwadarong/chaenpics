@@ -117,3 +117,9 @@ schemes:
         Chaenpics: all
     run:
       config: Local
+    # 서버를 끄고 켜는 화면 테스트만 돈다. 로컬 서버 포트를 TEST_RUNNER_CHAENPICS_UPSTREAM_PORT로 넘긴다(ServerUITests).
+    test:
+      config: Local
+      targets:
+        - name: ChaenpicsUITests
+          selectedTests: [ServerUITests]
