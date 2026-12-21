@@ -38,6 +38,7 @@ describe("PATCH /photos", () => {
       taken_at_override: "2026-10-01T15:30:00Z",
       location_override: { lat: 33.5, lng: 126.5 },
       place_name: "제주",
+      place_detail: "애월읍 · 제주",
     };
     const { status, body } = await edit([{ id: "photo-01", set }]);
 
@@ -124,6 +125,7 @@ describe("PATCH /photos", () => {
     ["초 아래 자리가 있는 시각", { taken_at_override: "2026-10-01T00:00:00.123Z" }],
     ["UTC가 아닌 시각", { taken_at_override: "2026-10-01T09:00:00+09:00" }],
     ["달력에 없는 날짜", { taken_at_override: "2026-02-30T00:00:00Z" }],
+    ["빈 장소 이름", { place_detail: "" }],
     ["빈 수정", {}],
   ])("%s을(를) 보냈을 때, 400으로 거절해야 한다", async (_, set) => {
     expect((await edit([{ id: "photo-01", set }])).status).toBe(400);
@@ -420,6 +422,37 @@ describe("POST /changes/:id/undo", () => {
 
     expect((await undo(body.change_id)).status).toBe(200);
     expect(await photo("photo-40")).toStrictEqual(before);
+  });
+
+  it("긴 장소 이름을 쓰거나 지운 뒤 되돌렸을 때, 바꾸기 전 이름으로 돌아가고 짧은 이름은 그대로여야 한다", async () => {
+    // photo-29는 이름이 있고, photo-02는 위치만 있고 이름이 없다.
+    const before = [await photo("photo-29"), await photo("photo-02")];
+    expect(before.map(({ place_detail }) => place_detail)).toEqual(["애월읍 · 제주", null]);
+    const { body } = await edit(
+      [
+        { id: "photo-29", set: { place_detail: null } },
+        { id: "photo-02", set: { place_detail: "소공동 · 서울" } },
+      ],
+      2,
+    );
+    expect(body.photos.map(({ place_name, place_detail }: Json) => [place_name, place_detail])).toEqual([
+      ["애월", null],
+      [null, "소공동 · 서울"],
+    ]);
+
+    expect((await undo(body.change_id, 2)).status).toBe(200);
+    expect([await photo("photo-29"), await photo("photo-02")]).toStrictEqual(before);
+  });
+
+  it("긴 장소 이름을 나중에 또 바꿨을 때, 되돌리지 않고 그 사진을 알려야 한다", async () => {
+    const first = await edit([{ id: "photo-29", set: { place_detail: "한림읍 · 제주" } }]);
+    await edit([{ id: "photo-29", set: { place_detail: "구좌읍 · 제주" } }]);
+
+    expect(await undo(first.body.change_id)).toEqual({
+      status: 409,
+      body: { error: "changed_later", photo_ids: ["photo-29"] },
+    });
+    expect((await photo("photo-29")).place_detail).toBe("구좌읍 · 제주");
   });
 
   it("이미 되돌렸거나 없는 작업일 때, 각각 다른 에러로 알려야 한다", async () => {
