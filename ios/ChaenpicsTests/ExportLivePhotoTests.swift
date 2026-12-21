@@ -65,7 +65,7 @@ struct ExportLivePhotoTests {
         result.discard()
     }
 
-    @Test("영상을 받지 못하거나 영상 키가 없을 때, 사진은 넣고 영상이 빠졌다고 알려야 한다")
+    @Test("영상을 받지 못하면 알리고, 영상 키가 없는 라이브 포토는 화면처럼 사진으로 보고 알리지 않아야 한다")
     func missingVideo() async throws {
         let image = imageData(.jpeg)
         let unreachable = Photo.exported("a", data: image, liveVideo: Data("영상".utf8))
@@ -76,7 +76,7 @@ struct ExportLivePhotoTests {
         )
 
         #expect(result.failures.isEmpty)
-        #expect(result.exported.map(\.notices) == [[.liveVideoUnavailable], [.liveVideoUnavailable]])
+        #expect(result.exported.map(\.notices) == [[.liveVideoUnavailable], []])
         #expect(result.exported.map(\.videoPath) == [nil, nil])
         result.discard()
     }
@@ -96,6 +96,23 @@ struct ExportLivePhotoTests {
         let copy = try Data(contentsOf: #require(result.files.first { $0.pathExtension == "mov" }))
         #expect(!SecretPlace.isFound(in: copy))
         #expect(copy.range(of: Data("2026-10-04T23:30:20+0900".utf8)) != nil)
+        result.discard()
+    }
+
+    @Test("영상의 위치를 모두 뺐는지 확인하지 못할 때, 영상은 넣지 않고 사진만 넣은 뒤 알려야 한다")
+    func videoLocationNotRemovable() async throws {
+        let image = imageData(.jpeg)
+        // 열 수 없는 영상이라 위치를 뺀 사본을 만들 수 없다. 해시는 맞아서 받기까지는 된다.
+        let broken = Data("영상이 아닌 바이트".utf8)
+        let photo = Photo.exported("live", data: image, liveVideo: broken)
+        let result = try await export(
+            [photo], originals: TestOriginals(data: ["live": image], liveVideos: ["live": broken]),
+            ExportSettings(quality: .original, packaging: .each, removesLocation: true)
+        )
+
+        #expect(result.failures.isEmpty)
+        #expect(result.exported.map(\.notices) == [[.liveVideoLocationNotRemovable]])
+        #expect(result.files.map(\.pathExtension) == ["jpg"])
         result.discard()
     }
 

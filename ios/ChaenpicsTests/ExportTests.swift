@@ -781,7 +781,7 @@ struct ExportTests {
         #expect(result.failures == [
             .init(photoId: "missing", reason: .originalUnavailable), .init(photoId: "damaged", reason: .originalDamaged),
         ])
-        #expect(result.exported == [.init(photoId: "live", path: "20261002_1437.jpg", notices: [.liveVideoUnavailable])])
+        #expect(result.exported == [.init(photoId: "live", path: "20261002_1437.jpg", notices: [])])
         #expect(try readZip(#require(result.files.first)) == ["20261002_1437.jpg": data])
         // 중간 파일은 남지 않고 ZIP 하나만 있다.
         #expect(leftovers.filter { $0.contains(".") }.count == 1)

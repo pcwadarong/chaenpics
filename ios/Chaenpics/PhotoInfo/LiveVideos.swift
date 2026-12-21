@@ -21,7 +21,7 @@ final class LiveVideos {
     private var read: Task<Void, Never>?
 
     init(
-        directory: URL = .temporaryDirectory.appending(path: "LiveVideos", directoryHint: .isDirectory),
+        directory: URL = LiveVideos.standardDirectory,
         now: @escaping @Sendable () -> Date = { .now },
         fetch: @escaping @Sendable (Photo, URL) async throws -> Void
     ) {
@@ -31,7 +31,20 @@ final class LiveVideos {
     }
 
     convenience init(repository: any PhotoRepository) {
+        if !Self.leftoversRemoved {
+            Self.leftoversRemoved = true
+            Self.removeLeftovers()
+        }
         self.init { try await repository.copyLiveVideo(of: $0, to: $1) }
+    }
+
+    static let standardDirectory = URL.temporaryDirectory.appending(path: "LiveVideos", directoryHint: .isDirectory)
+    private static var leftoversRemoved = false
+
+    /// 재생하다 앱이 꺼지면 받은 영상을 지울 사람이 없다. 앱을 켠 뒤 처음 사진 화면을 열 때 한 번 비운다.
+    /// 그때는 아직 받은 영상이 없어서 쓰는 중인 파일을 지우지 않는다.
+    static func removeLeftovers(in directory: URL = standardDirectory) {
+        try? FileManager.default.removeItem(at: directory)
     }
 
     /// 이 사진의 영상이 지금 보이는지.

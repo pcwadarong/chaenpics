@@ -252,9 +252,9 @@ struct PhotoExporter: Sendable {
     private func makeLiveVideoCopy(
         of photo: Photo, settings: ExportSettings, in work: URL
     ) async throws -> (url: URL?, notices: [ExportResult.Notice]) {
-        guard photo.kind == .live, settings.treatment(of: photo) == .keep else { return (nil, []) }
-        // 서버는 영상 없이 라이브 포토를 기록하지 않는다. 그래도 키가 없거나 읽을 수 없으면 무엇을 받을지 몰라 받지 않는다.
-        guard let expected = photo.liveVideoSha256 else { return (nil, [.liveVideoUnavailable]) }
+        // 키가 없거나 읽을 수 없는 라이브 포토는 화면처럼 사진으로 본다. 무엇을 받을지 몰라 받지 않고, 알릴 것도 없다.
+        guard photo.hasLiveVideo, let expected = photo.liveVideoSha256, settings.treatment(of: photo) == .keep
+        else { return (nil, []) }
         let original = work.appending(path: "live.mov")
         do {
             try await originals.copyLiveVideo(of: photo, to: original)

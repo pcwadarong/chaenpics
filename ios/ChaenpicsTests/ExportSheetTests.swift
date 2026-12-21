@@ -320,7 +320,8 @@ struct ExportFormTests {
             .exported("gif", data: files["gif"]!, fileExtension: "gif", mime: "image/gif"),
             .exported("lost"), .exported("trashed"),
             .exported("movie", data: files["movie"]!, fileExtension: "mov", mime: "video/quicktime", kind: .video),
-            .exported("live", data: files["live"]!, fileExtension: "heic", mime: "image/heic", kind: .live),
+            // 영상 키는 있지만 영상을 받지 못한다.
+            .exported("live", data: files["live"]!, fileExtension: "heic", mime: "image/heic", liveVideo: Data("영상".utf8)),
         ]
         let form = form(picked, files, latest: picked.filter { $0.id != "trashed" }) {
             $0 = ExportDraft(.init(quality: .original, packaging: .zip(keepsFolders: false), removesLocation: true))

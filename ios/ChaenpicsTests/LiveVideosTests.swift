@@ -224,3 +224,15 @@ struct LivePhotoKeyTests {
         #expect(others.compactMap(\.liveVideoKey).isEmpty)
     }
 }
+
+@MainActor
+struct LiveVideoLeftoverTests {
+    @Test("앱이 꺼져 남은 영상이 있을 때, 비우면 폴더째 지워야 한다")
+    func removesLeftovers() throws {
+        let directory = URL.temporaryDirectory.appending(path: "live-leftover-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data([1]).write(to: directory.appending(path: "old.mov"))
+        LiveVideos.removeLeftovers(in: directory)
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
+    }
+}
