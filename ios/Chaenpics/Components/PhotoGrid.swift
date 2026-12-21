@@ -50,32 +50,54 @@ struct PhotoGrid: View {
     var selection: Binding<PhotoSelection?> = .constant(nil)
 
     @State private var visibleSections = VisibleSections()
-
-    private static let columns = Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.photoGrid), count: columnCount)
+    @State private var builtRange: BuiltRange?
+    @State private var gridWidth: CGFloat = 0
+    @State private var headerHeights = HeaderHeights()
 
     var body: some View {
         let numbers = selection.wrappedValue?.selected(in: sections.flatMap(\.cells)).numbers
+        let tops = SectionTops(sections: sections, gridWidth: gridWidth, headerHeights: headerHeights)
+        let built = builtRange.map { $0.resolved(in: tops) }
+        let shown = built.map { tops.indices(overlapping: $0) } ?? 0..<0
 
+        // LazyVStack은 만들지 않은 날짜의 높이를 어림한다. 장 수가 크게 다른 날짜가 섞인 폴더를 끝까지 내리면 어림이 맞지 않아
+        // 자리를 끝없이 다시 잡으며 메인 스레드가 멈췄다. 날짜의 높이는 칸 수와 머리글 높이로 계산하고,
+        // 보이는 곳 근처의 날짜만 그린 채 위아래는 그 높이만큼 비워 둔다.
         // 머리글을 LazyVGrid의 Section에 넣으면, 거르거나 펼쳐서 칸 수가 바뀔 때 화면 전체가 위아래로 밀린 채 멈춘다.
         ScrollViewReader { scroll in
-            LazyVStack(spacing: Theme.Spacing.photoGrid) {
-                ForEach(sections) { section in
-                    // 날짜 하나를 뷰 하나로 묶는다. 머리글과 칸을 따로 두면 scrollTo가 자리를 세느라 모든 날짜를 만들어 본다.
-                    VStack(spacing: Theme.Spacing.photoGrid) {
-                        if let header = section.header { headerRow(header) }
-                        cells(of: section, numbers: numbers)
+            VStack(spacing: 0) {
+                Color.clear.frame(height: tops.top(of: shown.lowerBound))
+                VStack(spacing: Theme.Spacing.photoGrid) {
+                    ForEach(sections[shown]) { section in
+                        VStack(spacing: Theme.Spacing.photoGrid) {
+                            if let header = section.header {
+                                headerRow(header).frame(height: headerHeights.isMeasured ? headerHeights.height(of: header) : nil)
+                            }
+                            let cells = built.map { tops.cells(of: section, overlapping: $0) } ?? 0..<0
+                            PhotoRows(count: section.cells.count, first: cells.lowerBound) {
+                                ForEach(section.cells[cells]) { cell in
+                                    PhotoCellView(
+                                        cell: cell, repository: repository, actions: actions,
+                                        selecting: numbers.map { numbers in
+                                            .init(number: numbers[cell.id]) { selection.wrappedValue?.toggle(cell) }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        .onGeometryChange(for: CGRect.self) {
+                            $0.frame(in: .named(Self.coordinateSpace))
+                        } action: {
+                            visibleSections.frames[section.id] = $0
+                        }
+                        .onAppear { visibleSections.appeared(section.id) }
+                        .onDisappear { visibleSections.disappeared(section.id) }
                     }
-                    .onGeometryChange(for: CGRect.self) {
-                        $0.frame(in: .named(Self.coordinateSpace))
-                    } action: {
-                        visibleSections.frames[section.id] = $0
-                    }
-                    .onAppear { visibleSections.appeared(section.id) }
-                    .onDisappear { visibleSections.disappeared(section.id) }
                 }
+                Color.clear.frame(height: tops.height(below: shown))
             }
             .coordinateSpace(.named(Self.coordinateSpace))
-            .background {
+            .background(alignment: .top) {
                 DragSelectArea(isEnabled: numbers != nil) { start, current in
                     guard let first = visibleSections.cell(at: start, in: sections),
                           let last = visibleSections.cell(at: current, in: sections)
@@ -84,7 +106,9 @@ struct PhotoGrid: View {
                 } ended: {
                     selection.wrappedValue?.endDrag()
                 }
+                headerSamples
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             .onGeometryChange(for: VisibleSections.Viewport.self) {
                 VisibleSections.Viewport(
                     gridTop: $0.frame(in: .scrollView).minY,
@@ -92,14 +116,37 @@ struct PhotoGrid: View {
                 )
             } action: {
                 visibleSections.viewport = $0
+                builtRange = BuiltRange(keeping: builtRange, around: $0, in: visibleSections)
             }
             .onChange(of: Arrangement(sections: sections, editCount: editCount)) { before, after in
+                // 묶음을 펼치거나 거르면 화면은 그대로라, 그릴 범위도 보던 날짜를 따라가지 않고 보이는 영역에서 다시 잡는다.
+                // 따라가면 범위만 밀려 화면 안에 칸이 하나도 남지 않는다.
                 guard before.editCount != after.editCount,
                       let place = visibleSections.place(from: before.sections, to: after.sections)
-                else { return }
+                else {
+                    builtRange = BuiltRange(around: visibleSections.viewport)
+                    return
+                }
                 scroll.scrollTo(place.id, anchor: place.anchor)
             }
         }
+    }
+
+    /// 그리지 않은 날짜의 높이를 셀 수 있게, 장소가 있는 머리글과 없는 머리글을 하나씩 보이지 않게 그려 높이를 잰다.
+    /// 장소는 아주 큰 글자에서만 한 줄을 더 쓴다. 날짜와 장소에 한글을 넣어야 한글 글꼴의 줄 높이로 잰다.
+    /// 그리드 높이를 제안받으면 아주 큰 글자에서 세로로 쌓인 머리글의 Spacer가 늘어나, 표본과 그리드가 서로 키우다 죽는다.
+    /// 그래서 글이 필요한 높이로만 잰다.
+    private var headerSamples: some View {
+        ZStack(alignment: .top) {
+            headerRow(.init(day: "2026.01.01 토", places: ""))
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeights.day = $0 }
+            headerRow(.init(day: "2026.01.01 토", places: "가"))
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeights.dayAndPlaces = $0 }
+        }
+        .hidden()
+        .accessibilityHidden(true)
     }
 
     private struct Arrangement: Equatable {
@@ -116,34 +163,12 @@ struct PhotoGrid: View {
 
     private nonisolated static let coordinateSpace = "photoGrid"
     nonisolated static let columnCount = 3
-    /// 이보다 많은 사진이 든 날짜는 화면에 들어오는 줄만 만든다. 30줄은 화면 네 개쯤이다.
-    static let eagerCellLimit = 90
     /// 시안의 칸. 390pt 폭을 간격 2pt로 셋으로 나눈 너비에 높이 122pt다.
     fileprivate nonisolated static let cellAspectRatio: CGFloat = (390 - 2 * 2) / 3 / 122
 
     nonisolated static func cellHeight(gridWidth: CGFloat) -> CGFloat {
         let gaps = CGFloat(columnCount - 1) * Theme.Spacing.photoGrid
         return (gridWidth - gaps) / CGFloat(columnCount) / cellAspectRatio
-    }
-
-    /// 날짜가 만들어질 때 그 안의 칸도 모두 만든다. 칸을 LazyVGrid로 나중에 만들면, 내렸다가 돌아올 때 위쪽 줄을 만들지 않아
-    /// 빈 채로 남을 때가 있다. 날짜를 여러 뷰로 나눠 칸 수를 줄이면 접근성 요소를 읽는 중에 사진이 바뀔 때 화면이 멈춰서,
-    /// 사진이 아주 많은 날짜만 예전처럼 LazyVGrid로 그린다.
-    @ViewBuilder
-    private func cells(of section: PhotoGridSection, numbers: [PhotoGridCell.ID: Int]?) -> some View {
-        let content = ForEach(section.cells) { cell in
-            PhotoCellView(
-                cell: cell, repository: repository, actions: actions,
-                selecting: numbers.map { numbers in
-                    .init(number: numbers[cell.id]) { selection.wrappedValue?.toggle(cell) }
-                }
-            )
-        }
-        if section.cells.count <= Self.eagerCellLimit {
-            PhotoRows { content }
-        } else {
-            LazyVGrid(columns: Self.columns, spacing: Theme.Spacing.photoGrid) { content }
-        }
     }
 
     private func headerRow(_ header: PhotoGridSection.Header) -> some View {
@@ -169,10 +194,14 @@ struct PhotoGrid: View {
 }
 
 /// 칸을 세 열로 놓는다. 줄마다 HStack으로 묶으면 사진 한 장이 빠질 때 다른 줄로 옮겨 간 칸이 썸네일을 다시 읽는다.
+/// 높이는 만든 칸이 아니라 날짜의 칸 수로 정한다. 받은 칸은 `first`번째 칸부터 차례로 놓는다.
 private struct PhotoRows: Layout {
+    let count: Int
+    let first: Int
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.replacingUnspecifiedDimensions().width
-        let rowCount = (subviews.count + PhotoGrid.columnCount - 1) / PhotoGrid.columnCount
+        let rowCount = (count + PhotoGrid.columnCount - 1) / PhotoGrid.columnCount
         let rowStride = PhotoGrid.cellHeight(gridWidth: width) + Theme.Spacing.photoGrid
         return CGSize(width: width, height: max(0, CGFloat(rowCount) * rowStride - Theme.Spacing.photoGrid))
     }
@@ -180,8 +209,8 @@ private struct PhotoRows: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let height = PhotoGrid.cellHeight(gridWidth: bounds.width)
         let width = height * PhotoGrid.cellAspectRatio
-        for (index, cell) in subviews.enumerated() {
-            let (row, column) = index.quotientAndRemainder(dividingBy: PhotoGrid.columnCount)
+        for (offset, cell) in subviews.enumerated() {
+            let (row, column) = (first + offset).quotientAndRemainder(dividingBy: PhotoGrid.columnCount)
             cell.place(
                 at: CGPoint(
                     x: bounds.minX + CGFloat(column) * (width + Theme.Spacing.photoGrid),
