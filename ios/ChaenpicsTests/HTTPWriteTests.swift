@@ -138,15 +138,13 @@ struct HTTPWriteTests {
         #expect(shown == (undone ? [] : [changeId]))
     }
 
-    /// 답을 못 받은 변경은 파일로 남고, 같은 사진의 다음 변경보다 먼저 같은 바이트로 다시 간다. 다른 사진의 변경은 막지 않는다.
-    @Test func unansweredChangeStaysAndGoesFirstForTheSamePhoto() async throws {
+    /// 답을 못 받아 실패로 알린 변경은 파일로 남는다. 같은 사진의 다음 변경 때 서버에 들어가지 않았으면
+    /// 그 변경도 이번 변경도 보내지 않고 알린다. 다른 사진은 막지 않고, 사용자가 같은 변경을 다시 시도하면 그대로 다시 보낸다.
+    @Test func unsentChangeBlocksTheSamePhotoUntilTheUserRetries() async throws {
         let server = try WriteServer()
         let serverDown = HitCount()
         serverDown.add()
-        server.setMode { request, _ in
-            let ids = (request.json["photos"] as? [[String: Any]])?.compactMap { $0["id"] as? String } ?? []
-            return serverDown.value > 0 && ids.contains("photo-02") ? .drop : .normal
-        }
+        server.setMode { _, _ in serverDown.value == 1 ? .drop : .normal }
         let host = FakeServer.start(server.handle)
         let repository = makeRepository(host: host)
         let first = PhotoChange.newId()
@@ -157,24 +155,81 @@ struct HTTPWriteTests {
         // 처음 한 번과 다시 보낸 두 번.
         #expect(server.writeLog.count == 3)
         #expect(pendingFiles(host) == ["\(first).json"])
+        serverDown.add()
 
         // 다른 사진은 남은 변경을 기다리지 않는다.
         _ = try await repository.editPhotos(favoriteOn(["photo-03"]), confirmedCount: nil, changeId: PhotoChange.newId())
         #expect(server.writeLog.count == 4)
+
+        // 같은 사진의 다른 변경은 보내지 않는다. 앞의 것도 몰래 보내지 않는다.
+        await #expect(throws: PhotoRepositoryError.pendingChangeNotSent(["photo-02"])) {
+            try await repository.editPhotos(["photo-02": PhotoEdits(favorite: false)], confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+        #expect(server.writeLog.count == 4)
+        #expect(server.photos.first { $0.id == "photo-02" }?.favorite == false)
         #expect(pendingFiles(host) == ["\(first).json"])
 
-        // 서버가 살아난 뒤 같은 사진을 바꾸면 남은 것을 먼저 다시 보낸다.
-        let firstBody = server.writeLog[0].bodyData
+        // 사용자가 같은 변경을 다시 시도하면 같은 id와 같은 바이트로 보낸다.
+        let change = try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: first)
+        #expect(server.writeLog.count == 5)
+        #expect(server.writeLog[4].bodyData == server.writeLog[0].bodyData)
+        #expect(change.id == first)
+        #expect(server.photos.first { $0.id == "photo-02" }?.favorite == true)
+        #expect(pendingFiles(host).isEmpty)
+    }
+
+    /// 실패로 알렸지만 실은 서버에 들어간 변경은 다음 변경 때 목록을 다시 읽어 알아보고, 다시 보내지 않고 파일만 지운다.
+    @Test func unsentChangeThatReachedTheServerIsDroppedNotResent() async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in write <= 3 ? .saveThenDrop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let first = PhotoChange.newId()
+        await #expect(throws: APIError.unreachable(.networkConnectionLost)) {
+            try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: first)
+        }
+        #expect(pendingFiles(host) == ["\(first).json"])
+
         let next = PhotoChange.newId()
-        server.setMode { _, _ in .normal }
-        _ = try await repository.editPhotos(
-            [("photo-02"): PhotoEdits(favorite: false)], confirmedCount: nil, changeId: next
-        )
-        let last = Array(server.writeLog.suffix(2))
-        #expect(last.map { $0.json["change_id"] as? String } == [first, next])
-        #expect(last[0].bodyData == firstBody)
+        _ = try await repository.editPhotos(["photo-02": PhotoEdits(favorite: false)], confirmedCount: nil, changeId: next)
+
+        #expect(server.writeLog.map { $0.json["change_id"] as? String }.suffix(2) == [first, next])
+        #expect(server.appliedCount == 2)
         #expect(server.photos.first { $0.id == "photo-02" }?.favorite == false)
         #expect(pendingFiles(host).isEmpty)
+    }
+
+    /// 401과 429는 서버가 받지 않은 것이라 파일을 남기고 실패로 알린다. 지우면 알린 변경의 기록이 없어진다.
+    @Test(arguments: [401, 429])
+    func refusedWithoutReadingKeepsThePendingFile(status: Int) async throws {
+        let server = try WriteServer()
+        server.setMode { _, _ in .reply(status, #"{"error":"x"}"#) }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let changeId = PhotoChange.newId()
+
+        await #expect(throws: (any Error).self) {
+            try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: changeId)
+        }
+        #expect(server.writeLog.count == 1)
+        #expect(pendingFiles(host) == ["\(changeId).json"])
+    }
+
+    /// 서버가 `change_id`를 `null`로 답하면 바뀐 것이 없다. 보낸 id로 채우지 않고 되돌리기를 보이지 않는다.
+    @Test func nothingChangedShowsNoUndo() async throws {
+        let server = try WriteServer()
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let editor = await PhotoEditor(repository: repository)
+        // 이미 즐겨찾기가 아닌 사진을 아니라고 바꾼다.
+        let photos = try await repository.allPhotos().filter { $0.id == "photo-02" }
+        #expect(photos.map(\.favorite) == [false])
+
+        let change = try await repository.editPhotos(["photo-02": PhotoEdits(favorite: false)], confirmedCount: nil, changeId: PhotoChange.newId())
+        try await editor.apply(BatchTarget(action: .favorite(false), photos: photos), changeId: PhotoChange.newId())
+
+        #expect(change.id == nil)
+        #expect(await editor.batchChanges.isEmpty)
     }
 
     /// 남긴 파일을 읽을 수 없으면 그 파일을 그대로 두고 어떤 변경도 보내지 않는다.
@@ -200,32 +255,58 @@ struct HTTPWriteTests {
         #expect(FileManager.default.fileExists(atPath: broken.path()))
     }
 
-    /// 같은 id로 다른 내용을 보냈으면 전체를 다시 받은 뒤 새 id로 보낸다.
-    /// 그 id의 앞 변경이 답을 못 받고 남아 있으면 사진이 달라도 그것부터 다시 보낸다. 같은 파일 이름이라 덮어쓰면 사라진다.
+    /// 같은 id로 다른 내용을 보냈으면 전체를 다시 받은 뒤 새 id로 보낸다. 서버가 `null`로 답하면 원래 id를 채우지 않는다.
+    /// 그 id의 앞 변경은 서버에 들어갔으므로 다시 보내지 않고 파일만 지운다.
     @Test func reusedIdFetchesAllThenSendsWithNewId() async throws {
         let server = try WriteServer()
-        server.setMode { _, write in write <= 3 ? .drop : .normal }
+        server.setMode { _, write in write <= 3 ? .saveThenDrop : .normal }
         let host = FakeServer.start(server.handle)
         let repository = makeRepository(host: host)
         let changeId = PhotoChange.newId()
         await #expect(throws: APIError.self) {
             try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: changeId)
         }
-        let firstBody = server.writeLog[0].bodyData
 
-        let change = try await repository.editPhotos(favoriteOn(["photo-03"]), confirmedCount: nil, changeId: changeId)
+        // photo-03은 이미 즐겨찾기가 아니라 새 id로 보내도 바뀌는 것이 없다.
+        let change = try await repository.editPhotos(["photo-03": PhotoEdits(favorite: false)], confirmedCount: nil, changeId: changeId)
 
         let writes = Array(server.writeLog.dropFirst(3))
-        #expect(writes.count == 3)
-        #expect(writes[0].bodyData == firstBody)
-        #expect(writes[1].json["change_id"] as? String == changeId)
-        #expect(change.id != changeId && writes[2].json["change_id"] as? String == change.id)
+        #expect(writes.count == 2)
+        #expect(writes[0].json["change_id"] as? String == changeId)
+        let newId = try #require(writes[1].json["change_id"] as? String)
+        #expect(newId != changeId)
+        #expect(change.id == nil)
         // 새 id로 보내기 전에 전체를 다시 받았다.
-        let paths = FakeServer.requests(host).map(\.path)
-        let reused = try #require(paths.indices.filter { paths[$0] == "/photos" }.dropFirst(4).first)
-        #expect(paths[reused...].contains("/folders"))
-        #expect(server.photos.filter { ["photo-02", "photo-03"].contains($0.id) }.map(\.favorite) == [true, true])
+        let requests = FakeServer.requests(host)
+        let reused = try #require(requests.firstIndex { $0.httpMethod == "PATCH" && $0.bodyData == writes[0].bodyData })
+        let resent = try #require(requests.firstIndex { $0.httpMethod == "PATCH" && $0.json["change_id"] as? String == newId })
+        #expect(requests[reused..<resent].contains { $0.path == "/folders" })
         #expect(pendingFiles(host).isEmpty)
+    }
+
+    /// 답을 못 받아 다시 보내기 전에 쉬는 동안에는 화면이 목록을 받을 수 있다. 요청을 보내는 동안만 막는다.
+    @Test func retryWaitDoesNotHoldBackFetches() async throws {
+        let server = try WriteServer()
+        server.setMode { _, _ in .drop }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host, maxAge: .zero, retryDelays: [.seconds(3), .seconds(3)])
+
+        let write = Task { try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: PhotoChange.newId()) }
+        while server.writeLog.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        _ = try await repository.allPhotos()
+        #expect(server.writeLog.count == 1)
+
+        await #expect(throws: APIError.self) { try await write.value }
+        #expect(server.writeLog.count == 3)
+        #expect(server.writeLog.allSatisfy { $0.timeoutInterval == 15 })
+    }
+
+    /// 다시 시도해도 같다고 알린다. 고르는 값을 바꿔도 남은 변경은 그대로다.
+    @Test @MainActor func confirmedSaveTellsAboutTheUnsentChange() async {
+        let save = ConfirmedSave(failureMessage: "실패", purgingMessage: "지우는 중")
+        let saved = await save.save({ throw PhotoRepositoryError.pendingChangeNotSent(["photo-02"]) }, changedMessage: { _ in nil })
+        #expect(!saved)
+        #expect(save.errorMessage == ConfirmedSave.pendingMessage)
     }
 
     /// 쓰고 나면 받아 둔 목록을 버린다. 30초 안이어도 다음 읽기가 서버의 값을 본다. 거절된 쓰기도 같다.
@@ -393,57 +474,72 @@ struct HTTPWriteWithoutChangeIdTests {
         #expect((body["photos"] as? [[String: String]]) == [["id": "photo-01", "deleted_at": "2027-01-15T08:00:00Z"]])
     }
 
-    /// 같은 사진의 휴지통 변경이 답을 못 받고 남아 있으면, 그것부터 다시 보낸 뒤에 비운다.
-    @Test func purgeSendsPendingChangeOfTheSamePhotoFirst() async throws {
-        let down = HitCount()
+    /// 같은 사진의 휴지통 변경이 실패로 남아 있으면, 그 사진이 서버에서 휴지통에 없을 때 비우지 않는다.
+    /// 휴지통에 있으면 앞의 변경은 들어간 것이라 파일만 지우고 비운다. 어느 쪽이든 앞의 것을 다시 보내지 않는다.
+    @Test func purgeStopsWhileAnUnsentTrashOfThePhotoRemains() async throws {
+        let seed = try SeedServer()
         let host = FakeServer.start { request in
-            switch request.path {
-            case "/photos/trash" where request.httpMethod == "POST":
-                down.value == 0 ? .drop(.notConnectedToInternet)
-                    : .json(200, #"{"change_id":"\#(request.json["change_id"]!)","changed_count":1,"photos":[]}"#)
-            case "/photos/purge":
-                .json(200, #"{"purged_photo_ids":["photo-02"],"failed":[{"photo_id":"photo-03","reason":"original_remains"}],"not_attempted_count":0}"#)
-            default: .json(404, "{}")
+            switch (request.httpMethod, request.path) {
+            case ("POST", "/photos/trash"): .drop(.notConnectedToInternet)
+            case (_, "/photos/purge"): .json(200, #"{"purged_photo_ids":["photo-01"],"failed":[],"not_attempted_count":0}"#)
+            default: seed.reply(request, revision: "r1")
             }
         }
         let repository = makeRepository(host: host)
-        await #expect(throws: APIError.unreachable(.notConnectedToInternet)) {
-            try await repository.trashPhotos(["photo-02"], confirmedCount: nil, changeId: PhotoChange.newId())
+        for id in ["photo-02", "photo-01"] {
+            await #expect(throws: APIError.unreachable(.notConnectedToInternet)) {
+                try await repository.trashPhotos([id], confirmedCount: nil, changeId: PhotoChange.newId())
+            }
         }
-        down.add()
         let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let purges = { FakeServer.requests(host).filter { $0.path == "/photos/purge" }.count }
 
-        let result = try await repository.purgePhotos(["photo-02": day, "photo-03": day], confirmedCount: 2)
+        await #expect(throws: PhotoRepositoryError.pendingChangeNotSent(["photo-02"])) {
+            try await repository.purgePhotos(["photo-02": day], confirmedCount: 1)
+        }
+        #expect(purges() == 0)
 
-        #expect(FakeServer.requests(host).map(\.path).suffix(2) == ["/photos/trash", "/photos/purge"])
-        #expect(result == PurgeResult(purgedIds: ["photo-02"], failed: ["photo-03": .originalRemains]))
+        // photo-01은 서버에서 이미 휴지통에 있다.
+        let result = try await repository.purgePhotos(["photo-01": day], confirmedCount: 1)
+        #expect(result == PurgeResult(purgedIds: ["photo-01"], failed: [:]))
+        #expect(purges() == 1)
+        #expect(FakeServer.requests(host).filter { $0.path == "/photos/trash" && $0.httpMethod == "POST" }.count == 6)
+        #expect(pendingFiles(host).count == 1)
     }
 
-    /// 되돌리기는 남은 변경을 먼저 보내고, 답을 못 받으면 그대로 다시 보낸다. 다시 보낸 끝에 이미 되돌려졌으면 그렇게 알린다.
-    @Test func undoSendsPendingFirstAndRetries() async throws {
-        let up = HitCount()
+    /// 되돌리기는 답을 못 받으면 그대로 다시 보낸다. 다시 보낸 끝에 이미 되돌려졌으면 그렇게 알린다.
+    @Test func undoRetriesAndReportsAlreadyUndone() async throws {
         let undoCalls = HitCount()
-        let host = FakeServer.start { request in
-            if request.path == "/photos/trash" {
-                return up.value == 0 ? .drop(.networkConnectionLost)
-                    : .json(200, #"{"change_id":"\#(request.json["change_id"]!)","changed_count":1,"photos":[]}"#)
-            }
+        let host = FakeServer.start { _ in
             undoCalls.add()
             return undoCalls.value == 1 ? .drop(.networkConnectionLost) : .json(409, #"{"error":"already_undone"}"#)
+        }
+        let repository = makeRepository(host: host)
+        let changeId = PhotoChange.newId()
+
+        await #expect(throws: PhotoRepositoryError.alreadyUndone) {
+            try await repository.undoChange(id: changeId, confirmedCount: nil)
+        }
+        #expect(FakeServer.requests(host).map(\.path) == ["/changes/\(changeId)/undo", "/changes/\(changeId)/undo"])
+        #expect(FakeServer.requests(host).last?.bodyData == Data("{}".utf8))
+    }
+
+    /// 되돌리기는 어느 사진의 것인지 몰라서, 서버에 들어가지 않은 변경이 하나라도 남아 있으면 보내지 않는다.
+    @Test func undoStopsWhileAnUnsentChangeRemains() async throws {
+        let seed = try SeedServer()
+        let host = FakeServer.start { request in
+            request.httpMethod == "GET" ? seed.reply(request, revision: "r1") : .drop(.networkConnectionLost)
         }
         let repository = makeRepository(host: host)
         let trashId = PhotoChange.newId()
         await #expect(throws: APIError.unreachable(.networkConnectionLost)) {
             try await repository.trashPhotos(["photo-02"], confirmedCount: nil, changeId: trashId)
         }
-        up.add()
 
-        await #expect(throws: PhotoRepositoryError.alreadyUndone) {
-            try await repository.undoChange(id: trashId, confirmedCount: nil)
+        await #expect(throws: PhotoRepositoryError.pendingChangeNotSent(["photo-02"])) {
+            try await repository.undoChange(id: PhotoChange.newId(), confirmedCount: nil)
         }
-        let paths = FakeServer.requests(host).map(\.path)
-        #expect(paths.suffix(3) == ["/photos/trash", "/changes/\(trashId)/undo", "/changes/\(trashId)/undo"])
-        #expect(FakeServer.requests(host).last?.bodyData == Data("{}".utf8))
+        #expect(!FakeServer.requests(host).contains { $0.path.hasPrefix("/changes/") })
     }
 
     /// 폴더 만들기의 답을 못 받고 다시 보냈더니 이름이 있다고 하면, 앞의 시도가 만든 폴더를 목록에서 찾는다.

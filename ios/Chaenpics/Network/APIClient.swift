@@ -53,14 +53,15 @@ struct APIClient: Sendable {
     }
 
     /// 상태 코드와 본문을 그대로 준다. 다시 보낼 변경은 처음 만든 본문 바이트를 그대로 넣는다(`ChangeSender`).
-    /// 서버에 닿지 못했을 때만 던진다.
+    /// 서버에 닿지 못했을 때만 던진다. `timeout`이 nil이면 세션의 기본값(60초)이다.
     func exchange(
-        _ method: Method, _ path: String, query: [URLQueryItem] = [], body: Data? = nil
+        _ method: Method, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, timeout: Duration? = nil
     ) async throws -> (status: Int, data: Data) {
         var components = URLComponents(url: baseURL.appending(path: path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!)
         request.httpMethod = method.rawValue
+        if let timeout { request.timeoutInterval = Double(timeout.components.seconds) }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             request.httpBody = body
@@ -137,6 +138,8 @@ struct APIClient: Sendable {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         encoder.dateEncodingStrategy = .iso8601
+        // 같은 내용이면 같은 바이트가 되게 한다. 답을 못 받은 변경을 사용자가 다시 보낼 때 남은 파일과 같은 요청인지 바이트로 본다.
+        encoder.outputFormatting = .sortedKeys
         return encoder
     }()
 }

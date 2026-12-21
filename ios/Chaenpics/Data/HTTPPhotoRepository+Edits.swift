@@ -5,7 +5,7 @@ import Foundation
 ///
 /// | 요청 | 답을 못 받으면 |
 /// | --- | --- |
-/// | 수정, 휴지통, 복구 | 디스크에 남긴 같은 `change_id`와 본문으로 다시 보낸다 |
+/// | 수정, 휴지통, 복구 | 디스크에 남긴 같은 `change_id`와 본문으로 그 자리에서 두 번 더 보낸다. 그래도 모르면 실패로 알리고, 사용자가 같은 변경을 다시 시도하기 전에는 보내지 않는다 |
 /// | 되돌리기, 폴더 만들기 | 그대로 다시 보낸다 |
 /// | 휴지통 비우기 | 다시 보내지 않는다. 받는 쪽이 휴지통을 먼저 읽는다 |
 extension HTTPPhotoRepository {
@@ -16,8 +16,9 @@ extension HTTPPhotoRepository {
         let reply = try await sender.send(.patch, "/photos", changeId: changeId, photoIds: Set(edits.keys), as: PhotosReply.self) {
             try APIClient.encoder.encode(EditBody(changeId: $0, photos: items, confirmedCount: confirmedCount))
         }
-        // 이미 그 값이라 아무것도 바꾸지 않았으면 서버는 id를 주지 않는다. 그 id로 되돌리면 `changeNotFound`다.
-        return PhotoChange(id: reply.changeId ?? changeId, photos: reply.photos, isUndone: reply.undone == true)
+        // 보낸 id를 채워 넣지 않는다. 아무것도 바꾸지 않았으면 서버에 그 기록이 없고, 새 id로 다시 보냈으면
+        // 보낸 id는 서버에서 다른 내용의 변경을 가리킨다. 어느 쪽이든 그 id로 되돌리면 안 된다.
+        return PhotoChange(id: reply.changeId, photos: reply.photos, isUndone: reply.undone == true)
     }
 
     func trashPhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
@@ -62,13 +63,14 @@ extension HTTPPhotoRepository {
         )
     }
 
-    /// 남은 변경을 모두 보낸 뒤에 보낸다. 되돌릴 변경이 아직 답을 못 받았으면 그것부터 다시 보내 저장됐는지 확인한다.
+    /// 남은 변경을 모두 먼저 확인한다. 들어가지 않은 것이 있으면 보내지 않고 `pendingChangeNotSent`다.
+    /// 실패로 알린 변경에는 되돌리기를 보이지 않으니, 되돌릴 변경 자체가 남아 있는 일은 없다.
     /// 다시 보낸 끝에 409 `already_undone`이면 앞의 시도가 되돌린 것이다. 그대로 던져서 받는 쪽이 지금 값을 다시 읽는다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
         guard PendingChangeStore.isValid(id) else { throw PhotoRepositoryError.changeNotFound(id) }
         let answer = try await sender.sendRetrying(
             .post, "/changes/\(id.lowercased())/undo", body: try APIClient.encoder.encode(UndoBody(confirmedCount: confirmedCount)),
-            flushAll: true
+            settleAll: true
         )
         let reply: UndoReply = try APIClient.decode(status: answer.status, data: answer.data)
         return PhotoChange(
@@ -80,7 +82,7 @@ extension HTTPPhotoRepository {
     /// 처음 보낸 요청이 받은 409는 원래 있던 폴더라 그대로 던진다.
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder {
         let answer = try await sender.sendRetrying(
-            .post, "/folders", body: try APIClient.encoder.encode(FolderBody(name: name, parentId: parentId)), flushAll: false
+            .post, "/folders", body: try APIClient.encoder.encode(FolderBody(name: name, parentId: parentId)), settleAll: false
         )
         do {
             return try APIClient.decode(status: answer.status, data: answer.data)

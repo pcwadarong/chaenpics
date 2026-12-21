@@ -20,6 +20,9 @@ final class ConfirmedSave {
         self.purgingMessage = purgingMessage
     }
 
+    /// 다시 시도해도 같다. 남은 변경을 다시 보내거나 버리는 곳은 실패 안내 화면(#14의 다음 조각)이 만든다.
+    static let pendingMessage = "앞서 저장하지 못한 변경이 있어서 보내지 않았어요"
+
     /// 값을 다시 고르거나 저장할 수 있는지.
     var isReady: Bool { !isSaving && !isSaved && !isPurging }
 
@@ -53,6 +56,8 @@ final class ConfirmedSave {
         } catch PhotoRepositoryError.photoPurging {
             isPurging = true
             errorMessage = purgingMessage
+        } catch PhotoRepositoryError.pendingChangeNotSent {
+            errorMessage = Self.pendingMessage
         } catch {
             if let message = changedMessage(error) {
                 errorMessage = message

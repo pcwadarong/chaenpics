@@ -72,7 +72,19 @@ struct PendingChangeStore: Sendable {
 
 /// 이 앱의 쓰기를 하나씩 보낸다. 앞의 답을 받은 뒤에 다음을 보내서 같은 사진의 순서가 지켜지고,
 /// 어느 사진을 바꾸는지 모르는 되돌리기도 앞의 변경과 엇갈리지 않는다. 한 사람이 손으로 누르는 쓰기라 줄이 길어지지 않는다.
+///
+/// 답을 못 받아 화면에 실패로 알린 변경은 파일로 남는다. 그 변경을 사용자 확인 없이 나중에 보내지 않는다.
+/// 별을 누르러 왔는데 며칠 전 실패한 휴지통 요청이 먼저 가면, 사용자가 모르는 사이에 사진이 휴지통으로 간다.
+/// 같은 사진을 다시 바꾸려 하면 서버의 지금 값을 읽어 그 변경이 이미 들어갔는지 보고(`settle`),
+/// 들어갔으면 파일만 지우고, 아니면 이번 변경도 보내지 않고 `pendingChangeNotSent`를 던진다.
+/// 다시 보내거나 버리는 것은 사용자가 고른다(실패 안내 화면, #14의 다음 조각).
 actor ChangeSender {
+    /// 쓰기 요청 하나를 기다리는 시간. 그동안 전체 받기가 기다리므로 세션 기본값(60초)보다 짧게 둔다.
+    /// 휴지통 비우기는 서버가 R2에서 지우는 동안 답이 늦을 수 있어 기본값을 쓴다.
+    static let writeTimeout: Duration = .seconds(15)
+    /// 서버가 받지도 않고 거절한 답. 파일을 지우면 실패로 알린 변경이 기록 없이 사라지므로 남긴다.
+    static let keptStatuses: Set<Int> = [401, 429]
+
     private let client: APIClient
     private let store: PendingChangeStore
     private let library: HTTPLibrarySync
@@ -89,7 +101,7 @@ actor ChangeSender {
 
     /// `change_id`를 받는 변경. 디스크에 남긴 뒤 보내고, 답을 못 받으면 같은 바이트로 다시 보낸다.
     /// 409 `change_id_reused`면 전체를 다시 받아 무엇이 저장됐는지 맞춘 뒤 새 id로 한 번 더 보낸다.
-    /// 그래서 돌려주는 답의 `change_id`가 보낸 id와 다를 수 있다.
+    /// 그래서 답의 `change_id`가 보낸 id와 다를 수 있다. 받는 쪽은 보낸 id가 아니라 답의 id로 되돌린다.
     func send<Response: Decodable & Sendable>(
         _ method: APIClient.Method, _ path: String, changeId: PhotoChange.ID, photoIds: Set<Photo.ID>,
         as _: Response.Type, body: @escaping @Sendable (PhotoChange.ID) throws -> Data
@@ -113,25 +125,22 @@ actor ChangeSender {
         let change = PendingChange(
             changeId: changeId, method: method, path: path, body: try body(changeId), photoIds: photoIds, savedAt: .now
         )
-        let (status, data) = try await library.whileWriting {
-            // 같은 id가 남아 있으면 사진이 달라도 먼저 보낸다. 같은 이름의 파일이라 그냥 쓰면 답을 모르는 변경이 사라진다.
-            try await self.flush(touching: photoIds, orId: changeId)
-            try self.store.save(change)
-            return try await self.deliver(change)
-        }
+        try await settle(touching: photoIds, before: change)
+        try store.save(change)
+        let (status, data) = try await deliver(change)
         return try APIClient.decode(status: status, data: data)
     }
 
     /// `change_id`가 없는 쓰기(폴더 만들기, 되돌리기). 디스크에 남기지 않고 답을 못 받으면 그대로 다시 보낸다.
-    /// `flushAll`이면 남은 변경을 모두 먼저 보낸다. 되돌리기는 어느 사진의 것인지 몰라서다.
+    /// `settleAll`이면 남은 변경을 모두 먼저 확인한다. 되돌리기는 어느 사진의 것인지 몰라서다.
     /// 돌려주는 `retried`는 답을 못 받아 다시 보낸 적이 있는지다. 그랬으면 앞의 시도가 저장됐을 수 있다.
     func sendRetrying(
-        _ method: APIClient.Method, _ path: String, body: Data, flushAll: Bool
+        _ method: APIClient.Method, _ path: String, body: Data, settleAll: Bool
     ) async throws -> (status: Int, data: Data, retried: Bool) {
-        try await inOrder { [library] in
-            try await library.whileWriting {
-                if flushAll { try await self.flush(touching: nil) }
-                return try await self.retrying { try await self.client.exchange(method, path, body: body) }
+        try await inOrder { [client] in
+            if settleAll { try await self.settle(touching: nil, before: nil) }
+            return try await self.retrying {
+                try await client.exchange(method, path, body: body, timeout: Self.writeTimeout)
             }
         }
     }
@@ -140,11 +149,9 @@ actor ChangeSender {
     func sendOnce(
         _ method: APIClient.Method, _ path: String, body: Data, photoIds: Set<Photo.ID>
     ) async throws -> (status: Int, data: Data) {
-        try await inOrder { [library] in
-            try await library.whileWriting {
-                try await self.flush(touching: photoIds)
-                return try await self.client.exchange(method, path, body: body)
-            }
+        try await inOrder { [library, client] in
+            try await self.settle(touching: photoIds, before: nil)
+            return try await library.whileWriting { try await client.exchange(method, path, body: body) }
         }
     }
 
@@ -159,33 +166,51 @@ actor ChangeSender {
         return try await task.value
     }
 
-    /// 같은 사진의 남은 변경을 먼저 보낸다. `photoIds`가 nil이면 모두. 하나라도 답을 못 받으면 던져서 이번 것을 보내지 않는다.
-    /// 앞의 것이 서버에 닿지도 못했으면 나중에 다시 보낸 때가 처음이 되어 이번 변경을 덮는다.
-    private func flush(touching photoIds: Set<Photo.ID>?, orId changeId: PhotoChange.ID? = nil) async throws {
-        for change in try store.all()
-        where change.changeId == changeId || (photoIds.map { !$0.isDisjoint(with: change.photoIds) } ?? true) {
-            // 답의 내용은 쓰지 않는다. 쓴 뒤에는 전체를 다시 받으므로 화면이 서버의 값을 본다.
-            _ = try await deliver(change)
+    /// 같은 사진(`photoIds`가 nil이면 모든 사진)에 남은 변경을 이번 변경 앞에서 정리한다. 다시 보내지 않는다.
+    /// 서버의 지금 값이 그 변경을 한 뒤의 값이면 이미 들어간 것이라 파일만 지운다. 아니면 남기고 던져서 이번 것도 보내지 않는다.
+    /// 앞의 것을 건너뛰고 이번 것만 보내면, 나중에 사용자가 앞의 것을 다시 보낼 때 이번 변경을 덮는다.
+    /// `change`와 id도 본문도 같은 파일은 사용자가 같은 변경을 다시 시도한 것이라 그대로 다시 보낸다.
+    private func settle(touching photoIds: Set<Photo.ID>?, before change: PendingChange?) async throws {
+        let pending = try store.all().filter { earlier in
+            if let change, earlier.changeId == change.changeId { return earlier.body != change.body }
+            return photoIds.map { !$0.isDisjoint(with: earlier.photoIds) } ?? true
         }
+        guard !pending.isEmpty else { return }
+        let current = try await library.refresh()
+        let photos = Dictionary((current.photos + current.trashed.map(\.photo)).map { ($0.id, $0) }) { first, _ in first }
+        var blocked: Set<Photo.ID> = []
+        for earlier in pending {
+            if earlier.isApplied(to: photos) {
+                try? store.remove(earlier.changeId)
+            } else {
+                blocked.formUnion(earlier.photoIds)
+            }
+        }
+        if !blocked.isEmpty { throw PhotoRepositoryError.pendingChangeNotSent(blocked.sorted()) }
     }
 
     /// 서버가 답하면 4xx여도 파일을 지운다. 4xx는 바꾸지 않았다는 뜻이고 다시 보내도 같다.
+    /// 401, 429는 서버가 내용을 보지도 않은 것이라 남기고 던진다.
     private func deliver(_ change: PendingChange) async throws -> (status: Int, data: Data) {
-        let answer = try await retrying { try await self.client.exchange(change.method, change.path, body: change.body) }
-        // 지우지 못해도 다음에 같은 id로 다시 보낼 뿐이고, 서버는 이미 끝난 요청이라 바꾸지 않는다.
+        let answer = try await retrying { [client] in
+            try await client.exchange(change.method, change.path, body: change.body, timeout: Self.writeTimeout)
+        }
+        if Self.keptStatuses.contains(answer.status) { throw ServerError.decode(status: answer.status, data: answer.data) }
+        // 지우지 못해도 다음에 확인할 때 이미 들어간 것으로 보여 지워진다.
         try? store.remove(change.changeId)
         return (answer.status, answer.data)
     }
 
     /// 서버에 닿지 못했거나 5xx면 쉬었다가 같은 요청을 다시 보낸다. 끝까지 모르면 마지막 오류를 던진다.
+    /// 전체 받기와 겹치지 않게 막는 것은 요청 하나를 보내는 동안뿐이다. 쉬는 동안에는 화면이 목록을 받을 수 있다.
     private func retrying(
-        _ exchange: @Sendable () async throws -> (status: Int, data: Data)
+        _ exchange: @escaping @Sendable () async throws -> (status: Int, data: Data)
     ) async throws -> (status: Int, data: Data, retried: Bool) {
         var lastError: any Error = APIError.unreachable(.unknown)
         for attempt in 0...retryDelays.count {
             if attempt > 0 { try? await Task.sleep(for: retryDelays[attempt - 1]) }
             do {
-                let (status, data) = try await exchange()
+                let (status, data) = try await library.whileWriting(exchange)
                 guard status >= 500 else { return (status, data, attempt > 0) }
                 lastError = ServerError.decode(status: status, data: data)
             } catch {
@@ -194,5 +219,41 @@ actor ChangeSender {
             }
         }
         throw lastError
+    }
+}
+
+extension PendingChange {
+    /// 서버의 지금 값이 이 변경을 한 뒤의 값과 같은지. 같으면 이미 들어갔거나, 보내도 바뀌는 것이 없다.
+    /// 서버에서 없어진(완전히 지운) 사진은 보내도 바꿀 수 없어 들어간 것으로 본다. 모르는 요청이나 값이면 들어가지 않은 것으로 본다.
+    func isApplied(to photos: [Photo.ID: Photo]) -> Bool {
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return false }
+        switch (method, path) {
+        case (.post, "/photos/trash"), (.post, "/photos/restore"):
+            guard let ids = json["photo_ids"] as? [String] else { return false }
+            let trashing = path == "/photos/trash"
+            return ids.allSatisfy { id in photos[id].map { ($0.deletedAt != nil) == trashing } ?? true }
+        case (.patch, "/photos"):
+            guard let items = json["photos"] as? [[String: Any]] else { return false }
+            return items.allSatisfy { item in
+                guard let id = item["id"] as? String, let set = item["set"] as? [String: Any] else { return false }
+                guard let photo = photos[id] else { return true }
+                return set.allSatisfy { Self.matches(photo, key: $0.key, value: $0.value) }
+            }
+        default:
+            return false
+        }
+    }
+
+    private static func matches(_ photo: Photo, key: String, value: Any) -> Bool {
+        switch key {
+        case "folder_id": return value as? String == photo.folderId
+        case "favorite": return value as? Bool == photo.favorite
+        case "taken_at_override":
+            if value is NSNull { return photo.takenAtOverride == nil }
+            guard let text = value as? String, let date = ISO8601DateFormatter().date(from: text) else { return false }
+            return photo.takenAtOverride.map { Int($0.timeIntervalSince1970) == Int(date.timeIntervalSince1970) } ?? false
+        default:
+            return false
+        }
     }
 }

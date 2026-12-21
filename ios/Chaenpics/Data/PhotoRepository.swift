@@ -177,6 +177,9 @@ enum PhotoRepositoryError: Error, Equatable {
     case keptPhotoTrashed([Photo.ID])
     /// 남길 사진과 같은 묶음에 없는 사진이 섞였다. 아무것도 버리지 않았다. 묶음을 다시 읽는다.
     case notInGroup([Photo.ID])
+    /// 이 사진들에 앞서 저장하지 못했다고 알린 변경이 남아 있어 이번 변경을 보내지 않았다. 아무것도 바꾸지 않았다.
+    /// 남은 변경을 사용자 확인 없이 먼저 보내면, 실패로 알린 휴지통이나 이동이 나중에 몰래 적용된다.
+    case pendingChangeNotSent([Photo.ID])
 }
 
 /// 화면 하나를 그리려고 여러 목록을 읽는 한 번. 이 안의 읽기에는 저장소가 같은 시점의 값을 준다.
