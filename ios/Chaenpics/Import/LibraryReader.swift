@@ -73,9 +73,16 @@ struct LibraryReader: Sendable {
         try Task.checkCancellation()
 
         let resources = try await source.resources(of: asset.id)
-        guard let original = resources.first(where: { $0.role == .original }) else {
-            throw LibraryReadError.missingOriginal(asset.id)
+        // `write`는 역할과 원래 이름으로 파일을 찾는다. 둘이 겹치면 한쪽을 두 번 꺼내고 다른 쪽은 사라진다.
+        if resources.indices.contains(where: { index in
+            resources[..<index].contains { $0.role == resources[index].role && $0.fileName == resources[index].fileName }
+        }) {
+            throw LibraryReadError.sameNamedResources(asset.id)
         }
+        let originals = resources.filter { $0.role == .original }
+        guard let original = originals.first else { throw LibraryReadError.missingOriginal(asset.id) }
+        // 하나를 짝으로 돌리면 어느 쪽 해시가 사진의 해시인지가 사진 앱이 주는 순서에 달린다.
+        guard originals.count == 1 else { throw LibraryReadError.multipleOriginals(asset.id) }
         let others = resources.filter { $0.role != .original }
 
         let folder = directory.appending(path: UUID().uuidString, directoryHint: .isDirectory)

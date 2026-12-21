@@ -203,6 +203,41 @@ struct LibraryReaderTests {
         #expect(await library.writes.isEmpty)
     }
 
+    @Test("원본이 둘이면 하나를 버리지 않고, 꺼내지도 기억하지도 않고 알려야 한다")
+    func multipleOriginals() async throws {
+        let still = bytes(1)
+        let library = MockPhotoLibrary([MockPhotoLibrary.Item(asset: asset("both", .photo), files: [
+            (LibraryResource(role: .original, fileName: "IMG_1.HEIC", uti: "public.heic"), still),
+            (LibraryResource(role: .original, fileName: "IMG_1.MOV", uti: "com.apple.quicktime-movie"), bytes(2)),
+        ])])
+        var known = KnownOriginals()
+        let asset = try #require(try await library.assets(ids: ["both"]).first)
+
+        await #expect(throws: LibraryReadError.multipleOriginals("both")) { try await reader(library).read(asset, known: &known) }
+        #expect(await library.writes.isEmpty)
+        #expect(leftovers.isEmpty)
+        #expect(!known.contains(assetId: "both"))
+        #expect(!known.contains(hash: still.sha256))
+    }
+
+    @Test("역할과 원래 이름이 같은 파일이 둘이면 한쪽을 두 번 꺼내지 않고 알려야 한다", arguments: [
+        LibraryResource.Role.original, .alternate, .pairedVideo,
+    ])
+    func sameNamedResources(role: LibraryResource.Role) async throws {
+        let original = LibraryResource(role: .original, fileName: "IMG_1.HEIC", uti: "public.heic")
+        let twin = LibraryResource(role: role, fileName: "IMG_2.MOV", uti: "com.apple.quicktime-movie")
+        var files: [(resource: LibraryResource, data: Data)] = [(twin, bytes(2)), (twin, bytes(3))]
+        if role != .original { files.insert((original, bytes(1)), at: 0) }
+        let library = MockPhotoLibrary([MockPhotoLibrary.Item(asset: asset("twins", .live), files: files)])
+        var known = KnownOriginals()
+        let asset = try #require(try await library.assets(ids: ["twins"]).first)
+
+        await #expect(throws: LibraryReadError.sameNamedResources("twins")) { try await reader(library).read(asset, known: &known) }
+        #expect(await library.writes.isEmpty)
+        #expect(leftovers.isEmpty)
+        #expect(!known.contains(assetId: "twins"))
+    }
+
     @Test("취소하면 파일을 꺼내지 않아야 한다")
     func cancelled() async throws {
         let library = MockPhotoLibrary([photo("asset-1", bytes(1))])

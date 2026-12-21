@@ -68,4 +68,8 @@ enum LibraryReadError: Error, Equatable {
     case assetGone(LibraryAsset.ID)
     /// 원본 파일이 없다. 고친 버전만 남은 경우.
     case missingOriginal(LibraryAsset.ID)
+    /// 원본이 둘 이상이다. 어느 쪽의 해시를 사진의 해시로 삼을지 정할 수 없다.
+    case multipleOriginals(LibraryAsset.ID)
+    /// 역할과 원래 이름이 같은 파일이 둘 이상이다. `write`에서 어느 쪽인지 가리킬 수 없다.
+    case sameNamedResources(LibraryAsset.ID)
 }

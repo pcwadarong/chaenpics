@@ -54,8 +54,10 @@ actor MockPhotoLibrary: PhotoLibrarySource {
 
     func write(_ resource: LibraryResource, of id: LibraryAsset.ID, to url: URL) throws {
         writes.append((id, resource.role))
-        guard !unreadable.contains(Key(id: id, role: resource.role)),
-              let data = try item(id).files.first(where: { $0.resource == resource })?.data
+        // `PhotoKitLibrary.write`처럼 역할과 원래 이름으로만 찾는다.
+        let matches = try item(id).files.filter { $0.resource.role == resource.role && $0.resource.fileName == resource.fileName }
+        guard matches.count <= 1 else { throw LibraryReadError.sameNamedResources(id) }
+        guard !unreadable.contains(Key(id: id, role: resource.role)), let data = matches.first?.data
         else { throw URLError(.notConnectedToInternet) }
         try data.write(to: url, options: .withoutOverwriting)
     }
