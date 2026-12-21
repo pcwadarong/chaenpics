@@ -233,11 +233,17 @@ struct HTTPAttachmentWriteTests {
         let server = try AttachmentServer()
         let host = FakeServer.start(server.handle)
         let repository = makeRepository(host: host)
-        let existing: [String: Any] = ["id": "tag-sea", "kind": "topic", "name": "바다", "status": "temporary", "created_at": "2026-12-20T00:00:00Z"]
+        let existing: [String: Any] = [
+            "id": resent ? "tag-mine" : "tag-sea", "kind": "topic", "name": "바다", "status": "temporary", "created_at": "2026-12-20T00:00:00Z",
+        ]
         let taken = reply(409, ["error": "tag_name_taken", "tag": existing])
         if resent {
+            _ = try await repository.tags()
             server.on("POST", "/tags", .drop(.networkConnectionLost), taken)
-            #expect(try await repository.createTag(name: "바다", kind: .topic).id == "tag-sea")
+            #expect(try await repository.createTag(name: "바다", kind: .topic).id == "tag-mine")
+            // 앞 시도가 만든 태그도 받아 둔 목록에 넣어야, 서버에 닿지 못할 때 바로 붙인 태그가 빠지지 않는다.
+            server.setDown(true)
+            #expect(try await repository.tags().contains { $0.id == "tag-mine" })
         } else {
             server.on("POST", "/tags", taken)
             let error = await #expect(throws: PhotoRepositoryError.self) {
@@ -334,5 +340,29 @@ struct PendingAttachmentTests {
         #expect(library.photoTags.contains(PhotoTag(photoId: "photo-51", tagId: "tag-wave")))
         for change in applied { #expect(change.isApplied(in: library), "\(change.path)") }
         for change in notApplied { #expect(!change.isApplied(in: library), "\(change.path)") }
+    }
+
+    /// 서버는 받은 주소를 `URL.parse(...).href`로 바꿔 저장한다. 사용자가 적은 그대로와 비교하면 이미 들어간 링크를
+    /// 안 들어갔다고 보고, 그 사진의 다음 쓰기가 계속 막힌다.
+    @Test(arguments: [
+        ("https://naver.com", "https://naver.com/", true),
+        ("https://Naver.COM/a", "https://naver.com/a", true),
+        ("HTTPS://naver.com:443", "https://naver.com/", true),
+        ("http://naver.com:80/a?q=1", "http://naver.com/a?q=1", true),
+        ("https://example.com/a b", "https://example.com/a%20b", true),
+        ("https://naver.com:8443", "https://naver.com/", false),
+        ("https://naver.com/A", "https://naver.com/a", false),
+    ])
+    func linkMatchesTheAddressTheServerStored(sent: String, stored: String, applied: Bool) throws {
+        let link = PhotoLink(id: "link-x", photoId: "photo-02", url: try #require(URL(string: stored)), label: nil, app: nil)
+        let seed = try Self.library()
+        let library = HTTPLibrary(
+            faces: [], hidden: [], dismissed: [], photoTags: [], memos: [], links: [link],
+            similarMembers: [], similarGroups: [], tags: [], photos: seed.photos, trashed: [], folders: [], revision: "r1"
+        )
+        let added = try Self.change(.post, "/links", ["photo_id": "photo-02", "url": sent, "label": NSNull(), "app": NSNull()])
+        let edited = try Self.change(.patch, "/links/link-x", ["url": sent, "label": NSNull(), "app": NSNull()])
+        #expect(added.isApplied(in: library) == applied)
+        #expect(edited.isApplied(in: library) == applied)
     }
 }

@@ -18,7 +18,11 @@ extension HTTPPhotoRepository {
         let answer = try await sender.sendRetrying(
             .post, "/tags", body: try APIClient.encoder.encode(NewTagBody(kind: kind, name: name)), undoing: nil,
             patch: { status, data in
-                let tag: Tag? = try? APIClient.decode(status: status, data: data)
+                // 다시 보낸 요청이 앞 시도가 만든 태그에 부딪히면 409에 그 태그가 온다. 넣지 않으면 바로 붙인 태그가 목록에서 빠진다.
+                var tag: Tag? = try? APIClient.decode(status: status, data: data)
+                if tag == nil, case PhotoRepositoryError.tagNameTaken(let taken)? = ServerError.decode(status: status, data: data) as? PhotoRepositoryError {
+                    tag = taken
+                }
                 return LibraryPatch(tags: tag.map { [$0] } ?? [])
             }
         )

@@ -292,6 +292,7 @@ extension PendingChange {
             } else {
                 return false
             }
+            // 서버가 id를 정해서 본문으로만 맞춰 본다. 같은 글의 메모가 이미 있으면 못 보낸 새 메모도 들어간 것으로 보고 파일을 지운다.
             return library.memos.contains { $0.owner == owner && $0.body == body }
         case (.patch, "memos", 2):
             guard let memo = library.memos.first(where: { $0.id == parts[1] }) else { return true }
@@ -312,11 +313,24 @@ extension PendingChange {
         }
     }
 
-    /// 서버는 주소의 한글과 공백을 %로 바꿔 저장해서, 보낸 글자와 같거나 같은 주소로 읽히면 같은 것으로 본다.
+    /// 서버는 받은 주소를 `URL.parse(...).href`로 바꿔 저장한다(api/src/routes/library.ts `webUrl`).
+    /// 보낸 글자 그대로 비교하면 "https://naver.com"과 저장된 "https://naver.com/"이 달라 그 사진의 쓰기가 계속 막힌다.
     private static func matches(_ link: PhotoLink, _ json: [String: Any]) -> Bool {
         guard let url = json["url"] as? String else { return false }
-        let sameURL = link.url.absoluteString == url || URL(string: url) == link.url
+        let sameURL = link.url.absoluteString == url || serverForm(url) == serverForm(link.url.absoluteString)
         return sameURL && link.label == json["label"] as? String && link.app == json["app"] as? String
+    }
+
+    /// 서버가 저장하는 모양에 맞춘다. scheme과 호스트는 소문자, 기본 포트는 빼고, 빈 경로는 "/".
+    /// 한글과 공백의 % 바꾸기는 `URL(string:)`이 서버와 같이 한다. 경로와 쿼리의 대소문자는 서버도 그대로 둔다.
+    private static func serverForm(_ address: String) -> String? {
+        guard let url = URL(string: address), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let scheme = parts.scheme?.lowercased()
+        parts.scheme = scheme
+        parts.percentEncodedHost = parts.percentEncodedHost?.lowercased()
+        if (scheme == "https" && parts.port == 443) || (scheme == "http" && parts.port == 80) { parts.port = nil }
+        if parts.percentEncodedPath.isEmpty { parts.percentEncodedPath = "/" }
+        return parts.string
     }
 
     /// 서버의 지금 값이 이 변경을 한 뒤의 값과 같은지. 같으면 이미 들어갔거나, 보내도 바뀌는 것이 없다.
