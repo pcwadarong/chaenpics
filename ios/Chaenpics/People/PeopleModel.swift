@@ -78,6 +78,10 @@ final class PeopleModel {
             // 화면에 없던 사람이다. 누구와 겹쳤는지 보여줄 수 있게 목록에 넣는다.
             record([.newTag(tag)])
             throw PhotoRepositoryError.tagNameTaken(tag)
+        } catch PhotoRepositoryError.facesChanged {
+            // 그사이 다른 기기에서 이름을 붙였다. 시트는 다시 확인하라고 알리고, 뒤의 인물 탭은 지금 얼굴로 다시 그린다.
+            reload()
+            throw PhotoRepositoryError.facesChanged
         }
     }
 
@@ -90,7 +94,13 @@ final class PeopleModel {
     }
 
     private func setHidden(_ isHidden: Bool, _ kind: DismissedSuggestion.Kind, _ ids: Set<String>) async throws {
-        try await repository.setHidden(isHidden, kind: kind, targetIds: ids)
+        do {
+            try await repository.setHidden(isHidden, kind: kind, targetIds: ids)
+        } catch PhotoRepositoryError.facesChanged {
+            // 숨기려던 얼굴에 그사이 이름이 붙었다. 아무것도 숨기지 않았으니 지금 얼굴로 다시 그린다.
+            reload()
+            throw PhotoRepositoryError.facesChanged
+        }
         loader.update { $0.apply(.hidden(kind, ids, isHidden)) }
     }
 

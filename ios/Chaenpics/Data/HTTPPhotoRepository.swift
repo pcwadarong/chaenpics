@@ -2,8 +2,8 @@ import UIKit
 
 /// 로컬 서버(`api/`)를 쓰는 저장소. 읽기는 목록 전체를 같은 시점으로 받아 둔 `HTTPLibrarySync`에서 준다.
 /// 사진 수정, 휴지통, 복구, 비우기, 되돌리기, 폴더 만들기는 `HTTPPhotoRepository+Edits.swift`에서,
-/// 태그, 메모, 링크와 정리 화면의 쓰기는 `HTTPPhotoRepository+Attachments.swift`에서 보낸다.
-/// 인물 탭의 쓰기와 내보내기 프리셋은 아직 `NotConnected`로 실패해 화면이 저장하거나 읽지 못했다는 안내를 보인다.
+/// 태그, 메모, 링크와 정리 화면의 쓰기는 `HTTPPhotoRepository+Attachments.swift`에서, 인물 탭의 쓰기는 `+People.swift`에서 보낸다.
+/// 내보내기 프리셋은 아직 `NotConnected`로 실패해 화면이 저장하거나 읽지 못했다는 안내를 보인다.
 /// 목록과 작은 썸네일은 폰에 남아 서버가 꺼져 있어도 보인다(`LibraryCache`, `PhotoFileCache`).
 struct HTTPPhotoRepository: PhotoRepository {
     /// 아직 서버에 붙이지 않은 요청.
@@ -92,22 +92,7 @@ struct HTTPPhotoRepository: PhotoRepository {
         throw ListChanged()
     }
 
-    func renamePerson(id: Tag.ID, name: String) async throws -> Tag { throw notConnected() }
-    func createPet(name: String) async throws -> Tag { throw notConnected() }
-
-    func mergePerson(
-        id: Tag.ID, into otherId: Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
-    ) async throws -> PersonChange { throw notConnected() }
-
-    func setHidden(_ isHidden: Bool, kind: DismissedSuggestion.Kind, targetIds: Set<String>) async throws {
-        throw notConnected()
-    }
-
     func dismissedCleanupItems() async throws -> [DismissedCleanupItem] { try await library.current().dismissed }
-
-    func nameFaces(
-        _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
-    ) async throws -> PersonChange { throw notConnected() }
 
     /// 내보내기 직전의 값이라 받아 둔 목록이 아니라 한 장씩 서버에 묻는다. 없어졌거나 휴지통에 들어간 사진은 뺀다.
     func photosToExport(_ photoIds: Set<Photo.ID>) async throws -> [Photo] {

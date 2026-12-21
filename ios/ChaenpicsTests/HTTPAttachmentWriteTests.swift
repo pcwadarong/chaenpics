@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import Chaenpics
 
-/// 목록은 시드를 주고, 쓰기는 시험이 정한 답을 차례로 준다. 받은 쓰기 요청을 남긴다.
-private final class AttachmentServer: @unchecked Sendable {
+/// 목록은 시드를 주고, 쓰기는 시험이 정한 답을 차례로 준다. 받은 쓰기 요청을 남긴다. 인물 쓰기 시험(`HTTPPeopleWriteTests`)도 쓴다.
+final class AttachmentServer: @unchecked Sendable {
     private let lock = NSLock()
     private var seed: SeedServer
     private var revision = 1
