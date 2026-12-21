@@ -148,10 +148,14 @@ private struct SeedServer {
     }
 }
 
-private func makeRepository(host: String, maxAge: Duration = .seconds(30), files: PhotoFileCache? = nil) -> HTTPPhotoRepository {
+private func makeClient(host: String) -> APIClient {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [FakeServer.self]
-    let client = APIClient(baseURL: URL(string: "http://\(host)")!, login: HeaderLogin(), configuration: configuration)
+    return APIClient(baseURL: URL(string: "http://\(host)")!, login: HeaderLogin(), configuration: configuration)
+}
+
+private func makeRepository(host: String, maxAge: Duration = .seconds(30), files: PhotoFileCache? = nil) -> HTTPPhotoRepository {
+    let client = makeClient(host: host)
     let directory = URL.temporaryDirectory.appending(path: "PhotoFileCacheTests-\(host)")
     return HTTPPhotoRepository(client: client, maxAge: maxAge, files: files ?? PhotoFileCache(directory: directory))
 }
@@ -263,26 +267,66 @@ struct HTTPPhotoRepositoryTests {
                 return .json(409, #"{"error":"list_changed"}"#)
             }
         }
-        let repository = makeRepository(host: host, maxAge: .zero)
-        let before = try await repository.allPhotos()
+        let library = HTTPLibrarySync(client: makeClient(host: host), maxAge: .zero)
+        let before = try await library.current()
         let firstPages = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
         #expect(firstPages() == 1)
 
         changing.add()
-        async let first = repository.allPhotos()
+        async let first = library.current()
         await gate.waitForCalls(1)
-        async let second = repository.allPhotos()
-        // 두 번째 읽기가 받는 중인 것을 찾아 같이 기다릴 틈. 받기가 끝난 뒤 오면 새로 받아 네 번째 문에서 멈추고 시간 제한에 걸린다.
-        try await Task.sleep(for: .milliseconds(100))
+        async let second = library.current()
+        // 첫 번째 시도가 문 앞에서 멈춘 사이에 두 번째 읽기가 받는 중인 것에 들어올 때까지 기다린다.
+        while await library.joined < 1 { try await Task.sleep(for: .milliseconds(1)) }
         for call in 1...HTTPLibrarySync.maxAttempts {
             await gate.waitForCalls(call)
             await gate.open(call)
         }
 
-        #expect(try await first == before)
-        #expect(try await second == before)
+        #expect(try await first.photos == before.photos)
+        #expect(try await second.photos == before.photos)
         #expect(await gate.calls == HTTPLibrarySync.maxAttempts)
         #expect(firstPages() == 1 + HTTPLibrarySync.maxAttempts)
+    }
+
+    /// 서버가 같은 `next_cursor`를 다시 주면 그 자리에서 멈춘다. 계속 받으면 끝나지 않는다.
+    @Test func listStopsWhenCursorRepeats() async throws {
+        let host = FakeServer.start { _ in .json(200, #"{"items":[],"next_cursor":"same","revision":"r1"}"#) }
+
+        await #expect(throws: APIError.listNeverEnds) { _ = try await makeClient(host: host).fetchList("/tags", as: Chaenpics.Tag.self) }
+        #expect(FakeServer.requests(host).count == 2)
+    }
+
+    /// 매번 다른 `next_cursor`가 와도 장 수가 상한에 닿으면 멈춘다.
+    @Test func listStopsAtPageLimit() async throws {
+        let pages = HitCount()
+        let host = FakeServer.start { _ in
+            pages.add()
+            return .json(200, #"{"items":[],"next_cursor":"c\#(pages.value)","revision":"r1"}"#)
+        }
+
+        await #expect(throws: APIError.listNeverEnds) {
+            _ = try await makeClient(host: host).fetchList("/tags", as: Chaenpics.Tag.self, maxPages: 5)
+        }
+        #expect(pages.value == 5)
+    }
+
+    /// 끝나지 않는 목록을 만나면 읽기는 실패하고, 전에 받은 것은 바뀌지 않고 남는다.
+    @Test func endlessListKeepsPreviousLibrary() async throws {
+        let seed = try SeedServer()
+        let endless = HitCount()
+        let host = FakeServer.start { request in
+            if endless.value > 0, request.path == "/photos" {
+                return .json(200, #"{"items":[],"next_cursor":"same","revision":"r1"}"#)
+            }
+            return seed.reply(request, revision: "r1")
+        }
+        let library = HTTPLibrarySync(client: makeClient(host: host))
+        let before = try await library.current()
+
+        endless.add()
+        await #expect(throws: APIError.listNeverEnds) { _ = try await library.refresh() }
+        #expect(try await library.current().photos == before.photos)
     }
 
     @Test func firstLoadFailsWhenListKeepsChanging() async throws {
@@ -323,10 +367,7 @@ struct HTTPPhotoRepositoryTests {
     @Test func libraryKeepsHiddenRowsForTheNextLoad() async throws {
         let seed = try SeedServer()
         let host = FakeServer.start { seed.reply($0, revision: "r1") }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [FakeServer.self]
-        let client = APIClient(baseURL: URL(string: "http://\(host)")!, login: HeaderLogin(), configuration: configuration)
-        var library = try await HTTPLibrarySync(client: client).refresh()
+        var library = try await HTTPLibrarySync(client: makeClient(host: host)).refresh()
         library.photoTags.append(PhotoTag(photoId: "photo-late", tagId: library.tags[0].id))
 
         #expect(!library.visible.photoTags.contains { $0.photoId == "photo-late" })
@@ -419,6 +460,21 @@ struct HTTPPhotoFileTests {
         #expect(image.size.width > 0)
         let requests = FakeServer.requests(host)
         #expect(requests.map(\.path) == ["/photos/photo-01/thumb_sm", "/bucket/thumb.jpg"])
+        #expect(requests[0].value(forHTTPHeaderField: "Authorization") == "Bearer test")
+        #expect(requests[1].value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
+    /// JSON 요청도 다른 곳으로 넘어가면 로그인 헤더를 빼고 따라간다. 다운로드와 같은 규칙이다.
+    @Test func jsonRedirectDropsLogin() async throws {
+        let host = FakeServer.start { request in
+            request.url!.host()!.hasPrefix("r2.")
+                ? .json(200, #"{"id":"folder-inbox"}"#)
+                : .redirect(to: Self.r2(request.url!.host()!, "inbox"))
+        }
+
+        #expect(try await makeRepository(host: host).inboxFolderId() == "folder-inbox")
+        let requests = FakeServer.requests(host)
+        #expect(requests.map(\.path) == ["/folders/inbox", "/bucket/inbox"])
         #expect(requests[0].value(forHTTPHeaderField: "Authorization") == "Bearer test")
         #expect(requests[1].value(forHTTPHeaderField: "Authorization") == nil)
     }
