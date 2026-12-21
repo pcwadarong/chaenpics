@@ -63,6 +63,35 @@ struct PendingChangesReviewTests {
         #expect(await repository.state().unsent.isEmpty)
     }
 
+    /// 켜기(A)가 답 없이 저장된 뒤 끄기(B)를 골라 B가 A의 id로 남았다. 다시 보내면 서버가 `change_id_reused`로 답한다.
+    /// 그때 B를 지우면 사용자의 마지막 선택이 사라지고 서버에는 A가 남는다. 새 id로 B를 한 번 더 보낸다.
+    @Test func resendOfAChoiceLeftUnderAnEarlierIdSendsItWithANewId() async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in
+            switch write {
+            case 1...3: .saveThenDrop
+            case 4...6: .drop
+            default: .normal
+            }
+        }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let first = try await leaveUnsentFavorite(repository)
+        await #expect(throws: APIError.self) {
+            try await repository.editPhotos(["photo-02": PhotoEdits(favorite: false)], confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+        #expect(await repository.state().unsent.map(\.changeId) == [first])
+
+        try await repository.resend(first)
+
+        let resent = Array(server.writeLog.dropFirst(6))
+        #expect(resent.count == 2)
+        #expect(resent.first?.json["change_id"] as? String == first)
+        #expect(resent.last?.json["change_id"] as? String != first)
+        #expect(server.photos.first { $0.id == "photo-02" }?.favorite == false)
+        #expect(await repository.state().unsent.isEmpty)
+    }
+
     /// 다시 보내도 닿지 못하면 파일을 그대로 두고 알린다. 서버가 거절하면 파일을 지우고 그 오류를 알린다.
     @Test func failedResendKeepsTheFileButRejectionRemovesIt() async throws {
         let server = try WriteServer()
@@ -130,6 +159,21 @@ struct PendingChangesReviewTests {
 
         await #expect(throws: DiscardedChangeOutdated()) { try await repository.keep(discarded) }
         #expect(await repository.state().unsent.isEmpty)
+    }
+
+    /// 변경 id가 없는 쓰기(되돌리기)도 서버의 값을 바꾼다. 그 뒤에는 버린 변경을 되살리지 않는다.
+    @Test func discardedChangeIsNotKeptAfterAnUndo() async throws {
+        let server = try WriteServer()
+        server.setMode { _, write in (2...4).contains(write) ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let saved = try await repository.editPhotos(favoriteOn("photo-03"), confirmedCount: nil, changeId: PhotoChange.newId())
+        let changeId = try await leaveUnsentFavorite(repository)
+        let discarded = try #require(try await repository.discard(changeId))
+
+        _ = try await repository.undoChange(id: try #require(saved.id), confirmedCount: nil)
+
+        await #expect(throws: DiscardedChangeOutdated()) { try await repository.keep(discarded) }
     }
 
     /// 같은 사진에 먼저 남은 변경이 있으면 나중 것을 먼저 보내지 않는다. 순서가 바뀌면 앞의 값이 나중 값을 덮는다.
@@ -218,6 +262,25 @@ struct PendingChangesReviewTests {
         _ = try await repository.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
     }
 
+    /// 서버 주소가 바뀌면 남은 변경을 새 서버로 보내지 않는다. 사진 id가 같아도 다른 사진이다. 파일은 지우지 않고 치운다.
+    @Test func changesLeftForAnotherServerAreSetAsideNotSent() async throws {
+        let server = try WriteServer()
+        let host = FakeServer.start(server.handle)
+        let store = pendingStore(host: host)
+        let left = try patch("photo-02", favorite: true, savedAt: .now)
+        try store.save(left)
+        #expect(await makeRepository(host: host).state().unsent.map(\.changeId) == [left.changeId])
+
+        let other = try WriteServer()
+        let otherHost = FakeServer.start(other.handle)
+        let moved = makeRepository(host: otherHost, pending: store)
+
+        #expect(await moved.state().unsent.isEmpty)
+        #expect(pendingFiles(host).contains { $0.hasPrefix("\(left.changeId).json.other-server-") })
+        _ = try await moved.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
+        #expect(other.writeLog.count == 1)
+    }
+
     /// 서버에 닿지 못해 받아 둔 목록을 보이면 알리고, 다시 연결하면 알림이 사라진다.
     @Test func savedLibraryIsReportedUntilReconnected() async throws {
         let server = try WriteServer()
@@ -230,11 +293,30 @@ struct PendingChangesReviewTests {
         power.isDown = true
         _ = try await repository.allPhotos()
         #expect(await repository.state().isShowingSaved)
+        #expect(await repository.state().isRefused == false)
         await #expect(throws: APIError.self) { try await repository.reconnect() }
 
         power.isDown = false
         try await repository.reconnect()
         #expect(await repository.state().isShowingSaved == false)
+    }
+
+    /// 서버에 닿았는데 목록을 거절하면(401) 닿지 못했다고 하지 않는다. 연결을 확인하라는 안내가 틀린다.
+    @Test func refusedListIsNotReportedAsUnreachable() async throws {
+        let server = try WriteServer()
+        let refusing = HitCount()
+        let host = FakeServer.start { request in
+            refusing.value > 0 ? .json(401, #"{"error":"unauthorized"}"#) : server.handle(request)
+        }
+        let repository = makeRepository(host: host, maxAge: .zero)
+        _ = try await repository.allPhotos()
+
+        refusing.add()
+        _ = try await repository.allPhotos()
+
+        let state = await repository.state()
+        #expect(state.isShowingSaved && state.isRefused)
+        #expect(await ServerNotices.savedMessage(state, reconnectFailed: false) == ServerNotices.refusedMessage)
     }
 
     /// 서버를 처음부터 받지 못해 보일 목록이 없으면 화면의 "다시 시도"가 맡는다. 아래 알림은 띄우지 않는다.

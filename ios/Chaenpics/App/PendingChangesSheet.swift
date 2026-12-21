@@ -98,18 +98,6 @@ final class PendingChangesForm {
     }
 }
 
-extension Error {
-    /// 서버에 닿지 못했거나 서버가 5xx로 답했다. 다시 시도하면 될 수 있다.
-    var isUnreachable: Bool {
-        switch self as any Error {
-        case APIError.unreachable: true
-        case APIError.server(let status, _): status >= 500
-        case APIError.invalidResponse(let status): status >= 500
-        default: false
-        }
-    }
-}
-
 struct PendingChangesSheet: View {
     @State private var form: PendingChangesForm
 

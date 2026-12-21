@@ -29,6 +29,8 @@ struct HTTPPhotoRepository: PhotoRepository {
             LibraryCache.claim(cache.directory, for: client.baseURL, clearing: [files.kept, files.purgeable])
             Task.detached(priority: .utility) { files.trimLarge() }
         }
+        // 다른 서버에 남긴 변경을 이 서버로 보내지 않는다.
+        pending.claim(for: client.baseURL)
         self.client = client
         self.cache = cache
         library = HTTPLibrarySync(client: client, maxAge: maxAge, cache: cache, files: cache == nil ? nil : files)
@@ -153,8 +155,8 @@ struct HTTPPhotoRepository: PhotoRepository {
 
 extension HTTPPhotoRepository: ServerConnection {
     func state() async -> ServerState {
-        let (isShowingSaved, mustReread) = await library.connection()
-        var state = ServerState(isShowingSaved: isShowingSaved, mustReread: mustReread)
+        let (isShowingSaved, isRefused, mustReread) = await library.connection()
+        var state = ServerState(isShowingSaved: isShowingSaved, isRefused: isRefused, mustReread: mustReread)
         do {
             state.unsent = try await sender.unsent()
         } catch let error as PendingChangesUnreadable {

@@ -80,6 +80,10 @@ actor HTTPLibrarySync {
     private var isOffline = false {
         didSet { if isOffline != oldValue { ServerConnectionNotice.post() } }
     }
+    /// 마지막 받기가 서버에 닿았는데 거절됐다(401 같은 4xx, 읽지 못한 답). 닿지 못한 것과 알림 문구가 다르다.
+    private var isRefused = false {
+        didSet { if isRefused != oldValue { ServerConnectionNotice.post() } }
+    }
     /// 디스크에서 꺼내기는 한 번만 한다. 같이 들어온 읽기는 그 결과를 기다린다.
     private var restoring: Task<HTTPLibrary?, Never>?
     /// `isFresh`가 false면 다시 받다가 횟수를 넘겨 전에 받은 것을 준 것이다.
@@ -163,8 +167,8 @@ actor HTTPLibrarySync {
     }
 
     /// 화면 아래 알림(`ServerNotices`)이 보일 상태.
-    func connection() -> (isShowingSaved: Bool, mustReread: Bool) {
-        (isOffline && received != nil, mustReread)
+    func connection() -> (isShowingSaved: Bool, isRefused: Bool, mustReread: Bool) {
+        (isOffline && received != nil, isRefused, mustReread)
     }
 
     /// 사용자가 모든 화면을 새로 읽게 했다. 이 뒤로 화면이 보이는 값은 서버에서 새로 받은 것이라 쓰기를 다시 연다.
@@ -235,6 +239,7 @@ actor HTTPLibrarySync {
             let library = try await Self.load(from: client)
             received = (library, library.visible, .now, false, false)
             isOffline = false
+            isRefused = false
             // 서버에서 받았으니 디스크의 값이 맞는지 여기서 안다. 쓰기 앞에서 다시 받지 않는다(`confirmCurrent`).
             // 달랐으면 사용자가 화면을 모두 새로 읽게 할 때까지(`acknowledgeReread`) 쓰기를 막는다.
             if let revision = unconfirmedRevision {
@@ -250,7 +255,10 @@ actor HTTPLibrarySync {
             guard let received else { throw ListChanged() }
             return (received.library, false)
         } catch {
-            if !(error is CancellationError || Task.isCancelled) { isOffline = true }
+            if !(error is CancellationError || Task.isCancelled) {
+                isOffline = true
+                isRefused = !error.isUnreachable
+            }
             throw error
         }
     }

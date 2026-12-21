@@ -18,6 +18,8 @@ protocol ServerConnection: Sendable {
 struct ServerState: Equatable, Sendable {
     /// 서버에 닿지 못해 폰에 받아 둔 목록을 보이는 중이다.
     var isShowingSaved = false
+    /// 서버에 닿았는데 목록 요청을 거절했다. 연결을 확인하라고 하면 틀린 안내다.
+    var isRefused = false
     /// 폰에 받아 둔 값을 본 사이 서버의 값이 바뀌어, 화면을 새로 읽기 전에는 쓰기를 보내지 않는다.
     var mustReread = false
     var unsent: [PendingChange] = []
@@ -97,7 +99,7 @@ struct ServerNotices: View {
             }
             if model.state.isShowingSaved {
                 SaveNotice(
-                    message: model.reconnectFailed ? Self.stillOfflineMessage : Self.offlineMessage,
+                    message: Self.savedMessage(model.state, reconnectFailed: model.reconnectFailed),
                     buttonTitle: model.isReconnecting ? "연결하는 중" : "다시 연결"
                 ) {
                     Task { await model.reconnect() }
@@ -112,6 +114,17 @@ struct ServerNotices: View {
     static let rereadMessage = "그사이 서버의 값이 바뀌었어요. 새로 불러온 뒤에 바꿀 수 있어요"
     static let offlineMessage = "서버에 닿지 못해 폰에 받아 둔 목록을 보여 줘요. 연결되면 바꿀 수 있어요"
     static let stillOfflineMessage = "아직 서버에 닿지 못했어요. 연결을 확인하고 다시 눌러 주세요"
+    static let refusedMessage = "서버가 목록 요청을 받지 않아 폰에 받아 둔 목록을 보여 줘요. 잠시 뒤에 다시 연결해 주세요"
+    static let stillRefusedMessage = "서버가 아직 요청을 받지 않아요. 잠시 뒤에 다시 눌러 주세요"
+
+    static func savedMessage(_ state: ServerState, reconnectFailed: Bool) -> String {
+        switch (state.isRefused, reconnectFailed) {
+        case (true, false): refusedMessage
+        case (true, true): stillRefusedMessage
+        case (false, false): offlineMessage
+        case (false, true): stillOfflineMessage
+        }
+    }
 
     static func unsentMessage(_ state: ServerState) -> String {
         if state.unreadableFile != nil { return "읽지 못한 변경 파일이 있어 저장을 멈췄어요" }
