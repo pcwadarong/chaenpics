@@ -7,6 +7,34 @@
 import { API_BASE } from "../api/client.ts";
 import { FileLoadError, problemOf } from "../files/fileLoader.ts";
 
+/**
+ * 로그인 헤더를 만들지 못했거나 서버가 401로 답했다. 사진 한 장의 문제가 아니라 다음 장도 같으니 내보내기 전체를 멈춘다.
+ * 사진마다 "받지 못함"으로 빼고 성공으로 끝내면 빈 ZIP이 백업처럼 남는다.
+ */
+export class SessionError extends Error {
+  constructor(cause?: unknown) {
+    super("로그인이 풀려 원본을 받을 수 없어요", { cause });
+    this.name = "SessionError";
+  }
+}
+
+/** 서버가 429로 답했다. `retryAfter`는 `Retry-After`가 알려 준 기다릴 시간(ms)이고, 없거나 읽지 못하면 null이다. */
+export class RateLimitedError extends FileLoadError {
+  constructor(readonly retryAfter: number | null) {
+    super("failed", 429);
+    this.name = "RateLimitedError";
+  }
+}
+
+/** `Retry-After`는 초 수이거나 HTTP 날짜다(RFC 9110 10.2.3). 지난 날짜는 0이다. */
+export function retryAfterMs(value: string | null, now: number = Date.now()): number | null {
+  if (value === null) return null;
+  const text = value.trim();
+  if (/^\d+$/.test(text)) return Number(text) * 1_000;
+  const date = Date.parse(text);
+  return Number.isNaN(date) ? null : Math.max(0, date - now);
+}
+
 export type OriginalOptions = {
   fetch?: typeof fetch;
   headers?: () => Record<string, string>;
@@ -20,7 +48,7 @@ export async function* originalChunks(
 ): AsyncGenerator<Uint8Array> {
   const serverPath = `${API_BASE}/photos/${encodeURIComponent(photoId)}/original`;
   for (let attempt = 1; ; attempt++) {
-    const response = await send(serverPath, { headers: headers(), cache: "no-store", credentials: "same-origin", signal });
+    const response = await send(serverPath, { headers: sessionHeaders(headers), cache: "no-store", credentials: "same-origin", signal });
     if (response.ok && response.body !== null) {
       const reader = response.body.getReader();
       try {
@@ -34,9 +62,19 @@ export async function* originalChunks(
         await reader.cancel().catch(() => {});
       }
     }
+    if (response.status === 401) throw new SessionError();
+    if (response.status === 429) throw new RateLimitedError(retryAfterMs(response.headers.get("retry-after")));
     const problem = response.ok ? "failed" : problemOf(response);
     // 만료된 서명된 주소는 다시 써도 403이라 서버 주소부터 한 번 더 부른다.
     if (problem === "expired" && attempt < 2) continue;
     throw new FileLoadError(problem, response.status);
+  }
+}
+
+function sessionHeaders(headers: () => Record<string, string>): Record<string, string> {
+  try {
+    return headers();
+  } catch (error) {
+    throw new SessionError(error);
   }
 }

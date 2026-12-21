@@ -6,6 +6,7 @@ import { mockLists } from "../testing/mockLibrary.ts";
 import { blobBytes, readZip, type ZipFile } from "../testing/readZip.ts";
 import { type Destination, exportZip, FolderGoneError, type Scope } from "./exporter.ts";
 import { MANIFEST_NAME } from "./info.ts";
+import { retryAfterMs, SessionError } from "./originals.ts";
 import { memorySink } from "./sinks.ts";
 
 /** 사진마다 다른 가짜 원본. 실제 사진은 쓰지 않는다(AGENTS.md 0-8). */
@@ -24,7 +25,7 @@ function lists(change: (lists: LibraryLists) => void = () => {}): LibraryLists {
 }
 
 /** `status` 0은 네트워크 오류, `cut`은 앞 절반만 주고 끊기. */
-type Reply = { status: number; type?: string; bytes?: Uint8Array; cut?: boolean };
+type Reply = { status: number; type?: string; bytes?: Uint8Array; cut?: boolean; retryAfter?: string };
 
 /** `/api/photos/:id/original`에 답하는 가짜 서버. 원본은 두 조각으로 나눠 준다. */
 function fakeFetch(replies: Record<string, Reply[]> = {}) {
@@ -36,7 +37,13 @@ function fakeFetch(replies: Record<string, Reply[]> = {}) {
     const reply = replies[id]?.shift() ?? { status: 200, bytes: contentOf(id) };
     if (reply.status === 0) throw new TypeError("Failed to fetch");
     if (reply.status !== 200)
-      return new Response("<Error/>", { status: reply.status, headers: { "content-type": reply.type ?? "application/xml" } });
+      return new Response("<Error/>", {
+        status: reply.status,
+        headers: {
+          "content-type": reply.type ?? "application/xml",
+          ...(reply.retryAfter === undefined ? {} : { "retry-after": reply.retryAfter }),
+        },
+      });
     const bytes = reply.bytes ?? new Uint8Array();
     const half = Math.floor(bytes.length / 2);
     const body = new ReadableStream<Uint8Array>({
@@ -72,7 +79,16 @@ function memoryDestination(partLimit: number | null = null) {
   return { destination, parts, aborted: () => aborted };
 }
 
-async function run(scope: Scope, options: { lists?: LibraryLists; replies?: Record<string, Reply[]>; partLimit?: number } = {}) {
+async function run(
+  scope: Scope,
+  options: {
+    lists?: LibraryLists;
+    replies?: Record<string, Reply[]>;
+    partLimit?: number;
+    rateLimitDelays?: readonly number[];
+    headers?: () => Record<string, string>;
+  } = {},
+) {
   const server = fakeFetch(options.replies);
   const output = memoryDestination(options.partLimit ?? null);
   const value = options.lists ?? lists();
@@ -80,8 +96,9 @@ async function run(scope: Scope, options: { lists?: LibraryLists; replies?: Reco
     scope,
     readLists: async () => value,
     destination: output.destination,
-    original: { fetch: server.fetch },
+    original: { fetch: server.fetch, headers: options.headers },
     retryDelays: [0, 0],
+    rateLimitDelays: options.rateLimitDelays ?? [0, 0, 0],
     now: () => new Date(2026, 11, 21, 10, 0, 0),
   });
   const zips = await Promise.all(output.parts.map(async (part) => readZip(await blobBytes(part))));
@@ -259,6 +276,85 @@ describe("맞지 않는 원본", () => {
     expect(result.excluded).toEqual([{ photoId: c.id, fileName: c.file_name, reason: "failed" }]);
     expect(requested.filter((url) => url.includes(`/${c.id}/`))).toHaveLength(3);
     expect(files.map((file) => sha(file.bytes)).toSorted()).toEqual([a.sha256, b.sha256].toSorted());
+  });
+
+  it("429는 네트워크 오류와 따로 세어 정한 횟수까지 다시 받고, 끝내 안 되면 이유를 남기고 뺀다", async () => {
+    const server = lists();
+    const [a, b] = server.photos as [Photo, Photo];
+    const busy: Reply = { status: 429, type: "application/json" };
+    const { result, requested } = await run(
+      { kind: "photos", photos: [a, b] },
+      {
+        lists: server,
+        // a: 429 세 번 뒤에 네트워크 오류 두 번. 두 횟수를 섞어 세면 빠진다.
+        replies: { [a.id]: [busy, busy, busy, { status: 0 }, { status: 0 }], [b.id]: [busy, busy, busy, busy] },
+      },
+    );
+    expect(result.included.map((each) => each.photo.id)).toEqual([a.id]);
+    expect(result.excluded).toEqual([{ photoId: b.id, fileName: b.file_name, reason: "failed" }]);
+    expect(requested.filter((url) => url.includes(`/${a.id}/`))).toHaveLength(6);
+    expect(requested.filter((url) => url.includes(`/${b.id}/`))).toHaveLength(4);
+  });
+
+  it("429의 Retry-After가 정한 간격보다 길면 그만큼 기다렸다 다시 받는다", async () => {
+    const server = lists();
+    const [a] = server.photos as [Photo];
+    const started = Date.now();
+    const { result } = await run(
+      { kind: "photos", photos: [a] },
+      { lists: server, replies: { [a.id]: [{ status: 429, retryAfter: "1" }] }, rateLimitDelays: [0] },
+    );
+    expect(Date.now() - started).toBeGreaterThanOrEqual(950);
+    expect(result.included.map((each) => each.photo.id)).toEqual([a.id]);
+  });
+
+  it("Retry-After는 초 수와 HTTP 날짜를 읽고, 읽지 못하면 null이다", () => {
+    const now = Date.UTC(2026, 11, 22, 0, 0, 0);
+    expect(retryAfterMs("120", now)).toBe(120_000);
+    expect(retryAfterMs("Tue, 22 Dec 2026 00:00:30 GMT", now)).toBe(30_000);
+    expect(retryAfterMs("Mon, 21 Dec 2026 00:00:00 GMT", now)).toBe(0);
+    expect(retryAfterMs("곧", now)).toBeNull();
+    expect(retryAfterMs(null, now)).toBeNull();
+  });
+
+  it("로그인 헤더를 만들지 못하면 사진마다 빼지 않고 내보내기 전체를 멈춘다", async () => {
+    const server = lists();
+    const [a, b] = server.photos as [Photo, Photo];
+    const output = memoryDestination();
+    const fake = fakeFetch();
+    const promise = exportZip({
+      scope: { kind: "photos", photos: [a, b] },
+      readLists: async () => server,
+      destination: output.destination,
+      original: {
+        fetch: fake.fetch,
+        headers: () => {
+          throw new Error("세션 없음");
+        },
+      },
+      retryDelays: [0, 0],
+    });
+    await expect(promise).rejects.toBeInstanceOf(SessionError);
+    expect(fake.requested).toEqual([]);
+    expect(output.aborted()).toBe(true);
+    expect(output.parts).toEqual([]);
+  });
+
+  it("서버가 401로 답하면 다시 받지 않고 내보내기 전체를 멈춘다", async () => {
+    const server = lists();
+    const [a, b] = server.photos as [Photo, Photo];
+    const output = memoryDestination(1);
+    const fake = fakeFetch({ [b.id]: [{ status: 401, type: "application/json" }] });
+    const promise = exportZip({
+      scope: { kind: "photos", photos: [a, b] },
+      readLists: async () => server,
+      destination: output.destination,
+      original: { fetch: fake.fetch },
+      retryDelays: [0, 0],
+    });
+    await expect(promise).rejects.toBeInstanceOf(SessionError);
+    expect(fake.requested.filter((url) => url.includes(`/${b.id}/`))).toHaveLength(1);
+    expect(output.aborted()).toBe(true);
   });
 
   it("SHA-256이 다른 원본은 다시 받지 않는다", async () => {
