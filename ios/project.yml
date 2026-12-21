@@ -34,6 +34,8 @@ targets:
         UIUserInterfaceStyle: Light
         # 공유 시트의 "이미지 저장"에 필요하다. 빼면 누르는 순간 앱이 꺼진다.
         NSPhotoLibraryAddUsageDescription: 내보낸 사진을 사진 앱에 저장할 때 써요
+        # 사진 앱에서 원본을 가져올 때 필요하다. 빼면 권한을 묻는 순간 앱이 꺼진다.
+        NSPhotoLibraryUsageDescription: 사진 앱의 사진과 동영상을 가져올 때 써요
         UIAppFonts: [Neujot-Bold.ttf, Orbit-Regular.ttf]
         # 아래 빌드 설정을 앱이 읽는다(AppBackend).
         ChaenpicsRepository: $(CHAENPICS_REPOSITORY)

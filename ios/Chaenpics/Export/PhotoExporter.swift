@@ -1,5 +1,4 @@
 import AVFoundation
-import CryptoKit
 import Foundation
 
 /// 원본을 가져오는 통로. 기기에 보관한 파일인지 서버에서 받는지 내보내는 쪽은 모른다.
@@ -185,7 +184,7 @@ struct PhotoExporter: Sendable {
     ) async throws -> (url: URL, notices: [ExportResult.Notice]) {
         let original = work.appending(path: "original.\(Self.fileExtension(of: photo))")
         try await orFail(.originalUnavailable) { try await originals.copyOriginal(of: photo, to: original) }
-        guard try await orFail(.originalUnavailable, { try Self.sha256(of: original) }) == photo.sha256.lowercased()
+        guard try await orFail(.originalUnavailable, { try FileDigest.sha256(of: original) }) == photo.sha256.lowercased()
         else { throw CopyFailure(reason: .originalDamaged) }
 
         let date = settings.dateToWrite(to: photo)
@@ -323,17 +322,6 @@ struct PhotoExporter: Sendable {
             timeZone: .current, calendar: Calendar(identifier: .gregorian)
         )
         return "Chaenpics_\(date.formatted(style)).zip"
-    }
-
-    private static func sha256(of url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while let chunk = try autoreleasepool(invoking: { try handle.read(upToCount: 1 << 20) }), !chunk.isEmpty {
-            try Task.checkCancellation()
-            hasher.update(data: chunk)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
 

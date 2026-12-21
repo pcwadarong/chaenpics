@@ -1,0 +1,71 @@
+import Foundation
+
+/// 아이폰 사진 앱. 읽기만 한다. 지우거나 고치는 길은 이 프로토콜에 두지 않는다.
+protocol PhotoLibrarySource: Sendable {
+    func access() async -> LibraryAccess
+    /// 아직 묻지 않았을 때만 시스템 확인창이 뜬다. 이미 답했으면 그 답을 돌려준다.
+    func requestAccess() async -> LibraryAccess
+    /// 찍은 시각이 `period` 안인 것. 오래된 것부터.
+    func assets(takenIn period: DateInterval) async throws -> [LibraryAsset]
+    /// 직접 고른 것. 고른 순서를 지키고, 그사이 사진 앱에서 지워진 것은 빠진다.
+    func assets(ids: [LibraryAsset.ID]) async throws -> [LibraryAsset]
+    /// 원본 파일들. 고친 버전과 미리보기 파일은 빼고 찍은 그대로의 것만.
+    func resources(of id: LibraryAsset.ID) async throws -> [LibraryResource]
+    /// 원본 파일을 바이트 그대로 `url`에 쓴다. iCloud에만 있으면 받아서 쓴다.
+    func write(_ resource: LibraryResource, of id: LibraryAsset.ID, to url: URL) async throws
+}
+
+enum LibraryAccess: Sendable, Equatable {
+    case notDetermined
+    case authorized
+    /// 사용자가 고른 사진만 보인다.
+    case limited
+    case denied
+
+    var canRead: Bool { self == .authorized || self == .limited }
+}
+
+/// 사진 앱의 사진이나 동영상 하나.
+struct LibraryAsset: Identifiable, Hashable, Sendable {
+    /// 사진 앱이 붙인 id. 서버의 `source_asset_id`로 남아 같은 사진을 두 번 가져오지 않게 한다.
+    let id: String
+    let kind: Photo.Kind
+    /// 사진 앱에 찍힌 시각이 없는 사진도 있다(에어드롭으로 받은 스캔 등).
+    let takenAt: Date?
+    let width: Int
+    let height: Int
+    let duration: Duration?
+
+    /// `period`의 끝은 포함하지 않는다. 하루를 고르면 다음 날 0시에 찍은 사진은 빠진다.
+    func isTaken(in period: DateInterval) -> Bool {
+        guard let takenAt else { return false }
+        return period.start <= takenAt && takenAt < period.end
+    }
+}
+
+/// 사진 하나를 이루는 원본 파일 하나.
+struct LibraryResource: Hashable, Sendable {
+    enum Role: Hashable, Sendable {
+        /// 사진이면 HEIC·JPEG·DNG, 동영상이면 MOV·MP4. 서버의 `sha256`은 이 파일의 해시다.
+        case original
+        /// RAW와 JPEG를 같이 찍었을 때 나머지 하나.
+        case alternate
+        /// 라이브 포토의 짧은 영상.
+        case pairedVideo
+    }
+
+    let role: Role
+    /// 사진 앱에 남은 원래 이름. "IMG_4021.HEIC"
+    let fileName: String
+    /// "public.heic", "com.apple.quicktime-movie"
+    let uti: String
+}
+
+enum LibraryReadError: Error, Equatable {
+    /// 사진 앱에 접근할 수 없다.
+    case noAccess
+    /// 사진 앱에서 지워졌거나, 제한된 접근에서 빠졌다.
+    case assetGone(LibraryAsset.ID)
+    /// 원본 파일이 없다. 고친 버전만 남은 경우.
+    case missingOriginal(LibraryAsset.ID)
+}

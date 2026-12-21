@@ -1,0 +1,126 @@
+import Foundation
+import Photos
+
+/// 실제 사진 앱. 읽기 권한(`readWrite`)을 쓰지만 쓰는 API는 부르지 않는다.
+/// `addOnly`로는 사진을 읽을 수 없고, 나중에 만들 "가져온 뒤 사진 앱에서 지우기"도 같은 권한을 쓴다.
+struct PhotoKitLibrary: PhotoLibrarySource {
+    func access() async -> LibraryAccess { Self.access(PHPhotoLibrary.authorizationStatus(for: .readWrite)) }
+
+    func requestAccess() async -> LibraryAccess {
+        Self.access(await PHPhotoLibrary.requestAuthorization(for: .readWrite))
+    }
+
+    func assets(takenIn period: DateInterval) async throws -> [LibraryAsset] {
+        try await checkAccess()
+        let options = Self.fetchOptions()
+        // `LibraryAsset.isTaken(in:)`과 같은 규칙. 끝은 포함하지 않는다.
+        options.predicate = NSPredicate(
+            format: "creationDate >= %@ AND creationDate < %@", period.start as NSDate, period.end as NSDate
+        )
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+        var assets: [LibraryAsset] = []
+        PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in
+            if let read = Self.asset(asset) { assets.append(read) }
+        }
+        return assets
+    }
+
+    func assets(ids: [LibraryAsset.ID]) async throws -> [LibraryAsset] {
+        try await checkAccess()
+        var byId: [LibraryAsset.ID: LibraryAsset] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: Self.fetchOptions()).enumerateObjects { asset, _, _ in
+            if let read = Self.asset(asset) { byId[read.id] = read }
+        }
+        return ids.compactMap { byId[$0] }
+    }
+
+    func resources(of id: LibraryAsset.ID) async throws -> [LibraryResource] {
+        let asset = try await fetch(id)
+        return PHAssetResource.assetResources(for: asset).compactMap { resource in
+            Self.role(of: resource.type).map {
+                LibraryResource(role: $0, fileName: resource.originalFilename, uti: resource.uniformTypeIdentifier)
+            }
+        }
+    }
+
+    func write(_ resource: LibraryResource, of id: LibraryAsset.ID, to url: URL) async throws {
+        let asset = try await fetch(id)
+        guard let match = PHAssetResource.assetResources(for: asset).first(where: {
+            Self.role(of: $0.type) == resource.role && $0.originalFilename == resource.fileName
+        }) else { throw LibraryReadError.missingOriginal(id) }
+        let options = PHAssetResourceRequestOptions()
+        // "iPhone 저장 공간 최적화"를 켜면 원본이 iCloud에만 있다.
+        options.isNetworkAccessAllowed = true
+        // 사진 앱이 원본을 파일로 바로 쓴다. 큰 동영상도 메모리에 다 올리지 않는다.
+        // 이 호출은 중간에 멈출 수 없어서, 취소해도 지금 쓰는 파일 하나는 끝까지 쓴다.
+        try await PHAssetResourceManager.default().writeData(for: match, toFile: url, options: options)
+    }
+
+    // MARK: 규칙
+
+    static func access(_ status: PHAuthorizationStatus) -> LibraryAccess {
+        switch status {
+        case .notDetermined: .notDetermined
+        case .authorized: .authorized
+        case .limited: .limited
+        case .denied, .restricted: .denied
+        @unknown default: .denied
+        }
+    }
+
+    /// 오디오처럼 사진도 동영상도 아닌 것은 가져오지 않는다.
+    static func kind(mediaType: PHAssetMediaType, subtypes: PHAssetMediaSubtype) -> Photo.Kind? {
+        switch mediaType {
+        case .image:
+            if subtypes.contains(.photoLive) { return .live }
+            if subtypes.contains(.photoScreenshot) { return .screenshot }
+            return .photo
+        case .video:
+            return subtypes.contains(.videoScreenRecording) ? .screenRecording : .video
+        default:
+            return nil
+        }
+    }
+
+    /// 찍은 그대로의 파일만 고른다. 사진 앱에서 고친 버전(`fullSize*`), 고친 내용, 미리보기는 뺀다.
+    /// 라이브를 끈 사진도 영상 파일이 남아 있으면 같이 꺼낸다. 버리면 되살릴 수 없다.
+    static func role(of type: PHAssetResourceType) -> LibraryResource.Role? {
+        switch type {
+        case .photo, .video: .original
+        case .alternatePhoto: .alternate
+        case .pairedVideo: .pairedVideo
+        default: nil
+        }
+    }
+
+    // MARK: 읽기
+
+    /// 공유 앨범이나 다른 사람의 사진은 빼고 내 보관함만.
+    private static func fetchOptions() -> PHFetchOptions {
+        let options = PHFetchOptions()
+        options.includeAssetSourceTypes = [.typeUserLibrary]
+        return options
+    }
+
+    private static func asset(_ asset: PHAsset) -> LibraryAsset? {
+        guard let kind = kind(mediaType: asset.mediaType, subtypes: asset.mediaSubtypes) else { return nil }
+        return LibraryAsset(
+            id: asset.localIdentifier, kind: kind, takenAt: asset.creationDate,
+            width: asset.pixelWidth, height: asset.pixelHeight,
+            duration: asset.mediaType == .video ? .milliseconds(Int((asset.duration * 1000).rounded())) : nil
+        )
+    }
+
+    /// 권한이 없으면 사진 앱은 빈 목록을 준다. "새 사진 없음"으로 읽히지 않게 먼저 막는다.
+    private func checkAccess() async throws {
+        guard await access().canRead else { throw LibraryReadError.noAccess }
+    }
+
+    private func fetch(_ id: LibraryAsset.ID) async throws -> PHAsset {
+        try await checkAccess()
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: Self.fetchOptions()).firstObject else {
+            throw LibraryReadError.assetGone(id)
+        }
+        return asset
+    }
+}
