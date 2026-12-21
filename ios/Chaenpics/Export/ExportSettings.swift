@@ -79,6 +79,11 @@ extension ExportSettings {
                 size.bytes += photo.bytes
                 // 정보만 바꿔도 파일 크기가 조금 달라진다.
                 size.isEstimate = size.isEstimate || removesLocation || dateToWrite(to: photo) != nil
+                // 라이브 포토의 짧은 영상도 함께 넣는다. 목록에는 영상의 크기가 없어서 어림한다.
+                if photo.hasLiveVideo {
+                    size.bytes += Self.liveVideoBytes
+                    size.isEstimate = true
+                }
             case .compress(let maxEdge):
                 let scale = min(1, Double(maxEdge) / Double(max(photo.width, photo.height, 1)))
                 size.bytes += Int(Double(photo.width * photo.height) * scale * scale * Self.compressedBytesPerPixel)
@@ -95,6 +100,8 @@ extension ExportSettings {
 
     /// 시안의 예상 용량(14장에 14.6MB, 9.8MB, 4.9MB)을 픽셀 수로 나눈 값이 0.33에서 0.40이다.
     private static let compressedBytesPerPixel = 0.35
+    /// 사진 앱의 라이브 포토 영상은 3초 안팎이고 1.5MB에서 4MB쯤이다(어림).
+    static let liveVideoBytes = 3_000_000
 }
 
 extension ExportSettings.Video {

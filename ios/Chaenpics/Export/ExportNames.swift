@@ -19,6 +19,31 @@ struct ExportNames {
         return path
     }
 
+    /// 라이브 포토처럼 이름이 같아야 한 쌍으로 읽히는 두 파일. 겹치면 두 이름에 같은 번호를 붙인다.
+    /// `name`의 확장자가 대문자면 짝의 확장자도 대문자로 맞춘다("IMG_4021.HEIC", "IMG_4021.MOV").
+    mutating func paths(for name: String, pairedWith pairedExtension: String, in directory: String = "") -> (String, String?) {
+        let name = Self.safeName(name)
+        let dot = name.lastIndex(of: ".") ?? name.endIndex
+        let photoExtension = name[dot...].dropFirst()
+        let paired = photoExtension.contains(where: \.isLowercase) || photoExtension.isEmpty
+            ? pairedExtension.lowercased() : pairedExtension.uppercased()
+        // 확장자까지 같으면 한 이름이 되어 짝을 지을 수 없다.
+        guard photoExtension.lowercased() != paired.lowercased() else {
+            return (path(for: name, in: directory), path(for: "\(name[..<dot]).\(paired)", in: directory))
+        }
+        var number = 1
+        while true {
+            let stem = number == 1 ? String(name[..<dot]) : "\(name[..<dot])_\(number)"
+            let first = Self.join(directory, "\(stem)\(name[dot...])")
+            let second = Self.join(directory, "\(stem).\(paired)")
+            if !taken.contains(first.lowercased()), !taken.contains(second.lowercased()) {
+                taken.formUnion([first.lowercased(), second.lowercased()])
+                return (first, second)
+            }
+            number += 1
+        }
+    }
+
     /// 맨 위 폴더부터의 경로. 이름을 바꾸다 같아진 폴더끼리 섞이지 않게 폴더마다 경로 하나를 정해 둔다.
     mutating func directory(of folders: [Folder]) -> String {
         folders.reduce("") { parent, folder in

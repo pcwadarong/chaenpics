@@ -335,7 +335,7 @@ struct ExportFormTests {
             .init(message: "원본을 받지 못했어요", fileNames: ["lost.jpg"]),
         ])
         #expect(report.notices == [
-            .init(message: "라이브 포토는 사진만 넣었어요. 짧은 영상은 아직 저장하지 않아요", fileNames: ["live.heic"]),
+            .init(message: "라이브 포토의 짧은 영상을 받지 못해 사진만 넣었어요", fileNames: ["live.heic"]),
         ])
 
         // 압축에서 영상을 원본으로 고르면 영상은 사진과 함께 넣고, 고른 대로라 따로 알리지 않는다.

@@ -361,4 +361,7 @@ extension ExportForm {
 
     /// 고른 사진에 동영상이 있어 영상 화질 줄을 보여 줄지.
     var hasVideos: Bool { photos.contains(where: \.isVideoFile) }
+
+    /// 고른 사진에 라이브 포토가 있어, 압축하면 사진만 넣는다고 미리 알릴지.
+    var hasLivePhotos: Bool { photos.contains { $0.kind == .live } }
 }

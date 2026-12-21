@@ -15,6 +15,8 @@ struct ExportResult: Sendable {
         let photoId: Photo.ID
         /// 저장한 폴더나 ZIP 안에서의 위치. "여행/2026.10 제주/20261002_1437.jpg"
         let path: String
+        /// 라이브 포토의 짧은 영상. 사진과 같은 이름에 확장자만 다르다. "여행/20261002_1437.mov"
+        var videoPath: String? = nil
         let notices: [Notice]
     }
 
@@ -30,8 +32,10 @@ struct ExportResult: Sendable {
         case onlyFirstImage
         /// 위치를 빼면서 HDR을 얼마나 밝게 보일지 적은 값도 빠져, 보통 밝기로 보인다.
         case hdrBrightnessLost
-        /// 라이브 포토의 사진만 넣었다. 짧은 영상은 아직 저장하지 않아 내보낼 파일이 없다.
-        case livePhotoVideoMissing
+        /// 라이브 포토의 짧은 영상을 받지 못했거나 받은 영상이 이 사진의 것이 아니라서 사진만 넣었다.
+        case liveVideoUnavailable
+        /// 라이브 포토의 짧은 영상에서 위치를 모두 뺐는지 확인하지 못해 사진만 넣었다.
+        case liveVideoLocationNotRemovable
     }
 
     /// 넣지 못하고 뺀 사진.
@@ -145,8 +149,10 @@ struct PhotoExporter: Sendable {
             defer { try? FileManager.default.removeItem(at: work) }
 
             let copy: (url: URL, notices: [ExportResult.Notice])
+            let video: (url: URL?, notices: [ExportResult.Notice])
             do {
                 copy = try await makeCopy(of: photo, settings: settings, in: work)
+                video = try await makeLiveVideoCopy(of: photo, settings: settings, in: work)
             } catch let failure as CopyFailure {
                 failures.append(.init(photoId: photo.id, reason: failure.reason))
                 continue
@@ -155,18 +161,25 @@ struct PhotoExporter: Sendable {
                 break
             }
 
-            let path = names.path(
-                for: fileName(of: photo, copy: copy.url, settings: settings),
-                in: settings.packaging == .zip(keepsFolders: true) ? folderPath(of: photo, names: &names) : ""
-            )
-            if let zip {
-                try zip.add(copy.url, as: path)
+            let name = fileName(of: photo, copy: copy.url, settings: settings)
+            let folder = settings.packaging == .zip(keepsFolders: true) ? folderPath(of: photo, names: &names) : ""
+            let paths: (photo: String, video: String?) = if let videoURL = video.url {
+                names.paths(for: name, pairedWith: videoURL.pathExtension, in: folder)
             } else {
-                let file = output.appending(path: path, directoryHint: .notDirectory)
-                try FileManager.default.moveItem(at: copy.url, to: file)
-                files.append(file)
+                (names.path(for: name, in: folder), nil)
             }
-            exported.append(.init(photoId: photo.id, path: path, notices: copy.notices))
+            var made = [(url: copy.url, path: paths.photo)]
+            if let url = video.url, let path = paths.video { made.append((url, path)) }
+            for (url, path) in made {
+                if let zip {
+                    try zip.add(url, as: path)
+                } else {
+                    let file = output.appending(path: path, directoryHint: .notDirectory)
+                    try FileManager.default.moveItem(at: url, to: file)
+                    files.append(file)
+                }
+            }
+            exported.append(.init(photoId: photo.id, path: paths.photo, videoPath: paths.video, notices: copy.notices + video.notices))
         }
         try zip?.finish()
         if !keepsDoneWhenCancelled { try Task.checkCancellation() }
@@ -190,7 +203,7 @@ struct PhotoExporter: Sendable {
         else { throw CopyFailure(reason: .originalDamaged) }
 
         let date = settings.dateToWrite(to: photo)
-        var notices: [ExportResult.Notice] = photo.kind == .live ? [.livePhotoVideoMissing] : []
+        var notices: [ExportResult.Notice] = []
         switch settings.treatment(of: photo) {
         case .compress(let maxEdge):
             let jpeg = work.appending(path: "copy.jpg")
@@ -231,6 +244,38 @@ struct PhotoExporter: Sendable {
             return (copy, notices + (keepsHDR ? [] : [.hdrBrightnessLost]))
         } catch is CopyFailure where !removesLocation {
             return (original, notices + [.dateNotWritten])
+        }
+    }
+
+    /// 원본 화질이면 라이브 포토의 짧은 영상도 사진 옆에 넣는다. 압축이면 블로그에 올릴 사진이라 사진만 넣는다.
+    /// 영상을 넣지 못해도 사진은 넣고 알린다. 다른 사진의 영상이 붙어 나가지 않게, 받은 영상의 해시를 이 사진의 영상 키와 맞춰 본다.
+    private func makeLiveVideoCopy(
+        of photo: Photo, settings: ExportSettings, in work: URL
+    ) async throws -> (url: URL?, notices: [ExportResult.Notice]) {
+        guard photo.kind == .live, settings.treatment(of: photo) == .keep else { return (nil, []) }
+        // 서버는 영상 없이 라이브 포토를 기록하지 않는다. 그래도 키가 없거나 읽을 수 없으면 무엇을 받을지 몰라 받지 않는다.
+        guard let expected = photo.liveVideoSha256 else { return (nil, [.liveVideoUnavailable]) }
+        let original = work.appending(path: "live.mov")
+        do {
+            try await originals.copyLiveVideo(of: photo, to: original)
+            guard try FileDigest.sha256(of: original) == expected else { return (nil, [.liveVideoUnavailable]) }
+        } catch {
+            try Task.checkCancellation()
+            if error.isOutOfSpace { throw error }
+            return (nil, [.liveVideoUnavailable])
+        }
+
+        // 사진과 같은 규칙이다. 위치 빼기를 켜면 늘 사본을 만들고, 확인하지 못하면 영상을 넣지 않는다.
+        let date = settings.dateToWrite(to: photo)
+        guard settings.removesLocation || date != nil else { return (original, []) }
+        let copy = work.appending(path: "live-copy.mov")
+        do {
+            try await VideoCopy.rewrite(original, to: copy, date: date, removesLocation: settings.removesLocation)
+            return (copy, [])
+        } catch {
+            try Task.checkCancellation()
+            if error.isOutOfSpace { throw error }
+            return settings.removesLocation ? (nil, [.liveVideoLocationNotRemovable]) : (original, [.dateNotWritten])
         }
     }
 
