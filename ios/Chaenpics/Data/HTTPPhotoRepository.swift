@@ -162,6 +162,8 @@ extension HTTPPhotoRepository: ServerConnection {
             state.unreadableFile = error.fileName
         } catch is PendingChangesServerUnconfirmed {
             state.isServerUnconfirmed = true
+        } catch let error as PendingChangesServerMarkerBroken {
+            state.brokenServerMarker = error.pendingCount
         } catch {}
         return state
     }
@@ -173,4 +175,5 @@ extension HTTPPhotoRepository: ServerConnection {
     func discard(_ changeId: PhotoChange.ID) async throws -> DiscardedChange? { try await sender.discard(changeId) }
     func keep(_ discarded: DiscardedChange) async throws { try await sender.keep(discarded) }
     func setAsideUnreadable(fileName: String) async throws { try await sender.setAsideUnreadable(fileName: fileName) }
+    func setAsideBrokenServerMarker() async throws { try await sender.setAsideBrokenServerMarker() }
 }

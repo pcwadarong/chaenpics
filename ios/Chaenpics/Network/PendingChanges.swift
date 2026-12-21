@@ -37,6 +37,12 @@ struct PendingChangesUnreadable: Error, Equatable {
 /// 파일 하나의 문제가 아니라 치울 것이 없다. 다시 확인될 때까지 어떤 변경도 보내지 않는다.
 struct PendingChangesServerUnconfirmed: Error, Equatable {}
 
+/// 적어 둔 서버 주소 파일은 읽었는데 글자가 깨졌다(UTF-8이 아님). 다시 읽어도 같아서 사용자가 치워야 풀린다
+/// (`PendingChangeStore.setAsideBrokenServer`). `pendingCount`는 치울 때 함께 옆에 둘 남은 변경 수다.
+struct PendingChangesServerMarkerBroken: Error, Equatable {
+    let pendingCount: Int
+}
+
 /// 답을 기다리는 변경을 앱을 다시 켜도 남게 파일 하나씩 둔다.
 struct PendingChangeStore: Sendable {
     let directory: URL
@@ -87,44 +93,78 @@ struct PendingChangeStore: Sendable {
     /// 남긴 변경을 이 서버로 보낸다. 적어 둔 주소가 다르면 남은 파일을 지우지 않고 이름만 바꿔 치운다(`all()`이 읽지 않는다).
     /// 다른 서버의 사진 id가 같아도 다른 사진이라, 그대로 보내면 엉뚱한 사진이 바뀐다. `all()`이 읽기 전에 부른다.
     /// 주소를 적어 둔 적이 없으면 이 주소를 적고 파일은 그대로 둔다. 이 표시가 생기기 전 빌드가 남긴 파일이다.
-    /// 치우지 못한 파일이 있으면 `PendingChangesUnreadable`, 주소나 폴더를 읽거나 적지 못하면 `PendingChangesServerUnconfirmed`를
-    /// 던져 어떤 변경도 보내지 않는다. 읽지 못한 것을 없는 것으로 보면 옛 파일을 둔 채 새 주소를 적는다.
+    /// 치우지 못한 파일이 있으면 `PendingChangesUnreadable`, 주소나 폴더를 읽거나 적지 못하면 `PendingChangesServerUnconfirmed`,
+    /// 주소의 글자가 깨졌으면 `PendingChangesServerMarkerBroken`을 던져 어떤 변경도 보내지 않는다.
+    /// 읽지 못한 것을 없는 것으로 보면 옛 파일을 둔 채 새 주소를 적는다.
     /// 그대로 두면 옛 서버의 파일을 새 서버로 다시 보내거나, 새 서버에 없는 사진이라 들어간 것으로 보고 지운다.
     private func claim() throws {
         guard let server else { return }
-        let fileManager = FileManager.default
-        let marker = directory.deletingLastPathComponent().appending(path: "\(directory.lastPathComponent).server")
         let name = server.absoluteString
         let saved: String?
         do {
-            saved = try String(contentsOf: marker, encoding: .utf8)
+            let data = try Data(contentsOf: marker)
+            // 읽기는 됐는데 글자가 깨졌으면 다시 읽어도 같다. 읽지 못한 것(권한, 잠긴 폰)과 달리 치울 길을 준다.
+            guard let text = String(data: data, encoding: .utf8) else {
+                throw PendingChangesServerMarkerBroken(pendingCount: (try? pendingFiles().count) ?? 0)
+            }
+            saved = text
         } catch CocoaError.fileReadNoSuchFile {
             saved = nil
+        } catch let error as PendingChangesServerMarkerBroken {
+            throw error
         } catch {
             throw PendingChangesServerUnconfirmed()
         }
         if saved == name { return }
         if saved != nil {
-            let files: [URL]
+            try moveAside(suffix: "other-server")
+        }
+        try write(name)
+    }
+
+    /// 적어 둔 서버 주소의 글자가 깨졌을 때만 치운다. 어느 서버의 변경인지 모르므로 남은 변경도 보내지 않고
+    /// 다른 서버의 것처럼 이름만 바꿔 옆에 둔다(지우지 않는다). 그다음 이 서버를 적어 다른 쓰기를 다시 연다.
+    /// 남은 변경을 그대로 두고 주소만 새로 적으면, 옛 서버의 변경이 이 서버의 같은 id 사진으로 간다.
+    /// 읽을 수 있는 주소면 아무것도 하지 않는다. 남은 변경이 보내지 못한 채 옆으로 가면 안 된다.
+    func setAsideBrokenServer() throws {
+        guard let server, let data = try? Data(contentsOf: marker), String(data: data, encoding: .utf8) == nil else { return }
+        try moveAside(suffix: "unknown-server")
+        let broken = marker.deletingLastPathComponent().appending(path: "\(marker.lastPathComponent).broken-\(UUID().uuidString.lowercased())")
+        do {
+            try FileManager.default.moveItem(at: marker, to: broken)
+        } catch CocoaError.fileNoSuchFile {}
+        try write(server.absoluteString)
+    }
+
+    private var marker: URL { directory.deletingLastPathComponent().appending(path: "\(directory.lastPathComponent).server") }
+
+    private func pendingFiles() throws -> [URL] {
+        do {
+            return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "json" }
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        } catch {
+            throw PendingChangesServerUnconfirmed()
+        }
+    }
+
+    /// 남은 변경 파일의 이름을 바꿔 `all()`이 읽지 않게 한다. 하나라도 못 옮기면 그 파일을 알리고 멈춘다.
+    private func moveAside(suffix: String) throws {
+        let aside = UUID().uuidString.lowercased()
+        for file in try pendingFiles() {
+            let target = directory.appending(path: "\(file.lastPathComponent).\(suffix)-\(aside)")
             do {
-                files = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-            } catch CocoaError.fileReadNoSuchFile {
-                files = []
+                try FileManager.default.moveItem(at: file, to: target)
             } catch {
-                throw PendingChangesServerUnconfirmed()
-            }
-            let aside = UUID().uuidString.lowercased()
-            for file in files where file.pathExtension == "json" {
-                let target = directory.appending(path: "\(file.lastPathComponent).other-server-\(aside)")
-                do {
-                    try fileManager.moveItem(at: file, to: target)
-                } catch {
-                    throw PendingChangesUnreadable(fileName: file.lastPathComponent)
-                }
+                throw PendingChangesUnreadable(fileName: file.lastPathComponent)
             }
         }
+    }
+
+    private func write(_ name: String) throws {
         do {
-            try fileManager.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(name.utf8).write(to: marker, options: .atomic)
         } catch {
             // 적지 못하면 다음에 새 서버의 파일까지 옛 서버의 것으로 보고 치운다. 적을 때까지 보내지 않는다.
@@ -383,6 +423,11 @@ actor ChangeSender {
     /// 읽지 못한 변경 파일을 치워 다른 쓰기를 다시 연다. 파일은 지우지 않는다(`PendingChangeStore.setAside`).
     func setAsideUnreadable(fileName: String) async throws {
         try await inOrder { try await self.setAsideNow(fileName) }
+    }
+
+    /// 글자가 깨진 서버 주소를 치운다. 남은 변경은 보내지 않고 함께 옆에 둔다(`PendingChangeStore.setAsideBrokenServer`).
+    func setAsideBrokenServerMarker() async throws {
+        try await inOrder { [store] in try store.setAsideBrokenServer() }
     }
 
     private func setAsideNow(_ fileName: String) throws { try store.setAside(fileName: fileName) }

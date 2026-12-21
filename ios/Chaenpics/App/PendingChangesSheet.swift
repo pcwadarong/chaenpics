@@ -42,7 +42,8 @@ final class PendingChangesForm {
     /// 보내기 전에 막힌 오류가 아니다.
     private static func wasSent(_ error: any Error) -> Bool {
         switch error {
-        case PhotoRepositoryError.pendingChangeNotSent, is PendingChangesUnreadable, is PendingChangesServerUnconfirmed: false
+        case PhotoRepositoryError.pendingChangeNotSent, is PendingChangesUnreadable, is PendingChangesServerUnconfirmed,
+             is PendingChangesServerMarkerBroken: false
         default: true
         }
     }
@@ -88,6 +89,12 @@ final class PendingChangesForm {
         } failed: { _ in "치우지 못했어요. 다시 시도해 주세요" }
     }
 
+    func setAsideBrokenServerMarker() async {
+        await work {
+            try await model.connection.setAsideBrokenServerMarker()
+        } failed: { _ in "치우지 못했어요. 다시 시도해 주세요" }
+    }
+
     private func work(_ run: () async throws -> Void, failed: (any Error) -> String) async {
         guard !isWorking else { return }
         isWorking = true
@@ -111,7 +118,11 @@ final class PendingChangesForm {
             "읽지 못한 변경 파일을 먼저 치워 주세요"
         case is PendingChangesServerUnconfirmed:
             "남은 변경이 어느 서버의 것인지 확인하지 못했어요. 위의 '다시 확인'을 눌러 주세요"
-        case APIError.server(let status, _) where status == 401 || status == 429:
+        case is PendingChangesServerMarkerBroken:
+            "남은 변경이 어느 서버의 것인지 적어 둔 표시가 깨졌어요. 위에서 치워 주세요"
+        // 앞에 선 프록시가 HTML로 답하면 본문을 읽지 못해 `invalidResponse`다. 상태로 보고 파일이 남았다고 말한다(`ChangeSender.keptStatuses`).
+        case APIError.server(let status, _) where ChangeSender.keptStatuses.contains(status),
+             APIError.invalidResponse(let status) where ChangeSender.keptStatuses.contains(status):
             "서버가 지금은 받지 않아요. 잠시 뒤에 다시 보내 주세요"
         case let error where error.isUnreachable:
             "서버에 닿지 못했어요. 연결을 확인하고 다시 보내 주세요"
@@ -135,7 +146,9 @@ struct PendingChangesSheet: View {
             Text("답을 받지 못해 저장됐는지 모르는 변경이에요. 다시 보내도 서버에서 두 번 바뀌지 않아요. 버리면 보내지 않고, 서버에 이미 들어갔으면 그대로 남아요")
                 .font(Theme.Fonts.label)
                 .foregroundStyle(Theme.Colors.pencil)
-            if form.model.state.isServerUnconfirmed {
+            if let count = form.model.state.brokenServerMarker {
+                brokenServerMarkerRow(count)
+            } else if form.model.state.isServerUnconfirmed {
                 serverUnconfirmedRow
             } else if let fileName = form.model.state.unreadableFile {
                 unreadableRow(fileName)
@@ -210,6 +223,27 @@ struct PendingChangesSheet: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .outlined(fill: Theme.Colors.white)
+    }
+
+    /// 다시 읽어도 안 풀리는 막힘. 남은 변경은 어느 서버의 것인지 몰라 보내지 않고 함께 옆에 둔다.
+    private func brokenServerMarkerRow(_ count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(Self.brokenServerMarkerText(count))
+                .font(Theme.Fonts.label)
+                .foregroundStyle(Theme.Colors.ink)
+            Button("치우기") { Task { await form.setAsideBrokenServerMarker() } }
+                .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget))
+                .disabled(form.isWorking)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .outlined(fill: Theme.Colors.white)
+    }
+
+    static func brokenServerMarkerText(_ count: Int) -> String {
+        let head = "남은 변경이 어느 서버의 것인지 적어 둔 표시가 깨져 모든 저장을 멈췄어요. 치우면 다시 저장할 수 있어요"
+        guard count > 0 else { return head }
+        return "\(head). 남은 변경 \(count.countText)개는 다른 서버의 것일 수 있어 보내지 않고 옆에 둬요. 지우지는 않아요"
     }
 
     private func unreadableRow(_ fileName: String) -> some View {

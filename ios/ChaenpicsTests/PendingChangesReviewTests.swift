@@ -356,6 +356,64 @@ struct PendingChangesReviewTests {
         #expect(pendingFiles(host) == ["\(left.changeId.lowercased()).json"])
     }
 
+    /// HTML로 온 401은 읽지 못한 답이어도 서버가 내용을 보지 않은 것이라 파일을 남긴다.
+    @Test func htmlRefusalKeepsTheFile() async throws {
+        let server = try WriteServer()
+        let phase = HitCount()
+        server.setMode { _, _ in phase.value == 0 ? .drop : .reply(401, "<html>Unauthorized</html>") }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let changeId = try await leaveUnsentFavorite(repository)
+
+        phase.add()
+        await #expect(throws: APIError.invalidResponse(status: 401)) { try await repository.resend(changeId) }
+        #expect(await repository.state().unsent.map(\.changeId) == [changeId])
+    }
+
+    /// 적어 둔 서버 주소가 깨져(UTF-8이 아님) 다시 읽어도 안 풀리면, 사용자가 치울 수 있다.
+    /// 어느 서버의 변경인지 모르니 남은 변경도 보내지 않고 함께 옆에 둔다. 파일은 지우지 않는다.
+    @Test func brokenServerMarkerCanBeSetAsideWithoutSendingTheChanges() async throws {
+        let server = try WriteServer()
+        let host = FakeServer.start(server.handle)
+        let store = pendingStore(host: host)
+        let left = try patch("photo-02", favorite: true, savedAt: .now)
+        try store.save(left)
+        _ = await makeRepository(host: host).state()
+        let marker = store.directory.deletingLastPathComponent().appending(path: "\(store.directory.lastPathComponent).server")
+        try Data([0xFF, 0xFE, 0x00]).write(to: marker)
+        let repository = makeRepository(host: host)
+
+        let state = await repository.state()
+        #expect(state.brokenServerMarker == 1)
+        #expect(state.isBlocked && state.unsent.isEmpty)
+        await #expect(throws: PendingChangesServerMarkerBroken(pendingCount: 1)) {
+            try await repository.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+
+        try await repository.setAsideBrokenServerMarker()
+
+        let after = await repository.state()
+        #expect(after.brokenServerMarker == nil && !after.isBlocked && after.unsent.isEmpty)
+        #expect(pendingFiles(host).contains { $0.hasPrefix("\(left.changeId).json.unknown-server-") })
+        #expect(try String(contentsOf: marker, encoding: .utf8) == "http://\(host)")
+        #expect(server.writeLog.isEmpty)
+        _ = try await repository.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
+        #expect(server.writeLog.count == 1)
+    }
+
+    /// 읽을 수 있는 주소 표시는 치우지 않는다. 남은 변경이 보내지 못한 채 옆으로 가면 안 된다.
+    @Test func readableServerMarkerIsNotSetAside() async throws {
+        let server = try WriteServer()
+        server.setMode { _, _ in .drop }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let changeId = try await leaveUnsentFavorite(repository)
+
+        try await repository.setAsideBrokenServerMarker()
+
+        #expect(await repository.state().unsent.map(\.changeId) == [changeId])
+    }
+
     /// 서버에 닿지 못해 받아 둔 목록을 보이면 알리고, 다시 연결하면 알림이 사라진다.
     @Test func savedLibraryIsReportedUntilReconnected() async throws {
         let server = try WriteServer()
@@ -439,6 +497,16 @@ struct PendingChangesTextTests {
         #expect(PendingChangesForm.resendFailure(CocoaError(.fileWriteOutOfSpace)).contains("그대로 있어요"))
         #expect(PendingChangesForm.resendFailure(ListChanged()).contains("그대로 있어요"))
         #expect(PendingChangesForm.resendFailure(PendingChangesServerUnconfirmed()).contains("다시 확인"))
+        // 앞에 선 프록시가 HTML로 401, 429를 주면 본문을 읽지 못해도 서버가 내용을 보지 않은 것이라 파일이 남는다.
+        let refused = PendingChangesForm.resendFailure(APIError.server(status: 429, code: "rate_limited"))
+        #expect(PendingChangesForm.resendFailure(APIError.invalidResponse(status: 401)) == refused)
+        #expect(PendingChangesForm.resendFailure(APIError.invalidResponse(status: 429)) == refused)
+        #expect(PendingChangesForm.resendFailure(APIError.invalidResponse(status: 400)).contains("목록에서 뺐어요"))
+        // 깨진 서버 주소 표시는 다시 확인해도 안 풀린다. 치우라고 하고, 화면의 쓰기는 남은 변경 때문이라고 알린다.
+        #expect(PendingChangesForm.resendFailure(PendingChangesServerMarkerBroken(pendingCount: 1)).contains("치워 주세요"))
+        #expect(ConfirmedSave.reason(for: PendingChangesServerMarkerBroken(pendingCount: 1)) == ConfirmedSave.pendingMessage)
+        #expect(PendingChangesSheet.brokenServerMarkerText(1_200).contains("남은 변경 1,200개는"))
+        #expect(!PendingChangesSheet.brokenServerMarkerText(0).contains("남은 변경 0개"))
     }
 
     @Test func savedTimeUsesThisPhonesClock() {
