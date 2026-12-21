@@ -7,6 +7,7 @@ import { ApiError } from "./errors.ts";
 import { purgeTrash } from "./jobs/purgeTrash.ts";
 import { folders } from "./routes/folders.ts";
 import { library } from "./routes/library.ts";
+import { people } from "./routes/people.ts";
 import { photos } from "./routes/photos.ts";
 import { uploads } from "./routes/uploads.ts";
 import { parseBody } from "./validate.ts";
@@ -32,6 +33,7 @@ app.route("/folders", folders);
 app.route("/photos", photos);
 app.route("/uploads", uploads);
 app.route("/", library);
+app.route("/", people);
 app.post("/changes/:id/undo", async (c) => {
   const { confirmed_count } = await parseBody(c.req.raw, undoBody);
   return c.json(await undoChange(c.env.DB, c.req.param("id").toLowerCase(), confirmed_count));

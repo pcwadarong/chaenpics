@@ -200,14 +200,14 @@ describe("나눠 받기", () => {
 describe("목록끼리 시점 맞추기", () => {
   const LISTS = [
     ...["/folders", "/folders/folder-inbox/photos", "/photos", "/photos/trash", "/tags", "/photo-tags", "/memos", "/links"],
-    ...["/similar-groups", "/similar-members"],
+    ...["/similar-groups", "/similar-members", "/faces", "/people/hidden"],
   ];
   const revisions = async () =>
     new Set(await Promise.all(LISTS.map(async (path) => (await server.request("GET", path)).body.revision as string)));
 
   it("사진이 바뀌지 않았을 때, 모든 목록의 revision은 같아야 한다", async () => {
     await server.request("POST", "/photos/trash", { photo_ids: ["photo-01"] });
-    expect([...(await revisions())]).toEqual([expect.stringMatching(/^\d+\.\d+\.\d+$/)]);
+    expect([...(await revisions())]).toEqual([expect.stringMatching(/^\d+(\.\d+){4}$/)]);
   });
 
   it("사진 목록과 휴지통을 받는 사이에 사진을 복구했을 때, 두 revision이 달라 앱이 알 수 있어야 한다", async () => {

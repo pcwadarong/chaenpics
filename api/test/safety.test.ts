@@ -29,10 +29,14 @@ const DELETE_WORD = /\bdelete\b|delete_?objects?|r2 objects?\b/i;
 const CHANGES = "api/src/changes.ts";
 const ATTACHED_DELETE = /"DELETE FROM (memos|links|photo_tags)"/g;
 
+/** 사람과 인물 탭에서 숨긴 기록을 없애는 SQL. 인물 탭의 변경 기록(person_changes)에 남아 되돌릴 수 있다. */
+const PEOPLE = "api/src/people.ts";
+const PEOPLE_DELETE = /"DELETE FROM (tags|dismissed_suggestions)"/g;
+
 describe("R2의 파일을 지우는 코드", () => {
-  it("레포를 훑었을 때, purgeTrash.ts 하나에만 있어야 한다", () => {
+  it("레포를 훑었을 때, purgeTrash.ts 하나에만 있고 DB의 행을 지우는 SQL은 정해진 두 파일에만 있어야 한다", () => {
     expect(files).toEqual(expect.arrayContaining(["api/src/storage.ts", "api/seed/run.ts", "api/wrangler.jsonc"]));
-    expect(filesMatching(DELETE_WORD)).toEqual([CHANGES, PURGE]);
+    expect(filesMatching(DELETE_WORD)).toEqual([CHANGES, PURGE, PEOPLE]);
   });
 
   it("changes.ts가 지우는 것은 메모, 링크, 사진에 붙은 태그의 행뿐이어야 한다", () => {
@@ -40,6 +44,13 @@ describe("R2의 파일을 지우는 코드", () => {
     expect(changes.match(ATTACHED_DELETE)).toHaveLength(3);
     expect(changes.replaceAll(ATTACHED_DELETE, "")).not.toMatch(DELETE_WORD);
     expect(changes).not.toMatch(/bucket|storage/i);
+  });
+
+  it("people.ts가 지우는 것은 사람과 숨긴 기록의 행뿐이어야 한다", () => {
+    const people = readFileSync(join(ROOT, PEOPLE), "utf8");
+    expect(people.match(PEOPLE_DELETE)).toHaveLength(2);
+    expect(people.replaceAll(PEOPLE_DELETE, "")).not.toMatch(DELETE_WORD);
+    expect(people).not.toMatch(/bucket|storage/i);
   });
 
   it.each([
