@@ -13,7 +13,8 @@ enum ExportCopyError: Error {
 
 /// 사진의 사본을 만든다. 받은 파일은 읽기만 한다.
 enum ImageCopy {
-    private static let jpegQuality = 0.85
+    /// 웹 업로드와 썸네일도 같은 값을 쓴다.
+    static let jpegQuality = 0.85
 
     /// 픽셀은 다시 압축하지 않고 정보만 바꾼다. 위치를 빼면 `KeptImageInfo`만 남긴다.
     /// HDR을 얼마나 밝게 보일지 적은 값을 사본에 옮기지 못했으면 false를 돌려준다.
@@ -73,14 +74,8 @@ enum ImageCopy {
     static func compress(_ url: URL, to copy: URL, maxEdge: Int, date: ShotTime?, removesLocation: Bool) throws -> Int {
         guard maxEdge > 0 else { throw ExportCopyError.unsupported }
         let source = try open(url)
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            // 방향을 픽셀에 적용한다. 아래에서 방향 정보도 똑바로 고친다.
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxEdge,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-        else { throw ExportCopyError.unsupported }
+        // 아래에서 방향 정보도 똑바로 고친다.
+        guard let image = downscaled(source, maxEdge: maxEdge) else { throw ExportCopyError.unsupported }
         guard let destination = CGImageDestinationCreateWithURL(copy as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
         else { throw ExportCopyError.notApplied }
         let metadata = try metadata(of: source, date: date, removesLocation: removesLocation)
@@ -93,6 +88,21 @@ enum ImageCopy {
         guard CGImageDestinationFinalize(destination) else { throw ExportCopyError.notApplied }
         try verify(copy, type: .jpeg, date: date, removesLocation: removesLocation)
         return CGImageSourceGetCount(source)
+    }
+
+    /// 첫 장을 긴 변 `maxEdge` 안으로 줄이고 방향을 픽셀에 적용한다. 원래 더 작으면 키우지 않는다.
+    /// JPEG와 HEIC는 줄인 크기로 바로 풀어서, 원본이 아주 커도 원본 크기의 픽셀을 메모리에 올리지 않는다.
+    static func downscaled(_ source: CGImageSource, maxEdge: Int) -> CGImage? {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let longest = [kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight].compactMap { properties?[$0] as? Int }.max()
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            // 원본보다 크게 주면 ImageIO가 오류를 남긴다. 키우지는 않는다.
+            kCGImageSourceThumbnailMaxPixelSize: min(maxEdge, longest ?? maxEdge),
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     private static func open(_ url: URL) throws -> CGImageSource {
