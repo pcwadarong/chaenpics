@@ -138,8 +138,9 @@ struct People: Sendable, PhotoEditable {
     }
 
     /// 목데이터는 같은 사람의 벡터가 모두 같다. 실제 얼굴을 거리로 묶는 것은 #17에서 만든다.
+    /// 벡터가 없는 얼굴은 누구와 같은지 모르니 묶지 않는다. 함께 묶으면 다른 사람에게 한 번에 같은 이름이 붙는다.
     private static func grouped(_ faces: [Face], order: [Photo.ID: Int]) -> [UnknownFace] {
-        Dictionary(grouping: faces, by: \.embedding).values
+        Dictionary(grouping: faces) { face in face.embedding.map(AnyHashable.init) ?? AnyHashable(face.id) }.values
             .map { faces in
                 UnknownFace(
                     faceIds: Set(faces.map(\.id)),
