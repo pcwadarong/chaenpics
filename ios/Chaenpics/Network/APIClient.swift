@@ -23,7 +23,7 @@ enum APIError: Error, Equatable {
 
 /// 로컬 서버(`api/`)와 JSON으로 주고받는다. 키는 snake_case, 시각은 초까지만 있는 UTC다(api/README "라우트").
 struct APIClient: Sendable {
-    enum Method: String, Sendable {
+    enum Method: String, Sendable, Codable {
         case get = "GET", post = "POST", patch = "PATCH"
     }
 
@@ -39,7 +39,8 @@ struct APIClient: Sendable {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.baseURL = baseURL
         self.login = login
-        // 리다이렉트 규칙을 세션에 두어 JSON 요청과 다운로드가 같은 길을 탄다. 요청마다 붙이면 빠뜨린 곳에서 로그인이 R2로 샌다.
+        // 리다이렉트 규칙을 요청마다가 아니라 세션에 두어 JSON 요청과 다운로드가 같은 규칙을 지난다. 요청마다 두면 빠뜨린 요청이 생긴다.
+        // 무엇을 빼는지와 왜 URLSession에만 맡기지 않는지는 아래 `DropLoginOnRedirect`에 적었다.
         self.session = URLSession(configuration: configuration, delegate: DropLoginOnRedirect.shared, delegateQueue: nil)
     }
 
@@ -47,13 +48,23 @@ struct APIClient: Sendable {
         _ method: Method, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil,
         as _: Response.Type = Response.self
     ) async throws -> Response {
+        let (status, data) = try await exchange(method, path, query: query, body: try body.map { try Self.encoder.encode($0) })
+        return try Self.decode(status: status, data: data)
+    }
+
+    /// 상태 코드와 본문을 그대로 준다. 다시 보낼 변경은 처음 만든 본문 바이트를 그대로 넣는다(`ChangeSender`).
+    /// 서버에 닿지 못했을 때만 던진다. `timeout`이 nil이면 세션의 기본값(60초)이다.
+    func exchange(
+        _ method: Method, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, timeout: Duration? = nil
+    ) async throws -> (status: Int, data: Data) {
         var components = URLComponents(url: baseURL.appending(path: path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!)
         request.httpMethod = method.rawValue
+        if let timeout { request.timeoutInterval = Double(timeout.components.seconds) }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
-            request.httpBody = try Self.encoder.encode(body)
+            request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         try await login.authorize(&request)
@@ -66,9 +77,14 @@ struct APIClient: Sendable {
             throw APIError.unreachable(error.code)
         }
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw APIError.invalidResponse(status: 0) }
+        return (status, data)
+    }
+
+    /// 2xx면 `Response`로 읽고, 아니면 서버의 오류를 `ServerError`로 옮겨 던진다.
+    static func decode<Response: Decodable>(status: Int, data: Data, as _: Response.Type = Response.self) throws -> Response {
         guard (200..<300).contains(status) else { throw ServerError.decode(status: status, data: data) }
         do {
-            return try Self.decoder.decode(Response.self, from: data)
+            return try decoder.decode(Response.self, from: data)
         } catch {
             throw APIError.invalidResponse(status: status)
         }
@@ -122,12 +138,15 @@ struct APIClient: Sendable {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         encoder.dateEncodingStrategy = .iso8601
+        // 같은 내용이면 같은 바이트가 되게 한다. 답을 못 받은 변경을 사용자가 다시 보낼 때 남은 파일과 같은 요청인지 바이트로 본다.
+        encoder.outputFormatting = .sortedKeys
         return encoder
     }()
 }
 
 /// 요청마다 넣은 로그인 헤더가 R2로 넘어갈 때 따라가지 않게 한다. R2는 서명된 주소에 `Authorization`이 함께 오면 거절한다.
-/// URLSession도 넘길 때 빼지만(api/README "앱이 지킬 것"), 플랫폼이 바뀌어도 같게 여기서 한 번 더 뺀다.
+/// URLSession도 `URLRequest`의 헤더는 넘길 때 뺀다(api/README "앱이 지킬 것", macOS 26.7에서 확인). 그 동작은 문서로 약속된 것이
+/// 아니라서 OS가 바뀌어도 같게 여기서 한 번 더 뺀다. 가짜 응답으로 넘기는 테스트는 헤더를 그대로 옮기므로 이 코드만 본다.
 private final class DropLoginOnRedirect: NSObject, URLSessionTaskDelegate, Sendable {
     static let shared = DropLoginOnRedirect()
 

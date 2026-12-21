@@ -1,0 +1,207 @@
+import Foundation
+@testable import Chaenpics
+
+/// 네트워크 대신 답하는 가짜 서버. 테스트마다 다른 호스트를 받아서 스위트끼리 함께 돌아도 섞이지 않는다.
+final class FakeServer: URLProtocol, @unchecked Sendable {
+    enum Reply {
+        case json(Int, String)
+        case file(Int, contentType: String, Data)
+        /// 서버가 서명된 R2 주소로 넘기는 302.
+        case redirect(to: URL)
+        /// 테스트가 정한 때까지 기다렸다가 답한다.
+        case later(@Sendable () async -> Reply)
+        /// 답 없이 연결이 끊긴다. 서버가 저장한 뒤에 끊겼는지는 handler가 정한다.
+        case drop(URLError.Code)
+    }
+
+    typealias Handler = @Sendable (URLRequest) -> Reply
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var handlers: [String: Handler] = [:]
+    nonisolated(unsafe) private static var logs: [String: [URLRequest]] = [:]
+
+    static func start(_ handler: @escaping Handler) -> String {
+        let host = "t\(UUID().uuidString.prefix(8).lowercased()).test"
+        lock.withLock { handlers[host] = handler; handlers["r2.\(host)"] = handler }
+        return host
+    }
+
+    static func requests(_ host: String) -> [URLRequest] { lock.withLock { logs[host] ?? [] } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let host = request.url!.host()!
+        let handler = Self.lock.withLock {
+            Self.logs[host.replacing("r2.", with: ""), default: []].append(request)
+            return Self.handlers[host]!
+        }
+        answer(handler(request))
+    }
+
+    private func answer(_ reply: Reply) {
+        let respond = { (status: Int, headers: [String: String], data: Data) in
+            let response = HTTPURLResponse(url: self.request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocol(self, didLoad: data)
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+        switch reply {
+        case .json(let status, let text):
+            respond(status, ["Content-Type": "application/json"], Data(text.utf8))
+        case .file(let status, let contentType, let data):
+            respond(status, ["Content-Type": contentType], data)
+        case .redirect(let url):
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 302, httpVersion: nil, headerFields: ["Location": url.absoluteString]
+            )!
+            // 로그인 헤더까지 그대로 옮긴 요청을 넘긴다. 빼는 것은 앱이 할 일이다.
+            var next = request
+            next.url = url
+            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
+        case .later(let make):
+            Task { self.answer(await make()) }
+        case .drop(let code):
+            client?.urlProtocol(self, didFailWithError: URLError(code))
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+struct FakeLogin: Login {
+    func authorize(_ request: inout URLRequest) async throws {
+        request.setValue("Bearer test", forHTTPHeaderField: "Authorization")
+    }
+}
+
+/// 서버의 목록 하나를 `size`개씩 나눠 준다. `cursor`는 다음 장의 시작 위치다.
+func page(_ items: [some Encodable], request: URLRequest, revision: String, size: Int = 2) -> FakeServer.Reply {
+    let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    let start = query.first { $0.name == "cursor" }.flatMap { Int($0.value ?? "") } ?? 0
+    let end = min(start + size, items.count)
+    let body: [String: Any?] = [
+        "items": try! JSONSerialization.jsonObject(with: APIClient.encoder.encode(Array(items[start..<end]))),
+        "next_cursor": end < items.count ? String(end) : nil,
+        "revision": revision,
+    ]
+    return .json(200, String(decoding: try! JSONSerialization.data(withJSONObject: body.mapValues { $0 ?? NSNull() }), as: UTF8.self))
+}
+
+struct TrashRow: Encodable {
+    let photo: Photo
+    var purgeRequestedAt: Date?
+    var purging = false
+    var purgeError: String?
+
+    private enum CodingKeys: String, CodingKey { case purgeRequestedAt, purging, purgeError }
+
+    func encode(to encoder: any Encoder) throws {
+        try photo.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(purgeRequestedAt, forKey: .purgeRequestedAt)
+        try container.encode(purging, forKey: .purging)
+        try container.encode(purgeError, forKey: .purgeError)
+    }
+}
+
+/// 목데이터를 서버의 목록처럼 준다. 휴지통에는 목데이터의 첫 장을 넣는다.
+struct DismissedRow: Encodable {
+    let kind: String
+    let targetId: String
+    let dismissedAt: Date
+}
+
+struct SeedServer {
+    var library: MockLibrary
+    var trashed: [TrashRow]
+    var dismissed: [DismissedRow]
+
+    init() throws {
+        library = try MockLibrary.load()
+        var photo = library.photos.removeFirst()
+        photo.deletedAt = Date(timeIntervalSince1970: 1_800_000_000)
+        trashed = [TrashRow(photo: photo, purgeRequestedAt: photo.deletedAt, purgeError: "original_remains")]
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        dismissed = [
+            DismissedRow(kind: "large_video", targetId: library.photos[0].id, dismissedAt: day),
+            DismissedRow(kind: "similar_group", targetId: library.similarGroups[0].id, dismissedAt: day),
+            DismissedRow(kind: "blog_waiting", targetId: photo.id, dismissedAt: day),
+        ]
+    }
+
+    func reply(_ request: URLRequest, revision: String) -> FakeServer.Reply {
+        switch request.url!.path() {
+        case "/faces": page(library.faces, request: request, revision: revision)
+        case "/people/hidden": page(library.dismissedSuggestions, request: request, revision: revision)
+        case "/cleanup/dismissed": page(dismissed, request: request, revision: revision)
+        case "/photo-tags": page(library.photoTags, request: request, revision: revision)
+        case "/memos": page(library.memos, request: request, revision: revision)
+        case "/links": page(library.links, request: request, revision: revision)
+        case "/similar-members": page(library.similarMembers, request: request, revision: revision)
+        case "/similar-groups": page(library.similarGroups, request: request, revision: revision)
+        case "/tags": page(library.tags, request: request, revision: revision)
+        case "/photos": page(library.photos, request: request, revision: revision)
+        case "/photos/trash": page(trashed, request: request, revision: revision)
+        case "/folders": page(library.folders, request: request, revision: revision)
+        default: .json(404, #"{"error":"not_found"}"#)
+        }
+    }
+}
+
+func makeClient(host: String) -> APIClient {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [FakeServer.self]
+    return APIClient(baseURL: URL(string: "http://\(host)")!, login: FakeLogin(), configuration: configuration)
+}
+
+/// 답을 기다리는 변경도 호스트마다 다른 폴더에 남긴다. 다시 보내기 전에 쉬지 않는다.
+func makeRepository(
+    host: String, maxAge: Duration = .seconds(30), files: PhotoFileCache? = nil, pending: PendingChangeStore? = nil,
+    retryDelays: [Duration] = [.zero, .zero]
+) -> HTTPPhotoRepository {
+    let client = makeClient(host: host)
+    let directory = URL.temporaryDirectory.appending(path: "PhotoFileCacheTests-\(host)")
+    return HTTPPhotoRepository(
+        client: client, maxAge: maxAge, files: files ?? PhotoFileCache(directory: directory),
+        pending: pending ?? pendingStore(host: host), retryDelays: retryDelays
+    )
+}
+
+func pendingStore(host: String) -> PendingChangeStore {
+    PendingChangeStore(directory: URL.temporaryDirectory.appending(path: "PendingChangesTests-\(host)"))
+}
+
+extension URLRequest {
+    var path: String { url!.path() }
+
+    /// URLProtocol에는 본문이 `httpBodyStream`으로 온다.
+    var bodyData: Data {
+        if let httpBody { return httpBody }
+        guard let stream = httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let read = stream.read(&buffer, maxLength: buffer.count)
+            guard read > 0 else { break }
+            data.append(buffer, count: read)
+        }
+        return data
+    }
+
+    /// 본문 JSON을 사전으로 읽는다.
+    var json: [String: Any] {
+        (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] ?? [:]
+    }
+}
+
+
+final class HitCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func add() { lock.withLock { count += 1 } }
+}

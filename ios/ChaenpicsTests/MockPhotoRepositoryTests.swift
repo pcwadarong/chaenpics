@@ -217,7 +217,7 @@ struct MockPhotoRepositoryTests {
         }
         // 서버는 되돌릴 때 장 수보다 지우는 중인지를 먼저 본다.
         await #expect(throws: PhotoRepositoryError.photoPurging(["photo-02"])) {
-            try await repository.undoChange(id: change.id, confirmedCount: nil)
+            try await repository.undoChange(id: try #require(change.id), confirmedCount: nil)
         }
         #expect(try await repository.allPhotos() == before)
     }
@@ -274,14 +274,14 @@ struct MockPhotoRepositoryTests {
         _ = try await repository.editPhotos(["photo-01": PhotoEdits(favorite: true)], confirmedCount: nil)
 
         await #expect(throws: PhotoRepositoryError.confirmationRequired(targetCount: 2)) {
-            try await repository.undoChange(id: change.id, confirmedCount: nil)
+            try await repository.undoChange(id: try #require(change.id), confirmedCount: nil)
         }
-        _ = try await repository.undoChange(id: change.id, confirmedCount: 2)
+        _ = try await repository.undoChange(id: try #require(change.id), confirmedCount: 2)
         var expected = before
         expected[0].favorite = true
         #expect(try await repository.allPhotos() == expected)
         await #expect(throws: PhotoRepositoryError.alreadyUndone) {
-            try await repository.undoChange(id: change.id, confirmedCount: 2)
+            try await repository.undoChange(id: try #require(change.id), confirmedCount: 2)
         }
     }
 
@@ -293,7 +293,7 @@ struct MockPhotoRepositoryTests {
 
         // 장 수 확인보다 먼저 알린다.
         await #expect(throws: PhotoRepositoryError.changedLater(["photo-02"])) {
-            try await repository.undoChange(id: change.id, confirmedCount: nil)
+            try await repository.undoChange(id: try #require(change.id), confirmedCount: nil)
         }
         #expect(try await repository.photo(id: "photo-01").favorite)
         await #expect(throws: PhotoRepositoryError.changeNotFound("change-none")) {

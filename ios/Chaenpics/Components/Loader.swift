@@ -53,7 +53,8 @@ final class Loader<Value: Sendable> {
         }
 
         do {
-            let value = try await fetch()
+            // 한 화면이 읽는 목록은 모두 같은 시점의 것이어야 한다(`SnapshotRead`).
+            let value = try await SnapshotRead.together(fetch)
             guard run == latestRun else { return }
             state = .loaded(value)
             isReloadFailed = false

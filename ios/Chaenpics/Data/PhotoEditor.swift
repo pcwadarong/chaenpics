@@ -141,7 +141,9 @@ final class PhotoEditor {
             Dictionary(uniqueKeysWithValues: edits), confirmedCount: photos.count
         )
         savedEdits += edits.map(SavedEdit.photo)
-        dateChanges.append(DateChange(id: change.id, rollNo: rollNo, photoIds: Set(photos.map(\.id)), action: action))
+        // 바꾼 것이 없어 기록이 없거나, 다시 보낸 끝에 이미 되돌려진 것이면 되돌리기를 보이지 않는다.
+        guard let id = change.id, !change.isUndone else { return }
+        dateChanges.append(DateChange(id: id, rollNo: rollNo, photoIds: Set(photos.map(\.id)), action: action))
     }
 
     /// 이 사진에서 되돌릴 수 있는 가장 나중의 한꺼번에 바꾸기.
@@ -238,8 +240,11 @@ extension PhotoEditor {
             guard target.photos.count == confirmed.photos.count else { throw BatchTargetChangedError(target: target) }
             return
         }
-        let photoTags = if case .tags = confirmed.action { try await repository.photoTags() } else { [PhotoTag]() }
-        let photos = try await repository.allPhotos()
+        let isTags = if case .tags = confirmed.action { true } else { false }
+        // 두 목록이 다른 시점이면 태그가 이미 바뀐 사진을 바뀔 사진으로 센다.
+        let (photoTags, photos) = try await SnapshotRead.together { [repository] in
+            (isTags ? try await repository.photoTags() : [PhotoTag](), try await repository.allPhotos())
+        }
         // 보내기 전의 마지막 읽기라 남길 사진도 여기서 다시 본다. 이 뒤에 없어지는 것은 서버만 막을 수 있다.
         try requireKeptPhoto(of: confirmed, in: photos)
         let target = confirmed.refreshed(from: photos, photoTags: photoTags)

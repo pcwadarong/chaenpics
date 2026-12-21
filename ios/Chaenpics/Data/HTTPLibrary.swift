@@ -50,6 +50,8 @@ struct HTTPLibrary: Sendable {
 }
 
 /// 서버의 목록을 모두 받아 같은 시점의 것으로 맞춘다. 화면이 여러 목록을 한꺼번에 읽어도 받기는 한 번만 한다.
+/// 이 앱이 보내는 쓰기와 받기는 겹치지 않는다(api/README "목록끼리 시점 맞추기"의 "자기 변경과 전체 받기를 겹치지 않게").
+/// 받는 중에 쓰면 서버가 409 `list_changed`를 주고, 장마다 쓰기가 끼면 받기가 끝나지 않는다.
 actor HTTPLibrarySync {
     /// 받는 동안 목록이 바뀌면 처음부터 다시 받는 횟수. 넘으면 전에 받은 것을 그대로 쓰고 다음 읽기에서 다시 한다.
     static let maxAttempts = 3
@@ -58,19 +60,41 @@ actor HTTPLibrarySync {
     /// 받은 지 이만큼 지나면 다음 읽기에서 다시 받는다. 그 전에는 받아 둔 것을 준다.
     private let maxAge: Duration
     /// 받은 그대로와 화면에 줄 값. 화면 값은 읽을 때마다 거르지 않게 받을 때 한 번 만든다.
-    private var received: (library: HTTPLibrary, visible: HTTPLibrary, at: ContinuousClock.Instant)?
-    private var loading: Task<HTTPLibrary, any Error>?
+    /// `isStale`은 이 앱이 쓴 뒤에 켠다. 쓴 직후에 받아 둔 옛 값을 주지 않게 다음 읽기에서 다시 받는다.
+    private var received: (library: HTTPLibrary, visible: HTTPLibrary, at: ContinuousClock.Instant, isStale: Bool)?
+    /// `isFresh`가 false면 다시 받다가 횟수를 넘겨 전에 받은 것을 준 것이다.
+    private var loading: Task<(library: HTTPLibrary, isFresh: Bool), any Error>?
+    /// `SnapshotRead` 한 번에 준 값. 같은 한 번의 다음 읽기에도 이 값을 준다.
+    private var pinned: [ObjectIdentifier: (read: WeakRead, library: HTTPLibrary)] = [:]
+    /// 보내는 중인 쓰기 수. 0이 될 때까지 새 받기를 시작하지 않는다.
+    private var writing = 0
+    private var waitingForWrites: [CheckedContinuation<Void, Never>] = []
+    #if DEBUG
     /// 받는 중인 것을 같이 기다리러 들어온 읽기 수. 테스트가 합류를 지연 시간 없이 기다릴 때 본다.
     private(set) var joined = 0
+    #endif
 
     init(client: APIClient, maxAge: Duration = .seconds(30)) {
         self.client = client
         self.maxAge = maxAge
     }
 
-    /// 화면에 줄 값. 받아 둔 것이 오래됐거나 없으면 새로 받는다.
+    /// 화면에 줄 값. 받아 둔 것이 오래됐거나 없으면 새로 받는다. `SnapshotRead` 안이면 그 한 번에 처음 준 값을 다시 준다.
     func current() async throws -> HTTPLibrary {
-        if let received, received.at.duration(to: .now) < maxAge { return received.visible }
+        guard let read = SnapshotRead.current else { return try await latest() }
+        let key = ObjectIdentifier(read)
+        // 주소는 다시 쓰일 수 있어서, 같은 한 번인지는 남아 있는 참조로 확인한다.
+        if let pin = pinned[key], pin.read.value === read { return pin.library }
+        let library = try await latest()
+        // 기다리는 사이에 같은 한 번의 다른 읽기가 먼저 정했을 수 있다.
+        if let pin = pinned[key], pin.read.value === read { return pin.library }
+        pinned = pinned.filter { $0.value.read.value != nil }
+        pinned[key] = (WeakRead(read), library)
+        return library
+    }
+
+    private func latest() async throws -> HTTPLibrary {
+        if let received, !received.isStale, received.at.duration(to: .now) < maxAge { return received.visible }
         try await refresh()
         return received!.visible
     }
@@ -78,22 +102,58 @@ actor HTTPLibrarySync {
     /// 받은 그대로의 값. 지금 받고 있으면 그 결과를 같이 기다린다.
     /// 다시 받다가 횟수를 넘기면 전에 받은 것을 그대로 준다. 처음 받는 중이거나 서버에 닿지 못하면 던지고, 전에 받은 것은 남는다.
     @discardableResult
-    func refresh() async throws -> HTTPLibrary {
+    func refresh() async throws -> HTTPLibrary { try await join().library }
+
+    /// 서버의 지금 값. `refresh`와 달리 다시 받다가 횟수를 넘기면 전에 받은 것을 주지 않고 `ListChanged`를 던진다.
+    /// 남은 변경이 서버에 들어갔는지 볼 때 쓴다. 옛 값을 보고 들어갔다고 여기면 들어가지 않은 변경의 기록을 지운다.
+    func reload() async throws -> HTTPLibrary {
+        let (library, isFresh) = try await join()
+        guard isFresh else { throw ListChanged() }
+        return library
+    }
+
+    private func join() async throws -> (library: HTTPLibrary, isFresh: Bool) {
+        if loading == nil {
+            // 쓰는 중이면 끝난 뒤에 받는다. 기다리는 사이에 다른 읽기가 받기를 시작했으면 그것을 같이 기다린다.
+            while writing > 0 { await withCheckedContinuation { waitingForWrites.append($0) } }
+        }
+        #if DEBUG
         if loading != nil { joined += 1 }
+        #endif
         let task = loading ?? Task { try await self.loadKeepingPrevious() }
         loading = task
         defer { if loading == task { loading = nil } }
         return try await task.value
     }
 
-    private func loadKeepingPrevious() async throws -> HTTPLibrary {
+    /// 쓰기 하나를 보내는 동안 새 받기를 막는다. 받는 중이면 그 받기가 끝난 뒤에 보낸다.
+    /// 성공했든 아니든 다음 읽기는 서버에서 다시 받는다. 응답을 못 받은 쓰기도 저장됐을 수 있다.
+    func whileWriting<Value: Sendable>(_ write: @Sendable () async throws -> Value) async throws -> Value {
+        while let task = loading {
+            _ = await task.result
+            if loading == task { loading = nil }
+        }
+        writing += 1
+        defer {
+            writing -= 1
+            if writing == 0 {
+                let waiting = waitingForWrites
+                waitingForWrites = []
+                for continuation in waiting { continuation.resume() }
+            }
+            received?.isStale = true
+        }
+        return try await write()
+    }
+
+    private func loadKeepingPrevious() async throws -> (library: HTTPLibrary, isFresh: Bool) {
         do {
             let library = try await Self.load(from: client)
-            received = (library, library.visible, .now)
-            return library
+            received = (library, library.visible, .now, false)
+            return (library, true)
         } catch is ListChanged {
             guard let received else { throw ListChanged() }
-            return received.library
+            return (received.library, false)
         }
     }
 
@@ -133,6 +193,12 @@ actor HTTPLibrarySync {
         }
         throw ListChanged()
     }
+}
+
+/// 끝난 `SnapshotRead`를 붙잡아 두지 않는다.
+private struct WeakRead {
+    weak var value: SnapshotRead?
+    init(_ value: SnapshotRead) { self.value = value }
 }
 
 /// `GET /cleanup/dismissed`의 한 줄.

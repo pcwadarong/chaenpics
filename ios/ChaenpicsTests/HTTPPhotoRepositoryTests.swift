@@ -3,167 +3,6 @@ import Testing
 import UIKit
 @testable import Chaenpics
 
-/// 네트워크 대신 답하는 가짜 서버. 테스트마다 다른 호스트를 받아서 스위트끼리 함께 돌아도 섞이지 않는다.
-private final class FakeServer: URLProtocol, @unchecked Sendable {
-    enum Reply {
-        case json(Int, String)
-        case file(Int, contentType: String, Data)
-        /// 서버가 서명된 R2 주소로 넘기는 302.
-        case redirect(to: URL)
-        /// 테스트가 정한 때까지 기다렸다가 답한다.
-        case later(@Sendable () async -> Reply)
-    }
-
-    typealias Handler = @Sendable (URLRequest) -> Reply
-
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var handlers: [String: Handler] = [:]
-    nonisolated(unsafe) private static var logs: [String: [URLRequest]] = [:]
-
-    static func start(_ handler: @escaping Handler) -> String {
-        let host = "t\(UUID().uuidString.prefix(8).lowercased()).test"
-        lock.withLock { handlers[host] = handler; handlers["r2.\(host)"] = handler }
-        return host
-    }
-
-    static func requests(_ host: String) -> [URLRequest] { lock.withLock { logs[host] ?? [] } }
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        let host = request.url!.host()!
-        let handler = Self.lock.withLock {
-            Self.logs[host.replacing("r2.", with: ""), default: []].append(request)
-            return Self.handlers[host]!
-        }
-        answer(handler(request))
-    }
-
-    private func answer(_ reply: Reply) {
-        let respond = { (status: Int, headers: [String: String], data: Data) in
-            let response = HTTPURLResponse(url: self.request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
-            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            self.client?.urlProtocol(self, didLoad: data)
-            self.client?.urlProtocolDidFinishLoading(self)
-        }
-        switch reply {
-        case .json(let status, let text):
-            respond(status, ["Content-Type": "application/json"], Data(text.utf8))
-        case .file(let status, let contentType, let data):
-            respond(status, ["Content-Type": contentType], data)
-        case .redirect(let url):
-            let response = HTTPURLResponse(
-                url: request.url!, statusCode: 302, httpVersion: nil, headerFields: ["Location": url.absoluteString]
-            )!
-            // 로그인 헤더까지 그대로 옮긴 요청을 넘긴다. 빼는 것은 앱이 할 일이다.
-            var next = request
-            next.url = url
-            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
-        case .later(let make):
-            Task { self.answer(await make()) }
-        }
-    }
-
-    override func stopLoading() {}
-}
-
-private struct HeaderLogin: Login {
-    func authorize(_ request: inout URLRequest) async throws {
-        request.setValue("Bearer test", forHTTPHeaderField: "Authorization")
-    }
-}
-
-/// 서버의 목록 하나를 `size`개씩 나눠 준다. `cursor`는 다음 장의 시작 위치다.
-private func page(_ items: [some Encodable], request: URLRequest, revision: String, size: Int = 2) -> FakeServer.Reply {
-    let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
-    let start = query.first { $0.name == "cursor" }.flatMap { Int($0.value ?? "") } ?? 0
-    let end = min(start + size, items.count)
-    let body: [String: Any?] = [
-        "items": try! JSONSerialization.jsonObject(with: APIClient.encoder.encode(Array(items[start..<end]))),
-        "next_cursor": end < items.count ? String(end) : nil,
-        "revision": revision,
-    ]
-    return .json(200, String(decoding: try! JSONSerialization.data(withJSONObject: body.mapValues { $0 ?? NSNull() }), as: UTF8.self))
-}
-
-private struct TrashRow: Encodable {
-    let photo: Photo
-    var purgeRequestedAt: Date?
-    var purging = false
-    var purgeError: String?
-
-    private enum CodingKeys: String, CodingKey { case purgeRequestedAt, purging, purgeError }
-
-    func encode(to encoder: any Encoder) throws {
-        try photo.encode(to: encoder)
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(purgeRequestedAt, forKey: .purgeRequestedAt)
-        try container.encode(purging, forKey: .purging)
-        try container.encode(purgeError, forKey: .purgeError)
-    }
-}
-
-/// 목데이터를 서버의 목록처럼 준다. 휴지통에는 목데이터의 첫 장을 넣는다.
-private struct DismissedRow: Encodable {
-    let kind: String
-    let targetId: String
-    let dismissedAt: Date
-}
-
-private struct SeedServer {
-    var library: MockLibrary
-    var trashed: [TrashRow]
-    var dismissed: [DismissedRow]
-
-    init() throws {
-        library = try MockLibrary.load()
-        var photo = library.photos.removeFirst()
-        photo.deletedAt = Date(timeIntervalSince1970: 1_800_000_000)
-        trashed = [TrashRow(photo: photo, purgeRequestedAt: photo.deletedAt, purgeError: "original_remains")]
-        let day = Date(timeIntervalSince1970: 1_800_000_000)
-        dismissed = [
-            DismissedRow(kind: "large_video", targetId: library.photos[0].id, dismissedAt: day),
-            DismissedRow(kind: "similar_group", targetId: library.similarGroups[0].id, dismissedAt: day),
-            DismissedRow(kind: "blog_waiting", targetId: photo.id, dismissedAt: day),
-        ]
-    }
-
-    func reply(_ request: URLRequest, revision: String) -> FakeServer.Reply {
-        switch request.url!.path() {
-        case "/faces": page(library.faces, request: request, revision: revision)
-        case "/people/hidden": page(library.dismissedSuggestions, request: request, revision: revision)
-        case "/cleanup/dismissed": page(dismissed, request: request, revision: revision)
-        case "/photo-tags": page(library.photoTags, request: request, revision: revision)
-        case "/memos": page(library.memos, request: request, revision: revision)
-        case "/links": page(library.links, request: request, revision: revision)
-        case "/similar-members": page(library.similarMembers, request: request, revision: revision)
-        case "/similar-groups": page(library.similarGroups, request: request, revision: revision)
-        case "/tags": page(library.tags, request: request, revision: revision)
-        case "/photos": page(library.photos, request: request, revision: revision)
-        case "/photos/trash": page(trashed, request: request, revision: revision)
-        case "/folders": page(library.folders, request: request, revision: revision)
-        default: .json(404, #"{"error":"not_found"}"#)
-        }
-    }
-}
-
-private func makeClient(host: String) -> APIClient {
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.protocolClasses = [FakeServer.self]
-    return APIClient(baseURL: URL(string: "http://\(host)")!, login: HeaderLogin(), configuration: configuration)
-}
-
-private func makeRepository(host: String, maxAge: Duration = .seconds(30), files: PhotoFileCache? = nil) -> HTTPPhotoRepository {
-    let client = makeClient(host: host)
-    let directory = URL.temporaryDirectory.appending(path: "PhotoFileCacheTests-\(host)")
-    return HTTPPhotoRepository(client: client, maxAge: maxAge, files: files ?? PhotoFileCache(directory: directory))
-}
-
-private extension URLRequest {
-    var path: String { url!.path() }
-}
-
 @Suite(.timeLimit(.minutes(1)))
 struct HTTPPhotoRepositoryTests {
     @Test func readsEveryListOfTheSeedAcrossPages() async throws {
@@ -189,9 +28,6 @@ struct HTTPPhotoRepositoryTests {
 
         let folder = try #require(seed.library.photos.first?.folderId)
         #expect(try await repository.photos(in: folder) == seed.library.photos.filter { $0.folderId == folder })
-        await #expect(throws: PhotoRepositoryError.folderNotFound("folder-none")) {
-            try await repository.photos(in: "folder-none")
-        }
 
         // 여러 목록을 읽어도 받기는 한 번이다. 목록마다 두 개씩 나눠 받았다.
         let requests = FakeServer.requests(host)
@@ -204,6 +40,12 @@ struct HTTPPhotoRepositoryTests {
             "/similar-groups", "/tags", "/photos", "/photos/trash", "/folders",
         ])
         #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer test" })
+
+        // 받아 둔 목록에 없는 폴더는 다른 기기에서 막 만들었을 수 있어 한 번 더 받아 본 뒤에 없다고 한다.
+        await #expect(throws: PhotoRepositoryError.folderNotFound("folder-none")) {
+            try await repository.photos(in: "folder-none")
+        }
+        #expect(FakeServer.requests(host).filter { $0.path == "/folders" }.count == 2 * ((seed.library.folders.count + 1) / 2))
     }
 
     @Test func trashKeepsPurgeState() async throws {
@@ -287,6 +129,36 @@ struct HTTPPhotoRepositoryTests {
         #expect(try await second.photos == before.photos)
         #expect(await gate.calls == HTTPLibrarySync.maxAttempts)
         #expect(firstPages() == 1 + HTTPLibrarySync.maxAttempts)
+    }
+
+    /// 한 화면이 여러 목록을 읽는 동안에는 받아 둔 것이 만료돼도 같은 시점의 값을 준다. 따로 읽으면 매번 새로 받는다.
+    /// 만료 직전에 읽기 시작한 화면이 사진은 옛 값, 태그는 새 값으로 섞어 그리던 것을 막는다.
+    @Test func oneScreenReadGetsOneSnapshot() async throws {
+        let seed = try SeedServer()
+        let host = FakeServer.start { seed.reply($0, revision: "r1") }
+        let repository = makeRepository(host: host, maxAge: .zero)
+        let fullFetches = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
+
+        _ = try await SnapshotRead.together {
+            async let photos = repository.allPhotos()
+            async let folders = repository.folders()
+            let tags = try await repository.tags()
+            return try await (photos, folders, tags)
+        }
+        #expect(fullFetches() == 1)
+
+        // 스냅샷 안에서는 모르는 폴더를 만나도 다시 받지 않는다. 받으면 같은 화면의 목록끼리 시점이 섞인다.
+        await #expect(throws: PhotoRepositoryError.folderNotFound("folder-later")) {
+            try await SnapshotRead.together {
+                _ = try await repository.folders()
+                return try await repository.photos(in: "folder-later")
+            }
+        }
+        #expect(fullFetches() == 2)
+
+        _ = try await repository.allPhotos()
+        _ = try await repository.tags()
+        #expect(fullFetches() == 4)
     }
 
     /// 서버가 같은 `next_cursor`를 다시 주면 그 자리에서 멈춘다. 계속 받으면 끝나지 않는다.
@@ -544,11 +416,4 @@ struct HTTPPhotoFileTests {
         #expect(url.deletingLastPathComponent().path() == "/cache/thumb_sm/")
         #expect(!url.lastPathComponent.contains("escape"))
     }
-}
-
-private final class HitCount: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    var value: Int { lock.withLock { count } }
-    func add() { lock.withLock { count += 1 } }
 }
