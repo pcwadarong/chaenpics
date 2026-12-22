@@ -5,6 +5,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const SCRIPT = join(import.meta.dirname, "../../scripts/backup.sh");
+const STORAGE = join(import.meta.dirname, "../src/storage.ts");
+
+/** 받는 순서대로의 rclone 호출. 키가 내용 해시인 원본과 영상만 --immutable이고, 썸네일은 덮어쓴다. */
+const copies = (dest: string, extra: string[] = []) => [
+  ["rclone copy --immutable", ...extra, `r2:test-bucket/originals ${dest}/originals`].join(" "),
+  ["rclone copy --immutable", ...extra, `r2:test-bucket/live ${dest}/live`].join(" "),
+  ["rclone copy", ...extra, `r2:test-bucket/thumbs ${dest}/thumbs`].join(" "),
+];
 
 /**
  * 가짜 rclone과 curl. 받은 인자를 한 줄씩 남기고 `FAKE_<이름>_EXIT`로 끝난다.
@@ -54,14 +62,14 @@ describe("백업 스크립트", () => {
     const { status, calls } = backup();
 
     expect(status).toBe(0);
-    expect(calls).toEqual([`rclone copy --immutable r2:test-bucket ${dest}`, RECORD]);
+    expect(calls).toEqual([...copies(dest), RECORD]);
   });
 
   it("복사가 실패하면, 서버에 기록하지 않고 실패로 끝나야 한다", () => {
     const { status, calls, stderr } = backup([], { FAKE_RCLONE_EXIT: "3" });
 
     expect(status).toBe(1);
-    expect(calls).toEqual([`rclone copy --immutable r2:test-bucket ${dest}`]);
+    expect(calls).toEqual([copies(dest)[0]]);
     expect(stderr).toContain("서버에 기록하지 않았어요");
   });
 
@@ -69,7 +77,7 @@ describe("백업 스크립트", () => {
     const { status, calls, stderr } = backup([], { FAKE_CURL_EXIT: "22" });
 
     expect(status).toBe(1);
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(4);
     expect(stderr).toContain("서버에 기록하지 못했어요");
   });
 
@@ -77,7 +85,7 @@ describe("백업 스크립트", () => {
     const { status, calls } = backup(["--dry-run"], { CHAENPICS_API_URL: "" });
 
     expect(status).toBe(0);
-    expect(calls).toEqual([`rclone copy --immutable --dry-run r2:test-bucket ${dest}`]);
+    expect(calls).toEqual(copies(dest, ["--dry-run"]));
   });
 
   it("복사해 둘 폴더가 없으면(디스크가 빠짐), 복사도 기록도 하지 않아야 한다", () => {
@@ -101,6 +109,23 @@ describe("백업 스크립트", () => {
       .join("\n");
     const subcommands = [...code.matchAll(/\brclone\s+([a-z]+)/g)].map((match) => match[1]);
 
-    expect(subcommands).toEqual(["copy", "copy"]);
+    expect(subcommands).toEqual(["copy"]);
+  });
+
+  it("썸네일은 --immutable 없이 받아야 한다. 키가 원본의 해시라 같은 원본을 다시 올리면 내용이 바뀐다", () => {
+    const thumbs = backup().calls.filter((call) => call.includes("/thumbs"));
+
+    expect(thumbs).toEqual([`rclone copy r2:test-bucket/thumbs ${dest}/thumbs`]);
+    expect(thumbs[0]).not.toContain("--immutable");
+  });
+
+  it("스크립트가 받는 폴더는 storage.ts가 키를 만드는 맨 위 폴더와 같아야 한다", () => {
+    // 키는 `originals/${sha256}.jpg`처럼 내용 해시로 만든다. 그 템플릿의 맨 위 폴더만 모은다.
+    const script = readFileSync(SCRIPT, "utf8");
+    const list = (name: string) => /\(([^)]*)\)/.exec(script.match(new RegExp(`^${name}=\\(.*\\)$`, "m"))![0])![1]!.split(" ");
+    const storagePrefixes = new Set([...readFileSync(STORAGE, "utf8").matchAll(/`([a-z_]+)\/[^`]*\$\{sha256\}/g)].map((match) => match[1]));
+
+    expect([...list("content_hash_prefixes"), ...list("replaceable_prefixes")].sort()).toEqual([...storagePrefixes].sort());
+    expect(list("replaceable_prefixes")).toEqual(["thumbs"]);
   });
 });

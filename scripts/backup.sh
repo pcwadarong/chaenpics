@@ -3,8 +3,10 @@
 # 서버는 마지막 기록 뒤 30일이 지나면 백업 알림을 보낸다(api/src/jobs/notify.ts).
 #
 # R2에서는 읽기만 한다. rclone copy는 디스크에 없거나 달라진 파일만 받아 오고, R2와 디스크 어느 쪽의 파일도 없애지 않는다.
-# --immutable은 디스크에 이미 있는 파일을 고쳐 쓰지 않고, R2의 같은 이름 파일과 내용이 다르면 오류로 멈추게 한다.
-# R2의 키는 내용 해시라 같은 이름이면 내용도 같아야 한다. 다르면 디스크의 좋은 백업본을 지키고 사람이 본다.
+# 키가 그 파일의 내용 해시인 곳(원본, 라이브 포토 영상)은 --immutable로 받는다. 디스크에 이미 있는 파일을 고쳐 쓰지 않고,
+# R2의 같은 이름 파일과 내용이 다르면 오류로 멈춘다. 같은 이름이면 내용도 같아야 하니, 다르면 디스크의 좋은 백업본을 지키고 사람이 본다.
+# 썸네일은 키가 썸네일이 아니라 원본의 해시다. 휴지통을 비운 뒤 같은 원본을 다시 올리면 바이트가 다른 썸네일이 같은 키에 들어가서,
+# --immutable을 붙이면 그 뒤 백업이 매번 실패한다. 썸네일은 원본에서 다시 만들 수 있어 덮어써도 된다.
 # sync를 쓰지 않는 건 R2에서 없어진 파일을 디스크에서도 없애기 때문이다. 코드 실수로 R2에서 사라진 사진이 백업에서도 사라진다.
 #
 # 쓰는 법은 api/README.md의 "백업"에 있다. 실제 버킷 이름, 경로, 주소는 레포에 적지 않고 환경 변수로 받는다.
@@ -46,14 +48,39 @@ if ! command -v rclone >/dev/null; then
   exit 1
 fi
 
+# 버킷의 맨 위 폴더. api/src/storage.ts가 키를 만드는 곳과 같아야 한다. 새 폴더가 생기면 여기에 더한다(test/backupScript.test.ts가 확인한다).
+content_hash_prefixes=(originals live)
+replaceable_prefixes=(thumbs)
+
+dry_run_flag=()
+[[ "$dry_run" == true ]] && dry_run_flag=(--dry-run)
+
+copy_prefix() {
+  local prefix="$1"
+  shift
+  rclone copy "$@" ${dry_run_flag[@]+"${dry_run_flag[@]}"} \
+    "${CHAENPICS_BACKUP_SOURCE%/}/$prefix" "${CHAENPICS_BACKUP_DEST%/}/$prefix"
+}
+
+copied=true
+for prefix in "${content_hash_prefixes[@]}"; do
+  copy_prefix "$prefix" --immutable || { copied=false; break; }
+done
+if [[ "$copied" == true ]]; then
+  for prefix in "${replaceable_prefixes[@]}"; do
+    copy_prefix "$prefix" || { copied=false; break; }
+  done
+fi
+
 if [[ "$dry_run" == true ]]; then
-  rclone copy --immutable --dry-run "$CHAENPICS_BACKUP_SOURCE" "$CHAENPICS_BACKUP_DEST"
+  [[ "$copied" == true ]] || exit 1
   echo "dry-run이라 복사도 기록도 하지 않았어요."
   exit 0
 fi
 
-if ! rclone copy --immutable "$CHAENPICS_BACKUP_SOURCE" "$CHAENPICS_BACKUP_DEST"; then
+if [[ "$copied" != true ]]; then
   echo "복사가 끝나지 않아서 서버에 기록하지 않았어요. 다시 실행하면 받지 못한 파일부터 이어서 받아요." >&2
+  echo "\"immutable file modified\"가 보이면 디스크에 있는 원본과 R2의 같은 이름 파일이 달라요. 디스크의 파일을 지우지 말고 먼저 어느 쪽이 맞는지 봐 주세요." >&2
   exit 1
 fi
 
