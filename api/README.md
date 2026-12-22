@@ -11,6 +11,8 @@ npm run dev        # http://localhost:8787
 npm test
 ```
 
+PR과 `main` push에서는 `.github/workflows/api.yml`이 같은 `npm ci`, `npm run typecheck`, `npm test`를 ubuntu에서 돌린다. 시드 이미지 시험은 swift가 필요해 macOS에서만 돌고 CI에서는 건너뛴다.
+
 받은 편지함은 시드가 아니라 마이그레이션이 만든다. 실제 DB에도 처음부터 있어야 해서다. 그래서 로컬에서 받은 편지함의 `updated_at`은 목데이터가 아니라 마이그레이션한 시각이다.
 
 처음 상태로 돌리려면 `.wrangler/`를 지우고 `db:setup`을 다시 실행한다.
