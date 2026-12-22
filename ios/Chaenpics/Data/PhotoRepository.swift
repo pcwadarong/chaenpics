@@ -107,7 +107,7 @@ protocol PhotoRepository: OriginalFiles {
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange
     /// `editPhotos`, `trashPhotos`, `restorePhotos`, `setLiveVideo`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `mergePerson`으로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
-    /// `changedLater`를 던진다. `changedLater`, `photoPurging`, 장 수의 순서로 확인한다.
+    /// `changedLater`를 던진다. `changedLater`, `photoPurging`, `liveVideoErased`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     /// 내보내기 직전의 사진. 그 사이에 휴지통에 들어갔거나 지워진 사진은 빠지고, 순서는 약속하지 않는다.
     /// 원본 파일은 `copyOriginal(of:to:)`로 받고, 여기서 받은 해시와 맞춰 본다.

@@ -731,15 +731,18 @@ actor MockPhotoRepository: PhotoRepository {
         let tagIds = Set(library.tags.map(\.id))
             .union([change.person?.result.merged?.id].compactMap(\.self))
             .union(change.deletedTags.map(\.id))
+        let erased = change.before.filter { $0.value.photo.liveVideo?.key != nil && erasedVideoIds.contains($0.key) }.keys.sorted()
         let changedLater = change.after.keys.filter { photoId in
-            current[photoId] != change.after[photoId]
+            var now = current[photoId]
+            // 영상을 지우면 끈 시각이 보이지 않지만, 서버는 이걸 나중에 바뀐 것으로 세지 않고 영상이 지워졌다고 답한다.
+            if erased.contains(photoId) { now?.photo.liveVideo = change.after[photoId]?.photo.liveVideo }
+            return now != change.after[photoId]
                 || change.before[photoId]?.tags.contains { $0.value && !tagIds.contains($0.key) } == true
         }.sorted()
-        // 영상을 지운 사진은 끈 시각도 보이지 않아 나중에 바뀐 것처럼 보이지만, 서버는 영상이 지워졌다고 먼저 답한다.
-        let erased = change.before.filter { $0.value.photo.liveVideo?.key != nil && erasedVideoIds.contains($0.key) }.keys.sorted()
-        if !erased.isEmpty { throw PhotoRepositoryError.liveVideoErased(erased) }
+        // 서버와 같은 순서로 확인한다.
         if !changedLater.isEmpty { throw PhotoRepositoryError.changedLater(changedLater) }
         try checkNotPurging(change.after.keys)
+        if !erased.isEmpty { throw PhotoRepositoryError.liveVideoErased(erased) }
         try Self.confirm(confirmedCount, targetCount: change.after.count)
         if let person = change.person { try checkUndo(of: person.result) }
         // 없앤 뒤에 같은 이름으로 새 태그를 만들었으면, 되살리면 같은 이름이 둘이 된다.
