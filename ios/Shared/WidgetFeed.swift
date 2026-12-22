@@ -41,6 +41,9 @@ struct WidgetFeed: Hashable, Sendable, Codable {
     let onThisDay: [WidgetPhoto]
     /// 하루 동안 1시간마다 넘겨 보여줄 사진. `onThisDay`의 사진은 들어 있지 않다.
     let picks: [WidgetPhoto]
+    /// 위젯 편집의 목록에 쓸 이름. 하위 폴더는 상위 폴더 이름을 붙인다. "2026.10 제주 / 1일차"
+    /// 없으면 `title`을 쓴다. 이 칸이 없던 목록도 그대로 읽힌다.
+    var choiceTitle: String? = nil
 }
 
 /// 앱이 공유 폴더에 쓰는 위젯 목록 전체. 썸네일을 다 쓴 뒤에 한 파일로 바꿔 넣어서, 위젯이 반쯤 쓴 목록을 읽지 않는다.

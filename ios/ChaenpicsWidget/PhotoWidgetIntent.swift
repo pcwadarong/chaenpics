@@ -18,7 +18,8 @@ struct PhotoWidgetIntent: WidgetConfigurationIntent {
     var onThisDayFirst: Bool
 
     var selection: WidgetSelection {
-        WidgetSelection(source: source.flatMap(WidgetSource.init(key:)) ?? .favorites, onThisDayFirst: onThisDayFirst)
+        // 고르지 않았으면 즐겨찾기다. 모르는 글이면 고른 곳을 알 수 없어 빈 상태를 보인다.
+        WidgetSelection(source: source.map(WidgetSource.init(key:)) ?? .favorites, onThisDayFirst: onThisDayFirst)
     }
 }
 
@@ -28,7 +29,7 @@ struct SourceOptions: DynamicOptionsProvider {
     func results() async throws -> IntentItemCollection<String> {
         let feeds = (try? WidgetStore.shared()?.readFeeds())?.feeds ?? []
         func items(_ matches: (WidgetSource) -> Bool) -> [IntentItem<String>] {
-            feeds.filter { matches($0.source) }.map { IntentItem($0.source.key, title: "\($0.title)") }
+            feeds.filter { matches($0.source) }.map { IntentItem($0.source.key, title: "\($0.choiceTitle ?? $0.title)") }
         }
         return IntentItemCollection(sections: [
             IntentItemSection(items: [IntentItem(WidgetSource.favorites.key, title: "즐겨찾기")]),

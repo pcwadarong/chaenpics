@@ -17,7 +17,8 @@ extension WidgetSource {
 
 /// "위젯 편집"에서 고른 값.
 struct WidgetSelection: Hashable, Sendable {
-    var source = WidgetSource.favorites
+    /// 저장된 값을 알아보지 못하면 nil이다.
+    var source: WidgetSource? = .favorites
     var onThisDayFirst = true
 }
 
@@ -25,6 +26,8 @@ struct WidgetSelection: Hashable, Sendable {
 enum WidgetSlot: Hashable, Sendable {
     case photo(WidgetShownPhoto)
     case empty(WidgetEmpty)
+    /// 시스템이 내용을 받기 전에 잠깐 그리는 모양. 빈 상태 문구 대신 사진 칸만 보인다.
+    case placeholder
 }
 
 enum WidgetEmpty: Hashable, Sendable {
@@ -84,9 +87,13 @@ enum WidgetSchedule {
     /// 한 번에 넘기는 칸 수. 하루치다.
     static let slotsPerTimeline = 24
 
+    /// 하루치 차례가 시작하는 시각(기기 시간대). "n년 전 오늘 먼저"를 켜면 이때부터 그 사진이 나온다.
+    /// 자정부터 세면 앞의 몇 장이 자는 동안 지나간다.
+    static let firstHour = 7
+
     /// `start`부터 1시간마다의 칸. 첫 칸은 `start`이고 다음 칸부터 정시에 바뀐다.
-    /// 몇 번째 사진인지는 목록을 만든 시각부터 센다. 위젯을 다시 그려도 같은 시각에는 같은 사진이 나온다.
-    /// `hasThumbnail`이 false인 사진은 건너뛴다.
+    /// 몇 번째 사진인지는 목록을 만든 날(`feeds.day`)의 자정부터 센다. 앱을 열고 닫아 그날 목록을 다시 써도
+    /// 하루치 순서가 같아서, 같은 시각에는 같은 사진이 나온다. `hasThumbnail`이 false인 사진은 건너뛴다.
     static func slots(
         feeds: WidgetFeeds?,
         selection: WidgetSelection,
@@ -96,11 +103,11 @@ enum WidgetSchedule {
         hasThumbnail: (WidgetPhoto) -> Bool = { _ in true }
     ) -> [(date: Date, slot: WidgetSlot)] {
         guard let feeds else { return [(start, .empty(.notReady))] }
-        let source = selection.source
         // 숨긴 인물의 태그와 지운 폴더는 목록이 없다.
-        guard let feed = feeds.feed(for: source) else { return [(start, .empty(.noPhotos))] }
+        guard let source = selection.source, let feed = feeds.feed(for: source),
+              let anchor = midnight(of: feeds.day, in: timeZone)
+        else { return [(start, .empty(.noPhotos))] }
 
-        let anchor = hourStart(feeds.generatedAt)
         let first = max(0, Int((start.timeIntervalSince(anchor) / interval).rounded(.down)))
         return (0..<count).map { offset in
             let index = first + offset
@@ -108,7 +115,7 @@ enum WidgetSchedule {
             let today = day(of: date, in: timeZone)
             let photos = order(feed, onThisDayFirst: selection.onThisDayFirst && feeds.day == today).filter(hasThumbnail)
             guard !photos.isEmpty else { return (date, .empty(.noPhotos)) }
-            let photo = photos[index % photos.count]
+            let photo = photos[(index - firstHour).positiveModulo(photos.count)]
             return (date, .photo(WidgetShownPhoto(
                 photo: photo, source: source, sourceTitle: feed.title, yearsAgo: yearsAgo(photo.day, today: today)
             )))
@@ -137,7 +144,16 @@ enum WidgetSchedule {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    private static func hourStart(_ date: Date) -> Date {
-        Date(timeIntervalSinceReferenceDate: (date.timeIntervalSinceReferenceDate / interval).rounded(.down) * interval)
+    /// "2026-12-22"의 `timeZone` 기준 0시. 글을 읽지 못하면 nil이다.
+    static func midnight(of day: String, in timeZone: TimeZone) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
+}
+
+private extension Int {
+    func positiveModulo(_ divisor: Int) -> Int { (self % divisor + divisor) % divisor }
 }

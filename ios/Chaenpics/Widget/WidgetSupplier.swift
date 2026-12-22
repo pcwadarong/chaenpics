@@ -66,7 +66,8 @@ struct WidgetSupplier: Sendable {
                     source: draft.source,
                     title: draft.title,
                     onThisDay: draft.onThisDay.compactMap { prepared[$0.id] },
-                    picks: draft.picks.compactMap { prepared[$0.id] }
+                    picks: draft.picks.compactMap { prepared[$0.id] },
+                    choiceTitle: draft.choiceTitle
                 )
             }
         )

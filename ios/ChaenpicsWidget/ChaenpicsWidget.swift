@@ -31,7 +31,7 @@ struct PhotoEntry: TimelineEntry {
 
 struct PhotoProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> PhotoEntry {
-        PhotoEntry(date: .now, slot: .empty(.noPhotos), imageURL: nil)
+        PhotoEntry(date: .now, slot: .placeholder, imageURL: nil)
     }
 
     func snapshot(for configuration: PhotoWidgetIntent, in context: Context) async -> PhotoEntry {
@@ -84,6 +84,8 @@ struct PhotoWidgetView: View {
     @ViewBuilder
     private var content: some View {
         switch entry.slot {
+        case .placeholder:
+            ThumbnailImage(url: nil)
         case .empty(let empty):
             Text(empty.message)
                 .font(Theme.Fonts.caption)
