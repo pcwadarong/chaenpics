@@ -219,7 +219,15 @@ final class ImportModel {
         let possible = FilmScanBatch.possibleIds(stills.map { ($0.id, $0.takenAt!) })
         let unread = stills.filter { possible.contains($0.id) && filmScanItems[$0.id] == nil }
         if !unread.isEmpty {
-            guard let read = try? await library.filmScanItems(of: unread), !Task.isCancelled else { return }
+            let read: [FilmScanBatch.Item]
+            do {
+                read = try await library.filmScanItems(of: unread)
+            } catch {
+                // 옛 묶음을 남기면 이미 큐에 넣은 사진이 든 카드가 보이고, 카드와 시트의 장 수가 달라진다.
+                if !Task.isCancelled { filmScans = [] }
+                return
+            }
+            guard !Task.isCancelled else { return }
             for item in read { filmScanItems[item.id] = item }
         }
         filmScans = FilmScanBatch.detected(in: stills.compactMap { possible.contains($0.id) ? filmScanItems[$0.id] : nil })

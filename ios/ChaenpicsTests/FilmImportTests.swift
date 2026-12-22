@@ -81,6 +81,22 @@ struct FilmImportTests {
         #expect(model.filmScans.map(\.itemIds) == [(1...10).map { "scan-\($0)" }])
     }
 
+    @Test("가져온 뒤 새로 들어온 사진의 파일을 읽지 못하면, 이미 큐에 넣은 사진의 묶음을 남기지 않아야 한다")
+    func readFailureClearsOldBatch() async throws {
+        let library = MockPhotoLibrary(roll08())
+        let (model, _) = model(library, server: FakeUploadServer())
+        await model.load()
+        let form = await model.filmImportForm(for: try #require(model.filmScans.first))
+
+        // 롤 08을 큐에 넣는 사이 롤 09가 들어왔고, 그 파일은 읽지 못한다.
+        for frame in 1...10 { await library.append(libraryItem("roll9-\(frame)", name: "roll09_\(frame).jpg", secondsAfter: 600 + frame)) }
+        await library.failFilmScanReads(true)
+        await model.importFilm(try #require(form.plan))
+
+        #expect(model.newPhotos?.fresh.map(\.id).sorted() == (1...10).map { "roll9-\($0)" }.sorted())
+        #expect(model.filmScans.isEmpty, "큐에 넣은 롤 08의 묶음이 카드에 남으면 안 된다")
+    }
+
     @Test("들어온 시각으로 먼저 거른 사진만 읽어도, 파일을 다 읽은 것과 같은 묶음이어야 한다")
     func prefilterKeepsEveryBatch() {
         // 8장 묶음, 10분 간격으로 흩어진 7장, 50분 뒤에 5장. 두 번째와 세 번째는 묶일 수 없다.

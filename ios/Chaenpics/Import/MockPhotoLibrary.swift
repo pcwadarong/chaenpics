@@ -23,6 +23,7 @@ actor MockPhotoLibrary: PhotoLibrarySource {
     private var cautions: [LibraryAsset.ID: LibraryCaution] = [:]
     /// iOS의 지우기 확인창에서 사용자가 누를 답.
     private var eraseAnswer = EraseAnswer.allow
+    private var failsFilmScanReads = false
 
     enum EraseAnswer: Sendable {
         case allow
@@ -56,6 +57,12 @@ actor MockPhotoLibrary: PhotoLibrarySource {
     }
 
     func answerErase(_ answer: EraseAnswer) { eraseAnswer = answer }
+
+    /// 사진 앱에 새로 들어온 사진. 에어드롭으로 받은 것을 흉내 낸다.
+    func append(_ item: Item) { items.append(item) }
+
+    /// 켜면 필름 스캔 정보 읽기(`filmScanItems`)가 원본을 읽지 못한 것처럼 던진다.
+    func failFilmScanReads(_ isFailing: Bool) { failsFilmScanReads = isFailing }
 
     func mark(_ id: LibraryAsset.ID, as caution: LibraryCaution?) { cautions[id] = caution }
 
@@ -105,6 +112,7 @@ actor MockPhotoLibrary: PhotoLibrarySource {
 
     func filmScanItems(of assets: [LibraryAsset]) throws -> [FilmScanBatch.Item] {
         guard state.canRead else { throw LibraryReadError.noAccess }
+        if failsFilmScanReads { throw LibraryReadError.missingOriginal(assets.first?.id ?? "") }
         return assets.compactMap { asset in
             guard let item = items.first(where: { $0.asset.id == asset.id }),
                   let original = item.files.first(where: { $0.resource.role == .original })
