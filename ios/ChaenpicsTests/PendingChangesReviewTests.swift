@@ -615,6 +615,28 @@ struct PendingChangesFormTests {
         #expect(!model.reconnectFailed && model.reloads == 1)
         #expect(!model.state.isShowingSaved)
     }
+
+    /// 앱으로 돌아올 때처럼 다른 읽기가 서버에 닿으면 알림과 함께 "다시 연결"이 사라진다.
+    /// 그때도 떠 있는 화면이 다시 읽어야, 닿지 못하는 동안 비워 둔 썸네일 칸이 채워진다.
+    @Test func anotherReadReachingServerReloadsScreensOnce() async throws {
+        let server = try WriteServer()
+        let power = ServerSwitch()
+        let repository = makeRepository(host: FakeServer.start(power.wrap(server.handle)), maxAge: .zero)
+        _ = try await repository.allPhotos()
+        power.isDown = true
+        _ = try await repository.allPhotos()
+        let model = ServerStatusModel(connection: repository)
+        await model.refresh()
+        #expect(model.state.isShowingSaved && model.reloads == 0)
+
+        power.isDown = false
+        _ = try await repository.allPhotos()
+        await model.refresh()
+        #expect(!model.state.isShowingSaved && model.reloads == 1)
+
+        await model.refresh()
+        #expect(model.reloads == 1)
+    }
 }
 
 private func pendingFiles(_ host: String) -> [String] {

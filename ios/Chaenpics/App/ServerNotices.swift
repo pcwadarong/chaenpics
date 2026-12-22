@@ -51,7 +51,12 @@ final class ServerStatusModel {
     }
 
     func refresh() async {
-        state = await connection.state()
+        let next = await connection.state()
+        // 앱으로 돌아올 때 같은 다른 읽기가 서버에 닿으면 "다시 연결" 없이 알림이 사라진다.
+        // 이때도 화면을 다시 읽게 해야 닿지 못하는 동안 비워 둔 썸네일 칸이 채워진다. 다시 연결은 스스로 늘린다.
+        let recovered = state.isShowingSaved && !next.isShowingSaved && !isReconnecting
+        state = next
+        if recovered { reloads += 1 }
     }
 
     /// 화면이 떠 있는 동안 상태가 바뀔 때마다 다시 묻는다.
