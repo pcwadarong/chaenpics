@@ -331,45 +331,6 @@ private struct OptionCard: View {
     }
 }
 
-private struct OptionRow<Value: View>: View {
-    let title: String
-    @ViewBuilder let value: Value
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(title).font(Theme.Fonts.body)
-            Spacer(minLength: 0)
-            value
-        }
-        .foregroundStyle(Theme.Colors.ink)
-        .padding(.horizontal, 14)
-        .frame(minHeight: Theme.Spacing.minTouchTarget)
-        .contentShape(.rect)
-    }
-}
-
-private struct OnOffRow: View {
-    let title: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Button { isOn.toggle() } label: {
-            OptionRow(title: title) {
-                Text(isOn ? "ON" : "OFF")
-                    .centeredMetaFont()
-                    .foregroundStyle(isOn ? Theme.Colors.white : Theme.Colors.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .outlined(fill: isOn ? Theme.Colors.ink : Theme.Colors.white)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue(isOn ? "켜짐" : "꺼짐")
-        .accessibilityAddTraits(.isToggle)
-    }
-}
-
 extension EnvironmentValues {
     /// 사진을 내보내는 시트를 연다. 시트는 `exportsPhotos(from:)`를 단 바깥 화면이 띄워서, 부르는 화면은 상태를 들지 않는다.
     @Entry var exportPhotos: @MainActor ([Photo]) -> Void = { _ in }

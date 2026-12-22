@@ -156,6 +156,11 @@ actor FakeUploadServer: UploadServer {
         objects["live_video/\(video.sha256)"] = video
     }
 
+    /// 서버에서 사진을 완전히 지운 것처럼 줄과 영상을 뺀다.
+    func forgetPhoto(sha256: String) {
+        if let video = photos.removeValue(forKey: sha256)?.body.liveVideo { objects["live_video/\(video.sha256)"] = nil }
+    }
+
     /// 영상 없이 기록된 사진이 있는 서버.
     func storeStillOnly(sha256: String) {
         photos[sha256] = Stored(id: "still-\(sha256.prefix(6))", folderId: "folder-inbox", md5: "", body: placeholder(sha256))
@@ -234,6 +239,27 @@ struct UploadQueueTests {
         }
         #expect(await queue.summary.recorded == 3)
         #expect(leftovers.isEmpty, "올린 뒤 꺼낸 사본은 지운다")
+    }
+
+    @Test("1MB가 넘는 원본도 R2에 간 바이트의 SHA-256이 사진 앱 원본의 SHA-256, 기록한 sha256, 저장 키와 모두 같아야 한다")
+    func uploadedOriginalHashMatchesLibrary() async throws {
+        // `FileDigest`는 1MB씩 나눠 해시한다. 나눈 경계를 지나도록 JPEG 뒤에 바이트를 붙인다. 디코더는 끝 표시 뒤를 읽지 않는다.
+        let padding = Data((0..<(FileDigest.chunkSize + 300_000)).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
+        let data = jpeg(1) + padding
+        let library = MockPhotoLibrary([photo("a1", data)]), server = FakeUploadServer()
+        let queue = try await queue(library, server)
+        try await queue.add([asset("a1")])
+
+        try await queue.run(known: KnownOriginals())
+
+        // 앱의 해시 코드를 거치지 않고, 사진 앱이 준 바이트 전체를 한 번에 해시한다.
+        let expected = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let recorded = try #require(recorded(await stateById(queue)["a1"]))
+        #expect(recorded.sha256 == expected)
+        let stored = try #require(await server.objects["original/\(expected)"], "원본이 내용 해시의 키로 올라가야 한다")
+        #expect(SHA256.hash(data: stored).map { String(format: "%02x", $0) }.joined() == expected)
+        #expect(stored.count == data.count)
+        #expect(await server.photos[expected]?.body.bytes == data.count)
     }
 
     @Test("서버에 같은 해시가 있으면 파일은 올리지 않되 POST /photos까지 가야 올림 확인이고, 건너뛴 중복으로 세야 한다")

@@ -1,0 +1,350 @@
+import Foundation
+
+/// 가져오기 화면과 폴더 홈의 "새 사진" 알림이 함께 쓴다. 사진 앱에서 고른 사진을 업로드 큐에 넣고, 큐의 상태를 읽어 보여 준다.
+///
+/// 큐는 `UploadCenter.shared.queue` 하나뿐이다. 여기서 새로 만들면 같은 `queue.json`을 둘이 덮어쓴다.
+/// 가져오기는 사용자가 누를 때만 한다(#15 소유자 결정). 앱을 열 때는 새 사진 수만 센다.
+@MainActor
+@Observable
+final class ImportModel {
+    /// 무엇을 가져올지 고르는 방법.
+    enum Source: Hashable, CaseIterable {
+        case new, period, picked
+
+        var title: String {
+            switch self {
+            case .new: "새 사진"
+            case .period: "기간"
+            case .picked: "직접 고르기"
+            }
+        }
+    }
+
+    /// 고른 범위의 사진. `fresh`만 큐에 넣는다.
+    struct Candidates: Equatable {
+        let total: Int
+        /// 서버에도 큐에도 없는 사진. 찍은 순서.
+        let fresh: [LibraryAsset]
+    }
+
+    /// 서버가 가진 사진. 새 사진을 셀 때와 큐를 돌릴 때 쓰는 범위가 다르다.
+    struct ServerPhotos: Sendable {
+        /// 큐가 꺼내지 않고 건너뛸 사진(휴지통은 빼고). 휴지통의 사진과 같은 사진은 다시 올려 `recorded(inTrash)`로 남겨야
+        /// 30일 뒤 서버에서 지워질 사진을 백업된 것으로 보지 않는다.
+        var known = KnownOriginals()
+        /// 휴지통에 있는 사진의 사진 앱 id. 일부러 버린 사진이라 새 사진으로 세지 않는다.
+        var trashedAssetIds: Set<LibraryAsset.ID> = []
+    }
+
+    /// 확인 시트에 보일 것. 확인하면 센 그 사진을 그대로 넣는다. 그사이 사진 앱이 바뀌어도 더 넣지 않는다.
+    struct Confirmation: Identifiable {
+        let id = UUID()
+        let assets: [LibraryAsset]
+        var estimatedBytes: Int { assets.reduce(0) { $0 + $1.estimatedBytes } }
+    }
+
+    let library: any PhotoLibrarySource
+    let queue: UploadQueue
+    /// 서버 목록. 받지 못하면 nil이다.
+    private let server: @MainActor () async -> ServerPhotos?
+    /// 큐를 돌린다(`UploadCenter.resume`).
+    private let resume: @MainActor (KnownOriginals) -> Void
+
+    private(set) var access: LibraryAccess?
+    private(set) var items: [UploadItem] = []
+    /// 큐 저장 파일을 읽지 못했다. 어디까지 올렸는지 모르니 넣기를 막는다(`UploadQueue.QueueError.storeDamaged`).
+    private(set) var isStoreDamaged = false
+    /// 사진 앱 전체에서 아직 가져오지 않은 사진. 세기 전이거나 사진 앱을 읽을 수 없으면 nil이다.
+    private(set) var newPhotos: Candidates?
+    private(set) var periodPhotos: Candidates?
+    private(set) var pickedPhotos: Candidates?
+    /// 방금 한 일의 결과. 화면 아래에 한 줄로 보인다.
+    private(set) var notice: String?
+    private(set) var isAdding = false
+    /// 서버 목록을 받지 못해 새 사진을 셀 수 없다. 이미 올린 사진까지 새 사진으로 세게 되니 수를 보이지 않는다.
+    private(set) var isServerUnknown = false
+    /// 방금 넣은 사진. 알림이 떠 있는 동안 되돌릴 수 있다.
+    private(set) var lastAdded: [UploadItem.ID] = []
+    /// 마지막으로 센 기간과 고른 사진. 넣거나 되돌린 뒤 그 수를 다시 센다.
+    private var periodRange: DateInterval?
+    private var pickedRange: [LibraryAsset.ID]?
+    /// 세기 종류마다 마지막으로 시작한 요청의 번호. 늦게 온 옛 답이나 취소된 세기가 결과를 덮지 않게 한다.
+    private var latestCount: [CountKind: Int] = [:]
+    private enum CountKind { case new, period, picked }
+    /// 지난 묶음이 다 끝났다. 다음에 올릴 차례가 생기면(새로 넣기, 다시 시도) 새 묶음으로 센다.
+    private var isBatchFinished = false
+    /// 이번에 올리기 시작한 사진. 진행률은 이 묶음 안에서 센다. 큐에는 지난 기록이 다 남아 있어 전체로 세면 늘 거의 끝으로 보인다.
+    private(set) var batch: Set<UploadItem.ID> = []
+
+    init(
+        library: any PhotoLibrarySource, queue: UploadQueue,
+        server: @escaping @MainActor () async -> ServerPhotos?, resume: @escaping @MainActor (KnownOriginals) -> Void
+    ) {
+        self.library = library
+        self.queue = queue
+        self.server = server
+        self.resume = resume
+    }
+
+    /// 서버를 쓰는 빌드에만 있다. 목데이터 빌드에는 올릴 곳이 없다.
+    static func live(repository: any PhotoRepository) -> ImportModel? {
+        guard let center = UploadCenter.shared else { return nil }
+        return ImportModel(
+            library: PhotoKitLibrary(), queue: center.queue,
+            server: {
+                guard let photos = try? await repository.allPhotos(), let trashed = try? await repository.trashedPhotos() else { return nil }
+                return ServerPhotos(known: KnownOriginals(photos: photos), trashedAssetIds: Set(trashed.compactMap(\.photo.sourceAssetId)))
+            },
+            resume: { center.resume(known: $0) }
+        )
+    }
+
+    var summary: UploadSummary { UploadSummary(items) }
+
+    /// 이번 묶음에서 끝난 장 수와 전체.
+    var progress: (done: Int, total: Int) {
+        // 묶음에서 치운 사진은 세지 않는다.
+        let inBatch = items.filter { batch.contains($0.id) }
+        return (inBatch.filter { !$0.isPending }.count, inBatch.count)
+    }
+
+    var failedItems: [UploadItem] { items.filter { if case .failed = $0.state { true } else { false } } }
+    var stoppedItems: [UploadItem] { items.filter { if case .notUploadable = $0.state { true } else { false } } }
+
+    var canAdd: Bool { !isStoreDamaged && !isAdding && access?.canRead == true }
+
+    // MARK: 읽기
+
+    /// 화면을 열 때와 앱이 앞으로 올 때. 권한은 묻지 않는다. 이미 허용했을 때만 새 사진을 센다.
+    func load() async {
+        access = await library.access()
+        await refresh()
+        await countNew()
+    }
+
+    /// 큐를 다시 읽는다. 열지 못하면 넣기를 막고 그대로 둔다.
+    func refresh() async {
+        do {
+            try await queue.open()
+            isStoreDamaged = false
+        } catch {
+            isStoreDamaged = true
+            return
+        }
+        apply(await queue.items)
+    }
+
+    /// 화면이 떠 있는 동안 큐를 따라 읽는다. 큐는 백그라운드 세션이 끝낸 결과로도 바뀌어 화면이 직접 알 수 없다.
+    func watch(every interval: Duration = .seconds(1)) async {
+        while !Task.isCancelled {
+            await refresh()
+            try? await Task.sleep(for: interval)
+        }
+    }
+
+    func requestAccess() async {
+        access = await library.requestAccess()
+        await countNew()
+    }
+
+    func countNew() async {
+        guard access?.canRead == true else {
+            latestCount[.new, default: 0] += 1
+            newPhotos = nil
+            return
+        }
+        await count(.new, into: \.newPhotos) { try await self.library.assets(takenIn: Self.allTime) }
+    }
+
+    func countPeriod(_ period: DateInterval) async {
+        if periodRange != period { forgetPeriod() }
+        periodRange = period
+        await count(.period, into: \.periodPhotos) { try await self.library.assets(takenIn: period) }
+    }
+
+    func countPicked(_ ids: [LibraryAsset.ID]) async {
+        if pickedRange != ids { forgetPicked() }
+        pickedRange = ids
+        guard !ids.isEmpty else {
+            latestCount[.picked, default: 0] += 1
+            return
+        }
+        await count(.picked, into: \.pickedPhotos) { try await self.library.assets(ids: ids) }
+    }
+
+    /// 기간을 바꾼 그 자리에서 부른다. 새로 세는 동안 옛 결과로 가져오기를 누르면 고르지 않은 사진이 들어간다.
+    func forgetPeriod() { periodPhotos = nil }
+
+    /// 고른 사진을 바꾼 그 자리에서 부른다. `forgetPeriod`와 같은 까닭이다.
+    func forgetPicked() { pickedPhotos = nil }
+
+    /// 마지막으로 시작한 세기만 결과를 쓴다. 취소된 세기(세는 중에 화면을 나감)는 아무것도 쓰지 않는다.
+    /// 홈 배너가 같은 `newPhotos`를 보고 있어서, 취소를 "새 사진 없음"으로 쓰면 알림이 사라진다.
+    private func count(
+        _ kind: CountKind, into result: ReferenceWritableKeyPath<ImportModel, Candidates?>,
+        _ read: () async throws -> [LibraryAsset]
+    ) async {
+        latestCount[kind, default: 0] += 1
+        let request = latestCount[kind]
+        let counted = await candidates(read)
+        guard latestCount[kind] == request, !Task.isCancelled else { return }
+        isServerUnknown = counted.isServerUnknown
+        self[keyPath: result] = counted.candidates
+    }
+
+    /// 서버에도(휴지통 포함) 큐에도 없는 사진만 남긴다. 서버에 있는지는 사진 앱 id로만 본다. 해시는 꺼내 봐야 알아서 큐가 본다.
+    /// 서버 목록을 받지 못하면 세지 않는다.
+    private func candidates(_ read: () async throws -> [LibraryAsset]) async -> (candidates: Candidates?, isServerUnknown: Bool) {
+        guard let server = await server() else { return (nil, true) }
+        guard let assets = try? await read() else { return (nil, false) }
+        let queued = Set(items.map(\.id))
+        return (Candidates(total: assets.count, fresh: assets.filter {
+            !server.known.contains(assetId: $0.id) && !server.trashedAssetIds.contains($0.id) && !queued.contains($0.id)
+        }), false)
+    }
+
+    /// 사진 앱이 아는 모든 때. `PhotoKitLibrary`는 찍은 시각이 없는 사진을 주지 않는다.
+    static let allTime = DateInterval(start: .distantPast, end: .distantFuture)
+
+    /// 고른 두 날을 포함하는 기간. 날은 폰의 달력으로 나눈다. 사진 앱의 찍은 시각은 시차가 없는 시각이라 이 폰의 하루와 견준다.
+    static func period(from first: Date, to last: Date, calendar: Calendar = .current) -> DateInterval {
+        let start = calendar.startOfDay(for: min(first, last))
+        let lastDay = calendar.startOfDay(for: max(first, last))
+        let end = calendar.date(byAdding: .day, value: 1, to: lastDay) ?? lastDay
+        return DateInterval(start: start, end: end)
+    }
+
+    // MARK: 넣기
+
+    /// 확인 시트를 띄울 것. 넣을 사진이 없으면 nil이다.
+    func confirmation(for candidates: Candidates?) -> Confirmation? {
+        guard let fresh = candidates?.fresh, !fresh.isEmpty else { return nil }
+        return Confirmation(assets: fresh)
+    }
+
+    /// 확인한 사진을 그대로 큐에 넣고 돌린다. 다시 세지 않는다. 확인한 수와 넣는 수가 달라지면 안 된다.
+    func importConfirmed(_ confirmation: Confirmation) async {
+        guard canAdd else { return }
+        isAdding = true
+        defer { isAdding = false }
+        await add(confirmation.assets)
+        await countNew()
+        await countPeriodAndPickedAgain()
+    }
+
+    /// 넣은 뒤 화면에 보이던 다른 수도 맞춘다.
+    private func countPeriodAndPickedAgain() async {
+        if let periodRange { await countPeriod(periodRange) }
+        if let pickedRange { await countPicked(pickedRange) }
+    }
+
+    private func add(_ assets: [LibraryAsset]) async {
+        let before = Set(items.map(\.id))
+        do {
+            try await queue.open()
+            let added = try await queue.add(assets)
+            say(added == 0 ? "새로 가져올 사진이 없어요" : "\(added.photoCountText)을 올릴 차례에 넣었어요")
+            lastAdded = assets.map(\.id).filter { !before.contains($0) }
+        } catch {
+            say("올릴 차례에 넣지 못했어요. 폰 저장 공간을 확인해 주세요")
+        }
+        await refresh()
+        resume(await server()?.known ?? KnownOriginals())
+    }
+
+    /// 방금 넣은 사진 중 아직 올리기 시작하지 않은 것을 뺀다. 올리기 시작한 사진은 그대로 올린다.
+    func undoAdd() async {
+        let ids = lastAdded
+        guard !ids.isEmpty else { return }
+        do {
+            let removed = try await queue.cancel(ids)
+            let kept = ids.count - removed
+            say(kept == 0
+                ? "\(removed.photoCountText)을 넣기 전으로 돌렸어요"
+                : "\(removed.photoCountText)을 넣기 전으로 돌렸어요. \(kept.photoCountText)은 이미 올리기 시작해서 그대로 올려요")
+        } catch {
+            say("되돌리지 못했어요")
+        }
+        await refresh()
+        await countNew()
+        await countPeriodAndPickedAgain()
+    }
+
+    /// 알림을 바꾼다. 되돌리기는 넣은 바로 그 알림에서만 한다.
+    private func say(_ message: String?) {
+        notice = message
+        lastAdded = []
+    }
+
+    func dismissNotice() { say(nil) }
+
+    // MARK: 다시 시도
+
+    func retryFailed() async {
+        do {
+            let count = try await queue.retryFailed()
+            say(count == 0 ? nil : "\(count.photoCountText)을 다시 올려요")
+        } catch {
+            say("다시 올리지 못했어요")
+        }
+        await refresh()
+        resume(await server()?.known ?? KnownOriginals())
+    }
+
+    func retryStopped(_ id: UploadItem.ID) async {
+        do {
+            if try await queue.retryStopped(id) { say("다시 올려 볼게요") }
+        } catch {
+            say("다시 올리지 못했어요")
+        }
+        await refresh()
+        resume(await server()?.known ?? KnownOriginals())
+    }
+
+    /// 사진 앱의 사진은 그대로다. 큐에서 빠지니 새 사진으로 다시 센다.
+    func remove(_ id: UploadItem.ID) async {
+        do {
+            if try await queue.remove(id) { say("목록에서 치웠어요. 사진 앱의 사진은 그대로예요") }
+        } catch {
+            say("목록에서 치우지 못했어요")
+        }
+        await refresh()
+        await countNew()
+        await countPeriodAndPickedAgain()
+    }
+
+    // MARK: 묶음
+
+    /// 지난 묶음이 다 끝난 뒤 올릴 차례가 생기면 새 묶음을 연다. 아직 도는 중이면 더한다.
+    /// 다시 시도한 사진은 이미 지난 묶음에 있어서, 들어 있는지로 가리면 끝난 묶음에 붙어 "2장 중 1장"이 된다.
+    private func apply(_ items: [UploadItem]) {
+        self.items = items
+        let pending = Set(items.filter(\.isPending).map(\.id))
+        if isBatchFinished {
+            guard !pending.isEmpty else { return }
+            batch = pending
+        } else {
+            batch.formUnion(pending)
+        }
+        isBatchFinished = !batch.isEmpty && items.allSatisfy { !batch.contains($0.id) || !$0.isPending }
+    }
+}
+
+extension LibraryAsset {
+    /// 확인 시트에 "약"을 붙여 보이는 크기. 사진 앱은 파일 크기를 공개 API로 주지 않고, 파일마다 열어 보면 수천 장에서 느리다.
+    /// 아이폰 기본 설정(HEIC, HEVC)으로 찍은 파일의 대략값이다. 사진은 화소당 0.25바이트(1,200만 화소 약 3MB),
+    /// 라이브 포토는 짧은 영상 약 2MB를 더하고, 영상은 긴 변이 4K면 초당 6MB, 1080p면 2.2MB, 그 아래는 1MB로 본다.
+    var estimatedBytes: Int {
+        switch kind {
+        case .video, .screenRecording:
+            let seconds = duration.map { Double($0.components.seconds) + Double($0.components.attoseconds) / 1e18 } ?? 0
+            let longSide = max(width, height)
+            let perSecond = longSide >= 3_840 ? 6_000_000.0 : longSide >= 1_920 ? 2_200_000.0 : 1_000_000.0
+            return Int(seconds * perSecond)
+        case .live:
+            return width * height / 4 + 2_000_000
+        default:
+            return width * height / 4
+        }
+    }
+}
