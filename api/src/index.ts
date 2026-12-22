@@ -55,7 +55,8 @@ export default {
   fetch: app.fetch,
   /** 예약 실행. 실제로 켜는 설정(`triggers.crons`)은 배포할 때 넣는다(#18). */
   async scheduled(_: ScheduledController, env: Env) {
-    const { purged_photo_ids, failed } = await purgeTrash(env);
+    const { purged_photo_ids, failed, live_videos } = await purgeTrash(env);
     console.log(`휴지통 비우기: ${purged_photo_ids.length}장 지움, ${failed.length}장 남음`);
+    console.log(`끈 라이브 포토 영상: ${live_videos?.erased_photo_ids.length ?? 0}개 지움, ${live_videos?.failed.length ?? 0}개 남음`);
   },
 };

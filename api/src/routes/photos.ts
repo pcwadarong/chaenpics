@@ -97,6 +97,21 @@ async function assertBundleMatches(db: D1Database, bundle: Bundle): Promise<void
   if (results.length > 0) throw new ApiError(409, "bundle_mismatch", { photo_ids: results.map(({ id }) => id) });
 }
 
+/**
+ * 끈 뒤 30일이 지나 영상을 지운 사진이 있으면 거절한다. 건너뛰면 앱은 다시 켰다고 믿는데 영상이 없다.
+ * 쓰기는 같은 트랜잭션에서 이 조건으로 막히고(`changes.ts`의 `ALL_OF`), 여기서는 무엇 때문에 막혔는지 알린다.
+ */
+async function assertVideosKept(db: D1Database, ids: string[]): Promise<void> {
+  const { results } = await db
+    .prepare(
+      `SELECT id FROM photos WHERE id IN (SELECT value FROM json_each(?))
+         AND live_video_off_at IS NOT NULL AND live_video_key IS NULL`,
+    )
+    .bind(JSON.stringify(ids))
+    .all<{ id: string }>();
+  if (results.length > 0) throw new ApiError(409, "live_video_erased", { photo_ids: results.map(({ id }) => id) });
+}
+
 export const photos = new Hono<AppEnv>()
   /** 모든 폴더의 사진. 휴지통 사진은 뺀다. */
   .get("/", async (c) => {
@@ -120,8 +135,12 @@ export const photos = new Hono<AppEnv>()
   .get("/:id/:file{original|thumb_sm|thumb_lg|live_video}", async (c) => {
     const id = c.req.param("id");
     const file = c.req.param("file") as keyof typeof KEY_COLUMNS;
-    const photo = await c.env.DB.prepare(`SELECT ${KEY_COLUMNS[file]} AS key, mime FROM photos WHERE id = ?`)
-      .bind(id)
+    // 영상을 끈 사진은 보통 사진으로 다룬다. 영상이 아직 R2에 있어도 주지 않는다.
+    const photo = await c.env.DB.prepare(
+      `SELECT iif(?2 = 'live_video' AND live_video_off_at IS NOT NULL, NULL, ${KEY_COLUMNS[file]}) AS key, mime
+       FROM photos WHERE id = ?1`,
+    )
+      .bind(id, file)
       .first<{ key: string | null; mime: string }>();
     if (photo === null) throw new ApiError(404, "photo_not_found", { photo_ids: [id] });
     if (photo.key === null) throw new ApiError(404, "live_video_not_found", { photo_ids: [id] });
@@ -150,6 +169,10 @@ export const photos = new Hono<AppEnv>()
         assertNotPurging(row);
         await assertStored(c.env.BUCKET, "original", row.r2_key, phone);
         if (live_video !== undefined) {
+          // 영상을 끈 지 30일이 지나 지운 사진이다. 다시 올려도 기록하지 않으므로 앱이 재시도하지 않게 따로 알린다.
+          if (row.live_video_key === null && row.live_video_off_at !== null) {
+            throw new ApiError(409, "live_video_erased", { photo_ids: [row.id] });
+          }
           // 영상 없이 기록된 사진이다. 성공으로 답하면 앱이 폰의 라이브 포토를 지워 영상을 잃는다.
           if (row.live_video_key === null) throw new ApiError(409, "live_video_not_recorded", { photo_ids: [row.id] });
           await assertStored(c.env.BUCKET, "live_video", row.live_video_key, live_video);
@@ -249,6 +272,33 @@ export const photos = new Hono<AppEnv>()
       await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: body.photo_ids }, (request) =>
         changePhotos(c.env.DB, "restore", targets, body.confirmed_count, request),
       ),
+    );
+  })
+  /**
+   * 라이브 포토의 영상을 끈다. 영상은 바로 지우지 않고, 30일이 넘으면 휴지통 비우기가 영상 파일만 지운다.
+   * 그 전에는 다시 켜거나 `change_id`로 되돌릴 수 있다. 라이브 포토가 아니거나 이미 끈 사진은 건너뛴다.
+   */
+  .post("/live-off", async (c) => {
+    const body = await parseBody(c.req.raw, trashBody);
+    const live_video_off_at = nowUtc();
+    const targets = body.photo_ids.map((id) => ({ id, after: { live_video_off_at } }));
+    return c.json(
+      await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: body.photo_ids }, (request) =>
+        changePhotos(c.env.DB, "live_off", targets, body.confirmed_count, request),
+      ),
+    );
+  })
+  /** 끈 영상을 다시 켠다. 켜져 있는 사진은 건너뛴다. 영상을 이미 지운 사진이 섞이면 아무것도 바꾸지 않는다. */
+  .post("/live-on", async (c) => {
+    const body = await parseBody(c.req.raw, trashBody);
+    const targets = body.photo_ids.map((id) => ({ id, after: { live_video_off_at: null } }));
+    return c.json(
+      await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: body.photo_ids }, async (request) => {
+        const result = await changePhotos(c.env.DB, "live_on", targets, body.confirmed_count, request);
+        // 막혔으면 아무것도 바뀌지 않았다. 바뀐 것이 없을 때만 다시 읽는다.
+        if (result.changed_count === 0) await assertVideosKept(c.env.DB, body.photo_ids);
+        return result;
+      }),
     );
   })
   /** 되돌릴 수 없다. 다른 작업과 달리 한 장이어도 장 수를 확인받는다. */

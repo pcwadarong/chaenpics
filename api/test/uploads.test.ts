@@ -118,7 +118,7 @@ describe("POST /uploads", () => {
     const body = { sha256: existing.sha256, file_name: "다른 이름.heic" };
     expect((await server.request("POST", "/uploads", body)).body).toStrictEqual({
       status: "exists",
-      photo: { live_video_key: null, bundle_id: null, ...existing },
+      photo: { live_video_key: null, live_video_off_at: null, bundle_id: null, ...existing },
     });
 
     await server.request("POST", "/photos/trash", { photo_ids: [existing.id] });
@@ -151,6 +151,7 @@ describe("POST /photos", () => {
       thumb_sm_key: `thumbs/sm/${sha256}.jpg`,
       thumb_lg_key: `thumbs/lg/${sha256}.jpg`,
       live_video_key: null,
+      live_video_off_at: null,
       bundle_id: null,
       // 긴 장소 이름은 올릴 때 받지 않고, 앱이 좌표로 찾아 PATCH /photos로 채운다.
       place_detail: null,
@@ -374,6 +375,20 @@ describe("라이브 포토", () => {
     const { body: photo } = await server.request("POST", "/photos", newPhoto);
 
     expect(await record()).toEqual({ status: 409, body: { error: "live_video_not_recorded", photo_ids: [photo.id] } });
+  });
+
+  it("영상을 끈 라이브 포토를 다시 보냈을 때, 영상이 있는 동안은 기록된 사진을 주고 지운 뒤에는 live_video_erased로 알려야 한다", async () => {
+    await uploadLive();
+    const { body: photo } = await record();
+    await server.request("POST", "/photos/live-off", { photo_ids: [photo.id] });
+
+    const kept = await record();
+    expect([kept.status, kept.body.kind, kept.body.live_video_off_at]).toEqual([200, "photo", expect.any(String)]);
+
+    // 끈 지 30일이 지나 휴지통 비우기가 영상을 지운 상태.
+    const { DB } = await server.env();
+    await DB.prepare("UPDATE photos SET live_video_key = NULL WHERE id = ?").bind(photo.id).run();
+    expect(await record()).toEqual({ status: 409, body: { error: "live_video_erased", photo_ids: [photo.id] } });
   });
 
   it("영상이 없는 사진으로 다시 보냈을 때, 이미 기록된 라이브 포토를 주어야 한다", async () => {

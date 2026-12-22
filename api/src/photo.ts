@@ -85,6 +85,7 @@ export type PhotoRow = {
   sha256: string;
   r2_key: string;
   live_video_key: string | null;
+  live_video_off_at: string | null;
   favorite: 0 | 1;
   location_override: string | null;
   deleted_at: string | null;
@@ -104,18 +105,24 @@ export const LIST_COLUMNS = [
   ...["id", "folder_id", "sha256", "r2_key", "thumb_sm_key", "thumb_lg_key", "mime", "bytes", "width", "height"],
   ...["duration_ms", "kind", "favorite", "film_stock", "roll_no", "taken_at_original", "taken_at_override", "tz_offset"],
   ...["lat", "lng", "location_override", "place_name", "place_detail", "source", "source_asset_id", "file_name", "imported_at"],
-  ...["live_video_key", "bundle_id", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
+  ...["live_video_key", "live_video_off_at", "bundle_id", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
 ].join(", ");
 
 /** 사진 목록 한 장. 목록마다 조건만 다르다. */
 export const readPhotoPage = (db: D1Database, cursor: string | undefined, list: Omit<List, "from" | "columns">) =>
   readPage<PhotoRow>(db, cursor, { from: "photos", columns: LIST_COLUMNS, ...list });
 
-/** D1에는 true/false와 객체가 없다. 휴지통 비우기의 표시는 빼고, 나머지 컬럼은 저장한 값이 곧 응답이다. */
+/**
+ * D1에는 true/false와 객체가 없다. 휴지통 비우기의 표시는 빼고, 나머지 컬럼은 저장한 값이 곧 응답이다.
+ * 라이브 포토의 영상을 끈 사진은 보통 사진으로 준다. 영상이 아직 있어 다시 켤 수 있을 때만 `live_video_off_at`이 있다.
+ */
 export function toPhoto(row: PhotoRow) {
   const { purge_requested_at, purge_run_id, purge_attempted_at, purge_erasing_at, purge_error, ...photo } = row;
+  const off = row.live_video_off_at !== null;
   return {
     ...photo,
+    ...(off ? { kind: "photo", live_video_key: null } : {}),
+    live_video_off_at: off && row.live_video_key !== null ? row.live_video_off_at : null,
     favorite: row.favorite === 1,
     location_override: row.location_override === null ? null : JSON.parse(row.location_override),
   };
