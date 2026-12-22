@@ -481,6 +481,17 @@ struct PendingChangesTextTests {
             let live = PendingChange(changeId: "d", method: .post, path: path, body: Data(), photoIds: ["p1"], savedAt: .now)
             #expect(live.summary == text)
         }
+        // 장소 빌려 오기는 위치와 두 이름을 모두 값으로 보낸다. 위치만 바꾸거나 지우는 변경은 넓은 이름이다.
+        let location = #"{"lat":33.463,"lng":126.309}"#
+        for (set, text) in [
+            (#"{"location_override":\#(location),"place_name":"애월","place_detail":"애월읍 · 제주"}"#, "장소 빌려 오기"),
+            (#"{"location_override":\#(location)}"#, "위치 바꾸기"),
+            (#"{"location_override":null,"place_name":null,"place_detail":null}"#, "위치 바꾸기"),
+        ] {
+            let body = Data(#"{"change_id":"e","photos":[{"id":"p1","set":\#(set)}]}"#.utf8)
+            let edit = PendingChange(changeId: "e", method: .patch, path: "/photos", body: body, photoIds: ["p1"], savedAt: .now)
+            #expect(edit.summary == text)
+        }
         let several = PendingChange(changeId: "c", method: .post, path: "/photos/trash", body: Data(),
                                     photoIds: Set((0..<1_200).map { "p\($0)" }), savedAt: .now)
         #expect(PendingChangesSheet.discardQuestion(several) == "사진 1,200장의 휴지통으로 보내기 변경을 보내지 않고 버릴까요?")

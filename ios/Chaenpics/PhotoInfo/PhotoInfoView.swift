@@ -16,6 +16,10 @@ struct PhotoInfoView: View {
     let undoRemoval: (RemovedAttachment) -> Void
     /// 라이브를 끄거나(false) 다시 켠다(true). 장 수를 확인받는 시트를 연다.
     let turnLiveVideo: (Bool) -> Void
+    /// 위치가 없을 때 같은 날 사진에서 빌려 올 장소. 비어 있으면 칸이 없다.
+    var placeSuggestions: [BorrowedPlace] = []
+    /// 장소를 고르고 확인받는 시트를 연다. 여기서는 저장하지 않는다.
+    var borrowPlace: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openConnections) private var openConnections
@@ -44,6 +48,7 @@ struct PhotoInfoView: View {
             memos
             links
             liveVideo
+            placeSuggestion
             filmAndFolder
             fileDetails
         }
@@ -226,6 +231,33 @@ struct PhotoInfoView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Theme.Colors.ink.frame(height: Theme.Shape.outline)
                 Button { turnLiveVideo(isOff) } label: { dateButtonLabel(isOff ? "라이브 다시 켜기" : "라이브 끄기") }
+                    .buttonStyle(.plain)
+            }
+            .outlined()
+        }
+    }
+
+    /// 시안에 없다. 위치 없는 사진에 같은 날 사진의 장소를 제안한다. 라이브 칸과 같은 모양이다.
+    @ViewBuilder
+    private var placeSuggestion: some View {
+        if let nearest = placeSuggestions.first {
+            let isSplit = placeSuggestions.count > 1
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isSplit ? "위치가 없어요. 같은 날 비슷한 때에 여러 곳에서 찍었어요" : "위치가 없어요. 같은 날 \(nearest.clock)에 찍은 사진의 장소는")
+                        .font(Theme.Fonts.caption)
+                        .foregroundStyle(Theme.Colors.pencil)
+                    Text(isSplit ? placeSuggestions.map(\.title).joined(separator: " / ") : nearest.title)
+                        .font(Theme.Fonts.label.weight(.bold))
+                        .foregroundStyle(Theme.Colors.ink)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                Theme.Colors.ink.frame(height: Theme.Shape.outline)
+                Button(action: borrowPlace) { dateButtonLabel(isSplit ? "장소 고르기" : "이 장소 쓰기") }
                     .buttonStyle(.plain)
             }
             .outlined()

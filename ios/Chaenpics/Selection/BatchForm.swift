@@ -47,6 +47,10 @@ final class BatchForm: Identifiable {
             failureMessage: "라이브를 \(isOn ? "켜지" : "끄지") 못했어요. 다시 시도해 주세요",
             purgingMessage: "휴지통에서 지우는 중인 사진이라 라이브를 \(isOn ? "켤" : "끌") 수 없어요"
         )
+        case .place: ConfirmedSave(
+            failureMessage: "장소를 넣지 못했어요. 다시 시도해 주세요",
+            purgingMessage: "완전히 지우는 중인 사진이 있어 장소를 넣을 수 없어요"
+        )
         }
         saving.confirm()
     }
@@ -123,6 +127,7 @@ extension BatchTarget {
         case .restore: "복구"
         case .liveVideo(false): "라이브 끄기"
         case .liveVideo(true): "라이브 다시 켜기"
+        case .place: "장소 빌려 오기"
         }
     }
 
@@ -168,6 +173,10 @@ extension BatchTarget {
             return isOn
                 ? "\(scope)의 짧은 영상을 다시 켜요"
                 : "\(scope)의 짧은 영상만 꺼요. 사진은 그대로 남아요. 30일 안에는 다시 켤 수 있고, 그 뒤에는 영상이 지워져요"
+        case .place(let place):
+            if count == 0 { return "\(target)은 이미 위치가 있어요" }
+            let scope = count < photos.count ? "\(target) 중 위치 없는 \(count.photoCountText)" : target
+            return "\(scope)에 같은 날 \(place.clock)에 찍은 사진의 장소(\(place.title))를 넣어요. 파일의 위치 정보는 그대로예요"
         }
     }
 
@@ -184,6 +193,7 @@ extension BatchTarget {
         case .restore: "\(countText) 복구하기"
         case .liveVideo(false): "\(countText) 라이브 끄기"
         case .liveVideo(true): "\(countText) 라이브 다시 켜기"
+        case .place: "\(countText) 이 장소 넣기"
         }
     }
 
@@ -208,6 +218,8 @@ extension BatchTarget {
         // 끈 표시가 없어졌는데 영상도 없으면, 그사이에 30일이 지나 영상이 지워진 것이다.
         case .liveVideo(true) where isDone: photos.contains(where: \.hasLiveVideo) ? "고른 사진의 라이브가 이미 켜져 있어요" : .liveVideoErased
         case .liveVideo: "그 사이에 라이브가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
+        case .place where isDone: "고른 사진에 이미 위치가 있어요"
+        case .place: "그 사이에 위치가 생긴 사진이 있어서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         case .favorite, .trash, .restore: "그 사이에 즐겨찾기가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         }
     }

@@ -67,6 +67,12 @@ struct PhotoLibrary: Sendable, PhotoEditable {
         })
     }
 
+    /// 위치 없는 사진에 제안할 같은 날 사진의 장소(`PlaceBorrowing`). 휴지통 사진은 이 목록에 없다.
+    func placeSuggestions(for photoId: Photo.ID) -> [BorrowedPlace] {
+        guard let photo = photosById[photoId], photo.location == nil else { return [] }
+        return PlaceBorrowing.suggestions(for: photo, among: Array(photosById.values))
+    }
+
     /// 아무 사진에도 붙지 않은 태그까지. 사람과 반려동물이 먼저다.
     var tags: [Tag] { Array(tagsById.values).inChipOrder }
 

@@ -12,6 +12,7 @@ struct PhotoEdits: Hashable, Sendable {
     var folderId: Folder.ID?
     var favorite: Bool?
     var takenAtOverride: Override<Date>?
+    var locationOverride: Override<Coordinate>?
     var placeDetail: Override<String>?
     var placeName: Override<String>?
     /// 라이브를 끄고 켠 결과. 서버의 `set`에는 없어 `editPhotos`로 보내지 않고, 받은 응답을 화면에 맞출 때만 쓴다.
@@ -57,6 +58,11 @@ extension Photo {
         case .clear: takenAtOverride = nil
         case nil: break
         }
+        switch edits.locationOverride {
+        case .set(let location): locationOverride = location
+        case .clear: locationOverride = nil
+        case nil: break
+        }
         switch edits.placeDetail {
         case .set(let name): placeDetail = name
         case .clear: placeDetail = nil
@@ -80,6 +86,7 @@ extension Photo {
             folderId: edits.folderId.map { _ in folderId },
             favorite: edits.favorite.map { _ in favorite },
             takenAtOverride: edits.takenAtOverride.map { _ in takenAtOverride.map { .set($0) } ?? .clear },
+            locationOverride: edits.locationOverride.map { _ in locationOverride.map { .set($0) } ?? .clear },
             placeDetail: edits.placeDetail.map { _ in placeDetail.map { .set($0) } ?? .clear },
             placeName: edits.placeName.map { _ in placeName.map { .set($0) } ?? .clear },
             liveVideo: edits.liveVideo.map { _ in liveVideo }

@@ -314,6 +314,15 @@ extension PendingChange {
         guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let items = json["photos"] as? [[String: Any]] else { return "사진 정보 바꾸기" }
         let keys = Set(items.flatMap { ($0["set"] as? [String: Any])?.keys.map { $0 } ?? [] })
+        if keys.contains("location_override") {
+            // 장소 빌려 오기는 위치와 두 장소 이름을 모두 값으로 보낸다(`BorrowedPlace.edits`). 다른 모양이면 넓은 이름을 쓴다.
+            let isBorrow = items.allSatisfy { item in
+                guard let set = item["set"] as? [String: Any] else { return false }
+                return Set(set.keys) == ["location_override", "place_name", "place_detail"]
+                    && set["location_override"] is [String: Any] && set["place_name"] is String && set["place_detail"] is String
+            }
+            return isBorrow ? "장소 빌려 오기" : "위치 바꾸기"
+        }
         guard keys.count == 1, let key = keys.first else { return "사진 정보 바꾸기" }
         switch key {
         case "favorite": return "즐겨찾기 바꾸기"

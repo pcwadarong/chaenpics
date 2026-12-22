@@ -31,6 +31,11 @@ enum SavedEdit: Sendable {
         .photo(photo.id, photo.currentValues(of: PhotoEdits(takenAtOverride: .clear)))
     }
 
+    /// 장소를 빌려 오거나 되돌린 뒤 저장소에서 받은 위치와 장소 이름을 화면에 맞출 때 쓴다.
+    static func currentPlace(of photo: Photo) -> SavedEdit {
+        .photo(photo.id, photo.currentValues(of: PhotoEdits(locationOverride: .clear, placeDetail: .clear, placeName: .clear)))
+    }
+
     static func currentLiveVideo(of photo: Photo) -> SavedEdit {
         .photo(photo.id, PhotoEdits(liveVideo: photo.liveVideo))
     }
@@ -250,7 +255,7 @@ extension PhotoEditor {
         switch confirmed.action {
         case .favorite: for photo in confirmed.photos { await favoriteSaves[photo.id]?.value }
         case .tags: for photo in confirmed.photos { await tagSaves[photo.id]?.value }
-        case .move, .day, .shift, .trash, .restore, .liveVideo: break
+        case .move, .day, .shift, .trash, .restore, .liveVideo, .place: break
         }
         if confirmed.action == .restore {
             let target = confirmed.refreshed(from: try await repository.trashedPhotos().map(\.photo))
@@ -270,7 +275,10 @@ extension PhotoEditor {
             savedEdits.append(.trashed(Set(confirmed.photos.map(\.id)).subtracting(target.photos.map(\.id))))
             savedEdits += target.photos.map {
                 .photo($0.id, $0.currentValues(
-                    of: PhotoEdits(folderId: $0.folderId, favorite: $0.favorite, takenAtOverride: .clear, liveVideo: $0.liveVideo)
+                    of: PhotoEdits(
+                        folderId: $0.folderId, favorite: $0.favorite, takenAtOverride: .clear,
+                        locationOverride: .clear, placeDetail: .clear, placeName: .clear, liveVideo: $0.liveVideo
+                    )
                 ))
             }
             showTags(confirmed.tagChoices.keys, of: target.photos.map(\.id), in: photoTags)
@@ -339,6 +347,13 @@ extension PhotoEditor {
             }
             savedEdits += change.photos.map(SavedEdit.currentLiveVideo)
             saved = (change.id, change.changedCount, change.isUndone)
+        case .place(let place):
+            let change = try await repository.editPhotos(
+                Dictionary(uniqueKeysWithValues: photoIds.map { ($0, place.edits) }),
+                confirmedCount: photoIds.count, changeId: changeId
+            )
+            savedEdits += change.photos.map(SavedEdit.currentPlace)
+            saved = (change.id, photoIds.count, change.isUndone)
         }
         guard let id = saved.id, !saved.isUndone else { return }
         batchChanges.append(BatchChange(
@@ -349,7 +364,7 @@ extension PhotoEditor {
         let dateAction: DateChange.Action? = switch target.action {
         case .day(let day): .day(DayText.dotted(day.gmtDay))
         case .shift(let minutes): .shift(minutes: minutes)
-        case .favorite, .move, .tags, .trash, .restore, .liveVideo: nil
+        case .favorite, .move, .tags, .trash, .restore, .liveVideo, .place: nil
         }
         if let dateAction {
             dateChanges.append(DateChange(id: id, rollNo: nil, photoIds: photoIds, action: dateAction))
@@ -407,6 +422,7 @@ extension PhotoEditor {
         case .trash: savedEdits.append(.restored(photos.filter { $0.deletedAt == nil }))
         case .restore: savedEdits.append(.trashed(Set(photos.filter { $0.deletedAt != nil }.map(\.id))))
         case .liveVideo: savedEdits += photos.map(SavedEdit.currentLiveVideo)
+        case .place: savedEdits += photos.map(SavedEdit.currentPlace)
         }
         forget(change.id)
     }
