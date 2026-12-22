@@ -60,6 +60,9 @@ struct PlaceNames: Hashable, Sendable {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// 긴 이름 뒤쪽에 오는 한국 시·도의 짧은 이름. 여행 폴더 추천이 한국과 외국을 가를 때 쓴다.
+    static let koreanProvinces = Set(provinces.values)
+
     /// 시·도의 흔히 쓰는 짧은 이름. 바뀌기 전과 뒤의 이름을 모두 둔다. 없는 이름은 받은 그대로 쓴다.
     private static let provinces: [String: String] = [
         "서울특별시": "서울", "부산광역시": "부산", "대구광역시": "대구", "인천광역시": "인천",

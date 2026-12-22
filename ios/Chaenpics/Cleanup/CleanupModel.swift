@@ -117,4 +117,6 @@ final class CleanupModel: MoveDestinations {
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder {
         try await loader.createFolder(name: name, parentId: parentId, in: repository) { $0.addFolder($1) }
     }
+
+    func reloadTree() async { await loader.load() }
 }

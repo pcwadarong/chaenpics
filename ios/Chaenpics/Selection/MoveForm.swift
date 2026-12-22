@@ -6,6 +6,8 @@ protocol MoveDestinations {
     var tree: FolderTree? { get }
     var inboxId: Folder.ID? { get }
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder
+    /// 폴더 나무를 다시 읽고 끝날 때까지 기다린다.
+    func reloadTree() async
 }
 
 /// 고른 사진을 옮길 폴더를 고르고 옮기는 순서. 폴더를 새로 만드는 것과 옮기는 것은 따로 저장해서, 옮기기만 실패하면 옮기기만 다시 한다.
@@ -120,7 +122,15 @@ final class MoveForm: Identifiable {
         recommendedFolder.name = name
         guard let creating = recommendedFolder.startSaving(with: { [weak self] name in
             guard let self else { return }
-            setDestination(try await destinations.createFolder(name: name, parentId: parent.id))
+            do {
+                setDestination(try await destinations.createFolder(name: name, parentId: parent.id))
+            } catch PhotoRepositoryError.folderNameTaken {
+                // 다른 기기에서 먼저 만들어 나무에만 없던 폴더다. 다시 읽어 추천이 그 폴더를 가리키게 한다.
+                // 그대로 두면 다시 눌러도 같은 이름으로 만들려다 같은 오류만 되풀이한다.
+                await destinations.reloadTree()
+                recommendation = recommend(for: photos)
+                throw PhotoRepositoryError.folderNameTaken
+            }
         }) else { return nil }
         return Task {
             guard await creating.value else { return false }

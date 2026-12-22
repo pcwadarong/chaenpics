@@ -66,9 +66,12 @@ private extension Photo {
     /// 찍은 곳 기준의 날짜. "2026-10-02"
     var day: String { localDay(of: takenAt) }
 
-    /// 긴 장소 이름의 뒤쪽. 한국이면 시·도("제주"), 외국이면 도시("파리")다. 여행 폴더 이름에 쓴다.
+    /// 여행 폴더 이름에 쓰는 장소. 한국이면 시·도("제주"), 외국이면 도시("파리")다.
+    /// 나라는 저장하지 않아서, 긴 이름의 뒤쪽이 한국 시·도 이름이면 한국으로 본다.
+    /// 외국의 긴 이름은 동네가 없으면 "파리 · 일드프랑스"처럼 뒤쪽이 지방이라, 도시인 짧은 이름을 쓴다.
     var region: String? {
-        placeDetail?.components(separatedBy: " · ").last.flatMap { $0.isEmpty ? nil : $0 }
+        guard let last = placeDetail?.components(separatedBy: " · ").last, !last.isEmpty else { return nil }
+        return PlaceNames.koreanProvinces.contains(last) ? last : placeName
     }
 }
 
