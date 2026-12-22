@@ -27,6 +27,8 @@ struct PhotoScreen: View {
     @State private var shownMembers: [Photo.ID: Photo.ID] = [:]
     @State private var trashForm: BatchForm?
     @State private var trashChoice: BundleTrashChoice?
+    /// 지우려던 묶음의 사진마다 그 묶음의 사진 전부. 다시 읽은 목록에는 휴지통에 간 사진이 없어, 남은 사진을 여기서 찾는다.
+    @State private var trashedBundles: [Photo.ID: [Photo.ID]] = [:]
 
     /// 롤 날짜를 바꾸러 들어온 사진과 그 롤.
     private struct DatedRoll: Identifiable {
@@ -51,7 +53,15 @@ struct PhotoScreen: View {
     }
 
     /// 넘겨 볼 장. 묶음은 표지 한 장이고, 표지가 휴지통에 가면 남은 사진이 그 자리를 잇는다.
-    private var pageIds: [Photo.ID] { loader.value?.pageIds(photoIds) ?? photoIds }
+    private var pageIds: [Photo.ID] { pageIds(photoIds) }
+
+    private func pageIds(_ photoIds: [Photo.ID]) -> [Photo.ID] {
+        guard let library = loader.value else { return photoIds }
+        return library.pageIds(photoIds.map { id in
+            guard let bundle = trashedBundles[id], library.info(of: id) == nil else { return id }
+            return bundle.first { library.info(of: $0) != nil } ?? id
+        })
+    }
 
     /// 지금 장의 묶음에서 휴지통 밖에 있는 사진. 묶음이 아니면 한 장이다.
     private var members: [Photo] { loader.value?.bundleMembers(of: photoId) ?? [] }
@@ -157,7 +167,7 @@ struct PhotoScreen: View {
                 .onDisappear { if form.isUncertain { reload() } }
         }
         .sheet(item: $trashChoice) { choice in
-            BundleTrashSheet(choice: choice, editor: editor) { leaveIfEmptied(by: $0) }
+            BundleTrashSheet(choice: choice, editor: editor, trashed: { leaveIfEmptied(by: $0) }, reload: reload)
         }
         // 묶음의 표지를 휴지통에 보내면 장의 id가 남은 사진으로 바뀐다. 보던 자리를 그 사진으로 옮긴다.
         .onChange(of: pageIds) { followPage() }
@@ -171,7 +181,7 @@ struct PhotoScreen: View {
     /// 장의 id가 묶음의 표지로 바뀌면 보던 자리를 그리로 옮긴다. 들어올 때 누른 사진이 RAW였거나(RAW만 보이는 그리드),
     /// 보던 표지를 휴지통에 보내 남은 사진이 장을 이을 때다. 누른 사진은 그대로 보여 준다.
     private func followPage() {
-        guard !pageIds.contains(photoId), let next = loader.value?.pageIds([photoId]).first, pageIds.contains(next) else { return }
+        guard !pageIds.contains(photoId), let next = pageIds([photoId]).first, pageIds.contains(next) else { return }
         shownMembers[next] = photoId
         photoId = next
     }
@@ -242,6 +252,7 @@ struct PhotoScreen: View {
                 .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .body(Theme.Fonts.label)))
                 Button {
                     if members.count > 1 {
+                        for member in members { trashedBundles[member.id] = members.map(\.id) }
                         trashChoice = BundleTrashChoice(members: members, shown: photo)
                     } else {
                         trashForm = BatchForm(target: BatchTarget(action: .trash, photos: [photo]), editor: editor)

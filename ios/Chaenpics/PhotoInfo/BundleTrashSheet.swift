@@ -17,12 +17,15 @@ struct BundleTrashSheet: View {
     let editor: PhotoEditor
     /// 휴지통으로 보낸 뒤 부른다.
     let trashed: (BatchTarget) -> Void
+    /// 저장됐는지 모르는 채로 닫으면 부른다. 휴지통에 간 사진이 화면에 남아 있을 수 있다.
+    let reload: () -> Void
 
     @State private var form: BatchForm?
 
     var body: some View {
         if let form {
             BatchSheet(form: form) { trashed(form.target) }
+                .onDisappear { if form.isUncertain { reload() } }
         } else {
             SheetScaffold(title: "묶음 지우기") {
                 Text("RAW와 JPEG를 함께 찍은 사진이에요. 하나만 지우면 다른 하나는 혼자 남아요")

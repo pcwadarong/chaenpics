@@ -204,6 +204,27 @@ struct PhotoBundleTests {
         try await waitUntil { (try? await Self.changedDateIds(in: repository))?.isEmpty == true }
     }
 
+    @Test("묶음을 지우고 답을 받지 못한 채 시트를 닫으면, 다시 읽어 지운 사진은 사라지고 남은 RAW는 보여야 한다", .timeLimit(.minutes(1)), arguments: [
+        ("묶음 전체 지우기 · 2장", "2장 휴지통으로 보내기", "사진을 찾을 수 없어요"),
+        ("이것만 지우기 · HEIC", "1장 휴지통으로 보내기", "IMG_4042.DNG · \(25_000_000.byteText)"),
+    ])
+    func reloadsAfterUncertainTrash(choice: String, confirm: String, shown: String) async throws {
+        let base = MockPhotoRepository(library: try Self.bundledLibrary())
+        let repository = ScriptedRepository(base: base, editStep: { _ in .succeedThenFail })
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
+        ))
+
+        try await screen.tap("이 묶음 삭제")
+        try await screen.tap(choice)
+        try await screen.tap(confirm)
+        try await screen.find("휴지통으로 보내지 못했어요. 다시 시도해 주세요")
+        try await screen.tap("닫기")
+
+        try await screen.find(shown)
+        #expect(!screen.exists("이 묶음 삭제"))
+    }
+
     // MARK: 내보내기
 
     private let workspace = URL.temporaryDirectory.appending(path: "export-bundle-\(UUID().uuidString)", directoryHint: .isDirectory)
