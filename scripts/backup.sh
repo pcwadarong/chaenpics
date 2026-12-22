@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# R2의 사진을 맥의 외장 디스크로 복사하고, 복사가 성공했을 때만 서버에 백업한 때를 남긴다.
+# 서버는 마지막 기록 뒤 30일이 지나면 백업 알림을 보낸다(api/src/jobs/notify.ts).
+#
+# R2에서는 읽기만 한다. rclone copy는 디스크에 없거나 달라진 파일만 받아 오고, R2와 디스크 어느 쪽의 파일도 없애지 않는다.
+# sync를 쓰지 않는 건 R2에서 없어진 파일을 디스크에서도 없애기 때문이다. 코드 실수로 R2에서 사라진 사진이 백업에서도 사라진다.
+#
+# 쓰는 법은 api/README.md의 "백업"에 있다. 실제 버킷 이름, 경로, 주소는 레포에 적지 않고 환경 변수로 받는다.
+#   CHAENPICS_BACKUP_SOURCE  rclone이 읽을 곳. "<remote 이름>:<버킷 이름>" 꼴이다
+#   CHAENPICS_BACKUP_DEST    복사해 둘 디스크의 폴더. 미리 만들어 둔다
+#   CHAENPICS_API_URL        백업한 때를 남길 서버 주소. --dry-run이면 쓰지 않는다
+set -euo pipefail
+
+usage() {
+  echo "사용법: scripts/backup.sh [--dry-run]" >&2
+  echo "  --dry-run  무엇을 받아 올지 보여주기만 하고, 복사도 기록도 하지 않아요" >&2
+}
+
+dry_run=false
+case "$#:${1:-}" in
+  0:) ;;
+  1:--dry-run) dry_run=true ;;
+  *) usage; exit 2 ;;
+esac
+
+missing=()
+[[ -n "${CHAENPICS_BACKUP_SOURCE:-}" ]] || missing+=(CHAENPICS_BACKUP_SOURCE)
+[[ -n "${CHAENPICS_BACKUP_DEST:-}" ]] || missing+=(CHAENPICS_BACKUP_DEST)
+[[ "$dry_run" == true || -n "${CHAENPICS_API_URL:-}" ]] || missing+=(CHAENPICS_API_URL)
+if ((${#missing[@]} > 0)); then
+  echo "환경 변수를 채워 주세요: ${missing[*]}" >&2
+  exit 2
+fi
+
+# 외장 디스크가 빠져 있으면 /Volumes 아래의 경로가 없다. 그대로 복사하면 rclone이 내장 디스크에 같은 이름의 폴더를 만들어 채운다.
+if [[ ! -d "$CHAENPICS_BACKUP_DEST" ]]; then
+  echo "복사해 둘 폴더가 없어요: $CHAENPICS_BACKUP_DEST" >&2
+  echo "외장 디스크가 연결됐는지 확인하고, 처음이면 폴더를 먼저 만들어 주세요." >&2
+  exit 1
+fi
+
+if ! command -v rclone >/dev/null; then
+  echo "rclone이 없어요. brew install rclone으로 설치해 주세요." >&2
+  exit 1
+fi
+
+if [[ "$dry_run" == true ]]; then
+  rclone copy --dry-run "$CHAENPICS_BACKUP_SOURCE" "$CHAENPICS_BACKUP_DEST"
+  echo "dry-run이라 복사도 기록도 하지 않았어요."
+  exit 0
+fi
+
+if ! rclone copy "$CHAENPICS_BACKUP_SOURCE" "$CHAENPICS_BACKUP_DEST"; then
+  echo "복사가 끝나지 않아서 서버에 기록하지 않았어요. 다시 실행하면 받지 못한 파일부터 이어서 받아요." >&2
+  exit 1
+fi
+
+# 끝난 시각은 서버가 받은 때로 정한다. 그래서 복사가 끝나자마자 부른다.
+if ! curl --fail-with-body --silent --show-error --max-time 30 \
+  -X POST -H "content-type: application/json" --data "{}" \
+  "${CHAENPICS_API_URL%/}/backups"; then
+  echo >&2
+  echo "복사는 끝났지만 서버에 기록하지 못했어요. 서버를 켜고 다시 실행해 주세요. 이미 받은 파일은 건너뛰어요." >&2
+  exit 1
+fi
+echo
+echo "백업을 마치고 서버에 기록했어요."
