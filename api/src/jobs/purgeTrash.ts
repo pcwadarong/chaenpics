@@ -9,6 +9,8 @@ import { toUtcSeconds } from "../validate.ts";
  * 표시(`purge_run_id`) → 원본이 있는지 확인 → 지우기 시작 기록(`purge_erasing_at`) → 원본 → 썸네일과 라이브 포토의 영상
  * → 사진 정보 순서다.
  * 사진 정보를 마지막에 지우므로 어디서 멈춰도 무엇을 지우던 중인지 DB에 남고, 다음 실행이 이어서 지운다.
+ *
+ * 정기 실행은 이어서 끈 지 30일이 넘은 라이브 포토의 영상만 지운다(`eraseOffVideos`). 사진의 원본과 썸네일은 건드리지 않는다.
  */
 
 const TRASH_SECONDS = 30 * 24 * 60 * 60;
@@ -17,11 +19,15 @@ const TRASH_SECONDS = 30 * 24 * 60 * 60;
  * 한 번에 처리하는 장 수. Worker 무료 플랜은 실행마다 D1 쿼리를 50개까지 받고 `batch` 한 번을 하나로 센다.
  * "지금 비우기" 확인과 표시에 2개, 묶음마다 최대 8개(시작 기록, 정리, 한 장씩 다시 정리 5, 실패 기록)라서
  * 모든 묶음에 정리할 수 없는 사진이 있어도 2 + 5 × 8 = 42개다.
+ * 정기 실행은 "지금 비우기" 확인이 없고 끈 영상 지우기에 3개를 더해 1 + 5 × 8 + 3 = 44개다.
  */
 const PHOTOS_PER_RUN = 25;
 
 /** 동시에 지우고 한 번에 정리하는 장 수. Worker는 연결을 동시에 6개까지만 연다. */
 const PHOTOS_AT_ONCE = 5;
+
+/** 한 번에 영상만 지우는 사진 수. 한 묶음이라 D1 쿼리는 맡기, 지우기 시작 기록, 정리의 3개다. */
+const VIDEOS_PER_RUN = PHOTOS_AT_ONCE;
 
 /** 이 시간이 지나면 R2에 새로 지우기를 요청하지 않는다. */
 const RUN_SECONDS = 5 * 60;
@@ -40,6 +46,14 @@ const TAKEOVER_SECONDS = 60 * 60;
 const purgeable = (cutoff: string) => `deleted_at IS NOT NULL AND (purge_requested_at IS NOT NULL
   OR (deleted_at GLOB '????-??-??T??:??:??*'
     AND unixepoch(deleted_at) < ${cutoff}))`;
+
+/**
+ * 휴지통 밖에 있고, 라이브 포토의 영상을 끈 지 30일이 넘었다. 모양을 먼저 보는 이유는 `purgeable`과 같다.
+ * 휴지통에 있는 사진은 사진째 지울 때 영상도 지우므로 뺀다. 그래서 두 작업이 같은 사진을 맡지 않는다.
+ * 맡은 사진은 휴지통에 넣을 수 없다(`changes.ts`의 `allChangeable`).
+ */
+const videoOff = (cutoff: string) => `deleted_at IS NULL AND live_video_key IS NOT NULL
+  AND live_video_off_at GLOB '????-??-??T??:??:??*' AND unixepoch(live_video_off_at) < ${cutoff}`;
 
 type ClaimedPhoto = {
   id: string;
@@ -68,7 +82,29 @@ type Failure = { photo_id: string; reason: Reason };
 /** 원본이 남아 있거나 지우기 시작한 적이 없어서 표시를 풀어도 되는 이유. */
 const RELEASED: Reason[] = ["original_remains", "original_missing"];
 
-type PurgeResult = { purged_photo_ids: string[]; failed: Failure[] };
+type ClaimedVideo = {
+  id: string;
+  /** 지울 영상. 다른 사진이 같은 영상을 쓰고 있으면 null이라 파일은 두고 이 사진의 `live_video_key`만 비운다. */
+  erase_key: string | null;
+  purge_erasing_at: string | null;
+};
+
+/**
+ * 끈 영상을 다 지우지 못한 이유. 사진은 휴지통 밖에 있어서 휴지통 화면에 보이지 않으므로 `purge_error`에 남기지 않는다.
+ * - `video_remains`: 영상이 남아 있다. 버킷 잠금이면 잠금이 풀린 뒤에 지워진다
+ * - `video_missing`: 지우기 시작한 적이 없는데 영상이 없다. 엉뚱한 버킷에 연결됐을 수 있어 `live_video_key`를 남긴다
+ * - `unconfirmed`: 영상이 지워졌는지 확인하지 못했다
+ * - `record_failed`: 영상은 지웠고 `live_video_key`가 남았다
+ */
+type VideoReason = "video_remains" | "video_missing" | "unconfirmed" | "record_failed";
+
+/** 영상이 남아 있거나 지우기 시작한 적이 없어서 표시를 풀어도 되는 이유. 표시를 풀면 다시 켤 수 있다. */
+const VIDEO_RELEASED: VideoReason[] = ["video_remains", "video_missing"];
+
+type VideoResult = { erased_photo_ids: string[]; failed: { photo_id: string; reason: VideoReason }[] };
+
+/** `live_videos`는 정기 실행에만 있다. "지금 비우기"는 고른 휴지통 사진만 지운다. */
+type PurgeResult = { purged_photo_ids: string[]; failed: Failure[]; live_videos?: VideoResult };
 
 type PurgeOptions = {
   /** 이 사진들로 좁힌다. 없으면 지울 수 있는 사진 전부가 대상이다. */
@@ -105,6 +141,7 @@ export async function purgeTrash(env: Env, { photoIds, clock = Date.now }: Purge
     result.purged_photo_ids.push(...purged);
     result.failed.push(...failed);
   }
+  if (photoIds === undefined) result.live_videos = await eraseOffVideos();
   return result;
 
   /** 사진마다 다 지웠으면 null, 아니면 이유. */
@@ -142,6 +179,59 @@ export async function purgeTrash(env: Env, { photoIds, clock = Date.now }: Purge
         }),
       ),
     );
+  }
+
+  /**
+   * 끈 지 30일이 넘은 영상만 지우고 `live_video_key`를 비운다. 사진째 지우기와 같은 표시와 순서를 쓴다.
+   * 표시(`purge_run_id`) → 영상이 있는지 확인 → 지우기 시작 기록(`purge_erasing_at`) → 영상 → 영상이 없는지 확인 → 키 비우기.
+   * 맡은 동안에는 다시 켜기, 되돌리기, 휴지통이 `photo_purging`으로 막힌다.
+   */
+  async function eraseOffVideos(): Promise<VideoResult> {
+    const claimed = await claimVideos(env.DB, { runId, startedAt, cutoff });
+    if (claimed.length === 0) return { erased_photo_ids: [], failed: [] };
+    /** 영상이 있으면 true, 없으면 false, 확인하지 못했으면 undefined. 같은 영상을 다른 사진이 쓰면 볼 필요가 없다. */
+    const present = new Map(
+      await Promise.all(
+        claimed.map(async ({ id, erase_key }) => {
+          const video = erase_key === null ? null : await bucket.head(erase_key).catch(logError);
+          return [id, video === undefined ? undefined : video !== null] as const;
+        }),
+      ),
+    );
+    const erasable = claimed.filter(
+      ({ id, erase_key, purge_erasing_at }) =>
+        erase_key === null || present.get(id) || (present.get(id) === false && purge_erasing_at !== null),
+    );
+    const started = await startErasingVideos(env.DB, {
+      runId,
+      cutoff,
+      now: toUtcSeconds(clock()),
+      ids: erasable.map(({ id }) => id),
+    }).catch(logError);
+
+    const reasons = new Map(
+      await Promise.all(
+        claimed.map(async ({ id, erase_key, purge_erasing_at }) => {
+          if (!(started?.has(id) ?? false)) return [id, reasonToSkipVideo(present.get(id), purge_erasing_at)] as const;
+          if (erase_key === null) return [id, null] as const;
+          const reason = await eraseVideo(bucket, erase, erase_key).catch((error) => {
+            logError(error);
+            return "unconfirmed" as const;
+          });
+          return [id, reason] as const;
+        }),
+      ),
+    );
+    const done = claimed.filter(({ id }) => reasons.get(id) === null).map(({ id }) => id);
+    const notDone = claimed.flatMap(({ id }) => {
+      const reason = reasons.get(id);
+      return reason === null || reason === undefined ? [] : [{ photo_id: id, reason }];
+    });
+    const cleared = (await finishVideos(env.DB, runId, done, notDone).catch(logError)) ?? [];
+    const failed = claimed
+      .filter(({ id }) => !cleared.includes(id))
+      .map(({ id }) => ({ photo_id: id, reason: reasons.get(id) ?? ("record_failed" as const) }));
+    return { erased_photo_ids: cleared, failed };
   }
 }
 
@@ -264,6 +354,89 @@ async function eraseFiles(
   await erase(rest).catch(logError);
   const remaining = await Promise.all(rest.map((key) => bucket.head(key)));
   return remaining.some((thumb) => thumb !== null) ? "thumbs_remain" : null;
+}
+
+/** 지우기를 요청하지 않은 영상의 이유. */
+function reasonToSkipVideo(present: boolean | undefined, purgeErasingAt: string | null): VideoReason {
+  if (present) return "video_remains";
+  return present === false && purgeErasingAt === null ? "video_missing" : "unconfirmed";
+}
+
+type VideoClaim = { runId: string; startedAt: number; cutoff: number };
+
+/**
+ * 영상을 지울 사진을 고르는 것과 표시를 한 문장으로 한다. 나누면 그 사이에 다시 켠 사진의 영상을 지운다.
+ * 같은 영상을 쓰는 다른 사진이 있는지도 여기서 본다. 맡은 뒤에는 그 영상을 쓰는 사진이 새로 기록되지 않는다(`routes/photos.ts`).
+ */
+async function claimVideos(db: D1Database, { runId, startedAt, cutoff }: VideoClaim): Promise<ClaimedVideo[]> {
+  const { results } = await db
+    .prepare(
+      `UPDATE photos SET purge_run_id = ?1, purge_attempted_at = ?2
+       WHERE id IN (
+         SELECT id FROM photos
+         WHERE ${videoOff("?3")}
+           AND (purge_run_id IS NULL OR unixepoch(purge_attempted_at) < unixepoch(?2) - ${TAKEOVER_SECONDS})
+         ORDER BY purge_attempted_at, live_video_off_at, id LIMIT ${VIDEOS_PER_RUN})
+       RETURNING id, purge_erasing_at,
+         iif(EXISTS (SELECT 1 FROM photos o WHERE o.live_video_key = photos.live_video_key AND o.id <> photos.id),
+           NULL, live_video_key) AS erase_key`,
+    )
+    .bind(runId, toUtcSeconds(startedAt), cutoff)
+    .all<ClaimedVideo>();
+  return results;
+}
+
+/** `startErasing`과 같다. 지우기 직전에 끈 지 30일이 넘은 채인지 다시 보고, 돌려준 사진의 영상만 지운다. */
+async function startErasingVideos(db: D1Database, { runId, cutoff, now, ids }: Start): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { results } = await db
+    .prepare(
+      `UPDATE photos SET purge_erasing_at = ifnull(purge_erasing_at, ?4)
+       WHERE id IN (SELECT value FROM json_each(?1)) AND purge_run_id = ?2 AND ${videoOff("?3")} RETURNING id`,
+    )
+    .bind(JSON.stringify(ids), runId, cutoff, now)
+    .all<{ id: string }>();
+  return new Set(results.map(({ id }) => id));
+}
+
+/** 다 지웠으면 null. `eraseFiles`처럼 지우기 요청의 결과를 믿지 않고 영상이 남았는지 다시 확인한다. */
+async function eraseVideo(
+  bucket: R2Bucket,
+  erase: (keys: string | string[]) => Promise<void>,
+  key: string,
+): Promise<VideoReason | null> {
+  await erase(key).catch(logError);
+  return (await bucket.head(key)) === null ? null : "video_remains";
+}
+
+/**
+ * 영상을 지운 사진은 `live_video_key`를 비우고 표시를 푼다. 끈 시각(`live_video_off_at`)은 남긴다.
+ * 나머지는 `VIDEO_RELEASED`인 사진만 표시를 푼다. 남은 사진은 영상이 없을 수 있어 표시한 지 1시간이 지나면 다음 실행이 이어서 지운다.
+ * 한 `batch`라 함께 실패하고, 실패하면 모두 표시가 남는다. 지운 사진은 다음 실행이 영상이 없는 것을 보고 키를 비운다.
+ */
+async function finishVideos(
+  db: D1Database,
+  runId: string,
+  erased: string[],
+  failed: { photo_id: string; reason: VideoReason }[],
+): Promise<string[]> {
+  const rows = failed.map((failure) => ({ ...failure, released: VIDEO_RELEASED.includes(failure.reason) }));
+  const [cleared] = await db.batch<{ id: string }>([
+    db
+      .prepare(
+        `UPDATE photos SET live_video_key = NULL, purge_run_id = NULL, purge_erasing_at = NULL
+         WHERE id IN (SELECT value FROM json_each(?2)) AND purge_run_id = ?1 RETURNING id`,
+      )
+      .bind(runId, JSON.stringify(erased)),
+    db
+      .prepare(
+        `UPDATE photos SET purge_run_id = iif(f.value ->> 'released', NULL, purge_run_id),
+           purge_erasing_at = iif(f.value ->> 'released', NULL, purge_erasing_at)
+         FROM json_each(?2) f WHERE photos.id = f.value ->> 'photo_id' AND photos.purge_run_id = ?1`,
+      )
+      .bind(runId, JSON.stringify(rows)),
+  ]);
+  return cleared!.results.map(({ id }) => id);
 }
 
 /** 이번 실행이 맡은 사진만. 뒤의 문장은 모두 이 목록으로만 지운다. */

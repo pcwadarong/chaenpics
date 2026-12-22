@@ -16,6 +16,8 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const LONG_AGO = "2026-01-01T00:00:00Z";
 const at = (time: number) => ({ clock: () => time });
+/** 정기 실행의 끈 영상 지우기 결과. 이 파일의 사진은 영상을 끄지 않는다(test/liveOff.test.ts). */
+const NO_VIDEOS = { erased_photo_ids: [], failed: [] };
 const run = async (time = NOW) => purgeTrash(await server.env(), at(time));
 
 const row = async (id: string) =>
@@ -129,7 +131,7 @@ describe("정기 실행", () => {
     await trash(["photo-01"], deletedAt);
     const keys = await keysOf("photo-01");
 
-    expect(await run()).toEqual({ purged_photo_ids: purged ? ["photo-01"] : [], failed: [] });
+    expect(await run()).toEqual({ purged_photo_ids: purged ? ["photo-01"] : [], failed: [], live_videos: NO_VIDEOS });
     expect((await row("photo-01")) === null).toBe(purged);
     expect(await stored(keys)).toEqual([!purged, !purged, !purged]);
   });
@@ -229,7 +231,7 @@ describe("정기 실행", () => {
     expect(results.flatMap(({ purged_photo_ids }) => purged_photo_ids).sort()).toEqual(ids);
     expect(erased.filter((key) => typeof key === "string").sort()).toEqual(originals.sort());
     expect(await count("purge_log")).toBe(3);
-    expect(await run()).toEqual({ purged_photo_ids: [], failed: [] });
+    expect(await run()).toEqual({ purged_photo_ids: [], failed: [], live_videos: NO_VIDEOS });
   });
 
   it("한 번에 처리하는 장 수를 넘었을 때, 나머지는 다음 실행이 지워야 한다", async () => {
@@ -238,7 +240,8 @@ describe("정기 실행", () => {
     const { env, counts } = await envCountingQueries();
 
     expect((await purgeTrash(env, at(NOW))).purged_photo_ids).toHaveLength(25);
-    expect(counts).toEqual({ queries: 1 + 5 * 2, requests: 25 * 6 });
+    // 끈 영상이 없으면 영상을 맡는 쿼리 하나만 더한다.
+    expect(counts).toEqual({ queries: 1 + 5 * 2 + 1, requests: 25 * 6 });
     expect((await run()).purged_photo_ids).toHaveLength(5);
     expect(await count("photos")).toBe(60);
   });
@@ -263,7 +266,7 @@ describe("원본이 처음부터 없을 때", () => {
     await (await server.env()).BUCKET.delete(keys[0]);
     const erase = vi.fn();
     const env = await envWith(() => ({ delete: erase }));
-    const missing = { purged_photo_ids: [], failed: [{ photo_id: "photo-40", reason: "original_missing" }] };
+    const missing = { purged_photo_ids: [], failed: [{ photo_id: "photo-40", reason: "original_missing" }], live_videos: NO_VIDEOS };
 
     // 여러 번 실행해도 앞 실행이 지운 것으로 오해하지 않는다.
     expect(await purgeTrash(env, at(NOW))).toEqual(missing);
@@ -361,7 +364,11 @@ describe("원본을 지우지 못했을 때", () => {
     const keys = await keysOf("photo-01");
     const result = await purgeTrash(await envWith(() => ({ delete: async () => {} })), at(NOW));
 
-    expect(result).toEqual({ purged_photo_ids: [], failed: [{ photo_id: "photo-01", reason: "original_remains" }] });
+    expect(result).toEqual({
+      purged_photo_ids: [],
+      failed: [{ photo_id: "photo-01", reason: "original_remains" }],
+      live_videos: NO_VIDEOS,
+    });
     expect(await stored(keys)).toEqual([true, true, true]);
     expect((await restore(["photo-01"])).status).toBe(200);
   });
@@ -481,7 +488,7 @@ describe("중간에 멈췄을 때", () => {
 
     // 먼저 온 실행이 아직 살아 있을 수 있는 동안은 넘겨받지 않는다.
     expect((await run(NOW + HOUR)).purged_photo_ids).toEqual([]);
-    expect(await run(NOW + HOUR + 1000)).toEqual({ purged_photo_ids: ["photo-40"], failed: [] });
+    expect(await run(NOW + HOUR + 1000)).toEqual({ purged_photo_ids: ["photo-40"], failed: [], live_videos: NO_VIDEOS });
     expect(await stored(keys)).toEqual([false, false, false]);
     expect(await row("photo-40")).toBeNull();
     expect(await count("purge_log")).toBe(1);
@@ -852,7 +859,11 @@ describe("변경 기록의 메모 글", () => {
     const changes = await changesOf("photo-40");
     const [original] = await keysOf("photo-40");
     const result = await purgeTrash(await envWith(lockedBucket([original])), at(NOW));
-    expect(result).toEqual({ purged_photo_ids: ["photo-01"], failed: [{ photo_id: "photo-40", reason: "original_remains" }] });
+    expect(result).toEqual({
+      purged_photo_ids: ["photo-01"],
+      failed: [{ photo_id: "photo-40", reason: "original_remains" }],
+      live_videos: NO_VIDEOS,
+    });
 
     expect(await tablesWith("지울글")).toEqual([]);
     expect(await changesOf("photo-40")).toEqual(changes);
@@ -934,7 +945,7 @@ describe("라이브 포토의 영상", () => {
     await sql("UPDATE photos SET deleted_at = NULL WHERE id = 'photo-02'");
     const keys = await keysOf("photo-01");
 
-    expect(await run()).toEqual({ purged_photo_ids: ["photo-01"], failed: [] });
+    expect(await run()).toEqual({ purged_photo_ids: ["photo-01"], failed: [], live_videos: NO_VIDEOS });
     expect(await stored([...keys, VIDEO])).toEqual([false, false, false, false]);
     expect(await stored(await keysOf("photo-02"))).toEqual([true, true, true]);
   });
