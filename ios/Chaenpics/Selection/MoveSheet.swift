@@ -73,45 +73,10 @@ struct MoveSheet: View {
     }
 
     private func folderRow(_ row: MoveForm.Row) -> some View {
-        let isPicked = row.folder.id == form.destination?.id
-
-        return HStack(spacing: 0) {
-            Group {
-                if let isExpanded = row.isExpanded {
-                    Button { form.toggleExpansion(of: row.folder) } label: {
-                        Text(isExpanded ? "▾" : "▸")
-                            .centeredMetaFont(11)
-                            .foregroundStyle(Theme.Colors.pencil)
-                            .frame(width: Theme.Spacing.minTouchTarget, height: Theme.Spacing.minTouchTarget)
-                            .contentShape(.rect)
-                            .accessibilityLabel("\(row.folder.name) \(isExpanded ? "접기" : "펼치기")")
-                    }
-                } else {
-                    Color.clear.frame(width: Theme.Spacing.minTouchTarget, height: Theme.Spacing.minTouchTarget)
-                }
-            }
-            .padding(.leading, CGFloat(row.depth) * 20)
-            Button { form.toggle(row.folder) } label: {
-                HStack(spacing: 8) {
-                    Text(row.folder.name)
-                        .font(Theme.Fonts.body.weight(isPicked ? .bold : .regular))
-                        .foregroundStyle(Theme.Colors.ink)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(row.photoCount.countText)
-                        .centeredMetaFont(11)
-                        .foregroundStyle(Theme.Colors.pencil)
-                }
-                .lineLimit(1)
-                .padding(.trailing, 12)
-                .frame(minHeight: Theme.Spacing.minTouchTarget)
-                .contentShape(.rect)
-            }
-            .disabled(!form.canPick)
-            .accessibilityLabel("\(row.folder.name), \(row.photoCount.photoCountText)")
-            .accessibilityAddTraits(isPicked ? .isSelected : [])
-        }
-        .buttonStyle(.plain)
-        .background(isPicked ? Theme.Colors.line.opacity(0.5) : Theme.Colors.white)
+        FolderTreeRow(
+            row: row, isPicked: row.folder.id == form.destination?.id, isEnabled: form.canPick,
+            toggleExpansion: { form.toggleExpansion(of: row.folder) }, pick: { form.toggle(row.folder) }
+        )
     }
 
     private func finish(_ moving: Task<Bool, Never>?) {
