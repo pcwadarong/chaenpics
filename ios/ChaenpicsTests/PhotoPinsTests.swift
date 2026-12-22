@@ -112,7 +112,7 @@ struct PhotoPinsTests {
         let nameless = try [photo("f", lat: 33.463, lng: 126.309)]
         let pin = try #require(PhotoPins(photos: nameless, in: visible, cellSize: visible.width).pins.first)
         #expect(pin.name == nil)
-        #expect(PhotoMap<Int>.spokenName(of: pin) == "사진 1장")
+        #expect(PhotoMap<Int, Int>.spokenName(of: pin) == "사진 1장")
     }
 
     @Test("핀을 누를 때, 한 자리에서 찍은 사진은 바로 열고 떨어진 사진은 확대해야 하며 대표는 가장 최근 사진이어야 한다")

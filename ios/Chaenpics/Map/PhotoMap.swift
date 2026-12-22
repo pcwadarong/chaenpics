@@ -8,10 +8,12 @@ struct ShownPins<Version: Equatable & Sendable>: Sendable {
 }
 
 /// 사진을 네모 핀으로 묶어 보이는 지도. 지도를 옮기거나 확대하면 보이는 범위로 다시 묶는다.
-struct PhotoMap<Version: Equatable & Sendable>: View {
+struct PhotoMap<Version: Equatable & Sendable, Framing: Equatable>: View {
     let photos: [Photo]
     /// `photos`가 바뀌었는지. 사진이 많을 때 배열을 통째로 견주지 않으려고 쓴다.
     let version: Version
+    /// 이 값이 바뀔 때만 모든 사진이 보이게 다시 맞춘다. 사진을 고칠 때마다 맞추면 확대해 둔 범위가 풀린다.
+    let framing: Framing
     let repository: any PhotoRepository
     /// 고르는 중에는 지도를 움직이지 못한다. 보이는 범위가 바뀌면 고른 사진이 그리드에서 빠진다.
     let isLocked: Bool
@@ -73,7 +75,7 @@ struct PhotoMap<Version: Equatable & Sendable>: View {
             }
         }
         .outlined()
-        .task(id: version) {
+        .task(id: framing) {
             // 사진 수만큼 돌아서 메인 스레드 밖에서 계산한다.
             let photos = photos
             let rect = await Task.detached(priority: .userInitiated) { PhotoPins.fittingRect(for: photos) }.value

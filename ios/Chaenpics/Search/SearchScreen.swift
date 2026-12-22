@@ -53,9 +53,8 @@ struct SearchScreen: View {
     var body: some View {
         // 입력이 바뀔 때마다 들고 있는 값에서 바로 계산한다. 따로 도는 검색이 없어 옛 결과가 새 결과를 덮을 수 없다.
         let result = model.loader.value?.result(for: query)
-        // 다시 묶는 동안에는 지난 범위의 사진을 그대로 둔다. 비우면 고르던 사진이 풀린다.
-        let mapPins = view == .map ? shownPins?.pins : nil
-        let sections = view == .map ? (result?.sections(onlyIn: mapPins?.photoIds ?? []) ?? []) : (result?.sections ?? [])
+        let mapGrid = view == .map ? result.map { SearchMapGrid(result: $0, shown: shownPins, version: mapVersion) } : nil
+        let sections = mapGrid?.sections ?? result?.sections ?? []
 
         PhotoSelectionArea(
             selection: $selection, cells: sections.flatMap(\.cells), destinations: model, editor: editor,
@@ -72,7 +71,7 @@ struct SearchScreen: View {
                     LoadableContent(loader: model.loader, failureMessage: "사진을 불러오지 못해서 찾을 수 없어요") { library in
                         if let result {
                             VStack(alignment: .leading, spacing: 0) {
-                                content(result, sections: sections, mapPins: mapPins, library: library)
+                                content(result, sections: sections, mapGrid: mapGrid, library: library)
                             }
                         }
                     }
@@ -117,7 +116,7 @@ struct SearchScreen: View {
 
     @ViewBuilder
     private func content(
-        _ result: SearchResult, sections: [PhotoGridSection], mapPins: PhotoPins?, library: SearchLibrary
+        _ result: SearchResult, sections: [PhotoGridSection], mapGrid: SearchMapGrid?, library: SearchLibrary
     ) -> some View {
         let suggestions = library.suggestions(for: result.words)
 
@@ -143,13 +142,13 @@ struct SearchScreen: View {
                     .disabled(selection != nil)
                     .padding(.horizontal, Theme.Spacing.screenMargin)
                     .padding(.top, 14)
-                if view == .map { map(result).padding(.top, 10) }
+                if let mapGrid { map(result, grid: mapGrid).padding(.top, 10) }
             }
             if !result.memos.isEmpty {
                 memos(result)
                     .padding(.top, 16)
             }
-            countRow(result, mapPins: mapPins)
+            countRow(result, mapGrid: mapGrid)
                 .padding(.top, 8)
             if !sections.isEmpty {
                 PhotoGrid(
@@ -263,11 +262,10 @@ struct SearchScreen: View {
     }
 
     @ViewBuilder
-    private func map(_ result: SearchResult) -> some View {
-        let photos = result.photos
-        if photos.contains(where: { $0.location != nil }) {
+    private func map(_ result: SearchResult, grid: SearchMapGrid) -> some View {
+        if grid.hasLocatedPhotos {
             PhotoMap(
-                photos: photos, version: MapVersion(query: query, editCount: model.loader.appliedEditCount),
+                photos: result.photos, version: mapVersion, framing: query,
                 repository: repository, isLocked: selection != nil, shown: $shownPins
             ) { pin in
                 leave(to: .photo(pin.photoIds[0], in: pin.photoIds, from: "검색"))
@@ -279,14 +277,16 @@ struct SearchScreen: View {
         }
     }
 
-    private func countRow(_ result: SearchResult, mapPins: PhotoPins?) -> some View {
+    private var mapVersion: MapVersion { MapVersion(query: query, editCount: model.loader.appliedEditCount) }
+
+    private func countRow(_ result: SearchResult, mapGrid: SearchMapGrid?) -> some View {
         let hasSubfolders = query.scopeId.map { model.tree?.children(of: $0).isEmpty == false } ?? false
         let isMemoOnly = result.photoCount == 0
-        let photoCount = view == .map ? mapPins?.photoIds.count ?? 0 : result.photoCount
-        let countText = if view == .map, !isMemoOnly {
+        let photoCount = mapGrid?.photoCount ?? result.photoCount
+        let countText = if let mapGrid, !isMemoOnly {
             // 위치 없는 사진이 말없이 빠지면 검색 결과보다 적은 까닭을 모른다.
             "지도 범위 \(photoCount.photoCountText)"
-                + (mapPins.map { $0.unlocatedCount > 0 ? " · 위치 없는 \($0.unlocatedCount.photoCountText) 빠짐" : "" } ?? "")
+                + (mapGrid.unlocatedCount > 0 ? " · 위치 없는 \(mapGrid.unlocatedCount.photoCountText) 빠짐" : "")
         } else {
             result.photoCount.photoCountText + (hasSubfolders ? " · 하위 폴더 포함" : "")
         }
@@ -371,5 +371,27 @@ extension SearchResult {
     func ambiguityNote(off: Set<SearchMeaning.ID>) -> String? {
         let word = words.first { $0.meanings.count { !off.contains($0.id) } > 1 }
         return word.map { "‘\($0.text)’의 뜻이 여러 가지예요. 아닌 칩은 눌러서 꺼 주세요" }
+    }
+}
+
+/// 지도 모드에서 장 수 줄과 그리드가 쓰는 값.
+struct SearchMapGrid {
+    let sections: [PhotoGridSection]
+    let photoCount: Int
+    let unlocatedCount: Int
+    let hasLocatedPhotos: Bool
+
+    /// - 위치 있는 사진이 없으면 지도가 없어 다시 묶지 않으니, 핀을 보지 않고 0장으로 정한다.
+    /// - 검색 조건이 다른 핀은 쓰지 않는다. 다시 묶을 때까지 비워 둔다.
+    /// - 같은 조건에서 사진만 고친 동안에는 옛 핀을 쓴다. 비우면 "결과가 비면 선택을 푼다"는 규칙에 고르던 사진이 풀린다.
+    /// - 장 수는 실제로 그린 칸으로 센다. 옛 핀에 든 사진이 결과에서 빠졌어도 장 수 줄과 그리드가 같다.
+    init(result: SearchResult, shown: ShownPins<SearchScreen.MapVersion>?, version: SearchScreen.MapVersion) {
+        let photos = result.photos
+        let locatedCount = photos.count { $0.location != nil }
+        hasLocatedPhotos = locatedCount > 0
+        unlocatedCount = photos.count - locatedCount
+        let pins = hasLocatedPhotos ? shown.flatMap { $0.version.query == version.query ? $0.pins : nil } : nil
+        sections = pins.map { result.sections(onlyIn: $0.photoIds) } ?? []
+        photoCount = sections.reduce(0) { $0 + $1.cells.count }
     }
 }
