@@ -19,9 +19,9 @@ npm test
 
 시드는 `ios/Chaenpics/Resources/MockData/library.json`을 그대로 읽는다. 목데이터는 그 파일에서만 고친다.
 
-사진마다 원본과 썸네일 두 장도 로컬 R2에 넣고, 라이브 포토(`photo-03`, `photo-35`)는 1.5초짜리 작은 목 영상(`live/{해시}.mov`)도 넣는다. RAW와 함께 찍은 사진으로 `photo-06`을 골라(`seed/images.ts`의 `RAW_PHOTO_IDS`) 목 RAW(`raw/{해시}.dng`)도 넣는다. 목 RAW는 DNG를 만들 도구가 없어 작은 TIFF다. 크기, 비율, 형식, 동영상 길이는 목데이터를 따르고 색은 앱의 목데이터와 같다. 파일은 레포에 두지 않고 `seed/images.swift`가 만들어서 macOS와 Xcode가 필요하다.
+사진마다 원본과 썸네일 두 장도 로컬 R2에 넣고, 라이브 포토(`photo-03`, `photo-35`)는 1.5초짜리 작은 목 영상(`live/{해시}.mov`)도 넣는다. 크기, 비율, 형식, 동영상 길이는 목데이터를 따르고 색은 앱의 목데이터와 같다. 파일은 레포에 두지 않고 `seed/images.swift`가 만들어서 macOS와 Xcode가 필요하다.
 
-> 시드 사진의 `sha256`, `bytes`, 파일 키는 목데이터(`library.json`)의 값이 아니다. 시드가 파일을 만든 뒤 그 바이트의 해시와 크기로 정해서 DB에 넣는다. 목데이터의 값은 지어낸 것이라 R2의 파일과 맞지 않아서, 앱의 내보내기가 "받은 파일이 저장한 원본과 달라요"로 거절했다. 동영상은 실행마다 다른 바이트가 나와서(mov에 만든 시각이 든다) 목데이터에 맞는 값을 미리 적어 둘 수 없다. 그래서 `GET /photos`가 주는 이 세 값과 `live_video_key`, `raw_key`, `raw_bytes`는 `library.json`과 다르다. 나머지 열은 같다.
+> 시드 사진의 `sha256`, `bytes`, 파일 키는 목데이터(`library.json`)의 값이 아니다. 시드가 파일을 만든 뒤 그 바이트의 해시와 크기로 정해서 DB에 넣는다. 목데이터의 값은 지어낸 것이라 R2의 파일과 맞지 않아서, 앱의 내보내기가 "받은 파일이 저장한 원본과 달라요"로 거절했다. 동영상은 실행마다 다른 바이트가 나와서(mov에 만든 시각이 든다) 목데이터에 맞는 값을 미리 적어 둘 수 없다. 그래서 `GET /photos`가 주는 이 세 값과 `live_video_key`는 `library.json`과 다르다. 나머지 열은 같다.
 >
 > 이미 DB에 있는 사진은 그대로 두고 파일도 새로 만들지 않는다. 예전 시드로 만든 `.wrangler/`는 해시가 지어낸 값 그대로이니, 지우고 `db:setup`을 다시 실행한다.
 
@@ -50,7 +50,6 @@ node seed/run.ts --persist-to <폴더>
 | `GET /photos/:id/original` | 원본을 받을 R2 주소로 넘긴다 |
 | `GET /photos/:id/thumb_sm`, `/thumb_lg` | 긴 변이 512px, 1600px인 썸네일을 받을 R2 주소로 넘긴다 |
 | `GET /photos/:id/live_video` | 라이브 포토의 짧은 영상을 받을 R2 주소로 넘긴다 |
-| `GET /photos/:id/raw` | RAW와 함께 찍은 사진의 RAW를 받을 R2 주소로 넘긴다 |
 | `GET /tags` | 태그 전체. 사람, 반려동물, 안 쓴 태그도 있다. `created_at`(만든 시각)은 비어 있을 수 있다. 나눠 준다 |
 | `GET /photo-tags` | 사진에 붙은 태그 전체. 나눠 준다 |
 | `GET /memos` | 사진 메모와 하루 메모 전체. 나눠 준다 |
@@ -81,8 +80,8 @@ node seed/run.ts --persist-to <폴더>
 | `POST /cleanup/dismissed/remove` | `{kind, target_id}`. 다시 추천 안 함을 되돌린다 |
 | `POST /people/:id/merge` | `{change_id, into, confirmed_count}`. 두 사람을 합친다 |
 | `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /tags`, `POST /temporary-tags/keep`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove`는 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
-| `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다. 라이브 포토는 `live_video_sha256`를, RAW와 함께 찍은 사진은 `raw_sha256`, `raw_file_name`을 더한다 |
-| `POST /photos` | 업로드가 끝난 사진을 기록한다. 라이브 포토는 `live_video: {sha256, bytes, md5}`를, RAW와 함께 찍은 사진은 `raw: {sha256, file_name, bytes, md5}`를 더한다 |
+| `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다. 라이브 포토는 `live_video_sha256`를 더한다 |
+| `POST /photos` | 업로드가 끝난 사진을 기록한다. 라이브 포토는 `live_video: {sha256, bytes, md5}`를 더한다 |
 
 사진에 붙은 태그, 메모, 링크, 묶음에는 휴지통에 있는 사진의 것도 들어 있다.
 
@@ -429,13 +428,12 @@ node seed/run.ts --persist-to <폴더>
 
 ## 파일 내려받기
 
-`GET /photos/:id/original`처럼 사진 id와 파일 종류로 요청하면, 서버는 DB에서 키를 찾아 5분 동안 쓸 수 있는 서명된 R2 주소로 넘긴다(302). 파일은 앱이 R2에서 직접 받는다. `Range`, `ETag`, 304, 416도 R2가 맡는다. 파일 종류는 `original`, `thumb_sm`, `thumb_lg`, `live_video`, `raw` 다섯 가지다. 라이브 포토의 영상은 `video/quicktime`으로, RAW는 키가 `.dng`면 `image/x-adobe-dng`, 아니면 `application/octet-stream`으로 서명한다(원본의 `SERVED_TYPES`처럼 DNG 말고는 RAW 형식을 그대로 내보내지 않는다). 나머지 규칙은 원본과 같다.
+`GET /photos/:id/original`처럼 사진 id와 파일 종류로 요청하면, 서버는 DB에서 키를 찾아 5분 동안 쓸 수 있는 서명된 R2 주소로 넘긴다(302). 파일은 앱이 R2에서 직접 받는다. `Range`, `ETag`, 304, 416도 R2가 맡는다. 파일 종류는 `original`, `thumb_sm`, `thumb_lg`, `live_video` 네 가지다. 라이브 포토의 영상은 `video/quicktime`으로 서명하고, 나머지 규칙은 원본과 같다.
 
 | 받은 응답 | 뜻 | 앱이 할 일 |
 | --- | --- | --- |
 | 404, `application/json` | 사진이 없음(`photo_not_found`). 서버가 답했다 | 목록을 다시 읽는다 |
 | 404, `application/json` | 라이브 포토가 아니라 영상이 없음(`live_video_not_found`, `photo_ids`). 서버가 답했다 | 사진만 보여준다 |
-| 404, `application/json` | RAW와 함께 찍지 않아 RAW가 없음(`raw_not_found`, `photo_ids`). 서버가 답했다 | 원본만 내보낸다 |
 | 404, `application/xml` | 사진 정보는 있는데 파일이 없음(`NoSuchKey`). R2가 답했다 | 파일이 없다고 알린다 |
 | 403, `application/xml` | 주소가 만료됨(`ExpiredRequest`) | 서버 주소부터 다시 요청한다 |
 
@@ -513,31 +511,6 @@ AVPlayer는 다른 부분이 필요하면 서버 주소부터 다시 요청한�
 
 시드는 `POST /photos`를 거치지 않지만 라이브 포토 `photo-03`, `photo-35`의 목 영상을 로컬 R2에 직접 넣고 `live_video_key`를 그 영상의 해시로 정한다. 그래서 로컬에서도 `GET /photos/:id/live_video`가 영상을 주고, 앱이 길게 눌렀을 때 재생된다.
 
-### RAW와 함께 찍은 사진
-
-RAW와 JPEG(또는 HEIC)를 함께 찍은 사진은 라이브 포토처럼 사진 한 줄로 기록한다. 보이는 사진은 원본(`r2_key`)이고 RAW는 함께 보관한다. RAW의 키는 `raw_key`에, 크기는 `raw_bytes`에 남고, RAW가 없으면 둘 다 `null`이다. `kind`는 바뀌지 않는다(보통 `photo`).
-
-1. `POST /uploads`에 RAW의 해시와 파일 이름을 `raw_sha256`, `raw_file_name`으로 더한다. 둘은 함께 보낸다. `uploads.raw`에 RAW를 올릴 주소가 온다. 보내지 않으면 이 키가 없다.
-2. RAW의 키는 `raw/{RAW의 sha256}.{확장자}`다. 카메라마다 확장자가 달라(dng, cr3, nef, arw 등) 받은 파일 이름의 확장자를 소문자로 쓴다. 원본처럼 내용 해시로 정하고 덮어쓸 수 없으며, 같은 RAW가 다른 확장자로 이미 있으면 그 키를 쓴다. 원본(`originals/`)과 경로를 나눠서, 같은 RAW를 따로 올린 원본과 키를 함께 쓰지 않는다.
-3. 모든 파일이 올라간 뒤 `POST /photos`에 `raw: {sha256, file_name, bytes, md5}`를 보낸다. RAW도 원본처럼 R2에 있는 파일의 크기와 md5를 확인한다.
-
-해시는 칸을 따로 두지 않고 키에 들어 있다. 내보내기가 받은 RAW를 확인할 때는 키의 해시와 `raw_bytes`를 쓴다. `raw_bytes`는 내보낼 용량과 폰의 빈 공간을 미리 셀 때도 쓴다.
-
-| 거절 | 언제 |
-| --- | --- |
-| 400 | `raw_sha256`과 `raw_file_name` 중 하나만 있음, 또는 `raw.file_name`에 확장자가 없음 |
-| 409 `upload_incomplete`, `missing: ["raw"]` | RAW가 R2에 없다. 사진을 기록하지 않는다 |
-| 409 `raw_mismatch`, `stored_bytes`, `stored_md5` | R2의 RAW가 폰의 RAW와 다르다. 이미 기록된 사진이어도 확인한다 |
-| 409 `raw_not_recorded`, `photo_ids` | 같은 사진이 RAW 없이 이미 기록돼 있다(웹에서 JPEG만 올렸을 때 등). 폰의 사진을 지우면 RAW를 잃는다 |
-| 409 `raw_purging` | 같은 RAW를 쓰는 다른 사진을 휴지통 비우기가 지우는 중이다. `POST /uploads`와 `POST /photos` 모두 이렇게 답한다. 그 사진이 없어진 뒤 `POST /uploads`부터 다시 한다 |
-| 409 `shared_file_purging` | `POST /photos`만. 기록하려던 때 같은 파일을 쓰는 사진을 비우는 중이었는데, 다시 볼 때는 그 비우기가 끝나 영상과 RAW 중 어느 쪽이었는지 알 수 없다(둘 다 보냈거나 둘 다 없을 때). 파일이 하나뿐이면 그 파일의 `*_purging`으로 답한다. 앱은 `POST /uploads`부터 다시 한다 |
-
-RAW가 없으면 RAW 칸 없이 기록하지 않고 거절한다. 조용히 JPEG만 기록하면 앱이 성공을 믿고 폰의 사진을 지워 RAW를 잃는다. `raw` 없이 보낸 사진이 이미 RAW와 함께 기록돼 있으면 원본만 확인하고 그 사진을 준다.
-
-기록하는 중에 RAW가 지워지는 경우도 라이브 포토의 영상과 같게 다룬다(위 "기록하는 중에 영상이 지워지면"). 기록한 뒤 RAW를 한 번 더 보고, 없으면 409 `upload_incomplete`, `missing: ["raw"]`로 답한다. `POST /uploads`는 기록된 사진의 RAW가 R2에 없으면 기록된 키로 `raw` 주소만 준다.
-
-시드는 `photo-06`의 목 RAW를 로컬 R2에 넣고 `raw_key`, `raw_bytes`를 그 파일로 정한다. 그래서 로컬에서도 `GET /photos/:id/raw`가 RAW를 준다.
-
 SHA-256이 아니라 md5로 비교하는 이유는 서명된 주소로 올린 파일의 SHA-256이 R2 정보에 남지 않아서다. 로컬 R2에서 확인한 사실이고, 실제 R2는 #18에서 확인한다.
 
 같은 내용이 확장자만 다르게 오면 이미 올라간 원본을 쓴다. 원본이 올라오기 전에 확장자가 다른 주소를 둘 다 발급받으면 원본이 두 벌 생길 수 있다.
@@ -548,7 +521,6 @@ SHA-256이 아니라 md5로 비교하는 이유는 서명된 주소로 올린 �
 - `POST /photos`가 성공해도 응답에 `deleted_at`이 있으면 지우지 않는다. 휴지통에 있는 사진이라 30일이 지나거나 사용자가 비우면 R2에서도 지워진다.
 - `sha256`과 `md5`는 실제로 올린 바로 그 바이트에서 계산한다.
 - 라이브 포토는 `live_video`를 보내 성공한 것만 지운다. 폰에서 라이브 포토를 지우면 영상도 함께 없어진다.
-- RAW와 함께 찍은 사진은 `raw`를 보내 성공한 것만 지운다. 폰에서 지우면 RAW도 함께 없어진다.
 - 폰의 원본을 지우기 직전에, 올린 뒤로 원본이 바뀌지 않았는지 확인한다.
 
 로컬 R2도 서명된 주소를 받는다. wrangler의 실험 기능인 `local_dev.experimental_s3_credentials`를 쓰므로 wrangler를 올릴 때 업로드 테스트를 확인한다.
@@ -570,7 +542,7 @@ R2의 파일을 지우는 코드는 `src/jobs/purgeTrash.ts` 하나다. 정기 �
 → 원본이 있는지 확인
 → 다시 확인하며 지우기 시작 기록(purge_erasing_at)
 → 원본 → 원본이 없는지 확인
-→ 썸네일, 라이브 포토의 영상, RAW → 남은 것이 없는지 확인
+→ 썸네일과 라이브 포토의 영상 → 남은 것이 없는지 확인
 → 사진 정보, 얼굴과 그 얼굴을 숨긴 기록, 변경 기록의 메모 글, purge_log (한 트랜잭션)
 ```
 
@@ -590,7 +562,7 @@ R2의 파일을 지우는 코드는 `src/jobs/purgeTrash.ts` 하나다. 정기 �
 
 | 25장일 때 | 쓰는 양 | Worker 무료 플랜의 한도 |
 | --- | --- | --- |
-| R2 요청 | 150번, 모두 라이브 포토이거나 모두 RAW가 있으면 175번, 둘 다면 200번 | 1,000번 |
+| R2 요청 | 150번, 모두 라이브 포토면 175번 | 1,000번 |
 | D1 쿼리, 모두 지워질 때 | 11개 | 50개 |
 | D1 쿼리, 모든 묶음에서 한 장씩 다시 정리할 때 | 42개 | 50개 |
 
@@ -603,17 +575,6 @@ D1은 `batch` 한 번을 쿼리 하나로 센다. 유료 플랜(1,000개)으로 
 라이브 포토끼리는 같은 영상을 함께 쓸 수 있다(키가 영상의 내용 해시라서). 사진을 맡을 때 같은 `live_video_key`를 쓰는 다른 사진이 있으면 영상은 지우지 않는다. 그 사진이 휴지통에 있든 없든 같다. 맡은 뒤에는 `POST /photos`가 그 영상을 쓰는 사진을 새로 기록하지 않아서(409 `live_video_purging`), 맡을 때 본 것으로 충분하다. 맡은 실행이 `POST /photos`의 확인과 기록 사이에 끝까지 돌면 이 막음을 지나는데, 그 경우는 `POST /photos`가 기록한 뒤 영상을 다시 보고 409로 답한다(위 "기록하는 중에 영상이 지워지면"). 확인을 사진마다 쿼리로 하지 않고 맡는 문장에 넣어 D1 쿼리 수는 그대로다.
 
 같은 영상을 쓰는 두 사진을 한 실행에서 지우면 서로를 남은 사진으로 보고 영상을 지우지 않는다. 한쪽이 실패해 복구될 수 있어서다. 그 영상은 가리키는 사진 없이 R2에 남는다. 두 사진이 같은 영상을 쓰는 일은 드물 것으로 보고(확인하지 않은 추정), 영상을 잃을 수 있는 쪽 대신 남는 쪽을 골랐다.
-
-### RAW 파일
-
-RAW와 함께 찍은 사진을 비우면 RAW도 지운다(소유자 승인, 2026-12-22). 규칙은 라이브 포토의 영상과 같다.
-
-- 원본이 없어진 것을 확인한 뒤에 썸네일, 영상과 한 번에 지운다. 원본이 잠겨 남으면 RAW도 남아서 복구한 사진에 RAW가 있다.
-- 사진을 맡을 때 같은 `raw_key`를 쓰는 다른 사진이 있으면 지우지 않는다. 그 사진이 휴지통에 있든 없든 같다. 맡은 뒤에는 `POST /photos`가 409 `raw_purging`으로 막고, 확인과 기록 사이에 비우기가 끝까지 돌면 기록한 뒤 다시 보고 409 `upload_incomplete`, `missing: ["raw"]`로 답한다(위 "RAW와 함께 찍은 사진").
-- RAW가 남으면 `thumbs_remain`이다. 표시가 남아 복구할 수 없고, 1시간 뒤 다음 실행이 이어서 지운다. RAW가 원본보다 늦게 올라가 아직 잠겨 있으면 잠금이 풀릴 때까지(최대 30일) `thumbs_remain`이 반복된다. 영상도 같다.
-- 같은 RAW를 쓰는 두 사진을 한 실행에서 지우면 영상처럼 RAW를 남긴다. 그 RAW는 가리키는 사진 없이 R2에 남는다.
-
-`purge_log`에는 RAW의 키를 남기지 않는다. 지운 RAW는 다시 찾을 일이 없고, 가리키는 사진 없이 남은 RAW는 `purge_log`가 아니라 버킷의 `raw/`와 `photos.raw_key`를 비교해야 다 찾을 수 있다(올린 뒤 기록하지 못한 RAW도 같은 모양으로 남는다). 영상도 같아서 둘을 함께 치우는 일은 따로 한다.
 
 ### 휴지통 화면이 쓰는 것
 
@@ -649,7 +610,7 @@ RAW와 함께 찍은 사진을 비우면 RAW도 지운다(소유자 승인, 2026
 | `original_remains` | 원본이 남아 있다. 올린 지 30일이 안 돼 잠긴 사진이면 잠금이 풀린 뒤 지워진다 | 할 수 있음 |
 | `original_missing` | 지우기 시작한 적이 없는데 원본이 없다. 사진 정보는 남겨 둔다 | 할 수 있지만 원본이 없어서 화면이 알려야 함 |
 | `unconfirmed` | 파일이 지워졌는지 확인하지 못했다 | 할 수 없음 |
-| `thumbs_remain` | 원본은 지웠고 썸네일, 라이브 포토의 영상, RAW 중 하나가 남았다 | 할 수 없음 |
+| `thumbs_remain` | 원본은 지웠고 썸네일이나 라이브 포토의 영상이 남았다 | 할 수 없음 |
 | `record_failed` | 파일은 다 지웠고 사진 정보가 남았다 | 할 수 없음 |
 
 `not_attempted_count`는 요청을 남겼지만 이번에 시도하지 않은 장 수다. 25장을 넘었거나 다른 실행이 지우는 중이면 생긴다. 그대로 두면 정기 실행이 지우고, 바로 이어서 지우려면 `GET /photos/trash`를 다시 읽어 남은 사진으로 또 보낸다. 응답을 받지 못했어도 요청은 남았을 수 있으니 목록을 다시 읽는다.

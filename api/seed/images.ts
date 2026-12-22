@@ -19,8 +19,6 @@ type MockPhoto = {
 /** 만든 사진 한 장의 DB 값. 이 값을 DB에 넣어야 서버가 알려주는 해시와 크기가 R2의 파일과 같다. */
 export type PhotoPatch = Record<"sha256" | "bytes" | "r2_key" | "thumb_sm_key" | "thumb_lg_key", string | number> & {
   live_video_key?: string;
-  raw_key?: string;
-  raw_bytes?: number;
 };
 
 export type MockImages = {
@@ -43,18 +41,11 @@ const THUMB_LG_EDGE = 1600;
 const LIVE_VIDEO_WIDTH = 160;
 const LIVE_VIDEO_DURATION_MS = 1500;
 
-/**
- * RAW와 함께 찍은 목 사진. 목데이터(`library.json`)는 앱과 함께 쓰는 파일이라 표시를 더하지 않고 여기서 고른다.
- * 목 RAW는 RAW를 만들 도구가 없어 TIFF를 `.dng`로 둔다(DNG도 TIFF 구조다). 크기는 작게 둔다.
- */
-export const RAW_PHOTO_IDS = ["photo-06"];
-const RAW_WIDTH = 400;
-
-type Role = "original" | "thumb_sm" | "thumb_lg" | "live_video" | "raw";
+type Role = "original" | "thumb_sm" | "thumb_lg" | "live_video";
 
 type Job = { photoId: string; role: Role; mime: string; width: number; height: number; color: number; durationMs: number | null; tag: string };
 
-/** 사진마다 원본, 썸네일 두 장, 라이브 포토면 영상, RAW와 함께 찍었으면 RAW. 크기, 비율, 형식, 동영상 길이는 목데이터의 값이다. */
+/** 사진마다 원본, 썸네일 두 장, 라이브 포토면 영상. 크기, 비율, 형식, 동영상 길이는 목데이터의 값이다. */
 function jobsFor(photos: MockPhoto[]): Job[] {
   return photos.flatMap((photo) => {
     const color = PALETTE[library.photos!.findIndex(({ id }) => id === photo.id) % PALETTE.length]!;
@@ -70,15 +61,11 @@ function jobsFor(photos: MockPhoto[]): Job[] {
     const live = photo.kind === "live"
       ? [job("live_video", "video/quicktime", LIVE_VIDEO_WIDTH, 2 * Math.round((LIVE_VIDEO_WIDTH * photo.height) / photo.width / 2), LIVE_VIDEO_DURATION_MS)]
       : [];
-    const raw = RAW_PHOTO_IDS.includes(photo.id)
-      ? [job("raw", "image/x-adobe-dng", RAW_WIDTH, Math.round((RAW_WIDTH * photo.height) / photo.width), null)]
-      : [];
     return [
       job("original", photo.mime, photo.width, photo.height, photo.duration_ms),
       thumb("thumb_sm", THUMB_SM_EDGE),
       thumb("thumb_lg", THUMB_LG_EDGE),
       ...live,
-      ...raw,
     ];
   });
 }
@@ -129,12 +116,6 @@ export async function makeMockImages(db: D1Database): Promise<MockImages> {
       if (live !== undefined) {
         patch.live_video_key = `live/${sha256(live)}.mov`;
         files.push({ key: patch.live_video_key, bytes: live });
-      }
-      const raw = made.get(`${id} raw`);
-      if (raw !== undefined) {
-        patch.raw_key = `raw/${sha256(raw)}.dng`;
-        patch.raw_bytes = raw.length;
-        files.push({ key: patch.raw_key, bytes: raw });
       }
       patches.set(id, patch);
     }
