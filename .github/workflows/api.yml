@@ -1,0 +1,38 @@
+# api의 타입 검사와 vitest를 돌린다. wrangler는 로컬 시뮬레이션만 쓰고 비밀 값은 없다.
+# 시드 이미지 시험은 swift가 필요해 macOS에서만 돌고(test/seed.test.ts의 runIf), ubuntu에서는 건너뛴다.
+name: api
+
+on:
+  pull_request:
+    paths:
+      - "api/**"
+      - ".github/workflows/api.yml"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.19.0" # api/package.json engines 하한
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+      - run: npm ci --registry https://registry.npmjs.org
+      - run: npm run typecheck
+      - run: npm test
