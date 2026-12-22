@@ -64,6 +64,11 @@ export const newPhoto = fileIdentity
       .nullable(),
     /** 라이브 포토의 영상. 키는 `sha256`으로 정하고, `bytes`와 `md5`는 원본처럼 확인에만 쓴다. */
     live_video: z.strictObject({ sha256: contentHash, bytes: z.int().positive(), md5 }).optional(),
+    /**
+     * RAW와 JPEG를 함께 찍은 사진의 RAW. 원본은 JPEG이고 RAW는 함께 보관한다.
+     * 키는 `sha256`과 `file_name`의 확장자로 정하고, `md5`는 확인에만 쓴다. `bytes`는 `raw_bytes`로 남긴다.
+     */
+    raw: fileIdentity.extend({ bytes: z.int().positive(), md5 }).optional(),
   })
   .refine(({ lat, lng }) => (lat === null) === (lng === null), "lat과 lng는 함께 있거나 함께 없어야 한다")
   .refine(
@@ -76,6 +81,7 @@ export type PhotoRow = {
   sha256: string;
   r2_key: string;
   live_video_key: string | null;
+  raw_key: string | null;
   favorite: 0 | 1;
   location_override: string | null;
   deleted_at: string | null;
@@ -95,7 +101,7 @@ export const LIST_COLUMNS = [
   ...["id", "folder_id", "sha256", "r2_key", "thumb_sm_key", "thumb_lg_key", "mime", "bytes", "width", "height"],
   ...["duration_ms", "kind", "favorite", "film_stock", "roll_no", "taken_at_original", "taken_at_override", "tz_offset"],
   ...["lat", "lng", "location_override", "place_name", "place_detail", "source", "source_asset_id", "file_name", "imported_at"],
-  ...["live_video_key", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
+  ...["live_video_key", "raw_key", "raw_bytes", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
 ].join(", ");
 
 /** 사진 목록 한 장. 목록마다 조건만 다르다. */
@@ -136,6 +142,24 @@ export function toTrashedPhoto(row: PhotoRow) {
 /** 지우는 중인 사진은 원본이 이미 없을 수 있다. 있는 사진으로 답하면 앱이 폰의 원본을 지울 수 있다. */
 export function assertNotPurging(row: PhotoRow): void {
   if (row.purge_run_id !== null) throw new ApiError(409, "photo_purging", { photo_ids: [row.id] });
+}
+
+/**
+ * 같은 영상이나 RAW를 쓰는 사진을 휴지통 비우기가 맡았으면, 그 실행이 파일을 지울 수 있다.
+ * 그 사이에 다시 올리면 새 파일이 버킷 잠금(30일)에 걸려 그 실행이 끝나지 못하고, 이 사진도 그동안 기록되지 못한다.
+ * RAW는 아직 비우기가 지우지 않지만, 지우게 되어도 올리기와 기록 쪽을 다시 고치지 않게 영상과 같이 막는다.
+ */
+export async function assertSharedFilesNotPurging(db: D1Database, keys: { live_video?: string; raw?: string }): Promise<void> {
+  if (keys.live_video === undefined && keys.raw === undefined) return;
+  const purging = await db
+    .prepare(
+      `SELECT EXISTS (SELECT 1 FROM photos WHERE live_video_key = ?1 AND purge_run_id IS NOT NULL) AS live_video,
+              EXISTS (SELECT 1 FROM photos WHERE raw_key = ?2 AND purge_run_id IS NOT NULL) AS raw`,
+    )
+    .bind(keys.live_video ?? null, keys.raw ?? null)
+    .first<{ live_video: 0 | 1; raw: 0 | 1 }>();
+  if (purging?.live_video === 1) throw new ApiError(409, "live_video_purging");
+  if (purging?.raw === 1) throw new ApiError(409, "raw_purging");
 }
 
 export async function assertFoldersExist(db: D1Database, folderIds: string[]): Promise<void> {

@@ -118,7 +118,7 @@ describe("POST /uploads", () => {
     const body = { sha256: existing.sha256, file_name: "다른 이름.heic" };
     expect((await server.request("POST", "/uploads", body)).body).toStrictEqual({
       status: "exists",
-      photo: { live_video_key: null, ...existing },
+      photo: { live_video_key: null, raw_key: null, raw_bytes: null, ...existing },
     });
 
     await server.request("POST", "/photos/trash", { photo_ids: [existing.id] });
@@ -151,6 +151,8 @@ describe("POST /photos", () => {
       thumb_sm_key: `thumbs/sm/${sha256}.jpg`,
       thumb_lg_key: `thumbs/lg/${sha256}.jpg`,
       live_video_key: null,
+      raw_key: null,
+      raw_bytes: null,
       // 긴 장소 이름은 올릴 때 받지 않고, 앱이 좌표로 찾아 PATCH /photos로 채운다.
       place_detail: null,
       imported_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
@@ -451,5 +453,143 @@ describe("라이브 포토", () => {
     const { status, body: photo } = await record();
     expect([status, photo.live_video_key, photo.deleted_at]).toEqual([200, videoKey, null]);
     expect((await issueLive()).body).toEqual({ status: "exists", photo });
+  });
+});
+
+describe("RAW와 함께 찍은 사진", () => {
+  const rawContent = "단색 목데이터 RAW";
+  const raw = {
+    sha256: createHash("sha256").update(rawContent).digest("hex"),
+    file_name: "IMG_0001.DNG",
+    bytes: Buffer.byteLength(rawContent),
+    md5: createHash("md5").update(rawContent).digest("hex"),
+  };
+  const rawKey = `raw/${raw.sha256}.dng`;
+  const rawPhoto = { ...newPhoto, mime: "image/jpeg", file_name: "IMG_0001.JPG", raw };
+  const issueRaw = (overrides: Json = {}) =>
+    server.request("POST", "/uploads", { sha256, file_name: "IMG_0001.JPG", raw_sha256: raw.sha256, raw_file_name: raw.file_name, ...overrides });
+  const record = (overrides: Json = {}) => server.request("POST", "/photos", { ...rawPhoto, ...overrides });
+  const inboxCount = async () => (await server.request("GET", "/folders/folder-inbox/photos")).body.items.length;
+
+  async function uploadRaw({ withRaw = true } = {}) {
+    const { original, thumb_sm, thumb_lg, raw: rawUpload } = (await issueRaw()).body.uploads;
+    expect([await put(original, content), await put(thumb_sm, "sm"), await put(thumb_lg, "lg")]).toEqual([200, 200, 200]);
+    if (withRaw) expect(await put(rawUpload, rawContent)).toBe(200);
+  }
+
+  it("RAW의 해시와 이름을 함께 보냈을 때만, RAW를 내용 해시로 정한 키에 올릴 주소를 주어야 한다", async () => {
+    expect((await issue()).body.uploads).not.toHaveProperty("raw");
+    await uploadRaw();
+
+    expect(await (await (await server.env()).BUCKET.get(rawKey))!.text()).toBe(rawContent);
+    expect((await issueRaw()).body.uploads).toEqual({ original: null, thumb_sm: null, thumb_lg: null, raw: null });
+  });
+
+  it("RAW의 해시와 다른 내용을 올렸을 때, RAW는 저장되지 않아야 한다", async () => {
+    const { raw: rawUpload } = (await issueRaw()).body.uploads;
+
+    expect(await put(rawUpload, "다른 RAW")).toBe(400);
+    expect(await (await server.env()).BUCKET.head(rawKey)).toBeNull();
+  });
+
+  it.each([
+    { raw_file_name: undefined },
+    { raw_sha256: undefined },
+    { raw_file_name: "확장자없음" },
+    { raw_sha256: "../originals/x" },
+  ])("RAW의 해시와 이름이 짝이 안 맞거나 키로 쓸 수 없을 때(%o), 400으로 거절해야 한다", async (overrides) => {
+    expect((await issueRaw(overrides)).status).toBe(400);
+  });
+
+  it("원본과 RAW를 모두 올리고 기록했을 때, JPEG 한 장으로 기록되고 RAW와 그 크기를 받을 수 있어야 한다", async () => {
+    await uploadRaw();
+    const { status, body } = await record();
+
+    expect([status, body.kind, body.r2_key, body.raw_key, body.raw_bytes]).toEqual([201, "photo", `originals/${sha256}.jpg`, rawKey, raw.bytes]);
+    expect(body).not.toHaveProperty("raw");
+    expect(await inboxCount()).toBe(11);
+    expect((await server.request("GET", "/folders/folder-inbox/photos")).body.items).toContainEqual({ ...body, exif_json: undefined });
+    const response = await server.fetch(`/photos/${body.id}/raw`, { redirect: "manual" });
+    expect(await (await fetch(response.headers.get("location")!)).text()).toBe(rawContent);
+    expect(await record()).toStrictEqual({ status: 200, body });
+  });
+
+  it("라이브 포토가 RAW와 함께 왔을 때, 영상과 RAW를 모두 한 줄에 기록해야 한다", async () => {
+    const video = "단색 목데이터 영상";
+    const liveVideo = {
+      sha256: createHash("sha256").update(video).digest("hex"),
+      bytes: Buffer.byteLength(video),
+      md5: createHash("md5").update(video).digest("hex"),
+    };
+    const { uploads } = (await issueRaw({ live_video_sha256: liveVideo.sha256 })).body;
+    for (const [upload, body] of [[uploads.original, content], [uploads.thumb_sm, "sm"], [uploads.thumb_lg, "lg"], [uploads.live_video, video], [uploads.raw, rawContent]]) {
+      expect(await put(upload, body)).toBe(200);
+    }
+    const { status, body } = await record({ kind: "live", live_video: liveVideo });
+
+    expect([status, body.live_video_key, body.raw_key]).toEqual([201, `live/${liveVideo.sha256}.mov`, rawKey]);
+  });
+
+  it("RAW를 올리지 않았을 때, 기록하지 않고 빠진 파일을 알려야 한다", async () => {
+    await uploadRaw({ withRaw: false });
+
+    expect(await record()).toEqual({ status: 409, body: { error: "upload_incomplete", missing: ["raw"] } });
+    expect(await inboxCount()).toBe(10);
+  });
+
+  it.each([{ bytes: 1 }, { md5: "0".repeat(32) }])(
+    "올라간 RAW가 폰의 RAW와 다를 때(%o), 새 사진이든 이미 기록된 사진이든 성공으로 답하지 않아야 한다",
+    async (overrides) => {
+      await uploadRaw();
+      const mismatch = { status: 409, body: { error: "raw_mismatch", stored_bytes: raw.bytes, stored_md5: raw.md5 } };
+      const wrong = { raw: { ...raw, ...overrides } };
+
+      expect(await record(wrong)).toEqual(mismatch);
+      expect(await inboxCount()).toBe(10);
+      expect((await record()).status).toBe(201);
+      expect(await record(wrong)).toEqual(mismatch);
+    },
+  );
+
+  it("RAW 없이 기록된 사진을 RAW와 함께 다시 보냈을 때, RAW가 없으므로 성공으로 답하지 않아야 한다", async () => {
+    await uploadRaw();
+    const { body: photo } = await record({ raw: undefined });
+
+    expect(photo.raw_key).toBeNull();
+    expect(await record()).toEqual({ status: 409, body: { error: "raw_not_recorded", photo_ids: [photo.id] } });
+  });
+
+  it("RAW 없이 다시 보냈을 때, 이미 기록된 RAW 사진을 주어야 한다", async () => {
+    await uploadRaw();
+    const { body } = await record();
+
+    expect(await record({ raw: undefined })).toStrictEqual({ status: 200, body });
+  });
+
+  it("기록된 사진인데 R2에 RAW가 없을 때, 받은 이름의 확장자가 달라도 기록된 키로 RAW만 다시 올릴 주소를 주어야 한다", async () => {
+    await uploadRaw({ withRaw: false });
+    // 기록 중에 같은 RAW를 쓰는 사진의 비우기가 끝나 RAW만 없어진 사진.
+    const { body: photo } = await record({ raw: undefined });
+    const { DB, BUCKET } = await server.env();
+    await DB.prepare("UPDATE photos SET raw_key = ?, raw_bytes = ? WHERE id = ?").bind(rawKey, raw.bytes, photo.id).run();
+
+    const { body } = await issueRaw({ raw_file_name: "IMG_0001.raw" });
+    expect(body).toEqual({ status: "upload", uploads: { original: null, thumb_sm: null, thumb_lg: null, raw: expect.any(Object) } });
+    expect(await put(body.uploads.raw, rawContent)).toBe(200);
+    expect(await BUCKET.head(rawKey)).not.toBeNull();
+    expect((await record()).status).toBe(200);
+  });
+
+  it("같은 RAW를 쓰는 사진을 휴지통 비우기가 맡았을 때, 기록하지도 다시 올릴 주소를 주지도 않아야 한다", async () => {
+    await uploadRaw();
+    const { DB } = await server.env();
+    await DB.prepare("UPDATE photos SET raw_key = ?, purge_run_id = 'run' WHERE id = 'photo-02'").bind(rawKey).run();
+
+    expect(await issueRaw()).toEqual({ status: 409, body: { error: "raw_purging" } });
+    expect(await record()).toEqual({ status: 409, body: { error: "raw_purging" } });
+    expect(await inboxCount()).toBe(10);
+
+    await DB.prepare("UPDATE photos SET purge_run_id = NULL WHERE id = 'photo-02'").run();
+    expect((await record()).status).toBe(201);
   });
 });
