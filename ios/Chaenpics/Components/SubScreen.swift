@@ -107,18 +107,6 @@ extension View {
     }
 }
 
-/// 아직 만들지 않은 화면.
-struct UpcomingScreen: View {
-    let title: String
-    var parents: [String] = []
-
-    var body: some View {
-        SubScreen(title: title, parents: parents) {
-            MessageText("아직 준비 중인 화면이에요")
-        }
-    }
-}
-
 struct MessageText: View {
     let message: String
 

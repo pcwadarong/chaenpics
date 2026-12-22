@@ -20,12 +20,23 @@ struct FolderHomeScreen: View {
     let editor: PhotoEditor
 
     @State private var path: [FolderRoute] = []
+    /// 서버를 쓰는 빌드에만 있다. 가져오기 화면과 새 사진 알림이 같이 쓴다.
+    @State private var importModel: ImportModel?
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(repository: any PhotoRepository, editor: PhotoEditor) {
+        self.repository = repository
+        self.editor = editor
+        _importModel = State(initialValue: ImportModel.live(repository: repository))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             NavigationStack(path: $path) {
-                FolderHomeContent(repository: repository, editor: editor)
+                FolderHomeContent(repository: repository, editor: editor, importModel: importModel) {
+                    path.append(.importPhotos)
+                }
                     .toolbar(.hidden, for: .navigationBar)
                     .navigationDestination(for: FolderRoute.self) { route in
                         destination(for: route)
@@ -41,6 +52,10 @@ struct FolderHomeScreen: View {
         .environment(\.openConnections) { path.append(.tag($0)) }
         // 앱을 켜면 처음 보이는 탭이라 여기서 시작한다. 한 번 시작하면 탭을 옮겨도 계속 돈다.
         .fillsPlaceNames(in: repository)
+        // 앱을 열 때마다 사진 앱의 새 사진을 센다. 가져오기는 사용자가 누를 때만 한다.
+        .onChange(of: scenePhase, initial: true) {
+            if scenePhase == .active { Task { await importModel?.load() } }
+        }
     }
 
     @ViewBuilder
@@ -62,22 +77,25 @@ struct FolderHomeScreen: View {
         case .day(let date): DaysScreen(date: date, repository: repository, editor: editor) { path.append($0) }
         case .search(let folder):
             SearchScreen(scope: folder, repository: repository, editor: editor) { path.append($0) }
-        // 다른 이슈에서 만든다. #15.
-        case .importPhotos: UpcomingScreen(title: "가져오기")
+        case .importPhotos: ImportScreen(model: importModel)
         }
     }
 }
 
 private struct FolderHomeContent: View {
     let repository: any PhotoRepository
+    let importModel: ImportModel?
+    let openImport: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var model: FolderHomeModel
     @State private var sort = FolderSort.recent
     @State private var isCreatingFolder = false
 
-    init(repository: any PhotoRepository, editor: PhotoEditor) {
+    init(repository: any PhotoRepository, editor: PhotoEditor, importModel: ImportModel?, openImport: @escaping () -> Void) {
         self.repository = repository
+        self.importModel = importModel
+        self.openImport = openImport
         _model = State(initialValue: FolderHomeModel(repository: repository, editor: editor))
     }
 
@@ -95,6 +113,14 @@ private struct FolderHomeContent: View {
         }
         .background(SwipeBackEnabler())
         .screenBackground()
+        // 올리는 동안만 남은 장 수를 따라 읽는다.
+        .task(id: (importModel?.summary.pending ?? 0) > 0) {
+            if let importModel, importModel.summary.pending > 0 { await importModel.watch(every: .seconds(2)) }
+        }
+        // 올린 사진이 받은 편지함에 들어왔다. 장 수와 용량을 다시 읽는다.
+        .onChange(of: importModel?.summary.recorded) { old, new in
+            if let old, let new, new > old { Task { await model.loader.load() } }
+        }
         .sheet(isPresented: $isCreatingFolder) {
             NewFolderSheet { try await model.createFolder(name: $0) }
         }
@@ -118,6 +144,10 @@ private struct FolderHomeContent: View {
             Text("폴더 \(home.folderCount.countText) · 사진 \(home.photoCount.photoCountText) · \(home.totalBytes.byteText)")
                 .font(Theme.Fonts.meta())
                 .foregroundStyle(Theme.Colors.pencil)
+            if let importModel {
+                ImportBanner(model: importModel, open: openImport)
+                    .padding(.top, 16)
+            }
             inboxBanner(home)
                 .padding(.top, 16)
             shortcuts(home)
