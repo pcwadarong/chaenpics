@@ -118,7 +118,7 @@ struct PhotoExporter: Sendable {
     func export(_ photos: [Photo], settings: ExportSettings, now: Date = .now) async throws -> ExportResult {
         let directory = workspace.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         do {
-            return try await export(photos, settings: settings, now: now, in: directory)
+            return try await export(settings.exported(photos), settings: settings, now: now, in: directory)
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
@@ -134,6 +134,9 @@ struct PhotoExporter: Sendable {
         let zip = settings.packaging == .each ? nil : try ZipWriter(url: zipURL, date: now)
 
         var names = ExportNames()
+        /// 묶음의 표지와 같은 이름으로 잡아 둔 RAW의 경로.
+        var rawPaths: [Photo.ID: String] = [:]
+        let rawsByBundle = Dictionary(grouping: photos.filter { $0.isRaw && $0.bundleId != nil }, by: { $0.bundleId! })
         var files: [URL] = []
         var exported: [ExportResult.Exported] = []
         var failures: [ExportResult.Failure] = []
@@ -163,10 +166,20 @@ struct PhotoExporter: Sendable {
 
             let name = fileName(of: photo, copy: copy.url, settings: settings)
             let folder = settings.packaging == .zip(keepsFolders: true) ? folderPath(of: photo, names: &names) : ""
-            let paths: (photo: String, video: String?) = if let videoURL = video.url {
-                names.paths(for: name, pairedWith: videoURL.pathExtension, in: folder)
+            // RAW와 JPEG 묶음은 같은 이름의 두 파일로 넣는다(`20261002_1437.jpg`, `20261002_1437.dng`).
+            // 표지를 넣을 때 RAW의 이름까지 함께 잡아야 둘에 같은 번호가 붙는다. 라이브 영상이 있으면 영상이 먼저다.
+            let raw = photo.isRaw ? nil : photo.bundleId.flatMap { rawsByBundle[$0]?.first }
+            let paths: (photo: String, video: String?)
+            if let videoURL = video.url {
+                paths = names.paths(for: name, pairedWith: videoURL.pathExtension, in: folder)
+            } else if let raw {
+                let pair = names.paths(for: name, pairedWith: Self.fileExtension(of: raw), in: folder)
+                rawPaths[raw.id] = pair.1
+                paths = (pair.0, nil)
+            } else if let reserved = rawPaths[photo.id] {
+                paths = (reserved, nil)
             } else {
-                (names.path(for: name, in: folder), nil)
+                paths = (names.path(for: name, in: folder), nil)
             }
             var made = [(url: copy.url, path: paths.photo)]
             if let url = video.url, let path = paths.video { made.append((url, path)) }
@@ -389,3 +402,4 @@ extension Error {
         return error.underlyingErrors.contains { $0.isOutOfSpace }
     }
 }
+

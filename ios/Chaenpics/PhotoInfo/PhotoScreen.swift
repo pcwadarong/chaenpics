@@ -23,6 +23,12 @@ struct PhotoScreen: View {
     @State private var taggedPhoto: Photo?
     @State private var editedMemo: AttachmentTarget<Memo>?
     @State private var editedLink: AttachmentTarget<PhotoLink>?
+    /// 묶음마다 보고 있는 사진(JPEG 또는 RAW). 고르지 않았으면 표지다.
+    @State private var shownMembers: [Photo.ID: Photo.ID] = [:]
+    @State private var trashForm: BatchForm?
+    @State private var trashChoice: BundleTrashChoice?
+    /// 지우려던 묶음의 사진마다 그 묶음의 사진 전부. 다시 읽은 목록에는 휴지통에 간 사진이 없어, 남은 사진을 여기서 찾는다.
+    @State private var trashedBundles: [Photo.ID: [Photo.ID]] = [:]
 
     /// 롤 날짜를 바꾸러 들어온 사진과 그 롤.
     private struct DatedRoll: Identifiable {
@@ -46,18 +52,40 @@ struct PhotoScreen: View {
         _liveVideos = State(initialValue: LiveVideos(repository: repository))
     }
 
+    /// 넘겨 볼 장. 묶음은 표지 한 장이고, 표지가 휴지통에 가면 남은 사진이 그 자리를 잇는다.
+    private var pageIds: [Photo.ID] { pageIds(photoIds) }
+
+    private func pageIds(_ photoIds: [Photo.ID]) -> [Photo.ID] {
+        guard let library = loader.value else { return photoIds }
+        return library.pageIds(photoIds.map { id in
+            guard let bundle = trashedBundles[id], library.info(of: id) == nil else { return id }
+            return bundle.first { library.info(of: $0) != nil } ?? id
+        })
+    }
+
+    /// 지금 장의 묶음에서 휴지통 밖에 있는 사진. 묶음이 아니면 한 장이다.
+    private var members: [Photo] { loader.value?.bundleMembers(of: photoId) ?? [] }
+
+    /// 정보와 버튼이 다루는 사진. 묶음이면 고른 쪽(JPEG 또는 RAW)이다.
+    private var shownId: Photo.ID {
+        let members = members
+        if let chosen = shownMembers[photoId], members.contains(where: { $0.id == chosen }) { return chosen }
+        return members.first?.id ?? photoId
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let statusBar = geometry.safeAreaInsets.top
 
             VStack(spacing: 0) {
                 PhotoPager(
-                    photoIds: photoIds,
+                    photoIds: pageIds,
                     photoId: $photoId,
                     thumbnails: thumbnails,
                     liveVideos: liveVideos,
                     showsWholePhoto: showsWholePhoto,
                     photo: { loader.value?.info(of: $0)?.photo },
+                    bundle: { loader.value?.bundleMembers(of: $0) ?? [] },
                     toggleSize: { withAnimation(.easeOut(duration: 0.2)) { showsWholePhoto.toggle() } }
                 )
                 .overlay(alignment: .bottom) {
@@ -73,7 +101,9 @@ struct PhotoScreen: View {
                 if !showsWholePhoto {
                     ScrollView {
                         LoadableContent(loader: loader, failureMessage: "사진 정보를 불러오지 못했어요") { library in
-                            if let info = library.info(of: photoId, unsavedTags: editor.unsavedTags[photoId] ?? [:]) {
+                            let photoId = shownId
+                            if members.count > 1 { memberPicker }
+                            if let info = bundleInfo(library, shown: photoId) {
                                 PhotoInfoView(
                                     info: info,
                                     dateChange: editor.lastDateChange(of: photoId),
@@ -82,13 +112,13 @@ struct PhotoScreen: View {
                                     undoDateChange: { undoneChange = $0 },
                                     changeTags: { taggedPhoto = info.photo },
                                     editMemo: {
-                                        editedMemo = AttachmentTarget(owner: .photo(info.photo.id), item: $0, items: info.memos)
+                                        editedMemo = AttachmentTarget(owner: .photo(attachmentOwnerId), item: $0, items: info.memos)
                                     },
                                     editLink: {
-                                        editedLink = AttachmentTarget(owner: .photo(info.photo.id), item: $0, items: info.links)
+                                        editedLink = AttachmentTarget(owner: .photo(attachmentOwnerId), item: $0, items: info.links)
                                     },
-                                    removedMemo: editor.lastRemoved(.memo, of: .photo(photoId)),
-                                    removedLink: editor.lastRemoved(.link, of: .photo(photoId)),
+                                    removedMemo: editor.lastRemoved(.memo, of: .photo(attachmentOwnerId)),
+                                    removedLink: editor.lastRemoved(.link, of: .photo(attachmentOwnerId)),
                                     undoRemoval: { removed in Task { await editor.undo(removed) } }
                                 )
                             } else {
@@ -98,8 +128,8 @@ struct PhotoScreen: View {
                         }
                     }
                     .accessibilityIdentifier("사진 정보")
-                    // 다른 사진의 정보는 맨 위부터 보여준다.
-                    .id(photoId)
+                    // 다른 사진의 정보는 맨 위부터 보여준다. 묶음에서 JPEG와 RAW를 바꿔도 같다.
+                    .id(shownId)
                 }
             }
             .ignoresSafeArea(edges: .top)
@@ -108,9 +138,11 @@ struct PhotoScreen: View {
         // 사진을 크게 보면 정보가 사라지고, 넘기면 새로 만들어진다. 그래도 읽기와 별은 이어져야 해서 화면에 단다.
         .loads(loader)
         .sheet(item: $datedPhoto) { photo in
-            DateSheet(target: TimeShiftTarget(photo: photo, photos: [photo]), shift: shiftTime) { showShift in
-                TakenDateSheet(photo: photo, showShift: showShift) {
-                    try await editor.save(PhotoEdits(takenAtOverride: $0), for: photo.id)
+            // 묶음은 한 장처럼 다뤄 날짜를 함께 바꾼다. 한쪽만 바뀌면 그리드에서 두 칸으로 갈라진다.
+            let photos = bundle(of: photo)
+            DateSheet(target: TimeShiftTarget(photo: photo, photos: photos), shift: shiftTime) { showShift in
+                TakenDateSheet(photo: photo, count: photos.count, showShift: showShift) {
+                    try await editor.save(PhotoEdits(takenAtOverride: $0), for: photos.map(\.id), confirmedCount: photos.count)
                 }
             }
         }
@@ -129,12 +161,67 @@ struct PhotoScreen: View {
                 try await editor.undo(change)
             }
         }
-        .sheet(item: $taggedPhoto) { TagSheet(photoId: $0.id, loader: loader, editor: editor) }
+        .sheet(item: $taggedPhoto) { TagSheet(photoId: $0.id, alsoFor: bundle(of: $0).map(\.id), loader: loader, editor: editor) }
+        .sheet(item: $trashForm) { form in
+            BatchSheet(form: form) { leaveIfEmptied(by: form.target) }
+                .onDisappear { if form.isUncertain { reload() } }
+        }
+        .sheet(item: $trashChoice) { choice in
+            BundleTrashSheet(choice: choice, editor: editor, trashed: { leaveIfEmptied(by: $0) }, reload: reload)
+        }
+        // 묶음의 표지를 휴지통에 보내면 장의 id가 남은 사진으로 바뀐다. 보던 자리를 그 사진으로 옮긴다.
+        .onChange(of: pageIds) { followPage() }
+        .onAppear(perform: followPage)
         .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor, reload: reload) }
         .sheet(item: $editedLink) { LinkSheet(target: $0, editor: editor, reload: reload) }
     }
 
     private func reload() { Task { await loader.load() } }
+
+    /// 장의 id가 묶음의 표지로 바뀌면 보던 자리를 그리로 옮긴다. 들어올 때 누른 사진이 RAW였거나(RAW만 보이는 그리드),
+    /// 보던 표지를 휴지통에 보내 남은 사진이 장을 이을 때다. 누른 사진은 그대로 보여 준다.
+    private func followPage() {
+        guard !pageIds.contains(photoId), let next = pageIds([photoId]).first, pageIds.contains(next) else { return }
+        shownMembers[next] = photoId
+        photoId = next
+    }
+
+    /// 지금 장의 묶음. 날짜와 태그는 묶음 전체에 쓴다. 묶음이 아니거나 아직 읽지 않았으면 그 사진 한 장이다.
+    private func bundle(of photo: Photo) -> [Photo] {
+        let members = loader.value?.bundleMembers(of: photo.id) ?? []
+        return members.contains(where: { $0.id == photo.id }) ? members : [photo]
+    }
+
+    /// 메모와 링크를 두는 사진. 묶음은 표지 한 곳에 둔다. 두 사진에 복사하면 고치거나 지울 때 짝을 맞출 수 없다.
+    private var attachmentOwnerId: Photo.ID { members.first?.id ?? shownId }
+
+    /// 보고 있는 파일의 정보에, 묶음이 함께 쓰는 메모와 링크를 얹는다.
+    private func bundleInfo(_ library: PhotoLibrary, shown photoId: Photo.ID) -> PhotoInfo? {
+        guard let info = library.info(of: photoId, unsavedTags: editor.unsavedTags[photoId] ?? [:]) else { return nil }
+        let ownerId = attachmentOwnerId
+        guard ownerId != photoId, let owner = library.info(of: ownerId) else { return info }
+        return PhotoInfo(
+            photo: info.photo, folderPath: info.folderPath, tags: info.tags, memos: owner.memos, links: owner.links, roll: info.roll
+        )
+    }
+
+    /// 이 장에 남은 사진을 모두 휴지통에 보냈으면 들어온 화면으로 돌아간다. 하나만 보냈으면 남은 사진을 보여준다.
+    private func leaveIfEmptied(by target: BatchTarget) {
+        let trashed = Set(target.photos.map(\.id))
+        if members.allSatisfy({ trashed.contains($0.id) }) { dismiss() }
+    }
+
+    /// 묶음에서 볼 사진을 고른다. "JPEG · RAW"
+    private var memberPicker: some View {
+        let members = members
+        return SegmentPicker(
+            options: members.map(\.id),
+            selection: Binding(get: { shownId }, set: { shownMembers[photoId] = $0 }),
+            title: { id in members.first { $0.id == id }?.formatTitle ?? "" }
+        )
+        .padding(.horizontal, Theme.Spacing.screenMargin)
+        .padding(.top, 12)
+    }
 
     private func shiftTime(byMinutes minutes: Int, confirmed: TimeShiftTarget) async throws {
         try await editor.shiftTime(of: confirmed, byMinutes: minutes)
@@ -151,17 +238,33 @@ struct PhotoScreen: View {
             }
             .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .meta))
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let photo = loader.value?.info(of: photoId)?.photo {
-                let isFavorite = editor.unsavedFavorites[photoId] ?? photo.favorite
+            if let photo = loader.value?.info(of: shownId)?.photo {
+                // 내보내기와 즐겨찾기는 그리드처럼 묶음 전체에 한다. 묶음 전체가 한 칸이라 표지의 별이 묶음의 별이다.
+                let members = members.isEmpty ? [photo] : members
+                let cover = members[0]
+                let isFavorite = editor.unsavedFavorites[cover.id] ?? cover.favorite
 
-                Button { exportPhotos([photo]) } label: {
+                Button { exportPhotos(members) } label: {
                     Text("내보내기")
                         .minimumScaleFactor(0.5)
-                        .accessibilityLabel("이 사진 내보내기")
+                        .accessibilityLabel(members.count > 1 ? "이 묶음 내보내기" : "이 사진 내보내기")
                 }
                 .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .body(Theme.Fonts.label)))
                 Button {
-                    editor.setFavorite(!isFavorite, for: photoId)
+                    if members.count > 1 {
+                        for member in members { trashedBundles[member.id] = members.map(\.id) }
+                        trashChoice = BundleTrashChoice(members: members, shown: photo)
+                    } else {
+                        trashForm = BatchForm(target: BatchTarget(action: .trash, photos: [photo]), editor: editor)
+                    }
+                } label: {
+                    Text("삭제")
+                        .minimumScaleFactor(0.5)
+                        .accessibilityLabel(members.count > 1 ? "이 묶음 삭제" : "이 사진 삭제")
+                }
+                .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .body(Theme.Fonts.label)))
+                Button {
+                    for member in members { editor.setFavorite(!isFavorite, for: member.id) }
                 } label: {
                     Text(isFavorite ? "★" : "☆")
                         .frame(minWidth: Theme.Spacing.minTouchTarget - Theme.Shape.outline * 2)

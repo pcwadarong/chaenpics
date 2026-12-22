@@ -441,6 +441,20 @@ struct ExportFormTests {
         #expect(form.canMake && form.draft.settings?.quality == .original)
     }
 
+    @Test("RAW와 함께 찍은 사진은 압축이면 JPEG만 나가니, 장 수와 저장 버튼도 JPEG만 세야 한다")
+    func bundleCounts() {
+        let data = Data(count: 2_000_000)
+        var jpeg = Photo.exported("a", data: data)
+        jpeg.bundleId = "b"
+        var raw = Photo.exported("raw", data: data, fileExtension: "dng", mime: "image/x-adobe-dng", fileName: "a.DNG")
+        raw.bundleId = "b"
+        let form = form([jpeg, raw], [:])
+        form.draft.isZip = false
+        #expect(form.summary.hasPrefix("1장 · ") && form.makeTitle == "1장 저장하기")
+        form.draft.isCompressed = false
+        #expect(form.summary.hasPrefix("2장 · ") && form.makeTitle == "2장 저장하기")
+    }
+
     @Test("예상 용량을 보여줄 때, 만들어 봐야 아는 크기에만 '약'이 붙어야 한다")
     func summary() {
         let data = Data(count: 2_000_000)

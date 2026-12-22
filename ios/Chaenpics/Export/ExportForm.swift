@@ -92,6 +92,7 @@ final class ExportForm: Identifiable {
         var videoSettings = settings
         // 영상은 ZIP에 넣지 않고 따로 준다. 다 줄일 때까지 사진 ZIP을 기다리게 하지 않는다.
         videoSettings.packaging = .each
+        let photos = exportedPhotos
         let stages = [
             Stage(photos: photos.filter { !videoIds.contains($0.id) }, settings: settings, isVideos: false),
             Stage(photos: photos.filter { videoIds.contains($0.id) }, settings: videoSettings, isVideos: true),
@@ -322,6 +323,9 @@ private struct CountedOriginals: OriginalFiles {
 extension ExportForm {
     var title: String { "\(photos.count.photoCountText) 내보내기" }
 
+    /// 실제로 나가는 사진. 압축이면 RAW와 함께 찍은 사진의 RAW를 뺀다. 저장 버튼과 진행 글이 이 수를 센다.
+    var exportedPhotos: [Photo] { draft.isCompressed ? photos.withoutBundledRaws : photos }
+
     /// "2026.10 제주 · 원본 52.3MB"
     var subtitle: String {
         let size = "원본 \(photos.reduce(0) { $0 + $1.bytes }.byteText)"
@@ -335,7 +339,8 @@ extension ExportForm {
         guard let settings = draft.settings else { return "긴 변 크기를 적어 주세요" }
         let quality = draft.maxEdge.flatMap { draft.isCompressed ? "긴 변 \($0)px" : nil } ?? "원본"
         let video = draft.isCompressed && hasVideos ? ["영상 \(Self.videoTitle(settings.video))"] : []
-        return ([photos.count.photoCountText, settings.estimatedSize(of: photos).text, quality] + video).joined(separator: " · ")
+        return ([exportedPhotos.count.photoCountText, settings.estimatedSize(of: photos).text, quality] + video)
+            .joined(separator: " · ")
     }
 
     /// 영상 화질 칸의 이름.
@@ -343,10 +348,10 @@ extension ExportForm {
         video == .original ? "원본" : video.rawValue
     }
 
-    var makeTitle: String { draft.isZip ? "ZIP 만들어 저장" : "\(photos.count.photoCountText) 저장하기" }
+    var makeTitle: String { draft.isZip ? "ZIP 만들어 저장" : "\(exportedPhotos.count.photoCountText) 저장하기" }
 
     func makingText(step: Int) -> String {
-        let photos = stage?.photos ?? photos
+        let photos = stage?.photos ?? exportedPhotos
         guard stage?.isVideos == true else {
             return step == 0 ? "사진을 확인하는 중" : "\(photos.count.photoCountText) 중 \(step.countText)번째 만드는 중"
         }
@@ -364,4 +369,6 @@ extension ExportForm {
 
     /// 고른 사진에 라이브 포토가 있어, 압축하면 사진만 넣는다고 미리 알릴지.
     var hasLivePhotos: Bool { photos.contains(where: \.hasLiveVideo) }
+    /// 압축하면 빠지는 RAW가 있다. 표지와 함께 고른 묶음의 RAW다.
+    var hasBundledRaws: Bool { photos.withoutBundledRaws.count < photos.count }
 }

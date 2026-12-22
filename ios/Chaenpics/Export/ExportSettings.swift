@@ -67,13 +67,18 @@ extension ExportSettings {
         }
     }
 
+    /// 실제로 넣을 사진. 묶음은 표지 바로 뒤에 RAW를 두고, 압축이면 표지와 함께 고른 RAW는 뺀다.
+    func exported(_ photos: [Photo]) -> [Photo] {
+        quality == .original ? photos.bundleGroups.flatMap(\.self) : photos.withoutBundledRaws
+    }
+
     /// 사본에 쓸 찍은 시각. 쓰지 않을 사진이면 nil이다.
     func dateToWrite(to photo: Photo) -> ShotTime? {
         writesChangedDates && photo.takenAtOverride != nil ? ShotTime(of: photo) : nil
     }
 
     func estimatedSize(of photos: [Photo]) -> ExportSize {
-        photos.reduce(into: ExportSize(bytes: 0, isEstimate: packaging != .each)) { size, photo in
+        exported(photos).reduce(into: ExportSize(bytes: 0, isEstimate: packaging != .each)) { size, photo in
             switch treatment(of: photo) {
             case .keep:
                 size.bytes += photo.bytes

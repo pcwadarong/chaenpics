@@ -30,6 +30,7 @@ enum ExportText {
     static let videosAfterPhotos = "사진을 먼저 주고, 영상은 하나씩 줄여서 따로 줘요. HDR 영상은 보통 밝기(SDR)로 바뀌어요"
     /// 압축을 골랐고 라이브 포토가 있을 때, 화질 줄 아래에 늘 보인다. 파일마다 따로 멈춰 알리지 않는다.
     static let livePhotosAsStills = "라이브 포토는 사진만 넣어요"
+    static let bundledRawsLeftOut = "RAW와 함께 찍은 사진은 JPEG만 넣어요"
     static let videoRestarting = "앱을 벗어나서 이 영상은 처음부터 다시 줄여요"
     static let videoStopped = "앱을 벗어나 두 번 멈춰서 기다리고 있어요"
     static let notFound = "그 사이에 휴지통으로 갔거나 지워진 사진이에요"

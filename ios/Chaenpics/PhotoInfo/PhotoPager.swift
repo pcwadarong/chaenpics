@@ -9,6 +9,8 @@ struct PhotoPager: View {
     /// 사진 전체를 보여줄지. 아니면 자리를 가득 채우고 넘치는 부분을 자른다.
     let showsWholePhoto: Bool
     let photo: (Photo.ID) -> Photo?
+    /// 장의 묶음에서 휴지통 밖에 있는 사진. RAW가 있으면 칸처럼 RAW 표시를 단다.
+    var bundle: (Photo.ID) -> [Photo] = { _ in [] }
     let toggleSize: () -> Void
 
     var body: some View {
@@ -86,7 +88,10 @@ struct PhotoPager: View {
     /// 동영상은 길이, 라이브 포토는 LIVE. 영상을 받지 못했으면 그렇게 알리고, 다시 누르면 또 받는다.
     private func badgeText(of id: Photo.ID) -> String? {
         guard let photo = photo(id) else { return nil }
-        return photo.hasLiveVideo && liveVideos.failed(id) ? "영상을 불러오지 못했어요" : photo.badgeText
+        if photo.hasLiveVideo && liveVideos.failed(id) { return "영상을 불러오지 못했어요" }
+        let hasRaw = photo.isRaw || bundle(id).contains(where: \.isRaw)
+        let parts = [photo.badgeText, hasRaw ? "RAW" : nil].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func pageTurning(_ id: Photo.ID) -> PageTurning {
@@ -95,7 +100,8 @@ struct PhotoPager: View {
 
     private func spokenLabel(of id: Photo.ID) -> String {
         guard let photo = photo(id) else { return "사진" }
-        return ([photo.spokenSummary] + (photo.duration.map { [$0.spokenText] } ?? [])).joined(separator: ", ")
+        let bundleText = bundle(id).count > 1 ? ["RAW와 JPEG"] : photo.isRaw ? ["RAW"] : []
+        return (bundleText + [photo.spokenSummary] + (photo.duration.map { [$0.spokenText] } ?? [])).joined(separator: ", ")
     }
 
     private func spokenPosition(of id: Photo.ID) -> String {
