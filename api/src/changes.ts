@@ -14,16 +14,22 @@ const COLUMNS = [
   "place_name",
   "place_detail",
   "deleted_at",
+  "live_video_off_at",
 ] as const;
 
-type Action = "edit" | "trash" | "restore";
+type Action = "edit" | "trash" | "restore" | "live_off" | "live_on";
 type Target = { id: string; after: Record<string, string | number | null> };
 
-/** 이미 그 상태인 사진은 건너뛴다. 다시 휴지통에 넣어도 30일을 처음부터 세지 않는다. */
+/**
+ * 이미 그 상태인 사진은 건너뛴다. 다시 휴지통에 넣어도 30일을 처음부터 세지 않는다.
+ * 라이브 포토의 영상은 R2에 남아 있는 동안만 끄고 켠다. 끈 뒤 30일이 지나 지운 영상은 다시 켤 수 없다.
+ */
 const ONLY_IF: Record<Action, string> = {
   edit: "TRUE",
   trash: "p.deleted_at IS NULL",
   restore: "p.deleted_at IS NOT NULL",
+  live_off: "p.live_video_key IS NOT NULL AND p.live_video_off_at IS NULL",
+  live_on: "p.live_video_key IS NOT NULL AND p.live_video_off_at IS NOT NULL",
 };
 
 /** `keys`(JSON 객체)에 있는 컬럼만 골라, 사진의 지금 값으로 JSON을 만든다. */
@@ -361,15 +367,22 @@ const memoErased = `${isDay("c.photo_id")} AND EXISTS (
   WHERE type <> 'null' AND json_type(value, '$.body') IS NULL)`;
 
 /**
+ * 영상을 다시 켜게 되는데 그 영상을 이미 지운 기록인지. 끈 뒤 30일이 지나 휴지통 비우기가 영상을 지우고 키를 비웠다.
+ * 되돌리면 영상 없는 라이브 포토를 만들게 된다.
+ */
+const videoErased = `json_type(c.before_json, '$.live_video_off_at') = 'null'
+  AND p.live_video_off_at IS NOT NULL AND p.live_video_key IS NULL`;
+
+/**
  * 되돌릴 수 있는지를 사진(하루 메모면 날짜)마다 알려준다. 지금 값이 기록대로 쓴 값과 다르거나 사진이 없어졌으면 `changed_later`,
- * 지우는 중이면 `purging`, 되돌릴 글이 없으면 `erased`다.
+ * 지우는 중이면 `purging`, 되돌릴 글이 없으면 `erased`, 되살릴 영상이 없으면 `video_erased`다.
  */
 const UNDO_STATUS = `
   SELECT c.photo_id, c.undone_at, (
     SELECT count(*) FROM json_each(c.after_json) a JOIN json_each(${currentValues("c.after_json")}) n USING (key)
     WHERE a.key IN (${COLUMNS.map((column) => `'${column}'`).join(", ")}) AND a.value IS NOT n.value
   ) > 0 OR ${ATTACHED_TABLES.map(attachedChangedLater).join(" OR ")} OR (p.id IS NULL AND NOT ${isDay("c.photo_id")}) AS changed_later,
-    p.purge_run_id IS NOT NULL AS purging, ${memoErased} AS erased
+    p.purge_run_id IS NOT NULL AS purging, ${memoErased} AS erased, ifnull(${videoErased}, 0) AS video_erased
   FROM photo_changes c LEFT JOIN photos p ON p.id = c.photo_id
   WHERE c.change_id = ?1`;
 
@@ -389,7 +402,14 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
   const now = nowUtc();
   const person = personWrites("before_json", "AND c.undone_at = ?2");
   const claimed = (sql: string) => db.prepare(sql).bind(changeId, claim);
-  type Status = { photo_id: string; undone_at: string | null; changed_later: 0 | 1; purging: 0 | 1; erased: 0 | 1 };
+  type Status = {
+    photo_id: string;
+    undone_at: string | null;
+    changed_later: 0 | 1;
+    purging: 0 | 1;
+    erased: 0 | 1;
+    video_erased: 0 | 1;
+  };
   type PersonStatus = { undone_at: string | null; moved: string; taken: string | null };
   const [status, personStatus] = await db.batch<Status | PersonStatus>([
     db.prepare(UNDO_STATUS).bind(changeId),
@@ -399,7 +419,7 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
       .prepare(
         `UPDATE person_changes SET undone_at = ?2
          WHERE change_id = ?1 AND ${PERSON_UNDOABLE} AND undone_at IS NULL AND NOT EXISTS (
-           SELECT 1 FROM (${UNDO_STATUS}) WHERE undone_at IS NOT NULL OR changed_later OR purging OR erased)
+           SELECT 1 FROM (${UNDO_STATUS}) WHERE undone_at IS NOT NULL OR changed_later OR purging OR erased OR video_erased)
            AND NOT ${PERSON_UNDO_BLOCKED}
            AND (SELECT count(*) FROM photo_changes WHERE change_id = ?1) IN (0, 1, ?3)`,
       )
@@ -408,7 +428,7 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
       .prepare(
         `UPDATE photo_changes SET undone_at = ?2
          WHERE change_id = ?1 AND NOT EXISTS (
-           SELECT 1 FROM (${UNDO_STATUS}) WHERE undone_at IS NOT NULL OR changed_later OR purging OR erased)
+           SELECT 1 FROM (${UNDO_STATUS}) WHERE undone_at IS NOT NULL OR changed_later OR purging OR erased OR video_erased)
            AND (SELECT count(*) FROM photo_changes WHERE change_id = ?1) IN (1, ?3)
            AND NOT EXISTS (SELECT 1 FROM person_changes WHERE change_id = ?1 AND undone_at IS NOT ?2)`,
       )
@@ -424,6 +444,13 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
       .prepare(
         `UPDATE photos SET deleted_at = ?3 WHERE deleted_at IS NOT NULL AND id IN (
            SELECT photo_id FROM photo_changes WHERE change_id = ?1 AND undone_at = ?2 AND action = 'restore')`,
+      )
+      .bind(changeId, claim, now),
+    // 다시 켜기를 되돌리면 다시 끈 것이다. 복구처럼 예전 시각을 쓰면 30일이 이미 지나 영상이 바로 지워질 수 있다.
+    db
+      .prepare(
+        `UPDATE photos SET live_video_off_at = ?3 WHERE live_video_off_at IS NOT NULL AND id IN (
+           SELECT photo_id FROM photo_changes WHERE change_id = ?1 AND undone_at = ?2 AND action = 'live_on')`,
       )
       .bind(changeId, claim, now),
     db.prepare("UPDATE photo_changes SET undone_at = ?3 WHERE change_id = ?1 AND undone_at = ?2").bind(changeId, claim, now),
@@ -446,6 +473,8 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
   if (changedLater.length > 0) throw new ApiError(409, "changed_later", describeTargets(changedLater.sort()));
   const purging = rows.filter((row) => row.purging === 1).map(({ photo_id }) => photo_id);
   if (purging.length > 0) throw new ApiError(409, "photo_purging", { photo_ids: purging });
+  const videoGone = rows.filter((row) => row.video_erased === 1).map(({ photo_id }) => photo_id);
+  if (videoGone.length > 0) throw new ApiError(409, "live_video_erased", { photo_ids: videoGone });
   if (rows.length > 1 && confirmedCount !== rows.length) {
     throw new ApiError(409, "confirmation_required", { target_count: rows.length });
   }
