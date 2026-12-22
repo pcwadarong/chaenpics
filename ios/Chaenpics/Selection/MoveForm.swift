@@ -95,31 +95,10 @@ final class MoveForm: Identifiable {
 
 /// 시트에 보이는 글.
 extension MoveForm {
-    struct Row: Identifiable, Equatable {
-        let folder: Folder
-        let depth: Int
-        let photoCount: Int
-        /// 하위 폴더가 없으면 nil이다.
-        let isExpanded: Bool?
-
-        var id: Folder.ID { folder.id }
-    }
+    typealias Row = FolderTree.Row
 
     /// 펼친 폴더까지 위에서부터.
-    var rows: [Row] {
-        guard let tree else { return [] }
-        func rows(in parentId: Folder.ID?, depth: Int) -> [Row] {
-            tree.children(of: parentId)
-                .filter { !isFullInbox($0) }
-                .sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
-                .flatMap { folder in
-                    let isExpanded = tree.children(of: folder.id).isEmpty ? nil : expandedIds.contains(folder.id)
-                    return [Row(folder: folder, depth: depth, photoCount: tree.photoCount(in: folder), isExpanded: isExpanded)]
-                        + (isExpanded == true ? rows(in: folder.id, depth: depth + 1) : [])
-                }
-        }
-        return rows(in: nil, depth: 0)
-    }
+    var rows: [Row] { tree?.rows(expanded: expandedIds, hiding: isFullInbox) ?? [] }
 
     /// 고른 사진이 모두 받은 편지함에 있으면, 옮길 곳도 새 폴더를 만들 곳도 아니다.
     private func isFullInbox(_ folder: Folder) -> Bool {

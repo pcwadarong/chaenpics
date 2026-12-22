@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UIKit
 import UniformTypeIdentifiers
 
 /// 아이폰 사진 앱. 읽기만 한다. 지우거나 고치는 길은 이 프로토콜에 두지 않는다.
@@ -17,6 +19,43 @@ protocol PhotoLibrarySource: Sendable {
     /// 사진 앱에서 지우면 서버에 없는 무언가를 잃을 수 있는 사진과 그 까닭. 없는 id는 답에 없다.
     /// 사진마다 파일 목록을 읽어 느리므로 사진 앱에서 지울 사진을 고를 때만 부른다.
     func deletionCautions(of ids: [LibraryAsset.ID]) async throws -> [LibraryAsset.ID: LibraryCaution]
+    /// 필름 스캔인지 가를 파일 이름과 EXIF의 찍은 시각. 사진마다 파일을 열어 느리므로 묶일 만한 사진에만 부른다
+    /// (`FilmScanBatch.possibleIds`). 읽지 못한 사진은 답에 없다. 모르는 사진을 필름으로 묶지 않는다.
+    func filmScanItems(of assets: [LibraryAsset]) async throws -> [FilmScanBatch.Item]
+    /// 묻는 화면에 보일 작은 그림. 읽지 못하면 nil이다.
+    func thumbnail(of id: LibraryAsset.ID, side: CGFloat) async -> UIImage?
+}
+
+extension PhotoLibrarySource {
+    /// 필름 스캔을 다루지 않는 사진 앱(시험용)은 아무것도 묶지 않는다.
+    func filmScanItems(of assets: [LibraryAsset]) async throws -> [FilmScanBatch.Item] { [] }
+    func thumbnail(of id: LibraryAsset.ID, side: CGFloat) async -> UIImage? { nil }
+}
+
+extension FilmScanBatch.Item {
+    /// 사진 앱의 사진과 원본 파일로 만든다. 들어온 시각은 사진 앱의 날짜(`creationDate`)다. 공개 API에 넣은 시각이 따로 없고,
+    /// 찍은 시각이 없는 파일은 사진 앱이 들어온 때를 날짜로 둔다.
+    init(asset: LibraryAsset, fileName: String, original: CGImageSource?) {
+        self.init(
+            id: asset.id, fileName: fileName, addedAt: asset.takenAt ?? .distantPast,
+            exifTakenAt: original.flatMap(Self.exifTakenAt), isScreenshot: asset.kind == .screenshot,
+            isVideo: asset.kind == .video || asset.kind == .screenRecording
+        )
+    }
+
+    /// EXIF의 찍은 시각(`DateTimeOriginal`). 스캐너가 쓰는 디지털화 시각(`DateTimeDigitized`)은 스캔한 때라 보지 않는다.
+    /// 시각이 있는데 읽을 수 없는 모양이면 찍은 시각이 있는 사진으로 본다.
+    static func exifTakenAt(_ source: CGImageSource) -> Date? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
+              let text = exif[kCGImagePropertyExifDateTimeOriginal] as? String
+        else { return nil }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = .gmt
+        format.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        return format.date(from: text) ?? .distantPast
+    }
 }
 
 /// 사진 앱에서 지우면 잃는 것.

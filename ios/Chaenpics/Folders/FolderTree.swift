@@ -51,3 +51,31 @@ struct FolderTree: Sendable {
         )
     }
 }
+
+extension FolderTree {
+    /// 폴더 나무의 한 줄.
+    struct Row: Identifiable, Equatable {
+        let folder: Folder
+        let depth: Int
+        let photoCount: Int
+        /// 하위 폴더가 없으면 nil이다.
+        let isExpanded: Bool?
+
+        var id: Folder.ID { folder.id }
+    }
+
+    /// 펼친 폴더까지 위에서부터. `isHidden`인 폴더는 그 아래까지 뺀다.
+    func rows(expanded: Set<Folder.ID>, hiding isHidden: (Folder) -> Bool = { _ in false }) -> [Row] {
+        func rows(in parentId: Folder.ID?, depth: Int) -> [Row] {
+            children(of: parentId)
+                .filter { !isHidden($0) }
+                .sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
+                .flatMap { folder in
+                    let isExpanded = children(of: folder.id).isEmpty ? nil : expanded.contains(folder.id)
+                    return [Row(folder: folder, depth: depth, photoCount: photoCount(in: folder), isExpanded: isExpanded)]
+                        + (isExpanded == true ? rows(in: folder.id, depth: depth + 1) : [])
+                }
+        }
+        return rows(in: nil, depth: 0)
+    }
+}

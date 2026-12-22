@@ -23,11 +23,18 @@ enum FilmScanDates {
     /// 파일 순서와 찍은 시각의 순서가 같다.
     static func takenAts(count: Int, from first: String, through last: String, tzOffset: Int) -> [Date]? {
         guard let days = days(count: count, from: first, through: last) else { return nil }
-        return days.enumerated().compactMap { index, day in
-            guard let midnight = DayText.date(of: day) else { return nil }
-            let frameInDay = index - (days.firstIndex(of: day) ?? index)
-            let localClock = midnight.addingTimeInterval(firstFrameClock + TimeInterval(frameInDay) * frameStep)
-            return localClock.addingTimeInterval(-TimeInterval(tzOffset * 60))
-        }
+        return zip(days, framesInDay(days)).compactMap { takenAt(day: $0, frameInDay: $1, tzOffset: tzOffset) }
+    }
+
+    /// 사진마다 그날의 몇 번째 장인지. `days`는 `days(count:from:through:)`의 답이라 같은 날이 이어 붙어 있다.
+    static func framesInDay(_ days: [String]) -> [Int] {
+        days.indices.map { index in index - (days.firstIndex(of: days[index]) ?? index) }
+    }
+
+    /// 그날 `frameInDay`번째 장의 `taken_at_override`. 시차는 올릴 때 정해져서, 가져오기를 누를 때는 날과 순서만 남긴다.
+    static func takenAt(day: String, frameInDay: Int, tzOffset: Int) -> Date? {
+        guard let midnight = DayText.date(of: day) else { return nil }
+        let localClock = midnight.addingTimeInterval(firstFrameClock + TimeInterval(frameInDay) * frameStep)
+        return localClock.addingTimeInterval(-TimeInterval(tzOffset * 60))
     }
 }

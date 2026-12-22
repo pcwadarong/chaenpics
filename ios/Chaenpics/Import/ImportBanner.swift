@@ -17,6 +17,9 @@ struct ImportBanner: View {
         Group {
             if pending > 0 {
                 row(UploadStatus(remaining: pending, wifiOnly: wifiOnly, path: network.path).text, button: "보기") { open() }
+            } else if let film = model.filmScans.first {
+                // 필름 스캔은 롤 번호와 날짜를 정해야 해서 확인 시트 대신 가져오기 화면을 연다.
+                row("필름 스캔 \(film.items.count.photoCountText)이 들어왔어요", button: "보기") { open() }
             } else if fresh > 0 {
                 // 넣는 중이거나 큐 파일이 깨졌으면 가져오기만 막는다. 글자를 누르면 화면에서 이유를 볼 수 있다.
                 row("사진 앱에 새 사진 \(fresh.photoCountText)", button: "가져오기", isButtonDisabled: !model.canAdd) {

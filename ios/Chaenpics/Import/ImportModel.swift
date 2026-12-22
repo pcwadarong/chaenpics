@@ -51,6 +51,8 @@ final class ImportModel {
     private let resume: @MainActor (KnownOriginals) -> Void
     /// 사진 앱에서 지우기. 없으면 지우기를 보이지 않는다.
     private let deletion: LibraryDeletionTools?
+    /// 필름 스캔의 롤 번호, 필름 종류, 폴더를 미리 채울 서버 목록. 받지 못하면 nil이다.
+    private let filmLibrary: @MainActor () async -> FilmImportForm.Library?
 
     private(set) var access: LibraryAccess?
     private(set) var items: [UploadItem] = []
@@ -67,6 +69,10 @@ final class ImportModel {
     private(set) var isServerUnknown = false
     /// 방금 넣은 사진. 알림이 떠 있는 동안 되돌릴 수 있다.
     private(set) var lastAdded: [UploadItem.ID] = []
+    /// 새 사진 중 필름 스캔으로 보이는 묶음. 들어온 순서다.
+    private(set) var filmScans: [FilmScanBatch] = []
+    /// 한 번 읽은 사진의 파일 이름과 EXIF. 새 사진을 다시 셀 때마다 파일을 다시 열지 않는다. 앱을 끄면 잊는다.
+    private var filmScanItems: [LibraryAsset.ID: FilmScanBatch.Item] = [:]
     /// 마지막으로 센 기간과 고른 사진. 넣거나 되돌린 뒤 그 수를 다시 센다.
     private var periodRange: DateInterval?
     private var pickedRange: [LibraryAsset.ID]?
@@ -85,13 +91,15 @@ final class ImportModel {
     init(
         library: any PhotoLibrarySource, queue: UploadQueue,
         server: @escaping @MainActor () async -> ServerPhotos?, resume: @escaping @MainActor (KnownOriginals) -> Void,
-        deletion: LibraryDeletionTools? = nil
+        deletion: LibraryDeletionTools? = nil,
+        filmLibrary: @escaping @MainActor () async -> FilmImportForm.Library? = { nil }
     ) {
         self.library = library
         self.queue = queue
         self.server = server
         self.resume = resume
         self.deletion = deletion
+        self.filmLibrary = filmLibrary
     }
 
     /// 서버를 쓰는 빌드에만 있다. 목데이터 빌드에는 올릴 곳이 없다.
@@ -107,6 +115,12 @@ final class ImportModel {
             deletion: (repository as? HTTPPhotoRepository).flatMap { repository in
                 guard Self.allowsLibraryDeletion(isLocalBuild: Build.isLocal, isSimulator: Build.isSimulator) else { return nil }
                 return LibraryDeletionTools(eraser: PhotoKitEraser()) { try await Self.deletionServer(repository) }
+            },
+            filmLibrary: {
+                guard let photos = try? await repository.allPhotos(), let folders = try? await repository.folders(),
+                      let inboxId = try? await repository.inboxFolderId()
+                else { return nil }
+                return FilmImportForm.Library(photos: photos, folders: folders, inboxId: inboxId)
             }
         )
     }
@@ -187,9 +201,41 @@ final class ImportModel {
             latestCount[.new, default: 0] += 1
             writtenCount[.new] = latestCount[.new]
             newPhotos = nil
+            filmScans = []
             return
         }
         await count(.new, into: \.newPhotos) { try await self.library.assets(takenIn: Self.allTime) }
+        await detectFilmScans()
+    }
+
+    /// 새 사진에서 필름 스캔 묶음을 찾는다. 들어온 시각으로 먼저 거른 사진만 파일을 열어 본다.
+    /// 라이브 포토, 스크린샷, 동영상은 사진 앱의 종류로 미리 뺀다.
+    private func detectFilmScans() async {
+        guard let fresh = newPhotos?.fresh else {
+            filmScans = []
+            return
+        }
+        let stills = fresh.filter { $0.kind == .photo && $0.takenAt != nil }
+        let possible = FilmScanBatch.possibleIds(stills.map { ($0.id, $0.takenAt!) })
+        let unread = stills.filter { possible.contains($0.id) && filmScanItems[$0.id] == nil }
+        if !unread.isEmpty {
+            let read: [FilmScanBatch.Item]
+            do {
+                read = try await library.filmScanItems(of: unread)
+            } catch {
+                // 옛 묶음을 남기면 이미 큐에 넣은 사진이 든 카드가 보이고, 카드와 시트의 장 수가 달라진다.
+                if !Task.isCancelled { filmScans = [] }
+                return
+            }
+            guard !Task.isCancelled else { return }
+            for item in read { filmScanItems[item.id] = item }
+        }
+        filmScans = FilmScanBatch.detected(in: stills.compactMap { possible.contains($0.id) ? filmScanItems[$0.id] : nil })
+    }
+
+    /// 묶음을 가져오기 전에 정할 것. 롤 번호와 필름 종류를 채우려고 서버 목록을 새로 받는다.
+    func filmImportForm(for batch: FilmScanBatch) async -> FilmImportForm {
+        FilmImportForm(batch: batch, assets: newPhotos?.fresh ?? [], library: await filmLibrary())
     }
 
     func countPeriod(_ period: DateInterval) async {
@@ -267,10 +313,21 @@ final class ImportModel {
     /// 확인한 사진을 그대로 큐에 넣고 돌린다. 다시 세지 않는다. 확인한 수와 넣는 수가 달라지면 안 된다.
     /// `deleteAfterUpload`면 이번에 넣은 사진이 모두 끝난 뒤 사진 앱에서 지우기 시트를 연다. 지우는 건 그 시트에서 눌러야 한다.
     func importConfirmed(_ confirmation: Confirmation, deleteAfterUpload: Bool = false) async {
+        await importAssets(confirmation.assets, deleteAfterUpload: deleteAfterUpload)
+    }
+
+    /// 필름 사진은 롤 정보와 함께, 빼낸 사진은 일반 사진으로 넣는다. 시트에서 누른 "가져오기"가 장 수 확인이다.
+    func importFilm(_ plan: FilmImportForm.Plan, deleteAfterUpload: Bool = false) async {
+        await importAssets(plan.assets, film: plan.filmInfo, deleteAfterUpload: deleteAfterUpload)
+    }
+
+    private func importAssets(
+        _ assets: [LibraryAsset], film: [LibraryAsset.ID: FilmScanInfo] = [:], deleteAfterUpload: Bool
+    ) async {
         guard canAdd else { return }
         isAdding = true
         defer { isAdding = false }
-        await add(confirmation.assets)
+        await add(assets, film: film)
         if deleteAfterUpload { self.deleteAfterUpload.formUnion(lastAdded) }
         await countNew()
         await countPeriodAndPickedAgain()
@@ -282,11 +339,11 @@ final class ImportModel {
         if let pickedRange { await countPicked(pickedRange) }
     }
 
-    private func add(_ assets: [LibraryAsset]) async {
+    private func add(_ assets: [LibraryAsset], film: [LibraryAsset.ID: FilmScanInfo] = [:]) async {
         let before = Set(items.map(\.id))
         do {
             try await queue.open()
-            let added = try await queue.add(assets)
+            let added = try await queue.add(assets, film: film)
             say(added == 0 ? "새로 가져올 사진이 없어요" : "\(added.photoCountText)을 올릴 차례에 넣었어요")
             lastAdded = assets.map(\.id).filter { !before.contains($0) }
         } catch {

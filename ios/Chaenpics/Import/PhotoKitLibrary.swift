@@ -1,5 +1,7 @@
 import Foundation
+import ImageIO
 import Photos
+import UIKit
 
 /// 실제 사진 앱. 읽기 권한(`readWrite`)을 쓰지만 쓰는 API는 부르지 않는다.
 /// `addOnly`로는 사진을 읽을 수 없고, 사진 앱에서 지우기(`PhotoKitEraser`)도 같은 권한을 쓴다.
@@ -67,6 +69,48 @@ struct PhotoKitLibrary: PhotoLibrarySource {
             }
         }
         return cautions
+    }
+
+    func filmScanItems(of assets: [LibraryAsset]) async throws -> [FilmScanBatch.Item] {
+        try await checkAccess()
+        var items: [FilmScanBatch.Item] = []
+        for asset in assets {
+            try Task.checkCancellation()
+            guard let phAsset = PHAsset.fetchAssets(withLocalIdentifiers: [asset.id], options: Self.fetchOptions()).firstObject,
+                  let data = await Self.originalData(of: phAsset)
+            else { continue }
+            let name = PHAssetResource.assetResources(for: phAsset).first { $0.type == .photo }?.originalFilename ?? ""
+            items.append(FilmScanBatch.Item(asset: asset, fileName: name, original: CGImageSourceCreateWithData(data as CFData, nil)))
+        }
+        return items
+    }
+
+    func thumbnail(of id: LibraryAsset.ID, side: CGFloat) async -> UIImage? {
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: Self.fetchOptions()).firstObject else { return nil }
+        let options = PHImageRequestOptions()
+        // 한 번만 답한다. 흐린 그림을 먼저 주는 방식이면 이어 받기를 두 번 부른다.
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = true
+        let size = CGSize(width: side * 3, height: side * 3)
+        return await withCheckedContinuation { continuation in
+            PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: .aspectFill, options: options) { image, _ in
+                continuation.resume(returning: image)
+            }
+        }
+    }
+
+    /// 사진 앱에서 고치기 전의 원본 파일. iCloud에만 있으면 받지 않고 nil이다. 필름으로 묶지 않을 뿐이다.
+    private static func originalData(of asset: PHAsset) async -> Data? {
+        let options = PHImageRequestOptions()
+        options.version = .original
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = false
+        return await withCheckedContinuation { continuation in
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                continuation.resume(returning: data)
+            }
+        }
     }
 
     // MARK: 규칙

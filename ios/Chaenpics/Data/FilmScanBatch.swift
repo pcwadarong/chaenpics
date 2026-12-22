@@ -52,6 +52,23 @@ struct FilmScanBatch: Hashable, Sendable {
             .map { FilmScanBatch(items: $0.sorted(by: Item.fileOrder)) }
     }
 
+    /// 들어온 시각만 보고 묶음에 들 수 있는 사진을 고른다. 파일 이름과 EXIF는 사진마다 파일을 열어야 해서, 그 전에 줄인다.
+    /// 묶음은 첫 장부터 `maximumSpan` 안에 `minimumCount`장 이상이라, 앞뒤 그만큼 안에 다른 사진이 모자란 사진은 들 수 없다.
+    /// 여기서 고른 사진만 읽어 `detected(in:)`에 넘겨도 묶음이 빠지지 않는다.
+    static func possibleIds(_ arrivals: [(id: Item.ID, addedAt: Date)]) -> Set<Item.ID> {
+        let sorted = arrivals.sorted { $0.addedAt < $1.addedAt }
+        var possible: Set<Item.ID> = []
+        var lower = 0
+        var upper = 0
+        for (index, arrival) in sorted.enumerated() {
+            while arrival.addedAt.timeIntervalSince(sorted[lower].addedAt) > maximumSpan { lower += 1 }
+            upper = max(upper, index)
+            while upper + 1 < sorted.count, sorted[upper + 1].addedAt.timeIntervalSince(arrival.addedAt) <= maximumSpan { upper += 1 }
+            if upper - lower + 1 >= minimumCount { possible.insert(arrival.id) }
+        }
+        return possible
+    }
+
     /// 이어 보낸 두 롤(`roll07_36.jpg` 다음 `roll08_1.jpg`)을 가른다. 끝 번호 앞부분이 다르면 다른 롤이다. 들어온 순서다.
     private static func splitByRoll(_ items: [Item]) -> [[Item]] {
         var keys: [String] = []

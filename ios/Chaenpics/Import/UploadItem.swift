@@ -17,23 +17,27 @@ struct UploadItem: Identifiable, Hashable, Sendable, Codable {
     /// RAW와 함께 찍은 사진의 묶음 번호. 처음 꺼낼 때 한 번 만들고, 다시 꺼내도 바꾸지 않는다.
     /// 서버는 이미 기록한 사진의 번호를 바꾸지 않아서, JPEG만 기록된 뒤 새 번호로 RAW를 보내면 둘이 묶이지 않는다.
     var bundleId: String?
+    /// 필름 스캔으로 가져온 사진의 롤 정보. 넣을 때 정하고 꺼낼 때 `NewPhoto`에 옮긴다. 일반 사진은 nil이다.
+    let film: FilmScanInfo?
 
-    init(asset: LibraryAsset, state: State, mismatches: Int = 0, bundleId: String? = nil) {
+    init(asset: LibraryAsset, state: State, mismatches: Int = 0, bundleId: String? = nil, film: FilmScanInfo? = nil) {
         self.asset = asset
         self.state = state
         self.mismatches = mismatches
         self.bundleId = bundleId
+        self.film = film
     }
 
-    private enum CodingKeys: String, CodingKey { case asset, state, mismatches, bundleId }
+    private enum CodingKeys: String, CodingKey { case asset, state, mismatches, bundleId, film }
 
-    /// 저장 파일 1판에는 `mismatches`가, 2판에는 `bundleId`가 없다.
+    /// 저장 파일 1판에는 `mismatches`가, 2판에는 `bundleId`가 없다. `film`은 판을 올리지 않고 더해서 없을 수 있다.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         asset = try container.decode(LibraryAsset.self, forKey: .asset)
         state = try container.decode(State.self, forKey: .state)
         mismatches = try container.decodeIfPresent(Int.self, forKey: .mismatches) ?? 0
         bundleId = try container.decodeIfPresent(String.self, forKey: .bundleId)
+        film = try container.decodeIfPresent(FilmScanInfo.self, forKey: .film)
     }
 
     enum State: Hashable, Sendable, Codable {
@@ -104,7 +108,7 @@ struct NewPhoto: Hashable, Sendable, Codable {
     let width: Int
     let height: Int
     let durationMs: Int?
-    let kind: Photo.Kind
+    var kind: Photo.Kind
     let takenAtOriginal: Date
     let tzOffset: Int
     let lat: Double?
@@ -114,6 +118,13 @@ struct NewPhoto: Hashable, Sendable, Codable {
     var liveVideo: StoredFile? = nil
     /// RAW와 JPEG의 묶음 번호. 둘이 같은 값을 보낸다. 혼자인 사진은 nil이고 서버에 보내지 않는다.
     var bundleId: String? = nil
+    /// 넣을 폴더. nil이면 받은 편지함이다.
+    var folderId: Folder.ID? = nil
+    /// 필름 스캔이면 `source`가 `filmScan`이고 아래 셋을 같이 보낸다. 파일 바이트는 그대로 두고 값만 기록한다(AGENTS 0-4).
+    var source: Photo.Source? = nil
+    var filmStock: String? = nil
+    var rollNo: String? = nil
+    var takenAtOverride: Date? = nil
 
     /// 서버가 R2에 있는 파일과 견주는 값.
     struct StoredFile: Hashable, Sendable, Codable {

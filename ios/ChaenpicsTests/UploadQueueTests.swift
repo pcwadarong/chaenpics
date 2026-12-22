@@ -121,8 +121,14 @@ actor FakeUploadServer: UploadServer {
         hold = nil
     }
 
+    /// 서버에 없는 폴더. 여기에 기록하면 서버처럼 404 `folder_not_found`다.
+    private var missingFolders: Set<Folder.ID> = []
+
+    func deleteFolder(_ id: Folder.ID) { missingFolders.insert(id) }
+
     func record(_ photo: NewPhoto, in folderId: Folder.ID) throws -> RecordedPhoto {
         records.append(photo.sha256)
+        if missingFolders.contains(folderId) { throw APIError.server(status: 404, code: "folder_not_found") }
         if let remaining = recordsBeforeFailure {
             recordsBeforeFailure = remaining == 0 ? nil : remaining - 1
             if remaining == 0 { throw APIError.unreachable(.networkConnectionLost) }
