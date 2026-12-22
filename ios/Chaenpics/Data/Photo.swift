@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 
 /// `docs/PLAN.md` 데이터 모델의 `photos` 한 줄.
@@ -67,6 +68,11 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
 struct Coordinate: Hashable, Sendable, Codable {
     let lat: Double
     let lng: Double
+
+    /// 지구 표면을 따라 잰 곧은 거리(미터).
+    func distance(to other: Coordinate) -> CLLocationDistance {
+        CLLocation(latitude: lat, longitude: lng).distance(from: CLLocation(latitude: other.lat, longitude: other.lng))
+    }
 }
 
 extension Photo {

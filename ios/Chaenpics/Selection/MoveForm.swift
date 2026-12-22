@@ -13,19 +13,34 @@ protocol MoveDestinations {
 final class MoveForm: Identifiable {
     private(set) var recommendation: FolderRecommendation?
     let newFolder = NewFolderForm()
+    /// 추천한 여행 폴더가 아직 없을 때 만드는 일. 손으로 만드는 칸과 오류 글이 섞이지 않게 따로 둔다.
+    let recommendedFolder = NewFolderForm()
 
     private var expandedIds: Set<Folder.ID> = []
     private let picker: BatchPicker
     private let destinations: any MoveDestinations
+    private let home: Coordinate?
 
-    init(photos: [Photo], model: any MoveDestinations, editor: PhotoEditor) {
+    /// `home`은 설정 탭에서 정한 집 위치다. 없으면 집에서 먼 여행은 추천하지 않는다.
+    init(photos: [Photo], model: any MoveDestinations, editor: PhotoEditor, home: Coordinate? = nil) {
         picker = BatchPicker(photos: photos, editor: editor)
         destinations = model
-        recommendation = tree.flatMap { FolderRecommendation(for: photos, in: $0) }
-        if let recommendation {
-            pick(recommendation.folder)
-            expandedIds.insert(recommendation.folder.id)
+        self.home = home
+        recommendation = recommend(for: photos)
+        switch recommendation?.destination {
+        case .existing(let folder):
+            pick(folder)
+            expandedIds.insert(folder.id)
+        case .new(_, let parent):
+            // 새 폴더가 들어갈 자리를 보여 준다. 고르지는 않아 아래 옮기기 막대는 뜨지 않는다.
+            expandedIds.insert(parent.id)
+        case nil:
+            break
         }
+    }
+
+    private func recommend(for photos: [Photo]) -> FolderRecommendation? {
+        tree.flatMap { FolderRecommendation(for: photos, in: $0, home: home) }
     }
 
     private var tree: FolderTree? { destinations.tree }
@@ -41,7 +56,7 @@ final class MoveForm: Identifiable {
         return folder
     }
 
-    var isSaving: Bool { isMoving || newFolder.isSaving }
+    var isSaving: Bool { isMoving || newFolder.isSaving || recommendedFolder.isSaving }
     var isUncertain: Bool { picker.isUncertain }
     /// 폴더를 고르거나 만들 수 있는지.
     var canPick: Bool { picker.canPick && !isSaving }
@@ -79,17 +94,40 @@ final class MoveForm: Identifiable {
         guard canMove, let moving = picker.startSaving() else { return nil }
         return Task {
             let isDone = await moving.value
-            if photos != before { recommendation = tree.flatMap { FolderRecommendation(for: photos, in: $0) } }
+            if photos != before { recommendation = recommend(for: photos) }
             return isDone
         }
     }
 
     func startMovingToRecommended() -> Task<Bool, Never>? {
-        guard let folder = recommendation?.folder else { return nil }
-        pick(folder)
-        // 다른 폴더로 옮기는 중이면 고른 폴더가 그대로다.
-        guard destination?.id == folder.id else { return nil }
-        return startMoving()
+        switch recommendation?.destination {
+        case .existing(let folder):
+            pick(folder)
+            // 다른 폴더로 옮기는 중이면 고른 폴더가 그대로다.
+            guard destination?.id == folder.id else { return nil }
+            return startMoving()
+        case .new(let name, let parent):
+            return startCreatingAndMoving(name: name, in: parent)
+        case nil:
+            return nil
+        }
+    }
+
+    /// 추천한 여행 폴더를 만들고 바로 옮긴다. 만들기만 되고 옮기기가 실패하면 폴더는 남고,
+    /// 추천이 그 폴더를 가리키게 바뀌어 다시 누르면 옮기기만 한다.
+    private func startCreatingAndMoving(name: String, in parent: Folder) -> Task<Bool, Never>? {
+        guard canPick else { return nil }
+        recommendedFolder.name = name
+        guard let creating = recommendedFolder.startSaving(with: { [weak self] name in
+            guard let self else { return }
+            setDestination(try await destinations.createFolder(name: name, parentId: parent.id))
+        }) else { return nil }
+        return Task {
+            guard await creating.value else { return false }
+            recommendation = recommend(for: photos)
+            guard let moving = startMoving() else { return false }
+            return await moving.value
+        }
     }
 }
 
@@ -114,10 +152,34 @@ extension MoveForm {
         return "지금: " + (folders.count == 1 ? tree.pathText(to: first) : "폴더 \(folders.count.countText)곳")
     }
 
-    var recommendedPath: String? { recommendation.flatMap { tree?.pathText(to: $0.folder) } }
+    /// "여행 / 2026.10 제주". 아직 없는 폴더면 만들 자리 뒤에 이름을 붙인다.
+    var recommendedPath: String? {
+        guard let tree else { return nil }
+        switch recommendation?.destination {
+        case .existing(let folder): return tree.pathText(to: folder)
+        case .new(let name, let parent): return "\(tree.pathText(to: parent)) / \(name)"
+        case nil: return nil
+        }
+    }
 
+    /// 이미 있는 폴더일 때만 있다. 새 폴더에는 모든 사진이 옮겨진다.
     var recommendedTarget: BatchTarget? {
-        recommendation.map { BatchTarget(action: .move(to: $0.folder), photos: photos) }
+        recommendation?.folder.map { BatchTarget(action: .move(to: $0), photos: photos) }
+    }
+
+    /// 추천 버튼의 글. "3장 여기로 옮기기", "3장 새 폴더로 옮기기"
+    var recommendedButtonTitle: String {
+        if recommendedFolder.isSaving || (isMoving && destination != nil && destination?.id == recommendation?.folder?.id) {
+            return "옮기는 중"
+        }
+        guard recommendation?.folder != nil else { return "\(photos.count.photoCountText) 새 폴더로 옮기기" }
+        return "\((recommendedTarget?.changingPhotos.count ?? 0).photoCountText) 여기로 옮기기"
+    }
+
+    /// 추천 버튼을 누를 수 있는지.
+    var canMoveToRecommended: Bool {
+        guard let folder = recommendation?.folder else { return canPick }
+        return destination?.id == folder.id ? canMove : canPick
     }
 
     /// 새 폴더가 어디에 만들어지는지.
@@ -129,7 +191,7 @@ extension MoveForm {
     /// 추천 폴더에는 바로 위에 버튼이 있어, 알릴 것이 생겼을 때만 아래에도 보여준다.
     var showsMoveBar: Bool {
         guard let batch else { return false }
-        return destination?.id != recommendation?.folder.id || batch.errorMessage != nil || !batch.isConfirming
+        return destination?.id != recommendation?.folder?.id || batch.errorMessage != nil || !batch.isConfirming
     }
 
     var errorMessage: String? { picker.errorMessage(uncertain: "이미 옮겨졌을 수 있어 다른 폴더는 고를 수 없어요") }

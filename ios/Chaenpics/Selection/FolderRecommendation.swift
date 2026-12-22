@@ -1,29 +1,56 @@
+import CoreLocation
 import Foundation
 
 /// 고른 사진을 넣을 폴더와 그 이유. `AGENTS.md`의 "폴더 고르는 순서" 중 사진 정보만으로 알 수 있는 것만 추천한다.
-/// 블로그에 쓸지, 오래 간직할지, 집에서 먼지는 앱이 모른다.
+/// 블로그에 쓸지, 오래 간직할지는 앱이 모른다. 집에서 먼지는 설정 탭에서 집 위치를 정했을 때만 본다.
 struct FolderRecommendation: Equatable, Sendable {
-    let folder: Folder
+    enum Destination: Equatable, Sendable {
+        case existing(Folder)
+        /// 아직 없는 여행 폴더. 누르면 `parent` 안에 `name`으로 만들고 옮긴다.
+        case new(name: String, parent: Folder)
+    }
+
+    let destination: Destination
     let reason: String
 
+    /// 이미 있는 폴더일 때만 있다.
+    var folder: Folder? {
+        guard case .existing(let folder) = destination else { return nil }
+        return folder
+    }
+
     /// 한 장이라도 맞지 않거나, 맞는 폴더가 둘 이상이거나, 이미 모두 그 폴더에 있으면 nil이다.
-    init?(for photos: [Photo], in tree: FolderTree) {
+    /// `home`이 nil이면 집에서 먼 여행은 보지 않는다.
+    init?(for photos: [Photo], in tree: FolderTree, home: Coordinate? = nil) {
         guard !photos.isEmpty else { return nil }
-        let found: (folder: Folder, reason: String)?
+        let found: (destination: Destination, reason: String)?
         if photos.allSatisfy(\.isScreenCapture) {
-            found = tree.topFolder(named: "아카이브").map { ($0, photos.captureReason) }
+            found = tree.topFolder(named: "아카이브").map { (.existing($0), photos.captureReason) }
         } else {
-            let trips = tree.topFolder(named: "여행").map { tree.children(of: $0.id) } ?? []
+            let travel = tree.topFolder(named: "여행")
+            let trips = travel.map { tree.children(of: $0.id) } ?? []
             let matches = trips.compactMap { trip in photos.tripReason(for: trip, in: tree).map { (trip, $0) } }
-            found = matches.count == 1 ? matches.first : nil
+            if matches.count == 1, let match = matches.first {
+                found = (.existing(match.0), match.1)
+            } else if matches.isEmpty, let travel, let home {
+                found = photos.awayTrip(from: home, under: travel, in: tree)
+            } else {
+                found = nil
+            }
         }
-        // "1일차"에 이미 나눠 넣은 사진을 바깥 폴더로 꺼내라고 하지 않는다.
-        guard let found, photos.contains(where: { $0.folderId != found.folder.id }),
-              Set(tree.descendants(of: found.folder).map(\.id)).isDisjoint(with: photos.map(\.folderId))
-        else { return nil }
-        folder = found.folder
+        guard let found else { return nil }
+        if case .existing(let folder) = found.destination {
+            // "1일차"에 이미 나눠 넣은 사진을 바깥 폴더로 꺼내라고 하지 않는다.
+            guard photos.contains(where: { $0.folderId != folder.id }),
+                  Set(tree.descendants(of: folder).map(\.id)).isDisjoint(with: photos.map(\.folderId))
+            else { return nil }
+        }
+        destination = found.destination
         reason = found.reason
     }
+
+    /// 집에서 이만큼 떨어져야 여행으로 본다. 곧은 거리다.
+    static let awayMeters: CLLocationDistance = 100_000
 }
 
 extension FolderTree {
@@ -38,9 +65,45 @@ extension Photo {
 private extension Photo {
     /// 찍은 곳 기준의 날짜. "2026-10-02"
     var day: String { localDay(of: takenAt) }
+
+    /// 긴 장소 이름의 뒤쪽. 한국이면 시·도("제주"), 외국이면 도시("파리")다. 여행 폴더 이름에 쓴다.
+    var region: String? {
+        placeDetail?.components(separatedBy: " · ").last.flatMap { $0.isEmpty ? nil : $0 }
+    }
 }
 
 private extension [Photo] {
+    /// 모든 사진이 집에서 멀고, 찍은 날이 이틀 이상 빈 날 없이 이어지고, 같은 시·도(외국이면 도시)에서 찍었을 때만
+    /// `여행 / 2026.10 제주`를 준다. 그 이름의 폴더가 이미 있으면 그 폴더다.
+    /// 이미 다른 여행 폴더에 든 사진이 있으면 추천하지 않는다. 사람이 정해 넣은 여행을 앱이 다시 나누지 않는다.
+    func awayTrip(
+        from home: Coordinate, under travel: Folder, in tree: FolderTree
+    ) -> (destination: FolderRecommendation.Destination, reason: String)? {
+        let isAway = { (photo: Photo) in
+            photo.location.map { $0.distance(to: home) >= FolderRecommendation.awayMeters } ?? false
+        }
+        let regions = Set(map(\.region))
+        guard allSatisfy(isAway), regions.count == 1, let region = regions.first ?? nil,
+              let first = Set(map(\.day)).sorted().first, isConsecutiveDays
+        else { return nil }
+
+        let name = "\(first.prefix(4)).\(first.dropFirst(5).prefix(2)) \(region)"
+        let trips = tree.children(of: travel.id)
+        let existing = trips.first { $0.name == name }
+        // 이 이름의 폴더 안에 든 사진은 바깥 폴더로 꺼내지 않는 규칙이 따로 본다.
+        let otherTrips = Set(trips.filter { $0.id != existing?.id }.flatMap { [$0] + tree.descendants(of: $0) }.map(\.id))
+        guard otherTrips.isDisjoint(with: map(\.folderId)) else { return nil }
+        let reason = "\(dayRangeText), 집에서 먼 \(region)에서 찍은 사진이라서요"
+        return (existing.map { .existing($0) } ?? .new(name: name, parent: travel), reason)
+    }
+
+    /// 찍은 날이 둘 이상이고 사이에 빈 날이 없는지. 날짜는 찍은 곳 기준이라 기기의 시간대와 상관없다.
+    var isConsecutiveDays: Bool {
+        let days = Set(map(\.day)).sorted().compactMap(DayText.date(of:))
+        guard days.count >= 2 else { return false }
+        return zip(days, days.dropFirst()).allSatisfy { $1.timeIntervalSince($0) == 86_400 }
+    }
+
     var captureReason: String {
         let names = [(Photo.Kind.screenshot, "스크린샷"), (.screenRecording, "화면 녹화")]
             .filter { kind, _ in contains { $0.kind == kind } }
