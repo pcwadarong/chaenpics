@@ -274,6 +274,25 @@ struct DeleteFromLibraryTests {
         #expect(target.kept == ["trashing": .inAppTrash])
     }
 
+    @Test("보내지 못한 라이브 끄기가 걸린 라이브 포토는 영상이 서버에 없는 것으로 보고 지우지 않아야 한다")
+    func pendingLiveOffCountsAsVideoMissing() {
+        let items = ["kept", "turningOff"].map { id in
+            UploadItem(
+                asset: asset(id, kind: .live),
+                state: .recorded(RecordedUpload(photoId: "photo-\(id)", sha256: id, wasDuplicate: false, inTrash: false, leftOut: []))
+            )
+        }
+        let server = LibraryDeletionTarget.Server(
+            photos: items.map { item in
+                serverPhoto(sha256: item.id, assetId: item.id, kind: .live, liveVideoSha256: String(repeating: item.id == "kept" ? "a" : "b", count: 64))
+            },
+            trashedAssetIds: []
+        ).turningLiveOff(["photo-turningOff", "photo-elsewhere"])
+        let target = LibraryDeletionTarget(ids: items.map(\.id), items: items, library: items.map(\.asset), server: server)
+        #expect(target.ids == ["kept"])
+        #expect(target.kept == ["turningOff": .liveVideoMissing])
+    }
+
     // MARK: 결과
 
     @Test("iOS 확인창에서 거절하면 사진 앱의 사진은 그대로이고, 그렇게 알려야 한다")
@@ -380,6 +399,23 @@ struct LibraryDeletionSafetyTests {
         #expect(!target.photos.contains { $0.id == "photo-02" })
         #expect(target.trashedAssetIds.contains("mock-asset-02"))
         await #expect(throws: APIError.self) { try await trash.value }
+    }
+
+    @Test("다시 보내려고 쉬는 라이브 끄기 요청의 사진도 영상이 없는 것으로 봐야 한다")
+    func liveOffWaitingToRetryCountsAsVideoMissing() async throws {
+        let server = try WriteServer()
+        server.setMode { _, _ in .drop }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host, maxAge: .zero, retryDelays: [.seconds(3)])
+
+        let turnOff = Task { try await repository.setLiveVideo(false, of: ["photo-03"], confirmedCount: 1, changeId: PhotoChange.newId()) }
+        while server.writeLog.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let target = try await ImportModel.deletionServer(repository)
+
+        let photo = try #require(target.photos.first { $0.id == "photo-03" })
+        #expect(!photo.hasLiveVideo, "서버 목록은 아직 라이브지만 이 끄기가 보내지면 30일 뒤 영상이 지워진다")
+        #expect(target.photos.first { $0.id == "photo-35" }?.hasLiveVideo == true)
+        await #expect(throws: APIError.self) { try await turnOff.value }
     }
 
     @Test("연속 촬영 묶음의 대표가 아닌 사진과 원본 파일 목록이 빈 사진은 지우지 않아야 한다")

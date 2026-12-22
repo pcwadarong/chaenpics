@@ -52,6 +52,20 @@ struct LibraryDeletionTarget: Hashable, Sendable {
                 trashedAssetIds: trashedAssetIds.union(trashing.compactMap(\.sourceAssetId))
             )
         }
+
+        /// 보내지 못한 라이브 끄기가 걸린 사진을 영상이 없는 것으로 본다. 나중에 보내지면 30일 뒤 영상이 지워진다.
+        func turningLiveOff(_ photoIds: Set<Photo.ID>) -> Server {
+            Server(
+                photos: photos.map { photo in
+                    guard photoIds.contains(photo.id) else { return photo }
+                    var off = photo
+                    off.kind = .photo
+                    off.liveVideoKey = nil
+                    return off
+                },
+                trashedAssetIds: trashedAssetIds
+            )
+        }
     }
 
     /// - Parameters:
