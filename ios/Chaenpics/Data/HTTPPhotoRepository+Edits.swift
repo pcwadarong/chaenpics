@@ -24,6 +24,11 @@ extension HTTPPhotoRepository {
         return PhotoChange(id: reply.changeId, photos: reply.photos, isUndone: reply.undone == true)
     }
 
+    /// 장소 이름 채우기가 답을 못 받고 남긴 변경을 정리한다(`ChangeSender.resendUnsentPlaceFills`).
+    func resendUnsentPlaceFills() async throws {
+        try await sender.resendUnsentPlaceFills()
+    }
+
     /// 남길 사진은 바꾸지 않으므로 이 변경의 사진(`PendingChange.photoIds`)에 넣지 않는다.
     func trashPhotos(
         _ photoIds: Set<Photo.ID>, keeping keptPhotoId: Photo.ID?, confirmedCount: Int?, changeId: PhotoChange.ID
@@ -138,7 +143,7 @@ private struct SetValues: Encodable {
     let edits: PhotoEdits
 
     private enum CodingKeys: String, CodingKey {
-        case folderId, favorite, takenAtOverride, placeDetail
+        case folderId, favorite, takenAtOverride, placeDetail, placeName
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -153,6 +158,11 @@ private struct SetValues: Encodable {
         switch edits.placeDetail {
         case .set(let name): try container.encode(name, forKey: .placeDetail)
         case .clear: try container.encodeNil(forKey: .placeDetail)
+        case nil: break
+        }
+        switch edits.placeName {
+        case .set(let name): try container.encode(name, forKey: .placeName)
+        case .clear: try container.encodeNil(forKey: .placeName)
         case nil: break
         }
     }
