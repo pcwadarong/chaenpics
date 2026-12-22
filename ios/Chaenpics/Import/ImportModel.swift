@@ -70,6 +70,8 @@ final class ImportModel {
     private var pickedRange: [LibraryAsset.ID]?
     /// 세기 종류마다 마지막으로 시작한 요청의 번호. 늦게 온 옛 답이나 취소된 세기가 결과를 덮지 않게 한다.
     private var latestCount: [CountKind: Int] = [:]
+    /// 세기 종류마다 결과를 쓴 요청의 번호. 새 사진은 이보다 나중에 시작한 요청이면 쓴다.
+    private var writtenCount: [CountKind: Int] = [:]
     private enum CountKind { case new, period, picked }
     /// 지난 묶음이 다 끝났다. 다음에 올릴 차례가 생기면(새로 넣기, 다시 시도) 새 묶음으로 센다.
     private var isBatchFinished = false
@@ -150,6 +152,7 @@ final class ImportModel {
     func countNew() async {
         guard access?.canRead == true else {
             latestCount[.new, default: 0] += 1
+            writtenCount[.new] = latestCount[.new]
             newPhotos = nil
             return
         }
@@ -178,16 +181,22 @@ final class ImportModel {
     /// 고른 사진을 바꾼 그 자리에서 부른다. `forgetPeriod`와 같은 까닭이다.
     func forgetPicked() { pickedPhotos = nil }
 
-    /// 마지막으로 시작한 세기만 결과를 쓴다. 취소된 세기(세는 중에 화면을 나감)는 아무것도 쓰지 않는다.
+    /// 취소된 세기(세는 중에 화면을 나감)는 아무것도 쓰지 않는다.
     /// 홈 배너가 같은 `newPhotos`를 보고 있어서, 취소를 "새 사진 없음"으로 쓰면 알림이 사라진다.
+    /// 기간과 고른 사진은 마지막으로 시작한 세기만 쓴다. 범위가 바뀌었으니 앞선 답은 고르지 않은 사진이다.
+    /// 새 사진은 범위가 늘 같아서, 이미 쓴 답보다 나중에 시작한 세기면 쓴다. 마지막 세기만 쓰면, 켠 직후 홈이 세는 사이
+    /// 가져오기 화면을 열었다 바로 나갈 때 화면의 세기는 취소되고 홈의 세기는 마지막이 아니어서 배너가 뜨지 않는다.
     private func count(
         _ kind: CountKind, into result: ReferenceWritableKeyPath<ImportModel, Candidates?>,
         _ read: () async throws -> [LibraryAsset]
     ) async {
         latestCount[kind, default: 0] += 1
-        let request = latestCount[kind]
+        let request = latestCount[kind, default: 0]
         let counted = await candidates(read)
-        guard latestCount[kind] == request, !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return }
+        let isNewer = kind == .new ? request > writtenCount[kind, default: 0] : request == latestCount[kind]
+        guard isNewer else { return }
+        writtenCount[kind] = request
         isServerUnknown = counted.isServerUnknown
         self[keyPath: result] = counted.candidates
     }
