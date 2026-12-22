@@ -42,7 +42,7 @@ struct MoveSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("추천")
                     .font(Theme.Fonts.meta(11))
-                Text(form.recommendedPath ?? recommendation.folder.name)
+                Text(form.recommendedPath ?? "")
                     .font(Theme.Fonts.symbol.weight(.bold))
                 Text(recommendation.reason)
                     .font(Theme.Fonts.caption)
@@ -56,17 +56,18 @@ struct MoveSheet: View {
             .padding(.top, 10)
             .padding(.bottom, 8)
             .accessibilityElement(children: .combine)
+            if let error = form.recommendedFolder.errorMessage {
+                ErrorText(error)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+            }
             Button {
                 finish(form.startMovingToRecommended())
             } label: {
-                Text(
-                    form.isMoving && form.destination?.id == recommendation.folder.id
-                        ? "옮기는 중" : "\((form.recommendedTarget?.changingPhotos.count ?? 0).photoCountText) 여기로 옮기기"
-                )
-                .frame(maxWidth: .infinity)
+                Text(form.recommendedButtonTitle).frame(maxWidth: .infinity)
             }
             .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .primary))
-            .disabled(form.destination?.id == recommendation.folder.id ? !form.canMove : !form.canPick)
+            .disabled(!form.canMoveToRecommended)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .outlined(fill: Theme.Colors.accent)

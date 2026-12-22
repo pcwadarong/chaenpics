@@ -27,7 +27,11 @@ struct PhotoSelectionArea<Content: View>: View {
             if let selected {
                 SelectionBar(
                     selected: selected, isDisabled: isSavingOnePhoto, start: start,
-                    move: { moveForm = MoveForm(photos: $0, model: destinations, editor: editor) },
+                    move: {
+                        moveForm = MoveForm(
+                            photos: $0, model: destinations, editor: editor, home: HomeLocationStore.live.home?.coordinate
+                        )
+                    },
                     changeTags: { openTagForm = tagForm($0) },
                     changeDates: { dateForm = BatchDateForm(photos: $0, editor: editor) }
                 )

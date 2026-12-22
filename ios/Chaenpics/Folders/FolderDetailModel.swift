@@ -23,6 +23,8 @@ struct FolderDetailModel: MoveDestinations {
         try await loader.createFolder(name: name, parentId: parentId, in: repository) { $0.addFolder($1) }
     }
 
+    func reloadTree() async { await loader.load() }
+
     /// 사진이 많아도 화면이 멈추지 않게 메인 스레드 밖에서 계산한다.
     private nonisolated static func fetchDetail(
         of folderId: Folder.ID,

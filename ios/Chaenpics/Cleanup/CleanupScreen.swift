@@ -188,7 +188,9 @@ private struct CleanupHome: View {
         }
         .disabled(isSaving)
         CleanupRowButton(title: "이동", item: item) {
-            moveForm = MoveForm(photos: item.photos, model: model, editor: editor)
+            moveForm = MoveForm(
+                photos: item.photos, model: model, editor: editor, home: HomeLocationStore.live.home?.coordinate
+            )
         }
         .disabled(isSaving)
         CleanupRowButton(

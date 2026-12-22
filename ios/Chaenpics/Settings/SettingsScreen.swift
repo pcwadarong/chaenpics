@@ -1,13 +1,16 @@
 import SwiftUI
 import UIKit
 
-/// 설정 탭. 지금은 알림만 있다. 시안이 없어 `docs/DESIGN.md`의 토큰과 공용 컴포넌트로 만들었다.
+/// 설정 탭. 알림과 집 위치가 있다. 시안이 없어 `docs/DESIGN.md`의 토큰과 공용 컴포넌트로 만들었다.
 struct SettingsScreen: View {
     let notifier: PhoneNotifier
+    let homes: HomeLocationStore
 
     /// iOS의 알림 허용. 읽기 전이면 nil이다.
     @State private var access: NotificationAccess?
     @State private var enabled: [AppNotification.Kind: Bool] = [:]
+    @State private var home: HomeLocation?
+    @State private var homeForm: HomeLocationForm?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
@@ -27,6 +30,9 @@ struct SettingsScreen: View {
                     group("서버에서 보내는 알림", kinds: Self.serverKinds)
                         .padding(.top, 24)
                     caption("서버 알림은 아직 준비 중이라 오지 않아요. 고른 값은 이 폰에만 저장해 두고, 서버가 보내기 시작할 때 함께 맞춰요")
+                    sectionTitle("집 위치")
+                        .padding(.top, 32)
+                    homeSection
                 }
                 .padding(.top, 16)
             }
@@ -40,6 +46,13 @@ struct SettingsScreen: View {
         }
         .onAppear {
             enabled = Dictionary(uniqueKeysWithValues: AppNotification.Kind.allCases.map { ($0, notifier.settings.isEnabled($0)) })
+            home = homes.home
+        }
+        .sheet(item: $homeForm) { form in
+            HomeLocationSheet(form: form) { picked in
+                homes.save(picked)
+                home = picked
+            }
         }
     }
 
@@ -61,6 +74,46 @@ struct SettingsScreen: View {
         case .allowed:
             caption("알림을 허용했어요")
         }
+    }
+
+    /// 정했으면 이름과 바꾸기·지우기, 아니면 정하기 버튼.
+    @ViewBuilder
+    private var homeSection: some View {
+        if let home {
+            VStack(spacing: 0) {
+                OptionRow(title: "집") {
+                    Text(home.name)
+                        .font(Theme.Fonts.body)
+                        .multilineTextAlignment(.trailing)
+                }
+                .accessibilityElement(children: .combine)
+                Theme.Colors.line.frame(height: Theme.Shape.divider)
+                HStack(spacing: 0) {
+                    plainButton("바꾸기") { homeForm = HomeLocationForm(home: home) }
+                    Theme.Colors.line.frame(width: Theme.Shape.divider)
+                    plainButton("지우기") {
+                        homes.clear()
+                        self.home = nil
+                    }
+                }
+            }
+            .outlined()
+            caption("집에서 멀리 며칠 이어 찍은 사진을 옮길 때 여행 폴더를 추천해요. 이 폰에만 저장하고 우리 서버로는 보내지 않아요")
+        } else {
+            wideButton("집 위치 정하기") { homeForm = HomeLocationForm(home: nil) }
+            caption("정하면 집에서 멀리 며칠 이어 찍은 사진을 옮길 때 여행 폴더를 추천해요. 정하지 않으면 추천하지 않아요")
+        }
+    }
+
+    private func plainButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(Theme.Fonts.body)
+                .foregroundStyle(Theme.Colors.ink)
+                .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 
     private func group(_ title: String, kinds: [AppNotification.Kind]) -> some View {

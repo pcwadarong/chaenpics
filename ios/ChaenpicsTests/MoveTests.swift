@@ -15,6 +15,54 @@ private extension MockLibrary {
     }
 
     func folder(_ id: Folder.ID) throws -> Folder { try #require(folders.first { $0.id == id }) }
+
+    /// 가짜 좌표에서 찍은 받은 편지함 사진. `at`은 UTC 시각, 찍은 곳의 시차는 `tzOffset`분이다.
+    /// 장소 이름은 외국 사진처럼 짧은 이름이 도시(`region`)이고 긴 이름이 "가나동 · 도시"다. `detail`을 주면 긴 이름을 바꾼다.
+    func awayPhoto(
+        _ id: String, at time: String, tzOffset: Int = 540, place: Coordinate? = AwayTrip.far, region: String = "가상시",
+        detail: String? = nil, from source: Photo.ID = "photo-01"
+    ) throws -> Photo {
+        try photo(source).changing(id: id, [
+            "takenAtOriginal": ISO8601DateFormatter().date(from: time)!.timeIntervalSinceReferenceDate,
+            "tzOffset": tzOffset,
+            "lat": place?.lat ?? NSNull(), "lng": place?.lng ?? NSNull(),
+            "placeName": region, "placeDetail": detail ?? "가나동 · \(region)",
+        ])
+    }
+}
+
+/// 폴더를 만들려 하면 이미 있다고 답한다. 다른 기기에서 같은 이름을 먼저 만들어 나무에만 없던 때다.
+/// 나무를 다시 읽으면 `taken`이 들어온다.
+@MainActor
+private final class NameTakenDestinations: MoveDestinations {
+    let model: FolderDetailModel
+    let taken: Folder?
+    private let library: MockLibrary
+    private(set) var tree: FolderTree?
+    var inboxId: Folder.ID? { model.inboxId }
+
+    init(model: FolderDetailModel, library: MockLibrary, taken: Folder?) {
+        self.model = model
+        self.library = library
+        self.taken = taken
+        tree = model.tree
+    }
+
+    func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder { throw PhotoRepositoryError.folderNameTaken }
+
+    func reloadTree() async {
+        guard let taken else { return }
+        tree = FolderTree(folders: library.folders + [taken], photos: library.photos)
+    }
+}
+
+/// 테스트에만 쓰는 가짜 좌표. 실제 집 위치가 아니다.
+enum AwayTrip {
+    static let home = Coordinate(lat: 10, lng: 10)
+    /// 집에서 약 222km.
+    static let far = Coordinate(lat: 12, lng: 10)
+    /// 집에서 약 56km.
+    static let near = Coordinate(lat: 10.5, lng: 10)
 }
 
 /// 어떤 사진에 어떤 폴더를 추천하는지.
@@ -23,17 +71,31 @@ struct FolderRecommendationTests {
 
     init() throws { library = try .load() }
 
-    private func recommend(_ photos: [Photo], extraFolders: [Folder] = [], folders: [Folder]? = nil) -> FolderRecommendation? {
+    private func recommend(
+        _ photos: [Photo], extraFolders: [Folder] = [], folders: [Folder]? = nil, home: Coordinate? = nil
+    ) -> FolderRecommendation? {
         FolderRecommendation(for: photos, in: FolderTree(
             folders: (folders ?? library.folders) + extraFolders, photos: library.photos
-        ))
+        ), home: home)
+    }
+
+    private func trip(_ name: String, id: Folder.ID = "trip", parentId: Folder.ID = "folder-travel") -> Folder {
+        Folder(id: id, parentId: parentId, name: name, sortOrder: 9, coverPhotoId: nil, offlinePinned: false, updatedAt: .now)
+    }
+
+    /// 11월 5일과 6일(찍은 곳 기준)에 집에서 먼 곳에서 찍은 두 장.
+    private func twoDaysAway() throws -> [Photo] {
+        try [
+            library.awayPhoto("a", at: "2026-11-05T03:00:00Z"),
+            library.awayPhoto("b", at: "2026-11-06T03:00:00Z"),
+        ]
     }
 
     @Test("모두 스크린샷이나 화면 녹화일 때만, 아카이브를 추천해야 한다")
     func capturesGoToArchive() throws {
         let screenshot = try library.photo("photo-05")
         let recording = try library.photo("photo-17").changing(id: "new", ["folderId": "folder-inbox"])
-        #expect(recommend([screenshot])?.folder.id == "folder-archive")
+        #expect(recommend([screenshot])?.folder?.id == "folder-archive")
         #expect(recommend([screenshot])?.reason == "스크린샷이라서요")
         #expect(recommend([recording])?.reason == "화면 녹화라서요")
         #expect(recommend([screenshot, recording])?.reason == "스크린샷과 화면 녹화라서요")
@@ -46,7 +108,7 @@ struct FolderRecommendationTests {
     @Test("달과 장소가 여행 폴더의 이름과 같을 때, 그 폴더와 찍은 날의 범위를 추천 이유로 보여줘야 한다")
     func tripNameMatches() throws {
         let photos = try ["2026-10-01", "2026-10-03"].map { try library.inboxPhoto($0, day: $0, place: "제주") }
-        #expect(recommend(photos)?.folder.id == "folder-jeju")
+        #expect(recommend(photos)?.folder?.id == "folder-jeju")
         #expect(recommend(photos)?.reason == "10.01–10.03, 제주에서 찍은 사진이라서요")
         #expect(recommend([try library.inboxPhoto("a", day: "2026-11-01", place: "제주")]) == nil)
         #expect(recommend([try library.inboxPhoto("a", day: "2025-10-01", place: "제주")]) == nil)
@@ -72,7 +134,7 @@ struct FolderRecommendationTests {
         #expect(recommend([try library.photo("photo-32")]) == nil, "1일차에서 바깥으로 꺼내지 않는다")
         #expect(recommend([aewol, try library.photo("photo-32")]) == nil)
         #expect(recommend([try library.photo("photo-29")]) == nil)
-        #expect(recommend([aewol, try library.photo("photo-29")])?.folder.id == "folder-jeju")
+        #expect(recommend([aewol, try library.photo("photo-29")])?.folder?.id == "folder-jeju")
 
         let jeju = try library.inboxPhoto("b", day: "2026-10-02", place: "제주")
         let twin = Folder(
@@ -80,6 +142,105 @@ struct FolderRecommendationTests {
             offlinePinned: false, updatedAt: .now
         )
         #expect(recommend([jeju], extraFolders: [twin]) == nil)
+    }
+
+    @Test("모두 집에서 멀고 며칠 이어졌을 때만, 찍은 달과 시·도로 새 여행 폴더를 추천해야 한다")
+    func awayTripSuggestsNewFolder() throws {
+        let photos = try twoDaysAway()
+        let travel = try library.folder("folder-travel")
+        let found = try #require(recommend(photos, home: AwayTrip.home))
+        #expect(found.destination == .new(name: "2026.11 가상시", parent: travel))
+        #expect(found.reason == "11.05–11.06, 집에서 먼 가상시에서 찍은 사진이라서요")
+        #expect(found.folder == nil)
+
+        #expect(recommend(photos) == nil, "집을 정하지 않았다")
+        #expect(recommend(photos, folders: library.folders.filter { $0.id != "folder-travel" }, home: AwayTrip.home) == nil)
+    }
+
+    @Test("한 장이라도 집 가까이거나 위치나 장소 이름이 없을 때, 여행 폴더를 추천하지 않아야 한다")
+    func awayTripNeedsEveryPhoto() throws {
+        let photos = try twoDaysAway()
+        let near = try library.awayPhoto("near", at: "2026-11-05T05:00:00Z", place: AwayTrip.near)
+        let noPlace = try library.awayPhoto("none", at: "2026-11-05T05:00:00Z", place: nil)
+        let noName = try library.awayPhoto("noname", at: "2026-11-05T05:00:00Z").changing(id: "noname", ["placeDetail": NSNull()])
+        let elsewhere = try library.awayPhoto("other", at: "2026-11-05T05:00:00Z", region: "다른시")
+        for odd in [near, noPlace, noName, elsewhere] {
+            #expect(recommend(photos + [odd], home: AwayTrip.home) == nil, "\(odd.id)")
+        }
+        // 집이 사진 쪽에 있으면 멀지 않다.
+        #expect(recommend(photos, home: AwayTrip.far) == nil)
+    }
+
+    @Test("찍은 날이 하루뿐이거나 사이에 빈 날이 있을 때, 여행 폴더를 추천하지 않아야 한다")
+    func awayTripNeedsConsecutiveDays() throws {
+        let fifth = try library.awayPhoto("a", at: "2026-11-05T03:00:00Z")
+        let sameDay = try library.awayPhoto("b", at: "2026-11-05T09:00:00Z")
+        let seventh = try library.awayPhoto("c", at: "2026-11-07T03:00:00Z")
+        let sixth = try library.awayPhoto("d", at: "2026-11-06T03:00:00Z")
+        #expect(recommend([fifth, sameDay], home: AwayTrip.home) == nil)
+        #expect(recommend([fifth, seventh], home: AwayTrip.home) == nil)
+        #expect(recommend([fifth, sameDay, sixth, seventh], home: AwayTrip.home)?.reason
+            == "11.05–11.07, 집에서 먼 가상시에서 찍은 사진이라서요")
+    }
+
+    @Test("자정 무렵에 찍었을 때, 기기의 시간대가 아니라 찍은 곳의 날짜로 며칠 이어졌는지 세야 한다")
+    func awayTripUsesLocalDay() throws {
+        // UTC로는 둘 다 11월 5일이지만, 찍은 곳(UTC+9)에서는 5일과 6일이다.
+        let morning = try library.awayPhoto("a", at: "2026-11-05T03:00:00Z")
+        let night = try library.awayPhoto("b", at: "2026-11-05T15:30:00Z")
+        #expect(recommend([morning, night], home: AwayTrip.home)?.reason == "11.05–11.06, 집에서 먼 가상시에서 찍은 사진이라서요")
+        let utcMorning = try library.awayPhoto("a", at: "2026-11-05T03:00:00Z", tzOffset: 0)
+        let utcNight = try library.awayPhoto("b", at: "2026-11-05T15:30:00Z", tzOffset: 0)
+        #expect(recommend([utcMorning, utcNight], home: AwayTrip.home) == nil)
+
+        // 달을 넘긴 여행은 시작한 달로 이름 짓는다.
+        let october = try library.awayPhoto("c", at: "2026-10-31T03:00:00Z")
+        let november = try library.awayPhoto("d", at: "2026-11-01T03:00:00Z")
+        #expect(recommend([october, november], home: AwayTrip.home)?.destination
+            == .new(name: "2026.10 가상시", parent: try library.folder("folder-travel")))
+    }
+
+    @Test("한국이면 시·도로, 외국이면 동네가 있든 없든 도시로 여행 폴더 이름을 지어야 한다")
+    func awayTripNamesRegion() throws {
+        let travel = try library.folder("folder-travel")
+        // 한국: 짧은 이름은 동네라 긴 이름 뒤쪽의 시·도를 쓴다.
+        let aewol = try library.awayPhoto("a", at: "2026-11-05T03:00:00Z", region: "애월", detail: "애월읍 · 제주")
+        let seogwipo = try library.awayPhoto("b", at: "2026-11-06T03:00:00Z", region: "서귀포", detail: "천지동 · 제주")
+        #expect(recommend([aewol, seogwipo], home: AwayTrip.home)?.destination == .new(name: "2026.11 제주", parent: travel))
+
+        // 외국: 동네가 없는 주소는 긴 이름 뒤쪽이 지방이다. 동네가 있는 사진과 섞여도 도시 하나로 본다.
+        let withTown = try library.awayPhoto("c", at: "2026-11-05T03:00:00Z", region: "파리", detail: "7구 · 파리")
+        let withoutTown = try library.awayPhoto("d", at: "2026-11-06T03:00:00Z", region: "파리", detail: "파리 · 일드프랑스")
+        #expect(recommend([withTown, withoutTown], home: AwayTrip.home)?.destination == .new(name: "2026.11 파리", parent: travel))
+        #expect(recommend([withoutTown, try library.awayPhoto("e", at: "2026-11-07T03:00:00Z", region: "파리", detail: "파리 · 일드프랑스")],
+                          home: AwayTrip.home)?.reason == "11.06–11.07, 집에서 먼 파리에서 찍은 사진이라서요")
+
+        // 외국 사진에 짧은 이름이 없으면 도시를 모른다.
+        let noCity = try withoutTown.changing(id: "f", ["placeName": NSNull()])
+        #expect(recommend([withTown, noCity], home: AwayTrip.home) == nil)
+    }
+
+    @Test("같은 이름의 여행 폴더가 있거나 다른 여행에 이미 든 사진일 때, 새로 만들라고 하지 않아야 한다")
+    func awayTripPrefersExistingFolder() throws {
+        let photos = try twoDaysAway()
+        // 짧은 이름이 동네라 폴더 이름과 맞지 않는 한국 사진은, 집에서 먼 여행으로 같은 이름의 폴더를 찾는다.
+        let korean = try [
+            library.awayPhoto("k1", at: "2026-11-05T03:00:00Z", region: "애월", detail: "애월읍 · 제주"),
+            library.awayPhoto("k2", at: "2026-11-06T03:00:00Z", region: "서귀포", detail: "천지동 · 제주"),
+        ]
+        let found = try #require(recommend(korean, extraFolders: [trip("2026.11 제주")], home: AwayTrip.home))
+        #expect(found.folder?.id == "trip")
+        #expect(found.reason == "11.05–11.06, 집에서 먼 제주에서 찍은 사진이라서요")
+        // 짧은 이름이 폴더 이름과 같으면 집과 상관없이 기존 이름 규칙이 먼저 찾는다.
+        #expect(recommend(photos, extraFolders: [trip("2026.11 가상시")], home: AwayTrip.home)?.folder?.id == "trip")
+        // 시·도가 같아도 다른 해의 폴더나 여행 밖의 폴더는 쓰지 않는다.
+        #expect(recommend(photos, extraFolders: [trip("2025.11 가상시")], home: AwayTrip.home)?.folder == nil)
+        #expect(recommend(photos, extraFolders: [trip("2026.11 가상시", parentId: "folder-keep")], home: AwayTrip.home)?.folder == nil)
+
+        // 1일차에 든 사진이 섞였으면 사람이 정해 넣은 여행이다.
+        let filed = try library.awayPhoto("filed", at: "2026-11-06T05:00:00Z", from: "photo-32")
+        #expect(recommend(photos + [filed], home: AwayTrip.home) == nil)
+        #expect(recommend([filed], home: AwayTrip.home) == nil)
     }
 
     @Test("자정 무렵에 찍었을 때, 찍은 곳의 날짜로 여행을 찾아야 한다")
@@ -256,7 +417,7 @@ struct MoveFormTests {
     func movesOnce() async throws {
         let repository = ScriptedRepository(base: base, editStep: { _ in .wait })
         let screen = await open(["photo-05"], in: repository)
-        #expect(screen.form.recommendation?.folder.id == "folder-archive")
+        #expect(screen.form.recommendation?.folder?.id == "folder-archive")
         screen.form.toggle(try library.folder("folder-keep"))
         let moving = Task { await screen.form.move() }
         await repository.editGate.waitForCalls(1)
@@ -415,5 +576,98 @@ struct MoveFormTests {
         #expect(recommended.recommendedPath == "여행 / 2026.10 제주")
         #expect(recommended.rows.map(\.folder.name) == ["아카이브", "블로그 대기", "여행", "2026.10 제주", "1일차", "2일차", "간직"])
         #expect(recommended.destination?.id == "folder-jeju" && !recommended.showsMoveBar)
+    }
+
+    @Test("집에서 먼 여행을 새 폴더로 추천받아 눌렀을 때, 여행 안에 그 폴더를 만들고 고른 사진만 옮겨야 한다")
+    func movesToNewTripFolder() async throws {
+        var changed = library
+        let away = try [
+            library.awayPhoto("photo-01", at: "2026-11-05T03:00:00Z"),
+            library.awayPhoto("photo-03", at: "2026-11-06T03:00:00Z", from: "photo-03"),
+        ]
+        changed.photos = changed.photos.map { photo in away.first { $0.id == photo.id } ?? photo }
+        let repository = MockPhotoRepository(library: changed)
+        let editor = PhotoEditor(repository: repository)
+        let model = FolderDetailModel(folderId: "folder-inbox", repository: repository, editor: editor)
+        await model.loader.load()
+
+        #expect(MoveForm(photos: away, model: model, editor: editor).recommendation == nil, "집을 정하지 않았다")
+        let form = MoveForm(photos: away, model: model, editor: editor, home: AwayTrip.home)
+        #expect(form.recommendedPath == "여행 / 2026.11 가상시")
+        #expect(form.recommendedButtonTitle == "2장 새 폴더로 옮기기")
+        #expect(form.destination == nil && !form.showsMoveBar && form.canMoveToRecommended)
+        #expect(form.rows.map(\.folder.name).contains("2026.10 제주"), "만들 자리인 여행을 펼쳐 둔다")
+
+        #expect(await form.moveToRecommended())
+        let created = try #require(try await repository.folders().first { $0.name == "2026.11 가상시" })
+        #expect(created.parentId == "folder-travel")
+        #expect(Set(try await repository.photos(in: created.id).map(\.id)) == ["photo-01", "photo-03"])
+        #expect(try await repository.photos(in: "folder-inbox").count == 8)
+        #expect(form.recommendation?.folder?.id == created.id, "다시 열면 만든 폴더를 가리킨다")
+    }
+
+    @Test("새 여행 폴더를 만들지 못했을 때, 사진은 그대로 두고 이유를 보여줘야 한다")
+    func newTripFolderFails() async throws {
+        let away = try [
+            library.awayPhoto("photo-01", at: "2026-11-05T03:00:00Z"),
+            library.awayPhoto("photo-03", at: "2026-11-06T03:00:00Z", from: "photo-03"),
+        ]
+        let screen = await open([])
+        let form = MoveForm(
+            photos: away, model: NameTakenDestinations(model: screen.model, library: library, taken: nil), editor: screen.editor, home: AwayTrip.home
+        )
+        #expect(await form.moveToRecommended() == false)
+        #expect(form.recommendedFolder.errorMessage == "이미 있는 폴더예요")
+        #expect(form.destination == nil && form.canMoveToRecommended)
+        #expect(try await base.photos(in: "folder-inbox").count == 10)
+    }
+
+    @Test("같은 이름의 여행 폴더가 나무에만 없었을 때, 다시 읽은 뒤 추천이 그 폴더를 가리켜야 한다")
+    func newTripFolderTakenElsewhere() async throws {
+        let away = try [
+            library.awayPhoto("photo-01", at: "2026-11-05T03:00:00Z"),
+            library.awayPhoto("photo-03", at: "2026-11-06T03:00:00Z", from: "photo-03"),
+        ]
+        let screen = await open([])
+        let elsewhere = Folder(
+            id: "elsewhere", parentId: "folder-travel", name: "2026.11 가상시", sortOrder: 9, coverPhotoId: nil,
+            offlinePinned: false, updatedAt: .now
+        )
+        let form = MoveForm(
+            photos: away, model: NameTakenDestinations(model: screen.model, library: library, taken: elsewhere), editor: screen.editor,
+            home: AwayTrip.home
+        )
+        #expect(await form.moveToRecommended() == false)
+        #expect(form.recommendedFolder.errorMessage == "이미 있는 폴더예요")
+        #expect(form.recommendation?.folder?.id == "elsewhere")
+        #expect(form.recommendedButtonTitle == "2장 여기로 옮기기")
+    }
+
+    @Test("새 여행 폴더는 만들었는데 옮기기가 실패했을 때, 폴더는 하나만 남고 다시 누르면 그 폴더로 옮기기만 해야 한다")
+    func newTripFolderMoveFails() async throws {
+        var changed = library
+        let away = try [
+            library.awayPhoto("photo-01", at: "2026-11-05T03:00:00Z"),
+            library.awayPhoto("photo-03", at: "2026-11-06T03:00:00Z", from: "photo-03"),
+        ]
+        changed.photos = changed.photos.map { photo in away.first { $0.id == photo.id } ?? photo }
+        let stored = MockPhotoRepository(library: changed)
+        let repository = ScriptedRepository(base: stored, editStep: { $0 == 1 ? .fail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let model = FolderDetailModel(folderId: "folder-inbox", repository: repository, editor: editor)
+        await model.loader.load()
+        let form = MoveForm(photos: away, model: model, editor: editor, home: AwayTrip.home)
+
+        #expect(await form.moveToRecommended() == false)
+        let created = try await stored.folders().filter { $0.name == "2026.11 가상시" }
+        #expect(created.count == 1)
+        let folder = try #require(created.first)
+        #expect(try await stored.photos(in: folder.id).isEmpty)
+        #expect(form.recommendation?.folder?.id == folder.id && form.destination?.id == folder.id)
+        #expect(form.recommendedButtonTitle == "2장 여기로 옮기기" && form.canMoveToRecommended)
+
+        #expect(await form.moveToRecommended())
+        #expect(try await stored.folders().filter { $0.name == "2026.11 가상시" }.count == 1)
+        #expect(Set(try await stored.photos(in: folder.id).map(\.id)) == ["photo-01", "photo-03"])
     }
 }
