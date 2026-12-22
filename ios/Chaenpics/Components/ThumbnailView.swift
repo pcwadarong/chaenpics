@@ -27,6 +27,8 @@ struct ThumbnailView: View {
                 if shown?.photoId == photoId { return }
                 // 한 장을 못 읽어도 나머지 화면은 쓸 수 있게 회색 칸으로 남긴다.
                 guard let image = try? await repository.thumbnail(for: photoId, size: .small) else { return }
+                // 칸이 다른 사진으로 바뀌어 취소된 읽기가 늦게 끝나면, 새 사진의 결과를 덮지 않는다.
+                guard !Task.isCancelled else { return }
                 shown = (photoId, image)
             }
             .accessibilityHidden(true)
