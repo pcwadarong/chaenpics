@@ -45,6 +45,7 @@ struct DeleteFromLibrarySheet: View {
         } else {
             text("서버에 원본이 있다고 방금 확인한 사진만 지워요. 누르면 iOS가 한 번 더 물어봐요")
             text(LibraryDeletionTarget.recentlyDeletedNote)
+            text(LibraryDeletionTarget.iCloudNote)
         }
         if let errorMessage = form.errorMessage { ErrorText(errorMessage) }
         if form.isConfirming {

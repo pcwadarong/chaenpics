@@ -100,12 +100,15 @@ final class DeleteFromLibraryForm: Identifiable {
             throw CheckFailure.queue
         }
         let assets: [LibraryAsset]
+        let cautions: [LibraryAsset.ID: LibraryCaution]
         do {
             assets = try await library.assets(ids: ids)
+            // 지우기 직전에도 다시 읽어서, 확인한 뒤 사진 앱에서 고친 사진도 막는다.
+            cautions = try await library.deletionCautions(of: assets.map(\.id))
         } catch {
             throw CheckFailure.library
         }
-        return LibraryDeletionTarget(ids: ids, items: items, library: assets, server: server)
+        return LibraryDeletionTarget(ids: ids, items: items, library: assets, cautions: cautions, server: server)
     }
 
     private enum CheckFailure: Error {
@@ -123,6 +126,8 @@ final class DeleteFromLibraryForm: Identifiable {
         // 올리는 중에는 사진이 기록될 때마다 목록이 바뀌어 끝까지 받지 못한다(`HTTPLibrarySync.reload`).
         case CheckFailure.server(let error) where error is ListChanged:
             return "서버 목록이 바뀌는 중이라 올라갔는지 확인하지 못했어요. 지우지 않았어요. 올리기가 끝난 뒤 다시 확인해 주세요"
+        case CheckFailure.server(let error) where error is PendingChangesUnreadable:
+            return "보내지 못한 변경을 읽지 못해 확인하지 못했어요. 지우지 않았어요. 아래 '보기'에서 그 변경을 치운 뒤 다시 확인해 주세요"
         case CheckFailure.server:
             return "서버 목록을 받지 못해 올라갔는지 확인하지 못했어요. 지우지 않았어요. 연결을 확인하고 다시 확인해 주세요"
         case CheckFailure.queue:
@@ -138,6 +143,7 @@ final class DeleteFromLibraryForm: Identifiable {
 /// 시트에 보이는 글.
 extension LibraryDeletionTarget {
     static let recentlyDeletedNote = "지운 사진은 사진 앱의 최근 삭제된 항목에 30일 남아요"
+    static let iCloudNote = "iCloud 사진을 켰으면 같은 계정의 다른 기기에서도 지워지고, 사진이 든 모든 앨범에서 빠져요"
 
     var confirmTitle: String { "사진 앱에서 \(assets.count.photoCountText) 지우기" }
 

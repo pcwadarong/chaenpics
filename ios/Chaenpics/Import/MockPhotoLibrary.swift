@@ -18,6 +18,8 @@ actor MockPhotoLibrary: PhotoLibrarySource {
     private(set) var writes: [(id: LibraryAsset.ID, role: LibraryResource.Role)] = []
     /// 지우기 요청마다 넘어온 id. 지우면 안 되는 사진이 넘어오지 않았는지 본다.
     private(set) var eraseRequests: [[LibraryAsset.ID]] = []
+    /// 사진 앱에서 고쳤거나 연속 촬영인 사진.
+    private var cautions: [LibraryAsset.ID: LibraryCaution] = [:]
     /// iOS의 지우기 확인창에서 사용자가 누를 답.
     private var eraseAnswer = EraseAnswer.allow
 
@@ -54,6 +56,8 @@ actor MockPhotoLibrary: PhotoLibrarySource {
 
     func answerErase(_ answer: EraseAnswer) { eraseAnswer = answer }
 
+    func mark(_ id: LibraryAsset.ID, as caution: LibraryCaution?) { cautions[id] = caution }
+
     func access() -> LibraryAccess { state }
 
     func requestAccess() -> LibraryAccess {
@@ -87,6 +91,12 @@ actor MockPhotoLibrary: PhotoLibrarySource {
         )
         guard !unreadable.contains(Key(id: id, role: resource.role)) else { throw URLError(.notConnectedToInternet) }
         try match.data.write(to: url, options: .withoutOverwriting)
+    }
+
+    func deletionCautions(of ids: [LibraryAsset.ID]) throws -> [LibraryAsset.ID: LibraryCaution] {
+        guard state.canRead else { throw LibraryReadError.noAccess }
+        let present = Set(items.map(\.asset.id))
+        return cautions.filter { ids.contains($0.key) && present.contains($0.key) }
     }
 
     private func remove(_ ids: [LibraryAsset.ID], keeping kept: Set<LibraryAsset.ID>) -> (erased: Int, remaining: Int) {

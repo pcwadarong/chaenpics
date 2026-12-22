@@ -73,6 +73,10 @@ private actor SwitchableLibrary: PhotoLibrarySource {
         }
         return try await library.resources(of: id)
     }
+
+    func deletionCautions(of ids: [LibraryAsset.ID]) async throws -> [LibraryAsset.ID: LibraryCaution] {
+        try await library.deletionCautions(of: ids)
+    }
 }
 
 /// 가져오기 화면의 규칙. 사진 앱은 가짜(`MockPhotoLibrary`), 큐는 진짜, 서버는 `FakeUploadServer`다.

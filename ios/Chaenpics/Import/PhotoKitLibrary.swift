@@ -57,7 +57,29 @@ struct PhotoKitLibrary: PhotoLibrarySource {
         try await PHAssetResourceManager.default().writeData(for: match, toFile: url, options: options)
     }
 
+    func deletionCautions(of ids: [LibraryAsset.ID]) async throws -> [LibraryAsset.ID: LibraryCaution] {
+        try await checkAccess()
+        var cautions: [LibraryAsset.ID: LibraryCaution] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: Self.fetchOptions()).enumerateObjects { asset, _, _ in
+            if asset.representsBurst {
+                cautions[asset.localIdentifier] = .burst
+            } else if PHAssetResource.assetResources(for: asset).contains(where: { Self.isEdit($0.type) }) {
+                cautions[asset.localIdentifier] = .edited
+            }
+        }
+        return cautions
+    }
+
     // MARK: 규칙
+
+    /// 사진 앱에서 고치면 생기는 파일. 되돌리기를 누르면 사라진다.
+    static func isEdit(_ type: PHAssetResourceType) -> Bool {
+        switch type {
+        case .fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo, .adjustmentData,
+             .adjustmentBasePhoto, .adjustmentBaseVideo, .adjustmentBasePairedVideo: true
+        default: false
+        }
+    }
 
     static func access(_ status: PHAuthorizationStatus) -> LibraryAccess {
         switch status {

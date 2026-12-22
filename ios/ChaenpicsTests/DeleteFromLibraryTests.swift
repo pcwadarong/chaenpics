@@ -229,6 +229,50 @@ struct DeleteFromLibraryTests {
         #expect(target.kept == ["noVideo": .liveVideoMissing, "turnedOn": .liveVideoMissing, "serverLive": .liveVideoMissing])
     }
 
+    @Test("사진 앱에서 고친 사진과 연속 촬영 사진은 서버에 있어도 지우지 않아야 한다")
+    func keepsEditedAndBurst() async throws {
+        let library = MockPhotoLibrary((1...3).map { photo("a\($0)", $0) })
+        await library.mark("a2", as: .edited)
+        await library.mark("a3", as: .burst)
+        let model = try await importModel(library, server: FakeUploadServer(), list: ServerList(), uploading: ["a1", "a2", "a3"])
+        let form = try #require(model.deletionForm())
+        await form.check()
+        #expect(ids(form) == ["a1"])
+        #expect(form.target?.kept == ["a2": .edited, "a3": .burst])
+
+        #expect(await form.erase())
+        #expect(await library.eraseRequests == [["a1"]], "고친 a2와 연속 촬영 a3은 사진 앱에 넘어가면 안 된다")
+    }
+
+    @Test("장 수를 확인한 뒤 사진 앱에서 고치면 지우지 않고 다시 확인하게 해야 한다")
+    func editedAfterConfirmationBlocks() async throws {
+        let library = MockPhotoLibrary([photo("a1", 1), photo("a2", 2)])
+        let model = try await importModel(library, server: FakeUploadServer(), list: ServerList(), uploading: ["a1", "a2"])
+        let form = try #require(model.deletionForm())
+        await form.check()
+        #expect(ids(form) == ["a1", "a2"])
+
+        await library.mark("a2", as: .edited)
+        #expect(await form.erase() == false)
+        #expect(await library.eraseRequests.isEmpty)
+        #expect(ids(form) == ["a1"])
+        #expect(form.target?.kept == ["a2": .edited])
+    }
+
+    @Test("보내지 못한 휴지통 변경이 걸린 사진은 앱 휴지통에 있는 것으로 보고 지우지 않아야 한다")
+    func pendingTrashCountsAsTrash() {
+        let items = ["kept", "trashing"].map { id in
+            UploadItem(asset: asset(id), state: .recorded(RecordedUpload(photoId: "photo-\(id)", sha256: id, wasDuplicate: false, inTrash: false, leftOut: [])))
+        }
+        let server = LibraryDeletionTarget.Server(
+            photos: [serverPhoto(sha256: "kept", assetId: "kept"), serverPhoto(sha256: "trashing", assetId: "trashing")],
+            trashedAssetIds: []
+        ).trashing(["photo-trashing", "photo-elsewhere"])
+        let target = LibraryDeletionTarget(ids: items.map(\.id), items: items, library: items.map(\.asset), server: server)
+        #expect(target.ids == ["kept"])
+        #expect(target.kept == ["trashing": .inAppTrash])
+    }
+
     // MARK: 결과
 
     @Test("iOS 확인창에서 거절하면 사진 앱의 사진은 그대로이고, 그렇게 알려야 한다")
@@ -299,6 +343,7 @@ struct DeleteFromLibraryTests {
         try await screen.find("지울 사진, 2장")
         try await screen.find("올림 확인 전, 1장")
         try await screen.find(LibraryDeletionTarget.recentlyDeletedNote)
+        try await screen.find(LibraryDeletionTarget.iCloudNote)
         try await screen.tap("사진 앱에서 2장 지우기")
         try await screen.find("사진 앱에서 2장을 지웠어요")
         #expect(await library.eraseRequests == [["a1", "a2"]])

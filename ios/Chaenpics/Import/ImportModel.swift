@@ -108,9 +108,13 @@ final class ImportModel {
                 LibraryDeletionTools(eraser: PhotoKitEraser()) {
                     // 받아 둔 목록이 아니라 서버의 지금 목록. 받지 못하면 던져 지우지 않는다.
                     let library = try await repository.library.reload()
+                    // 휴지통에 넣었는데 답을 못 받은 변경. 서버 목록에는 아직 휴지통 밖에 있다.
+                    let trashing = try await repository.sender.unsent()
+                        .filter { $0.method == .post && $0.path == "/photos/trash" }
+                        .reduce(into: Set<Photo.ID>()) { $0.formUnion($1.photoIds) }
                     return LibraryDeletionTarget.Server(
                         photos: library.photos, trashedAssetIds: Set(library.trashed.compactMap(\.photo.sourceAssetId))
-                    )
+                    ).trashing(trashing)
                 }
             }
         )
