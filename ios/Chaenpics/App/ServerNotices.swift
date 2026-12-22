@@ -40,7 +40,7 @@ struct ServerState: Equatable, Sendable {
 final class ServerStatusModel {
     let connection: any ServerConnection
     private(set) var state = ServerState()
-    /// 늘면 떠 있는 화면이 모두 다시 읽는다(`loads(_:)`). 다시 연결했거나 새로 읽기로 했을 때 늘린다.
+    /// 늘면 떠 있는 화면이 모두 다시 읽는다(`loads(_:)`). 다시 연결했거나, 다른 읽기가 서버에 닿아 저절로 돌아왔거나, 새로 읽기로 했을 때 늘린다.
     private(set) var reloads = 0
     private(set) var isReconnecting = false
     /// 다시 연결하지 못했다. 다음에 상태가 바뀌거나 다시 누르면 지운다.
@@ -51,7 +51,12 @@ final class ServerStatusModel {
     }
 
     func refresh() async {
-        state = await connection.state()
+        let next = await connection.state()
+        // 앱으로 돌아올 때 같은 다른 읽기가 서버에 닿으면 "다시 연결" 없이 알림이 사라진다.
+        // 이때도 화면을 다시 읽게 해야 닿지 못하는 동안 비워 둔 썸네일 칸이 채워진다. 다시 연결은 스스로 늘린다.
+        let recovered = state.isShowingSaved && !next.isShowingSaved && !isReconnecting
+        state = next
+        if recovered { reloads += 1 }
     }
 
     /// 화면이 떠 있는 동안 상태가 바뀔 때마다 다시 묻는다.
