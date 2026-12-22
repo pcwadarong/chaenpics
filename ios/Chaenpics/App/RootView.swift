@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum AppTab: CaseIterable {
-    case folders, cleanup, people
+    case folders, cleanup, people, settings
 
     var label: String {
         switch self {
         case .folders: "폴더"
         case .cleanup: "정리"
         case .people: "인물"
+        case .settings: "설정"
         }
     }
 
@@ -16,6 +17,7 @@ enum AppTab: CaseIterable {
         case .folders: "folders"
         case .cleanup: "cleanup"
         case .people: "people"
+        case .settings: "settings"
         }
     }
 }
@@ -66,6 +68,7 @@ struct RootView: View {
         case .folders: FolderHomeScreen(repository: repository, editor: editor)
         case .people: PeopleScreen(repository: repository, editor: editor)
         case .cleanup: CleanupScreen(repository: repository, editor: editor)
+        case .settings: SettingsScreen(notifier: .live)
         }
     }
 }
