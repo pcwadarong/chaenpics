@@ -47,9 +47,9 @@ struct WidgetScheduleTests {
     @Test("편집에서 즐겨찾기, 폴더, 태그를 바꾸면 그곳의 사진이 나와야 한다")
     func selectionChangesPhotos() {
         let ids = [
-            WidgetSelection(kind: .favorites, onThisDayFirst: false),
-            WidgetSelection(kind: .folder, id: "folder-travel"),
-            WidgetSelection(kind: .tag, id: "tag-kong"),
+            WidgetSelection(onThisDayFirst: false),
+            WidgetSelection(source: .folder(id: "folder-travel")),
+            WidgetSelection(source: .tag(id: "tag-kong")),
         ].map { WidgetSchedule.slots(feeds: feeds(), selection: $0, from: start, timeZone: seoul, count: 1).photoIds }
         #expect(ids == [["fav-1"], ["travel-1"], ["kong-1"]])
     }
@@ -57,10 +57,10 @@ struct WidgetScheduleTests {
     @Test("\"n년 전 오늘 먼저\"를 켜면 그 사진이 먼저, 끄면 하루치 사진이 먼저 나와야 한다")
     func onThisDayFirstToggle() {
         let on = WidgetSchedule.slots(
-            feeds: feeds(), selection: WidgetSelection(kind: .favorites), from: start, timeZone: seoul, count: 3
+            feeds: feeds(), selection: WidgetSelection(), from: start, timeZone: seoul, count: 3
         )
         let off = WidgetSchedule.slots(
-            feeds: feeds(), selection: WidgetSelection(kind: .favorites, onThisDayFirst: false),
+            feeds: feeds(), selection: WidgetSelection(onThisDayFirst: false),
             from: start, timeZone: seoul, count: 3
         )
         #expect(on.photoIds == ["fav-otd", "fav-1", "fav-2"])
@@ -72,7 +72,7 @@ struct WidgetScheduleTests {
     func staleFeedIgnoresOnThisDay() {
         // 서울 기준 12-23 00:10. 목록은 12-22에 만들었다.
         let slots = WidgetSchedule.slots(
-            feeds: feeds(), selection: WidgetSelection(kind: .favorites),
+            feeds: feeds(), selection: WidgetSelection(),
             from: at("2026-12-22T15:10:00Z"), timeZone: seoul, count: 3
         )
         #expect(!slots.photoIds.prefix(1).contains("fav-otd"))
@@ -83,7 +83,7 @@ struct WidgetScheduleTests {
     func dayFollowsTimeZone(timeZone: TimeZone, fresh: Bool) {
         // UTC로는 12-22 16:00, 서울로는 12-23 01:00.
         let slots = WidgetSchedule.slots(
-            feeds: feeds(), selection: WidgetSelection(kind: .favorites),
+            feeds: feeds(), selection: WidgetSelection(),
             from: at("2026-12-22T16:00:00Z"), timeZone: timeZone, count: 3
         )
         #expect(slots.contains { if case .photo(let s) = $0.slot { s.yearsAgo == 1 } else { false } } == fresh)
@@ -91,7 +91,7 @@ struct WidgetScheduleTests {
 
     @Test("1시간마다 다음 사진으로 넘어가고, 다시 그려도 같은 시각에는 같은 사진이어야 한다")
     func hourlyAndStable() {
-        let selection = WidgetSelection(kind: .favorites, onThisDayFirst: false)
+        let selection = WidgetSelection(onThisDayFirst: false)
         let slots = WidgetSchedule.slots(feeds: feeds(), selection: selection, from: start, timeZone: seoul, count: 4)
         #expect(slots.map(\.date) == [
             start, at("2026-12-22T01:00:00Z"), at("2026-12-22T02:00:00Z"), at("2026-12-22T03:00:00Z"),
@@ -107,13 +107,13 @@ struct WidgetScheduleTests {
     @Test("썸네일이 없는 사진은 건너뛰어야 한다")
     func skipsMissingThumbnails() {
         let slots = WidgetSchedule.slots(
-            feeds: feeds(), selection: WidgetSelection(kind: .favorites), from: start, timeZone: seoul, count: 2,
+            feeds: feeds(), selection: WidgetSelection(), from: start, timeZone: seoul, count: 2,
             hasThumbnail: { $0.photoId != "fav-otd" }
         )
         #expect(slots.photoIds == ["fav-1", "fav-2"])
     }
 
-    @Test("목록이 없거나, 고르지 않았거나, 고른 곳에 사진이 없으면 빈 상태를 보여야 한다")
+    @Test("목록이 없거나 고른 곳에 사진이 없으면 빈 상태를 보여야 한다")
     func emptyStates() {
         func empty(_ feeds: WidgetFeeds?, _ selection: WidgetSelection) -> WidgetEmpty? {
             guard case .empty(let empty) = WidgetSchedule.slots(
@@ -121,18 +121,17 @@ struct WidgetScheduleTests {
             ).first?.slot else { return nil }
             return empty
         }
-        #expect(empty(nil, WidgetSelection(kind: .favorites)) == .notReady)
-        #expect(empty(feeds(), WidgetSelection(kind: .folder)) == .unchosen(.folder))
-        #expect(empty(feeds(), WidgetSelection(kind: .folder, id: "folder-empty")) == .noPhotos)
+        #expect(empty(nil, WidgetSelection()) == .notReady)
+        #expect(empty(feeds(), WidgetSelection(source: .folder(id: "folder-empty"))) == .noPhotos)
         // 고른 뒤에 숨긴 인물의 태그는 목록에서 빠진다.
-        #expect(empty(feeds(), WidgetSelection(kind: .tag, id: "tag-hidden")) == .noPhotos)
+        #expect(empty(feeds(), WidgetSelection(source: .tag(id: "tag-hidden"))) == .noPhotos)
         #expect(WidgetEmpty.noPhotos.message == "보여줄 사진이 없어요")
     }
 
     @Test("위젯 글은 시안처럼 고른 곳과 날짜를 적어야 한다")
     func copy() throws {
         let travel = try #require(WidgetSchedule.slots(
-            feeds: feeds(), selection: WidgetSelection(kind: .folder, id: "folder-travel"),
+            feeds: feeds(), selection: WidgetSelection(source: .folder(id: "folder-travel")),
             from: start, timeZone: seoul, count: 1
         ).firstShown)
         #expect(travel.sourceLine == "여행 폴더에서")
@@ -141,10 +140,18 @@ struct WidgetScheduleTests {
         #expect(travel.url?.absoluteString == "chaenpics://photo?id=travel-1")
 
         let favorite = try #require(WidgetSchedule.slots(
-            feeds: feeds(), selection: WidgetSelection(kind: .favorites), from: start, timeZone: seoul, count: 1
+            feeds: feeds(), selection: WidgetSelection(), from: start, timeZone: seoul, count: 1
         ).firstShown)
         #expect(favorite.sourceChip == "★ 즐겨찾기")
         #expect(favorite.sourceLine == "1년 전 오늘 · 즐겨찾기에서")
+    }
+
+    @Test("편집에 저장한 글에서 고른 곳을 되살려야 한다", arguments: [
+        WidgetSource.favorites, .folder(id: "folder-travel"), .tag(id: "tag-kong"),
+    ])
+    func sourceKeyRoundTrip(source: WidgetSource) {
+        #expect(WidgetSource(key: source.key) == source)
+        #expect(WidgetSource(key: "album:1") == nil)
     }
 
     @Test("n년 전 오늘은 달과 날이 같고 해가 앞선 날만이어야 한다")

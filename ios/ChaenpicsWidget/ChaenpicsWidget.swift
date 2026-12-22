@@ -72,6 +72,7 @@ struct PhotoWidgetView: View {
 
     var body: some View {
         content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 // 모서리는 시스템이 둥글게 자른다. 외곽선도 그 모양을 따라야 모서리에서 끊기지 않는다.
                 ContainerRelativeShape().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline)
@@ -188,7 +189,8 @@ private struct ThumbnailImage: View {
                 Theme.Colors.line
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 최소를 0으로 두지 않으면 510px 썸네일의 원래 크기가 이겨서 아래 띠를 위젯 밖으로 밀어낸다.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .clipped()
     }
 }

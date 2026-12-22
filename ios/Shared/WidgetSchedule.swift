@@ -1,22 +1,24 @@
 import Foundation
 
-/// "위젯 편집"에서 고른 값. 위젯의 설정 화면이 이 값으로 바뀐다.
-struct WidgetSelection: Hashable, Sendable {
-    enum Kind: Hashable, Sendable { case favorites, folder, tag }
-
-    let kind: Kind
-    /// 폴더나 태그의 id. 즐겨찾기면 쓰지 않는다.
-    var id: String?
-    var onThisDayFirst = true
-
-    /// 폴더나 태그를 아직 고르지 않았으면 nil이다.
-    var source: WidgetSource? {
-        switch kind {
-        case .favorites: .favorites
-        case .folder: id.map { .folder(id: $0) }
-        case .tag: id.map { .tag(id: $0) }
+extension WidgetSource {
+    /// `key`를 되돌린다. 모르는 글이면 nil이다.
+    init?(key: String) {
+        if key == "favorites" {
+            self = .favorites
+        } else if key.hasPrefix("folder:") {
+            self = .folder(id: String(key.dropFirst("folder:".count)))
+        } else if key.hasPrefix("tag:") {
+            self = .tag(id: String(key.dropFirst("tag:".count)))
+        } else {
+            return nil
         }
     }
+}
+
+/// "위젯 편집"에서 고른 값.
+struct WidgetSelection: Hashable, Sendable {
+    var source = WidgetSource.favorites
+    var onThisDayFirst = true
 }
 
 /// 위젯 한 칸에 그릴 것.
@@ -28,16 +30,12 @@ enum WidgetSlot: Hashable, Sendable {
 enum WidgetEmpty: Hashable, Sendable {
     /// 앱이 아직 목록을 쓴 적이 없다.
     case notReady
-    /// 폴더나 태그를 고르지 않았다.
-    case unchosen(WidgetSelection.Kind)
     /// 고른 곳에 사진이 없거나, 고른 태그의 인물을 숨겨 목록이 없다.
     case noPhotos
 
     var message: String {
         switch self {
         case .notReady: "앱을 한 번 열어 주세요"
-        case .unchosen(.tag): "길게 눌러 태그를 골라 주세요"
-        case .unchosen: "길게 눌러 폴더를 골라 주세요"
         case .noPhotos: "보여줄 사진이 없어요"
         }
     }
@@ -98,8 +96,8 @@ enum WidgetSchedule {
         hasThumbnail: (WidgetPhoto) -> Bool = { _ in true }
     ) -> [(date: Date, slot: WidgetSlot)] {
         guard let feeds else { return [(start, .empty(.notReady))] }
-        guard let source = selection.source else { return [(start, .empty(.unchosen(selection.kind)))] }
-        // 숨긴 인물의 태그는 목록이 없다.
+        let source = selection.source
+        // 숨긴 인물의 태그와 지운 폴더는 목록이 없다.
         guard let feed = feeds.feed(for: source) else { return [(start, .empty(.noPhotos))] }
 
         let anchor = hourStart(feeds.generatedAt)
