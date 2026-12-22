@@ -7,11 +7,24 @@ private let today = "2026-12-22"
 private let stackIds: Set<Photo.ID> = ["photo-45", "photo-46", "photo-47", "photo-48", "photo-49"]
 
 private extension MockLibrary {
-    func builder(similarGroups: [SimilarGroup]? = nil) -> WidgetFeedBuilder {
+    func builder(similarGroups: [SimilarGroup]? = nil, hiddenTagIds: Set<Chaenpics.Tag.ID> = []) -> WidgetFeedBuilder {
         WidgetFeedBuilder(
             folders: folders, photos: photos, tags: tags, photoTags: photoTags, memos: memos,
-            similarGroups: similarGroups ?? self.similarGroups, similarMembers: similarMembers
+            similarGroups: similarGroups ?? self.similarGroups, similarMembers: similarMembers, hiddenTagIds: hiddenTagIds
         )
+    }
+
+    /// `id`와 같이 찍은 RAW를 같은 묶음 번호로 더한다. RAW를 앞에 둬서 표지를 순서가 아니라 형식으로 고르는지 본다.
+    @discardableResult
+    mutating func addRaw(to id: Photo.ID) throws -> Photo.ID {
+        let index = try #require(photos.firstIndex { $0.id == id })
+        photos[index].bundleId = "bundle-\(id)"
+        let sha256 = String(repeating: "cd", count: 32)
+        let raw = try photos[index].changing(id: "\(id)-raw", [
+            "mime": "image/x-adobe-dng", "fileName": "IMG_0001.DNG", "sha256": sha256, "r2Key": "originals/\(sha256).dng",
+        ])
+        photos.insert(raw, at: index)
+        return raw.id
     }
 
     /// `takenAt`의 시각에 찍은 사진으로 바꾼다. 시차는 분 단위다.
@@ -103,6 +116,34 @@ struct WidgetFeedBuilderTests {
         #expect(favorites.picks.map(\.id).contains("photo-40"))
     }
 
+    @Test("RAW+JPEG 묶음은 그리드처럼 RAW가 아닌 표지 한 장만 들어가야 한다")
+    func foldsRawBundle() throws {
+        var library = library
+        let raw = try library.addRaw(to: "photo-30")
+        let favorites = try library.builder().drafts(today: today).draft(.favorites)
+        #expect(favorites.allIds.contains("photo-30"))
+        #expect(!favorites.allIds.contains(raw))
+        #expect(favorites.allIds.count == 7)
+    }
+
+    @Test("묶음의 표지가 휴지통에 가면 남은 RAW 한 장이 들어가야 한다")
+    func keepsLoneRaw() throws {
+        var library = library
+        let raw = try library.addRaw(to: "photo-30")
+        let index = try #require(library.photos.firstIndex { $0.id == "photo-30" })
+        library.photos[index].deletedAt = try Date("2026-12-01T00:00:00Z", strategy: .iso8601)
+        let favorites = try library.builder().drafts(today: today).draft(.favorites)
+        #expect(favorites.allIds.contains(raw))
+        #expect(!favorites.allIds.contains("photo-30"))
+    }
+
+    @Test("인물 탭에서 숨긴 사람은 목록을 만들지 않아야 한다")
+    func leavesOutHiddenPerson() {
+        let sources = library.builder(hiddenTagIds: ["tag-mom"]).drafts(today: today).map(\.source)
+        #expect(!sources.contains(.tag(id: "tag-mom")))
+        #expect(sources.contains(.tag(id: "tag-jimin")))
+    }
+
     @Test("같은 날에는 같은 순서여야 하고, 하루치 24장을 넘지 않아야 한다")
     func picksAreStableForADay() throws {
         let builder = library.builder()
@@ -182,6 +223,35 @@ struct WidgetSupplierTests {
         _ = try await repository.trashPhotos(["photo-30"], confirmedCount: nil, changeId: PhotoChange.newId())
         let after = try await supplier.refresh(now: now, timeZone: seoul)
         #expect(after.feeds.allSatisfy { feed in !(feed.onThisDay + feed.picks).contains { $0.photoId == "photo-30" } })
+    }
+
+    @Test("RAW+JPEG 묶음은 RAW의 썸네일을 받지 않아야 한다")
+    func skipsBundledRawThumbnail() async throws {
+        var library = try MockLibrary.load()
+        let raw = try library.addRaw(to: "photo-30")
+        let feeds = try await supplier(MockPhotoRepository(library: library)).refresh(now: now, timeZone: seoul)
+        #expect(!feeds.feeds.contains { ($0.onThisDay + $0.picks).contains { $0.photoId == raw } })
+        #expect(try !thumbnailNames().contains(WidgetSupplier.thumbnailName(of: raw)))
+    }
+
+    @Test("인물 탭에서 숨긴 사람의 목록은 쓰지 않아야 한다")
+    func leavesOutHiddenPersonFeed() async throws {
+        let repository = try MockPhotoRepository(library: .load())
+        try await repository.setHidden(true, kind: .hiddenPerson, targetIds: ["tag-mom"])
+        let feeds = try await supplier(repository).refresh(now: now, timeZone: seoul)
+        #expect(feeds.feed(for: .tag(id: "tag-mom")) == nil)
+        #expect(feeds.feed(for: .tag(id: "tag-jimin")) != nil)
+    }
+
+    @Test("새 썸네일을 받지 않을 때는 이미 쓴 썸네일의 사진만 목록에 남아야 한다")
+    func reusesThumbnailsWithoutFetching() async throws {
+        var offline = try supplier()
+        offline.fetchesNewThumbnails = false
+        let empty = try await offline.refresh(now: now, timeZone: seoul)
+        #expect(empty.feeds.allSatisfy { $0.onThisDay.isEmpty && $0.picks.isEmpty })
+
+        let full = try await supplier().refresh(now: now, timeZone: seoul)
+        #expect(try await offline.refresh(now: now, timeZone: seoul) == full)
     }
 
     @Test("썸네일을 받지 못한 사진만 빠지고 나머지는 써야 한다")

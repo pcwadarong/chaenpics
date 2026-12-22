@@ -22,6 +22,8 @@ struct WidgetFeedBuilder: Sendable {
     let memos: [Memo]
     let similarGroups: [SimilarGroup]
     let similarMembers: [SimilarMember]
+    /// 인물 탭에서 숨긴 사람과 반려동물. 보고 싶지 않다는 뜻이라 위젯에도 목록을 만들지 않는다.
+    var hiddenTagIds: Set<Tag.ID> = []
 
     /// 즐겨찾기, 폴더, 태그 순이다. 사진이 없는 폴더와 태그도 넣어서 위젯이 "사진 없음"과 "목록을 아직 못 받음"을 가린다.
     /// `today`는 기기 시간대 기준의 "2026-12-22"다. 같은 날에는 같은 순서가 나온다.
@@ -33,12 +35,12 @@ struct WidgetFeedBuilder: Sendable {
             [(.favorites, "즐겨찾기", live.filter(\.favorite))]
                 + folders.sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
                 .map { (.folder(id: $0.id), $0.name, tree.allPhotos(in: $0)) }
-                + tags.inChipOrder.map { tag in
+                + tags.inChipOrder.filter { !hiddenTagIds.contains($0.id) }.map { tag in
                     let ids = photoIdsByTag[tag.id] ?? []
                     return (.tag(id: tag.id), tag.name, live.filter { ids.contains($0.id) })
                 }
         return sources.map { source, title, candidates in
-            draft(source: source, title: title, candidates: collapsingStacks(candidates), today: today)
+            draft(source: source, title: title, candidates: oneCellEach(candidates), today: today)
         }
     }
 
@@ -61,9 +63,19 @@ struct WidgetFeedBuilder: Sendable {
         return Draft(source: source, title: title, onThisDay: Array(onThisDay), picks: Array(picks))
     }
 
-    /// 앱 그리드(`FolderDetail.grid`)처럼 접은 묶음은 한 장으로 센다. 고른 곳에 묶음의 사진이 둘 이상 있을 때만 접고,
-    /// 대표 사진이 없으면 가장 최근에 찍은 사진을 남긴다. 라이브 포토는 원래 사진 한 장이다.
-    private func collapsingStacks(_ candidates: [Photo]) -> [Photo] {
+    /// 앱 그리드(`FolderDetail.grid`, `PhotoGridCell.bundling`)처럼 한 칸에 한 장만 남긴다.
+    /// 라이브 포토는 원래 사진 한 장이다.
+    private func oneCellEach(_ candidates: [Photo]) -> [Photo] {
+        let (photos, stackCovers) = collapsingStacks(candidates)
+        // 그리드처럼 접은 묶음의 칸은 RAW+JPEG로 다시 묶지 않는다. 표지는 RAW가 아닌 사진이다.
+        let bundled = photos.filter { !stackCovers.contains($0.id) }.bundleGroups.map { $0[0] }
+        let kept = stackCovers.union(bundled.map(\.id))
+        return photos.filter { kept.contains($0.id) }
+    }
+
+    /// 고른 곳에 비슷한 사진 묶음의 사진이 둘 이상 있으면 대표 사진 한 장만 남기고, 대표 사진이 없으면 가장 최근에 찍은
+    /// 사진을 남긴다. 접은 칸의 사진 id도 함께 돌려준다.
+    private func collapsingStacks(_ candidates: [Photo]) -> (photos: [Photo], stackCovers: Set<Photo.ID>) {
         let coverByStack = Dictionary(
             uniqueKeysWithValues: similarGroups.filter(\.stacked).map { ($0.id, $0.coverPhotoId) }
         )
@@ -78,13 +90,15 @@ struct WidgetFeedBuilder: Sendable {
         let membersByStack = Dictionary(grouping: newestFirst.filter { stackByPhoto[$0.id] != nil }) {
             stackByPhoto[$0.id]!
         }
+        .filter { $0.value.count > 1 }
         let keptByStack = membersByStack.mapValues { members in
             members.first { $0.id == coverByStack[stackByPhoto[$0.id]!] } ?? members[0]
         }
-        return newestFirst.filter { photo in
+        let photos = newestFirst.filter { photo in
             guard let stackId = stackByPhoto[photo.id], let kept = keptByStack[stackId] else { return true }
             return kept.id == photo.id
         }
+        return (photos, Set(keptByStack.values.map(\.id)))
     }
 
     /// 사진 메모의 첫 줄. 여러 개면 최근에 고친 것이다.

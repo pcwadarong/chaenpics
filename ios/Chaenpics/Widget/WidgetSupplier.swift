@@ -13,6 +13,8 @@ struct WidgetSupplier: Sendable {
     let store: WidgetStore
     /// 썸네일 폴더 전체의 상한. 목록이 가리키는 썸네일이 넘치면 뒤쪽 사진을 목록에서 뺀다.
     var byteLimit = Self.defaultByteLimit
+    /// 아직 없는 썸네일을 저장소에서 받을지. 업로드처럼 와이파이에서만 받게 할 때 끈다. 꺼도 이미 쓴 썸네일은 쓴다.
+    var fetchesNewThumbnails = true
 
     /// 목록을 새로 쓰고 쓴 값을 돌려준다. 사진 목록을 읽지 못하면 아무것도 쓰지 않아 위젯은 전에 쓴 목록을 그대로 쓴다.
     /// 썸네일 한 장을 받지 못하면 그 사진만 뺀다.
@@ -25,7 +27,8 @@ struct WidgetSupplier: Sendable {
             photoTags: try await repository.photoTags(),
             memos: try await repository.memos(),
             similarGroups: try await repository.similarGroups(),
-            similarMembers: try await repository.similarMembers()
+            similarMembers: try await repository.similarMembers(),
+            hiddenTagIds: Set(try await repository.dismissedSuggestions().filter { $0.kind == .hiddenPerson }.map(\.targetId))
         )
         let today = now.addingTimeInterval(TimeInterval(timeZone.secondsFromGMT(for: now))).gmtDay
         let drafts = builder.drafts(today: today)
@@ -88,6 +91,7 @@ struct WidgetSupplier: Sendable {
             usedBytes += size
             return name
         }
+        guard fetchesNewThumbnails else { return nil }
         // 1600px 썸네일을 줄인다. 512px는 3:2 사진의 짧은 변이 341px이라 정사각형으로 자르면 흐려진다.
         guard let image = try? await repository.thumbnail(for: photo.id, size: .large),
               let data = Self.squareJPEG(image),
