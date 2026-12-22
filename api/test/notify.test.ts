@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { countBlogWaiting, notify, type Notification, type PushSender } from "../src/jobs/notify.ts";
+import { runSteps } from "../src/jobs/runSteps.ts";
 import { useServer } from "./server.ts";
 
 const server = useServer();
@@ -129,5 +130,41 @@ describe("알림 보내기", () => {
 
     const sender = fakeSender();
     expect(await run(due + SECOND, sender)).toMatchObject({ sent: ["blog_waiting"] });
+  });
+});
+
+describe("예약 작업 묶어 돌리기", () => {
+  it("앞의 작업이 실패해도, 뒤의 작업은 돌고 그 실패를 던져야 한다", async () => {
+    const ran: string[] = [];
+    const error = new Error("purge broke");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(
+      runSteps([
+        ["a", async () => { ran.push("a"); throw error; }],
+        ["b", async () => { ran.push("b"); }],
+      ]),
+    ).rejects.toBe(error);
+    expect(ran).toEqual(["a", "b"]);
+  });
+
+  it("둘 다 실패하면, 두 에러를 모두 담아 던지고 둘 다 로그에 남겨야 한다", async () => {
+    const logged: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((line: string) => void logged.push(line));
+    const first = new Error("purge broke");
+    const second = new Error("notify broke");
+
+    const thrown = await runSteps([
+      ["휴지통 비우기", async () => { throw first; }],
+      ["알림", async () => { throw second; }],
+    ]).catch((error: unknown) => error);
+
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors).toEqual([first, second]);
+    expect(logged).toEqual(["휴지통 비우기 실패: purge broke", "알림 실패: notify broke"]);
+  });
+
+  it("모두 성공하면, 던지지 않아야 한다", async () => {
+    await expect(runSteps([["a", async () => {}]])).resolves.toBeUndefined();
   });
 });

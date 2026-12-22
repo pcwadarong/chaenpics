@@ -740,7 +740,7 @@ async scheduled(_: ScheduledController, env: Env) {
 
 ### 알림
 
-`src/jobs/notify.ts`의 `notify(db, { now, sender })`가 보낼 알림을 판정하고, 같은 알림을 일주일에 한 번만 보낸다. `scheduled`가 휴지통 비우기 다음에 부른다. 둘 중 하나가 실패해도 다른 하나는 돌고, 실패는 끝에 다시 던진다.
+`src/jobs/notify.ts`의 `notify(db, { now, sender })`가 보낼 알림을 판정하고, 같은 알림을 일주일에 한 번만 보낸다. `scheduled`가 휴지통 비우기 다음에 부른다. 둘 중 하나가 실패해도 다른 하나는 돈다(`src/jobs/runSteps.ts`). 실패마다 이름과 메시지를 로그에 남기고, 끝에 하나면 그 에러를, 둘 다면 둘을 담은 `AggregateError`를 던져 실패한 실행으로 남긴다.
 
 | 알림 | 보내는 때 |
 | --- | --- |
