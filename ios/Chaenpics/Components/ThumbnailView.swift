@@ -21,7 +21,7 @@ struct ThumbnailView: View {
                 }
             }
             .clipped()
-            // 서버가 꺼져 못 받은 칸은 다시 연결하면 다시 받는다. 화면을 나갔다 오지 않으면 회색으로 남는다.
+            // 서버가 꺼져 못 받은 칸은 다시 연결하거나 서버가 저절로 돌아오면(`serverReloads`) 다시 받는다.
             .task(id: Read(photoId: photoId, reloads: reloads)) {
                 // 받은 파일은 바뀌지 않아 다시 받지 않는다.
                 if shown?.photoId == photoId { return }

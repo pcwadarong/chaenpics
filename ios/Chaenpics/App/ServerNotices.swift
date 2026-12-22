@@ -40,7 +40,7 @@ struct ServerState: Equatable, Sendable {
 final class ServerStatusModel {
     let connection: any ServerConnection
     private(set) var state = ServerState()
-    /// 늘면 떠 있는 화면이 모두 다시 읽는다(`loads(_:)`). 다시 연결했거나 새로 읽기로 했을 때 늘린다.
+    /// 늘면 떠 있는 화면이 모두 다시 읽는다(`loads(_:)`). 다시 연결했거나, 다른 읽기가 서버에 닿아 저절로 돌아왔거나, 새로 읽기로 했을 때 늘린다.
     private(set) var reloads = 0
     private(set) var isReconnecting = false
     /// 다시 연결하지 못했다. 다음에 상태가 바뀌거나 다시 누르면 지운다.
