@@ -29,6 +29,9 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     /// 라이브 포토의 짧은 영상이 있는 R2 키. `live/{영상의 sha256}.mov`라 영상의 해시도 여기서 읽는다.
     /// 라이브 포토가 아니거나 영상 없이 기록한 사진이면 nil이다.
     var liveVideoKey: String?
+    /// 함께 찍은 파일(RAW와 JPEG)의 묶음 번호. 같은 번호의 사진은 한 칸으로 묶어 보인다. 혼자인 사진은 nil이다.
+    /// 묶음은 보이는 방식일 뿐이라 휴지통과 되살리기는 한 장씩이다(api/README "묶음").
+    var bundleId: String? = nil
     var favorite: Bool
     let filmStock: String?
     /// "07"처럼 앞의 0까지 보여주는 이름이라 숫자가 아니다.

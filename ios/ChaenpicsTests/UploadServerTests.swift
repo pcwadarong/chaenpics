@@ -147,6 +147,24 @@ struct UploadServerTests {
         #expect(video["md5"] as? String == "01")
     }
 
+    @Test("묶음이면 bundle_id를 보내고, 답의 bundle_id를 읽어야 한다. 혼자인 사진은 키를 보내지 않는다")
+    func recordSendsBundle() async throws {
+        UploadStub.respond = { _ in (201, Data(#"{"id":"photo-9","sha256":"ab","deleted_at":null,"bundle_id":"older"}"#.utf8)) }
+        var photo = NewPhoto(
+            sha256: "ab", md5: "cd", fileName: "DSC_1.DNG", mime: "image/x-adobe-dng", bytes: 10, width: 6000, height: 4000,
+            durationMs: nil, kind: .photo, takenAtOriginal: Date(timeIntervalSince1970: 1_797_563_400), tzOffset: 540,
+            lat: nil, lng: nil, sourceAssetId: "asset-1"
+        )
+        photo.bundleId = "bundle-1"
+
+        let recorded = try await server.record(photo, in: "folder-inbox")
+
+        #expect(recorded.bundleId == "older", "이미 기록된 사진이면 서버가 준 번호를 그대로 믿는다")
+        let body = try #require(UploadStub.bodies.first)
+        let sent = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(sent["bundle_id"] as? String == "bundle-1")
+    }
+
     @Test("실패를 큐의 이유로 옮기고, 원본이 다르다는 답은 다시 꺼낼 실패로 봐야 한다")
     func failureMapping() {
         #expect(UploadQueue.failure(APIError.unreachable(.timedOut)) == .unreachable)

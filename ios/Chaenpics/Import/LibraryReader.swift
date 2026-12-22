@@ -57,8 +57,10 @@ struct ReadAsset: Sendable {
     let asset: LibraryAsset
     /// 이 사진의 파일만 든 폴더.
     let folder: URL
-    /// 원본이 맨 앞이다.
+    /// 서버의 원본이 될 파일이 맨 앞이다. RAW와 함께 찍은 사진이면 JPEG 쪽이고, RAW는 여기 없다.
     let files: [ReadFile]
+    /// RAW와 함께 찍은 사진의 RAW. 서버에 사진 한 장으로 따로 올리고 JPEG와 같은 묶음 번호로 묶는다.
+    var raw: ReadFile? = nil
 
     var original: ReadFile { files[0] }
 }
@@ -85,24 +87,32 @@ struct LibraryReader: Sendable {
         guard let original = originals.first else { throw LibraryReadError.missingOriginal(asset.id) }
         // 하나를 짝으로 돌리면 어느 쪽 해시가 사진의 해시인지가 사진 앱이 주는 순서에 달린다.
         guard originals.count == 1 else { throw LibraryReadError.multipleOriginals(asset.id) }
-        let others = resources.filter { $0.role != .original }
+        // RAW와 함께 찍었으면 사진 앱이 RAW를 원본으로 두었어도 JPEG를 먼저 읽는다. 묶음의 표지이고, 중복도 JPEG로 가른다.
+        let pair = LibraryResource.rawPair(in: resources)
+        let main = pair?.picture ?? original
+        let others = resources.filter { $0 != main && $0 != pair?.raw }
 
         let folder = directory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         do {
             // 중복이면 나머지 파일(라이브 포토의 영상 등)은 꺼내지 않는다.
-            let first = try await write(original, index: 0, of: asset.id, in: folder)
+            let first = try await write(main, index: 0, of: asset.id, in: folder)
             if known.contains(hash: first.sha256) {
                 try FileManager.default.removeItem(at: folder)
-                return .duplicate(DuplicateOriginal(sha256: first.sha256, unreadCompanions: others))
+                return .duplicate(DuplicateOriginal(sha256: first.sha256, unreadCompanions: others + (pair.map { [$0.raw] } ?? [])))
             }
             var files = [first]
             for (offset, resource) in others.enumerated() {
                 try Task.checkCancellation()
                 files.append(try await write(resource, index: offset + 1, of: asset.id, in: folder))
             }
+            var raw: ReadFile?
+            if let pair {
+                try Task.checkCancellation()
+                raw = try await write(pair.raw, index: files.count, of: asset.id, in: folder)
+            }
             known.insert(assetId: asset.id, hash: first.sha256)
-            return .read(ReadAsset(asset: asset, folder: folder, files: files))
+            return .read(ReadAsset(asset: asset, folder: folder, files: files, raw: raw))
         } catch {
             // 반쯤 꺼낸 파일을 남기면 다음에 올릴 때 섞일 수 있다.
             try? FileManager.default.removeItem(at: folder)

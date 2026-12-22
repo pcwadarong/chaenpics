@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// 아이폰 사진 앱. 읽기만 한다. 지우거나 고치는 길은 이 프로토콜에 두지 않는다.
 protocol PhotoLibrarySource: Sendable {
@@ -64,7 +65,7 @@ struct LibraryResource: Hashable, Sendable {
     enum Role: String, Hashable, Sendable, Codable {
         /// 사진이면 HEIC·JPEG·DNG, 동영상이면 MOV·MP4. 서버의 `sha256`은 이 파일의 해시다.
         case original
-        /// RAW와 JPEG를 같이 찍었을 때 나머지 하나.
+        /// RAW와 JPEG를 같이 찍었을 때 나머지 하나(`LibraryResource.rawPair`).
         case alternate
         /// 라이브 포토의 짧은 영상.
         case pairedVideo
@@ -75,6 +76,22 @@ struct LibraryResource: Hashable, Sendable {
     let fileName: String
     /// "public.heic", "com.apple.quicktime-movie"
     let uti: String
+}
+
+extension LibraryResource {
+    var isRaw: Bool { UTType(uti)?.conforms(to: .rawImage) == true }
+
+    /// RAW와 함께 찍은 사진의 두 파일. 원본과 짝(`alternate`) 중 하나가 RAW, 하나가 RAW가 아닌 사진일 때만이다.
+    /// 사진 앱은 어느 쪽을 원본으로 둘지 사진마다 다르다(맥 사진 앱의 "RAW를 원본으로 사용"). 보이는 사진은 늘 JPEG 쪽이다.
+    /// RAW 하나뿐인 사진(ProRAW)은 짝이 아니라 그 RAW가 원본이다.
+    static func rawPair(in resources: [LibraryResource]) -> (picture: LibraryResource, raw: LibraryResource)? {
+        let stills = resources.filter { $0.role == .original || $0.role == .alternate }
+        guard stills.count == 2, stills.contains(where: { $0.role == .original }) else { return nil }
+        let raws = stills.filter(\.isRaw)
+        let pictures = stills.filter { !$0.isRaw && UTType($0.uti)?.conforms(to: .image) == true }
+        guard raws.count == 1, pictures.count == 1 else { return nil }
+        return (pictures[0], raws[0])
+    }
 }
 
 enum LibraryReadError: Error, Equatable {

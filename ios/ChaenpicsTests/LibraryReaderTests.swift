@@ -99,9 +99,27 @@ struct LibraryReaderTests {
         ])])
         let result = try read(try #require(try await readAll(["raw"], from: library).first))
 
-        #expect(result.files.map(\.role) == [.original, .alternate])
+        #expect(result.files.map(\.role) == [.original])
         #expect(try Data(contentsOf: result.files[0].url) == jpeg)
-        #expect(try Data(contentsOf: result.files[1].url) == raw)
+        let rawFile = try #require(result.raw)
+        #expect(try Data(contentsOf: rawFile.url) == raw)
+        #expect(rawFile.url != result.files[0].url)
+    }
+
+    @Test("사진 앱이 RAW를 원본으로 두어도 JPEG를 먼저 읽고, 중복도 JPEG 해시로 가려야 한다")
+    func rawAsOriginalReadsJPEGFirst() async throws {
+        let jpeg = bytes(4), raw = bytes(5, count: 500)
+        let item = MockPhotoLibrary.Item(asset: asset("raw", .photo), files: [
+            (LibraryResource(role: .original, fileName: "IMG_2.DNG", uti: "com.adobe.raw-image"), raw),
+            (LibraryResource(role: .alternate, fileName: "IMG_2.JPG", uti: "public.jpeg"), jpeg),
+        ])
+        let result = try read(try #require(try await readAll(["raw"], from: MockPhotoLibrary([item])).first))
+        #expect(result.original.sha256 == jpeg.sha256)
+        #expect(result.raw?.sha256 == raw.sha256)
+
+        let duplicates = try await readAll(["raw"], from: MockPhotoLibrary([item]), known: KnownOriginals(hashes: [jpeg.sha256]))
+        guard case let .duplicate(duplicate) = duplicates[0] else { Issue.record("건너뛰지 않음"); return }
+        #expect(duplicate.unreadCompanions.map(\.fileName) == ["IMG_2.DNG"], "꺼내지 않은 RAW는 서버에 있는지 모른다")
     }
 
     // MARK: 중복 건너뛰기

@@ -14,21 +14,26 @@ struct UploadItem: Identifiable, Hashable, Sendable, Codable {
     var state: State
     /// 서버가 R2의 파일과 다르다고 답한 횟수(`fileChanged`). 다시 꺼내도 계속 다르면 그만 시도한다.
     var mismatches = 0
+    /// RAW와 함께 찍은 사진의 묶음 번호. 처음 꺼낼 때 한 번 만들고, 다시 꺼내도 바꾸지 않는다.
+    /// 서버는 이미 기록한 사진의 번호를 바꾸지 않아서, JPEG만 기록된 뒤 새 번호로 RAW를 보내면 둘이 묶이지 않는다.
+    var bundleId: String?
 
-    init(asset: LibraryAsset, state: State, mismatches: Int = 0) {
+    init(asset: LibraryAsset, state: State, mismatches: Int = 0, bundleId: String? = nil) {
         self.asset = asset
         self.state = state
         self.mismatches = mismatches
+        self.bundleId = bundleId
     }
 
-    private enum CodingKeys: String, CodingKey { case asset, state, mismatches }
+    private enum CodingKeys: String, CodingKey { case asset, state, mismatches, bundleId }
 
-    /// 저장 파일 1판에는 `mismatches`가 없다.
+    /// 저장 파일 1판에는 `mismatches`가, 2판에는 `bundleId`가 없다.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         asset = try container.decode(LibraryAsset.self, forKey: .asset)
         state = try container.decode(State.self, forKey: .state)
         mismatches = try container.decodeIfPresent(Int.self, forKey: .mismatches) ?? 0
+        bundleId = try container.decodeIfPresent(String.self, forKey: .bundleId)
     }
 
     enum State: Hashable, Sendable, Codable {
@@ -57,7 +62,7 @@ struct UploadItem: Identifiable, Hashable, Sendable, Codable {
     /// 큐가 그만 시도했지만 서버 쪽이 바뀌면 올라갈 수 있다. 사용자가 다시 시도할 수 있다.
     var canRetryStopped: Bool {
         switch state {
-        case .notUploadable(.keepsMismatching), .notUploadable(.recordedWithoutLiveVideo): true
+        case .notUploadable(.keepsMismatching), .notUploadable(.recordedWithoutLiveVideo), .notUploadable(.recordedOutsideBundle): true
         default: false
         }
     }
@@ -73,10 +78,20 @@ struct PreparedUpload: Hashable, Sendable, Codable {
     let thumbSmall: String
     let thumbLarge: String
     let photo: NewPhoto
-    /// 꺼냈지만 올리지 않는 파일(RAW와 함께 찍은 JPEG). 서버에 그 파일의 자리가 없다.
+    /// 꺼냈지만 올리지 않는 파일. 서버에 그 파일의 자리가 없다. RAW 짝을 알아보지 못한 사진의 짝 파일 등.
     let leftOut: [LibraryResource.Role]
     /// 라이브 포토의 짧은 영상 파일 이름. 원본, 썸네일 둘과 함께 네 번째로 올린다.
     var liveVideo: String? = nil
+    /// RAW와 함께 찍은 사진의 RAW. JPEG(`photo`)를 기록한 뒤 사진 한 장으로 따로 올린다.
+    var raw: PreparedRaw? = nil
+}
+
+/// 묶음의 RAW 쪽. 썸네일은 JPEG의 것을 같이 쓴다. 같은 장면을 카메라가 그린 것이고,
+/// RAW를 푸는 방식은 카메라와 iOS 판마다 달라 못 푸는 RAW 때문에 사진 전체가 막히지 않게 한다.
+struct PreparedRaw: Hashable, Sendable, Codable {
+    /// 폴더 안의 파일 이름.
+    let file: String
+    let photo: NewPhoto
 }
 
 /// `POST /photos`의 본문 중 받은 편지함 id를 뺀 것. 받은 편지함은 보낼 때 서버에 묻는다.
@@ -97,6 +112,8 @@ struct NewPhoto: Hashable, Sendable, Codable {
     let sourceAssetId: String
     /// 라이브 포토의 영상. 서버는 `kind`가 `live`이면 이것이 꼭 있어야 기록한다(api/README "라이브 포토").
     var liveVideo: StoredFile? = nil
+    /// RAW와 JPEG의 묶음 번호. 둘이 같은 값을 보낸다. 혼자인 사진은 nil이고 서버에 보내지 않는다.
+    var bundleId: String? = nil
 
     /// 서버가 R2에 있는 파일과 견주는 값.
     struct StoredFile: Hashable, Sendable, Codable {
@@ -114,9 +131,17 @@ struct RecordedUpload: Hashable, Sendable, Codable {
     /// 기록된 사진이 휴지통에 있다. 30일이 지나면 서버에서도 지워진다.
     let inTrash: Bool
     let leftOut: [LibraryResource.Role]
+    /// RAW와 함께 찍은 사진의 RAW 쪽 사진. 같은 묶음 번호로 기록됐을 때만 여기 온다.
+    var raw: RecordedRaw? = nil
 
     /// 사진 앱의 이 사진을 이루는 파일이 모두 서버에 있고, 휴지통에 있지도 않다.
-    var isFullyBackedUp: Bool { !inTrash && leftOut.isEmpty }
+    var isFullyBackedUp: Bool { !inTrash && raw?.inTrash != true && leftOut.isEmpty }
+}
+
+struct RecordedRaw: Hashable, Sendable, Codable {
+    let photoId: Photo.ID
+    let sha256: String
+    let inTrash: Bool
 }
 
 enum SkippedUpload: Hashable, Sendable, Codable {
@@ -155,6 +180,11 @@ enum NotUploadable: Hashable, Sendable, Codable {
     case undecodable
     /// 같은 사진이 영상 없이 이미 기록돼 있어 영상을 붙일 수 없다(409 `live_video_not_recorded`).
     case recordedWithoutLiveVideo
+    /// RAW나 JPEG가 다른 묶음 번호로(또는 묶음 없이) 이미 기록돼 있다. 서버는 기록된 사진의 번호를 바꾸지 않아
+    /// 둘이 묶이지 않는다. `POST /photos`가 200이어도 올림 확인이 아니다.
+    case recordedOutsideBundle
+    /// 같은 묶음 번호에 다른 사진 앱 사진이 있다고 서버가 거절했다(409 `bundle_mismatch`). 같은 번호로는 계속 거절된다.
+    case bundleMismatch
     /// 사진 앱에서 다시 꺼내 올려도 서버의 파일과 계속 다르다(`fileChanged`: 409 `original_mismatch`,
     /// 409 `live_video_mismatch`, R2 PUT 400). 같은 정지 사진에 다른 영상이 붙은 라이브 포토가 이미 기록돼 있으면
     /// 계속 생긴다. 사진 앱의 사진은 그대로 둔다.
