@@ -22,6 +22,8 @@ struct LibraryDeletionTarget: Hashable, Sendable {
         case edited
         /// 연속 촬영 사진이다. 대표 한 장만 올렸다.
         case burst
+        /// 사진 앱이 원본 파일 목록을 주지 않아 고쳤는지 모른다.
+        case filesUnknown
         /// 앱 휴지통에 있다. 30일 뒤 서버에서 지워진다.
         case inAppTrash
         /// 서버에 없거나 원본 해시가 다르다.
@@ -87,6 +89,7 @@ struct LibraryDeletionTarget: Hashable, Sendable {
         case .edited: return .edited
         // 대표 한 장을 지우면 묶음 전체가 지워지는지 실기에서 확인하기 전까지 뺀다.
         case .burst: return .burst
+        case .filesUnknown: return .filesUnknown
         case nil: break
         }
         // 휴지통 표시는 올릴 때 본 값이라 그 뒤에 복구했을 수 있다. 서버의 지금 목록으로 가른다.
@@ -116,6 +119,7 @@ extension LibraryDeletionTarget.KeepReason {
         case .partlyUploaded: "함께 찍은 파일을 올리지 않음"
         case .edited: "사진 앱에서 고친 사진"
         case .burst: "연속 촬영 사진"
+        case .filesUnknown: "사진 앱에서 원본 파일을 읽지 못함"
         case .inAppTrash: "앱 휴지통에 있음"
         case .notOnServer: "서버에서 같은 사진을 찾지 못함"
         case .liveVideoMissing: "라이브 포토 영상이 서버에 없음"

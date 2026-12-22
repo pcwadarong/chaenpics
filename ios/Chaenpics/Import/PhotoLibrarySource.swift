@@ -22,8 +22,10 @@ protocol PhotoLibrarySource: Sendable {
 enum LibraryCaution: Hashable, Sendable {
     /// 사진 앱에서 고쳤다(자르기, 필터, 다듬은 동영상). 큐는 찍은 그대로의 원본만 올려 고친 모습은 서버에 없다.
     case edited
-    /// 연속 촬영 묶음의 대표 사진. 앱은 대표 한 장만 올리는데, 지우면 묶음 전체가 지워지는지 확인하지 못했다.
+    /// 연속 촬영 묶음의 사진(대표든 아니든). 앱은 대표 한 장만 올리는데, 지우면 묶음 전체가 지워지는지 확인하지 못했다.
     case burst
+    /// 사진 앱이 원본 파일 목록을 주지 않았다. 고쳤는지, 어떤 파일이 있는지 몰라 지우지 않는다.
+    case filesUnknown
 }
 
 enum LibraryAccess: Sendable, Equatable {
