@@ -6,7 +6,7 @@ import { toUtcSeconds } from "../validate.ts";
  * R2의 파일을 지우는 유일한 코드(AGENTS.md 0-2). 앱에 있는 사진이 유일한 사본일 수 있어서,
  * 확신할 수 없으면 지우지 않고 다음 실행으로 넘긴다. 실패해도 버킷 잠금은 건드리지 않는다.
  *
- * 표시(`purge_run_id`) → 원본이 있는지 확인 → 지우기 시작 기록(`purge_erasing_at`) → 원본 → 썸네일과 라이브 포토의 영상
+ * 표시(`purge_run_id`) → 원본이 있는지 확인 → 지우기 시작 기록(`purge_erasing_at`) → 원본 → 썸네일, 라이브 포토의 영상, RAW
  * → 사진 정보 순서다.
  * 사진 정보를 마지막에 지우므로 어디서 멈춰도 무엇을 지우던 중인지 DB에 남고, 다음 실행이 이어서 지운다.
  */
@@ -51,6 +51,8 @@ type ClaimedPhoto = {
    * 표시한 뒤에는 같은 영상을 쓰는 사진이 새로 기록되지 않아서(`routes/photos.ts`) 표시할 때 본 것으로 충분하다.
    */
   live_video_key: string | null;
+  /** RAW와 함께 찍은 사진의 RAW. 영상과 같은 이유로, 없거나 다른 사진이 같은 RAW를 쓰고 있으면 null이다. */
+  raw_key: string | null;
   purge_erasing_at: string | null;
 };
 
@@ -58,7 +60,7 @@ type ClaimedPhoto = {
  * - `original_remains`: 원본이 남아 있다. 버킷 잠금이면 잠금이 풀린 뒤에 지워진다
  * - `original_missing`: 지우기 시작한 적이 없는데 원본이 없다. 엉뚱한 버킷에 연결됐을 수 있어 사진 정보를 남긴다
  * - `unconfirmed`: 원본이나 썸네일이 지워졌는지 확인하지 못했다
- * - `thumbs_remain`: 원본은 지웠고 썸네일이나 라이브 포토의 영상이 남았다
+ * - `thumbs_remain`: 원본은 지웠고 썸네일, 라이브 포토의 영상, RAW 중 하나가 남았다
  * - `record_failed`: 파일은 다 지웠고 사진 정보가 남았다
  */
 type Reason = "original_remains" | "original_missing" | "unconfirmed" | "thumbs_remain" | "record_failed";
@@ -221,7 +223,9 @@ async function claimPhotos(db: D1Database, { runId, startedAt, cutoff, photoIds 
          ORDER BY purge_attempted_at, deleted_at, id LIMIT ${PHOTOS_PER_RUN})
        RETURNING id, r2_key, thumb_sm_key, thumb_lg_key, purge_erasing_at,
          iif(EXISTS (SELECT 1 FROM photos o WHERE o.live_video_key = photos.live_video_key AND o.id <> photos.id),
-           NULL, live_video_key) AS live_video_key`,
+           NULL, live_video_key) AS live_video_key,
+         iif(EXISTS (SELECT 1 FROM photos o WHERE o.raw_key = photos.raw_key AND o.id <> photos.id),
+           NULL, raw_key) AS raw_key`,
     )
     .bind(runId, toUtcSeconds(startedAt), cutoff, photoIds === undefined ? null : JSON.stringify(photoIds))
     .all<ClaimedPhoto>();
@@ -259,8 +263,8 @@ async function eraseFiles(
   await erase(photo.r2_key).catch(logError);
   if ((await bucket.head(photo.r2_key)) !== null) return "original_remains";
 
-  // 영상은 원본이 없어진 뒤에 지운다. 원본이 잠겨 남으면 사진을 복구할 수 있고, 그때 영상도 있어야 한다.
-  const rest = [photo.thumb_sm_key, photo.thumb_lg_key, ...(photo.live_video_key === null ? [] : [photo.live_video_key])];
+  // 영상과 RAW는 원본이 없어진 뒤에 지운다. 원본이 잠겨 남으면 사진을 복구할 수 있고, 그때 영상과 RAW도 있어야 한다.
+  const rest = [photo.thumb_sm_key, photo.thumb_lg_key, photo.live_video_key, photo.raw_key].filter((key) => key !== null);
   await erase(rest).catch(logError);
   const remaining = await Promise.all(rest.map((key) => bucket.head(key)));
   return remaining.some((thumb) => thumb !== null) ? "thumbs_remain" : null;

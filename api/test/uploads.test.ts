@@ -603,4 +603,48 @@ describe("RAW와 함께 찍은 사진", () => {
     await DB.prepare("UPDATE photos SET purge_run_id = NULL WHERE id = 'photo-02'").run();
     expect((await record()).status).toBe(201);
   });
+
+  it("RAW를 확인한 뒤 기록하기 전에 같은 RAW를 쓰는 사진의 비우기가 끝났을 때, 성공으로 답하지 않고 RAW를 다시 올려 기록할 수 있어야 한다", async () => {
+    await uploadRaw();
+    const env = await server.env();
+    // 같은 RAW를 쓰는 오래전에 버린 사진. 비우기에 필요한 원본과 썸네일도 넣는다.
+    await env.DB.prepare("UPDATE photos SET raw_key = ?, deleted_at = '2026-01-01T00:00:00Z' WHERE id = 'photo-01'")
+      .bind(rawKey)
+      .run();
+    const trashed = (await env.DB.prepare("SELECT * FROM photos WHERE id = 'photo-01'").first<Json>())!;
+    for (const key of [trashed.r2_key, trashed.thumb_sm_key, trashed.thumb_lg_key]) await env.BUCKET.put(key, "목");
+
+    let rawHeads = 0;
+    const request = new Request("http://localhost/photos", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(rawPhoto),
+    });
+    const bucket = {
+      list: (options: R2ListOptions) => env.BUCKET.list(options),
+      head: async (key: string) => {
+        const found = await env.BUCKET.head(key);
+        // 빠진 파일 확인, 폰의 RAW와 비교. 그 직후에 비우기가 끝까지 돈다.
+        if (key === rawKey && ++rawHeads === 2) {
+          expect((await purgeTrash(env)).purged_photo_ids).toEqual(["photo-01"]);
+        }
+        return found;
+      },
+    };
+    const response = await app.fetch(request, { ...env, BUCKET: bucket });
+
+    expect([response.status, await response.json()]).toEqual([409, { error: "upload_incomplete", missing: ["raw"] }]);
+    expect(await env.BUCKET.head(rawKey)).toBeNull();
+
+    // 앱은 처음부터 다시 한다. 기록된 사진이 있어도 빠진 RAW의 주소를 받는다.
+    const { body } = await issueRaw();
+    expect(body).toEqual({
+      status: "upload",
+      uploads: { original: null, thumb_sm: null, thumb_lg: null, raw: expect.any(Object) },
+    });
+    expect(await put(body.uploads.raw, rawContent)).toBe(200);
+    const { status, body: photo } = await record();
+    expect([status, photo.raw_key, photo.deleted_at]).toEqual([200, rawKey, null]);
+    expect((await issueRaw()).body).toEqual({ status: "exists", photo });
+  });
 });
