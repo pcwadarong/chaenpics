@@ -617,11 +617,11 @@ extension PendingChange {
         case (.post, "links", 1):
             guard let id = json["photo_id"] as? String else { return false }
             guard photos[id] != nil else { return true }
-            // 주소는 견주지 않는다. 서버가 다듬은 주소(점 경로, 따옴표, 한글 도메인)를 앱이 다 따라가지 못한다(`PhotoLink.isMade`).
-            // 남길 때 없던 링크라 이 쓰기가 만든 것이다. 그 사진의 다른 쓰기는 이 변경의 답을 기다리며 막혀 있다.
+            // 이름과 앱은 비어 있기 쉬워 그것만으로는 다른 기기가 더한 링크와 가리지 못한다. 주소도 견준다.
+            // 서버가 더 다듬은 주소(점 경로, 따옴표, 한글 도메인)라 다르게 보이면 남긴다. 사용자가 다시 보내면 서버가 같은 id로 답한다.
             guard let before = attachmentIdsBefore.map(Set.init) else { return false }
             return library.links.contains {
-                $0.photoId == id && !before.contains($0.id) && $0.label == json["label"] as? String && $0.app == json["app"] as? String
+                $0.photoId == id && !before.contains($0.id) && Self.matches($0, json)
             }
         case (.patch, "links", 2):
             guard let link = library.links.first(where: { $0.id == parts[1] }) else { return true }

@@ -248,9 +248,9 @@ struct HTTPAttachmentWriteTests {
         #expect(pendingFiles(host) == ["\(left.changeId).json"])
     }
 
-    /// 서버는 주소를 다듬어 저장해서(점 경로, 따옴표, 한글 도메인) 보낸 주소와 다르다.
-    /// 남길 때 없던 링크가 같은 이름과 앱으로 생겼으면 주소가 달라도 들어간 것으로 보고 그 사진의 다음 쓰기를 보낸다.
-    @Test func lostLinkStoredInAnotherFormUnblocksThePhoto() async throws {
+    /// 서버는 주소를 다듬어 저장해서(점 경로, 따옴표, 한글 도메인) 보낸 주소와 다를 수 있다. 앱은 그 링크가 내 것인지
+    /// 짐작하지 않고 남긴다. 사용자가 다시 보내면 서버가 같은 change_id로 답해 두 번 생기지 않고, 그 사진의 쓰기가 풀린다.
+    @Test func lostLinkStoredInAnotherFormIsResolvedByResending() async throws {
         let server = try AttachmentServer()
         let host = FakeServer.start(server.handle)
         let repository = makeRepository(host: host)
@@ -258,8 +258,9 @@ struct HTTPAttachmentWriteTests {
         server.on("POST", "/links", .drop(.networkConnectionLost), .drop(.networkConnectionLost), .drop(.networkConnectionLost))
         let content = LinkContent(address: "https://한국.kr/a/../b?q='1'", label: "가게", app: nil)
 
+        let changeId = PhotoChange.newId()
         await #expect(throws: APIError.unreachable(.networkConnectionLost)) {
-            try await repository.editLink(.add(.photo("photo-02"), content), changeId: PhotoChange.newId())
+            try await repository.editLink(.add(.photo("photo-02"), content), changeId: changeId)
         }
         #expect(pendingFiles(host).count == 1)
 
@@ -267,6 +268,15 @@ struct HTTPAttachmentWriteTests {
             let stored = URL(string: "https://xn--3e0b707e.kr/b?q=%271%27")!
             library.links.append(PhotoLink(id: "link-late", photoId: "photo-02", url: stored, label: "가게", app: nil))
         }
+        await #expect(throws: PhotoRepositoryError.pendingChangeNotSent(["photo-02"])) {
+            try await repository.editPhotos(["photo-02": PhotoEdits(favorite: true)], confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+
+        server.on("POST", "/links", ok(["change_id": changeId, "changed_count": 1, "replayed": true, "links": [Any]()]))
+        try await repository.resend(changeId)
+        let resent = try #require(server.writeLog.last)
+        #expect(resent.path == "/links" && body(resent)["change_id"] as? String == changeId)
+
         server.on("PATCH", "/photos", ok(["change_id": PhotoChange.newId(), "changed_count": 1, "photos": [Any]()]))
         _ = try await repository.editPhotos(["photo-02": PhotoEdits(favorite: true)], confirmedCount: nil, changeId: PhotoChange.newId())
 
@@ -422,6 +432,21 @@ struct PendingAttachmentTests {
         )
         let edited = try Self.change(.patch, "/links/link-x", ["url": sent, "label": NSNull(), "app": NSNull()])
         #expect(edited.isApplied(in: library) == applied)
+    }
+
+    /// 이름과 앱이 비어 있는 링크는 그것만으로 내 것인지 가릴 수 없다. 다른 기기가 같은 사진에 주소만 적은 다른 링크를
+    /// 더했으면 내 링크가 들어갔다고 보지 않는다. 그렇게 보면 파일이 지워지고 내 주소는 서버에 끝내 없다.
+    @Test func anotherAddressIsNotMyLostLink() throws {
+        let seed = try Self.library()
+        let theirs = PhotoLink(id: "link-other", photoId: "photo-02", url: try #require(URL(string: "https://other.example/")), label: nil, app: nil)
+        let library = HTTPLibrary(
+            faces: [], hidden: [], dismissed: [], photoTags: [], memos: [], links: [theirs],
+            similarMembers: [], similarGroups: [], tags: [], photos: seed.photos, trashed: [], folders: [], revision: "r1"
+        )
+        let mine = try Self.change(.post, "/links", ["photo_id": "photo-02", "url": "https://mine.example", "label": NSNull(), "app": NSNull()], before: [])
+        let same = try Self.change(.post, "/links", ["photo_id": "photo-02", "url": "https://other.example", "label": NSNull(), "app": NSNull()], before: [])
+        #expect(!mine.isApplied(in: library))
+        #expect(same.isApplied(in: library))
     }
 
     /// 두 주소를 모두 읽지 못하면 같은 주소로 보지 않는다. 같다고 보면 고치지 못한 링크의 파일을 지운다.
