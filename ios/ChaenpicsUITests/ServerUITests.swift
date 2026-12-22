@@ -31,7 +31,8 @@ final class ServerUITests: AppUITestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH '받은 편지함 '")).firstMatch
     }
 
-    /// 끝난 기준: 서버를 끈 채 앱을 다시 켜도 받아 둔 폴더와 썸네일이 보이고, 그렇다고 알린다. 서버를 켜고 다시 연결하면 알림이 사라진다.
+    /// 끝난 기준: 서버를 끈 채 앱을 다시 켜도 받아 둔 폴더와 썸네일이 보이고, 그렇다고 알린다. 받지 못한 큰 사진은 그렇다고 알리고
+    /// 다시 불러오게 한다. 서버를 켜고 다시 연결하면 알림이 사라진다.
     func testServerOffShowsSavedLibraryUntilReconnected() {
         app.launch()
         XCTAssertTrue(inbox.appears(within: 15))
@@ -47,8 +48,15 @@ final class ServerUITests: AppUITestCase {
         inbox.tap()
         XCTAssertTrue(photoButtons.firstMatch.appears(within: 10))
         capture("server-off-cache")
+        // 큰 사진은 아직 받은 적이 없어 받지 못했다고 알리고, 서버가 돌아오면 그 자리에서 다시 받는다.
+        photoButtons.firstMatch.tap()
+        let retry = app.buttons["사진 다시 불러오기"]
+        XCTAssertTrue(retry.appears(within: 15))
+        capture("server-off-photo")
 
         try? relay.start()
+        retry.tap()
+        XCTAssertTrue(retry.disappears(within: 10))
         app.buttons["다시 연결"].tap()
         XCTAssertTrue(offline.disappears(within: 10))
     }
