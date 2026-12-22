@@ -98,9 +98,18 @@ describe("묶음 기록", () => {
     expect((await record("jpeg", { bundle_id: "" })).status).toBe(400);
   });
 
+  it("묶음 번호가 있는데 사진 앱 id가 없을 때, 번호가 겹친 다른 사진과 묶일 수 있으므로 400으로 거절해야 한다", async () => {
+    await upload("jpeg");
+    await upload("raw");
+    expect((await record("jpeg", { source_asset_id: null, bundle_id: BUNDLE })).status).toBe(400);
+    expect((await record("raw", { source_asset_id: null, bundle_id: BUNDLE })).status).toBe(400);
+
+    expect((await inbox()).some(({ bundle_id }) => bundle_id === BUNDLE)).toBe(false);
+    expect((await record("jpeg", { source_asset_id: null, bundle_id: null })).status).toBe(201);
+  });
+
   it.each([
     ["사진 앱 id가 다른", { source_asset_id: "asset-other" }],
-    ["사진 앱 id가 없는", { source_asset_id: null }],
     ["출처가 다른", { source: "film_scan" }],
   ])("같은 묶음 번호에 %s 사진을 기록할 때, 다른 사진과 섞이지 않게 기록하지 않아야 한다", async (_, overrides) => {
     const { jpeg } = await recordPair();

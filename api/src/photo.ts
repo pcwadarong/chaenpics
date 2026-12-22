@@ -66,7 +66,7 @@ export const newPhoto = fileIdentity
     live_video: z.strictObject({ sha256: contentHash, bytes: z.int().positive(), md5 }).optional(),
     /**
      * 함께 찍은 파일의 묶음 번호(RAW와 JPEG). 없거나 null이면 혼자인 사진이다. 기록한 뒤에는 바꾸지 않는다.
-     * 같은 번호의 사진은 출처가 같아야 한다(`routes/photos.ts`).
+     * 같은 번호의 사진은 출처가 같아야 한다(`routes/photos.ts`). 출처를 가르려면 사진 앱 id가 있어야 한다.
      */
     bundle_id: z.string().min(1).max(200).nullable().optional(),
   })
@@ -74,6 +74,10 @@ export const newPhoto = fileIdentity
   .refine(
     ({ kind, live_video }) => (kind === "live") === (live_video !== undefined),
     "라이브 포토는 영상과 함께, 라이브 포토가 아니면 영상 없이 기록한다",
+  )
+  .refine(
+    ({ bundle_id, source_asset_id }) => bundle_id == null || source_asset_id !== null,
+    "묶음 번호가 있으면 사진 앱 id도 있어야 한다. 없으면 번호가 겹친 다른 사진과 묶일 수 있다",
   );
 
 export type PhotoRow = {
