@@ -1,4 +1,5 @@
 import Foundation
+import Photos
 import Testing
 @testable import Chaenpics
 
@@ -347,5 +348,45 @@ struct DeleteFromLibraryTests {
         try await screen.tap("사진 앱에서 2장 지우기")
         try await screen.find("사진 앱에서 2장을 지웠어요")
         #expect(await library.eraseRequests == [["a1", "a2"]])
+    }
+}
+
+/// 사진 앱 지우기를 "의심되면 지우지 않는" 쪽으로 가르는 규칙. 되돌릴 수 없는 일이라 경계마다 본다.
+@Suite(.serialized, .timeLimit(.minutes(1)))
+struct LibraryDeletionSafetyTests {
+    @Test("Local 빌드는 시뮬레이터에서만 사진 앱 지우기를 보여야 한다")
+    func localBuildErasesOnlyOnSimulator() {
+        #expect(ImportModel.allowsLibraryDeletion(isLocalBuild: true, isSimulator: true))
+        #expect(
+            !ImportModel.allowsLibraryDeletion(isLocalBuild: true, isSimulator: false),
+            "맥의 Designed for iPhone이나 실제 폰은 다시 켜면 비는 로컬 서버를 믿고 실제 보관함을 지우게 된다"
+        )
+        #expect(ImportModel.allowsLibraryDeletion(isLocalBuild: false, isSimulator: false))
+    }
+
+    @Test("다시 보내려고 쉬는 휴지통 요청의 사진도 휴지통에 있는 것으로 봐야 한다")
+    func trashWaitingToRetryCountsAsTrashed() async throws {
+        let server = try WriteServer()
+        server.setMode { _, _ in .drop }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host, maxAge: .zero, retryDelays: [.seconds(3)])
+
+        let trash = Task { try await repository.trashPhotos(["photo-02"], confirmedCount: 1, changeId: PhotoChange.newId()) }
+        while server.writeLog.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        // 보내는 중이라 보내지 못한 변경 목록에는 없다. 이 틈에 확인해도 지울 사진에 들면 안 된다.
+        #expect(try await repository.sender.unsent().isEmpty)
+        let target = try await ImportModel.deletionServer(repository)
+
+        #expect(!target.photos.contains { $0.id == "photo-02" })
+        #expect(target.trashedAssetIds.contains("mock-asset-02"))
+        await #expect(throws: APIError.self) { try await trash.value }
+    }
+
+    @Test("연속 촬영 묶음의 대표가 아닌 사진과 원본 파일 목록이 빈 사진은 지우지 않아야 한다")
+    func burstMembersAndUnknownFilesAreKept() {
+        #expect(PhotoKitLibrary.caution(burstIdentifier: "burst-1", resourceTypes: [.photo]) == .burst)
+        #expect(PhotoKitLibrary.caution(burstIdentifier: nil, resourceTypes: []) == .filesUnknown)
+        #expect(PhotoKitLibrary.caution(burstIdentifier: nil, resourceTypes: [.photo, .adjustmentData]) == .edited)
+        #expect(PhotoKitLibrary.caution(burstIdentifier: nil, resourceTypes: [.photo, .pairedVideo]) == nil)
     }
 }

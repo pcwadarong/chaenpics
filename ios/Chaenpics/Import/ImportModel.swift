@@ -104,20 +104,31 @@ final class ImportModel {
                 return ServerPhotos(known: KnownOriginals(photos: photos), trashedAssetIds: Set(trashed.compactMap(\.photo.sourceAssetId)))
             },
             resume: { center.resume(known: $0) },
-            deletion: (repository as? HTTPPhotoRepository).map { repository in
-                LibraryDeletionTools(eraser: PhotoKitEraser()) {
-                    // 받아 둔 목록이 아니라 서버의 지금 목록. 받지 못하면 던져 지우지 않는다.
-                    let library = try await repository.library.reload()
-                    // 휴지통에 넣었는데 답을 못 받은 변경. 서버 목록에는 아직 휴지통 밖에 있다.
-                    let trashing = try await repository.sender.unsent()
-                        .filter { $0.method == .post && $0.path == "/photos/trash" }
-                        .reduce(into: Set<Photo.ID>()) { $0.formUnion($1.photoIds) }
-                    return LibraryDeletionTarget.Server(
-                        photos: library.photos, trashedAssetIds: Set(library.trashed.compactMap(\.photo.sourceAssetId))
-                    ).trashing(trashing)
-                }
+            deletion: (repository as? HTTPPhotoRepository).flatMap { repository in
+                guard Self.allowsLibraryDeletion(isLocalBuild: Build.isLocal, isSimulator: Build.isSimulator) else { return nil }
+                return LibraryDeletionTools(eraser: PhotoKitEraser()) { try await Self.deletionServer(repository) }
             }
         )
+    }
+
+    /// 사진 앱 지우기를 보일지. Local 빌드는 시뮬레이터에서만 보인다.
+    /// Local 빌드의 서버는 맥의 로컬 서버라 다시 켜면 비고, 맥에서 "Designed for iPhone"으로 돌리거나 기기에서 중계로 붙으면
+    /// 그 서버를 믿고 실제 보관함을 지우게 된다. 시뮬레이터의 사진 앱에는 시험용 사진만 있다.
+    nonisolated static func allowsLibraryDeletion(isLocalBuild: Bool, isSimulator: Bool) -> Bool {
+        !isLocalBuild || isSimulator
+    }
+
+    /// 지울 사진을 가를 서버 목록. 받아 둔 목록이 아니라 서버의 지금 목록이고, 받지 못하면 던져 지우지 않는다.
+    static func deletionServer(_ repository: HTTPPhotoRepository) async throws -> LibraryDeletionTarget.Server {
+        let library = try await repository.library.reload()
+        // 휴지통에 넣었는데 답을 못 받은 변경. 서버 목록에는 아직 휴지통 밖에 있다.
+        // 다시 보내려고 쉬는 중인 변경도 넣는다. 곧 보내져 휴지통에 들어갈 수 있다.
+        let trashing = try await repository.sender.unanswered()
+            .filter { $0.method == .post && $0.path == "/photos/trash" }
+            .reduce(into: Set<Photo.ID>()) { $0.formUnion($1.photoIds) }
+        return LibraryDeletionTarget.Server(
+            photos: library.photos, trashedAssetIds: Set(library.trashed.compactMap(\.photo.sourceAssetId))
+        ).trashing(trashing)
     }
 
     var summary: UploadSummary { UploadSummary(items) }

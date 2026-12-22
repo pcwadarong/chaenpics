@@ -346,6 +346,12 @@ actor ChangeSender {
         try store.all().filter { $0.changeId != delivering && !$0.yieldsToUser }
     }
 
+    /// 답을 받지 못한 변경 전부. 지금 보내는 중이거나 다시 보내려고 쉬는 중인 것도 넣는다.
+    /// 사진 앱 지우기처럼 곧 서버에 들어갈 수 있는 변경을 모두 봐야 하는 곳이 쓴다.
+    func unanswered() throws -> [PendingChange] {
+        try store.all()
+    }
+
     /// 보내지 못한 변경 가운데 서버의 지금 값이 이미 그 변경을 한 뒤인 것의 파일을 지운다. 목록을 보여주기 전에 부른다.
     func dropApplied() async throws {
         try await inOrder { try await self.dropAppliedNow() }

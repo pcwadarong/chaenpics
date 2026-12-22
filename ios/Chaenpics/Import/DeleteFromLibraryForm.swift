@@ -143,7 +143,8 @@ final class DeleteFromLibraryForm: Identifiable {
 /// 시트에 보이는 글.
 extension LibraryDeletionTarget {
     static let recentlyDeletedNote = "지운 사진은 사진 앱의 최근 삭제된 항목에 30일 남아요"
-    static let iCloudNote = "iCloud 사진을 켰으면 같은 계정의 다른 기기에서도 지워지고, 사진이 든 모든 앨범에서 빠져요"
+    /// iCloud 공유 보관함의 사진인지는 PhotoKit이 알려 주지 않아 빼지 못하고 여기서 알린다.
+    static let iCloudNote = "iCloud 사진을 켰으면 같은 계정의 다른 기기에서도 지워지고, 사진이 든 모든 앨범에서 빠져요. iCloud 공유 보관함의 사진이면 함께 쓰는 사람에게서도 지워져요"
 
     var confirmTitle: String { "사진 앱에서 \(assets.count.photoCountText) 지우기" }
 

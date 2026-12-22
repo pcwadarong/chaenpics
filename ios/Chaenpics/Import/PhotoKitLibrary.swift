@@ -61,16 +61,25 @@ struct PhotoKitLibrary: PhotoLibrarySource {
         try await checkAccess()
         var cautions: [LibraryAsset.ID: LibraryCaution] = [:]
         PHAsset.fetchAssets(withLocalIdentifiers: ids, options: Self.fetchOptions()).enumerateObjects { asset, _, _ in
-            if asset.representsBurst {
-                cautions[asset.localIdentifier] = .burst
-            } else if PHAssetResource.assetResources(for: asset).contains(where: { Self.isEdit($0.type) }) {
-                cautions[asset.localIdentifier] = .edited
+            let types = PHAssetResource.assetResources(for: asset).map(\.type)
+            if let caution = Self.caution(burstIdentifier: asset.burstIdentifier, resourceTypes: types) {
+                cautions[asset.localIdentifier] = caution
             }
         }
         return cautions
     }
 
     // MARK: 규칙
+
+    /// 사진 앱에서 지우면 잃는 것이 있는지. 모르면 지우지 않는 쪽으로 본다.
+    /// - 연속 촬영은 `representsBurst`가 아니라 `burstIdentifier`로 본다. `representsBurst`는 대표 한 장만 참이라 묶음의 다른 장을 놓친다.
+    /// - 원본 파일 목록이 비면 고쳤는지 알 수 없다. 고치지 않은 사진으로 보지 않는다.
+    static func caution(burstIdentifier: String?, resourceTypes: [PHAssetResourceType]) -> LibraryCaution? {
+        if burstIdentifier != nil { return .burst }
+        if resourceTypes.isEmpty { return .filesUnknown }
+        if resourceTypes.contains(where: isEdit) { return .edited }
+        return nil
+    }
 
     /// 사진 앱에서 고치면 생기는 파일. 되돌리기를 누르면 사라진다.
     static func isEdit(_ type: PHAssetResourceType) -> Bool {

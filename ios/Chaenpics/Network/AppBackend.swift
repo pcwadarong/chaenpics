@@ -30,3 +30,24 @@ enum AppBackend: Equatable {
         }
     }
 }
+
+/// 컴파일할 때 정해지는 빌드 종류. 규칙은 값으로 받아 시험하고, 여기서는 이 빌드의 값만 준다.
+enum Build {
+    /// 맥의 로컬 서버에 붙는 Local 설정 빌드.
+    static let isLocal: Bool = {
+        #if LOCAL
+        true
+        #else
+        false
+        #endif
+    }()
+
+    /// 시뮬레이터. 맥의 "Designed for iPhone" 실행은 기기용으로 빌드해 여기에 들지 않는다.
+    static let isSimulator: Bool = {
+        #if targetEnvironment(simulator)
+        true
+        #else
+        false
+        #endif
+    }()
+}
