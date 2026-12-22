@@ -35,6 +35,9 @@ actor UploadQueue {
     private var inboxId: Folder.ID?
     /// actor는 기다리는 동안 다른 호출을 받는다. 두 `run`이 같은 사진을 함께 올리지 않게 막는다.
     private var isRunning = false
+    /// `run`이 지금 다루는 사진. 상태를 바꾸기 전에 사진 앱에서 꺼내는 동안에도 `waiting`이라, 되돌리기가 이것을 빼면
+    /// `run`이 끝에 상태를 쓸 자리를 잃는다.
+    private var current: UploadItem.ID?
 
     /// `directory`에 `queue.json`과 꺼낸 파일(`files/`)을 둔다. `onChange`는 단계가 바뀌어 저장할 때마다 불린다.
     init(
@@ -178,6 +181,20 @@ actor UploadQueue {
         return true
     }
 
+    /// 방금 넣은 사진 중 아직 올리기 시작하지 않은 것(`waiting`)을 큐에서 뺀다. 뺀 장 수를 돌려준다.
+    /// `run`이 지금 꺼내는 사진과 이미 꺼냈거나 올린 사진은 두고, 사진 앱의 사진은 건드리지 않는다.
+    @discardableResult
+    func cancel(_ ids: some Collection<UploadItem.ID>) throws -> Int {
+        guard let items = loaded else { throw QueueError.notOpened }
+        let ids = Set(ids)
+        let kept = items.filter { item in
+            !(ids.contains(item.id) && item.state == .waiting && item.id != current)
+        }
+        let count = items.count - kept.count
+        if count > 0 { try save(kept) }
+        return count
+    }
+
     // MARK: 올리기
 
     /// 남은 사진을 차례로 올린다. 한 장이 실패해도 다음 장으로 넘어간다.
@@ -199,6 +216,8 @@ actor UploadQueue {
         let reader = LibraryReader(source: library, directory: filesURL)
         while let item = items.first(where: { $0.isPending && !deferred.contains($0.id) }) {
             try Task.checkCancellation()
+            current = item.id
+            defer { current = nil }
             let outcome: Outcome
             switch item.state {
             case .waiting:

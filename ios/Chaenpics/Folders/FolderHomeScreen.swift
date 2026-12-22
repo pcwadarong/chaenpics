@@ -118,8 +118,13 @@ private struct FolderHomeContent: View {
             if let importModel, importModel.summary.pending > 0 { await importModel.watch(every: .seconds(2)) }
         }
         // 올린 사진이 받은 편지함에 들어왔다. 장 수와 용량을 다시 읽는다.
+        // 업로드는 저장소를 거치지 않아 저장소가 30초 동안 들고 있는 목록은 그대로라, 서버에서 다시 받은 뒤 읽는다.
         .onChange(of: importModel?.summary.recorded) { old, new in
-            if let old, let new, new > old { Task { await model.loader.load() } }
+            guard let old, let new, new > old else { return }
+            Task {
+                try? await (repository as? any ServerConnection)?.reconnect()
+                await model.loader.load()
+            }
         }
         .sheet(isPresented: $isCreatingFolder) {
             NewFolderSheet { try await model.createFolder(name: $0) }

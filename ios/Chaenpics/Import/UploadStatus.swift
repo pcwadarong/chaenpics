@@ -58,7 +58,7 @@ enum UploadStatus: Equatable {
 /// 네트워크가 바뀔 때마다 `path`를 고친다. 화면이 떠 있는 동안만 쓴다.
 @MainActor
 @Observable
-final class NetworkWatch {
+final class NetworkPathWatch {
     private(set) var path = NetworkPath.wifi
     @ObservationIgnored private let monitor = NWPathMonitor()
 
@@ -72,7 +72,7 @@ final class NetworkWatch {
             let next = NetworkPath(path)
             Task { @MainActor in self?.path = next }
         }
-        monitor.start(queue: DispatchQueue(label: "network-watch"))
+        monitor.start(queue: DispatchQueue(label: "network-path-watch"))
     }
 
     isolated deinit { monitor.cancel() }

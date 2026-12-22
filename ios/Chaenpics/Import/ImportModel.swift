@@ -27,10 +27,26 @@ final class ImportModel {
         let fresh: [LibraryAsset]
     }
 
+    /// 서버가 가진 사진. 새 사진을 셀 때와 큐를 돌릴 때 쓰는 범위가 다르다.
+    struct ServerPhotos: Sendable {
+        /// 큐가 꺼내지 않고 건너뛸 사진(휴지통은 빼고). 휴지통의 사진과 같은 사진은 다시 올려 `recorded(inTrash)`로 남겨야
+        /// 30일 뒤 서버에서 지워질 사진을 백업된 것으로 보지 않는다.
+        var known = KnownOriginals()
+        /// 휴지통에 있는 사진의 사진 앱 id. 일부러 버린 사진이라 새 사진으로 세지 않는다.
+        var trashedAssetIds: Set<LibraryAsset.ID> = []
+    }
+
+    /// 확인 시트에 보일 것. 확인하면 센 그 사진을 그대로 넣는다. 그사이 사진 앱이 바뀌어도 더 넣지 않는다.
+    struct Confirmation: Identifiable {
+        let id = UUID()
+        let assets: [LibraryAsset]
+        var estimatedBytes: Int { assets.reduce(0) { $0 + $1.estimatedBytes } }
+    }
+
     let library: any PhotoLibrarySource
     let queue: UploadQueue
-    /// 서버에 이미 있는 사진(휴지통은 빼고). 읽지 못하면 비어 있어도 된다. 서버가 해시로 다시 걸러 겹쳐 올리지 않는다.
-    private let known: @MainActor () async -> KnownOriginals
+    /// 서버 목록. 받지 못하면 nil이다.
+    private let server: @MainActor () async -> ServerPhotos?
     /// 큐를 돌린다(`UploadCenter.resume`).
     private let resume: @MainActor (KnownOriginals) -> Void
 
@@ -43,18 +59,25 @@ final class ImportModel {
     private(set) var periodPhotos: Candidates?
     private(set) var pickedPhotos: Candidates?
     /// 방금 한 일의 결과. 화면 아래에 한 줄로 보인다.
-    var notice: String?
+    private(set) var notice: String?
     private(set) var isAdding = false
+    /// 서버 목록을 받지 못해 새 사진을 셀 수 없다. 이미 올린 사진까지 새 사진으로 세게 되니 수를 보이지 않는다.
+    private(set) var isServerUnknown = false
+    /// 방금 넣은 사진. 알림이 떠 있는 동안 되돌릴 수 있다.
+    private(set) var lastAdded: [UploadItem.ID] = []
+    /// 마지막으로 센 기간과 고른 사진. 넣거나 되돌린 뒤 그 수를 다시 센다.
+    private var periodRange: DateInterval?
+    private var pickedRange: [LibraryAsset.ID]?
     /// 이번에 올리기 시작한 사진. 진행률은 이 묶음 안에서 센다. 큐에는 지난 기록이 다 남아 있어 전체로 세면 늘 거의 끝으로 보인다.
     private(set) var batch: Set<UploadItem.ID> = []
 
     init(
         library: any PhotoLibrarySource, queue: UploadQueue,
-        known: @escaping @MainActor () async -> KnownOriginals, resume: @escaping @MainActor (KnownOriginals) -> Void
+        server: @escaping @MainActor () async -> ServerPhotos?, resume: @escaping @MainActor (KnownOriginals) -> Void
     ) {
         self.library = library
         self.queue = queue
-        self.known = known
+        self.server = server
         self.resume = resume
     }
 
@@ -63,7 +86,10 @@ final class ImportModel {
         guard let center = UploadCenter.shared else { return nil }
         return ImportModel(
             library: PhotoKitLibrary(), queue: center.queue,
-            known: { (try? await repository.allPhotos()).map(KnownOriginals.init(photos:)) ?? KnownOriginals() },
+            server: {
+                guard let photos = try? await repository.allPhotos(), let trashed = try? await repository.trashedPhotos() else { return nil }
+                return ServerPhotos(known: KnownOriginals(photos: photos), trashedAssetIds: Set(trashed.compactMap(\.photo.sourceAssetId)))
+            },
             resume: { center.resume(known: $0) }
         )
     }
@@ -121,22 +147,32 @@ final class ImportModel {
             newPhotos = nil
             return
         }
-        newPhotos = try? await candidates(library.assets(takenIn: Self.allTime))
+        newPhotos = await candidates { try await library.assets(takenIn: Self.allTime) }
     }
 
     func countPeriod(_ period: DateInterval) async {
-        periodPhotos = try? await candidates(library.assets(takenIn: period))
+        periodRange = period
+        periodPhotos = await candidates { try await library.assets(takenIn: period) }
     }
 
     func countPicked(_ ids: [LibraryAsset.ID]) async {
-        pickedPhotos = ids.isEmpty ? nil : try? await candidates(library.assets(ids: ids))
+        pickedRange = ids
+        pickedPhotos = ids.isEmpty ? nil : await candidates { try await library.assets(ids: ids) }
     }
 
-    /// 서버에도 큐에도 없는 사진만 남긴다. 서버에 있는지는 사진 앱 id로만 본다. 해시는 꺼내 봐야 알아서 큐가 본다.
-    private func candidates(_ assets: [LibraryAsset]) async -> Candidates {
-        let known = await known()
+    /// 서버에도(휴지통 포함) 큐에도 없는 사진만 남긴다. 서버에 있는지는 사진 앱 id로만 본다. 해시는 꺼내 봐야 알아서 큐가 본다.
+    /// 서버 목록을 받지 못하면 세지 않는다.
+    private func candidates(_ read: () async throws -> [LibraryAsset]) async -> Candidates? {
+        guard let server = await server() else {
+            isServerUnknown = true
+            return nil
+        }
+        isServerUnknown = false
+        guard let assets = try? await read() else { return nil }
         let queued = Set(items.map(\.id))
-        return Candidates(total: assets.count, fresh: assets.filter { !known.contains(assetId: $0.id) && !queued.contains($0.id) })
+        return Candidates(total: assets.count, fresh: assets.filter {
+            !server.known.contains(assetId: $0.id) && !server.trashedAssetIds.contains($0.id) && !queued.contains($0.id)
+        })
     }
 
     /// 사진 앱이 아는 모든 때. `PhotoKitLibrary`는 찍은 시각이 없는 사진을 주지 않는다.
@@ -152,85 +188,97 @@ final class ImportModel {
 
     // MARK: 넣기
 
-    /// 새 사진을 모두 가져온다. 센 뒤에 사진 앱이 바뀌었을 수 있어 넣기 직전에 다시 센다.
-    func importNew() async {
-        await adding {
-            await countNew()
-            await add(newPhotos?.fresh ?? [])
-        }
-        await countNew()
+    /// 확인 시트를 띄울 것. 넣을 사진이 없으면 nil이다.
+    func confirmation(for candidates: Candidates?) -> Confirmation? {
+        guard let fresh = candidates?.fresh, !fresh.isEmpty else { return nil }
+        return Confirmation(assets: fresh)
     }
 
-    func importPeriod(_ period: DateInterval) async {
-        await adding {
-            await countPeriod(period)
-            await add(periodPhotos?.fresh ?? [])
-        }
-        await countPeriod(period)
-        await countNew()
-    }
-
-    func importPicked(_ ids: [LibraryAsset.ID]) async {
-        await adding {
-            await countPicked(ids)
-            await add(pickedPhotos?.fresh ?? [])
-        }
-        await countPicked(ids)
-        await countNew()
-    }
-
-    /// 다시 세는 동안에도 두 번 눌리지 않게 막는다. 같은 사진은 큐가 한 번만 넣지만, 알림이 겹친다.
-    private func adding(_ work: () async -> Void) async {
+    /// 확인한 사진을 그대로 큐에 넣고 돌린다. 다시 세지 않는다. 확인한 수와 넣는 수가 달라지면 안 된다.
+    func importConfirmed(_ confirmation: Confirmation) async {
         guard canAdd else { return }
         isAdding = true
         defer { isAdding = false }
-        await work()
+        await add(confirmation.assets)
+        await countNew()
+        await countPeriodAndPickedAgain()
+    }
+
+    /// 넣은 뒤 화면에 보이던 다른 수도 맞춘다.
+    private func countPeriodAndPickedAgain() async {
+        if let periodRange { await countPeriod(periodRange) }
+        if let pickedRange { await countPicked(pickedRange) }
     }
 
     private func add(_ assets: [LibraryAsset]) async {
-        guard !assets.isEmpty else {
-            notice = "새로 가져올 사진이 없어요"
-            return
-        }
+        let before = Set(items.map(\.id))
         do {
+            try await queue.open()
             let added = try await queue.add(assets)
-            notice = "\(added.photoCountText)을 올릴 차례에 넣었어요"
+            say(added == 0 ? "새로 가져올 사진이 없어요" : "\(added.photoCountText)을 올릴 차례에 넣었어요")
+            lastAdded = assets.map(\.id).filter { !before.contains($0) }
         } catch {
-            notice = "올릴 차례에 넣지 못했어요. 폰 저장 공간을 확인해 주세요"
+            say("올릴 차례에 넣지 못했어요. 폰 저장 공간을 확인해 주세요")
         }
         await refresh()
-        resume(await known())
+        resume(await server()?.known ?? KnownOriginals())
     }
+
+    /// 방금 넣은 사진 중 아직 올리기 시작하지 않은 것을 뺀다. 올리기 시작한 사진은 그대로 올린다.
+    func undoAdd() async {
+        let ids = lastAdded
+        guard !ids.isEmpty else { return }
+        do {
+            let removed = try await queue.cancel(ids)
+            let kept = ids.count - removed
+            say(kept == 0
+                ? "\(removed.photoCountText)을 넣기 전으로 돌렸어요"
+                : "\(removed.photoCountText)을 넣기 전으로 돌렸어요. \(kept.photoCountText)은 이미 올리기 시작해서 그대로 올려요")
+        } catch {
+            say("되돌리지 못했어요")
+        }
+        await refresh()
+        await countNew()
+        await countPeriodAndPickedAgain()
+    }
+
+    /// 알림을 바꾼다. 되돌리기는 넣은 바로 그 알림에서만 한다.
+    private func say(_ message: String?) {
+        notice = message
+        lastAdded = []
+    }
+
+    func dismissNotice() { say(nil) }
 
     // MARK: 다시 시도
 
     func retryFailed() async {
         do {
             let count = try await queue.retryFailed()
-            notice = count == 0 ? nil : "\(count.photoCountText)을 다시 올려요"
+            say(count == 0 ? nil : "\(count.photoCountText)을 다시 올려요")
         } catch {
-            notice = "다시 올리지 못했어요"
+            say("다시 올리지 못했어요")
         }
         await refresh()
-        resume(await known())
+        resume(await server()?.known ?? KnownOriginals())
     }
 
     func retryStopped(_ id: UploadItem.ID) async {
         do {
-            if try await queue.retryStopped(id) { notice = "다시 올려 볼게요" }
+            if try await queue.retryStopped(id) { say("다시 올려 볼게요") }
         } catch {
-            notice = "다시 올리지 못했어요"
+            say("다시 올리지 못했어요")
         }
         await refresh()
-        resume(await known())
+        resume(await server()?.known ?? KnownOriginals())
     }
 
     /// 사진 앱의 사진은 그대로다. 큐에서 빠지니 새 사진으로 다시 센다.
     func remove(_ id: UploadItem.ID) async {
         do {
-            if try await queue.remove(id) { notice = "목록에서 치웠어요. 사진 앱의 사진은 그대로예요" }
+            if try await queue.remove(id) { say("목록에서 치웠어요. 사진 앱의 사진은 그대로예요") }
         } catch {
-            notice = "목록에서 치우지 못했어요"
+            say("목록에서 치우지 못했어요")
         }
         await refresh()
         await countNew()
@@ -245,5 +293,24 @@ final class ImportModel {
         // 지난 묶음이 다 끝났으면 새 묶음을 연다. 아직 도는 중이면 더한다.
         let isBatchDone = items.allSatisfy { !batch.contains($0.id) || !$0.isPending }
         batch = isBatchDone ? pending : batch.union(pending)
+    }
+}
+
+extension LibraryAsset {
+    /// 확인 시트에 "약"을 붙여 보이는 크기. 사진 앱은 파일 크기를 공개 API로 주지 않고, 파일마다 열어 보면 수천 장에서 느리다.
+    /// 아이폰 기본 설정(HEIC, HEVC)으로 찍은 파일의 대략값이다. 사진은 화소당 0.25바이트(1,200만 화소 약 3MB),
+    /// 라이브 포토는 짧은 영상 약 2MB를 더하고, 영상은 긴 변이 4K면 초당 6MB, 1080p면 2.2MB, 그 아래는 1MB로 본다.
+    var estimatedBytes: Int {
+        switch kind {
+        case .video, .screenRecording:
+            let seconds = duration.map { Double($0.components.seconds) + Double($0.components.attoseconds) / 1e18 } ?? 0
+            let longSide = max(width, height)
+            let perSecond = longSide >= 3_840 ? 6_000_000.0 : longSide >= 1_920 ? 2_200_000.0 : 1_000_000.0
+            return Int(seconds * perSecond)
+        case .live:
+            return width * height / 4 + 2_000_000
+        default:
+            return width * height / 4
+        }
     }
 }

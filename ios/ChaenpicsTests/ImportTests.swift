@@ -9,6 +9,44 @@ private final class ResumeLog {
     func resume() { count += 1 }
 }
 
+/// 사진 앱을 바꿔 끼우고, 한 사진을 꺼내는 자리에서 멈춰 세울 수 있는 가짜 사진 앱.
+private actor SwitchableLibrary: PhotoLibrarySource {
+    private var library: MockPhotoLibrary
+    private var held: LibraryAsset.ID?
+    private var release: CheckedContinuation<Void, Never>?
+    private(set) var isHolding = false
+
+    init(_ library: MockPhotoLibrary) { self.library = library }
+
+    func replace(with library: MockPhotoLibrary) { self.library = library }
+
+    /// 다음에 이 사진을 꺼낼 때 `resume()`까지 멈춘다.
+    func hold(_ id: LibraryAsset.ID) { held = id }
+
+    func resume() {
+        release?.resume()
+        release = nil
+    }
+
+    func access() async -> LibraryAccess { await library.access() }
+    func requestAccess() async -> LibraryAccess { await library.requestAccess() }
+    func assets(takenIn period: DateInterval) async throws -> [LibraryAsset] { try await library.assets(takenIn: period) }
+    func assets(ids: [LibraryAsset.ID]) async throws -> [LibraryAsset] { try await library.assets(ids: ids) }
+    func write(_ resource: LibraryResource, of id: LibraryAsset.ID, to url: URL) async throws {
+        try await library.write(resource, of: id, to: url)
+    }
+
+    func resources(of id: LibraryAsset.ID) async throws -> [LibraryResource] {
+        if id == held {
+            held = nil
+            isHolding = true
+            await withCheckedContinuation { release = $0 }
+            isHolding = false
+        }
+        return try await library.resources(of: id)
+    }
+}
+
 /// 가져오기 화면의 규칙. 사진 앱은 가짜(`MockPhotoLibrary`), 큐는 진짜, 서버는 `FakeUploadServer`다.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
@@ -28,16 +66,23 @@ struct ImportTests {
     }
 
     private func model(
-        _ library: MockPhotoLibrary, server: FakeUploadServer = FakeUploadServer(), known: KnownOriginals = KnownOriginals(),
-        log: ResumeLog = ResumeLog()
+        _ library: any PhotoLibrarySource, server: FakeUploadServer = FakeUploadServer(), known: KnownOriginals = KnownOriginals(),
+        trashed: Set<LibraryAsset.ID> = [], log: ResumeLog = ResumeLog(), serverAnswers: @escaping @MainActor () -> Bool = { true }
     ) -> ImportModel {
         ImportModel(
             library: library, queue: UploadQueue(directory: directory, library: library, server: server),
-            known: { known }, resume: { _ in log.resume() }
+            server: { serverAnswers() ? ImportModel.ServerPhotos(known: known, trashedAssetIds: trashed) : nil },
+            resume: { _ in log.resume() }
         )
     }
 
     private func ids(_ candidates: ImportModel.Candidates?) -> [String] { candidates?.fresh.map(\.id) ?? [] }
+
+    /// 가져오기 버튼을 누르고 확인 시트에서 가져오기를 누른 것과 같다.
+    private func confirmAndImport(_ model: ImportModel, _ candidates: ImportModel.Candidates?) async {
+        guard let confirmation = model.confirmation(for: candidates) else { return }
+        await model.importConfirmed(confirmation)
+    }
 
     // MARK: 새 사진
 
@@ -62,16 +107,95 @@ struct ImportTests {
         let model = model(library, known: KnownOriginals(assetIds: ["a1"]), log: log)
         await model.load()
 
-        await model.importNew()
+        let confirmation = try #require(model.confirmation(for: model.newPhotos))
+        #expect(confirmation.assets.map(\.id) == ["a2", "a3"])
+        #expect(await model.queue.items.isEmpty, "확인 시트를 열기만 해서는 넣지 않는다")
+
+        await model.importConfirmed(confirmation)
 
         #expect(await model.queue.items.map(\.id) == ["a2", "a3"])
         #expect(log.count == 1)
         #expect(model.notice == "2장을 올릴 차례에 넣었어요")
+        #expect(model.lastAdded == ["a2", "a3"])
         #expect(ids(model.newPhotos).isEmpty)
+        #expect(model.confirmation(for: model.newPhotos) == nil, "넣을 것이 없으면 확인 시트도 없다")
+    }
 
-        await model.importNew()
-        #expect(await model.queue.items.count == 2)
-        #expect(model.notice == "새로 가져올 사진이 없어요")
+    @Test("확인한 뒤 사진 앱에 사진이 늘어도 확인 시트에 보인 그 사진만 넣고, 늘어난 사진은 새 사진으로 남아야 한다")
+    func importsExactlyWhatWasConfirmed() async throws {
+        let library = SwitchableLibrary(MockPhotoLibrary([photo("a1", 1), photo("a2", 2)]))
+        let model = model(library)
+        await model.load()
+        let confirmation = try #require(model.confirmation(for: model.newPhotos))
+
+        await library.replace(with: MockPhotoLibrary((1...4).map { photo("a\($0)", $0) }))
+        await model.importConfirmed(confirmation)
+
+        #expect(await model.queue.items.map(\.id) == ["a1", "a2"])
+        #expect(model.notice == "2장을 올릴 차례에 넣었어요")
+        #expect(ids(model.newPhotos) == ["a3", "a4"])
+    }
+
+    @Test("되돌리면 방금 넣은 사진 중 아직 올리기 시작하지 않은 것만 빼고, 꺼내는 중인 사진은 그대로 올려야 한다")
+    func undoRemovesOnlyNotStarted() async throws {
+        let library = SwitchableLibrary(MockPhotoLibrary((1...3).map { photo("a\($0)", $0) }))
+        let model = model(library)
+        await model.load()
+        await confirmAndImport(model, model.newPhotos)
+        #expect(model.lastAdded == ["a1", "a2", "a3"])
+
+        await library.hold("a1")
+        let run = Task { try await model.queue.run(known: KnownOriginals()) }
+        while !(await library.isHolding) { await Task.yield() }
+
+        await model.undoAdd()
+
+        #expect(await model.queue.items.map(\.id) == ["a1"], "꺼내는 중인 사진은 run이 상태를 쓸 자리라 빼지 않는다")
+        #expect(model.notice == "2장을 넣기 전으로 돌렸어요. 1장은 이미 올리기 시작해서 그대로 올려요")
+        #expect(model.lastAdded.isEmpty, "한 번만 되돌린다")
+        #expect(ids(model.newPhotos) == ["a2", "a3"])
+
+        await library.resume()
+        try await run.value
+        await model.refresh()
+        #expect(model.summary.recorded == 1, "되돌리기가 끼어들어도 run은 멈추지 않는다")
+    }
+
+    @Test("되돌리기는 기록되거나 꺼낸 사진, 이번에 넣지 않은 사진은 건드리지 않아야 한다")
+    func undoLeavesStartedAndOlder() async throws {
+        let library = MockPhotoLibrary((1...3).map { photo("a\($0)", $0) })
+        let model = model(library)
+        await model.load()
+        await confirmAndImport(model, model.newPhotos)
+        try await model.queue.run(known: KnownOriginals())
+
+        #expect(try await model.queue.cancel(["a1", "a2", "a3"]) == 0, "기록된 사진은 빼지 않는다")
+        #expect(await model.queue.items.count == 3)
+    }
+
+    @Test("서버 목록을 받지 못하면 새 사진을 세지 않고, 앱 휴지통에 있는 사진은 새 사진으로 세지 않아야 한다")
+    func countsOnlyWithServerListAndSkipsTrash() async throws {
+        let library = MockPhotoLibrary((1...3).map { photo("a\($0)", $0) })
+        var answers = false
+        let model = model(library, trashed: ["a2"], serverAnswers: { answers })
+
+        await model.load()
+        #expect(model.newPhotos == nil, "이미 올린 사진까지 새 사진으로 셀 수 있어 수를 보이지 않는다")
+        #expect(model.isServerUnknown)
+
+        answers = true
+        await model.countNew()
+        #expect(!model.isServerUnknown)
+        #expect(ids(model.newPhotos) == ["a1", "a3"])
+    }
+
+    @Test("확인 시트의 크기는 사진은 화소, 영상은 길이와 해상도로 어림한다")
+    func estimatesSize() {
+        let photo = LibraryAsset(id: "p", kind: .photo, takenAt: day, width: 4_032, height: 3_024, duration: nil)
+        let video = LibraryAsset(id: "v", kind: .video, takenAt: day, width: 3_840, height: 2_160, duration: .seconds(10))
+        #expect(photo.estimatedBytes == 3_048_192)
+        #expect(video.estimatedBytes == 60_000_000)
+        #expect(ImportModel.Confirmation(assets: [photo, video]).estimatedBytes.byteText == "63.0MB")
     }
 
     @Test("사진 앱 권한을 아직 묻지 않았으면 열 때 묻지 않고, 세지도 넣지도 않아야 한다")
@@ -81,7 +205,7 @@ struct ImportTests {
         let model = model(library, log: log)
 
         await model.load()
-        await model.importNew()
+        await confirmAndImport(model, model.newPhotos)
 
         #expect(model.newPhotos == nil)
         #expect(!model.canAdd)
@@ -102,7 +226,8 @@ struct ImportTests {
         let model = model(MockPhotoLibrary([photo("a1", 1)]))
 
         await model.load()
-        await model.importNew()
+        #expect(model.confirmation(for: model.newPhotos) != nil)
+        await confirmAndImport(model, model.newPhotos)
 
         #expect(model.isStoreDamaged)
         #expect(!model.canAdd)
@@ -139,12 +264,14 @@ struct ImportTests {
         await model.load()
         let period = ImportModel.period(from: day, to: day.addingTimeInterval(86_400), calendar: .current)
 
-        await model.importPeriod(period)
+        await model.countPeriod(period)
+        await confirmAndImport(model, model.periodPhotos)
 
         #expect(model.periodPhotos?.total == 2)
         #expect(await model.queue.items.map(\.id) == ["in1"])
 
-        await model.importPicked(["late", "in1"])
+        await model.countPicked(["late", "in1"])
+        await confirmAndImport(model, model.pickedPhotos)
         #expect(model.pickedPhotos?.total == 2)
         #expect(await model.queue.items.map(\.id) == ["in1", "late"])
         #expect(ids(model.newPhotos) == ["old"])
@@ -157,7 +284,8 @@ struct ImportTests {
         let library = MockPhotoLibrary((1...3).map { photo("a\($0)", $0) })
         let model = model(library)
         await model.load()
-        await model.importPicked(["a1", "a2"])
+        await model.countPicked(["a1", "a2"])
+        await confirmAndImport(model, model.pickedPhotos)
         #expect(model.progress == (0, 2))
 
         try await model.queue.run(known: KnownOriginals())
@@ -165,7 +293,8 @@ struct ImportTests {
         #expect(model.progress == (2, 2))
         #expect(model.summary.recorded == 2)
 
-        await model.importPicked(["a3"])
+        await model.countPicked(["a3"])
+        await confirmAndImport(model, model.pickedPhotos)
         #expect(model.progress == (0, 1))
     }
 
@@ -178,7 +307,7 @@ struct ImportTests {
         let log = ResumeLog()
         let model = model(library, log: log)
         await model.load()
-        await model.importNew()
+        await confirmAndImport(model, model.newPhotos)
         try await model.queue.run(known: KnownOriginals())
         await model.refresh()
         #expect(model.failedItems.map(\.id) == ["a1"])
@@ -204,7 +333,7 @@ struct ImportTests {
         await server.storeStillOnly(sha256: still.sha256)
         let model = model(library, server: server)
         await model.load()
-        await model.importNew()
+        await confirmAndImport(model, model.newPhotos)
         try await model.queue.run(known: KnownOriginals())
         await model.refresh()
         #expect(model.stoppedItems.map(\.state) == [.notUploadable(.recordedWithoutLiveVideo)])
@@ -231,7 +360,8 @@ struct ImportTests {
         let library = MockPhotoLibrary([broken, photo("ok", 2), photo("wait", 3)])
         let model = model(library)
         await model.load()
-        await model.importPicked(["broken", "ok"])
+        await model.countPicked(["broken", "ok"])
+        await confirmAndImport(model, model.pickedPhotos)
         try await model.queue.run(known: KnownOriginals())
         try await model.queue.add([photo("wait", 3).asset])
         await model.refresh()
@@ -268,12 +398,12 @@ struct ImportTests {
         await library.makeUnreadable(.original, of: "a1")
         let model = model(library)
         await model.load()
-        await model.importNew()
+        await confirmAndImport(model, model.newPhotos)
         try await model.queue.run(known: KnownOriginals())
-        model.notice = nil
+        model.dismissNotice()
 
         UserDefaults.standard.removeObject(forKey: UploadSettings.wifiOnlyKey)
-        let screen = try HostedScreen(ImportScreen(model: model, network: NetworkWatch(fixed: .cellular)))
+        let screen = try HostedScreen(ImportScreen(model: model, network: NetworkPathWatch(fixed: .cellular)))
         try await screen.find("실패한 사진 1장")
         try await screen.find("올림 확인, 1장")
         #expect(screen.elements.contains { ($0.accessibilityLabel ?? "").contains(UploadFailure.libraryUnreadable.text) })

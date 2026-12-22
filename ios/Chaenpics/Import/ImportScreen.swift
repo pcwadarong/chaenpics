@@ -6,11 +6,11 @@ import SwiftUI
 struct ImportScreen: View {
     /// 서버를 쓰는 빌드에만 있다.
     let model: ImportModel?
-    var network: NetworkWatch?
+    var network: NetworkPathWatch?
 
     var body: some View {
         if let model {
-            ImportContent(model: model, network: network ?? NetworkWatch())
+            ImportContent(model: model, network: network ?? NetworkPathWatch())
         } else {
             SubScreen(title: "가져오기") {
                 MessageText("목데이터 빌드에는 올릴 서버가 없어서 가져올 수 없어요")
@@ -26,7 +26,8 @@ private struct ImportContent: View {
     @State private var periodStart = Calendar.current.date(byAdding: .day, value: -6, to: .now) ?? .now
     @State private var periodEnd = Date.now
     @State private var picked: [PhotosPickerItem] = []
-    @State var network: NetworkWatch
+    @State private var confirming: ImportModel.Confirmation?
+    @State var network: NetworkPathWatch
     @AppStorage(UploadSettings.wifiOnlyKey) private var wifiOnly = UploadSettings.wifiOnlyDefault
     @Environment(\.openURL) private var openURL
 
@@ -60,9 +61,16 @@ private struct ImportContent: View {
                 .padding(.horizontal, Theme.Spacing.screenMargin)
             }
             if let notice = model.notice {
-                SaveNotice(message: notice, buttonTitle: "확인") { model.notice = nil }
+                if model.lastAdded.isEmpty {
+                    SaveNotice(message: notice, buttonTitle: "확인") { model.dismissNotice() }
+                } else {
+                    SaveNotice(message: notice, buttonTitle: "되돌리기", action: { Task { await model.undoAdd() } }) {
+                        model.dismissNotice()
+                    }
+                }
             }
         }
+        .sheet(item: $confirming) { ImportConfirmSheet(model: model, confirmation: $0) }
         .task { await model.load() }
         .task { await model.watch() }
         .task(id: period) { if source == .period { await model.countPeriod(period) } }
@@ -118,7 +126,7 @@ private struct ImportContent: View {
     @ViewBuilder
     private var newPhotos: some View {
         explanation("사진 앱에 있지만 아직 가져오지 않은 사진이에요")
-        candidates(model.newPhotos, total: nil) { await model.importNew() }
+        candidates(model.newPhotos, total: nil)
     }
 
     @ViewBuilder
@@ -129,7 +137,7 @@ private struct ImportContent: View {
             OptionRow(title: "끝") { dayPicker("끝", $periodEnd) }
         }
         .outlined()
-        section { candidates(model.periodPhotos, total: "이 기간") { await model.importPeriod(period) } }
+        section { candidates(model.periodPhotos, total: "이 기간") }
             .padding(.top, 12)
     }
 
@@ -141,23 +149,25 @@ private struct ImportContent: View {
         }
         .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget))
         if !picked.isEmpty {
-            section { candidates(model.pickedPhotos, total: "고른 사진") { await model.importPicked(pickedIds) } }
+            section { candidates(model.pickedPhotos, total: "고른 사진") }
                 .padding(.top, 12)
         }
     }
 
-    /// 몇 장 중 몇 장이 새 사진인지와 가져오기 버튼.
+    /// 몇 장 중 몇 장이 새 사진인지와 가져오기 버튼. 버튼은 확인 시트를 연다.
     @ViewBuilder
-    private func candidates(_ candidates: ImportModel.Candidates?, total: String?, add: @escaping () async -> Void) -> some View {
+    private func candidates(_ candidates: ImportModel.Candidates?, total: String?) -> some View {
         let fresh = candidates?.fresh.count ?? 0
         let counted = candidates.map { candidates in
             total.map { "\($0) \(candidates.total.photoCountText) · 새 사진 \(fresh.photoCountText)" }
                 ?? "새 사진 \(fresh.photoCountText)"
         }
-        Text(counted ?? "세는 중")
+        Text(counted ?? (model.isServerUnknown ? "서버 목록을 받지 못해 셀 수 없어요" : "세는 중"))
             .font(Theme.Fonts.meta(13))
             .foregroundStyle(Theme.Colors.ink)
-        wideButton(model.isAdding ? "넣는 중" : "\(fresh.photoCountText) 가져오기", prominence: .primary, action: add)
+        wideButton(model.isAdding ? "넣는 중" : "\(fresh.photoCountText) 가져오기", prominence: .primary) {
+            confirming = model.confirmation(for: candidates)
+        }
             .disabled(fresh == 0 || !model.canAdd)
             .padding(.top, 8)
     }
