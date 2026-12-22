@@ -101,13 +101,14 @@ final class PhotoEditor {
     func record(_ edits: [SavedEdit]) { savedEdits += edits }
 
     func save(_ edits: PhotoEdits, for photoId: Photo.ID) async throws {
-        try await save(edits, for: [photoId])
+        try await save(edits, for: [photoId], confirmedCount: nil)
     }
 
     /// 같은 수정을 한 번에 보낸다. RAW와 함께 찍은 사진의 날짜가 한쪽만 바뀌어 그리드에서 두 칸으로 갈라지지 않게 한다.
-    func save(_ edits: PhotoEdits, for photoIds: [Photo.ID]) async throws {
+    /// `confirmedCount`는 화면에 보여준 장 수다. 여러 장인데 대상 수와 다르면 저장소가 거절한다(AGENTS.md 0번 6항).
+    func save(_ edits: PhotoEdits, for photoIds: [Photo.ID], confirmedCount: Int?) async throws {
         _ = try await repository.editPhotos(
-            Dictionary(uniqueKeysWithValues: photoIds.map { ($0, edits) }), confirmedCount: nil
+            Dictionary(uniqueKeysWithValues: photoIds.map { ($0, edits) }), confirmedCount: confirmedCount
         )
         savedEdits += photoIds.map { .photo($0, edits) }
     }

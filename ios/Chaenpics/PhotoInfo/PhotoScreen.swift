@@ -131,8 +131,8 @@ struct PhotoScreen: View {
             // 묶음은 한 장처럼 다뤄 날짜를 함께 바꾼다. 한쪽만 바뀌면 그리드에서 두 칸으로 갈라진다.
             let photos = bundle(of: photo)
             DateSheet(target: TimeShiftTarget(photo: photo, photos: photos), shift: shiftTime) { showShift in
-                TakenDateSheet(photo: photo, showShift: showShift) {
-                    try await editor.save(PhotoEdits(takenAtOverride: $0), for: photos.map(\.id))
+                TakenDateSheet(photo: photo, count: photos.count, showShift: showShift) {
+                    try await editor.save(PhotoEdits(takenAtOverride: $0), for: photos.map(\.id), confirmedCount: photos.count)
                 }
             }
         }

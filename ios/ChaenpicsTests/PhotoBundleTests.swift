@@ -162,6 +162,48 @@ struct PhotoBundleTests {
         #expect(editor.failedFavoriteIds.isEmpty)
     }
 
+    @Test("묶음의 날짜를 저장할 때, 보여준 장 수가 대상과 같으면 둘 다 바뀌고 다르면 아무것도 바뀌지 않아야 한다")
+    func savesBundleDate() async throws {
+        let repository = MockPhotoRepository(library: try Self.bundledLibrary())
+        let editor = PhotoEditor(repository: repository)
+        let edits = PhotoEdits(takenAtOverride: .set(try Date("2026-10-05T12:00:00Z", strategy: .iso8601)))
+        let photoIds = ["photo-06", "photo-06-raw"]
+
+        await #expect(throws: PhotoRepositoryError.self) { try await editor.save(edits, for: photoIds, confirmedCount: 1) }
+        #expect(try await Self.changedDateIds(in: repository).isEmpty)
+        #expect(editor.savedEdits.isEmpty)
+
+        try await editor.save(edits, for: photoIds, confirmedCount: 2)
+        #expect(try await Self.changedDateIds(in: repository) == Set(photoIds))
+    }
+
+    private static func changedDateIds(in repository: MockPhotoRepository) async throws -> Set<Photo.ID> {
+        Set(try await repository.allPhotos().filter { ["photo-06", "photo-06-raw"].contains($0.id) && $0.takenAtOverride != nil }.map(\.id))
+    }
+
+    @Test("사진 화면에서 묶음의 날짜를 바꾸고 파일 날짜로 되돌릴 때, 2장이라고 보이고 둘 다 바뀌어야 한다", .timeLimit(.minutes(1)))
+    func changesBundleDateOnScreen() async throws {
+        let repository = MockPhotoRepository(library: try Self.bundledLibrary())
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
+        ))
+
+        try await screen.tap("날짜 바꾸기")
+        try await screen.find("RAW와 함께 찍은 사진 2장의 날짜를 같이 바꿔요")
+        try await waitUntil { screen.window.descendant(UIDatePicker.self) != nil }
+        let picker = try #require(screen.window.descendant(UIDatePicker.self))
+        picker.date = try Date("2026-10-05T12:00:00Z", strategy: .iso8601)
+        picker.sendActions(for: .valueChanged)
+        try await waitUntil { screen.element("2장 모두 이 날짜로 바꾸기")?.isEnabled == true }
+        try await screen.tap("2장 모두 이 날짜로 바꾸기")
+        try await waitUntil { (try? await Self.changedDateIds(in: repository))?.count == 2 }
+        try await waitUntil { !screen.exists("RAW와 함께 찍은 사진 2장의 날짜를 같이 바꿔요") }
+
+        try await screen.tap("날짜 바꾸기")
+        try await screen.tap("2장 모두 파일 날짜로 되돌리기 · 2026.12.14")
+        try await waitUntil { (try? await Self.changedDateIds(in: repository))?.isEmpty == true }
+    }
+
     // MARK: 내보내기
 
     private let workspace = URL.temporaryDirectory.appending(path: "export-bundle-\(UUID().uuidString)", directoryHint: .isDirectory)
