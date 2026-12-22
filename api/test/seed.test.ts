@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getPlatformProxy } from "wrangler";
+import { RAW_PHOTO_IDS } from "../seed/images.ts";
 import { library, seedDatabase } from "../seed/library.ts";
 import { useServer, type Json } from "./server.ts";
 
@@ -98,8 +99,8 @@ describe.runIf(process.platform === "darwin")("시드 이미지", () => {
       getPlatformProxy<{ DB: D1Database; BUCKET: R2Bucket }>({ persist: { path: join(directory, "v3") }, remoteBindings: false });
     const photos = library.photos as Json[];
 
-    // 사진마다 원본, 썸네일 두 장이고, 라이브 포토는 영상이 하나 더 있다.
-    const files = photos.length * 3 + photos.filter(({ kind }) => kind === "live").length;
+    // 사진마다 원본, 썸네일 두 장이고, 라이브 포토는 영상이, RAW와 함께 찍은 사진은 RAW가 하나 더 있다.
+    const files = photos.length * 3 + photos.filter(({ kind }) => kind === "live").length + RAW_PHOTO_IDS.length;
     expect(seed(`--persist-to=${directory}`)).toMatchObject({ status: 0, output: expect.stringContaining(`${files}개`) });
     expect(seed(`--persist-to=${directory}`)).toMatchObject({ status: 0, output: expect.stringContaining(" 0개") });
 
@@ -116,12 +117,18 @@ describe.runIf(process.platform === "darwin")("시드 이미지", () => {
     expect(rows).toHaveLength(photos.length);
 
     // 앱의 내보내기가 받은 원본의 해시를 DB의 `sha256`과 비교한다. 모든 사진이 같아야 한다.
-    for (const { id, sha256: hash, bytes, r2_key, thumb_sm_key, thumb_lg_key, live_video_key } of rows) {
+    for (const { id, sha256: hash, bytes, r2_key, thumb_sm_key, thumb_lg_key, live_video_key, raw_key, raw_bytes } of rows) {
       const original = await read(r2_key);
       expect({ id, sha256: sha256(original), bytes: original.byteLength }).toEqual({ id, sha256: hash, bytes });
       expect([r2_key, thumb_sm_key, thumb_lg_key].map((key) => key.match(/([0-9a-f]{64})\.\w+$/)![1])).toEqual([hash, hash, hash]);
       if (live_video_key !== null) expect(live_video_key).toBe(`live/${sha256(await read(live_video_key))}.mov`);
+      // 내보내기는 받은 RAW의 해시를 키와, 크기를 `raw_bytes`와 맞춰 본다.
+      if (raw_key !== null) {
+        const raw = await read(raw_key);
+        expect({ raw_key, raw_bytes }).toEqual({ raw_key: `raw/${sha256(raw)}.dng`, raw_bytes: raw.byteLength });
+      } else expect(raw_bytes).toBeNull();
     }
+    expect(rows.filter(({ raw_key }) => raw_key !== null).map(({ id }) => id)).toEqual(RAW_PHOTO_IDS);
 
     const live = rows.filter(({ kind }) => kind === "live");
     expect(live.map(({ id }) => id).sort()).toEqual(["photo-03", "photo-35"]);
