@@ -209,6 +209,13 @@ final class FolderUITests: AppUITestCase {
         assertText("사진 4장")
         XCTAssertTrue(app.keyboards.firstMatch.disappears(within: 5), "돌아왔을 때 키보드가 결과를 가린다")
         capture("search-returned")
+        // 지도의 핀과 아래 그리드가 같은 4장을 센다. 필름 사진은 바꾼 위치로 같은 핀에 든다.
+        open("지도")
+        XCTAssertTrue(app.buttons["애월읍 · 제주, 사진 4장"].appears(within: 10))
+        assertText("사진 지도 범위 4장")
+        XCTAssertTrue(app.buttons["지도"].isSelected)
+        capture("search-map")
+        open("사진")
         open("선택")
         found.firstMatch.tap()
         XCTAssertTrue(found.firstMatch.isSelected)

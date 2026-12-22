@@ -1,4 +1,5 @@
 import Foundation
+import MapKit
 import SwiftUI
 import Testing
 import UIKit
@@ -99,6 +100,63 @@ struct SearchLibraryTests {
         #expect(search.find("이나무(2)").photoIds == [ids[1]])
         #expect(search.find("이나무 회사").photoIds == [ids[2]])
         #expect(search.suggestedNames(for: "이나무") == ["이나무(2)", "이나무 회사"])
+    }
+
+    @Test("칩으로 거른 결과를 지도로 볼 때, 핀과 지도 아래 그리드가 그 결과의 위치 있는 사진과 같아야 한다")
+    mutating func mapUsesSameResult() {
+        add("애월", .topic, id: "tag-aewol", to: ["photo-1", "photo-55"])
+        let search = SearchLibrary(library)
+        let tag = SearchMeaning.ID(keys: ["애월"], kinds: [.tag])
+        let results = [search.find("제주"), search.find("애월"), search.find("애월", off: [tag]), search.find("애월 콩이")]
+        #expect(results[2].photoCount < results[1].photoCount)
+
+        for result in results {
+            #expect(Set(result.photos.map(\.id)) == result.photoIds)
+            let located = Set(result.photos.filter { $0.location != nil }.map(\.id))
+            let pins = PhotoPins(photos: result.photos, in: .world, cellSize: MKMapSize.world.width / 50)
+            #expect(pins.photoIds == located)
+            #expect(pins.unlocatedCount == result.photoCount - located.count)
+            #expect(Set(result.sections(onlyIn: pins.photoIds).flatMap(\.cells).map(\.id)) == located)
+        }
+        // "애월 콩이"의 필름 사진은 바꾼 위치로 지도에 오른다.
+        #expect(PhotoPins(photos: results[3].photos, in: .world, cellSize: 1).photoIds.contains("photo-40"))
+    }
+
+    @Test("지도로 보다가 검색어를 바꿨을 때, 다시 묶기 전의 옛 핀으로 장 수를 세지 않고 장 수가 늘 그리드와 같아야 한다")
+    mutating func mapGridIgnoresPinsOfOtherQuery() {
+        add("서류", .topic, id: "tag-papers", to: ["photo-05", "photo-07", "photo-31"])
+        let search = SearchLibrary(library)
+        typealias Version = SearchScreen.MapVersion
+        func pinned(_ text: String, editCount: Int = 0) -> ShownPins<Version> {
+            let photos = search.find(text).photos
+            return ShownPins(
+                version: Version(query: SearchQuery(text: text), editCount: editCount),
+                pins: PhotoPins(photos: photos, in: .world, cellSize: MKMapSize.world.width / 50)
+            )
+        }
+        func grid(_ text: String, shown: ShownPins<Version>?, editCount: Int = 0) -> SearchMapGrid {
+            SearchMapGrid(
+                result: search.find(text), shown: shown, version: Version(query: SearchQuery(text: text), editCount: editCount)
+            )
+        }
+
+        // 위치 있는 사진이 없는 결과로 바뀌면 지도가 사라져 다시 묶지 않는다. 옛 핀이 남으면 안 된다.
+        let unlocated = grid("서류", shown: pinned("애월"))
+        #expect(!unlocated.hasLocatedPhotos)
+        #expect(unlocated.photoCount == 0 && unlocated.sections.isEmpty)
+        #expect(unlocated.unlocatedCount == 3)
+
+        // 칩을 좁히면 다시 묶을 때까지 비워 둔다. 옛 핀 수에는 새 결과에 없는 사진도 들어 있다.
+        let narrowed = grid("애월 콩이", shown: pinned("애월"))
+        #expect(narrowed.photoCount == 0 && narrowed.sections.isEmpty)
+
+        // 같은 검색어에서 사진만 고쳤으면 옛 핀을 쓴다. 비우면 고르던 사진이 풀린다.
+        let edited = grid("애월 콩이", shown: pinned("애월 콩이"), editCount: 1)
+        #expect(edited.photoCount == 4)
+        for value in [unlocated, narrowed, edited] {
+            #expect(value.photoCount == value.sections.flatMap(\.cells).count)
+        }
+        #expect(grid("애월 콩이", shown: nil).unlocatedCount == 0)
     }
 
     @Test("한 낱말이 여러 뜻일 때, 어느 쪽이든 맞으면 나오고 칩을 끄면 그 뜻만 빠져야 한다")
