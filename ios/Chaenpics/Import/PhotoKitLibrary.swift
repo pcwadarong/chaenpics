@@ -2,7 +2,7 @@ import Foundation
 import Photos
 
 /// 실제 사진 앱. 읽기 권한(`readWrite`)을 쓰지만 쓰는 API는 부르지 않는다.
-/// `addOnly`로는 사진을 읽을 수 없고, 나중에 만들 "가져온 뒤 사진 앱에서 지우기"도 같은 권한을 쓴다.
+/// `addOnly`로는 사진을 읽을 수 없고, 사진 앱에서 지우기(`PhotoKitEraser`)도 같은 권한을 쓴다.
 struct PhotoKitLibrary: PhotoLibrarySource {
     func access() async -> LibraryAccess { Self.access(PHPhotoLibrary.authorizationStatus(for: .readWrite)) }
 
@@ -57,7 +57,29 @@ struct PhotoKitLibrary: PhotoLibrarySource {
         try await PHAssetResourceManager.default().writeData(for: match, toFile: url, options: options)
     }
 
+    func deletionCautions(of ids: [LibraryAsset.ID]) async throws -> [LibraryAsset.ID: LibraryCaution] {
+        try await checkAccess()
+        var cautions: [LibraryAsset.ID: LibraryCaution] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: Self.fetchOptions()).enumerateObjects { asset, _, _ in
+            if asset.representsBurst {
+                cautions[asset.localIdentifier] = .burst
+            } else if PHAssetResource.assetResources(for: asset).contains(where: { Self.isEdit($0.type) }) {
+                cautions[asset.localIdentifier] = .edited
+            }
+        }
+        return cautions
+    }
+
     // MARK: 규칙
+
+    /// 사진 앱에서 고치면 생기는 파일. 되돌리기를 누르면 사라진다.
+    static func isEdit(_ type: PHAssetResourceType) -> Bool {
+        switch type {
+        case .fullSizePhoto, .fullSizeVideo, .fullSizePairedVideo, .adjustmentData,
+             .adjustmentBasePhoto, .adjustmentBaseVideo, .adjustmentBasePairedVideo: true
+        default: false
+        }
+    }
 
     static func access(_ status: PHAuthorizationStatus) -> LibraryAccess {
         switch status {

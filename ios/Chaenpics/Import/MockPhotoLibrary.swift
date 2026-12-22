@@ -16,6 +16,22 @@ actor MockPhotoLibrary: PhotoLibrarySource {
     private var unreadable: Set<Key> = []
     /// 원본을 꺼낸 순서. 이미 가져온 사진을 다시 읽지 않았는지 본다.
     private(set) var writes: [(id: LibraryAsset.ID, role: LibraryResource.Role)] = []
+    /// 지우기 요청마다 넘어온 id. 지우면 안 되는 사진이 넘어오지 않았는지 본다.
+    private(set) var eraseRequests: [[LibraryAsset.ID]] = []
+    /// 사진 앱에서 고쳤거나 연속 촬영인 사진.
+    private var cautions: [LibraryAsset.ID: LibraryCaution] = [:]
+    /// iOS의 지우기 확인창에서 사용자가 누를 답.
+    private var eraseAnswer = EraseAnswer.allow
+
+    enum EraseAnswer: Sendable {
+        case allow
+        /// 시스템 확인창에서 지우지 않기를 누른다.
+        case decline
+        /// 받아들였지만 이 사진은 남는다.
+        case keep(Set<LibraryAsset.ID>)
+        /// 사진 앱이 오류로 답하고 아무것도 지우지 않는다.
+        case fail
+    }
 
     private struct Key: Hashable {
         let id: LibraryAsset.ID
@@ -37,6 +53,10 @@ actor MockPhotoLibrary: PhotoLibrarySource {
     func add(_ file: (resource: LibraryResource, data: Data), afterListing id: LibraryAsset.ID) {
         addedAfterListing[id, default: []].append(file)
     }
+
+    func answerErase(_ answer: EraseAnswer) { eraseAnswer = answer }
+
+    func mark(_ id: LibraryAsset.ID, as caution: LibraryCaution?) { cautions[id] = caution }
 
     func access() -> LibraryAccess { state }
 
@@ -73,9 +93,36 @@ actor MockPhotoLibrary: PhotoLibrarySource {
         try match.data.write(to: url, options: .withoutOverwriting)
     }
 
+    func deletionCautions(of ids: [LibraryAsset.ID]) throws -> [LibraryAsset.ID: LibraryCaution] {
+        guard state.canRead else { throw LibraryReadError.noAccess }
+        let present = Set(items.map(\.asset.id))
+        return cautions.filter { ids.contains($0.key) && present.contains($0.key) }
+    }
+
+    private func remove(_ ids: [LibraryAsset.ID], keeping kept: Set<LibraryAsset.ID>) -> (erased: Int, remaining: Int) {
+        let requested = Set(ids)
+        let before = items.count
+        items.removeAll { requested.contains($0.asset.id) && !kept.contains($0.asset.id) }
+        return (before - items.count, items.count { requested.contains($0.asset.id) })
+    }
+
     private func item(_ id: LibraryAsset.ID) throws -> Item {
         guard state.canRead else { throw LibraryReadError.noAccess }
         guard let item = items.first(where: { $0.asset.id == id }) else { throw LibraryReadError.assetGone(id) }
         return item
+    }
+}
+
+extension MockPhotoLibrary: PhotoLibraryEraser {
+    func erase(_ ids: [LibraryAsset.ID]) -> LibraryErasure {
+        eraseRequests.append(ids)
+        let (answer, kept): (LibraryErasure.Answer, Set<LibraryAsset.ID>) = switch eraseAnswer {
+        case .allow: (.accepted, [])
+        case let .keep(kept): (.accepted, kept)
+        case .decline: (.declined, Set(ids))
+        case .fail: (.failed, Set(ids))
+        }
+        let counts = remove(ids, keeping: kept)
+        return LibraryErasure(answer: answer, erased: counts.erased, remaining: counts.remaining)
     }
 }

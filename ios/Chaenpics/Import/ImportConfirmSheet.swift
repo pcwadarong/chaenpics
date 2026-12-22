@@ -9,6 +9,8 @@ struct ImportConfirmSheet: View {
     var added: () -> Void = {}
 
     @AppStorage(UploadSettings.wifiOnlyKey) private var wifiOnly = UploadSettings.wifiOnlyDefault
+    /// 매번 켜진 채로 연다(#15 Q5). 켜도 지우지는 않고, 다 올라간 뒤 지울 장 수를 보이는 시트를 연다.
+    @State private var deleteAfterUpload = true
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -19,16 +21,20 @@ struct ImportConfirmSheet: View {
                 OptionRow(title: "크기") { value("약 \(confirmation.estimatedBytes.byteText)") }
                 divider
                 OptionRow(title: "올리는 연결") { value(wifiOnly ? "와이파이에서만" : "셀룰러도 씀") }
+                if model.canDeleteFromLibrary {
+                    divider
+                    OnOffRow(title: "올린 뒤 사진 앱에서 지우기", isOn: $deleteAfterUpload)
+                }
             }
             .background(Theme.Colors.white)
             .outlined()
-            Text("사진 앱의 사진은 그대로 두고 사본을 올려요. 넣은 뒤 아직 올리기 시작하지 않은 사진은 되돌릴 수 있어요")
+            Text(note)
                 .font(Theme.Fonts.label)
                 .foregroundStyle(Theme.Colors.pencil)
                 .fixedSize(horizontal: false, vertical: true)
             Button {
                 Task {
-                    await model.importConfirmed(confirmation)
+                    await model.importConfirmed(confirmation, deleteAfterUpload: model.canDeleteFromLibrary && deleteAfterUpload)
                     dismiss()
                     added()
                 }
@@ -38,6 +44,12 @@ struct ImportConfirmSheet: View {
             .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .primary))
             .disabled(!model.canAdd)
         }
+    }
+
+    private var note: String {
+        let copy = "사진 앱의 사진은 그대로 두고 사본을 올려요. 넣은 뒤 아직 올리기 시작하지 않은 사진은 되돌릴 수 있어요"
+        guard model.canDeleteFromLibrary, deleteAfterUpload else { return copy }
+        return copy + ". 다 올라가면 서버에 원본이 있는 사진의 수를 보여 주고, 눌러야 사진 앱에서 지워요"
     }
 
     private func value(_ text: String) -> some View {

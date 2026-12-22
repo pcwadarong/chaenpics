@@ -73,6 +73,10 @@ private actor SwitchableLibrary: PhotoLibrarySource {
         }
         return try await library.resources(of: id)
     }
+
+    func deletionCautions(of ids: [LibraryAsset.ID]) async throws -> [LibraryAsset.ID: LibraryCaution] {
+        try await library.deletionCautions(of: ids)
+    }
 }
 
 /// 가져오기 화면의 규칙. 사진 앱은 가짜(`MockPhotoLibrary`), 큐는 진짜, 서버는 `FakeUploadServer`다.
@@ -253,6 +257,26 @@ struct ImportTests {
         await leaving.value
 
         #expect(ids(model.newPhotos) == ["a1", "a2", "a3"], "지우면 홈의 새 사진 알림이 사라진다")
+    }
+
+    @Test("켠 직후 홈이 세는 사이 가져오기 화면을 열었다 바로 나가도, 홈의 세기가 끝나면 새 사진 수를 써야 한다")
+    func earlierCountWritesWhenLaterIsCancelled() async throws {
+        let library = SwitchableLibrary(MockPhotoLibrary((1...3).map { photo("a\($0)", $0) }))
+        let model = model(library)
+
+        // 켤 때 홈이 처음 센다.
+        await library.holdNextListing()
+        let home = Task { await model.load() }
+        while !(await library.isHoldingListing) { await Task.yield() }
+        // 가져오기 화면의 세기. 시작하자마자 화면을 나가 취소된다.
+        let screen = Task { await model.countNew() }
+        screen.cancel()
+        await screen.value
+        #expect(model.newPhotos == nil)
+
+        await library.releaseListing()
+        await home.value
+        #expect(ids(model.newPhotos) == ["a1", "a2", "a3"], "마지막 세기만 쓰면 홈 배너가 다음에 앞으로 올 때까지 뜨지 않는다")
     }
 
     @Test("서버 목록을 받지 못하면 새 사진을 세지 않고, 앱 휴지통에 있는 사진은 새 사진으로 세지 않아야 한다")
