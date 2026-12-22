@@ -165,7 +165,8 @@ describe("정기 실행", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     await trash(["photo-01"]);
     await trash(["photo-02"], new Date(Date.now() - 29 * DAY).toISOString());
-    await worker.scheduled({} as ScheduledController, await server.env());
+    // 알림 판정이 예약 시각을 쓴다(src/jobs/notify.ts). Cloudflare는 늘 채워서 보낸다.
+    await worker.scheduled({ scheduledTime: Date.now() } as ScheduledController, await server.env());
 
     expect([await row("photo-01"), (await row("photo-02"))?.id]).toEqual([null, "photo-02"]);
   });
