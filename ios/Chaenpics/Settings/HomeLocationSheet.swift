@@ -121,7 +121,7 @@ struct HomeLocationSheet: View {
 
     var body: some View {
         SheetScaffold(title: "집 위치", isCloseDisabled: form.isSaving) {
-            Text("집에서 멀리 며칠 찍은 사진에 여행 폴더를 추천할 때만 써요. 이 폰에만 저장하고 서버로 보내지 않아요")
+            Text("집에서 멀리 며칠 찍은 사진에 여행 폴더를 추천할 때만 써요. 이 폰에만 저장하고 우리 서버로는 보내지 않아요. 장소 검색과 주소 찾기에는 Apple 지도 서비스를 써요")
                 .font(Theme.Fonts.caption)
                 .foregroundStyle(Theme.Colors.pencil)
                 .fixedSize(horizontal: false, vertical: true)

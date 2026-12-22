@@ -98,7 +98,7 @@ struct SettingsScreen: View {
                 }
             }
             .outlined()
-            caption("집에서 멀리 며칠 이어 찍은 사진을 옮길 때 여행 폴더를 추천해요. 이 폰에만 저장하고 서버로 보내지 않아요")
+            caption("집에서 멀리 며칠 이어 찍은 사진을 옮길 때 여행 폴더를 추천해요. 이 폰에만 저장하고 우리 서버로는 보내지 않아요")
         } else {
             wideButton("집 위치 정하기") { homeForm = HomeLocationForm(home: nil) }
             caption("정하면 집에서 멀리 며칠 이어 찍은 사진을 옮길 때 여행 폴더를 추천해요. 정하지 않으면 추천하지 않아요")
