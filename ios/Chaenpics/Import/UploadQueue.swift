@@ -364,6 +364,10 @@ actor UploadQueue {
         } catch APIError.server(status: 409, code: "live_video_not_recorded") {
             try? FileManager.default.removeItem(at: folder)
             try update(item.id, to: .notUploadable(.recordedWithoutLiveVideo))
+        } catch PhotoRepositoryError.liveVideoErased, APIError.server(status: 409, code: "live_video_erased") {
+            // 다시 올려도 같아서 실패로 남기지 않는다. 기록된 것으로 보지 않으니 사진 앱의 라이브 포토도 지우지 않는다.
+            try? FileManager.default.removeItem(at: folder)
+            try update(item.id, to: .notUploadable(.liveVideoErased))
         } catch is OutsideBundle {
             try? FileManager.default.removeItem(at: folder)
             try update(item.id, to: .notUploadable(.recordedOutsideBundle))

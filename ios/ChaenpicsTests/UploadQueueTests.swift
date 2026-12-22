@@ -31,6 +31,8 @@ actor FakeUploadServer: UploadServer {
     private var issued = 0
     /// 휴지통 비우기가 이 영상을 쓰는 사진을 지우는 중이다.
     private var purgingVideos: Set<String> = []
+    /// 라이브를 끈 뒤 30일이 지나 영상을 지운 사진의 원본 sha. 영상과 함께 다시 기록하면 409 `live_video_erased`다.
+    private var erasedVideos: Set<String> = []
     /// 다음 기록에서, 확인한 뒤 같은 영상의 비우기가 끝난 것처럼 영상을 지우고 409를 준다. 사진 줄은 남긴다.
     private var dropVideoOnNextRecord = false
     /// 다음 `POST /uploads`나 `POST /photos`를 이 횟수만큼 연결 끊김으로 실패시킨다.
@@ -137,6 +139,8 @@ actor FakeUploadServer: UploadServer {
             guard stored.count == video.bytes, stored.md5 == video.md5 else { throw APIError.server(status: 409, code: "live_video_mismatch") }
         }
         if let existing = photos[photo.sha256] {
+            // 실제 앱은 `photo_ids`가 함께 오는 이 답을 `ServerError`가 저장소 오류로 바꾼다.
+            if photo.liveVideo != nil, erasedVideos.contains(photo.sha256) { throw PhotoRepositoryError.liveVideoErased([existing.id]) }
             if photo.liveVideo != nil, existing.body.liveVideo == nil {
                 throw APIError.server(status: 409, code: "live_video_not_recorded")
             }
@@ -183,6 +187,9 @@ actor FakeUploadServer: UploadServer {
     }
 
     /// 영상 없이 기록된 사진이 있는 서버.
+    /// 영상과 함께 기록된 라이브 포토의 라이브를 끄고, 30일이 지나 영상이 지워진 상태로 만든다.
+    func eraseLiveVideo(ofRecorded sha256: String) { erasedVideos.insert(sha256) }
+
     func storeStillOnly(sha256: String) {
         photos[sha256] = Stored(id: "still-\(sha256.prefix(6))", folderId: "folder-inbox", md5: "", body: placeholder(sha256))
     }
@@ -390,6 +397,30 @@ struct UploadQueueTests {
         try await queue.run(known: KnownOriginals())
         states = await stateById(queue)
         #expect(recorded(states["purging"])?.isFullyBackedUp == true)
+        #expect(leftovers.isEmpty)
+    }
+
+    @Test("라이브를 끈 뒤 영상이 지워진 사진을 다시 올리면, 실패로 다시 시도하지 않고 기록되지 않은 채 이유를 남겨야 한다")
+    func erasedLiveVideoStops() async throws {
+        let still = jpeg(1), motion = Data("motion-1".utf8)
+        let live = livePhoto("live", still: still, motion: motion)
+        // 같은 파일을 사진 앱에 한 번 더 가진 경우. 서버에는 같은 사진으로 간다.
+        let again = livePhoto("again", still: still, motion: motion)
+        let library = MockPhotoLibrary([live, again]), server = FakeUploadServer()
+        let queue = try await queue(library, server)
+        try await queue.add([live.asset])
+        try await queue.run(known: KnownOriginals())
+        #expect(recorded(await stateById(queue)["live"])?.isFullyBackedUp == true)
+
+        await server.eraseLiveVideo(ofRecorded: still.sha256)
+        try await queue.add([again.asset])
+        try await queue.run(known: KnownOriginals())
+
+        let item = try #require(await queue.items.first { $0.id == "again" })
+        #expect(item.state == .notUploadable(.liveVideoErased))
+        #expect(!item.canRetryStopped)
+        #expect(try await queue.retryFailed() == 0)
+        #expect(try await queue.retryStopped("again") == false)
         #expect(leftovers.isEmpty)
     }
 

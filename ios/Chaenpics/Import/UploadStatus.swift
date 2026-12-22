@@ -101,6 +101,7 @@ extension NotUploadable {
         case .assetGone: "사진 앱에서 지워졌거나 접근할 수 없게 됐어요"
         case .undecodable: "사진을 열지 못해 작은 사진을 만들 수 없어요"
         case .recordedWithoutLiveVideo: "같은 사진이 영상 없이 이미 있어 영상을 붙이지 못했어요"
+        case .liveVideoErased: "라이브를 끈 사진이라 영상이 이미 지워졌어요. 다시 올려도 붙지 않아요"
         case .recordedOutsideBundle: "RAW와 JPEG 중 하나가 이미 따로 있어 둘을 묶지 못했어요"
         case .bundleMismatch: "같은 묶음 번호에 다른 사진이 있다고 서버가 받지 않았어요"
         case .keepsMismatching: "다시 꺼내 올려도 서버의 파일과 계속 달라요"
