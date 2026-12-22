@@ -78,6 +78,7 @@ struct PhotoKitLibrary: PhotoLibrarySource {
         if burstIdentifier != nil { return .burst }
         if resourceTypes.isEmpty { return .filesUnknown }
         if resourceTypes.contains(where: isEdit) { return .edited }
+        if resourceTypes.contains(.pairedVideo) { return .pairedVideo }
         return nil
     }
 

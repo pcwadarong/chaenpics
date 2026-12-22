@@ -293,6 +293,33 @@ struct DeleteFromLibraryTests {
         #expect(target.kept == ["turningOff": .liveVideoMissing])
     }
 
+    enum ServerVideo: CaseIterable { case on, off, erased, turningOff }
+
+    @Test("종류가 사진이어도 폰에 영상 파일이 있으면, 라이브를 끈 사진은 지우지 않아야 한다", arguments: ServerVideo.allCases)
+    func stillKindWithVideoFileNeedsVideoOnServer(video: ServerVideo) async throws {
+        let still = photo("a1", 1)
+        let motion = (resource: LibraryResource(role: .pairedVideo, fileName: "IMG_a1.MOV", uti: "com.apple.quicktime-movie"), data: Data("motion".utf8))
+        let library = MockPhotoLibrary([MockPhotoLibrary.Item(asset: still.asset, files: still.files + [motion])])
+        let server = FakeUploadServer(), answers = ServerList()
+        let model = try await importModel(library, server: server, list: answers, uploading: ["a1"])
+
+        var uploaded = try #require(await list(server).photos.first)
+        #expect(uploaded.hasLiveVideo, "영상 파일이 있으면 서버에는 라이브로 올라간다")
+        switch video {
+        case .on, .turningOff: break
+        case .off: uploaded.apply(PhotoEdits(liveVideo: Photo.LiveVideo(kind: .photo, key: nil, offAt: day)))
+        case .erased: uploaded.apply(PhotoEdits(liveVideo: .erased))
+        }
+        let current = LibraryDeletionTarget.Server(photos: [uploaded], trashedAssetIds: [])
+        answers.answer = .success(video == .turningOff ? current.turningLiveOff([uploaded.id]) : current)
+
+        let form = try #require(model.deletionForm())
+        await form.check()
+        #expect(await form.erase() == (video == .on))
+        #expect(await library.eraseRequests == (video == .on ? [["a1"]] : []))
+        #expect(form.target?.kept == (video == .on ? [:] : ["a1": .liveVideoMissing]))
+    }
+
     // MARK: 결과
 
     @Test("iOS 확인창에서 거절하면 사진 앱의 사진은 그대로이고, 그렇게 알려야 한다")
@@ -423,6 +450,8 @@ struct LibraryDeletionSafetyTests {
         #expect(PhotoKitLibrary.caution(burstIdentifier: "burst-1", resourceTypes: [.photo]) == .burst)
         #expect(PhotoKitLibrary.caution(burstIdentifier: nil, resourceTypes: []) == .filesUnknown)
         #expect(PhotoKitLibrary.caution(burstIdentifier: nil, resourceTypes: [.photo, .adjustmentData]) == .edited)
-        #expect(PhotoKitLibrary.caution(burstIdentifier: nil, resourceTypes: [.photo, .pairedVideo]) == nil)
+        #expect(PhotoKitLibrary.caution(burstIdentifier: nil, resourceTypes: [.photo, .pairedVideo]) == .pairedVideo)
+        #expect(PhotoKitLibrary.caution(burstIdentifier: nil, resourceTypes: [.photo, .pairedVideo, .adjustmentData]) == .edited)
+        #expect(PhotoKitLibrary.caution(burstIdentifier: nil, resourceTypes: [.photo]) == nil)
     }
 }

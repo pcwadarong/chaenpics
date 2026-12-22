@@ -95,8 +95,11 @@ actor MockPhotoLibrary: PhotoLibrarySource {
 
     func deletionCautions(of ids: [LibraryAsset.ID]) throws -> [LibraryAsset.ID: LibraryCaution] {
         guard state.canRead else { throw LibraryReadError.noAccess }
-        let present = Set(items.map(\.asset.id))
-        return cautions.filter { ids.contains($0.key) && present.contains($0.key) }
+        return items.filter { ids.contains($0.asset.id) }.reduce(into: [:]) { found, item in
+            // `PhotoKitLibrary.caution`처럼 고친 사진과 연속 촬영을 먼저 알린다.
+            let hasVideo = item.files.contains { $0.resource.role == .pairedVideo }
+            found[item.asset.id] = cautions[item.asset.id] ?? (hasVideo ? .pairedVideo : nil)
+        }
     }
 
     private func remove(_ ids: [LibraryAsset.ID], keeping kept: Set<LibraryAsset.ID>) -> (erased: Int, remaining: Int) {
