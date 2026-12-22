@@ -17,7 +17,7 @@ struct PlaceBorrowingTests {
     /// 시각, 시차, 위치만 정한 사진. 위치가 없으면 이름도 없다.
     private func photo(
         _ id: String, _ taken: String, override: String? = nil, offset: Int = 540,
-        at location: Coordinate? = nil, name: String? = nil, trashed: Bool = false
+        at location: Coordinate? = nil, name: String? = nil, detail: Bool = true, trashed: Bool = false
     ) throws -> Photo {
         var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(mock("photo-41"))) as? [String: Any])
         let seconds = { (text: String) in try Date(text, strategy: .iso8601).timeIntervalSinceReferenceDate }
@@ -28,7 +28,7 @@ struct PlaceBorrowingTests {
         json["lat"] = location?.lat
         json["lng"] = location?.lng
         json["placeName"] = name
-        json["placeDetail"] = name.map { "\($0) · 제주" }
+        json["placeDetail"] = detail ? name.map { "\($0) · 제주" } : nil
         json["deletedAt"] = trashed ? try seconds(taken) : nil
         return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: json))
     }
@@ -104,18 +104,25 @@ struct PlaceBorrowingTests {
         #expect(PlaceBorrowing.suggestions(for: moved, among: [movedAway, stayed]).map(\.sourceId) == ["stayed"])
     }
 
-    @Test("빌려 올 값은 바꾼 위치와 장소 이름뿐이고, 이름을 아직 못 찾은 사진이면 좌표를 보이고 이름은 비워야 한다")
+    @Test("빌려 올 값은 바꾼 위치와 두 장소 이름뿐이어야 한다")
     func editsOnlyOverrideAndNames() throws {
         let named = try #require(PlaceBorrowing.suggestions(for: try mock("photo-42"), among: library.photos).first)
         #expect(named.edits == PhotoEdits(
             locationOverride: .set(Self.hyeopjae), placeDetail: .set("한림읍 · 제주"), placeName: .set("협재")
         ))
+    }
+
+    /// 이름이 빈 채로 빌려 가면 이름 채우기가 나중에 그 칸을 채우고, 서버는 그 칸이 바뀌었다고 보고 되돌리기를 거절한다.
+    @Test("장소 이름이 하나라도 없는 사진은 더 가까워도 빌려 주지 않아야 한다")
+    func skipsPhotosWithoutBothNames() throws {
         let target = try photo("film", "2026-10-02T03:00:00Z")
-        let unnamed = try #require(PlaceBorrowing.suggestions(for: target, among: [
-            try photo("unnamed", "2026-10-02T04:00:00Z", at: Self.aewol),
-        ]).first)
-        #expect(unnamed.title == "33.4630, 126.3090")
-        #expect(unnamed.edits == PhotoEdits(locationOverride: .set(Self.aewol), placeDetail: .clear, placeName: .clear))
+        let candidates = [
+            try photo("unnamed", "2026-10-02T03:01:00Z", at: Self.aewol),
+            try photo("short-only", "2026-10-02T03:02:00Z", at: Self.aewol, name: "애월", detail: false),
+            try photo("named", "2026-10-02T05:00:00Z", at: Self.hyeopjae, name: "협재"),
+        ]
+        #expect(PlaceBorrowing.suggestions(for: target, among: candidates).map(\.sourceId) == ["named"])
+        #expect(PlaceBorrowing.suggestions(for: target, among: Array(candidates.prefix(2))).isEmpty)
     }
 }
 
@@ -208,10 +215,9 @@ struct PlaceBorrowFlowTests {
         let editor = PhotoEditor(repository: base)
         let photos = try await base.allPhotos()
         let film = try await base.photo(id: "photo-42")
-        let places = [
-            BorrowedPlace(source: try #require(photos.first { $0.id == "photo-38" }), location: Coordinate(lat: 33.394, lng: 126.2397)),
-            BorrowedPlace(source: try #require(photos.first { $0.id == "photo-36" }), location: Coordinate(lat: 33.463, lng: 126.309)),
-        ]
+        let sources = ["photo-38", "photo-36"].compactMap { id in photos.first { $0.id == id } }
+        let places = sources.compactMap(BorrowedPlace.init(source:))
+        try #require(places.count == 2)
         var savedCount = 0
         let screen = try HostedScreen(
             PlaceBorrowSheet(target: PlaceBorrowTarget(photos: [film], places: places), editor: editor, saved: { savedCount += 1 })
@@ -251,9 +257,8 @@ struct PlaceBorrowFlowTests {
         try await single.tap("이 장소 쓰기")
         #expect(opened == 1)
 
-        let extra = BorrowedPlace(
-            source: try #require(library.info(of: "photo-36")?.photo), location: Coordinate(lat: 33.463, lng: 126.309)
-        )
+        let lender = try #require(library.info(of: "photo-36")?.photo)
+        let extra = try #require(BorrowedPlace(source: lender))
         let split = try HostedScreen(ScrollView { card(places + [extra]) })
         try await split.find("장소 고르기")
         #expect(!split.exists("이 장소 쓰기"))
