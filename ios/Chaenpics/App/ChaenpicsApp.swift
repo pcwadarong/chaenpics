@@ -4,6 +4,8 @@ import SwiftUI
 struct ChaenpicsApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     private let repository: any PhotoRepository
+    private let widgetRefresher: WidgetRefresher?
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         ExportWorkspace.removeLeftovers()
@@ -13,6 +15,14 @@ struct ChaenpicsApp: App {
             // 앱에 함께 들어 있는 파일과 빌드 설정이라, 못 읽으면 실행 환경이 아니라 빌드가 잘못된 것이다.
             fatalError("저장소를 만들지 못했다: \(error)")
         }
+        widgetRefresher = Self.suppliesWidget ? WidgetRefresher(repository: repository) : nil
+    }
+
+    /// 단위 테스트가 앱을 띄울 때와 UI 테스트가 느리거나 실패하는 저장소를 고를 때는 위젯 목록을 쓰지 않는다.
+    /// 위젯이 읽는 만큼 저장소의 실패 횟수가 줄어 화면이 기다리던 실패가 오지 않는다.
+    private static var suppliesWidget: Bool {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["XCTestConfigurationFilePath"] == nil && !environment.keys.contains { $0.hasPrefix("MOCK_") }
     }
 
     private static func makeRepository(for backend: AppBackend) throws -> any PhotoRepository {
@@ -63,6 +73,10 @@ struct ChaenpicsApp: App {
         WindowGroup {
             RootView(repository: repository)
                 .tint(Theme.Colors.accent)
+        }
+        // 열 때는 오늘 목록을, 닫을 때는 앱에서 바꾼 것(휴지통, 즐겨찾기)을 위젯에 넘긴다.
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase != .inactive { widgetRefresher?.refresh() }
         }
     }
 }
