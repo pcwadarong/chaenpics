@@ -68,7 +68,7 @@ struct RootView: View {
         case .folders: FolderHomeScreen(repository: repository, editor: editor)
         case .people: PeopleScreen(repository: repository, editor: editor)
         case .cleanup: CleanupScreen(repository: repository, editor: editor)
-        case .settings: SettingsScreen(notifier: .live)
+        case .settings: SettingsScreen(notifier: .live, homes: .live)
         }
     }
 }
