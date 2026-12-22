@@ -293,6 +293,8 @@ extension PendingChange {
         switch (method, parts.first, parts.count) {
         case (.post, "photos", 2) where parts[1] == "trash": return "휴지통으로 보내기"
         case (.post, "photos", 2) where parts[1] == "restore": return "휴지통에서 꺼내기"
+        case (.post, "photos", 2) where parts[1] == "live-off": return "라이브 끄기"
+        case (.post, "photos", 2) where parts[1] == "live-on": return "라이브 다시 켜기"
         case (.patch, "photos", 1): return Self.photoEditSummary(body)
         case (.patch, "photo-tags", 1): return "태그 붙이고 떼기"
         case (.post, "temporary-tags", 2): return "임시 태그 지우기"
