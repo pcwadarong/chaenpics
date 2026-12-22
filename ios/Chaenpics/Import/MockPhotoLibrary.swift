@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 /// 가짜 사진 앱. 실제 사진 대신 부르는 쪽이 만든 바이트를 원본으로 준다.
 actor MockPhotoLibrary: PhotoLibrarySource {
@@ -99,6 +100,19 @@ actor MockPhotoLibrary: PhotoLibrarySource {
             // `PhotoKitLibrary.caution`처럼 고친 사진과 연속 촬영을 먼저 알린다.
             let hasVideo = item.files.contains { $0.resource.role == .pairedVideo }
             found[item.asset.id] = cautions[item.asset.id] ?? (hasVideo ? .pairedVideo : nil)
+        }
+    }
+
+    func filmScanItems(of assets: [LibraryAsset]) throws -> [FilmScanBatch.Item] {
+        guard state.canRead else { throw LibraryReadError.noAccess }
+        return assets.compactMap { asset in
+            guard let item = items.first(where: { $0.asset.id == asset.id }),
+                  let original = item.files.first(where: { $0.resource.role == .original })
+            else { return nil }
+            return FilmScanBatch.Item(
+                asset: item.asset, fileName: original.resource.fileName,
+                original: CGImageSourceCreateWithData(original.data as CFData, nil)
+            )
         }
     }
 

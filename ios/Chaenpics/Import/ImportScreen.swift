@@ -28,6 +28,7 @@ private struct ImportContent: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var confirming: ImportModel.Confirmation?
     @State private var deleting: DeleteFromLibraryForm?
+    @State private var filmForm: FilmImportForm?
     @State var network: NetworkPathWatch
     @AppStorage(UploadSettings.wifiOnlyKey) private var wifiOnly = UploadSettings.wifiOnlyDefault
     @Environment(\.openURL) private var openURL
@@ -45,6 +46,10 @@ private struct ImportContent: View {
                     if model.isStoreDamaged {
                         ErrorText("업로드 기록을 읽지 못해서 가져오기를 멈췄어요. 기록 파일은 그대로 두었어요")
                             .padding(.bottom, 16)
+                    }
+                    if model.access?.canRead == true, !model.filmScans.isEmpty {
+                        section { filmScans }
+                            .padding(.bottom, 32)
                     }
                     // 여러 뷰를 묶은 조각에 바로 여백을 주면 안의 뷰마다 붙는다. 한 덩어리로 감싼 뒤 준다.
                     section { chooser }
@@ -77,6 +82,7 @@ private struct ImportContent: View {
         }
         .sheet(item: $confirming) { ImportConfirmSheet(model: model, confirmation: $0) }
         .sheet(item: $deleting) { DeleteFromLibrarySheet(form: $0) }
+        .sheet(item: $filmForm) { FilmImportSheet(model: model, form: $0) }
         // 켜고 넣은 사진이 다 끝나면 묻는다. 다른 시트가 떠 있으면 닫힌 뒤에, 화면을 나가 있었으면 돌아왔을 때 묻는다.
         .task(id: isDeletionPromptDue) {
             if isDeletionPromptDue { deleting = model.takeDeletionPrompt() }
@@ -102,11 +108,36 @@ private struct ImportContent: View {
         .onChange(of: wifiOnly) { UploadCenter.shared?.wifiOnlyChanged() }
     }
 
-    private var isDeletionPromptDue: Bool { model.isDeletionPromptReady && confirming == nil && deleting == nil }
+    private var isDeletionPromptDue: Bool {
+        model.isDeletionPromptReady && confirming == nil && deleting == nil && filmForm == nil
+    }
 
     private var meta: String {
         let summary = model.summary
         return "올림 확인 \(summary.recorded.photoCountText) · 건너뛴 중복 \(summary.duplicatesSkipped.photoCountText)"
+    }
+
+    // MARK: 필름 스캔
+
+    /// 새 사진 중 필름 스캔으로 보이는 묶음. "새 사진"으로 가져오면 롤 정보 없이 일반 사진으로 들어간다.
+    @ViewBuilder
+    private var filmScans: some View {
+        sectionTitle("필름 스캔")
+        ForEach(model.filmScans, id: \.itemIds) { batch in
+            VStack(alignment: .leading, spacing: 8) {
+                Text("촬영 정보 없는 사진 \(batch.items.count.photoCountText)이 한꺼번에 들어왔어요")
+                    .font(Theme.Fonts.body)
+                    .foregroundStyle(Theme.Colors.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                wideButton("필름으로 가져오기", prominence: .primary) {
+                    filmForm = await model.filmImportForm(for: batch)
+                }
+                .disabled(!model.canAdd)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .outlined()
+        }
     }
 
     // MARK: 고르기
