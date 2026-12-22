@@ -592,3 +592,44 @@ private func waitForMaking(_ condition: () -> Bool) async throws {
     }
     Issue.record("30초 안에 다 만들지 못했다")
 }
+
+/// 서버에 붙은 앱이 프리셋을 두는 곳. 서버로 보내지 않고 이 폰에 둔다.
+@Suite struct ExportPresetStoreTests {
+    private let suiteName = "ExportPresetStoreTests-\(UUID().uuidString)"
+
+    @Test("저장한 프리셋을 앱을 다시 켠 뒤에도 고른 값 그대로 읽어야 한다", arguments: [
+        ExportSettings(quality: .original, packaging: .each, writesChangedDates: false, removesLocation: true, naming: .original),
+        ExportSettings(quality: .compressed(maxEdge: 1280), packaging: .zip(keepsFolders: false)),
+        ExportSettings(quality: .compressed(maxEdge: 1080), video: .p720),
+    ])
+    func survivesRestart(_ settings: ExportSettings) throws {
+        let saved = try ExportPresetStore(suiteName: suiteName).save(ExportPreset(name: " 블로그 ", settings: settings), replacing: false)
+        #expect(saved == ExportPreset(name: "블로그", settings: settings))
+        #expect(ExportPresetStore(suiteName: suiteName).presets == [saved])
+    }
+
+    @Test("같은 이름은 바꾸기로 했을 때만 바꾸고, 빈 이름은 저장하지 않아야 한다")
+    func sameNameRule() throws {
+        let store = ExportPresetStore(suiteName: suiteName)
+        let (blog, backup) = (ExportSettings(), ExportSettings(quality: .original))
+        _ = try store.save(ExportPreset(name: "블로그", settings: blog), replacing: false)
+        #expect(throws: PhotoRepositoryError.presetNameTaken) {
+            try store.save(ExportPreset(name: "블로그 ", settings: backup), replacing: false)
+        }
+        #expect(throws: PhotoRepositoryError.presetNameEmpty) {
+            try store.save(ExportPreset(name: "  ", settings: backup), replacing: false)
+        }
+        _ = try store.save(ExportPreset(name: "블로그", settings: backup), replacing: true)
+        #expect(store.presets == [ExportPreset(name: "블로그", settings: backup)])
+    }
+
+    @Test("영상 화질이 없던 프리셋은 1080p로 읽어야 한다")
+    func missingVideoReadsAs1080p() throws {
+        var settings = ExportSettings(quality: .compressed(maxEdge: 1600), video: .p720)
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        json["video"] = nil
+        settings = try JSONDecoder().decode(ExportSettings.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(settings.video == .p1080)
+        #expect(settings.quality == .compressed(maxEdge: 1600))
+    }
+}
