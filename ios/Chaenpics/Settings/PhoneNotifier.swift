@@ -36,7 +36,7 @@ final class PhoneNotifier {
     static let live = PhoneNotifier(center: UserNotificationCenter())
 
     /// 보낼 것을 보내고 보낸 종류를 돌려준다. 꺼 둔 종류, 일주일 안에 보낸 종류, 서버가 보낼 종류는 넘긴다.
-    /// 허용을 묻지 않는다. 묻는 창은 사용자가 설정 탭에서 알림을 켤 때만 띄운다.
+    /// 허용을 묻지 않는다. 묻는 창은 설정 탭의 "알림 허용" 버튼을 누를 때만 띄운다.
     @discardableResult
     func send(_ notifications: [AppNotification], now: Date = .now) async -> [AppNotification.Kind] {
         let sendable = notifications.filter {

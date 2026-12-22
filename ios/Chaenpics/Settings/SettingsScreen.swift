@@ -23,7 +23,7 @@ struct SettingsScreen: View {
                     permission
                     group("폰에서 보내는 알림", kinds: Self.phoneKinds)
                         .padding(.top, 24)
-                    caption("사진 앱에 새로 들어온 사진을 보고 보내요. 같은 알림은 일주일에 한 번만 와요")
+                    caption("앱을 닫을 때 사진 앱에 새로 들어온 사진을 보고 보내요. 같은 알림은 일주일에 한 번만 와요")
                     group("서버에서 보내는 알림", kinds: Self.serverKinds)
                         .padding(.top, 24)
                     caption("서버 알림은 아직 준비 중이라 오지 않아요. 고른 값은 이 폰에만 저장해 두고, 서버가 보내기 시작할 때 함께 맞춰요")
