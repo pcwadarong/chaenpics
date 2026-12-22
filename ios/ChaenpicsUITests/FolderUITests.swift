@@ -5,10 +5,10 @@ final class FolderUITests: AppUITestCase {
     func testTabsAndCollections() {
         app.launch()
         // 처음 선택된 폴더도 다른 탭에서 돌아오며 눌러 본다.
-        for label in ["정리", "인물", "폴더"] {
+        for label in ["정리", "인물", "설정", "폴더"] {
             open(label)
             assertText(label)
-            XCTAssertEqual(["폴더", "정리", "인물"].filter { app.buttons[$0].isSelected }, [label])
+            XCTAssertEqual(["폴더", "정리", "인물", "설정"].filter { app.buttons[$0].isSelected }, [label])
         }
         capture("home")
 
