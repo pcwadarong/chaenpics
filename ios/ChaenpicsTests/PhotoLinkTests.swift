@@ -98,10 +98,13 @@ struct PhotoLinkTests {
 
     @Test("같은 사진을 다시 눌러도 다시 열고, 열면 앞서 띄운 알림을 지워야 한다")
     func reopenSamePhoto() async throws {
-        let opener = PhotoLinkOpener(repository: MockPhotoRepository(library: try .load()))
+        let opener = PhotoLinkOpener(repository: MockPhotoRepository(library: try .load())) { true }
         opener.show(.notFound)
-        #expect(opener.notice == "사진을 찾을 수 없어요")
+        let firstNotice = try #require(opener.notice)
+        #expect(firstNotice.message == "사진을 찾을 수 없어요")
         #expect(opener.opening == nil)
+        opener.show(.notFound)
+        #expect(opener.notice != firstNotice, "같은 문구여도 값이 달라야 사라지기까지 다시 센다")
 
         opener.show(.open("photo-01"))
         let first = try #require(opener.opening)
@@ -109,6 +112,24 @@ struct PhotoLinkTests {
         opener.show(.open("photo-01"))
         #expect(opener.opening?.photoId == "photo-01")
         #expect(opener.opening != first, "값이 같으면 화면이 바뀜을 보지 못해 다시 열지 않는다")
+    }
+
+    @Test("닫기를 막은 시트가 떠 있으면 사진을 열지 않고 마치고 다시 누르라고 알려야 한다")
+    func blockedSheetKeepsScreen() async throws {
+        var canDismiss = false
+        let opener = PhotoLinkOpener(repository: MockPhotoRepository(library: try .load())) { canDismiss }
+        opener.show(.open("photo-01"))
+        #expect(opener.opening == nil)
+        #expect(opener.notice?.message == "쓰던 것을 마치고 다시 눌러 주세요")
+
+        // 열 사진이 없는 알림은 시트를 닫지 않으니 그대로 알린다.
+        opener.show(.trashed)
+        #expect(opener.notice?.message == "휴지통에 있는 사진이에요")
+
+        canDismiss = true
+        opener.show(.open("photo-01"))
+        #expect(opener.opening?.photoId == "photo-01")
+        #expect(opener.notice == nil)
     }
 
     // MARK: 도움

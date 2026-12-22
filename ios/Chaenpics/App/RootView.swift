@@ -53,7 +53,7 @@ struct RootView: View {
             }
             // 고르는 중에도 보이게 탭 막대 묶음 밖에 둔다.
             if let notice = photoLinks.notice {
-                SaveNotice(message: notice, buttonTitle: "확인") { photoLinks.closeNotice() }
+                SaveNotice(message: notice.message, buttonTitle: "확인") { photoLinks.closeNotice() }
             }
             // 고르는 동안에는 이 자리에 고른 장 수와 할 일이 놓인다.
             if !isSelectingPhotos {
@@ -68,7 +68,7 @@ struct RootView: View {
             PhotoLinkOpener.dismissPresentedScreens()
             selection = .folders
         }
-        // 짧게 알리고 사라진다. 그 전에 다른 사진을 누르면 처음부터 다시 센다.
+        // 짧게 알리고 사라진다. 그 전에 다시 누르면 같은 문구여도 처음부터 다시 센다.
         .task(id: photoLinks.notice) {
             guard photoLinks.notice != nil, (try? await Task.sleep(for: .seconds(5))) != nil else { return }
             photoLinks.closeNotice()

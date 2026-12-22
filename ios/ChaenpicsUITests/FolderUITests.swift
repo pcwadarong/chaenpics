@@ -109,6 +109,11 @@ final class FolderUITests: AppUITestCase {
         memo.typeText("쉬는 날")
         assertText("2026.10.05 월")
         capture("day-memo-sheet")
+        // 쓰던 글이 있는 시트는 위젯을 눌러도 닫지 않고 마치고 다시 누르라고만 알린다.
+        openWidgetLink("chaenpics://photo/photo-01")
+        assertText("쓰던 것을 마치고 다시 눌러 주세요")
+        // 메모 칸은 빈 칸일 때만 "메모"로 찾혀서 쓴 글로 찾는다.
+        XCTAssertTrue(app.textFields.matching(NSPredicate(format: "value == '쉬는 날'")).firstMatch.exists)
         open("저장")
         XCTAssertTrue(app.buttons["2026.10.05 월, 사진 없음, 메모 있음"].appears(within: 5))
         XCTAssertTrue(app.buttons["쉬는 날"].appears(within: 5))
@@ -126,6 +131,10 @@ final class FolderUITests: AppUITestCase {
         capture("widget-link")
         back(to: "폴더")
         XCTAssertTrue(app.buttons["받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 5))
+        // UIKit으로 닫은 시트도 SwiftUI가 닫힌 것으로 알아 다시 열 수 있어야 한다.
+        open("인물")
+        open("반려동물 추가")
+        XCTAssertTrue(petName.appears(within: 5))
     }
 
     /// 새 폴더와 하위 폴더를 만들었을 때, 바로 보이고 들어갈 수 있으며 고른 순서대로 놓여야 한다
