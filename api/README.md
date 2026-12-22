@@ -15,6 +15,8 @@ npm test
 
 처음 상태로 돌리려면 `.wrangler/`를 지우고 `db:setup`을 다시 실행한다.
 
+마이그레이션 `0008`은 RAW 칸(`0008_raw_file.sql`)에서 묶음 칸(`0008_photo_bundle.sql`)으로 바뀌었다. 예전 것을 적용한 `.wrangler/`에는 지운 RAW 칸이 남아 `GET /photos/:id`에 섞여 나오니, 지우고 `db:setup`을 다시 실행한다.
+
 ### 시드
 
 시드는 `ios/Chaenpics/Resources/MockData/library.json`을 그대로 읽는다. 목데이터는 그 파일에서만 고친다.
@@ -81,7 +83,7 @@ node seed/run.ts --persist-to <폴더>
 | `POST /people/:id/merge` | `{change_id, into, confirmed_count}`. 두 사람을 합친다 |
 | `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /tags`, `POST /temporary-tags/keep`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove`는 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
 | `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다. 라이브 포토는 `live_video_sha256`를 더한다 |
-| `POST /photos` | 업로드가 끝난 사진을 기록한다. 라이브 포토는 `live_video: {sha256, bytes, md5}`를 더한다 |
+| `POST /photos` | 업로드가 끝난 사진을 기록한다. 라이브 포토는 `live_video: {sha256, bytes, md5}`를, 함께 찍은 RAW와 JPEG는 `bundle_id`를 더한다 |
 
 사진에 붙은 태그, 메모, 링크, 묶음에는 휴지통에 있는 사진의 것도 들어 있다.
 
@@ -515,12 +517,33 @@ SHA-256이 아니라 md5로 비교하는 이유는 서명된 주소로 올린 �
 
 같은 내용이 확장자만 다르게 오면 이미 올라간 원본을 쓴다. 원본이 올라오기 전에 확장자가 다른 주소를 둘 다 발급받으면 원본이 두 벌 생길 수 있다.
 
+### RAW와 JPEG 묶음
+
+RAW와 JPEG를 함께 찍은 사진은 두 파일을 각각 보통 사진 한 장으로 올리고 기록한다. 두 기록에 같은 `bundle_id`를 보내면 목록과 `GET /photos/:id`가 그 번호를 함께 주고, 앱은 같은 번호의 사진을 한 장처럼 묶어 보인다. 번호가 없으면 `null`이고 혼자인 사진이다.
+
+| 할 일 | 동작 |
+| --- | --- |
+| 올리기, 확인 | 보통 사진과 같다. RAW도 `originals/{sha256}.{확장자}`에 올라가고 크기와 md5를 확인한다 |
+| 휴지통, 되살리기 | 한 장씩이다. 하나를 휴지통에 넣어도 다른 하나는 목록에 남고, 되살리면 번호가 그대로라 다시 묶인다 |
+| 비우기 | 한 장씩이다. 비운 사진의 원본과 썸네일만 지우고 다른 하나는 남는다. 같은 파일을 다시 기록하면 같은 번호로 다시 묶인다 |
+| "묶음 전체" 지우기 | 앱이 같은 번호의 사진 id를 모두 `POST /photos/trash`에 보낸다. 서버에 따로 묶음 지우기는 없다 |
+
+번호는 앱이 정한다. 같은 번호의 사진은 출처(`source`, `source_asset_id`)가 같아야 기록된다. 사진 앱의 RAW와 JPEG는 같은 사진의 두 파일이라 둘이 같다. 번호가 겹쳐도 다른 사진이 묶음에 끼어들지 않게 하려는 것이다. 휴지통에 있는 사진도 본다.
+
+| 거절 | 언제 |
+| --- | --- |
+| 400 | `bundle_id`가 빈 글자이거나 200자를 넘는다 |
+| 409 `bundle_mismatch`, `photo_ids` | 같은 번호에 출처가 다른 사진이 있다. `photo_ids`는 그 사진들이다. 기록하지 않았으니 폰의 사진을 지우지 않는다 |
+
+이미 기록된 사진(같은 `sha256`)을 다시 보내면 번호를 바꾸지 않고 기록된 사진을 준다. 번호는 새로 기록할 때만 정하고, `PATCH /photos`로도 바꾸지 않는다.
+
 ### 폰의 원본을 지우기 전에 지킬 것 (#15)
 
 - `POST /uploads`의 `exists`만 믿고 폰의 원본을 지우지 않는다. `POST /photos`까지 성공한 사진만 지운다.
 - `POST /photos`가 성공해도 응답에 `deleted_at`이 있으면 지우지 않는다. 휴지통에 있는 사진이라 30일이 지나거나 사용자가 비우면 R2에서도 지워진다.
 - `sha256`과 `md5`는 실제로 올린 바로 그 바이트에서 계산한다.
 - 라이브 포토는 `live_video`를 보내 성공한 것만 지운다. 폰에서 라이브 포토를 지우면 영상도 함께 없어진다.
+- RAW와 JPEG를 함께 찍은 사진은 두 파일 모두 `POST /photos`가 성공했을 때만 지운다. 사진 앱에서는 한 사진이라 지우면 둘 다 없어진다.
 - 폰의 원본을 지우기 직전에, 올린 뒤로 원본이 바뀌지 않았는지 확인한다.
 
 로컬 R2도 서명된 주소를 받는다. wrangler의 실험 기능인 `local_dev.experimental_s3_credentials`를 쓰므로 wrangler를 올릴 때 업로드 테스트를 확인한다.
