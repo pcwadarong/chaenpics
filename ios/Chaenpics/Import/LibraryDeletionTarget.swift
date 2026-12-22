@@ -4,6 +4,7 @@ import Foundation
 ///
 /// 업로드 큐의 "올림 확인"만 믿지 않는다. 올린 뒤 앱 휴지통에서 완전히 지운 사진도 큐에는 올림 확인으로 남는다.
 /// 지금 서버의 휴지통 밖 목록에 같은 사진 앱 id와 같은 원본 해시의 사진이 있어야 지운다.
+/// RAW와 함께 찍은 사진은 서버에 두 장(JPEG, RAW)이라 둘 다 있어야 한다.
 struct LibraryDeletionTarget: Hashable, Sendable {
     /// 지울 사진. 확인한 순서 그대로다.
     let assets: [LibraryAsset]
@@ -16,7 +17,7 @@ struct LibraryDeletionTarget: Hashable, Sendable {
         /// 올림 확인 전이다. 올리는 중, 실패, 올릴 수 없음, 서버에 있다고 보고 꺼내지 않은 사진.
         /// 꺼내지 않은 사진은 폰의 원본 해시를 몰라 서버의 원본과 같은지 견줄 수 없다.
         case notUploaded
-        /// RAW와 함께 찍은 JPEG처럼 올리지 않은 파일이 있다. 사진 앱에서 지우면 그 파일을 잃는다.
+        /// 짝을 알아보지 못한 RAW처럼 올리지 않은 파일이 있다. 사진 앱에서 지우면 그 파일을 잃는다.
         case partlyUploaded
         /// 사진 앱에서 고쳤다. 서버에는 고치기 전 원본만 있다.
         case edited
@@ -30,6 +31,8 @@ struct LibraryDeletionTarget: Hashable, Sendable {
         case notOnServer
         /// 라이브 포토인데 서버에 영상이 없다.
         case liveVideoMissing
+        /// RAW와 함께 찍은 사진인데 RAW 쪽 사진이 서버에 없다(완전히 지웠거나 휴지통에 있다).
+        case rawMissing
 
         static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
     }
@@ -99,6 +102,10 @@ struct LibraryDeletionTarget: Hashable, Sendable {
         // 사진 앱에서 라이브를 켜고 끄면 종류가 바뀐다. 올릴 때, 지금, 서버 중 하나라도 라이브면 영상까지 있어야 한다.
         let isLive = asset.kind == .live || item.asset.kind == .live || photo.kind == .live
         guard !isLive || photo.hasLiveVideo else { return .liveVideoMissing }
+        // RAW와 JPEG는 서버에서 따로 휴지통에 가고 따로 비워진다. JPEG만 보고 지우면 RAW가 없는데 폰의 사진이 지워진다.
+        if let raw = recorded.raw, !photos.contains(where: { $0.sha256.lowercased() == raw.sha256.lowercased() }) {
+            return isTrashed ? .inAppTrash : .rawMissing
+        }
         return nil
     }
 }
@@ -123,6 +130,7 @@ extension LibraryDeletionTarget.KeepReason {
         case .inAppTrash: "앱 휴지통에 있음"
         case .notOnServer: "서버에서 같은 사진을 찾지 못함"
         case .liveVideoMissing: "라이브 포토 영상이 서버에 없음"
+        case .rawMissing: "RAW가 서버에 없음"
         }
     }
 }

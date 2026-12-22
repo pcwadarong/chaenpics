@@ -32,6 +32,8 @@ struct RecordedPhoto: Sendable, Equatable, Decodable {
     let id: Photo.ID
     let sha256: String
     let deletedAt: Date?
+    /// 서버에 남은 묶음 번호. 이미 기록된 사진이면 보낸 번호가 아니라 처음 기록할 때의 번호다.
+    var bundleId: String? = nil
 }
 
 /// 로컬 서버(`api/`)와 R2. JSON은 `APIClient`로, R2로 가는 PUT은 로그인 헤더 없이 따로 보낸다.
@@ -108,7 +110,7 @@ struct PhotoRecordBody: Encodable {
     private enum Key: String, CodingKey {
         case sha256, md5, fileName, folderId, mime, bytes, width, height, durationMs, kind, favorite, filmStock, rollNo
         case takenAtOriginal, takenAtOverride, tzOffset, lat, lng, locationOverride, placeName, source, sourceAssetId, exifJson
-        case liveVideo
+        case liveVideo, bundleId
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -140,5 +142,6 @@ struct PhotoRecordBody: Encodable {
         try container.encode(none, forKey: .exifJson)
         // 서버는 라이브 포토가 아니면 이 키가 없어야 받는다(null도 거절).
         try container.encodeIfPresent(photo.liveVideo, forKey: .liveVideo)
+        try container.encodeIfPresent(photo.bundleId, forKey: .bundleId)
     }
 }

@@ -21,7 +21,9 @@ actor UploadQueue {
     /// 저장 파일의 모양이 바뀌면 올린다. 다른 값이면 깨진 파일과 같게 멈춘다.
     /// 2판: 라이브 포토의 영상(`PreparedUpload.liveVideo`, `NewPhoto.liveVideo`)과 `UploadItem.mismatches`를 더했다.
     /// 1판은 받아들이되, 꺼내 둔 사진은 영상 없이 만든 값이라 버리고 사진 앱에서 다시 꺼낸다(`migrated(fromVersion1:)`).
-    static let storeVersion = 2
+    /// 3판: RAW와 함께 찍은 사진을 두 장으로 올린다(`PreparedUpload.raw`, `UploadItem.bundleId`).
+    /// 2판의 꺼낸 사진 중 짝 파일을 빼 둔 것은 RAW 없이 만든 값이라 다시 꺼낸다(`migrated(fromVersion2:)`).
+    static let storeVersion = 3
 
     /// 서버가 파일이 다르다고 답하면 사진 앱에서 다시 꺼내 올린다. 이 횟수만큼 다르면 그만 시도한다.
     static let maxMismatches = 3
@@ -85,8 +87,10 @@ actor UploadQueue {
             case Self.storeVersion:
                 loaded = store.items
             case 1:
-                // 바로 2판으로 남긴다. 아래에서 버린 사본 폴더가 지워진다.
-                try save(Self.migrated(fromVersion1: store.items))
+                // 바로 지금 판으로 남긴다. 아래에서 버린 사본 폴더가 지워진다.
+                try save(Self.migrated(fromVersion2: Self.migrated(fromVersion1: store.items)))
+            case 2:
+                try save(Self.migrated(fromVersion2: store.items))
             default:
                 throw QueueError.storeDamaged
             }
@@ -120,10 +124,27 @@ actor UploadQueue {
         }
     }
 
-    private func update(_ id: UploadItem.ID, mismatches: Int? = nil, to state: UploadItem.State) throws {
+    /// 2판은 RAW 짝을 원본 하나와 빼 둔 짝 파일로 꺼냈다. 그대로 보내면 RAW가 묶음 없이 혼자 기록되거나
+    /// JPEG 없이 RAW만 원본이 되어, 꺼낸 단계만 버리고 다시 꺼낸다. 짝 파일이 없는 사진과 끝난 사진은 그대로 둔다.
+    static func migrated(fromVersion2 items: [UploadItem]) -> [UploadItem] {
+        items.map { item in
+            var item = item
+            switch item.state {
+            case let .prepared(prepared) where prepared.leftOut.contains(.alternate): item.state = .waiting
+            case let .failed(failure, prepared?) where prepared.leftOut.contains(.alternate): item.state = .failed(failure, prepared: nil)
+            default: break
+            }
+            return item
+        }
+    }
+
+    private func update(
+        _ id: UploadItem.ID, mismatches: Int? = nil, bundleId: String? = nil, to state: UploadItem.State
+    ) throws {
         guard var items = loaded, let index = items.firstIndex(where: { $0.id == id }) else { throw QueueError.notOpened }
         items[index].state = state
         if let mismatches { items[index].mismatches = mismatches }
+        if let bundleId { items[index].bundleId = bundleId }
         try save(items)
     }
 
@@ -240,7 +261,9 @@ actor UploadQueue {
     ) async throws -> Outcome {
         let read: ReadAsset
         // `LibraryReader`는 읽은 사진을 `known`에 더한다. 서버에 기록되기 전이라 사본에 더하게 하고 버린다.
-        var readerKnown = known
+        // 묶음 번호가 있으면 RAW 짝을 꺼낸 적이 있다. JPEG만 기록된 뒤 다시 꺼내는 것일 수 있어, 이미 있다고 건너뛰면
+        // RAW가 영영 올라가지 않는다. 이미 기록된 쪽은 `POST /photos`가 같은 번호인지 확인한다.
+        var readerKnown = item.bundleId == nil ? known : KnownOriginals()
         do {
             switch try await reader.read(item.asset, known: &readerKnown) {
             case .alreadyImported:
@@ -275,13 +298,18 @@ actor UploadQueue {
             let thumbnails = try await Thumbnails.make(for: read)
             guard let small = thumbnails[.small], let large = thumbnails[.large] else { throw ThumbnailError.notWritten }
             let video = Self.liveVideo(in: read)
+            // 번호는 처음 꺼낼 때 한 번 만들고 저장해 둔다. 다시 꺼내도 같은 번호라야 먼저 기록된 쪽과 묶인다.
+            let bundleId = read.raw == nil ? nil : item.bundleId ?? UUID().uuidString
+            var photo = Self.newPhoto(read)
+            photo.bundleId = bundleId
             let prepared = PreparedUpload(
                 folder: read.folder.lastPathComponent, original: read.original.url.lastPathComponent,
                 thumbSmall: small.lastPathComponent, thumbLarge: large.lastPathComponent,
-                photo: Self.newPhoto(read), leftOut: read.files.dropFirst().filter { $0 != video }.map(\.role),
-                liveVideo: video?.url.lastPathComponent
+                photo: photo, leftOut: read.files.dropFirst().filter { $0 != video }.map(\.role),
+                liveVideo: video?.url.lastPathComponent,
+                raw: read.raw.map { PreparedRaw(file: $0.url.lastPathComponent, photo: Self.rawPhoto($0, pairedWith: photo)) }
             )
-            try update(item.id, to: .prepared(prepared))
+            try update(item.id, bundleId: bundleId, to: .prepared(prepared))
         } catch {
             try? FileManager.default.removeItem(at: read.folder)
             switch error {
@@ -299,7 +327,7 @@ actor UploadQueue {
         _ item: UploadItem, _ prepared: PreparedUpload, known: inout KnownOriginals, isInBackground: @Sendable () async -> Bool
     ) async throws -> Outcome {
         let folder = filesURL.appending(path: prepared.folder, directoryHint: .isDirectory)
-        let files = ([prepared.original, prepared.thumbSmall, prepared.thumbLarge] + (prepared.liveVideo.map { [$0] } ?? []))
+        let files = ([prepared.original, prepared.thumbSmall, prepared.thumbLarge] + [prepared.liveVideo, prepared.raw?.file].compactMap(\.self))
             .map { folder.appending(path: $0) }
         // 꺼낸 파일이 없어졌으면 사진 앱에서 다시 꺼낸다.
         guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else {
@@ -308,15 +336,38 @@ actor UploadQueue {
             return .done
         }
         do {
-            let recorded = try await upload(prepared, in: folder)
+            let file = { (name: String) in folder.appending(path: name) }
+            // JPEG를 먼저 기록한다. RAW에서 멈추면 JPEG만 혼자 보이고, 다시 시도하면 같은 번호로 RAW가 붙는다.
+            let picture = try await upload(
+                prepared.photo, original: file(prepared.original), thumbSmall: file(prepared.thumbSmall),
+                thumbLarge: file(prepared.thumbLarge), liveVideo: prepared.liveVideo.map(file)
+            )
+            var recorded = RecordedUpload(
+                photoId: picture.photo.id, sha256: prepared.photo.sha256, wasDuplicate: picture.wasDuplicate,
+                inTrash: picture.photo.deletedAt != nil, leftOut: prepared.leftOut
+            )
+            if let raw = prepared.raw {
+                let rawRecord = try await upload(
+                    raw.photo, original: file(raw.file), thumbSmall: file(prepared.thumbSmall),
+                    thumbLarge: file(prepared.thumbLarge), liveVideo: nil
+                )
+                recorded.raw = RecordedRaw(photoId: rawRecord.photo.id, sha256: raw.photo.sha256, inTrash: rawRecord.photo.deletedAt != nil)
+            }
             try update(item.id, to: .recorded(recorded))
             known.insert(assetId: item.id, hash: recorded.sha256)
+            if let raw = recorded.raw { known.insert(assetId: item.id, hash: raw.sha256) }
             try? FileManager.default.removeItem(at: folder)
         } catch is CancellationError {
             throw CancellationError()
         } catch APIError.server(status: 409, code: "live_video_not_recorded") {
             try? FileManager.default.removeItem(at: folder)
             try update(item.id, to: .notUploadable(.recordedWithoutLiveVideo))
+        } catch is OutsideBundle {
+            try? FileManager.default.removeItem(at: folder)
+            try update(item.id, to: .notUploadable(.recordedOutsideBundle))
+        } catch APIError.server(status: 409, code: "bundle_mismatch") {
+            try? FileManager.default.removeItem(at: folder)
+            try update(item.id, to: .notUploadable(.bundleMismatch))
         } catch {
             let failure = Self.failure(error)
             // 뒤에서 깨어난 짧은 시간에 연결이 끊기면 사본과 꺼낸 단계를 그대로 두고 다음에 깰 때 다시 보낸다.
@@ -338,9 +389,10 @@ actor UploadQueue {
     /// api/README "업로드"의 순서. 다시 요청하는 경우는 둘이고, 합쳐 두 번까지다.
     /// - 서명된 주소가 만료돼 403이면 주소를 다시 받아 남은 파일만 올린다.
     /// - `POST /photos`가 409 `upload_incomplete`면(기록 중에 같은 영상이 비워짐) `POST /uploads`부터 다시 해 없는 파일을 올린다.
-    private func upload(_ prepared: PreparedUpload, in folder: URL) async throws -> RecordedUpload {
-        let photo = prepared.photo
-        let file = { (name: String) in folder.appending(path: name) }
+    /// 묶음이면 기록된 사진의 번호가 보낸 번호와 같아야 성공이다. 이미 기록된 사진은 서버가 번호를 바꾸지 않고 200으로 답한다.
+    private func upload(
+        _ photo: NewPhoto, original: URL, thumbSmall: URL, thumbLarge: URL, liveVideo: URL?
+    ) async throws -> (photo: RecordedPhoto, wasDuplicate: Bool) {
         var wasDuplicate = false
         for attempt in 0..<3 {
             let isLast = attempt == 2
@@ -353,11 +405,9 @@ actor UploadQueue {
                 wasDuplicate = true
             case let .upload(signedOriginal, signedSmall, signedLarge, signedVideo):
                 // 서버가 영상 주소를 줬는데 영상 파일이 없으면 보낼 수 없다. 원본은 마지막에 올린다.
-                let video = prepared.liveVideo.map(file)
                 var expired = false
                 puts: for (signed, url) in [
-                    (signedSmall, file(prepared.thumbSmall)), (signedLarge, file(prepared.thumbLarge)),
-                    (signedVideo, video), (signedOriginal, file(prepared.original)),
+                    (signedSmall, thumbSmall), (signedLarge, thumbLarge), (signedVideo, liveVideo), (signedOriginal, original),
                 ] {
                     guard let signed else { continue }
                     guard let url else { throw APIError.invalidResponse(status: 200) }
@@ -380,10 +430,8 @@ actor UploadQueue {
                 continue
             }
             guard recorded.sha256 == photo.sha256 else { throw APIError.invalidResponse(status: 200) }
-            return RecordedUpload(
-                photoId: recorded.id, sha256: photo.sha256, wasDuplicate: wasDuplicate,
-                inTrash: recorded.deletedAt != nil, leftOut: prepared.leftOut
-            )
+            if let bundleId = photo.bundleId, recorded.bundleId != bundleId { throw OutsideBundle() }
+            return (recorded, wasDuplicate)
         }
         // 마지막 차례는 `continue`하지 않고 던져서 여기 오지 않는다.
         throw APIError.invalidResponse(status: 0)
@@ -397,6 +445,8 @@ actor UploadQueue {
     }
 
     private struct PutRejected: Error { let status: Int }
+    /// 기록된 사진의 묶음 번호가 보낸 것과 다르다(`NotUploadable.recordedOutsideBundle`).
+    private struct OutsideBundle: Error {}
 
     static func failure(_ error: any Error) -> UploadFailure {
         switch error {
@@ -436,6 +486,18 @@ actor UploadQueue {
             tzOffset: (isVideo ? nil : exifOffset(Thumbnails.picture(in: read).url)) ?? timeZone.secondsFromGMT(for: takenAt) / 60,
             lat: asset.location?.lat, lng: asset.location?.lng, sourceAssetId: asset.id,
             liveVideo: video.map { NewPhoto.StoredFile(sha256: $0.sha256, bytes: $0.bytes, md5: $0.md5) }
+        )
+    }
+
+    /// RAW 쪽 사진. 찍은 때, 위치, 크기, 시차는 같은 순간의 JPEG 것을 그대로 쓴다.
+    static func rawPhoto(_ raw: ReadFile, pairedWith picture: NewPhoto) -> NewPhoto {
+        let type = UTType(raw.uti)
+        return NewPhoto(
+            sha256: raw.sha256, md5: raw.md5, fileName: fileName(raw.fileName, type: type),
+            mime: type?.preferredMIMEType ?? "application/octet-stream", bytes: raw.bytes,
+            width: picture.width, height: picture.height, durationMs: nil, kind: .photo,
+            takenAtOriginal: picture.takenAtOriginal, tzOffset: picture.tzOffset, lat: picture.lat, lng: picture.lng,
+            sourceAssetId: picture.sourceAssetId, bundleId: picture.bundleId
         )
     }
 

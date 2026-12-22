@@ -37,9 +37,15 @@ actor FakeUploadServer: UploadServer {
     private var unreachableUploads = 0
     private var unreachableRecords = 0
 
-    func storePhoto(sha256: String, deletedAt: Date? = nil) {
-        photos[sha256] = Stored(id: "existing-\(sha256.prefix(6))", folderId: "folder-trip", md5: "", deletedAt: deletedAt, body: placeholder(sha256))
+    func storePhoto(sha256: String, deletedAt: Date? = nil, bundleId: String? = nil) {
+        var body = placeholder(sha256)
+        body.bundleId = bundleId
+        photos[sha256] = Stored(id: "existing-\(sha256.prefix(6))", folderId: "folder-trip", md5: "", deletedAt: deletedAt, body: body)
     }
+
+    /// 서버처럼 같은 묶음 번호에 다른 출처의 사진이 있다고 거절한다(409 `bundle_mismatch`).
+    func rejectBundles() { rejectsBundles = true }
+    private var rejectsBundles = false
 
     func purgeVideo(_ sha256: String, _ isPurging: Bool) {
         if isPurging { purgingVideos.insert(sha256) } else { purgingVideos.remove(sha256) }
@@ -49,6 +55,9 @@ actor FakeUploadServer: UploadServer {
 
     func failUploadRequests(_ count: Int) { unreachableUploads = count }
     func failRecords(_ count: Int) { unreachableRecords = count }
+    /// `count`번 기록한 다음 기록 한 번을 연결 끊김으로 실패시킨다.
+    func failRecordsAfter(_ count: Int) { recordsBeforeFailure = count }
+    private var recordsBeforeFailure: Int?
 
     func storeObject(_ key: String, _ data: Data) { objects[key] = data }
     func overridePuts(_ statuses: [Int?]) { putOverrides = statuses }
@@ -112,6 +121,10 @@ actor FakeUploadServer: UploadServer {
 
     func record(_ photo: NewPhoto, in folderId: Folder.ID) throws -> RecordedPhoto {
         records.append(photo.sha256)
+        if let remaining = recordsBeforeFailure {
+            recordsBeforeFailure = remaining == 0 ? nil : remaining - 1
+            if remaining == 0 { throw APIError.unreachable(.networkConnectionLost) }
+        }
         if unreachableRecords > 0 {
             unreachableRecords -= 1
             throw APIError.unreachable(.networkConnectionLost)
@@ -128,7 +141,12 @@ actor FakeUploadServer: UploadServer {
                 throw APIError.server(status: 409, code: "live_video_not_recorded")
             }
             try checkVideo(key: existing.body.liveVideo?.sha256)
-            return RecordedPhoto(id: existing.id, sha256: photo.sha256, deletedAt: existing.deletedAt)
+            // 서버는 이미 기록된 사진의 묶음 번호를 바꾸지 않고 처음 번호를 준다(api/src/routes/photos.ts).
+            return RecordedPhoto(id: existing.id, sha256: photo.sha256, deletedAt: existing.deletedAt, bundleId: existing.body.bundleId)
+        }
+        if let bundleId = photo.bundleId, rejectsBundles
+            || photos.values.contains(where: { $0.body.bundleId == bundleId && $0.body.sourceAssetId != photo.sourceAssetId }) {
+            throw APIError.server(status: 409, code: "bundle_mismatch")
         }
         let missing = ["original", "thumb_sm", "thumb_lg"].filter { objects["\($0)/\(photo.sha256)"] == nil }
         guard missing.isEmpty else { throw APIError.server(status: 409, code: "upload_incomplete") }
@@ -144,8 +162,11 @@ actor FakeUploadServer: UploadServer {
             objects["live_video/\(video.sha256)"] = nil
             throw APIError.server(status: 409, code: "upload_incomplete")
         }
-        return RecordedPhoto(id: id, sha256: photo.sha256, deletedAt: nil)
+        return RecordedPhoto(id: id, sha256: photo.sha256, deletedAt: nil, bundleId: photo.bundleId)
     }
+
+    /// 서버에서 사진 하나를 휴지통에 넣는다.
+    func trash(sha256: String) { photos[sha256]?.deletedAt = .now }
 
     /// 영상과 함께 기록된 라이브 포토가 있는 서버.
     func storeLivePhoto(sha256: String, video: Data) {
