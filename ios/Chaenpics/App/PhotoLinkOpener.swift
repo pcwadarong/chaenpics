@@ -36,6 +36,8 @@ final class PhotoLinkOpener {
     /// 같은 문구로 다시 알려도 사라지기까지 처음부터 다시 세게 알릴 때마다 다른 값이다.
     struct Notice: Equatable {
         let message: String
+        /// 닫기를 막은 시트가 떠 있을 때의 알림. 탭 막대 위에 두면 시트에 가려서 시트 위에 그린다(`OverSheetNotice`).
+        var showsOverSheets = false
         let id = UUID()
     }
 
@@ -67,7 +69,7 @@ final class PhotoLinkOpener {
     func show(_ outcome: Outcome) {
         var outcome = outcome
         if case .open = outcome, !canDismissPresented() { outcome = .busy }
-        notice = outcome.message.map { Notice(message: $0) }
+        notice = outcome.message.map { Notice(message: $0, showsOverSheets: outcome == .busy) }
         if case .open(let photoId) = outcome { opening = Opening(photoId: photoId) }
     }
 

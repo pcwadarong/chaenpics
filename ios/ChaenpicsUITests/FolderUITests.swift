@@ -111,7 +111,10 @@ final class FolderUITests: AppUITestCase {
         capture("day-memo-sheet")
         // 쓰던 글이 있는 시트는 위젯을 눌러도 닫지 않고 마치고 다시 누르라고만 알린다.
         openWidgetLink("chaenpics://photo/photo-01")
-        assertText("쓰던 것을 마치고 다시 눌러 주세요")
+        // 알림은 시트와 키보드에 가리지 않고 눌러 닫을 수 있어야 한다.
+        let busy = app.staticTexts["쓰던 것을 마치고 다시 눌러 주세요"]
+        XCTAssertTrue(waitUntil(timeout: 5) { busy.exists && busy.isHittable })
+        capture("widget-link-busy")
         // 메모 칸은 빈 칸일 때만 "메모"로 찾혀서 쓴 글로 찾는다.
         XCTAssertTrue(app.textFields.matching(NSPredicate(format: "value == '쉬는 날'")).firstMatch.exists)
         open("저장")

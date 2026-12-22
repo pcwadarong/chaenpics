@@ -121,10 +121,12 @@ struct PhotoLinkTests {
         opener.show(.open("photo-01"))
         #expect(opener.opening == nil)
         #expect(opener.notice?.message == "쓰던 것을 마치고 다시 눌러 주세요")
+        #expect(opener.notice?.showsOverSheets == true, "탭 막대 위에 두면 막은 시트에 가린다")
 
         // 열 사진이 없는 알림은 시트를 닫지 않으니 그대로 알린다.
         opener.show(.trashed)
         #expect(opener.notice?.message == "휴지통에 있는 사진이에요")
+        #expect(opener.notice?.showsOverSheets == false)
 
         canDismiss = true
         opener.show(.open("photo-01"))
