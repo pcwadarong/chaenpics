@@ -34,13 +34,13 @@ struct HomeLocationTests {
     @Test("지도 가운데를 집으로 정할 때, 주소가 있으면 긴 장소 이름으로, 없으면 검색한 이름이나 고른 위치로 불러야 한다")
     func namesPickedPlace() async {
         let address = PlaceAddress(countryCode: "KR", administrativeArea: "제주특별자치도", locality: "제주시", subLocality: "애월읍")
-        let named = HomeLocationForm(home: nil, lookup: FixedLookup(address: address), search: { _ in [] })
+        let named = HomeLocationForm(home: nil, lookup: FixedLookup(address: address), search: { _, _ in [] })
         named.moved(to: AwayTrip.far)
         #expect(await named.makeHome() == HomeLocation(coordinate: AwayTrip.far, name: "애월읍 · 제주"))
 
         let place = HomeLocationForm.Place(title: "가상 공원", subtitle: nil, coordinate: AwayTrip.near)
         let offline = HomeLocationForm(
-            home: nil, lookup: FixedLookup(address: nil, error: PlaceLookupUnavailable()), search: { _ in [place] }
+            home: nil, lookup: FixedLookup(address: nil, error: PlaceLookupUnavailable()), search: { _, _ in [place] }
         )
         offline.query = "가상"
         await offline.runSearch()
@@ -56,7 +56,7 @@ struct HomeLocationTests {
     @Test("검색이 실패하거나 결과가 없을 때, 그렇게 알려야 한다")
     func searchMessages() async {
         struct Offline: Error {}
-        let empty = HomeLocationForm(home: nil, lookup: FixedLookup(address: nil), search: { _ in [] })
+        let empty = HomeLocationForm(home: nil, lookup: FixedLookup(address: nil), search: { _, _ in [] })
         #expect(!empty.canSearch)
         empty.query = "  없는 곳 "
         await empty.runSearch()
@@ -64,7 +64,7 @@ struct HomeLocationTests {
         empty.query = "다시"
         #expect(empty.searchMessage == nil)
 
-        let failing = HomeLocationForm(home: nil, lookup: FixedLookup(address: nil), search: { _ in throw Offline() })
+        let failing = HomeLocationForm(home: nil, lookup: FixedLookup(address: nil), search: { _, _ in throw Offline() })
         failing.query = "가상"
         await failing.runSearch()
         #expect(failing.searchMessage == "찾지 못했어요. 인터넷 연결을 확인해 주세요")

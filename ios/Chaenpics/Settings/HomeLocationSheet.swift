@@ -25,14 +25,15 @@ final class HomeLocationForm: Identifiable {
     private(set) var picked: Place?
 
     private let lookup: any PlaceLookup
-    private let search: (String) async throws -> [Place]
+    /// 찾을 말과 지금 지도 가운데. 가운데 가까운 곳이 먼저 나온다.
+    private let search: (String, Coordinate) async throws -> [Place]
 
     /// 처음 열 때 지도가 보여 줄 곳. 집이 없으면 한국 전체다.
     let initialRegion: MKCoordinateRegion
 
     init(
         home: HomeLocation?, lookup: any PlaceLookup = AppleGeocoder(),
-        search: @escaping (String) async throws -> [Place] = HomeLocationForm.appleSearch
+        search: @escaping (String, Coordinate) async throws -> [Place] = HomeLocationForm.appleSearch
     ) {
         self.lookup = lookup
         self.search = search
@@ -52,7 +53,7 @@ final class HomeLocationForm: Identifiable {
         isSearching = true
         defer { isSearching = false }
         do {
-            results = Array(try await search(query.trimmingCharacters(in: .whitespaces)).prefix(5))
+            results = Array(try await search(query.trimmingCharacters(in: .whitespaces), center).prefix(5))
             searchMessage = results.isEmpty ? "찾는 곳이 없어요" : nil
         } catch is CancellationError {
         } catch {
@@ -85,9 +86,14 @@ final class HomeLocationForm: Identifiable {
     }
 
     /// 애플 지도 검색. 앱의 위치 권한은 쓰지 않는다.
-    nonisolated static func appleSearch(_ query: String) async throws -> [Place] {
+    /// 범위를 주지 않으면 기기 지역 근처를 먼저 찾아 엉뚱한 나라가 나와서, 지금 지도 가운데 둘레를 먼저 찾게 한다.
+    nonisolated static func appleSearch(_ query: String, near center: Coordinate) async throws -> [Place] {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = query
+        request.region = MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: center.lat, longitude: center.lng),
+            span: MKCoordinateSpan(latitudeDelta: 5, longitudeDelta: 5)
+        )
         let response = try await MKLocalSearch(request: request).start()
         return response.mapItems.map { item in
             let coordinate = item.placemark.coordinate
