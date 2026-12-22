@@ -15,6 +15,7 @@ struct ChaenpicsApp: App {
             // 앱에 함께 들어 있는 파일과 빌드 설정이라, 못 읽으면 실행 환경이 아니라 빌드가 잘못된 것이다.
             fatalError("저장소를 만들지 못했다: \(error)")
         }
+        PhotoCheckTask.register(repository: repository)
         widgetRefresher = Self.suppliesWidget ? WidgetRefresher(repository: repository) : nil
     }
 

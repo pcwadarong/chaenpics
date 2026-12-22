@@ -26,6 +26,8 @@ final class PhoneNotifier {
     let center: any NotificationCenterClient
     let settings: NotificationSettings
     let limiter: NotificationLimiter
+    /// iOS에 넘기는 중인 종류. 앱을 떠날 때의 확인과 iOS가 깨운 확인이 겹치면 둘 다 일주일 제한을 통과해 두 번 보낸다.
+    private var sending: Set<AppNotification.Kind> = []
 
     init(center: any NotificationCenterClient, defaults: UserDefaults = .standard) {
         self.center = center
@@ -40,11 +42,19 @@ final class PhoneNotifier {
     @discardableResult
     func send(_ notifications: [AppNotification], now: Date = .now) async -> [AppNotification.Kind] {
         let sendable = notifications.filter {
-            !$0.kind.isServerPush && settings.isEnabled($0.kind) && limiter.allows($0.kind, at: now)
+            !$0.kind.isServerPush && settings.isEnabled($0.kind) && limiter.allows($0.kind, at: now) && !sending.contains($0.kind)
         }
-        guard !sendable.isEmpty, await center.access() == .allowed else { return [] }
+        guard !sendable.isEmpty else { return [] }
+        // 첫 await 전에 잡아야 겹친 확인이 이 종류를 건너뛴다.
+        let kinds = Set(sendable.map(\.kind))
+        sending.formUnion(kinds)
+        defer { sending.subtract(kinds) }
+        guard await center.access() == .allowed else { return [] }
         var sent: [AppNotification.Kind] = []
         for notification in sendable {
+            // iOS가 깨운 확인이 만료되면 앱은 곧 멈춘다. 다음에 깨어나 마저 넘기면, 앱이 앞에 있을 때라 뜨지 않는데도
+            // 보낸 것으로 남아 그 주 알림을 잃는다.
+            guard !Task.isCancelled else { break }
             do {
                 try await center.add(notification)
             } catch {
