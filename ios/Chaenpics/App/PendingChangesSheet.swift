@@ -314,6 +314,8 @@ extension PendingChange {
         guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let items = json["photos"] as? [[String: Any]] else { return "사진 정보 바꾸기" }
         let keys = Set(items.flatMap { ($0["set"] as? [String: Any])?.keys.map { $0 } ?? [] })
+        // 장소를 빌려 오면 위치와 장소 이름을 함께 보낸다.
+        if keys.contains("location_override") { return "장소 빌려 오기" }
         guard keys.count == 1, let key = keys.first else { return "사진 정보 바꾸기" }
         switch key {
         case "favorite": return "즐겨찾기 바꾸기"

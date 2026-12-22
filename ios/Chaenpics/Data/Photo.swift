@@ -47,7 +47,8 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     let tzOffset: Int
     let lat: Double?
     let lng: Double?
-    let locationOverride: Coordinate?
+    /// 위치가 없는 사진에 같은 날 사진의 장소를 빌려 오면 여기에만 쓴다. 파일의 `lat`, `lng`는 그대로다(AGENTS.md 0-4).
+    var locationOverride: Coordinate?
     /// `location`의 짧은 이름. "애월"처럼 날짜 옆에 붙는다. 위치가 있어도 이름을 아직 찾지 못했으면 nil이다.
     var placeName: String?
     /// 지도에 쓰는 긴 이름. "애월읍 · 제주"처럼 읍·면·동과 시·도를 적는다. 없으면 nil이다.

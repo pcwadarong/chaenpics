@@ -525,7 +525,7 @@ struct HTTPWriteTests {
         #expect(pendingFiles(host).isEmpty)
     }
 
-    /// 수정 본문의 모양. 정하지 않은 값은 넣지 않고, 바꾼 시각이나 장소 이름을 지우는 것은 `null`이다. 한 장이면 장 수를 넣지 않는다.
+    /// 수정 본문의 모양. 정하지 않은 값은 넣지 않고, 바꾼 시각, 위치, 장소 이름을 지우는 것은 `null`이다. 한 장이면 장 수를 넣지 않는다.
     @Test func editBodyMatchesTheServer() async throws {
         let server = try WriteServer()
         let host = FakeServer.start(server.handle)
@@ -534,9 +534,10 @@ struct HTTPWriteTests {
 
         _ = try await repository.editPhotos(
             [
-                "photo-03": PhotoEdits(takenAtOverride: .clear, placeDetail: .clear, placeName: .clear),
+                "photo-03": PhotoEdits(takenAtOverride: .clear, locationOverride: .clear, placeDetail: .clear, placeName: .clear),
                 "photo-02": PhotoEdits(
-                    folderId: "folder-keep", takenAtOverride: .set(taken), placeDetail: .set("애월읍 · 제주"), placeName: .set("애월")
+                    folderId: "folder-keep", takenAtOverride: .set(taken), locationOverride: .set(Coordinate(lat: 33.463, lng: 126.309)),
+                    placeDetail: .set("애월읍 · 제주"), placeName: .set("애월")
                 ),
             ],
             confirmedCount: 2, changeId: PhotoChange.newId()
@@ -546,13 +547,16 @@ struct HTTPWriteTests {
         let bodies = server.writeLog.map(\.json)
         let items = try #require(bodies[0]["photos"] as? [[String: Any]])
         #expect(items.map { $0["id"] as? String } == ["photo-02", "photo-03"])
-        #expect(items[0]["set"] as? [String: String] == [
+        var set = try #require(items[0]["set"] as? [String: Any])
+        // 서버는 `{lat, lng}` 말고 다른 키가 있으면 거절한다(api/src/photo.ts의 `coordinate`).
+        #expect(set.removeValue(forKey: "location_override") as? [String: Double] == ["lat": 33.463, "lng": 126.309])
+        #expect(set as? [String: String] == [
             "folder_id": "folder-keep", "taken_at_override": "2027-01-15T08:00:00Z", "place_detail": "애월읍 · 제주",
             "place_name": "애월",
         ])
         let cleared = try #require(items[1]["set"] as? [String: Any])
-        #expect(cleared.keys.sorted() == ["place_detail", "place_name", "taken_at_override"])
-        #expect(cleared["taken_at_override"] is NSNull && cleared["place_detail"] is NSNull && cleared["place_name"] is NSNull)
+        #expect(cleared.keys.sorted() == ["location_override", "place_detail", "place_name", "taken_at_override"])
+        #expect(cleared.values.allSatisfy { $0 is NSNull })
         #expect(bodies[0]["confirmed_count"] as? Int == 2)
         #expect(bodies[1]["confirmed_count"] == nil)
         #expect(server.writeLog.allSatisfy { $0.httpMethod == "PATCH" && $0.path == "/photos" })

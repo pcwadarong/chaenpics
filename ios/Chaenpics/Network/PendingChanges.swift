@@ -793,6 +793,11 @@ extension PendingChange {
         case "place_name":
             if value is NSNull { return photo.placeName == nil }
             return value as? String == photo.placeName
+        case "location_override":
+            if value is NSNull { return photo.locationOverride == nil }
+            guard let location = value as? [String: Any], let lat = location["lat"] as? Double, let lng = location["lng"] as? Double
+            else { return false }
+            return photo.locationOverride == Coordinate(lat: lat, lng: lng)
         default:
             return false
         }
