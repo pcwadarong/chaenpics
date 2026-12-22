@@ -151,7 +151,8 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 | `photo_changes` | change\_id, photo\_id, action, before\_json, after\_json, changed\_at, undone\_at | undone\_at | 사진을 바꾼 기록이에요. 작업 한 번이 change\_id 하나이고, 바뀐 사진마다 한 줄씩 남아서 한 번에 되돌려요. 여러 장을 되돌릴 때도 대상 개수를 보여주고 확인받아요. 지금 값이 그 변경을 한 직후와 다른 사진이 있으면 전부 되돌리지 않고 어떤 사진인지 알려줘요. 그사이에 바뀌었어도 지금 값이 같으면 되돌려요(태그를 붙이고, 떼고, 다시 붙인 뒤 첫 붙이기를 되돌리면 태그가 떨어져요). action: edit, trash, restore, live\_off, live\_on(라이브 끄기와 다시 켜기). before\_json과 after\_json에는 바뀐 컬럼만 담아요. 사진의 메모, 링크, 태그를 바꾼 것도 edit으로 남기고, 테이블 이름 아래에 행의 id마다 값을 담아요(`{"photo_tags":{"tag-sea":{}}}`). 없는 행은 null이에요. 하루 메모는 photo\_id에 사진 id 대신 `day:2026-10-02`처럼 적어요. 지운 하루 메모는 30일이 지나면 그 메모의 모든 줄에서 글(body)만 없애고, 그 뒤에는 되돌릴 수 없어요. 지금 있는 메모의 줄은 그대로 둬요. 사진을 완전히 지우면 그 사진의 줄에서 메모 글(body)만 없애고, 줄과 나머지 값은 남겨요. undone\_at은 되돌린 시각이에요. 앱이 change\_id를 정해서 보낸 요청은 한 줄을 더 남겨요. change\_id는 `request:`를 붙인 값, photo\_id는 빈 글자, action은 request이고, after\_json에 요청 내용의 해시와 첫 사진의 id를 담아요. 응답을 못 받은 앱이 같은 요청을 다시 보내도 또 바꾸지 않으려고 남겨요. 해시에는 메모 글을 넣지 않아요 |
 | `person_changes` | change\_id, action, tag\_id, before\_json, after\_json, changed\_at, undone\_at | tag\_id, undone\_at | 인물 탭에서 바꾼 기록이에요. 정리 화면의 임시 태그 남기기와 지우기, 다시 추천 안 함도 여기에 남겨요. 없앤 태그를 되살리는 방법과 숨기기를 쓰는 방법이 같아서예요. 작업 한 번이 한 줄이에요. action: name(얼굴에 이름 붙이기), merge(합치기), rename(이름 바꾸기), hide, show(숨기기와 다시 보이기), dismiss, undismiss(정리 화면의 다시 추천 안 함과 되돌리기), keep(임시 태그 남기기), remove\_tags(임시 태그 지우기). tag\_id는 name과 merge면 얼굴과 사진이 속하게 된 사람, rename이면 그 사람이고 숨기기는 비어 있어요. before\_json과 after\_json은 `photo_changes`처럼 테이블 이름 아래에 행의 id마다 값을 담아요(`{"faces":{"face-a-1":{"tag_id":"tag-mom"}}}`). 숨긴 기록은 종류 아래에 대상 id로 담아요. 사진에 붙은 태그는 같은 change\_id로 `photo_changes`에 남고, 둘을 함께 되돌려요. name, merge, remove\_tags만 되돌리고, 나머지는 목록이 바뀐 것을 앱이 알도록 남겨요. remove\_tags를 되돌리면 태그가 같은 id, 이름, 만든 날로 돌아와요 |
 | `purge_log` | photo\_id, run\_id, r2\_key, bytes, deleted\_at, requested\_at, purged\_at | requested\_at | 완전히 지운 사진마다 한 줄이에요. 사진이 없어진 뒤에도 남아요. deleted\_at은 휴지통에 넣은 시각, purged\_at은 다 지운 시각이에요 |
-| `notification_sends` | id, kind, sent\_at, photo\_count | photo\_count | 서버가 보낸 알림. 같은 알림을 일주일에 한 번만 보내려고 남겨요. kind: blog\_waiting. sent\_at은 예약 실행이 잡힌 시각이에요. photo\_count는 보낼 때 센 장 수예요. 보낸 줄을 더하기만 하고 고치거나 지우지 않아요 |
+| `notification_sends` | id, kind, sent\_at, photo\_count | photo\_count | 서버가 보낸 알림. 같은 알림을 일주일에 한 번만 보내려고 남겨요. kind: blog\_waiting, backup\_due. sent\_at은 예약 실행이 잡힌 시각이에요. photo\_count는 보낼 때 센 장 수이고, 백업 알림이면 비어 있어요. 보낸 줄을 더하기만 하고 고치거나 지우지 않아요 |
+| `backup_runs` | id, finished\_at | 없음 | 맥의 백업 스크립트가 R2를 외장 디스크로 다 복사한 때예요. 복사가 성공했을 때만 한 줄씩 더하고, 고치거나 지우지 않아요. finished\_at은 서버가 기록 요청을 받은 시각이에요. 맥의 시계가 앞서 있으면 미래 시각이 남아 백업 알림이 오래 오지 않아서 서버가 정해요. 가장 최근 것 뒤 30일이 넘으면 백업 알림을 보내요 |
 | `export_presets` | name, quality, max\_edge, video, packaging, keep\_folders, write\_dates, strip\_gps, naming | max\_edge, keep\_folders, video | 자주 쓰는 내보내기 설정 저장. 같은 이름은 하나만 있어서 name으로 구별하고, 폴더 이름처럼 앞뒤 공백과 NFC를 맞춰요. quality: original, compressed. max\_edge는 긴 변의 픽셀 수이고 원본이면 비어 있어요. video는 압축일 때 동영상의 화질이에요: 1080p, 720p, original. 이 칸이 없던 예전 프리셋은 1080p로 읽어요. packaging: each, zip. keep\_folders는 ZIP의 폴더 구조를 유지할지이고 각각 저장이면 비어 있어요. write\_dates와 strip\_gps는 true/false. naming: taken\_at(찍은 날짜와 시각), original(원래 파일 이름). 서버 테이블은 만들지 않고 폰에만 둬요(#14에서 정함). 앱 설정에 가깝고 혼자 쓰는 앱이라서예요. 폰을 바꾸면 다시 만들어야 해요 |
 
 ## 기능 명세
@@ -427,7 +428,7 @@ Claude Code로 넘길 때는 이 문서를 `docs/PLAN.md`로, 디자인 토큰�
 | 알림 | 보내는 곳 | 언제 |
 | --- | --- | --- |
 | "이번 달 리캡이 준비됐어요" | 서버(Worker 예약 실행 + 애플 푸시) | 정해둔 날, 정확히 |
-| "백업할 때예요" | 서버 | 마지막 백업 뒤 30일이 지나면(소유자 결정 2026-12-22). 서버가 백업한 때를 알 길이 아직 없어서, 맥의 백업이 끝난 시각을 서버에 남기게 된 뒤에 켜요 |
+| "백업할 때예요" | 서버 | 마지막 백업 뒤 30일이 넘으면(소유자 결정 2026-12-22). 정확히 30일이면 아직이에요. 맥의 백업 스크립트가 복사에 성공하면 끝난 시각을 서버에 남기고, 서버는 그 기록을 봐요. 기록이 한 번도 없으면 바로 보내요(소유자 결정 2026-12-23) |
 | "촬영 정보 없는 사진 36장, 필름 스캔인가요?" | 폰(기기 알림) | 지금은 앱을 떠날 때 센 새 사진으로 확인해요. iOS가 앱을 깨워 확인하는 건 20-N2에서 붙여요 |
 | "이번 주 스크린샷 42장, 아카이브로 옮길까요?" | 폰 | 위와 같음 |
 | "블로그 대기 30일 넘음" | 서버 | 정리 화면의 30일 넘은 `블로그 대기`에 사진이 있을 때, 주 1회 |
@@ -442,7 +443,7 @@ Claude Code로 넘길 때는 이 문서를 `docs/PLAN.md`로, 디자인 토큰�
 
 1. **코드가 지울 수 있는 길을 하나로**: 원본을 실제로 지우는 건 휴지통 비우기(30일이 넘었거나 지금 비우기) 하나뿐이에요. 앱과 개발용 키에는 지우기 권한을 주지 않아요.
 2. **R2 버킷 잠금**: 올린 뒤 30일은 누구도 지우거나 덮어쓸 수 없게 잠가요. Cloudflare R2의 기본 기능이에요 ([R2 버킷 잠금](https://developers.cloudflare.com/r2/buckets/bucket-locks/)).
-3. **내 컴퓨터에 한 달에 한 번**: 백업 알림이 오면 맥에서 명령 한 줄(rclone)로 R2를 외장 디스크에 복사해요. 새로 늘어난 것만 받아서 두 번째부터는 금방 끝나요. 나중엔 맥 웹 뷰어의 "전체 데이터 빼내기"로 대체해도 돼요.
+3. **내 컴퓨터에 한 달에 한 번**: 백업 알림이 오면 맥에서 `scripts/backup.sh`를 돌려 R2를 외장 디스크에 복사해요. 안에서는 rclone이 R2를 읽기만 하고(`copy`), 새로 늘어난 것만 받아서 두 번째부터는 금방 끝나요. R2에서 없어진 파일을 디스크에서도 없애는 `sync`는 쓰지 않아요. 코드 실수로 R2에서 사라진 사진이 백업에서도 사라지면 안 되니까요. 복사가 성공하면 끝난 시각을 서버에 남기고, 서버는 그 뒤 30일이 넘으면 다시 알려요. 배포한 서버에 남기는 건 로그인(#18)이 붙은 뒤예요. 나중엔 맥 웹 뷰어의 "전체 데이터 빼내기"로 대체해도 돼요.
 
 ## 정해야 할 것들
 

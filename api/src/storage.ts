@@ -11,6 +11,11 @@ const UPLOAD_URL_SECONDS = 24 * 60 * 60;
  */
 const DOWNLOAD_URL_SECONDS = 5 * 60;
 
+/**
+ * 버킷의 맨 위 폴더는 originals/, live/, thumbs/ 셋이다. 맥의 백업(scripts/backup.sh)이 폴더마다 따로 받으니,
+ * 새 폴더를 만들면 거기에도 더한다. test/backupScript.test.ts가 이 파일의 키와 스크립트의 목록을 맞춰 본다.
+ * 썸네일의 키는 원본의 해시라, 같은 원본을 다시 올리면 바이트가 다른 썸네일이 같은 키에 들어갈 수 있다.
+ */
 export type StorageKeys = { original: string; thumb_sm: string; thumb_lg: string };
 
 /**

@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { countBlogWaiting, notify, type Notification, type PushSender } from "../src/jobs/notify.ts";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { countBlogWaiting, lastBackupAt, notify, type Notification, type PushSender } from "../src/jobs/notify.ts";
 import { runSteps } from "../src/jobs/runSteps.ts";
 import { useServer } from "./server.ts";
 
@@ -72,8 +72,14 @@ describe("블로그 대기 30일", () => {
   });
 });
 
+/** 맥의 백업이 끝난 기록을 남긴다. 라우트는 서버의 지금 시각을 쓰므로, 정한 시각이 필요한 시험은 DB에 직접 넣는다. */
+const backedUpAt = (at: string) => sql("INSERT INTO backup_runs (id, finished_at) VALUES (?1, ?2)", crypto.randomUUID(), at);
+
 describe("알림 보내기", () => {
   const due = OLDEST + 30 * DAY + SECOND;
+
+  // 블로그 대기만 보려고, 이 묶음의 시각에는 백업 알림이 나오지 않게 둔다(due부터 30일 동안).
+  beforeEach(() => backedUpAt("2026-12-02T07:20:01Z"));
 
   it("30일 넘은 사진이 있을 때, 장 수를 담아 보내고 보낸 시각을 남겨야 한다", async () => {
     const sender = fakeSender();
@@ -166,5 +172,134 @@ describe("예약 작업 묶어 돌리기", () => {
 
   it("모두 성공하면, 던지지 않아야 한다", async () => {
     await expect(runSteps([["a", async () => {}]])).resolves.toBeUndefined();
+  });
+});
+
+describe("백업 알림", () => {
+  /** 이 뒤 30일 하고도 하루까지는 블로그 대기가 아직 30일이 안 돼서(2026-12-02 07:20 UTC부터) 백업 알림만 나온다. */
+  const BACKED_UP = Date.parse("2026-11-01T00:00:00Z");
+  const backup = (body: string) => ({ kind: "backup_due", title: "백업할 때예요", body, photo_count: null });
+
+  it("백업 기록이 한 번도 없으면, 바로 보내야 한다", async () => {
+    const sender = fakeSender();
+
+    expect(await run(BACKED_UP, sender)).toEqual({ sent: ["backup_due"], held: [], unsent: [], failed: [] });
+    expect(sender.sent).toEqual([backup("아직 백업한 기록이 없어요")]);
+    expect(await sends()).toEqual([{ kind: "backup_due", sent_at: "2026-11-01T00:00:00Z", photo_count: null }]);
+  });
+
+  it("마지막 백업 뒤 정확히 30일이면 아직이고, 1초 지나면 보내야 한다", async () => {
+    await backedUpAt("2026-11-01T00:00:00Z");
+    const sender = fakeSender();
+
+    expect(await run(BACKED_UP + 30 * DAY, sender)).toEqual({ sent: [], held: [], unsent: [], failed: [] });
+    expect(await run(BACKED_UP + 30 * DAY + SECOND, sender)).toEqual({ sent: ["backup_due"], held: [], unsent: [], failed: [] });
+    expect(sender.sent).toEqual([backup("마지막 백업 뒤 30일 지났어요")]);
+  });
+
+  it("백업이 여러 번이면, 가장 최근 기록부터 세야 한다", async () => {
+    await backedUpAt("2026-11-01T00:00:00Z");
+    await backedUpAt("2026-09-01T00:00:00Z");
+    await backedUpAt("2026-10-01T00:00:00Z");
+
+    expect(await lastBackupAt(await db())).toBe(BACKED_UP);
+    expect(await run(BACKED_UP + 30 * DAY)).toEqual({ sent: [], held: [], unsent: [], failed: [] });
+  });
+
+  it("보낸 지 7일에서 1초 모자라면 쉬고, 정확히 7일이면 다시 보내야 한다", async () => {
+    const sender = fakeSender();
+    await run(BACKED_UP, sender);
+
+    expect(await run(BACKED_UP + 7 * DAY - SECOND, sender)).toEqual({ sent: [], held: ["backup_due"], unsent: [], failed: [] });
+    expect(await run(BACKED_UP + 7 * DAY, sender)).toMatchObject({ sent: ["backup_due"], held: [] });
+    expect(sender.sent).toHaveLength(2);
+  });
+
+  it("알림을 받고 백업하면, 다음 실행부터 보내지 않아야 한다", async () => {
+    const sender = fakeSender();
+    await run(BACKED_UP, sender);
+    await backedUpAt("2026-11-02T00:00:00Z");
+
+    expect(await run(BACKED_UP + 7 * DAY, sender)).toEqual({ sent: [], held: [], unsent: [], failed: [] });
+    expect(sender.sent).toHaveLength(1);
+  });
+
+  it("백업 알림과 블로그 대기 알림은, 일주일 제한을 따로 세야 한다", async () => {
+    const blogDue = OLDEST + 30 * DAY + SECOND;
+    const sender = fakeSender();
+    expect(await run(blogDue - 3 * DAY, sender)).toMatchObject({ sent: ["backup_due"] });
+
+    expect(await run(blogDue, sender)).toEqual({ sent: ["blog_waiting"], held: ["backup_due"], unsent: [], failed: [] });
+  });
+});
+
+/**
+ * D1이 세는 쿼리 수를 센다. 준비한 문장을 실행할 때(first, all, run, raw)와 batch 한 번을 각각 하나로 센다.
+ * batch에는 감싸기 전의 진짜 문장을 넘긴다.
+ */
+function countingDb(real: D1Database) {
+  let queries = 0;
+  const unwrapped = new WeakMap<object, D1PreparedStatement>();
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement => {
+    const proxy = new Proxy({} as D1PreparedStatement, {
+      get(_, name) {
+        if (name === "bind") return (...values: unknown[]) => wrap(statement.bind(...values));
+        const value = (statement as any)[name];
+        if (["first", "all", "run", "raw"].includes(name as string)) {
+          return (...args: unknown[]) => { queries += 1; return value.apply(statement, args); };
+        }
+        return typeof value === "function" ? value.bind(statement) : value;
+      },
+    });
+    unwrapped.set(proxy, statement);
+    return proxy;
+  };
+  const db = {
+    prepare: (text: string) => wrap(real.prepare(text)),
+    batch: (statements: D1PreparedStatement[]) => { queries += 1; return real.batch(statements.map((st) => unwrapped.get(st) ?? st)); },
+  } as unknown as D1Database;
+  return { db, queries: () => queries };
+}
+
+describe("D1 쿼리 수", () => {
+  it("두 알림을 모두 보내는 날에도, 알림이 쓰는 쿼리는 4개여야 한다", async () => {
+    // 정기 실행의 휴지통 비우기가 최대 44개, eraseDayMemos가 1개라 알림은 5개까지 쓸 수 있다(README "알림").
+    await sql("INSERT INTO notification_sends (id, kind, sent_at, photo_count) VALUES ('old', 'blog_waiting', '2026-11-01T00:00:00Z', 1)");
+    const { db: counted, queries } = countingDb(await db());
+    const sender = fakeSender();
+
+    expect(await notify(counted, { now: OLDEST + 30 * DAY + SECOND, sender })).toMatchObject({ sent: ["blog_waiting", "backup_due"] });
+    expect(queries()).toBe(4);
+    expect((await sends()).map((row) => row.kind).sort()).toEqual(["backup_due", "blog_waiting", "blog_waiting"]);
+  });
+});
+
+describe("POST /backups", () => {
+  it("부르면, 서버의 지금 시각을 끝난 시각으로 남기고 그 뒤로는 백업 알림이 나오지 않아야 한다", async () => {
+    const before = Math.floor(Date.now() / SECOND) * SECOND;
+    const { status, body } = await server.request("POST", "/backups", {});
+    const after = Date.now();
+
+    expect(status).toBe(201);
+    expect(body.backup_run.finished_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    const at = Date.parse(body.backup_run.finished_at);
+    expect(at).toBeGreaterThanOrEqual(before);
+    expect(at).toBeLessThanOrEqual(after);
+    expect(await lastBackupAt(await db())).toBe(at);
+    expect(await run(at + 30 * DAY)).not.toMatchObject({ unsent: expect.arrayContaining(["backup_due"]) });
+  });
+
+  it("본문에 값을 넣으면, 남기지 않고 400이어야 한다", async () => {
+    const { status, body } = await server.request("POST", "/backups", { finished_at: "2030-01-01T00:00:00Z" });
+
+    expect([status, body.error]).toEqual([400, "invalid_body"]);
+    expect(await lastBackupAt(await db())).toBeNull();
+  });
+
+  it("JSON이 아니면, 남기지 않고 415여야 한다", async () => {
+    const response = await server.fetch("/backups", { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
+
+    expect(response.status).toBe(415);
+    expect(await lastBackupAt(await db())).toBeNull();
   });
 });
