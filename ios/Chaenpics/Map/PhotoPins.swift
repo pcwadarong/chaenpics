@@ -40,11 +40,13 @@ struct PhotoPins: Sendable {
         pins.filter { $0.name != nil }.max { ($0.count, $1.id) < ($1.count, $0.id) }?.name
     }
 
-    /// 보이는 범위 안이면 그 자리. 날짜변경선을 넘는 범위는 x가 세계 폭보다 커서 한 바퀴 돌린 자리도 본다.
+    /// 보이는 범위 안이면 그 자리. 날짜변경선을 넘는 범위는 x가 세계 폭 밖(음수이거나 더 큼)일 수 있어 양쪽으로 한 바퀴 돌린 자리도 본다.
     private static func point(_ location: Coordinate, in visible: MKMapRect) -> MKMapPoint? {
         let point = MKMapPoint(CLLocationCoordinate2D(latitude: location.lat, longitude: location.lng))
-        let wrapped = MKMapPoint(x: point.x + MKMapSize.world.width, y: point.y)
-        return [point, wrapped].first { visible.contains($0) }
+        let world = MKMapSize.world.width
+        return [point.x, point.x + world, point.x - world]
+            .map { MKMapPoint(x: $0, y: point.y) }
+            .first { visible.contains($0) }
     }
 
     /// 사진이 모두 들어오는 범위. 한 곳에서만 찍었어도 동네가 보이게 최소 크기를 둔다.

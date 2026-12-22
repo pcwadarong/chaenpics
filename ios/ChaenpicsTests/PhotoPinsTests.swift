@@ -143,4 +143,17 @@ struct PhotoPinsTests {
         #expect(visible.spans180thMeridian)
         #expect(PhotoPins(photos: photos, in: visible, cellSize: visible.width / 6).photoIds == ["fiji", "samoa"])
     }
+
+    @Test("범위가 날짜변경선을 넘어 왼쪽 끝이 음수일 때, 선 건너편의 사진도 범위 안으로 세야 한다")
+    func countsWithNegativeOrigin() throws {
+        let photos = try [photo("fiji", lat: -17.7, lng: 178.0), photo("samoa", lat: -13.8, lng: -172.0)]
+        let fiji = MKMapPoint(CLLocationCoordinate2D(latitude: -17.7, longitude: 178.0))
+        let samoa = MKMapPoint(CLLocationCoordinate2D(latitude: -13.8, longitude: -172.0))
+        // 지도가 서쪽 끝(음수 x)에서 시작해 피지는 한 바퀴 앞의 자리(x - world)에 있다.
+        let origin = fiji.x - MKMapSize.world.width - 1_000_000
+        let visible = MKMapRect(x: origin, y: min(fiji.y, samoa.y) - 1_000_000, width: samoa.x - origin + 1_000_000,
+                                height: abs(fiji.y - samoa.y) + 2_000_000)
+        #expect(visible.minX < 0)
+        #expect(PhotoPins(photos: photos, in: visible, cellSize: visible.width / 6).photoIds == ["fiji", "samoa"])
+    }
 }

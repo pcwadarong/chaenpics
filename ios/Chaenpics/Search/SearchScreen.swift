@@ -94,6 +94,8 @@ struct SearchScreen: View {
             query.offMeanings.formIntersection(ids)
         }
         .onChange(of: selection == nil) { _, isOver in if !isOver { isFocused = false } }
+        // 지도를 떠나 있는 동안 사진이 바뀌거나 돌아왔을 때 지도가 다른 범위에서 시작하니, 옛 범위의 핀은 버린다.
+        .onChange(of: view) { _, now in if now == .photos { shownPins = nil } }
         // 결과가 없으면 "선택 취소"도 없다. 고르는 중으로 두면 빈 선택 바만 남고 하단 탭이 돌아오지 않는다.
         .onChange(of: sections.isEmpty) { _, isEmpty in if isEmpty { selection = nil } }
     }
