@@ -118,6 +118,26 @@ struct ImportTests {
 
     // MARK: 새 사진
 
+    @Test("앱을 떠날 때 센 새 사진에 이번 주 스크린샷이 있으면 알림을 보내고, 서버 목록을 받지 못해 세지 못했으면 보내지 않아야 한다")
+    func checksPhoneNotificationsFromNewPhotos() async throws {
+        let library = MockPhotoLibrary([photo("s1", 1, kind: .screenshot), photo("s2", 2, kind: .screenshot), photo("a3", 3)])
+        let defaults = try #require(UserDefaults(suiteName: "ImportNotificationTests-\(UUID())"))
+        var answers = false
+        let model = model(library, known: KnownOriginals(assetIds: ["s2"]), serverAnswers: { answers })
+        let center = FakeNotificationCenter()
+        let notifier = PhoneNotifier(center: center, defaults: defaults)
+
+        await model.load()
+        #expect(model.newPhotos == nil)
+        #expect(await notifier.checkNewPhotos(in: model, now: day).isEmpty)
+
+        answers = true
+        await model.load()
+        #expect(await notifier.checkNewPhotos(in: model, now: day) == [.weeklyScreenshots])
+        // 이미 서버에 있는 s2는 세지 않는다.
+        #expect(await center.added == [AppNotification.weeklyScreenshots(count: 1)])
+    }
+
     @Test("앱을 열면 서버에도 큐에도 없는 사진만 새 사진으로 세고, 누르기 전에는 큐에 넣지 않아야 한다")
     func countsNewWithoutImporting() async throws {
         let library = MockPhotoLibrary((1...4).map { photo("a\($0)", $0) })

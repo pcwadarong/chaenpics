@@ -54,7 +54,12 @@ struct FolderHomeScreen: View {
         .fillsPlaceNames(in: repository)
         // 앱을 열 때마다 사진 앱의 새 사진을 센다. 가져오기는 사용자가 누를 때만 한다.
         .onChange(of: scenePhase, initial: true) {
-            if scenePhase == .active { Task { await importModel?.load() } }
+            switch scenePhase {
+            case .active: Task { await importModel?.load() }
+            // 앱이 앞에 있는 동안 넘긴 알림은 iOS가 띄우지 않고 버린다. 그래서 떠날 때 방금 센 새 사진으로 확인한다.
+            case .background: if let importModel { PhoneNotifier.live.checkInBackground(importModel) }
+            default: break
+            }
         }
     }
 
