@@ -17,6 +17,26 @@ struct SearchScreen: View {
     /// 키보드는 처음 들어왔을 때만 올린다.
     @State private var hasFocused = false
     @FocusState private var isFocused: Bool
+    @State private var view = ResultView.photos
+    /// 지도가 마지막으로 묶은 핀. 그리드는 지도 범위의 사진만 보여 준다.
+    @State private var shownPins: ShownPins<MapVersion>?
+
+    enum ResultView: CaseIterable {
+        case photos, map
+
+        var label: String {
+            switch self {
+            case .photos: "사진"
+            case .map: "지도"
+            }
+        }
+    }
+
+    /// 지도의 사진이 바뀌는 때. 검색 조건이 같아도 사진을 고치면 위치나 휴지통 여부가 달라진다.
+    struct MapVersion: Equatable, Sendable {
+        let query: SearchQuery
+        let editCount: Int
+    }
 
     init(
         scope: Folder?, text: String = "", repository: any PhotoRepository, editor: PhotoEditor,
@@ -33,7 +53,9 @@ struct SearchScreen: View {
     var body: some View {
         // 입력이 바뀔 때마다 들고 있는 값에서 바로 계산한다. 따로 도는 검색이 없어 옛 결과가 새 결과를 덮을 수 없다.
         let result = model.loader.value?.result(for: query)
-        let sections = result?.sections ?? []
+        // 다시 묶는 동안에는 지난 범위의 사진을 그대로 둔다. 비우면 고르던 사진이 풀린다.
+        let mapPins = view == .map ? shownPins?.pins : nil
+        let sections = view == .map ? (result?.sections(onlyIn: mapPins?.photoIds ?? []) ?? []) : (result?.sections ?? [])
 
         PhotoSelectionArea(
             selection: $selection, cells: sections.flatMap(\.cells), destinations: model, editor: editor,
@@ -49,7 +71,9 @@ struct SearchScreen: View {
                 ScrollView {
                     LoadableContent(loader: model.loader, failureMessage: "사진을 불러오지 못해서 찾을 수 없어요") { library in
                         if let result {
-                            VStack(alignment: .leading, spacing: 0) { content(result, sections: sections, library: library) }
+                            VStack(alignment: .leading, spacing: 0) {
+                                content(result, sections: sections, mapPins: mapPins, library: library)
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -92,7 +116,9 @@ struct SearchScreen: View {
     }
 
     @ViewBuilder
-    private func content(_ result: SearchResult, sections: [PhotoGridSection], library: SearchLibrary) -> some View {
+    private func content(
+        _ result: SearchResult, sections: [PhotoGridSection], mapPins: PhotoPins?, library: SearchLibrary
+    ) -> some View {
         let suggestions = library.suggestions(for: result.words)
 
         VStack(alignment: .leading, spacing: 12) {
@@ -111,13 +137,21 @@ struct SearchScreen: View {
             noResult(result)
                 .padding(.top, 16)
         } else {
+            if result.photoCount > 0 {
+                SegmentPicker(options: ResultView.allCases, selection: $view, title: \.label)
+                    // 고르는 중에 바꾸면 지도 범위 밖의 고른 사진이 빠진다.
+                    .disabled(selection != nil)
+                    .padding(.horizontal, Theme.Spacing.screenMargin)
+                    .padding(.top, 14)
+                if view == .map { map(result).padding(.top, 10) }
+            }
             if !result.memos.isEmpty {
                 memos(result)
                     .padding(.top, 16)
             }
-            countRow(result)
+            countRow(result, mapPins: mapPins)
                 .padding(.top, 8)
-            if result.photoCount > 0 {
+            if !sections.isEmpty {
                 PhotoGrid(
                     sections: sections, repository: repository, editCount: model.loader.appliedEditCount,
                     actions: .init(
@@ -228,10 +262,34 @@ struct SearchScreen: View {
         return tree.pathText(to: folder)
     }
 
-    private func countRow(_ result: SearchResult) -> some View {
+    @ViewBuilder
+    private func map(_ result: SearchResult) -> some View {
+        let photos = result.photos
+        if photos.contains(where: { $0.location != nil }) {
+            PhotoMap(
+                photos: photos, version: MapVersion(query: query, editCount: model.loader.appliedEditCount),
+                repository: repository, isLocked: selection != nil, shown: $shownPins
+            ) { pin in
+                leave(to: .photo(pin.photoIds[0], in: pin.photoIds, from: "검색"))
+            }
+            .frame(height: Self.mapHeight)
+            .padding(.horizontal, Theme.Spacing.screenMargin)
+        } else {
+            MessageText("찾은 사진에 위치가 없어서 지도에 올릴 수 없어요")
+        }
+    }
+
+    private func countRow(_ result: SearchResult, mapPins: PhotoPins?) -> some View {
         let hasSubfolders = query.scopeId.map { model.tree?.children(of: $0).isEmpty == false } ?? false
-        let countText = result.photoCount.photoCountText + (hasSubfolders ? " · 하위 폴더 포함" : "")
         let isMemoOnly = result.photoCount == 0
+        let photoCount = view == .map ? mapPins?.photoIds.count ?? 0 : result.photoCount
+        let countText = if view == .map, !isMemoOnly {
+            // 위치 없는 사진이 말없이 빠지면 검색 결과보다 적은 까닭을 모른다.
+            "지도 범위 \(photoCount.photoCountText)"
+                + (mapPins.map { $0.unlocatedCount > 0 ? " · 위치 없는 \($0.unlocatedCount.photoCountText) 빠짐" : "" } ?? "")
+        } else {
+            result.photoCount.photoCountText + (hasSubfolders ? " · 하위 폴더 포함" : "")
+        }
 
         return HStack(spacing: 8) {
             Text(isMemoOnly ? Self.memoOnlyText : "→ \(countText)")
@@ -239,7 +297,7 @@ struct SearchScreen: View {
                 .foregroundStyle(Theme.Colors.pencil)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel(isMemoOnly ? Self.memoOnlyText : "사진 \(countText)")
-            if result.photoCount > 0 {
+            if photoCount > 0 {
                 Button(selection == nil ? "선택" : "선택 취소") { selection = selection == nil ? PhotoSelection() : nil }
                     .buttonStyle(OutlineButtonStyle(height: 34, typeface: .meta))
             }
@@ -254,6 +312,8 @@ struct SearchScreen: View {
     }
 
     private static let memoOnlyText = "메모에만 있고, 모두 맞는 사진은 없어요"
+    /// 시안의 지도 높이.
+    private static let mapHeight: CGFloat = 270
     /// 메모가 많아도 사진까지 내려가기 쉽게 처음에는 이만큼만 보인다.
     private static let memoPreviewCount = 3
 }

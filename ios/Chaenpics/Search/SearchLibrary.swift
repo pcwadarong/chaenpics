@@ -472,6 +472,17 @@ struct SearchResult: Sendable {
 
     var sections: [PhotoGridSection] { days.map(\.section) }
 
+    /// 찾은 사진 전부. 그리드와 같은 순서다. 지도도 이 사진으로 핀을 만든다.
+    var photos: [Photo] { days.flatMap(\.photos) }
+
+    /// `photoIds`에 든 사진만 남긴 그리드. 지도에 보이는 범위의 사진을 보여 줄 때 쓴다.
+    func sections(onlyIn photoIds: Set<Photo.ID>) -> [PhotoGridSection] {
+        days.compactMap { day in
+            let photos = day.photos.filter { photoIds.contains($0.id) }
+            return photos.isEmpty ? nil : PhotoDays.Day(date: day.date, photos: photos, memos: day.memos).section
+        }
+    }
+
     /// 찾은 사진 메모의 사진. 메모가 여러 개인 사진은 한 번만 있다.
     var memoPhotoIds: [Photo.ID] {
         var seen: Set<Photo.ID> = []

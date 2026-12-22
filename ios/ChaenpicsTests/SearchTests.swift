@@ -1,4 +1,5 @@
 import Foundation
+import MapKit
 import SwiftUI
 import Testing
 import UIKit
@@ -99,6 +100,26 @@ struct SearchLibraryTests {
         #expect(search.find("이나무(2)").photoIds == [ids[1]])
         #expect(search.find("이나무 회사").photoIds == [ids[2]])
         #expect(search.suggestedNames(for: "이나무") == ["이나무(2)", "이나무 회사"])
+    }
+
+    @Test("칩으로 거른 결과를 지도로 볼 때, 핀과 지도 아래 그리드가 그 결과의 위치 있는 사진과 같아야 한다")
+    mutating func mapUsesSameResult() {
+        add("애월", .topic, id: "tag-aewol", to: ["photo-1", "photo-55"])
+        let search = SearchLibrary(library)
+        let tag = SearchMeaning.ID(keys: ["애월"], kinds: [.tag])
+        let results = [search.find("제주"), search.find("애월"), search.find("애월", off: [tag]), search.find("애월 콩이")]
+        #expect(results[2].photoCount < results[1].photoCount)
+
+        for result in results {
+            #expect(Set(result.photos.map(\.id)) == result.photoIds)
+            let located = Set(result.photos.filter { $0.location != nil }.map(\.id))
+            let pins = PhotoPins(photos: result.photos, in: .world, cellSize: MKMapSize.world.width / 50)
+            #expect(pins.photoIds == located)
+            #expect(pins.unlocatedCount == result.photoCount - located.count)
+            #expect(Set(result.sections(onlyIn: pins.photoIds).flatMap(\.cells).map(\.id)) == located)
+        }
+        // "애월 콩이"의 필름 사진은 바꾼 위치로 지도에 오른다.
+        #expect(PhotoPins(photos: results[3].photos, in: .world, cellSize: 1).photoIds.contains("photo-40"))
     }
 
     @Test("한 낱말이 여러 뜻일 때, 어느 쪽이든 맞으면 나오고 칩을 끄면 그 뜻만 빠져야 한다")
