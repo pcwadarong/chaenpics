@@ -739,7 +739,7 @@ extension PendingChange {
     func isCovered(by change: PendingChange) -> Bool {
         guard method == change.method, path == change.path, photoIds.isSubset(of: change.photoIds) else { return false }
         switch (method, path) {
-        case (.post, "/photos/trash"), (.post, "/photos/restore"):
+        case (.post, "/photos/trash"), (.post, "/photos/restore"), (.post, "/photos/live-off"), (.post, "/photos/live-on"):
             return true
         case (.patch, "/photos"):
             guard let mine = Self.setKeys(in: body), let theirs = Self.setKeys(in: change.body) else { return false }

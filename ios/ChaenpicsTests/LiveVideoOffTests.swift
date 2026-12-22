@@ -209,6 +209,36 @@ struct LiveVideoOffHTTPTests {
     }
 }
 
+extension LiveVideoOffHTTPTests {
+    @Test("답을 받지 못한 끄기를 다시 누르면, 막지 않고 남은 변경의 id로 이어서 보내야 한다")
+    func confirmingAgainReplacesPending() async throws {
+        let server = try WriteServer()
+        server.setMode { _, _ in .drop }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host, retryDelays: [])
+        for _ in 0..<2 {
+            await #expect(throws: APIError.self) {
+                try await repository.setLiveVideo(false, of: ["photo-03"], confirmedCount: 1, changeId: PhotoChange.newId())
+            }
+        }
+        let sent = server.writeLog
+        #expect(sent.map(\.path) == ["/photos/live-off", "/photos/live-off"])
+        #expect(Set(sent.compactMap { $0.json["change_id"] as? String }).count == 1, "앞의 요청이 늦게 닿아도 두 번 바뀌지 않는다")
+        #expect(try await repository.sender.unsent().count == 1)
+    }
+
+    @Test("남은 끄기와 켜기는 같은 사진을 같은 쪽으로 다시 고를 때만 이어받아야 한다", arguments: ["/photos/live-off", "/photos/live-on"])
+    func coversOnlySameChoice(path: String) {
+        let change = { (path: String, photoIds: Set<Photo.ID>) in
+            PendingChange(changeId: PhotoChange.newId(), method: .post, path: path, body: Data(), photoIds: photoIds, savedAt: .now)
+        }
+        let pending = change(path, ["a"])
+        #expect(pending.isCovered(by: change(path, ["a"])))
+        #expect(!pending.isCovered(by: change(path, ["b"])))
+        #expect(!pending.isCovered(by: change(path == "/photos/live-off" ? "/photos/live-on" : "/photos/live-off", ["a"])))
+    }
+}
+
 /// 끈 사진을 내보내면 사진만 들어간다.
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
