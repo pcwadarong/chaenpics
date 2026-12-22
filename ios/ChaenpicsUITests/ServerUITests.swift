@@ -31,7 +31,8 @@ final class ServerUITests: AppUITestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH '받은 편지함 '")).firstMatch
     }
 
-    /// 끝난 기준: 서버를 끈 채 앱을 다시 켜도 받아 둔 폴더와 썸네일이 보이고, 그렇다고 알린다. 서버를 켜고 다시 연결하면 알림이 사라진다.
+    /// 끝난 기준: 서버를 끈 채 앱을 다시 켜도 받아 둔 폴더와 썸네일이 보이고, 그렇다고 알린다. 받지 못한 큰 사진은 그렇다고 알리고
+    /// 다시 불러오게 한다. 서버를 켜고 다시 연결하면 알림이 사라진다.
     func testServerOffShowsSavedLibraryUntilReconnected() {
         app.launch()
         XCTAssertTrue(inbox.appears(within: 15))
@@ -47,8 +48,15 @@ final class ServerUITests: AppUITestCase {
         inbox.tap()
         XCTAssertTrue(photoButtons.firstMatch.appears(within: 10))
         capture("server-off-cache")
+        // 큰 사진은 아직 받은 적이 없어 받지 못했다고 알리고, 서버가 돌아오면 그 자리에서 다시 받는다.
+        photoButtons.firstMatch.tap()
+        let retry = app.buttons["사진 다시 불러오기"]
+        XCTAssertTrue(retry.appears(within: 15))
+        capture("server-off-photo")
 
-        try? relay.start()
+        XCTAssertNoThrow(try relay.start())
+        retry.tap()
+        XCTAssertTrue(retry.disappears(within: 10))
         app.buttons["다시 연결"].tap()
         XCTAssertTrue(offline.disappears(within: 10))
     }
@@ -72,7 +80,7 @@ final class ServerUITests: AppUITestCase {
         XCTAssertTrue(unsent.appears(within: 20))
         capture("unsent-favorite")
 
-        try? relay.start()
+        XCTAssertNoThrow(try relay.start())
         app.buttons["보기"].tap()
         XCTAssertTrue(app.staticTexts["즐겨찾기 바꾸기"].appears(within: 10))
         capture("pending-sheet")
@@ -126,21 +134,32 @@ final class SwitchableRelay: @unchecked Sendable {
         self.upstream = upstream
     }
 
+    struct NotListening: Error {}
+
+    /// 연결을 받을 준비가 끝나야 돌아온다. 준비하지 못하면 던진다. 그대로 누르면 앱은 아직 꺼진 서버를 본다.
     func start() throws {
         let parameters = NWParameters.tcp
         // 끈 뒤 같은 포트로 다시 연다.
         parameters.allowLocalEndpointReuse = true
         let listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: port)!)
-        let ready = DispatchSemaphore(value: 0)
+        let settled = DispatchSemaphore(value: 0)
+        let isReady = LockedFlag()
         listener.stateUpdateHandler = { state in
             switch state {
-            case .ready, .failed, .cancelled: ready.signal()
+            case .ready:
+                isReady.set()
+                settled.signal()
+            case .failed, .cancelled: settled.signal()
             default: break
             }
         }
         listener.newConnectionHandler = { [weak self] client in self?.relay(client) }
         listener.start(queue: queue)
-        _ = ready.wait(timeout: .now() + 5)
+        _ = settled.wait(timeout: .now() + 5)
+        guard isReady.value else {
+            listener.cancel()
+            throw NotListening()
+        }
         queue.sync { self.listener = listener }
     }
 
@@ -173,4 +192,12 @@ final class SwitchableRelay: @unchecked Sendable {
             self?.pipe(from: source, to: target)
         }
     }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isSet = false
+
+    var value: Bool { lock.withLock { isSet } }
+    func set() { lock.withLock { isSet = true } }
 }

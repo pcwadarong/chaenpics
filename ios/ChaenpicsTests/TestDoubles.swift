@@ -61,6 +61,10 @@ struct ScriptedRepository: PhotoRepository {
     private let undoStep: @Sendable (_ undo: Int) -> Step
     let trashReads = Counter()
     private let trashStep: @Sendable (_ read: Int) -> Step
+    let thumbnailReads = Counter()
+    /// 그림을 돌려준 썸네일 읽기 수.
+    let thumbnailsReturned = Counter()
+    private let thumbnailStep: @Sendable (_ read: Int) -> Step
     /// 내보낼 사진과 원본. 정하지 않으면 `base`의 것이다.
     var exported: (photos: [Photo], originals: TestOriginals)?
 
@@ -69,8 +73,10 @@ struct ScriptedRepository: PhotoRepository {
         step: @escaping @Sendable (_ read: Int) -> Step = { _ in .normal },
         editStep: @escaping @Sendable (_ edit: Int) -> Step = { _ in .normal },
         undoStep: @escaping @Sendable (_ undo: Int) -> Step = { _ in .normal },
-        trashStep: @escaping @Sendable (_ read: Int) -> Step = { _ in .normal }
+        trashStep: @escaping @Sendable (_ read: Int) -> Step = { _ in .normal },
+        thumbnailStep: @escaping @Sendable (_ read: Int) -> Step = { _ in .normal }
     ) {
+        self.thumbnailStep = thumbnailStep
         self.trashStep = trashStep
         self.undoStep = undoStep
         self.base = base
@@ -222,7 +228,9 @@ struct ScriptedRepository: PhotoRepository {
         try await edit { try await base.saveExportPreset(preset, replacing: replacing) }
     }
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage {
-        try await base.thumbnail(for: photoId, size: size)
+        let image = try await run(thumbnailStep(await thumbnailReads.next())) { try await base.thumbnail(for: photoId, size: size) }
+        _ = await thumbnailsReturned.next()
+        return image
     }
 }
 

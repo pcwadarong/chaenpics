@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 @testable import Chaenpics
@@ -533,5 +534,39 @@ struct PhotoFileCacheTests {
         power.isDown = true
         let image = try await makeRepository(host: host, files: files).thumbnail(for: "photo-01", size: .small)
         #expect(image.size.width > 0)
+    }
+}
+
+@MainActor @Suite(.timeLimit(.minutes(1)))
+struct ThumbnailViewTests {
+    /// 다시 연결 버튼 대신 `serverReloads`를 올린다.
+    private struct Reconnecting: View {
+        let repository: any PhotoRepository
+        @State private var reloads = 0
+
+        var body: some View {
+            VStack {
+                ThumbnailView(photoId: "photo-01", repository: repository).frame(width: 40, height: 40)
+                Button("다시 연결") { reloads += 1 }
+            }
+            .environment(\.serverReloads, reloads)
+        }
+    }
+
+    /// 서버가 꺼져 못 받은 칸은 다시 연결하면 화면을 나가지 않아도 다시 받는다. 그림을 받은 칸은 다시 묻지 않는다.
+    @Test func missingThumbnailIsReadAgainAfterReconnecting() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load()), thumbnailStep: { $0 == 1 ? .fail : .normal })
+        let screen = try HostedScreen(Reconnecting(repository: repository))
+        try await waitUntil { await repository.thumbnailReads.count == 1 }
+
+        try await screen.tap("다시 연결")
+        try await waitUntil { await repository.thumbnailsReturned.count == 1 }
+        // 돌려받은 그림을 칸에 넣는 것은 메인 스레드의 다음 차례다. 넣기 전에 누르면 아직 그림이 없는 칸이다.
+        try await Task.sleep(for: .milliseconds(100))
+
+        try await screen.tap("다시 연결")
+        // 없어야 하는 읽기라 끝나는 때를 기다릴 수 없다. 다시 읽는다면 이 안에 시작한다.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await repository.thumbnailReads.count == 2)
     }
 }

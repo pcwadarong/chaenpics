@@ -1,20 +1,20 @@
 import Foundation
 
 /// 내보내기 시트에서 고르는 값. 처음 값은 시안에서 골라져 있는 값이다.
-struct ExportSettings: Hashable, Sendable {
-    enum Quality: Hashable, Sendable {
+struct ExportSettings: Hashable, Sendable, Codable {
+    enum Quality: Hashable, Sendable, Codable {
         /// 받은 파일 그대로.
         case original
         /// 긴 변을 줄여 JPG로 만든다. 이보다 작은 사진은 키우지 않는다.
         case compressed(maxEdge: Int)
     }
 
-    enum Packaging: Hashable, Sendable {
+    enum Packaging: Hashable, Sendable, Codable {
         case each
         case zip(keepsFolders: Bool)
     }
 
-    enum Naming: Hashable, Sendable {
+    enum Naming: Hashable, Sendable, Codable {
         /// 찍은 곳의 날짜와 시각. "20261002_1437.jpg"
         case takenAt
         /// 가져올 때의 파일 이름. "IMG_4007.HEIC"
@@ -22,7 +22,7 @@ struct ExportSettings: Hashable, Sendable {
     }
 
     /// 압축을 골랐을 때 동영상의 화질. 사진의 긴 변과 따로 고른다.
-    enum Video: String, Hashable, Sendable, CaseIterable {
+    enum Video: String, Hashable, Sendable, CaseIterable, Codable {
         case p1080 = "1080p"
         case p720 = "720p"
         case original
@@ -47,6 +47,24 @@ struct ExportSettings: Hashable, Sendable {
     var writesChangedDates = true
     var removesLocation = false
     var naming = Naming.takenAt
+}
+
+extension ExportSettings {
+    private enum CodingKeys: String, CodingKey {
+        case quality, video, packaging, writesChangedDates, removesLocation, naming
+    }
+
+    /// 폰에 둔 프리셋(`ExportPresetStore`)을 읽는다. 영상 화질이 없던 프리셋은 1080p로 읽는다.
+    /// 새 칸은 `decodeIfPresent`로만 읽는다. `decode`로 넣으면 그 칸이 없는 프리셋을 모두 읽지 못한다.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        quality = try container.decode(Quality.self, forKey: .quality)
+        video = try container.decodeIfPresent(Video.self, forKey: .video) ?? .p1080
+        packaging = try container.decode(Packaging.self, forKey: .packaging)
+        writesChangedDates = try container.decode(Bool.self, forKey: .writesChangedDates)
+        removesLocation = try container.decode(Bool.self, forKey: .removesLocation)
+        naming = try container.decode(Naming.self, forKey: .naming)
+    }
 }
 
 extension ExportSettings {

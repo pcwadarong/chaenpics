@@ -900,15 +900,7 @@ actor MockPhotoRepository: PhotoRepository {
 
     func saveExportPreset(_ preset: ExportPreset, replacing: Bool) async throws -> ExportPreset {
         try await waitForEdit()
-        let saved = ExportPreset(name: Folder.normalizedName(preset.name), settings: preset.settings)
-        if saved.name.isEmpty { throw PhotoRepositoryError.presetNameEmpty }
-        if let index = presets.firstIndex(where: { $0.name == saved.name }) {
-            guard replacing else { throw PhotoRepositoryError.presetNameTaken }
-            presets[index] = saved
-        } else {
-            presets.append(saved)
-        }
-        return saved
+        return try presets.save(preset, replacing: replacing)
     }
 
     private func color(of photoId: Photo.ID) -> UIColor { Self.palette[(colorIndexes[photoId] ?? 0) % Self.palette.count] }
