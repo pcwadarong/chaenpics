@@ -83,7 +83,12 @@ private struct ImportContent: View {
                 }
             }
         }
-        .onChange(of: picked) { Task { await model.countPicked(pickedIds) } }
+        // 옛 결과는 Task를 만들기 전에 지운다. Task가 돌기 전에 누르면 옛 선택이 확인 시트에 들어간다.
+        .onChange(of: picked) {
+            model.forgetPicked()
+            Task { await model.countPicked(pickedIds) }
+        }
+        .onChange(of: period) { model.forgetPeriod() }
         .onChange(of: wifiOnly) { UploadCenter.shared?.wifiOnlyChanged() }
     }
 

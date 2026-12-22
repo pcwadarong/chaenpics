@@ -91,6 +91,8 @@ private struct FolderHomeContent: View {
     @State private var model: FolderHomeModel
     @State private var sort = FolderSort.recent
     @State private var isCreatingFolder = false
+    /// 올린 뒤 목록을 서버에서 다시 받은 때.
+    @State private var reloadedAfterUpload: ContinuousClock.Instant?
 
     init(repository: any PhotoRepository, editor: PhotoEditor, importModel: ImportModel?, openImport: @escaping () -> Void) {
         self.repository = repository
@@ -119,8 +121,13 @@ private struct FolderHomeContent: View {
         }
         // 올린 사진이 받은 편지함에 들어왔다. 장 수와 용량을 다시 읽는다.
         // 업로드는 저장소를 거치지 않아 저장소가 30초 동안 들고 있는 목록은 그대로라, 서버에서 다시 받은 뒤 읽는다.
+        // 한 장 올릴 때마다 목록 전체를 받으면 수천 장에서 무거워서, 다 올렸을 때와 올리는 동안 30초에 한 번만 받는다.
         .onChange(of: importModel?.summary.recorded) { old, new in
             guard let old, let new, new > old else { return }
+            let isDone = importModel?.summary.pending == 0
+            let isDue = reloadedAfterUpload.map { $0.duration(to: .now) >= .seconds(30) } ?? true
+            guard isDone || isDue else { return }
+            reloadedAfterUpload = .now
             Task {
                 try? await (repository as? any ServerConnection)?.reconnect()
                 await model.loader.load()

@@ -15,8 +15,29 @@ private actor SwitchableLibrary: PhotoLibrarySource {
     private var held: LibraryAsset.ID?
     private var release: CheckedContinuation<Void, Never>?
     private(set) var isHolding = false
+    private var isListingHeld = false
+    private var listingRelease: CheckedContinuation<Void, Never>?
+    private(set) var isHoldingListing = false
 
     init(_ library: MockPhotoLibrary) { self.library = library }
+
+    /// 다음 목록 읽기(새 사진, 기간, 고른 사진 세기)를 `releaseListing()`까지 멈춘다.
+    /// 풀린 뒤 그 읽기가 취소됐으면 실제 사진 앱처럼 던진다.
+    func holdNextListing() { isListingHeld = true }
+
+    func releaseListing() {
+        listingRelease?.resume()
+        listingRelease = nil
+    }
+
+    private func waitIfListingHeld() async throws {
+        guard isListingHeld else { return }
+        isListingHeld = false
+        isHoldingListing = true
+        await withCheckedContinuation { listingRelease = $0 }
+        isHoldingListing = false
+        try Task.checkCancellation()
+    }
 
     func replace(with library: MockPhotoLibrary) { self.library = library }
 
@@ -30,8 +51,15 @@ private actor SwitchableLibrary: PhotoLibrarySource {
 
     func access() async -> LibraryAccess { await library.access() }
     func requestAccess() async -> LibraryAccess { await library.requestAccess() }
-    func assets(takenIn period: DateInterval) async throws -> [LibraryAsset] { try await library.assets(takenIn: period) }
-    func assets(ids: [LibraryAsset.ID]) async throws -> [LibraryAsset] { try await library.assets(ids: ids) }
+    func assets(takenIn period: DateInterval) async throws -> [LibraryAsset] {
+        try await waitIfListingHeld()
+        return try await library.assets(takenIn: period)
+    }
+
+    func assets(ids: [LibraryAsset.ID]) async throws -> [LibraryAsset] {
+        try await waitIfListingHeld()
+        return try await library.assets(ids: ids)
+    }
     func write(_ resource: LibraryResource, of id: LibraryAsset.ID, to url: URL) async throws {
         try await library.write(resource, of: id, to: url)
     }
@@ -171,6 +199,60 @@ struct ImportTests {
 
         #expect(try await model.queue.cancel(["a1", "a2", "a3"]) == 0, "기록된 사진은 빼지 않는다")
         #expect(await model.queue.items.count == 3)
+    }
+
+    @Test("고른 사진을 바꾸면 새로 세는 동안 옛 결과를 비워, 그사이 눌러도 옛 선택을 넣지 않아야 한다")
+    func recountClearsOldSelection() async throws {
+        let library = SwitchableLibrary(MockPhotoLibrary((1...3).map { photo("a\($0)", $0) }))
+        let model = model(library)
+        await model.load()
+        await model.countPicked(["a1"])
+        #expect(ids(model.pickedPhotos) == ["a1"])
+
+        await library.holdNextListing()
+        let recount = Task { await model.countPicked(["a2"]) }
+        while !(await library.isHoldingListing) { await Task.yield() }
+
+        #expect(model.pickedPhotos == nil, "옛 결과가 남으면 버튼이 켜져 고르지 않은 a1이 들어간다")
+        #expect(model.confirmation(for: model.pickedPhotos) == nil)
+
+        await library.releaseListing()
+        await recount.value
+        #expect(ids(model.pickedPhotos) == ["a2"])
+    }
+
+    @Test("먼저 시작한 세기의 답이 늦게 와도 나중에 고른 결과를 덮지 않아야 한다")
+    func lateAnswerDoesNotWin() async throws {
+        let library = SwitchableLibrary(MockPhotoLibrary((1...3).map { photo("a\($0)", $0) }))
+        let model = model(library)
+        await model.load()
+
+        await library.holdNextListing()
+        let first = Task { await model.countPicked(["a1"]) }
+        while !(await library.isHoldingListing) { await Task.yield() }
+        await model.countPicked(["a2"])
+        #expect(ids(model.pickedPhotos) == ["a2"])
+
+        await library.releaseListing()
+        await first.value
+        #expect(ids(model.pickedPhotos) == ["a2"], "늦게 온 옛 답이 덮으면 고른 a2 대신 a1이 들어간다")
+    }
+
+    @Test("세는 중에 화면을 나가 세기가 취소되어도 홈과 같이 쓰는 새 사진 수를 지우지 않아야 한다")
+    func cancelledCountKeepsNewPhotos() async throws {
+        let library = SwitchableLibrary(MockPhotoLibrary((1...3).map { photo("a\($0)", $0) }))
+        let model = model(library)
+        await model.load()
+        #expect(ids(model.newPhotos) == ["a1", "a2", "a3"])
+
+        await library.holdNextListing()
+        let leaving = Task { await model.countNew() }
+        while !(await library.isHoldingListing) { await Task.yield() }
+        leaving.cancel()
+        await library.releaseListing()
+        await leaving.value
+
+        #expect(ids(model.newPhotos) == ["a1", "a2", "a3"], "지우면 홈의 새 사진 알림이 사라진다")
     }
 
     @Test("서버 목록을 받지 못하면 새 사진을 세지 않고, 앱 휴지통에 있는 사진은 새 사진으로 세지 않아야 한다")
@@ -314,6 +396,7 @@ struct ImportTests {
 
         await model.retryFailed()
 
+        #expect(model.progress == (0, 1), "끝난 묶음에 다시 올릴 사진이 생기면 새 묶음으로 센다")
         #expect(model.failedItems.isEmpty)
         #expect(model.items.filter(\.isPending).map(\.id) == ["a1"])
         #expect(log.count == 2)
@@ -375,6 +458,7 @@ struct ImportTests {
 
         #expect(await model.queue.items.map(\.id) == ["ok", "wait"])
         #expect(ids(model.newPhotos) == ["broken"])
+        #expect(ids(model.pickedPhotos) == ["broken"], "고른 사진의 수도 다시 센다")
         #expect(await library.access() == .authorized)
     }
 

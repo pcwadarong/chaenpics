@@ -68,6 +68,11 @@ final class ImportModel {
     /// 마지막으로 센 기간과 고른 사진. 넣거나 되돌린 뒤 그 수를 다시 센다.
     private var periodRange: DateInterval?
     private var pickedRange: [LibraryAsset.ID]?
+    /// 세기 종류마다 마지막으로 시작한 요청의 번호. 늦게 온 옛 답이나 취소된 세기가 결과를 덮지 않게 한다.
+    private var latestCount: [CountKind: Int] = [:]
+    private enum CountKind { case new, period, picked }
+    /// 지난 묶음이 다 끝났다. 다음에 올릴 차례가 생기면(새로 넣기, 다시 시도) 새 묶음으로 센다.
+    private var isBatchFinished = false
     /// 이번에 올리기 시작한 사진. 진행률은 이 묶음 안에서 센다. 큐에는 지난 기록이 다 남아 있어 전체로 세면 늘 거의 끝으로 보인다.
     private(set) var batch: Set<UploadItem.ID> = []
 
@@ -144,35 +149,58 @@ final class ImportModel {
 
     func countNew() async {
         guard access?.canRead == true else {
+            latestCount[.new, default: 0] += 1
             newPhotos = nil
             return
         }
-        newPhotos = await candidates { try await library.assets(takenIn: Self.allTime) }
+        await count(.new, into: \.newPhotos) { try await self.library.assets(takenIn: Self.allTime) }
     }
 
     func countPeriod(_ period: DateInterval) async {
+        if periodRange != period { forgetPeriod() }
         periodRange = period
-        periodPhotos = await candidates { try await library.assets(takenIn: period) }
+        await count(.period, into: \.periodPhotos) { try await self.library.assets(takenIn: period) }
     }
 
     func countPicked(_ ids: [LibraryAsset.ID]) async {
+        if pickedRange != ids { forgetPicked() }
         pickedRange = ids
-        pickedPhotos = ids.isEmpty ? nil : await candidates { try await library.assets(ids: ids) }
+        guard !ids.isEmpty else {
+            latestCount[.picked, default: 0] += 1
+            return
+        }
+        await count(.picked, into: \.pickedPhotos) { try await self.library.assets(ids: ids) }
+    }
+
+    /// 기간을 바꾼 그 자리에서 부른다. 새로 세는 동안 옛 결과로 가져오기를 누르면 고르지 않은 사진이 들어간다.
+    func forgetPeriod() { periodPhotos = nil }
+
+    /// 고른 사진을 바꾼 그 자리에서 부른다. `forgetPeriod`와 같은 까닭이다.
+    func forgetPicked() { pickedPhotos = nil }
+
+    /// 마지막으로 시작한 세기만 결과를 쓴다. 취소된 세기(세는 중에 화면을 나감)는 아무것도 쓰지 않는다.
+    /// 홈 배너가 같은 `newPhotos`를 보고 있어서, 취소를 "새 사진 없음"으로 쓰면 알림이 사라진다.
+    private func count(
+        _ kind: CountKind, into result: ReferenceWritableKeyPath<ImportModel, Candidates?>,
+        _ read: () async throws -> [LibraryAsset]
+    ) async {
+        latestCount[kind, default: 0] += 1
+        let request = latestCount[kind]
+        let counted = await candidates(read)
+        guard latestCount[kind] == request, !Task.isCancelled else { return }
+        isServerUnknown = counted.isServerUnknown
+        self[keyPath: result] = counted.candidates
     }
 
     /// 서버에도(휴지통 포함) 큐에도 없는 사진만 남긴다. 서버에 있는지는 사진 앱 id로만 본다. 해시는 꺼내 봐야 알아서 큐가 본다.
     /// 서버 목록을 받지 못하면 세지 않는다.
-    private func candidates(_ read: () async throws -> [LibraryAsset]) async -> Candidates? {
-        guard let server = await server() else {
-            isServerUnknown = true
-            return nil
-        }
-        isServerUnknown = false
-        guard let assets = try? await read() else { return nil }
+    private func candidates(_ read: () async throws -> [LibraryAsset]) async -> (candidates: Candidates?, isServerUnknown: Bool) {
+        guard let server = await server() else { return (nil, true) }
+        guard let assets = try? await read() else { return (nil, false) }
         let queued = Set(items.map(\.id))
-        return Candidates(total: assets.count, fresh: assets.filter {
+        return (Candidates(total: assets.count, fresh: assets.filter {
             !server.known.contains(assetId: $0.id) && !server.trashedAssetIds.contains($0.id) && !queued.contains($0.id)
-        })
+        }), false)
     }
 
     /// 사진 앱이 아는 모든 때. `PhotoKitLibrary`는 찍은 시각이 없는 사진을 주지 않는다.
@@ -282,17 +310,23 @@ final class ImportModel {
         }
         await refresh()
         await countNew()
+        await countPeriodAndPickedAgain()
     }
 
     // MARK: 묶음
 
+    /// 지난 묶음이 다 끝난 뒤 올릴 차례가 생기면 새 묶음을 연다. 아직 도는 중이면 더한다.
+    /// 다시 시도한 사진은 이미 지난 묶음에 있어서, 들어 있는지로 가리면 끝난 묶음에 붙어 "2장 중 1장"이 된다.
     private func apply(_ items: [UploadItem]) {
         self.items = items
         let pending = Set(items.filter(\.isPending).map(\.id))
-        guard !pending.isSubset(of: batch) else { return }
-        // 지난 묶음이 다 끝났으면 새 묶음을 연다. 아직 도는 중이면 더한다.
-        let isBatchDone = items.allSatisfy { !batch.contains($0.id) || !$0.isPending }
-        batch = isBatchDone ? pending : batch.union(pending)
+        if isBatchFinished {
+            guard !pending.isEmpty else { return }
+            batch = pending
+        } else {
+            batch.formUnion(pending)
+        }
+        isBatchFinished = !batch.isEmpty && items.allSatisfy { !batch.contains($0.id) || !$0.isPending }
     }
 }
 
