@@ -55,6 +55,7 @@ extension ExportSettings {
     }
 
     /// 폰에 둔 프리셋(`ExportPresetStore`)을 읽는다. 영상 화질이 없던 프리셋은 1080p로 읽는다.
+    /// 새 칸은 `decodeIfPresent`로만 읽는다. `decode`로 넣으면 그 칸이 없는 프리셋을 모두 읽지 못한다.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         quality = try container.decode(Quality.self, forKey: .quality)

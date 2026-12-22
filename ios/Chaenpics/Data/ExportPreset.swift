@@ -32,16 +32,31 @@ struct ExportPresetStore: Sendable {
 
     private var defaults: UserDefaults { suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard }
 
-    /// 읽지 못한 값은 빈 목록으로 본다. 사진이 아니라 다시 만들 수 있는 설정이고, 막으면 새로 저장할 수도 없다.
-    var presets: [ExportPreset] {
-        defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([ExportPreset].self, from: $0) } ?? []
-    }
+    /// 읽지 못한 값을 저장하기 전에 옮겨 두는 키. 덮어쓰면 사용자가 만든 프리셋을 되찾을 수 없다.
+    static let unreadableKey = "export.presets.unreadable"
+
+    /// 읽지 못한 값은 빈 목록으로 본다. 막으면 새로 저장할 수도 없다. 원래 값은 저장할 때 `unreadableKey`로 옮긴다.
+    var presets: [ExportPreset] { (try? read()) ?? [] }
 
     func save(_ preset: ExportPreset, replacing: Bool) throws -> ExportPreset {
-        var presets = presets
+        var presets: [ExportPreset]
+        do {
+            presets = try read()
+        } catch {
+            // 앞서 옮겨 둔 값이 있으면 그것을 남긴다. 그 뒤 저장한 값은 읽을 수 있었던 것이다.
+            if defaults.data(forKey: Self.unreadableKey) == nil {
+                defaults.set(defaults.data(forKey: Self.key), forKey: Self.unreadableKey)
+            }
+            presets = []
+        }
         let saved = try presets.save(preset, replacing: replacing)
         defaults.set(try JSONEncoder().encode(presets), forKey: Self.key)
         return saved
+    }
+
+    private func read() throws -> [ExportPreset] {
+        guard let data = defaults.data(forKey: Self.key) else { return [] }
+        return try JSONDecoder().decode([ExportPreset].self, from: data)
     }
 
     static let live = ExportPresetStore(suiteName: nil)

@@ -594,8 +594,10 @@ private func waitForMaking(_ condition: () -> Bool) async throws {
 }
 
 /// 서버에 붙은 앱이 프리셋을 두는 곳. 서버로 보내지 않고 이 폰에 둔다.
-@Suite struct ExportPresetStoreTests {
+@Suite final class ExportPresetStoreTests {
     private let suiteName = "ExportPresetStoreTests-\(UUID().uuidString)"
+
+    deinit { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
 
     @Test("저장한 프리셋을 앱을 다시 켠 뒤에도 고른 값 그대로 읽어야 한다", arguments: [
         ExportSettings(quality: .original, packaging: .each, writesChangedDates: false, removesLocation: true, naming: .original),
@@ -621,6 +623,19 @@ private func waitForMaking(_ condition: () -> Bool) async throws {
         }
         _ = try store.save(ExportPreset(name: "블로그", settings: backup), replacing: true)
         #expect(store.presets == [ExportPreset(name: "블로그", settings: backup)])
+    }
+
+    @Test("읽지 못한 프리셋은 새로 저장할 때 덮지 않고 옆에 옮겨 두어야 한다")
+    func unreadableIsSetAside() throws {
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let broken = Data("not json".utf8)
+        defaults.set(broken, forKey: ExportPresetStore.key)
+        let store = ExportPresetStore(suiteName: suiteName)
+        #expect(store.presets.isEmpty)
+
+        let saved = try store.save(ExportPreset(name: "블로그", settings: ExportSettings()), replacing: false)
+        #expect(store.presets == [saved])
+        #expect(defaults.data(forKey: ExportPresetStore.unreadableKey) == broken)
     }
 
     @Test("영상 화질이 없던 프리셋은 1080p로 읽어야 한다")
