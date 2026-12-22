@@ -7,6 +7,7 @@ import { ApiError } from "./errors.ts";
 import { notify } from "./jobs/notify.ts";
 import { purgeTrash } from "./jobs/purgeTrash.ts";
 import { runSteps } from "./jobs/runSteps.ts";
+import { backups } from "./routes/backups.ts";
 import { cleanup } from "./routes/cleanup.ts";
 import { folders } from "./routes/folders.ts";
 import { library } from "./routes/library.ts";
@@ -36,6 +37,7 @@ app.use(bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "bo
 app.route("/folders", folders);
 app.route("/photos", photos);
 app.route("/uploads", uploads);
+app.route("/backups", backups);
 app.route("/", library);
 app.route("/", people);
 app.route("/", temporaryTags);

@@ -2,14 +2,16 @@ import { toUtcSeconds } from "../validate.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BLOG_WAITING_MS = 30 * DAY_MS;
+const BACKUP_DUE_MS = 30 * DAY_MS;
 const RESEND_AFTER_MS = 7 * DAY_MS;
 
 /** 앱의 정리 화면이 블로그 대기로 보는 폴더. 맨 위에 있는 이 이름의 폴더다(ios/Chaenpics/Cleanup/CleanupContents.swift). */
 const BLOG_FOLDER_NAME = "블로그 대기";
 
-export type NotificationKind = "blog_waiting";
+export type NotificationKind = "blog_waiting" | "backup_due";
 
-export type Notification = { kind: NotificationKind; title: string; body: string; photo_count: number };
+/** `photo_count`는 사진을 세는 알림에만 있다. 백업 알림은 비어 있다. */
+export type Notification = { kind: NotificationKind; title: string; body: string; photo_count: number | null };
 
 /** 폰으로 알림을 보내는 곳. 애플 푸시로 보내는 구현은 푸시 키와 기기 등록이 생긴 뒤에 붙인다(#20). */
 export type PushSender = { send(notification: Notification): Promise<void> };
@@ -45,12 +47,34 @@ export async function countBlogWaiting(db: D1Database, now: number): Promise<num
   return row ?? 0;
 }
 
+/** 맥의 백업이 마지막으로 끝난 시각(UTC 밀리초). 한 번도 없으면 null이다. */
+export async function lastBackupAt(db: D1Database): Promise<number | null> {
+  const finishedAt = await db.prepare("SELECT max(finished_at) AS at FROM backup_runs").first<string | null>("at");
+  return finishedAt == null ? null : Date.parse(finishedAt);
+}
+
+/**
+ * 백업 알림. 마지막 백업 뒤 30일이 넘었거나 백업한 적이 한 번도 없으면 보낸다. 정확히 30일이면 아직이다.
+ * 기록이 없을 때 바로 보내는 건, 서버에 기록을 남기기 전의 백업은 서버가 알 수 없어서 백업이 없는 것과 구별하지 못하기 때문이다.
+ * 놓치는 것보다 한 번 더 백업하는 쪽이 낫다.
+ */
+function backupNotification(lastAt: number | null, now: number): Notification | null {
+  if (lastAt === null) return { kind: "backup_due", title: "백업할 때예요", body: "아직 백업한 기록이 없어요", photo_count: null };
+  if (now - lastAt <= BACKUP_DUE_MS) return null;
+  const days = Math.floor((now - lastAt) / DAY_MS);
+  return { kind: "backup_due", title: "백업할 때예요", body: `마지막 백업 뒤 ${days}일 지났어요`, photo_count: null };
+}
+
 /** 지금 보낼 알림. 같은 알림을 보냈는지는 여기서 보지 않는다. */
 export async function dueNotifications(db: D1Database, now: number): Promise<Notification[]> {
+  const due: Notification[] = [];
   const blogWaiting = await countBlogWaiting(db, now);
-  return blogWaiting > 0
-    ? [{ kind: "blog_waiting", title: "블로그 대기 30일 넘음", body: `가져온 지 30일 넘은 사진이 ${blogWaiting}장 있어요`, photo_count: blogWaiting }]
-    : [];
+  if (blogWaiting > 0) {
+    due.push({ kind: "blog_waiting", title: "블로그 대기 30일 넘음", body: `가져온 지 30일 넘은 사진이 ${blogWaiting}장 있어요`, photo_count: blogWaiting });
+  }
+  const backup = backupNotification(await lastBackupAt(db), now);
+  if (backup) due.push(backup);
+  return due;
 }
 
 /** 이 종류를 마지막으로 보낸 지 7일이 안 됐는지. 정확히 7일이면 다시 보낸다. 예약 실행은 매번 같은 시각에 잡혀서, 7일 전에 보냈으면 오늘 보내야 한다. */
