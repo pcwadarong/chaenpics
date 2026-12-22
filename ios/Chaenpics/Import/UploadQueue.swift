@@ -126,6 +126,7 @@ actor UploadQueue {
 
     /// 2판은 RAW 짝을 원본 하나와 빼 둔 짝 파일로 꺼냈다. 그대로 보내면 RAW가 묶음 없이 혼자 기록되거나
     /// JPEG 없이 RAW만 원본이 되어, 꺼낸 단계만 버리고 다시 꺼낸다. 짝 파일이 없는 사진과 끝난 사진은 그대로 둔다.
+    /// 2판으로 이미 기록을 마친 사진의 RAW는 다시 올릴 길이 없다. 2판은 실제로 올린 적이 없어 그런 사진이 없다.
     static func migrated(fromVersion2 items: [UploadItem]) -> [UploadItem] {
         items.map { item in
             var item = item
