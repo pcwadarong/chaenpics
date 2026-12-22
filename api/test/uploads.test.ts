@@ -118,7 +118,7 @@ describe("POST /uploads", () => {
     const body = { sha256: existing.sha256, file_name: "다른 이름.heic" };
     expect((await server.request("POST", "/uploads", body)).body).toStrictEqual({
       status: "exists",
-      photo: { live_video_key: null, ...existing },
+      photo: { live_video_key: null, bundle_id: null, ...existing },
     });
 
     await server.request("POST", "/photos/trash", { photo_ids: [existing.id] });
@@ -151,6 +151,7 @@ describe("POST /photos", () => {
       thumb_sm_key: `thumbs/sm/${sha256}.jpg`,
       thumb_lg_key: `thumbs/lg/${sha256}.jpg`,
       live_video_key: null,
+      bundle_id: null,
       // 긴 장소 이름은 올릴 때 받지 않고, 앱이 좌표로 찾아 PATCH /photos로 채운다.
       place_detail: null,
       imported_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),

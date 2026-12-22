@@ -64,6 +64,11 @@ export const newPhoto = fileIdentity
       .nullable(),
     /** 라이브 포토의 영상. 키는 `sha256`으로 정하고, `bytes`와 `md5`는 원본처럼 확인에만 쓴다. */
     live_video: z.strictObject({ sha256: contentHash, bytes: z.int().positive(), md5 }).optional(),
+    /**
+     * 함께 찍은 파일의 묶음 번호(RAW와 JPEG). 없거나 null이면 혼자인 사진이다. 기록한 뒤에는 바꾸지 않는다.
+     * 같은 번호의 사진은 출처가 같아야 한다(`routes/photos.ts`).
+     */
+    bundle_id: z.string().min(1).max(200).nullable().optional(),
   })
   .refine(({ lat, lng }) => (lat === null) === (lng === null), "lat과 lng는 함께 있거나 함께 없어야 한다")
   .refine(
@@ -95,7 +100,7 @@ export const LIST_COLUMNS = [
   ...["id", "folder_id", "sha256", "r2_key", "thumb_sm_key", "thumb_lg_key", "mime", "bytes", "width", "height"],
   ...["duration_ms", "kind", "favorite", "film_stock", "roll_no", "taken_at_original", "taken_at_override", "tz_offset"],
   ...["lat", "lng", "location_override", "place_name", "place_detail", "source", "source_asset_id", "file_name", "imported_at"],
-  ...["live_video_key", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
+  ...["live_video_key", "bundle_id", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
 ].join(", ");
 
 /** 사진 목록 한 장. 목록마다 조건만 다르다. */

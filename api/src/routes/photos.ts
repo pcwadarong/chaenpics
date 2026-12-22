@@ -76,6 +76,27 @@ const purgeBody = z.strictObject({
   confirmed_count: z.int().optional(),
 });
 
+/**
+ * 같은 묶음 번호인데 출처가 다른 사진. 앱이 정한 번호가 겹쳐도 다른 사진이 묶음에 끼어들지 않게 한다.
+ * 휴지통에 있는 사진도 본다. 되살리면 다시 묶여 보이기 때문이다. `?`는 묶음 번호, 출처, 사진 앱 id 순서다.
+ */
+const OTHER_SOURCE_IN_BUNDLE = "bundle_id = ? AND (source IS NOT ? OR source_asset_id IS NOT ?)";
+
+type Bundle = { id: string | null; source: string; sourceAssetId: string | null };
+
+/**
+ * 묶음에 출처가 다른 사진이 있으면 기록하지 않는다. 기록하면 다른 사진과 한 장처럼 보여서, 한쪽을 찾지 못하게 된다.
+ * 기록하지 않으면 앱은 올리기가 끝나지 않은 것으로 보고 폰의 사진을 지우지 않는다.
+ */
+async function assertBundleMatches(db: D1Database, bundle: Bundle): Promise<void> {
+  if (bundle.id === null) return;
+  const { results } = await db
+    .prepare(`SELECT id FROM photos WHERE ${OTHER_SOURCE_IN_BUNDLE}`)
+    .bind(bundle.id, bundle.source, bundle.sourceAssetId)
+    .all<{ id: string }>();
+  if (results.length > 0) throw new ApiError(409, "bundle_mismatch", { photo_ids: results.map(({ id }) => id) });
+}
+
 export const photos = new Hono<AppEnv>()
   /** 모든 폴더의 사진. 휴지통 사진은 뺀다. */
   .get("/", async (c) => {
@@ -116,6 +137,7 @@ export const photos = new Hono<AppEnv>()
   /**
    * 업로드가 끝난 사진을 기록한다. 같은 내용이 이미 있으면 새로 만들지 않고 있던 사진을 준다.
    * 어느 쪽이든 R2의 원본이 폰의 원본과 같을 때만 성공이다. 라이브 포토는 영상도 같아야 한다.
+   * 이미 있던 사진의 묶음 번호는 바꾸지 않는다. 묶음은 새로 기록할 때만 정한다.
    */
   .post("/", async (c) => {
     const { md5, live_video, ...body } = await parseBody(c.req.raw, newPhoto);
@@ -137,6 +159,8 @@ export const photos = new Hono<AppEnv>()
     };
     const existing = await findExisting();
     if (existing !== null) return c.json(toPhoto(existing));
+    const bundle = { id: body.bundle_id ?? null, source: body.source, sourceAssetId: body.source_asset_id };
+    await assertBundleMatches(c.env.DB, bundle);
 
     const keys = {
       ...(await findStorageKeys(c.env.BUCKET, body.sha256, body.file_name)),
@@ -160,6 +184,7 @@ export const photos = new Hono<AppEnv>()
       thumb_sm_key: keys.thumb_sm,
       thumb_lg_key: keys.thumb_lg,
       live_video_key: keys.live_video ?? null,
+      bundle_id: bundle.id,
       imported_at: now,
       deleted_at: null,
     });
@@ -167,11 +192,13 @@ export const photos = new Hono<AppEnv>()
     const [insertion] = await c.env.DB.batch<PhotoRow>([
       // 같은 영상을 쓰는 사진을 휴지통 비우기가 맡았으면 기록하지 않는다. 그 실행은 맡을 때 이 사진을 보지 못해 영상을 지운다.
       // 맡은 실행이 기록하기 전에 끝까지 돌았으면 이 확인을 지나므로, 기록한 뒤에 영상을 한 번 더 본다.
+      // 묶음 확인도 여기서 한 번 더 한다. 위에서 확인한 뒤 출처가 다른 사진이 같은 번호로 먼저 기록될 수 있다.
       c.env.DB.prepare(
         `INSERT INTO photos (${names.join(", ")}) SELECT ${names.map(() => "?").join(", ")}
          WHERE NOT EXISTS (SELECT 1 FROM photos WHERE live_video_key = ? AND purge_run_id IS NOT NULL)
+           AND NOT EXISTS (SELECT 1 FROM photos WHERE ${OTHER_SOURCE_IN_BUNDLE})
          ON CONFLICT (sha256) DO NOTHING RETURNING *`,
-      ).bind(...Object.values(columns), columns.live_video_key),
+      ).bind(...Object.values(columns), columns.live_video_key, bundle.id, bundle.source, bundle.sourceAssetId),
       c.env.DB.prepare(
         "UPDATE folders SET updated_at = max(updated_at, ?1) WHERE id = (SELECT folder_id FROM photos WHERE id = ?2)",
       ).bind(now, id),
@@ -186,10 +213,12 @@ export const photos = new Hono<AppEnv>()
       }
       return c.json(toPhoto(inserted), 201);
     }
-    // 같은 파일의 기록 요청이 동시에 와서 다른 쪽이 먼저 들어갔거나, 같은 영상을 쓰는 사진을 지우는 중이다.
+    // 같은 파일의 기록 요청이 동시에 와서 다른 쪽이 먼저 들어갔거나, 묶음에 출처가 다른 사진이 먼저 들어갔거나,
+    // 같은 영상을 쓰는 사진을 지우는 중이다.
     const raced = await findExisting();
-    if (raced === null) throw new ApiError(409, "live_video_purging");
-    return c.json(toPhoto(raced));
+    if (raced !== null) return c.json(toPhoto(raced));
+    await assertBundleMatches(c.env.DB, bundle);
+    throw new ApiError(409, "live_video_purging");
   })
   .patch("/", async (c) => {
     const body = await parseBody(c.req.raw, editBody);

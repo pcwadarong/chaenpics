@@ -3,8 +3,8 @@ import { library } from "../seed/library.ts";
 import { useServer, type Json } from "./server.ts";
 
 const server = useServer();
-/** 목데이터에서 영상이 없는 사진은 키를 빼 두고, 서버는 null로 준다. 앱은 둘 다 영상이 없다고 읽는다. */
-const servedPhotos = library.photos!.map((photo) => ({ live_video_key: null, ...photo }) as Json);
+/** 목데이터에서 영상이 없거나 묶음이 아닌 사진은 키를 빼 두고, 서버는 null로 준다. 앱은 둘 다 없다고 읽는다. */
+const servedPhotos = library.photos!.map((photo) => ({ live_video_key: null, bundle_id: null, ...photo }) as Json);
 /** 목록에는 EXIF 원문이 없고, 사진 한 장을 읽을 때만 있다. */
 const listedPhotos = servedPhotos.map(({ exif_json: _, ...photo }) => photo);
 const byId = (rows: Json[]) => rows.toSorted((a, b) => a.id.localeCompare(b.id));
