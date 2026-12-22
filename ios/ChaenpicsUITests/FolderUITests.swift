@@ -113,6 +113,19 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["2026.10.05 월, 사진 없음, 메모 있음"].appears(within: 5))
         XCTAssertTrue(app.buttons["쉬는 날"].appears(within: 5))
         capture("day-memo")
+
+        // 위젯을 누르면 다른 탭에 떠 있는 시트를 닫고 폴더 탭에서 그 사진을 연다. 돌아가면 폴더 홈이다.
+        open("인물")
+        open("반려동물 추가")
+        let petName = app.textFields.firstMatch
+        XCTAssertTrue(petName.appears(within: 5))
+        openWidgetLink("chaenpics://photo/photo-01")
+        page("1장 중 1번째")
+        XCTAssertFalse(petName.exists)
+        XCTAssertTrue(app.buttons["폴더"].isSelected)
+        capture("widget-link")
+        back(to: "폴더")
+        XCTAssertTrue(app.buttons["받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 5))
     }
 
     /// 새 폴더와 하위 폴더를 만들었을 때, 바로 보이고 들어갈 수 있으며 고른 순서대로 놓여야 한다

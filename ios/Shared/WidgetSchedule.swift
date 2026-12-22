@@ -71,14 +71,8 @@ struct WidgetShownPhoto: Hashable, Sendable {
     /// "2025.08.14"
     var dateText: String { photo.day.replacingOccurrences(of: "-", with: ".") }
 
-    /// 위젯을 누르면 열 주소. 앱에서 여는 일은 #20의 다음 조각에서 한다.
-    var url: URL? {
-        var components = URLComponents()
-        components.scheme = "chaenpics"
-        components.host = "photo"
-        components.queryItems = [URLQueryItem(name: "id", value: photo.photoId)]
-        return components.url
-    }
+    /// 위젯을 누르면 열 주소. 앱은 `RootView`에서 받아 그 사진 화면을 연다.
+    var url: URL? { PhotoDeepLink.url(photoId: photo.photoId) }
 }
 
 /// 앱이 써 둔 목록에서 시간마다 보여줄 사진을 고른다. 네트워크와 저장소를 쓰지 않는다.

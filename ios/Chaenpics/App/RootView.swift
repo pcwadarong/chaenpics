@@ -30,11 +30,14 @@ struct RootView: View {
     @State private var editor: PhotoEditor
     /// 서버 저장소일 때만 있다. 서버에 닿지 못함, 보내지 못한 변경, 새로 읽어야 함을 탭 막대 위에 알린다.
     @State private var server: ServerStatusModel?
+    /// 위젯을 누르면 받는 사진 주소. 앱이 꺼져 있다가 열려도, 이미 열려 있어도 여기로 온다.
+    @State private var photoLinks: PhotoLinkOpener
 
     init(repository: any PhotoRepository) {
         self.repository = repository
         _editor = State(initialValue: PhotoEditor(repository: repository))
         _server = State(initialValue: (repository as? any ServerConnection).map { ServerStatusModel(connection: $0) })
+        _photoLinks = State(initialValue: PhotoLinkOpener(repository: repository))
     }
 
     var body: some View {
@@ -48,11 +51,27 @@ struct RootView: View {
                         .tag(tab)
                 }
             }
+            // 고르는 중에도 보이게 탭 막대 묶음 밖에 둔다.
+            if let notice = photoLinks.notice {
+                SaveNotice(message: notice, buttonTitle: "확인") { photoLinks.closeNotice() }
+            }
             // 고르는 동안에는 이 자리에 고른 장 수와 할 일이 놓인다.
             if !isSelectingPhotos {
                 if let server { ServerNotices(model: server) }
                 AppTabBar(selection: $selection)
             }
+        }
+        .onOpenURL { photoLinks.open($0) }
+        // 폴더 탭이 그 사진을 열기 전에 다른 탭과 떠 있는 시트를 치운다.
+        .onChange(of: photoLinks.opening) { _, opening in
+            guard opening != nil else { return }
+            PhotoLinkOpener.dismissPresentedScreens()
+            selection = .folders
+        }
+        // 짧게 알리고 사라진다. 그 전에 다른 사진을 누르면 처음부터 다시 센다.
+        .task(id: photoLinks.notice) {
+            guard photoLinks.notice != nil, (try? await Task.sleep(for: .seconds(5))) != nil else { return }
+            photoLinks.closeNotice()
         }
         .environment(\.serverReloads, server?.reloads ?? 0)
         .environment(\.isSelectingPhotos, $isSelectingPhotos)
@@ -65,7 +84,7 @@ struct RootView: View {
     @ViewBuilder
     private func screen(for tab: AppTab) -> some View {
         switch tab {
-        case .folders: FolderHomeScreen(repository: repository, editor: editor)
+        case .folders: FolderHomeScreen(repository: repository, editor: editor, photoLinks: photoLinks)
         case .people: PeopleScreen(repository: repository, editor: editor)
         case .cleanup: CleanupScreen(repository: repository, editor: editor)
         case .settings: SettingsScreen(notifier: .live, homes: .live)

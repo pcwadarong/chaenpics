@@ -162,7 +162,7 @@ struct WidgetScheduleTests {
         #expect(travel.sourceLine == "여행 폴더에서")
         #expect(travel.sourceChip == "여행")
         #expect(travel.dateText == "2026.03.01")
-        #expect(travel.url?.absoluteString == "chaenpics://photo?id=travel-1")
+        #expect(travel.url?.absoluteString == "chaenpics://photo/travel-1")
 
         let favorite = try #require(WidgetSchedule.slots(
             feeds: feeds(), selection: WidgetSelection(), from: start, timeZone: seoul, count: 1
