@@ -3,6 +3,8 @@
 # 서버는 마지막 기록 뒤 30일이 지나면 백업 알림을 보낸다(api/src/jobs/notify.ts).
 #
 # R2에서는 읽기만 한다. rclone copy는 디스크에 없거나 달라진 파일만 받아 오고, R2와 디스크 어느 쪽의 파일도 없애지 않는다.
+# --immutable은 디스크에 이미 있는 파일을 고쳐 쓰지 않고, R2의 같은 이름 파일과 내용이 다르면 오류로 멈추게 한다.
+# R2의 키는 내용 해시라 같은 이름이면 내용도 같아야 한다. 다르면 디스크의 좋은 백업본을 지키고 사람이 본다.
 # sync를 쓰지 않는 건 R2에서 없어진 파일을 디스크에서도 없애기 때문이다. 코드 실수로 R2에서 사라진 사진이 백업에서도 사라진다.
 #
 # 쓰는 법은 api/README.md의 "백업"에 있다. 실제 버킷 이름, 경로, 주소는 레포에 적지 않고 환경 변수로 받는다.
@@ -45,12 +47,12 @@ if ! command -v rclone >/dev/null; then
 fi
 
 if [[ "$dry_run" == true ]]; then
-  rclone copy --dry-run "$CHAENPICS_BACKUP_SOURCE" "$CHAENPICS_BACKUP_DEST"
+  rclone copy --immutable --dry-run "$CHAENPICS_BACKUP_SOURCE" "$CHAENPICS_BACKUP_DEST"
   echo "dry-run이라 복사도 기록도 하지 않았어요."
   exit 0
 fi
 
-if ! rclone copy "$CHAENPICS_BACKUP_SOURCE" "$CHAENPICS_BACKUP_DEST"; then
+if ! rclone copy --immutable "$CHAENPICS_BACKUP_SOURCE" "$CHAENPICS_BACKUP_DEST"; then
   echo "복사가 끝나지 않아서 서버에 기록하지 않았어요. 다시 실행하면 받지 못한 파일부터 이어서 받아요." >&2
   exit 1
 fi

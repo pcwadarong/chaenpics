@@ -54,14 +54,14 @@ describe("백업 스크립트", () => {
     const { status, calls } = backup();
 
     expect(status).toBe(0);
-    expect(calls).toEqual([`rclone copy r2:test-bucket ${dest}`, RECORD]);
+    expect(calls).toEqual([`rclone copy --immutable r2:test-bucket ${dest}`, RECORD]);
   });
 
   it("복사가 실패하면, 서버에 기록하지 않고 실패로 끝나야 한다", () => {
     const { status, calls, stderr } = backup([], { FAKE_RCLONE_EXIT: "3" });
 
     expect(status).toBe(1);
-    expect(calls).toEqual([`rclone copy r2:test-bucket ${dest}`]);
+    expect(calls).toEqual([`rclone copy --immutable r2:test-bucket ${dest}`]);
     expect(stderr).toContain("서버에 기록하지 않았어요");
   });
 
@@ -77,7 +77,7 @@ describe("백업 스크립트", () => {
     const { status, calls } = backup(["--dry-run"], { CHAENPICS_API_URL: "" });
 
     expect(status).toBe(0);
-    expect(calls).toEqual([`rclone copy --dry-run r2:test-bucket ${dest}`]);
+    expect(calls).toEqual([`rclone copy --immutable --dry-run r2:test-bucket ${dest}`]);
   });
 
   it("복사해 둘 폴더가 없으면(디스크가 빠짐), 복사도 기록도 하지 않아야 한다", () => {
