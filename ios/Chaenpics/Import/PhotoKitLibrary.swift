@@ -2,7 +2,7 @@ import Foundation
 import Photos
 
 /// 실제 사진 앱. 읽기 권한(`readWrite`)을 쓰지만 쓰는 API는 부르지 않는다.
-/// `addOnly`로는 사진을 읽을 수 없고, 나중에 만들 "가져온 뒤 사진 앱에서 지우기"도 같은 권한을 쓴다.
+/// `addOnly`로는 사진을 읽을 수 없고, 사진 앱에서 지우기(`PhotoKitEraser`)도 같은 권한을 쓴다.
 struct PhotoKitLibrary: PhotoLibrarySource {
     func access() async -> LibraryAccess { Self.access(PHPhotoLibrary.authorizationStatus(for: .readWrite)) }
 

@@ -27,6 +27,7 @@ private struct ImportContent: View {
     @State private var periodEnd = Date.now
     @State private var picked: [PhotosPickerItem] = []
     @State private var confirming: ImportModel.Confirmation?
+    @State private var deleting: DeleteFromLibraryForm?
     @State var network: NetworkPathWatch
     @AppStorage(UploadSettings.wifiOnlyKey) private var wifiOnly = UploadSettings.wifiOnlyDefault
     @Environment(\.openURL) private var openURL
@@ -49,6 +50,10 @@ private struct ImportContent: View {
                     section { chooser }
                     section { uploads }
                         .padding(.top, 32)
+                    if model.canDeleteFromLibrary, model.summary.recorded > 0 {
+                        section { deleteFromLibrary }
+                            .padding(.top, 32)
+                    }
                     if !model.failedItems.isEmpty {
                         section { failed }
                             .padding(.top, 32)
@@ -71,6 +76,11 @@ private struct ImportContent: View {
             }
         }
         .sheet(item: $confirming) { ImportConfirmSheet(model: model, confirmation: $0) }
+        .sheet(item: $deleting) { DeleteFromLibrarySheet(form: $0) }
+        // 켜고 넣은 사진이 다 끝나면 묻는다. 다른 시트가 떠 있으면 닫힌 뒤에, 화면을 나가 있었으면 돌아왔을 때 묻는다.
+        .task(id: isDeletionPromptDue) {
+            if isDeletionPromptDue { deleting = model.takeDeletionPrompt() }
+        }
         .task { await model.load() }
         .task { await model.watch() }
         .task(id: period) { if source == .period { await model.countPeriod(period) } }
@@ -91,6 +101,8 @@ private struct ImportContent: View {
         .onChange(of: period) { model.forgetPeriod() }
         .onChange(of: wifiOnly) { UploadCenter.shared?.wifiOnlyChanged() }
     }
+
+    private var isDeletionPromptDue: Bool { model.isDeletionPromptReady && confirming == nil && deleting == nil }
 
     private var meta: String {
         let summary = model.summary
@@ -222,6 +234,16 @@ private struct ImportContent: View {
             Text(count.photoCountText).centeredMetaFont()
         }
         .accessibilityElement(children: .combine)
+    }
+
+    // MARK: 사진 앱에서 지우기
+
+    @ViewBuilder
+    private var deleteFromLibrary: some View {
+        sectionTitle("사진 앱에서 지우기")
+        explanation("서버에 원본이 있다고 확인한 사진만 지워요. 누르면 서버에서 다시 확인하고 장 수를 보여 줘요")
+        wideButton("지울 사진 확인하기") { deleting = model.deletionForm() }
+            .disabled(model.isStoreDamaged)
     }
 
     // MARK: 실패

@@ -49,6 +49,8 @@ final class ImportModel {
     private let server: @MainActor () async -> ServerPhotos?
     /// 큐를 돌린다(`UploadCenter.resume`).
     private let resume: @MainActor (KnownOriginals) -> Void
+    /// 사진 앱에서 지우기. 없으면 지우기를 보이지 않는다.
+    private let deletion: LibraryDeletionTools?
 
     private(set) var access: LibraryAccess?
     private(set) var items: [UploadItem] = []
@@ -77,15 +79,19 @@ final class ImportModel {
     private var isBatchFinished = false
     /// 이번에 올리기 시작한 사진. 진행률은 이 묶음 안에서 센다. 큐에는 지난 기록이 다 남아 있어 전체로 세면 늘 거의 끝으로 보인다.
     private(set) var batch: Set<UploadItem.ID> = []
+    /// 넣을 때 "올린 뒤 사진 앱에서 지우기"를 켠 사진. 모두 끝나면 지우기 시트를 연다. 앱을 끄면 잊는다.
+    private(set) var deleteAfterUpload: Set<UploadItem.ID> = []
 
     init(
         library: any PhotoLibrarySource, queue: UploadQueue,
-        server: @escaping @MainActor () async -> ServerPhotos?, resume: @escaping @MainActor (KnownOriginals) -> Void
+        server: @escaping @MainActor () async -> ServerPhotos?, resume: @escaping @MainActor (KnownOriginals) -> Void,
+        deletion: LibraryDeletionTools? = nil
     ) {
         self.library = library
         self.queue = queue
         self.server = server
         self.resume = resume
+        self.deletion = deletion
     }
 
     /// 서버를 쓰는 빌드에만 있다. 목데이터 빌드에는 올릴 곳이 없다.
@@ -97,7 +103,16 @@ final class ImportModel {
                 guard let photos = try? await repository.allPhotos(), let trashed = try? await repository.trashedPhotos() else { return nil }
                 return ServerPhotos(known: KnownOriginals(photos: photos), trashedAssetIds: Set(trashed.compactMap(\.photo.sourceAssetId)))
             },
-            resume: { center.resume(known: $0) }
+            resume: { center.resume(known: $0) },
+            deletion: (repository as? HTTPPhotoRepository).map { repository in
+                LibraryDeletionTools(eraser: PhotoKitEraser()) {
+                    // 받아 둔 목록이 아니라 서버의 지금 목록. 받지 못하면 던져 지우지 않는다.
+                    let library = try await repository.library.reload()
+                    return LibraryDeletionTarget.Server(
+                        photos: library.photos, trashedAssetIds: Set(library.trashed.compactMap(\.photo.sourceAssetId))
+                    )
+                }
+            }
         )
     }
 
@@ -232,11 +247,13 @@ final class ImportModel {
     }
 
     /// 확인한 사진을 그대로 큐에 넣고 돌린다. 다시 세지 않는다. 확인한 수와 넣는 수가 달라지면 안 된다.
-    func importConfirmed(_ confirmation: Confirmation) async {
+    /// `deleteAfterUpload`면 이번에 넣은 사진이 모두 끝난 뒤 사진 앱에서 지우기 시트를 연다. 지우는 건 그 시트에서 눌러야 한다.
+    func importConfirmed(_ confirmation: Confirmation, deleteAfterUpload: Bool = false) async {
         guard canAdd else { return }
         isAdding = true
         defer { isAdding = false }
         await add(confirmation.assets)
+        if deleteAfterUpload { self.deleteAfterUpload.formUnion(lastAdded) }
         await countNew()
         await countPeriodAndPickedAgain()
     }
@@ -322,12 +339,40 @@ final class ImportModel {
         await countPeriodAndPickedAgain()
     }
 
+    // MARK: 사진 앱에서 지우기
+
+    var canDeleteFromLibrary: Bool { deletion != nil }
+
+    /// 큐의 모든 사진을 보고, 서버에 원본이 있다고 확인한 사진만 지운다. 올리는 중이거나 실패한 사진은 시트에서 빠진 수로만 보인다.
+    func deletionForm() -> DeleteFromLibraryForm? { deletionForm(for: items.map(\.id)) }
+
+    /// "올린 뒤 사진 앱에서 지우기"를 켜고 넣은 사진이 모두 올리기를 마쳤다(실패도 마친 것으로 본다).
+    var isDeletionPromptReady: Bool {
+        let marked = items.filter { deleteAfterUpload.contains($0.id) }
+        return !marked.isEmpty && marked.allSatisfy { !$0.isPending }
+    }
+
+    /// 켜고 넣은 사진으로 지우기 시트를 만들고 표시를 지운다. 한 번만 묻는다.
+    func takeDeletionPrompt() -> DeleteFromLibraryForm? {
+        guard isDeletionPromptReady else { return nil }
+        let ids = items.map(\.id).filter(deleteAfterUpload.contains)
+        deleteAfterUpload = []
+        return deletionForm(for: ids)
+    }
+
+    private func deletionForm(for ids: [UploadItem.ID]) -> DeleteFromLibraryForm? {
+        guard let deletion, !ids.isEmpty else { return nil }
+        return DeleteFromLibraryForm(ids: ids, library: library, queue: queue, tools: deletion)
+    }
+
     // MARK: 묶음
 
     /// 지난 묶음이 다 끝난 뒤 올릴 차례가 생기면 새 묶음을 연다. 아직 도는 중이면 더한다.
     /// 다시 시도한 사진은 이미 지난 묶음에 있어서, 들어 있는지로 가리면 끝난 묶음에 붙어 "2장 중 1장"이 된다.
     private func apply(_ items: [UploadItem]) {
         self.items = items
+        // 되돌리거나 치워 큐에서 빠진 사진은 지울지 묻지 않는다.
+        deleteAfterUpload.formIntersection(items.map(\.id))
         let pending = Set(items.filter(\.isPending).map(\.id))
         if isBatchFinished {
             guard !pending.isEmpty else { return }
