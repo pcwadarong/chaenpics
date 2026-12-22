@@ -112,6 +112,56 @@ struct PhotoBundleTests {
         #expect(!remaining.contains("photo-06-raw"))
     }
 
+    @Test("RAW만 보이는 그리드에서 RAW를 누르면 그 RAW를 보여야 하고, 태그는 묶음 전체에 붙어야 한다", .timeLimit(.minutes(1)))
+    func entersOnTappedRaw() async throws {
+        let library = try Self.bundledLibrary()
+        let repository = MockPhotoRepository(library: library)
+        let editor = PhotoEditor(repository: repository)
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-06-raw", photoIds: ["photo-06-raw"], origin: "인물", repository: repository, editor: editor
+        ))
+
+        try await screen.find("IMG_4042.DNG · \(25_000_000.byteText)")
+        #expect(screen.element("RAW")?.accessibilityTraits.contains(.selected) == true)
+
+        // 태그는 보고 있는 RAW가 아니라 묶음 전체에 붙는다. 한쪽만 붙으면 태그로 거른 그리드에서 두 칸으로 갈라진다.
+        let tag = try #require(library.tags.first { tag in
+            tag.kind == .topic && !library.photoTags.contains { $0.tagId == tag.id && $0.photoId == "photo-06" }
+        })
+        try await screen.tap("태그 추가")
+        try await screen.tap(tag.chipTitle)
+        try await waitUntil {
+            let tagged = (try? await repository.photoTags().filter { $0.tagId == tag.id }.map(\.photoId)) ?? []
+            return tagged.contains("photo-06") && tagged.contains("photo-06-raw")
+        }
+    }
+
+    @Test("묶음의 즐겨찾기가 한쪽만 저장에 실패하면, 탭 아래에 1장 실패로 알리고 다시 저장으로 둘 다 맞춰야 한다", .timeLimit(.minutes(1)))
+    func partialFavoriteFailure() async throws {
+        let library = try Self.bundledLibrary()
+        let base = MockPhotoRepository(library: library)
+        // 첫 번째 저장만 끊긴다. 두 사진의 저장은 따로 가서 어느 쪽이 먼저인지는 정하지 않는다.
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .fail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let screen = try HostedScreen(VStack(spacing: 0) {
+            PhotoScreen(photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: editor)
+            SaveNotices(editor: editor)
+        })
+
+        try await screen.tap("즐겨찾기")
+        try await waitUntil { editor.failedFavoriteIds.count == 1 && editor.unsavedFavorites.count == 1 }
+        try await waitUntil { screen.elements.contains { $0.accessibilityLabel?.contains("즐겨찾기 1장을 저장하지 못했어요") == true } }
+        // 표지의 별은 고른 대로 켜져 보인다. 저장하지 못한 쪽도 고른 값을 들고 있다.
+        #expect(screen.element("즐겨찾기")?.accessibilityTraits.contains(.selected) == true)
+
+        try await screen.tap("다시 저장")
+        try await waitUntil {
+            let favorites = (try? await base.allPhotos().filter(\.favorite).map(\.id)) ?? []
+            return favorites.contains("photo-06") && favorites.contains("photo-06-raw")
+        }
+        #expect(editor.failedFavoriteIds.isEmpty)
+    }
+
     // MARK: 내보내기
 
     private let workspace = URL.temporaryDirectory.appending(path: "export-bundle-\(UUID().uuidString)", directoryHint: .isDirectory)

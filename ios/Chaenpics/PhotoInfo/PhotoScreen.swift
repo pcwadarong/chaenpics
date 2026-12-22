@@ -93,7 +93,7 @@ struct PhotoScreen: View {
                         LoadableContent(loader: loader, failureMessage: "사진 정보를 불러오지 못했어요") { library in
                             let photoId = shownId
                             if members.count > 1 { memberPicker }
-                            if let info = library.info(of: photoId, unsavedTags: editor.unsavedTags[photoId] ?? [:]) {
+                            if let info = bundleInfo(library, shown: photoId) {
                                 PhotoInfoView(
                                     info: info,
                                     dateChange: editor.lastDateChange(of: photoId),
@@ -102,13 +102,13 @@ struct PhotoScreen: View {
                                     undoDateChange: { undoneChange = $0 },
                                     changeTags: { taggedPhoto = info.photo },
                                     editMemo: {
-                                        editedMemo = AttachmentTarget(owner: .photo(info.photo.id), item: $0, items: info.memos)
+                                        editedMemo = AttachmentTarget(owner: .photo(attachmentOwnerId), item: $0, items: info.memos)
                                     },
                                     editLink: {
-                                        editedLink = AttachmentTarget(owner: .photo(info.photo.id), item: $0, items: info.links)
+                                        editedLink = AttachmentTarget(owner: .photo(attachmentOwnerId), item: $0, items: info.links)
                                     },
-                                    removedMemo: editor.lastRemoved(.memo, of: .photo(photoId)),
-                                    removedLink: editor.lastRemoved(.link, of: .photo(photoId)),
+                                    removedMemo: editor.lastRemoved(.memo, of: .photo(attachmentOwnerId)),
+                                    removedLink: editor.lastRemoved(.link, of: .photo(attachmentOwnerId)),
                                     undoRemoval: { removed in Task { await editor.undo(removed) } }
                                 )
                             } else {
@@ -128,9 +128,11 @@ struct PhotoScreen: View {
         // 사진을 크게 보면 정보가 사라지고, 넘기면 새로 만들어진다. 그래도 읽기와 별은 이어져야 해서 화면에 단다.
         .loads(loader)
         .sheet(item: $datedPhoto) { photo in
-            DateSheet(target: TimeShiftTarget(photo: photo, photos: [photo]), shift: shiftTime) { showShift in
+            // 묶음은 한 장처럼 다뤄 날짜를 함께 바꾼다. 한쪽만 바뀌면 그리드에서 두 칸으로 갈라진다.
+            let photos = bundle(of: photo)
+            DateSheet(target: TimeShiftTarget(photo: photo, photos: photos), shift: shiftTime) { showShift in
                 TakenDateSheet(photo: photo, showShift: showShift) {
-                    try await editor.save(PhotoEdits(takenAtOverride: $0), for: photo.id)
+                    try await editor.save(PhotoEdits(takenAtOverride: $0), for: photos.map(\.id))
                 }
             }
         }
@@ -149,7 +151,7 @@ struct PhotoScreen: View {
                 try await editor.undo(change)
             }
         }
-        .sheet(item: $taggedPhoto) { TagSheet(photoId: $0.id, loader: loader, editor: editor) }
+        .sheet(item: $taggedPhoto) { TagSheet(photoId: $0.id, alsoFor: bundle(of: $0).map(\.id), loader: loader, editor: editor) }
         .sheet(item: $trashForm) { form in
             BatchSheet(form: form) { leaveIfEmptied(by: form.target) }
                 .onDisappear { if form.isUncertain { reload() } }
@@ -158,15 +160,40 @@ struct PhotoScreen: View {
             BundleTrashSheet(choice: choice, editor: editor) { leaveIfEmptied(by: $0) }
         }
         // 묶음의 표지를 휴지통에 보내면 장의 id가 남은 사진으로 바뀐다. 보던 자리를 그 사진으로 옮긴다.
-        .onChange(of: pageIds) {
-            guard !pageIds.contains(photoId), let next = loader.value?.pageIds([photoId]).first, pageIds.contains(next) else { return }
-            photoId = next
-        }
+        .onChange(of: pageIds) { followPage() }
+        .onAppear(perform: followPage)
         .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor, reload: reload) }
         .sheet(item: $editedLink) { LinkSheet(target: $0, editor: editor, reload: reload) }
     }
 
     private func reload() { Task { await loader.load() } }
+
+    /// 장의 id가 묶음의 표지로 바뀌면 보던 자리를 그리로 옮긴다. 들어올 때 누른 사진이 RAW였거나(RAW만 보이는 그리드),
+    /// 보던 표지를 휴지통에 보내 남은 사진이 장을 이을 때다. 누른 사진은 그대로 보여 준다.
+    private func followPage() {
+        guard !pageIds.contains(photoId), let next = loader.value?.pageIds([photoId]).first, pageIds.contains(next) else { return }
+        shownMembers[next] = photoId
+        photoId = next
+    }
+
+    /// 지금 장의 묶음. 날짜와 태그는 묶음 전체에 쓴다. 묶음이 아니거나 아직 읽지 않았으면 그 사진 한 장이다.
+    private func bundle(of photo: Photo) -> [Photo] {
+        let members = loader.value?.bundleMembers(of: photo.id) ?? []
+        return members.contains(where: { $0.id == photo.id }) ? members : [photo]
+    }
+
+    /// 메모와 링크를 두는 사진. 묶음은 표지 한 곳에 둔다. 두 사진에 복사하면 고치거나 지울 때 짝을 맞출 수 없다.
+    private var attachmentOwnerId: Photo.ID { members.first?.id ?? shownId }
+
+    /// 보고 있는 파일의 정보에, 묶음이 함께 쓰는 메모와 링크를 얹는다.
+    private func bundleInfo(_ library: PhotoLibrary, shown photoId: Photo.ID) -> PhotoInfo? {
+        guard let info = library.info(of: photoId, unsavedTags: editor.unsavedTags[photoId] ?? [:]) else { return nil }
+        let ownerId = attachmentOwnerId
+        guard ownerId != photoId, let owner = library.info(of: ownerId) else { return info }
+        return PhotoInfo(
+            photo: info.photo, folderPath: info.folderPath, tags: info.tags, memos: owner.memos, links: owner.links, roll: info.roll
+        )
+    }
 
     /// 이 장에 남은 사진을 모두 휴지통에 보냈으면 들어온 화면으로 돌아간다. 하나만 보냈으면 남은 사진을 보여준다.
     private func leaveIfEmptied(by target: BatchTarget) {

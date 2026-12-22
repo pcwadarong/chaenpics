@@ -101,8 +101,15 @@ final class PhotoEditor {
     func record(_ edits: [SavedEdit]) { savedEdits += edits }
 
     func save(_ edits: PhotoEdits, for photoId: Photo.ID) async throws {
-        _ = try await repository.editPhotos([photoId: edits], confirmedCount: nil)
-        savedEdits.append(.photo(photoId, edits))
+        try await save(edits, for: [photoId])
+    }
+
+    /// 같은 수정을 한 번에 보낸다. RAW와 함께 찍은 사진의 날짜가 한쪽만 바뀌어 그리드에서 두 칸으로 갈라지지 않게 한다.
+    func save(_ edits: PhotoEdits, for photoIds: [Photo.ID]) async throws {
+        _ = try await repository.editPhotos(
+            Dictionary(uniqueKeysWithValues: photoIds.map { ($0, edits) }), confirmedCount: nil
+        )
+        savedEdits += photoIds.map { .photo($0, edits) }
     }
 
     /// 롤의 사진 전부를 `day`로 옮긴다. 시각은 사진마다 그대로 둔다.
