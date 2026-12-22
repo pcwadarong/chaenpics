@@ -90,8 +90,6 @@ for job in jobs {
     case "image/jpeg": try writeImage(job, type: "public.jpeg")
     case "image/png": try writeImage(job, type: "public.png")
     case "image/heic": try writeImage(job, type: "public.heic")
-    // DNG를 쓰는 기능이 없다. DNG도 TIFF 구조라 목 RAW로는 TIFF를 쓴다.
-    case "image/x-adobe-dng": try writeImage(job, type: "public.tiff")
     case "video/quicktime": try await writeVideo(job, type: .mov)
     case "video/mp4": try await writeVideo(job, type: .mp4)
     default: throw Failure(description: "모르는 형식: \(job.mime)")

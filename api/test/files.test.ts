@@ -49,26 +49,6 @@ describe("GET /photos/:id/:file", () => {
     });
   });
 
-  it.each([
-    ["dng", "image/x-adobe-dng"],
-    ["cr3", "application/octet-stream"],
-  ])("RAW(%s)를 요청했을 때, 원본처럼 서명해 넘기고 RAW가 없는 사진은 서버가 404로 알려야 한다", async (extension, type) => {
-    const key = `raw/${"b".repeat(64)}.${extension}`;
-    await store(key, "RAW");
-    const { DB } = await server.env();
-    await DB.prepare("UPDATE photos SET raw_key = ?, raw_bytes = 3 WHERE id = ?").bind(key, photo.id).run();
-    const response = await open(`${photo.id}/raw`);
-
-    expect([response.status, response.headers.get("cache-control")]).toEqual([302, "no-store"]);
-    expect(await typeOf(`${photo.id}/raw`)).toBe(type);
-    expect(await (await fetch(response.headers.get("location")!)).text()).toBe("RAW");
-    const other = library.photos![1]!.id as string;
-    expect(await server.request("GET", `/photos/${other}/raw`)).toEqual({
-      status: 404,
-      body: { error: "raw_not_found", photo_ids: [other] },
-    });
-  });
-
   it("휴지통에 있는 사진일 때도, 파일을 받을 수 있어야 한다", async () => {
     await store(photo.thumb_sm_key);
     await server.request("POST", "/photos/trash", { photo_ids: [photo.id] });

@@ -25,35 +25,24 @@ export const liveVideoKey = (sha256: string) => `live/${sha256}.mov`;
  * 확장자가 다른 두 주소를 원본이 올라오기 전에 모두 발급받으면 막지 못한다.
  */
 export async function findStorageKeys(bucket: ReadableBucket, sha256: string, fileName: string): Promise<StorageKeys> {
+  const extension = /\.([a-z0-9]{1,8})$/i.exec(fileName)?.[1]?.toLowerCase();
+  if (extension === undefined) throw new ApiError(400, "file_extension_required");
+  const { objects } = await bucket.list({ prefix: `originals/${sha256}.`, limit: 1 });
   return {
-    original: await findContentKey(bucket, "originals", sha256, fileName),
+    original: objects[0]?.key ?? `originals/${sha256}.${extension}`,
     thumb_sm: `thumbs/sm/${sha256}.jpg`,
     thumb_lg: `thumbs/lg/${sha256}.jpg`,
   };
 }
 
 /**
- * RAW와 JPEG를 함께 찍은 사진의 RAW 키. 원본처럼 RAW의 내용 해시와 확장자로 정한다.
- * 카메라마다 확장자가 달라서(dng, cr3, nef, arw 등) 받은 이름을 쓴다. 원본과 경로를 나눠서 같은 RAW를 따로 올린 원본과 키를 함께 쓰지 않는다.
- */
-export const findRawKey = (bucket: ReadableBucket, sha256: string, fileName: string) =>
-  findContentKey(bucket, "raw", sha256, fileName);
-
-async function findContentKey(bucket: ReadableBucket, folder: string, sha256: string, fileName: string): Promise<string> {
-  const extension = /\.([a-z0-9]{1,8})$/i.exec(fileName)?.[1]?.toLowerCase();
-  if (extension === undefined) throw new ApiError(400, "file_extension_required");
-  const { objects } = await bucket.list({ prefix: `${folder}/${sha256}.`, limit: 1 });
-  return objects[0]?.key ?? `${folder}/${sha256}.${extension}`;
-}
-
-/**
  * R2의 파일이 폰의 파일과 같은지 확인한다. 앱은 사진 기록의 성공을 믿고 폰의 원본을 지울 수 있다.
  * 서명된 주소로 올린 파일에는 로컬 R2가 checksums.sha256을 남기지 않아, 늘 남기는 md5로 비교한다.
- * 라이브 포토의 영상과 RAW도 원본처럼 확인한다. 폰에서 사진을 지우면 영상과 RAW도 함께 없어진다.
+ * 라이브 포토의 영상도 원본처럼 확인한다. 폰에서 라이브 포토를 지우면 영상도 함께 없어진다.
  */
 export async function assertStored(
   bucket: ReadableBucket,
-  file: "original" | "live_video" | "raw",
+  file: "original" | "live_video",
   key: string,
   phone: { bytes: number; md5: string },
 ) {
