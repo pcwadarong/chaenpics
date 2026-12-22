@@ -27,6 +27,7 @@ struct PhotoScreen: View {
     @State private var shownMembers: [Photo.ID: Photo.ID] = [:]
     @State private var trashForm: BatchForm?
     @State private var trashChoice: BundleTrashChoice?
+    @State private var liveVideoForm: BatchForm?
     /// 지우려던 묶음의 사진마다 그 묶음의 사진 전부. 다시 읽은 목록에는 휴지통에 간 사진이 없어, 남은 사진을 여기서 찾는다.
     @State private var trashedBundles: [Photo.ID: [Photo.ID]] = [:]
 
@@ -119,7 +120,12 @@ struct PhotoScreen: View {
                                     },
                                     removedMemo: editor.lastRemoved(.memo, of: .photo(attachmentOwnerId)),
                                     removedLink: editor.lastRemoved(.link, of: .photo(attachmentOwnerId)),
-                                    undoRemoval: { removed in Task { await editor.undo(removed) } }
+                                    undoRemoval: { removed in Task { await editor.undo(removed) } },
+                                    turnLiveVideo: { isOn in
+                                        // 여러 장 끄기는 아직 없다. 보고 있는 한 장만 보내고, 되돌리기는 탭 아래 알림이 맡는다.
+                                        let target = BatchTarget(action: .liveVideo(isOn), photos: [info.photo])
+                                        liveVideoForm = BatchForm(target: target, editor: editor)
+                                    }
                                 )
                             } else {
                                 MessageText("사진을 찾을 수 없어요")
@@ -164,6 +170,10 @@ struct PhotoScreen: View {
         .sheet(item: $taggedPhoto) { TagSheet(photoId: $0.id, alsoFor: bundle(of: $0).map(\.id), loader: loader, editor: editor) }
         .sheet(item: $trashForm) { form in
             BatchSheet(form: form) { leaveIfEmptied(by: form.target) }
+                .onDisappear { if form.isUncertain { reload() } }
+        }
+        .sheet(item: $liveVideoForm) { form in
+            BatchSheet(form: form) {}
                 .onDisappear { if form.isUncertain { reload() } }
         }
         .sheet(item: $trashChoice) { choice in

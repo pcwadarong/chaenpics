@@ -9,7 +9,8 @@ final class PhotoScreenUITests: AppUITestCase {
     ]
 
     /// 사진을 눌렀을 때, 정보 대신 사진이 화면을 채우고 그대로 넘기며 별을 켤 수 있고 다시 누르면 정보가 나와야 한다.
-    /// 그 사진에 메모를 쓰다 닫으려 하면 글이 남아 이어서 저장할 수 있고, 태그를 바꾸고 돌아가면 폴더의 칩과 거르기가 바로 맞아야 한다
+    /// 그 사진에 메모를 쓰다 닫으려 하면 글이 남아 이어서 저장할 수 있고, 라이브를 끄면 보통 사진이 되며,
+    /// 태그를 바꾸고 돌아가면 폴더의 칩과 거르기가 바로 맞아야 한다
     func testPhotoExpands() {
         app.launch()
         openInbox()
@@ -63,6 +64,17 @@ final class PhotoScreenUITests: AppUITestCase {
         app.buttons["저장"].tap()
         XCTAssertTrue(app.buttons["첫 줄\n둘째 줄"].appears(within: 5))
         capture("memo-saved")
+
+        // 라이브를 끄면 장 수를 확인받은 뒤 보통 사진이 되고, 탭 아래에 되돌리기 알림이 나온다.
+        let liveOff = app.buttons["라이브 끄기"]
+        scrollTo(liveOff, in: app.scrollViews["사진 정보"])
+        capture("live-on")
+        liveOff.tap()
+        open("1장 라이브 끄기")
+        XCTAssertTrue(app.buttons["라이브 다시 켜기"].appears(within: 5))
+        assertText("사진 1장의 라이브를 껐어요. 30일 안에 다시 켤 수 있어요")
+        XCTAssertFalse(page("10장 중 3번째").label.hasPrefix("라이브 포토"))
+        capture("live-off")
         back(to: "받은 편지함")
         open("바다")
         assertText("바다 사진 · 1장")

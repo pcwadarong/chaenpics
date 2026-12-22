@@ -14,7 +14,7 @@ protocol PhotoLibrarySource: Sendable {
     func resources(of id: LibraryAsset.ID) async throws -> [LibraryResource]
     /// 원본 파일을 바이트 그대로 `url`에 쓴다. iCloud에만 있으면 받아서 쓴다.
     func write(_ resource: LibraryResource, of id: LibraryAsset.ID, to url: URL) async throws
-    /// 사진 앱에서 지우면 서버에 없는 무언가를 잃는 사진. 없는 id는 답에 없다.
+    /// 사진 앱에서 지우면 서버에 없는 무언가를 잃을 수 있는 사진과 그 까닭. 없는 id는 답에 없다.
     /// 사진마다 파일 목록을 읽어 느리므로 사진 앱에서 지울 사진을 고를 때만 부른다.
     func deletionCautions(of ids: [LibraryAsset.ID]) async throws -> [LibraryAsset.ID: LibraryCaution]
 }
@@ -27,6 +27,9 @@ enum LibraryCaution: Hashable, Sendable {
     case burst
     /// 사진 앱이 원본 파일 목록을 주지 않았다. 고쳤는지, 어떤 파일이 있는지 몰라 지우지 않는다.
     case filesUnknown
+    /// 라이브 포토의 짧은 영상 파일이 있다. 사진 앱에서 라이브를 끄면 종류는 사진인데 이 파일이 남을 수 있다.
+    /// 종류로는 알 수 없어 따로 알린다. 서버에도 영상이 있으면 지워도 된다.
+    case pairedVideo
 }
 
 enum LibraryAccess: Sendable, Equatable {

@@ -52,6 +52,20 @@ struct LibraryDeletionTarget: Hashable, Sendable {
                 trashedAssetIds: trashedAssetIds.union(trashing.compactMap(\.sourceAssetId))
             )
         }
+
+        /// 보내지 못한 라이브 끄기가 걸린 사진을 영상이 없는 것으로 본다. 나중에 보내지면 30일 뒤 영상이 지워진다.
+        func turningLiveOff(_ photoIds: Set<Photo.ID>) -> Server {
+            Server(
+                photos: photos.map { photo in
+                    guard photoIds.contains(photo.id) else { return photo }
+                    var off = photo
+                    off.kind = .photo
+                    off.liveVideoKey = nil
+                    return off
+                },
+                trashedAssetIds: trashedAssetIds
+            )
+        }
     }
 
     /// - Parameters:
@@ -93,14 +107,15 @@ struct LibraryDeletionTarget: Hashable, Sendable {
         // 대표 한 장을 지우면 묶음 전체가 지워지는지 실기에서 확인하기 전까지 뺀다.
         case .burst: return .burst
         case .filesUnknown: return .filesUnknown
-        case nil: break
+        case .pairedVideo, nil: break
         }
         // 휴지통 표시는 올릴 때 본 값이라 그 뒤에 복구했을 수 있다. 서버의 지금 목록으로 가른다.
         guard let photo = photos.first(where: { $0.sha256.lowercased() == recorded.sha256.lowercased() }) else {
             return isTrashed ? .inAppTrash : .notOnServer
         }
         // 사진 앱에서 라이브를 켜고 끄면 종류가 바뀐다. 올릴 때, 지금, 서버 중 하나라도 라이브면 영상까지 있어야 한다.
-        let isLive = asset.kind == .live || item.asset.kind == .live || photo.kind == .live
+        // 앱에서 라이브를 끄면 서버의 종류도 사진이 되므로, 폰에 영상 파일이 있는지도 본다.
+        let isLive = caution == .pairedVideo || asset.kind == .live || item.asset.kind == .live || photo.kind == .live
         guard !isLive || photo.hasLiveVideo else { return .liveVideoMissing }
         // RAW와 JPEG는 서버에서 따로 휴지통에 가고 따로 비워진다. JPEG만 보고 지우면 RAW가 없는데 폰의 사진이 지워진다.
         if let raw = recorded.raw, !photos.contains(where: { $0.sha256.lowercased() == raw.sha256.lowercased() }) {

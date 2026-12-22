@@ -62,6 +62,7 @@ struct ServerError: Decodable, Equatable {
         case "trashed_again": photoIds.map { .trashedAgain($0) }
         case "kept_photo_trashed": photoIds.map { .keptPhotoTrashed($0) }
         case "not_in_group": photoIds.map { .notInGroup($0) }
+        case "live_video_erased": photoIds.map { .liveVideoErased($0) }
         default: nil
         }
     }

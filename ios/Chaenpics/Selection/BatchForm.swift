@@ -43,6 +43,10 @@ final class BatchForm: Identifiable {
             failureMessage: "복구하지 못했어요. 다시 시도해 주세요",
             purgingMessage: "완전히 지우는 중인 사진은 복구할 수 없어서, 고른 사진을 하나도 복구하지 않았어요. 그 사진을 빼고 다시 골라 주세요"
         )
+        case .liveVideo(let isOn): ConfirmedSave(
+            failureMessage: "라이브를 \(isOn ? "켜지" : "끄지") 못했어요. 다시 시도해 주세요",
+            purgingMessage: "휴지통에서 지우는 중인 사진이라 라이브를 \(isOn ? "켤" : "끌") 수 없어요"
+        )
         }
         saving.confirm()
     }
@@ -64,6 +68,11 @@ final class BatchForm: Identifiable {
     func save() async -> Bool {
         guard isConfirming, hasPhotosToChange else { return false }
         return await saving.save(store) { error in
+            if case PhotoRepositoryError.liveVideoErased = error {
+                // 다시 시도해도 같아서 확인 버튼을 없앤다.
+                target = BatchTarget(action: target.action, photos: [])
+                return .liveVideoErased
+            }
             if case PhotoRepositoryError.notInGroup = error {
                 target = BatchTarget(action: target.action, photos: [])
                 return "그사이에 묶음이 달라져서 아무것도 지우지 않았어요. 닫고 묶음을 다시 확인해 주세요"
@@ -112,6 +121,8 @@ extension BatchTarget {
         case .shift: "\(photos.count.photoCountText) 시간 밀기"
         case .trash: "휴지통으로 보내기"
         case .restore: "복구"
+        case .liveVideo(false): "라이브 끄기"
+        case .liveVideo(true): "라이브 다시 켜기"
         }
     }
 
@@ -151,6 +162,12 @@ extension BatchTarget {
             return "\(moved). 30일이 지나면 원본까지 완전히 지워져요"
         case .restore:
             return "\(target)을 원래 있던 폴더로 되돌려요"
+        case .liveVideo(let isOn):
+            let scope = count < photos.count ? "\(target) 중 \(count.photoCountText)" : target
+            if count == 0 { return "\(target)은 이미 라이브가 \(isOn ? "켜져" : "꺼져") 있어요" }
+            return isOn
+                ? "\(scope)의 짧은 영상을 다시 켜요"
+                : "\(scope)의 짧은 영상만 꺼요. 사진은 그대로 남아요. 30일 안에는 다시 켤 수 있고, 그 뒤에는 영상이 지워져요"
         }
     }
 
@@ -165,6 +182,8 @@ extension BatchTarget {
         case .shift: "\(countText) 시간 밀기"
         case .trash: "\(countText) 휴지통으로 보내기"
         case .restore: "\(countText) 복구하기"
+        case .liveVideo(false): "\(countText) 라이브 끄기"
+        case .liveVideo(true): "\(countText) 라이브 다시 켜기"
         }
     }
 
@@ -185,6 +204,10 @@ extension BatchTarget {
             == confirmed.photos.values(of: \.takenAt).mapValues({ $0.shifted(byMinutes: minutes) }):
             .alreadyShifted(byMinutes: minutes)
         case .day, .shift: "그 사이에 사진의 시각이 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
+        case .liveVideo(false) where isDone: "고른 사진의 라이브가 모두 이미 꺼져 있어요"
+        // 끈 표시가 없어졌는데 영상도 없으면, 그사이에 30일이 지나 영상이 지워진 것이다.
+        case .liveVideo(true) where isDone: photos.contains(where: \.hasLiveVideo) ? "고른 사진의 라이브가 이미 켜져 있어요" : .liveVideoErased
+        case .liveVideo: "그 사이에 라이브가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         case .favorite, .trash, .restore: "그 사이에 즐겨찾기가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         }
     }
@@ -196,6 +219,9 @@ extension String {
         "고른 사진이 \(confirmedCount.photoCountText)에서 \(count.photoCountText)으로 달라져서 "
             + "아무것도 바꾸지 않았어요. 다시 확인해 주세요"
     }
+
+    /// 끈 지 30일이 넘어 서버가 영상을 지웠다. 다시 시도해도 같다.
+    static let liveVideoErased = "영상이 이미 지워졌어요. 다시 켤 수 없어요"
 
     /// 앞에서 응답을 받지 못한 밀기가 저장되어 있어 멈췄을 때의 글.
     static func alreadyShifted(byMinutes minutes: Int) -> String {

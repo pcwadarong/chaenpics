@@ -477,6 +477,10 @@ struct PendingChangesTextTests {
         // 순서를 정하는 얼굴 키는 사진 수에 넣지 않는다.
         #expect(naming.photoCount == 1)
         #expect(try patch("p1", favorite: true, savedAt: .now).summary == "즐겨찾기 바꾸기")
+        for (path, text) in [("/photos/live-off", "라이브 끄기"), ("/photos/live-on", "라이브 다시 켜기")] {
+            let live = PendingChange(changeId: "d", method: .post, path: path, body: Data(), photoIds: ["p1"], savedAt: .now)
+            #expect(live.summary == text)
+        }
         let several = PendingChange(changeId: "c", method: .post, path: "/photos/trash", body: Data(),
                                     photoIds: Set((0..<1_200).map { "p\($0)" }), savedAt: .now)
         #expect(PendingChangesSheet.discardQuestion(several) == "사진 1,200장의 휴지통으로 보내기 변경을 보내지 않고 버릴까요?")

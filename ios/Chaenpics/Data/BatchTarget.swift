@@ -13,6 +13,8 @@ struct BatchTarget: Hashable, Sendable {
         case shift(minutes: Int)
         case trash
         case restore
+        /// 라이브 포토의 영상만 끄거나(false) 끈 영상을 다시 켠다(true). 사진은 그대로다.
+        case liveVideo(Bool)
     }
 
     let action: Action
@@ -32,6 +34,7 @@ struct BatchTarget: Hashable, Sendable {
         case .day(let day): photos.filter { $0.changesDay(to: day) }
         case .shift(let minutes): minutes == 0 ? [] : photos
         case .trash, .restore: photos
+        case .liveVideo(let isOn): photos.filter { isOn ? $0.canTurnLiveVideoOn : $0.hasLiveVideo }
         }
     }
 
@@ -60,7 +63,7 @@ struct BatchTarget: Hashable, Sendable {
         case .move: photos.values(of: \.folderId) == confirmed.photos.values(of: \.folderId)
         case .tags: photos.allSatisfy { tagChoices(changing: $0) == confirmed.tagChoices(changing: $0) }
         case .day, .shift: photos.values(of: \.takenAt) == confirmed.photos.values(of: \.takenAt)
-        case .favorite, .trash, .restore: true
+        case .favorite, .trash, .restore, .liveVideo: true
         }
     }
 
@@ -118,6 +121,8 @@ extension BatchChange {
         case .shift(let minutes): "사진 \(count.photoCountText)의 시각을 \(minutes.signedTimeText) 밀었어요"
         case .trash: "\(target) 휴지통으로 보냈어요"
         case .restore: "\(target) 복구했어요"
+        case .liveVideo(false): "사진 \(count.photoCountText)의 라이브를 껐어요. 30일 안에 다시 켤 수 있어요"
+        case .liveVideo(true): "사진 \(count.photoCountText)의 라이브를 다시 켰어요"
         }
     }
 
@@ -130,6 +135,8 @@ extension BatchChange {
         case .shift: "시간 밀기 되돌리기"
         case .trash: "휴지통에서 꺼내기"
         case .restore: "복구 되돌리기"
+        case .liveVideo(false): "라이브 끄기 되돌리기"
+        case .liveVideo(true): "라이브 켜기 되돌리기"
         }
     }
 
@@ -143,6 +150,8 @@ extension BatchChange {
         case .day(let day): "\(target) \(DayText.dotted(day.gmtDay))로 바꾸기 전의 날짜로 되돌려요"
         case .shift(let minutes): "\(target) \(minutes.signedTimeText) 밀기 전의 시각으로 되돌려요"
         case .restore: "\(target) 다시 휴지통으로 보내요. 남은 날은 30일부터 다시 세요"
+        case .liveVideo(false): "사진 \(count.photoCountText)의 라이브를 다시 켜요"
+        case .liveVideo(true): "사진 \(count.photoCountText)의 라이브를 다시 꺼요. 영상은 지금부터 30일이 지나면 지워져요"
         }
     }
 
@@ -154,6 +163,8 @@ extension BatchChange {
         case .day, .shift: DateChange.laterChange
         case .trash: "휴지통에서 꺼냈거나, 다시 버렸거나, 완전히 지운"
         case .restore: "다시 휴지통으로 보낸"
+        case .liveVideo(false): "라이브를 다시 켠"
+        case .liveVideo(true): "라이브를 다시 끈"
         }
     }
 }

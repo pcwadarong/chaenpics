@@ -121,14 +121,17 @@ final class ImportModel {
     /// 지울 사진을 가를 서버 목록. 받아 둔 목록이 아니라 서버의 지금 목록이고, 받지 못하면 던져 지우지 않는다.
     static func deletionServer(_ repository: HTTPPhotoRepository) async throws -> LibraryDeletionTarget.Server {
         let library = try await repository.library.reload()
-        // 휴지통에 넣었는데 답을 못 받은 변경. 서버 목록에는 아직 휴지통 밖에 있다.
-        // 다시 보내려고 쉬는 중인 변경도 넣는다. 곧 보내져 휴지통에 들어갈 수 있다.
-        let trashing = try await repository.sender.unanswered()
-            .filter { $0.method == .post && $0.path == "/photos/trash" }
-            .reduce(into: Set<Photo.ID>()) { $0.formUnion($1.photoIds) }
+        // 휴지통에 넣거나 라이브를 껐는데 답을 못 받은 변경. 서버 목록에는 아직 반영되지 않았다.
+        // 다시 보내려고 쉬는 중인 변경도 넣는다. 곧 보내져 휴지통에 들어가거나 30일 뒤 영상이 지워질 수 있다.
+        let unanswered = try await repository.sender.unanswered().filter { $0.method == .post }
+        func photoIds(_ path: String) -> Set<Photo.ID> {
+            unanswered.filter { $0.path == path }.reduce(into: []) { $0.formUnion($1.photoIds) }
+        }
         return LibraryDeletionTarget.Server(
             photos: library.photos, trashedAssetIds: Set(library.trashed.compactMap(\.photo.sourceAssetId))
-        ).trashing(trashing)
+        )
+        .trashing(photoIds("/photos/trash"))
+        .turningLiveOff(photoIds("/photos/live-off"))
     }
 
     var summary: UploadSummary { UploadSummary(items) }

@@ -180,6 +180,9 @@ enum NotUploadable: Hashable, Sendable, Codable {
     case undecodable
     /// 같은 사진이 영상 없이 이미 기록돼 있어 영상을 붙일 수 없다(409 `live_video_not_recorded`).
     case recordedWithoutLiveVideo
+    /// 같은 사진이 이미 있고 라이브를 꺼서 서버가 그 영상을 지웠다(409 `live_video_erased`). 다시 올려도 영상은 기록되지 않는다.
+    /// 사진 앱의 라이브 포토는 지울 수 없는 채로 남는다.
+    case liveVideoErased
     /// RAW나 JPEG가 다른 묶음 번호로(또는 묶음 없이) 이미 기록돼 있다. 서버는 기록된 사진의 번호를 바꾸지 않아
     /// 둘이 묶이지 않는다. `POST /photos`가 200이어도 올림 확인이 아니다.
     case recordedOutsideBundle

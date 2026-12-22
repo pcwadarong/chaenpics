@@ -688,6 +688,11 @@ extension PendingChange {
             guard let ids = json["photo_ids"] as? [String] else { return false }
             let trashing = path == "/photos/trash"
             return ids.allSatisfy { id in photos[id].map { ($0.deletedAt != nil) == trashing } ?? true }
+        case (.post, "/photos/live-off"), (.post, "/photos/live-on"):
+            guard let ids = json["photo_ids"] as? [String] else { return false }
+            // 끄기는 영상이 보이지 않으면 들어간 것이다. 켜기는 끈 표시가 없으면 켜졌거나 영상이 지워져 켤 수 없는 것이다.
+            let turningOn = path == "/photos/live-on"
+            return ids.allSatisfy { id in photos[id].map { turningOn ? !$0.canTurnLiveVideoOn : !$0.hasLiveVideo } ?? true }
         case (.patch, "/photos"):
             guard let items = json["photos"] as? [[String: Any]] else { return false }
             return items.allSatisfy { item in
@@ -734,7 +739,7 @@ extension PendingChange {
     func isCovered(by change: PendingChange) -> Bool {
         guard method == change.method, path == change.path, photoIds.isSubset(of: change.photoIds) else { return false }
         switch (method, path) {
-        case (.post, "/photos/trash"), (.post, "/photos/restore"):
+        case (.post, "/photos/trash"), (.post, "/photos/restore"), (.post, "/photos/live-off"), (.post, "/photos/live-on"):
             return true
         case (.patch, "/photos"):
             guard let mine = Self.setKeys(in: body), let theirs = Self.setKeys(in: change.body) else { return false }

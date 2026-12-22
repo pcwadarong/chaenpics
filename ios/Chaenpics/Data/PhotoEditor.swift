@@ -30,6 +30,15 @@ enum SavedEdit: Sendable {
     static func currentTakenAt(of photo: Photo) -> SavedEdit {
         .photo(photo.id, photo.currentValues(of: PhotoEdits(takenAtOverride: .clear)))
     }
+
+    static func currentLiveVideo(of photo: Photo) -> SavedEdit {
+        .photo(photo.id, PhotoEdits(liveVideo: photo.liveVideo))
+    }
+
+    /// 서버가 영상을 이미 지웠다고 알려 온 사진. 다시 켜기 버튼이 사라지고 보통 사진으로 남는다.
+    static func liveVideoErased(_ photoIds: [Photo.ID]) -> [SavedEdit] {
+        photoIds.map { .photo($0, PhotoEdits(liveVideo: .erased)) }
+    }
 }
 
 /// 저장한 수정을 다시 읽지 않고 바로 반영할 수 있는 값.
@@ -241,7 +250,7 @@ extension PhotoEditor {
         switch confirmed.action {
         case .favorite: for photo in confirmed.photos { await favoriteSaves[photo.id]?.value }
         case .tags: for photo in confirmed.photos { await tagSaves[photo.id]?.value }
-        case .move, .day, .shift, .trash, .restore: break
+        case .move, .day, .shift, .trash, .restore, .liveVideo: break
         }
         if confirmed.action == .restore {
             let target = confirmed.refreshed(from: try await repository.trashedPhotos().map(\.photo))
@@ -261,7 +270,7 @@ extension PhotoEditor {
             savedEdits.append(.trashed(Set(confirmed.photos.map(\.id)).subtracting(target.photos.map(\.id))))
             savedEdits += target.photos.map {
                 .photo($0.id, $0.currentValues(
-                    of: PhotoEdits(folderId: $0.folderId, favorite: $0.favorite, takenAtOverride: .clear)
+                    of: PhotoEdits(folderId: $0.folderId, favorite: $0.favorite, takenAtOverride: .clear, liveVideo: $0.liveVideo)
                 ))
             }
             showTags(confirmed.tagChoices.keys, of: target.photos.map(\.id), in: photoTags)
@@ -320,6 +329,16 @@ extension PhotoEditor {
             let change = try await repository.restorePhotos(photoIds, confirmedCount: photoIds.count, changeId: changeId)
             savedEdits.append(.restored(change.photos.filter { $0.deletedAt == nil }))
             saved = (change.id, change.changedCount, change.isUndone)
+        case .liveVideo(let isOn):
+            let change: TrashChange
+            do {
+                change = try await repository.setLiveVideo(isOn, of: photoIds, confirmedCount: photoIds.count, changeId: changeId)
+            } catch PhotoRepositoryError.liveVideoErased(let erasedIds) {
+                savedEdits += SavedEdit.liveVideoErased(erasedIds)
+                throw PhotoRepositoryError.liveVideoErased(erasedIds)
+            }
+            savedEdits += change.photos.map(SavedEdit.currentLiveVideo)
+            saved = (change.id, change.changedCount, change.isUndone)
         }
         guard let id = saved.id, !saved.isUndone else { return }
         batchChanges.append(BatchChange(
@@ -330,7 +349,7 @@ extension PhotoEditor {
         let dateAction: DateChange.Action? = switch target.action {
         case .day(let day): .day(DayText.dotted(day.gmtDay))
         case .shift(let minutes): .shift(minutes: minutes)
-        case .favorite, .move, .tags, .trash, .restore: nil
+        case .favorite, .move, .tags, .trash, .restore, .liveVideo: nil
         }
         if let dateAction {
             dateChanges.append(DateChange(id: id, rollNo: nil, photoIds: photoIds, action: dateAction))
@@ -367,6 +386,11 @@ extension PhotoEditor {
             let undone = try await repository.undoChange(id: change.id, confirmedCount: change.count)
             photos = undone.photos
             photoTags = undone.photoTags
+        } catch PhotoRepositoryError.liveVideoErased(let erasedIds) {
+            // 다시 해도 같아서 되돌리기 알림을 없앤다.
+            savedEdits += SavedEdit.liveVideoErased(erasedIds)
+            forget(change.id)
+            throw PhotoRepositoryError.liveVideoErased(erasedIds)
         } catch PhotoRepositoryError.alreadyUndone {
             // 되돌린 뒤에 응답만 받지 못한 경우다.
             let all = change.action == .restore
@@ -382,6 +406,7 @@ extension PhotoEditor {
         case .day, .shift: savedEdits += photos.map(SavedEdit.currentTakenAt)
         case .trash: savedEdits.append(.restored(photos.filter { $0.deletedAt == nil }))
         case .restore: savedEdits.append(.trashed(Set(photos.filter { $0.deletedAt != nil }.map(\.id))))
+        case .liveVideo: savedEdits += photos.map(SavedEdit.currentLiveVideo)
         }
         forget(change.id)
     }

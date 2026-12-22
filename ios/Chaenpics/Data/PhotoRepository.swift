@@ -48,6 +48,13 @@ protocol PhotoRepository: OriginalFiles {
     /// 휴지통에서 원래 폴더로 되돌린다. 비우기를 기다리던 사진이면 비우기도 취소된다. 이미 휴지통에 없는 사진은 건너뛴다.
     /// 나머지는 `trashPhotos`와 같다. 이것을 `undoChange`로 되돌리면 30일을 처음부터 다시 센다.
     func restorePhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange
+    /// 라이브 포토의 영상만 끄거나(false) 끈 영상을 다시 켠다(true). 사진은 그대로고, 끈 사진은 보통 사진으로 보인다.
+    /// 끈 영상은 30일 동안 다시 켤 수 있고, 그 뒤에는 휴지통 비우기가 영상 파일만 지운다(api/README "영상 끄기").
+    /// 라이브가 아니거나 이미 그 상태인 사진은 건너뛴다. 다시 켜려는 사진의 영상이 이미 지워졌으면 아무것도 켜지 않고
+    /// `liveVideoErased`를 던진다. 끄기를 `undoChange`로 되돌릴 때도 같다. 나머지는 `trashPhotos`와 같다.
+    func setLiveVideo(
+        _ isOn: Bool, of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> TrashChange
     /// 30일을 기다리지 않고 완전히 지운다. 되돌릴 수 없다. 화면에서 본 사진의 id와 버린 시각을 보내서, 그 뒤에 복구했다가
     /// 다시 버린 사진은 지우지 않는다. 한 장이어도 확인한 장 수가 필요하다. 거절하면 하나도 지우지 않는다.
     /// 변경 id가 없으니 응답을 받지 못했으면 그대로 다시 보내지 말고 `trashedPhotos`를 먼저 읽는다.
@@ -99,8 +106,8 @@ protocol PhotoRepository: OriginalFiles {
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange
-    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `mergePerson`으로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
-    /// `changedLater`를 던진다. `changedLater`, `photoPurging`, 장 수의 순서로 확인한다.
+    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `setLiveVideo`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `mergePerson`으로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
+    /// `changedLater`를 던진다. `changedLater`, `photoPurging`, `liveVideoErased`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     /// 내보내기 직전의 사진. 그 사이에 휴지통에 들어갔거나 지워진 사진은 빠지고, 순서는 약속하지 않는다.
     /// 원본 파일은 `copyOriginal(of:to:)`로 받고, 여기서 받은 해시와 맞춰 본다.
@@ -186,6 +193,8 @@ enum PhotoRepositoryError: Error, Equatable {
     case keptPhotoTrashed([Photo.ID])
     /// 남길 사진과 같은 묶음에 없는 사진이 섞였다. 아무것도 버리지 않았다. 묶음을 다시 읽는다.
     case notInGroup([Photo.ID])
+    /// 다시 켜려는 라이브 포토의 영상을 서버가 이미 지웠다(끈 지 30일이 넘음). 아무것도 바꾸지 않았고, 다시 시도해도 같다.
+    case liveVideoErased([Photo.ID])
     /// 이 사진들에 앞서 저장하지 못했다고 알린 변경이 남아 있어 이번 변경을 보내지 않았다. 아무것도 바꾸지 않았다.
     /// 남은 변경을 사용자 확인 없이 먼저 보내면, 실패로 알린 휴지통이나 이동이 나중에 몰래 적용된다.
     case pendingChangeNotSent([Photo.ID])
