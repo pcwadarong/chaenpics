@@ -12,6 +12,8 @@ struct WidgetFeedBuilder: Sendable {
         let title: String
         let onThisDay: [Photo]
         let picks: [Photo]
+        /// 하위 폴더는 상위 폴더 이름을 붙인다. 위젯 편집에서 여러 여행의 "1일차"를 가린다.
+        var choiceTitle: String? = nil
     }
 
     let folders: [Folder]
@@ -31,6 +33,7 @@ struct WidgetFeedBuilder: Sendable {
         let live = photos.filter { $0.deletedAt == nil }
         let tree = FolderTree(folders: folders, photos: live)
         let photoIdsByTag = Dictionary(grouping: photoTags, by: \.tagId).mapValues { Set($0.map(\.photoId)) }
+        let byId = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
         let sources: [(WidgetSource, String, [Photo])] =
             [(.favorites, "즐겨찾기", live.filter(\.favorite))]
                 + folders.sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
@@ -40,8 +43,23 @@ struct WidgetFeedBuilder: Sendable {
                     return (.tag(id: tag.id), tag.name, live.filter { ids.contains($0.id) })
                 }
         return sources.map { source, title, candidates in
-            draft(source: source, title: title, candidates: oneCellEach(candidates), today: today)
+            var draft = draft(source: source, title: title, candidates: oneCellEach(candidates), today: today)
+            if case .folder(let id) = source, let folder = byId[id] { draft.choiceTitle = path(of: folder, in: byId) }
+            return draft
         }
+    }
+
+    /// "2026.10 제주 / 1일차". 부모를 따라 올라가고, 고리가 있어도 멈춘다.
+    private func path(of folder: Folder, in byId: [Folder.ID: Folder]) -> String {
+        var names = [folder.name]
+        var seen: Set<Folder.ID> = [folder.id]
+        var parentId = folder.parentId
+        while let id = parentId, !seen.contains(id), let parent = byId[id] {
+            names.insert(parent.name, at: 0)
+            seen.insert(id)
+            parentId = parent.parentId
+        }
+        return names.joined(separator: " / ")
     }
 
     private func draft(source: WidgetSource, title: String, candidates: [Photo], today: String) -> Draft {

@@ -51,6 +51,16 @@ struct WidgetFeedBuilderTests {
 
     init() throws { library = try .load() }
 
+    @Test("위젯 편집에 쓸 폴더 이름에는 상위 폴더 이름이 붙어야 한다")
+    func folderChoiceTitles() throws {
+        let drafts = library.builder().drafts(today: today)
+        #expect(try drafts.draft(.folder(id: "folder-jeju-day1")).choiceTitle == "여행 / 2026.10 제주 / 1일차")
+        #expect(try drafts.draft(.folder(id: "folder-travel")).choiceTitle == "여행")
+        // 위젯 화면에 쓰는 이름은 그대로다.
+        #expect(try drafts.draft(.folder(id: "folder-jeju-day1")).title == "1일차")
+        #expect(try drafts.draft(.favorites).choiceTitle == nil)
+    }
+
     @Test("즐겨찾기, 모든 폴더, 모든 태그의 목록이 즐겨찾기부터 나와야 한다")
     func listsEverySource() {
         let drafts = library.builder().drafts(today: today)

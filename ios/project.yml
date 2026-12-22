@@ -91,11 +91,20 @@ targets:
   ChaenpicsWidget:
     type: app-extension
     platform: iOS
-    sources: [ChaenpicsWidget, Shared]
+    # 디자인 토큰과 공용 뷰는 프레임워크로 빼지 않고 파일을 같이 컴파일한다. 아래 이유는 #20 위젯 화면 PR에 있다.
+    # 여기 적은 파일이 앱 타깃에만 있는 코드를 부르면 위젯 빌드가 깨져서 바로 드러난다.
+    sources:
+      - ChaenpicsWidget
+      - Shared
+      - Chaenpics/Theme/Theme.swift
+      - Chaenpics/Components/MetaBadge.swift
+      - Chaenpics/Resources/Fonts/Orbit-Regular.ttf
     info:
       path: ChaenpicsWidget/Info.plist
       properties:
         CFBundleDisplayName: Chaenpics
+        # 날짜와 필름 정보의 글꼴. 빼면 에러 없이 시스템 글꼴로 나온다.
+        UIAppFonts: [Orbit-Regular.ttf]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
