@@ -26,9 +26,11 @@ export const uploads = new Hono<AppEnv>()
   .post("/", async (c) => {
     const { sha256, file_name, live_video_sha256, raw_sha256, raw_file_name } = await parseBody(c.req.raw, uploadBody);
     const videoKey = live_video_sha256 === undefined ? undefined : liveVideoKey(live_video_sha256);
-    const rawKey = raw_sha256 === undefined ? undefined : await findRawKey(c.env.BUCKET, raw_sha256, raw_file_name!);
     const existing = await c.env.DB.prepare("SELECT * FROM photos WHERE sha256 = ?").bind(sha256).first<PhotoRow>();
     if (existing !== null) assertNotPurging(existing);
+    // 기록된 사진의 RAW는 기록된 키를 쓴다. R2에 RAW가 없으면 받은 이름의 확장자로 정한 키는 기록된 키와 다를 수 있다.
+    const recordedRawKey = raw_sha256 !== undefined && existing?.raw_key?.startsWith(`raw/${raw_sha256}.`) ? existing.raw_key : undefined;
+    const rawKey = raw_sha256 === undefined ? undefined : recordedRawKey ?? (await findRawKey(c.env.BUCKET, raw_sha256, raw_file_name!));
     await assertSharedFilesNotPurging(c.env.DB, { live_video: videoKey, raw: rawKey });
 
     const uploadFor = async (key: string, checksum?: string) =>
@@ -36,8 +38,7 @@ export const uploads = new Hono<AppEnv>()
     if (existing !== null) {
       const [missingVideo, missingRaw] = await Promise.all([
         videoKey !== undefined && existing.live_video_key === videoKey ? uploadFor(videoKey, live_video_sha256) : null,
-        // R2에 RAW가 없으면 `rawKey`는 받은 이름의 확장자로 정해져 기록된 키와 다를 수 있어서, 해시로 맞춰 본다.
-        raw_sha256 !== undefined && existing.raw_key?.startsWith(`raw/${raw_sha256}.`) ? uploadFor(existing.raw_key!, raw_sha256) : null,
+        recordedRawKey === undefined ? null : uploadFor(recordedRawKey, raw_sha256),
       ]);
       if (missingVideo === null && missingRaw === null) return c.json({ status: "exists", photo: toPhoto(existing) });
       return c.json({

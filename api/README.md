@@ -530,6 +530,7 @@ RAW와 JPEG(또는 HEIC)를 함께 찍은 사진은 라이브 포토처럼 사�
 | 409 `raw_mismatch`, `stored_bytes`, `stored_md5` | R2의 RAW가 폰의 RAW와 다르다. 이미 기록된 사진이어도 확인한다 |
 | 409 `raw_not_recorded`, `photo_ids` | 같은 사진이 RAW 없이 이미 기록돼 있다(웹에서 JPEG만 올렸을 때 등). 폰의 사진을 지우면 RAW를 잃는다 |
 | 409 `raw_purging` | 같은 RAW를 쓰는 다른 사진을 휴지통 비우기가 지우는 중이다. `POST /uploads`와 `POST /photos` 모두 이렇게 답한다. 그 사진이 없어진 뒤 `POST /uploads`부터 다시 한다 |
+| 409 `shared_file_purging` | `POST /photos`만. 기록하려던 때 같은 파일을 쓰는 사진을 비우는 중이었는데, 다시 볼 때는 그 비우기가 끝나 영상과 RAW 중 어느 쪽이었는지 알 수 없다(둘 다 보냈거나 둘 다 없을 때). 파일이 하나뿐이면 그 파일의 `*_purging`으로 답한다. 앱은 `POST /uploads`부터 다시 한다 |
 
 RAW가 없으면 RAW 칸 없이 기록하지 않고 거절한다. 조용히 JPEG만 기록하면 앱이 성공을 믿고 폰의 사진을 지워 RAW를 잃는다. `raw` 없이 보낸 사진이 이미 RAW와 함께 기록돼 있으면 원본만 확인하고 그 사진을 준다.
 

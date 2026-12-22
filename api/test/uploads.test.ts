@@ -580,6 +580,17 @@ describe("RAW와 함께 찍은 사진", () => {
     expect((await record()).status).toBe(200);
   });
 
+  it("기록된 사진의 RAW가 R2에 없고 같은 RAW를 쓰는 사진을 비우는 중일 때, 받은 이름의 확장자가 달라도 주소를 주지 않아야 한다", async () => {
+    await uploadRaw({ withRaw: false });
+    const { body: photo } = await record({ raw: undefined });
+    const { DB } = await server.env();
+    await DB.prepare("UPDATE photos SET raw_key = ?, raw_bytes = ? WHERE id = ?").bind(rawKey, raw.bytes, photo.id).run();
+    await DB.prepare("UPDATE photos SET raw_key = ?, purge_run_id = 'run' WHERE id = 'photo-02'").bind(rawKey).run();
+
+    // 받은 이름(.raw)으로 키를 정하면 비우는 중인 사진의 키(.dng)와 달라 막음을 지난다.
+    expect(await issueRaw({ raw_file_name: "IMG_0001.raw" })).toEqual({ status: 409, body: { error: "raw_purging" } });
+  });
+
   it("같은 RAW를 쓰는 사진을 휴지통 비우기가 맡았을 때, 기록하지도 다시 올릴 주소를 주지도 않아야 한다", async () => {
     await uploadRaw();
     const { DB } = await server.env();

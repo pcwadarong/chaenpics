@@ -213,8 +213,10 @@ export const photos = new Hono<AppEnv>()
     const raced = await findExisting();
     if (raced === null) {
       await assertSharedFilesNotPurging(c.env.DB, { live_video: keys.live_video, raw: keys.raw });
-      // 확인하는 사이에 그 비우기가 끝났다. 앱은 POST /uploads부터 다시 한다.
-      throw new ApiError(409, keys.live_video === undefined ? "raw_purging" : "live_video_purging");
+      // 확인하는 사이에 그 비우기가 끝났다. 파일이 하나면 그 파일이고, 둘이거나 없으면 어느 쪽인지 알 수 없다.
+      // 어느 쪽이든 앱은 POST /uploads부터 다시 한다.
+      const only = keys.live_video === undefined ? (keys.raw === undefined ? null : "raw") : keys.raw === undefined ? "live_video" : null;
+      throw new ApiError(409, only === null ? "shared_file_purging" : `${only}_purging`);
     }
     return c.json(toPhoto(raced));
   })
