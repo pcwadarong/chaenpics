@@ -81,6 +81,19 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertFalse(app.buttons["콩이"].exists)
         open("전체")
         XCTAssertTrue(app.buttons["사진, 2026.12.18 · 서울, 즐겨찾기"].appears(within: 5))
+
+        // 위치 없는 사진에는 같은 날 사진의 장소를 제안하고, 시트에서 장 수를 확인받은 뒤에만 넣는다.
+        open("사진, 2026.12.14")
+        let borrow = app.buttons["이 장소 쓰기"]
+        scrollTo(borrow, in: app.scrollViews["사진 정보"])
+        capture("place-suggestion")
+        borrow.tap()
+        XCTAssertTrue(app.buttons["1장 이 장소 넣기"].appears(within: 5))
+        capture("place-borrow")
+        app.buttons["1장 이 장소 넣기"].tap()
+        assertText("사진 1장에 같은 날 사진의 장소를 넣었어요")
+        XCTAssertTrue(app.buttons["이 장소 쓰기"].disappears(within: 5))
+        capture("place-borrowed")
     }
 
     /// 큰 사진이 늦게 읽힐 때 이어서 빠르게 넘겨도, 보이는 사진과 정보가 같고 누른 별은 그 사진에 저장되어야 한다

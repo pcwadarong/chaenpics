@@ -28,6 +28,7 @@ struct PhotoScreen: View {
     @State private var trashForm: BatchForm?
     @State private var trashChoice: BundleTrashChoice?
     @State private var liveVideoForm: BatchForm?
+    @State private var borrowedPlace: PlaceBorrowTarget?
     /// 지우려던 묶음의 사진마다 그 묶음의 사진 전부. 다시 읽은 목록에는 휴지통에 간 사진이 없어, 남은 사진을 여기서 찾는다.
     @State private var trashedBundles: [Photo.ID: [Photo.ID]] = [:]
 
@@ -125,6 +126,13 @@ struct PhotoScreen: View {
                                         // 여러 장 끄기는 아직 없다. 보고 있는 한 장만 보내고, 되돌리기는 탭 아래 알림이 맡는다.
                                         let target = BatchTarget(action: .liveVideo(isOn), photos: [info.photo])
                                         liveVideoForm = BatchForm(target: target, editor: editor)
+                                    },
+                                    placeSuggestions: library.placeSuggestions(for: photoId),
+                                    borrowPlace: {
+                                        // 묶음은 날짜처럼 함께 바꾼다. 한쪽만 위치가 생기면 지도에서 갈라진다.
+                                        let places = library.placeSuggestions(for: photoId)
+                                        guard !places.isEmpty else { return }
+                                        borrowedPlace = PlaceBorrowTarget(photos: bundle(of: info.photo), places: places)
                                     }
                                 )
                             } else {
@@ -175,6 +183,9 @@ struct PhotoScreen: View {
         .sheet(item: $liveVideoForm) { form in
             BatchSheet(form: form) {}
                 .onDisappear { if form.isUncertain { reload() } }
+        }
+        .sheet(item: $borrowedPlace) { target in
+            PlaceBorrowSheet(target: target, editor: editor, reload: reload)
         }
         .sheet(item: $trashChoice) { choice in
             BundleTrashSheet(choice: choice, editor: editor, trashed: { leaveIfEmptied(by: $0) }, reload: reload)
