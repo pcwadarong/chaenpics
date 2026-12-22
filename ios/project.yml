@@ -21,7 +21,15 @@ targets:
   Chaenpics:
     type: application
     platform: iOS
-    sources: Chaenpics
+    # Shared는 위젯과 같이 쓰는 목록 모양과 공유 폴더 위치다.
+    sources: [Chaenpics, Shared]
+    dependencies:
+      - target: ChaenpicsWidget
+    # 시뮬레이터는 팀 없이 서명해도 App Group 폴더를 준다. 실기기는 개발자 계정에서 이 그룹을 등록해야 한다.
+    entitlements:
+      path: Chaenpics/Chaenpics.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.pcwadarong.chaenpics]
     # Info.plist는 여기 값으로 매번 새로 만들어진다. 파일을 직접 고치면 사라진다.
     info:
       path: Chaenpics/Info.plist
@@ -79,6 +87,25 @@ targets:
           - $(TARGET_BUILD_DIR)/$(CHAENPICS_CODE_BINARY)
         outputFiles: [$(DERIVED_FILE_DIR)/check-local-only.stamp]
         showEnvVars: false
+
+  ChaenpicsWidget:
+    type: app-extension
+    platform: iOS
+    sources: [ChaenpicsWidget, Shared]
+    info:
+      path: ChaenpicsWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Chaenpics
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: ChaenpicsWidget/ChaenpicsWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.pcwadarong.chaenpics]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pcwadarong.chaenpics.widget
+        TARGETED_DEVICE_FAMILY: "1"
 
   ChaenpicsTests:
     type: bundle.unit-test

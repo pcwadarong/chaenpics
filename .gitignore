@@ -8,6 +8,8 @@
 # XcodeGen이 ios/project.yml로 만드는 파일
 *.xcodeproj/
 ios/Chaenpics/Info.plist
+ios/ChaenpicsWidget/Info.plist
+ios/*/*.entitlements
 
 # 빌드 결과물
 build/
