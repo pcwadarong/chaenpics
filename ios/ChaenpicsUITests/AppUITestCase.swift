@@ -43,6 +43,14 @@ class AppUITestCase: XCTestCase {
         return page
     }
 
+    /// 위젯을 누른 것처럼 주소로 앱을 연다. 테스트에서 열면 iOS가 "열겠습니까?"를 묻는데, 위젯을 누를 때는 묻지 않는다.
+    func openWidgetLink(_ string: String) {
+        XCUIDevice.shared.system.open(URL(string: string)!)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let openButton = springboard.buttons.matching(NSPredicate(format: "label IN {'열기', 'Open'}")).firstMatch
+        if openButton.appears(within: 3) { openButton.tap() }
+    }
+
     func swipeFromLeftEdge() {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))

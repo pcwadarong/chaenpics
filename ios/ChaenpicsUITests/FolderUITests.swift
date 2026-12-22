@@ -109,10 +109,35 @@ final class FolderUITests: AppUITestCase {
         memo.typeText("쉬는 날")
         assertText("2026.10.05 월")
         capture("day-memo-sheet")
+        // 쓰던 글이 있는 시트는 위젯을 눌러도 닫지 않고 마치고 다시 누르라고만 알린다.
+        openWidgetLink("chaenpics://photo/photo-01")
+        // 알림은 시트와 키보드에 가리지 않고 눌러 닫을 수 있어야 한다.
+        let busy = app.staticTexts["쓰던 것을 마치고 다시 눌러 주세요"]
+        XCTAssertTrue(waitUntil(timeout: 5) { busy.exists && busy.isHittable })
+        capture("widget-link-busy")
+        // 메모 칸은 빈 칸일 때만 "메모"로 찾혀서 쓴 글로 찾는다.
+        XCTAssertTrue(app.textFields.matching(NSPredicate(format: "value == '쉬는 날'")).firstMatch.exists)
         open("저장")
         XCTAssertTrue(app.buttons["2026.10.05 월, 사진 없음, 메모 있음"].appears(within: 5))
         XCTAssertTrue(app.buttons["쉬는 날"].appears(within: 5))
         capture("day-memo")
+
+        // 위젯을 누르면 다른 탭에 떠 있는 시트를 닫고 폴더 탭에서 그 사진을 연다. 돌아가면 폴더 홈이다.
+        open("인물")
+        open("반려동물 추가")
+        let petName = app.textFields.firstMatch
+        XCTAssertTrue(petName.appears(within: 5))
+        openWidgetLink("chaenpics://photo/photo-01")
+        page("1장 중 1번째")
+        XCTAssertFalse(petName.exists)
+        XCTAssertTrue(app.buttons["폴더"].isSelected)
+        capture("widget-link")
+        back(to: "폴더")
+        XCTAssertTrue(app.buttons["받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 5))
+        // UIKit으로 닫은 시트도 SwiftUI가 닫힌 것으로 알아 다시 열 수 있어야 한다.
+        open("인물")
+        open("반려동물 추가")
+        XCTAssertTrue(petName.appears(within: 5))
     }
 
     /// 새 폴더와 하위 폴더를 만들었을 때, 바로 보이고 들어갈 수 있으며 고른 순서대로 놓여야 한다

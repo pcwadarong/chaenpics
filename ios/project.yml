@@ -48,6 +48,10 @@ targets:
         # iOS가 가끔 앱을 깨워 새 사진으로 폰 알림을 확인한다(PhotoCheckTask). id가 코드와 다르면 등록하는 순간 앱이 꺼진다.
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [com.pcwadarong.chaenpics.photo-check]
+        # 위젯을 누르면 `chaenpics://photo/<id>`로 앱을 연다(PhotoDeepLink). 빼면 위젯을 눌러도 앱이 첫 화면으로만 열린다.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.pcwadarong.chaenpics
+            CFBundleURLSchemes: [chaenpics]
         # 아래 빌드 설정을 앱이 읽는다(AppBackend).
         ChaenpicsRepository: $(CHAENPICS_REPOSITORY)
         ChaenpicsAPIBaseURL: $(CHAENPICS_API_BASE_URL)

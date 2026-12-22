@@ -18,6 +18,8 @@ enum FolderRoute: Hashable {
 struct FolderHomeScreen: View {
     let repository: any PhotoRepository
     let editor: PhotoEditor
+    /// 위젯에서 누른 사진. 없으면 위젯으로 열 수 없다(단위 테스트가 이 화면만 띄울 때).
+    var photoLinks: PhotoLinkOpener?
 
     @State private var path: [FolderRoute] = []
     /// 서버를 쓰는 빌드에만 있다. 가져오기 화면과 새 사진 알림이 같이 쓴다.
@@ -25,9 +27,10 @@ struct FolderHomeScreen: View {
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
     @Environment(\.scenePhase) private var scenePhase
 
-    init(repository: any PhotoRepository, editor: PhotoEditor) {
+    init(repository: any PhotoRepository, editor: PhotoEditor, photoLinks: PhotoLinkOpener? = nil) {
         self.repository = repository
         self.editor = editor
+        self.photoLinks = photoLinks
         _importModel = State(initialValue: ImportModel.live(repository: repository))
     }
 
@@ -50,6 +53,12 @@ struct FolderHomeScreen: View {
             path.removeLast(max(path.count - depth, 0))
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
+        // 보던 폴더 위에 쌓지 않고 폴더 홈 바로 위에 연다. 돌아가면 늘 폴더 홈이라 어디로 가는지 헷갈리지 않는다.
+        // 앱이 꺼져 있다가 열릴 때는 이 화면이 뜨기 전에 주소가 올 수 있어 처음에도 본다.
+        .onChange(of: photoLinks?.opening, initial: true) { _, opening in
+            guard let opening else { return }
+            path = [.photo(opening.photoId, in: [opening.photoId], from: AppTab.folders.label)]
+        }
         // 앱을 켜면 처음 보이는 탭이라 여기서 시작한다. 한 번 시작하면 탭을 옮겨도 계속 돈다.
         .fillsPlaceNames(in: repository)
         // 앱을 열 때마다 사진 앱의 새 사진을 센다. 가져오기는 사용자가 누를 때만 한다.
