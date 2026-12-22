@@ -107,3 +107,13 @@ extension NotUploadable {
         }
     }
 }
+
+extension [UploadItem] {
+    /// "올릴 수 없는 사진" 칸의 설명. RAW 묶음은 한 장이 서버에 있으면 새 사진 세기가 사진 앱 id로 빼서,
+    /// 치우면 남은 한 장을 올릴 길이 없다. 다시 세게 해도 서버의 번호가 그대로라 같은 이유로 멈춘다.
+    var stoppedExplanation: String {
+        let base = "사진 앱의 사진은 그대로예요. 치우면 새 사진으로 다시 세요"
+        guard contains(where: { $0.bundleId != nil }) else { return base }
+        return base + ". RAW와 함께 찍은 사진은 한 장이 서버에 있으면 다시 세지 않아, 치우면 남은 한 장은 올리지 않아요"
+    }
+}

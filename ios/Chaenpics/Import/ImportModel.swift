@@ -342,7 +342,7 @@ final class ImportModel {
         resume(await server()?.known ?? KnownOriginals())
     }
 
-    /// 사진 앱의 사진은 그대로다. 큐에서 빠지니 새 사진으로 다시 센다.
+    /// 사진 앱의 사진은 그대로다. 큐에서 빠지니 새 사진으로 다시 센다. 묶음의 한 장이 서버에 있으면 다시 세지 않는다.
     func remove(_ id: UploadItem.ID) async {
         do {
             if try await queue.remove(id) { say("목록에서 치웠어요. 사진 앱의 사진은 그대로예요") }

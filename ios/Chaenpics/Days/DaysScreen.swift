@@ -296,8 +296,10 @@ private struct DayPanel: View {
     }
 
     private var photoRow: some View {
-        let hidesSome = !showsAll && day.photos.count > Self.columnCount
-        let shown = hidesSome ? Array(day.photos.prefix(Self.columnCount - 1)) : day.photos
+        // RAW와 JPEG 묶음은 표지 한 장만 놓는다.
+        let covers = PhotoGridCell.cells(day.photos).map(\.photo)
+        let hidesSome = !showsAll && covers.count > Self.columnCount
+        let shown = hidesSome ? Array(covers.prefix(Self.columnCount - 1)) : covers
 
         return LazyVGrid(columns: Self.columns, spacing: Theme.Spacing.photoGrid) {
             ForEach(shown) { photo in
@@ -312,7 +314,7 @@ private struct DayPanel: View {
                 .accessibilityLabel(photo.spokenSummary)
             }
             if hidesSome {
-                let hiddenCount = day.photos.count - shown.count
+                let hiddenCount = covers.count - shown.count
 
                 Button {
                     showsAll = true

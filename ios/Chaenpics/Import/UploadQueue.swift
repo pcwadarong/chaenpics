@@ -180,7 +180,7 @@ actor UploadQueue {
         return count
     }
 
-    /// 그만 시도한 사진(`keepsMismatching`, `recordedWithoutLiveVideo`)을 처음부터 다시 올릴 차례로 돌린다.
+    /// 그만 시도한 사진(`keepsMismatching`, `recordedWithoutLiveVideo`, `recordedOutsideBundle`)을 처음부터 다시 올릴 차례로 돌린다.
     /// 서버에서 겹치던 사진을 지웠다면 이번에는 올라갈 수 있다. 다른 이유는 다시 해도 같아서 돌리지 않는다.
     @discardableResult
     func retryStopped(_ id: UploadItem.ID) throws -> Bool {
@@ -193,6 +193,7 @@ actor UploadQueue {
     }
 
     /// 올릴 수 없는 사진을 큐에서 치운다. 사진 앱의 사진은 그대로고, 큐에 없으니 다음에 새 사진으로 다시 센다.
+    /// 다만 묶음의 한 장이 이미 서버에 있으면 새 사진 세기가 사진 앱 id로 빼서 다시 세지 않는다(`[UploadItem].stoppedExplanation`).
     /// 올리는 중이거나 기록된 사진은 치우지 않는다. 기록은 사진 앱에서 지워도 되는지의 근거다(15-I6).
     @discardableResult
     func remove(_ id: UploadItem.ID) throws -> Bool {
@@ -432,7 +433,9 @@ actor UploadQueue {
             }
             guard recorded.sha256 == photo.sha256 else { throw APIError.invalidResponse(status: 200) }
             if let bundleId = photo.bundleId, recorded.bundleId != bundleId { throw OutsideBundle() }
-            return (recorded, wasDuplicate)
+            // 묶음은 서버의 번호가 이 큐가 만든 번호와 같을 때만 여기 온다. 그러니 이미 있던 것은 다시 시도하기 전에
+            // 이 사진이 올린 반쪽이고, 따로 있던 중복이 아니다.
+            return (recorded, wasDuplicate && photo.bundleId == nil)
         }
         // 마지막 차례는 `continue`하지 않고 던져서 여기 오지 않는다.
         throw APIError.invalidResponse(status: 0)

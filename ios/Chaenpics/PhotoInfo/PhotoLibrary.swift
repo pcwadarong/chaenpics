@@ -23,6 +23,10 @@ struct PhotoLibrary: Sendable, PhotoEditable {
     private var linksByPhoto: [Photo.ID: [PhotoLink]]
     /// 날짜를 바꿀 때마다 다시 묶지 않게, 롤에 든 사진의 id만 들고 있는다.
     private var rollsByPhoto: [Photo.ID: (rollNo: String, photoIds: [Photo.ID])]
+    /// 묶음 번호. 휴지통으로 간 사진도 지우지 않는다. 보던 표지가 휴지통에 가도 남은 RAW를 그 자리에 보여야 한다.
+    private var bundleIdByPhoto: [Photo.ID: String]
+    /// 묶음 번호마다 든 사진. 넘겨 볼 장을 그릴 때마다 묶음 수만큼 찾아서, 전체 사진을 훑지 않게 둔다.
+    private var photoIdsByBundle: [String: Set<Photo.ID>]
 
     init(
         photos: [Photo], folders: [Folder], tags: [Tag], photoTags: [PhotoTag], memos: [Memo], links: [PhotoLink]
@@ -35,6 +39,25 @@ struct PhotoLibrary: Sendable, PhotoEditable {
             .mapValues(\.newestFirst)
         linksByPhoto = Dictionary(grouping: links, by: \.photoId)
         rollsByPhoto = Self.rollsByPhoto(photos)
+        bundleIdByPhoto = photos.reduce(into: [:]) { $0[$1.id] = $1.bundleId }
+        photoIdsByBundle = bundleIdByPhoto.reduce(into: [:]) { $0[$1.value, default: []].insert($1.key) }
+    }
+
+    /// 같은 묶음에서 지금 휴지통 밖에 있는 사진. 표지(RAW가 아닌 사진)가 먼저다. 묶음이 아니면 그 사진 한 장이다.
+    func bundleMembers(of photoId: Photo.ID) -> [Photo] {
+        guard let bundleId = bundleIdByPhoto[photoId] else { return photosById[photoId].map { [$0] } ?? [] }
+        let members = (photoIdsByBundle[bundleId] ?? []).compactMap { photosById[$0] }.sorted { $0.id < $1.id }
+        return members.bundleGroups.first ?? []
+    }
+
+    /// 넘겨 볼 장. 묶음은 표지 한 장으로 줄인다. 묶음 안의 사진이 여럿 들어와도 순서는 처음 나온 자리다.
+    func pageIds(_ photoIds: [Photo.ID]) -> [Photo.ID] {
+        var seen: Set<String> = []
+        return photoIds.compactMap { id in
+            guard let bundleId = bundleIdByPhoto[id] else { return id }
+            guard seen.insert(bundleId).inserted else { return nil }
+            return bundleMembers(of: id).first?.id ?? id
+        }
     }
 
     private static func rollsByPhoto(_ photos: [Photo]) -> [Photo.ID: (rollNo: String, photoIds: [Photo.ID])] {
@@ -70,7 +93,11 @@ struct PhotoLibrary: Sendable, PhotoEditable {
                 for photoId in photoIds { photosById[photoId] = nil }
                 rollsByPhoto = Self.rollsByPhoto(Array(photosById.values))
             case .restored(let photos):
-                for photo in photos { photosById[photo.id] = photo }
+                for photo in photos {
+                    photosById[photo.id] = photo
+                    bundleIdByPhoto[photo.id] = photo.bundleId
+                    if let bundleId = photo.bundleId { photoIdsByBundle[bundleId, default: []].insert(photo.id) }
+                }
                 rollsByPhoto = Self.rollsByPhoto(Array(photosById.values))
             case .tags(let photoId, let choices): tagIdsByPhoto[photoId, default: []].apply(choices)
             case .newTag(let tag): tagsById[tag.id] = tag

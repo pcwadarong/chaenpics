@@ -11,12 +11,39 @@ struct PhotoGridCell: Identifiable, Hashable {
 
     let photo: Photo
     var stack: Stack?
+    /// 같은 묶음 번호의 다른 사진(RAW). 표지(`photo`)와 한 칸으로 보이고, 칸을 고르면 함께 대상이 된다.
+    var bundled: [Photo] = []
 
     var id: Photo.ID { photo.id }
 
     /// 이 칸을 고르면 대상이 되는 사진.
     var photos: [Photo] {
-        if case .collapsed(_, let photos) = stack { photos } else { [photo] }
+        if case .collapsed(_, let photos) = stack { photos } else { [photo] + bundled }
+    }
+
+    /// RAW를 함께 보관한 칸. 묶음이거나 혼자 남은 RAW다.
+    var hasRaw: Bool { ([photo] + bundled).contains(where: \.isRaw) }
+
+    /// 칸 오른쪽 아래의 표시. 동영상 길이나 LIVE에 RAW를 잇는다.
+    var badgeText: String? {
+        let parts = [photo.badgeText, hasRaw ? "RAW" : nil].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// 사진마다 한 칸. 같은 묶음 번호의 사진은 한 칸으로 묶는다.
+    static func cells(_ photos: [Photo]) -> [PhotoGridCell] { bundling(photos.map { PhotoGridCell(photo: $0) }) }
+
+    /// 비슷한 사진 묶음에 들지 않은 칸 중 같은 묶음 번호의 칸을 처음 나온 자리에 하나로 합친다. 표지는 RAW가 아닌 사진이다.
+    static func bundling(_ cells: [PhotoGridCell]) -> [PhotoGridCell] {
+        let groups = cells.filter { $0.stack == nil && $0.bundled.isEmpty }.map(\.photo).bundleGroups.filter { $0.count > 1 }
+        guard !groups.isEmpty else { return cells }
+        let groupByPhoto = Dictionary(uniqueKeysWithValues: groups.enumerated().flatMap { index, group in group.map { ($0.id, index) } })
+        var placed: Set<Int> = []
+        return cells.compactMap { cell in
+            guard cell.stack == nil, cell.bundled.isEmpty, let index = groupByPhoto[cell.photo.id] else { return cell }
+            guard placed.insert(index).inserted else { return nil }
+            return PhotoGridCell(photo: groups[index][0], bundled: Array(groups[index].dropFirst()))
+        }
     }
 }
 
@@ -229,7 +256,7 @@ extension PhotoGrid {
     /// 머리글 없이 사진만 늘어놓는다.
     init(photos: [Photo], repository: any PhotoRepository, editCount: Int, open: @escaping (Photo) -> Void) {
         self.init(
-            sections: [PhotoGridSection(id: "photos", cells: photos.map { PhotoGridCell(photo: $0) })],
+            sections: [PhotoGridSection(id: "photos", cells: PhotoGridCell.cells(photos))],
             repository: repository,
             editCount: editCount,
             actions: Actions(open: open, toggleStack: { _ in })
@@ -332,7 +359,7 @@ private struct PhotoCellView: View {
             // 접는 버튼이 오른쪽 아래를 쓴다. 동영상 길이는 VoiceOver와 사진 정보에 남는다.
             case .expanded: EmptyView()
             case nil:
-                if let text = cell.photo.badgeText { MetaBadge(text: text) }
+                if let text = cell.badgeText { MetaBadge(text: text) }
             }
         }
     }
@@ -388,6 +415,7 @@ private extension PhotoGridCell {
     var spokenSummary: String {
         var parts = [photo.spokenSummary]
         if case .collapsed(_, let photos) = stack { parts.insert("묶음 \(photos.count.photoCountText)", at: 0) }
+        if !bundled.isEmpty { parts.insert("RAW와 JPEG", at: 0) } else if photo.isRaw { parts.insert("RAW", at: 0) }
         if let duration = photo.duration { parts.append(duration.spokenText) }
         if photo.favorite { parts.append("즐겨찾기") }
         return parts.joined(separator: ", ")

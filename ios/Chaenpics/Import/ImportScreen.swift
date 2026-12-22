@@ -269,7 +269,7 @@ private struct ImportContent: View {
         let items = model.stoppedItems
 
         sectionTitle("올릴 수 없는 사진 \(items.count.photoCountText)")
-        explanation("사진 앱의 사진은 그대로예요. 치우면 새 사진으로 다시 세요")
+        explanation(items.stoppedExplanation)
         itemList(items) { item in
             if case let .notUploadable(reason) = item.state { reason.text } else { "" }
         } actions: { item in

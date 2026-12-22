@@ -217,7 +217,8 @@ extension FolderDetail {
             PhotoGridSection(
                 id: day,
                 header: .init(day: DayText.withWeekday(day), places: (itemsByDay[day] ?? []).reversed().map(\.photo).placeText),
-                cells: cells
+                // RAW와 JPEG는 찍은 시각이 같아 같은 날에 든다.
+                cells: PhotoGridCell.bundling(cells)
             )
         }
         return Grid(photoCount: matching.count, sections: sections)

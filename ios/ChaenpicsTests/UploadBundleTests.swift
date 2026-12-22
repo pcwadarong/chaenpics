@@ -125,7 +125,7 @@ struct UploadBundleTests {
 
     // MARK: 중간에 멈춘 뒤
 
-    @Test("JPEG만 기록되고 RAW에서 멈추면 실패로 남고, 다시 시도하면 같은 번호로 RAW가 붙어야 한다")
+    @Test("JPEG만 기록되고 RAW에서 멈추면 실패로 남고, 다시 시도하면 같은 번호로 RAW가 붙고 건너뛴 중복으로 세지 않아야 한다")
     func resumesRawWithSameBundle() async throws {
         let library = MockPhotoLibrary([pair()]), server = FakeUploadServer()
         let queue = try await queue(library, server)
@@ -142,6 +142,8 @@ struct UploadBundleTests {
 
         #expect(recorded(await state(queue))?.raw?.sha256 == raw.sha256)
         #expect(await server.photos[raw.sha256]?.body.bundleId == bundleId)
+        // 다시 시도할 때 JPEG는 서버에 있어 exists지만, 이 사진이 올린 반쪽이라 중복이 아니다.
+        #expect(recorded(await state(queue))?.wasDuplicate == false)
     }
 
     @Test("JPEG만 기록된 뒤 사진 앱에서 다시 꺼내도 이미 가져온 사진으로 건너뛰지 않고 같은 번호로 RAW를 올려야 한다")
@@ -181,6 +183,15 @@ struct UploadBundleTests {
         ]
         let migrated = UploadQueue.migrated(fromVersion2: items).map(\.state)
         #expect(migrated == [.waiting, .failed(.unreachable, prepared: nil), .prepared(prepared([])), done])
+    }
+
+    @Test("올릴 수 없는 사진에 묶음이 있으면, 치운 뒤 남은 한 장을 올리지 않는다고 알려야 한다")
+    func stoppedBundleExplanation() {
+        let single = UploadItem(asset: asset("single"), state: .notUploadable(.keepsMismatching))
+        let bundled = UploadItem(asset: asset("pair"), state: .notUploadable(.recordedOutsideBundle), bundleId: "b")
+
+        #expect([single].stoppedExplanation == "사진 앱의 사진은 그대로예요. 치우면 새 사진으로 다시 세요")
+        #expect([single, bundled].stoppedExplanation.hasSuffix("치우면 남은 한 장은 올리지 않아요"))
     }
 
     // MARK: 사진 앱에서 지우기

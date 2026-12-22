@@ -50,7 +50,7 @@ struct PhotoDays: Sendable, PhotoEditable {
                 return PhotoGridSection(
                     id: month.title,
                     header: .init(day: "\(month.title) · \(photos.count.photoCountText)", places: ""),
-                    cells: photos.map { PhotoGridCell(photo: $0) }
+                    cells: PhotoGridCell.cells(photos)
                 )
             }
         case .month, .week:
@@ -103,7 +103,7 @@ extension PhotoDays.Day {
         PhotoGridSection(
             id: date.gmtDay,
             header: .init(day: DayText.withWeekday(date.gmtDay), places: placeText),
-            cells: photos.map { PhotoGridCell(photo: $0) }
+            cells: PhotoGridCell.cells(photos)
         )
     }
 
