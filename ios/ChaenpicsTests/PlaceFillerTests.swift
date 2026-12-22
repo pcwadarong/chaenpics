@@ -258,7 +258,12 @@ struct PlaceFillerTests {
         #expect(defaults.object(forKey: "placeLookupMisses") == nil)
         let stored = try #require(defaults.dictionary(forKey: "placeLookupMisses.v2") as? [String: String])
         #expect(stored == ["photo-02": mine.digest(of: spot)])
-        #expect(!(stored["photo-02"] ?? "").contains("37"))
+        // 값은 기기마다 무작위인 16진 문자열이라 "37" 같은 짧은 숫자는 우연히 들어간다.
+        // 좌표가 그대로 남았는지는 점이 있는 좌표 글자("37.566")와 16진 문자열 여부로 본다.
+        let value = try #require(stored["photo-02"])
+        #expect(!value.contains(spot.key))
+        #expect(!value.contains("37.566") && !value.contains("126.978"))
+        #expect(value.count == 32 && value.allSatisfy(\.isHexDigit))
         #expect(mine.contains("photo-02", at: Coordinate(lat: 37.5663, lng: 126.9779)))
     }
 }
