@@ -233,6 +233,47 @@ describe("백업 알림", () => {
   });
 });
 
+/**
+ * D1이 세는 쿼리 수를 센다. 준비한 문장을 실행할 때(first, all, run, raw)와 batch 한 번을 각각 하나로 센다.
+ * batch에는 감싸기 전의 진짜 문장을 넘긴다.
+ */
+function countingDb(real: D1Database) {
+  let queries = 0;
+  const unwrapped = new WeakMap<object, D1PreparedStatement>();
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement => {
+    const proxy = new Proxy({} as D1PreparedStatement, {
+      get(_, name) {
+        if (name === "bind") return (...values: unknown[]) => wrap(statement.bind(...values));
+        const value = (statement as any)[name];
+        if (["first", "all", "run", "raw"].includes(name as string)) {
+          return (...args: unknown[]) => { queries += 1; return value.apply(statement, args); };
+        }
+        return typeof value === "function" ? value.bind(statement) : value;
+      },
+    });
+    unwrapped.set(proxy, statement);
+    return proxy;
+  };
+  const db = {
+    prepare: (text: string) => wrap(real.prepare(text)),
+    batch: (statements: D1PreparedStatement[]) => { queries += 1; return real.batch(statements.map((st) => unwrapped.get(st) ?? st)); },
+  } as unknown as D1Database;
+  return { db, queries: () => queries };
+}
+
+describe("D1 쿼리 수", () => {
+  it("두 알림을 모두 보내는 날에도, 알림이 쓰는 쿼리는 4개여야 한다", async () => {
+    // 정기 실행의 휴지통 비우기가 최대 44개, eraseDayMemos가 1개라 알림은 5개까지 쓸 수 있다(README "알림").
+    await sql("INSERT INTO notification_sends (id, kind, sent_at, photo_count) VALUES ('old', 'blog_waiting', '2026-11-01T00:00:00Z', 1)");
+    const { db: counted, queries } = countingDb(await db());
+    const sender = fakeSender();
+
+    expect(await notify(counted, { now: OLDEST + 30 * DAY + SECOND, sender })).toMatchObject({ sent: ["blog_waiting", "backup_due"] });
+    expect(queries()).toBe(4);
+    expect((await sends()).map((row) => row.kind).sort()).toEqual(["backup_due", "blog_waiting", "blog_waiting"]);
+  });
+});
+
 describe("POST /backups", () => {
   it("부르면, 서버의 지금 시각을 끝난 시각으로 남기고 그 뒤로는 백업 알림이 나오지 않아야 한다", async () => {
     const before = Math.floor(Date.now() / SECOND) * SECOND;

@@ -77,27 +77,33 @@ export async function dueNotifications(db: D1Database, now: number): Promise<Not
   return due;
 }
 
-/** 이 종류를 마지막으로 보낸 지 7일이 안 됐는지. 정확히 7일이면 다시 보낸다. 예약 실행은 매번 같은 시각에 잡혀서, 7일 전에 보냈으면 오늘 보내야 한다. */
-async function sentWithinWeek(db: D1Database, kind: NotificationKind, now: number): Promise<boolean> {
-  const row = await db
-    .prepare("SELECT 1 AS found FROM notification_sends WHERE kind = ?1 AND sent_at > ?2 LIMIT 1")
-    .bind(kind, toUtcSeconds(now - RESEND_AFTER_MS))
-    .first();
-  return row !== null;
+/**
+ * 일주일 안에 보낸 종류. 정확히 7일이면 다시 보낸다. 예약 실행은 매번 같은 시각에 잡혀서, 7일 전에 보냈으면 오늘 보내야 한다.
+ * 종류마다 따로 읽지 않고 한 번에 읽는다. 정기 실행 한 번의 D1 쿼리 한도(무료 플랜 50개)에 휴지통 비우기가 이미 44개를 쓴다.
+ */
+async function sentWithinWeek(db: D1Database, now: number): Promise<Set<string>> {
+  const { results } = await db
+    .prepare("SELECT kind FROM notification_sends GROUP BY kind HAVING max(sent_at) > ?1")
+    .bind(toUtcSeconds(now - RESEND_AFTER_MS))
+    .all<{ kind: string }>();
+  return new Set(results.map((row) => row.kind));
 }
 
 /**
  * 알림 규칙을 보고 보낼 것을 보낸다. `now`는 예약 실행이 잡힌 시각이다(`ScheduledController.scheduledTime`).
  *
- * 보낸 뒤에 남긴다. 보내기가 실패하면 남기지 않아서 다음 실행에서 다시 보낸다. 남기기가 실패하면 다음 실행에서 한 번 더 갈 수 있다.
+ * 보낸 뒤에 남긴다. 보내기가 실패하면 남기지 않아서 다음 실행에서 다시 보낸다. 남기기는 보낸 것 모두를 batch 하나로 하므로, 실패하면 이번에 보낸 것이 모두 다음 실행에서 한 번 더 갈 수 있다.
  * 반대로 남기고 보내다 실패하면 알림 없이 일주일을 넘긴다. 놓치는 것보다 두 번 받는 쪽이 낫다.
  * 한 종류가 실패해도 다른 종류는 보낸다.
  * 보낼 곳이 없으면(`sender` 없음) 규칙만 보고 남기지 않는다. 보낸 적 없는 알림을 보냈다고 남기면 실제로 보내기 시작한 뒤 일주일을 쉰다.
  */
 export async function notify(db: D1Database, { now, sender }: { now: number; sender?: PushSender }): Promise<NotifyResult> {
   const result: NotifyResult = { sent: [], held: [], unsent: [], failed: [] };
-  for (const notification of await dueNotifications(db, now)) {
-    if (await sentWithinWeek(db, notification.kind, now)) {
+  const due = await dueNotifications(db, now);
+  const recent = due.length > 0 ? await sentWithinWeek(db, now) : new Set<string>();
+  const delivered: Notification[] = [];
+  for (const notification of due) {
+    if (recent.has(notification.kind)) {
       result.held.push(notification.kind);
       continue;
     }
@@ -113,11 +119,13 @@ export async function notify(db: D1Database, { now, sender }: { now: number; sen
       result.failed.push(notification.kind);
       continue;
     }
-    await db
-      .prepare("INSERT INTO notification_sends (id, kind, sent_at, photo_count) VALUES (?1, ?2, ?3, ?4)")
-      .bind(crypto.randomUUID(), notification.kind, toUtcSeconds(now), notification.photo_count)
-      .run();
-    result.sent.push(notification.kind);
+    delivered.push(notification);
+  }
+  // 보낸 것을 batch 하나로 남긴다. D1은 batch를 쿼리 하나로 센다.
+  if (delivered.length > 0) {
+    const insert = db.prepare("INSERT INTO notification_sends (id, kind, sent_at, photo_count) VALUES (?1, ?2, ?3, ?4)");
+    await db.batch(delivered.map((n) => insert.bind(crypto.randomUUID(), n.kind, toUtcSeconds(now), n.photo_count)));
+    result.sent.push(...delivered.map((n) => n.kind));
   }
   return result;
 }
