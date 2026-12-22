@@ -219,6 +219,26 @@ describe("끈 영상 지우기", () => {
     expect(await row("photo-01")).toMatchObject({ live_video_key: null, live_video_off_at: LONG_AGO });
   });
 
+  it("다시 켤 사진에 영상을 지운 사진이 섞였을 때, 쓰는 트랜잭션에서 막아 아무것도 켜지 않고 요청도 남기지 않아야 한다", async () => {
+    await makeLive(["photo-01"]);
+    await makeLive(["photo-02"], "live/other.mov");
+    await liveOff(["photo-01", "photo-02"]);
+    // 쓰기 직전에 휴지통 비우기가 photo-01의 영상을 지운 상태. 쓰기 밖의 확인은 이미 지난 뒤다.
+    await sql("UPDATE photos SET live_video_key = NULL WHERE id = 'photo-01'");
+    const change_id = crypto.randomUUID();
+    const body = { change_id, photo_ids: ["photo-01", "photo-02"], confirmed_count: 2 };
+
+    expect(await server.request("POST", "/photos/live-on", body)).toEqual({
+      status: 409,
+      body: { error: "live_video_erased", photo_ids: ["photo-01"] },
+    });
+    expect((await row("photo-02"))!.live_video_off_at).not.toBeNull();
+    const recorded = await (await server.env()).DB.prepare("SELECT count(*) AS n FROM photo_changes WHERE change_id = ?")
+      .bind(`request:${change_id}`)
+      .first<number>("n");
+    expect(recorded).toBe(0);
+  });
+
   it("다시 켠 뒤에는, 예전에 끈 지 30일이 넘었어도 영상을 지우지 않아야 한다", async () => {
     await makeLive(["photo-01"]);
     await liveOff(["photo-01"]);

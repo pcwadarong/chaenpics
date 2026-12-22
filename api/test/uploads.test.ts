@@ -377,6 +377,20 @@ describe("라이브 포토", () => {
     expect(await record()).toEqual({ status: 409, body: { error: "live_video_not_recorded", photo_ids: [photo.id] } });
   });
 
+  it("영상을 끈 라이브 포토를 다시 보냈을 때, 영상이 있는 동안은 기록된 사진을 주고 지운 뒤에는 live_video_erased로 알려야 한다", async () => {
+    await uploadLive();
+    const { body: photo } = await record();
+    await server.request("POST", "/photos/live-off", { photo_ids: [photo.id] });
+
+    const kept = await record();
+    expect([kept.status, kept.body.kind, kept.body.live_video_off_at]).toEqual([200, "photo", expect.any(String)]);
+
+    // 끈 지 30일이 지나 휴지통 비우기가 영상을 지운 상태.
+    const { DB } = await server.env();
+    await DB.prepare("UPDATE photos SET live_video_key = NULL WHERE id = ?").bind(photo.id).run();
+    expect(await record()).toEqual({ status: 409, body: { error: "live_video_erased", photo_ids: [photo.id] } });
+  });
+
   it("영상이 없는 사진으로 다시 보냈을 때, 이미 기록된 라이브 포토를 주어야 한다", async () => {
     await uploadLive();
     const { body } = await record();

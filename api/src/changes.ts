@@ -32,6 +32,15 @@ const ONLY_IF: Record<Action, string> = {
   live_on: "p.live_video_key IS NOT NULL AND p.live_video_off_at IS NOT NULL",
 };
 
+/**
+ * 쓰는 트랜잭션에서 모든 대상에 거는 조건. 하나라도 어기면 아무것도 쓰지 않고 요청도 남기지 않는다. `ids`는 사진 id의 JSON 배열이다.
+ * 다시 켜기: 영상을 이미 지운 사진이 섞이면 거절한다. 확인을 쓰기 밖에서 하면 그 사이에 영상이 지워졌을 때 바뀐 것 없는 200이 된다.
+ */
+const ALL_OF: Partial<Record<Action, (ids: string) => string>> = {
+  live_on: (ids) => `NOT EXISTS (SELECT 1 FROM json_each(${ids}) m JOIN photos q ON q.id = m.value
+    WHERE q.live_video_off_at IS NOT NULL AND q.live_video_key IS NULL)`,
+};
+
 /** `keys`(JSON 객체)에 있는 컬럼만 골라, 사진의 지금 값으로 JSON을 만든다. */
 const currentValues = (keys: string) => `(
   SELECT json_group_object(key, CASE key ${COLUMNS.map((c) => `WHEN '${c}' THEN p.${c}`).join(" ")} END)
@@ -176,6 +185,8 @@ type RunOptions = {
   linked?: Linked | undefined;
   /** 묶음에서 지울 때 남길 사진. `statements`의 첫 문장도 `keepsPhoto`를 조건으로 가져야 한다. */
   keep?: string | undefined;
+  /** 요청을 남기는 문장에 함께 거는 조건(`ALL_OF`). `statements`의 첫 문장도 같은 조건을 가져야 한다. */
+  guard?: ((ids: string) => string) | undefined;
 };
 
 /**
@@ -188,7 +199,7 @@ type RunOptions = {
 async function runChange(
   db: D1Database,
   ids: string[],
-  { confirmedCount, request, required, linked, keep }: RunOptions,
+  { confirmedCount, request, required, linked, keep, guard }: RunOptions,
   statements: (changeId: string, now: string) => D1PreparedStatement[],
 ) {
   if (ids.length > 1 && confirmedCount !== ids.length) {
@@ -217,7 +228,7 @@ async function runChange(
       ? []
       : [
           db
-            .prepare(recordRequest(required, linked?.guard ?? "TRUE"))
+            .prepare(recordRequest(required, `${linked?.guard ?? "TRUE"} AND ${guard?.("?3") ?? "TRUE"}`))
             .bind(changeId, request.fingerprint, JSON.stringify(ids), now, required?.id ?? null, keep ?? null),
         ]),
     ...statements(changeId, now),
@@ -252,13 +263,14 @@ export async function changePhotos(
 ) {
   const ids = targets.map(({ id }) => id);
   await findPhotos(db, ids, "id");
-  const change = await runChange(db, ids, { confirmedCount, request, keep }, (changeId, now) => [
+  const guard = ALL_OF[action];
+  const change = await runChange(db, ids, { confirmedCount, request, keep, guard }, (changeId, now) => [
     db
       .prepare(
         `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
          SELECT ?1, p.id, ?2, ${currentValues("t.value ->> 'after'")}, t.value ->> 'after', ?3
          FROM json_each(?4) t JOIN photos p ON p.id = t.value ->> 'id'
-         WHERE ${ONLY_IF[action]} AND ${allChangeable("?5")} AND ${keepsPhoto("?5", "?6")}`,
+         WHERE ${ONLY_IF[action]} AND ${allChangeable("?5")} AND ${keepsPhoto("?5", "?6")} AND ${guard?.("?5") ?? "TRUE"}`,
       )
       .bind(changeId, action, now, JSON.stringify(targets), JSON.stringify(ids), keep ?? null),
     db.prepare(touchFolders("after_json")).bind(changeId, now),

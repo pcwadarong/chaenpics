@@ -99,7 +99,7 @@ async function assertBundleMatches(db: D1Database, bundle: Bundle): Promise<void
 
 /**
  * 끈 뒤 30일이 지나 영상을 지운 사진이 있으면 거절한다. 건너뛰면 앱은 다시 켰다고 믿는데 영상이 없다.
- * 확인한 뒤 쓰기 전에 지워지면 그 사진은 쓰기에서 건너뛴다(`changes.ts`의 `ONLY_IF`). 응답의 사진은 보통 사진으로 나간다.
+ * 쓰기는 같은 트랜잭션에서 이 조건으로 막히고(`changes.ts`의 `ALL_OF`), 여기서는 무엇 때문에 막혔는지 알린다.
  */
 async function assertVideosKept(db: D1Database, ids: string[]): Promise<void> {
   const { results } = await db
@@ -169,6 +169,10 @@ export const photos = new Hono<AppEnv>()
         assertNotPurging(row);
         await assertStored(c.env.BUCKET, "original", row.r2_key, phone);
         if (live_video !== undefined) {
+          // 영상을 끈 지 30일이 지나 지운 사진이다. 다시 올려도 기록하지 않으므로 앱이 재시도하지 않게 따로 알린다.
+          if (row.live_video_key === null && row.live_video_off_at !== null) {
+            throw new ApiError(409, "live_video_erased", { photo_ids: [row.id] });
+          }
           // 영상 없이 기록된 사진이다. 성공으로 답하면 앱이 폰의 라이브 포토를 지워 영상을 잃는다.
           if (row.live_video_key === null) throw new ApiError(409, "live_video_not_recorded", { photo_ids: [row.id] });
           await assertStored(c.env.BUCKET, "live_video", row.live_video_key, live_video);
@@ -290,8 +294,10 @@ export const photos = new Hono<AppEnv>()
     const targets = body.photo_ids.map((id) => ({ id, after: { live_video_off_at: null } }));
     return c.json(
       await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: body.photo_ids }, async (request) => {
-        await assertVideosKept(c.env.DB, body.photo_ids);
-        return changePhotos(c.env.DB, "live_on", targets, body.confirmed_count, request);
+        const result = await changePhotos(c.env.DB, "live_on", targets, body.confirmed_count, request);
+        // 막혔으면 아무것도 바뀌지 않았다. 바뀐 것이 없을 때만 다시 읽는다.
+        if (result.changed_count === 0) await assertVideosKept(c.env.DB, body.photo_ids);
+        return result;
       }),
     );
   })
