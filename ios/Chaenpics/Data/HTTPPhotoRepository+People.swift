@@ -186,8 +186,8 @@ private struct PersonReply: Decodable, Sendable {
     /// 다시 보낸 요청인데 그사이 되돌려졌으면, 화면이 저장됐다고 알리면 안 된다. 되돌린 변경이라 다시 되돌릴 것도 없다.
     func change() throws -> PersonChange {
         guard undone != true else { throw PhotoRepositoryError.alreadyUndone }
-        // 다시 보낸 답인데 그 사람이 그사이 다른 사람에게 합쳐졌다. 저장은 됐지만 보여줄 사람이 없어, 다시 확인하라고 안내한다.
-        guard let tag else { throw PhotoRepositoryError.facesChanged }
+        // 다시 보낸 답인데 그 사람이 그사이 다른 사람에게 합쳐졌다. 저장은 됐지만 보여줄 사람이 없다.
+        guard let tag else { throw PhotoRepositoryError.savedButPersonMerged }
         return PersonChange(
             id: changeId, tag: tag, faceIds: Set(faceIds), photoIds: Set(photoIds), merged: merged, wasMergedHidden: mergedWasHidden
         )

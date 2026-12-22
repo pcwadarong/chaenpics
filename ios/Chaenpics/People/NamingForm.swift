@@ -76,6 +76,9 @@ final class NamingForm {
                  PhotoRepositoryError.alreadyUndone:
                 step = .outdated
                 return "그사이에 사진이나 이름이 달라져서 저장하지 않았어요. 닫고 다시 확인해 주세요"
+            case PhotoRepositoryError.savedButPersonMerged:
+                step = .outdated
+                return "저장했어요. 그사이에 그 사람이 다른 사람과 합쳐져서 여기서는 보여줄 수 없어요. 닫고 인물 탭에서 확인해 주세요"
             case is UnsavedTagsError:
                 return "아직 저장하지 못한 태그가 있어요. 태그를 먼저 저장해야 해서 이름은 바꾸지 않았어요. 다시 시도해 주세요"
             case is PersonCountChangedError:
