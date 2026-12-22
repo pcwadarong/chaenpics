@@ -155,6 +155,29 @@ actor UploadQueue {
         return count
     }
 
+    /// 그만 시도한 사진(`keepsMismatching`, `recordedWithoutLiveVideo`)을 처음부터 다시 올릴 차례로 돌린다.
+    /// 서버에서 겹치던 사진을 지웠다면 이번에는 올라갈 수 있다. 다른 이유는 다시 해도 같아서 돌리지 않는다.
+    @discardableResult
+    func retryStopped(_ id: UploadItem.ID) throws -> Bool {
+        guard var items = loaded else { throw QueueError.notOpened }
+        guard let index = items.firstIndex(where: { $0.id == id }), items[index].canRetryStopped else { return false }
+        items[index].state = .waiting
+        items[index].mismatches = 0
+        try save(items)
+        return true
+    }
+
+    /// 올릴 수 없는 사진을 큐에서 치운다. 사진 앱의 사진은 그대로고, 큐에 없으니 다음에 새 사진으로 다시 센다.
+    /// 올리는 중이거나 기록된 사진은 치우지 않는다. 기록은 사진 앱에서 지워도 되는지의 근거다(15-I6).
+    @discardableResult
+    func remove(_ id: UploadItem.ID) throws -> Bool {
+        guard var items = loaded else { throw QueueError.notOpened }
+        guard let index = items.firstIndex(where: { $0.id == id }), case .notUploadable = items[index].state else { return false }
+        items.remove(at: index)
+        try save(items)
+        return true
+    }
+
     // MARK: 올리기
 
     /// 남은 사진을 차례로 올린다. 한 장이 실패해도 다음 장으로 넘어간다.

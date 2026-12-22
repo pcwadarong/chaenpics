@@ -53,6 +53,14 @@ struct UploadItem: Identifiable, Hashable, Sendable, Codable {
         case .recorded, .skipped, .failed, .notUploadable: false
         }
     }
+
+    /// 큐가 그만 시도했지만 서버 쪽이 바뀌면 올라갈 수 있다. 사용자가 다시 시도할 수 있다.
+    var canRetryStopped: Bool {
+        switch state {
+        case .notUploadable(.keepsMismatching), .notUploadable(.recordedWithoutLiveVideo): true
+        default: false
+        }
+    }
 }
 
 /// 큐 폴더에 꺼내 둔 파일과 `POST /photos`에 보낼 값. 경로는 큐 폴더 기준이다.
@@ -153,7 +161,7 @@ enum NotUploadable: Hashable, Sendable, Codable {
     case keepsMismatching
 }
 
-/// 화면이 보여줄 수. 가져오기 화면(#15의 다음 조각)이 쓴다.
+/// 화면이 보여줄 수. 가져오기 화면이 쓴다.
 struct UploadSummary: Equatable, Sendable {
     var total = 0
     /// 아직 올리지 않았고 다음 `run`에서 올린다.
