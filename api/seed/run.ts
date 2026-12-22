@@ -2,8 +2,8 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { getPlatformProxy } from "wrangler";
 import type { SeedableBucket } from "../src/env.ts";
-import { seedImages } from "./images.ts";
-import { seedDatabase } from "./library.ts";
+import { makeMockImages } from "./images.ts";
+import { assertSeedable, seedDatabase } from "./library.ts";
 
 const API = join(import.meta.dirname, "..");
 
@@ -19,9 +19,13 @@ const { env, dispose } = await getPlatformProxy<{ DB: D1Database; BUCKET: Seedab
   persist: { path: persistTo === undefined ? join(API, ".wrangler/state/v3") : join(resolve(persistTo), "v3") },
 });
 try {
-  await seedDatabase(env.DB);
+  // 넣을 수 없으면 파일도 만들지 않는다. 파일을 먼저 넣고 DB를 넣으면 DB가 실패해도 쓰이지 않는 파일만 남는다.
+  await assertSeedable(env.DB);
+  const images = await makeMockImages(env.DB);
+  const uploaded = await images.upload(env.BUCKET);
+  await seedDatabase(env.DB, images.patches);
   console.log("목데이터를 로컬 DB에 넣었다.");
-  console.log(`단색 이미지와 동영상 ${await seedImages(env.BUCKET)}개를 로컬 R2에 넣었다.`);
+  console.log(`단색 이미지와 동영상 ${uploaded}개를 로컬 R2에 넣었다.`);
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
