@@ -52,6 +52,9 @@ final class PhoneNotifier {
         guard await center.access() == .allowed else { return [] }
         var sent: [AppNotification.Kind] = []
         for notification in sendable {
+            // iOS가 깨운 확인이 만료되면 앱은 곧 멈춘다. 다음에 깨어나 마저 넘기면, 앱이 앞에 있을 때라 뜨지 않는데도
+            // 보낸 것으로 남아 그 주 알림을 잃는다.
+            guard !Task.isCancelled else { break }
             do {
                 try await center.add(notification)
             } catch {

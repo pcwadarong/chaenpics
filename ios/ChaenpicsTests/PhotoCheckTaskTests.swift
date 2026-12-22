@@ -48,6 +48,24 @@ private actor SlowLibrary: PhotoLibrarySource {
     func deletionCautions(of ids: [LibraryAsset.ID]) async throws -> [LibraryAsset.ID: LibraryCaution] { [:] }
 }
 
+/// 허용 상태를 묻는 자리에서 `release()`까지 멈추는 알림 센터. 알림을 넘기기 직전에 만료가 오는 때를 흉내 낸다.
+private actor HeldNotificationCenter: NotificationCenterClient {
+    private(set) var added: [AppNotification] = []
+    private(set) var isHolding = false
+    private var held: CheckedContinuation<Void, Never>?
+
+    func access() async -> NotificationAccess {
+        isHolding = true
+        await withCheckedContinuation { held = $0 }
+        return .allowed
+    }
+
+    func release() { held?.resume() }
+    func requestAccess() async -> NotificationAccess { .allowed }
+    func add(_ notification: AppNotification) async throws { added.append(notification) }
+    func remove(_ kind: AppNotification.Kind) async {}
+}
+
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct PhotoCheckTaskTests {
@@ -130,6 +148,27 @@ struct PhotoCheckTaskTests {
         await running.value
         #expect(task.completions == [false])
         #expect(await center.added.isEmpty)
+    }
+
+    @Test("알림을 넘기기 직전에 시간이 다 되면 넘기지도, 보낸 것으로 남기지도 않아야 한다")
+    func expirationBeforeAddSendsNothing() async {
+        let center = HeldNotificationCenter()
+        let library = MockPhotoLibrary([screenshot("s1")])
+        let task = FakeRefreshTask()
+        let checker = PhotoCheckTask(
+            notifier: PhoneNotifier(center: center, defaults: defaults), makeModel: { model(library) }, schedule: { _ in },
+            clock: { day }
+        )
+        let running = checker.handle(task.handle)
+        while await !center.isHolding { await Task.yield() }
+
+        task.expire()
+        await center.release()
+        await running.value
+
+        #expect(task.completions == [false])
+        #expect(await center.added.isEmpty)
+        #expect(NotificationLimiter(defaults: defaults).lastSent(.weeklyScreenshots) == nil)
     }
 
     @Test("앱을 떠날 때의 확인과 iOS가 깨운 확인이 겹쳐도 같은 알림은 한 번만 보내야 한다")
