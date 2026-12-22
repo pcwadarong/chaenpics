@@ -507,6 +507,7 @@ struct HTTPWriteTests {
         (#"{"error":"photo_purging","photo_ids":["photo-02"]}"#, .photoPurging(["photo-02"])),
         (#"{"error":"confirmation_required","target_count":3}"#, .confirmationRequired(targetCount: 3)),
         (#"{"error":"photo_not_found","photo_ids":["photo-02"]}"#, .photoNotFound("photo-02")),
+        (#"{"error":"live_video_erased","photo_ids":["photo-02"]}"#, .liveVideoErased(["photo-02"])),
     ])
     func rejectionsBecomeRepositoryErrors(body: String, error: PhotoRepositoryError) async throws {
         let server = try WriteServer()

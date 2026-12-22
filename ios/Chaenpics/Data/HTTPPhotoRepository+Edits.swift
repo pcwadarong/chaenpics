@@ -5,7 +5,7 @@ import Foundation
 ///
 /// | 요청 | 답을 못 받으면 |
 /// | --- | --- |
-/// | 수정, 휴지통, 복구 | 디스크에 남긴 같은 `change_id`와 본문으로 그 자리에서 두 번 더 보낸다. 그래도 모르면 실패로 알리고, 사용자가 그 사진의 값을 다시 고르기 전에는 보내지 않는다 |
+/// | 수정, 휴지통, 복구, 라이브 끄기와 켜기 | 디스크에 남긴 같은 `change_id`와 본문으로 그 자리에서 두 번 더 보낸다. 그래도 모르면 실패로 알리고, 사용자가 그 사진의 값을 다시 고르기 전에는 보내지 않는다 |
 /// | 되돌리기, 폴더 만들기 | 그대로 다시 보낸다 |
 /// | 휴지통 비우기 | 다시 보내지 않는다. 받는 쪽이 휴지통을 먼저 읽는다 |
 extension HTTPPhotoRepository {
@@ -35,14 +35,23 @@ extension HTTPPhotoRepository {
     ) async throws -> TrashChange {
         // 서버도 400으로 거절하지만, 남길 사진을 버리는 요청은 디스크에 남기지도 않는다.
         if let keptPhotoId, photoIds.contains(keptPhotoId) { throw PhotoRepositoryError.invalidRequest }
-        return try await moveTrash("/photos/trash", photoIds, keeping: keptPhotoId, confirmedCount: confirmedCount, changeId: changeId)
+        return try await sendPhotoIds("/photos/trash", photoIds, keeping: keptPhotoId, confirmedCount: confirmedCount, changeId: changeId)
     }
 
     func restorePhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
-        try await moveTrash("/photos/restore", photoIds, keeping: nil, confirmedCount: confirmedCount, changeId: changeId)
+        try await sendPhotoIds("/photos/restore", photoIds, keeping: nil, confirmedCount: confirmedCount, changeId: changeId)
     }
 
-    private func moveTrash(
+    func setLiveVideo(
+        _ isOn: Bool, of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> TrashChange {
+        try await sendPhotoIds(
+            isOn ? "/photos/live-on" : "/photos/live-off", photoIds, keeping: nil, confirmedCount: confirmedCount, changeId: changeId
+        )
+    }
+
+    /// 사진 id만 보내는 변경(휴지통, 복구, 라이브 끄기와 켜기). 답의 모양도 같다.
+    private func sendPhotoIds(
         _ path: String, _ photoIds: Set<Photo.ID>, keeping keptPhotoId: Photo.ID?, confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TrashChange {
         let sorted = photoIds.sorted()

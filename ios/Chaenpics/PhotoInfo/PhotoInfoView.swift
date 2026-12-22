@@ -14,6 +14,8 @@ struct PhotoInfoView: View {
     let removedMemo: RemovedAttachment?
     let removedLink: RemovedAttachment?
     let undoRemoval: (RemovedAttachment) -> Void
+    /// 라이브를 끄거나(false) 다시 켠다(true). 장 수를 확인받는 시트를 연다.
+    let turnLiveVideo: (Bool) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openConnections) private var openConnections
@@ -41,6 +43,7 @@ struct PhotoInfoView: View {
             tags
             memos
             links
+            liveVideo
             filmAndFolder
             fileDetails
         }
@@ -208,6 +211,27 @@ struct PhotoInfoView: View {
         .disabled(!link.url.isWebAddress)
     }
 
+    /// 라이브 포토와 라이브를 끈 사진에만 둔다. 영상이 지워진 뒤에는 보통 사진이라 없다.
+    @ViewBuilder
+    private var liveVideo: some View {
+        if photo.hasLiveVideo || photo.canTurnLiveVideoOn {
+            let isOff = photo.canTurnLiveVideoOn
+            VStack(spacing: 0) {
+                Text(photo.liveVideoNote(at: .now))
+                    .font(Theme.Fonts.caption)
+                    .foregroundStyle(Theme.Colors.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Theme.Colors.ink.frame(height: Theme.Shape.outline)
+                Button { turnLiveVideo(isOff) } label: { dateButtonLabel(isOff ? "라이브 다시 켜기" : "라이브 끄기") }
+                    .buttonStyle(.plain)
+            }
+            .outlined()
+        }
+    }
+
     private var filmAndFolder: some View {
         AdaptiveStack(spacing: 12) {
             if let film = photo.filmText { Text(film) }
@@ -322,6 +346,15 @@ extension Photo {
     var locationText: String? {
         if let placeName { return placeName }
         return location.map { String(format: "%.4f, %.4f", $0.lat, $0.lng) }
+    }
+}
+
+extension Photo {
+    /// 사진 정보의 라이브 칸에 쓰는 글. 끈 사진이면 영상이 지워지기까지 남은 날을 센다.
+    func liveVideoNote(at now: Date) -> String {
+        guard let daysLeft = liveVideoDaysLeft(at: now) else { return "라이브 포토예요. 사진을 길게 누르면 짧은 영상이 나와요" }
+        let erasing = daysLeft > 0 ? "\(daysLeft)일 뒤" : "곧"
+        return "라이브를 껐어요. 다시 켜지 않으면 \(erasing) 영상이 지워져요"
     }
 }
 

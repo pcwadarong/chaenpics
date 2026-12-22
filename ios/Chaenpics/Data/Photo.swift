@@ -25,13 +25,17 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     let width: Int
     let height: Int
     let durationMs: Int?
-    let kind: Kind
+    /// 라이브를 끄고 켜면 `photo`와 `live` 사이를 오간다.
+    var kind: Kind
     /// 라이브 포토의 짧은 영상이 있는 R2 키. `live/{영상의 sha256}.mov`라 영상의 해시도 여기서 읽는다.
-    /// 라이브 포토가 아니거나 영상 없이 기록한 사진이면 nil이다.
+    /// 라이브 포토가 아니거나 영상 없이 기록했거나 라이브를 끈 사진이면 nil이다.
     var liveVideoKey: String?
     /// 함께 찍은 파일(RAW와 JPEG)의 묶음 번호. 같은 번호의 사진은 한 칸으로 묶어 보인다. 혼자인 사진은 nil이다.
     /// 묶음은 보이는 방식일 뿐이라 휴지통과 되살리기는 한 장씩이다(api/README "묶음").
     var bundleId: String? = nil
+    /// 라이브를 끈 시각. 영상이 서버에 남아 다시 켤 수 있을 때만 있다. 끈 지 30일이 넘어 영상을 지우면 nil이라
+    /// 영상 없이 기록한 사진과 구별되지 않는다(api/README "영상 끄기").
+    var liveVideoOffAt: Date? = nil
     var favorite: Bool
     let filmStock: String?
     /// "07"처럼 앞의 0까지 보여주는 이름이라 숫자가 아니다.
@@ -83,6 +87,28 @@ extension Photo {
         guard let liveVideoKey, liveVideoKey.hasPrefix("live/"), liveVideoKey.hasSuffix(".mov") else { return nil }
         let hash = liveVideoKey.dropFirst("live/".count).dropLast(".mov".count).lowercased()
         return hash.count == 64 && hash.allSatisfy(\.isHexDigit) ? hash : nil
+    }
+
+    /// 라이브를 끄고 켤 때 함께 바뀌는 값.
+    struct LiveVideo: Hashable, Sendable {
+        var kind: Kind
+        var key: String?
+        var offAt: Date?
+
+        /// 끈 지 30일이 넘어 서버가 영상을 지운 뒤의 모습. 서버가 409 `live_video_erased`로 알려 주면 화면을 이렇게 맞춘다.
+        static let erased = LiveVideo(kind: .photo, key: nil, offAt: nil)
+    }
+
+    var liveVideo: LiveVideo { LiveVideo(kind: kind, key: liveVideoKey, offAt: liveVideoOffAt) }
+
+    /// 끈 라이브를 다시 켤 수 있는지. 영상을 지운 뒤에는 켤 수 없다.
+    var canTurnLiveVideoOn: Bool { liveVideoOffAt != nil }
+
+    /// 끈 영상이 지워지기까지 남은 날. 휴지통처럼 30일을 센다(`TrashedPhoto.status(at:)`). 끄지 않았으면 nil이고, 날이 지났으면 0이다.
+    func liveVideoDaysLeft(at now: Date) -> Int? {
+        guard let liveVideoOffAt else { return nil }
+        let day: TimeInterval = 24 * 60 * 60
+        return min(max(Int((30 - now.timeIntervalSince(liveVideoOffAt) / day).rounded(.up)), 0), 30)
     }
 
     /// 동영상과 화면 녹화의 길이.

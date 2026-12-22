@@ -7,13 +7,14 @@ final class UndoForm {
     /// 시트가 내려가는 동안에도 버튼이 눌린다.
     private var isUndone = false
     private(set) var errorMessage: String?
-    private(set) var isPurging = false
+    /// 다시 시도해도 되돌릴 수 없다. 완전히 지우는 중이거나, 라이브의 영상이 이미 지워졌다.
+    private(set) var isFinal = false
     /// 되돌리지 못하게 막은 사진에 무슨 일이 있었는지. "날짜나 시간을 또 바꾼"
     private let laterChange: String
 
     init(laterChange: String) { self.laterChange = laterChange }
 
-    var canUndo: Bool { !isSaving && !isUndone && !isPurging }
+    var canUndo: Bool { !isSaving && !isUndone && !isFinal }
 
     /// 되돌렸으면 true. `fileName`은 되돌리지 못하게 막은 사진을 알리는 데 쓴다.
     func undo(with store: () async throws -> Void, fileName: (Photo.ID) -> String?) async -> Bool {
@@ -30,8 +31,11 @@ final class UndoForm {
                 // 휴지통으로 간 사진은 화면이 이름을 모른다.
                 + photoIds.map { fileName($0) ?? "휴지통에 있는 사진" }.joined(separator: "\n")
         } catch PhotoRepositoryError.photoPurging {
-            isPurging = true
+            isFinal = true
             errorMessage = "완전히 지우는 중인 사진이 있어 되돌릴 수 없어요"
+        } catch PhotoRepositoryError.liveVideoErased {
+            isFinal = true
+            errorMessage = "영상이 이미 지워졌어요. 라이브를 다시 켤 수 없어 되돌리지 않았어요"
         } catch PhotoRepositoryError.tagNameTaken(let tag) {
             errorMessage = "그 뒤에 \(tag.name) 이름을 다른 곳에 써서 되돌리지 않았어요. 그 이름을 먼저 바꿔 주세요"
         } catch is UnsavedTagsError {

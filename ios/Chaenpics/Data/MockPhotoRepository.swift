@@ -59,6 +59,7 @@ actor MockPhotoRepository: PhotoRepository {
         case trash(Set<Photo.ID>, confirmedCount: Int?)
         case restore(Set<Photo.ID>, confirmedCount: Int?)
         case tags([Tag.ID: Bool], Set<Photo.ID>, confirmedCount: Int?)
+        case liveVideo(Bool, Set<Photo.ID>, confirmedCount: Int?)
     }
 
     /// 얼굴에 이름을 붙이거나 두 사람을 합친 요청과 결과.
@@ -83,6 +84,10 @@ actor MockPhotoRepository: PhotoRepository {
     private var dismissedCleanupAt: [DismissedCleanupItem.ID: Date] = [:]
     private var tagDeletions: [PhotoChange.ID: TagDeletion] = [:]
     private var presets: [ExportPreset] = []
+    /// 라이브를 끈 사진의 영상 키. 서버처럼 끈 사진은 키 없이 보이고, 다시 켜면 이 키로 돌아온다.
+    private var offVideoKeys: [Photo.ID: String] = [:]
+    /// 끈 지 30일이 넘어 영상을 지운 사진.
+    private var erasedVideoIds: Set<Photo.ID> = []
     private let originals = MockOriginals()
     private let now: @Sendable () -> Date
     /// 사진을 비워도 남은 사진의 색이 바뀌지 않게 처음 순서로 정해 둔다.
@@ -98,6 +103,16 @@ actor MockPhotoRepository: PhotoRepository {
     /// 바꾼 뒤에 휴지통을 비우기 시작한 상황을 흉내 낸다.
     func startPurging(_ photoIds: Set<Photo.ID>) {
         trouble.purgingPhotoIds.formUnion(photoIds)
+    }
+
+    /// 끈 라이브의 영상을 휴지통 비우기가 지운 상황을 흉내 낸다. 서버처럼 끈 시각도 보이지 않게 된다.
+    func eraseLiveVideos(_ photoIds: Set<Photo.ID>) {
+        for id in photoIds {
+            guard let index = library.photos.firstIndex(where: { $0.id == id }), library.photos[index].liveVideoOffAt != nil else { continue }
+            library.photos[index].apply(PhotoEdits(liveVideo: .erased))
+            offVideoKeys[id] = nil
+            erasedVideoIds.insert(id)
+        }
     }
 
     func folders() async throws -> [Folder] {
@@ -246,6 +261,45 @@ actor MockPhotoRepository: PhotoRepository {
         let before = current.filter { ($0.value.deletedAt == .some(nil)) != isRestore }
         let after = requested.filter { before[$0.key] != nil }
         if !after.isEmpty { changes[changeId] = ChangeRecord(before: before, after: after, isRestore: isRestore) }
+        finishedRequests[changeId] = FinishedRequest(content: request, photoIds: photoIds, changedCount: after.count)
+        _ = try write(after)
+        return TrashChange(
+            id: after.isEmpty ? nil : changeId, changedCount: after.count,
+            photos: library.photos.filter { photoIds.contains($0.id) }
+        )
+    }
+
+    /// 라이브가 아니거나 이미 그 상태인 사진은 건너뛴다. 영상을 지운 사진을 켜려고 하면 아무것도 바꾸지 않는다.
+    func setLiveVideo(
+        _ isOn: Bool, of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> TrashChange {
+        guard !photoIds.isEmpty else { throw PhotoRepositoryError.invalidRequest }
+        try await waitForEdit()
+        let request = PhotoRequest.liveVideo(isOn, photoIds, confirmedCount: confirmedCount)
+        if let finished = try finishedRequest(changeId, content: request) {
+            return TrashChange(
+                id: finished.changedCount > 0 ? changeId : nil, changedCount: finished.changedCount,
+                photos: library.photos.filter { photoIds.contains($0.id) }, isUndone: changes[changeId]?.isUndone ?? false
+            )
+        }
+        let photos = try photoIds.map { library.photos[try index(of: $0)] }
+        try Self.confirm(confirmedCount, targetCount: photoIds.count)
+        try checkNotPurging(photoIds)
+        if isOn {
+            let erased = erasedVideoIds.intersection(photoIds).sorted()
+            if !erased.isEmpty { throw PhotoRepositoryError.liveVideoErased(erased) }
+        }
+        let after: [Photo.ID: Values] = Dictionary(uniqueKeysWithValues: photos.compactMap { photo in
+            if isOn {
+                guard photo.canTurnLiveVideoOn, let key = offVideoKeys[photo.id] else { return nil }
+                return (photo.id, Values(photo: PhotoEdits(liveVideo: Photo.LiveVideo(kind: .live, key: key, offAt: nil))))
+            }
+            guard photo.hasLiveVideo, let key = photo.liveVideoKey else { return nil }
+            offVideoKeys[photo.id] = key
+            return (photo.id, Values(photo: PhotoEdits(liveVideo: Photo.LiveVideo(kind: .photo, key: nil, offAt: now()))))
+        })
+        let before = try currentValues(of: after)
+        if !after.isEmpty { record(changeId, before: before, after: after) }
         finishedRequests[changeId] = FinishedRequest(content: request, photoIds: photoIds, changedCount: after.count)
         _ = try write(after)
         return TrashChange(
@@ -681,6 +735,9 @@ actor MockPhotoRepository: PhotoRepository {
             current[photoId] != change.after[photoId]
                 || change.before[photoId]?.tags.contains { $0.value && !tagIds.contains($0.key) } == true
         }.sorted()
+        // 영상을 지운 사진은 끈 시각도 보이지 않아 나중에 바뀐 것처럼 보이지만, 서버는 영상이 지워졌다고 먼저 답한다.
+        let erased = change.before.filter { $0.value.photo.liveVideo?.key != nil && erasedVideoIds.contains($0.key) }.keys.sorted()
+        if !erased.isEmpty { throw PhotoRepositoryError.liveVideoErased(erased) }
         if !changedLater.isEmpty { throw PhotoRepositoryError.changedLater(changedLater) }
         try checkNotPurging(change.after.keys)
         try Self.confirm(confirmedCount, targetCount: change.after.count)
@@ -694,7 +751,18 @@ actor MockPhotoRepository: PhotoRepository {
         library.tags += change.deletedTags
         // 예전 시각을 그대로 쓰면 30일이 이미 지나 바로 지워질 수 있다.
         let deletedAt = now()
-        let photos = try write(change.isRestore ? change.before.mapValues { _ in Values(deletedAt: deletedAt) } : change.before)
+        // 다시 켜기를 되돌리면 다시 끈 것이라, 서버처럼 예전 시각이 아니라 지금부터 30일을 센다.
+        let before = change.isRestore ? change.before.mapValues { _ in Values(deletedAt: deletedAt) } : change.before.mapValues { values in
+            guard var live = values.photo.liveVideo, live.offAt != nil else { return values }
+            live.offAt = deletedAt
+            var values = values
+            values.photo.liveVideo = live
+            return values
+        }
+        for (id, values) in change.before {
+            if values.photo.liveVideo?.offAt != nil, let key = change.after[id]?.photo.liveVideo?.key { offVideoKeys[id] = key }
+        }
+        let photos = try write(before)
         if let person = change.person { undo(person) }
         let photoIds = Set(change.before.keys)
         let values = change.before.values

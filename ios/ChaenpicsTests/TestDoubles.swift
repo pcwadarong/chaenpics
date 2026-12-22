@@ -157,6 +157,11 @@ struct ScriptedRepository: PhotoRepository {
     func restorePhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
         try await edit { try await base.restorePhotos(photoIds, confirmedCount: confirmedCount, changeId: changeId) }
     }
+    func setLiveVideo(
+        _ isOn: Bool, of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
+    ) async throws -> TrashChange {
+        try await edit { try await base.setLiveVideo(isOn, of: photoIds, confirmedCount: confirmedCount, changeId: changeId) }
+    }
     func purgePhotos(_ deletedAtById: [Photo.ID: Date], confirmedCount: Int) async throws -> PurgeResult {
         try await edit { try await base.purgePhotos(deletedAtById, confirmedCount: confirmedCount) }
     }
