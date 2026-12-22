@@ -147,7 +147,7 @@ export function assertNotPurging(row: PhotoRow): void {
 /**
  * 같은 영상이나 RAW를 쓰는 사진을 휴지통 비우기가 맡았으면, 그 실행이 파일을 지울 수 있다.
  * 그 사이에 다시 올리면 새 파일이 버킷 잠금(30일)에 걸려 그 실행이 끝나지 못하고, 이 사진도 그동안 기록되지 못한다.
- * RAW는 아직 비우기가 지우지 않지만, 지우게 되어도 올리기와 기록 쪽을 다시 고치지 않게 영상과 같이 막는다.
+ * RAW도 영상처럼 비우기가 지운다.
  */
 export async function assertSharedFilesNotPurging(db: D1Database, keys: { live_video?: string; raw?: string }): Promise<void> {
   if (keys.live_video === undefined && keys.raw === undefined) return;
