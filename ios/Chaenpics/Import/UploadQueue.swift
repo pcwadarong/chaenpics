@@ -151,12 +151,15 @@ actor UploadQueue {
 
     // MARK: 넣기와 다시 시도
 
-    /// 큐에 없는 사진만 뒤에 더한다. 이미 있는 사진은 상태를 그대로 둔다. 더한 장 수를 돌려준다.
+    /// 큐에 없는 사진만 뒤에 더한다. 이미 있는 사진은 상태와 롤 정보를 그대로 둔다. 더한 장 수를 돌려준다.
+    /// `film`에 있는 사진은 필름 스캔으로 기록한다.
     @discardableResult
-    func add(_ assets: [LibraryAsset]) throws -> Int {
+    func add(_ assets: [LibraryAsset], film: [LibraryAsset.ID: FilmScanInfo] = [:]) throws -> Int {
         guard let current = loaded else { throw QueueError.notOpened }
         var seen = Set(current.map(\.id))
-        let added = assets.filter { seen.insert($0.id).inserted }.map { UploadItem(asset: $0, state: .waiting) }
+        let added = assets.filter { seen.insert($0.id).inserted }.map {
+            UploadItem(asset: $0, state: .waiting, film: film[$0.id])
+        }
         if !added.isEmpty { try save(current + added) }
         return added.count
     }
@@ -303,6 +306,7 @@ actor UploadQueue {
             // 번호는 처음 꺼낼 때 한 번 만들고 저장해 둔다. 다시 꺼내도 같은 번호라야 먼저 기록된 쪽과 묶인다.
             let bundleId = read.raw == nil ? nil : item.bundleId ?? UUID().uuidString
             var photo = Self.newPhoto(read)
+            if let film = item.film { photo = photo.filmScan(film) }
             photo.bundleId = bundleId
             let prepared = PreparedUpload(
                 folder: read.folder.lastPathComponent, original: read.original.url.lastPathComponent,
@@ -431,7 +435,7 @@ actor UploadQueue {
             }
             let recorded: RecordedPhoto
             do {
-                recorded = try await server.record(photo, in: try await inboxFolderId())
+                recorded = try await record(photo)
             } catch APIError.server(status: 409, code: "upload_incomplete") where !isLast {
                 continue
             }
@@ -443,6 +447,16 @@ actor UploadQueue {
         }
         // 마지막 차례는 `continue`하지 않고 던져서 여기 오지 않는다.
         throw APIError.invalidResponse(status: 0)
+    }
+
+    /// 고른 폴더에 기록한다. 고른 폴더를 그사이 지웠으면 받은 편지함에 넣는다. 실패로 남기면 다시 시도해도 같은 폴더라 계속 실패한다.
+    private func record(_ photo: NewPhoto) async throws -> RecordedPhoto {
+        guard let folderId = photo.folderId else { return try await server.record(photo, in: try await inboxFolderId()) }
+        do {
+            return try await server.record(photo, in: folderId)
+        } catch APIError.server(status: 404, code: "folder_not_found") {
+            return try await server.record(photo, in: try await inboxFolderId())
+        }
     }
 
     private func inboxFolderId() async throws -> Folder.ID {
