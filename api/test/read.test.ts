@@ -102,8 +102,11 @@ describe("사진에 딸린 정보", () => {
     await server.request("POST", "/photos/trash", { photo_ids, confirmed_count: 60 });
     const { status, body } = await server.request("GET", path);
 
+    // 묶음을 누가 정했는지(`origin`)는 목데이터보다 서버에 먼저 생겼다. 목데이터의 묶음은 모두 폰이 계산한 것으로 본다.
+    const expected = table === "similar_groups" ? library[table]!.map((group) => ({ ...group, origin: "auto" })) : library[table]!;
+
     expect([status, body.next_cursor]).toEqual([200, null]);
-    expect(sorted(body.items)).toEqual(sorted(library[table]!));
+    expect(sorted(body.items)).toEqual(sorted(expected));
   });
 
   it("태그를 읽었을 때, 아무 사진에도 붙지 않은 태그까지 iOS 목데이터와 같아야 한다", async () => {
