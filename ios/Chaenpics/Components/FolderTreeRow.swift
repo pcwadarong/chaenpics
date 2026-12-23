@@ -16,7 +16,7 @@ struct FolderTreeRow: View {
                     Button(action: toggleExpansion) {
                         // 글자 ▾ ▸는 작은 삼각형이라 글자 크기를 키워도 5pt쯤으로 보인다.
                         Image(systemName: isExpanded ? "arrowtriangle.down.fill" : "arrowtriangle.right.fill")
-                            .font(Theme.Fonts.caption)
+                            .font(Theme.Fonts.label)
                             .foregroundStyle(Theme.Colors.pencil)
                             .frame(width: Theme.Spacing.minTouchTarget, height: Theme.Spacing.minTouchTarget)
                             .contentShape(.rect)
