@@ -39,7 +39,8 @@ enum FaceClusterer {
     /// 점마다 묶음 번호(그 묶음에서 가장 앞선 점의 번호)를 준다.
     ///
     /// nearest-neighbor chain으로 묶는 순서 전체를 구한 뒤 `maxDistance` 이하로 합친 것만 남긴다.
-    /// complete linkage는 합칠 때의 거리가 앞서 합친 거리보다 작아지지 않아서, 이렇게 잘라도 위에서부터 차례로 합치다 멈춘 것과 같다.
+    /// complete linkage는 두 묶음을 합친 거리가 그 두 묶음을 각각 만들 때 합친 거리보다 작지 않다(트리가 단조). 그래서 기준값 이하로 합친 것의 자식도 모두 기준값 이하라,
+    /// 이렇게 잘라도 가장 가까운 묶음부터 합치다 기준값에서 멈춘 것과 같다. 사슬이 합치는 순서는 거리 순이 아니어도 된다.
     /// 시간은 점 수의 제곱이고 거리표도 제곱만큼 메모리를 쓴다. 얼굴이 수천이 되면 17-B8b에서 실제 수로 다시 본다.
     private static func completeLinkage(_ points: [[Double]], maxDistance: Double) -> [Int] {
         let count = points.count
