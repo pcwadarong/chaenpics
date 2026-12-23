@@ -35,7 +35,7 @@ describe("얼굴 올리기", () => {
     const response = await detect(faces, id);
 
     const expected = faces.map(({ id, photo_id, bbox, embedding }) => ({ id, photo_id, tag_id: null, bbox, embedding }));
-    expect(response).toEqual({ status: 200, body: { change_id: id, added: expected, skipped: [] } });
+    expect(response).toEqual({ status: 200, body: { change_id: id, added: expected, filled: [], skipped: [], mismatched: [] } });
     const listed = await rows("/faces");
     expect(listed.filter(({ id }) => id.startsWith("face-new-"))).toEqual(expected);
   });
@@ -105,6 +105,161 @@ describe("얼굴 올리기", () => {
     const before = await revision();
     await detect([found("face-new-1", "photo-01")]);
     expect(await revision()).not.toBe(before);
+  });
+});
+
+describe("빈 벡터 채우기", () => {
+  /** 모델 없이 올라간 얼굴. 벡터가 비어 있다. */
+  const empty = async (id = "face-new-1", photo = "photo-01") => {
+    await detect([found(id, photo)]);
+    return (await rows("/faces")).find((face) => face.id === id)!;
+  };
+  const face = async (id: string) => (await rows("/faces")).find((face) => face.id === id);
+
+  it("벡터가 빈 얼굴에 같은 id로 벡터를 보냈을 때, 벡터만 채우고 filled로 알리고 revision이 바뀌어야 한다", async () => {
+    const before = await empty();
+    const revisionBefore = await revision();
+    const id = crypto.randomUUID();
+
+    const response = await detect([found("face-new-1", "photo-01", [0.1, 0.2, 0.3])], id);
+
+    const filled = { ...before, embedding: [0.1, 0.2, 0.3] };
+    expect(response).toEqual({ status: 200, body: { change_id: id, added: [], filled: [filled], skipped: [], mismatched: [] } });
+    expect(await face("face-new-1")).toEqual(filled);
+    expect(await revision()).not.toBe(revisionBefore);
+  });
+
+  it("이름을 붙이고 숨긴 얼굴을 채웠을 때, 이름과 숨김은 그대로여야 한다", async () => {
+    await empty("face-new-1", "photo-01");
+    await empty("face-new-2", "photo-02");
+    const named = await request("POST", "/faces/name", { change_id: crypto.randomUUID(), face_ids: ["face-new-1"], name: "새사람", confirmed_count: 1 });
+    expect(named.status).toBe(200);
+    const hide = { kind: "hidden_face", target_ids: ["face-new-2"], hidden: true };
+    expect((await request("POST", "/people/hidden", hide)).status).toBe(200);
+    const hiddenBefore = await rows("/people/hidden");
+
+    const response = await detect([found("face-new-1", "photo-01", [1, 0]), found("face-new-2", "photo-02", [0, 1])]);
+
+    expect(response.body.filled.map(({ id }: Json) => id)).toEqual(["face-new-1", "face-new-2"]);
+    expect(await face("face-new-1")).toMatchObject({ tag_id: named.body.tag.id, embedding: [1, 0] });
+    expect(await face("face-new-2")).toMatchObject({ tag_id: null, embedding: [0, 1] });
+    expect(await rows("/people/hidden")).toEqual(hiddenBefore);
+  });
+
+  it("벡터가 이미 찬 얼굴이면, 덮어쓰지 않고 filled에도 넣지 않아야 한다", async () => {
+    await detect([found("face-new-1", "photo-01", [0.5, 0.5])]);
+    const before = await rows("/faces");
+
+    const response = await detect([found("face-new-1", "photo-01", [9, 9])]);
+
+    expect(response.body).toMatchObject({ added: [], filled: [], skipped: [], mismatched: [] });
+    expect(await rows("/faces")).toEqual(before);
+  });
+
+  it("빈 벡터 얼굴에 다시 빈 벡터를 보내면, 아무것도 바뀌지 않아야 한다", async () => {
+    await empty();
+    const before = await rows("/faces");
+
+    const response = await detect([found("face-new-1", "photo-01")]);
+
+    expect(response.body).toMatchObject({ added: [], filled: [], skipped: [], mismatched: [] });
+    expect(await rows("/faces")).toEqual(before);
+  });
+
+  it("빈 벡터 얼굴과 id가 같은데 사진이 다르면, 채우지 않고 skipped로 알려야 한다. 얼굴이 다른 사진에 붙으면 안 된다", async () => {
+    const before = await empty("face-new-1", "photo-01");
+
+    const response = await detect([found("face-new-1", "photo-02", [1, 2, 3])]);
+
+    expect(response.body).toMatchObject({ added: [], filled: [], skipped: ["face-new-1"], mismatched: [] });
+    expect(await face("face-new-1")).toEqual(before);
+  });
+
+  it("같은 사진과 id인데 위치가 옆 얼굴이면, 채우지 않고 mismatched로 알려야 한다. 순번이 밀려 옆 얼굴일 수 있다", async () => {
+    const before = await empty();
+
+    const beside = { ...found("face-new-1", "photo-01", [1, 2, 3]), bbox: { ...BOX, x: BOX.x + BOX.width + 0.01 } };
+    const response = await detect([beside]);
+
+    expect(response.body).toMatchObject({ added: [], filled: [], skipped: [], mismatched: ["face-new-1"] });
+    expect(await face("face-new-1")).toEqual(before);
+  });
+
+  it("반만 걸친 옆 얼굴(IoU 0.5 미만)이면, 채우지 않아야 한다", async () => {
+    await empty();
+    // 폭의 절반만큼 옆: 겹친 넓이 0.5, 합친 넓이 1.5라 IoU는 1/3이다.
+    const half = { ...found("face-new-1", "photo-01", [1]), bbox: { ...BOX, x: BOX.x + BOX.width / 2 } };
+    expect((await detect([half])).body.mismatched).toEqual(["face-new-1"]);
+  });
+
+  it("크게 찍힌 얼굴의 가장자리가 조금 움직였으면, 채우고 위치는 처음 것을 둬야 한다", async () => {
+    const big = { x: 0.1, y: 0.1, width: 0.6, height: 0.7 };
+    await detect([{ ...found("face-new-1", "photo-01"), bbox: big }]);
+    const before = await face("face-new-1");
+
+    // 값마다 0.03씩 움직여도 IoU는 0.8을 넘는다.
+    const nudged = { ...found("face-new-1", "photo-01", [1, 2]), bbox: { x: 0.13, y: 0.07, width: 0.57, height: 0.73 } };
+    const response = await detect([nudged]);
+
+    expect(response.body).toMatchObject({ filled: [{ ...before, embedding: [1, 2] }], mismatched: [] });
+  });
+
+  it.each([
+    ["키가 빠졌을 때", '{"x":0.25,"y":0.1,"width":0.2}'],
+    ["값이 숫자가 아닐 때", '{"x":"0.25","y":0.1,"width":0.2,"height":0.3}'],
+    ["넓이가 0일 때", '{"x":0.25,"y":0.1,"width":0,"height":0.3}'],
+    ["객체가 아닐 때", "[0.25,0.1,0.2,0.3]"],
+  ])("저장된 위치의 %s, 조용히 넘기지 않고 mismatched로 알려야 한다", async (_, bbox) => {
+    await empty();
+    await sql(`UPDATE faces SET bbox = '${bbox}' WHERE id = 'face-new-1'`);
+
+    const response = await detect([found("face-new-1", "photo-01", [1, 2])]);
+
+    expect(response.body).toMatchObject({ filled: [], mismatched: ["face-new-1"] });
+    expect((await face("face-new-1"))!.embedding).toEqual([]);
+  });
+
+  it("새 얼굴과 채울 얼굴이 섞여 있으면, 더할 것은 added, 채울 것은 filled로 나눠야 한다", async () => {
+    await empty("face-new-1", "photo-01");
+
+    const response = await detect([found("face-new-1", "photo-01", [1]), found("face-new-2", "photo-01", [2])]);
+
+    expect(response.body.added.map(({ id }: Json) => id)).toEqual(["face-new-2"]);
+    expect(response.body.filled.map(({ id }: Json) => id)).toEqual(["face-new-1"]);
+  });
+
+  it("채운 요청을 같은 change_id로 다시 보냈을 때, 기록은 한 줄이고 처음과 같은 결과를 줘야 한다", async () => {
+    await empty();
+    const id = crypto.randomUUID();
+    const faces = [found("face-new-1", "photo-01", [0.25, 0.75])];
+    const first = await detect(faces, id);
+    expect(first.body.filled).toHaveLength(1);
+    const afterFirst = { faces: await rows("/faces"), revision: await revision() };
+
+    const again = await detect(faces, id);
+
+    expect(again).toEqual({ status: 200, body: { ...first.body, replayed: true, undone: false } });
+    expect({ faces: await rows("/faces"), revision: await revision() }).toEqual(afterFirst);
+    expect(await count("person_changes", `change_id = '${id}'`)).toBe(1);
+  });
+
+  it("채운 얼굴을 새 change_id로 다시 보내면, 이미 찼으니 filled가 비고 벡터는 그대로여야 한다", async () => {
+    await empty();
+    await detect([found("face-new-1", "photo-01", [1, 1])]);
+
+    const response = await detect([found("face-new-1", "photo-01", [2, 2])]);
+
+    expect(response.body.filled).toEqual([]);
+    expect((await face("face-new-1"))!.embedding).toEqual([1, 1]);
+  });
+
+  it("채우기 기록이 생기기 전의 detect 기록을 다시 보내도, filled와 mismatched는 빈 배열이어야 한다", async () => {
+    const id = crypto.randomUUID();
+    const faces = [found("face-new-1", "photo-01")];
+    await detect(faces, id);
+    await sql(`UPDATE person_changes SET after_json = json_remove(after_json, '$.filled', '$.mismatched') WHERE change_id = '${id}'`);
+
+    expect((await detect(faces, id)).body).toMatchObject({ filled: [], mismatched: [], replayed: true });
   });
 });
 

@@ -4,7 +4,7 @@ import { allChangeable, changeAttached, changeRequest, type Linked, readAttached
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { mapPage, readPage } from "../page.ts";
-import { ADD_DETECTED_FACES, linked, PERSON_KINDS, personOnce, personWrites, retrying, UNUSED_ID } from "../people.ts";
+import { ADD_DETECTED_FACES, FILL_EMPTY_EMBEDDINGS, linked, PERSON_KINDS, personOnce, personWrites, retrying, UNUSED_ID } from "../people.ts";
 import { MAX_PHOTOS, normalizeName, nowUtc, parseBody, unique } from "../validate.ts";
 
 type Row = Record<string, string | number | null>;
@@ -59,6 +59,28 @@ const detectBody = z.strictObject({
     .max(MAX_FACES)
     .refine((faces) => unique(faces.map(({ id }) => id)), "같은 id가 두 번 들어 있다"),
 });
+
+/**
+ * 같은 사진의 같은 id라도 저장된 위치와 겹치는 정도(IoU, 겹친 넓이 / 합친 넓이)가 이보다 낮으면 다른 얼굴로 보고 벡터를 채우지 않는다.
+ * 얼굴 id는 사진 안의 순번이라, 다시 찾아 얼굴 수가 바뀌면 같은 id가 옆 얼굴을 가리킬 수 있다. 그 벡터가 이름 붙은 얼굴에 들어가면 다른 사람으로 묶인다.
+ * 옆 얼굴은 거의 겹치지 않아 걸러지고, 썸네일이나 Vision 개정 차이로 가장자리가 조금 움직인 얼굴은 크기에 상관없이 넘어간다.
+ */
+const SAME_BOX_IOU = 0.5;
+/** `x`는 저장된 얼굴, `f`는 요청의 얼굴. 요청의 위치는 `detectedFace`가 확인했다. */
+const stored = (key: string) => `(x.bbox ->> '${key}')`;
+const sent = (key: string) => `(f.value -> 'bbox' ->> '${key}')`;
+/** 저장된 위치에 키가 빠졌거나 숫자가 아니거나 넓이가 없으면 같은 얼굴인지 알 수 없어 채우지 않는다. */
+const STORED_BOX_VALID = `${["x", "y", "width", "height"].map((key) => `json_type(x.bbox, '$.${key}') IN ('integer', 'real')`).join(" AND ")}
+  AND ${stored("width")} > 0 AND ${stored("height")} > 0`;
+const overlap = (start: string, size: string) =>
+  `max(0, min(${stored(start)} + ${stored(size)}, ${sent(start)} + ${sent(size)}) - max(${stored(start)}, ${sent(start)}))`;
+const INTERSECTION = `(${overlap("x", "width")} * ${overlap("y", "height")})`;
+const UNION = `(${stored("width")} * ${stored("height")} + ${sent("width")} * ${sent("height")} - ${INTERSECTION})`;
+/** 나누지 않고 곱해서 비교한다. 저장된 값이 이상하면 NULL 대신 거짓이 되게 해 `NOT`이 mismatched로 보낸다. */
+const SAME_BOX = `coalesce(${STORED_BOX_VALID} AND ${INTERSECTION} >= ${SAME_BOX_IOU} * ${UNION}, 0)`;
+/** 모델 없이 올라가 벡터가 빈 같은 사진의 얼굴에, 이번에는 벡터가 있다. 둘 다 비었으면 바꿀 것이 없다. */
+const FILLABLE = `x.photo_id = f.value ->> 'photo_id' AND typeof(x.embedding) = 'text' AND x.embedding = '[]'
+  AND json_array_length(f.value -> 'embedding') > 0`;
 
 const invalid = (path: string, message: string) => new ApiError(400, "invalid_body", { issues: [{ path, message }] });
 
@@ -130,27 +152,44 @@ const toFace = ({ bbox, embedding, ...face }: Row) => ({
 });
 
 /**
- * 얼굴을 더한 결과. 처음 응답과 다시 보낸 요청의 응답이 같은 모양이다. `added`는 이 요청이 더한 얼굴의 지금 값이다.
+ * 얼굴을 더하거나 벡터를 채운 결과. 처음 응답과 다시 보낸 요청의 응답이 같은 모양이다.
+ * `added`는 이 요청이 더한 얼굴, `filled`는 빈 벡터를 채운 얼굴의 지금 값이다.
  * `skipped`는 다른 사진의 얼굴이 이미 그 id를 써서 건너뛴 id다. 앱이 id를 잘못 만들었다는 뜻이다.
- * 같은 사진에 이미 있는 id는 다시 보낸 것이라 넣지 않는다.
+ * `mismatched`는 같은 사진의 빈 벡터 얼굴인데 위치가 달라(겹침이 `SAME_BOX_IOU`보다 낮거나 저장된 위치가 이상해) 채우지 않은 id다.
+ * 같은 사진에 이미 있고 벡터가 찼거나 둘 다 빈 id는 다시 보낸 것이라 어디에도 넣지 않는다.
+ * 이 칸들이 생기기 전의 기록에는 `filled`, `mismatched`가 없어 빈 배열로 준다.
  */
 async function detected(db: D1Database, changeId: string) {
   const found = (await db
     .prepare("SELECT after_json, undone_at FROM person_changes WHERE change_id = ?")
     .bind(changeId)
     .first<{ after_json: string; undone_at: string | null }>())!;
-  const record = JSON.parse(found.after_json) as { faces: Record<string, unknown>; skipped: string[] };
-  const ids = Object.keys(record.faces);
+  const record = JSON.parse(found.after_json) as {
+    faces: Record<string, unknown>;
+    skipped: string[];
+    filled?: string[];
+    mismatched?: string[];
+  };
+  const addedIds = Object.keys(record.faces);
+  const filledIds = record.filled ?? [];
   const { results } = await db
     .prepare(`SELECT ${FACE_COLUMNS} FROM faces WHERE id IN (SELECT value FROM json_each(?))`)
-    .bind(JSON.stringify(ids))
+    .bind(JSON.stringify([...addedIds, ...filledIds]))
     .all<Row>();
   const byId = new Map(results.map((row) => [row.id as string, row]));
-  const added = ids.flatMap((id) => {
-    const row = byId.get(id);
-    return row === undefined ? [] : [toFace(row)];
-  });
-  return { change_id: changeId, added, skipped: record.skipped, undone: found.undone_at !== null };
+  const current = (ids: string[]) =>
+    ids.flatMap((id) => {
+      const row = byId.get(id);
+      return row === undefined ? [] : [toFace(row)];
+    });
+  return {
+    change_id: changeId,
+    added: current(addedIds),
+    filled: current(filledIds),
+    skipped: record.skipped,
+    mismatched: record.mismatched ?? [],
+    undone: found.undone_at !== null,
+  };
 }
 
 export const people = new Hono<AppEnv>()
@@ -164,8 +203,10 @@ export const people = new Hono<AppEnv>()
   )
   /**
    * 폰이 찾은 얼굴을 더한다. 이미 있는 id는 건너뛰고 덮어쓰지 않는다. 이름은 비어 있다.
+   * 다만 모델 없이 올라가 벡터가 빈(`[]`) 같은 사진의 얼굴이면, 위치가 같을 때 벡터만 채운다. 이름과 숨김은 그대로다.
+   * 새 id로 올리면 같은 얼굴이 두 줄이 되고 이름과 숨김이 옛 줄에 남아서다. 장소 이름 채우기(AGENTS.md 0-6)처럼 빈 칸에만 쓴다.
    * 휴지통에 있는 사진에도 더한다. 없는 사진(완전히 지운 사진)이 하나라도 있으면 404로 아무것도 더하지 않는다.
-   * 폰이 계산한 값이고 사진의 값은 바꾸지 않아 장 수를 확인받지 않는다(AGENTS.md 0-6의 예외). 그래도 `changeAttached`를 거치는 이유는, 사진이 있는지를 쓰는 순간에
+   * 폰이 계산한 값이고 사진의 값은 바꾸지 않아 더하기도 채우기도 장 수를 확인받지 않는다(AGENTS.md 0-6의 예외). 그래도 `changeAttached`를 거치는 이유는, 사진이 있는지를 쓰는 순간에
    * 한 번 더 보고 다시 보낸 요청을 알아볼 기록(`request:`)을 남기기 때문이다. 바꿀 태그가 없어 사진의 기록은 남지 않는다.
    * 되돌리지 않는다. `person_changes`의 기록이 `revision`을 바꾼다.
    */
@@ -176,14 +217,17 @@ export const people = new Hono<AppEnv>()
     const faces = JSON.stringify(body.faces);
     const photoIds = [...new Set(body.faces.map(({ photo_id }) => photo_id))].sort();
 
-    // 쓰는 순간에 없는 얼굴만 기록한다. 하나도 없어도 기록은 남아야 다시 보낸 요청에 같은 결과를 준다.
+    // 쓰는 순간에 없는 얼굴과 벡터를 채울 얼굴만 기록한다. 하나도 없어도 기록은 남아야 다시 보낸 요청에 같은 결과를 준다.
     const record = (changeId: string, now: string) =>
       db
         .prepare(
           `INSERT INTO person_changes (change_id, action, before_json, after_json, changed_at)
-           SELECT ?1, 'detect', json_object('faces', json(before)), json_object('faces', json(after), 'skipped', json(skipped)), ?2
-           FROM (SELECT json_group_array(f.value ->> 'id') AS skipped
-             FROM json_each(?3) f JOIN faces x ON x.id = f.value ->> 'id' WHERE x.photo_id <> f.value ->> 'photo_id'), (
+           SELECT ?1, 'detect', json_object('faces', json(before)),
+             json_object('faces', json(after), 'skipped', json(skipped), 'filled', json(filled), 'mismatched', json(mismatched)), ?2
+           FROM (SELECT json_group_array(f.value ->> 'id') FILTER (WHERE x.photo_id <> f.value ->> 'photo_id') AS skipped,
+               json_group_array(f.value ->> 'id') FILTER (WHERE ${FILLABLE} AND ${SAME_BOX}) AS filled,
+               json_group_array(f.value ->> 'id') FILTER (WHERE ${FILLABLE} AND NOT (${SAME_BOX})) AS mismatched
+             FROM json_each(?3) f JOIN faces x ON x.id = f.value ->> 'id'), (
              SELECT json_group_object(f.value ->> 'id', NULL) AS before,
                json_group_object(f.value ->> 'id', json_object('photo_id', f.value ->> 'photo_id', 'tag_id', NULL)) AS after
              FROM json_each(?3) f WHERE NOT EXISTS (SELECT 1 FROM faces WHERE id = f.value ->> 'id'))
@@ -191,7 +235,11 @@ export const people = new Hono<AppEnv>()
         )
         .bind(changeId, now, faces, JSON.stringify(photoIds));
     const writes: Linked = {
-      first: (changeId, now) => [record(changeId, now), db.prepare(ADD_DETECTED_FACES).bind(changeId, faces)],
+      first: (changeId, now) => [
+        record(changeId, now),
+        db.prepare(ADD_DETECTED_FACES).bind(changeId, faces),
+        db.prepare(FILL_EMPTY_EMBEDDINGS).bind(changeId, faces),
+      ],
       guard: "EXISTS (SELECT 1 FROM person_changes WHERE change_id = ?1)",
       last: () => [],
     };
