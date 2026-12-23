@@ -586,7 +586,7 @@ extension PendingChange {
         return nil
     }
 
-    /// `isApplied(to:)`에 태그, 메모, 링크, 인물을 더했다. 사진이나 메모, 링크가 서버에서 없어졌으면 보내도 바꿀 수 없어 들어간 것으로 본다.
+    /// `isApplied(to:)`에 태그, 메모, 링크, 인물, 비슷한 사진 묶음을 더했다. 사진이나 메모, 링크가 서버에서 없어졌으면 보내도 바꿀 수 없어 들어간 것으로 본다.
     /// 얼굴 이름 붙이기와 합치기는 값을 짐작하지 않고, 서버가 그 요청을 받아들이는 조건이 아직 맞는지로 본다.
     /// 메모와 링크를 더하는 요청은 서버가 id를 정해서, 남길 때 없던 것(`attachmentIdsBefore`)이 같은 글로 생겼으면 들어간 것으로 본다.
     func isApplied(in library: HTTPLibrary) -> Bool {
@@ -642,6 +642,23 @@ extension PendingChange {
             if let tagId = json["tag_id"] as? String, !library.tags.contains(where: { $0.id == tagId }) { return true }
             let faces = Dictionary(library.faces.map { ($0.id, $0) }) { first, _ in first }
             return !ids.allSatisfy { faces[$0].map { $0.tagId == nil } ?? false }
+        case (.post, "similar-groups", 2) where parts[1] == "manual":
+            // 고른 사진이 모두 한 묶음에 그 대표로 있으면 들어간 것이다. 없는 사진이 있으면 서버가 404로 거절해 보낼 것이 없다.
+            guard let ids = json["photo_ids"] as? [String], let cover = json["cover_photo_id"] as? String else { return false }
+            if ids.contains(where: { photos[$0] == nil }) { return true }
+            let groupIds = Set(library.similarMembers.filter { ids.contains($0.photoId) }.map(\.groupId))
+            guard groupIds.count == 1, let groupId = groupIds.first,
+                  library.similarMembers.filter({ $0.groupId == groupId }).count == ids.count else { return false }
+            return library.similarGroups.contains { $0.id == groupId && $0.coverPhotoId == cover }
+        case (.patch, "similar-groups", 2):
+            // 묶음이 없어졌으면 서버가 404로 거절해 보낼 것이 없다. 있으면 보낸 값이 그대로인지 본다.
+            guard let group = library.similarGroups.first(where: { $0.id == parts[1] }) else { return true }
+            let stacked = json["stacked"] as? Bool
+            let cover = json["cover_photo_id"] as? String
+            return (stacked.map { $0 == group.stacked } ?? true) && (cover.map { $0 == group.coverPhotoId } ?? true)
+        case (.post, "similar-groups", 4) where parts[2] == "members" && parts[3] == "remove":
+            guard let id = json["photo_id"] as? String else { return false }
+            return !library.similarMembers.contains { $0.groupId == parts[1] && $0.photoId == id }
         case (.post, "people", 3) where parts[2] == "merge":
             // 합치면 앞사람이 없어진다. 둘 중 하나라도 없으면 서버가 404로 거절해 다시 보내도 바뀌는 것이 없다.
             guard let into = json["into"] as? String else { return false }

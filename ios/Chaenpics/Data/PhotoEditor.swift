@@ -103,6 +103,15 @@ final class PhotoEditor {
     /// 지운 순서대로.
     private(set) var removedAttachments: [RemovedAttachment] = []
 
+    /// 저장한 묶음 바꾸기. 화면마다 읽어 둔 묶음에 넣는다(`Loader`).
+    private(set) var similarSaves: [SimilarSave] = []
+    /// 아직 되돌리지 않은 묶음 바꾸기. 마지막 것을 탭 아래 되돌리기 알림으로 보여준다.
+    private(set) var similarChanges: [SimilarChange] = []
+    /// 저장하지 못한 묶음 바꾸기. 탭 아래 알림으로 알리고, 다시 보낼 수 있으면 같은 변경 id로 보낸다.
+    private(set) var failedSimilar: FailedSimilarEdit?
+    /// 묶음을 바꾸는 중. 그동안 다른 묶음 바꾸기 버튼을 막는다. 앞의 답이 오기 전에 같은 묶음을 또 바꾸면 순서가 꼬인다.
+    private(set) var isSavingSimilar = false
+
     private let repository: any PhotoRepository
     private var favoriteSaves: [Photo.ID: Task<Void, Never>] = [:]
     private var tagSaves: [Photo.ID: Task<Void, Never>] = [:]
@@ -702,4 +711,138 @@ extension Array: PhotoEditable where Element == Photo {
         }
         applyEdits()
     }
+}
+
+/// 저장하지 못한 묶음 바꾸기와 알릴 글.
+struct FailedSimilarEdit: Identifiable, Equatable, Sendable {
+    let edit: SimilarEdit
+    let changeId: PhotoChange.ID
+    let message: String
+    /// 닿지 못했거나 답을 못 받은 것. 같은 변경 id로 다시 보내면 이미 저장됐어도 또 바꾸지 않는다.
+    let canRetry: Bool
+
+    var id: PhotoChange.ID { changeId }
+}
+
+extension PhotoEditor {
+    /// 묶음을 바로 바꾼다. 사진의 값은 바꾸지 않아 장 수를 확인받지 않고, 저장되면 되돌리기 알림을 띄운다(AGENTS.md 0-6의 예외).
+    /// 실패하면 알림(`failedSimilar`)으로 알린다. 저장했으면 true.
+    @discardableResult
+    func editSimilar(_ edit: SimilarEdit) async -> Bool {
+        await sendSimilar(edit, changeId: PhotoChange.newId())
+    }
+
+    /// 저장하지 못한 묶음 바꾸기를 같은 변경 id와 내용으로 다시 보낸다.
+    func retrySimilar() {
+        guard let failed = failedSimilar, failed.canRetry else { return }
+        Task { await sendSimilar(failed.edit, changeId: failed.changeId) }
+    }
+
+    func dismissFailedSimilar() { failedSimilar = nil }
+
+    private func sendSimilar(_ edit: SimilarEdit, changeId: PhotoChange.ID) async -> Bool {
+        guard !isSavingSimilar else { return false }
+        isSavingSimilar = true
+        failedSimilar = nil
+        defer { isSavingSimilar = false }
+        do {
+            let change = try await repository.editSimilar(edit, changeId: changeId)
+            similarSaves.append(.change(change))
+            // 다시 보낸 끝에 이미 되돌려진 것이면 되돌리기를 보이지 않는다.
+            if !change.isUndone { similarChanges.append(change) }
+            return true
+        } catch {
+            let (message, canRetry) = Self.similarFailure(error, of: edit)
+            failedSimilar = FailedSimilarEdit(edit: edit, changeId: changeId, message: message, canRetry: canRetry)
+            // 서버가 거절했으면 화면의 묶음이 서버와 다르다. 다시 읽어 맞춘다.
+            if !canRetry, error is PhotoRepositoryError { await rereadSimilar() }
+            return false
+        }
+    }
+
+    /// 실패를 알릴 글과, 같은 변경 id로 다시 보낼 만한지.
+    static func similarFailure(_ error: any Error, of edit: SimilarEdit) -> (message: String, canRetry: Bool) {
+        let failed = edit.failureText
+        switch error {
+        case PhotoRepositoryError.photoTrashed(let photoIds):
+            return ("휴지통에 있는 사진 \(photoIds.count.photoCountText)이 있어 \(failed)", false)
+        case PhotoRepositoryError.notInGroup, PhotoRepositoryError.invalidRequest, PhotoRepositoryError.photoNotFound:
+            return ("그사이 묶음이 바뀌어 \(failed). 다시 불러왔어요", false)
+        case PhotoRepositoryError.photoPurging:
+            return ("완전히 지우는 중인 사진이 있어 \(failed)", false)
+        case let error where error.isUnreachable:
+            return ("서버에 닿지 못해 \(failed)", true)
+        default:
+            if let reason = ConfirmedSave.reason(for: error) { return (reason, false) }
+            // 답을 못 받았거나 모르는 실패다. 같은 변경 id로 다시 보내면 이미 저장됐어도 또 바꾸지 않는다.
+            return (failed, true)
+        }
+    }
+
+    /// 묶음 바꾸기를 되돌린다. 되돌리기의 답에는 묶음이 없어서 묶음을 다시 읽어 화면에 넣는다.
+    /// 되돌린 뒤 다시 읽지 못하면 화면이 다음에 읽을 때 맞는다. 되돌린 것은 실패로 알리지 않는다.
+    func undo(_ change: SimilarChange) async throws {
+        do {
+            _ = try await repository.undoChange(id: change.id, confirmedCount: nil)
+        } catch PhotoRepositoryError.alreadyUndone {
+            // 되돌린 뒤에 응답만 받지 못한 경우다.
+        }
+        similarChanges.removeAll { $0.id == change.id }
+        await rereadSimilar()
+    }
+
+    /// 되돌리기 알림을 닫으면 앞의 것도 함께 잊는다. 하나만 지우면 지난 알림이 다시 나온다.
+    func dismissSimilarChanges() { similarChanges = [] }
+
+    private func rereadSimilar() async {
+        guard let (groups, members) = try? await SnapshotRead.together({ [repository] in
+            (try await repository.similarGroups(), try await repository.similarMembers())
+        }) else { return }
+        similarSaves.append(.all(groups: groups, members: members))
+    }
+}
+
+extension SimilarEdit {
+    /// "묶음을 풀지 못했어요"
+    var failureText: String {
+        switch self {
+        case .group: "사진을 묶지 못했어요"
+        case .unstack: "묶음을 풀지 못했어요"
+        case .cover: "대표 사진을 바꾸지 못했어요"
+        case .remove: "묶음에서 빼지 못했어요"
+        }
+    }
+}
+
+extension SimilarChange {
+    /// 되돌리기 알림의 글. "사진 4장을 묶었어요"
+    var summary: String {
+        switch edit {
+        case .group(let photoIds, _): "사진 \(photoIds.count.photoCountText)을 묶었어요"
+        case .unstack: "묶음을 풀었어요"
+        case .cover: "대표 사진을 바꿨어요"
+        case .remove: "묶음에서 한 장을 뺐어요"
+        }
+    }
+
+    var undoTitle: String {
+        switch edit {
+        case .group: "묶기 되돌리기"
+        case .unstack: "풀기 되돌리기"
+        case .cover: "대표 바꾸기 되돌리기"
+        case .remove: "빼기 되돌리기"
+        }
+    }
+
+    var undoDetail: String {
+        switch edit {
+        case .group: "새 묶음을 없애고, 다른 묶음에서 옮겨 온 사진은 원래 묶음으로 돌려요"
+        case .unstack: "묶음을 다시 한 칸으로 겹쳐요"
+        case .cover: "대표 사진을 바꾸기 전 사진으로 돌려요"
+        case .remove: "뺀 사진을 다시 묶음에 넣어요"
+        }
+    }
+
+    /// 되돌리지 못하게 막은 일. 사진 정보는 그대로라 묶음만 말한다.
+    static let laterChange = "묶음을 또 바꾼"
 }

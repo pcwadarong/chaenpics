@@ -41,6 +41,15 @@ actor MockPhotoRepository: PhotoRepository {
         var deletedTags: [Tag] = []
     }
 
+    /// 묶음을 바꾼 요청과, 다룬 묶음의 바꾸기 전과 뒤.
+    private struct SimilarRecord {
+        let edit: SimilarEdit
+        var result: SimilarChange
+        let groupIds: Set<SimilarGroup.ID>
+        let before: (groups: [SimilarGroup], members: [SimilarMember])
+        let after: (groups: [SimilarGroup], members: [SimilarMember])
+    }
+
     /// 저장한 요청. 같은 id로 다시 오면 또 바꾸지 않는다.
     private struct FinishedRequest {
         let content: AnyHashable
@@ -83,6 +92,8 @@ actor MockPhotoRepository: PhotoRepository {
     private var purgeStates: [Photo.ID: PurgeState] = [:]
     private var dismissedCleanupAt: [DismissedCleanupItem.ID: Date] = [:]
     private var tagDeletions: [PhotoChange.ID: TagDeletion] = [:]
+    /// 사용자가 묶음을 바꾼 요청. 사진의 기록(`changes`)과 따로 두고 같은 `undoChange`로 되돌린다.
+    private var similarEdits: [PhotoChange.ID: SimilarRecord] = [:]
     private var presets: [ExportPreset] = []
     /// 라이브를 끈 사진의 영상 키. 서버처럼 끈 사진은 키 없이 보이고, 다시 켜면 이 키로 돌아온다.
     private var offVideoKeys: [Photo.ID: String] = [:]
@@ -591,6 +602,128 @@ actor MockPhotoRepository: PhotoRepository {
         )
     }
 
+    /// 서버(`/similar-groups/manual`, `PATCH /similar-groups/:id`, `/members/remove`)와 같은 규칙으로 바꾼다.
+    func editSimilar(_ edit: SimilarEdit, changeId: PhotoChange.ID) async throws -> SimilarChange {
+        try await waitForEdit()
+        if let done = similarEdits[changeId] {
+            guard done.edit == edit else { throw PhotoRepositoryError.changeIdReused }
+            return done.result
+        }
+        let groupOf = Dictionary(library.similarMembers.map { ($0.photoId, $0.groupId) }) { first, _ in first }
+        func requireGroup(_ id: SimilarGroup.ID) throws {
+            guard library.similarGroups.contains(where: { $0.id == id }) else { throw PhotoRepositoryError.invalidRequest }
+        }
+        func refuseTrashed(_ photoIds: [Photo.ID]) throws {
+            let trashed = photoIds.filter { id in library.photos.contains { $0.id == id && $0.deletedAt != nil } }.sorted()
+            if !trashed.isEmpty { throw PhotoRepositoryError.photoTrashed(trashed) }
+        }
+        let touched: Set<SimilarGroup.ID>
+        var newGroupId: SimilarGroup.ID?
+        switch edit {
+        case .group(let photoIds, let cover):
+            guard Set(photoIds).count == photoIds.count, photoIds.count > 1, photoIds.contains(cover) else {
+                throw PhotoRepositoryError.invalidRequest
+            }
+            for photoId in photoIds { _ = try index(of: photoId) }
+            try refuseTrashed(photoIds)
+            let id = UUID().uuidString.lowercased()
+            newGroupId = id
+            touched = Set(photoIds.compactMap { groupOf[$0] }).union([id])
+        case .unstack(let groupId):
+            try requireGroup(groupId)
+            touched = [groupId]
+        case .cover(let groupId, let photoId):
+            try requireGroup(groupId)
+            guard groupOf[photoId] == groupId else { throw PhotoRepositoryError.notInGroup([photoId]) }
+            try refuseTrashed([photoId])
+            touched = [groupId]
+        case .remove(let groupId, let photoId):
+            try requireGroup(groupId)
+            guard groupOf[photoId] == groupId else { throw PhotoRepositoryError.notInGroup([photoId]) }
+            touched = [groupId]
+        }
+        let before = similarRows(of: touched)
+
+        switch edit {
+        case .group(let photoIds, let cover):
+            library.similarMembers.removeAll { photoIds.contains($0.photoId) }
+            library.similarGroups.append(SimilarGroup(id: newGroupId!, stacked: true, coverPhotoId: cover, origin: .manual))
+            library.similarMembers += photoIds.map { SimilarMember(groupId: newGroupId!, photoId: $0, distance: 0, keep: $0 == cover) }
+        case .unstack(let groupId):
+            updateGroup(groupId) { SimilarGroup(id: $0.id, stacked: false, coverPhotoId: $0.coverPhotoId, origin: $0.stacked ? .manual : $0.origin) }
+        case .cover(let groupId, let photoId):
+            updateGroup(groupId) {
+                SimilarGroup(id: $0.id, stacked: $0.stacked, coverPhotoId: photoId, origin: $0.coverPhotoId == photoId ? $0.origin : .manual)
+            }
+        case .remove(let groupId, let photoId):
+            library.similarMembers.removeAll { $0.groupId == groupId && $0.photoId == photoId }
+            updateGroup(groupId) { SimilarGroup(id: $0.id, stacked: $0.stacked, coverPhotoId: $0.coverPhotoId, origin: .manual) }
+        }
+        let removed = settleSimilarGroups(touched)
+        let after = similarRows(of: touched)
+        let result = SimilarChange(
+            id: changeId, edit: edit, groupId: newGroupId, groups: after.groups, members: after.members, removedGroupIds: removed
+        )
+        similarEdits[changeId] = SimilarRecord(edit: edit, result: result, groupIds: touched, before: before, after: after)
+        return result
+    }
+
+    private func similarRows(of groupIds: Set<SimilarGroup.ID>) -> (groups: [SimilarGroup], members: [SimilarMember]) {
+        (library.similarGroups.filter { groupIds.contains($0.id) }, library.similarMembers.filter { groupIds.contains($0.groupId) })
+    }
+
+    private func updateGroup(_ id: SimilarGroup.ID, _ change: (SimilarGroup) -> SimilarGroup) {
+        guard let index = library.similarGroups.firstIndex(where: { $0.id == id }) else { return }
+        library.similarGroups[index] = change(library.similarGroups[index])
+    }
+
+    /// 구성원이 빠진 묶음을 서버(`FIX_GROUPS`)처럼 고친다. 한 장 이하면 없앤다. 대표가 빠졌으면 휴지통에 없는 것,
+    /// 남기기로 한 것, 가장 비슷한 것 순으로 다시 고르고, 그다음 남길 사진이 없으면 대표를 남길 사진으로 한다. 없앤 묶음을 준다.
+    private func settleSimilarGroups(_ groupIds: Set<SimilarGroup.ID>) -> [SimilarGroup.ID] {
+        var removed: [SimilarGroup.ID] = []
+        for id in groupIds.sorted() {
+            let members = library.similarMembers.filter { $0.groupId == id }
+            guard members.count > 1 else {
+                library.similarGroups.removeAll { $0.id == id }
+                library.similarMembers.removeAll { $0.groupId == id }
+                removed.append(id)
+                continue
+            }
+            let trashed = Set(library.photos.filter { $0.deletedAt != nil }.map(\.id))
+            let ranked = members.sorted {
+                (trashed.contains($0.photoId) ? 1 : 0, $0.keep ? 0 : 1, $0.distance, $0.photoId)
+                    < (trashed.contains($1.photoId) ? 1 : 0, $1.keep ? 0 : 1, $1.distance, $1.photoId)
+            }
+            updateGroup(id) { group in
+                guard !members.contains(where: { $0.photoId == group.coverPhotoId }) else { return group }
+                return SimilarGroup(id: group.id, stacked: group.stacked, coverPhotoId: ranked[0].photoId, origin: group.origin)
+            }
+            if !members.contains(where: \.keep), let cover = library.similarGroups.first(where: { $0.id == id })?.coverPhotoId {
+                library.similarMembers = library.similarMembers.map {
+                    $0.groupId == id && $0.photoId == cover ? SimilarMember(groupId: id, photoId: cover, distance: $0.distance, keep: true) : $0
+                }
+            }
+        }
+        return removed
+    }
+
+    /// 묶음을 바꾼 것을 되돌린다. 그 뒤에 다룬 묶음이 또 바뀌었으면 되돌리지 않고 그 묶음의 사진으로 `changedLater`를 던진다.
+    private func undoSimilar(_ id: PhotoChange.ID, _ record: SimilarRecord) throws -> PhotoChange {
+        if record.result.isUndone { throw PhotoRepositoryError.alreadyUndone }
+        let now = similarRows(of: record.groupIds)
+        let movedIds = Set(record.before.members.map(\.photoId))
+        let elsewhere = library.similarMembers.filter { movedIds.contains($0.photoId) && !record.groupIds.contains($0.groupId) }
+        guard Set(now.groups) == Set(record.after.groups), Set(now.members) == Set(record.after.members), elsewhere.isEmpty else {
+            throw PhotoRepositoryError.changedLater(Set((now.members + record.after.members + elsewhere).map(\.photoId)).sorted())
+        }
+        library.similarGroups.removeAll { record.groupIds.contains($0.id) }
+        library.similarMembers.removeAll { record.groupIds.contains($0.groupId) }
+        library.similarGroups += record.before.groups
+        library.similarMembers += record.before.members
+        similarEdits[id]?.result.isUndone = true
+        return PhotoChange(id: id, photos: [])
+    }
+
     /// 서버(`POST /photos/blur`)와 같은 규칙으로 쓴다. 기록을 남기지 않아 되돌리지 않는다.
     func saveBlurScores(_ scores: [BlurScore]) async throws -> [BlurScore] {
         try await waitForEdit()
@@ -801,6 +934,7 @@ actor MockPhotoRepository: PhotoRepository {
     }
 
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
+        if let similar = similarEdits[id] { return try undoSimilar(id, similar) }
         guard let change = changes[id] else { throw PhotoRepositoryError.changeNotFound(id) }
         if change.isUndone { throw PhotoRepositoryError.alreadyUndone }
         // 완전히 지운 사진도 나중에 바뀐 것으로 알린다.

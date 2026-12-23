@@ -186,7 +186,10 @@ actor HTTPLibrarySync {
         guard !patch.isEmpty, let current = received, current.isStale else { return }
         let library = current.library.applying(patch)
         received = (library, library.visible, current.at, current.isStale, current.isFromDisk)
-        await cache?.apply(patch, trashed: library.trashed, faces: library.faces, hidden: library.hidden)
+        await cache?.apply(
+            patch, trashed: library.trashed, faces: library.faces, hidden: library.hidden,
+            similarGroups: library.similarGroups, similarMembers: library.similarMembers
+        )
     }
 
     /// 받은 그대로의 값. 지금 받고 있으면 그 결과를 같이 기다린다.

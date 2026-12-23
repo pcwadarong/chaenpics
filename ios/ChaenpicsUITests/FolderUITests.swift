@@ -418,5 +418,19 @@ final class FolderUITests: AppUITestCase {
         // 글자가 커져도 접는 버튼이 칸을 벗어나지 않아야 한다.
         let cell = app.buttons["사진, 2026.10.03 · 서귀포"].firstMatch.frame
         XCTAssertTrue(cell.insetBy(dx: -0.5, dy: -0.5).contains(app.buttons["묶음 접기"].frame))
+
+        // 선택 막대 윗줄에 풀기와 날짜가 같이 서도 화면 밖으로 밀리지 않아야 한다.
+        open("묶음 접기")
+        open("선택")
+        stack.tap()
+        let unstack = app.buttons["고른 묶음 풀기"]
+        XCTAssertTrue(unstack.appears(within: 5))
+        capture("largest-selection-unstack")
+        let screen = app.windows.firstMatch.frame
+        XCTAssertTrue(screen.contains(unstack.frame))
+        XCTAssertTrue(screen.contains(app.buttons["고른 사진 날짜와 시간"].frame))
+        XCTAssertGreaterThanOrEqual(unstack.frame.height, 44)
+        XCTAssertTrue(unstack.isEnabled)
+        open("취소")
     }
 }

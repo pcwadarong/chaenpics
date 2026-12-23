@@ -140,6 +140,9 @@ struct ScriptedRepository: PhotoRepository {
     func saveBlurScores(_ scores: [BlurScore]) async throws -> [BlurScore] {
         try await edit { try await base.saveBlurScores(scores) }
     }
+    func editSimilar(_ similarEdit: SimilarEdit, changeId: PhotoChange.ID) async throws -> SimilarChange {
+        try await edit { try await base.editSimilar(similarEdit, changeId: changeId) }
+    }
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange {

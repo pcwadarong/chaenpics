@@ -26,6 +26,8 @@ struct LibraryPatch: Sendable, Equatable {
     var faceTags: [Face.ID: Tag.ID?] = [:]
     /// 인물 탭에서 숨긴 것. 값이 nil이면 다시 보이게 한 것이다.
     var hidden: [HiddenTarget: Date?] = [:]
+    /// 사용자가 바꾼 비슷한 사진 묶음. 넣은 순서대로 다룬 묶음을 통째로 바꾼다(`SimilarChange.applied`).
+    var similar: [SimilarChange] = []
 
     struct HiddenTarget: Hashable, Sendable {
         let kind: DismissedSuggestion.Kind
@@ -40,7 +42,7 @@ struct LibraryPatch: Sendable, Equatable {
     var isEmpty: Bool {
         photos.isEmpty && purgedIds.isEmpty && folders.isEmpty && tags.isEmpty && removedTagIds.isEmpty
             && photoTagsOf.isEmpty && memoOwners.isEmpty && linksOf.isEmpty && dismissed.isEmpty
-            && faceTags.isEmpty && hidden.isEmpty
+            && faceTags.isEmpty && hidden.isEmpty && similar.isEmpty
     }
 }
 
@@ -120,6 +122,9 @@ extension HTTPLibrary {
             .compactMap { key, at in at.map { DismissedSuggestion(kind: key.kind, targetId: key.targetId, dismissedAt: $0) } }
             .filter { !hiddenKeys.contains($0.target) }
             .sorted { ($0.kind.rawValue, $0.targetId) < ($1.kind.rawValue, $1.targetId) }
+        for change in patch.similar {
+            (library.similarGroups, library.similarMembers) = change.applied(to: library.similarGroups, library.similarMembers)
+        }
         return library
     }
 }

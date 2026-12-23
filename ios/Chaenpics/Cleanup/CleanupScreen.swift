@@ -37,6 +37,8 @@ struct CleanupScreen: View {
                     .id(message)
             }
             BatchUndoNotice(editor: editor)
+            // 여기서 연 사진 화면에서도 비슷한 사진 묶음을 바꾼다.
+            SimilarNotices(editor: editor)
             TagDeletionUndoNotice(editor: editor) { model.loader.value?.fileName(of: $0) }
         }
         .environment(\.returnToDepth) { depth in

@@ -1,15 +1,15 @@
 import Foundation
 
 /// 폴더 안 화면에 보여줄 값. 날짜와 태그까지 한 번에 계산해 두고, 거르거나 묶음을 펼칠 때는 `grid`만 다시 부른다.
-struct FolderDetail: Sendable, PhotoEditable {
+struct FolderDetail: Sendable, PhotoEditable, SimilarEditable {
     /// 저장소에서 읽은 그대로의 값.
     private struct Source {
         var folders: [Folder]
         var photos: [Photo]
         var tags: [Tag]
         var tagIdsByPhoto: [Photo.ID: Set<Tag.ID>]
-        let similarGroups: [SimilarGroup]
-        let similarMembers: [SimilarMember]
+        var similarGroups: [SimilarGroup]
+        var similarMembers: [SimilarMember]
         let inboxId: Folder.ID
     }
 
@@ -137,6 +137,12 @@ struct FolderDetail: Sendable, PhotoEditable {
             case .removedTag(let tagId): source.tags.removeAll { $0.id == tagId }
             }
         }
+        self = FolderDetail(folder: folder, source: source)
+    }
+
+    /// 푼 묶음은 한 장씩, 대표를 바꾼 묶음은 대표의 날짜 아래로 옮겨 다시 칸을 나눈다.
+    mutating func apply(_ saves: [SimilarSave]) {
+        (source.similarGroups, source.similarMembers) = saves.applied(to: source.similarGroups, source.similarMembers)
         self = FolderDetail(folder: folder, source: source)
     }
 }

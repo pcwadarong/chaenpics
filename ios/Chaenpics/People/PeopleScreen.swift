@@ -36,6 +36,8 @@ struct PeopleScreen: View {
             SaveNotices(editor: editor)
             // 사진 화면의 삭제는 어느 탭에서나 열린다. 휴지통으로 보낸 뒤 되돌리기가 이 탭에도 있어야 한다.
             BatchUndoNotice(editor: editor)
+            // 사진 화면에서 대표를 바꾸거나 묶음에서 뺀 것도 되돌릴 수 있게 둔다.
+            SimilarNotices(editor: editor)
             if let change = editor.personChanges.last {
                 SaveNotice(
                     message: summary(of: change), buttonTitle: "되돌리기",

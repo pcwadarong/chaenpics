@@ -109,6 +109,11 @@ protocol PhotoRepository: OriginalFiles {
     /// 없는 사진이 하나라도 있으면 `photoNotFound`, 지우는 중이면 `photoPurging`이고 아무것도 바꾸지 않는다.
     /// 사진의 값은 바꾸지 않아 장 수를 확인받지 않고 되돌리지 않는다. 같은 내용을 새 `changeId`로 다시 보내도 결과가 같다.
     func saveSimilarGroups(_ upload: SimilarUpload, changeId: PhotoChange.ID) async throws -> SavedSimilarGroups
+    /// 묶음을 풀거나, 직접 묶거나, 대표를 바꾸거나, 한 장을 뺀다. 사진의 값은 바꾸지 않아 장 수를 확인받지 않는다.
+    /// 직접 묶으면 다른 묶음에 있던 사진은 그 묶음에서 빠지고, 한 장 이하만 남은 묶음은 없어진다. 대표 사진은 고른 사진 중에 있어야 한다.
+    /// 휴지통에 있는 사진을 묶거나 대표로 삼으면 `photoTrashed`, 그 묶음에 없는 사진이면 `notInGroup`, 없는 묶음이면 `invalidRequest`다.
+    /// 다시 보내는 방법은 `editMemo`와 같다. `undoChange(id:confirmedCount: nil)`로 되돌리고, 되돌린 뒤의 묶음은 목록을 다시 읽어 받는다.
+    func editSimilar(_ edit: SimilarEdit, changeId: PhotoChange.ID) async throws -> SimilarChange
     /// 폰이 잰 선명도를 쓰고(`POST /photos/blur`) 쓴 값을 준다. 이미 있으면 덮어쓴다. 휴지통에 있는 사진에도 쓴다.
     /// 없는 사진이 하나라도 있으면 그 사진의 `photoNotFound`이고 아무것도 쓰지 않는다. 같은 사진이 두 번 있거나 음수면 `invalidRequest`다.
     /// 사진에서 계산한 값이라 장 수를 확인받지 않고 되돌리지 않는다. 같은 값을 다시 보내도 결과가 같다.
@@ -119,7 +124,7 @@ protocol PhotoRepository: OriginalFiles {
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange
-    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `setLiveVideo`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `mergePerson`으로 바꾼 사진을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
+    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `setLiveVideo`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `mergePerson`, `editSimilar`로 바꾼 것을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
     /// `changedLater`를 던진다. `changedLater`, `photoPurging`, `liveVideoErased`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     /// 내보내기 직전의 사진. 그 사이에 휴지통에 들어갔거나 지워진 사진은 빠지고, 순서는 약속하지 않는다.
@@ -204,6 +209,8 @@ enum PhotoRepositoryError: Error, Equatable {
     case trashedAgain([Photo.ID])
     /// 비슷한 사진 묶음을 정리할 때 남기려던 사진이 이미 휴지통에 있다. 아무것도 버리지 않았다. 남길 사진을 다시 고른다.
     case keptPhotoTrashed([Photo.ID])
+    /// 휴지통에 있는 사진을 묶거나 대표로 삼으려 했다. 아무것도 바꾸지 않았다.
+    case photoTrashed([Photo.ID])
     /// 남길 사진과 같은 묶음에 없는 사진이 섞였다. 아무것도 버리지 않았다. 묶음을 다시 읽는다.
     case notInGroup([Photo.ID])
     /// 다시 켜려는 라이브 포토의 영상을 서버가 이미 지웠다(끈 지 30일이 넘음). 아무것도 바꾸지 않았고, 다시 시도해도 같다.

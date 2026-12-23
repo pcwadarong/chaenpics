@@ -9,6 +9,9 @@ struct SelectionBar: View {
     let move: ([Photo]) -> Void
     let changeTags: ([Photo]) -> Void
     let changeDates: ([Photo]) -> Void
+    /// 비슷한 사진 묶음을 보여주는 그리드만 정한다. 묶음을 보이지 않는 곳에서 묶으면 바뀐 것이 보이지 않는다.
+    var editSimilar: ((SimilarEdit) -> Void)?
+    var isSavingSimilar = false
 
     @Environment(\.exportPhotos) private var exportPhotos
 
@@ -24,6 +27,19 @@ struct SelectionBar: View {
                     .font(Theme.Fonts.meta())
                     .foregroundStyle(Theme.Colors.white)
                 Spacer(minLength: 0)
+                if let editSimilar {
+                    let edit = selected.similarEdit
+                    let isUnstack = if case .unstack = edit { true } else { false }
+                    // 시안이 없어 날짜 버튼과 같은 모양으로 둔다(docs/DESIGN.md "비슷한 사진 묶음 관리").
+                    Button { if let edit { editSimilar(edit) } } label: {
+                        Text(isUnstack ? "풀기" : "묶기").accessibilityLabel(isUnstack ? "고른 묶음 풀기" : "고른 사진 묶기")
+                    }
+                    .buttonStyle(OutlineButtonStyle(
+                        height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+                    ))
+                    .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
+                    .disabled(edit == nil || isDisabled || isSavingSimilar)
+                }
                 // 시안의 다섯 칸에는 자리가 없다.
                 Button { changeDates(selected.photos) } label: {
                     Text("날짜").accessibilityLabel("고른 사진 날짜와 시간")
