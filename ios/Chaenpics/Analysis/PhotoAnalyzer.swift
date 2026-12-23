@@ -1,0 +1,21 @@
+import CoreGraphics
+import Foundation
+
+/// 사진 한 장을 폰에서 계산하는 일 하나(비슷한 사진의 특징값, 선명도, 얼굴 위치 같은 것).
+/// `AnalysisQueue`가 512px 썸네일을 한 장씩 넘기고, 돌려준 값을 장부(`AnalysisLedger`)에 남긴다.
+/// 사진은 읽기만 한다. 서버에 보내는 일은 여기서 하지 않는다. 계산과 올리기를 나눠야 네트워크 없이도 계산이 끝난다.
+protocol PhotoAnalyzer: Sendable {
+    /// 장부에서 이 계산을 가르는 이름. 바꾸면 전에 계산한 것을 찾지 못해 처음부터 다시 한다.
+    var step: String { get }
+    /// 계산 방법이 바뀌면 바꾼다. Vision 모델의 개정(revision)도 여기에 넣는다.
+    /// 장부의 버전과 다르면 그 사진을 다시 계산한다. 개정이 다르면 거리의 크기가 달라져 섞어 쓸 수 없다.
+    var version: String { get }
+    /// 썸네일 한 장으로 계산한 값. 장부에 그대로 남는다. 계산할 게 없는 사진(얼굴 0개)도 빈 값을 돌려 끝났다고 남긴다.
+    /// 오래 걸리면 중간에 `Task.isCancelled`를 보고 `CancellationError`를 던진다. 앱이 백그라운드로 가면 취소된다.
+    func analyze(_ image: CGImage, photoId: Photo.ID) async throws -> Data
+}
+
+/// 앱이 켜질 때 돌리는 계산. 아직 없다. 비슷한 사진(#17 B2), 선명도(B3), 얼굴(B6)이 여기에 더해진다.
+enum PhotoAnalyzers {
+    static let all: [any PhotoAnalyzer] = []
+}

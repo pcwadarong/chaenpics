@@ -1,0 +1,103 @@
+import Foundation
+
+/// 사진마다 어느 계산을 어느 버전으로 끝냈는지 적는 장부. 앱을 닫았다 열어도 끝낸 사진은 다시 하지 않는다.
+///
+/// SQLite 파일 하나에 (사진 id, 단계)마다 한 줄을 둔다. 버전과 계산한 값을 같이 적는다.
+/// 폰에서 다시 계산할 수 있는 값이라 서버의 사본처럼 다룬다. 열지 못하거나 모양이 다른 파일은 지우고 새로 만든다(`LibraryCache`와 같다).
+/// 읽지 못하면 끝낸 게 없다고 답한다. 다시 계산하는 데 시간이 들 뿐 사진은 그대로다.
+actor AnalysisLedger {
+    /// 표의 모양이 바뀌면 올린다. 다른 값이 적힌 파일은 지우고 처음부터 계산한다.
+    static let schemaVersion = 1
+
+    nonisolated let file: URL
+    private var database: SQLiteDatabase?
+
+    init(file: URL) {
+        self.file = file
+    }
+
+    /// 서버 캐시(`LibraryCache.standardDirectory`) 안에 둔다. 다른 서버를 쓰면 캐시와 함께 지워진다(`LibraryCache.claim`).
+    /// 사진 id가 같아도 다른 서버의 사진이라 장부도 같이 버려야 한다. 목데이터는 파일을 따로 둔다.
+    static func standard(for backend: AppBackend) -> AnalysisLedger {
+        let directory = LibraryCache.standardDirectory.appending(path: "Analysis", directoryHint: .isDirectory)
+        let name = switch backend {
+        case .mock: "mock.sqlite"
+        case .http: "server.sqlite"
+        }
+        return AnalysisLedger(file: directory.appending(path: name))
+    }
+
+    /// `step`을 `version`으로 끝낸 사진. 사진마다 묻지 않고 한 번에 읽는다(2만 장이어도 한 번).
+    func done(step: String, version: String) -> Set<Photo.ID> {
+        do {
+            let rows = try open().column(
+                "SELECT photo_id FROM analyses WHERE step = ? AND version = ?", .text(step), .text(version)
+            )
+            return Set(rows.map { String(decoding: $0, as: UTF8.self) })
+        } catch {
+            removeAll()
+            return []
+        }
+    }
+
+    /// 계산한 값. 그 버전으로 끝내지 않았으면 nil이다.
+    func result(for photoId: Photo.ID, step: String, version: String) -> Data? {
+        try? open().column(
+            "SELECT result FROM analyses WHERE photo_id = ? AND step = ? AND version = ?",
+            .text(photoId), .text(step), .text(version)
+        ).first
+    }
+
+    /// 끝냈다고 적는다. 다른 버전으로 적힌 줄은 바꾼다.
+    func record(_ photoId: Photo.ID, step: String, version: String, result: Data) throws {
+        try open().run(
+            "INSERT OR REPLACE INTO analyses (photo_id, step, version, result) VALUES (?, ?, ?, ?)",
+            .text(photoId), .text(step), .text(version), .blob(result)
+        )
+    }
+
+    /// 파일을 지운다. 다음에 쓸 때 새로 만든다.
+    func removeAll() {
+        database = nil
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            try? FileManager.default.removeItem(at: URL(filePath: file.path(percentEncoded: false) + suffix))
+        }
+    }
+
+    private func open() throws -> SQLiteDatabase {
+        if let database { return database }
+        do {
+            database = try openFile()
+        } catch {
+            removeAll()
+            database = try openFile()
+        }
+        return database!
+    }
+
+    private func openFile() throws -> SQLiteDatabase {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let database = try SQLiteDatabase(path: file.path(percentEncoded: false))
+        let row = try database.column("PRAGMA user_version").first ?? Data()
+        switch Int(String(decoding: row, as: UTF8.self)) ?? 0 {
+        case Self.schemaVersion:
+            break
+        case 0:
+            try database.transaction {
+                try database.execute("""
+                    CREATE TABLE analyses (
+                        photo_id TEXT NOT NULL, step TEXT NOT NULL, version TEXT NOT NULL, result BLOB NOT NULL,
+                        PRIMARY KEY (photo_id, step)
+                    );
+                    CREATE INDEX analyses_done ON analyses (step, version);
+                    PRAGMA user_version = \(Self.schemaVersion);
+                    """)
+            }
+        default:
+            throw SQLiteDatabase.Failure(code: -1)
+        }
+        // 한 장 끝날 때마다 적는다. 매번 디스크까지 기다리지 않게 WAL로 둔다. 꺼지면 마지막 몇 장을 다시 할 뿐이다.
+        try database.execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+        return database
+    }
+}
