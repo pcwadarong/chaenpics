@@ -12,6 +12,9 @@ struct SettingsScreen: View {
     @State private var home: HomeLocation?
     @State private var homeForm: HomeLocationForm?
     @AppStorage(SimilarSettings.levelKey) private var similarLevel = SimilarSettings.levelDefault
+    #if DEBUG
+    @State private var showsThresholdLab = false
+    #endif
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
@@ -38,6 +41,12 @@ struct SettingsScreen: View {
                         .padding(.top, 32)
                     SegmentPicker(options: SimilarSettings.Level.allCases, selection: $similarLevel, title: \.title)
                     caption("느슨할수록 구도가 조금 달라도 한 묶음이 돼요. 바꾸면 다음에 앱을 열 때 다시 묶어요. 직접 묶거나 푼 묶음은 그대로예요")
+                    #if DEBUG
+                    sectionTitle("개발용")
+                        .padding(.top, 32)
+                    wideButton("기준값 실험실") { showsThresholdLab = true }
+                    caption("Debug와 Local 빌드에만 있어요. 사진 앱의 사진으로 비슷한 사진과 얼굴의 기준값을 재요")
+                    #endif
                 }
                 .padding(.top, 16)
             }
@@ -53,6 +62,13 @@ struct SettingsScreen: View {
             enabled = Dictionary(uniqueKeysWithValues: AppNotification.Kind.allCases.map { ($0, notifier.settings.isEnabled($0)) })
             home = homes.home
         }
+        #if DEBUG
+        // 기준값 실험실은 Release에 넣지 않는다(scripts/check-local-only.sh). 설정 탭에 내비게이션을 두지 않으려고 화면을 덮어 연다.
+        .fullScreenCover(isPresented: $showsThresholdLab) {
+            ThresholdLabScreen()
+                .environment(\.returnToDepth) { _ in showsThresholdLab = false }
+        }
+        #endif
         .sheet(item: $homeForm) { form in
             HomeLocationSheet(form: form) { picked in
                 homes.save(picked)
