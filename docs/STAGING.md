@@ -127,12 +127,16 @@ export RCLONE_CONFIG_STG_TYPE=s3 RCLONE_CONFIG_STG_PROVIDER=Cloudflare \
 
 rclone ls "stg:$CHAENPICS_STAGING_BUCKET/lock-check"                   # 보여야 한다
 rclone deletefile "stg:$CHAENPICS_STAGING_BUCKET/lock-check/first.txt" # 거절돼야 한다
-rclone lsd stg:                                                        # 권한 오류면 정상. 다른 버킷 이름이 보이면 토큰 범위가 잘못됐다
 ```
+
+마지막으로 대시보드 → R2 → API 토큰 관리에서 만든 토큰의 적용 대상이 staging 버킷 하나로만 보이는지 확인한다. 모든 버킷이면 토큰을 지우고 다시 만든다.
+rclone으로는 이 범위를 확인할 수 없다. 버킷 목록을 보려면 계정 권한이 필요해서, 범위가 staging 하나든 계정 전체든 Object Read & Write 토큰은 똑같이 권한 오류가 난다.
 
 ## 6. staging 설정 채우기 ✅
 
 ```bash
+npx wrangler d1 list       # chaenpics-staging 줄의 id가 아래 값과 같은지 본다
+echo "$CHAENPICS_STAGING_D1_ID"
 npm run staging:config
 ```
 
@@ -185,7 +189,7 @@ unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID
 | 확인 | 어디서 | 지금 할 수 있나 |
 | --- | --- | --- |
 | 잠긴 파일의 지우기와 덮어쓰기가 거절된다 | 4번 | 된다 |
-| 서명 토큰이 staging 버킷 하나에만 닿는다 | 5번의 `rclone lsd` | 된다 |
+| 서명 토큰이 staging 버킷 하나에만 닿는다 | 5번 끝, 대시보드의 API 토큰 관리에서 적용 대상 | 된다 |
 | 배포한 서버가 로그인 없는 요청을 거절한다 | 8번 | 된다 |
 | 앱이 받은 주소로 지우기를 시도하면 거절된다 | 로그인 뒤. 앱이 받은 GET 주소에 DELETE를 보내 본다 | 로그인 뒤 |
 | 업로드, 휴지통, 복구, 지금 비우기를 한 번씩 | 로그인 뒤. 가짜 사진으로 | 로그인 뒤 |
