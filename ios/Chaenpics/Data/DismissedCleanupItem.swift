@@ -6,6 +6,7 @@ enum CleanupKind: String, CaseIterable, Sendable, Codable {
     case similarGroup = "similar_group"
     case screenshot
     case blogWaiting = "blog_waiting"
+    case blurry
 }
 
 /// `dismissed_suggestions`에서 정리 화면의 "다시 추천 안 함" 한 줄. 인물 탭에서 숨긴 것은 `DismissedSuggestion`이다.

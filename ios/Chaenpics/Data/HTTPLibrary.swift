@@ -154,7 +154,9 @@ actor HTTPLibrarySync {
     /// 쓰기를 보내기 전에 부른다. 화면이 디스크의 값을 봤으면 서버에서 다시 받아 `revision`이 같을 때만 통과한다.
     /// 다르면 그 화면은 서버보다 오래된 값을 보고 고른 것이라 `LibraryOutdated`를 던진다. 서버에 닿지 못하면 받기의 오류를 던진다.
     /// 둘 다 아무것도 보내지 않았다. 남는 변경 파일도 없다.
-    /// 같은 `revision`이면 그 사이에 바뀐 것은 새로 올린 사진, 폴더, 태그뿐이다. 화면이 본 사진의 값은 서버와 같다.
+    /// 같은 `revision`이면 그 사이에 바뀐 것은 새로 올린 사진, 폴더, 태그와, 서버가 `revision`에 넣지 않은 값뿐이다(api/README "목록끼리 시점 맞추기").
+    /// 그래서 화면이 본 사진의 `blur_score`처럼 서버와 다를 수 있는 값이 있다. 흐린 사진 목록이 예전 점수로 골랐어도 쓰기는 사진 id로 보내고
+    /// 장 수를 확인받으니, 고른 사진 말고 다른 사진이 바뀌지는 않는다.
     func confirmCurrent() async throws {
         if mustReread { throw LibraryOutdated() }
         guard let revision = unconfirmedRevision else { return }

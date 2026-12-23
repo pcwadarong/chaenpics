@@ -391,6 +391,7 @@ extension CleanupKind {
         case .similarGroup: "비슷한 사진"
         case .screenshot: "스크린샷"
         case .blogWaiting: "블로그 다 씀?"
+        case .blurry: "흐린 사진"
         }
     }
 
@@ -400,6 +401,7 @@ extension CleanupKind {
         case .similarGroup: "연사·재저장"
         case .screenshot: "화면 녹화 포함"
         case .blogWaiting: "가져온 지 30일 넘음"
+        case .blurry: "흔들림·초점 나감"
         }
     }
 
@@ -407,7 +409,7 @@ extension CleanupKind {
         switch self {
         case .largeVideo: "개"
         case .similarGroup: "묶음"
-        case .screenshot, .blogWaiting: "장"
+        case .screenshot, .blogWaiting, .blurry: "장"
         }
     }
 }

@@ -45,7 +45,7 @@ struct CleanupContentsTests {
 
     init() throws { library = try .load() }
 
-    @Test("목데이터를 읽었을 때, 시안의 네 분류에 맞는 사진만 용량이 큰 것부터 나와야 한다")
+    @Test("목데이터를 읽었을 때, 분류마다 맞는 사진만 용량이 큰 것부터 나와야 한다")
     func collectsByKind() {
         let contents = library.contents()
         #expect(contents.ids(.largeVideo) == ["photo-04"])
@@ -54,6 +54,7 @@ struct CleanupContentsTests {
             "photo-17", "photo-16", "photo-15", "photo-14", "photo-05", "photo-13", "photo-12", "photo-11",
         ])
         #expect(contents.ids(.blogWaiting) == ["photo-27", "photo-26", "photo-25", "photo-24"])
+        #expect(contents.ids(.blurry) == ["photo-49", "photo-57", "photo-33", "photo-09"])
     }
 
     @Test("동영상이 1분일 때는 아니고, 1분을 넘을 때만 큰 동영상이어야 한다")
@@ -125,6 +126,69 @@ struct CleanupContentsTests {
         try library.replace("photo-56", ["folderId": "other"])
         let ids = library.contents().ids(.blogWaiting)
         #expect(ids.contains("photo-55") && !ids.contains("photo-56"))
+    }
+
+    @Test("선명도가 기준보다 낮을 때만 흐린 사진이고, 기준과 같거나 아직 재지 않았거나 영상이면 나오지 않아야 한다")
+    func blurryIsBelowThreshold() throws {
+        var library = library
+        let limit = SharpnessAnalyzer.blurryBelow
+        try library.replace("photo-01", ["blurScore": limit])
+        try library.replace("photo-02", ["blurScore": limit.nextDown])
+        try library.replace("photo-09", ["blurScore": NSNull()])
+        // 라이브 포토와 필름 스캔은 사진이다. 무늬 없는 한 색이어도(0) 흐린 사진에 넣는다.
+        try library.replace("photo-03", ["blurScore": 0.0])
+        try library.replace("photo-40", ["blurScore": 1.0])
+        // 동영상과 화면 녹화는 첫 장면의 점수라 넣지 않는다.
+        try library.replace("photo-38", ["blurScore": 1.0])
+        try library.replace("photo-17", ["blurScore": 1.0])
+        let ids = Set(library.contents().ids(.blurry))
+        #expect(ids.isSuperset(of: ["photo-02", "photo-03", "photo-40"]))
+        #expect(ids.isDisjoint(with: ["photo-01", "photo-09", "photo-38", "photo-17"]))
+    }
+
+    @Test("흐린 사진이 묶음이나 스크린샷에도 있을 때, 목록마다 나오지만 전체 용량에는 한 번만 더해야 한다")
+    func blurryOverlapCountsOnce() throws {
+        var library = library
+        // 묶음에서 지울 사진이면서 흐린 사진(목데이터 그대로).
+        try library.replace("photo-49", ["blurScore": 100.0])
+        let before = library.contents().totalBytes
+        try library.replace("photo-49", ["blurScore": 10.0])
+        try library.replace("photo-05", ["blurScore": 10.0])
+        let contents = library.contents()
+        #expect(contents.ids(.blurry).contains("photo-49") && contents.ids(.blurry).contains("photo-05"))
+        #expect(contents.group?.removablePhotos.contains { $0.id == "photo-49" } == true)
+        #expect(contents.ids(.screenshot).contains("photo-05"))
+        #expect(contents.totalBytes == before, "두 장 모두 이미 다른 목록에서 더했다")
+
+        // 묶음에서 남길 사진은 묶음에서는 지우지 않지만, 흐리면 흐린 사진에서는 지울 수 있어 그만큼 늘어난다.
+        try library.replace("photo-46", ["blurScore": 10.0])
+        #expect(try library.contents().totalBytes == before + library.photo("photo-46").bytes)
+    }
+
+    @Test("흐린 사진을 다시 추천 안 하기로 했다가 되돌렸을 때, 흐린 사진에서만 빠졌다가 돌아와야 한다")
+    func blurryDismissalIsUndone() throws {
+        let blurry = CleanupItem.ID(kind: .blurry, targetId: "photo-49")
+        var contents = library.contents()
+        let before = contents
+        contents.setDismissed(blurry, at: today)
+        #expect(!contents.ids(.blurry).contains("photo-49"))
+        #expect(contents.group?.photos.contains { $0.id == "photo-49" } == true, "묶음에는 남는다")
+        #expect(contents.dismissedItems.map(\.id) == [blurry])
+        #expect(contents.totalBytes == before.totalBytes, "묶음에서 지울 사진이라 용량은 그대로다")
+
+        contents.setDismissed(blurry, at: nil)
+        #expect(contents.ids(.blurry) == before.ids(.blurry) && contents.dismissedItems.isEmpty)
+    }
+
+    @Test("흐린 사진이 휴지통에 있을 때, 목록과 용량과 다시 추천 안 하는 목록에 나오지 않아야 한다")
+    func trashedBlurryIsNotShown() throws {
+        var library = library
+        let before = library.contents().totalBytes
+        try library.replace("photo-57", ["deletedAt": today.timeIntervalSinceReferenceDate])
+        let contents = library.contents(dismissed: [CleanupItem.ID(kind: .blurry, targetId: "photo-57")])
+        #expect(!contents.ids(.blurry).contains("photo-57"))
+        #expect(contents.dismissedItems.isEmpty)
+        #expect(library.contents().totalBytes == before - 2_870_509)
     }
 
     @Test("묶음을 보여줄 때, 추천해 둔 한 장을 남기고 나머지만 지울 대상과 용량에 넣어야 한다")
@@ -395,6 +459,25 @@ struct CleanupModelTests {
         await saving.value
         #expect(await repository.editCalls.count == 1)
         #expect(try screen.contents.items(.largeVideo).isEmpty && screen.model.savingIds.isEmpty)
+    }
+
+    @Test("흐린 사진을 다시 추천 안 하기로 했을 때, 화면을 새로 열어도 흐린 사진에만 없고 되돌리면 다시 나와야 한다")
+    func blurryDismissalSurvivesReopening() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let blurry = CleanupItem.ID(kind: .blurry, targetId: "photo-49")
+        let first = await open(repository)
+        let before = try first.contents
+        await first.model.setDismissed(true, blurry)
+
+        let second = await open(repository)
+        #expect(try !second.contents.ids(.blurry).contains("photo-49"))
+        #expect(try second.contents.group == before.group)
+        #expect(try second.contents.dismissedItems.map(\.id) == [blurry])
+
+        await second.model.setDismissed(false, blurry)
+        let third = await open(repository)
+        #expect(try third.contents.ids(.blurry) == before.ids(.blurry) && third.contents.dismissedItems.isEmpty)
+        #expect(try await repository.trashedIds.isEmpty)
     }
 
     @Test("없는 사진이나 묶음을 보냈을 때 거절하고, 사진을 완전히 지우면 그 기록도 없애며 인물 탭의 숨김과 섞이지 않아야 한다")

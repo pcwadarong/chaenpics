@@ -95,6 +95,7 @@ struct CleanupContents: Sendable, PhotoEditable {
             + similarItems
             + singles(.screenshot, photos.filter(\.isScreenCapture))
             + singles(.blogWaiting, blogPhotos.filter { $0.hasWaitedLong(at: readAt) })
+            + singles(.blurry, photos.filter(\.isBlurry))
 
         let shown = all.filter { dismissedAtById[$0.id] == nil }
         itemsByKind = Dictionary(grouping: shown, by: \.id.kind)
@@ -150,6 +151,13 @@ private extension SimilarMember {
 private extension Photo {
     /// 1분 넘는 동영상. 화면 녹화는 스크린샷과 함께 모은다.
     var isLargeVideo: Bool { kind == .video && (durationMs ?? 0) > 60_000 }
+
+    /// 잰 선명도가 기준(`SharpnessAnalyzer.blurryBelow`)보다 낮은 사진. 아직 재지 않았으면 아니다.
+    /// 동영상과 화면 녹화는 첫 장면 하나로 잰 점수라 영상이 흐린지 알 수 없어 뺀다.
+    var isBlurry: Bool {
+        guard kind != .video, kind != .screenRecording, let blurScore else { return false }
+        return blurScore < SharpnessAnalyzer.blurryBelow
+    }
 
     /// 블로그 대기의 30일을 세기 시작하는 시각. 폴더에 들어온 날은 저장하지 않아서 앱에 가져온 때부터 센다. 기준을 바꾸려면 여기만 고친다.
     var blogWaitingSince: Date { importedAt }
