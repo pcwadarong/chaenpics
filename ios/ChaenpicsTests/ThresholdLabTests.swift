@@ -203,4 +203,59 @@ struct ThresholdLabTests {
         let path = ThresholdLabStore.standard.file.path(percentEncoded: false)
         #expect(!path.hasPrefix(LibraryCache.standardDirectory.path(percentEncoded: false)))
     }
+
+    @Test("답 파일의 폴더가 iCloud와 컴퓨터 백업에서 빠져야 한다(사진 앱 id가 백업을 타고 폰 밖으로 나가지 않게)")
+    func answersAreExcludedFromBackup() async throws {
+        let (store, file) = temporaryStore()
+        try await store.save(ThresholdLabAnswer(pair: pair("a", "b", 0.1), same: true), kind: .similar)
+        let values = try file.deletingLastPathComponent().resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #expect(values.isExcludedFromBackup == true)
+    }
+
+    // MARK: 화면 상태
+
+    @MainActor
+    @Test("저장하는 동안 얼굴로 바꿨을 때, 답이 누른 종류(비슷한 사진)에 들어가고 앱이 죽지 않아야 한다")
+    func switchingKindWhileSavingKeepsAnswerInPlace() async throws {
+        let gate = Gate()
+        let file = URL.temporaryDirectory.appending(path: "ThresholdLabTests-\(UUID().uuidString)/answers.sqlite")
+        let store = ThresholdLabStore(file: file) { _ = await gate.enter() }
+        let model = ThresholdLabModel(store: store, faceModel: nil)
+        let similar = pair("a", "b", 0.1)
+        // 얼굴 큐는 비어 있다. 전에는 저장 뒤 바뀐 종류의 빈 큐에서 removeFirst를 불러 앱이 죽었다.
+        model.prepare([.similar: [similar], .face: []])
+
+        let saving = Task { await model.answer(same: true) }
+        await gate.waitForCalls(1)
+        model.kind = .face
+        await gate.open(1)
+        await saving.value
+
+        #expect(model.answers[.similar] == [ThresholdLabAnswer(pair: similar, same: true)])
+        #expect(model.answers[.face] == nil)
+        #expect(model.queues[.similar] == [])
+        #expect(try await store.answers(.similar).count == 1)
+    }
+
+    @MainActor
+    @Test("방금 고른 답을 취소했을 때, 저장한 답이 지워지고 그 쌍이 다시 맨 앞에 와야 한다")
+    func undoLastAnswerRestoresPair() async throws {
+        let (store, _) = temporaryStore()
+        let model = ThresholdLabModel(store: store, faceModel: nil)
+        let first = pair("a", "b", 0.45), second = pair("c", "d", 0.1)
+        model.prepare([.similar: [first, second]])
+
+        await model.answer(same: true)
+        #expect(model.lastAnswers[.similar] == ThresholdLabAnswer(pair: first, same: true))
+        await model.undoLastAnswer()
+
+        #expect(model.current == first)
+        #expect(model.queues[.similar] == [first, second])
+        #expect(model.currentAnswers.isEmpty)
+        #expect(model.lastAnswers[.similar] == nil)
+        #expect(try await store.answers(.similar).isEmpty)
+        // 하나만 되돌린다. 두 번 눌러도 다른 답을 지우지 않는다.
+        await model.undoLastAnswer()
+        #expect(model.queues[.similar] == [first, second])
+    }
 }

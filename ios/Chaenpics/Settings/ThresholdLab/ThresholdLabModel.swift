@@ -17,7 +17,11 @@ struct ThresholdLabPhotos: Sendable {
     func recent(limit: Int = limit) -> [(id: String, takenAt: Date)] {
         let options = PHFetchOptions()
         options.includeAssetSourceTypes = [.typeUserLibrary]
-        options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        // 앱은 스크린샷을 묶지 않는다(PLAN). 앱이 견주지 않는 쌍이 섞이면 거리 분포가 달라져 뺀다.
+        options.predicate = NSPredicate(
+            format: "mediaType == %d AND (mediaSubtypes & %d) == 0",
+            PHAssetMediaType.image.rawValue, PHAssetMediaSubtype.photoScreenshot.rawValue
+        )
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         options.fetchLimit = limit
         var photos: [(id: String, takenAt: Date)] = []
@@ -35,10 +39,17 @@ struct ThresholdLabPhotos: Sendable {
         options.isNetworkAccessAllowed = true
         options.deliveryMode = .highQualityFormat
         options.version = .current
-        let data: Data? = await withCheckedContinuation { continuation in
-            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
-                continuation.resume(returning: data)
+        let request = ThresholdLabImageRequest()
+        let data: Data? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                request.start(continuation) {
+                    PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
+                        request.finish(data)
+                    }
+                }
             }
+        } onCancel: {
+            request.cancel()
         }
         guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let thumbnail: [CFString: Any] = [
@@ -48,6 +59,46 @@ struct ThresholdLabPhotos: Sendable {
             kCGImageSourceShouldCacheImmediately: true,
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnail as CFDictionary)
+    }
+}
+
+/// 사진 앱에 한 번 보낸 요청. 화면을 닫으면 iCloud에서 받던 것도 멈춘다.
+/// 취소했을 때 사진 앱이 결과를 다시 부르는지 문서에 없어서, 먼저 오는 쪽 하나로만 끝낸다.
+private final class ThresholdLabImageRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Data?, Never>?
+    private var id: PHImageRequestID?
+    private var isCancelled = false
+
+    func start(_ continuation: CheckedContinuation<Data?, Never>, request: () -> PHImageRequestID) {
+        lock.lock()
+        guard !isCancelled else {
+            lock.unlock()
+            continuation.resume(returning: nil)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+        let id = request()
+        lock.withLock { self.id = id }
+    }
+
+    func finish(_ data: Data?) {
+        let continuation = lock.withLock {
+            defer { self.continuation = nil }
+            return self.continuation
+        }
+        continuation?.resume(returning: data)
+    }
+
+    func cancel() {
+        let (continuation, id) = lock.withLock {
+            isCancelled = true
+            defer { self.continuation = nil }
+            return (self.continuation, self.id)
+        }
+        if let id { PHImageManager.default().cancelImageRequest(id) }
+        continuation?.resume(returning: nil)
     }
 }
 
@@ -70,6 +121,8 @@ final class ThresholdLabModel {
     private(set) var faceBoxes: [ThresholdLabItem: FaceBox] = [:]
     private(set) var saveError: String?
     private(set) var isSaving = false
+    /// 이번에 연 화면에서 마지막으로 고른 답. "방금 답 취소"로 하나만 되돌린다.
+    private(set) var lastAnswers: [ThresholdLabKind: ThresholdLabAnswer] = [:]
 
     let photos: ThresholdLabPhotos
     let store: ThresholdLabStore
@@ -124,23 +177,32 @@ final class ThresholdLabModel {
         let recent = photos.recent()
         phase = .computing(done: 0, total: recent.count)
         let (photos, faceModel, total) = (photos, faceModel, recent.count)
+        let answered = answers.mapValues { Set($0.map(\.pair.key)) }
         let work = Task.detached(priority: .userInitiated) { [self] in
-            await ThresholdLabCalculation.run(recent, photos: photos, faceModel: faceModel) { done in
+            let result = await ThresholdLabCalculation.run(recent, photos: photos, faceModel: faceModel) { done in
                 await progress(done, of: total)
             }
+            // 얼굴 쌍은 얼굴 수의 제곱이라(얼굴 1,000개면 50만 쌍) 메인 액터 밖에서 만든다.
+            let queues = Dictionary(uniqueKeysWithValues: ThresholdLabKind.allCases.map { kind in
+                let pairs = kind == .similar
+                    ? ThresholdLab.similarPairs(result.photos, upper: kind.bins.upper)
+                    : ThresholdLab.facePairs(result.faces, upper: kind.bins.upper)
+                return (kind, ThresholdLab.sample(pairs, bins: kind.bins, answered: answered[kind] ?? []))
+            })
+            return (queues, result.faceBoxes)
         }
-        let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        let (queues, faceBoxes) = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         guard !Task.isCancelled else {
             phase = .idle
             return
         }
-        faceBoxes = result.faceBoxes
-        for kind in ThresholdLabKind.allCases {
-            let pairs = kind == .similar
-                ? ThresholdLab.similarPairs(result.photos, upper: kind.bins.upper)
-                : ThresholdLab.facePairs(result.faces, upper: kind.bins.upper)
-            queues[kind] = ThresholdLab.sample(pairs, bins: kind.bins, answered: Set((answers[kind] ?? []).map(\.pair.key)))
-        }
+        prepare(queues, faceBoxes: faceBoxes)
+    }
+
+    /// 계산을 마친 쌍을 받는다. 테스트는 손으로 만든 쌍을 넣는다.
+    func prepare(_ queues: [ThresholdLabKind: [ThresholdLabPair]], faceBoxes: [ThresholdLabItem: FaceBox] = [:]) {
+        self.queues = queues
+        self.faceBoxes = faceBoxes
         phase = .computed
     }
 
@@ -149,8 +211,10 @@ final class ThresholdLabModel {
     }
 
     /// 지금 쌍의 답을 저장하고 다음 쌍으로 넘어간다. 저장하지 못하면 그 쌍에 머문다.
+    /// 저장하는 동안 종류를 바꿔도 누른 종류에 적도록 처음에 종류를 잡아 둔다.
     func answer(same: Bool) async {
-        guard !isSaving, let pair = current else { return }
+        let kind = kind
+        guard !isSaving, let pair = queues[kind]?.first else { return }
         isSaving = true
         defer { isSaving = false }
         let answer = ThresholdLabAnswer(pair: pair, same: same)
@@ -158,9 +222,27 @@ final class ThresholdLabModel {
             try await store.save(answer, kind: kind)
             saveError = nil
             answers[kind, default: []].append(answer)
-            queues[kind]?.removeFirst()
+            lastAnswers[kind] = answer
+            if queues[kind]?.first == pair { queues[kind]?.removeFirst() }
         } catch {
             saveError = "답을 저장하지 못했어요. 다시 눌러 주세요"
+        }
+    }
+
+    /// 방금 고른 답을 지우고 그 쌍을 다시 맨 앞에 둔다. 먼 쌍에 잘못 누른 "같다"는 추천값을 조용히 끌어올린다.
+    func undoLastAnswer() async {
+        let kind = kind
+        guard !isSaving, let last = lastAnswers[kind] else { return }
+        isSaving = true
+        defer { isSaving = false }
+        do {
+            try await store.remove(last.pair, kind: kind)
+            saveError = nil
+            lastAnswers[kind] = nil
+            if let index = answers[kind]?.lastIndex(of: last) { answers[kind]?.remove(at: index) }
+            queues[kind, default: []].insert(last.pair, at: 0)
+        } catch {
+            saveError = "답을 취소하지 못했어요. 다시 눌러 주세요"
         }
     }
 

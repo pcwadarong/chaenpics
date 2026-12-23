@@ -8,9 +8,12 @@ import Foundation
 actor ThresholdLabStore {
     nonisolated let file: URL
     private var database: SQLiteDatabase?
+    /// 테스트가 저장을 붙잡아 두는 데 쓴다. 저장하기 직전에 부른다.
+    private let beforeSave: (@Sendable () async -> Void)?
 
-    init(file: URL) {
+    init(file: URL, beforeSave: (@Sendable () async -> Void)? = nil) {
         self.file = file
+        self.beforeSave = beforeSave
     }
 
     /// 서버 캐시와 따로 둔다. 다른 서버로 바꿔 캐시를 지워도 답은 남는다(사진 앱의 사진이라 서버와 상관없다).
@@ -38,7 +41,8 @@ actor ThresholdLabStore {
         }
     }
 
-    func save(_ answer: ThresholdLabAnswer, kind: ThresholdLabKind) throws {
+    func save(_ answer: ThresholdLabAnswer, kind: ThresholdLabKind) async throws {
+        await beforeSave?()
         let pair = answer.pair
         // 거리는 글자로 둔다(`SQLiteDatabase`가 실수를 받지 않는다). 17자리면 Double이 그대로 돌아온다.
         try open().run(
@@ -52,9 +56,23 @@ actor ThresholdLabStore {
         )
     }
 
+    /// 방금 고른 답을 취소한다. 그 쌍은 다시 답할 수 있다.
+    func remove(_ pair: ThresholdLabPair, kind: ThresholdLabKind) throws {
+        try open().run(
+            "DELETE FROM answers WHERE kind = ? AND version = ? AND a_id = ? AND a_face = ? AND b_id = ? AND b_face = ?",
+            .text(kind.rawValue), .text(kind.version), .text(pair.a.assetId), .integer(pair.a.face ?? -1),
+            .text(pair.b.assetId), .integer(pair.b.face ?? -1)
+        )
+    }
+
     private func open() throws -> SQLiteDatabase {
         if let database { return database }
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var folder = file.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // 답에 사진 앱 id가 있어 iCloud와 컴퓨터 백업에서 폴더째 뺀다. 빼지 않으면 백업을 타고 폰 밖으로 나간다.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
         let database = try SQLiteDatabase(path: file.path(percentEncoded: false))
         try database.execute(
             """

@@ -59,6 +59,12 @@ struct ThresholdLabScreen: View {
                         : "거리를 잴 쌍이 없어요. 얼굴은 다른 사진에 있는 두 얼굴끼리만 견줘요")
                     : "고른 쌍을 다 봤어요. 사진을 더 찍은 뒤 다시 열어 계산하면 새 쌍이 나와요")
             }
+            if let last = model.lastAnswers[model.kind] {
+                wideButton("방금 고른 \(last.same ? "같다" : "다르다") 취소") { await model.undoLastAnswer() }
+                    .disabled(model.isSaving)
+                    .padding(.top, 8)
+            }
+            if let error = model.saveError { ErrorText(error).padding(.top, 8) }
         }
     }
 
@@ -78,7 +84,6 @@ struct ThresholdLabScreen: View {
                 wideButton("다르다") { await model.answer(same: false) }
             }
             .disabled(model.isSaving)
-            if let error = model.saveError { ErrorText(error) }
         }
     }
 
