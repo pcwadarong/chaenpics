@@ -141,6 +141,20 @@ struct NameSuggestionTests {
         #expect(again.faceIds == face.faceIds && reopened.loader.value?.suggestion(for: again) == nil)
     }
 
+    @Test("읽은 뒤 이름 붙이기를 되돌려 얼굴이 빠진 사람이 있을 때, 다시 읽을 때까지 그 사람을 묻지 않고 견줄 때는 세야 한다")
+    func skipsPersonWhoLostFaces() throws {
+        // 엄마의 얼굴 x가 u와 거의 같다. 지민은 u와 58도(0.470)로 기준 안이지만 엄마보다 훨씬 멀다.
+        var people = try people([
+            face("mom", "photo-01", "tag-mom", angle(100)), face("x", "photo-02", "tag-mom", angle(10)),
+            face("jimin", "photo-04", "tag-jimin", angle(70)), face("u", "photo-03", nil, angle(12)),
+        ])
+        #expect(suggestedName(people) == "엄마")
+        // x의 이름을 되돌리면 엄마와의 거리는 x로 잰 값이 남아 있어 믿을 수 없다. 엄마도, 엄마보다 먼 지민도 묻지 않는다.
+        people.apply(.faces(["x"], nil))
+        let u = try #require(people.unknownFaces.first { $0.faceIds == ["u"] })
+        #expect(people.suggestion(for: u) == nil)
+    }
+
     @Test("아니에요를 누른 사람이 가장 가까울 때, 그다음 사람이 기준 안이어도 비슷하면 묻지 않아야 한다")
     func rejectedStillCountsForGap() throws {
         let faces = [

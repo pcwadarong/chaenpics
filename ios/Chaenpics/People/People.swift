@@ -47,6 +47,9 @@ struct People: Sendable, PhotoEditable {
     /// 이름 없는 얼굴마다 닮은 사람과의 거리(`NameSuggester.nearby`). 처음 읽을 때 한 번만 잰다.
     private let nearbyPeople: [Face.ID: [Tag.ID: Double]]
     private var rejectedSuggestions: [Face.ID: Set<Tag.ID>]
+    /// 처음 읽은 뒤 얼굴이 빠진 사람(이름 붙이기나 합치기를 되돌림). `nearbyPeople`에는 빠진 얼굴과 잰 거리가 남아 있어,
+    /// 그 얼굴 때문에 닮았다고 볼 수 있다. 다시 읽을 때까지 묻지 않는다.
+    private var changedSinceLoad: Set<Tag.ID> = []
     /// 숨긴 사람까지. 사진이 많은 사람부터다.
     private var everyone: [Person] = []
 
@@ -99,11 +102,12 @@ struct People: Sendable, PhotoEditable {
 
     /// 이 묶음이 닮은, 이름 붙은 사람. 숨긴 사람과 반려동물은 묻지 않는다.
     /// 처음 읽은 뒤 이름을 붙인 얼굴은 다시 읽을 때까지 견주지 않는다. 그동안은 묻지 않을 뿐 틀리게 묻지 않는다.
+    /// 처음 읽은 뒤 얼굴이 빠진 사람은 빠진 얼굴로 잰 거리가 남아 있어 다시 읽을 때까지 묻지 않는다. 다른 사람과 견줄 때는 센다.
     func suggestion(for face: UnknownFace) -> Person? {
         let suggested = NameSuggester.suggestion(
             for: face.faceIds, nearby: nearbyPeople, rejected: rejectedSuggestions,
             exists: { person($0) != nil },
-            canSuggest: { person($0)?.tag.kind == .person && !isHidden($0) }
+            canSuggest: { person($0)?.tag.kind == .person && !isHidden($0) && !changedSinceLoad.contains($0) }
         )
         return suggested.flatMap(person)
     }
@@ -143,7 +147,10 @@ struct People: Sendable, PhotoEditable {
     }
 
     private mutating func setTag(_ tagId: Tag.ID?, of faceIds: Set<Face.ID>) {
-        for index in faces.indices where faceIds.contains(faces[index].id) { faces[index].tagId = tagId }
+        for index in faces.indices where faceIds.contains(faces[index].id) {
+            if let old = faces[index].tagId, old != tagId { changedSinceLoad.insert(old) }
+            faces[index].tagId = tagId
+        }
     }
 
     private mutating func summarize() {
