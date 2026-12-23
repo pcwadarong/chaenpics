@@ -194,7 +194,7 @@ private struct CleanupHome: View {
         }
         .disabled(isSaving)
         CleanupRowButton(
-            title: item.keptPhoto == nil ? "삭제" : "\(item.removablePhotos.count.photoCountText) 삭제", item: item,
+            title: item.photos.count == 1 ? "삭제" : "\(item.removablePhotos.count.photoCountText) 삭제", item: item,
             color: Theme.Colors.red
         ) {
             trashForm = BatchForm(target: item.trashTarget, editor: editor)
@@ -319,12 +319,18 @@ private struct CleanupRow<Actions: View>: View {
         return layout { actions }
     }
 
+    /// 그리드의 칸처럼 RAW와 JPEG 묶음이면 "RAW"를 붙인다.
+    private func badgeText(_ photo: Photo) -> String? {
+        let parts = [photo.duration?.clockText, item.isRawPair ? "RAW" : nil].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private func thumbnail(_ photo: Photo) -> some View {
         Button { open(photo) } label: {
             ThumbnailView(photoId: photo.id, repository: repository)
                 .frame(width: thumbnailWidth)
                 .overlay(alignment: .bottomLeading) {
-                    if let duration = photo.duration { MetaBadge(text: duration.clockText).padding(4) }
+                    if let badge = badgeText(photo) { MetaBadge(text: badge).padding(4) }
                 }
                 .overlay(alignment: .topLeading) {
                     if photo.id == item.keptPhoto?.id {
@@ -380,6 +386,7 @@ private extension CleanupItem {
 
     var spokenSummary: String {
         let photo = photos.first?.spokenSummary ?? ""
+        if isRawPair { return "RAW와 JPEG, \(photo)" }
         return keptPhoto == nil ? photo : "묶음 \(photos.count.photoCountText), \(photo)"
     }
 }

@@ -3,10 +3,13 @@ import Foundation
 /// 정리 화면의 한 줄. 사진 한 장이거나 비슷한 사진 묶음 하나다.
 struct CleanupItem: Identifiable, Hashable, Sendable {
     let id: DismissedCleanupItem.ID
-    /// 묶음이면 남길 사진이 맨 앞이다.
+    /// 비슷한 사진 묶음이면 남길 사진이, RAW와 JPEG 묶음이면 표지가 맨 앞이다.
     let photos: [Photo]
-    /// 묶음에서 남길 한 장. 묶음이 아니면 nil이다.
+    /// 비슷한 사진 묶음에서 남길 한 장. 비슷한 사진 묶음이 아니면 nil이다.
     let keptPhoto: Photo?
+
+    /// RAW와 JPEG를 함께 보관한 한 장짜리 항목.
+    var isRawPair: Bool { keptPhoto == nil && photos.count > 1 }
 
     /// "삭제"를 누르면 휴지통으로 가는 사진.
     var removablePhotos: [Photo] { photos.filter { $0.id != keptPhoto?.id } }
@@ -91,11 +94,11 @@ struct CleanupContents: Sendable, PhotoEditable {
     private mutating func summarize() {
         tree = FolderTree(folders: folders, photos: photos)
         let blogPhotos = tree.topFolder(named: "블로그 대기").map(tree.allPhotos) ?? []
-        let all = singles(.largeVideo, photos.filter(\.isLargeVideo))
+        let all = singles(.largeVideo, photos, where: \.isLargeVideo)
             + similarItems
-            + singles(.screenshot, photos.filter(\.isScreenCapture))
-            + singles(.blogWaiting, blogPhotos.filter { $0.hasWaitedLong(at: readAt) })
-            + singles(.blurry, photos.filter(\.isBlurry))
+            + singles(.screenshot, photos, where: \.isScreenCapture)
+            + singles(.blogWaiting, blogPhotos) { $0.hasWaitedLong(at: readAt) }
+            + singles(.blurry, photos, where: \.isBlurry)
 
         let shown = all.filter { dismissedAtById[$0.id] == nil }
         itemsByKind = Dictionary(grouping: shown, by: \.id.kind)
@@ -116,8 +119,14 @@ struct CleanupContents: Sendable, PhotoEditable {
     /// 지울 태그를 확인할 때 쓰는 이름. 휴지통에 있는 사진은 이 화면에 없어 모른다.
     func fileName(of photoId: Photo.ID) -> String? { photos.first { $0.id == photoId }?.fileName }
 
-    private func singles(_ kind: CleanupKind, _ photos: [Photo]) -> [CleanupItem] {
-        photos.map { CleanupItem(id: .init(kind: kind, targetId: $0.id), photos: [$0], keptPhoto: nil) }
+    /// 한 장씩 보는 분류. RAW와 JPEG 묶음은 그리드의 한 칸처럼 한 항목이고, 지우면 두 장이 함께 휴지통으로 간다.
+    /// 분류에 드는지는 표지(RAW가 아닌 사진)로 본다. 짝마다 따로 보면 점수가 다른 두 장 중 한 장만 나와 묶음이 갈라진다.
+    private func singles(_ kind: CleanupKind, _ photos: [Photo], where isIncluded: (Photo) -> Bool) -> [CleanupItem] {
+        photos.bundleGroups.filter { isIncluded($0[0]) }.map { group in
+            // 묶음으로 보기 전에 짝 한 장으로 다시 추천 안 하기로 했으면 그 기록을 따라야 되돌릴 수 있다.
+            let target = group.first { dismissedAtById[.init(kind: kind, targetId: $0.id)] != nil } ?? group[0]
+            return CleanupItem(id: .init(kind: kind, targetId: target.id), photos: group, keptPhoto: nil)
+        }
     }
 
     /// 두 장 이상 남은 묶음만. 한 장만 남은 묶음까지 보여주면 마지막 한 장을 지울 수 있다.
