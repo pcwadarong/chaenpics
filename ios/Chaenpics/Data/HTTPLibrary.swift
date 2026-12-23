@@ -279,7 +279,7 @@ actor HTTPLibrarySync {
                 }
                 let faces: [Face] = try await fetch("/faces")
                 let hidden: [DismissedSuggestion] = try await fetch("/people/hidden")
-                let dismissed = try await fetch("/cleanup/dismissed", as: DismissedRow.self).map(\.item)
+                let dismissed = try await fetch("/cleanup/dismissed", as: DismissedRow.self).compactMap(\.item)
                 let photoTags: [PhotoTag] = try await fetch("/photo-tags")
                 let memos: [Memo] = try await fetch("/memos")
                 let links: [PhotoLink] = try await fetch("/links")
@@ -321,11 +321,15 @@ private struct WeakRead {
 
 /// `GET /cleanup/dismissed`의 한 줄.
 private struct DismissedRow: Decodable {
-    let kind: CleanupKind
+    /// 글자로 받는다. `CleanupKind`로 받으면 서버가 먼저 더한 분류의 줄 하나 때문에 목록 전체를 읽지 못한다.
+    let kind: String
     let targetId: String
     let dismissedAt: Date
 
-    var item: DismissedCleanupItem { DismissedCleanupItem(id: .init(kind: kind, targetId: targetId), dismissedAt: dismissedAt) }
+    /// 앱이 모르는 분류면 nil이다. 정리 화면에 그 분류가 없으니 빼도 보이는 것이 달라지지 않는다.
+    var item: DismissedCleanupItem? {
+        CleanupKind(rawValue: kind).map { DismissedCleanupItem(id: .init(kind: $0, targetId: targetId), dismissedAt: dismissedAt) }
+    }
 }
 
 /// `GET /photos/trash`의 한 장. 사진의 값에 비우기 상태가 더 붙어 온다.

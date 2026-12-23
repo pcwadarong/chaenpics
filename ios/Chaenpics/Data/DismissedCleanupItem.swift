@@ -1,6 +1,7 @@
 import Foundation
 
 /// 정리 화면에서 모아 보여주는 분류. `dismissed_suggestions`의 `kind`로도 저장한다.
+/// 서버가 앱보다 먼저 분류를 더할 수 있어서, 서버에서 받을 때 모르는 값의 줄은 건너뛴다(`HTTPLibrary`).
 enum CleanupKind: String, CaseIterable, Sendable, Codable {
     case largeVideo = "large_video"
     case similarGroup = "similar_group"
