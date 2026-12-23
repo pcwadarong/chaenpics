@@ -17,10 +17,10 @@ struct PeopleScreen: View {
     @State private var model: PeopleModel
     @State private var undoneChange: PersonChange?
 
-    init(repository: any PhotoRepository, editor: PhotoEditor) {
+    init(repository: any PhotoRepository, editor: PhotoEditor, rejections: NameSuggestionRejections = .standard) {
         self.repository = repository
         self.editor = editor
-        _model = State(initialValue: PeopleModel(repository: repository, editor: editor))
+        _model = State(initialValue: PeopleModel(repository: repository, editor: editor, rejections: rejections))
     }
 
     var body: some View {
@@ -106,11 +106,14 @@ struct PeopleScreen: View {
 private struct PeopleHome: View {
     private enum Sheet: Identifiable {
         case naming(UnknownFace, name: String)
+        /// "엄마예요?"에 "맞아요"를 눌렀다.
+        case suggested(UnknownFace, Tag)
         case newPet, hidden
 
         var id: String {
             switch self {
             case .naming(let face, let name): "\(face.id) \(name)"
+            case .suggested(let face, let tag): "\(face.id) suggested \(tag.id)"
             case .newPet: "newPet"
             case .hidden: "hidden"
             }
@@ -141,6 +144,8 @@ private struct PeopleHome: View {
             switch sheet {
             case .naming(let face, let name):
                 NamingSheet(subject: .face(face), name: name, model: model, repository: repository)
+            case .suggested(let face, let tag):
+                NamingSheet(subject: .face(face), suggested: tag, model: model, repository: repository)
             case .newPet: NamingSheet(subject: .newPet, model: model, repository: repository)
             case .hidden: HiddenPeopleSheet(model: model, repository: repository)
             }
@@ -156,7 +161,12 @@ private struct PeopleHome: View {
                 .font(Theme.Fonts.meta())
                 .foregroundStyle(Theme.Colors.pencil)
             if let face = people.unknownFaces.first {
-                UnknownFaceCard(face: face, repository: repository, hide: { try await model.setHidden(true, face: face) }) {
+                UnknownFaceCard(
+                    face: face, suggestion: people.suggestion(for: face), repository: repository,
+                    hide: { try await model.setHidden(true, face: face) },
+                    accept: { sheet = .suggested(face, $0) },
+                    reject: { model.rejectSuggestion($0, for: face) }
+                ) {
                     sheet = .naming(face, name: $0)
                 }
                 // 앞의 얼굴에 쓰던 이름이 다음 얼굴에 남지 않게 새로 만든다.
@@ -239,8 +249,12 @@ private struct PeopleHome: View {
 /// 이름 없는 얼굴 하나. 저장을 누르면 장 수를 확인하는 시트가 열린다.
 private struct UnknownFaceCard: View {
     let face: UnknownFace
+    /// 이 얼굴이 닮은, 이름 붙은 사람. 물어보기만 하고 "맞아요"를 눌러도 장 수를 확인받은 뒤에 붙인다.
+    let suggestion: Person?
     let repository: any PhotoRepository
     let hide: () async throws -> Void
+    let accept: (Tag) -> Void
+    let reject: (Tag.ID) -> Void
     let save: (_ name: String) -> Void
 
     @State private var name = ""
@@ -264,6 +278,7 @@ private struct UnknownFaceCard: View {
                     .foregroundStyle(Theme.Colors.ink)
             }
             FaceStrip(face: face, repository: repository)
+            if let suggestion { asking(suggestion) }
             AdaptiveStack(spacing: 6) {
                 OutlineTextField(label: "이름 입력", text: $name)
                     .submitLabel(.done)
@@ -298,6 +313,29 @@ private struct UnknownFaceCard: View {
 
     private func submit() {
         if canSave { save(name) }
+    }
+
+    /// 닮은 사람의 얼굴과 "엄마예요?" 한 줄, 맞아요와 아니에요.
+    private func asking(_ person: Person) -> some View {
+        AdaptiveStack(spacing: 6) {
+            HStack(spacing: 8) {
+                FaceSquare(photoId: person.facePhotoId, face: person.faceBox, repository: repository)
+                    .frame(width: Theme.Spacing.minTouchTarget, height: Theme.Spacing.minTouchTarget)
+                Text(person.tag.name.suggestionQuestion)
+                    .font(Theme.Fonts.body)
+                    .foregroundStyle(Theme.Colors.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button("맞아요") { accept(person.tag) }
+                .buttonStyle(OutlineButtonStyle(
+                    height: Theme.Spacing.minTouchTarget, horizontalPadding: 14, prominence: .selected
+                ))
+                .accessibilityLabel("\(person.tag.name) 맞아요")
+            Button("아니에요") { reject(person.id) }
+                .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.label)))
+                .accessibilityLabel("\(person.tag.name) 아니에요")
+        }
+        .disabled(isHiding)
     }
 }
 

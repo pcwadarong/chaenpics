@@ -30,6 +30,8 @@ enum PeopleEdit: Sendable {
     case faces(Set<Face.ID>, Tag.ID?)
     case removed(Tag.ID)
     case hidden(DismissedSuggestion.Kind, Set<String>, Bool)
+    /// 이 얼굴들에 그 사람을 제안했더니 "아니에요"라고 했다.
+    case rejectedSuggestion(Set<Face.ID>, Tag.ID)
 }
 
 /// 인물 탭에 보여줄 값.
@@ -42,6 +44,9 @@ struct People: Sendable, PhotoEditable {
     private var hiddenFaceIds: Set<Face.ID>
     /// 이름 없는 얼굴마다 처음 읽을 때 묶인 묶음의 번호(`clusterNumbers`).
     private let clusterNumbers: [Face.ID: Int]
+    /// 이름 없는 얼굴마다 닮은 사람과의 거리(`NameSuggester.nearby`). 처음 읽을 때 한 번만 잰다.
+    private let nearbyPeople: [Face.ID: [Tag.ID: Double]]
+    private var rejectedSuggestions: [Face.ID: Set<Tag.ID>]
     /// 숨긴 사람까지. 사진이 많은 사람부터다.
     private var everyone: [Person] = []
 
@@ -53,7 +58,8 @@ struct People: Sendable, PhotoEditable {
     private(set) var hiddenFaces: [UnknownFace] = []
 
     init(
-        photos: [Photo], folders: [Folder], tags: [Tag], photoTags: [PhotoTag], faces: [Face], dismissed: [DismissedSuggestion]
+        photos: [Photo], folders: [Folder], tags: [Tag], photoTags: [PhotoTag], faces: [Face], dismissed: [DismissedSuggestion],
+        rejectedSuggestions: [Face.ID: Set<Tag.ID>] = [:]
     ) {
         self.photos = photos
         self.folders = folders
@@ -63,6 +69,14 @@ struct People: Sendable, PhotoEditable {
         hiddenPersonIds = Set(dismissed.filter { $0.kind == .hiddenPerson }.map(\.targetId))
         hiddenFaceIds = Set(dismissed.filter { $0.kind == .hiddenFace }.map(\.targetId))
         clusterNumbers = Self.clusterNumbers(faces, shown: Set(photos.map(\.id)), hidden: hiddenFaceIds)
+        self.rejectedSuggestions = rejectedSuggestions
+        // 숨긴 얼굴과 휴지통에 있는 사진의 얼굴은 인물 탭에 보이지 않아 묻지 않는다.
+        let shown = Set(photos.map(\.id))
+        let hidden = hiddenFaceIds
+        nearbyPeople = NameSuggester.nearby(
+            unknown: faces.filter { $0.tagId == nil && shown.contains($0.photoId) && !hidden.contains($0.id) },
+            named: faces.filter { $0.tagId != nil }
+        )
         summarize()
     }
 
@@ -82,6 +96,17 @@ struct People: Sendable, PhotoEditable {
         return (all, all - photos(of: id).count)
     }
     func fileName(of photoId: Photo.ID) -> String? { photos.first { $0.id == photoId }?.fileName }
+
+    /// 이 묶음이 닮은, 이름 붙은 사람. 숨긴 사람과 반려동물은 묻지 않는다.
+    /// 처음 읽은 뒤 이름을 붙인 얼굴은 다시 읽을 때까지 견주지 않는다. 그동안은 묻지 않을 뿐 틀리게 묻지 않는다.
+    func suggestion(for face: UnknownFace) -> Person? {
+        let suggested = NameSuggester.suggestion(
+            for: face.faceIds, nearby: nearbyPeople, rejected: rejectedSuggestions,
+            exists: { person($0) != nil },
+            canSuggest: { person($0)?.tag.kind == .person && !isHidden($0) }
+        )
+        return suggested.flatMap(person)
+    }
 
     mutating func apply(_ savedEdits: [SavedEdit]) {
         photos.apply(savedEdits)
@@ -112,6 +137,8 @@ struct People: Sendable, PhotoEditable {
             hiddenPersonIds = isHidden ? hiddenPersonIds.union(ids) : hiddenPersonIds.subtracting(ids)
         case .hidden(.hiddenFace, let ids, let isHidden):
             hiddenFaceIds = isHidden ? hiddenFaceIds.union(ids) : hiddenFaceIds.subtracting(ids)
+        case .rejectedSuggestion(let faceIds, let tagId):
+            for faceId in faceIds { rejectedSuggestions[faceId, default: []].insert(tagId) }
         }
     }
 

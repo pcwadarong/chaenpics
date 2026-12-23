@@ -37,7 +37,7 @@ enum FaceClusterer {
     }
 
     /// 길이 1로 줄인 벡터. 코사인 거리가 `1 - 내적`이 된다.
-    private static func unitVector(_ vector: [Double]) -> [Double]? {
+    static func unitVector(_ vector: [Double]) -> [Double]? {
         let norm = vector.reduce(0) { $0 + $1 * $1 }.squareRoot()
         guard norm > 0, norm.isFinite else { return nil }
         return vector.map { $0 / norm }
