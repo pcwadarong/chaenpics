@@ -102,8 +102,19 @@ describe("흐림 점수", () => {
     ["null 점수", [{ id: "photo-01", blur_score: null }]],
     ["모르는 칸", [{ id: "photo-01", blur_score: 1, extra: 1 }]],
     ["같은 사진 두 번", [{ id: "photo-01", blur_score: 1 }, { id: "photo-01", blur_score: 2 }]],
+    ["5,001장", Array.from({ length: 5_001 }, (_, i) => ({ id: i === 0 ? "photo-01" : `photo-x${i}`, blur_score: 1 }))],
   ])("%s이면 400이고 아무것도 쓰지 않아야 한다", async (_, photos) => {
     expect((await send(photos as Json[])).body.error).toBe("invalid_body");
+    expect(await stored("photo-01")).toBeNull();
+  });
+
+  it("1e400처럼 무한대로 읽히는 점수는 400이어야 한다", async () => {
+    const response = await server.fetch("/photos/blur", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"photos": [{"id": "photo-01", "blur_score": 1e400}]}',
+    });
+    expect(response.status).toBe(400);
     expect(await stored("photo-01")).toBeNull();
   });
 });
@@ -137,6 +148,9 @@ describe("정리 화면의 흐린 사진", () => {
     await sql("UPDATE photos SET deleted_at = '2026-12-01T00:00:00Z' WHERE id = 'photo-01'");
     expect((await request("POST", "/cleanup/dismissed", { kind: "blurry", target_id: "photo-01" })).status).toBe(200);
     expect((await dismissed()).map(({ target_id }) => target_id)).toEqual(["photo-01"]);
+
+    expect((await request("POST", "/photos/restore", { photo_ids: ["photo-01"] })).status).toBe(200);
+    expect(await dismissed()).toEqual([{ kind: "blurry", target_id: "photo-01", dismissed_at: expect.any(String) }]);
   });
 
   it("없는 사진이면 404이고 아무것도 남지 않아야 한다", async () => {

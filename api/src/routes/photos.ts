@@ -69,7 +69,7 @@ const trashKeepingBody = trashBody
 
 /**
  * 폰이 잰 선명도(0013_photo_blur.sql). 0 이상이고 클수록 선명하다. 어디부터 흐린지는 앱이 정해서 서버는 크기를 묻지 않는다.
- * JSON에는 무한대와 NaN이 없어서 숫자면 저장할 수 있다.
+ * JSON에 무한대와 NaN은 없지만 `1e400`처럼 큰 수는 Infinity로 읽힌다. `z.number()`가 유한한 수만 받아서 막는다.
  */
 const blurBody = z.strictObject({
   photos: z
