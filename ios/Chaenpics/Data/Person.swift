@@ -37,16 +37,40 @@ struct DetectedFace: Hashable, Sendable, Codable {
     let id: Face.ID
     let photoId: Photo.ID
     let bbox: FaceBox
-    /// 얼굴 벡터를 만드는 모델이 아직 없어 비어 있다.
+    /// 얼굴 벡터 모델이 앱에 없으면 비어 있다(`FaceEmbeddingAnalyzer`).
     var embedding: [Double] = []
 }
 
 /// `POST /faces`의 답.
 struct AddedFaces: Hashable, Sendable, Decodable {
-    /// 이번에 더한 얼굴. 같은 사진에 이미 있던 id는 `added`에도 `skipped`에도 없다.
-    let added: [Face]
+    /// 이번에 더한 얼굴. 같은 사진에 이미 있던 id는 여기 없다.
+    var added: [Face]
+    /// 같은 사진에 벡터 없이 있던 얼굴에 이번에 벡터를 채운 것. 이름, 숨김, 위치는 그대로다.
+    var filled: [Face] = []
     /// 다른 사진의 얼굴이 이미 쓰는 id라 건너뛴 것. 앱의 id 규칙이 겹쳤다는 뜻이다.
-    let skipped: [Face.ID]
+    var skipped: [Face.ID]
+    /// 같은 id인데 서버의 위치와 겹침(IoU)이 0.5보다 작거나 서버에 위치가 없어 벡터를 채우지 않은 것. 다시 찾아 얼굴 수가 바뀌어 id가 옆 얼굴을 가리킬 수 있어서다.
+    var mismatched: [Face.ID] = []
+
+    init(added: [Face], filled: [Face] = [], skipped: [Face.ID], mismatched: [Face.ID] = []) {
+        self.added = added
+        self.filled = filled
+        self.skipped = skipped
+        self.mismatched = mismatched
+    }
+
+    /// 채우기 전의 서버는 `filled`와 `mismatched`를 주지 않는다.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        added = try container.decode([Face].self, forKey: .added)
+        filled = try container.decodeIfPresent([Face].self, forKey: .filled) ?? []
+        skipped = try container.decode([Face.ID].self, forKey: .skipped)
+        mismatched = try container.decodeIfPresent([Face.ID].self, forKey: .mismatched) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case added, filled, skipped, mismatched
+    }
 }
 
 /// `dismissed_suggestions` 한 줄. 인물에서 숨긴 것도 여기에 남아서, 사진과 태그는 바뀌지 않는다.

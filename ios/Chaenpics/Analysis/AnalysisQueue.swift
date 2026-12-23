@@ -23,7 +23,9 @@ actor AnalysisQueue {
     /// `photoIds`를 순서대로 계산한다. 다 하거나 취소되면 돌아온다.
     func run(_ photoIds: [Photo.ID]) async -> AnalysisReport {
         var report = AnalysisReport()
-        guard hasWork else { return report }
+        // 얼굴 벡터 모델을 열지 못했으면 그 계산만 빼고 돈다. 사진마다 실패로 세지 않는다.
+        let analyzers = analyzers.filter(\.isReady)
+        guard !analyzers.isEmpty else { return report }
         var done: [String: Set<Photo.ID>] = [:]
         for analyzer in analyzers {
             done[analyzer.step] = await ledger.done(step: analyzer.step, version: analyzer.version)

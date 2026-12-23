@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// 이름 없는 얼굴을 벡터의 코사인 거리로 묶는다.
@@ -5,9 +6,11 @@ import Foundation
 /// 같은 묶음의 어느 두 얼굴도 `maxDistance`보다 멀지 않다(complete linkage). a~b, b~c가 가까워도 a와 c가 멀면 한 묶음이 아니다.
 /// 이어서 묶으면(single linkage) 닮은 사람을 거쳐 다른 사람까지 한 묶음이 되고, 그 묶음에 이름을 붙이면 여러 장에 틀린 이름이 붙는다.
 enum FaceClusterer {
-    /// 임시 값. 얼굴 벡터 모델(17-B8b)이 아직 없어 실제 얼굴로 재지 못했다.
-    /// 틀리게 묶으면 여러 장에 틀린 이름이 붙고 놓치면 이름을 한 번 더 붙이면 돼서, 아주 가까운 것(코사인 유사도 0.9 이상)만 묶는다. 17-T1에서 실제 사진으로 정한다.
-    static let maxDistance = 0.1
+    /// 임시 값(코사인 유사도 0.5 이상). InsightFace w600k_mbf(`FaceEmbeddingAnalyzer`)에 맞춘 어림이고, 소유자의 사진으로 재지 않았다.
+    /// 이 모델은 다른 사람끼리 유사도가 대개 0.3 아래이고(InsightFace가 1:1 확인에 쓰는 기준이 0.3 안팎), 같은 사람은 잘 찍힌 얼굴이면 0.5를 넘는다.
+    /// 틀리게 묶으면 여러 장에 틀린 이름이 붙고 놓치면 이름을 한 번 더 붙이면 돼서, 확인용 기준보다 한참 보수적으로 둔다.
+    /// 512px 썸네일의 작은 얼굴은 유사도가 낮아 놓치는 쪽으로 기운다. 17-T1에서 실제 사진 쌍으로 정한다.
+    static let maxDistance = 0.5
 
     /// 묶음마다 얼굴은 id 순, 묶음은 첫 얼굴의 id 순이다. 입력 순서와 상관없이 같은 답이 나온다.
     /// 벡터가 없거나 비었거나 길이가 0이거나 NaN이 있는 얼굴은 누구와 같은지 모르니 혼자 한 묶음이다. 길이가 다른 벡터(다른 모델)끼리는 묶지 않는다.
@@ -23,8 +26,12 @@ enum FaceClusterer {
             }
         }
         for group in comparable.values {
-            let labels = completeLinkage(group.map(\.unit), maxDistance: maxDistance)
-            clusters += Dictionary(grouping: group.indices, by: { labels[$0] }).values.map { $0.sorted().map { group[$0].face } }
+            // 기준값 안으로 이어지지 않는 얼굴끼리는 어느 방법으로도 한 묶음이 되지 않는다. 이어진 덩어리마다 따로 묶어
+            // 거리표를 얼굴 전체의 제곱이 아니라 덩어리의 제곱만큼만 쓴다. 덩어리 안의 묶음은 전체를 한 번에 묶은 것과 같다.
+            for part in connectedParts(group.map(\.unit), maxDistance: maxDistance) {
+                let labels = completeLinkage(part.map { group[$0].unit }, maxDistance: maxDistance)
+                clusters += Dictionary(grouping: part.indices, by: { labels[$0] }).values.map { $0.sorted().map { group[part[$0]].face } }
+            }
         }
         return clusters.sorted { $0[0].id < $1[0].id }
     }
@@ -36,12 +43,53 @@ enum FaceClusterer {
         return vector.map { $0 / norm }
     }
 
+    /// 거리가 기준값 이하인 쌍으로 이어지는 점들의 덩어리. 덩어리마다 점 번호는 오름차순이다.
+    ///
+    /// 쌍의 거리는 행렬 곱(vDSP)으로 몇백 줄씩 구하고 저장하지 않는다. 얼굴 2만 개여도 한 번에 쓰는 메모리는 수십 MB다.
+    /// 32비트로 계산해 끝자리가 조금 달라서 기준값에 여유를 둔다. 덩어리가 조금 커질 뿐 묶음은 64비트로 다시 재서 정한다.
+    private static func connectedParts(_ points: [[Double]], maxDistance: Double) -> [[Int]] {
+        let count = points.count
+        guard count > 1, let dimension = points.first?.count, dimension > 0 else { return (0..<count).map { [$0] } }
+        var parent = Array(0..<count)
+        func root(_ point: Int) -> Int {
+            var point = point
+            while parent[point] != point {
+                parent[point] = parent[parent[point]]
+                point = parent[point]
+            }
+            return point
+        }
+        let rows = points.flatMap { $0.map(Float.init) }
+        var columns = [Float](repeating: 0, count: rows.count)
+        vDSP_mtrans(rows, 1, &columns, 1, vDSP_Length(dimension), vDSP_Length(count))
+        let minDot = Float(1 - maxDistance) - 1e-4
+        let block = 256
+        var products = [Float](repeating: 0, count: block * count)
+        for start in stride(from: 0, to: count, by: block) {
+            let height = min(block, count - start)
+            rows.withUnsafeBufferPointer { rows in
+                vDSP_mmul(
+                    rows.baseAddress! + start * dimension, 1, columns, 1, &products, 1,
+                    vDSP_Length(height), vDSP_Length(count), vDSP_Length(dimension)
+                )
+            }
+            for row in 0..<height {
+                let i = start + row
+                for j in (i + 1)..<count where products[row * count + j] >= minDot {
+                    let (a, b) = (root(i), root(j))
+                    if a != b { parent[max(a, b)] = min(a, b) }
+                }
+            }
+        }
+        return Dictionary(grouping: 0..<count, by: root).values.map { $0.sorted() }
+    }
+
     /// 점마다 묶음 번호(그 묶음에서 가장 앞선 점의 번호)를 준다.
     ///
     /// nearest-neighbor chain으로 묶는 순서 전체를 구한 뒤 `maxDistance` 이하로 합친 것만 남긴다.
     /// complete linkage는 두 묶음을 합친 거리가 그 두 묶음을 각각 만들 때 합친 거리보다 작지 않다(트리가 단조). 그래서 기준값 이하로 합친 것의 자식도 모두 기준값 이하라,
     /// 이렇게 잘라도 가장 가까운 묶음부터 합치다 기준값에서 멈춘 것과 같다. 사슬이 합치는 순서는 거리 순이 아니어도 된다.
-    /// 시간은 점 수의 제곱이고 거리표도 제곱만큼 메모리를 쓴다. 얼굴이 수천이 되면 17-B8b에서 실제 수로 다시 본다.
+    /// 시간은 점 수의 제곱이고 거리표도 제곱만큼 메모리를 쓴다. 덩어리(`connectedParts`) 하나에만 쓰니 한 사람의 얼굴 수만큼이다.
     private static func completeLinkage(_ points: [[Double]], maxDistance: Double) -> [Int] {
         let count = points.count
         var distance = [Double](repeating: 0, count: count * count)

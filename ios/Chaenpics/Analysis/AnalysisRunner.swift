@@ -36,16 +36,18 @@ final class AnalysisRunner {
     /// 휴지통 밖의 사진을 저장소가 준 순서대로 계산하고, 찾은 얼굴과 잰 선명도, 비슷한 사진 묶음을 올린다. 단위 테스트와 UI 테스트가 앱을 띄울 때는 돌리지 않는다.
     static func live(repository: any PhotoRepository, backend: AppBackend) -> AnalysisRunner? {
         let environment = ProcessInfo.processInfo.environment
-        guard environment["XCTestConfigurationFilePath"] == nil, environment[disabledKey] == nil, !PhotoAnalyzers.all.isEmpty else {
-            return nil
-        }
+        guard environment["XCTestConfigurationFilePath"] == nil, environment[disabledKey] == nil else { return nil }
         let images: any AnalysisImageSource = switch backend {
         case .mock: RepositoryThumbnailSource(repository: repository)
         case .http: SavedThumbnailSource(files: .standard)
         }
         let ledger = AnalysisLedger.standard(for: backend)
-        let queue = AnalysisQueue(ledger: ledger, images: images, analyzers: PhotoAnalyzers.all)
-        let uploader = FaceUploader(ledger: ledger) { faces, changeId in try await repository.addFaces(faces, changeId: changeId) }
+        // 모델이 없거나 열지 못하면 벡터 없이 얼굴을 올린다. 모델이 들어오면 올린 얼굴도 같은 id로 다시 올려 벡터를 채운다.
+        let faceModel = CoreMLFaceEmbeddingModel.bundled()
+        let queue = AnalysisQueue(ledger: ledger, images: images, analyzers: PhotoAnalyzers.all(ledger: ledger, faceModel: faceModel))
+        let uploader = FaceUploader(ledger: ledger, faceModel: faceModel) {
+            faces, changeId in try await repository.addFaces(faces, changeId: changeId)
+        }
         let similar = SimilarUploader(ledger: ledger, rule: { SimilarSettings.rule() }) {
             try await SimilarLibrary.load(from: repository)
         } send: { upload, changeId in

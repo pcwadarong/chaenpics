@@ -40,6 +40,8 @@ struct People: Sendable, PhotoEditable {
     private var faces: [Face]
     private var hiddenPersonIds: Set<Tag.ID>
     private var hiddenFaceIds: Set<Face.ID>
+    /// 이름 없는 얼굴마다 처음 읽을 때 묶인 묶음의 번호(`clusterNumbers`).
+    private let clusterNumbers: [Face.ID: Int]
     /// 숨긴 사람까지. 사진이 많은 사람부터다.
     private var everyone: [Person] = []
 
@@ -60,6 +62,7 @@ struct People: Sendable, PhotoEditable {
         self.faces = faces
         hiddenPersonIds = Set(dismissed.filter { $0.kind == .hiddenPerson }.map(\.targetId))
         hiddenFaceIds = Set(dismissed.filter { $0.kind == .hiddenFace }.map(\.targetId))
+        clusterNumbers = Self.clusterNumbers(faces, shown: Set(photos.map(\.id)), hidden: hiddenFaceIds)
         summarize()
     }
 
@@ -140,19 +143,39 @@ struct People: Sendable, PhotoEditable {
 
         // 휴지통에 있는 사진의 얼굴은 확인할 장 수에 들어가지 않게 뺀다.
         let unnamed = faces.filter { $0.tagId == nil && order[$0.photoId] != nil }
-        unknownFaces = Self.grouped(unnamed.filter { !hiddenFaceIds.contains($0.id) }, order: order)
-        hiddenFaces = Self.grouped(unnamed.filter { hiddenFaceIds.contains($0.id) }, order: order)
+        unknownFaces = grouped(unnamed.filter { !hiddenFaceIds.contains($0.id) }, order: order)
+        hiddenFaces = grouped(unnamed.filter { hiddenFaceIds.contains($0.id) }, order: order)
     }
 
     /// 벡터가 가까운 얼굴끼리 묶는다(`FaceClusterer`). 벡터가 없거나(`nil`) 빈(`[]`) 얼굴은 누구와 같은지 모르니 묶지 않는다.
     /// 함께 묶으면 다른 사람에게 한 번에 같은 이름이 붙는다. 숨긴 얼굴과 보이는 얼굴은 따로 묶어서, 숨긴 것과 닮은 새 얼굴은 다시 보인다.
-    private static func grouped(_ faces: [Face], order: [Photo.ID: Int]) -> [UnknownFace] {
-        FaceClusterer.clusters(faces)
-            .map { faces in
+    ///
+    /// 묶기는 얼굴 수의 제곱만큼 걸려서 처음 만들 때 한 번만 한다(`PeopleModel`이 메인 액터 밖에서 만든다).
+    /// 그 뒤 이름 붙이기, 숨기기, 휴지통으로 바뀐 것은 메인 액터에서 그 묶음을 나누거나 얼굴을 빼기만 한다(`grouped`).
+    /// 묶음에서 얼굴을 빼도 남은 얼굴끼리는 여전히 기준값 안이라 틀리게 묶이지 않는다.
+    /// 처음에 없던 얼굴(이름을 되돌린 얼굴, 휴지통에서 꺼낸 사진의 얼굴)은 다시 읽을 때까지 혼자 보인다.
+    private static func clusterNumbers(_ faces: [Face], shown: Set<Photo.ID>, hidden: Set<Face.ID>) -> [Face.ID: Int] {
+        let unnamed = faces.filter { $0.tagId == nil && shown.contains($0.photoId) }
+        let clusters = FaceClusterer.clusters(unnamed.filter { !hidden.contains($0.id) })
+            + FaceClusterer.clusters(unnamed.filter { hidden.contains($0.id) })
+        var numbers: [Face.ID: Int] = [:]
+        for (number, cluster) in clusters.enumerated() {
+            for face in cluster { numbers[face.id] = number }
+        }
+        return numbers
+    }
+
+    private func grouped(_ faces: [Face], order: [Photo.ID: Int]) -> [UnknownFace] {
+        // 처음에 묶지 않은 얼굴은 다른 얼굴과 겹치지 않는 자기 id를 묶음 이름으로 쓴다.
+        let byCluster = Dictionary(grouping: faces) { (face: Face) -> String in
+            if let number = clusterNumbers[face.id] { String(number) } else { "face:" + face.id }
+        }
+        return byCluster.values
+            .map { (faces: [Face]) -> UnknownFace in
                 UnknownFace(
                     faceIds: Set(faces.map(\.id)),
                     photoIds: Set(faces.map(\.photoId)).sorted { order[$0]! < order[$1]! },
-                    boxes: boxes(of: faces)
+                    boxes: Self.boxes(of: faces)
                 )
             }
             .sorted { ($1.photoIds.count, $0.id) < ($0.photoIds.count, $1.id) }
