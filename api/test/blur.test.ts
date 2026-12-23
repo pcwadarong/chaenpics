@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { PAGE_SIZE } from "../src/page.ts";
 import { useServer, type Json } from "./server.ts";
 
@@ -18,6 +18,9 @@ const changeRows = async () =>
   (await (await server.env()).DB.prepare("SELECT count(*) AS n FROM photo_changes").first<Json>())!.n;
 
 describe("흐림 점수", () => {
+  // 시드(앱의 library.json)에는 목데이터 화면용 점수가 들어 있다. 여기서는 아직 아무것도 재지 않은 서버에서 시작한다.
+  beforeEach(() => sql("UPDATE photos SET blur_score = NULL"));
+
   it("점수를 보냈을 때, 사진 목록에 실리고 재지 않은 사진은 null이어야 한다", async () => {
     expect(await send([{ id: "photo-01", blur_score: 12.5 }, { id: "photo-02", blur_score: 0 }])).toEqual({
       status: 200,

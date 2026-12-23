@@ -125,6 +125,8 @@ struct SharperKeepTests {
     @Test func cleanupPicksTheSharperNext() throws {
         var library = try MockLibrary.load()
         library.photos.removeAll { $0.id == "photo-46" }
+        // 목데이터에는 점수가 있다. 재기 전과 같게 지운다.
+        for index in library.photos.indices { library.photos[index].blurScore = nil }
         func kept(_ library: MockLibrary) -> Photo.ID? {
             CleanupContents(
                 photos: library.photos, folders: library.folders, similarMembers: library.similarMembers, dismissed: [],
@@ -226,11 +228,12 @@ struct BlurScoreUploaderTests {
     /// 서버에 닿지 못하면 적지 않고 멈춘다. 다음에 같은 점수를 올린다.
     @Test func offlineKeepsScoresForLater() async throws {
         let scene = try BlurScene()
+        let before = try await scene.score(of: "photo-01")
         try await scene.measure(["photo-01": 50])
         await scene.sending.set(failures: 1)
 
         #expect(await scene.uploader().upload().isStopped)
-        #expect(try await scene.score(of: "photo-01") == nil)
+        #expect(try await scene.score(of: "photo-01") == before)
 
         #expect(await scene.uploader().upload() == BlurUploadReport(sent: 1))
         #expect(try await scene.score(of: "photo-01") == 50)
@@ -295,10 +298,11 @@ struct MockBlurScoresTests {
     /// 없는 사진이 섞이면 아무것도 쓰지 않는다. 같은 사진이 두 번 있거나 음수면 거절한다.
     @Test func rejectsWithoutWriting() async throws {
         let repository = MockPhotoRepository(library: try MockLibrary.load())
+        let before = try await repository.allPhotos().first { $0.id == "photo-01" }?.blurScore
         await #expect(throws: PhotoRepositoryError.photoNotFound("photo-x")) {
             try await repository.saveBlurScores([BlurScore(id: "photo-01", blurScore: 10), BlurScore(id: "photo-x", blurScore: 1)])
         }
-        #expect(try await repository.allPhotos().first { $0.id == "photo-01" }?.blurScore == nil)
+        #expect(try await repository.allPhotos().first { $0.id == "photo-01" }?.blurScore == before)
         await #expect(throws: PhotoRepositoryError.invalidRequest) {
             try await repository.saveBlurScores([BlurScore(id: "photo-01", blurScore: 1), BlurScore(id: "photo-01", blurScore: 2)])
         }

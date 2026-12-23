@@ -48,6 +48,24 @@ struct HTTPPhotoRepositoryTests {
         #expect(FakeServer.requests(host).filter { $0.path == "/folders" }.count == 2 * ((seed.library.folders.count + 1) / 2))
     }
 
+    /// 서버는 앱보다 먼저 분류를 더할 수 있다(`blurry`가 그랬다). 모르는 줄 하나 때문에 목록 전체를 못 읽으면 안 된다.
+    @Test func skipsCleanupKindsTheAppDoesNotKnow() async throws {
+        var seed = try SeedServer()
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        let photoId = seed.library.photos[1].id
+        seed.dismissed += [
+            DismissedRow(kind: "blurry", targetId: photoId, dismissedAt: day),
+            DismissedRow(kind: "not_yet_in_app", targetId: photoId, dismissedAt: day),
+        ]
+        let server = seed
+        let repository = makeRepository(host: FakeServer.start { server.reply($0, revision: "r1") })
+
+        let ids = try await repository.dismissedCleanupItems().map(\.id)
+        #expect(ids.count == server.dismissed.count - 1)
+        #expect(ids.contains(DismissedCleanupItem.ID(kind: .blurry, targetId: photoId)))
+        #expect(try await repository.allPhotos() == server.library.photos)
+    }
+
     @Test func trashKeepsPurgeState() async throws {
         let seed = try SeedServer()
         let repository = makeRepository(host: FakeServer.start { seed.reply($0, revision: "r1") })

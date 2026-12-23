@@ -51,7 +51,8 @@ final class AnalysisRunner {
         } send: { upload, changeId in
             try await repository.saveSimilarGroups(upload, changeId: changeId)
         }
-        let blur = BlurScoreUploader(ledger: ledger) { scores in try await repository.saveBlurScores(scores) }
+        // 목데이터의 썸네일은 한 색이라 잰 점수가 모두 0이다. 올리면 목데이터(library.json)에 둔 점수를 덮어 모든 사진이 흐린 사진이 된다.
+        let blur = backend == .mock ? nil : BlurScoreUploader(ledger: ledger) { scores in try await repository.saveBlurScores(scores) }
         return AnalysisRunner(queue: queue, uploader: uploader, similar: similar, blur: blur) { try await repository.allPhotos().map(\.id) }
     }
 
