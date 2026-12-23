@@ -172,7 +172,8 @@ describe("folders.updated_at", () => {
     const identity = { sha256: hash("sha256"), file_name: "a.heic" };
     const { uploads } = (await server.request("POST", "/uploads", identity)).body;
     for (const { url, method, headers } of Object.values<Json>(uploads)) await fetch(url, { method, headers, body: content });
-    const { id, r2_key, thumb_sm_key, thumb_lg_key, imported_at, deleted_at, place_detail, ...base } = library.photos![0]!;
+    // blur_score는 폰이 따로 올리는 값이라(POST /photos/blur) 사진을 기록할 때는 보내지 않는다.
+    const { id, r2_key, thumb_sm_key, thumb_lg_key, imported_at, deleted_at, place_detail, blur_score, ...base } = library.photos![0]!;
     const photo = { ...base, ...identity, md5: hash("md5"), bytes: Buffer.byteLength(content) };
 
     await (await server.env()).DB.prepare("UPDATE folders SET updated_at = ?").bind(time).run();
