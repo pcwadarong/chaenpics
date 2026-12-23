@@ -144,12 +144,10 @@ struct People: Sendable, PhotoEditable {
         hiddenFaces = Self.grouped(unnamed.filter { hiddenFaceIds.contains($0.id) }, order: order)
     }
 
-    /// 목데이터는 같은 사람의 벡터가 모두 같다. 실제 얼굴을 거리로 묶는 것은 #17에서 만든다.
-    /// 벡터가 없거나(`nil`) 빈(`[]`) 얼굴은 누구와 같은지 모르니 묶지 않는다. 함께 묶으면 다른 사람에게 한 번에 같은 이름이 붙는다.
+    /// 벡터가 가까운 얼굴끼리 묶는다(`FaceClusterer`). 벡터가 없거나(`nil`) 빈(`[]`) 얼굴은 누구와 같은지 모르니 묶지 않는다.
+    /// 함께 묶으면 다른 사람에게 한 번에 같은 이름이 붙는다. 숨긴 얼굴과 보이는 얼굴은 따로 묶어서, 숨긴 것과 닮은 새 얼굴은 다시 보인다.
     private static func grouped(_ faces: [Face], order: [Photo.ID: Int]) -> [UnknownFace] {
-        Dictionary(grouping: faces) { face in
-            face.embedding.flatMap { $0.isEmpty ? nil : AnyHashable($0) } ?? AnyHashable(face.id)
-        }.values
+        FaceClusterer.clusters(faces)
             .map { faces in
                 UnknownFace(
                     faceIds: Set(faces.map(\.id)),
