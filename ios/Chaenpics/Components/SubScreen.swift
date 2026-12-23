@@ -46,8 +46,8 @@ struct SubScreen<Actions: View, Content: View>: View {
         .screenBackground()
     }
 
-    /// 예전에는 "folders / 여행 / "처럼 지나온 경로를 글자로만 적었는데, 버튼으로 보이지 않아 뒤로 버튼 하나로 바꿨다.
-    /// 깊이 들어간 폴더에서 한 번에 돌아가는 길은 iOS의 뒤로 버튼처럼 길게 눌러 고르게 남긴다.
+    /// 지나온 경로를 글자로 늘어놓으면 버튼으로 보이지 않아, 앞 화면 하나만 버튼으로 둔다.
+    /// 깊이 들어간 폴더에서 한 번에 돌아가는 길은 iOS의 뒤로 버튼처럼 길게 눌러 고른다.
     private var backButton: some View {
         let names = [tab.label] + parents
         return BackButton(

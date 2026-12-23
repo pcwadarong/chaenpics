@@ -13,6 +13,8 @@ struct BackButton: View {
     let accessibilityLabel: String
     /// 앞 화면보다 더 앞의 화면들. 가까운 것부터.
     var earlier: [Stop] = []
+    /// 화면을 내리는 대신 할 일. 시트 안에서 앞 단계로 돌아갈 때 쓴다.
+    var action: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -20,7 +22,7 @@ struct BackButton: View {
     var body: some View {
         Group {
             if earlier.isEmpty {
-                Button { dismiss() } label: { label }
+                Button { goBack() } label: { label }
             } else {
                 Menu {
                     ForEach(Array(earlier.enumerated()), id: \.offset) { _, stop in
@@ -29,7 +31,7 @@ struct BackButton: View {
                 } label: {
                     label
                 } primaryAction: {
-                    dismiss()
+                    goBack()
                 }
                 .menuStyle(.button)
             }
@@ -46,6 +48,12 @@ struct BackButton: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
+        // 길게 누르는 메뉴는 화면에 보이지 않아 VoiceOver에는 알려 준다.
+        .accessibilityHint(earlier.isEmpty ? "" : "길게 누르면 더 앞 화면으로 바로 가요")
+    }
+
+    private func goBack() {
+        if let action { action() } else { dismiss() }
     }
 }
 

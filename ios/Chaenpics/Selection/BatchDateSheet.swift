@@ -8,7 +8,10 @@ struct BatchDateSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        SheetScaffold(title: form.title, isCloseDisabled: form.picker.isSaving) {
+        SheetScaffold(
+            title: form.title, isCloseDisabled: form.picker.isSaving,
+            back: form.isShifting ? BackButton.Stop(name: "날짜 바꾸기", action: form.showDay) : nil
+        ) {
             if form.isShifting { shift } else { day }
         }
         .batchBar(form.picker) {
