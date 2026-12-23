@@ -8,6 +8,8 @@
   "scripts": {
     "dev": "wrangler dev --local",
     "db:setup": "wrangler d1 migrations apply DB --local && node seed/run.ts",
+    "staging:config": "node staging/config.ts",
+    "staging:check": "node staging/config.ts --check",
     "test": "vitest run",
     "typecheck": "tsc"
   },

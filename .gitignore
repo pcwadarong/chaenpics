@@ -22,4 +22,7 @@ node_modules/
 # wrangler 로컬 상태(로컬 D1, R2)
 .wrangler/
 
+# 실제 staging·prod 값을 채운 wrangler 설정(api/staging/config.ts가 만든다)
+wrangler.*.local.jsonc
+
 .DS_Store
