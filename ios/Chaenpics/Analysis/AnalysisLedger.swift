@@ -74,6 +74,17 @@ actor AnalysisLedger {
         )
     }
 
+    /// 여러 사진을 한 번에 끝냈다고 적는다. 수만 줄이어도 트랜잭션 하나다.
+    func record(_ photoIds: [Photo.ID], step: String, version: String, result: Data) throws {
+        let database = try open()
+        try database.transaction {
+            try database.run(
+                "INSERT OR REPLACE INTO analyses (photo_id, step, version, result) VALUES (?, ?, ?, ?)",
+                photoIds.map { [.text($0), .text(step), .text(version), .blob(result)] }
+            )
+        }
+    }
+
     /// 파일을 지운다. 다음에 쓸 때 새로 만든다.
     func removeAll() {
         database = nil

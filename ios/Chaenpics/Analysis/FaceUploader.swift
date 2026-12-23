@@ -8,6 +8,8 @@ import os
 /// - 서버에서 사진이 없어졌으면(완전히 지운 사진) 그 사진만 빼고 나머지를 다시 보낸다. 그 사진은 올릴 곳이 없어 끝난 것으로 적는다.
 /// - 지우는 중인 사진은 이번에만 뺀다. 적지 않아서, 비우기가 취소되면 다음에 올라간다.
 /// - `skipped`(다른 사진이 이미 쓰는 id)는 로그로 남기고 다시 올리지 않는다. 다른 사진의 얼굴을 덮지 않는다.
+/// - 서버가 거절한 요청(4xx)은 사진마다 나눠 다시 보내고, 혼자서도 거절된 사진은 로그를 남기고 끝난 것으로 적는다.
+/// - 얼굴이 없는 사진도 끝난 것으로 적어 다음에 다시 읽지 않는다.
 actor FaceUploader {
     static let sentStep = "faces.sent"
     /// 한 요청에 넣는 얼굴 수와 본문 크기. 서버 한도(100개, 1.9MB)보다 바이트를 넉넉히 남긴다. 벡터가 생기면 바이트가 먼저 찬다.
@@ -31,54 +33,97 @@ actor FaceUploader {
 
     /// 올리지 않은 얼굴을 모두 올린다. 서버에 닿지 못하거나 취소되면 그 자리에서 멈춘다.
     func upload() async -> FaceUploadReport {
-        var report = FaceUploadReport()
         var waiting: [(photoId: Photo.ID, faces: [DetectedFace])] = []
+        var empty: [Photo.ID] = []
         for (photoId, result) in await ledger.results(step: FaceDetectAnalyzer.step, version: version, notDoneIn: Self.sentStep) {
             guard let faces = FaceDetectAnalyzer.faces(from: result, photoId: photoId) else {
                 // 장부의 값이 깨져 올릴 수 없다. 건너뛰고, 버전이 바뀌어 다시 계산하면 새 값으로 올린다.
                 Self.log.error("장부의 얼굴 값을 읽지 못했다")
                 continue
             }
-            // 얼굴이 없는 사진은 올릴 것이 없다.
-            if !faces.isEmpty { waiting.append((photoId, faces)) }
+            if faces.isEmpty { empty.append(photoId) } else { waiting.append((photoId, faces)) }
+        }
+        // 얼굴이 없는 사진은 올릴 것이 없다. 한 번 적어 두어 다음 올리기에서 다시 읽지 않는다.
+        if !empty.isEmpty {
+            try? await ledger.record(empty, step: Self.sentStep, version: version, result: Data())
         }
         // 사진의 얼굴이 두 요청에 나뉘면 마지막 얼굴을 보낸 뒤에 그 사진을 적는다.
-        let lastFaceIds = Set(waiting.compactMap(\.faces.last?.id))
-        var gone: Set<Photo.ID> = []
+        var run = Run(lastFaceIds: Set(waiting.compactMap(\.faces.last?.id)))
         for batch in Self.batches(waiting.flatMap(\.faces)) {
-            var faces = batch.filter { !gone.contains($0.photoId) }
-            var purging: Set<Photo.ID> = []
-            while !faces.isEmpty {
-                guard !Task.isCancelled else {
-                    report.isStopped = true
-                    return report
-                }
-                do {
-                    let answer = try await send(faces, PhotoChange.newId())
-                    report.added += answer.added.count
-                    if !answer.skipped.isEmpty {
-                        Self.log.error("다른 사진의 얼굴과 id가 겹쳐 \(answer.skipped.count)개를 올리지 못했다")
-                        report.skipped += answer.skipped
-                    }
-                    break
-                } catch PhotoRepositoryError.photoNotFound(let photoId) where faces.contains(where: { $0.photoId == photoId }) {
-                    gone.insert(photoId)
-                    report.gone.append(photoId)
-                    await mark(photoId)
-                } catch PhotoRepositoryError.photoPurging(let photoIds) where faces.contains(where: { photoIds.contains($0.photoId) }) {
-                    purging.formUnion(photoIds)
-                } catch {
-                    report.isStopped = true
-                    return report
-                }
-                faces.removeAll { gone.contains($0.photoId) || purging.contains($0.photoId) }
-            }
-            for photoId in faces.filter({ lastFaceIds.contains($0.id) }).map(\.photoId) {
-                await mark(photoId)
-                report.sent.append(photoId)
+            guard await deliver(batch, &run) else {
+                run.report.isStopped = true
+                break
             }
         }
-        return report
+        return run.report
+    }
+
+    /// 한 번 올리는 동안 요청들이 같이 보는 것.
+    private struct Run {
+        let lastFaceIds: Set<Face.ID>
+        var report = FaceUploadReport()
+        /// 이번에 더 보내지 않을 사진. 서버에 없거나 거절된 사진(장부에 적음), 지우는 중인 사진(적지 않음).
+        /// 요청마다 새로 만들면, 앞 요청에서 뺀 사진의 끝 얼굴이 뒤 요청에서 가서 그 사진을 다 올렸다고 잘못 적는다.
+        var gone: Set<Photo.ID> = []
+        var purging: Set<Photo.ID> = []
+
+        func isLeftOut(_ face: DetectedFace) -> Bool { gone.contains(face.photoId) || purging.contains(face.photoId) }
+    }
+
+    /// 요청 하나를 보낸다. 멈춰야 하면(닿지 못함, 취소, 화면이 낡음) false다.
+    /// 서버가 요청을 거절하면(400 같은 4xx) 사진마다 나눠 다시 보내고, 혼자서도 거절된 사진만 적고 건너뛴다.
+    /// 거절된 요청에서 멈추면 사진 id 순이라 매번 같은 요청이 먼저 가서 그 뒤 얼굴이 영영 올라가지 않는다.
+    private func deliver(_ batch: [DetectedFace], _ run: inout Run) async -> Bool {
+        var faces = batch.filter { !run.isLeftOut($0) }
+        while !faces.isEmpty {
+            guard !Task.isCancelled else { return false }
+            do {
+                let answer = try await send(faces, PhotoChange.newId())
+                run.report.added += answer.added.count
+                if !answer.skipped.isEmpty {
+                    Self.log.error("다른 사진의 얼굴과 id가 겹쳐 \(answer.skipped.count)개를 올리지 못했다")
+                    run.report.skipped += answer.skipped
+                }
+                break
+            } catch PhotoRepositoryError.photoNotFound(let photoId) where faces.contains(where: { $0.photoId == photoId }) {
+                run.gone.insert(photoId)
+                run.report.gone.append(photoId)
+                await mark(photoId)
+            } catch PhotoRepositoryError.photoPurging(let photoIds) where faces.contains(where: { photoIds.contains($0.photoId) }) {
+                run.purging.formUnion(photoIds)
+            } catch let error where Self.isRejection(error) {
+                let photoIds = faces.map(\.photoId).reduce(into: [Photo.ID]()) { if $0.last != $1 { $0.append($1) } }
+                if photoIds.count > 1 {
+                    for photoId in photoIds {
+                        guard await deliver(faces.filter { $0.photoId == photoId }, &run) else { return false }
+                    }
+                    return true
+                }
+                Self.log.error("서버가 얼굴 \(faces.count)개를 거절했다: \(String(describing: error))")
+                run.gone.insert(photoIds[0])
+                run.report.rejected.append(photoIds[0])
+                await mark(photoIds[0])
+                return true
+            } catch {
+                return false
+            }
+            faces.removeAll { run.isLeftOut($0) }
+        }
+        for photoId in faces.filter({ run.lastFaceIds.contains($0.id) }).map(\.photoId) {
+            await mark(photoId)
+            run.report.sent.append(photoId)
+        }
+        return true
+    }
+
+    /// 서버가 받고 거절한 것. 다시 보내도 같다. 로그인(401), 너무 잦음(429), 시간 초과(408)는 나중에 될 수 있어 빼고,
+    /// 화면이 낡은 것(`LibraryOutdated`)도 사용자가 다시 읽으면 풀려서 뺀다.
+    static func isRejection(_ error: any Error) -> Bool {
+        switch error {
+        case PhotoRepositoryError.invalidRequest: true
+        case APIError.server(let status, _): (400..<500).contains(status) && ![401, 408, 429].contains(status)
+        default: false
+        }
     }
 
     private func mark(_ photoId: Photo.ID) async {
@@ -117,6 +162,8 @@ struct FaceUploadReport: Equatable, Sendable {
     var skipped: [Face.ID] = []
     /// 서버에 없는 사진. 올리지 않고 끝난 것으로 적었다.
     var gone: [Photo.ID] = []
+    /// 서버가 거절한 사진. 로그를 남기고 끝난 것으로 적었다. 버전이 바뀌어 다시 계산하면 다시 올린다.
+    var rejected: [Photo.ID] = []
     /// 서버에 닿지 못했거나 취소되어 남은 사진이 있다.
     var isStopped = false
 }

@@ -303,6 +303,81 @@ struct FaceUploaderTests {
 }
 
 @Suite(.timeLimit(.minutes(1)))
+struct FaceUploaderRetryTests {
+    private func left(_ ledger: AnalysisLedger) async -> [Photo.ID] {
+        await ledger.results(step: FaceDetectAnalyzer.step, version: FaceDetectAnalyzer.version, notDoneIn: FaceUploader.sentStep).map(\.photoId)
+    }
+
+    /// 서버가 거절한 요청 하나가 뒤의 얼굴을 막지 않는다. 사진마다 나눠 다시 보내 거절된 사진만 적고 건너뛴다.
+    @Test func rejectedPhotoDoesNotBlockTheRest() async throws {
+        let ledger = emptyLedger()
+        let repository = MockPhotoRepository(library: try .load())
+        let sending = Sending(repository: repository)
+        try await record(ledger, ["photo-01": [box], "photo-02": [box], "photo-03": [box]])
+        let uploader = FaceUploader(ledger: ledger) { faces, changeId in
+            if faces.contains(where: { $0.photoId == "photo-02" }) { throw APIError.server(status: 400, code: "invalid_body") }
+            return try await sending.send(faces, changeId)
+        }
+
+        let report = await uploader.upload()
+
+        #expect(report == FaceUploadReport(sent: ["photo-01", "photo-03"], added: 2, rejected: ["photo-02"]))
+        #expect(await left(ledger).isEmpty)
+        #expect(await uploader.upload() == FaceUploadReport())
+    }
+
+    /// 로그인, 잦음, 화면이 낡음은 나중에 될 수 있어 거절로 보지 않고 멈춘다. 장부에 적지 않는다.
+    @Test func retryableRefusalsStop() async throws {
+        for error: any Error in [APIError.server(status: 401, code: "unauthorized"), APIError.server(status: 429, code: "x"), LibraryOutdated()] {
+            let ledger = emptyLedger()
+            try await record(ledger, ["photo-01": [box]])
+            let report = await FaceUploader(ledger: ledger) { _, _ in throw error }.upload()
+            #expect(report.isStopped && report.rejected.isEmpty, "\(error)")
+            #expect(await left(ledger) == ["photo-01"])
+        }
+    }
+
+    /// 얼굴이 없는 사진은 한 번 적어 두어 다음 올리기에서 다시 읽지 않는다.
+    @Test func photosWithoutFacesAreReadOnce() async throws {
+        let ledger = emptyLedger()
+        try await record(ledger, ["photo-01": [], "photo-02": []])
+        #expect(await left(ledger) == ["photo-01", "photo-02"])
+
+        let report = await uploader(ledger, Sending(repository: MockPhotoRepository(library: try .load()))).upload()
+
+        #expect(report == FaceUploadReport())
+        #expect(await left(ledger).isEmpty)
+    }
+
+    /// 사진의 얼굴이 두 요청에 걸치고 앞 요청에서 지우는 중이었으면, 그사이 비우기가 취소돼도 뒤 요청에서 끝 얼굴만 가서
+    /// 그 사진을 다 올렸다고 적지 않는다. 다음 올리기에서 처음부터 다시 간다.
+    @Test func purgingPhotoSplitAcrossRequestsIsNotMarked() async throws {
+        let ledger = emptyLedger()
+        let repository = MockPhotoRepository(library: try .load())
+        let sending = Sending(repository: repository)
+        let crowd = (0..<150).map { FaceBox(x: Double($0) / 200, y: 0.1, width: 0.004, height: 0.004) }
+        try await record(ledger, ["photo-01": crowd])
+        let calls = Sending(repository: repository)
+        let first = FaceUploader(ledger: ledger) { faces, changeId in
+            // 첫 요청에서만 지우는 중이고, 그 뒤 비우기가 취소됐다.
+            if await calls.requests.isEmpty {
+                _ = try? await calls.send([], changeId)
+                throw PhotoRepositoryError.photoPurging(["photo-01"])
+            }
+            return try await sending.send(faces, changeId)
+        }
+
+        let report = await first.upload()
+
+        #expect(report.sent.isEmpty)
+        #expect(await sending.requests.isEmpty)
+        #expect(await left(ledger) == ["photo-01"])
+        let again = await uploader(ledger, sending).upload()
+        #expect(again == FaceUploadReport(sent: ["photo-01"], added: 150))
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
 struct HTTPAddFacesTests {
     /// `POST /faces`가 서버의 모양(`change_id`, 왼쪽 위 원점 `bbox`, 빈 `embedding`)으로 나가고 답을 읽는다. 목록의 얼굴 위치도 읽는다.
     @Test func sendsWhatTheServerExpects() async throws {
@@ -338,5 +413,51 @@ struct HTTPAddFacesTests {
         }
         // 답을 못 받은 변경으로 남기지 않는다. 다시 보내는 건 장부를 보는 `FaceUploader`가 한다.
         #expect(try await repository.sender.unsent().isEmpty)
+    }
+
+    /// 서버가 꺼져 디스크의 목록을 보이던 중 네트워크가 돌아와 얼굴을 올려도, 앱 자신의 올리기가 바꾼 `revision` 때문에
+    /// "화면을 모두 새로 읽으세요"가 켜지지 않는다. 켜지면 사용자는 아무것도 바뀌지 않았는데 쓰기가 막힌다.
+    @Test func uploadAfterOfflineDoesNotBlockWrites() async throws {
+        let server = try AttachmentServer()
+        let power = ServerSwitch()
+        let reply = #"{"change_id":"c","added":[],"skipped":[]}"#
+        let host = FakeServer.start(power.wrap { request in
+            guard request.httpMethod == "POST", request.path == "/faces" else { return server.handle(request) }
+            // 서버는 얼굴을 더하면 `person_changes`에 detect를 남겨 `revision`이 바뀐다.
+            server.change { _ in }
+            return .json(200, reply)
+        })
+        let cache = LibraryCache(directory: URL.temporaryDirectory.appending(path: "FaceCache-\(UUID().uuidString)", directoryHint: .isDirectory))
+        _ = try await makeRepository(host: host, cache: cache).allPhotos()
+
+        power.isDown = true
+        let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
+        _ = try await restarted.allPhotos()
+        power.isDown = false
+
+        _ = try await restarted.addFaces([DetectedFace(id: "face-photo-01-0", photoId: "photo-01", bbox: box)], changeId: PhotoChange.newId())
+        _ = try await restarted.allPhotos()
+
+        #expect(await restarted.state().mustReread == false)
+    }
+
+    /// 디스크의 목록을 보인 사이 다른 기기가 바꿨으면 올리지 않고 `LibraryOutdated`를 던진다. 올리기는 멈췄다가 다음에 다시 한다.
+    @Test func outdatedScreensStopTheUpload() async throws {
+        let server = try AttachmentServer()
+        let power = ServerSwitch()
+        let host = FakeServer.start(power.wrap(server.handle))
+        let cache = LibraryCache(directory: URL.temporaryDirectory.appending(path: "FaceCache-\(UUID().uuidString)", directoryHint: .isDirectory))
+        _ = try await makeRepository(host: host, cache: cache).allPhotos()
+
+        power.isDown = true
+        let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
+        _ = try await restarted.allPhotos()
+        power.isDown = false
+        server.change { _ in }
+
+        await #expect(throws: LibraryOutdated()) {
+            try await restarted.addFaces([DetectedFace(id: "face-photo-01-0", photoId: "photo-01", bbox: box)], changeId: PhotoChange.newId())
+        }
+        #expect(server.writeLog.isEmpty)
     }
 }
