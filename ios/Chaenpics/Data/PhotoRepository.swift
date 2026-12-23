@@ -104,6 +104,11 @@ protocol PhotoRepository: OriginalFiles {
     /// 휴지통에 있는 사진에도 더한다. 없는 사진이 하나라도 있으면 `photoNotFound`, 지우는 중이면 `photoPurging`이고 아무것도 더하지 않는다.
     /// 사진의 값은 바꾸지 않아 장 수를 확인받지 않고 되돌리지 않는다. 답을 못 받으면 새 `changeId`로 다시 보내도 얼굴이 늘지 않는다.
     func addFaces(_ faces: [DetectedFace], changeId: PhotoChange.ID) async throws -> AddedFaces
+    /// 폰이 계산한 비슷한 사진 묶음을 올린다(`POST /similar-groups`). `photoIds` 중 한 장이라도 든 자동 묶음은 계산하지 않은 구성원까지
+    /// 지우고 `groups`로 바꾼다. 직접 묶거나 손댄 묶음, 다시 추천 안 함으로 한 묶음, 휴지통에 있는 사진은 넣지 않고 `skippedPhotoIds`로 준다.
+    /// 없는 사진이 하나라도 있으면 `photoNotFound`, 지우는 중이면 `photoPurging`이고 아무것도 바꾸지 않는다.
+    /// 사진의 값은 바꾸지 않아 장 수를 확인받지 않고 되돌리지 않는다. 같은 내용을 새 `changeId`로 다시 보내도 결과가 같다.
+    func saveSimilarGroups(_ upload: SimilarUpload, changeId: PhotoChange.ID) async throws -> SavedSimilarGroups
     /// 이름 없는 얼굴에 이름을 붙이고, 그 얼굴이 나온 사진 모두에 태그를 붙인다. `new`의 이름을 쓰는 사람이 있으면 합치지 않고 `tagNameTaken`을 던진다.
     /// 그사이에 이름이 붙은 얼굴이 있으면 `facesChanged`를 던진다. 한 장이어도 사용자가 확인한 장 수가 실제와 같아야 한다.
     /// 다시 보내는 방법은 `editMemo`와 같다. `undoChange`로 되돌리면 얼굴은 다시 이름이 없어지고, 이때 만든 이름은 쓰는 사진이 없으면 함께 없어진다.

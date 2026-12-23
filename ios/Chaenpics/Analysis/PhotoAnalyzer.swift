@@ -15,7 +15,13 @@ protocol PhotoAnalyzer: Sendable {
     func analyze(_ image: CGImage, photoId: Photo.ID) async throws -> Data
 }
 
-/// 앱이 켜질 때 돌리는 계산. 비슷한 사진(#17 B2)과 선명도(B3)가 여기에 더해진다.
+/// 앱이 켜질 때 돌리는 계산. 선명도(#17 B3)가 여기에 더해진다.
 enum PhotoAnalyzers {
+    #if targetEnvironment(simulator)
+    /// 시뮬레이터의 Vision은 어느 사진에나 같은 특징값을 줘서(개정 2를 CPU로, 개정 1과 GPU는 열지도 못함) 모든 사진이 한 묶음이 된다.
+    /// 그래서 시뮬레이터에서는 비슷한 사진을 계산하지 않는다. 묶는 규칙은 단위 테스트가 손으로 만든 특징값으로 본다.
     static let all: [any PhotoAnalyzer] = [FaceDetectAnalyzer()]
+    #else
+    static let all: [any PhotoAnalyzer] = [FaceDetectAnalyzer(), FeaturePrintAnalyzer()]
+    #endif
 }

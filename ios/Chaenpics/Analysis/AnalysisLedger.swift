@@ -48,6 +48,31 @@ actor AnalysisLedger {
         ).first
     }
 
+    /// `step`을 `version`으로 끝낸 사진의 값. `photoIds`를 주면 그 사진만, 아니면 모두 읽는다.
+    /// 사진마다 묻지 않고 몇백 장씩 한 번에 읽는다. 읽지 못하면 끝낸 게 없다고 답한다.
+    func results(step: String, version: String, of photoIds: [Photo.ID]? = nil) -> [Photo.ID: Data] {
+        let select = "SELECT photo_id, result FROM analyses WHERE step = ? AND version = ?"
+        do {
+            let database = try open()
+            let rows: [[Data]]
+            if let photoIds {
+                // SQLite가 한 문장에 받는 값의 수(기본 32,766)보다 한참 작게 나눈다.
+                rows = try stride(from: 0, to: photoIds.count, by: 500).flatMap { start in
+                    let part = photoIds[start..<min(start + 500, photoIds.count)]
+                    let marks = Array(repeating: "?", count: part.count).joined(separator: ", ")
+                    return try database.rows(
+                        "\(select) AND photo_id IN (\(marks))", [.text(step), .text(version)] + part.map { .text($0) }, columns: 2
+                    )
+                }
+            } else {
+                rows = try database.rows(select, [.text(step), .text(version)], columns: 2)
+            }
+            return Dictionary(rows.map { (String(decoding: $0[0], as: UTF8.self), $0[1]) }) { first, _ in first }
+        } catch {
+            return [:]
+        }
+    }
+
     /// `step`을 `version`으로 끝냈는데 `next`는 같은 버전으로 아직 끝내지 않은 사진과 그 값. 사진 id 순이다.
     /// 계산한 뒤에 따로 하는 일(서버에 올리기)이 남은 사진을 한 번에 찾는다. 읽지 못하면 남은 게 없다고 답한다.
     func results(step: String, version: String, notDoneIn next: String) -> [(photoId: Photo.ID, result: Data)] {

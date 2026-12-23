@@ -10,8 +10,8 @@ struct MockLibrary: Sendable, Decodable {
     var links: [PhotoLink]
     var faces: [Face]
     var dismissedSuggestions: [DismissedSuggestion]
-    let similarGroups: [SimilarGroup]
-    let similarMembers: [SimilarMember]
+    var similarGroups: [SimilarGroup]
+    var similarMembers: [SimilarMember]
 
     static func load() throws -> MockLibrary {
         guard let url = Bundle.main.url(forResource: "library", withExtension: "json") else {

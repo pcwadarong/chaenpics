@@ -543,6 +543,54 @@ actor MockPhotoRepository: PhotoRepository {
         return AddedFaces(added: added, skipped: skipped)
     }
 
+    /// 서버(`POST /similar-groups`)와 같은 규칙으로 바꾼다. 기록을 남기지 않아 되돌리지 않는다.
+    func saveSimilarGroups(_ upload: SimilarUpload, changeId: PhotoChange.ID) async throws -> SavedSimilarGroups {
+        try await waitForEdit()
+        let sent = Set(upload.photoIds)
+        let grouped = upload.groups.flatMap { $0.members.map(\.photoId) }
+        guard !sent.isEmpty, sent.count == upload.photoIds.count, Set(grouped).count == grouped.count, Set(grouped).isSubset(of: sent),
+              upload.groups.allSatisfy({ $0.members.count > 1 && $0.members.count(where: \.keep) == 1 && $0.members.allSatisfy { $0.distance >= 0 } })
+        else { throw PhotoRepositoryError.invalidRequest }
+        for photoId in upload.photoIds.sorted() { _ = try index(of: photoId) }
+        try checkNotPurging(upload.photoIds)
+
+        // 사용자가 정한 묶음(직접 묶거나 손댐, 다시 추천 안 함)과 휴지통 사진은 그대로 둔다.
+        let dismissed = Set(dismissedCleanupAt.keys.filter { $0.kind == .similarGroup }.map(\.targetId))
+        let keptGroups = Set(library.similarGroups.filter { $0.origin == .manual || dismissed.contains($0.id) }.map(\.id))
+        let keptPhotos = Set(library.similarMembers.filter { keptGroups.contains($0.groupId) }.map(\.photoId))
+        let trashed = Set(library.photos.filter { $0.deletedAt != nil }.map(\.id))
+        let left = keptPhotos.union(trashed)
+        // 보낸 사진이 한 장이라도 든 자동 묶음은 보내지 않은 구성원까지 통째로 지운다.
+        let replaced = Set(library.similarMembers.filter { sent.contains($0.photoId) && !keptGroups.contains($0.groupId) }.map(\.groupId))
+        library.similarGroups.removeAll { replaced.contains($0.id) }
+        library.similarMembers.removeAll { replaced.contains($0.groupId) }
+
+        var skipped = upload.photoIds.filter { left.contains($0) && !grouped.contains($0) }
+        var groups: [SimilarGroup] = []
+        var members: [SimilarMember] = []
+        for group in upload.groups {
+            var placed = group.members.filter { !left.contains($0.photoId) }
+            skipped += group.members.filter { left.contains($0.photoId) }.map(\.photoId)
+            guard placed.count > 1 else {
+                skipped += placed.map(\.photoId)
+                continue
+            }
+            // 남길 사진을 넣지 못했으면 남은 것 중 가장 비슷한 것을 남긴다(서버와 같은 순서).
+            if !placed.contains(where: \.keep), let closest = placed.indices.min(by: { (placed[$0].distance, placed[$0].photoId) < (placed[$1].distance, placed[$1].photoId) }) {
+                placed[closest] = SimilarUpload.Member(photoId: placed[closest].photoId, distance: placed[closest].distance, keep: true)
+            }
+            let id = UUID().uuidString.lowercased()
+            let keep = placed.first(where: \.keep)!.photoId
+            groups.append(SimilarGroup(id: id, stacked: true, coverPhotoId: keep, origin: .auto))
+            members += placed.map { SimilarMember(groupId: id, photoId: $0.photoId, distance: $0.distance, keep: $0.keep) }
+        }
+        library.similarGroups += groups
+        library.similarMembers += members
+        return SavedSimilarGroups(
+            similarGroups: groups, similarMembers: members, removedGroupIds: replaced.sorted(), skippedPhotoIds: skipped
+        )
+    }
+
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange {

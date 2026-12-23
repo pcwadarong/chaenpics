@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 설정 탭. 알림과 집 위치가 있다. 시안이 없어 `docs/DESIGN.md`의 토큰과 공용 컴포넌트로 만들었다.
+/// 설정 탭. 알림, 집 위치, 비슷한 사진 기준이 있다. 시안이 없어 `docs/DESIGN.md`의 토큰과 공용 컴포넌트로 만들었다.
 struct SettingsScreen: View {
     let notifier: PhoneNotifier
     let homes: HomeLocationStore
@@ -11,6 +11,7 @@ struct SettingsScreen: View {
     @State private var enabled: [AppNotification.Kind: Bool] = [:]
     @State private var home: HomeLocation?
     @State private var homeForm: HomeLocationForm?
+    @AppStorage(SimilarSettings.levelKey) private var similarLevel = SimilarSettings.levelDefault
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
@@ -33,6 +34,10 @@ struct SettingsScreen: View {
                     sectionTitle("집 위치")
                         .padding(.top, 32)
                     homeSection
+                    sectionTitle("비슷한 사진")
+                        .padding(.top, 32)
+                    SegmentPicker(options: SimilarSettings.Level.allCases, selection: $similarLevel, title: \.title)
+                    caption("느슨할수록 구도가 조금 달라도 한 묶음이 돼요. 바꾸면 다음에 앱을 열 때 다시 묶어요. 직접 묶거나 푼 묶음은 그대로예요")
                 }
                 .padding(.top, 16)
             }

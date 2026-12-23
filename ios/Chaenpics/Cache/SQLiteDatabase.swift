@@ -62,7 +62,7 @@ final class SQLiteDatabase {
         try rows(sql, values, columns: columns)
     }
 
-    private func rows(_ sql: String, _ values: [Value], columns: Int) throws -> [[Data]] {
+    func rows(_ sql: String, _ values: [Value], columns: Int) throws -> [[Data]] {
         let statement = try prepare(sql)
         defer { sqlite3_finalize(statement) }
         for (index, value) in values.enumerated() { try bind(value, at: Int32(index + 1), in: statement) }
