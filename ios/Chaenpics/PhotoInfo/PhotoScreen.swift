@@ -11,6 +11,8 @@ struct PhotoScreen: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.exportPhotos) private var exportPhotos
+    /// 크게 볼 때 사진이 비켜야 하는 탭 막대 높이.
+    @Environment(\.tabBarHeight) private var tabBarHeight
     @State private var photoId: Photo.ID
     @State private var loader: Loader<PhotoLibrary>
     @State private var thumbnails: LargeThumbnails
@@ -90,7 +92,7 @@ struct PhotoScreen: View {
                     toggleSize: { withAnimation(.easeOut(duration: 0.2)) { showsWholePhoto.toggle() } }
                 )
                 .overlay(alignment: .bottom) {
-                    // 크게 볼 때는 바로 아래 탭 막대의 선과 겹쳐 두 줄로 보인다.
+                    // 크게 볼 때는 사진이 탭 막대 바로 위까지 차서 경계선 없이 흐린 탭 막대로 이어진다.
                     if !showsWholePhoto { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
                 }
                 .overlay(alignment: .top) {
@@ -98,7 +100,9 @@ struct PhotoScreen: View {
                         .padding(.horizontal, 16)
                         .padding(.top, statusBar)
                 }
-                .frame(height: showsWholePhoto ? geometry.size.height + statusBar : Self.photoHeight + statusBar)
+                // 탭 막대는 화면 위에 얹혀 안전 영역에 들지 않는다. 크게 볼 때 그 높이만큼 비켜야
+                // "사진 다시 불러오기"와 오른쪽 아래 배지가 탭 막대에 깔리지 않는다.
+                .frame(height: showsWholePhoto ? geometry.size.height + statusBar - tabBarHeight : Self.photoHeight + statusBar)
                 if !showsWholePhoto {
                     ScrollView {
                         LoadableContent(loader: loader, failureMessage: "사진 정보를 불러오지 못했어요") { library in

@@ -46,9 +46,13 @@ struct FolderHomeScreen: View {
                             .toolbar(.hidden, for: .navigationBar)
                     }
             }
-            SaveNotices(editor: editor)
-            BatchUndoNotice(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
-            SimilarNotices(editor: editor, isSelecting: isSelectingPhotos.wrappedValue)
+            // 탭 막대에 가리지 않게 알림이 떠 있을 때만 그 높이만큼 올린다.
+            VStack(spacing: 0) {
+                SaveNotices(editor: editor)
+                BatchUndoNotice(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
+                SimilarNotices(editor: editor, isSelecting: isSelectingPhotos.wrappedValue)
+            }
+            .clearsTabBar()
         }
         .environment(\.returnToDepth) { depth in
             path.removeLast(max(path.count - depth, 0))
