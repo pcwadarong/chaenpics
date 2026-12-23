@@ -3,7 +3,7 @@ import os
 
 /// 장부에 남은 얼굴 위치(`FaceDetectAnalyzer`)와 벡터(`FaceEmbeddingAnalyzer`)를 서버에 올린다(`POST /faces`). 사진과 얼굴의 이름은 바꾸지 않는다.
 ///
-/// - 얼굴 벡터 모델이 있으면(`vectorVersion`) 벡터까지 계산한 사진만 올린다. 벡터는 장부에서 위치가 같은 얼굴에만 붙인다(`FaceEmbeddingAnalyzer.attach`).
+/// - 얼굴 벡터 모델이 있고 열리면(`faceModel`) 벡터까지 계산한 사진만 올린다. 벡터는 장부에서 위치가 같은 얼굴에만 붙인다(`FaceEmbeddingAnalyzer.attach`).
 ///   위치나 개수가 어긋난 사진은 올리지 않는다. 다른 얼굴의 id로 벡터가 저장되면 이름을 붙일 때 다른 사람에게 붙는다.
 /// - 모델이 들어오기 전에 벡터 없이 올린 사진도 다시 올린다. 다 올렸다는 표시의 버전에 모델이 들어 있어서다.
 ///   얼굴 id가 같아서 서버는 얼굴을 늘리지 않고 빈 벡터만 채운다. 이름과 숨김은 같은 얼굴 줄에 그대로 남는다.
@@ -24,24 +24,25 @@ actor FaceUploader {
     private static let log = Logger(subsystem: "com.chaenpics", category: "FaceUploader")
 
     private let ledger: AnalysisLedger
-    /// 벡터를 붙여 올릴 때 장부에서 읽을 벡터의 버전. nil이면 모델이 없어 벡터 없이 올린다.
-    private let vectorVersion: String?
-    /// 다 올렸다고 적는 버전. 벡터의 버전이 얼굴 찾기의 버전을 품어서, 둘 중 하나가 바뀌면 다시 올린다.
-    private let version: String
+    /// nil이거나 열지 못했으면(`isReady`) 벡터 없이 올린다.
+    private let faceModel: (any FaceEmbeddingModel)?
     private let send: @Sendable (_ faces: [DetectedFace], _ changeId: PhotoChange.ID) async throws -> AddedFaces
 
     init(
-        ledger: AnalysisLedger, vectorVersion: String? = nil,
+        ledger: AnalysisLedger, faceModel: (any FaceEmbeddingModel)? = nil,
         send: @escaping @Sendable (_ faces: [DetectedFace], _ changeId: PhotoChange.ID) async throws -> AddedFaces
     ) {
         self.ledger = ledger
-        self.vectorVersion = vectorVersion
-        version = vectorVersion ?? FaceDetectAnalyzer.version
+        self.faceModel = faceModel
         self.send = send
     }
 
     /// 올리지 않은 얼굴을 모두 올린다. 서버에 닿지 못하거나 취소되면 그 자리에서 멈춘다.
     func upload() async -> FaceUploadReport {
+        // 벡터를 붙여 올릴 때 장부에서 읽을 벡터의 버전. 다 올렸다는 표시의 버전도 된다.
+        // 벡터의 버전이 얼굴 찾기의 버전을 품어서, 둘 중 하나가 바뀌면 다시 올린다.
+        let vectorVersion = faceModel.flatMap { $0.isReady ? FaceEmbeddingAnalyzer.version(model: $0.name) : nil }
+        let version = vectorVersion ?? FaceDetectAnalyzer.version
         var waiting: [(photoId: Photo.ID, faces: [DetectedFace])] = []
         var empty: [Photo.ID] = []
         let found = await ledger.results(
@@ -82,7 +83,7 @@ actor FaceUploader {
             }
         }
         // 사진의 얼굴이 두 요청에 나뉘면 마지막 얼굴을 보낸 뒤에 그 사진을 적는다.
-        var run = Run(lastFaceIds: Set(waiting.compactMap(\.faces.last?.id)))
+        var run = Run(version: version, lastFaceIds: Set(waiting.compactMap(\.faces.last?.id)))
         for batch in Self.batches(waiting.flatMap(\.faces)) {
             guard await deliver(batch, &run) else {
                 run.report.isStopped = true
@@ -92,7 +93,7 @@ actor FaceUploader {
         // 거절된 사진은 이번에 한 요청이라도 받아 준 때만 적는다. 하나도 받지 않았으면 사진 탓이 아니라 서버나 앱이 어긋난 것일 수 있어
         // (예: 새 앱이 아직 바뀌지 않은 서버에 보냄) 적지 않고 다음에 다시 해 본다. 적으면 서버가 고쳐져도 버전이 바뀔 때까지 안 올라간다.
         if run.succeeded {
-            for photoId in run.report.rejected { await mark(photoId) }
+            for photoId in run.report.rejected { await mark(photoId, version: run.version) }
         } else if !run.report.rejected.isEmpty {
             run.report.rejected = []
             run.report.isStopped = true
@@ -102,6 +103,8 @@ actor FaceUploader {
 
     /// 한 번 올리는 동안 요청들이 같이 보는 것.
     private struct Run {
+        /// 다 올렸다고 적는 버전.
+        let version: String
         let lastFaceIds: Set<Face.ID>
         var report = FaceUploadReport()
         /// 이번에 더 보내지 않을 사진. 서버에 없거나 거절된 사진(장부에 적음), 지우는 중인 사진(적지 않음).
@@ -143,7 +146,7 @@ actor FaceUploader {
             } catch PhotoRepositoryError.photoNotFound(let photoId) where faces.contains(where: { $0.photoId == photoId }) {
                 run.gone.insert(photoId)
                 run.report.gone.append(photoId)
-                await mark(photoId)
+                await mark(photoId, version: run.version)
             } catch PhotoRepositoryError.photoPurging(let photoIds) where faces.contains(where: { photoIds.contains($0.photoId) }) {
                 run.purging.formUnion(photoIds)
             } catch let error where Self.isRejection(error) {
@@ -169,7 +172,7 @@ actor FaceUploader {
             faces.removeAll { run.isLeftOut($0) }
         }
         for photoId in faces.filter({ run.lastFaceIds.contains($0.id) }).map(\.photoId) {
-            await mark(photoId)
+            await mark(photoId, version: run.version)
             run.report.sent.append(photoId)
         }
         return true
@@ -186,7 +189,7 @@ actor FaceUploader {
         }
     }
 
-    private func mark(_ photoId: Photo.ID) async {
+    private func mark(_ photoId: Photo.ID, version: String) async {
         // 적지 못하면 다음에 다시 올린다. 서버가 같은 id를 건너뛰어 얼굴이 늘지 않는다.
         try? await ledger.record(photoId, step: Self.sentStep, version: version, result: Data())
     }

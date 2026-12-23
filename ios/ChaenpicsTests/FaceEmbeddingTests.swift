@@ -209,6 +209,13 @@ struct FaceEmbeddingAnalyzerTests {
     }
 }
 
+private final class OpenCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func add() { lock.withLock { count += 1 } }
+}
+
 private struct SolidImages: AnalysisImageSource {
     func image(for photoId: Photo.ID) async throws -> CGImage? { halves(left: red, right: red) }
 }
@@ -220,7 +227,7 @@ struct FaceVectorUploadTests {
     private let otherBox = FaceBox(x: 0.5, y: 0.2, width: 0.2, height: 0.2)
 
     private func uploader(_ ledger: AnalysisLedger, _ repository: MockPhotoRepository, vectors: Bool = true) -> FaceUploader {
-        FaceUploader(ledger: ledger, vectorVersion: vectors ? fakeVersion : nil) { faces, changeId in
+        FaceUploader(ledger: ledger, faceModel: vectors ? ColorModel() : nil) { faces, changeId in
             try await repository.addFaces(faces, changeId: changeId)
         }
     }
@@ -311,6 +318,34 @@ struct FaceVectorUploadTests {
         #expect(try await face("face-photo-01-1", in: repository).embedding == v2)
         // 다 올렸다고 적어 다시 보내지 않는다.
         #expect(await uploader(ledger, repository).upload() == FaceUploadReport())
+    }
+
+    @Test("모델 파일을 열지 못할 때, 한 번만 열어 보고 모델이 없는 것처럼 벡터 없이 올려야 한다")
+    func brokenModelActsLikeNoModel() async throws {
+        let opens = OpenCount()
+        let model = CoreMLFaceEmbeddingModel(url: URL(filePath: "/nonexistent/FaceEmbedding.mlmodelc")) { _, _ in
+            opens.add()
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let ledger = emptyLedger()
+        let repository = MockPhotoRepository(library: try .load())
+        try await recordBoxes(ledger, ["photo-01": [leftBox], "photo-02": [rightBox]])
+
+        let analyzers = PhotoAnalyzers.all(ledger: ledger, faceModel: model).filter { $0.step.hasPrefix("faces") }
+        let queue = AnalysisQueue(ledger: ledger, images: SolidImages(), analyzers: analyzers)
+        let report = await queue.run(["photo-01", "photo-02"])
+        let sent = await FaceUploader(ledger: ledger, faceModel: model) { faces, changeId in
+            try await repository.addFaces(faces, changeId: changeId)
+        }.upload()
+
+        // 사진마다 실패로 세지 않고, 벡터는 적지 않는다.
+        #expect(report.failed.isEmpty)
+        #expect(await ledger.done(step: FaceEmbeddingAnalyzer.step, version: FaceEmbeddingAnalyzer.version(model: model.name)).isEmpty)
+        #expect(sent == FaceUploadReport(sent: ["photo-01", "photo-02"], added: 2))
+        #expect(try await face("face-photo-01-0", in: repository).embedding == [])
+        #expect(opens.value == 1)
+        #expect(throws: FaceEmbeddingError.modelUnavailable) { try model.embedding(of: []) }
+        #expect(opens.value == 1)
     }
 
     @Test("서버의 얼굴 위치와 다를 때, 채우지 않고 알린 뒤 다시 올리지 않아야 한다")

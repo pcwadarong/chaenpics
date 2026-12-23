@@ -10,6 +10,12 @@ protocol FaceEmbeddingModel: Sendable {
     var name: String { get }
     /// `FaceAlignment.tensor`가 만든 값([3, 112, 112])으로 벡터를 낸다. 길이는 맞추지 않아도 된다.
     func embedding(of face: [Float]) throws -> [Float]
+    /// 쓸 수 있는지. false면 분석과 올리기가 모델이 없는 것과 같은 길로 간다(벡터 계산을 건너뛰고 얼굴은 `[]`로 올린다).
+    var isReady: Bool { get }
+}
+
+extension FaceEmbeddingModel {
+    var isReady: Bool { true }
 }
 
 /// 얼굴마다 벡터를 만든다. 얼굴 위치는 다시 찾지 않고 `FaceDetectAnalyzer`가 장부에 남긴 것을 그 순서대로 읽는다.
@@ -28,6 +34,7 @@ struct FaceEmbeddingAnalyzer: PhotoAnalyzer {
 
     var step: String { Self.step }
     var version: String { Self.version(model: model.name) }
+    var isReady: Bool { model.isReady }
 
     /// 얼굴 찾기의 버전을 품는다. 얼굴 찾기가 바뀌면 위치도 바뀌어 벡터를 다시 계산한다. 끝의 숫자는 정렬 방법의 버전이다.
     static func version(model: String) -> String { "\(FaceDetectAnalyzer.version)+\(model)-1" }
@@ -175,6 +182,8 @@ enum FaceEmbeddingError: Error {
     case facesNotFound
     case unreadableImage
     case noOutput
+    /// 모델 파일을 열지 못했다. 한 번 실패하면 다시 열지 않는다.
+    case modelUnavailable
 }
 
 /// 앱에 들어 있는 얼굴 벡터 모델(InsightFace buffalo_s w600k_mbf, 512차원). `ios/tools/make-face-model.sh`가 만든다.
@@ -187,34 +196,50 @@ final class CoreMLFaceEmbeddingModel: FaceEmbeddingModel, @unchecked Sendable {
 
     let name = modelName
     private let url: URL
-    /// `loaded`를 지킨다. 예측은 분석 큐가 한 장씩 부르지만, 열기가 겹치지 않게 막는다.
+    private let open: @Sendable (URL, MLModelConfiguration) throws -> MLModel
+    /// `loaded`와 `failed`를 지킨다. 예측은 분석 큐가 한 장씩 부르지만, 열기가 겹치지 않게 막는다.
     private let lock = NSLock()
     private var loaded: MLModel?
+    /// 열기에 한 번 실패했다. 파일이 깨졌으면 다시 열어도 같아서, 사진마다 열지 않고 모델이 없는 것처럼 둔다.
+    private var failed = false
 
-    init(url: URL) {
+    init(
+        url: URL,
+        open: @escaping @Sendable (URL, MLModelConfiguration) throws -> MLModel = { try MLModel(contentsOf: $0, configuration: $1) }
+    ) {
         self.url = url
+        self.open = open
     }
 
     static func bundled(in bundle: Bundle = .main) -> CoreMLFaceEmbeddingModel? {
-        bundle.url(forResource: "FaceEmbedding", withExtension: "mlmodelc", subdirectory: "FaceModel").map(CoreMLFaceEmbeddingModel.init)
+        bundle.url(forResource: "FaceEmbedding", withExtension: "mlmodelc", subdirectory: "FaceModel").map { CoreMLFaceEmbeddingModel(url: $0) }
     }
 
-    func embedding(of face: [Float]) throws -> [Float] {
-        let model = try lock.withLock {
+    /// 처음 물을 때 연다. 분석 큐와 올리기가 메인 액터 밖에서 묻는다.
+    var isReady: Bool { (try? model()) != nil }
+
+    private func model() throws -> MLModel {
+        try lock.withLock {
             if let loaded { return loaded }
+            if failed { throw FaceEmbeddingError.modelUnavailable }
             let configuration = MLModelConfiguration()
             #if targetEnvironment(simulator)
             configuration.computeUnits = .cpuOnly
             #endif
             do {
-                let model = try MLModel(contentsOf: url, configuration: configuration)
+                let model = try open(url, configuration)
                 loaded = model
                 return model
             } catch {
-                Self.log.error("얼굴 벡터 모델을 열지 못했다: \(String(describing: error))")
-                throw error
+                failed = true
+                Self.log.error("얼굴 벡터 모델을 열지 못했다. 이번 실행에서는 벡터 없이 얼굴을 올린다: \(String(describing: error))")
+                throw FaceEmbeddingError.modelUnavailable
             }
         }
+    }
+
+    func embedding(of face: [Float]) throws -> [Float] {
+        let model = try model()
         let side = FaceAlignment.size as NSNumber
         let input = try MLMultiArray(shape: [1, 3, side, side], dataType: .float32)
         guard face.count == input.count else { throw FaceEmbeddingError.noOutput }

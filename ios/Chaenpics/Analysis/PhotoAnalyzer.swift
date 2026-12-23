@@ -13,6 +13,12 @@ protocol PhotoAnalyzer: Sendable {
     /// 썸네일 한 장으로 계산한 값. 장부에 그대로 남는다. 계산할 게 없는 사진(얼굴 0개)도 빈 값을 돌려 끝났다고 남긴다.
     /// 오래 걸리면 중간에 `Task.isCancelled`를 보고 `CancellationError`를 던진다. 앱이 백그라운드로 가면 취소된다.
     func analyze(_ image: CGImage, photoId: Photo.ID) async throws -> Data
+    /// false면 이번에 돌릴 때 건너뛴다. 장부에 적지 않아 쓸 수 있게 되면 그때 계산한다. 메인 액터 밖에서 묻는다.
+    var isReady: Bool { get }
+}
+
+extension PhotoAnalyzer {
+    var isReady: Bool { true }
 }
 
 /// 앱이 켜질 때 돌리는 계산.

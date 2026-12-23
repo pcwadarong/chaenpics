@@ -42,10 +42,10 @@ final class AnalysisRunner {
         case .http: SavedThumbnailSource(files: .standard)
         }
         let ledger = AnalysisLedger.standard(for: backend)
-        // 모델이 없는 빌드는 지금처럼 벡터 없이 얼굴을 올린다. 모델이 들어오면 올린 얼굴도 같은 id로 다시 올려 벡터를 채운다.
+        // 모델이 없거나 열지 못하면 벡터 없이 얼굴을 올린다. 모델이 들어오면 올린 얼굴도 같은 id로 다시 올려 벡터를 채운다.
         let faceModel = CoreMLFaceEmbeddingModel.bundled()
         let queue = AnalysisQueue(ledger: ledger, images: images, analyzers: PhotoAnalyzers.all(ledger: ledger, faceModel: faceModel))
-        let uploader = FaceUploader(ledger: ledger, vectorVersion: faceModel.map { FaceEmbeddingAnalyzer.version(model: $0.name) }) {
+        let uploader = FaceUploader(ledger: ledger, faceModel: faceModel) {
             faces, changeId in try await repository.addFaces(faces, changeId: changeId)
         }
         let similar = SimilarUploader(ledger: ledger, rule: { SimilarSettings.rule() }) {
