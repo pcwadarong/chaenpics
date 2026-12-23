@@ -351,6 +351,104 @@ describe("POST /photos/trash에 남길 사진(keep_photo_id)을 함께 보냈을
   });
 });
 
+describe("POST /photos/trash로 묶음을 정리하면서 RAW 짝도 함께 보냈을 때", () => {
+  const trashKeeping = (photo_ids: string[], keep_photo_id: string, change_id: string = crypto.randomUUID()) =>
+    server.request("POST", "/photos/trash", { photo_ids, keep_photo_id, confirmed_count: photo_ids.length, change_id });
+  const trashed = async () =>
+    (await server.readAll("/photos/trash")).pages.flat().map(({ id }: Json) => id as string).sort();
+
+  /**
+   * 묶음에는 RAW와 JPEG 중 표지 한 장만 들어간다(앱 SimilarUploader). photo-01(남길 사진)과 photo-11, photo-02와 photo-12,
+   * photo-05(묶음 밖)와 photo-15가 같은 칸이다.
+   */
+  async function makeGroupWithPairs() {
+    const { DB } = await server.env();
+    await DB.batch([
+      DB.prepare("INSERT INTO similar_groups (id, stacked, cover_photo_id) VALUES ('group-a', 1, 'photo-01')"),
+      DB.prepare(
+        `INSERT INTO similar_members VALUES ('group-a', 'photo-01', 0, 1), ('group-a', 'photo-02', 0.1, 0), ('group-a', 'photo-03', 0.2, 0)`,
+      ),
+      DB.prepare(
+        `UPDATE photos SET bundle_id = CASE id WHEN 'photo-01' THEN 'b-keep' WHEN 'photo-11' THEN 'b-keep'
+           WHEN 'photo-02' THEN 'b-two' WHEN 'photo-12' THEN 'b-two' WHEN 'photo-05' THEN 'b-out' WHEN 'photo-15' THEN 'b-out' END
+         WHERE id IN ('photo-01', 'photo-11', 'photo-02', 'photo-12', 'photo-05', 'photo-15')`,
+      ),
+    ]);
+  }
+
+  it("지울 사진의 짝이면, 한 요청에서 묶음 구성원과 함께 휴지통에 넣어야 한다", async () => {
+    await makeGroupWithPairs();
+    const { status, body } = await trashKeeping(["photo-02", "photo-12", "photo-03"], "photo-01");
+
+    expect([status, body.changed_count]).toEqual([200, 3]);
+    expect(await trashed()).toEqual(["photo-02", "photo-03", "photo-12"]);
+  });
+
+  it("남길 사진의 짝이 지울 목록에 있으면, 아무것도 넣지 않고 409 not_in_group으로 그 짝을 알려야 한다", async () => {
+    await makeGroupWithPairs();
+
+    expect(await trashKeeping(["photo-02", "photo-11"], "photo-01")).toEqual({
+      status: 409,
+      body: { error: "not_in_group", photo_ids: ["photo-11"] },
+    });
+    expect(await trashed()).toEqual([]);
+  });
+
+  it("남길 사진의 짝이 묶음 구성원이어도, 지울 목록에 있으면 409여야 한다", async () => {
+    await makeGroupWithPairs();
+    const { DB } = await server.env();
+    await DB.prepare("INSERT INTO similar_members VALUES ('group-a', 'photo-11', 0.05, 0)").run();
+
+    expect((await trashKeeping(["photo-11"], "photo-01")).body).toEqual({ error: "not_in_group", photo_ids: ["photo-11"] });
+    expect(await trashed()).toEqual([]);
+  });
+
+  it("묶음과 상관없는 사진의 짝이면, 아무것도 넣지 않고 409 not_in_group이어야 한다", async () => {
+    await makeGroupWithPairs();
+
+    expect(await trashKeeping(["photo-02", "photo-15"], "photo-01")).toEqual({
+      status: 409,
+      body: { error: "not_in_group", photo_ids: ["photo-15"] },
+    });
+    expect(await trashed()).toEqual([]);
+  });
+
+  it("짝까지 넣은 요청을 되돌리면, 짝도 함께 휴지통에서 나와야 한다", async () => {
+    await makeGroupWithPairs();
+    const { body } = await trashKeeping(["photo-02", "photo-12"], "photo-01");
+    const undone = await server.request("POST", `/changes/${body.change_id}/undo`, { confirmed_count: 2 });
+
+    expect([undone.status, undone.body.changed_count]).toEqual([200, 2]);
+    expect(await trashed()).toEqual([]);
+  });
+
+  it("같은 change_id로 다시 보내면, 처음 답을 주고 두 번 넣지 않아야 한다", async () => {
+    await makeGroupWithPairs();
+    const changeId = crypto.randomUUID();
+    const first = await trashKeeping(["photo-02", "photo-12"], "photo-01", changeId);
+    const again = await trashKeeping(["photo-02", "photo-12"], "photo-01", changeId);
+
+    expect([first.status, again.status]).toEqual([200, 200]);
+    expect([again.body.change_id, again.body.changed_count]).toEqual([changeId, 2]);
+    const { DB } = await server.env();
+    const rows = await DB.prepare("SELECT photo_id FROM photo_changes WHERE change_id = ? ORDER BY photo_id").bind(changeId).all();
+    expect(rows.results.map(({ photo_id }) => photo_id)).toEqual(["photo-02", "photo-12"]);
+  });
+
+  it("확인한 뒤 쓰기 직전에 다시 계산해 짝의 구성원이 묶음에서 빠지면, 아무것도 넣지 않아야 한다", async () => {
+    await makeGroupWithPairs();
+    const { DB } = await server.env();
+    const racing = beforeBatch(DB, () => DB.prepare("DELETE FROM similar_members WHERE photo_id = 'photo-02'").run());
+    const targets = ["photo-03", "photo-12"].map((id) => ({ id, after: { deleted_at: "2026-12-21T00:00:00Z" } }));
+
+    // 확인과 쓰기가 같은 batch라, 끼어든 재계산 뒤의 묶음으로 둘 다 본다.
+    await expect(changePhotos(racing, "trash", targets, 2, undefined, "photo-01")).rejects.toMatchObject({
+      code: "not_in_group",
+    });
+    expect(await trashed()).toEqual([]);
+  });
+});
+
 describe("POST /changes/:id/undo", () => {
   const undo = (changeId: string, confirmed_count?: number) =>
     server.request("POST", `/changes/${changeId}/undo`, { confirmed_count });

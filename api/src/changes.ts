@@ -101,15 +101,24 @@ export const allChangeable = (ids: string) => `NOT EXISTS (
   WHERE NOT ${isDay("m.value")} AND (q.id IS NULL OR q.purge_run_id IS NOT NULL))`;
 
 /**
- * 비슷한 사진 묶음에서 지울 때 남길 사진(`keep`)이 휴지통 밖에 있고, 지울 사진(`ids`)이 모두 그 사진과 같은 묶음에 있는지.
- * `keep`이 NULL이면 묶음에서 온 요청이 아니므로 늘 참이다. 쓰기와 같은 트랜잭션에서 봐야 그 사이에 남길 사진이 휴지통으로 가도 막힌다.
+ * 비슷한 사진 묶음에서 지울 때 남길 사진(`keep`)이 휴지통 밖에 있고, 지울 사진(`ids`)이 모두 `besideKept`인지.
+ * `keep`이 NULL이면 묶음에서 온 요청이 아니므로 늘 참이다. 쓰기와 같은 트랜잭션에서 봐야 그 사이에 남길 사진이 휴지통으로 가거나
+ * 묶음을 다시 계산해도 막힌다.
  */
 const keepsPhoto = (ids: string, keep: string) => `(${keep} IS NULL OR (
   EXISTS (SELECT 1 FROM photos k WHERE k.id = ${keep} AND k.deleted_at IS NULL)
-  AND NOT EXISTS (SELECT 1 FROM json_each(${ids}) m WHERE NOT EXISTS (${sameGroup(keep, "m.value")}))))`;
+  AND NOT EXISTS (SELECT 1 FROM json_each(${ids}) m WHERE NOT EXISTS (${besideKept(keep, "m.value")}))))`;
 
-const sameGroup = (keep: string, photo: string) =>
-  `SELECT 1 FROM similar_members a JOIN similar_members b ON b.group_id = a.group_id WHERE a.photo_id = ${keep} AND b.photo_id = ${photo}`;
+/**
+ * 남길 사진과 함께 지울 수 있는 사진: 같은 묶음의 구성원, 또는 그 구성원과 `bundle_id`가 같은 사진(RAW와 JPEG 짝).
+ * 묶음에는 짝 중 표지 한 장만 들어가서, 짝을 받지 않으면 지운 칸의 RAW가 홀로 남는다.
+ * 남길 사진의 짝은 구성원이어도 받지 않는다. 남길 칸이 갈라진다.
+ */
+const besideKept = (keep: string, photo: string) => `
+  SELECT 1 FROM photos x, similar_members a JOIN similar_members b ON b.group_id = a.group_id JOIN photos y ON y.id = b.photo_id
+  WHERE x.id = ${photo} AND a.photo_id = ${keep}
+    AND (b.photo_id = x.id OR y.bundle_id = x.bundle_id)
+    AND NOT EXISTS (SELECT 1 FROM photos k WHERE k.id = ${keep} AND k.bundle_id = x.bundle_id)`;
 
 type Source = "before_json" | "after_json";
 
@@ -221,7 +230,7 @@ async function runChange(
       .prepare(
         `SELECT ?2 AS id, 'missing' AS problem WHERE ?2 IS NOT NULL AND ?2 NOT IN (SELECT id FROM photos)
          UNION ALL SELECT id, 'trashed' FROM photos WHERE id = ?2 AND deleted_at IS NOT NULL
-         UNION ALL SELECT value, 'apart' FROM json_each(?1) WHERE ?2 IS NOT NULL AND NOT EXISTS (${sameGroup("?2", "value")})`,
+         UNION ALL SELECT value, 'apart' FROM json_each(?1) WHERE ?2 IS NOT NULL AND NOT EXISTS (${besideKept("?2", "value")})`,
       )
       .bind(JSON.stringify(ids), keep ?? null),
     ...first,
