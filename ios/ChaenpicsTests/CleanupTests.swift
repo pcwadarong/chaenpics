@@ -7,6 +7,8 @@ private let days30: TimeInterval = 30 * 24 * 60 * 60
 private let stackIds: Set<Photo.ID> = ["photo-45", "photo-46", "photo-47", "photo-48", "photo-49"]
 private let video = CleanupItem.ID(kind: .largeVideo, targetId: "photo-04")
 private let group = CleanupItem.ID(kind: .similarGroup, targetId: "group-1")
+/// `MockLibrary.pairRaw(with: "photo-57")`로 만든 RAW와 JPEG 묶음.
+private let pairIds: Set<Photo.ID> = ["photo-57", "photo-57-raw"]
 
 private extension MockLibrary {
     func photo(_ id: Photo.ID) throws -> Photo { try #require(photos.first { $0.id == id }) }
@@ -14,6 +16,18 @@ private extension MockLibrary {
     mutating func replace(_ id: Photo.ID, _ values: [String: Any?]) throws {
         let index = try #require(photos.firstIndex { $0.id == id })
         photos[index] = try photos[index].changing(id: id, values)
+    }
+
+    /// `id` 앞에 RAW 짝("{id}-raw")을 넣어 RAW와 JPEG 묶음으로 만든다. 표지가 목록 뒤에 있어도 맨 앞에 오는지 보려고 앞에 넣는다.
+    mutating func pairRaw(with id: Photo.ID, _ values: [String: Any?] = [:]) throws {
+        try replace(id, ["bundleId": "bundle-\(id)"])
+        let index = try #require(photos.firstIndex { $0.id == id })
+        let rawId = "\(id)-raw"
+        let defaults: [String: Any?] = [
+            "mime": "image/x-adobe-dng", "fileName": "\(rawId).DNG", "bytes": 25_000_000,
+            "sha256": String(repeating: "f", count: 64), "r2Key": "originals/\(rawId).dng",
+        ]
+        photos.insert(try photos[index].changing(id: rawId, defaults.merging(values) { $1 }), at: index)
     }
 
     func contents(members: [SimilarMember]? = nil, dismissed: [CleanupItem.ID] = []) -> CleanupContents {
@@ -193,6 +207,76 @@ struct CleanupContentsTests {
         #expect(library.contents().totalBytes == before - 2_870_509)
     }
 
+    @Test("흐린 사진이 RAW와 JPEG 묶음일 때, 표지가 앞인 한 항목으로 나오고 두 장 모두 지울 대상이며 용량은 두 장을 더해야 한다")
+    func blurryPairIsOneItem() throws {
+        var library = library
+        let before = library.contents().totalBytes
+        try library.pairRaw(with: "photo-57", ["blurScore": 300.0])
+        let contents = library.contents()
+        let items = contents.items(.blurry).filter { $0.photos.contains { pairIds.contains($0.id) } }
+        let item = try #require(items.first)
+        #expect(items.count == 1 && item.id.targetId == "photo-57")
+        #expect(item.photos.map(\.id) == ["photo-57", "photo-57-raw"] && item.isRawPair)
+        #expect(Set(item.trashTarget.photos.map(\.id)) == pairIds && item.trashTarget.keptPhotoId == nil)
+        #expect(item.bytes == 2_870_509 + 25_000_000)
+        #expect(contents.totalBytes == before + 25_000_000)
+    }
+
+    @Test("RAW와 JPEG의 선명도가 다를 때, 표지(RAW가 아닌 사진)의 점수로만 흐린 사진인지 정해야 한다")
+    func pairUsesCoverScore() throws {
+        var sharpCover = library
+        try sharpCover.replace("photo-57", ["blurScore": 300.0])
+        try sharpCover.pairRaw(with: "photo-57", ["blurScore": 1.0])
+        #expect(sharpCover.contents().items(.blurry).allSatisfy { pairIds.isDisjoint(with: $0.photos.map(\.id)) })
+
+        var blurryCover = library
+        try blurryCover.pairRaw(with: "photo-57", ["blurScore": 300.0])
+        #expect(blurryCover.contents().ids(.blurry).filter { pairIds.contains($0) } == ["photo-57"])
+    }
+
+    @Test("RAW와 JPEG 묶음을 다시 추천 안 하기로 했다가 되돌렸을 때, 두 장이 함께 빠졌다가 함께 돌아와야 한다")
+    func pairDismissalIsPerPair() throws {
+        var library = library
+        try library.pairRaw(with: "photo-57")
+        let id = CleanupItem.ID(kind: .blurry, targetId: "photo-57")
+        var contents = library.contents()
+        let before = contents
+        contents.setDismissed(id, at: today)
+        #expect(contents.items(.blurry).allSatisfy { pairIds.isDisjoint(with: $0.photos.map(\.id)) })
+        #expect(contents.dismissedItems.map(\.id) == [id] && Set(contents.dismissedItems[0].photos.map(\.id)) == pairIds)
+        #expect(contents.totalBytes == before.totalBytes - 2_870_509 - 25_000_000)
+
+        contents.setDismissed(id, at: nil)
+        #expect(contents.ids(.blurry) == before.ids(.blurry) && contents.totalBytes == before.totalBytes)
+    }
+
+    @Test("묶음으로 보기 전에 RAW 한 장만 다시 추천 안 하기로 했을 때, 묶음 전체가 빠지고 그 기록을 지워 되돌릴 수 있어야 한다")
+    func pairFollowsEarlierDismissal() throws {
+        var library = library
+        try library.pairRaw(with: "photo-57")
+        let rawId = CleanupItem.ID(kind: .blurry, targetId: "photo-57-raw")
+        var contents = library.contents(dismissed: [rawId])
+        #expect(contents.items(.blurry).allSatisfy { pairIds.isDisjoint(with: $0.photos.map(\.id)) })
+        #expect(contents.dismissedItems.map(\.id) == [rawId] && contents.dismissedItems[0].photos.count == 2)
+
+        contents.setDismissed(rawId, at: nil)
+        #expect(contents.ids(.blurry).contains("photo-57") && contents.dismissedItems.isEmpty)
+    }
+
+    @Test("블로그 대기에 RAW와 JPEG 묶음이 있을 때, 표지를 가져온 때로 정한 한 항목만 나와야 한다")
+    func blogPairIsOneItem() throws {
+        var library = library
+        // 짝은 방금 가져왔어도 표지가 30일을 넘었으면 함께 나온다.
+        try library.pairRaw(with: "photo-24", ["importedAt": today.timeIntervalSinceReferenceDate])
+        let items = library.contents().items(.blogWaiting).filter { $0.photos.contains { $0.id.hasPrefix("photo-24") } }
+        #expect(items.map(\.id.targetId) == ["photo-24"] && items.first?.photos.count == 2)
+
+        var fresh = library
+        try fresh.replace("photo-24", ["importedAt": today.timeIntervalSinceReferenceDate])
+        try fresh.replace("photo-24-raw", ["importedAt": today.addingTimeInterval(-days30 * 2).timeIntervalSinceReferenceDate])
+        #expect(fresh.contents().items(.blogWaiting).allSatisfy { !$0.photos.contains { $0.id.hasPrefix("photo-24") } })
+    }
+
     @Test("묶음을 보여줄 때, 추천해 둔 한 장을 남기고 나머지만 지울 대상과 용량에 넣어야 한다")
     func keepsRecommendedPhoto() throws {
         let item = try #require(library.contents().group)
@@ -271,6 +355,46 @@ struct CleanupModelTests {
         screen.model.loader.applySavedEdits()
         #expect(try await repository.trashedIds.isEmpty)
         #expect(try screen.contents.group == item && screen.contents.totalBytes == before.totalBytes)
+    }
+
+    @Test("흐린 RAW와 JPEG 묶음을 휴지통으로 보냈다가 되돌렸을 때, 두 장이 함께 갔다가 함께 돌아와야 한다")
+    func trashesRawPairAndUndoes() async throws {
+        var library = library
+        try library.pairRaw(with: "photo-57")
+        let repository = MockPhotoRepository(library: library)
+        let screen = await open(repository)
+        let before = try screen.contents
+        let item = try #require(before.items(.blurry).first { $0.id.targetId == "photo-57" })
+        let form = BatchForm(target: item.trashTarget, editor: screen.editor)
+        #expect(form.target.confirmTitle == "2장 휴지통으로 보내기")
+
+        #expect(await form.save())
+        #expect(try await repository.trashedIds == pairIds)
+        screen.model.loader.applySavedEdits()
+        #expect(try screen.contents.items(.blurry).allSatisfy { pairIds.isDisjoint(with: $0.photos.map(\.id)) })
+        #expect(try screen.contents.totalBytes == before.totalBytes - item.bytes)
+
+        try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
+        screen.model.loader.applySavedEdits()
+        #expect(try await repository.trashedIds.isEmpty)
+        #expect(try screen.contents.items(.blurry).contains(item))
+    }
+
+    @Test("RAW와 JPEG 두 장 모두에 다시 추천 안 함 기록이 있을 때, 다시 추천하기를 한 번 누르면 두 기록이 모두 지워지고 돌아와야 한다")
+    func restoresPairWithBothRecords() async throws {
+        var library = library
+        try library.pairRaw(with: "photo-57")
+        let repository = MockPhotoRepository(library: library)
+        let ids = pairIds.sorted().map { CleanupItem.ID(kind: .blurry, targetId: $0) }
+        for id in ids { try await repository.setDismissed(true, id) }
+        let screen = await open(repository)
+        let item = try #require(try screen.contents.dismissedItems.first)
+        #expect(try screen.contents.dismissedItems.count == 1 && item.id.targetId == "photo-57")
+
+        await screen.model.setDismissed(false, item.id)
+        #expect(try await repository.dismissedCleanupItems().isEmpty)
+        #expect(try screen.contents.dismissedItems.isEmpty && screen.contents.ids(.blurry).contains("photo-57"))
+        #expect(screen.model.failureMessage == nil)
     }
 
     @Test("확인하는 사이에 남길 사진이 휴지통으로 갔을 때, 나머지를 하나도 보내지 않고 이어서 누를 수도 없어야 한다")
@@ -508,6 +632,18 @@ struct CleanupModelTests {
 struct CleanupScreenTests {
     private func screen(_ repository: any PhotoRepository) throws -> HostedScreen {
         try HostedScreen(CleanupScreen(repository: repository, editor: PhotoEditor(repository: repository)))
+    }
+
+    @Test("흐린 사진에 RAW와 JPEG 묶음이 있을 때, 한 줄로 보이고 삭제 버튼이 두 장을 세어야 한다", .timeLimit(.minutes(1)))
+    func showsRawPairAsOneRow() async throws {
+        var library = try MockLibrary.load()
+        try library.pairRaw(with: "photo-57")
+        let screen = try screen(MockPhotoRepository(library: library))
+        var labels: [String] { screen.elements.compactMap(\.accessibilityLabel) }
+        try await waitUntil { labels.contains { $0.hasPrefix("흐린 사진, 흔들림·초점 나감 4장, ") } }
+        try await screen.tap(try #require(labels.first { $0.hasPrefix("흐린 사진, ") }))
+        try await waitUntil { labels.contains { $0.hasPrefix("2장 삭제, RAW와 JPEG, ") } }
+        #expect(labels.count { $0.hasPrefix("삭제, ") } == 3, "나머지 흐린 사진은 한 장씩이다")
     }
 
     @Test("다시 추천 안 함을 저장하지 못했다가 다시 저장했을 때, 실패한 동안은 남아 있고 그 뒤에 모아 보는 화면에서 되돌릴 수 있어야 한다",

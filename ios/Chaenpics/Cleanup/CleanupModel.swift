@@ -46,9 +46,12 @@ final class CleanupModel: MoveDestinations {
         guard savingIds.insert(id).inserted else { return }
         failedChoices[id] = nil
         defer { savingIds.remove(id) }
+        let ids = isDismissed ? [id] : loader.value?.dismissalIds(restoring: id) ?? [id]
         do {
-            try await repository.setDismissed(isDismissed, id)
-            loader.update { $0.setDismissed(id, at: isDismissed ? now() : nil) }
+            for target in ids { try await repository.setDismissed(isDismissed, target) }
+            loader.update { contents in
+                for target in ids { contents.setDismissed(target, at: isDismissed ? now() : nil) }
+            }
             // 읽는 중이었으면 그 읽기가 버려져서, 다른 곳에서 바뀐 사진을 놓친다.
             reload()
         } catch {
