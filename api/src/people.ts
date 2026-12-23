@@ -176,5 +176,6 @@ export async function retrying(db: D1Database, changeId: string, attempt: () => 
     await attempt();
     if ((await db.prepare("SELECT 1 FROM person_changes WHERE change_id = ?").bind(changeId).first()) !== null) return;
   }
-  throw new Error("인물 기록을 남기지 못했다");
+  // 다른 쓰기와 세 번 겹쳤다. 아무것도 바뀌지 않았으니 앱이 같은 change_id로 다시 보내면 된다.
+  throw new ApiError(409, "write_conflict");
 }

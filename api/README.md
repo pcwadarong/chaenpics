@@ -174,7 +174,7 @@ node seed/run.ts --persist-to <폴더>
 | 요청 | 하는 일 | 거절 |
 | --- | --- | --- |
 | `POST /similar-groups/manual` | 두 장 이상을 새 `manual` 묶음으로 묶는다. 대표 사진이 남길 사진이고 `distance`는 모두 0이다. 응답의 `group_id`가 새 묶음이다 | 대표가 `photo_ids`에 없으면 400, 없는 사진이면 404 `photo_not_found`, 휴지통에 있는 사진이면 409 `photo_trashed`와 `photo_ids` |
-| `PATCH /similar-groups/:id` | `stacked: false`로 풀고 `true`로 다시 겹친다. `cover_photo_id`로 대표를 바꾼다. 남길 사진은 그대로다. 묶음은 `manual`이 된다 | 없는 묶음이면 404 `similar_group_not_found`와 `group_ids`, 대표가 그 묶음에 없으면 409 `not_in_group`, 휴지통에 있으면 409 `photo_trashed` |
+| `PATCH /similar-groups/:id` | `stacked: false`로 풀고 `true`로 다시 겹친다. `cover_photo_id`로 대표를 바꾼다. 남길 사진은 그대로다. 값이 바뀌면 묶음은 `manual`이 된다. 이미 그 값이면 `origin`은 그대로다 | 없는 묶음이면 404 `similar_group_not_found`와 `group_ids`, 대표가 그 묶음에 없으면 409 `not_in_group`, 휴지통에 있으면 409 `photo_trashed` |
 | `POST /similar-groups/:id/members/remove` | 한 장을 뺀다. 묶음은 `manual`이 되어, 다시 계산해도 뺀 사진이 돌아오지 않는다 | 없는 묶음이면 404 `similar_group_not_found`, 그 묶음에 없는 사진이면 409 `not_in_group` |
 
 응답은 네 요청 모두 같은 모양이다. 이 변경이 다룬 묶음 중 남은 것과 그 구성원 전부를 지금 값으로 준다. 앱은 이 묶음들의 행을 통째로 바꿔 끼우고, `removed_group_ids`의 묶음은 지운다. 다시 보낸 요청이면 `replayed: true`와 `undone`이 붙는다.
@@ -214,6 +214,7 @@ node seed/run.ts --persist-to <폴더>
 | 200, `replayed: true`, `undone: true` | 바꾼 뒤에 되돌려졌다 | 응답의 값을 반영하고 되돌리기 버튼은 보여주지 않는다 |
 | 409 `change_id_reused` | 같은 id로 다른 내용을 보냈다. 앱의 버그다 | 새 id를 만들기 전에 전체를 다시 받아 무엇이 저장됐는지 본다 |
 | 그 밖의 4xx | 바꾸지 않았고 id도 쓰지 않은 것으로 남는다 | 고쳐서 같은 id로 보내도 된다 |
+| 409 `write_conflict` | 인물이나 묶음 기록을 쓰는 순간 다른 쓰기와 세 번 겹쳐 아무것도 바꾸지 않았다 | 잠시 뒤 같은 id와 같은 내용으로 다시 보낸다 |
 | 5xx, 또는 응답 없음 | 저장됐는지 모른다 | 같은 id와 같은 내용으로 다시 보낸다 |
 
 - 다시 온 요청에 주는 사진, 메모, 링크, 태그는 처음 바꾼 값이 아니라 **지금 값**이다. 그 사이에 또 바뀌었어도 나중 값을 덮지 않는다. 완전히 지운 사진은 빠진다.

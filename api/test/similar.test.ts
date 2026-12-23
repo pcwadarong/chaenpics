@@ -266,6 +266,16 @@ describe("PATCH /similar-groups/:id(풀기와 대표 바꾸기)", () => {
     expect(await state()).toEqual(before);
   });
 
+  it("이미 그 값인 PATCH를 보냈을 때, 자동 묶음이 사용자가 손댄 묶음으로 바뀌지 않아야 한다", async () => {
+    const before = await state();
+
+    const { status } = await edit(SEED_GROUP, { stacked: true, cover_photo_id: "photo-46" });
+
+    expect(status).toBe(200);
+    expect(await state()).toEqual(before);
+    expect(before[SEED_GROUP].origin).toBe("auto");
+  });
+
   it("대표 사진을 바꿨을 때, 대표만 바뀌고 남길 사진은 그대로여야 한다", async () => {
     await edit(SEED_GROUP, { cover_photo_id: "photo-48" });
 

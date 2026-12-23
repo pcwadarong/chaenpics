@@ -274,7 +274,8 @@ export const similar = new Hono<AppEnv>()
         writes: (db, changeId) => [
           db
             .prepare(
-              `UPDATE similar_groups SET stacked = ifnull(?2, stacked), cover_photo_id = ifnull(?3, cover_photo_id), origin = 'manual'
+              `UPDATE similar_groups SET stacked = ifnull(?2, stacked), cover_photo_id = ifnull(?3, cover_photo_id),
+                 origin = iif(ifnull(?2, stacked) IS NOT stacked OR ifnull(?3, cover_photo_id) IS NOT cover_photo_id, 'manual', origin)
                WHERE id = ?4 AND ${RECORDED}`,
             )
             .bind(changeId, body.stacked === undefined ? null : Number(body.stacked), cover, id),
