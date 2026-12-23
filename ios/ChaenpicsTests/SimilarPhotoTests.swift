@@ -1,0 +1,495 @@
+import CoreGraphics
+import Foundation
+import Testing
+import Vision
+@testable import Chaenpics
+
+private let start = Date(timeIntervalSince1970: 1_790_000_000)
+
+private func candidate(
+    _ id: Photo.ID, minutes: Double = 0, x: Float = 0, area: Int = 100, exif: Bool = false
+) -> SimilarCandidate {
+    SimilarCandidate(id: id, takenAt: start.addingTimeInterval(minutes * 60), vector: [x, 0], area: area, hasExif: exif)
+}
+
+private func ids(_ groups: [SimilarUpload.Group]) -> [[Photo.ID]] {
+    groups.map { $0.members.map(\.photoId) }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct SimilarPhotoFinderTests {
+    private let rule = SimilarRule(threshold: 0.5)
+
+    /// 끝난 기준: 기준값과 같은 거리는 묶고, 조금이라도 넘으면 묶지 않는다.
+    @Test func thresholdIsInclusive() {
+        #expect(ids(SimilarPhotoFinder.groups(in: [candidate("a"), candidate("b", x: 0.5)], rule: rule)) == [["a", "b"]])
+        #expect(SimilarPhotoFinder.groups(in: [candidate("a"), candidate("b", x: 0.5001)], rule: rule).isEmpty)
+    }
+
+    /// 끝난 기준: 찍은 시각이 창(30분) 안인 두 장만 견준다. 같은 사진이어도 창 밖이면 묶지 않는다.
+    @Test func comparesOnlyWithinTheTimeWindow() {
+        #expect(ids(SimilarPhotoFinder.groups(in: [candidate("a"), candidate("b", minutes: 30)], rule: rule)) == [["a", "b"]])
+        #expect(SimilarPhotoFinder.groups(in: [candidate("a"), candidate("b", minutes: 30.01)], rule: rule).isEmpty)
+    }
+
+    /// 덩어리는 흐른 시간으로 나눠, 자정을 넘긴 연사도 한 덩어리다. 앞 사진과 30분 넘게 떨어지면 새 덩어리다.
+    @Test func sessionsSplitOnGapsNotDates() {
+        let photos: [(id: Photo.ID, takenAt: Date)] = [
+            ("c", start.addingTimeInterval(50 * 60)), ("a", start), ("b", start.addingTimeInterval(29 * 60)),
+            ("d", start.addingTimeInterval(81 * 60)),
+        ]
+        #expect(SimilarPhotoFinder.sessions(photos, window: 30 * 60) == [["a", "b", "c"], ["d"]])
+    }
+
+    /// 끝난 기준: a~b, b~c이면 a와 c가 멀어도 한 묶음이다.
+    @Test func chainsIntoOneGroup() {
+        let photos = [candidate("a"), candidate("b", x: 0.4), candidate("c", x: 0.8)]
+        #expect(ids(SimilarPhotoFinder.groups(in: photos, rule: rule)).map(Set.init) == [["a", "b", "c"]])
+    }
+
+    /// 끝난 기준: 이어 묶다가 상한을 넘으면 가까운 쌍부터 이은 묶음에서 끊는다.
+    /// 쌍: 0-1(0.1), 1-2(0.15), 2-3(0.2), 0-2와 3-4(0.25). 상한 3이면 2-3을 잇지 못해 {0,1,2}와 {3,4}가 된다.
+    @Test func splitsChainsAboveTheCap() {
+        let photos = [candidate("p0"), candidate("p1", x: 0.1), candidate("p2", x: 0.25), candidate("p3", x: 0.45), candidate("p4", x: 0.7)]
+        let capped = SimilarRule(threshold: 0.3, maxGroupSize: 3)
+        #expect(ids(SimilarPhotoFinder.groups(in: photos, rule: capped)).map(Set.init) == [["p0", "p1", "p2"], ["p3", "p4"]])
+        #expect(SimilarPhotoFinder.groups(in: photos, rule: SimilarRule(threshold: 0.3)).count == 1)
+    }
+
+    /// 남길 한 장은 해상도, 촬영 정보, id 순이다. 나머지는 남길 사진과 가까운 순이고 거리는 남길 사진에서 잰다.
+    @Test func keepsTheLargestAndMeasuresFromIt() throws {
+        let photos = [
+            candidate("a", x: 0, area: 100, exif: true), candidate("b", x: 0.3, area: 200), candidate("c", x: 0.1, area: 200, exif: true),
+        ]
+        let group = try #require(SimilarPhotoFinder.groups(in: photos, rule: rule).first)
+        #expect(group.members.map(\.photoId) == ["c", "a", "b"])
+        #expect(group.members.map(\.keep) == [true, false, false])
+        #expect(group.members.map(\.distance).enumerated().allSatisfy { abs($0.element - [0, 0.1, 0.2][$0.offset]) < 1e-6 })
+    }
+
+    /// 같은 사진이면 들어온 순서와 상관없이 같은 묶음이다. 다시 계산해도 서버의 묶음이 흔들리지 않는다.
+    @Test func sameInputSameGroups() {
+        let photos = (0..<12).map { candidate("p\($0)", minutes: Double($0 % 4), x: Float($0 % 3) * 0.2) }
+        let expected = SimilarPhotoFinder.groups(in: photos, rule: rule)
+        for _ in 0..<5 {
+            #expect(SimilarPhotoFinder.groups(in: photos.shuffled(), rule: rule) == expected)
+        }
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct FeaturePrintAnalyzerTests {
+    /// 실제 Vision을 합성 그림 두 장에 돌린다. 길이 1인 768개 숫자이고, 장부에 남긴 값을 되돌려도 같으며, 우리가 잰 거리가 Vision의 거리와 같다.
+    /// 시뮬레이터의 Vision은 어느 그림에나 같은 값을 줘서 거리의 크기는 여기서 보지 않는다(`PhotoAnalyzers.all`).
+    @Test func storesVisionVectorAndMatchesItsDistance() async throws {
+        let first = SyntheticScene.image(seed: 1), second = SyntheticScene.image(seed: 2)
+        let data = try await FeaturePrintAnalyzer().analyze(first, photoId: "photo-01")
+        let vector = try #require(FeaturePrintAnalyzer.decode(data))
+        #expect(vector.count == 768)
+        #expect(abs(vector.reduce(0) { $0 + $1 * $1 }.squareRoot() - 1) < 1e-3)
+        #expect(FeaturePrintAnalyzer.encode(vector) == data)
+
+        let a = try FeaturePrintAnalyzer.featurePrint(of: first), b = try FeaturePrintAnalyzer.featurePrint(of: second)
+        var vision: Float = 0
+        try a.computeDistance(&vision, to: b)
+        let ours = FeaturePrintAnalyzer.distance(try #require(FeaturePrintAnalyzer.vector(of: a)), try #require(FeaturePrintAnalyzer.vector(of: b)))
+        #expect(abs(ours - Double(vision)) < 1e-5)
+    }
+
+    /// 끝난 기준: 버전에 Vision 개정이 들어 있어, 개정이 바뀌면 특징값을 다시 계산하고 묶음도 다시 올린다.
+    @Test func versionNamesTheVisionRevision() {
+        #expect(FeaturePrintAnalyzer.version.contains("r\(FeaturePrintAnalyzer.revision)"))
+        #expect(SimilarUploader.version(SimilarRule(threshold: 0.3)).hasPrefix(FeaturePrintAnalyzer.version))
+    }
+
+    @Test func brokenLedgerValueIsNotAVector() {
+        #expect(FeaturePrintAnalyzer.decode(Data()) == nil)
+        #expect(FeaturePrintAnalyzer.decode(Data([1, 2, 3])) == nil)
+        #expect(FeaturePrintAnalyzer.distance([0, 1], [0, 1, 0]) == .infinity)
+    }
+}
+
+/// 목데이터 저장소에 보내고, 보낸 요청을 남긴다. `failures`가 남아 있으면 서버에 닿지 못한 것처럼 던진다.
+private actor Sending {
+    let repository: MockPhotoRepository
+    var requests: [SimilarUpload] = []
+    var failures = 0
+
+    init(repository: MockPhotoRepository) { self.repository = repository }
+
+    func setFailures(_ count: Int) { failures = count }
+
+    func send(_ upload: SimilarUpload, _ changeId: PhotoChange.ID) async throws -> SavedSimilarGroups {
+        requests.append(upload)
+        if failures > 0 {
+            failures -= 1
+            throw URLError(.notConnectedToInternet)
+        }
+        return try await repository.saveSimilarGroups(upload, changeId: changeId)
+    }
+}
+
+/// 묶을 사진과 특징값. 시험이 사진을 더하거나 기준값을 바꾼다.
+private final class Scene: @unchecked Sendable {
+    private let lock = NSLock()
+    private var photos: [Photo] = []
+    private var threshold = 0.3
+    let ledger = AnalysisLedger(file: URL.temporaryDirectory.appending(path: "SimilarTests-\(UUID().uuidString)/ledger.sqlite"))
+    let repository: MockPhotoRepository
+    let sending: Sending
+    private let base: [Photo]
+
+    /// `edit`으로 목데이터에 묶음을 더해 둔다.
+    init(_ edit: (inout MockLibrary) -> Void = { _ in }) throws {
+        var library = try MockLibrary.load()
+        edit(&library)
+        repository = MockPhotoRepository(library: library)
+        sending = Sending(repository: repository)
+        base = library.photos
+    }
+
+    /// 목데이터의 사진 `id`를 `minutes`에 찍은 사진으로 두고, 특징값 [x, 0]을 계산한 것으로 적는다. `x`가 nil이면 아직 계산하지 않았다.
+    func add(_ id: Photo.ID, minutes: Double, x: Float?, version: String = FeaturePrintAnalyzer.version) async throws {
+        var photo = try #require(base.first { $0.id == id })
+        photo.takenAtOverride = start.addingTimeInterval(minutes * 60)
+        lock.withLock { photos.append(photo) }
+        guard let x else { return }
+        try await ledger.record(id, step: FeaturePrintAnalyzer.step, version: version, result: FeaturePrintAnalyzer.encode([x, 0]))
+    }
+
+    func setThreshold(_ value: Double) { lock.withLock { threshold = value } }
+
+    func uploader(maxPhotos: Int = SimilarUploader.maxPhotos) -> SimilarUploader {
+        SimilarUploader(ledger: ledger, rule: { [self] in lock.withLock { SimilarRule(threshold: threshold) } }, maxPhotos: maxPhotos) { [self] in
+            let photos = lock.withLock { self.photos }
+            let current = try await SimilarLibrary.load(from: repository)
+            return SimilarLibrary(
+                photos: photos, groups: current.groups, members: current.members, dismissedGroupIds: current.dismissedGroupIds
+            )
+        } send: { [sending] upload, changeId in
+            try await sending.send(upload, changeId)
+        }
+    }
+
+    /// 사진이 든 묶음의 구성원. 없으면 빈 배열이다.
+    func group(of photoId: Photo.ID) async throws -> Set<Photo.ID> {
+        let members = try await repository.similarMembers()
+        guard let groupId = members.first(where: { $0.photoId == photoId })?.groupId else { return [] }
+        return Set(members.filter { $0.groupId == groupId }.map(\.photoId))
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct SimilarUploaderTests {
+    /// 같은 덩어리의 비슷한 사진을 묶어 올리고, 올린 덩어리는 다시 보내지 않는다.
+    @Test func uploadsOnceAndRemembers() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0.1)
+        try await scene.add("photo-06", minutes: 2, x: 0.9)
+        try await scene.add("photo-07", minutes: 120, x: 0)
+
+        let report = await scene.uploader().upload()
+
+        #expect(report == SimilarUploadReport(sentPhotos: 4, groups: 1))
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02"])
+        #expect(try await scene.group(of: "photo-07").isEmpty)
+        #expect(await scene.uploader().upload() == SimilarUploadReport())
+        #expect(await scene.sending.requests.count == 1)
+    }
+
+    /// 끝난 기준: 요청을 나눠도 묶음 하나는 한 요청에 담는다. 시각 순으로 자르면 [01, 02, 06]과 [07]이 되어,
+    /// 뒤 요청이 07이 든 앞 요청의 묶음을 통째로 지운다(서버 규칙).
+    @Test func neverSplitsAGroupAcrossRequests() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0.9)
+        try await scene.add("photo-02", minutes: 1, x: 1.8)
+        try await scene.add("photo-06", minutes: 2, x: 0)
+        try await scene.add("photo-07", minutes: 3, x: 0.1)
+
+        let report = await scene.uploader(maxPhotos: 3).upload()
+
+        #expect(report.groups == 1)
+        let requests = await scene.sending.requests
+        #expect(requests.count == 2)
+        for request in requests {
+            #expect(Set(request.groups.flatMap { $0.members.map(\.photoId) }).isSubset(of: request.photoIds))
+        }
+        #expect(try await scene.group(of: "photo-06") == ["photo-06", "photo-07"])
+    }
+
+    /// 끝난 기준: 직접 묶거나 손댄 묶음, 푼 묶음, 다시 추천 안 함으로 한 묶음의 사진은 보내지 않고, 그 묶음은 그대로다.
+    @Test func leavesUserGroupsAlone() async throws {
+        let scene = try Scene { library in
+            library.similarGroups += [
+                SimilarGroup(id: "manual", stacked: true, coverPhotoId: "photo-08", origin: .manual),
+                SimilarGroup(id: "unstacked", stacked: false, coverPhotoId: "photo-10"),
+            ]
+            library.similarMembers += [("manual", "photo-08"), ("manual", "photo-09"), ("unstacked", "photo-10"), ("unstacked", "photo-18")]
+                .map { SimilarMember(groupId: $0.0, photoId: $0.1, distance: 0, keep: $0.1 == "photo-08" || $0.1 == "photo-10") }
+        }
+        try await scene.repository.setDismissed(true, .init(kind: .similarGroup, targetId: "group-1"))
+        for (index, id) in ["photo-01", "photo-08", "photo-09", "photo-10", "photo-18", "photo-45", "photo-46"].enumerated() {
+            try await scene.add(id, minutes: Double(index), x: 0)
+        }
+
+        _ = await scene.uploader().upload()
+
+        let sent = await scene.sending.requests.flatMap(\.photoIds)
+        #expect(sent == ["photo-01"])
+        #expect(try await scene.group(of: "photo-08") == ["photo-08", "photo-09"])
+        #expect(try await scene.group(of: "photo-10") == ["photo-10", "photo-18"])
+        #expect(try await scene.group(of: "photo-46") == ["photo-45", "photo-46", "photo-47", "photo-48", "photo-49"])
+    }
+
+    /// 끝난 기준: 기준값을 바꾸면 올린 덩어리도 다시 묶어 올린다.
+    @Test func changedThresholdRegroups() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0.25)
+        scene.setThreshold(0.2)
+        _ = await scene.uploader().upload()
+        #expect(try await scene.group(of: "photo-01").isEmpty)
+
+        scene.setThreshold(0.3)
+        let report = await scene.uploader().upload()
+
+        #expect(report.groups == 1)
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02"])
+    }
+
+    /// 덩어리에 새 특징값이 생기면 덩어리 전체를 다시 올린다. 새 사진만 보내면 서버가 그 사진이 든 묶음을 지울 뿐 다시 묶지 못한다.
+    @Test func newPhotoResendsItsWholeSession() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0.1)
+        try await scene.add("photo-07", minutes: 300, x: 0)
+        _ = await scene.uploader().upload()
+
+        try await scene.add("photo-06", minutes: 2, x: 0.05)
+        _ = await scene.uploader().upload()
+
+        let last = try #require(await scene.sending.requests.last)
+        #expect(last.photoIds.sorted() == ["photo-01", "photo-02", "photo-06"])
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02", "photo-06"])
+    }
+
+    /// 끝난 기준: 다른 개정의 특징값은 거리의 크기가 달라 섞지 않는다. 지금 개정으로 다시 계산할 때까지 묶지 않는다.
+    @Test func ignoresVectorsOfAnotherRevision() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0, version: "vision-featureprint-r1-1")
+        try await scene.add("photo-02", minutes: 1, x: 0, version: "vision-featureprint-r1-1")
+
+        #expect(await scene.uploader().upload() == SimilarUploadReport())
+        #expect(await scene.sending.requests.isEmpty)
+    }
+
+    /// 서버에 닿지 못하면 적지 않고 멈춘다. 다음에 같은 덩어리를 올린다.
+    @Test func offlineKeepsTheSessionForLater() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0)
+        await scene.sending.setFailures(1)
+
+        #expect(await scene.uploader().upload().isStopped)
+        #expect(try await scene.group(of: "photo-01").isEmpty)
+
+        #expect(await scene.uploader().upload() == SimilarUploadReport(sentPhotos: 2, groups: 1))
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02"])
+    }
+
+    /// 앱이 앞으로 와 분석을 돌리면, 계산을 마친 뒤 묶음까지 올린다.
+    @MainActor
+    @Test func runnerUploadsAfterAnalyzing() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: nil)
+        try await scene.add("photo-02", minutes: 1, x: nil)
+        let queue = AnalysisQueue(ledger: scene.ledger, images: SceneImages(), analyzers: [SamePrint()])
+        let runner = AnalysisRunner(queue: queue, similar: scene.uploader()) { ["photo-01", "photo-02"] }
+
+        runner.resume()
+        _ = await runner.finished()
+
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02"])
+    }
+
+    /// 동영상, 스크린샷과 RAW+JPEG의 RAW는 묶지 않는다.
+    @Test func picksOnlyStillPhotosAndBundleCovers() throws {
+        let photos = try MockLibrary.load().photos
+        func changed(_ id: Photo.ID, _ changes: [String: Any]) throws -> Photo {
+            var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(photos.first { $0.id == id })) as? [String: Any])
+            json.merge(changes) { $1 }
+            return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let raw = try changed("photo-02", ["id": "photo-02-raw", "fileName": "IMG_0002.DNG", "mime": "image/x-adobe-dng", "bundleId": "bundle-1"])
+        let jpeg = try changed("photo-01", ["bundleId": "bundle-1"])
+        let screenshot = try #require(photos.first { $0.kind == .screenshot })
+        let video = try #require(photos.first { $0.kind == .video })
+        let library = SimilarLibrary(photos: [raw, jpeg, screenshot, video], groups: [], members: [], dismissedGroupIds: [])
+        #expect(library.candidates.map(\.id) == ["photo-01"])
+    }
+}
+
+/// 어느 사진에나 같은 특징값을 준다. 시뮬레이터의 Vision 대신 쓴다.
+private struct SamePrint: PhotoAnalyzer {
+    var step: String { FeaturePrintAnalyzer.step }
+    var version: String { FeaturePrintAnalyzer.version }
+    func analyze(_ image: CGImage, photoId: Photo.ID) async throws -> Data { FeaturePrintAnalyzer.encode([0, 0]) }
+}
+
+private struct SceneImages: AnalysisImageSource {
+    func image(for photoId: Photo.ID) async throws -> CGImage? { SyntheticScene.image(seed: 1, width: 64, height: 48) }
+}
+
+private func group(_ keep: Photo.ID, _ others: Photo.ID...) -> SimilarUpload.Group {
+    SimilarUpload.Group(
+        members: [SimilarUpload.Member(photoId: keep, distance: 0, keep: true)]
+            + others.map { SimilarUpload.Member(photoId: $0, distance: 0.1, keep: false) }
+    )
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct MockSimilarGroupsTests {
+    /// 끝난 기준: 목데이터 저장소도 서버와 같은 규칙이다. 보낸 사진이 한 장이라도 든 자동 묶음은 보내지 않은 구성원까지 통째로 바꾼다.
+    @Test func replacesWholeAutoGroups() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+
+        let saved = try await repository.saveSimilarGroups(
+            SimilarUpload(photoIds: ["photo-45", "photo-01"], groups: [group("photo-01", "photo-45")]), changeId: PhotoChange.newId()
+        )
+
+        #expect(saved.removedGroupIds == ["group-1"])
+        #expect(saved.skippedPhotoIds.isEmpty)
+        #expect(saved.similarGroups.map(\.coverPhotoId) == ["photo-01"])
+        #expect(saved.similarGroups.map(\.origin) == [.auto])
+        let members = try await repository.similarMembers()
+        #expect(Set(members.map(\.photoId)) == ["photo-01", "photo-45"])
+        #expect(try await repository.similarGroups().map(\.id) == saved.similarGroups.map(\.id))
+    }
+
+    /// 직접 묶은 묶음, 다시 추천 안 함으로 한 묶음, 휴지통 사진은 넣지 않고 알린다. 넣지 못해 한 장만 남은 묶음은 만들지 않는다.
+    @Test func skipsUserGroupsAndTrash() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        try await repository.setDismissed(true, .init(kind: .similarGroup, targetId: "group-1"))
+        _ = try await repository.trashPhotos(["photo-02"], confirmedCount: nil, changeId: PhotoChange.newId())
+
+        let saved = try await repository.saveSimilarGroups(
+            SimilarUpload(
+                photoIds: ["photo-46", "photo-01", "photo-02", "photo-06", "photo-07"],
+                groups: [group("photo-46", "photo-01"), group("photo-02", "photo-06", "photo-07")]
+            ),
+            changeId: PhotoChange.newId()
+        )
+
+        #expect(saved.removedGroupIds.isEmpty)
+        #expect(Set(saved.skippedPhotoIds) == ["photo-46", "photo-01", "photo-02"])
+        // 남길 사진(휴지통)을 넣지 못했으면 남은 것 중 가장 비슷한 것을 남긴다.
+        #expect(saved.similarGroups.map(\.coverPhotoId) == ["photo-06"])
+        #expect(try await repository.similarGroups().contains { $0.id == "group-1" })
+    }
+
+    /// 서버가 거절하는 모양(한 사진이 두 묶음, 보내지 않은 사진, 남길 사진이 둘)은 아무것도 바꾸지 않는다.
+    @Test func rejectsMalformedUploads() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let malformed = [
+            SimilarUpload(photoIds: ["photo-01", "photo-02"], groups: [group("photo-01", "photo-02"), group("photo-02", "photo-01")]),
+            SimilarUpload(photoIds: ["photo-01"], groups: [group("photo-01", "photo-02")]),
+            SimilarUpload(photoIds: ["photo-01", "photo-02"], groups: [SimilarUpload.Group(members: [
+                .init(photoId: "photo-01", distance: 0, keep: true), .init(photoId: "photo-02", distance: 0, keep: true),
+            ])]),
+        ]
+        for upload in malformed {
+            await #expect(throws: PhotoRepositoryError.invalidRequest) {
+                try await repository.saveSimilarGroups(upload, changeId: PhotoChange.newId())
+            }
+        }
+        await #expect(throws: PhotoRepositoryError.photoNotFound("photo-x")) {
+            try await repository.saveSimilarGroups(SimilarUpload(photoIds: ["photo-x"], groups: []), changeId: PhotoChange.newId())
+        }
+        #expect(try await repository.similarGroups().map(\.id) == ["group-1"])
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct SimilarSettingsTests {
+    /// 고르지 않았거나 모르는 값이면 보통이다. 엄격할수록 기준값이 작다.
+    @Test func readsTheChosenLevel() throws {
+        let defaults = try #require(UserDefaults(suiteName: "SimilarSettingsTests-\(UUID().uuidString)"))
+        #expect(SimilarSettings.level(in: defaults) == .normal)
+        defaults.set("loose", forKey: SimilarSettings.levelKey)
+        #expect(SimilarSettings.rule(in: defaults).threshold == SimilarSettings.Level.loose.threshold)
+        defaults.set("unknown", forKey: SimilarSettings.levelKey)
+        #expect(SimilarSettings.level(in: defaults) == .normal)
+        let thresholds = SimilarSettings.Level.allCases.map(\.threshold)
+        #expect(thresholds == thresholds.sorted())
+    }
+
+    /// `origin`이 없는 목데이터와 예전 캐시는 자동 묶음으로 읽는다.
+    @Test func groupWithoutOriginIsAuto() throws {
+        let old = try APIClient.decoder.decode(SimilarGroup.self, from: Data(#"{"id":"g","stacked":true,"cover_photo_id":"p"}"#.utf8))
+        #expect(old.origin == .auto)
+        let manual = try APIClient.decoder.decode(
+            SimilarGroup.self, from: Data(#"{"id":"g","stacked":true,"cover_photo_id":"p","origin":"manual"}"#.utf8)
+        )
+        #expect(manual.origin == .manual)
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct HTTPSaveSimilarGroupsTests {
+    /// `POST /similar-groups`가 서버의 모양으로 나가고 답을 읽는다. 답을 못 받은 변경으로 남기지 않는다.
+    @Test func sendsWhatTheServerExpects() async throws {
+        let server = try AttachmentServer()
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        _ = try await repository.allPhotos()
+        server.on(
+            "POST", "/similar-groups",
+            .json(200, #"""
+            {"change_id":"c","similar_groups":[{"id":"g1","stacked":true,"cover_photo_id":"photo-01","origin":"auto"}],
+             "similar_members":[{"group_id":"g1","photo_id":"photo-01","distance":0,"keep":true},{"group_id":"g1","photo_id":"photo-02","distance":0.1,"keep":false}],
+             "removed_group_ids":["group-1"],"skipped_photo_ids":["photo-46"]}
+            """#),
+            .json(409, #"{"error":"photo_purging","photo_ids":["photo-01"]}"#)
+        )
+        let upload = SimilarUpload(photoIds: ["photo-01", "photo-02", "photo-46"], groups: [group("photo-01", "photo-02")])
+        let changeId = PhotoChange.newId()
+
+        let saved = try await repository.saveSimilarGroups(upload, changeId: changeId)
+
+        #expect(saved.similarGroups == [SimilarGroup(id: "g1", stacked: true, coverPhotoId: "photo-01", origin: .auto)])
+        #expect(saved.similarMembers.count == 2)
+        #expect(saved.removedGroupIds == ["group-1"])
+        #expect(saved.skippedPhotoIds == ["photo-46"])
+        let sent = try #require(server.writeLog.last)
+        #expect(sent.json as NSDictionary == [
+            "change_id": changeId,
+            "photo_ids": ["photo-01", "photo-02", "photo-46"],
+            "groups": [["members": [
+                ["photo_id": "photo-01", "distance": 0, "keep": true], ["photo_id": "photo-02", "distance": 0.1, "keep": false],
+            ]]],
+        ])
+        await #expect(throws: PhotoRepositoryError.photoPurging(["photo-01"])) {
+            try await repository.saveSimilarGroups(upload, changeId: PhotoChange.newId())
+        }
+        #expect(try await repository.sender.unsent().isEmpty)
+    }
+}
+
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(1)))
+struct SimilarSettingsScreenTests {
+    /// 설정 탭에서 고른 기준은 다음 묶기가 읽는 값으로 저장된다.
+    @Test func choosingALevelSavesIt() async throws {
+        let saved = UserDefaults.standard.string(forKey: SimilarSettings.levelKey)
+        defer { UserDefaults.standard.set(saved, forKey: SimilarSettings.levelKey) }
+        UserDefaults.standard.removeObject(forKey: SimilarSettings.levelKey)
+        let screen = try HostedScreen(SettingsScreen(notifier: .live, homes: HomeLocationStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)))
+
+        #expect(try await screen.find("보통").isSelected)
+        try await screen.tap("느슨하게")
+
+        #expect(SimilarSettings.level() == .loose)
+        #expect(try await screen.find("느슨하게").isSelected)
+    }
+}

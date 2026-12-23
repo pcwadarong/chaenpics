@@ -1,0 +1,192 @@
+import CryptoKit
+import Foundation
+import os
+
+/// 장부의 특징값(`FeaturePrintAnalyzer`)으로 비슷한 사진을 묶어 서버에 올린다(`POST /similar-groups`). 사진은 바꾸지 않는다.
+///
+/// - 찍은 시각으로 나눈 덩어리(`SimilarPhotoFinder.sessions`)마다 통째로 다시 묶는다. 서버는 보낸 사진이 한 장이라도 든 자동 묶음을
+///   보내지 않은 구성원까지 지우므로, 묶음 하나가 두 요청에 걸치면 뒤 요청이 앞 요청의 묶음을 지운다. 그래서 요청은 묶음 단위로 자른다.
+/// - 덩어리를 올리면 그 사진들을 장부에 `sentStep`으로, 덩어리의 사진 목록 해시와 함께 적는다. 새 특징값이 생기거나, 사진이 들고 나거나,
+///   기준값을 바꾸면 해시나 버전이 달라져 그 덩어리만 다시 올린다.
+/// - 직접 묶거나 손댄 묶음(`manual`), 푼 묶음, 다시 추천 안 함으로 한 묶음의 사진은 넣지 않는다. 서버도 지키지만 앱도 건너뛴다(소유자 결정).
+/// - 서버에 닿지 못하면 그 자리에서 멈추고 다음에 앱이 앞으로 올 때 다시 한다. 서버가 요청을 거절하면(400, 413) 그 요청만 남기고 다음으로 간다.
+/// - 장 수를 확인받지 않는다. 사진의 값이 아니라 폰이 계산한 보이는 방식이고, 서버도 확인하지 않는다(소유자 결정).
+actor SimilarUploader {
+    static let sentStep = "featureprint.grouped"
+    /// 서버가 한 요청에 받는 사진 수.
+    static let maxPhotos = 5_000
+
+    private static let log = Logger(subsystem: "com.chaenpics", category: "SimilarUploader")
+
+    private let ledger: AnalysisLedger
+    private let rule: @Sendable () -> SimilarRule
+    private let library: @Sendable () async throws -> SimilarLibrary
+    private let send: @Sendable (_ upload: SimilarUpload, _ changeId: PhotoChange.ID) async throws -> SavedSimilarGroups
+    private let maxPhotos: Int
+
+    init(
+        ledger: AnalysisLedger, rule: @escaping @Sendable () -> SimilarRule, maxPhotos: Int = maxPhotos,
+        library: @escaping @Sendable () async throws -> SimilarLibrary,
+        send: @escaping @Sendable (_ upload: SimilarUpload, _ changeId: PhotoChange.ID) async throws -> SavedSimilarGroups
+    ) {
+        self.ledger = ledger
+        self.rule = rule
+        self.maxPhotos = maxPhotos
+        self.library = library
+        self.send = send
+    }
+
+    /// 다시 묶어야 할 덩어리를 모두 올린다. 서버에 닿지 못하거나 취소되면 그 자리에서 멈춘다.
+    func upload() async -> SimilarUploadReport {
+        var report = SimilarUploadReport()
+        guard let library = try? await library() else {
+            report.isStopped = true
+            return report
+        }
+        let rule = rule()
+        let version = Self.version(rule)
+        let computed = await ledger.done(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version)
+        let photos = library.candidates.filter { computed.contains($0.id) }
+        let byId = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
+        let sent = await ledger.results(step: Self.sentStep, version: version)
+
+        var pending = Pending()
+        for session in SimilarPhotoFinder.sessions(photos.map { ($0.id, $0.takenAt) }, window: rule.window) {
+            let hash = Self.hash(session)
+            guard session.contains(where: { sent[$0] != hash }) else { continue }
+            let vectors = await ledger.results(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version, of: session)
+            let candidates = session.compactMap { id -> SimilarCandidate? in
+                guard let photo = byId[id], let vector = vectors[id].flatMap(FeaturePrintAnalyzer.decode) else { return nil }
+                return SimilarCandidate(id: id, takenAt: photo.takenAt, vector: vector, area: photo.width * photo.height, hasExif: photo.exifJson != nil)
+            }
+            let groups = SimilarPhotoFinder.groups(in: candidates, rule: rule)
+            let grouped = Set(groups.flatMap { $0.members.map(\.photoId) })
+            // 묶음과 혼자인 사진을 쪼갤 수 없는 조각으로 보고 요청에 담는다. 특징값을 읽지 못한 사진도 함께 적어 다시 읽지 않는다.
+            let atoms = groups.map { Atom(photoIds: $0.members.map(\.photoId), group: $0) }
+                + session.filter { !grouped.contains($0) }.map { Atom(photoIds: [$0], group: nil) }
+            for atom in atoms {
+                if pending.photoIds.count + atom.photoIds.count > maxPhotos {
+                    guard await deliver(&pending, version: version, &report) else { return report }
+                }
+                pending.add(atom, hash: hash)
+            }
+        }
+        if !pending.photoIds.isEmpty { _ = await deliver(&pending, version: version, &report) }
+        return report
+    }
+
+    /// 장부의 버전. 특징값 계산이나 묶는 값이 바뀌면 모든 덩어리를 다시 올린다.
+    static func version(_ rule: SimilarRule) -> String {
+        "\(FeaturePrintAnalyzer.version)|\(rule.key)"
+    }
+
+    /// 덩어리의 사진 목록. 사진이 들거나 나면 달라진다.
+    static func hash(_ session: [Photo.ID]) -> Data {
+        Data(SHA256.hash(data: Data(session.joined(separator: "\n").utf8)))
+    }
+
+    /// 묶음을 가르지 않는 한 조각.
+    private struct Atom {
+        let photoIds: [Photo.ID]
+        let group: SimilarUpload.Group?
+    }
+
+    /// 다음 요청에 담을 것.
+    private struct Pending {
+        var photoIds: [Photo.ID] = []
+        var groups: [SimilarUpload.Group] = []
+        var hashes: [Photo.ID: Data] = [:]
+
+        mutating func add(_ atom: Atom, hash: Data) {
+            photoIds += atom.photoIds
+            if let group = atom.group { groups.append(group) }
+            for id in atom.photoIds { hashes[id] = hash }
+        }
+    }
+
+    /// 요청 하나를 보내고 비운다. 멈춰야 하면(닿지 못함, 취소, 화면이 낡음, 사진이 없어짐) false다.
+    private func deliver(_ pending: inout Pending, version: String, _ report: inout SimilarUploadReport) async -> Bool {
+        defer { pending = Pending() }
+        guard !Task.isCancelled else {
+            report.isStopped = true
+            return false
+        }
+        do {
+            let saved = try await send(SimilarUpload(photoIds: pending.photoIds, groups: pending.groups), PhotoChange.newId())
+            report.sentPhotos += pending.photoIds.count
+            report.groups += pending.groups.count
+            report.skipped += saved.skippedPhotoIds
+            await mark(pending, version: version)
+            return true
+        } catch let error where FaceUploader.isRejection(error) {
+            // 앱이 서버의 규칙과 다른 요청을 만들었다. 적지 않아 다음에 다시 해 보고, 뒤의 덩어리가 막히지 않게 넘어간다.
+            let count = pending.photoIds.count
+            Self.log.error("서버가 비슷한 사진 \(count)장을 거절했다: \(String(describing: error))")
+            report.rejected += count
+            return true
+        } catch {
+            // 서버에 닿지 못했거나, 그사이 사진이 없어지거나 지우는 중이다. 다음에 목록을 다시 읽고 처음부터 한다.
+            report.isStopped = true
+            return false
+        }
+    }
+
+    private func mark(_ pending: Pending, version: String) async {
+        do {
+            for (hash, ids) in Dictionary(grouping: pending.hashes.keys, by: { pending.hashes[$0]! }) {
+                try await ledger.record(ids.sorted(), step: Self.sentStep, version: version, result: hash)
+            }
+        } catch {
+            // 다음에 같은 덩어리를 또 올린다. 서버는 같은 묶음으로 바꿀 뿐이다.
+            Self.log.error("올린 비슷한 사진 \(pending.photoIds.count)장을 장부에 적지 못했다")
+        }
+    }
+}
+
+/// 묶을 때 저장소에서 읽는 것.
+struct SimilarLibrary: Sendable {
+    let photos: [Photo]
+    let groups: [SimilarGroup]
+    let members: [SimilarMember]
+    /// 정리 화면에서 다시 추천 안 함으로 한 묶음.
+    let dismissedGroupIds: Set<String>
+
+    /// 사용자가 정한 묶음의 사진. 다시 계산해도 넣지 않는다.
+    var protectedPhotoIds: Set<Photo.ID> {
+        let groupIds = Set(groups.filter { $0.origin == .manual || !$0.stacked }.map(\.id)).union(dismissedGroupIds)
+        return Set(members.filter { groupIds.contains($0.groupId) }.map(\.photoId))
+    }
+
+    /// 묶을 사진. 사진, 라이브 포토, 필름 스캔만이다. 동영상과 스크린샷은 정리 화면이 따로 모은다.
+    /// RAW와 함께 찍은 사진은 표지 한 장만 넣는다. 둘은 이미 한 칸이고, 넣으면 늘 서로 가장 비슷한 사진이 된다.
+    var candidates: [Photo] {
+        let protected = protectedPhotoIds
+        return photos.bundleGroups.map { $0[0] }
+            .filter { [.photo, .live, .filmScan].contains($0.kind) && !protected.contains($0.id) }
+    }
+
+    static func load(from repository: any PhotoRepository) async throws -> SimilarLibrary {
+        async let photos = repository.allPhotos()
+        async let groups = repository.similarGroups()
+        async let members = repository.similarMembers()
+        async let dismissed = repository.dismissedCleanupItems()
+        return try await SimilarLibrary(
+            photos: photos, groups: groups, members: members,
+            dismissedGroupIds: Set(dismissed.filter { $0.id.kind == .similarGroup }.map(\.id.targetId))
+        )
+    }
+}
+
+/// 한 번 올린 결과. 테스트가 본다.
+struct SimilarUploadReport: Equatable, Sendable {
+    /// 올린 사진 수(`photo_ids`).
+    var sentPhotos = 0
+    /// 올린 묶음 수.
+    var groups = 0
+    /// 서버가 넣지 않은 사진.
+    var skipped: [Photo.ID] = []
+    /// 서버가 거절한 요청의 사진 수.
+    var rejected = 0
+    /// 서버에 닿지 못했거나 취소되어 남은 덩어리가 있다.
+    var isStopped = false
+}
