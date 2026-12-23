@@ -9,7 +9,7 @@ protocol AnalysisImageSource: Sendable {
 }
 
 /// 서버 저장소가 폰에 받아 둔 작은 썸네일 파일(`PhotoFileCache.kept`)만 읽는다. 서버에는 묻지 않는다.
-/// 그래서 네트워크가 없어도 계산이 끝난다. 아직 받지 않은 사진은 그리드에서 한 번 보여 받아 둔 뒤에 계산한다.
+/// 그래서 네트워크가 없어도 계산이 끝난다. 아직 받지 않은 사진은 그리드에서 한 번 보여 받아 둔 뒤, 다음에 앱이 앞으로 올 때 계산한다.
 /// 계산하려고 썸네일을 미리 받지 않는 건 PLAN "오프라인"의 규칙이다(2만 장이면 요청 2만 번이라 하루 한도를 정한 뒤에 한다).
 struct SavedThumbnailSource: AnalysisImageSource {
     let files: PhotoFileCache
