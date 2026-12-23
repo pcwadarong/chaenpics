@@ -13,6 +13,7 @@ import { folders } from "./routes/folders.ts";
 import { library } from "./routes/library.ts";
 import { people } from "./routes/people.ts";
 import { photos } from "./routes/photos.ts";
+import { similar } from "./routes/similar.ts";
 import { temporaryTags } from "./routes/temporaryTags.ts";
 import { uploads } from "./routes/uploads.ts";
 import { parseBody } from "./validate.ts";
@@ -42,6 +43,7 @@ app.route("/", library);
 app.route("/", people);
 app.route("/", temporaryTags);
 app.route("/", cleanup);
+app.route("/", similar);
 app.post("/changes/:id/undo", async (c) => {
   const { confirmed_count } = await parseBody(c.req.raw, undoBody);
   return c.json(await undoChange(c.env.DB, c.req.param("id").toLowerCase(), confirmed_count));

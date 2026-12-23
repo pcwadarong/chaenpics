@@ -35,10 +35,14 @@ const ATTACHED_DELETE = /"DELETE FROM (memos|links|photo_tags)"/g;
 const PEOPLE = "api/src/people.ts";
 const PEOPLE_DELETE = /"DELETE FROM (tags|dismissed_suggestions)"/g;
 
+/** 비슷한 사진 묶음과 구성원을 없애는 SQL. 사진은 그대로이고, 사용자가 바꾼 것은 변경 기록(person_changes)에 남아 되돌릴 수 있다. */
+const SIMILAR = "api/src/similar.ts";
+const SIMILAR_DELETE = /"DELETE FROM (similar_members|similar_groups)"/g;
+
 describe("R2의 파일을 지우는 코드", () => {
-  it("레포를 훑었을 때, purgeTrash.ts 하나에만 있고 DB의 행을 지우는 SQL은 정해진 두 파일에만 있어야 한다", () => {
+  it("레포를 훑었을 때, purgeTrash.ts 하나에만 있고 DB의 행을 지우는 SQL은 정해진 세 파일에만 있어야 한다", () => {
     expect(files).toEqual(expect.arrayContaining(["api/src/storage.ts", "api/seed/run.ts", "api/wrangler.jsonc"]));
-    expect(filesMatching(DELETE_WORD)).toEqual([CHANGES, PURGE, PEOPLE]);
+    expect(filesMatching(DELETE_WORD)).toEqual([CHANGES, PURGE, PEOPLE, SIMILAR]);
   });
 
   it("changes.ts가 지우는 것은 메모, 링크, 사진에 붙은 태그의 행뿐이어야 한다", () => {
@@ -53,6 +57,13 @@ describe("R2의 파일을 지우는 코드", () => {
     expect(people.match(PEOPLE_DELETE)).toHaveLength(2);
     expect(people.replaceAll(PEOPLE_DELETE, "")).not.toMatch(DELETE_WORD);
     expect(people).not.toMatch(/bucket|storage/i);
+  });
+
+  it("similar.ts가 지우는 것은 비슷한 사진 묶음과 구성원의 행뿐이어야 한다", () => {
+    const similar = readFileSync(join(ROOT, SIMILAR), "utf8");
+    expect(similar.match(SIMILAR_DELETE)).toHaveLength(2);
+    expect(similar.replaceAll(SIMILAR_DELETE, "")).not.toMatch(DELETE_WORD);
+    expect(similar).not.toMatch(/bucket|storage/i);
   });
 
   it.each([

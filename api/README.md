@@ -60,7 +60,7 @@ node seed/run.ts --persist-to <폴더>
 | `GET /photo-tags` | 사진에 붙은 태그 전체. 나눠 준다 |
 | `GET /memos` | 사진 메모와 하루 메모 전체. 나눠 준다 |
 | `GET /links` | 사진에 붙은 링크 전체. 나눠 준다 |
-| `GET /similar-groups`, `/similar-members` | 비슷한 사진 묶음과 구성원. 푼 묶음도 있다. 나눠 준다 |
+| `GET /similar-groups`, `/similar-members` | 비슷한 사진 묶음과 구성원. 푼 묶음도 있다. 묶음의 `origin`은 `auto`(폰이 계산)나 `manual`(사용자가 만들거나 손댐)이다. 나눠 준다 |
 | `GET /faces` | 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 나눠 준다 |
 | `GET /people/hidden` | 인물 탭에서 숨긴 사람과 얼굴. 나눠 준다 |
 | `GET /cleanup/dismissed` | 정리 화면에서 다시 추천 안 하기로 한 것. 휴지통 사진의 것도 준다. 나눠 준다 |
@@ -88,8 +88,12 @@ node seed/run.ts --persist-to <폴더>
 | `POST /faces/name` | `{change_id, face_ids, name 또는 tag_id, confirmed_count}`. 이름 없는 얼굴에 이름을 붙인다 |
 | `POST /cleanup/dismissed` | `{kind, target_id}`. 정리 화면에서 다시 추천 안 함으로 한다 |
 | `POST /cleanup/dismissed/remove` | `{kind, target_id}`. 다시 추천 안 함을 되돌린다 |
+| `POST /similar-groups` | `{change_id, photo_ids, groups: [{members: [{photo_id, distance, keep}]}]}`. 폰이 계산한 묶음을 올린다(아래 "비슷한 사진 묶음 쓰기") |
+| `POST /similar-groups/manual` | `{change_id, photo_ids, cover_photo_id}`. 고른 사진을 직접 묶는다 |
+| `PATCH /similar-groups/:id` | `{change_id, stacked, cover_photo_id}` 중 바꿀 것만. 묶음을 풀거나 다시 겹치고, 대표 사진을 바꾼다 |
+| `POST /similar-groups/:id/members/remove` | `{change_id, photo_id}`. 묶음에서 한 장을 뺀다 |
 | `POST /people/:id/merge` | `{change_id, into, confirmed_count}`. 두 사람을 합친다 |
-| `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /faces`, `POST /tags`, `POST /temporary-tags/keep`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove`는 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
+| `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /faces`, `POST /similar-groups`, `POST /tags`, `POST /temporary-tags/keep`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove`는 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
 | `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다. 라이브 포토는 `live_video_sha256`를 더한다 |
 | `POST /photos` | 업로드가 끝난 사진을 기록한다. 라이브 포토는 `live_video: {sha256, bytes, md5}`를, 함께 찍은 RAW와 JPEG는 `bundle_id`를 더한다 |
 | `POST /backups` | `{}`. 맥의 백업이 끝났다고 남긴다. 201과 `{backup_run: {id, finished_at}}`을 준다(아래 "백업") |
@@ -131,11 +135,71 @@ node seed/run.ts --persist-to <폴더>
 
 확인하는 사이 다른 기기에서 남길 사진을 휴지통에 넣었어도, 쓰는 순간에 다시 보므로 남길 사진 없이 묶음 전체가 휴지통에 가지 않는다. 거절한 요청은 기록하지 않아서 고친 뒤 같은 `change_id`로 다시 보내도 된다.
 
+### 비슷한 사진 묶음 쓰기
+
+묶음을 찾는 계산은 폰이 하고 서버는 저장만 한다(#17). 묶음은 둘로 나뉜다.
+
+| `origin` | 무엇 | 폰이 다시 계산해 올리면 |
+| --- | --- | --- |
+| `auto` | 폰이 계산해 올린 묶음 | 계산한 사진이 한 장이라도 들어 있으면 지우고 새 묶음으로 바꾼다 |
+| `manual` | 사용자가 직접 묶었거나 풀기, 대표 바꾸기, 한 장 빼기로 손댄 묶음 | 그대로 둔다. 그 사진은 새 묶음에 넣지 않는다 |
+
+정리 화면에서 다시 추천 안 함으로 한 묶음(`similar_group`)도 `auto`지만 지우지 않는다. 지우면 새 id로 다시 추천된다. 기준값을 바꿔 다시 계산해도 사용자가 정한 묶음이 되살아나거나 풀리지 않게 하려는 것이다.
+
+서버가 늘 지키는 것:
+
+- 한 사진은 한 묶음에만 있다. 직접 묶은 사진은 원래 묶음에서 빠진다.
+- 대표 사진(`cover_photo_id`)은 그 묶음의 구성원이고, 남길 사진(`keep`)은 묶음마다 하나다. 구성원이 빠져 대표나 남길 사진이 없어지면 휴지통에 없는 것, 남기기로 한 것, 가장 비슷한 것 순으로 다시 고른다(휴지통 비우기와 같은 순서). 남길 사진이 없으면 대표가 남길 사진이다.
+- 한 장 이하만 남은 묶음은 없앤다. 응답의 `removed_group_ids`로 알린다.
+- 휴지통에 있는 사진은 새 묶음에 넣지 않는다. 이미 묶음에 있는 사진을 휴지통에 넣으면 대표 사진이어도 묶음은 그대로다. 복구하면 다시 묶음으로 보인다.
+
+`POST /similar-groups`는 폰이 계산한 결과를 올린다. `photo_ids`는 이번에 계산한 사진 전부(5,000장까지), `groups`는 그중 묶인 것이다. 묶음마다 두 장 이상이고 남길 사진(`keep: true`)이 하나여야 하며, 대표 사진은 그 남길 사진이다. `distance`는 0 이상의 숫자로 남길 사진과의 거리다.
+
+```json
+{
+  "change_id": "…",
+  "photo_ids": ["photo-01", "photo-02", "photo-03", "photo-04"],
+  "groups": [{ "members": [{ "photo_id": "photo-02", "distance": 0, "keep": true }, { "photo_id": "photo-01", "distance": 0.12, "keep": false }] }]
+}
+```
+
+- 한 사진이 두 묶음에 있거나, `photo_ids`에 없는 사진이 `groups`에 있으면 400 `invalid_body`다.
+- `photo_ids` 중 한 장이라도 든 `auto` 묶음은 계산하지 않은 구성원까지 통째로 지운다. 폰은 비교한 범위(예: 같은 날) 전체를 한 번에 보낸다.
+- 휴지통에 있는 사진, `manual` 묶음이나 다시 추천 안 함으로 한 묶음의 사진은 넣지 않고 `skipped_photo_ids`로 알린다. 넣지 못해 한 장만 남은 묶음은 만들지 않고, 남은 한 장도 `skipped_photo_ids`에 들어간다.
+- 없는 사진이 하나라도 있으면 404 `photo_not_found`, 지우는 중인 사진이면 409 `photo_purging`이고 아무것도 바꾸지 않는다.
+- 폰이 계산한 값이라 장 수를 확인받지 않고, 되돌리지 않는다(`POST /changes/:id/undo`는 404 `change_not_found`). 기록은 `person_changes`에 `similar_detect`로 남아 `revision`이 바뀐다. 흐림 점수와 달리 `revision`에 넣은 이유는, 묶음이 통째로 바뀌어 받는 도중에 섞이면 한 사진이 두 묶음에 있는 캐시가 생기기 때문이다. 그래서 폰은 계산하는 동안 조금씩 자주 보내지 말고 모아서 보낸다. 보낼 때마다 다른 기기의 전체 받기가 처음부터 다시 시작된다.
+
+나머지 셋은 사용자가 바꾸는 요청이다. 사진의 값은 바꾸지 않고 보이는 방식만 바꿔서 장 수를 확인받지 않는다(`confirmed_count` 없음, AGENTS.md 0-6의 예외). 대신 `POST /changes/:id/undo`에 `{}`로 되돌린다. 앱은 바꾼 뒤 되돌리기 알림을 띄운다.
+
+| 요청 | 하는 일 | 거절 |
+| --- | --- | --- |
+| `POST /similar-groups/manual` | 두 장 이상을 새 `manual` 묶음으로 묶는다. 대표 사진이 남길 사진이고 `distance`는 모두 0이다. 응답의 `group_id`가 새 묶음이다 | 대표가 `photo_ids`에 없으면 400, 없는 사진이면 404 `photo_not_found`, 휴지통에 있는 사진이면 409 `photo_trashed`와 `photo_ids` |
+| `PATCH /similar-groups/:id` | `stacked: false`로 풀고 `true`로 다시 겹친다. `cover_photo_id`로 대표를 바꾼다. 남길 사진은 그대로다. 묶음은 `manual`이 된다 | 없는 묶음이면 404 `similar_group_not_found`와 `group_ids`, 대표가 그 묶음에 없으면 409 `not_in_group`, 휴지통에 있으면 409 `photo_trashed` |
+| `POST /similar-groups/:id/members/remove` | 한 장을 뺀다. 묶음은 `manual`이 되어, 다시 계산해도 뺀 사진이 돌아오지 않는다 | 없는 묶음이면 404 `similar_group_not_found`, 그 묶음에 없는 사진이면 409 `not_in_group` |
+
+응답은 네 요청 모두 같은 모양이다. 이 변경이 다룬 묶음 중 남은 것과 그 구성원 전부를 지금 값으로 준다. 앱은 이 묶음들의 행을 통째로 바꿔 끼우고, `removed_group_ids`의 묶음은 지운다. 다시 보낸 요청이면 `replayed: true`와 `undone`이 붙는다.
+
+```json
+{
+  "change_id": "…",
+  "group_id": "…",
+  "similar_groups": [{ "id": "…", "stacked": true, "cover_photo_id": "photo-01", "origin": "manual" }],
+  "similar_members": [{ "group_id": "…", "photo_id": "photo-01", "distance": 0, "keep": true }],
+  "removed_group_ids": []
+}
+```
+
+`group_id`는 직접 묶기에만, `skipped_photo_ids`는 폰이 올린 요청에만 있다.
+
+되돌리면 그 변경이 다룬 묶음과 구성원을 바꾸기 전 값으로 돌려놓는다. 직접 묶기를 되돌리면 새 묶음은 없어지고 빠졌던 사진이 원래 묶음에 같은 거리와 남길 사진 표시로 돌아온다. 응답은 `{change_id, changed_count: 0, photos: []}`라서 앱은 `GET /similar-groups`, `/similar-members`를 다시 받는다. 그 뒤에 다른 변경이나 다시 계산, 휴지통 비우기가 그 묶음이나 사진을 바꿨으면 되돌리지 않고 409 `changed_later`와 바뀐 묶음의 사진 `photo_ids`를 준다. 나중 변경을 덮거나 완전히 지운 사진을 다시 넣지 않으려는 것이다.
+
+> 묶음을 없앤 뒤에도 그 묶음을 다시 추천 안 함으로 한 줄(`dismissed_suggestions`)은 남는다. `GET /cleanup/dismissed`는 없는 묶음의 줄을 주지 않고, 되돌려 묶음이 돌아오면 다시 추천 안 함도 함께 돌아온다.
+
 ### 응답을 못 받았을 때
 
 앱은 변경을 보내기 전에 UUID를 하나 만들어 `change_id`로 넣고, 응답을 받을 때까지 요청 본문과 함께 저장해 둔다. 응답을 못 받으면 **같은 `change_id`와 같은 내용으로 다시 보낸다.** 서버가 이미 저장했으면 다시 바꾸지 않고, 저장하지 못했으면 이번에 바꾼다.
 
-`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `/photos/live-off`, `/photos/live-on`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`, `POST /faces`, `POST /faces/name`, `POST /people/:id/merge`, `POST /temporary-tags/remove`다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다. 뒤의 네 요청은 보내지 않으면 400 `invalid_body`다.
+`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `/photos/live-off`, `/photos/live-on`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`, `POST /faces`, `POST /faces/name`, `POST /people/:id/merge`, `POST /temporary-tags/remove`, 비슷한 사진 묶음을 쓰는 네 요청(`POST /similar-groups`, `/similar-groups/manual`, `PATCH /similar-groups/:id`, `POST /similar-groups/:id/members/remove`)이다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다. `POST /faces`부터 뒤의 요청은 보내지 않으면 400 `invalid_body`다.
 
 이미 끝난 요청이면 처음과 같은 `change_id`, `changed_count`에 두 값을 더해 200으로 답한다.
 
@@ -438,7 +502,7 @@ node seed/run.ts --persist-to <폴더>
 
 ### 목록끼리 시점 맞추기
 
-`revision`은 사진을 수정하거나, 휴지통에 넣거나, 복구하거나, 메모, 링크, 사진에 붙은 태그를 바꾸거나, 인물 탭에서 이름을 붙이거나 합치거나 이름을 바꾸거나 숨기거나, 임시 태그를 남기거나 지우거나, 정리 화면에서 다시 추천 안 함을 켜거나 끄거나, 되돌리거나, 완전히 지우면 달라진다. 전체를 받을 때 앱은 처음 받은 `revision`과 나머지 모든 응답의 값을 비교하고, 하나라도 다르면 캐시를 바꾸지 않고 처음부터 다시 받는다. 비교하지 않으면 `/photos`를 받은 뒤 복구한 사진이 `/photos/trash`에도 없어서 캐시에서 빠진다.
+`revision`은 사진을 수정하거나, 휴지통에 넣거나, 복구하거나, 메모, 링크, 사진에 붙은 태그를 바꾸거나, 인물 탭에서 이름을 붙이거나 합치거나 이름을 바꾸거나 숨기거나, 임시 태그를 남기거나 지우거나, 정리 화면에서 다시 추천 안 함을 켜거나 끄거나, 비슷한 사진 묶음을 올리거나 바꾸거나, 되돌리거나, 완전히 지우면 달라진다. 전체를 받을 때 앱은 처음 받은 `revision`과 나머지 모든 응답의 값을 비교하고, 하나라도 다르면 캐시를 바꾸지 않고 처음부터 다시 받는다. 비교하지 않으면 `/photos`를 받은 뒤 복구한 사진이 `/photos/trash`에도 없어서 캐시에서 빠진다.
 
 새 사진, 새 폴더, 새 태그, 새 반려동물은 `revision`을 바꾸지 않는다. 이미 준 것은 그대로인데, 바꾸면 업로드하는 동안 전체를 끝까지 받을 수 없다. 그래서 `revision`이 같아도 새 사진이 없다는 뜻은 아니다.
 

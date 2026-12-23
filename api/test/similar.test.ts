@@ -1,0 +1,447 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { purgeTrash } from "../src/jobs/purgeTrash.ts";
+import { useServer, type Json } from "./server.ts";
+
+const server = useServer();
+
+// 실패를 흉내 내면 purgeTrash가 에러를 로그로 남긴다.
+beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
+afterEach(() => void vi.restoreAllMocks());
+
+/** 시드의 묶음. photo-46이 대표이자 남길 사진이다. */
+const SEED_GROUP = "group-1";
+const SEED_PHOTOS = ["photo-45", "photo-46", "photo-47", "photo-48", "photo-49"];
+
+type Member = { photo_id: string; distance: number; keep: boolean };
+const member = (photo_id: string, distance = 0.1, keep = false): Member => ({ photo_id, distance, keep });
+/** 첫 장이 남길 사진인 묶음. */
+const group = (...ids: string[]) => ({ members: ids.map((id, index) => member(id, index === 0 ? 0 : 0.1 * index, index === 0)) });
+
+const upload = (photo_ids: string[], groups: { members: Member[] }[], change_id: string = crypto.randomUUID()) =>
+  server.request("POST", "/similar-groups", { change_id, photo_ids, groups });
+const manual = (photo_ids: string[], cover_photo_id: string, change_id: string = crypto.randomUUID()) =>
+  server.request("POST", "/similar-groups/manual", { change_id, photo_ids, cover_photo_id });
+const edit = (id: string, values: Json, change_id: string = crypto.randomUUID()) =>
+  server.request("PATCH", `/similar-groups/${id}`, { change_id, ...values });
+const remove = (id: string, photo_id: string, change_id: string = crypto.randomUUID()) =>
+  server.request("POST", `/similar-groups/${id}/members/remove`, { change_id, photo_id });
+const undo = (changeId: string) => server.request("POST", `/changes/${changeId}/undo`, {});
+const trash = (photo_ids: string[]) => server.request("POST", "/photos/trash", { photo_ids, confirmed_count: photo_ids.length });
+
+/** 묶음과 구성원 전체. 앱이 받는 모양 그대로, 사진 id 순으로. */
+async function state() {
+  const groups = (await server.readAll("/similar-groups")).pages.flat();
+  const members = (await server.readAll("/similar-members")).pages.flat();
+  return Object.fromEntries(
+    groups
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map(({ id, ...rest }) => [
+        id,
+        {
+          ...rest,
+          members: members
+            .filter(({ group_id }) => group_id === id)
+            .map(({ photo_id, keep }) => (keep ? `${photo_id}*` : photo_id))
+            .sort(),
+        },
+      ]),
+  );
+}
+/** 사진마다 들어 있는 묶음. 한 사진은 한 묶음에만 있어야 한다. */
+async function groupOf() {
+  const members = (await server.readAll("/similar-members")).pages.flat();
+  const ids = members.map(({ photo_id }) => photo_id);
+  expect(new Set(ids).size).toBe(ids.length);
+  return Object.fromEntries(members.map(({ photo_id, group_id }) => [photo_id, group_id]));
+}
+const revision = async () => (await server.request("GET", "/similar-groups")).body.revision as string;
+
+describe("POST /similar-groups(폰이 계산한 묶음 올리기)", () => {
+  it("계산한 묶음을 올렸을 때, 남길 사진이 대표인 자동 묶음이 생기고 revision이 바뀌어야 한다", async () => {
+    const before = await revision();
+    const { status, body } = await upload(["photo-01", "photo-02", "photo-03"], [group("photo-02", "photo-01", "photo-03")]);
+
+    expect(status).toBe(200);
+    expect(body.similar_groups).toEqual([{ id: expect.any(String), stacked: true, cover_photo_id: "photo-02", origin: "auto" }]);
+    expect(body.similar_members.map(({ photo_id, keep }: Json) => [photo_id, keep])).toEqual([
+      ["photo-02", true],
+      ["photo-01", false],
+      ["photo-03", false],
+    ]);
+    expect([body.removed_group_ids, body.skipped_photo_ids]).toEqual([[], []]);
+    expect((await state())[body.similar_groups[0].id]).toEqual({
+      stacked: true,
+      cover_photo_id: "photo-02",
+      origin: "auto",
+      members: ["photo-01", "photo-02*", "photo-03"],
+    });
+    expect(await revision()).not.toBe(before);
+  });
+
+  it("응답을 못 받아 같은 change_id로 다시 보냈을 때, 묶음을 또 만들지 않고 처음 결과를 줘야 한다", async () => {
+    const changeId = crypto.randomUUID();
+    const first = await upload(["photo-01", "photo-02"], [group("photo-01", "photo-02")], changeId);
+    const again = await upload(["photo-01", "photo-02"], [group("photo-01", "photo-02")], changeId);
+
+    expect(again).toEqual({ status: 200, body: { ...first.body, replayed: true, undone: false } });
+    expect(Object.keys(await state())).toHaveLength(2);
+  });
+
+  it("같은 change_id로 다른 묶음을 보냈을 때, 409 change_id_reused여야 한다", async () => {
+    const changeId = crypto.randomUUID();
+    await upload(["photo-01", "photo-02"], [group("photo-01", "photo-02")], changeId);
+
+    expect((await upload(["photo-01", "photo-03"], [group("photo-01", "photo-03")], changeId)).body.error).toBe("change_id_reused");
+  });
+
+  it("다시 계산해 올렸을 때, 계산한 사진이 든 자동 묶음은 새 묶음으로 바뀌고 다른 묶음은 그대로여야 한다", async () => {
+    const other = (await upload(["photo-01", "photo-02"], [group("photo-01", "photo-02")])).body.similar_groups[0].id;
+    const { body } = await upload(["photo-45", "photo-46", "photo-47"], [group("photo-47", "photo-45")]);
+
+    expect(body.removed_group_ids).toEqual([SEED_GROUP]);
+    expect(body.skipped_photo_ids).toEqual([]);
+    const groups = await state();
+    expect(Object.keys(groups).sort()).toEqual([other, body.similar_groups[0].id].sort());
+    // 계산하지 않은 사진(photo-48, 49)도 지운 묶음에 있었으니 묶음에서 빠진다.
+    expect(groups[body.similar_groups[0].id].members).toEqual(["photo-45", "photo-47*"]);
+  });
+
+  it("직접 만든 묶음과 푼 묶음이 있을 때, 다시 계산해 올려도 그대로이고 그 사진은 새 묶음에 넣지 않아야 한다", async () => {
+    const made = (await manual(["photo-01", "photo-02"], "photo-01")).body.group_id;
+    await edit(SEED_GROUP, { stacked: false });
+    const kept = await state();
+
+    const { body } = await upload(
+      ["photo-01", "photo-02", "photo-03", "photo-04", "photo-45", "photo-46"],
+      [group("photo-01", "photo-03"), group("photo-46", "photo-04"), group("photo-02", "photo-45")],
+    );
+
+    expect(body.removed_group_ids).toEqual([]);
+    expect(body.skipped_photo_ids).toEqual(["photo-01", "photo-02", "photo-03", "photo-04", "photo-45", "photo-46"]);
+    expect(body.similar_groups).toEqual([]);
+    expect(await state()).toEqual(kept);
+    expect(Object.keys(kept).sort()).toEqual([made, SEED_GROUP].sort());
+  });
+
+  it("정리 화면에서 다시 추천 안 함으로 한 묶음이 있을 때, 다시 계산해 올려도 지우지 않아야 한다", async () => {
+    await server.request("POST", "/cleanup/dismissed", { kind: "similar_group", target_id: SEED_GROUP });
+
+    const { body } = await upload(["photo-45", "photo-46", "photo-01"], [group("photo-45", "photo-01")]);
+
+    expect(body.removed_group_ids).toEqual([]);
+    expect(body.skipped_photo_ids).toEqual(["photo-01", "photo-45"]);
+    expect(Object.keys(await state())).toEqual([SEED_GROUP]);
+  });
+
+  it("휴지통에 있는 사진이 섞였을 때, 그 사진은 넣지 않고 한 장만 남는 묶음은 만들지 않아야 한다", async () => {
+    await trash(["photo-02", "photo-04"]);
+
+    const { status, body } = await upload(
+      ["photo-01", "photo-02", "photo-03", "photo-04", "photo-05"],
+      [group("photo-02", "photo-01", "photo-03"), group("photo-04", "photo-05")],
+    );
+
+    expect(status).toBe(200);
+    expect(body.skipped_photo_ids).toEqual(["photo-02", "photo-04", "photo-05"]);
+    // 남길 사진(photo-02)을 넣지 못해 남은 사진 중 가장 비슷한 것이 대표이자 남길 사진이 된다.
+    expect(Object.values(await state())).toEqual([
+      { stacked: true, cover_photo_id: "photo-01", origin: "auto", members: ["photo-01*", "photo-03"] },
+      expect.objectContaining({ cover_photo_id: "photo-46" }),
+    ]);
+  });
+
+  it.each([
+    ["한 사진이 두 묶음에", ["photo-01", "photo-02", "photo-03"], [group("photo-01", "photo-02"), group("photo-02", "photo-03")]],
+    ["계산한 사진에 없는 사진이", ["photo-01"], [group("photo-01", "photo-02")]],
+    ["남길 사진이 없는 묶음이", ["photo-01", "photo-02"], [{ members: [member("photo-01"), member("photo-02")] }]],
+    ["남길 사진이 둘인 묶음이", ["photo-01", "photo-02"], [{ members: [member("photo-01", 0, true), member("photo-02", 0, true)] }]],
+    ["한 장짜리 묶음이", ["photo-01"], [{ members: [member("photo-01", 0, true)] }]],
+  ])("%s 들어 있을 때, 아무것도 바꾸지 않고 400이어야 한다", async (_, photoIds, groups) => {
+    const before = await state();
+
+    expect((await upload(photoIds, groups)).body.error).toBe("invalid_body");
+    expect(await state()).toEqual(before);
+  });
+
+  it("없는 사진이 섞였을 때, 아무것도 바꾸지 않고 404로 그 사진을 알려야 한다", async () => {
+    const before = await state();
+
+    expect(await upload(["photo-01", "photo-none"], [])).toEqual({
+      status: 404,
+      body: { error: "photo_not_found", photo_ids: ["photo-none"] },
+    });
+    expect(await state()).toEqual(before);
+  });
+
+  it("올린 기록을 되돌리려 할 때, 404 change_not_found여야 한다", async () => {
+    const { body } = await upload(["photo-01", "photo-02"], [group("photo-01", "photo-02")]);
+
+    expect((await undo(body.change_id)).body.error).toBe("change_not_found");
+  });
+});
+
+describe("POST /similar-groups/manual(직접 묶기)", () => {
+  it("다른 묶음의 사진을 골라 묶었을 때, 그 사진은 원래 묶음에서 빠지고 남은 묶음의 대표와 남길 사진을 다시 골라야 한다", async () => {
+    const before = await revision();
+    // confirmed_count 없이 바로 묶는다(AGENTS.md 0-6의 예외).
+    const { status, body } = await manual(["photo-01", "photo-46"], "photo-01");
+
+    expect(status).toBe(200);
+    expect(body.similar_groups.find(({ id }: Json) => id === body.group_id)).toEqual({
+      id: body.group_id,
+      stacked: true,
+      cover_photo_id: "photo-01",
+      origin: "manual",
+    });
+    const groups = await state();
+    expect(groups[body.group_id].members).toEqual(["photo-01*", "photo-46"]);
+    // photo-46이 빠진 시드 묶음은 남은 사진 중 가장 비슷한 photo-47이 대표이자 남길 사진이다.
+    expect(groups[SEED_GROUP]).toEqual({
+      stacked: true,
+      cover_photo_id: "photo-47",
+      origin: "auto",
+      members: ["photo-45", "photo-47*", "photo-48", "photo-49"],
+    });
+    expect(await revision()).not.toBe(before);
+  });
+
+  it("한 장만 남는 묶음이 생길 때, 그 묶음은 없어지고 응답의 removed_group_ids로 알려야 한다", async () => {
+    const pair = (await upload(["photo-01", "photo-02"], [group("photo-01", "photo-02")])).body.similar_groups[0].id;
+
+    const { body } = await manual(["photo-02", "photo-03"], "photo-03");
+
+    expect(body.removed_group_ids).toEqual([pair]);
+    expect(await groupOf()).toMatchObject({ "photo-02": body.group_id, "photo-03": body.group_id });
+    expect(await groupOf()).not.toHaveProperty("photo-01");
+  });
+
+  it("휴지통에 있는 사진이 섞였을 때, 아무것도 바꾸지 않고 409 photo_trashed로 알려야 한다", async () => {
+    await trash(["photo-02"]);
+    const before = await state();
+
+    expect(await manual(["photo-01", "photo-02"], "photo-01")).toEqual({
+      status: 409,
+      body: { error: "photo_trashed", photo_ids: ["photo-02"] },
+    });
+    expect(await state()).toEqual(before);
+  });
+
+  it("대표 사진이 고른 사진에 없을 때, 400이어야 한다", async () => {
+    expect((await manual(["photo-01", "photo-02"], "photo-03")).body.error).toBe("invalid_body");
+  });
+
+  it("직접 묶은 것을 되돌렸을 때, 새 묶음은 없어지고 빠졌던 사진이 원래 묶음에 같은 값으로 돌아와야 한다", async () => {
+    const before = await state();
+    const { body } = await manual(["photo-01", "photo-46", "photo-47"], "photo-46");
+
+    const undone = await undo(body.change_id);
+
+    expect(undone.status).toBe(200);
+    expect(await state()).toEqual(before);
+    expect((await manual(["photo-01", "photo-46", "photo-47"], "photo-46", body.change_id)).body.undone).toBe(true);
+  });
+
+  it("묶은 뒤 그 묶음이 다시 바뀌었을 때, 되돌리지 않고 409 changed_later로 알려야 한다", async () => {
+    const { body } = await manual(["photo-01", "photo-02", "photo-03"], "photo-01");
+    await remove(body.group_id, "photo-03");
+    const before = await state();
+
+    expect(await undo(body.change_id)).toEqual({
+      status: 409,
+      body: { error: "changed_later", photo_ids: ["photo-03"] },
+    });
+    expect(await state()).toEqual(before);
+  });
+});
+
+describe("PATCH /similar-groups/:id(풀기와 대표 바꾸기)", () => {
+  it("묶음을 풀었을 때, 겹치지 않고 사용자가 손댄 묶음이 되고 되돌리면 처음과 같아야 한다", async () => {
+    const before = await state();
+    const { status, body } = await edit(SEED_GROUP, { stacked: false });
+
+    expect(status).toBe(200);
+    expect(body.similar_groups).toEqual([{ id: SEED_GROUP, stacked: false, cover_photo_id: "photo-46", origin: "manual" }]);
+
+    expect((await undo(body.change_id)).status).toBe(200);
+    expect(await state()).toEqual(before);
+  });
+
+  it("대표 사진을 바꿨을 때, 대표만 바뀌고 남길 사진은 그대로여야 한다", async () => {
+    await edit(SEED_GROUP, { cover_photo_id: "photo-48" });
+
+    expect((await state())[SEED_GROUP]).toEqual({
+      stacked: true,
+      cover_photo_id: "photo-48",
+      origin: "manual",
+      members: ["photo-45", "photo-46*", "photo-47", "photo-48", "photo-49"],
+    });
+  });
+
+  it.each([
+    ["다른 묶음의 사진", "photo-01", 409, { error: "not_in_group", photo_ids: ["photo-01"] }],
+    ["없는 사진", "photo-none", 409, { error: "not_in_group", photo_ids: ["photo-none"] }],
+  ])("대표로 %s을 골랐을 때, 아무것도 바꾸지 않고 알려야 한다", async (_, cover, status, body) => {
+    const before = await state();
+
+    expect(await edit(SEED_GROUP, { cover_photo_id: cover })).toEqual({ status, body });
+    expect(await state()).toEqual(before);
+  });
+
+  it("대표로 휴지통에 있는 구성원을 골랐을 때, 409 photo_trashed여야 한다", async () => {
+    await trash(["photo-48"]);
+
+    expect(await edit(SEED_GROUP, { cover_photo_id: "photo-48" })).toEqual({
+      status: 409,
+      body: { error: "photo_trashed", photo_ids: ["photo-48"] },
+    });
+  });
+
+  it("없는 묶음일 때, 404 similar_group_not_found여야 한다", async () => {
+    expect(await edit("group-none", { stacked: false })).toEqual({
+      status: 404,
+      body: { error: "similar_group_not_found", group_ids: ["group-none"] },
+    });
+  });
+
+  it("바꿀 값이 없을 때, 400이어야 한다", async () => {
+    expect((await edit(SEED_GROUP, {})).body.error).toBe("invalid_body");
+  });
+
+  it("대표 사진을 휴지통에 넣었을 때, 묶음과 대표는 그대로여야 한다", async () => {
+    const before = await state();
+
+    await trash(["photo-46"]);
+
+    expect(await state()).toEqual(before);
+  });
+});
+
+describe("POST /similar-groups/:id/members/remove(한 장 빼기)", () => {
+  it("대표 사진을 뺐을 때, 남은 사진에서 대표와 남길 사진을 다시 고르고 되돌리면 처음과 같아야 한다", async () => {
+    const before = await state();
+    const { status, body } = await remove(SEED_GROUP, "photo-46");
+
+    expect(status).toBe(200);
+    expect((await state())[SEED_GROUP]).toEqual({
+      stacked: true,
+      cover_photo_id: "photo-47",
+      origin: "manual",
+      members: ["photo-45", "photo-47*", "photo-48", "photo-49"],
+    });
+
+    expect((await undo(body.change_id)).status).toBe(200);
+    expect(await state()).toEqual(before);
+  });
+
+  it("두 장 묶음에서 한 장을 뺐을 때, 묶음이 없어지고 되돌리면 돌아와야 한다", async () => {
+    const pair = (await manual(["photo-01", "photo-02"], "photo-01")).body.group_id;
+    const before = await state();
+
+    const { body } = await remove(pair, "photo-02");
+
+    expect(body.removed_group_ids).toEqual([pair]);
+    expect(await state()).not.toHaveProperty(pair);
+    expect((await undo(body.change_id)).status).toBe(200);
+    expect(await state()).toEqual(before);
+  });
+
+  it("뺀 사진이 다시 계산할 때, 손댄 묶음이라 다시 들어가지 않아야 한다", async () => {
+    await remove(SEED_GROUP, "photo-49");
+
+    const { body } = await upload(SEED_PHOTOS, [group(...SEED_PHOTOS)]);
+
+    // photo-49만 넣을 수 있어 한 장짜리 묶음이 되므로 만들지 않는다.
+    expect(body.skipped_photo_ids).toEqual(SEED_PHOTOS);
+    expect(body.similar_groups).toEqual([]);
+    expect((await state())[SEED_GROUP].members).toEqual(["photo-45", "photo-46*", "photo-47", "photo-48"]);
+  });
+
+  it("그 묶음에 없는 사진일 때, 409 not_in_group이어야 한다", async () => {
+    expect(await remove(SEED_GROUP, "photo-01")).toEqual({ status: 409, body: { error: "not_in_group", photo_ids: ["photo-01"] } });
+  });
+});
+
+describe("묶음에서 정리하기(남길 한 장을 뺀 나머지만 휴지통)", () => {
+  it("폰이 올린 묶음에서 남길 사진을 빼고 지웠을 때, 나머지만 휴지통에 들어가야 한다", async () => {
+    const { body } = await upload(["photo-01", "photo-02", "photo-03"], [group("photo-02", "photo-01", "photo-03")]);
+    const keep = body.similar_members.find(({ keep }: Json) => keep).photo_id;
+    expect(keep).toBe("photo-02");
+
+    const trashed = await server.request("POST", "/photos/trash", {
+      photo_ids: ["photo-01", "photo-03"],
+      keep_photo_id: keep,
+      confirmed_count: 2,
+      change_id: crypto.randomUUID(),
+    });
+
+    expect([trashed.status, trashed.body.changed_count]).toEqual([200, 2]);
+    const inTrash = (await server.readAll("/photos/trash")).pages.flat().map(({ id }) => id);
+    expect(inTrash.sort()).toEqual(["photo-01", "photo-03"]);
+  });
+
+  it("다른 묶음으로 옮겨 간 사진이 섞였을 때, 아무것도 넣지 않고 409 not_in_group이어야 한다", async () => {
+    await upload(["photo-01", "photo-02", "photo-03"], [group("photo-02", "photo-01", "photo-03")]);
+    // 앱이 묶음을 받은 뒤 photo-03을 직접 다른 묶음으로 옮겼다.
+    await manual(["photo-03", "photo-04"], "photo-04");
+
+    const trashed = await server.request("POST", "/photos/trash", {
+      photo_ids: ["photo-01", "photo-03"],
+      keep_photo_id: "photo-02",
+      confirmed_count: 2,
+      change_id: crypto.randomUUID(),
+    });
+
+    expect(trashed).toEqual({ status: 409, body: { error: "not_in_group", photo_ids: ["photo-03"] } });
+  });
+});
+
+describe("휴지통 비우기와 묶음", () => {
+  const LONG_AGO = "2026-01-01T00:00:00Z";
+  const NOW = Date.parse("2026-12-20T00:00:00Z");
+
+  async function purge(ids: string[]) {
+    const { DB, BUCKET } = await server.env();
+    for (const id of ids) {
+      const photo = (await DB.prepare("SELECT * FROM photos WHERE id = ?").bind(id).first<Json>())!;
+      for (const key of [photo.r2_key, photo.thumb_sm_key, photo.thumb_lg_key]) await BUCKET.put(key, id);
+      await DB.prepare("UPDATE photos SET deleted_at = ? WHERE id = ?").bind(LONG_AGO, id).run();
+    }
+    const result = await purgeTrash(await server.env(), { clock: () => NOW });
+    expect(result.purged_photo_ids.sort()).toEqual([...ids].sort());
+  }
+
+  it("직접 묶은 대표 사진을 완전히 지웠을 때, 대표를 다시 고르고 직접 묶기를 되돌리려 하면 그 묶음의 사진으로 409 changed_later여야 한다", async () => {
+    const { body } = await manual(["photo-01", "photo-02", "photo-46"], "photo-01");
+
+    await purge(["photo-01"]);
+
+    expect((await state())[body.group_id]).toEqual({
+      stacked: true,
+      cover_photo_id: "photo-02",
+      origin: "manual",
+      members: ["photo-02", "photo-46"],
+    });
+    expect(await undo(body.change_id)).toEqual({
+      status: 409,
+      body: { error: "changed_later", photo_ids: ["photo-01", "photo-02", "photo-46"] },
+    });
+  });
+
+  it("한 장 빼기로 뺀 사진을 완전히 지웠을 때, 되돌리려 하면 지운 사진을 다시 넣지 않고 409 changed_later여야 한다", async () => {
+    const { body } = await remove(SEED_GROUP, "photo-49");
+    const before = await state();
+
+    await purge(["photo-49"]);
+
+    expect(await undo(body.change_id)).toEqual({ status: 409, body: { error: "changed_later", photo_ids: ["photo-49"] } });
+    expect(await state()).toEqual(before);
+  });
+
+  it("묶음의 사진이 한 장만 남게 지웠을 때, 한 장짜리 묶음이 남는다(지금 휴지통 비우기의 동작)", async () => {
+    const pair = (await manual(["photo-01", "photo-02"], "photo-01")).body.group_id;
+
+    await purge(["photo-02"]);
+
+    expect((await state())[pair]).toEqual({ stacked: true, cover_photo_id: "photo-01", origin: "manual", members: ["photo-01*"] });
+  });
+});

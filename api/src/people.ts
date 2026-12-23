@@ -11,6 +11,7 @@
 
 import type { ChangeRequest, Linked } from "./changes.ts";
 import { ApiError } from "./errors.ts";
+import { SIMILAR_MOVED, USER_ACTIONS } from "./similar.ts";
 
 /** 인물 탭에서 다루는 태그의 종류. */
 export const PERSON_KINDS = "('person', 'pet')";
@@ -22,8 +23,9 @@ export const CREATABLE_KINDS = "('topic', 'occasion', 'mood')";
  * `POST /changes/:id/undo`로 되돌리는 기록. 이름 바꾸기, 숨기기, 임시 태그 남기기, 정리 화면의 다시 추천 안 함(`routes/cleanup.ts`)은 `revision`을 바꾸려고만 남긴다.
  * 폰이 찾은 얼굴 더하기(`detect`)는 `revision`과, 다시 보낸 요청에 같은 결과를 주려고 남긴다.
  * 임시 태그 지우기(`routes/temporaryTags.ts`)도 사람이 아닌 태그지만, 없앤 태그를 되살리는 방법이 같아서 이 기록을 쓴다.
+ * 비슷한 사진 묶음을 사용자가 바꾼 기록(`similar.ts`의 `USER_ACTIONS`)도 같은 길로 되돌린다. 폰이 계산해 올린 묶음(`similar_detect`)은 되돌리지 않는다.
  */
-const UNDOABLE = "('name', 'merge', 'remove_tags')";
+const UNDOABLE = `('name', 'merge', 'remove_tags', ${USER_ACTIONS.map((action) => `'${action}'`).join(", ")})`;
 
 /** 기록의 테이블 하나를 행마다 읽는다. `claimed`의 뜻은 `changes.ts`의 `touchFolders`와 같다. */
 const entries = (source: Source, table: string, claimed: Claimed) =>
@@ -82,6 +84,7 @@ const REMOVE = {
  *   사진째 지워진 얼굴은 돌려놓을 것이 없어 보지 않는다. 그 사진은 `photo_changes`의 기록이 알린다
  * - `taken`: 되살릴 사람의 이름을 그 뒤에 같은 종류의 다른 사람이 쓰면 그 사람(JSON). 같은 이름이 둘이 된다.
  *   직접 만드는 태그는 종류가 달라도 같은 이름을 하나만 쓰므로 세 종류를 하나로 본다
+ * - `similar_moved`: 그 뒤에 바뀐 묶음의 사진 id(JSON 배열, `similar.ts`의 `SIMILAR_MOVED`). 되돌리면 나중 변경을 덮는다
  */
 export const PERSON_UNDO_STATUS = `
   SELECT c.undone_at,
@@ -90,11 +93,12 @@ export const PERSON_UNDO_STATUS = `
     (SELECT json_object('id', o.id, 'kind', o.kind, 'name', o.name, 'status', o.status, 'created_at', o.created_at)
      FROM json_each(c.before_json, '$.tags') t JOIN tags o ON o.name = t.value ->> 'name' AND o.id <> t.key
        AND (o.kind = t.value ->> 'kind' OR (o.kind IN ${CREATABLE_KINDS} AND t.value ->> 'kind' IN ${CREATABLE_KINDS}))
-     WHERE t.type <> 'null' LIMIT 1) AS taken
+     WHERE t.type <> 'null' LIMIT 1) AS taken,
+    ${SIMILAR_MOVED} AS similar_moved
   FROM person_changes c WHERE c.change_id = ?1 AND c.action IN ${UNDOABLE}`;
 
 /** 되돌리면 안 되는 이유가 있는 기록. `PERSON_UNDO_STATUS`와 함께 고친다. */
-export const PERSON_UNDO_BLOCKED = `EXISTS (SELECT 1 FROM (${PERSON_UNDO_STATUS}) WHERE moved <> '[]' OR taken IS NOT NULL)`;
+export const PERSON_UNDO_BLOCKED = `EXISTS (SELECT 1 FROM (${PERSON_UNDO_STATUS}) WHERE moved <> '[]' OR taken IS NOT NULL OR similar_moved <> '[]')`;
 
 /** 되돌릴 기록에 이번 되돌리기의 표시를 남기는 조건. `changes.ts`의 `undoChange`가 쓴다. */
 export const PERSON_UNDOABLE = `action IN ${UNDOABLE}`;
