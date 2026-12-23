@@ -1,13 +1,52 @@
 import Foundation
 
-/// `faces` 한 줄. 사진에서 찾은 얼굴 하나다. 얼굴 위치(`bbox`)는 실제 사진에서 얼굴을 찾는 #17에서 읽는다.
+/// `faces` 한 줄. 사진에서 찾은 얼굴 하나다.
 struct Face: Identifiable, Hashable, Sendable, Codable {
     let id: String
     let photoId: String
     /// 이름을 붙인 사람. 아직 누구인지 모르면 nil이다.
     var tagId: String?
-    /// 서버는 벡터를 읽지 못하면 얼굴은 두고 이 값만 null로 준다. 저장 형식은 #17에서 정한다.
+    /// 서버는 벡터를 읽지 못하면 얼굴은 두고 이 값만 null로 준다. 벡터를 만드는 모델이 없을 때 폰이 올린 얼굴은 `[]`이다.
     let embedding: [Double]?
+    /// 사진 안의 얼굴 위치. 서버의 값이 이 모양이 아니거나, 이 칸을 읽기 전에 폰에 받아 둔 목록이면 nil이다.
+    var bbox: FaceBox? = nil
+}
+
+extension Face {
+    /// 얼굴 위치를 읽지 못하면 얼굴은 두고 위치만 nil로 둔다. 한 얼굴의 위치 때문에 목록 전체를 못 읽으면 안 된다.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        photoId = try container.decode(String.self, forKey: .photoId)
+        tagId = try container.decodeIfPresent(String.self, forKey: .tagId)
+        embedding = try container.decodeIfPresent([Double].self, forKey: .embedding)
+        bbox = try? container.decodeIfPresent(FaceBox.self, forKey: .bbox)
+    }
+}
+
+/// 사진 안의 얼굴 위치. 사진 크기에 대한 비율(0~1)이고 원점은 왼쪽 위다(api/README "얼굴 올리기").
+struct FaceBox: Hashable, Sendable, Codable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+}
+
+/// 폰이 찾아 서버에 올릴 얼굴(`POST /faces`). 이름은 서버에서 비어 있고, 이름은 `nameFaces`로 붙인다.
+struct DetectedFace: Hashable, Sendable, Codable {
+    let id: Face.ID
+    let photoId: Photo.ID
+    let bbox: FaceBox
+    /// 얼굴 벡터를 만드는 모델이 아직 없어 비어 있다.
+    var embedding: [Double] = []
+}
+
+/// `POST /faces`의 답.
+struct AddedFaces: Hashable, Sendable, Decodable {
+    /// 이번에 더한 얼굴. 같은 사진에 이미 있던 id는 `added`에도 `skipped`에도 없다.
+    let added: [Face]
+    /// 다른 사진의 얼굴이 이미 쓰는 id라 건너뛴 것. 앱의 id 규칙이 겹쳤다는 뜻이다.
+    let skipped: [Face.ID]
 }
 
 /// `dismissed_suggestions` 한 줄. 인물에서 숨긴 것도 여기에 남아서, 사진과 태그는 바뀌지 않는다.

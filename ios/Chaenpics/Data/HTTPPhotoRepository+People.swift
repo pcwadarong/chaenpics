@@ -55,6 +55,18 @@ extension HTTPPhotoRepository {
         let _: HiddenReply = try APIClient.decode(status: answer.status, data: answer.data)
     }
 
+    /// 화면에서 누른 쓰기가 아니라 분석이 보내는 것이라 `ChangeSender`의 줄에 서지 않고, 실패해도 보내지 못한 변경으로 남기지 않는다.
+    /// 다시 보내는 건 `FaceUploader`가 장부를 보고 한다. 얼굴 id가 같아 서버가 건너뛰므로 같은 `change_id`를 지킬 필요가 없다.
+    /// 쓰는 동안 전체 받기를 막고, 다음 읽기에서 새 얼굴을 받는다(`whileWriting`).
+    func addFaces(_ faces: [DetectedFace], changeId: PhotoChange.ID) async throws -> AddedFaces {
+        guard !faces.isEmpty else { throw PhotoRepositoryError.invalidRequest }
+        let body = try APIClient.encoder.encode(FacesBody(changeId: changeId, faces: faces))
+        let (status, data) = try await library.whileWriting { [client] in
+            try await client.exchange(.post, "/faces", body: body, timeout: ChangeSender.writeTimeout)
+        }
+        return try APIClient.decode(status: status, data: data)
+    }
+
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange {
@@ -91,6 +103,11 @@ extension HTTPPhotoRepository {
         }
         return nil
     }
+}
+
+private struct FacesBody: Encodable {
+    let changeId: PhotoChange.ID
+    let faces: [DetectedFace]
 }
 
 private struct NameBody: Encodable {

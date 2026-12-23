@@ -131,6 +131,9 @@ struct ScriptedRepository: PhotoRepository {
     func setDismissed(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) async throws {
         try await edit { try await base.setDismissed(isDismissed, id) }
     }
+    func addFaces(_ faces: [DetectedFace], changeId: PhotoChange.ID) async throws -> AddedFaces {
+        try await edit { try await base.addFaces(faces, changeId: changeId) }
+    }
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange {

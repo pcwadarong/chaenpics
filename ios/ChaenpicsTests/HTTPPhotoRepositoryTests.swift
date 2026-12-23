@@ -264,6 +264,8 @@ struct HTTPPhotoRepositoryTests {
             Face.self, from: Data(#"{"id":"f1","photo_id":"p1","tag_id":null,"bbox":[0,0,1,1],"embedding":null}"#.utf8)
         )
         #expect(face.embedding == nil)
+        // 위치가 서버 형식(`{x, y, width, height}`)이 아니어도 얼굴은 남는다.
+        #expect(face.id == "f1" && face.bbox == nil)
 
         var library = try MockLibrary.load()
         let photos = Array(library.photos.prefix(2))
