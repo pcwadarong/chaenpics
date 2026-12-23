@@ -45,7 +45,12 @@ actor FaceUploader {
         }
         // 얼굴이 없는 사진은 올릴 것이 없다. 한 번 적어 두어 다음 올리기에서 다시 읽지 않는다.
         if !empty.isEmpty {
-            try? await ledger.record(empty, step: Self.sentStep, version: version, result: Data())
+            do {
+                try await ledger.record(empty, step: Self.sentStep, version: version, result: Data())
+            } catch {
+                // 다음 올리기에서 다시 적는다. 계속 실패하면 매번 다시 읽을 뿐이라 로그만 남긴다.
+                Self.log.error("얼굴 없는 사진 \(empty.count)장을 장부에 적지 못했다")
+            }
         }
         // 사진의 얼굴이 두 요청에 나뉘면 마지막 얼굴을 보낸 뒤에 그 사진을 적는다.
         var run = Run(lastFaceIds: Set(waiting.compactMap(\.faces.last?.id)))
@@ -54,6 +59,14 @@ actor FaceUploader {
                 run.report.isStopped = true
                 break
             }
+        }
+        // 거절된 사진은 이번에 한 요청이라도 받아 준 때만 적는다. 하나도 받지 않았으면 사진 탓이 아니라 서버나 앱이 어긋난 것일 수 있어
+        // (예: 새 앱이 아직 바뀌지 않은 서버에 보냄) 적지 않고 다음에 다시 해 본다. 적으면 서버가 고쳐져도 버전이 바뀔 때까지 안 올라간다.
+        if run.succeeded {
+            for photoId in run.report.rejected { await mark(photoId) }
+        } else if !run.report.rejected.isEmpty {
+            run.report.rejected = []
+            run.report.isStopped = true
         }
         return run.report
     }
@@ -66,19 +79,27 @@ actor FaceUploader {
         /// 요청마다 새로 만들면, 앞 요청에서 뺀 사진의 끝 얼굴이 뒤 요청에서 가서 그 사진을 다 올렸다고 잘못 적는다.
         var gone: Set<Photo.ID> = []
         var purging: Set<Photo.ID> = []
+        /// 서버가 받아 준 요청이 하나라도 있었는지.
+        var succeeded = false
 
-        func isLeftOut(_ face: DetectedFace) -> Bool { gone.contains(face.photoId) || purging.contains(face.photoId) }
+        func isLeftOut(_ face: DetectedFace) -> Bool {
+            gone.contains(face.photoId) || purging.contains(face.photoId) || report.rejected.contains(face.photoId)
+        }
     }
 
     /// 요청 하나를 보낸다. 멈춰야 하면(닿지 못함, 취소, 화면이 낡음) false다.
-    /// 서버가 요청을 거절하면(400 같은 4xx) 사진마다 나눠 다시 보내고, 혼자서도 거절된 사진만 적고 건너뛴다.
+    /// 서버가 요청의 값을 거절하면(`isRejection`) 사진마다 나눠 다시 보내고, 혼자서도 거절된 사진만 건너뛴다(끝에 적는다).
     /// 거절된 요청에서 멈추면 사진 id 순이라 매번 같은 요청이 먼저 가서 그 뒤 얼굴이 영영 올라가지 않는다.
+    /// 나눠 보낸 사진이 모두 거절되면 사진 탓이 아니라고 보고 멈춘다.
+    /// 얼굴이 두 요청에 걸친 사진의 뒤 요청만 거절되면 앞 요청의 얼굴은 서버에 남은 채 그 사진을 끝난 것으로 적는다.
+    /// 한 장에 얼굴 100개가 넘는 드문 경우이고, 거절은 값이 이상하다는 뜻이라 나머지를 다시 보내지 않는다.
     private func deliver(_ batch: [DetectedFace], _ run: inout Run) async -> Bool {
         var faces = batch.filter { !run.isLeftOut($0) }
         while !faces.isEmpty {
             guard !Task.isCancelled else { return false }
             do {
                 let answer = try await send(faces, PhotoChange.newId())
+                run.succeeded = true
                 run.report.added += answer.added.count
                 if !answer.skipped.isEmpty {
                     Self.log.error("다른 사진의 얼굴과 id가 겹쳐 \(answer.skipped.count)개를 올리지 못했다")
@@ -94,15 +115,19 @@ actor FaceUploader {
             } catch let error where Self.isRejection(error) {
                 let photoIds = faces.map(\.photoId).reduce(into: [Photo.ID]()) { if $0.last != $1 { $0.append($1) } }
                 if photoIds.count > 1 {
+                    let rejectedBefore = run.report.rejected.count
                     for photoId in photoIds {
                         guard await deliver(faces.filter { $0.photoId == photoId }, &run) else { return false }
+                    }
+                    guard run.report.rejected.count - rejectedBefore < photoIds.count else {
+                        // 모두 거절됐다. 이 사진들은 적지 않고 다음에 다시 해 본다.
+                        run.report.rejected.removeLast(photoIds.count)
+                        return false
                     }
                     return true
                 }
                 Self.log.error("서버가 얼굴 \(faces.count)개를 거절했다: \(String(describing: error))")
-                run.gone.insert(photoIds[0])
                 run.report.rejected.append(photoIds[0])
-                await mark(photoIds[0])
                 return true
             } catch {
                 return false
@@ -116,12 +141,13 @@ actor FaceUploader {
         return true
     }
 
-    /// 서버가 받고 거절한 것. 다시 보내도 같다. 로그인(401), 너무 잦음(429), 시간 초과(408)는 나중에 될 수 있어 빼고,
-    /// 화면이 낡은 것(`LibraryOutdated`)도 사용자가 다시 읽으면 풀려서 뺀다.
+    /// 요청에 담은 값 때문에 서버가 거절한 것. 다시 보내도 같다. 400 `invalid_body`(`invalidRequest`)와 413 `body_too_large`뿐이다.
+    /// 다른 4xx(404 `route_not_found`, 403 `local_only`, 401, 429 같은 것)는 사진과 상관없이 모든 요청이 같은 답을 받아,
+    /// 거절로 보면 모든 사진을 끝난 것으로 적는다. 그래서 멈추고 다음에 다시 한다.
     static func isRejection(_ error: any Error) -> Bool {
         switch error {
         case PhotoRepositoryError.invalidRequest: true
-        case APIError.server(let status, _): (400..<500).contains(status) && ![401, 408, 429].contains(status)
+        case APIError.server(413, "body_too_large"): true
         default: false
         }
     }

@@ -315,7 +315,7 @@ struct FaceUploaderRetryTests {
         let sending = Sending(repository: repository)
         try await record(ledger, ["photo-01": [box], "photo-02": [box], "photo-03": [box]])
         let uploader = FaceUploader(ledger: ledger) { faces, changeId in
-            if faces.contains(where: { $0.photoId == "photo-02" }) { throw APIError.server(status: 400, code: "invalid_body") }
+            if faces.contains(where: { $0.photoId == "photo-02" }) { throw PhotoRepositoryError.invalidRequest }
             return try await sending.send(faces, changeId)
         }
 
@@ -328,13 +328,51 @@ struct FaceUploaderRetryTests {
 
     /// 로그인, 잦음, 화면이 낡음은 나중에 될 수 있어 거절로 보지 않고 멈춘다. 장부에 적지 않는다.
     @Test func retryableRefusalsStop() async throws {
-        for error: any Error in [APIError.server(status: 401, code: "unauthorized"), APIError.server(status: 429, code: "x"), LibraryOutdated()] {
+        let refusals: [any Error] = [
+            // 앱이 서버보다 먼저 나가 `POST /faces`가 없다. 로컬이 아닌 주소에 붙었다(#18 전).
+            APIError.server(status: 404, code: "route_not_found"), APIError.server(status: 403, code: "local_only"),
+            APIError.server(status: 401, code: "unauthorized"), APIError.server(status: 429, code: "x"), LibraryOutdated(),
+        ]
+        for error in refusals {
             let ledger = emptyLedger()
             try await record(ledger, ["photo-01": [box]])
             let report = await FaceUploader(ledger: ledger) { _, _ in throw error }.upload()
             #expect(report.isStopped && report.rejected.isEmpty, "\(error)")
             #expect(await left(ledger) == ["photo-01"])
         }
+    }
+
+    /// 서버 전체가 404 `route_not_found`로 답하면(새 앱, 옛 서버) 사진을 하나도 적지 않고 멈춘다. 서버를 고친 뒤 모두 올라간다.
+    @Test func serverWideRefusalMarksNothing() async throws {
+        let ledger = emptyLedger()
+        try await record(ledger, ["photo-01": [box], "photo-02": [box], "photo-03": [box]])
+        let attempts = Sending(repository: MockPhotoRepository(library: try .load()))
+        let report = await FaceUploader(ledger: ledger) { faces, changeId in
+            _ = try? await attempts.send([], changeId)
+            throw APIError.server(status: 404, code: "route_not_found")
+        }.upload()
+
+        #expect(report == FaceUploadReport(isStopped: true))
+        #expect(await attempts.requests.count == 1)
+        #expect(await left(ledger) == ["photo-01", "photo-02", "photo-03"])
+    }
+
+    /// 사진 탓인 거절이라도 나눠 보낸 사진이 모두 거절되면 서버나 앱이 어긋난 것으로 보고 적지 않는다.
+    /// 앞 요청이 받아졌어도 같다. 하나라도 받아진 묶음의 거절만 적는다.
+    @Test func allPhotosRejectedMarksNothing() async throws {
+        let ledger = emptyLedger()
+        let repository = MockPhotoRepository(library: try .load())
+        let sending = Sending(repository: repository)
+        // 101개라 photo-01 혼자 앞 요청, photo-02와 photo-03이 뒤 요청에 간다.
+        let crowd = (0..<100).map { FaceBox(x: Double($0) / 200, y: 0.1, width: 0.004, height: 0.004) }
+        try await record(ledger, ["photo-01": crowd, "photo-02": [box], "photo-03": [box]])
+        let report = await FaceUploader(ledger: ledger) { faces, changeId in
+            if faces.contains(where: { $0.photoId != "photo-01" }) { throw PhotoRepositoryError.invalidRequest }
+            return try await sending.send(faces, changeId)
+        }.upload()
+
+        #expect(report == FaceUploadReport(sent: ["photo-01"], added: 100, isStopped: true))
+        #expect(await left(ledger) == ["photo-02", "photo-03"])
     }
 
     /// 얼굴이 없는 사진은 한 번 적어 두어 다음 올리기에서 다시 읽지 않는다.
