@@ -5,18 +5,23 @@ struct ChaenpicsApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     private let repository: any PhotoRepository
     private let widgetRefresher: WidgetRefresher?
+    /// 폰에서 사진을 계산하는 일꾼. 돌릴 계산이 없거나 단위 테스트가 앱을 띄웠으면 없다.
+    private let analysis: AnalysisRunner?
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         ExportWorkspace.removeLeftovers()
+        let backend: AppBackend
         do {
-            repository = try Self.makeRepository(for: AppBackend(info: Self.info))
+            backend = try AppBackend(info: Self.info)
+            repository = try Self.makeRepository(for: backend)
         } catch {
             // 앱에 함께 들어 있는 파일과 빌드 설정이라, 못 읽으면 실행 환경이 아니라 빌드가 잘못된 것이다.
             fatalError("저장소를 만들지 못했다: \(error)")
         }
         PhotoCheckTask.register(repository: repository)
         widgetRefresher = Self.suppliesWidget ? WidgetRefresher(repository: repository) : nil
+        analysis = AnalysisRunner.live(repository: repository, backend: backend)
     }
 
     /// 단위 테스트가 앱을 띄울 때와 UI 테스트가 느리거나 실패하는 저장소를 고를 때는 위젯 목록을 쓰지 않는다.
@@ -78,6 +83,12 @@ struct ChaenpicsApp: App {
         // 열 때는 오늘 목록을, 닫을 때는 앱에서 바꾼 것(휴지통, 즐겨찾기)을 위젯에 넘긴다.
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase != .inactive { widgetRefresher?.refresh() }
+            // 분석은 앱이 앞에 있을 때만 한다. 뒤로 가면 하던 사진에서 멈추고, 다시 열면 남은 것부터 한다.
+            switch phase {
+            case .active: analysis?.resume()
+            case .background: analysis?.pause()
+            default: break
+            }
         }
     }
 }
