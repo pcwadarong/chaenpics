@@ -70,7 +70,7 @@ struct SubScreen<Actions: View, Content: View>: View {
                 .foregroundStyle(Theme.Colors.pencil)
             if let metaBadge {
                 Text(metaBadge)
-                    .centeredMetaFont(11)
+                    .centeredMetaFont(.small)
                     .foregroundStyle(Theme.Colors.white)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)

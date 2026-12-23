@@ -138,9 +138,9 @@ private struct BoxLabel: View {
             Text(name)
                 .font(nameFont)
                 .foregroundStyle(Theme.Colors.ink)
-                .minimumScaleFactor(0.8)
+                .shrinksToMinimum(from: .footnote)
             Text(count)
-                .font(Theme.Fonts.meta(10))
+                .font(Theme.Fonts.meta(.small))
                 .foregroundStyle(countColor)
         }
         .lineLimit(1)

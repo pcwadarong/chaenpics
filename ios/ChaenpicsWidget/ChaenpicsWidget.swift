@@ -116,7 +116,7 @@ private struct SmallPhotoView: View {
                 Rectangle().fill(Theme.Colors.ink).frame(height: Theme.Shape.outline)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(shown.sourceTitle).font(Theme.Fonts.caption.weight(.bold))
-                    Text(yearsAgo).font(Theme.Fonts.meta(10)).foregroundStyle(Theme.Colors.pencil)
+                    Text(yearsAgo).font(Theme.Fonts.meta(.small)).foregroundStyle(Theme.Colors.pencil)
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -127,7 +127,7 @@ private struct SmallPhotoView: View {
             ThumbnailImage(url: imageURL)
                 .overlay(alignment: .topLeading) {
                     Text(shown.sourceChip)
-                        .font(Theme.Fonts.meta(10))
+                        .font(Theme.Fonts.meta(.small))
                         .lineLimit(1)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
@@ -155,7 +155,7 @@ private struct MediumPhotoView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(shown.sourceLine)
-                            .font(Theme.Fonts.meta(10))
+                            .font(Theme.Fonts.meta(.small))
                             .foregroundStyle(Theme.Colors.pencil)
                             .lineLimit(1)
                         Text(shown.photo.folderName)
@@ -169,7 +169,7 @@ private struct MediumPhotoView: View {
                     }
                     Spacer(minLength: 4)
                     if let film = shown.photo.film {
-                        Text(film).font(Theme.Fonts.meta(10)).lineLimit(1)
+                        Text(film).font(Theme.Fonts.meta(.small)).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

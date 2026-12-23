@@ -35,15 +35,29 @@ enum Theme {
         static let meta = "Orbit-Regular"
     }
 
+    /// 메타 글꼴(Orbit)의 크기. 가장 작은 글자는 애플 HIG의 Caption 2와 같은 11pt다.
+    enum MetaSize: CGFloat {
+        /// 사진 칸 배지, 지도 핀의 장 수, 줄 옆의 장 수.
+        case small = 11
+        case regular = 12
+        case large = 13
+        /// 날짜별 보기의 기간, 시트의 장 수와 롤 번호.
+        case xLarge = 15
+        /// 사진 정보의 찍은 날.
+        case xxLarge = 18
+    }
+
     enum Fonts {
         /// 본문 15pt. 시스템 스타일이라 기기의 글자 크기 설정을 따라간다.
         static let body = Font.subheadline
         /// 버튼과 작은 본문 13pt.
         static let label = Font.footnote
-        /// 배너 설명과 작은 버튼 12pt.
-        static let caption = Font.caption
+        /// 설명 글과 작은 버튼 13pt. 본문과 버튼은 13pt부터라 `label`과 크기가 같고, 쓰임만 나눠 둔다.
+        static let caption = Font.footnote
         /// 시트 제목 20pt.
         static let sheetTitle = Font.title3.weight(.bold)
+        /// 작은 카드의 제목 15pt. 카드 설명(13pt)과 2pt는 벌어져야 제목으로 읽힌다.
+        static let cardTitle = Font.subheadline.weight(.bold)
         /// 사진 정보의 제목 17pt.
         static let infoTitle = Font.body.weight(.bold)
         /// 버튼 안의 별 16pt.
@@ -51,10 +65,16 @@ enum Theme {
         /// 중간 위젯의 폴더 이름 16pt.
         static let widgetTitle = Font.callout.weight(.bold)
 
-        /// 날짜, 장 수, 용량, EXIF, 필름 정보. 10~13pt 안에서 쓰고, 날짜별 보기의 기간은 15pt, 사진 정보의 찍은 날은 18pt다.
-        static func meta(_ size: CGFloat = 12) -> Font {
-            .custom(FontName.meta, size: size, relativeTo: .caption)
+        /// 날짜, 장 수, 용량, EXIF, 필름 정보.
+        static func meta(_ size: MetaSize = .regular) -> Font {
+            .custom(FontName.meta, size: size.rawValue, relativeTo: .caption)
         }
+
+        /// 가장 작은 글자. 애플 HIG의 Caption 2와 같다.
+        static let minimumSize: CGFloat = 11
+
+        /// 사진 칸의 즐겨찾기 ★. 20pt 네모 안에 둔다.
+        static let badgeSymbol: CGFloat = 12
     }
 
     enum TitleStyle {
@@ -89,27 +109,62 @@ extension View {
 }
 
 extension View {
-    /// 작은 카드의 제목 14pt. 이 크기의 시스템 스타일이 없어 글자 크기 설정을 직접 곱한다.
-    func cardTitleFont() -> some View {
-        modifier(CardTitleModifier())
+    /// 자리가 모자라면 글자를 줄이되 `minimumSize` 아래로는 줄이지 않는다.
+    /// `size`와 `style`은 이 글자의 기본 크기와 따라가는 시스템 스타일이다. 글자 크기 설정으로 커진 만큼은 줄일 수 있다.
+    func shrinksToMinimum(from size: CGFloat, relativeTo style: Font.TextStyle) -> some View {
+        modifier(ShrinkToMinimumModifier(size: size, style: style))
+    }
+
+    func shrinksToMinimum(from size: Theme.MetaSize) -> some View {
+        shrinksToMinimum(from: size.rawValue, relativeTo: .caption)
+    }
+
+    /// 시스템 스타일 글자(`Theme.Fonts`의 body, label, caption 등).
+    func shrinksToMinimum(from style: Font.TextStyle) -> some View {
+        shrinksToMinimum(from: style.defaultSize, relativeTo: style)
     }
 
     /// 메타 글꼴을 버튼이나 다른 글자 옆에서 세로 가운데에 맞춘다.
-    func centeredMetaFont(_ size: CGFloat = 12) -> some View {
+    func centeredMetaFont(_ size: Theme.MetaSize = .regular) -> some View {
         modifier(CenteredMetaModifier(size: size))
     }
 }
 
-private struct CardTitleModifier: ViewModifier {
-    @ScaledMetric(relativeTo: .subheadline) private var size = 14
+private extension Font.TextStyle {
+    /// 기본 글자 크기 설정(Large)에서의 크기.
+    var defaultSize: CGFloat {
+        switch self {
+        case .largeTitle: 34
+        case .title: 28
+        case .title2: 22
+        case .title3: 20
+        case .headline, .body: 17
+        case .callout: 16
+        case .subheadline: 15
+        case .footnote: 13
+        case .caption: 12
+        case .caption2: 11
+        @unknown default: 17
+        }
+    }
+}
+
+private struct ShrinkToMinimumModifier: ViewModifier {
+    let size: CGFloat
+    @ScaledMetric private var scale: CGFloat
+
+    init(size: CGFloat, style: Font.TextStyle) {
+        self.size = size
+        _scale = ScaledMetric(wrappedValue: 1, relativeTo: style)
+    }
 
     func body(content: Content) -> some View {
-        content.font(.system(size: size, weight: .bold))
+        content.minimumScaleFactor(min(1, Theme.Fonts.minimumSize / (size * scale)))
     }
 }
 
 private struct CenteredMetaModifier: ViewModifier {
-    let size: CGFloat
+    let size: Theme.MetaSize
     @ScaledMetric(relativeTo: .caption) private var scale = 1
 
     /// Orbit은 글자 위 여백이 아래보다 넓어, 한글의 가운데가 줄의 가운데보다 글자 크기의 11.5%만큼 낮다.
@@ -118,7 +173,7 @@ private struct CenteredMetaModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(Theme.Fonts.meta(size))
-            .offset(y: -size * scale * Self.drop)
+            .offset(y: -size.rawValue * scale * Self.drop)
     }
 }
 

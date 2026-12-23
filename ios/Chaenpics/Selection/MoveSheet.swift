@@ -41,7 +41,7 @@ struct MoveSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("추천")
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                 Text(form.recommendedPath ?? "")
                     .font(Theme.Fonts.symbol.weight(.bold))
                 Text(recommendation.reason)

@@ -14,8 +14,9 @@ struct FolderTreeRow: View {
             Group {
                 if let isExpanded = row.isExpanded {
                     Button(action: toggleExpansion) {
-                        Text(isExpanded ? "▾" : "▸")
-                            .centeredMetaFont(11)
+                        // 글자 ▾ ▸는 작은 삼각형이라 글자 크기를 키워도 5pt쯤으로 보인다.
+                        Image(systemName: isExpanded ? "arrowtriangle.down.fill" : "arrowtriangle.right.fill")
+                            .font(Theme.Fonts.label)
                             .foregroundStyle(Theme.Colors.pencil)
                             .frame(width: Theme.Spacing.minTouchTarget, height: Theme.Spacing.minTouchTarget)
                             .contentShape(.rect)
@@ -33,7 +34,7 @@ struct FolderTreeRow: View {
                         .foregroundStyle(Theme.Colors.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(row.photoCount.countText)
-                        .centeredMetaFont(11)
+                        .centeredMetaFont(.small)
                         .foregroundStyle(Theme.Colors.pencil)
                 }
                 .lineLimit(1)

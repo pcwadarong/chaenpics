@@ -76,7 +76,7 @@ struct TimeShiftPreview: View {
                 .foregroundStyle(Theme.Colors.pencil)
             Spacer(minLength: 0)
             Text(time)
-                .centeredMetaFont(13)
+                .centeredMetaFont(.large)
                 .foregroundStyle(color)
         }
         .accessibilityElement(children: .combine)

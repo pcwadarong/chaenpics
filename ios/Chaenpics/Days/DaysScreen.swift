@@ -101,10 +101,10 @@ struct DaysScreen: View {
             stepButton("◀", to: period.previous, label: "이전 \(period.unit.name)", in: days)
                 .disabled(!isEndless && !days.hasDays(before: period))
             Text(period.title)
-                .centeredMetaFont(15)
+                .centeredMetaFont(.xLarge)
                 .foregroundStyle(Theme.Colors.ink)
                 .lineLimit(1)
-                .minimumScaleFactor(0.5)
+                .shrinksToMinimum(from: .xLarge)
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
             stepButton("▶", to: period.next, label: "다음 \(period.unit.name)", in: days)
@@ -161,7 +161,7 @@ private struct DayCalendar: View {
                     Text($0).frame(maxWidth: .infinity)
                 }
             }
-            .font(Theme.Fonts.meta(11))
+            .font(Theme.Fonts.meta(.small))
             .foregroundStyle(Theme.Colors.pencil)
             .padding(.bottom, 4)
             .accessibilityHidden(true)
@@ -175,7 +175,7 @@ private struct DayCalendar: View {
                 Text("칸 = 그날 대표 사진")
                 Text("■ = 메모 있음")
             }
-            .font(Theme.Fonts.meta(11))
+            .font(Theme.Fonts.meta(.small))
             .foregroundStyle(Theme.Colors.pencil)
             .padding(.top, 8)
             .accessibilityHidden(true)
@@ -202,7 +202,7 @@ private struct DayCalendar: View {
             .overlay { if isSelected { SelectionRing() } }
             .overlay(alignment: .topLeading) {
                 Text("\(Calendar.gmtDays.component(.day, from: day.date))")
-                    .font(Theme.Fonts.meta(10))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.ink)
                     .padding(.horizontal, 2)
                     .background(day.cover == nil ? .clear : Theme.Colors.white)
@@ -265,7 +265,7 @@ private struct DayPanel: View {
                     .accessibilityAddTraits(.isHeader)
                 if !day.photos.isEmpty {
                     Text("사진 \(day.photos.count.photoCountText)")
-                        .centeredMetaFont(11)
+                        .centeredMetaFont(.small)
                         .fixedSize()
                 }
             }
@@ -320,10 +320,10 @@ private struct DayPanel: View {
                     showsAll = true
                 } label: {
                     Text("+\(hiddenCount.countText)")
-                        .centeredMetaFont(11)
+                        .centeredMetaFont(.small)
                         .foregroundStyle(Theme.Colors.ink)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.5)
+                        .shrinksToMinimum(from: .small)
                         .frame(maxWidth: .infinity)
                         .frame(height: Theme.Spacing.minTouchTarget)
                         .background(Theme.Colors.line)

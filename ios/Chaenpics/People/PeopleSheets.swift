@@ -255,7 +255,7 @@ private struct PersonRow<Trailing: View>: View {
                     .font(Theme.Fonts.body)
                     .foregroundStyle(Theme.Colors.ink)
                 Text(photoCount.photoCountText)
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.pencil)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

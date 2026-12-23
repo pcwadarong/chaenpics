@@ -29,7 +29,7 @@ struct SegmentPicker<Option: Hashable>: View {
                 .font(Theme.Fonts.label.weight(isSelected ? .bold : .regular))
                 .foregroundStyle(isSelected ? Theme.Colors.white : Theme.Colors.ink)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .shrinksToMinimum(from: .footnote)
                 .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
                 .background(isSelected ? Theme.Colors.ink : Theme.Colors.white)
                 .contentShape(.rect)

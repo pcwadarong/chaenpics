@@ -89,7 +89,7 @@ struct SelectionBarButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .minimumScaleFactor(0.7)
+                .shrinksToMinimum(from: .footnote)
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel(spokenTitle ?? title)
         }

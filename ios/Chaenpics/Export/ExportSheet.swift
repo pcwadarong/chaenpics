@@ -246,7 +246,7 @@ struct ExportSheet: View {
     private func wideButton(
         _ title: String, _ prominence: OutlineButtonStyle.Prominence, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) { Text(title).minimumScaleFactor(0.7).frame(maxWidth: .infinity) }
+        Button(action: action) { Text(title).shrinksToMinimum(from: .subheadline).frame(maxWidth: .infinity) }
             .buttonStyle(OutlineButtonStyle(
                 height: prominence == .primary ? Self.mainButtonHeight : Theme.Spacing.minTouchTarget,
                 prominence: prominence, typeface: .body(Theme.Fonts.body.weight(.bold))
@@ -317,7 +317,7 @@ private struct OptionCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).cardTitleFont()
+                Text(title).font(Theme.Fonts.cardTitle)
                 Text(detail).font(Theme.Fonts.caption)
             }
             .foregroundStyle(Theme.Colors.ink)

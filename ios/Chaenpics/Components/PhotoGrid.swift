@@ -212,7 +212,7 @@ struct PhotoGrid: View {
                     .foregroundStyle(Theme.Colors.pencil)
             }
         }
-        .font(Theme.Fonts.meta(11))
+        .font(Theme.Fonts.meta(.small))
         .lineLimit(1)
         .padding(.horizontal, Theme.Spacing.screenMargin)
         .padding(.top, 8)
@@ -387,7 +387,7 @@ private struct SelectionBadge: View {
 
     var body: some View {
         Text(number.countText)
-            .centeredMetaFont(11)
+            .centeredMetaFont(.small)
             .foregroundStyle(Theme.Colors.ink)
             .lineLimit(1)
             .padding(.horizontal, 4)
@@ -402,7 +402,7 @@ private struct FavoriteBadge: View {
 
     var body: some View {
         Text("★")
-            .font(.system(size: 12 * scale))
+            .font(.system(size: Theme.Fonts.badgeSymbol * scale))
             .foregroundStyle(Theme.Colors.ink)
             .frame(width: 20 * scale, height: 20 * scale)
             .background(Theme.Colors.white)

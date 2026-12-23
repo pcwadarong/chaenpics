@@ -52,7 +52,7 @@ struct MemosScreen: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.caption)
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.pencil)
                 Text(entry.memo.body)
                     .font(Theme.Fonts.body)

@@ -211,7 +211,7 @@ private struct ImportContent: View {
                 ?? "새 사진 \(fresh.photoCountText)"
         }
         Text(counted ?? (model.isServerUnknown ? "서버 목록을 받지 못해 셀 수 없어요" : "세는 중"))
-            .font(Theme.Fonts.meta(13))
+            .font(Theme.Fonts.meta(.large))
             .foregroundStyle(Theme.Colors.ink)
         wideButton(model.isAdding ? "넣는 중" : "\(fresh.photoCountText) 가져오기", prominence: .primary) {
             confirming = model.confirmation(for: candidates)
@@ -323,7 +323,7 @@ private struct ImportContent: View {
                 AdaptiveStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.asset.label)
-                            .font(Theme.Fonts.meta(11))
+                            .font(Theme.Fonts.meta(.small))
                             .foregroundStyle(Theme.Colors.pencil)
                         Text(reason(item))
                             .font(Theme.Fonts.label)
@@ -400,7 +400,7 @@ private struct ProgressBar: View {
             .background(Theme.Colors.white)
             .outlined()
             Text("\(total.photoCountText) 중 \(done.photoCountText) 끝")
-                .font(Theme.Fonts.meta(11))
+                .font(Theme.Fonts.meta(.small))
                 .foregroundStyle(Theme.Colors.pencil)
         }
         .accessibilityElement(children: .ignore)

@@ -124,7 +124,7 @@ private struct CleanupHome: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 Text("큰 순서")
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.pencil)
             }
             .padding(.top, 20)
@@ -165,7 +165,7 @@ private struct CleanupHome: View {
         return Button { kind = cardKind } label: {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(cardKind.title).cardTitleFont()
+                    Text(cardKind.title).font(Theme.Fonts.cardTitle)
                     Spacer(minLength: 0)
                     Text(bytes).font(Theme.Fonts.meta())
                 }
@@ -173,7 +173,7 @@ private struct CleanupHome: View {
             }
             .foregroundStyle(Theme.Colors.ink)
             .lineLimit(1)
-            .minimumScaleFactor(0.7)
+            .shrinksToMinimum(from: .regular)
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
@@ -378,7 +378,7 @@ private struct CleanupRowButton: View {
                 .font(Theme.Fonts.caption)
                 .foregroundStyle(color)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .shrinksToMinimum(from: .footnote)
                 .padding(.horizontal, 4)
                 .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
                 .contentShape(.rect)
