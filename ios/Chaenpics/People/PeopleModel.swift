@@ -43,9 +43,14 @@ final class PeopleModel {
             async let photoTags = repository.photoTags()
             async let faces = repository.faces()
             async let dismissed = repository.dismissedSuggestions()
-            return try await People(
-                photos: photos, folders: folders, tags: tags, photoTags: photoTags, faces: faces, dismissed: dismissed
-            )
+            let read = try await (photos: photos, folders: folders, tags: tags, photoTags: photoTags, faces: faces, dismissed: dismissed)
+            // 얼굴 묶기는 얼굴 수의 제곱만큼 걸린다. 화면이 멈추지 않게 메인 액터 밖에서 만든다(`People.clusterNumbers`).
+            return await Task.detached(priority: .userInitiated) {
+                People(
+                    photos: read.photos, folders: read.folders, tags: read.tags, photoTags: read.photoTags,
+                    faces: read.faces, dismissed: read.dismissed
+                )
+            }.value
         }
     }
 

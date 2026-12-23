@@ -59,6 +59,27 @@ extension UnknownFaceGroupTests {
         #expect(people.unknownFaces[0].photoIds.count == 2)
     }
 
+    @Test("묶인 얼굴에 이름을 붙이거나 숨기거나 되돌릴 때, 다시 묶지 않고 처음 묶음을 나누기만 해야 한다")
+    func editsSplitTheFirstClusters() throws {
+        var people = try people([
+            Face(id: "face-0", photoId: "photo-01", tagId: nil, embedding: [0.2, 0.1, 0.9]),
+            Face(id: "face-1", photoId: "photo-02", tagId: nil, embedding: [0.21, 0.1, 0.88]),
+            Face(id: "face-2", photoId: "photo-03", tagId: nil, embedding: [0.2, 0.11, 0.9]),
+            Face(id: "face-3", photoId: "photo-04", tagId: "tag-mom", embedding: [0.2, 0.1, 0.9]),
+        ])
+        #expect(people.unknownFaces.map(\.faceIds) == [["face-0", "face-1", "face-2"]])
+
+        people.apply(.faces(["face-0"], "tag-mom"))
+        #expect(people.unknownFaces.map(\.faceIds) == [["face-1", "face-2"]])
+        people.apply(.hidden(.hiddenFace, ["face-1"], true))
+        #expect(people.unknownFaces.map(\.faceIds) == [["face-2"]] && people.hiddenFaces.map(\.faceIds) == [["face-1"]])
+        people.apply(.hidden(.hiddenFace, ["face-1"], false))
+        #expect(people.unknownFaces.map(\.faceIds) == [["face-1", "face-2"]])
+        // 처음에 이름이 있던 얼굴은 묶음이 없어 이름을 떼면 혼자 보인다. 다시 읽으면 묶인다.
+        people.apply(.faces(["face-3"], nil))
+        #expect(Set(people.unknownFaces.map(\.faceIds)) == [["face-1", "face-2"], ["face-3"]])
+    }
+
     @Test("숨긴 얼굴과 닮은 새 얼굴이 생겼을 때, 새 얼굴은 보이고 숨긴 묶음은 그대로여야 한다")
     func newFaceNearHiddenStaysVisible() throws {
         let faces = [
@@ -90,9 +111,9 @@ struct FaceClustererTests {
         let distance = 1 - 3.0 / 5.0
         #expect(ids(FaceClusterer.clusters(faces, maxDistance: distance)) == [["a", "b"]])
         #expect(ids(FaceClusterer.clusters(faces, maxDistance: distance.nextDown)) == [["a"], ["b"]])
-        // 지금 기준값(0.1)으로는 유사도 0.95는 묶고 0.85는 묶지 않는다.
-        #expect(ids(FaceClusterer.clusters([face("a", [1, 0]), face("b", [0.95, (1 - 0.95 * 0.95).squareRoot()])])) == [["a", "b"]])
-        #expect(ids(FaceClusterer.clusters([face("a", [1, 0]), face("b", [0.85, (1 - 0.85 * 0.85).squareRoot()])])) == [["a"], ["b"]])
+        // 지금 기준값(0.5)으로는 유사도 0.55는 묶고 0.45는 묶지 않는다.
+        #expect(ids(FaceClusterer.clusters([face("a", [1, 0]), face("b", [0.55, (1 - 0.55 * 0.55).squareRoot()])])) == [["a", "b"]])
+        #expect(ids(FaceClusterer.clusters([face("a", [1, 0]), face("b", [0.45, (1 - 0.45 * 0.45).squareRoot()])])) == [["a"], ["b"]])
     }
 
     @Test("크기만 다른 벡터일 때, 같은 얼굴로 봐야 한다")
@@ -102,8 +123,8 @@ struct FaceClustererTests {
 
     @Test("a와 b, b와 c는 가깝지만 a와 c는 멀 때, 셋이 한 묶음이 되지 않아야 한다")
     func doesNotChain() {
-        // 20도씩 떨어져 이웃끼리는 거리 0.06, 양 끝은 0.23이다.
-        let clusters = FaceClusterer.clusters([face("a", angle(0)), face("b", angle(20)), face("c", angle(40))])
+        // 20도씩 떨어져 이웃끼리는 거리 0.06, 양 끝은 0.23이다. 기준값 0.1로 본다.
+        let clusters = FaceClusterer.clusters([face("a", angle(0)), face("b", angle(20)), face("c", angle(40))], maxDistance: 0.1)
         #expect(clusters.count == 2)
         #expect(!clusters.contains { Set($0.map(\.id)).isSuperset(of: ["a", "c"]) })
     }
@@ -138,18 +159,35 @@ struct FaceClustererTests {
         // 다 따로이거나 사람마다 하나로 묶이면 비교가 쉬워져서, 둘 다 아닌 경우가 있었는지도 본다.
         var sawMerged = false, sawSplit = false
         for round in 0..<20 {
+            // 사슬 덩어리로 나눈 뒤 묶어도 같은지, 작은 기준값과 지금 기준값 둘 다 본다.
+            let maxDistance = round.isMultiple(of: 2) ? 0.1 : FaceClusterer.maxDistance
+            let spread = round.isMultiple(of: 2) ? 0.35 : 0.8
             // 사람 몇 명의 중심 근처에 흩어진 얼굴. 기준값 근처에서 갈리게 흩는다.
             let centers = (0..<4).map { _ in (0..<8).map { _ in Double.random(in: -1...1, using: &generator) } }
             let faces = (0..<30).map { index in
                 let center = centers[index % centers.count]
-                return face("r\(round)-\(index)", center.map { $0 + Double.random(in: -0.35...0.35, using: &generator) })
+                return face("r\(round)-\(index)", center.map { $0 + Double.random(in: -spread...spread, using: &generator) })
             }
-            let fast = Set(FaceClusterer.clusters(faces).map { Set($0.map(\.id)) })
-            #expect(fast == bruteForce(faces, maxDistance: FaceClusterer.maxDistance), "round \(round)")
+            let fast = Set(FaceClusterer.clusters(faces, maxDistance: maxDistance).map { Set($0.map(\.id)) })
+            #expect(fast == bruteForce(faces, maxDistance: maxDistance), "round \(round)")
             sawMerged = sawMerged || fast.contains { $0.count > 1 }
             sawSplit = sawSplit || fast.count > centers.count
         }
         #expect(sawMerged && sawSplit)
+    }
+
+    @Test("얼굴이 수백 개라 거리를 몇 번에 나눠 잴 때, 나눈 경계와 상관없이 사람마다 한 묶음이어야 한다")
+    func manyFacesAcrossBlocks() {
+        var generator = SeededGenerator(seed: 3)
+        // 서로 수직인 세 사람의 중심 근처에 얼굴 200개씩. 한 번에 256줄씩 재니 경계를 두 번 넘는다.
+        let faces = (0..<600).map { index in
+            var vector = (0..<16).map { _ in Double.random(in: -0.05...0.05, using: &generator) }
+            vector[index % 3] += 1
+            return face(String(format: "m%03d", index), vector)
+        }
+        let clusters = FaceClusterer.clusters(faces)
+        #expect(clusters.count == 3)
+        #expect(clusters.allSatisfy { $0.count == 200 && Set($0.map { Int($0.id.dropFirst())! % 3 }).count == 1 })
     }
 
     /// 매번 모든 두 묶음의 최대 거리를 다시 재서, 가장 가까운 두 묶음을 기준값 이하일 때만 합친다.

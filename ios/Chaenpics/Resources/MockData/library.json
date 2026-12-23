@@ -188,7 +188,7 @@
     {"id": "face-a-4", "photo_id": "photo-39", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.2, 0.1, 0.9]},
     {"id": "face-b-1", "photo_id": "photo-25", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.7, 0.6, 0.1]},
     {"id": "face-b-2", "photo_id": "photo-55", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.7, 0.6, 0.1]},
-    {"id": "face-c-1", "photo_id": "photo-26", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.4, 0.4, 0.6]}
+    {"id": "face-c-1", "photo_id": "photo-26", "tag_id": null, "bbox": {"x": 0.6, "y": 0.2, "width": 0.2, "height": 0.2}, "embedding": [0.1, 0.2, -0.9]}
   ],
   "dismissed_suggestions": [],
   "similar_groups": [
