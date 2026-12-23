@@ -66,13 +66,16 @@ def rebuild(font, name, dotless):
 
 def main(path):
     font = TTFont(path)
-    if font["glyf"]["i"].xMax - font["glyf"]["i"].xMin >= 150:
-        print("i가 이미 Bold 굵기라 그대로 둔다")
+    glyf = font["glyf"]
+    # 줄기 오른쪽 끝으로 본다. 얇은 판은 148, Bold는 247~248이다.
+    thin = [(name, dotless) for name, dotless in (("i", "dotlessi"), ("j", "uni0237")) if glyf[name].xMax < 200]
+    if not thin:
+        print("i, j가 이미 Bold 굵기라 그대로 둔다")
         return
-    rebuild(font, "i", "dotlessi")
-    rebuild(font, "j", "uni0237")
+    for name, dotless in thin:
+        rebuild(font, name, dotless)
     font.save(path)
-    print("i, j를 다시 만들었다")
+    print(", ".join(name for name, _ in thin) + "를 다시 만들었다")
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ struct SettingsScreen: View {
                     sectionTitle("비슷한 사진")
                         .padding(.top, 32)
                     SegmentPicker(options: SimilarSettings.Level.allCases, selection: $similarLevel, title: \.title)
-                    caption("직접 묶은 건 두고, 다음에 앱을 열 때 다시 묶어요")
+                    caption("직접 묶거나 푼 건 두고, 다음에 앱을 열 때 다시 묶어요")
                     #if DEBUG
                     sectionTitle("개발용")
                         .padding(.top, 32)
@@ -124,7 +124,7 @@ struct SettingsScreen: View {
             caption("이 폰에만 저장해요")
         } else {
             wideButton("집 위치 정하기") { homeForm = HomeLocationForm(home: nil) }
-            caption("정하면 여행 사진에 여행 폴더를 추천해요")
+            caption("정하면 집에서 먼 사진에 여행 폴더를 추천해요")
         }
     }
 
