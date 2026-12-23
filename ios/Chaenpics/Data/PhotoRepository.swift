@@ -109,6 +109,10 @@ protocol PhotoRepository: OriginalFiles {
     /// 없는 사진이 하나라도 있으면 `photoNotFound`, 지우는 중이면 `photoPurging`이고 아무것도 바꾸지 않는다.
     /// 사진의 값은 바꾸지 않아 장 수를 확인받지 않고 되돌리지 않는다. 같은 내용을 새 `changeId`로 다시 보내도 결과가 같다.
     func saveSimilarGroups(_ upload: SimilarUpload, changeId: PhotoChange.ID) async throws -> SavedSimilarGroups
+    /// 폰이 잰 선명도를 쓰고(`POST /photos/blur`) 쓴 값을 준다. 이미 있으면 덮어쓴다. 휴지통에 있는 사진에도 쓴다.
+    /// 없는 사진이 하나라도 있으면 그 사진의 `photoNotFound`이고 아무것도 쓰지 않는다. 같은 사진이 두 번 있거나 음수면 `invalidRequest`다.
+    /// 사진에서 계산한 값이라 장 수를 확인받지 않고 되돌리지 않는다. 같은 값을 다시 보내도 결과가 같다.
+    func saveBlurScores(_ scores: [BlurScore]) async throws -> [BlurScore]
     /// 이름 없는 얼굴에 이름을 붙이고, 그 얼굴이 나온 사진 모두에 태그를 붙인다. `new`의 이름을 쓰는 사람이 있으면 합치지 않고 `tagNameTaken`을 던진다.
     /// 그사이에 이름이 붙은 얼굴이 있으면 `facesChanged`를 던진다. 한 장이어도 사용자가 확인한 장 수가 실제와 같아야 한다.
     /// 다시 보내는 방법은 `editMemo`와 같다. `undoChange`로 되돌리면 얼굴은 다시 이름이 없어지고, 이때 만든 이름은 쓰는 사진이 없으면 함께 없어진다.

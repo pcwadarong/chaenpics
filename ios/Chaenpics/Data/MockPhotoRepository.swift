@@ -591,6 +591,17 @@ actor MockPhotoRepository: PhotoRepository {
         )
     }
 
+    /// 서버(`POST /photos/blur`)와 같은 규칙으로 쓴다. 기록을 남기지 않아 되돌리지 않는다.
+    func saveBlurScores(_ scores: [BlurScore]) async throws -> [BlurScore] {
+        try await waitForEdit()
+        guard !scores.isEmpty, scores.count <= 5_000, Set(scores.map(\.id)).count == scores.count,
+              scores.allSatisfy({ $0.blurScore.isFinite && $0.blurScore >= 0 })
+        else { throw PhotoRepositoryError.invalidRequest }
+        let indices = try scores.map { try index(of: $0.id) }
+        for (index, score) in zip(indices, scores) { library.photos[index].blurScore = score.blurScore }
+        return scores
+    }
+
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange {
