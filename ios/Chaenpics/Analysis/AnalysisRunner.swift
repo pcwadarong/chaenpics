@@ -78,7 +78,8 @@ final class AnalysisRunner {
                 report.add(part)
                 if part.isCancelled { break }
                 if !part.analyzed.isEmpty { _ = await uploader?.upload() }
-                unsent += part.analyzed.count
+                // 분석기마다 한 번씩 쌓이니(얼굴, 특징값) 사진 수로 센다.
+                unsent += Set(part.analyzed).count
                 if unsent >= similarEvery {
                     unsent = 0
                     _ = await similar?.upload()

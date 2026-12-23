@@ -8,6 +8,9 @@ import os
 ///   보내지 않은 구성원까지 지우므로, 묶음 하나가 두 요청에 걸치면 뒤 요청이 앞 요청의 묶음을 지운다. 그래서 요청은 묶음 단위로 자른다.
 /// - 덩어리를 올리면 그 사진들을 장부에 `sentStep`으로, 덩어리의 사진 목록 해시와 함께 적는다. 새 특징값이 생기거나, 사진이 들고 나거나,
 ///   기준값을 바꾸면 해시나 버전이 달라져 그 덩어리만 다시 올린다.
+/// - 덩어리의 사진을 모두 계산하기 전에는 올리지 않는다. 장부가 빈 채로(다시 설치, 분석 버전 변경) 계산을 마친 일부만 보내면
+///   서버가 온전한 묶음을 통째로 지우고 일부로 바꾼다. 그래서 그리드에서 아직 보지 않은(썸네일이 없는) 사진이 있는 덩어리는
+///   그 사진을 계산할 때까지 서버의 묶음을 그대로 둔다.
 /// - 직접 묶거나 손댄 묶음(`manual`), 푼 묶음, 다시 추천 안 함으로 한 묶음의 사진은 넣지 않는다. 서버도 지키지만 앱도 건너뛴다(소유자 결정).
 /// - 서버에 닿지 못하면 그 자리에서 멈추고 다음에 앱이 앞으로 올 때 다시 한다. 서버가 요청을 거절하면(400, 413) 그 요청만 남기고 다음으로 간다.
 /// - 장 수를 확인받지 않는다. 사진의 값이 아니라 폰이 계산한 보이는 방식이고, 서버도 확인하지 않는다(소유자 결정).
@@ -46,7 +49,7 @@ actor SimilarUploader {
         let rule = rule()
         let version = Self.version(rule)
         let computed = await ledger.done(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version)
-        let photos = library.candidates.filter { computed.contains($0.id) }
+        let photos = library.candidates
         let byId = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
         let sent = await ledger.results(step: Self.sentStep, version: version)
 
@@ -54,6 +57,11 @@ actor SimilarUploader {
         for session in SimilarPhotoFinder.sessions(photos.map { ($0.id, $0.takenAt) }, window: rule.window) {
             let hash = Self.hash(session)
             guard session.contains(where: { sent[$0] != hash }) else { continue }
+            let uncomputed = session.count(where: { !computed.contains($0) })
+            guard uncomputed == 0 else {
+                report.waiting += uncomputed
+                continue
+            }
             let vectors = await ledger.results(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version, of: session)
             let candidates = session.compactMap { id -> SimilarCandidate? in
                 guard let photo = byId[id], let vector = vectors[id].flatMap(FeaturePrintAnalyzer.decode) else { return nil }
@@ -185,6 +193,8 @@ struct SimilarUploadReport: Equatable, Sendable {
     var groups = 0
     /// 서버가 넣지 않은 사진.
     var skipped: [Photo.ID] = []
+    /// 덩어리의 다른 사진을 아직 계산하지 않아 올리지 않은, 계산 안 된 사진 수.
+    var waiting = 0
     /// 서버가 거절한 요청의 사진 수.
     var rejected = 0
     /// 서버에 닿지 못했거나 취소되어 남은 덩어리가 있다.

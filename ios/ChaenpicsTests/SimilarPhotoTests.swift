@@ -274,13 +274,38 @@ struct SimilarUploaderTests {
         #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02", "photo-06"])
     }
 
+    /// 덩어리의 사진을 다 계산하기 전에는 올리지 않는다. 다시 설치하거나 분석 버전이 바뀌어 장부가 비었을 때,
+    /// 계산을 마친 일부만 보내면 서버가 온전한 묶음을 통째로 지우고 일부로 바꾼다.
+    @Test func waitsUntilTheWholeSessionIsComputed() async throws {
+        let scene = try Scene { library in
+            library.similarGroups.append(SimilarGroup(id: "server", stacked: true, coverPhotoId: "photo-01"))
+            library.similarMembers += ["photo-01", "photo-02", "photo-06"]
+                .map { SimilarMember(groupId: "server", photoId: $0, distance: 0, keep: $0 == "photo-01") }
+        }
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0)
+        try await scene.add("photo-06", minutes: 2, x: nil)
+        try await scene.add("photo-07", minutes: 300, x: 0)
+
+        _ = await scene.uploader().upload()
+
+        #expect(await scene.sending.requests.flatMap(\.photoIds) == ["photo-07"])
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02", "photo-06"])
+
+        try await scene.ledger.record("photo-06", step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version, result: FeaturePrintAnalyzer.encode([0, 0]))
+        _ = await scene.uploader().upload()
+
+        #expect(try #require(await scene.sending.requests.last).photoIds.sorted() == ["photo-01", "photo-02", "photo-06"])
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02", "photo-06"])
+    }
+
     /// 끝난 기준: 다른 개정의 특징값은 거리의 크기가 달라 섞지 않는다. 지금 개정으로 다시 계산할 때까지 묶지 않는다.
     @Test func ignoresVectorsOfAnotherRevision() async throws {
         let scene = try Scene()
         try await scene.add("photo-01", minutes: 0, x: 0, version: "vision-featureprint-r1-1")
         try await scene.add("photo-02", minutes: 1, x: 0, version: "vision-featureprint-r1-1")
 
-        #expect(await scene.uploader().upload() == SimilarUploadReport())
+        #expect(await scene.uploader().upload() == SimilarUploadReport(waiting: 2))
         #expect(await scene.sending.requests.isEmpty)
     }
 
