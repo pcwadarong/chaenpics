@@ -103,6 +103,7 @@ export const PERSON_UNDOABLE = `action IN ${UNDOABLE}`;
  * 폰이 찾은 얼굴을 `detect` 기록대로 더한다. `?1`이 change_id, `?2`가 요청의 얼굴(JSON 배열)이다.
  * 기록에는 얼굴의 id와 사진만 남고, 위치와 벡터는 요청에서 가져온다. 벡터를 기록에 두면 얼굴마다 수 KB가 두 번 쌓인다.
  * 기록은 없던 얼굴만 담는다. 그래도 같은 id가 있으면 덮어쓰지 않는다. 벡터는 JSON 배열 글자로 둔다(`GET /faces`).
+ * 다른 사진의 얼굴과 id가 겹쳐 건너뛴 id는 기록의 `skipped`(배열)에 남아 다시 보낸 요청에도 같이 알린다.
  */
 export const ADD_DETECTED_FACES = `INSERT INTO faces (id, photo_id, tag_id, bbox, embedding)
   SELECT t.key, t.value ->> 'photo_id', NULL, json(f.value -> 'bbox'), json(f.value -> 'embedding')

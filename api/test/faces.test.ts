@@ -35,26 +35,40 @@ describe("얼굴 올리기", () => {
     const response = await detect(faces, id);
 
     const expected = faces.map(({ id, photo_id, bbox, embedding }) => ({ id, photo_id, tag_id: null, bbox, embedding }));
-    expect(response).toEqual({ status: 200, body: { change_id: id, added: expected } });
+    expect(response).toEqual({ status: 200, body: { change_id: id, added: expected, skipped: [] } });
     const listed = await rows("/faces");
     expect(listed.filter(({ id }) => id.startsWith("face-new-"))).toEqual(expected);
   });
 
-  it("이미 있는 id가 섞였을 때, 그 얼굴은 덮어쓰지 않고 새 얼굴만 더해야 한다", async () => {
+  it("다른 사진의 얼굴과 id가 겹쳤을 때, 그 얼굴은 덮어쓰지 않고 skipped로 알리고 새 얼굴만 더해야 한다", async () => {
     const before = (await rows("/faces")).find(({ id }) => id === "face-mom-1");
 
     const response = await detect([found("face-mom-1", "photo-02", [1, 1, 1]), found("face-new-1", "photo-02")]);
 
     expect(response.status).toBe(200);
     expect(response.body.added.map(({ id }: Json) => id)).toEqual(["face-new-1"]);
+    expect(response.body.skipped).toEqual(["face-mom-1"]);
     expect((await rows("/faces")).find(({ id }) => id === "face-mom-1")).toEqual(before);
   });
 
-  it("모두 이미 있는 얼굴이어도, 200이고 아무것도 더하지 않아야 한다", async () => {
+  it("같은 사진에 이미 있는 얼굴이면, 200이고 덮어쓰지 않고 skipped에도 넣지 않아야 한다. 다시 계산한 결과라서다", async () => {
     const before = await rows("/faces");
-    const response = await detect([found("face-mom-1", "photo-28")]);
-    expect(response.body.added).toEqual([]);
+    const response = await detect([found("face-mom-1", "photo-28", [5, 5])]);
+    expect(response.body).toMatchObject({ added: [], skipped: [] });
     expect(await rows("/faces")).toEqual(before);
+  });
+
+  it("얼굴 100개에 512차원 벡터를 가장 긴 숫자로 채워도, 본문 한도에 걸리지 않고 200이어야 한다", async () => {
+    const longest = Array.from({ length: 512 }, (_, i) => -1.2345678901234567e-300 * (i + 1));
+    const faces = Array.from({ length: 100 }, (_, i) => found(`face-max-${i}`, "photo-01", longest));
+    const body = JSON.stringify({ change_id: crypto.randomUUID(), faces });
+    expect(body.length).toBeGreaterThan(1_000_000);
+
+    const response = await detect(faces);
+
+    expect(response.status).toBe(200);
+    expect(response.body.added).toHaveLength(100);
+    expect(response.body.added[99].embedding).toEqual(longest);
   });
 
   it("휴지통에 있는 사진에도, 얼굴을 더해야 한다. 복구하면 인물 탭에 다시 나와야 하기 때문이다", async () => {
@@ -97,8 +111,9 @@ describe("얼굴 올리기", () => {
 describe("다시 보내기", () => {
   it("응답을 못 받고 같은 요청을 다시 보냈을 때, 한 번만 더하고 처음과 같은 결과를 줘야 한다", async () => {
     const id = crypto.randomUUID();
-    const faces = [found("face-new-1", "photo-01", [0.5]), found("face-new-2", "photo-02")];
+    const faces = [found("face-new-1", "photo-01", [0.5]), found("face-new-2", "photo-02"), found("face-mom-1", "photo-02")];
     const first = await detect(faces, id);
+    expect(first.body.skipped).toEqual(["face-mom-1"]);
     const afterFirst = { faces: await rows("/faces"), revision: await revision() };
 
     const again = await detect(faces, id);
@@ -144,6 +159,10 @@ describe("잘못된 요청", () => {
     ["얼굴이 없을 때", { change_id: crypto.randomUUID(), faces: [] }],
     ["같은 id가 두 번 있을 때", { change_id: crypto.randomUUID(), faces: [found("f", "photo-01"), found("f", "photo-02")] }],
     ["위치가 사진 밖일 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), bbox: { ...BOX, x: -0.1 } }] }],
+    ["오른쪽이 사진 밖일 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), bbox: { ...BOX, x: 0.9 } }] }],
+    ["아래쪽이 사진 밖일 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), bbox: { ...BOX, y: 0.8 } }] }],
+    ["벡터가 512개보다 길 때", { change_id: crypto.randomUUID(), faces: [found("f", "photo-01", Array(513).fill(0))] }],
+    ["얼굴이 100개보다 많을 때", { change_id: crypto.randomUUID(), faces: Array.from({ length: 101 }, (_, i) => found(`f${i}`, "photo-01")) }],
     ["넓이가 0일 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), bbox: { ...BOX, width: 0 } }] }],
     ["벡터가 숫자 배열이 아닐 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), embedding: "[1]" }] }],
     ["이름을 함께 보낼 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), tag_id: "tag-mom" }] }],

@@ -248,16 +248,16 @@ node seed/run.ts --persist-to <폴더>
 
 - `id`는 앱이 정한다. 같은 사진을 다시 계산해도 같은 얼굴에 같은 id가 나오게 정해야 얼굴이 늘지 않는다.
 - **이미 있는 id는 건너뛰고 덮어쓰지 않는다.** 이름을 붙인 얼굴의 위치나 벡터가 나중 계산으로 몰래 바뀌지 않게 하려는 것이다. 벡터를 바꿔야 하면 새 id로 올린다.
-- `bbox`는 사진 안의 비율(0~1)이고 원점은 왼쪽 위다. Vision의 왼쪽 아래 원점과 사진 밖으로 나간 부분은 앱이 바꾸고 잘라서 보낸다. `width`, `height`는 0보다 커야 한다.
-- `embedding`은 숫자 배열이고 1,024개까지다. 모델이 없으면 `[]`이다.
-- 한 번에 100개까지다. 512차원 벡터면 얼굴 하나가 10KB 안팎이라 본문 한도에 걸리지 않게 나눠 보낸다.
+- `bbox`는 사진 안의 비율(0~1)이고 원점은 왼쪽 위다. Vision의 왼쪽 아래 원점과 사진 밖으로 나간 부분은 앱이 바꾸고 잘라서 보낸다. `width`, `height`는 0보다 크고, `x + width`, `y + height`가 1을 넘으면 400이다.
+- `embedding`은 숫자 배열이고 512개까지다. 모델이 없으면 `[]`이다.
+- 한 번에 100개까지다. 둘을 다 채워도 본문 한도(1.9MB) 안에 든다(가장 긴 숫자로 채워 1.3MB). **앱은 개수가 아니라 바이트로 나눠 보낸다.** 개수만 세면 벡터가 길어졌을 때 413 `body_too_large`를 받는다.
 - 휴지통에 있는 사진에도 더한다. 복구하면 인물 탭에 다시 나와야 한다. 없는 사진(완전히 지운 사진 포함)이 하나라도 있으면 404 `photo_not_found`, 지우는 중인 사진이면 409 `photo_purging`이고 아무것도 더하지 않는다.
-- 사진은 바꾸지 않아 장 수를 확인받지 않는다(`confirmed_count` 없음).
+- 폰이 계산한 값이고 사진의 값은 바꾸지 않아 장 수를 확인받지 않는다(`confirmed_count` 없음, AGENTS.md 0-6의 예외).
 
-응답의 `added`는 이번 요청이 더한 얼굴의 지금 값이고 `GET /faces`와 모양이 같다. 건너뛴 얼굴은 들어 있지 않다. 다시 보낸 요청이면 다른 변경처럼 `replayed: true`와 `undone: false`가 붙는다.
+응답의 `added`는 이번 요청이 더한 얼굴의 지금 값이고 `GET /faces`와 모양이 같다. `skipped`는 **다른 사진의 얼굴이 이미 쓰는 id**라 건너뛴 id다. 앱이 id를 겹치게 만들었다는 뜻이라 앱은 그 얼굴을 다시 올리지 말고 id 규칙을 고쳐야 한다. 같은 사진에 이미 있는 id는 다시 계산해서 보낸 것이라 `added`에도 `skipped`에도 없다. 다시 보낸 요청이면 다른 변경처럼 `replayed: true`와 `undone: false`가 붙는다.
 
 ```json
-{ "change_id": "…", "added": [{ "id": "face-photo-01-0", "photo_id": "photo-01", "tag_id": null, "bbox": { "x": 0.25, "y": 0.1, "width": 0.2, "height": 0.3 }, "embedding": [] }] }
+{ "change_id": "…", "added": [{ "id": "face-photo-01-0", "photo_id": "photo-01", "tag_id": null, "bbox": { "x": 0.25, "y": 0.1, "width": 0.2, "height": 0.3 }, "embedding": [] }], "skipped": [] }
 ```
 
 기록은 `person_changes`에 `detect`로 한 줄 남아 `revision`이 바뀐다. 다 건너뛰어 더한 얼굴이 없어도 남는다. 되돌리지 않는다(`POST /changes/:id/undo`는 404 `change_not_found`). 사진을 완전히 지우면 그 사진의 얼굴도 함께 지워진다(`jobs/purgeTrash.ts`).
