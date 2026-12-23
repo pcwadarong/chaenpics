@@ -142,8 +142,11 @@ extension BatchTarget {
                 + (isOn ? "에 넣어요. \(rest)은 이미 들어 있어요" : "에서 빼요. \(rest)은 이미 빠져 있어요")
         case .move(let folder):
             if count == 0 { return "\(target)은 이미 \(folder.name) 폴더에 있어요" }
-            guard count < photos.count else { return "\(target)을 \(folder.name) 폴더로 옮겨요" }
-            return "\(target) 중 \(count.photoCountText)을 \(folder.name) 폴더로 옮겨요. "
+            // 그리드와 정리 화면의 줄은 짝을 한 칸으로 보여줘서, 장 수에 든 짝을 따로 알린다.
+            let pairs = count - changingPhotos.bundleGroups.count
+            let paired = pairs > 0 ? ". 그중 \(pairs.photoCountText)은 함께 보관한 RAW와 JPEG 짝이에요" : ""
+            guard count < photos.count else { return "\(target)을 \(folder.name) 폴더로 옮겨요\(paired)" }
+            return "\(target) 중 \(count.photoCountText)을 \(folder.name) 폴더로 옮겨요\(paired). "
                 + "\((photos.count - count).photoCountText)은 이미 그 폴더에 있어요"
         case .tags(let adding, let removing):
             if count == 0 { return "\(target)은 이미 고른 태그대로예요" }
@@ -161,10 +164,12 @@ extension BatchTarget {
         case .shift(let minutes):
             return "\(target)을 \(minutes.signedTimeText) 밀어요. 사진 사이의 간격과 순서는 그대로예요"
         case .trash:
-            let moved = keptPhotoId == nil
-                ? "\(target)을 휴지통으로 보내요"
-                : "비슷한 사진 \((count + 1).photoCountText) 중 \(count.photoCountText)을 휴지통으로 보내고 1장을 남겨요"
-            return "\(moved). 30일이 지나면 원본까지 완전히 지워져요"
+            guard keptPhotoId != nil else { return "\(target)을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요" }
+            // 비슷한 사진은 그리드의 칸으로 센다. 칸에 함께 보관한 RAW와 JPEG 짝은 따로 알린다.
+            let cells = changingPhotos.bundleGroups.count
+            let paired = count > cells ? " 함께 찍은 RAW와 JPEG 짝 \((count - cells).photoCountText)도 같이 보내요." : ""
+            return "비슷한 사진 \((cells + 1).photoCountText) 중 \(cells.photoCountText)을 휴지통으로 보내고 1장을 남겨요."
+                + "\(paired) 30일이 지나면 원본까지 완전히 지워져요"
         case .restore:
             return "\(target)을 원래 있던 폴더로 되돌려요"
         case .liveVideo(let isOn):

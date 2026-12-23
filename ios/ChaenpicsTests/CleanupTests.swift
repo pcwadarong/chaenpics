@@ -312,6 +312,87 @@ struct CleanupContentsTests {
         #expect(keptIds == ["photo-46", "photo-50"])
         #expect(keptIds.isDisjoint(with: items.flatMap(\.removablePhotos).map(\.id)))
     }
+
+    @Test("묶음에서 지울 사진에 RAW 짝이 있을 때, 짝도 지울 대상과 장 수와 용량에 들어가야 한다")
+    func groupTrashesPairOfRemoved() throws {
+        var library = library
+        let before = library.contents()
+        let beforeBytes = try #require(before.group).bytes
+        try library.pairRaw(with: "photo-47")
+        let contents = library.contents()
+        let item = try #require(contents.group)
+        let removed = try library.photo("photo-47")
+        #expect(item.photos.map(\.id).sorted() == stackIds.sorted(), "묶음 줄의 썸네일은 구성원만이다")
+        #expect(item.pairedPhotos.map(\.id) == ["photo-47-raw"] && item.hasPairedPhoto(removed))
+        #expect(Set(item.removablePhotos.map(\.id)) == stackIds.subtracting(["photo-46"]).union(["photo-47-raw"]))
+        #expect(item.removablePhotos.count == 5 && item.trashTarget.changingIds.count == 5)
+        #expect(item.trashTarget.keptPhotoId == "photo-46")
+        #expect(item.bytes == beforeBytes + 25_000_000)
+        #expect(contents.totalBytes == before.totalBytes + 25_000_000)
+    }
+
+    @Test("남길 사진에 RAW 짝이 있을 때, 그 짝은 묶음 구성원이어도 지울 대상과 용량에 들어가지 않아야 한다", arguments: [false, true])
+    func groupKeepsPairOfKept(_ pairIsMember: Bool) throws {
+        var library = library
+        let before = try #require(library.contents().group)
+        try library.pairRaw(with: "photo-46")
+        let members = library.similarMembers
+            + (pairIsMember ? [SimilarMember(groupId: "group-1", photoId: "photo-46-raw", distance: 0.01, keep: false)] : [])
+        let item = try #require(library.contents(members: members).group)
+        #expect(item.keptPhoto?.id == "photo-46")
+        #expect(item.photos.contains { $0.id == "photo-46-raw" } == pairIsMember)
+        #expect(Set(item.removablePhotos.map(\.id)) == stackIds.subtracting(["photo-46"]))
+        #expect(!item.trashTarget.changingIds.contains("photo-46-raw") && !item.trashTarget.changingIds.contains("photo-46"))
+        #expect(item.bytes == before.bytes)
+        // 줄에서도 짝이 남는 사진으로 보여야 시트의 장 수와 어긋나 보이지 않는다.
+        let pair = try library.photo("photo-46-raw")
+        let kept = try library.photo("photo-46")
+        #expect(item.isKept(pair) && item.hasPairedPhoto(pair) && item.hasPairedPhoto(kept))
+    }
+
+    @Test("지울 사진의 짝이 다른 묶음의 구성원일 때, 그 묶음의 남길 사진이라도 짝으로 함께 지우거나 옮기지 않아야 한다")
+    func groupLeavesPairInOtherGroup() throws {
+        var library = library
+        try library.pairRaw(with: "photo-47")
+        let members = library.similarMembers + [
+            SimilarMember(groupId: "group-2", photoId: "photo-47-raw", distance: 0, keep: true),
+            SimilarMember(groupId: "group-2", photoId: "photo-50", distance: 0.1, keep: false),
+        ]
+        let items = library.contents(members: members).items(.similarGroup)
+        let first = try #require(items.first { $0.id.targetId == "group-1" })
+        let second = try #require(items.first { $0.id.targetId == "group-2" })
+        #expect(first.pairedPhotos.isEmpty && second.pairedPhotos.isEmpty)
+        #expect(!first.trashTarget.changingIds.contains("photo-47-raw") && !first.movablePhotos.contains { $0.id == "photo-47-raw" })
+        #expect(second.keptPhoto?.id == "photo-47-raw" && second.trashTarget.changingIds == ["photo-50"])
+    }
+
+    @Test("짝이 없거나, 짝이 휴지통에 있거나, 짝도 구성원일 때, 사진마다 한 번만 지울 대상에 들어가야 한다")
+    func groupSendsEachPhotoOnce() throws {
+        var library = library
+        // photo-45는 짝이 없다.
+        try library.pairRaw(with: "photo-47")
+        try library.pairRaw(with: "photo-48", ["deletedAt": today.timeIntervalSinceReferenceDate])
+        try library.pairRaw(with: "photo-49")
+        let members = library.similarMembers + [SimilarMember(groupId: "group-1", photoId: "photo-49-raw", distance: 0.3, keep: false)]
+        let item = try #require(library.contents(members: members).group)
+        let ids = item.trashTarget.photos.map(\.id)
+        #expect(ids.count == Set(ids).count)
+        #expect(Set(ids) == ["photo-45", "photo-47", "photo-47-raw", "photo-48", "photo-49", "photo-49-raw"])
+        #expect(item.pairedPhotos.map(\.id) == ["photo-47-raw"], "휴지통의 짝과 구성원인 짝은 따로 넣지 않는다")
+        #expect(item.bytes == item.trashTarget.photos.reduce(0) { $0 + $1.bytes })
+    }
+
+    @Test("묶음에 남길 사진과 그 짝만 남았을 때, 지울 것이 없어 목록에 나오지 않아야 한다")
+    func groupOfKeptPairOnlyIsHidden() throws {
+        var library = library
+        try library.pairRaw(with: "photo-46")
+        let members = [
+            SimilarMember(groupId: "group-1", photoId: "photo-46", distance: 0, keep: true),
+            SimilarMember(groupId: "group-1", photoId: "photo-46-raw", distance: 0.01, keep: false),
+        ]
+        let contents = library.contents(members: members)
+        #expect(contents.items(.similarGroup).isEmpty && contents.dismissedItems.isEmpty)
+    }
 }
 
 /// 정리 화면에서 보내고, 옮기고, 다시 추천하지 않는 순서.
@@ -347,6 +428,34 @@ struct CleanupModelTests {
 
         #expect(await form.save())
         #expect(try await repository.trashedIds == stackIds.subtracting(["photo-46"]))
+        screen.model.loader.applySavedEdits()
+        #expect(try screen.contents.items(.similarGroup).isEmpty)
+        #expect(try screen.contents.totalBytes == before.totalBytes - item.bytes)
+
+        try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
+        screen.model.loader.applySavedEdits()
+        #expect(try await repository.trashedIds.isEmpty)
+        #expect(try screen.contents.group == item && screen.contents.totalBytes == before.totalBytes)
+    }
+
+    @Test("묶음의 지울 사진과 남길 사진에 모두 RAW 짝이 있을 때, 지울 사진의 짝만 함께 보내고 되돌리면 모두 돌아와야 한다")
+    func trashesGroupWithPairsAndUndoes() async throws {
+        var library = library
+        try library.pairRaw(with: "photo-46")
+        try library.pairRaw(with: "photo-47")
+        let repository = MockPhotoRepository(library: library)
+        let screen = await open(repository)
+        let before = try screen.contents
+        let item = try #require(before.group)
+        let form = BatchForm(target: item.trashTarget, editor: screen.editor)
+        #expect(form.target.detail == "비슷한 사진 5장 중 4장을 휴지통으로 보내고 1장을 남겨요. 함께 찍은 RAW와 JPEG 짝 1장도 같이 보내요. "
+            + "30일이 지나면 원본까지 완전히 지워져요")
+        #expect(form.target.confirmTitle == "5장 휴지통으로 보내기")
+
+        #expect(await form.save())
+        let sent = stackIds.subtracting(["photo-46"]).union(["photo-47-raw"])
+        #expect(try await repository.trashedIds == sent)
+        #expect(screen.editor.batchChanges.last?.count == 5)
         screen.model.loader.applySavedEdits()
         #expect(try screen.contents.items(.similarGroup).isEmpty)
         #expect(try screen.contents.totalBytes == before.totalBytes - item.bytes)
@@ -492,6 +601,30 @@ struct CleanupModelTests {
         try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
         screen.model.loader.applySavedEdits()
         #expect(try screen.contents.items(.blogWaiting).first == item)
+    }
+
+    @Test("비슷한 사진 묶음을 옮길 때, 남길 사진과 지울 사진의 RAW 짝도 같은 폴더로 가고 사진 장 수로 확인받아야 한다")
+    func movesGroupWithPairs() async throws {
+        var library = library
+        try library.pairRaw(with: "photo-46")
+        try library.pairRaw(with: "photo-47")
+        let repository = MockPhotoRepository(library: library)
+        let screen = await open(repository)
+        let item = try #require(try screen.contents.group)
+        let moved = stackIds.union(["photo-46-raw", "photo-47-raw"])
+        #expect(Set(item.movablePhotos.map(\.id)) == moved && item.movablePhotos.count == moved.count)
+        let form = MoveForm(photos: item.movablePhotos, model: screen.model, editor: screen.editor)
+        form.pick(try #require(library.folders.first { $0.id == "folder-keep" }))
+        #expect(form.batch?.target.confirmTitle == "7장 옮기기")
+        #expect(form.batch?.target.detail == "고른 사진 7장을 간직 폴더로 옮겨요. 그중 2장은 함께 보관한 RAW와 JPEG 짝이에요")
+        #expect(await form.move())
+        for id in moved { #expect(try await repository.photo(id: id).folderId == "folder-keep", "\(id)") }
+
+        try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
+        for id in moved {
+            let original = try #require(library.photos.first { $0.id == id }).folderId
+            #expect(try await repository.photo(id: id).folderId == original, "\(id)")
+        }
     }
 
     @Test("시트에서 새 폴더를 만들었을 때, 다시 읽기 전에도 옮길 곳에 바로 나와야 한다")

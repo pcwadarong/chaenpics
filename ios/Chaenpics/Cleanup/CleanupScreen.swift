@@ -191,7 +191,7 @@ private struct CleanupHome: View {
         .disabled(isSaving)
         CleanupRowButton(title: "이동", item: item) {
             moveForm = MoveForm(
-                photos: item.photos, model: model, editor: editor, home: HomeLocationStore.live.home?.coordinate
+                photos: item.movablePhotos, model: model, editor: editor, home: HomeLocationStore.live.home?.coordinate
             )
         }
         .disabled(isSaving)
@@ -321,11 +321,13 @@ private struct CleanupRow<Actions: View>: View {
         return layout { actions }
     }
 
-    /// 그리드의 칸처럼 RAW와 JPEG 묶음이면 "RAW"를 붙인다.
+    /// 그리드의 칸처럼 RAW와 JPEG 묶음이면 "RAW"를 붙인다. 비슷한 사진 묶음에서는 짝이 함께 지워지거나 남는다는 표시다.
     private func badgeText(_ photo: Photo) -> String? {
-        let parts = [photo.duration?.clockText, item.isRawPair ? "RAW" : nil].compactMap(\.self)
+        let parts = [photo.duration?.clockText, isPaired(photo) ? "RAW" : nil].compactMap(\.self)
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
+
+    private func isPaired(_ photo: Photo) -> Bool { item.isRawPair || item.hasPairedPhoto(photo) }
 
     private func thumbnail(_ photo: Photo) -> some View {
         Button { open(photo) } label: {
@@ -335,7 +337,7 @@ private struct CleanupRow<Actions: View>: View {
                     if let badge = badgeText(photo) { MetaBadge(text: badge).padding(4) }
                 }
                 .overlay(alignment: .topLeading) {
-                    if photo.id == item.keptPhoto?.id {
+                    if item.isKept(photo) {
                         Text("남김")
                             .font(Theme.Fonts.caption.weight(.bold))
                             .foregroundStyle(Theme.Colors.ink)
@@ -350,7 +352,8 @@ private struct CleanupRow<Actions: View>: View {
         // 칸의 크기가 그대로라 표시도 그만큼만 커진다.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityLabel([
-            photo.spokenSummary, photo.duration?.spokenText, photo.id == item.keptPhoto?.id ? "남길 사진" : nil,
+            photo.spokenSummary, photo.duration?.spokenText, item.hasPairedPhoto(photo) ? "RAW와 JPEG" : nil,
+            item.isKept(photo) ? "남길 사진" : nil,
         ].compactMap(\.self).joined(separator: ", "))
         .accessibilityHint("크게 보기")
     }
