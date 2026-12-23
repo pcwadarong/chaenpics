@@ -67,6 +67,18 @@ const trashKeepingBody = trashBody
   .extend({ keep_photo_id: z.string().optional() })
   .refine(({ photo_ids, keep_photo_id }) => keep_photo_id === undefined || !photo_ids.includes(keep_photo_id), "남길 사진이 지울 목록에 있다");
 
+/**
+ * 폰이 잰 선명도(0013_photo_blur.sql). 0 이상이고 클수록 선명하다. 어디부터 흐린지는 앱이 정해서 서버는 크기를 묻지 않는다.
+ * JSON에 무한대와 NaN은 없지만 `1e400`처럼 큰 수는 Infinity로 읽힌다. `z.number()`가 유한한 수만 받아서 막는다.
+ */
+const blurBody = z.strictObject({
+  photos: z
+    .array(z.strictObject({ id: z.string(), blur_score: z.number().nonnegative() }))
+    .min(1)
+    .max(MAX_PHOTOS)
+    .refine((photos) => unique(photos.map(({ id }) => id)), "같은 사진이 두 번 들어 있다"),
+});
+
 const purgeBody = z.strictObject({
   photos: z
     .array(z.strictObject({ id: z.string(), deleted_at: z.iso.datetime({ offset: true }) }))
@@ -300,6 +312,29 @@ export const photos = new Hono<AppEnv>()
         return result;
       }),
     );
+  })
+  /**
+   * 폰이 잰 선명도를 쓴다. 이미 있으면 덮어쓴다. 재는 방법이 바뀌면 앱이 다시 재서 보내기 때문이다.
+   * 사진 정보가 아니라 사진에서 계산한 값이라 `photo_changes`에 남기지 않는다. 남기면 되돌리기와 변경 목록이 분석 기록으로 덮인다.
+   * 같은 이유로 `revision`도 바꾸지 않는다(page.ts). 분석이 도는 내내 바꾸면 목록을 받던 앱이 처음부터 다시 받게 된다.
+   * 휴지통에 있는 사진에도 쓴다. 되살리면 다시 재지 않고 정리 화면에 나온다.
+   * 없는 사진이 섞이면 아무것도 쓰지 않고 404다. 확인과 쓰기가 한 트랜잭션이라 그사이에 휴지통 비우기가 지운 사진도 걸린다.
+   * 장 수를 확인받지 않는다. 사용자가 고른 값이 아니고 화면에서 보이는 사진도 바뀌지 않는다.
+   */
+  .post("/blur", async (c) => {
+    const { photos } = await parseBody(c.req.raw, blurBody);
+    const scores = JSON.stringify(photos);
+    const missing = "SELECT s.value ->> 'id' AS id FROM json_each(?1) s WHERE s.value ->> 'id' NOT IN (SELECT id FROM photos)";
+    const [found, updated] = await c.env.DB.batch<{ id: string; blur_score: number }>([
+      c.env.DB.prepare(missing).bind(scores),
+      c.env.DB.prepare(
+        `UPDATE photos SET blur_score = s.value ->> 'blur_score' FROM json_each(?1) s
+         WHERE photos.id = s.value ->> 'id' AND NOT EXISTS (${missing})
+         RETURNING photos.id, photos.blur_score`,
+      ).bind(scores),
+    ]);
+    if (found!.results.length > 0) throw new ApiError(404, "photo_not_found", { photo_ids: found!.results.map(({ id }) => id) });
+    return c.json({ photos: updated!.results });
   })
   /** 되돌릴 수 없다. 다른 작업과 달리 한 장이어도 장 수를 확인받는다. */
   .post("/purge", async (c) => {

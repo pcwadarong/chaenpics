@@ -70,6 +70,7 @@ node seed/run.ts --persist-to <폴더>
 | `POST /photos/purge` | `{photos: [{id, deleted_at}], confirmed_count}`. "지금 비우기". 되돌릴 수 없다 |
 | `POST /photos/live-off` | `{photo_ids, confirmed_count}`. 라이브 포토의 영상을 끈다. 30일 동안은 다시 켤 수 있다(아래 "영상 끄기") |
 | `POST /photos/live-on` | `{photo_ids, confirmed_count}`. 끈 영상을 다시 켠다 |
+| `POST /photos/blur` | `{photos: [{id, blur_score}]}`. 폰이 잰 선명도를 쓴다(아래 "흐림 점수") |
 | `POST /memos` | `{photo_id, body}` 또는 `{day, body}`. 사진이나 하루(`2026-10-02`)에 메모를 더한다 |
 | `PATCH /memos/:id` | `{body}` |
 | `POST /memos/:id/remove` | `{}`. 메모를 없앤다 |
@@ -168,6 +169,7 @@ node seed/run.ts --persist-to <폴더>
 | `POST /folders`, `POST /tags`, `POST /people` | 그대로 다시 보낸다. 409 `folder_name_taken`, `tag_name_taken`이면 그 이름이 이미 있는 것이니 목록에서 찾는다 |
 | `PATCH /people/:id`, `POST /people/hidden`, `POST /temporary-tags/keep`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove` | 그대로 다시 보낸다. 이미 그 상태면 바꾸지 않고 지금 값을 준다 |
 | `POST /photos/purge` | 다시 보내기 전에 `GET /photos/trash`를 읽는다. 남은 사진은 아래 "휴지통 비우기"대로 한다 |
+| `POST /photos/blur` | 그대로 다시 보낸다. 같은 값을 한 번 더 쓴다 |
 
 ### 메모, 링크, 태그 바꾸기
 
@@ -214,15 +216,33 @@ node seed/run.ts --persist-to <폴더>
 
 | `kind` | `target_id` |
 | --- | --- |
-| `large_video`, `screenshot`, `blog_waiting` | 사진 id. 휴지통에 있는 사진도 된다 |
+| `large_video`, `screenshot`, `blog_waiting`, `blurry` | 사진 id. 휴지통에 있는 사진도 된다 |
 | `similar_group` | 비슷한 사진 묶음 id |
 
 - 켜고 끄는 두 요청 모두 `{"dismissed_suggestion": 지금 줄 또는 null}`을 준다. 이미 그 상태면 아무것도 쓰지 않아 처음 시각이 그대로다.
 - 바뀌었을 때만 `revision`이 달라진다. 인물 탭의 숨기기와 같은 기록(`person_changes`)을 남기고, `POST /changes/:id/undo`로는 되돌리지 않는다. 앱은 반대 요청을 보낸다.
 - 없는 사진이면 404 `photo_not_found`, 없는 묶음이면 404 `similar_group_not_found`(`group_ids`)이고 아무것도 쓰지 않는다. 되돌릴 때도 같다.
-- `large_video`, `screenshot`, `blog_waiting`은 앱만 쓰는 값이다. 서버는 그 사진이 정말 큰 동영상이나 스크린샷, 블로그 대기 사진인지 확인하지 않고 사진이 있는지만 본다.
+- `large_video`, `screenshot`, `blog_waiting`, `blurry`는 앱만 쓰는 값이다. 서버는 그 사진이 정말 큰 동영상이나 스크린샷, 블로그 대기 사진, 흐린 사진인지 확인하지 않고 사진이 있는지만 본다.
+- `blurry`(흐린 사진)는 앱보다 먼저 더했다. 지금 앱은 모르는 `kind`가 섞이면 이 목록을 읽지 못하므로, 앱에 이 분류가 생긴 뒤에 쓴다(#17).
 - `hidden_person`, `hidden_face`는 400 `invalid_body`다. 인물 탭의 것은 `/people/hidden`으로만 바꾼다.
 - 휴지통 비우기가 사진을 지우면 그 사진의 줄과, 사진이 하나도 남지 않아 없어진 묶음의 줄도 함께 없앤다. 그래도 목록은 가리키는 것이 없는 줄을 주지 않는다.
+
+## 흐림 점수
+
+폰이 512px 썸네일로 잰 선명도를 `photos.blur_score`에 둔다. 정리 화면이 이 값으로 흐린 사진을 고른다(#17).
+
+```json
+{ "photos": [{ "id": "photo-01", "blur_score": 12.5 }] }
+```
+
+- 0 이상의 숫자다. 클수록 선명하고, 어디부터 흐린지는 앱이 정한다. 아직 재지 않은 사진은 목록에서 `null`이다.
+- 이미 있으면 덮어쓴다. 재는 방법이 바뀌면 앱이 다시 재서 보낸다.
+- 응답은 쓴 사진의 `{"photos": [{id, blur_score}]}`다. 순서는 보낸 순서와 다를 수 있다.
+- 휴지통에 있는 사진에도 쓴다. 되살리면 다시 재지 않아도 정리 화면에 나온다.
+- 없는 사진이 섞이면 404 `photo_not_found`와 그 `photo_ids`를 주고 아무것도 쓰지 않는다. 앱은 그 사진을 빼고 다시 보낸다.
+- 한 번에 5,000장까지다. 같은 사진이 두 번 있거나 음수면 400 `invalid_body`다.
+- 사진에서 계산한 값이라 사용자의 변경으로 보지 않는다. `photo_changes`에 남지 않아 되돌릴 수 없고, 사진 정보를 되돌려도 점수는 그대로다. 장 수 확인도 받지 않는다.
+- `revision`을 바꾸지 않는다(아래 "목록끼리 시점 맞추기").
 
 ## 인물
 
@@ -424,11 +444,12 @@ node seed/run.ts --persist-to <폴더>
 
 지운 하루 메모의 글을 변경 기록에서 없애는 것도 `revision`을 바꾸지 않는다. 이미 목록에 없는 메모라 받아 둔 값이 달라지지 않는다.
 
-`revision`이 그대로인데 이미 받은 값이 예전 것이 되는 경우가 셋 있다.
+`revision`이 그대로인데 이미 받은 값이 예전 것이 되는 경우가 넷 있다.
 
 - **휴지통의 비우기 상태**(`purge_requested_at`, `purging`, `purge_error`). 잠긴 사진을 다시 시도할 때마다 전체를 처음부터 받지 않도록 `revision`에 넣지 않았다. 휴지통 화면을 열 때, "지금 비우기" 뒤, 409 `photo_purging`을 받았을 때 `/photos/trash`를 처음부터 다시 받는다.
 - **폴더의 `updated_at`**. 사진을 업로드하면 그 폴더의 시각이 바뀐다. 폴더를 마지막에 받으면 그 전에 올린 것까지 반영되고, 그 뒤의 것은 다음 받기에서 맞는다.
 - **끈 라이브의 `live_video_off_at`**. 끈 지 30일이 넘어 정기 실행이 영상을 지우면 응답의 이 값만 null로 바뀐다(아래 "영상 끄기"). 사진 목록의 다른 값과 사진이 든 목록은 그대로라 `revision`에 넣지 않았다. 앱이 받아 둔 사진은 다시 켤 수 있는 것처럼 남을 수 있어서, 다시 켜거나 끄기를 되돌릴 때 409 `live_video_erased`를 받으면 그 사진을 보통 사진으로 맞춘다.
+- **사진의 `blur_score`**. 폰이 분석하는 내내 쓰는 값이라 `revision`에 넣으면 그동안 전체를 끝까지 받지 못한다. 이미 지나간 장의 점수는 예전 값일 수 있고, 다음에 전체를 받을 때 맞는다. 점수를 보낸 폰은 응답으로 받은 값을 바로 쓴다.
 
 앱이 지킬 것은 이렇다.
 

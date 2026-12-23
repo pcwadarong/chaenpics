@@ -9,8 +9,9 @@ import { nowUtc, parseBody } from "../validate.ts";
 /**
  * 정리 화면의 분류. 앱의 `CleanupKind`(ios/Chaenpics/Data/DismissedCleanupItem.swift)와 같다.
  * 인물 탭에서 숨긴 것(`hidden_person`, `hidden_face`)도 같은 표에 있지만 여기서는 읽지도 바꾸지도 않는다.
+ * `blurry`(흐린 사진, 대상은 사진 id)는 앱보다 먼저 더했다. 앱은 모르는 종류가 섞이면 목록 전체를 읽지 못하므로, 앱에 종류가 생기기 전에는 쓰지 않는다(#17).
  */
-const CLEANUP_KINDS = ["large_video", "similar_group", "screenshot", "blog_waiting"] as const;
+const CLEANUP_KINDS = ["large_video", "similar_group", "screenshot", "blog_waiting", "blurry"] as const;
 
 const target = z.strictObject({ kind: z.enum(CLEANUP_KINDS), target_id: z.string().min(1) });
 
