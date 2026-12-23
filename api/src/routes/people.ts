@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { allChangeable, changeAttached, changeRequest, readAttached } from "../changes.ts";
+import { allChangeable, changeAttached, changeRequest, type Linked, readAttached } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { mapPage, readPage } from "../page.ts";
-import { linked, PERSON_KINDS, personOnce, personWrites, retrying, UNUSED_ID } from "../people.ts";
+import { ADD_DETECTED_FACES, linked, PERSON_KINDS, personOnce, personWrites, retrying, UNUSED_ID } from "../people.ts";
 import { MAX_PHOTOS, normalizeName, nowUtc, parseBody, unique } from "../validate.ts";
 
 type Row = Record<string, string | number | null>;
@@ -31,6 +31,29 @@ const nameBody = z
   })
   .refine(({ name, tag_id }) => (name === undefined) !== (tag_id === undefined), "name과 tag_id 중 하나만 있어야 한다");
 const mergeBody = z.strictObject({ change_id: requiredChangeId, into: z.string(), confirmed_count: z.int().optional() });
+
+/**
+ * 한 번에 올리는 얼굴의 수. 512차원 벡터는 얼굴 하나가 JSON으로 10KB 안팎이라, 본문 한도(index.ts)에 걸리지 않게 앱이 나눠 보낸다.
+ * 벡터의 길이는 모델이 정한다. 모델이 없을 때는 빈 배열이다.
+ */
+const MAX_FACES = 100;
+const MAX_EMBEDDING = 1_024;
+/** 사진 안의 비율(0~1). 원점은 왼쪽 위다. Vision의 왼쪽 아래 원점과 사진 밖으로 나간 부분은 앱이 바꾸고 잘라서 보낸다. */
+const ratio = z.number().min(0).max(1);
+const detectedFace = z.strictObject({
+  id: z.string().min(1),
+  photo_id: z.string().min(1),
+  bbox: z.strictObject({ x: ratio, y: ratio, width: ratio.positive(), height: ratio.positive() }),
+  embedding: z.array(z.number()).max(MAX_EMBEDDING),
+});
+const detectBody = z.strictObject({
+  change_id: requiredChangeId,
+  faces: z
+    .array(detectedFace)
+    .min(1)
+    .max(MAX_FACES)
+    .refine((faces) => unique(faces.map(({ id }) => id)), "같은 id가 두 번 들어 있다"),
+});
 
 const invalid = (path: string, message: string) => new ApiError(400, "invalid_body", { issues: [{ path, message }] });
 
@@ -92,24 +115,86 @@ async function personChange(db: D1Database, changeId: string) {
 
 type Json = Record<string, any>;
 
+/** `GET /faces`와 같은 모양. 위치와 벡터는 저장된 JSON 글자를 풀어서 준다. */
+const FACE_COLUMNS = `id, photo_id, tag_id, bbox,
+  iif(typeof(embedding) = 'text' AND json_valid(embedding) AND json_type(embedding) = 'array', embedding, NULL) AS embedding`;
+const toFace = ({ bbox, embedding, ...face }: Row) => ({
+  ...face,
+  bbox: JSON.parse(bbox as string),
+  embedding: embedding === null ? null : JSON.parse(embedding as string),
+});
+
+/** 얼굴을 더한 결과. 처음 응답과 다시 보낸 요청의 응답이 같은 모양이다. `added`는 이 요청이 더한 얼굴의 지금 값이다. */
+async function detected(db: D1Database, changeId: string) {
+  const found = (await db
+    .prepare("SELECT after_json, undone_at FROM person_changes WHERE change_id = ?")
+    .bind(changeId)
+    .first<{ after_json: string; undone_at: string | null }>())!;
+  const ids = Object.keys((JSON.parse(found.after_json) as { faces: Record<string, unknown> }).faces);
+  const { results } = await db
+    .prepare(`SELECT ${FACE_COLUMNS} FROM faces WHERE id IN (SELECT value FROM json_each(?))`)
+    .bind(JSON.stringify(ids))
+    .all<Row>();
+  const byId = new Map(results.map((row) => [row.id as string, row]));
+  const added = ids.flatMap((id) => {
+    const row = byId.get(id);
+    return row === undefined ? [] : [toFace(row)];
+  });
+  return { change_id: changeId, added, undone: found.undone_at !== null };
+}
+
 export const people = new Hono<AppEnv>()
   /**
    * 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 위치와 벡터는 저장된 JSON 글자를 풀어서 준다.
-   * 벡터의 저장 형식은 #17에서 정한다. 그 전에 JSON 배열 글자가 아닌 값(BLOB 등)이 있으면 그 얼굴의 벡터만 null로 준다.
+   * 벡터는 JSON 배열 글자로 저장한다(`POST /faces`). 그렇지 않은 값(BLOB 등)이 있으면 그 얼굴의 벡터만 null로 준다.
    * 얼굴을 빼면 숨긴 얼굴이나 이름 붙이기가 없는 얼굴을 가리키게 된다.
    */
-  .get("/faces", async (c) => {
-    const page = await readPage<Row>(c.env.DB, c.req.query("cursor"), {
-      from: "faces",
-      columns: `id, photo_id, tag_id, bbox,
-        iif(typeof(embedding) = 'text' AND json_valid(embedding) AND json_type(embedding) = 'array', embedding, NULL) AS embedding`,
-    });
+  .get("/faces", async (c) =>
+    c.json(mapPage(await readPage<Row>(c.env.DB, c.req.query("cursor"), { from: "faces", columns: FACE_COLUMNS }), toFace)),
+  )
+  /**
+   * 폰이 찾은 얼굴을 더한다. 이미 있는 id는 건너뛰고 덮어쓰지 않는다. 이름은 비어 있다.
+   * 휴지통에 있는 사진에도 더한다. 없는 사진(완전히 지운 사진)이 하나라도 있으면 404로 아무것도 더하지 않는다.
+   * 사진은 바꾸지 않아 장 수를 확인받지 않는다. 그래도 `changeAttached`를 거치는 이유는, 사진이 있는지를 쓰는 순간에
+   * 한 번 더 보고 다시 보낸 요청을 알아볼 기록(`request:`)을 남기기 때문이다. 바꿀 태그가 없어 사진의 기록은 남지 않는다.
+   * 되돌리지 않는다. `person_changes`의 기록이 `revision`을 바꾼다.
+   */
+  .post("/faces", async (c) => {
+    const db = c.env.DB;
+    const body = await parseBody(c.req.raw, detectBody);
+    const request = await changeRequest(c.req, body.change_id, { ...body, change_id: undefined });
+    const faces = JSON.stringify(body.faces);
+    const photoIds = [...new Set(body.faces.map(({ photo_id }) => photo_id))].sort();
+
+    // 쓰는 순간에 없는 얼굴만 기록한다. 하나도 없어도 기록은 남아야 다시 보낸 요청에 같은 결과를 준다.
+    const record = (changeId: string, now: string) =>
+      db
+        .prepare(
+          `INSERT INTO person_changes (change_id, action, before_json, after_json, changed_at)
+           SELECT ?1, 'detect', json_object('faces', json(before)), json_object('faces', json(after)), ?2
+           FROM (
+             SELECT json_group_object(f.value ->> 'id', NULL) AS before,
+               json_group_object(f.value ->> 'id', json_object('photo_id', f.value ->> 'photo_id', 'tag_id', NULL)) AS after
+             FROM json_each(?3) f WHERE NOT EXISTS (SELECT 1 FROM faces WHERE id = f.value ->> 'id'))
+           WHERE ${allChangeable("?4")} AND ${UNUSED_ID}`,
+        )
+        .bind(changeId, now, faces, JSON.stringify(photoIds));
+    const writes: Linked = {
+      first: (changeId, now) => [record(changeId, now), db.prepare(ADD_DETECTED_FACES).bind(changeId, faces)],
+      guard: "EXISTS (SELECT 1 FROM person_changes WHERE change_id = ?1)",
+      last: () => [],
+    };
+
     return c.json(
-      mapPage(page, ({ bbox, embedding, ...face }) => ({
-        ...face,
-        bbox: JSON.parse(bbox as string),
-        embedding: embedding === null ? null : JSON.parse(embedding as string),
-      })),
+      await personOnce(
+        db,
+        request,
+        () =>
+          retrying(db, request.id, async () => {
+            await changeAttached(db, "photo_tags", { photoIds, after: {}, confirmedCount: photoIds.length, request, linked: writes });
+          }),
+        detected,
+      ),
     );
   })
   .get("/people/hidden", async (c) =>
