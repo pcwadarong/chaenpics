@@ -22,9 +22,9 @@ enum ThresholdLabKind: String, CaseIterable, Hashable, Sendable {
     /// 거리를 나눌 칸. 지금 기준값이 가운데쯤 오고, 그 위로 "다르다"가 나올 만큼 넉넉하게 잡는다.
     var bins: ThresholdLab.Bins {
         switch self {
-        // 지금 기준값 0.2 / 0.3 / 0.38. 다른 그림끼리는 0.40부터였다(`SimilarSettings.Level.threshold`).
+        // 지금 기준값 0.2 / 0.3 / 0.38. 실제 사진 30쌍에서 0.50 아래는 모두 같다였고 다르다 경계는 아직 모른다(`SimilarSettings.Level.threshold`).
         case .similar: ThresholdLab.Bins(width: 0.05, count: 10)
-        // 지금 기준값 0.5. 코사인 거리는 0에서 2까지지만 1을 넘는 쌍은 볼 것도 없이 다르다.
+        // 지금 기준값 0.55. 코사인 거리는 0에서 2까지지만 1을 넘는 쌍은 볼 것도 없이 다르다.
         case .face: ThresholdLab.Bins(width: 0.1, count: 10)
         }
     }

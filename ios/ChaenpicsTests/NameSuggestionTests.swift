@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct NameSuggestionTests {
     /// 첫 축에서 `degrees`만큼 돌린 2차원 벡터. 두 벡터의 거리는 `1 - cos(사이 각)`이다.
-    /// 기준값 0.5는 60도, 간격 0.1은 각에 따라 다르다.
+    /// 기준값 0.55는 약 63.3도, 간격 0.1은 각에 따라 다르다.
     private func angle(_ degrees: Double) -> [Double] { [cos(degrees * .pi / 180), sin(degrees * .pi / 180)] }
 
     private func face(_ id: String, _ photoId: String, _ tagId: Chaenpics.Tag.ID? = nil, _ embedding: [Double]?) -> Face {
@@ -43,9 +43,9 @@ struct NameSuggestionTests {
 
     @Test("이름 붙은 사람이 모두 기준 밖일 때, 묻지 않아야 한다")
     func noneOutsideLimit() throws {
-        // 61도는 거리 0.515라 기준값 0.5를 조금 넘는다. 59도(0.485)면 묻는다.
-        #expect(suggestedName(try people([face("mom", "photo-01", "tag-mom", angle(0)), face("u", "photo-03", nil, angle(61))])) == nil)
-        #expect(suggestedName(try people([face("mom", "photo-01", "tag-mom", angle(0)), face("u", "photo-03", nil, angle(59))])) == "엄마")
+        // 64도는 거리 0.562라 기준값 0.55를 조금 넘는다. 62도(0.531)면 묻는다.
+        #expect(suggestedName(try people([face("mom", "photo-01", "tag-mom", angle(0)), face("u", "photo-03", nil, angle(64))])) == nil)
+        #expect(suggestedName(try people([face("mom", "photo-01", "tag-mom", angle(0)), face("u", "photo-03", nil, angle(62))])) == "엄마")
     }
 
     @Test("두 사람이 비슷하게 가까울 때, 어느 쪽도 묻지 않아야 한다")
@@ -77,9 +77,9 @@ struct NameSuggestionTests {
             face("mom", "photo-01", "tag-mom", angle(0)), face("u1", "photo-03", nil, angle(5)), face("u2", "photo-04", nil, angle(55)),
         ])
         #expect(near.unknownFaces.count == 1 && suggestedName(near) == "엄마")
-        // u2가 엄마와 63도(0.546)면, u1과는 58도(0.470)로 한 묶음이지만 u2는 엄마와 닮지 않아 묻지 않는다.
+        // u2가 엄마와 66도(0.593)면, u1과는 61도(0.515)로 한 묶음이지만 u2는 엄마와 닮지 않아 묻지 않는다.
         let far = try people([
-            face("mom", "photo-01", "tag-mom", angle(0)), face("u1", "photo-03", nil, angle(5)), face("u2", "photo-04", nil, angle(63)),
+            face("mom", "photo-01", "tag-mom", angle(0)), face("u1", "photo-03", nil, angle(5)), face("u2", "photo-04", nil, angle(66)),
         ])
         #expect(far.unknownFaces.count == 1 && suggestedName(far) == nil)
     }

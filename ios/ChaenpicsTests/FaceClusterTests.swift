@@ -111,9 +111,9 @@ struct FaceClustererTests {
         let distance = 1 - 3.0 / 5.0
         #expect(ids(FaceClusterer.clusters(faces, maxDistance: distance)) == [["a", "b"]])
         #expect(ids(FaceClusterer.clusters(faces, maxDistance: distance.nextDown)) == [["a"], ["b"]])
-        // 지금 기준값(0.5)으로는 유사도 0.55는 묶고 0.45는 묶지 않는다.
-        #expect(ids(FaceClusterer.clusters([face("a", [1, 0]), face("b", [0.55, (1 - 0.55 * 0.55).squareRoot()])])) == [["a", "b"]])
-        #expect(ids(FaceClusterer.clusters([face("a", [1, 0]), face("b", [0.45, (1 - 0.45 * 0.45).squareRoot()])])) == [["a"], ["b"]])
+        // 지금 기준값(0.55)으로는 유사도 0.46(거리 0.54)은 묶고 0.44(거리 0.56)는 묶지 않는다.
+        #expect(ids(FaceClusterer.clusters([face("a", [1, 0]), face("b", [0.46, (1 - 0.46 * 0.46).squareRoot()])])) == [["a", "b"]])
+        #expect(ids(FaceClusterer.clusters([face("a", [1, 0]), face("b", [0.44, (1 - 0.44 * 0.44).squareRoot()])])) == [["a"], ["b"]])
     }
 
     @Test("크기만 다른 벡터일 때, 같은 얼굴로 봐야 한다")
