@@ -73,18 +73,20 @@ actor AnalysisLedger {
         }
     }
 
-    /// `step`을 `version`으로 끝냈는데 `next`는 같은 버전으로 아직 끝내지 않은 사진과 그 값. 사진 id 순이다.
+    /// `step`을 `version`으로 끝냈는데 `next`는 `nextVersion`(주지 않으면 같은 버전)으로 아직 끝내지 않은 사진과 그 값. 사진 id 순이다.
     /// 계산한 뒤에 따로 하는 일(서버에 올리기)이 남은 사진을 한 번에 찾는다. 읽지 못하면 남은 게 없다고 답한다.
-    func results(step: String, version: String, notDoneIn next: String) -> [(photoId: Photo.ID, result: Data)] {
+    func results(
+        step: String, version: String, notDoneIn next: String, nextVersion: String? = nil
+    ) -> [(photoId: Photo.ID, result: Data)] {
         do {
             return try open().rows(
                 """
                 SELECT a.photo_id, a.result FROM analyses a
                 WHERE a.step = ?1 AND a.version = ?2
-                  AND NOT EXISTS (SELECT 1 FROM analyses n WHERE n.photo_id = a.photo_id AND n.step = ?3 AND n.version = ?2)
+                  AND NOT EXISTS (SELECT 1 FROM analyses n WHERE n.photo_id = a.photo_id AND n.step = ?3 AND n.version = ?4)
                 ORDER BY a.photo_id
                 """,
-                .text(step), .text(version), .text(next), columns: 2
+                .text(step), .text(version), .text(next), .text(nextVersion ?? version), columns: 2
             ).map { (String(decoding: $0[0], as: UTF8.self), $0[1]) }
         } catch {
             return []

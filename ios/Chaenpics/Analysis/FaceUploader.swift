@@ -1,33 +1,42 @@
 import Foundation
 import os
 
-/// 장부에 남은 얼굴 위치(`FaceDetectAnalyzer`)를 서버에 올린다(`POST /faces`). 사진과 얼굴의 이름은 바꾸지 않는다.
+/// 장부에 남은 얼굴 위치(`FaceDetectAnalyzer`)와 벡터(`FaceEmbeddingAnalyzer`)를 서버에 올린다(`POST /faces`). 사진과 얼굴의 이름은 바꾸지 않는다.
 ///
+/// - 얼굴 벡터 모델이 있으면(`vectorVersion`) 벡터까지 계산한 사진만 올린다. 벡터는 장부에서 위치가 같은 얼굴에만 붙인다(`FaceEmbeddingAnalyzer.attach`).
+///   위치나 개수가 어긋난 사진은 올리지 않는다. 다른 얼굴의 id로 벡터가 저장되면 이름을 붙일 때 다른 사람에게 붙는다.
+/// - 모델이 들어오기 전에 벡터 없이 올린 사진도 다시 올린다. 다 올렸다는 표시의 버전에 모델이 들어 있어서다.
+///   얼굴 id가 같아서 서버는 얼굴을 늘리지 않고 빈 벡터만 채운다. 이름과 숨김은 같은 얼굴 줄에 그대로 남는다.
 /// - 다 올린 사진은 장부에 `sentStep`으로 적는다. 서버에 닿지 못하면 적지 않고 멈춰, 다음에 앱이 앞으로 올 때 다시 올린다.
 /// - 얼굴 id는 사진 id와 순번이라 다시 올려도 서버가 같은 사진의 같은 id를 건너뛴다. 그래서 답을 못 받으면 새 `change_id`로 다시 보내도 얼굴이 늘지 않는다.
 /// - 서버에서 사진이 없어졌으면(완전히 지운 사진) 그 사진만 빼고 나머지를 다시 보낸다. 그 사진은 올릴 곳이 없어 끝난 것으로 적는다.
 /// - 지우는 중인 사진은 이번에만 뺀다. 적지 않아서, 비우기가 취소되면 다음에 올라간다.
 /// - `skipped`(다른 사진이 이미 쓰는 id)는 로그로 남기고 다시 올리지 않는다. 다른 사진의 얼굴을 덮지 않는다.
+/// - `mismatched`(서버의 위치와 달라 벡터를 채우지 않은 id)도 로그만 남기고 다시 올리지 않는다. 그 얼굴은 벡터 없이 남는다.
 /// - 서버가 거절한 요청(4xx)은 사진마다 나눠 다시 보내고, 혼자서도 거절된 사진은 로그를 남기고 끝난 것으로 적는다.
 /// - 얼굴이 없는 사진도 끝난 것으로 적어 다음에 다시 읽지 않는다.
 actor FaceUploader {
     static let sentStep = "faces.sent"
-    /// 한 요청에 넣는 얼굴 수와 본문 크기. 서버 한도(100개, 1.9MB)보다 바이트를 넉넉히 남긴다. 벡터가 생기면 바이트가 먼저 찬다.
+    /// 한 요청에 넣는 얼굴 수와 본문 크기. 서버 한도(100개, 1.9MB)보다 바이트를 넉넉히 남긴다. 벡터를 붙여도 얼굴 하나가 4KB 안팎이라 대개 개수가 먼저 찬다.
     static let maxCount = 100
     static let maxBytes = 1_500_000
 
     private static let log = Logger(subsystem: "com.chaenpics", category: "FaceUploader")
 
     private let ledger: AnalysisLedger
+    /// 벡터를 붙여 올릴 때 장부에서 읽을 벡터의 버전. nil이면 모델이 없어 벡터 없이 올린다.
+    private let vectorVersion: String?
+    /// 다 올렸다고 적는 버전. 벡터의 버전이 얼굴 찾기의 버전을 품어서, 둘 중 하나가 바뀌면 다시 올린다.
     private let version: String
     private let send: @Sendable (_ faces: [DetectedFace], _ changeId: PhotoChange.ID) async throws -> AddedFaces
 
     init(
-        ledger: AnalysisLedger, version: String = FaceDetectAnalyzer.version,
+        ledger: AnalysisLedger, vectorVersion: String? = nil,
         send: @escaping @Sendable (_ faces: [DetectedFace], _ changeId: PhotoChange.ID) async throws -> AddedFaces
     ) {
         self.ledger = ledger
-        self.version = version
+        self.vectorVersion = vectorVersion
+        version = vectorVersion ?? FaceDetectAnalyzer.version
         self.send = send
     }
 
@@ -35,13 +44,33 @@ actor FaceUploader {
     func upload() async -> FaceUploadReport {
         var waiting: [(photoId: Photo.ID, faces: [DetectedFace])] = []
         var empty: [Photo.ID] = []
-        for (photoId, result) in await ledger.results(step: FaceDetectAnalyzer.step, version: version, notDoneIn: Self.sentStep) {
+        let found = await ledger.results(
+            step: FaceDetectAnalyzer.step, version: FaceDetectAnalyzer.version, notDoneIn: Self.sentStep, nextVersion: version
+        )
+        let vectors = if let vectorVersion {
+            await ledger.results(step: FaceEmbeddingAnalyzer.step, version: vectorVersion, of: found.map(\.photoId))
+        } else {
+            [Photo.ID: Data]()
+        }
+        for (photoId, result) in found {
             guard let faces = FaceDetectAnalyzer.faces(from: result, photoId: photoId) else {
                 // 장부의 값이 깨져 올릴 수 없다. 건너뛰고, 버전이 바뀌어 다시 계산하면 새 값으로 올린다.
                 Self.log.error("장부의 얼굴 값을 읽지 못했다")
                 continue
             }
-            if faces.isEmpty { empty.append(photoId) } else { waiting.append((photoId, faces)) }
+            if faces.isEmpty {
+                empty.append(photoId)
+            } else if vectorVersion == nil {
+                waiting.append((photoId, faces))
+            } else if let vector = vectors[photoId] {
+                guard let attached = FaceEmbeddingAnalyzer.attach(vector, to: faces) else {
+                    // 장부의 두 값은 같은 위치에서 나와서 어긋날 수 없다. 어긋났으면 다른 얼굴에 벡터가 붙지 않게 올리지 않는다.
+                    Self.log.error("장부의 얼굴 벡터가 얼굴 위치와 맞지 않는다")
+                    continue
+                }
+                waiting.append((photoId, attached))
+            }
+            // 벡터를 아직 계산하지 않은 사진은 계산한 뒤에 올린다.
         }
         // 얼굴이 없는 사진은 올릴 것이 없다. 한 번 적어 두어 다음 올리기에서 다시 읽지 않는다.
         if !empty.isEmpty {
@@ -101,9 +130,14 @@ actor FaceUploader {
                 let answer = try await send(faces, PhotoChange.newId())
                 run.succeeded = true
                 run.report.added += answer.added.count
+                run.report.filled += answer.filled.count
                 if !answer.skipped.isEmpty {
                     Self.log.error("다른 사진의 얼굴과 id가 겹쳐 \(answer.skipped.count)개를 올리지 못했다")
                     run.report.skipped += answer.skipped
+                }
+                if !answer.mismatched.isEmpty {
+                    Self.log.error("서버의 얼굴 위치와 달라 \(answer.mismatched.count)개에 벡터를 채우지 못했다")
+                    run.report.mismatched += answer.mismatched
                 }
                 break
             } catch PhotoRepositoryError.photoNotFound(let photoId) where faces.contains(where: { $0.photoId == photoId }) {
@@ -185,7 +219,11 @@ struct FaceUploadReport: Equatable, Sendable {
     var sent: [Photo.ID] = []
     /// 서버가 이번에 더한 얼굴 수.
     var added = 0
+    /// 서버가 이번에 벡터를 채운 얼굴 수.
+    var filled = 0
     var skipped: [Face.ID] = []
+    /// 서버의 위치와 달라 벡터를 채우지 않은 얼굴.
+    var mismatched: [Face.ID] = []
     /// 서버에 없는 사진. 올리지 않고 끝난 것으로 적었다.
     var gone: [Photo.ID] = []
     /// 서버가 거절한 사진. 로그를 남기고 끝난 것으로 적었다. 버전이 바뀌어 다시 계산하면 다시 올린다.

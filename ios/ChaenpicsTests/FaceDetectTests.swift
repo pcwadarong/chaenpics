@@ -142,7 +142,7 @@ struct FaceDetectAnalyzerTests {
     /// 버전에 Vision 개정이 들어 있어, 개정을 바꾸면 전에 계산한 사진도 다시 계산한다.
     @Test func versionNamesTheVisionRevision() {
         #expect(FaceDetectAnalyzer.version.contains("r\(FaceDetectAnalyzer.revision)"))
-        #expect(PhotoAnalyzers.all.contains { $0.step == FaceDetectAnalyzer.step })
+        #expect(PhotoAnalyzers.all(ledger: emptyLedger(), faceModel: nil).contains { $0.step == FaceDetectAnalyzer.step })
     }
 }
 

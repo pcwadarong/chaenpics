@@ -17,12 +17,18 @@ protocol PhotoAnalyzer: Sendable {
 
 /// 앱이 켜질 때 돌리는 계산.
 enum PhotoAnalyzers {
-    #if targetEnvironment(simulator)
+    /// 얼굴 벡터는 모델이 앱에 들어 있을 때만 계산한다(`CoreMLFaceEmbeddingModel.bundled`). 얼굴 찾기 뒤에 두어야 같은 사진의 위치를 읽는다.
+    ///
     /// 시뮬레이터의 Vision은 어느 사진에나 같은 특징값을 줘서(개정 2를 CPU로, 개정 1과 GPU는 열지도 못함) 모든 사진이 한 묶음이 된다.
     /// 그래서 시뮬레이터에서는 비슷한 사진을 계산하지 않는다. 묶는 규칙은 단위 테스트가 손으로 만든 특징값으로 본다.
     /// 선명도는 Vision을 쓰지 않아(`SharpnessAnalyzer`) 시뮬레이터에서도 폰과 같이 잰다.
-    static let all: [any PhotoAnalyzer] = [FaceDetectAnalyzer(), SharpnessAnalyzer()]
-    #else
-    static let all: [any PhotoAnalyzer] = [FaceDetectAnalyzer(), SharpnessAnalyzer(), FeaturePrintAnalyzer()]
-    #endif
+    static func all(ledger: AnalysisLedger, faceModel: (any FaceEmbeddingModel)?) -> [any PhotoAnalyzer] {
+        var analyzers: [any PhotoAnalyzer] = [FaceDetectAnalyzer()]
+        if let faceModel { analyzers.append(FaceEmbeddingAnalyzer(model: faceModel, ledger: ledger)) }
+        analyzers.append(SharpnessAnalyzer())
+        #if !targetEnvironment(simulator)
+        analyzers.append(FeaturePrintAnalyzer())
+        #endif
+        return analyzers
+    }
 }

@@ -540,18 +540,31 @@ actor MockPhotoRepository: PhotoRepository {
         guard !faces.isEmpty, Set(faces.map(\.id)).count == faces.count else { throw PhotoRepositoryError.invalidRequest }
         for photoId in Set(faces.map(\.photoId)).sorted() { _ = try index(of: photoId) }
         try checkNotPurging(faces.map(\.photoId))
-        var added: [Face] = []
-        var skipped: [Face.ID] = []
+        var answer = AddedFaces(added: [], skipped: [])
         for face in faces {
-            if let existing = library.faces.first(where: { $0.id == face.id }) {
-                if existing.photoId != face.photoId { skipped.append(face.id) }
+            if let index = library.faces.firstIndex(where: { $0.id == face.id }) {
+                let existing = library.faces[index]
+                // 서버와 같다. 같은 사진에 벡터 없이 있던 얼굴만, 위치가 충분히 겹칠 때 벡터를 채운다.
+                if existing.photoId != face.photoId {
+                    answer.skipped.append(face.id)
+                } else if existing.embedding?.isEmpty != false, !face.embedding.isEmpty {
+                    if let box = existing.bbox, Self.isSamePlace(box, face.bbox) {
+                        let filled = Face(
+                            id: existing.id, photoId: existing.photoId, tagId: existing.tagId, embedding: face.embedding, bbox: box
+                        )
+                        library.faces[index] = filled
+                        answer.filled.append(filled)
+                    } else {
+                        answer.mismatched.append(face.id)
+                    }
+                }
                 continue
             }
             let new = Face(id: face.id, photoId: face.photoId, tagId: nil, embedding: face.embedding, bbox: face.bbox)
             library.faces.append(new)
-            added.append(new)
+            answer.added.append(new)
         }
-        return AddedFaces(added: added, skipped: skipped)
+        return answer
     }
 
     /// 서버(`POST /similar-groups`)와 같은 규칙으로 바꾼다. 기록을 남기지 않아 되돌리지 않는다.
@@ -1000,6 +1013,15 @@ actor MockPhotoRepository: PhotoRepository {
 
     private func attached<Item: PhotoAttachment>(_ items: [Item], to photoIds: Set<Photo.ID>) -> [Item] {
         items.filter { photoIds.contains($0.owner.recordKey) }
+    }
+
+    /// 서버(`POST /faces`)가 같은 얼굴로 보는 위치. 겹친 넓이를 합친 넓이로 나눈 값(IoU)이 0.5 이상이다.
+    private static func isSamePlace(_ a: FaceBox, _ b: FaceBox) -> Bool {
+        let width = max(0, min(a.x + a.width, b.x + b.width) - max(a.x, b.x))
+        let height = max(0, min(a.y + a.height, b.y + b.height) - max(a.y, b.y))
+        let overlap = width * height
+        let union = a.width * a.height + b.width * b.height - overlap
+        return union > 0 && overlap / union >= 0.5
     }
 
     private static func confirm(_ confirmedCount: Int?, targetCount: Int) throws {
