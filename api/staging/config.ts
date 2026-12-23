@@ -33,6 +33,8 @@ try {
       execFileSync(join(API, "node_modules/.bin/wrangler"), ["deploy", "--dry-run", "--env", "staging", "--config", CHECK_OUT, "--outdir", outdir], {
         cwd: API,
         stdio: "inherit",
+        // wrangler는 기본값으로 사용 통계를 Cloudflare에 보낸다. 이 검사는 원격에 아무것도 보내지 않아야 한다.
+        env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
       });
     } finally {
       rmSync(outdir, { recursive: true, force: true });

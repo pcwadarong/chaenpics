@@ -32,8 +32,11 @@ Sign in with Apple은 유료 Apple 계정이 생긴 뒤에 따로 붙인다. 그
 
 ## 0. 준비 ✅
 
+모든 명령은 `api/` 폴더에서 터미널 창 하나로 친다. 중간에 `export`한 값은 그 창에만 남아서, 창을 닫으면 0번의 `export`부터 다시 한다.
+
 ```bash
 cd api
+export WRANGLER_SEND_METRICS=false   # wrangler가 사용 통계를 Cloudflare에 보내지 않게 한다
 npm ci --registry https://registry.npmjs.org
 npm run staging:check      # 원격 없이 staging 설정을 검사한다. 여기서 막히면 다음으로 가지 않는다
 npx wrangler login         # 브라우저가 열린다
@@ -55,6 +58,8 @@ npx wrangler d1 create chaenpics-staging --location apac
 ```
 
 이름은 `chaenpics-staging` 그대로 쓴다. 설정의 `database_name`과 같아야 한다. 출력에 나온 `database_id`를 셸에 둔다.
+
+> **설정 파일에 추가할지 물으면 아니오를 고른다.** 예를 고르면 실제 id가 `api/wrangler.jsonc`에 들어가 커밋될 수 있다. 끝난 뒤 `git status`에 `wrangler.jsonc`가 보이면 `git checkout wrangler.jsonc`로 되돌린다. 2번의 버킷도 같다.
 
 ```bash
 export CHAENPICS_STAGING_D1_ID=<출력의 database_id>
@@ -110,7 +115,7 @@ Worker가 앱에 줄 업로드·다운로드 주소에 서명하는 키다. wran
 
 > **이 토큰은 파일을 지울 수 있다고 보고 다룬다.** Cloudflare 문서는 Object Read & Write에서 지우기만 뺄 수 있는지 밝히지 않는다. 그래서 막는 장치는 세 겹이다. 토큰은 staging 버킷 하나에만 닿고, Worker는 GET과 PUT 주소만 서명하며(`api/src/storage.ts`, 메서드도 서명에 들어간다), 올린 지 30일이 안 된 파일은 잠금이 막는다. 앱은 이 토큰을 받지 않는다.
 
-이 토큰으로도 4번의 시험 파일이 지워지지 않는지 본다. rclone 설정 파일에 남기지 않게 환경 변수로만 넘긴다.
+이 토큰으로도 4번의 시험 파일이 지워지지 않는지 본다. rclone이 필요하다(없으면 `brew install rclone`). rclone 설정 파일에 남기지 않게 환경 변수로만 넘긴다.
 
 ```bash
 read -rs R2_ACCESS_KEY_ID && export R2_ACCESS_KEY_ID          # 붙여 넣고 엔터. 화면에 안 보인다
@@ -168,7 +173,9 @@ curl -s https://chaenpics-api-staging.<내 workers.dev 서브도메인>/folders
 
 ```bash
 npx wrangler logout
-unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY RCLONE_CONFIG_STG_ACCESS_KEY_ID RCLONE_CONFIG_STG_SECRET_ACCESS_KEY
+unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID \
+  RCLONE_CONFIG_STG_TYPE RCLONE_CONFIG_STG_PROVIDER RCLONE_CONFIG_STG_ACCESS_KEY_ID \
+  RCLONE_CONFIG_STG_SECRET_ACCESS_KEY RCLONE_CONFIG_STG_ENDPOINT
 ```
 
 `wrangler login`의 권한은 계정 전체라 파일과 버킷을 지울 수 있다. 개발하는 맥에 지우기 권한이 남지 않게, 만들기가 끝나면 로그아웃한다(AGENTS.md 0-3).

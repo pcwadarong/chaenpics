@@ -33,6 +33,6 @@ jobs:
           node-version: "22.19.0" # api/package.json engines 하한
       - run: npm ci --registry https://registry.npmjs.org
       - run: npm run typecheck
-      # 가짜 값으로 채운 staging 설정을 wrangler deploy --dry-run으로 검사한다. 로그인도 원격 호출도 없다.
+      # 가짜 값으로 채운 staging 설정을 wrangler deploy --dry-run으로 검사한다. 로그인이 없고, 사용 통계도 끄고 돌려서 원격 호출이 없다.
       - run: npm run staging:check
       - run: npm test
