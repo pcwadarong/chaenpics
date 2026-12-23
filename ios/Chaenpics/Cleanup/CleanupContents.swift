@@ -7,12 +7,25 @@ struct CleanupItem: Identifiable, Hashable, Sendable {
     let photos: [Photo]
     /// 비슷한 사진 묶음에서 남길 한 장. 비슷한 사진 묶음이 아니면 nil이다.
     let keptPhoto: Photo?
+    /// 비슷한 사진 묶음 구성원의 RAW와 JPEG 짝 중 구성원이 아닌 것. 묶음에는 짝 중 표지 한 장만 들어간다.
+    var pairedPhotos: [Photo] = []
 
     /// RAW와 JPEG를 함께 보관한 한 장짜리 항목.
     var isRawPair: Bool { keptPhoto == nil && photos.count > 1 }
 
-    /// "삭제"를 누르면 휴지통으로 가는 사진.
-    var removablePhotos: [Photo] { photos.filter { $0.id != keptPhoto?.id } }
+    /// 비슷한 사진 묶음의 이 구성원에 따로 보이지 않는 RAW와 JPEG 짝이 있는지.
+    func hasPairedPhoto(_ photo: Photo) -> Bool {
+        photo.bundleId != nil && pairedPhotos.contains { $0.bundleId == photo.bundleId }
+    }
+
+    /// "삭제"를 누르면 휴지통으로 가는 사진. 비슷한 사진 묶음이면 지울 구성원의 짝도 함께 간다.
+    /// 남길 사진과 `bundleId`가 같은 사진은 구성원이어도 남긴다. 그리드의 한 칸이 갈라지고, 서버도 `not_in_group`으로 거절한다.
+    var removablePhotos: [Photo] {
+        guard let keptPhoto else { return photos }
+        return (photos + pairedPhotos).filter { photo in
+            photo.id != keptPhoto.id && (keptPhoto.bundleId == nil || photo.bundleId != keptPhoto.bundleId)
+        }
+    }
     var bytes: Int { removablePhotos.reduce(0) { $0 + $1.bytes } }
 
     var trashTarget: BatchTarget {
@@ -138,17 +151,26 @@ struct CleanupContents: Sendable, PhotoEditable {
         }
     }
 
-    /// 두 장 이상 남은 묶음만. 한 장만 남은 묶음까지 보여주면 마지막 한 장을 지울 수 있다.
+    /// 두 장 이상 남고 지울 사진이 있는 묶음만. 한 장만 남은 묶음까지 보여주면 마지막 한 장을 지울 수 있다.
+    /// 구성원이 남길 사진과 그 짝뿐이면 지울 것이 없다.
     private var similarItems: [CleanupItem] {
         let photosById = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
+        let photosByBundle = Dictionary(grouping: photos.filter { $0.bundleId != nil }, by: { $0.bundleId! })
         // 사진 한 장이 묶음 두 개에 있으면, 한 묶음에서 남긴 사진을 다른 묶음에서 지울 수 있다. 폴더 화면처럼 하나로 정한다.
         let members = Dictionary(similarMembers.map { ($0.photoId, $0) }) { $0.groupId < $1.groupId ? $0 : $1 }
         return Dictionary(grouping: members.values.filter { photosById[$0.photoId] != nil }, by: \.groupId)
             .filter { $1.count > 1 }
             .map { groupId, members in
                 let photos = members.sorted { $0.isBetter(than: $1, in: photosById) }.compactMap { photosById[$0.photoId] }
-                return CleanupItem(id: .init(kind: .similarGroup, targetId: groupId), photos: photos, keptPhoto: photos.first)
+                // 짝도 구성원이면 이미 `photos`에 있어 한 번만 넣는다. 휴지통에 있는 짝은 처음부터 `photos`에 없다.
+                var seenIds = Set(photos.map(\.id))
+                let paired = Set(photos.compactMap(\.bundleId)).sorted().flatMap { photosByBundle[$0] ?? [] }
+                    .filter { seenIds.insert($0.id).inserted }
+                return CleanupItem(
+                    id: .init(kind: .similarGroup, targetId: groupId), photos: photos, keptPhoto: photos.first, pairedPhotos: paired
+                )
             }
+            .filter { !$0.removablePhotos.isEmpty }
     }
 }
 
