@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 /// 설정 탭. 알림, 집 위치, 비슷한 사진 기준이 있다. 시안이 없어 `docs/DESIGN.md`의 토큰과 공용 컴포넌트로 만들었다.
+/// 설명 글은 없으면 잘못 고르거나 놀랄 것만 한 줄로 둔다.
 struct SettingsScreen: View {
     let notifier: PhoneNotifier
     let homes: HomeLocationStore
@@ -26,26 +27,23 @@ struct SettingsScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 TabHeader(tab: .settings)
                 VStack(alignment: .leading, spacing: 0) {
-                    sectionTitle("알림")
                     permission
                     group("폰에서 보내는 알림", kinds: Self.phoneKinds)
-                        .padding(.top, 24)
-                    caption("앱을 닫을 때와 iOS가 가끔 앱을 깨울 때 사진 앱에 새로 들어온 사진을 보고 보내요. 같은 알림은 일주일에 한 번만 와요")
+                    caption("같은 알림은 일주일에 한 번만 와요")
                     group("서버에서 보내는 알림", kinds: Self.serverKinds)
                         .padding(.top, 24)
-                    caption("서버 알림은 아직 준비 중이라 오지 않아요. 고른 값은 이 폰에만 저장해 두고, 서버가 보내기 시작할 때 함께 맞춰요")
+                    caption("아직 준비 중이라 오지 않아요")
                     sectionTitle("집 위치")
                         .padding(.top, 32)
                     homeSection
                     sectionTitle("비슷한 사진")
                         .padding(.top, 32)
                     SegmentPicker(options: SimilarSettings.Level.allCases, selection: $similarLevel, title: \.title)
-                    caption("느슨할수록 구도가 조금 달라도 한 묶음이 돼요. 바꾸면 다음에 앱을 열 때 다시 묶어요. 직접 묶거나 푼 묶음은 그대로예요")
+                    caption("직접 묶거나 푼 건 두고, 다음에 앱을 열 때 다시 묶어요")
                     #if DEBUG
                     sectionTitle("개발용")
                         .padding(.top, 32)
                     wideButton("기준값 실험실") { showsThresholdLab = true }
-                    caption("Debug와 Local 빌드에만 있어요. 사진 앱의 사진으로 비슷한 사진과 얼굴의 기준값을 재요")
                     #endif
                 }
                 .padding(.top, 16)
@@ -76,23 +74,28 @@ struct SettingsScreen: View {
         }
     }
 
+    /// 허용했으면 아무것도 두지 않는다. 켜고 끄는 줄이 그대로 상태를 보여준다.
     @ViewBuilder
     private var permission: some View {
         switch access {
         case nil:
             ProgressView().frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
+                .padding(.bottom, 24)
         case .notDetermined:
-            caption("알림을 받으려면 허용이 필요해요")
             wideButton("알림 허용", prominence: .primary) { access = await notifier.center.requestAccess() }
-                .padding(.top, 8)
+                .padding(.bottom, 24)
         case .denied:
-            caption("알림이 꺼져 있어요. 설정 앱에서 Chaenpics의 알림을 켜 주세요")
-            wideButton("설정 열기") {
-                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("알림이 꺼져 있어요")
+                    .font(Theme.Fonts.caption)
+                    .foregroundStyle(Theme.Colors.pencil)
+                wideButton("설정 열기") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                }
             }
-            .padding(.top, 8)
+            .padding(.bottom, 24)
         case .allowed:
-            caption("알림을 허용했어요")
+            EmptyView()
         }
     }
 
@@ -118,10 +121,10 @@ struct SettingsScreen: View {
                 }
             }
             .outlined()
-            caption("집에서 멀리 며칠 이어 찍은 사진을 옮길 때 여행 폴더를 추천해요. 이 폰에만 저장하고 우리 서버로는 보내지 않아요")
+            caption("이 폰에만 저장해요")
         } else {
             wideButton("집 위치 정하기") { homeForm = HomeLocationForm(home: nil) }
-            caption("정하면 집에서 멀리 며칠 이어 찍은 사진을 옮길 때 여행 폴더를 추천해요. 정하지 않으면 추천하지 않아요")
+            caption("정하면 집에서 먼 사진에 여행 폴더를 추천해요")
         }
     }
 
