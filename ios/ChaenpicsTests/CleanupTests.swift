@@ -616,7 +616,7 @@ struct CleanupModelTests {
         let form = MoveForm(photos: item.movablePhotos, model: screen.model, editor: screen.editor)
         form.pick(try #require(library.folders.first { $0.id == "folder-keep" }))
         #expect(form.batch?.target.confirmTitle == "7장 옮기기")
-        #expect(form.batch?.target.detail == "고른 사진 7장을 간직 폴더로 옮겨요. 보이지 않는 RAW와 JPEG 짝 2장도 함께예요")
+        #expect(form.batch?.target.detail == "고른 사진 7장을 간직 폴더로 옮겨요. 그중 2장은 함께 보관한 RAW와 JPEG 짝이에요")
         #expect(await form.move())
         for id in moved { #expect(try await repository.photo(id: id).folderId == "folder-keep", "\(id)") }
 

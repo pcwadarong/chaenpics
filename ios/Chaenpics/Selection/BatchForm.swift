@@ -144,7 +144,7 @@ extension BatchTarget {
             if count == 0 { return "\(target)은 이미 \(folder.name) 폴더에 있어요" }
             // 그리드와 정리 화면의 줄은 짝을 한 칸으로 보여줘서, 장 수에 든 짝을 따로 알린다.
             let pairs = count - changingPhotos.bundleGroups.count
-            let paired = pairs > 0 ? ". 보이지 않는 RAW와 JPEG 짝 \(pairs.photoCountText)도 함께예요" : ""
+            let paired = pairs > 0 ? ". 그중 \(pairs.photoCountText)은 함께 보관한 RAW와 JPEG 짝이에요" : ""
             guard count < photos.count else { return "\(target)을 \(folder.name) 폴더로 옮겨요\(paired)" }
             return "\(target) 중 \(count.photoCountText)을 \(folder.name) 폴더로 옮겨요\(paired). "
                 + "\((photos.count - count).photoCountText)은 이미 그 폴더에 있어요"
