@@ -64,7 +64,7 @@ struct PlaceBorrowSheet: View {
         return Button { picker.pick(.place(place)) } label: {
             OptionRow(title: place.title) {
                 Text("\(place.clock) 사진")
-                    .centeredMetaFont(11)
+                    .centeredMetaFont(.small)
                     .foregroundStyle(Theme.Colors.pencil)
             }
             .background(isPicked ? Theme.Colors.accent : Theme.Colors.white)

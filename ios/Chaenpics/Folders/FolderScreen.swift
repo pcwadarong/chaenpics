@@ -125,7 +125,7 @@ struct FolderScreen: View {
                 .padding(.top, detail.allowsSubfolders ? 6 : 0)
             if let countText = detail.countText(filter: filter, photoCount: grid.photoCount) {
                 Text(countText)
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.pencil)
                     .padding(.horizontal, Theme.Spacing.screenMargin)
                     .padding(.top, 4)
@@ -190,7 +190,7 @@ private struct SubfolderLabel: View {
                 .font(Theme.Fonts.label.weight(.bold))
                 .foregroundStyle(Theme.Colors.ink)
             Text(count)
-                .font(Theme.Fonts.meta(11))
+                .font(Theme.Fonts.meta(.small))
                 .foregroundStyle(Theme.Colors.pencil)
         }
         .lineLimit(1)

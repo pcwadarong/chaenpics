@@ -58,7 +58,7 @@ struct FilmImportSheet: View {
             }
             if shown.count < items.count {
                 Text("+\((items.count - shown.count).countText)")
-                    .centeredMetaFont(10)
+                    .centeredMetaFont(.small)
                     .foregroundStyle(Theme.Colors.ink)
                     .frame(maxWidth: .infinity, minHeight: 36)
                     .background(Theme.Colors.line)
@@ -100,7 +100,7 @@ struct FilmImportSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             row("롤 번호") {
                 TextField("롤 번호", text: $form.rollNo)
-                    .font(Theme.Fonts.meta(15))
+                    .font(Theme.Fonts.meta(.xLarge))
                     .foregroundStyle(Theme.Colors.ink)
                     .tint(Theme.Colors.ink)
                     .keyboardType(.asciiCapable)
@@ -170,7 +170,7 @@ struct FilmImportSheet: View {
             form.editingDay = isEditing ? nil : field
         } label: {
             Text(day.map(DayText.dotted) ?? placeholder)
-                .font(day == nil ? Theme.Fonts.caption : Theme.Fonts.meta(13))
+                .font(day == nil ? Theme.Fonts.caption : Theme.Fonts.meta(.large))
                 .foregroundStyle(day == nil ? Theme.Colors.pencil : Theme.Colors.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
@@ -202,7 +202,7 @@ struct FilmImportSheet: View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(form.isFolderSuggested ? "넣을 폴더 · 추천" : "넣을 폴더")
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                 Text(form.folderPath)
                     .font(Theme.Fonts.symbol.weight(.bold))
                 if form.isFolderSuggested {
@@ -240,7 +240,7 @@ struct FilmImportSheet: View {
         return VStack(alignment: .leading, spacing: 6) {
             if let plan, !plan.plain.isEmpty {
                 Text("필름 \(plan.film.count.photoCountText) · 일반 사진 \(plan.plain.count.photoCountText)")
-                    .font(Theme.Fonts.meta(12))
+                    .font(Theme.Fonts.meta(.regular))
                     .foregroundStyle(Theme.Colors.ink)
             }
             Button {

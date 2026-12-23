@@ -64,7 +64,7 @@ struct PhotoMap<Version: Equatable & Sendable, Framing: Equatable>: View {
         .overlay(alignment: .topLeading) {
             if let name = pins?.mainName {
                 Text(name)
-                    .font(Theme.Fonts.meta(10))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.ink)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
@@ -126,7 +126,7 @@ private struct PinView: View {
             .overlay(alignment: .topTrailing) {
                 if pin.count > 1 {
                     Text(pin.count.countText)
-                        .font(Theme.Fonts.meta(10))
+                        .font(Theme.Fonts.meta(.small))
                         .foregroundStyle(Theme.Colors.white)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)

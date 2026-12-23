@@ -140,7 +140,7 @@ private struct BoxLabel: View {
                 .foregroundStyle(Theme.Colors.ink)
                 .minimumScaleFactor(0.8)
             Text(count)
-                .font(Theme.Fonts.meta(10))
+                .font(Theme.Fonts.meta(.small))
                 .foregroundStyle(countColor)
         }
         .lineLimit(1)

@@ -124,7 +124,7 @@ private struct CleanupHome: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 Text("큰 순서")
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.pencil)
             }
             .padding(.top, 20)

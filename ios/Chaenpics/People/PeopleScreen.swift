@@ -228,7 +228,7 @@ private struct PeopleHome: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Text(person.photoCount.countText)
-                    .font(Theme.Fonts.meta(10))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.pencil)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -278,7 +278,7 @@ private struct UnknownFaceCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
                 Text("사진 \(face.photoIds.count.photoCountText)")
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.ink)
             }
             FaceStrip(face: face, repository: repository)

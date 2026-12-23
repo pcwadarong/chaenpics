@@ -54,7 +54,7 @@ struct ImportConfirmSheet: View {
 
     private func value(_ text: String) -> some View {
         Text(text)
-            .font(Theme.Fonts.meta(15))
+            .font(Theme.Fonts.meta(.xLarge))
             .foregroundStyle(Theme.Colors.ink)
     }
 

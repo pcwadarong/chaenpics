@@ -40,7 +40,7 @@ struct PhotoInfoView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 Text("\(photo.fileName) · \(photo.bytes.byteText)")
-                    .centeredMetaFont(11)
+                    .centeredMetaFont(.small)
                     .foregroundStyle(Theme.Colors.pencil)
             }
             dateCard
@@ -65,7 +65,7 @@ struct PhotoInfoView: View {
                         .font(Theme.Fonts.caption)
                         .foregroundStyle(Theme.Colors.pencil)
                     Text(DayText.dotted(photo.localDay(of: photo.takenAt)))
-                        .font(Theme.Fonts.meta(18))
+                        .font(Theme.Fonts.meta(.xxLarge))
                         .foregroundStyle(Theme.Colors.ink)
                         // 좁은 폰에서 글자를 가장 크게 하면 날짜가 숫자 중간에서 줄이 바뀐다.
                         .lineLimit(1)
@@ -75,7 +75,7 @@ struct PhotoInfoView: View {
                 Spacer(minLength: 0)
                 if photo.takenAtOverride != nil {
                     Text("파일 날짜 \(DayText.dotted(photo.localDay(of: photo.takenAtOriginal)))")
-                        .centeredMetaFont(11)
+                        .centeredMetaFont(.small)
                         .foregroundStyle(Theme.Colors.pencil)
                 }
             }
@@ -187,7 +187,7 @@ struct PhotoInfoView: View {
                 AdaptiveStack(spacing: 8) {
                     if let app = link.app {
                         Text(app)
-                            .centeredMetaFont(11)
+                            .centeredMetaFont(.small)
                             // 글자를 가장 크게 하면 이름이 중간에서 꺾인다.
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
@@ -204,7 +204,7 @@ struct PhotoInfoView: View {
                 Spacer(minLength: 0)
                 // 글자로 그리라고 정하지 않으면 파란 이모지로 나온다.
                 Text("↗\u{FE0E}")
-                    .centeredMetaFont(13)
+                    .centeredMetaFont(.large)
                     .accessibilityHidden(true)
             }
             .foregroundStyle(Theme.Colors.ink)
@@ -272,7 +272,7 @@ struct PhotoInfoView: View {
                 .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
                 .accessibilityLabel("폴더 \(info.folderPath.joined(separator: ", "))")
         }
-        .font(Theme.Fonts.meta(11))
+        .font(Theme.Fonts.meta(.small))
         .foregroundStyle(Theme.Colors.pencil)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 10)
@@ -289,7 +289,7 @@ struct PhotoInfoView: View {
                     showsExif.toggle()
                 } label: {
                     Text(showsExif ? "EXIF 원문 ▴" : "EXIF 원문 ▾")
-                        .centeredMetaFont(11)
+                        .centeredMetaFont(.small)
                         .foregroundStyle(Theme.Colors.ink)
                         .frame(minHeight: Theme.Spacing.minTouchTarget)
                         .contentShape(.rect)
@@ -316,7 +316,7 @@ struct PhotoInfoView: View {
                 .multilineTextAlignment(isStacked ? .leading : .trailing)
                 .frame(maxWidth: .infinity, alignment: isStacked ? .leading : .trailing)
         }
-        .font(Theme.Fonts.meta(11))
+        .font(Theme.Fonts.meta(.small))
         .accessibilityElement(children: .combine)
     }
 
@@ -343,7 +343,7 @@ private struct ExifText: View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(chunks.indices, id: \.self) { index in
                 Text(chunks[index])
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.ink)
                     .textSelection(.enabled)
             }

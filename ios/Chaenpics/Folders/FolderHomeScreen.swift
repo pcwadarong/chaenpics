@@ -204,7 +204,7 @@ private struct FolderHomeContent: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Text("정리 →")
-                    .centeredMetaFont(13)
+                    .centeredMetaFont(.large)
                     .accessibilityHidden(true)
             }
             .foregroundStyle(Theme.Colors.ink)
@@ -238,7 +238,7 @@ private struct FolderHomeContent: View {
                     .cardTitleFont()
                     .foregroundStyle(Theme.Colors.ink)
                 Text(meta)
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.pencil)
             }
             .lineLimit(1)
@@ -266,7 +266,7 @@ private struct FolderHomeContent: View {
                 }
             } label: {
                 Text("\(sort.label) ▾")
-                    .centeredMetaFont(11)
+                    .centeredMetaFont(.small)
                     .foregroundStyle(Theme.Colors.pencil)
                     .frame(minHeight: Theme.Spacing.minTouchTarget)
                     .contentShape(.rect)
@@ -319,7 +319,7 @@ private struct FolderCardView: View {
                     .foregroundStyle(Theme.Colors.ink)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                 Text(card.meta)
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.pencil)
                     .lineLimit(1)
             }

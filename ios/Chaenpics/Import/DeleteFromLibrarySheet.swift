@@ -82,7 +82,7 @@ struct DeleteFromLibrarySheet: View {
     private func countRow(_ title: String, _ count: Int) -> some View {
         OptionRow(title: title) {
             Text(count.photoCountText)
-                .font(Theme.Fonts.meta(15))
+                .font(Theme.Fonts.meta(.xLarge))
                 .foregroundStyle(Theme.Colors.ink)
         }
         .accessibilityElement(children: .combine)

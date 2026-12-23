@@ -339,7 +339,7 @@ private struct MemoHitCard: View {
                     .foregroundStyle(Theme.Colors.ink)
                     .lineLimit(3)
                 Text(caption)
-                    .font(Theme.Fonts.meta(11))
+                    .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.pencil)
             }
             .multilineTextAlignment(.leading)
