@@ -173,7 +173,7 @@ struct FilmImportSheet: View {
                 .font(day == nil ? Theme.Fonts.caption : Theme.Fonts.meta(.large))
                 .foregroundStyle(day == nil ? Theme.Colors.pencil : Theme.Colors.ink)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .shrinksToMinimum(from: .footnote)
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget - Theme.Shape.outline * 2, alignment: .leading)
                 .outlined(fill: isEditing ? Theme.Colors.accent : Theme.Colors.white)

@@ -289,7 +289,7 @@ struct PhotoScreen: View {
 
                 Button { exportPhotos(members) } label: {
                     Text("내보내기")
-                        .minimumScaleFactor(0.5)
+                        .shrinksToMinimum(from: .footnote)
                         .accessibilityLabel(members.count > 1 ? "이 묶음 내보내기" : "이 사진 내보내기")
                 }
                 .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .body(Theme.Fonts.label)))
@@ -302,7 +302,7 @@ struct PhotoScreen: View {
                     }
                 } label: {
                     Text("삭제")
-                        .minimumScaleFactor(0.5)
+                        .shrinksToMinimum(from: .footnote)
                         .accessibilityLabel(members.count > 1 ? "이 묶음 삭제" : "이 사진 삭제")
                 }
                 .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .body(Theme.Fonts.label)))

@@ -85,7 +85,7 @@ struct TemporaryTagsScreen: View {
                 .font(Theme.Fonts.caption)
                 .foregroundStyle(color)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .shrinksToMinimum(from: .footnote)
                 .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
                 .contentShape(.rect)
         }

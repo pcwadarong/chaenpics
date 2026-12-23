@@ -34,10 +34,11 @@
 | 화면·폴더 제목 (한글) | 느좋체 Bold | 32pt, 자간 0 |
 | 시트 제목 | 시스템 글꼴 Bold | 20pt |
 | 사진 정보의 "정보" 제목 | 시스템 글꼴 Bold | 17pt |
+| 작은 카드 제목 (정리 분류, 폴더 홈의 날짜별·메모·즐겨찾기, 내보내기 칸) | 시스템 글꼴 Bold | 15pt |
 | 본문, 버튼, 설명 글 | 시스템 글꼴 (한글은 Apple SD Gothic Neo) | 13–15pt |
 | 메타 값 (날짜, 장 수, 용량, EXIF, 필름 정보) | Orbit | 11–13pt, 날짜별 보기의 기간은 15pt, 사진 정보의 찍은 날은 18pt |
 
-가장 작은 글자는 애플 HIG의 Caption 2와 같은 11pt, 본문과 버튼은 13pt다(소유자 결정, 2026-12-24). 크기는 `Theme.Fonts`와 `Theme.MetaSize`에만 적는다.
+가장 작은 글자는 애플 HIG의 Caption 2와 같은 11pt, 본문과 버튼은 13pt다(소유자 결정, 2026-12-24). 크기는 `Theme.Fonts`와 `Theme.MetaSize`에만 적는다. 자리가 모자라 글자를 줄일 때도 11pt 아래로는 줄이지 않는다(`shrinksToMinimum`).
 
 본문은 `Font.system`을 쓴다. 한글은 Apple SD Gothic Neo, 영문과 숫자는 SF Pro로 나온다. 아이폰에 이미 있어 번들하지 않는다.
 [느좋체](https://bydisset.com/fonts/neujot) Bold와 Orbit은 라이선스 파일(둘 다 SIL OFL 1.1)과 함께 번들로 넣는다.

@@ -235,14 +235,14 @@ private struct FolderHomeContent: View {
         NavigationLink(value: route) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .cardTitleFont()
+                    .font(Theme.Fonts.cardTitle)
                     .foregroundStyle(Theme.Colors.ink)
                 Text(meta)
                     .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.pencil)
             }
             .lineLimit(1)
-            .minimumScaleFactor(0.7)
+            .shrinksToMinimum(from: .small)
             .padding(.horizontal, 12)
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)

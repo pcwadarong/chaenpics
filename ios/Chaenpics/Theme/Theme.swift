@@ -56,6 +56,8 @@ enum Theme {
         static let caption = Font.footnote
         /// 시트 제목 20pt.
         static let sheetTitle = Font.title3.weight(.bold)
+        /// 작은 카드의 제목 15pt. 카드 설명(13pt)과 2pt는 벌어져야 제목으로 읽힌다.
+        static let cardTitle = Font.subheadline.weight(.bold)
         /// 사진 정보의 제목 17pt.
         static let infoTitle = Font.body.weight(.bold)
         /// 버튼 안의 별 16pt.
@@ -67,6 +69,9 @@ enum Theme {
         static func meta(_ size: MetaSize = .regular) -> Font {
             .custom(FontName.meta, size: size.rawValue, relativeTo: .caption)
         }
+
+        /// 가장 작은 글자. 애플 HIG의 Caption 2와 같다.
+        static let minimumSize: CGFloat = 11
 
         /// 사진 칸의 즐겨찾기 ★. 20pt 네모 안에 둔다.
         static let badgeSymbol: CGFloat = 12
@@ -104,9 +109,19 @@ extension View {
 }
 
 extension View {
-    /// 작은 카드의 제목 14pt. 이 크기의 시스템 스타일이 없어 글자 크기 설정을 직접 곱한다.
-    func cardTitleFont() -> some View {
-        modifier(CardTitleModifier())
+    /// 자리가 모자라면 글자를 줄이되 `minimumSize` 아래로는 줄이지 않는다.
+    /// `size`와 `style`은 이 글자의 기본 크기와 따라가는 시스템 스타일이다. 글자 크기 설정으로 커진 만큼은 줄일 수 있다.
+    func shrinksToMinimum(from size: CGFloat, relativeTo style: Font.TextStyle) -> some View {
+        modifier(ShrinkToMinimumModifier(size: size, style: style))
+    }
+
+    func shrinksToMinimum(from size: Theme.MetaSize) -> some View {
+        shrinksToMinimum(from: size.rawValue, relativeTo: .caption)
+    }
+
+    /// 시스템 스타일 글자(`Theme.Fonts`의 body, label, caption 등).
+    func shrinksToMinimum(from style: Font.TextStyle) -> some View {
+        shrinksToMinimum(from: style.defaultSize, relativeTo: style)
     }
 
     /// 메타 글꼴을 버튼이나 다른 글자 옆에서 세로 가운데에 맞춘다.
@@ -115,11 +130,36 @@ extension View {
     }
 }
 
-private struct CardTitleModifier: ViewModifier {
-    @ScaledMetric(relativeTo: .subheadline) private var size = 14
+private extension Font.TextStyle {
+    /// 기본 글자 크기 설정(Large)에서의 크기.
+    var defaultSize: CGFloat {
+        switch self {
+        case .largeTitle: 34
+        case .title: 28
+        case .title2: 22
+        case .title3: 20
+        case .headline, .body: 17
+        case .callout: 16
+        case .subheadline: 15
+        case .footnote: 13
+        case .caption: 12
+        case .caption2: 11
+        @unknown default: 17
+        }
+    }
+}
+
+private struct ShrinkToMinimumModifier: ViewModifier {
+    let size: CGFloat
+    @ScaledMetric private var scale: CGFloat
+
+    init(size: CGFloat, style: Font.TextStyle) {
+        self.size = size
+        _scale = ScaledMetric(wrappedValue: 1, relativeTo: style)
+    }
 
     func body(content: Content) -> some View {
-        content.font(.system(size: size, weight: .bold))
+        content.minimumScaleFactor(min(1, Theme.Fonts.minimumSize / (size * scale)))
     }
 }
 

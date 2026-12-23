@@ -190,7 +190,7 @@ struct PhotoInfoView: View {
                             .centeredMetaFont(.small)
                             // 글자를 가장 크게 하면 이름이 중간에서 꺾인다.
                             .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+                            .shrinksToMinimum(from: .small)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .background(Theme.Colors.accent)
