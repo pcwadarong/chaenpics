@@ -31,15 +31,19 @@ struct CleanupScreen: View {
                             .toolbar(.hidden, for: .navigationBar)
                     }
             }
-            SaveNotices(editor: editor)
-            if let message = model.failureMessage {
-                SaveNotice(message: message, buttonTitle: "다시 저장", action: model.retry, close: model.dismissFailures)
-                    .id(message)
+            // 탭 막대에 가리지 않게 알림이 떠 있을 때만 그 높이만큼 올린다.
+            VStack(spacing: 0) {
+                SaveNotices(editor: editor)
+                if let message = model.failureMessage {
+                    SaveNotice(message: message, buttonTitle: "다시 저장", action: model.retry, close: model.dismissFailures)
+                        .id(message)
+                }
+                BatchUndoNotice(editor: editor)
+                // 여기서 연 사진 화면에서도 비슷한 사진 묶음을 바꾼다.
+                SimilarNotices(editor: editor)
+                TagDeletionUndoNotice(editor: editor) { model.loader.value?.fileName(of: $0) }
             }
-            BatchUndoNotice(editor: editor)
-            // 여기서 연 사진 화면에서도 비슷한 사진 묶음을 바꾼다.
-            SimilarNotices(editor: editor)
-            TagDeletionUndoNotice(editor: editor) { model.loader.value?.fileName(of: $0) }
+            .clearsTabBar()
         }
         .environment(\.returnToDepth) { depth in
             path.removeLast(max(path.count - depth, 0))

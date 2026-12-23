@@ -32,6 +32,8 @@ struct RootView: View {
     @State private var server: ServerStatusModel?
     /// 위젯을 누르면 받는 사진 주소. 앱이 꺼져 있다가 열려도, 이미 열려 있어도 여기로 온다.
     @State private var photoLinks: PhotoLinkOpener
+    /// 탭 막대와 그 위 알림을 합친 높이. 홈 표시줄 영역은 빼고 잰다.
+    @State private var bottomBarHeight: CGFloat = 0
 
     init(repository: any PhotoRepository) {
         self.repository = repository
@@ -41,26 +43,35 @@ struct RootView: View {
     }
 
     var body: some View {
+        // 기본 탭 막대는 iOS 26에서 둥근 유리 모양이라 숨기고 AppTabBar를 쓴다.
+        // TabView 자체는 남겨야 탭을 오가도 각 탭의 스크롤과 화면 이동 상태가 유지된다.
         VStack(spacing: 0) {
-            // 기본 탭 막대는 iOS 26에서 둥근 유리 모양이라 숨기고 AppTabBar를 쓴다.
-            // TabView 자체는 남겨야 탭을 오가도 각 탭의 스크롤과 화면 이동 상태가 유지된다.
             TabView(selection: $selection) {
                 ForEach(AppTab.allCases, id: \.self) { tab in
                     screen(for: tab)
+                        // 화면은 탭 막대 뒤까지 그려져 비쳐 보이고, 스크롤 끝의 마지막 칸은 탭 막대 위에서 멈춘다.
+                        // 안전 영역(safeAreaPadding, safeAreaInset)으로 주면 탭 안의 NavigationStack 너머 스크롤에
+                        // 여백이 전달되지 않아 스크롤이 멈추고 마지막 칸이 잘린다. 화면 아래 알림은 `clearsTabBar`가 올린다.
+                        .contentMargins(.bottom, bottomBarHeight, for: .scrollContent)
                         .toolbar(.hidden, for: .tabBar)
                         .tag(tab)
                 }
             }
-            // 고르는 중에도 보이게 탭 막대 묶음 밖에 둔다.
-            if let notice = photoLinks.notice, !notice.showsOverSheets {
-                SaveNotice(message: notice.message, buttonTitle: "확인") { photoLinks.closeNotice() }
+            .overlay(alignment: .bottom) {
+                // 고르는 동안에는 이 자리에 고른 장 수와 할 일이 놓인다.
+                VStack(spacing: 0) {
+                    if !isSelectingPhotos {
+                        photoLinkNotice
+                        if let server { ServerNotices(model: server) }
+                        AppTabBar(selection: $selection)
+                    }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 }
             }
-            // 고르는 동안에는 이 자리에 고른 장 수와 할 일이 놓인다.
-            if !isSelectingPhotos {
-                if let server { ServerNotices(model: server) }
-                AppTabBar(selection: $selection)
-            }
+            // 위젯으로 연 사진의 알림은 고르는 중에도 보인다. 탭 막대 자리에 얹으면 화면의 선택 바를 가려 아래에 쌓는다.
+            if isSelectingPhotos { photoLinkNotice }
         }
+        .environment(\.tabBarHeight, bottomBarHeight)
         .onOpenURL { photoLinks.open($0) }
         // 폴더 탭이 그 사진을 열기 전에 다른 탭과 떠 있는 시트를 치운다.
         .onChange(of: photoLinks.opening) { _, opening in
@@ -86,6 +97,13 @@ struct RootView: View {
         .background(Theme.Colors.paper)
         // 키보드가 올라올 때 탭 막대가 그 위로 따라 올라오지 않게 한다.
         .ignoresSafeArea(.keyboard)
+    }
+
+    @ViewBuilder
+    private var photoLinkNotice: some View {
+        if let notice = photoLinks.notice, !notice.showsOverSheets {
+            SaveNotice(message: notice.message, buttonTitle: "확인") { photoLinks.closeNotice() }
+        }
     }
 
     @ViewBuilder
