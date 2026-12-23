@@ -3,7 +3,9 @@
  *
  * 기록의 모양은 `photo_changes`처럼 테이블 이름 아래에 행의 id마다 값을 담고, 없는 행은 null이다.
  * - `tags`: `{"tag-mom": {"kind": "person", "name": "엄마", "status": "fixed"}}`
- * - `faces`: `{"face-a-1": {"tag_id": "tag-mom"}}`. 사람만 바뀐다. 폰이 찾은 얼굴을 더하는 기록(`detect`)만 없던 행(null)에서 시작한다
+ * - `faces`: `{"face-a-1": {"tag_id": "tag-mom"}}`. 사람만 바뀐다. 폰이 찾은 얼굴을 더하는 기록(`detect`)만 없던 행(null)에서 시작한다.
+ *   `detect`의 `after_json`에는 빈 벡터를 채운 얼굴 id(`filled`), 다른 사진이 써서 건너뛴 id(`skipped`),
+ *   위치가 달라 채우지 않은 id(`mismatched`)도 배열로 남는다. 벡터 자체는 기록에 두지 않는다
  * - `dismissed_suggestions`: `{"hidden_person": {"tag-mom": {"dismissed_at": "..."}}}`. 키가 종류와 대상 둘이라 한 단계 더 들어간다
  *
  * 바꿀 때는 `after_json`대로, 되돌릴 때는 `before_json`대로 같은 SQL로 쓴다.
@@ -114,6 +116,14 @@ export const ADD_DETECTED_FACES = `INSERT INTO faces (id, photo_id, tag_id, bbox
   FROM person_changes c, json_each(c.after_json, '$.faces') t JOIN json_each(?2) f ON f.value ->> 'id' = t.key
   WHERE c.change_id = ?1 AND c.action = 'detect'
   ON CONFLICT (id) DO NOTHING`;
+
+/**
+ * 모델 없이 올라가 벡터가 빈(`[]`) 얼굴에 `detect` 기록의 `filled`대로 벡터만 채운다. `?1`이 change_id, `?2`가 요청의 얼굴이다.
+ * 이름, 숨김, 위치, 사진은 그대로다. 쓰는 순간에도 비어 있을 때만 채워, 이미 찬 벡터는 덮지 않는다.
+ */
+export const FILL_EMPTY_EMBEDDINGS = `UPDATE faces SET embedding = json(f.value -> 'embedding')
+  FROM person_changes c, json_each(c.after_json, '$.filled') t JOIN json_each(?2) f ON f.value ->> 'id' = t.value
+  WHERE c.change_id = ?1 AND c.action = 'detect' AND faces.id = t.value AND typeof(faces.embedding) = 'text' AND faces.embedding = '[]'`;
 
 /** 기록을 남기는 문장이 다른 변경의 id를 쓰지 않게 막는다. 사진의 변경과 같은 id면 기록이 섞인다. */
 export const UNUSED_ID = "NOT EXISTS (SELECT 1 FROM photo_changes WHERE change_id IN (?1, 'request:' || ?1))";
