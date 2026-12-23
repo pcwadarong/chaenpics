@@ -98,7 +98,7 @@ final class PhotoScreenUITests: AppUITestCase {
 
     /// 큰 사진이 늦게 읽힐 때 이어서 빠르게 넘겨도, 보이는 사진과 정보가 같고 누른 별은 그 사진에 저장되어야 한다
     func testRapidSwipesKeepPhotoAndInfoTogether() {
-        app.launchEnvironment = ["MOCK_DELAY": "0.3", "MOCK_LARGE_THUMBNAIL_DELAY": "0.3"]
+        app.launchEnvironment.merge(["MOCK_DELAY": "0.3", "MOCK_LARGE_THUMBNAIL_DELAY": "0.3"]) { _, new in new }
         app.launch()
         openInbox()
         open("사진, 2026.12.18")
@@ -142,7 +142,7 @@ final class PhotoScreenUITests: AppUITestCase {
     /// 첫 저장이 실패해도 고른 날짜로 다시 저장할 수 있고, 폰이 다른 시간대에 있어도 고른 날짜로 바뀐다
     func testGridKeepsPlaceAfterDateChange() {
         // 사진의 12월 18일 낮이 이 시간대로는 19일이라, 폰의 시간대로 고르면 하루 어긋난다.
-        app.launchEnvironment = ["MOCK_FAILED_EDITS": "1", "TZ": "Pacific/Kiritimati"]
+        app.launchEnvironment.merge(["MOCK_FAILED_EDITS": "1", "TZ": "Pacific/Kiritimati"]) { _, new in new }
         app.launch()
         openInbox()
         let neighbor = app.buttons["동영상, 2026.12.16 · 여의도, 12분 34초"]

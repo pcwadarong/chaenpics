@@ -15,7 +15,7 @@ protocol PhotoAnalyzer: Sendable {
     func analyze(_ image: CGImage, photoId: Photo.ID) async throws -> Data
 }
 
-/// 앱이 켜질 때 돌리는 계산. 아직 없다. 비슷한 사진(#17 B2), 선명도(B3), 얼굴(B6)이 여기에 더해진다.
+/// 앱이 켜질 때 돌리는 계산. 비슷한 사진(#17 B2)과 선명도(B3)가 여기에 더해진다.
 enum PhotoAnalyzers {
-    static let all: [any PhotoAnalyzer] = []
+    static let all: [any PhotoAnalyzer] = [FaceDetectAnalyzer()]
 }
