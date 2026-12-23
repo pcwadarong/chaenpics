@@ -154,8 +154,9 @@ private extension Photo {
 
     /// 잰 선명도가 기준(`SharpnessAnalyzer.blurryBelow`)보다 낮은 사진. 아직 재지 않았으면 아니다.
     /// 동영상과 화면 녹화는 첫 장면 하나로 잰 점수라 영상이 흐린지 알 수 없어 뺀다.
+    /// 스크린샷은 무늬가 적은 화면이면 점수가 낮게 나오고, 스크린샷 분류가 따로 있어 뺀다.
     var isBlurry: Bool {
-        guard kind != .video, kind != .screenRecording, let blurScore else { return false }
+        guard ![.video, .screenRecording, .screenshot].contains(kind), let blurScore else { return false }
         return blurScore < SharpnessAnalyzer.blurryBelow
     }
 

@@ -288,7 +288,7 @@ node seed/run.ts --persist-to <폴더>
 - 바뀌었을 때만 `revision`이 달라진다. 인물 탭의 숨기기와 같은 기록(`person_changes`)을 남기고, `POST /changes/:id/undo`로는 되돌리지 않는다. 앱은 반대 요청을 보낸다.
 - 없는 사진이면 404 `photo_not_found`, 없는 묶음이면 404 `similar_group_not_found`(`group_ids`)이고 아무것도 쓰지 않는다. 되돌릴 때도 같다.
 - `large_video`, `screenshot`, `blog_waiting`, `blurry`는 앱만 쓰는 값이다. 서버는 그 사진이 정말 큰 동영상이나 스크린샷, 블로그 대기 사진, 흐린 사진인지 확인하지 않고 사진이 있는지만 본다.
-- `blurry`(흐린 사진)는 앱보다 먼저 더했다. 지금 앱은 모르는 `kind`가 섞이면 이 목록을 읽지 못하므로, 앱에 이 분류가 생긴 뒤에 쓴다(#17).
+- `blurry`(흐린 사진)는 앱보다 먼저 더했고, 지금은 앱도 쓴다(#17). 앱은 모르는 `kind`의 줄을 건너뛰고 나머지를 읽어서, 서버가 분류를 먼저 더해도 목록 읽기가 깨지지 않는다.
 - `hidden_person`, `hidden_face`는 400 `invalid_body`다. 인물 탭의 것은 `/people/hidden`으로만 바꾼다.
 - 휴지통 비우기가 사진을 지우면 그 사진의 줄과, 사진이 하나도 남지 않아 없어진 묶음의 줄도 함께 없앤다. 그래도 목록은 가리키는 것이 없는 줄을 주지 않는다.
 

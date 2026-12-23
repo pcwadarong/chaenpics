@@ -128,7 +128,7 @@ struct CleanupContentsTests {
         #expect(ids.contains("photo-55") && !ids.contains("photo-56"))
     }
 
-    @Test("선명도가 기준보다 낮을 때만 흐린 사진이고, 기준과 같거나 아직 재지 않았거나 영상이면 나오지 않아야 한다")
+    @Test("선명도가 기준보다 낮을 때만 흐린 사진이고, 기준과 같거나 아직 재지 않았거나 영상, 스크린샷이면 나오지 않아야 한다")
     func blurryIsBelowThreshold() throws {
         var library = library
         let limit = SharpnessAnalyzer.blurryBelow
@@ -141,23 +141,25 @@ struct CleanupContentsTests {
         // 동영상과 화면 녹화는 첫 장면의 점수라 넣지 않는다.
         try library.replace("photo-38", ["blurScore": 1.0])
         try library.replace("photo-17", ["blurScore": 1.0])
+        // 스크린샷은 무늬가 적은 화면이면 점수가 낮다. 스크린샷 분류에만 나온다.
+        try library.replace("photo-05", ["blurScore": 1.0])
         let ids = Set(library.contents().ids(.blurry))
         #expect(ids.isSuperset(of: ["photo-02", "photo-03", "photo-40"]))
-        #expect(ids.isDisjoint(with: ["photo-01", "photo-09", "photo-38", "photo-17"]))
+        #expect(ids.isDisjoint(with: ["photo-01", "photo-09", "photo-38", "photo-17", "photo-05"]))
     }
 
-    @Test("흐린 사진이 묶음이나 스크린샷에도 있을 때, 목록마다 나오지만 전체 용량에는 한 번만 더해야 한다")
+    @Test("흐린 사진이 묶음이나 블로그 대기에도 있을 때, 목록마다 나오지만 전체 용량에는 한 번만 더해야 한다")
     func blurryOverlapCountsOnce() throws {
         var library = library
         // 묶음에서 지울 사진이면서 흐린 사진(목데이터 그대로).
         try library.replace("photo-49", ["blurScore": 100.0])
         let before = library.contents().totalBytes
         try library.replace("photo-49", ["blurScore": 10.0])
-        try library.replace("photo-05", ["blurScore": 10.0])
+        try library.replace("photo-24", ["blurScore": 10.0])
         let contents = library.contents()
-        #expect(contents.ids(.blurry).contains("photo-49") && contents.ids(.blurry).contains("photo-05"))
+        #expect(contents.ids(.blurry).contains("photo-49") && contents.ids(.blurry).contains("photo-24"))
         #expect(contents.group?.removablePhotos.contains { $0.id == "photo-49" } == true)
-        #expect(contents.ids(.screenshot).contains("photo-05"))
+        #expect(contents.ids(.blogWaiting).contains("photo-24"))
         #expect(contents.totalBytes == before, "두 장 모두 이미 다른 목록에서 더했다")
 
         // 묶음에서 남길 사진은 묶음에서는 지우지 않지만, 흐리면 흐린 사진에서는 지울 수 있어 그만큼 늘어난다.
