@@ -30,32 +30,45 @@ private struct DrawnImages: AnalysisImageSource {
 
 /// 부른 사진을 차례로 적고 사진 id를 값으로 돌려준다.
 /// `gate`를 주면 부를 때마다 열릴 때까지 기다린다. `spin`을 주면 그동안 스레드를 놓지 않고 계산하는 척한다.
+/// `ignoresCancel`이면 취소돼도 문이 열릴 때까지 나오지 않는다. 중간에 멈추지 못하는 Vision 호출처럼.
 private final class FakeAnalyzer: PhotoAnalyzer, @unchecked Sendable {
     let step: String
     let version: String
     let gate: Gate?
     let spin: Duration
+    let ignoresCancel: Bool
     private let lock = NSLock()
     private var calls: [Photo.ID] = []
     private var ranOnMain = false
+    private var running = 0
+    private var mostRunning = 0
 
-    init(step: String = "fake", version: String = "1", gate: Gate? = nil, spin: Duration = .zero) {
+    init(step: String = "fake", version: String = "1", gate: Gate? = nil, spin: Duration = .zero, ignoresCancel: Bool = false) {
         self.step = step
         self.version = version
         self.gate = gate
         self.spin = spin
+        self.ignoresCancel = ignoresCancel
     }
 
     var called: [Photo.ID] { lock.withLock { calls } }
     var didRunOnMain: Bool { lock.withLock { ranOnMain } }
+    /// 한꺼번에 계산하던 가장 많은 수.
+    var mostAtOnce: Int { lock.withLock { mostRunning } }
 
     func analyze(_ image: CGImage, photoId: Photo.ID) async throws -> Data {
         let onMain = Self.isMainThread()
         lock.withLock {
             calls.append(photoId)
             ranOnMain = ranOnMain || onMain
+            running += 1
+            mostRunning = max(mostRunning, running)
         }
-        if let gate { _ = await gate.enter() }
+        defer { lock.withLock { running -= 1 } }
+        if let gate {
+            // 새 Task는 부른 쪽의 취소를 물려받지 않는다.
+            if ignoresCancel { _ = await Task { await gate.enter() }.value } else { _ = await gate.enter() }
+        }
         if spin > .zero {
             let clock = ContinuousClock()
             let end = clock.now + spin
@@ -204,21 +217,27 @@ struct AnalysisRunnerTests {
     @Test func pauseThenResumeFinishesTheRest() async throws {
         let ledger = emptyLedger()
         let gate = Gate()
-        let analyzer = FakeAnalyzer(gate: gate)
+        // 멈춰도 하던 계산은 끝까지 간다. 이때 다시 열어도 새 작업이 그 계산과 겹치면 안 된다.
+        let analyzer = FakeAnalyzer(gate: gate, ignoresCancel: true)
         let queue = AnalysisQueue(ledger: ledger, images: DrawnImages(), analyzers: [analyzer])
         let runner = AnalysisRunner(queue: queue) { ["p1", "p2", "p3"] }
         runner.resume()
         await gate.open(1)
         await gate.waitForCalls(2)
         runner.pause()
-        // 멈춘 직후 다시 열어도 앞의 작업이 끝난 뒤에 시작해서 같은 사진을 두 번 적지 않는다.
         runner.resume()
+        // 앞의 작업이 p2에 묶여 있는 동안 새 작업은 시작하지 않고 기다린다.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(analyzer.called == ["p1", "p2"])
+        await gate.open(2)
         await gate.open(3)
         await gate.open(4)
         let report = try #require(await runner.finished())
 
+        // 멈춘 뒤 끝난 p2는 적지 않았으니 새 작업이 다시 한다.
         #expect(report.analyzed == ["p2", "p3"])
         #expect(analyzer.called == ["p1", "p2", "p2", "p3"])
+        #expect(analyzer.mostAtOnce == 1)
         #expect(await ledger.done(step: "fake", version: "1") == ["p1", "p2", "p3"])
     }
 
