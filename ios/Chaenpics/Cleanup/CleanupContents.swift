@@ -27,6 +27,8 @@ struct CleanupItem: Identifiable, Hashable, Sendable {
         }
     }
     var bytes: Int { removablePhotos.reduce(0) { $0 + $1.bytes } }
+    /// "이동"으로 옮기는 사진. 남길 사진까지 묶음 전체에 짝도 함께다. 짝만 남으면 그리드의 한 칸이 폴더마다 갈라진다.
+    var movablePhotos: [Photo] { photos + pairedPhotos }
 
     var trashTarget: BatchTarget {
         BatchTarget(action: .trash, photos: removablePhotos, keptPhotoId: keptPhoto?.id)

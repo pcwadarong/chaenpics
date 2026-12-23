@@ -583,6 +583,29 @@ struct CleanupModelTests {
         #expect(try screen.contents.items(.blogWaiting).first == item)
     }
 
+    @Test("비슷한 사진 묶음을 옮길 때, 남길 사진과 지울 사진의 RAW 짝도 같은 폴더로 가고 사진 장 수로 확인받아야 한다")
+    func movesGroupWithPairs() async throws {
+        var library = library
+        try library.pairRaw(with: "photo-46")
+        try library.pairRaw(with: "photo-47")
+        let repository = MockPhotoRepository(library: library)
+        let screen = await open(repository)
+        let item = try #require(try screen.contents.group)
+        let moved = stackIds.union(["photo-46-raw", "photo-47-raw"])
+        #expect(Set(item.movablePhotos.map(\.id)) == moved && item.movablePhotos.count == moved.count)
+        let form = MoveForm(photos: item.movablePhotos, model: screen.model, editor: screen.editor)
+        form.pick(try #require(library.folders.first { $0.id == "folder-keep" }))
+        #expect(form.batch?.target.confirmTitle == "7장 옮기기")
+        #expect(await form.move())
+        for id in moved { #expect(try await repository.photo(id: id).folderId == "folder-keep", "\(id)") }
+
+        try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
+        for id in moved {
+            let original = try #require(library.photos.first { $0.id == id }).folderId
+            #expect(try await repository.photo(id: id).folderId == original, "\(id)")
+        }
+    }
+
     @Test("시트에서 새 폴더를 만들었을 때, 다시 읽기 전에도 옮길 곳에 바로 나와야 한다")
     func createsFolderWhileMoving() async throws {
         let screen = await open(MockPhotoRepository(library: library))
