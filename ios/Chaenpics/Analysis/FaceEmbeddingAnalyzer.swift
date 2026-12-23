@@ -44,7 +44,12 @@ struct FaceEmbeddingAnalyzer: PhotoAnalyzer {
         guard let found = await ledger.result(for: photoId, step: FaceDetectAnalyzer.step, version: FaceDetectAnalyzer.version),
               let boxes = try? APIClient.decoder.decode([FaceBox].self, from: found)
         else { throw FaceEmbeddingError.facesNotFound }
-        guard !boxes.isEmpty else { return try Self.encode([]) }
+        return try Self.encode(Self.vectors(of: boxes, in: image, model: model))
+    }
+
+    /// 얼굴 위치마다 벡터. 순서는 `boxes`와 같다. 기준값 실험실도 같은 계산을 써야 실험한 거리가 앱의 거리와 같다.
+    static func vectors(of boxes: [FaceBox], in image: CGImage, model: any FaceEmbeddingModel) throws -> [FaceVector] {
+        guard !boxes.isEmpty else { return [] }
         guard let pixels = RGBAPixels(image) else { throw FaceEmbeddingError.unreadableImage }
         let landmarks = Self.landmarks(of: boxes, in: image)
         var faces: [FaceVector] = []
@@ -59,7 +64,7 @@ struct FaceEmbeddingAnalyzer: PhotoAnalyzer {
             let vector = try model.embedding(of: FaceAlignment.tensor(from: pixels, transform: transform))
             faces.append(FaceVector(bbox: box, embedding: Self.stored(vector)))
         }
-        return try Self.encode(faces)
+        return faces
     }
 
     /// 길이를 1로 맞추고 자릿수를 줄인다. 길이가 0이거나 숫자가 아닌 값이 있으면 `[]`라 묶지 않는다.
