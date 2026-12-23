@@ -14,6 +14,20 @@ extension HTTPPhotoRepository {
         }
         return try APIClient.decode(status: status, data: data)
     }
+
+    /// `saveSimilarGroups`처럼 분석이 보내는 것이라 `ChangeSender`의 줄에 서지 않고, 다시 보내는 건 `BlurScoreUploader`가 장부를 보고 한다.
+    /// 서버가 `revision`을 바꾸지 않아 `confirmCurrent`와 `whileWriting`을 거치지 않는다. 받아 둔 목록의 점수는 다음에 목록을 받을 때 맞춰진다.
+    func saveBlurScores(_ scores: [BlurScore]) async throws -> [BlurScore] {
+        guard !scores.isEmpty else { throw PhotoRepositoryError.invalidRequest }
+        let body = try APIClient.encoder.encode(BlurBody(photos: scores))
+        let (status, data) = try await client.exchange(.post, "/photos/blur", body: body, timeout: ChangeSender.writeTimeout)
+        let reply: BlurBody = try APIClient.decode(status: status, data: data)
+        return reply.photos
+    }
+}
+
+private struct BlurBody: Codable {
+    let photos: [BlurScore]
 }
 
 private struct SimilarBody: Encodable {

@@ -134,12 +134,12 @@ struct CleanupContents: Sendable, PhotoEditable {
 }
 
 private extension SimilarMember {
-    /// 추천해 둔 사진이 휴지통으로 갔으면 남은 사진 중 해상도가 큰 것, 촬영 정보가 있는 것, 대표와 비슷한 것 순으로 남긴다.
+    /// 추천해 둔 사진이 휴지통으로 갔으면 남은 사진 중 `KeepRank`(해상도, 촬영 정보, 흔들림) 순, 같으면 대표와 비슷한 것, id 순으로 남긴다.
     func isBetter(than other: SimilarMember, in photosById: [Photo.ID: Photo]) -> Bool {
-        func rank(_ member: SimilarMember) -> (Int, Int, Int, Double, String) {
+        func rank(_ member: SimilarMember) -> (Int, KeepRank, Double, String) {
             let photo = photosById[member.photoId]
             return (
-                member.keep ? 0 : 1, -(photo.map { $0.width * $0.height } ?? 0), photo?.exifJson == nil ? 1 : 0,
+                member.keep ? 0 : 1, photo.map(KeepRank.init) ?? KeepRank(area: 0, hasExif: false, sharpness: nil),
                 member.distance, member.photoId
             )
         }

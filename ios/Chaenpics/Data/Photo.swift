@@ -63,6 +63,15 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     /// EXIF 원문. 고치거나 걸러내지 않고 문자열 그대로 둔다.
     let exifJson: String?
     var deletedAt: Date?
+    /// 폰이 잰 선명도(`SharpnessAnalyzer`). 클수록 선명하다. 아직 재지 않았으면 nil이다.
+    /// 사진 정보가 아니라 사진에서 계산한 값이라 되돌리지 않는다. 서버의 `revision`을 바꾸지 않아서 다음에 목록을 받을 때 맞춰진다.
+    var blurScore: Double? = nil
+}
+
+/// 사진 한 장의 선명도(`POST /photos/blur`의 한 줄).
+struct BlurScore: Hashable, Sendable, Codable {
+    let id: Photo.ID
+    let blurScore: Double
 }
 
 struct Coordinate: Hashable, Sendable, Codable {
