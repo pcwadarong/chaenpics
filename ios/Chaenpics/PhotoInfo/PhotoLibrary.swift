@@ -14,7 +14,7 @@ struct PhotoInfo: Sendable {
 }
 
 /// 사진 정보 화면이 읽는 값. 넘길 때마다 읽지 않게 모든 사진의 정보를 한 번에 들고 있는다.
-struct PhotoLibrary: Sendable, PhotoEditable {
+struct PhotoLibrary: Sendable, PhotoEditable, SimilarEditable {
     private var photosById: [Photo.ID: Photo]
     private let foldersById: [Folder.ID: Folder]
     private var tagsById: [Tag.ID: Tag]
@@ -27,9 +27,12 @@ struct PhotoLibrary: Sendable, PhotoEditable {
     private var bundleIdByPhoto: [Photo.ID: String]
     /// 묶음 번호마다 든 사진. 넘겨 볼 장을 그릴 때마다 묶음 수만큼 찾아서, 전체 사진을 훑지 않게 둔다.
     private var photoIdsByBundle: [String: Set<Photo.ID>]
+    private var similarGroups: [SimilarGroup]
+    private var similarMembers: [SimilarMember]
 
     init(
-        photos: [Photo], folders: [Folder], tags: [Tag], photoTags: [PhotoTag], memos: [Memo], links: [PhotoLink]
+        photos: [Photo], folders: [Folder], tags: [Tag], photoTags: [PhotoTag], memos: [Memo], links: [PhotoLink],
+        similarGroups: [SimilarGroup] = [], similarMembers: [SimilarMember] = []
     ) {
         photosById = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
         foldersById = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
@@ -41,6 +44,21 @@ struct PhotoLibrary: Sendable, PhotoEditable {
         rollsByPhoto = Self.rollsByPhoto(photos)
         bundleIdByPhoto = photos.reduce(into: [:]) { $0[$1.id] = $1.bundleId }
         photoIdsByBundle = bundleIdByPhoto.reduce(into: [:]) { $0[$1.value, default: []].insert($1.key) }
+        self.similarGroups = similarGroups
+        self.similarMembers = similarMembers
+    }
+
+    /// 이 사진이 든, 그리드에서 한 칸으로 겹쳐 보이는 비슷한 사진 묶음과 휴지통 밖의 장 수.
+    /// 푼 묶음이나 한 장만 남은 묶음은 그리드에서 보통 사진이라 nil이다(`FolderDetail.grid`).
+    func stack(of photoId: Photo.ID) -> (group: SimilarGroup, count: Int)? {
+        guard let groupId = similarMembers.first(where: { $0.photoId == photoId })?.groupId,
+              let group = similarGroups.first(where: { $0.id == groupId && $0.stacked }) else { return nil }
+        let count = similarMembers.count { $0.groupId == groupId && photosById[$0.photoId] != nil }
+        return count > 1 ? (group, count) : nil
+    }
+
+    mutating func apply(_ saves: [SimilarSave]) {
+        (similarGroups, similarMembers) = saves.applied(to: similarGroups, similarMembers)
     }
 
     /// 같은 묶음에서 지금 휴지통 밖에 있는 사진. 표지(RAW가 아닌 사진)가 먼저다. 묶음이 아니면 그 사진 한 장이다.
@@ -136,8 +154,11 @@ extension PhotoLibrary {
             async let photoTags = repository.photoTags()
             async let memos = repository.memos()
             async let links = repository.links()
+            async let groups = repository.similarGroups()
+            async let members = repository.similarMembers()
             return try await PhotoLibrary(
-                photos: photos, folders: folders, tags: tags, photoTags: photoTags, memos: memos, links: links
+                photos: photos, folders: folders, tags: tags, photoTags: photoTags, memos: memos, links: links,
+                similarGroups: groups, similarMembers: members
             )
         }
     }

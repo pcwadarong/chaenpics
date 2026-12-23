@@ -44,6 +44,7 @@ struct FolderScreen: View {
                     BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: editor)
                 }
             },
+            groupsSimilar: true,
             reload: model.loader.load
         ) {
             screen(current, grid: grid, filter: filter)

@@ -105,6 +105,7 @@ struct PhotoScreen: View {
                         LoadableContent(loader: loader, failureMessage: "사진 정보를 불러오지 못했어요") { library in
                             let photoId = shownId
                             if members.count > 1 { memberPicker }
+                            if let stack = library.stack(of: similarPhotoId) { similarRow(stack.group, count: stack.count) }
                             if let info = bundleInfo(library, shown: photoId) {
                                 PhotoInfoView(
                                     info: info,
@@ -230,6 +231,31 @@ struct PhotoScreen: View {
     private func leaveIfEmptied(by target: BatchTarget) {
         let trashed = Set(target.photos.map(\.id))
         if members.allSatisfy({ trashed.contains($0.id) }) { dismiss() }
+    }
+
+    /// 비슷한 사진 묶음에서 찾는 사진. RAW와 함께 찍은 사진은 표지만 묶음에 든다(`SimilarLibrary.candidates`).
+    private var similarPhotoId: Photo.ID { members.first?.id ?? shownId }
+
+    /// 겹친 묶음의 사진이면 대표로 삼거나 묶음에서 뺀다. 장 수를 묻지 않고 바로 하고, 되돌리기는 탭 아래 알림이 맡는다.
+    /// 시안이 없어 위 버튼과 같은 모양으로 둔다(docs/DESIGN.md "비슷한 사진 묶음 관리").
+    private func similarRow(_ group: SimilarGroup, count: Int) -> some View {
+        let photoId = similarPhotoId
+        let isCover = group.coverPhotoId == photoId
+        return AdaptiveStack(spacing: 8) {
+            Text(isCover ? "묶음 \(count.photoCountText) · 대표 사진" : "묶음 \(count.photoCountText)")
+                .font(Theme.Fonts.label)
+                .foregroundStyle(Theme.Colors.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !isCover {
+                Button("대표로 삼기") { Task { await editor.editSimilar(.cover(group.id, photoId)) } }
+                    .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.label)))
+            }
+            Button("묶음에서 빼기") { Task { await editor.editSimilar(.remove(group.id, photoId)) } }
+                .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.label)))
+        }
+        .disabled(editor.isSavingSimilar)
+        .padding(.horizontal, Theme.Spacing.screenMargin)
+        .padding(.top, 12)
     }
 
     /// 묶음에서 볼 사진을 고른다. "JPEG · RAW"

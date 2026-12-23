@@ -86,3 +86,21 @@ struct SelectedCells {
         return photos.isEmpty ? countText : "\(countText) · \(photos.reduce(0) { $0 + $1.bytes }.byteText)"
     }
 }
+
+extension SelectedCells {
+    /// 선택 막대의 묶음 버튼이 할 일. 접은 묶음 하나만 골랐으면 그 묶음을 풀고, 아니면 고른 사진을 새 묶음으로 묶는다.
+    /// 묶을 사진이 두 장이 안 되면 nil이라 버튼이 꺼진다. 대표는 처음 고른 칸에 보이던 사진이다.
+    /// RAW와 함께 찍은 칸은 표지 한 장만 넣는다. 자동 묶기(`SimilarLibrary.candidates`)와 같다.
+    /// 다른 묶음에 있던 사진도 그대로 보낸다. 서버가 원래 묶음에서 빼고, 한 장만 남은 묶음은 없앤다.
+    var similarEdit: SimilarEdit? {
+        if cells.count == 1, case .collapsed(let id, _) = cells[0].stack { return .unstack(id) }
+        var seen: Set<Photo.ID> = []
+        let photoIds = cells
+            .flatMap { cell in
+                if case .collapsed(_, let photos) = cell.stack { photos.map(\.id) } else { [cell.photo.id] }
+            }
+            .filter { seen.insert($0).inserted }
+        guard photoIds.count > 1, let cover = cells.first?.photo.id else { return nil }
+        return .group(photoIds, cover: cover)
+    }
+}

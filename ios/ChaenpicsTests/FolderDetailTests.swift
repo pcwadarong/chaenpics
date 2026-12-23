@@ -286,6 +286,17 @@ struct FolderDetailTests {
         let photoTags = library.photoTags + ["photo-45", "photo-47"].map { PhotoTag(photoId: $0, tagId: "tag-mom") }
         let withoutCover = try detail("folder-jeju-day2", photos: photos, photoTags: photoTags)
         #expect(stacks(withoutCover, .init(tagIds: ["tag-mom"])) == ["2026-10-04 photo-47"])
+
+        // 대표를 다음 날 사진으로 바꾸면 접은 묶음도 그 날짜의 머리글 아래로 옮겨 간다.
+        var changed = dayTwo
+        let group = try #require(library.similarGroups.first { $0.id == "group-1" })
+        changed.apply([.change(SimilarChange(
+            id: "change-1", edit: .cover("group-1", "photo-48"),
+            groups: [SimilarGroup(id: group.id, stacked: true, coverPhotoId: "photo-48", origin: .manual)],
+            members: library.similarMembers.filter { $0.groupId == "group-1" }, removedGroupIds: []
+        ))])
+        #expect(stacks(changed, .init()) == ["2026-10-04 photo-48"])
+        #expect(changed.grid(filter: .init(), expandedStackIds: []).sections.map(\.id) == ["2026-10-04", "2026-10-03"])
     }
 
     @Test("묶음을 풀었거나 사진 한 장이 묶음 두 개에 들어 있을 때도, 사진은 빠지거나 겹치지 않아야 한다")

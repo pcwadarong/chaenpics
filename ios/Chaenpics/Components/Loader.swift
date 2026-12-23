@@ -19,13 +19,17 @@ final class Loader<Value: Sendable> {
     private var latestRun = 0
     private let editor: PhotoEditor?
     private let applyEdits: (inout Value, [SavedEdit]) -> Void
+    private let applySimilar: (inout Value, [SimilarSave]) -> Void
     /// 보이는 값에 반영한 수정의 개수.
     private(set) var appliedEditCount = 0
+    /// 보이는 값에 반영한 묶음 바꾸기의 개수(`PhotoEditor.similarSaves`).
+    private var appliedSimilarCount = 0
 
     init(_ fetch: @escaping @Sendable () async throws -> Value) {
         self.fetch = fetch
         editor = nil
         applyEdits = { _, _ in }
+        applySimilar = { _, _ in }
     }
 
     /// 다른 화면에서 저장한 수정까지 반영한다. 다시 읽기가 늦거나 실패해도 바꾼 사진이 예전 값으로 보이지 않는다.
@@ -33,9 +37,19 @@ final class Loader<Value: Sendable> {
         self.fetch = fetch
         self.editor = editor
         applyEdits = { $0.apply($1) }
+        applySimilar = { _, _ in }
+    }
+
+    /// 비슷한 사진 묶음을 보여주는 값은 다른 화면에서 바꾼 묶음까지 반영한다.
+    init(editor: PhotoEditor, _ fetch: @escaping @Sendable () async throws -> Value) where Value: PhotoEditable & SimilarEditable {
+        self.fetch = fetch
+        self.editor = editor
+        applyEdits = { $0.apply($1) }
+        applySimilar = { $0.apply($1) }
     }
 
     var savedEditCount: Int { editor?.savedEdits.count ?? 0 }
+    var savedSimilarCount: Int { editor?.similarSaves.count ?? 0 }
 
     var value: Value? {
         guard case .loaded(let value) = state else { return nil }
@@ -47,6 +61,7 @@ final class Loader<Value: Sendable> {
         latestRun += 1
         let run = latestRun
         let editCountAtStart = savedEditCount
+        let similarCountAtStart = savedSimilarCount
         isLoading = true
         defer {
             if run == latestRun { isLoading = false }
@@ -60,6 +75,7 @@ final class Loader<Value: Sendable> {
             isReloadFailed = false
             // 읽는 동안 저장한 수정은 이 값에 없을 수 있다. 이미 들어 있어도 같은 값을 다시 쓸 뿐이다.
             appliedEditCount = editCountAtStart
+            appliedSimilarCount = similarCountAtStart
             applySavedEdits()
         } catch {
             // 화면을 떠나며 취소된 읽기는 실패가 아니다. 에러 종류로 가르면, 화면에 있는데 요청만 끊겼을 때
@@ -76,9 +92,14 @@ final class Loader<Value: Sendable> {
     }
 
     func applySavedEdits() {
-        guard var value, let editor, appliedEditCount < editor.savedEdits.count else { return }
-        applyEdits(&value, Array(editor.savedEdits[appliedEditCount...]))
+        guard var value, let editor else { return }
+        let hasEdits = appliedEditCount < editor.savedEdits.count
+        let hasSimilar = appliedSimilarCount < editor.similarSaves.count
+        guard hasEdits || hasSimilar else { return }
+        if hasEdits { applyEdits(&value, Array(editor.savedEdits[appliedEditCount...])) }
+        if hasSimilar { applySimilar(&value, Array(editor.similarSaves[appliedSimilarCount...])) }
         appliedEditCount = editor.savedEdits.count
+        appliedSimilarCount = editor.similarSaves.count
         state = .loaded(value)
     }
 

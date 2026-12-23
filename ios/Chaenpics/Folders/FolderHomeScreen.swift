@@ -48,6 +48,7 @@ struct FolderHomeScreen: View {
             }
             SaveNotices(editor: editor)
             BatchUndoNotice(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
+            SimilarNotices(editor: editor, isSelecting: isSelectingPhotos.wrappedValue)
         }
         .environment(\.returnToDepth) { depth in
             path.removeLast(max(path.count - depth, 0))
