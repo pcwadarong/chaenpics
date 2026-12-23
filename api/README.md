@@ -2,6 +2,8 @@
 
 Cloudflare Worker + D1 + R2. 지금은 로컬에서만 돈다. 로그인이 없어서 `localhost`가 아닌 주소로 온 요청은 모두 거절한다.
 
+staging을 Cloudflare에 만드는 순서와 설정은 [docs/STAGING.md](../docs/STAGING.md)에 있다. 원격 없이 staging 설정만 검사하려면 `npm run staging:check`를 돌린다.
+
 이 주소 검사를 배포 환경의 인증으로 쓰면 안 된다. `wrangler dev`에서는 `MF-Original-URL` 헤더로 Worker가 보는 주소를 바꿀 수 있어서, 포트에 닿는 사람은 검사를 통과한다. 배포하기 전에 로그인(#18)이 있어야 한다.
 
 ```bash
