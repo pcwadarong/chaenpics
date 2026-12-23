@@ -43,4 +43,4 @@ ios/tools/make-face-model.sh
 
 얼굴 위치를 다시 찾지 않고 장부의 위치로 자르는 건, 서버의 얼굴 id가 사진 안의 순번이라 다시 찾아 개수가 바뀌면 벡터가 옆 얼굴의 id에 붙기 때문이에요.
 
-묶는 기준값은 `FaceClusterer.maxDistance`(지금 코사인 거리 0.5)예요. 근거와 남은 일은 `docs/PLAN.md` "얼굴"에 있어요.
+묶는 기준값은 `FaceClusterer.maxDistance`(지금 코사인 거리 0.55)예요. 근거와 남은 일은 `docs/PLAN.md` "얼굴"에 있어요.
