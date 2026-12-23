@@ -165,16 +165,16 @@ final class FolderUITests: AppUITestCase {
         capture("empty-folder")
     }
 
-    /// 폴더 안에서 거르고, 묶음을 펼치고, 사진을 보고 왔을 때, 위쪽이 밀리지 않고 고른 상태 그대로여야 하며 경로로 돌아올 수 있어야 한다.
+    /// 폴더 안에서 거르고, 묶음을 펼치고, 사진을 보고 왔을 때, 위쪽이 밀리지 않고 고른 상태 그대로여야 하며 뒤로 버튼으로 돌아올 수 있어야 한다.
     /// 검색에서 사진을 보고 왔을 때도 쓰던 검색어와 결과가 그대로여야 한다
     func testFilterStackAndPath() {
         app.launch()
         open("여행, 폴더 3 · 27장")
         assertText("사진 27장은 모두 하위 폴더에 있어요")
-        let home = app.buttons["폴더로 돌아가기"]
-        let top = home.frame.minY
         open("2026.10 제주, 27장")
         assertText("이 폴더에 바로 든 사진 · 4장")
+        let home = app.buttons["여행 폴더로 돌아가기"]
+        let top = home.frame.minY
 
         for label in ["콩이", "엄마"] {
             open(label)
@@ -214,9 +214,12 @@ final class FolderUITests: AppUITestCase {
         open("묶음 접기")
         XCTAssertTrue(stack.appears(within: 5))
 
-        open("여행 폴더로 돌아가기")
+        // 깊이 들어간 폴더에서는 뒤로 버튼을 길게 눌러 더 앞의 폴더로 바로 간다.
+        app.buttons["2026.10 제주 폴더로 돌아가기"].press(forDuration: 1)
+        open("여행")
         assertText("사진 27장은 모두 하위 폴더에 있어요")
         open("2026.10 제주, 27장")
+        open("여행 폴더로 돌아가기")
         open("폴더로 돌아가기")
         XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
 
@@ -372,7 +375,7 @@ final class FolderUITests: AppUITestCase {
         stack.tap()
         open("고른 사진 삭제")
         open("5장 휴지통으로 보내기")
-        open("폴더로 돌아가기")
+        for back in ["2026.10 제주 폴더로 돌아가기", "여행 폴더로 돌아가기", "폴더로 돌아가기"] { open(back) }
         XCTAssertTrue(app.buttons["여행, 폴더 3 · 22장"].appears(within: 5))
         let trash = app.buttons["휴지통, 버린 사진을 30일 동안 보관해요"]
         scrollTo(trash)

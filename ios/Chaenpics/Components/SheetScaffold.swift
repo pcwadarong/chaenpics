@@ -10,8 +10,6 @@ struct SheetScaffold<Content: View>: View {
     var askBeforeClosing: (() -> Void)?
     @ViewBuilder let content: Content
 
-    @Environment(\.dismiss) private var dismiss
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -31,13 +29,8 @@ struct SheetScaffold<Content: View>: View {
                     }
                     .lineLimit(1)
                     Spacer()
-                    Button {
-                        if let askBeforeClosing { askBeforeClosing() } else { dismiss() }
-                    } label: {
-                        Text("×").accessibilityLabel("닫기")
-                    }
-                    .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.sheetTitle)))
-                    .disabled(isCloseDisabled)
+                    CloseButton(action: askBeforeClosing)
+                        .disabled(isCloseDisabled)
                 }
                 content
             }

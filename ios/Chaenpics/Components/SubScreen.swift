@@ -1,11 +1,17 @@
 import SwiftUI
 
-/// 탭의 첫 화면에서 들어간 화면의 틀. 위에 돌아가는 경로와 제목, 장 수를 둔다.
+/// 들어간 화면을 어떻게 빠져나가는지. 밀어 넣은 화면은 왼쪽 위 뒤로, 덮어 연 화면은 오른쪽 위 닫기다.
+enum ScreenExit {
+    case back, close
+}
+
+/// 탭의 첫 화면에서 들어간 화면의 틀. 위에 뒤로 버튼(덮어 열면 닫기 버튼)과 제목, 장 수를 둔다.
 struct SubScreen<Actions: View, Content: View>: View {
     let title: String
     var tab = AppTab.folders
-    /// 폴더 홈과 이 화면 사이의 폴더 이름. 누르면 그 폴더로 돌아간다.
+    /// 폴더 홈과 이 화면 사이의 폴더 이름. 뒤로 버튼은 맨 끝 폴더로 가고, 길게 누르면 더 앞으로 바로 간다.
     var parents: [String] = []
+    var exit = ScreenExit.back
     var meta: String?
     /// 장 수 옆에 붙는 상태. "기기에 보관 ON"
     var metaBadge: String?
@@ -19,15 +25,10 @@ struct SubScreen<Actions: View, Content: View>: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
-                        ViewThatFits(in: .horizontal) {
-                            breadcrumbs
-                            // 깊이 들어가 한 줄에 다 안 들어가면 가까운 폴더부터 보여주고 밀어서 나머지를 본다.
-                            ScrollView(.horizontal) { breadcrumbs }
-                                .defaultScrollAnchor(.trailing)
-                                .scrollIndicators(.hidden)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if exit == .back { backButton }
+                        Spacer(minLength: 0)
                         actions
+                        if exit == .close { CloseButton() }
                     }
                     Text(title)
                         .titleStyle(.screen)
@@ -45,24 +46,21 @@ struct SubScreen<Actions: View, Content: View>: View {
         .screenBackground()
     }
 
-    private var breadcrumbs: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(([tab.title] + parents).enumerated()), id: \.offset) { depth, name in
-                Button {
-                    returnToDepth(depth)
-                } label: {
-                    Text("\(name) / ")
-                        .centeredMetaFont()
-                        .foregroundStyle(Theme.Colors.ink)
-                        .lineLimit(1)
-                        .frame(minWidth: Theme.Spacing.minTouchTarget, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(depth == 0 ? "\(tab.label)로 돌아가기" : "\(name) 폴더로 돌아가기")
+    /// 예전에는 "folders / 여행 / "처럼 지나온 경로를 글자로만 적었는데, 버튼으로 보이지 않아 뒤로 버튼 하나로 바꿨다.
+    /// 깊이 들어간 폴더에서 한 번에 돌아가는 길은 iOS의 뒤로 버튼처럼 길게 눌러 고르게 남긴다.
+    private var backButton: some View {
+        let names = [tab.label] + parents
+        return BackButton(
+            destination: names[names.count - 1],
+            accessibilityLabel: backLabel(depth: names.count - 1),
+            earlier: names.enumerated().dropLast().reversed().map { depth, name in
+                BackButton.Stop(name: name) { returnToDepth(depth) }
             }
-        }
-        .fixedSize()
+        )
+    }
+
+    private func backLabel(depth: Int) -> String {
+        depth == 0 ? "\(tab.label)로 돌아가기" : "\(parents[depth - 1]) 폴더로 돌아가기"
     }
 
     private func metaRow(_ meta: String) -> some View {
@@ -90,7 +88,7 @@ extension SubScreen where Actions == EmptyView {
 }
 
 extension EnvironmentValues {
-    /// 들어온 화면을 이만큼만 남기고 돌아간다. 0이면 탭의 첫 화면이다.
+    /// 들어온 화면을 이만큼만 남기고 돌아간다. 0이면 탭의 첫 화면이다. 뒤로 버튼을 길게 눌러 고를 때 쓴다.
     /// 몇 번 뒤로 갈지가 아니라 남길 수로 정해, 잇달아 눌러도 더 돌아가지 않는다.
     @Entry var returnToDepth: (Int) -> Void = { _ in }
 }

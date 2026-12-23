@@ -10,7 +10,6 @@ struct PhotoScreen: View {
     let editor: PhotoEditor
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.exportPhotos) private var exportPhotos
     @State private var photoId: Photo.ID
     @State private var loader: Loader<PhotoLibrary>
@@ -276,15 +275,8 @@ struct PhotoScreen: View {
 
     private var controls: some View {
         HStack(alignment: .top, spacing: 8) {
-            Button {
-                dismiss()
-            } label: {
-                Text("← \(origin)")
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    .accessibilityLabel("\(origin) 화면으로 돌아가기")
-            }
-            .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .meta))
-            .frame(maxWidth: .infinity, alignment: .leading)
+            BackButton(destination: origin, accessibilityLabel: "\(origin) 화면으로 돌아가기")
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let photo = loader.value?.info(of: shownId)?.photo {
                 // 내보내기와 즐겨찾기는 그리드처럼 묶음 전체에 한다. 묶음 전체가 한 칸이라 표지의 별이 묶음의 별이다.
                 let members = members.isEmpty ? [photo] : members
