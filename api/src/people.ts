@@ -3,7 +3,7 @@
  *
  * 기록의 모양은 `photo_changes`처럼 테이블 이름 아래에 행의 id마다 값을 담고, 없는 행은 null이다.
  * - `tags`: `{"tag-mom": {"kind": "person", "name": "엄마", "status": "fixed"}}`
- * - `faces`: `{"face-a-1": {"tag_id": "tag-mom"}}`. 얼굴은 늘 있는 행이라 사람만 바뀐다
+ * - `faces`: `{"face-a-1": {"tag_id": "tag-mom"}}`. 사람만 바뀐다. 폰이 찾은 얼굴을 더하는 기록(`detect`)만 없던 행(null)에서 시작한다
  * - `dismissed_suggestions`: `{"hidden_person": {"tag-mom": {"dismissed_at": "..."}}}`. 키가 종류와 대상 둘이라 한 단계 더 들어간다
  *
  * 바꿀 때는 `after_json`대로, 되돌릴 때는 `before_json`대로 같은 SQL로 쓴다.
@@ -20,6 +20,7 @@ export const CREATABLE_KINDS = "('topic', 'occasion', 'mood')";
 
 /**
  * `POST /changes/:id/undo`로 되돌리는 기록. 이름 바꾸기, 숨기기, 임시 태그 남기기, 정리 화면의 다시 추천 안 함(`routes/cleanup.ts`)은 `revision`을 바꾸려고만 남긴다.
+ * 폰이 찾은 얼굴 더하기(`detect`)는 `revision`과, 다시 보낸 요청에 같은 결과를 주려고 남긴다.
  * 임시 태그 지우기(`routes/temporaryTags.ts`)도 사람이 아닌 태그지만, 없앤 태그를 되살리는 방법이 같아서 이 기록을 쓴다.
  */
 const UNDOABLE = "('name', 'merge', 'remove_tags')";
@@ -97,6 +98,18 @@ export const PERSON_UNDO_BLOCKED = `EXISTS (SELECT 1 FROM (${PERSON_UNDO_STATUS}
 
 /** 되돌릴 기록에 이번 되돌리기의 표시를 남기는 조건. `changes.ts`의 `undoChange`가 쓴다. */
 export const PERSON_UNDOABLE = `action IN ${UNDOABLE}`;
+
+/**
+ * 폰이 찾은 얼굴을 `detect` 기록대로 더한다. `?1`이 change_id, `?2`가 요청의 얼굴(JSON 배열)이다.
+ * 기록에는 얼굴의 id와 사진만 남고, 위치와 벡터는 요청에서 가져온다. 벡터를 기록에 두면 얼굴마다 수 KB가 두 번 쌓인다.
+ * 기록은 없던 얼굴만 담는다. 그래도 같은 id가 있으면 덮어쓰지 않는다. 벡터는 JSON 배열 글자로 둔다(`GET /faces`).
+ * 다른 사진의 얼굴과 id가 겹쳐 건너뛴 id는 기록의 `skipped`(배열)에 남아 다시 보낸 요청에도 같이 알린다.
+ */
+export const ADD_DETECTED_FACES = `INSERT INTO faces (id, photo_id, tag_id, bbox, embedding)
+  SELECT t.key, t.value ->> 'photo_id', NULL, json(f.value -> 'bbox'), json(f.value -> 'embedding')
+  FROM person_changes c, json_each(c.after_json, '$.faces') t JOIN json_each(?2) f ON f.value ->> 'id' = t.key
+  WHERE c.change_id = ?1 AND c.action = 'detect'
+  ON CONFLICT (id) DO NOTHING`;
 
 /** 기록을 남기는 문장이 다른 변경의 id를 쓰지 않게 막는다. 사진의 변경과 같은 id면 기록이 섞인다. */
 export const UNUSED_ID = "NOT EXISTS (SELECT 1 FROM photo_changes WHERE change_id IN (?1, 'request:' || ?1))";

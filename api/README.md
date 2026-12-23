@@ -83,11 +83,12 @@ node seed/run.ts --persist-to <폴더>
 | `POST /people` | `{kind: "pet", name}`. 반려동물을 더한다. 사람은 얼굴에 이름을 붙여 만든다 |
 | `PATCH /people/:id` | `{name}`. 사람이나 반려동물의 이름만 바꾼다 |
 | `POST /people/hidden` | `{kind, target_ids, hidden}`. 인물 탭에서 숨기거나 다시 보이게 한다 |
+| `POST /faces` | `{change_id, faces: [{id, photo_id, bbox, embedding}]}`. 폰이 찾은 얼굴을 더한다. 이미 있는 id는 건너뛴다(아래 "얼굴 올리기") |
 | `POST /faces/name` | `{change_id, face_ids, name 또는 tag_id, confirmed_count}`. 이름 없는 얼굴에 이름을 붙인다 |
 | `POST /cleanup/dismissed` | `{kind, target_id}`. 정리 화면에서 다시 추천 안 함으로 한다 |
 | `POST /cleanup/dismissed/remove` | `{kind, target_id}`. 다시 추천 안 함을 되돌린다 |
 | `POST /people/:id/merge` | `{change_id, into, confirmed_count}`. 두 사람을 합친다 |
-| `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /tags`, `POST /temporary-tags/keep`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove`는 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
+| `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /faces`, `POST /tags`, `POST /temporary-tags/keep`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove`는 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
 | `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다. 라이브 포토는 `live_video_sha256`를 더한다 |
 | `POST /photos` | 업로드가 끝난 사진을 기록한다. 라이브 포토는 `live_video: {sha256, bytes, md5}`를, 함께 찍은 RAW와 JPEG는 `bundle_id`를 더한다 |
 | `POST /backups` | `{}`. 맥의 백업이 끝났다고 남긴다. 201과 `{backup_run: {id, finished_at}}`을 준다(아래 "백업") |
@@ -133,7 +134,7 @@ node seed/run.ts --persist-to <폴더>
 
 앱은 변경을 보내기 전에 UUID를 하나 만들어 `change_id`로 넣고, 응답을 받을 때까지 요청 본문과 함께 저장해 둔다. 응답을 못 받으면 **같은 `change_id`와 같은 내용으로 다시 보낸다.** 서버가 이미 저장했으면 다시 바꾸지 않고, 저장하지 못했으면 이번에 바꾼다.
 
-`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `/photos/live-off`, `/photos/live-on`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`, `POST /faces/name`, `POST /people/:id/merge`, `POST /temporary-tags/remove`다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다. 뒤의 세 요청은 보내지 않으면 400 `invalid_body`다.
+`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `/photos/live-off`, `/photos/live-on`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`, `POST /faces`, `POST /faces/name`, `POST /people/:id/merge`, `POST /temporary-tags/remove`다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다. 뒤의 네 요청은 보내지 않으면 400 `invalid_body`다.
 
 이미 끝난 요청이면 처음과 같은 `change_id`, `changed_count`에 두 값을 더해 200으로 답한다.
 
@@ -232,7 +233,34 @@ node seed/run.ts --persist-to <폴더>
 { "kind": "hidden_face", "target_id": "face-a-1", "dismissed_at": "2026-12-21T00:00:00Z" }
 ```
 
-`embedding`은 DB에 JSON 배열 글자로 저장된 것을 풀어서 준다. 얼굴을 찾아 벡터를 만드는 #17에서 저장 형식을 정한다. 그 전에 JSON 배열 글자가 아닌 값(BLOB, 깨진 글자, 배열이 아닌 JSON)이 있으면 목록은 그대로 주고 그 얼굴의 `embedding`만 `null`로 준다. 얼굴을 빼지 않는 것은 숨긴 얼굴(`hidden_face`)과 이름 붙이기가 그 얼굴 id를 가리키기 때문이다. 앱은 `null`이면 그 얼굴을 비슷한 얼굴 찾기에서 뺀다.
+`embedding`은 DB에 JSON 배열 글자로 저장된 것을 풀어서 준다(`POST /faces`가 이렇게 저장한다). 벡터를 만드는 모델이 없을 때 올린 얼굴은 빈 배열 `[]`이다. JSON 배열 글자가 아닌 값(BLOB, 깨진 글자, 배열이 아닌 JSON)이 있으면 목록은 그대로 주고 그 얼굴의 `embedding`만 `null`로 준다. 얼굴을 빼지 않는 것은 숨긴 얼굴(`hidden_face`)과 이름 붙이기가 그 얼굴 id를 가리키기 때문이다. 앱은 `null`이면 그 얼굴을 비슷한 얼굴 찾기에서 뺀다.
+
+### 얼굴 올리기
+
+`POST /faces`는 폰이 사진에서 찾은 얼굴을 더한다. 얼굴 찾기와 벡터 계산은 폰이 하고 서버는 저장만 한다. 이름(`tag_id`)은 비어 있고, 이름은 `POST /faces/name`으로 붙인다.
+
+```json
+{
+  "change_id": "…",
+  "faces": [{ "id": "face-photo-01-0", "photo_id": "photo-01", "bbox": { "x": 0.25, "y": 0.1, "width": 0.2, "height": 0.3 }, "embedding": [] }]
+}
+```
+
+- `id`는 앱이 정한다. 같은 사진을 다시 계산해도 같은 얼굴에 같은 id가 나오게 정해야 얼굴이 늘지 않는다.
+- **이미 있는 id는 건너뛰고 덮어쓰지 않는다.** 이름을 붙인 얼굴의 위치나 벡터가 나중 계산으로 몰래 바뀌지 않게 하려는 것이다. 벡터를 바꿔야 하면 새 id로 올린다.
+- `bbox`는 사진 안의 비율(0~1)이고 원점은 왼쪽 위다. Vision의 왼쪽 아래 원점과 사진 밖으로 나간 부분은 앱이 바꾸고 잘라서 보낸다. `width`, `height`는 0보다 크고, `x + width`, `y + height`가 1을 넘으면 400이다.
+- `embedding`은 숫자 배열이고 512개까지다. 모델이 없으면 `[]`이다.
+- 한 번에 100개까지다. 둘을 다 채워도 본문 한도(1.9MB) 안에 든다(가장 긴 숫자로 채워 1.3MB). **앱은 개수가 아니라 바이트로 나눠 보낸다.** 개수만 세면 벡터가 길어졌을 때 413 `body_too_large`를 받는다.
+- 휴지통에 있는 사진에도 더한다. 복구하면 인물 탭에 다시 나와야 한다. 없는 사진(완전히 지운 사진 포함)이 하나라도 있으면 404 `photo_not_found`, 지우는 중인 사진이면 409 `photo_purging`이고 아무것도 더하지 않는다.
+- 폰이 계산한 값이고 사진의 값은 바꾸지 않아 장 수를 확인받지 않는다(`confirmed_count` 없음, AGENTS.md 0-6의 예외).
+
+응답의 `added`는 이번 요청이 더한 얼굴의 지금 값이고 `GET /faces`와 모양이 같다. `skipped`는 **다른 사진의 얼굴이 이미 쓰는 id**라 건너뛴 id다. 앱이 id를 겹치게 만들었다는 뜻이라 앱은 그 얼굴을 다시 올리지 말고 id 규칙을 고쳐야 한다. 같은 사진에 이미 있는 id는 다시 계산해서 보낸 것이라 `added`에도 `skipped`에도 없다. 다시 보낸 요청이면 다른 변경처럼 `replayed: true`와 `undone: false`가 붙는다.
+
+```json
+{ "change_id": "…", "added": [{ "id": "face-photo-01-0", "photo_id": "photo-01", "tag_id": null, "bbox": { "x": 0.25, "y": 0.1, "width": 0.2, "height": 0.3 }, "embedding": [] }], "skipped": [] }
+```
+
+기록은 `person_changes`에 `detect`로 한 줄 남아 `revision`이 바뀐다. 다 건너뛰어 더한 얼굴이 없어도 남는다. 되돌리지 않는다(`POST /changes/:id/undo`는 404 `change_not_found`). 사진을 완전히 지우면 그 사진의 얼굴도 함께 지워진다(`jobs/purgeTrash.ts`).
 
 ### 이름
 

@@ -1,0 +1,185 @@
+import { describe, expect, it } from "vitest";
+import { purgeTrash } from "../src/jobs/purgeTrash.ts";
+import { useServer, type Json } from "./server.ts";
+
+const server = useServer();
+const { request } = server;
+
+const rows = async (path: string): Promise<Json[]> => (await server.readAll(path)).pages.flat();
+const revision = async () => (await request("GET", "/tags")).body.revision;
+const sql = async (text: string) => (await server.env()).DB.prepare(text).run();
+const count = async (table: string, where = "TRUE") =>
+  (await server.env()).DB.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${where}`).first<number>("n");
+
+/** 30일이 지난 휴지통 사진을 완전히 지운다. 목데이터에는 파일이 없어 R2에 원본과 썸네일을 넣고 버린다(test/purge.test.ts). */
+async function purgeOld(id: string) {
+  const { DB, BUCKET } = await server.env();
+  const photo = (await DB.prepare("SELECT * FROM photos WHERE id = ?").bind(id).first<Json>())!;
+  for (const key of [photo.r2_key, photo.thumb_sm_key, photo.thumb_lg_key]) await BUCKET.put(key, id);
+  await DB.prepare("UPDATE photos SET deleted_at = '2026-01-01T00:00:00Z', purge_run_id = NULL WHERE id = ?").bind(id).run();
+  return purgeTrash(await server.env(), { clock: () => Date.parse("2026-12-20T00:00:00Z") });
+}
+
+const BOX = { x: 0.25, y: 0.1, width: 0.2, height: 0.3 };
+/** 폰이 찾은 얼굴. 모델이 없을 때 벡터는 빈 배열이다. */
+const found = (id: string, photo_id: string, embedding: number[] = []) => ({ id, photo_id, bbox: BOX, embedding });
+
+/** 앱처럼 요청마다 change_id를 새로 정해 보낸다. */
+const detect = (faces: Json[], change_id: string = crypto.randomUUID()) => request("POST", "/faces", { change_id, faces });
+
+describe("얼굴 올리기", () => {
+  it("올린 얼굴은, 이름 없이 GET /faces에 위치와 벡터가 그대로 나와야 한다", async () => {
+    const id = crypto.randomUUID();
+    const faces = [found("face-new-1", "photo-01", [0.12, -0.5, 1]), found("face-new-2", "photo-02")];
+
+    const response = await detect(faces, id);
+
+    const expected = faces.map(({ id, photo_id, bbox, embedding }) => ({ id, photo_id, tag_id: null, bbox, embedding }));
+    expect(response).toEqual({ status: 200, body: { change_id: id, added: expected, skipped: [] } });
+    const listed = await rows("/faces");
+    expect(listed.filter(({ id }) => id.startsWith("face-new-"))).toEqual(expected);
+  });
+
+  it("다른 사진의 얼굴과 id가 겹쳤을 때, 그 얼굴은 덮어쓰지 않고 skipped로 알리고 새 얼굴만 더해야 한다", async () => {
+    const before = (await rows("/faces")).find(({ id }) => id === "face-mom-1");
+
+    const response = await detect([found("face-mom-1", "photo-02", [1, 1, 1]), found("face-new-1", "photo-02")]);
+
+    expect(response.status).toBe(200);
+    expect(response.body.added.map(({ id }: Json) => id)).toEqual(["face-new-1"]);
+    expect(response.body.skipped).toEqual(["face-mom-1"]);
+    expect((await rows("/faces")).find(({ id }) => id === "face-mom-1")).toEqual(before);
+  });
+
+  it("같은 사진에 이미 있는 얼굴이면, 200이고 덮어쓰지 않고 skipped에도 넣지 않아야 한다. 다시 계산한 결과라서다", async () => {
+    const before = await rows("/faces");
+    const response = await detect([found("face-mom-1", "photo-28", [5, 5])]);
+    expect(response.body).toMatchObject({ added: [], skipped: [] });
+    expect(await rows("/faces")).toEqual(before);
+  });
+
+  it("얼굴 100개에 512차원 벡터를 가장 긴 숫자로 채워도, 본문 한도에 걸리지 않고 200이어야 한다", async () => {
+    const longest = Array.from({ length: 512 }, (_, i) => -1.2345678901234567e-300 * (i + 1));
+    const faces = Array.from({ length: 100 }, (_, i) => found(`face-max-${i}`, "photo-01", longest));
+    const body = JSON.stringify({ change_id: crypto.randomUUID(), faces });
+    expect(body.length).toBeGreaterThan(1_000_000);
+
+    const response = await detect(faces);
+
+    expect(response.status).toBe(200);
+    expect(response.body.added).toHaveLength(100);
+    expect(response.body.added[99].embedding).toEqual(longest);
+  });
+
+  it("휴지통에 있는 사진에도, 얼굴을 더해야 한다. 복구하면 인물 탭에 다시 나와야 하기 때문이다", async () => {
+    await sql("UPDATE photos SET deleted_at = '2026-12-01T00:00:00Z' WHERE id = 'photo-03'");
+    const response = await detect([found("face-trashed", "photo-03")]);
+    expect(response.body.added.map(({ id }: Json) => id)).toEqual(["face-trashed"]);
+  });
+
+  it("없는 사진이 하나라도 있으면, 404이고 다른 얼굴도 더하지 않고 revision도 그대로여야 한다", async () => {
+    const before = { faces: await count("faces"), revision: await revision(), records: await count("person_changes") };
+
+    const response = await detect([found("face-new-1", "photo-01"), found("face-ghost", "photo-none")]);
+
+    expect(response).toEqual({ status: 404, body: { error: "photo_not_found", photo_ids: ["photo-none"] } });
+    expect({ faces: await count("faces"), revision: await revision(), records: await count("person_changes") }).toEqual(before);
+  });
+
+  it("휴지통에서 완전히 지운 사진이면, 404여야 하고 지우는 중인 사진이면 409여야 한다", async () => {
+    await sql("UPDATE photos SET deleted_at = '2026-01-01T00:00:00Z', purge_run_id = 'run' WHERE id = 'photo-04'");
+    expect(await detect([found("face-new-1", "photo-04")])).toEqual({
+      status: 409,
+      body: { error: "photo_purging", photo_ids: ["photo-04"] },
+    });
+
+    expect((await purgeOld("photo-04")).purged_photo_ids).toEqual(["photo-04"]);
+    expect(await detect([found("face-new-1", "photo-04")])).toEqual({
+      status: 404,
+      body: { error: "photo_not_found", photo_ids: ["photo-04"] },
+    });
+    expect(await count("faces", "id = 'face-new-1'")).toBe(0);
+  });
+
+  it("올렸을 때, revision이 바뀌어야 한다. 앱이 받아 둔 얼굴 목록이 낡았다는 것을 알아야 하기 때문이다", async () => {
+    const before = await revision();
+    await detect([found("face-new-1", "photo-01")]);
+    expect(await revision()).not.toBe(before);
+  });
+});
+
+describe("다시 보내기", () => {
+  it("응답을 못 받고 같은 요청을 다시 보냈을 때, 한 번만 더하고 처음과 같은 결과를 줘야 한다", async () => {
+    const id = crypto.randomUUID();
+    const faces = [found("face-new-1", "photo-01", [0.5]), found("face-new-2", "photo-02"), found("face-mom-1", "photo-02")];
+    const first = await detect(faces, id);
+    expect(first.body.skipped).toEqual(["face-mom-1"]);
+    const afterFirst = { faces: await rows("/faces"), revision: await revision() };
+
+    const again = await detect(faces, id);
+
+    expect(again).toEqual({ status: 200, body: { ...first.body, replayed: true, undone: false } });
+    expect({ faces: await rows("/faces"), revision: await revision() }).toEqual(afterFirst);
+    expect(await count("person_changes", `change_id = '${id}'`)).toBe(1);
+  });
+
+  it("같은 change_id로 다른 얼굴을 보냈을 때, 409이고 더하지 않아야 한다", async () => {
+    const id = crypto.randomUUID();
+    await detect([found("face-new-1", "photo-01")], id);
+    expect(await detect([found("face-new-2", "photo-01")], id)).toEqual({
+      status: 409,
+      body: { error: "change_id_reused", change_id: id },
+    });
+    expect(await count("faces", "id = 'face-new-2'")).toBe(0);
+  });
+
+  it("사진의 변경에 쓴 change_id면, 409이고 더하지 않아야 한다", async () => {
+    const id = crypto.randomUUID();
+    const edit = { change_id: id, photos: [{ id: "photo-01", set: { favorite: true } }] };
+    expect((await request("PATCH", "/photos", edit)).status).toBe(200);
+
+    expect((await detect([found("face-new-1", "photo-01")], id)).body).toEqual({ error: "change_id_reused", change_id: id });
+    expect(await count("faces", "id = 'face-new-1'")).toBe(0);
+  });
+
+  it("얼굴 올리기에 쓴 change_id는, 되돌릴 수 없어야 한다", async () => {
+    const id = crypto.randomUUID();
+    await detect([found("face-new-1", "photo-01")], id);
+    expect(await request("POST", `/changes/${id}/undo`, {})).toEqual({
+      status: 404,
+      body: { error: "change_not_found", change_id: id },
+    });
+    expect(await count("faces", "id = 'face-new-1'")).toBe(1);
+  });
+});
+
+describe("잘못된 요청", () => {
+  it.each([
+    ["change_id가 없을 때", { faces: [found("f", "photo-01")] }],
+    ["얼굴이 없을 때", { change_id: crypto.randomUUID(), faces: [] }],
+    ["같은 id가 두 번 있을 때", { change_id: crypto.randomUUID(), faces: [found("f", "photo-01"), found("f", "photo-02")] }],
+    ["위치가 사진 밖일 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), bbox: { ...BOX, x: -0.1 } }] }],
+    ["오른쪽이 사진 밖일 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), bbox: { ...BOX, x: 0.9 } }] }],
+    ["아래쪽이 사진 밖일 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), bbox: { ...BOX, y: 0.8 } }] }],
+    ["벡터가 512개보다 길 때", { change_id: crypto.randomUUID(), faces: [found("f", "photo-01", Array(513).fill(0))] }],
+    ["얼굴이 100개보다 많을 때", { change_id: crypto.randomUUID(), faces: Array.from({ length: 101 }, (_, i) => found(`f${i}`, "photo-01")) }],
+    ["넓이가 0일 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), bbox: { ...BOX, width: 0 } }] }],
+    ["벡터가 숫자 배열이 아닐 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), embedding: "[1]" }] }],
+    ["이름을 함께 보낼 때", { change_id: crypto.randomUUID(), faces: [{ ...found("f", "photo-01"), tag_id: "tag-mom" }] }],
+  ])("%s, 400이고 아무것도 더하지 않아야 한다", async (_, body) => {
+    const before = await count("faces");
+    expect((await request("POST", "/faces", body)).body.error).toBe("invalid_body");
+    expect(await count("faces")).toBe(before);
+  });
+});
+
+describe("휴지통 비우기", () => {
+  it("올린 얼굴의 사진을 완전히 지웠을 때, 그 얼굴도 없어지고 다른 사진의 얼굴은 남아야 한다", async () => {
+    await detect([found("face-new-1", "photo-05", [0.1, 0.2]), found("face-new-2", "photo-05"), found("face-new-3", "photo-06")]);
+
+    const result = await purgeOld("photo-05");
+
+    expect(result.purged_photo_ids).toEqual(["photo-05"]);
+    expect((await rows("/faces")).filter(({ id }) => id.startsWith("face-new-")).map(({ id }) => id)).toEqual(["face-new-3"]);
+  });
+});
