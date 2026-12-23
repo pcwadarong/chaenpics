@@ -48,7 +48,7 @@ struct NamingSheet: View {
 
     var body: some View {
         SheetScaffold(title: title, isCloseDisabled: form.saving.isSaving || isHiding) {
-            if case .face(let face) = form.subject { FaceStrip(photoIds: face.photoIds, repository: repository) }
+            if case .face(let face) = form.subject { FaceStrip(face: face, repository: repository) }
             switch form.step {
             case .editing: editing
             case .asking(let tag): question(tag)
@@ -92,7 +92,8 @@ struct NamingSheet: View {
         message("이미 있는 이름이에요. 같은 \(kindName)인가요?")
         if let person = model.loader.value?.person(tag.id) {
             PersonRow(
-                name: person.tag.name, photoCount: person.photoCount, photoId: person.facePhotoId, repository: repository
+                name: person.tag.name, photoCount: person.photoCount, photoId: person.facePhotoId, face: person.faceBox,
+                repository: repository
             ) {
                 if isHidden(tag.id) { MetaBadge(text: "숨김") }
             }
@@ -193,12 +194,15 @@ struct HiddenPeopleSheet: View {
             if let errorMessage { ErrorText(errorMessage) }
             if let people = model.loader.value {
                 ForEach(people.hiddenPeople) { person in
-                    row(person.tag.name, count: person.photoCount, photoId: person.facePhotoId) {
+                    row(person.tag.name, count: person.photoCount, photoId: person.facePhotoId, face: person.faceBox) {
                         try await model.setHidden(false, person: person.id)
                     }
                 }
                 ForEach(people.hiddenFaces) { face in
-                    row("이름 없는 얼굴", count: face.photoIds.count, photoId: face.photoIds.first) {
+                    row(
+                        "이름 없는 얼굴", count: face.photoIds.count, photoId: face.photoIds.first,
+                        face: face.photoIds.first.flatMap { face.boxes[$0] }
+                    ) {
                         try await model.setHidden(false, face: face)
                     }
                 }
@@ -211,8 +215,10 @@ struct HiddenPeopleSheet: View {
         }
     }
 
-    private func row(_ name: String, count: Int, photoId: Photo.ID?, show: @escaping () async throws -> Void) -> some View {
-        PersonRow(name: name, photoCount: count, photoId: photoId, repository: repository) {
+    private func row(
+        _ name: String, count: Int, photoId: Photo.ID?, face: FaceBox?, show: @escaping () async throws -> Void
+    ) -> some View {
+        PersonRow(name: name, photoCount: count, photoId: photoId, face: face, repository: repository) {
             Button("다시 보이기") {
                 isSaving = true
                 errorMessage = nil
@@ -232,12 +238,13 @@ private struct PersonRow<Trailing: View>: View {
     let name: String
     let photoCount: Int
     let photoId: Photo.ID?
+    let face: FaceBox?
     let repository: any PhotoRepository
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
         HStack(spacing: 10) {
-            FaceSquare(photoId: photoId, repository: repository)
+            FaceSquare(photoId: photoId, face: face, repository: repository)
                 .frame(width: Theme.Spacing.minTouchTarget, height: Theme.Spacing.minTouchTarget)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)

@@ -204,7 +204,7 @@ private struct PeopleHome: View {
     private func tile(_ person: Person) -> some View {
         NavigationLink(value: PeopleRoute.person(person.id)) {
             VStack(alignment: .leading, spacing: 4) {
-                FaceSquare(photoId: person.facePhotoId, repository: repository)
+                FaceSquare(photoId: person.facePhotoId, face: person.faceBox, repository: repository)
                     .frame(height: FaceSquare.tileHeight)
                 Text(person.tag.name)
                     .font(Theme.Fonts.caption.weight(.medium))
@@ -261,7 +261,7 @@ private struct UnknownFaceCard: View {
                     .font(Theme.Fonts.meta(11))
                     .foregroundStyle(Theme.Colors.ink)
             }
-            FaceStrip(photoIds: face.photoIds, repository: repository)
+            FaceStrip(face: face, repository: repository)
             AdaptiveStack(spacing: 6) {
                 OutlineTextField(label: "이름 입력", text: $name)
                     .submitLabel(.done)
@@ -299,10 +299,12 @@ private struct UnknownFaceCard: View {
     }
 }
 
-/// 이 얼굴이 나온 사진 다섯 장까지.
+/// 이 얼굴이 나온 사진 다섯 장까지. 사진마다 얼굴 둘레를 잘라 보여준다.
 struct FaceStrip: View {
-    let photoIds: [Photo.ID]
+    let face: UnknownFace
     let repository: any PhotoRepository
+
+    private var photoIds: [Photo.ID] { face.photoIds }
 
     private static let count = 5
 
@@ -310,7 +312,7 @@ struct FaceStrip: View {
         HStack(spacing: Theme.Spacing.photoGrid) {
             ForEach(0..<Self.count, id: \.self) { index in
                 if index < photoIds.count {
-                    ThumbnailView(photoId: photoIds[index], repository: repository)
+                    ThumbnailView(photoId: photoIds[index], repository: repository, face: face.boxes[photoIds[index]])
                 } else {
                     Color.clear
                 }
@@ -321,17 +323,18 @@ struct FaceStrip: View {
     }
 }
 
-/// 네모 얼굴. 목데이터의 사진이 한 가지 색이라 사진 전체를 보여준다. 얼굴 자리만 잘라 보여주는 것은 #17에서 더한다.
+/// 네모 얼굴. 얼굴 위치를 모르면 사진 전체를 보여준다.
 struct FaceSquare: View {
     static let tileHeight: CGFloat = 60
 
     let photoId: Photo.ID?
+    var face: FaceBox? = nil
     let repository: any PhotoRepository
 
     var body: some View {
         Group {
             if let photoId {
-                ThumbnailView(photoId: photoId, repository: repository)
+                ThumbnailView(photoId: photoId, repository: repository, face: face)
             } else {
                 Theme.Colors.white
             }

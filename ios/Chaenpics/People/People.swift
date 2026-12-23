@@ -6,6 +6,8 @@ struct Person: Identifiable, Hashable, Sendable {
     let photoCount: Int
     /// 타일에 보일 사진. 태그가 붙은 사진이 없으면 nil이다.
     let facePhotoId: Photo.ID?
+    /// `facePhotoId`에서 이 사람의 얼굴 위치. 얼굴이 없는 사진이거나 위치를 모르면 nil이고, 타일은 사진 전체를 보여준다.
+    var faceBox: FaceBox? = nil
 
     var id: Tag.ID { tag.id }
 }
@@ -15,6 +17,8 @@ struct UnknownFace: Identifiable, Hashable, Sendable {
     let faceIds: Set<Face.ID>
     /// 최근에 찍은 순서다.
     let photoIds: [Photo.ID]
+    /// 사진마다 이 얼굴의 위치. 위치를 모르는 사진은 없고, 그 사진은 전체를 보여준다.
+    var boxes: [Photo.ID: FaceBox] = [:]
 
     /// 묶음은 저장하지 않아서 id가 없다.
     var id: Face.ID { faceIds.min() ?? "" }
@@ -118,15 +122,16 @@ struct People: Sendable, PhotoEditable {
         let order = Dictionary(uniqueKeysWithValues: photos.enumerated().map { ($1.id, $0) })
         let photoIdsByTag = Dictionary(grouping: photoTags.filter { order[$0.photoId] != nil }, by: \.tagId)
             .mapValues { $0.map(\.photoId).sorted { order[$0]! < order[$1]! } }
-        let facePhotoIdsByTag = Dictionary(grouping: faces.filter { $0.tagId != nil }, by: \.tagId!)
-            .mapValues { Set($0.map(\.photoId)) }
+        let faceBoxesByTag = Dictionary(grouping: faces.filter { $0.tagId != nil }, by: \.tagId!)
+            .mapValues { faces in (photoIds: Set(faces.map(\.photoId)), boxes: Self.boxes(of: faces)) }
 
         everyone = tags.filter(\.kind.isPerson).map { tag in
             let photoIds = photoIdsByTag[tag.id] ?? []
-            let facePhotoIds = facePhotoIdsByTag[tag.id] ?? []
+            let named = faceBoxesByTag[tag.id]
+            let facePhotoId = photoIds.first { named?.photoIds.contains($0) == true } ?? photoIds.first
             return Person(
-                tag: tag, photoCount: photoIds.count,
-                facePhotoId: photoIds.first(where: facePhotoIds.contains) ?? photoIds.first
+                tag: tag, photoCount: photoIds.count, facePhotoId: facePhotoId,
+                faceBox: facePhotoId.flatMap { named?.boxes[$0] }
             )
         }
         .sorted { ($1.photoCount, $0.tag.name, $0.id) < ($0.photoCount, $1.tag.name, $1.id) }
@@ -144,9 +149,19 @@ struct People: Sendable, PhotoEditable {
             .map { faces in
                 UnknownFace(
                     faceIds: Set(faces.map(\.id)),
-                    photoIds: Set(faces.map(\.photoId)).sorted { order[$0]! < order[$1]! }
+                    photoIds: Set(faces.map(\.photoId)).sorted { order[$0]! < order[$1]! },
+                    boxes: boxes(of: faces)
                 )
             }
             .sorted { ($1.photoIds.count, $0.id) < ($0.photoIds.count, $1.id) }
+    }
+
+    /// 사진마다 보여줄 얼굴 위치. 한 사진에 같은 사람의 얼굴이 둘 이상이면 위치를 아는 얼굴 중 id가 앞선 것이라, 다시 읽어도 같은 얼굴이 나온다.
+    private static func boxes(of faces: [Face]) -> [Photo.ID: FaceBox] {
+        var boxes: [Photo.ID: FaceBox] = [:]
+        for face in faces.sorted(by: { $0.id < $1.id }) where boxes[face.photoId] == nil {
+            boxes[face.photoId] = face.bbox
+        }
+        return boxes
     }
 }
