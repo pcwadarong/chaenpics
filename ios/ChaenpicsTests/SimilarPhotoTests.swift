@@ -148,11 +148,14 @@ private final class Scene: @unchecked Sendable {
         base = library.photos
     }
 
-    /// 목데이터의 사진 `id`를 `minutes`에 찍은 사진으로 두고, 특징값 [x, 0]을 계산한 것으로 적는다. `x`가 nil이면 아직 계산하지 않았다.
-    func add(_ id: Photo.ID, minutes: Double, x: Float?, version: String = FeaturePrintAnalyzer.version) async throws {
+    /// 목데이터의 사진 `id`를 `minutes`에 찍은 사진으로 두고, 특징값 [x, 0]과 선명도를 계산한 것으로 적는다. nil이면 아직 계산하지 않았다.
+    func add(_ id: Photo.ID, minutes: Double, x: Float?, sharpness: Double? = 100, version: String = FeaturePrintAnalyzer.version) async throws {
         var photo = try #require(base.first { $0.id == id })
         photo.takenAtOverride = start.addingTimeInterval(minutes * 60)
         lock.withLock { photos.append(photo) }
+        if let sharpness {
+            try await ledger.record(id, step: SharpnessAnalyzer.step, version: SharpnessAnalyzer.version, result: SharpnessAnalyzer.encode(sharpness))
+        }
         guard let x else { return }
         try await ledger.record(id, step: FeaturePrintAnalyzer.step, version: version, result: FeaturePrintAnalyzer.encode([x, 0]))
     }
@@ -299,6 +302,23 @@ struct SimilarUploaderTests {
         #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02", "photo-06"])
     }
 
+    /// 남길 한 장은 장부의 선명도로도 고른다. photo-01과 02는 해상도와 촬영 정보가 같아 더 선명한 02를 남긴다.
+    /// 선명도를 아직 재지 않은 사진이 있는 덩어리는 기다린다. 먼저 보내면 흔들림을 보지 않은 추천이 서버에 남는다.
+    @Test func keepsTheSharperAndWaitsForSharpness() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0, sharpness: 40)
+        try await scene.add("photo-02", minutes: 1, x: 0, sharpness: nil)
+
+        #expect(await scene.uploader().upload() == SimilarUploadReport(waiting: 1))
+        #expect(await scene.sending.requests.isEmpty)
+
+        try await scene.ledger.record("photo-02", step: SharpnessAnalyzer.step, version: SharpnessAnalyzer.version, result: SharpnessAnalyzer.encode(400))
+        _ = await scene.uploader().upload()
+
+        let members = try await scene.repository.similarMembers().filter { $0.photoId == "photo-01" || $0.photoId == "photo-02" }
+        #expect(members.first(where: \.keep)?.photoId == "photo-02")
+    }
+
     /// 끝난 기준: 다른 개정의 특징값은 거리의 크기가 달라 섞지 않는다. 지금 개정으로 다시 계산할 때까지 묶지 않는다.
     @Test func ignoresVectorsOfAnotherRevision() async throws {
         let scene = try Scene()
@@ -329,7 +349,7 @@ struct SimilarUploaderTests {
         let scene = try Scene()
         try await scene.add("photo-01", minutes: 0, x: nil)
         try await scene.add("photo-02", minutes: 1, x: nil)
-        let queue = AnalysisQueue(ledger: scene.ledger, images: SceneImages(), analyzers: [SamePrint()])
+        let queue = AnalysisQueue(ledger: scene.ledger, images: SceneImages(), analyzers: [SamePrint(), SharpnessAnalyzer()])
         let runner = AnalysisRunner(queue: queue, similar: scene.uploader()) { ["photo-01", "photo-02"] }
 
         runner.resume()

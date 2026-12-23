@@ -48,7 +48,9 @@ actor SimilarUploader {
         }
         let rule = rule()
         let version = Self.version(rule)
+        // 남길 한 장을 흔들림으로도 고르니 선명도까지 잰 사진만 계산을 마친 것으로 본다.
         let computed = await ledger.done(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version)
+            .intersection(ledger.done(step: SharpnessAnalyzer.step, version: SharpnessAnalyzer.version))
         let photos = library.candidates
         let byId = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
         let sent = await ledger.results(step: Self.sentStep, version: version)
@@ -63,9 +65,13 @@ actor SimilarUploader {
                 continue
             }
             let vectors = await ledger.results(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version, of: session)
+            let scores = await ledger.results(step: SharpnessAnalyzer.step, version: SharpnessAnalyzer.version, of: session)
             let candidates = session.compactMap { id -> SimilarCandidate? in
                 guard let photo = byId[id], let vector = vectors[id].flatMap(FeaturePrintAnalyzer.decode) else { return nil }
-                return SimilarCandidate(id: id, takenAt: photo.takenAt, vector: vector, area: photo.width * photo.height, hasExif: photo.exifJson != nil)
+                return SimilarCandidate(
+                    id: id, takenAt: photo.takenAt, vector: vector, area: photo.width * photo.height, hasExif: photo.exifJson != nil,
+                    sharpness: scores[id].flatMap(SharpnessAnalyzer.decode)
+                )
             }
             let groups = SimilarPhotoFinder.groups(in: candidates, rule: rule)
             let grouped = Set(groups.flatMap { $0.members.map(\.photoId) })
@@ -83,9 +89,9 @@ actor SimilarUploader {
         return report
     }
 
-    /// 장부의 버전. 특징값 계산이나 묶는 값이 바뀌면 모든 덩어리를 다시 올린다.
+    /// 장부의 버전. 특징값 계산이나 묶는 값, 남길 한 장을 고르는 선명도 계산이 바뀌면 모든 덩어리를 다시 올린다.
     static func version(_ rule: SimilarRule) -> String {
-        "\(FeaturePrintAnalyzer.version)|\(rule.key)"
+        "\(FeaturePrintAnalyzer.version)|\(SharpnessAnalyzer.version)|\(rule.key)"
     }
 
     /// 덩어리의 사진 목록. 사진이 들거나 나면 달라진다.

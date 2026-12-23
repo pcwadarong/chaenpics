@@ -21,6 +21,10 @@ struct SimilarCandidate: Sendable {
     /// 남길 한 장을 고를 때 쓴다(가로 × 세로 픽셀).
     let area: Int
     let hasExif: Bool
+    /// 흔들림(`SharpnessAnalyzer`). 아직 재지 않았으면 nil이다.
+    var sharpness: Double? = nil
+
+    var rank: KeepRank { KeepRank(area: area, hasExif: hasExif, sharpness: sharpness) }
 }
 
 /// 특징값 거리로 비슷한 사진을 묶는 순수 함수. 서버와 저장소는 모른다.
@@ -79,9 +83,9 @@ enum SimilarPhotoFinder {
             .sorted { $0.members[0].photoId < $1.members[0].photoId }
     }
 
-    /// 남길 한 장은 해상도가 큰 것, 촬영 정보가 있는 것, id 순이다(정리 화면의 추천 순서와 같다). 흔들림은 #17 B3에서 더한다.
+    /// 남길 한 장은 `KeepRank`(해상도, 촬영 정보, 흔들림) 순이고 모두 같으면 id 순이다. 정리 화면의 추천 순서와 같다.
     private static func group(_ photos: [SimilarCandidate]) -> SimilarUpload.Group {
-        let keep = photos.min { (-$0.area, $0.hasExif ? 0 : 1, $0.id) < (-$1.area, $1.hasExif ? 0 : 1, $1.id) }!
+        let keep = photos.min { ($0.rank, $0.id) < ($1.rank, $1.id) }!
         let others = photos.filter { $0.id != keep.id }
             .map { (photo: $0, distance: FeaturePrintAnalyzer.distance(keep.vector, $0.vector)) }
             .sorted { ($0.distance, $0.photo.id) < ($1.distance, $1.photo.id) }
