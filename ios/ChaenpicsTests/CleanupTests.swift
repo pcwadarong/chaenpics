@@ -380,6 +380,23 @@ struct CleanupModelTests {
         #expect(try screen.contents.items(.blurry).contains(item))
     }
 
+    @Test("RAW와 JPEG 두 장 모두에 다시 추천 안 함 기록이 있을 때, 다시 추천하기를 한 번 누르면 두 기록이 모두 지워지고 돌아와야 한다")
+    func restoresPairWithBothRecords() async throws {
+        var library = library
+        try library.pairRaw(with: "photo-57")
+        let repository = MockPhotoRepository(library: library)
+        let ids = pairIds.sorted().map { CleanupItem.ID(kind: .blurry, targetId: $0) }
+        for id in ids { try await repository.setDismissed(true, id) }
+        let screen = await open(repository)
+        let item = try #require(try screen.contents.dismissedItems.first)
+        #expect(try screen.contents.dismissedItems.count == 1 && item.id.targetId == "photo-57")
+
+        await screen.model.setDismissed(false, item.id)
+        #expect(try await repository.dismissedCleanupItems().isEmpty)
+        #expect(try screen.contents.dismissedItems.isEmpty && screen.contents.ids(.blurry).contains("photo-57"))
+        #expect(screen.model.failureMessage == nil)
+    }
+
     @Test("확인하는 사이에 남길 사진이 휴지통으로 갔을 때, 나머지를 하나도 보내지 않고 이어서 누를 수도 없어야 한다")
     func stopsWhenKeptPhotoIsGone() async throws {
         let repository = MockPhotoRepository(library: library)

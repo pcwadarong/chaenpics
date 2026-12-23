@@ -116,6 +116,15 @@ struct CleanupContents: Sendable, PhotoEditable {
             .sorted { ($0.photoIds.count, $0.tag.createdAt ?? .distantPast, $0.id) < ($1.photoIds.count, $1.tag.createdAt ?? .distantPast, $1.id) }
     }
 
+    /// 다시 추천하기로 되돌릴 때 지울 기록. RAW와 JPEG 묶음은 짝마다 남은 기록을 모두 지워야 한 번에 돌아온다.
+    /// 항목의 id(표지 쪽)는 맨 뒤다. 중간에 실패해도 항목의 id가 그대로라 다시 저장할 수 있다.
+    func dismissalIds(restoring id: CleanupItem.ID) -> [CleanupItem.ID] {
+        guard let item = dismissedItems.first(where: { $0.id == id }), item.isRawPair else { return [id] }
+        let others = item.photos.map { CleanupItem.ID(kind: id.kind, targetId: $0.id) }
+            .filter { $0 != id && dismissedAtById[$0] != nil }
+        return others + [id]
+    }
+
     /// 지울 태그를 확인할 때 쓰는 이름. 휴지통에 있는 사진은 이 화면에 없어 모른다.
     func fileName(of photoId: Photo.ID) -> String? { photos.first { $0.id == photoId }?.fileName }
 
