@@ -48,16 +48,23 @@ struct AppTabBar: View {
 }
 
 extension EnvironmentValues {
-    /// 탭 막대와 그 위 알림을 합친 높이. 탭 화면은 이 막대 뒤까지 그려진다. 고르는 중처럼 막대가 없으면 0이다.
+    /// 탭 막대와 그 위 알림을 합친 높이. 탭 화면에만 내려 보낸다. 고르는 중처럼 막대가 없거나 탭 막대 묶음 안이면 0이다.
     @Entry var tabBarHeight: CGFloat = 0
 }
 
 extension View {
-    /// 탭 화면 맨 아래에 두는 알림 묶음에 붙인다. 알림이 떠 있을 때만 탭 막대 높이만큼 올리고,
-    /// 비어 있을 때는 자리를 차지하지 않아 화면이 탭 막대 뒤까지 이어진다.
+    /// 탭 화면 맨 아래에 두는 알림과 버튼에 붙인다. 떠 있을 때만 탭 막대 높이만큼 올리고, 비어 있을 때는
+    /// 자리를 차지하지 않아 화면이 탭 막대 뒤까지 이어진다. `SaveNotice`는 스스로 붙인다.
+    /// 안쪽에는 0을 내려 보내, 알림 묶음에 붙이면 그 안의 알림마다 겹쳐 올리지 않는다.
     func clearsTabBar() -> some View {
         modifier(TabBarClearance())
     }
+}
+
+/// 탭 화면 맨 아래에 알림이 떠 있는지. 떠 있으면 탭이 스크롤 끝 여백을 빼서 빈 자리가 두 번 생기지 않는다.
+struct TabBarClearanceKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 private struct TabBarClearance: ViewModifier {
@@ -66,7 +73,9 @@ private struct TabBarClearance: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(\.tabBarHeight, 0)
             .onGeometryChange(for: Bool.self) { $0.size.height > 0 } action: { isShowing = $0 }
             .padding(.bottom, isShowing ? tabBarHeight : 0)
+            .preference(key: TabBarClearanceKey.self, value: isShowing && tabBarHeight > 0)
     }
 }

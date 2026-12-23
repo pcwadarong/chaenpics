@@ -34,6 +34,8 @@ struct RootView: View {
     @State private var photoLinks: PhotoLinkOpener
     /// 탭 막대와 그 위 알림을 합친 높이. 홈 표시줄 영역은 빼고 잰다.
     @State private var bottomBarHeight: CGFloat = 0
+    /// 맨 아래 알림이 떠 있는 탭.
+    @State private var tabsWithNotice: Set<AppTab> = []
 
     init(repository: any PhotoRepository) {
         self.repository = repository
@@ -51,8 +53,13 @@ struct RootView: View {
                     screen(for: tab)
                         // 화면은 탭 막대 뒤까지 그려져 비쳐 보이고, 스크롤 끝의 마지막 칸은 탭 막대 위에서 멈춘다.
                         // 안전 영역(safeAreaPadding, safeAreaInset)으로 주면 탭 안의 NavigationStack 너머 스크롤에
-                        // 여백이 전달되지 않아 스크롤이 멈추고 마지막 칸이 잘린다. 화면 아래 알림은 `clearsTabBar`가 올린다.
-                        .contentMargins(.bottom, bottomBarHeight, for: .scrollContent)
+                        // 여백이 전달되지 않아 스크롤이 멈추고 마지막 칸이 잘린다. 화면 아래 알림은 `clearsTabBar`가 올리고,
+                        // 그동안은 화면이 탭 막대 위에서 끝나 끝 여백을 뺀다.
+                        .contentMargins(.bottom, tabsWithNotice.contains(tab) ? 0 : bottomBarHeight, for: .scrollContent)
+                        .environment(\.tabBarHeight, bottomBarHeight)
+                        .onPreferenceChange(TabBarClearanceKey.self) { isShowing in
+                            if isShowing { tabsWithNotice.insert(tab) } else { tabsWithNotice.remove(tab) }
+                        }
                         .toolbar(.hidden, for: .tabBar)
                         .tag(tab)
                 }
@@ -71,7 +78,6 @@ struct RootView: View {
             // 위젯으로 연 사진의 알림은 고르는 중에도 보인다. 탭 막대 자리에 얹으면 화면의 선택 바를 가려 아래에 쌓는다.
             if isSelectingPhotos { photoLinkNotice }
         }
-        .environment(\.tabBarHeight, bottomBarHeight)
         .onOpenURL { photoLinks.open($0) }
         // 폴더 탭이 그 사진을 열기 전에 다른 탭과 떠 있는 시트를 치운다.
         .onChange(of: photoLinks.opening) { _, opening in
