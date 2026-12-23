@@ -344,6 +344,26 @@ struct CleanupContentsTests {
         #expect(Set(item.removablePhotos.map(\.id)) == stackIds.subtracting(["photo-46"]))
         #expect(!item.trashTarget.changingIds.contains("photo-46-raw") && !item.trashTarget.changingIds.contains("photo-46"))
         #expect(item.bytes == before.bytes)
+        // 줄에서도 짝이 남는 사진으로 보여야 시트의 장 수와 어긋나 보이지 않는다.
+        let pair = try library.photo("photo-46-raw")
+        let kept = try library.photo("photo-46")
+        #expect(item.isKept(pair) && item.hasPairedPhoto(pair) && item.hasPairedPhoto(kept))
+    }
+
+    @Test("지울 사진의 짝이 다른 묶음의 구성원일 때, 그 묶음의 남길 사진이라도 짝으로 함께 지우거나 옮기지 않아야 한다")
+    func groupLeavesPairInOtherGroup() throws {
+        var library = library
+        try library.pairRaw(with: "photo-47")
+        let members = library.similarMembers + [
+            SimilarMember(groupId: "group-2", photoId: "photo-47-raw", distance: 0, keep: true),
+            SimilarMember(groupId: "group-2", photoId: "photo-50", distance: 0.1, keep: false),
+        ]
+        let items = library.contents(members: members).items(.similarGroup)
+        let first = try #require(items.first { $0.id.targetId == "group-1" })
+        let second = try #require(items.first { $0.id.targetId == "group-2" })
+        #expect(first.pairedPhotos.isEmpty && second.pairedPhotos.isEmpty)
+        #expect(!first.trashTarget.changingIds.contains("photo-47-raw") && !first.movablePhotos.contains { $0.id == "photo-47-raw" })
+        #expect(second.keptPhoto?.id == "photo-47-raw" && second.trashTarget.changingIds == ["photo-50"])
     }
 
     @Test("짝이 없거나, 짝이 휴지통에 있거나, 짝도 구성원일 때, 사진마다 한 번만 지울 대상에 들어가야 한다")
@@ -596,6 +616,7 @@ struct CleanupModelTests {
         let form = MoveForm(photos: item.movablePhotos, model: screen.model, editor: screen.editor)
         form.pick(try #require(library.folders.first { $0.id == "folder-keep" }))
         #expect(form.batch?.target.confirmTitle == "7장 옮기기")
+        #expect(form.batch?.target.detail == "고른 사진 7장을 간직 폴더로 옮겨요. 보이지 않는 RAW와 JPEG 짝 2장도 함께예요")
         #expect(await form.move())
         for id in moved { #expect(try await repository.photo(id: id).folderId == "folder-keep", "\(id)") }
 

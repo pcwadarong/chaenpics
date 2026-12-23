@@ -337,7 +337,7 @@ private struct CleanupRow<Actions: View>: View {
                     if let badge = badgeText(photo) { MetaBadge(text: badge).padding(4) }
                 }
                 .overlay(alignment: .topLeading) {
-                    if photo.id == item.keptPhoto?.id {
+                    if item.isKept(photo) {
                         Text("남김")
                             .font(Theme.Fonts.caption.weight(.bold))
                             .foregroundStyle(Theme.Colors.ink)
@@ -353,7 +353,7 @@ private struct CleanupRow<Actions: View>: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityLabel([
             photo.spokenSummary, photo.duration?.spokenText, item.hasPairedPhoto(photo) ? "RAW와 JPEG" : nil,
-            photo.id == item.keptPhoto?.id ? "남길 사진" : nil,
+            item.isKept(photo) ? "남길 사진" : nil,
         ].compactMap(\.self).joined(separator: ", "))
         .accessibilityHint("크게 보기")
     }
