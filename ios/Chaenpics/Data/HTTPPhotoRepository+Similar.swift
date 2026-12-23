@@ -1,0 +1,23 @@
+import Foundation
+
+extension HTTPPhotoRepository {
+    /// 화면에서 누른 쓰기가 아니라 분석이 보내는 것이라 `addFaces`처럼 `ChangeSender`의 줄에 서지 않고, 실패해도 보내지 못한 변경으로 남기지 않는다.
+    /// 다시 보내는 건 `SimilarUploader`가 장부를 보고 한다. 같은 묶음을 다시 올리면 서버가 같은 묶음으로 바꿀 뿐이다.
+    /// 답의 묶음으로 캐시를 고치지 않고 다음 읽기에서 받는다. `revision`이 바뀌어 다음 받기가 묶음 전체를 다시 받는다.
+    /// 보내기 전에 보이던 목록이 서버의 지금 목록인지 확인하는 이유는 `addFaces`와 같다.
+    func saveSimilarGroups(_ upload: SimilarUpload, changeId: PhotoChange.ID) async throws -> SavedSimilarGroups {
+        guard !upload.photoIds.isEmpty else { throw PhotoRepositoryError.invalidRequest }
+        try await library.confirmCurrent()
+        let body = try APIClient.encoder.encode(SimilarBody(changeId: changeId, photoIds: upload.photoIds, groups: upload.groups))
+        let (status, data) = try await library.whileWriting { [client] in
+            try await client.exchange(.post, "/similar-groups", body: body, timeout: ChangeSender.writeTimeout)
+        }
+        return try APIClient.decode(status: status, data: data)
+    }
+}
+
+private struct SimilarBody: Encodable {
+    let changeId: PhotoChange.ID
+    let photoIds: [Photo.ID]
+    let groups: [SimilarUpload.Group]
+}
