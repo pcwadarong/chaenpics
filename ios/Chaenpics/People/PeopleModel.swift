@@ -32,10 +32,12 @@ final class PeopleModel {
     let loader: Loader<People>
     private let repository: any PhotoRepository
     private let editor: PhotoEditor
+    private let rejections: NameSuggestionRejections
 
-    init(repository: any PhotoRepository, editor: PhotoEditor) {
+    init(repository: any PhotoRepository, editor: PhotoEditor, rejections: NameSuggestionRejections = .standard) {
         self.repository = repository
         self.editor = editor
+        self.rejections = rejections
         loader = Loader(editor: editor) {
             async let photos = repository.allPhotos()
             async let folders = repository.folders()
@@ -44,11 +46,13 @@ final class PeopleModel {
             async let faces = repository.faces()
             async let dismissed = repository.dismissedSuggestions()
             let read = try await (photos: photos, folders: folders, tags: tags, photoTags: photoTags, faces: faces, dismissed: dismissed)
-            // 얼굴 묶기는 얼굴 수의 제곱만큼 걸린다. 화면이 멈추지 않게 메인 액터 밖에서 만든다(`People.clusterNumbers`).
+            rejections.keep(only: Set(read.faces.map(\.id)))
+            let rejected = rejections.all
+            // 얼굴 묶기와 닮은 사람 찾기는 얼굴 수의 제곱만큼 걸린다. 화면이 멈추지 않게 메인 액터 밖에서 만든다(`People.clusterNumbers`).
             return await Task.detached(priority: .userInitiated) {
                 People(
                     photos: read.photos, folders: read.folders, tags: read.tags, photoTags: read.photoTags,
-                    faces: read.faces, dismissed: read.dismissed
+                    faces: read.faces, dismissed: read.dismissed, rejectedSuggestions: rejected
                 )
             }.value
         }
@@ -91,6 +95,12 @@ final class PeopleModel {
             reload()
             throw PhotoRepositoryError.savedButPersonMerged
         }
+    }
+
+    /// "엄마예요?"에 "아니에요"를 눌렀다. 이 묶음에는 그 사람을 다시 묻지 않는다. 사진과 이름은 바뀌지 않는다.
+    func rejectSuggestion(_ tagId: Tag.ID, for face: UnknownFace) {
+        rejections.insert(tagId, for: face.faceIds)
+        loader.update { $0.apply(.rejectedSuggestion(face.faceIds, tagId)) }
     }
 
     func setHidden(_ isHidden: Bool, person id: Tag.ID) async throws {

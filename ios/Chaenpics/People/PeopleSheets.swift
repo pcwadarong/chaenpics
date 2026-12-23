@@ -14,15 +14,19 @@ struct NamingSheet: View {
     @FocusState private var isNameFocused: Bool
 
     init(
-        subject: NamingSubject, name: String = "", model: PeopleModel, repository: any PhotoRepository,
+        subject: NamingSubject, name: String = "", suggested: Tag? = nil, model: PeopleModel, repository: any PhotoRepository,
         didMerge: @escaping (Tag.ID) -> Void = { _ in }
     ) {
         self.model = model
         self.repository = repository
         self.didMerge = didMerge
         let form = NamingForm(subject: subject, name: name)
-        // 얼굴의 이름은 카드에서 이미 적고 저장을 눌렀다.
-        if case .face = subject { _ = form.submit(among: model.loader.value?.tags ?? []) }
+        // 얼굴의 이름은 카드에서 이미 적고 저장을 눌렀거나, 물은 사람에 "맞아요"를 눌렀다.
+        if let suggested {
+            form.acceptSuggestion(suggested)
+        } else if case .face = subject {
+            _ = form.submit(among: model.loader.value?.tags ?? [])
+        }
         _form = State(initialValue: form)
     }
 

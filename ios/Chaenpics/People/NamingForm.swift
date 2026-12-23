@@ -48,6 +48,15 @@ final class NamingForm {
         return nil
     }
 
+    /// 닮은 사람으로 물은 사람이 맞다고 했다. 이름을 적은 것처럼 같은 사람인지 다시 묻지 않고, 장 수를 확인받는 단계로 간다.
+    /// 저장은 이미 있는 이름을 고른 것과 같은 길(`PersonName.existing`)이라, 묶음의 얼굴과 사진에만 그 사람의 이름이 붙는다.
+    func acceptSuggestion(_ tag: Tag) {
+        guard step == .editing, case .face = subject, tag.kind == .person else { return }
+        saving.clearError()
+        name = tag.name
+        step = .confirming(.existing(tag.id))
+    }
+
     func confirmSamePerson() {
         guard case .asking(let tag) = step else { return }
         saving.clearError()
