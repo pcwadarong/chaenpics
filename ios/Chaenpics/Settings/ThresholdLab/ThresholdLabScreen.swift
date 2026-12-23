@@ -9,7 +9,7 @@ struct ThresholdLabScreen: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        SubScreen(title: "기준값 실험실", tab: .settings, meta: "개발용 · 이 폰에만 저장") {
+        SubScreen(title: "기준값 실험실", exit: .close, meta: "개발용 · 이 폰에만 저장") {
             EmptyView()
         } content: {
             VStack(alignment: .leading, spacing: 0) {

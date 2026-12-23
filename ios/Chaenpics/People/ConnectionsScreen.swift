@@ -13,7 +13,6 @@ struct ConnectionsScreen: View {
     /// 합친 뒤에 남은 사람을 알린다. nil이면 이름을 바꾸거나 숨길 수 없다. 되돌리기 알림이 인물 탭에만 있어서다.
     let didMerge: ((Tag.ID) -> Void)?
 
-    @Environment(\.dismiss) private var dismiss
     @State private var model: PeopleModel
     @State private var center: ConnectionNode
     @State private var selectedNode: ConnectionNode?
@@ -65,17 +64,10 @@ struct ConnectionsScreen: View {
 
     private var header: some View {
         AdaptiveStack(spacing: 10) {
-            Button {
-                dismiss()
-            } label: {
-                Text("← \(origin == .people ? AppTab.people.title : "사진 정보")")
-                    .centeredMetaFont()
-                    .foregroundStyle(Theme.Colors.ink)
-                    .frame(minWidth: Theme.Spacing.minTouchTarget, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(origin == .people ? "인물로 돌아가기" : "사진 정보로 돌아가기")
+            BackButton(
+                destination: origin == .people ? AppTab.people.label : "사진 정보",
+                accessibilityLabel: origin == .people ? "인물로 돌아가기" : "사진 정보로 돌아가기"
+            )
             Spacer(minLength: 0)
             Text("연결 보기")
                 .centeredMetaFont()

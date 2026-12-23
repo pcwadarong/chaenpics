@@ -50,7 +50,7 @@ struct FolderScreenStateTests {
         #expect(!inbox.exists("하위 폴더 만들기"))
     }
 
-    @Test("깊이 들어갔을 때, 경로에서 가까운 폴더가 먼저 보여야 한다", .timeLimit(.minutes(1)))
+    @Test("깊이 들어갔을 때, 뒤로 버튼이 바로 앞 폴더로 화면 안에 보여야 한다", .timeLimit(.minutes(1)))
     func deepPathShowsNearestFolder() async throws {
         let parents = ["간직", "인물", "이름이 조금 긴 하위 폴더", "그 안의 하위 폴더"]
         let screen = try HostedScreen(SubScreen(title: "더 안쪽 폴더", parents: parents) { EmptyView() })

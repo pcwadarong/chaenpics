@@ -2,21 +2,25 @@ import SwiftUI
 
 struct TimeShiftSheet: View {
     let store: (_ minutes: Int, _ confirmed: TimeShiftTarget) async throws -> Void
+    /// 날짜 시트에서 넘어왔으면 그리로 돌아가는 길.
+    let back: BackButton.Stop?
 
     @Environment(\.dismiss) private var dismiss
     @State private var form: TimeShiftForm
 
     init(
-        target: TimeShiftTarget, store: @escaping (_ minutes: Int, _ confirmed: TimeShiftTarget) async throws -> Void
+        target: TimeShiftTarget, store: @escaping (_ minutes: Int, _ confirmed: TimeShiftTarget) async throws -> Void,
+        back: BackButton.Stop? = nil
     ) {
         self.store = store
+        self.back = back
         _form = State(initialValue: TimeShiftForm(target: target))
     }
 
     private var countText: String { form.target.photos.count.photoCountText }
 
     var body: some View {
-        SheetScaffold(title: "시간 밀기", isCloseDisabled: form.isSaving) {
+        SheetScaffold(title: "시간 밀기", isCloseDisabled: form.isSaving, back: back) {
             if form.isConfirming { confirmation } else { picker }
         }
     }

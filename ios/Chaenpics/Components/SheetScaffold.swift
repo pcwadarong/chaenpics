@@ -8,13 +8,17 @@ struct SheetScaffold<Content: View>: View {
     var isCloseDisabled = false
     /// 쓰던 글이 있어 바로 닫으면 안 될 때 정한다. 쓸어내려 닫지 못하고, 닫기 버튼은 시트를 닫는 대신 이것을 부른다.
     var askBeforeClosing: (() -> Void)?
+    /// 시트 안에서 넘어온 단계면 앞 단계로 돌아가는 길. 제목 위에 뒤로 버튼을 두고, ×는 그대로 시트 전체를 닫는다.
+    var back: BackButton.Stop?
     @ViewBuilder let content: Content
-
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if let back {
+                    BackButton(destination: back.name, accessibilityLabel: "\(back.name)로 돌아가기", action: back.action)
+                        .disabled(isCloseDisabled)
+                }
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
@@ -31,13 +35,8 @@ struct SheetScaffold<Content: View>: View {
                     }
                     .lineLimit(1)
                     Spacer()
-                    Button {
-                        if let askBeforeClosing { askBeforeClosing() } else { dismiss() }
-                    } label: {
-                        Text("×").accessibilityLabel("닫기")
-                    }
-                    .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.sheetTitle)))
-                    .disabled(isCloseDisabled)
+                    CloseButton(action: askBeforeClosing)
+                        .disabled(isCloseDisabled)
                 }
                 content
             }

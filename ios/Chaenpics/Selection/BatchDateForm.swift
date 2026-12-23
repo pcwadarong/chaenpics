@@ -47,6 +47,13 @@ final class BatchDateForm: Identifiable {
         pickShift()
     }
 
+    /// 시간 밀기에서 날짜로 돌아간다. 고른 날짜와 밀 시간은 둘 다 남겨, 다시 넘어가도 그대로다.
+    func showDay() {
+        guard picker.canPick else { return }
+        isShifting = false
+        picker.pick(.day(pickedDay))
+    }
+
     private func pickShift() {
         picker.pick(pickedAmount.total == 0 ? nil : .shift(minutes: pickedAmount.total))
     }

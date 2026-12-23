@@ -66,7 +66,6 @@ struct SettingsScreen: View {
         // 기준값 실험실은 Release에 넣지 않는다(scripts/check-local-only.sh). 설정 탭에 내비게이션을 두지 않으려고 화면을 덮어 연다.
         .fullScreenCover(isPresented: $showsThresholdLab) {
             ThresholdLabScreen()
-                .environment(\.returnToDepth) { _ in showsThresholdLab = false }
         }
         #endif
         .sheet(item: $homeForm) { form in

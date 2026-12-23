@@ -10,7 +10,6 @@ struct PhotoScreen: View {
     let editor: PhotoEditor
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.exportPhotos) private var exportPhotos
     @State private var photoId: Photo.ID
     @State private var loader: Loader<PhotoLibrary>
@@ -155,14 +154,14 @@ struct PhotoScreen: View {
         .sheet(item: $datedPhoto) { photo in
             // 묶음은 한 장처럼 다뤄 날짜를 함께 바꾼다. 한쪽만 바뀌면 그리드에서 두 칸으로 갈라진다.
             let photos = bundle(of: photo)
-            DateSheet(target: TimeShiftTarget(photo: photo, photos: photos), shift: shiftTime) { showShift in
+            DateSheet(dayTitle: "날짜 바꾸기", target: TimeShiftTarget(photo: photo, photos: photos), shift: shiftTime) { showShift in
                 TakenDateSheet(photo: photo, count: photos.count, showShift: showShift) {
                     try await editor.save(PhotoEdits(takenAtOverride: $0), for: photos.map(\.id), confirmedCount: photos.count)
                 }
             }
         }
         .sheet(item: $datedRoll) { dated in
-            DateSheet(target: TimeShiftTarget(photo: dated.photo, roll: dated.roll), shift: shiftTime) { showShift in
+            DateSheet(dayTitle: "롤 날짜 바꾸기", target: TimeShiftTarget(photo: dated.photo, roll: dated.roll), shift: shiftTime) { showShift in
                 RollDateSheet(photo: dated.photo, roll: dated.roll, showShift: showShift) { day, confirmed in
                     try await editor.moveRoll(of: dated.photo.id, to: day, confirmed: confirmed)
                 }
@@ -276,15 +275,8 @@ struct PhotoScreen: View {
 
     private var controls: some View {
         HStack(alignment: .top, spacing: 8) {
-            Button {
-                dismiss()
-            } label: {
-                Text("← \(origin)")
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    .accessibilityLabel("\(origin) 화면으로 돌아가기")
-            }
-            .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .meta))
-            .frame(maxWidth: .infinity, alignment: .leading)
+            BackButton(destination: origin, accessibilityLabel: "\(origin) 화면으로 돌아가기")
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let photo = loader.value?.info(of: shownId)?.photo {
                 // 내보내기와 즐겨찾기는 그리드처럼 묶음 전체에 한다. 묶음 전체가 한 칸이라 표지의 별이 묶음의 별이다.
                 let members = members.isEmpty ? [photo] : members
