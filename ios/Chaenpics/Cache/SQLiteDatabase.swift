@@ -54,16 +54,27 @@ final class SQLiteDatabase {
 
     /// 첫 열을 글자나 바이트로 읽는다.
     func column(_ sql: String, _ values: Value...) throws -> [Data] {
+        try rows(sql, values, columns: 1).map { $0[0] }
+    }
+
+    /// 앞의 `columns`개 열을 글자나 바이트로 읽는다.
+    func rows(_ sql: String, _ values: Value..., columns: Int) throws -> [[Data]] {
+        try rows(sql, values, columns: columns)
+    }
+
+    private func rows(_ sql: String, _ values: [Value], columns: Int) throws -> [[Data]] {
         let statement = try prepare(sql)
         defer { sqlite3_finalize(statement) }
         for (index, value) in values.enumerated() { try bind(value, at: Int32(index + 1), in: statement) }
-        var rows: [Data] = []
+        var rows: [[Data]] = []
         while true {
             let code = sqlite3_step(statement)
             if code == SQLITE_DONE { return rows }
             guard code == SQLITE_ROW else { throw Failure(code: code) }
-            let count = Int(sqlite3_column_bytes(statement, 0))
-            rows.append(count == 0 ? Data() : Data(bytes: sqlite3_column_blob(statement, 0), count: count))
+            rows.append((0..<Int32(columns)).map { column in
+                let count = Int(sqlite3_column_bytes(statement, column))
+                return count == 0 ? Data() : Data(bytes: sqlite3_column_blob(statement, column), count: count)
+            })
         }
     }
 

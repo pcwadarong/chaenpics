@@ -523,6 +523,26 @@ actor MockPhotoRepository: PhotoRepository {
         dismissedCleanupAt[id] = isDismissed ? now() : nil
     }
 
+    /// 서버처럼 이미 있는 id는 덮어쓰지 않는다. 기록을 남기지 않아 되돌리지 않는다.
+    func addFaces(_ faces: [DetectedFace], changeId: PhotoChange.ID) async throws -> AddedFaces {
+        try await waitForEdit()
+        guard !faces.isEmpty, Set(faces.map(\.id)).count == faces.count else { throw PhotoRepositoryError.invalidRequest }
+        for photoId in Set(faces.map(\.photoId)).sorted() { _ = try index(of: photoId) }
+        try checkNotPurging(faces.map(\.photoId))
+        var added: [Face] = []
+        var skipped: [Face.ID] = []
+        for face in faces {
+            if let existing = library.faces.first(where: { $0.id == face.id }) {
+                if existing.photoId != face.photoId { skipped.append(face.id) }
+                continue
+            }
+            let new = Face(id: face.id, photoId: face.photoId, tagId: nil, embedding: face.embedding, bbox: face.bbox)
+            library.faces.append(new)
+            added.append(new)
+        }
+        return AddedFaces(added: added, skipped: skipped)
+    }
+
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange {

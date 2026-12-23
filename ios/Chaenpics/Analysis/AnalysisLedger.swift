@@ -48,12 +48,41 @@ actor AnalysisLedger {
         ).first
     }
 
+    /// `step`을 `version`으로 끝냈는데 `next`는 같은 버전으로 아직 끝내지 않은 사진과 그 값. 사진 id 순이다.
+    /// 계산한 뒤에 따로 하는 일(서버에 올리기)이 남은 사진을 한 번에 찾는다. 읽지 못하면 남은 게 없다고 답한다.
+    func results(step: String, version: String, notDoneIn next: String) -> [(photoId: Photo.ID, result: Data)] {
+        do {
+            return try open().rows(
+                """
+                SELECT a.photo_id, a.result FROM analyses a
+                WHERE a.step = ?1 AND a.version = ?2
+                  AND NOT EXISTS (SELECT 1 FROM analyses n WHERE n.photo_id = a.photo_id AND n.step = ?3 AND n.version = ?2)
+                ORDER BY a.photo_id
+                """,
+                .text(step), .text(version), .text(next), columns: 2
+            ).map { (String(decoding: $0[0], as: UTF8.self), $0[1]) }
+        } catch {
+            return []
+        }
+    }
+
     /// 끝냈다고 적는다. 다른 버전으로 적힌 줄은 바꾼다.
     func record(_ photoId: Photo.ID, step: String, version: String, result: Data) throws {
         try open().run(
             "INSERT OR REPLACE INTO analyses (photo_id, step, version, result) VALUES (?, ?, ?, ?)",
             .text(photoId), .text(step), .text(version), .blob(result)
         )
+    }
+
+    /// 여러 사진을 한 번에 끝냈다고 적는다. 수만 줄이어도 트랜잭션 하나다.
+    func record(_ photoIds: [Photo.ID], step: String, version: String, result: Data) throws {
+        let database = try open()
+        try database.transaction {
+            try database.run(
+                "INSERT OR REPLACE INTO analyses (photo_id, step, version, result) VALUES (?, ?, ?, ?)",
+                photoIds.map { [.text($0), .text(step), .text(version), .blob(result)] }
+            )
+        }
     }
 
     /// 파일을 지운다. 다음에 쓸 때 새로 만든다.

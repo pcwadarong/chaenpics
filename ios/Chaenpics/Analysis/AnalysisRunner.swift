@@ -4,26 +4,40 @@ import Foundation
 /// 백그라운드 작업(BGProcessing)은 아직 쓰지 않는다. 몇 주 써 보고 열려 있는 동안만으로 모자라면 더한다.
 @MainActor
 final class AnalysisRunner {
+    /// 이만큼 계산할 때마다 찾은 얼굴을 올린다. 2만 장을 다 계산할 때까지 기다리지 않는다.
+    static let uploadEvery = 200
+
     private let queue: AnalysisQueue
+    private let uploader: FaceUploader?
     private let photoIds: @Sendable () async throws -> [Photo.ID]
     /// 마지막으로 시작한 작업. 끝나도 남겨 두어 `finished`가 결과를 준다.
     private var task: Task<AnalysisReport?, Never>?
     private var isRunning = false
 
-    init(queue: AnalysisQueue, photoIds: @escaping @Sendable () async throws -> [Photo.ID]) {
+    init(queue: AnalysisQueue, uploader: FaceUploader? = nil, photoIds: @escaping @Sendable () async throws -> [Photo.ID]) {
         self.queue = queue
+        self.uploader = uploader
         self.photoIds = photoIds
     }
 
-    /// 휴지통 밖의 사진을 저장소가 준 순서대로 계산한다. 단위 테스트가 앱을 띄울 때는 돌리지 않는다.
+    /// UI 테스트가 앱을 띄울 때 넣는 실행 환경 값. 있으면 분석을 돌리지 않는다.
+    /// 돌리면 목데이터 저장소의 읽기와 실패 횟수(`MOCK_*`)를 분석이 써 버려 화면이 기다리던 결과가 흔들린다.
+    static let disabledKey = "CHAENPICS_ANALYSIS_OFF"
+
+    /// 휴지통 밖의 사진을 저장소가 준 순서대로 계산하고, 찾은 얼굴을 올린다. 단위 테스트와 UI 테스트가 앱을 띄울 때는 돌리지 않는다.
     static func live(repository: any PhotoRepository, backend: AppBackend) -> AnalysisRunner? {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil, !PhotoAnalyzers.all.isEmpty else { return nil }
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["XCTestConfigurationFilePath"] == nil, environment[disabledKey] == nil, !PhotoAnalyzers.all.isEmpty else {
+            return nil
+        }
         let images: any AnalysisImageSource = switch backend {
         case .mock: RepositoryThumbnailSource(repository: repository)
         case .http: SavedThumbnailSource(files: .standard)
         }
-        let queue = AnalysisQueue(ledger: .standard(for: backend), images: images, analyzers: PhotoAnalyzers.all)
-        return AnalysisRunner(queue: queue) { try await repository.allPhotos().map(\.id) }
+        let ledger = AnalysisLedger.standard(for: backend)
+        let queue = AnalysisQueue(ledger: ledger, images: images, analyzers: PhotoAnalyzers.all)
+        let uploader = FaceUploader(ledger: ledger) { faces, changeId in try await repository.addFaces(faces, changeId: changeId) }
+        return AnalysisRunner(queue: queue, uploader: uploader) { try await repository.allPhotos().map(\.id) }
     }
 
     /// 돌고 있지 않으면 시작한다. 멈춘 직전 작업이 아직 끝나지 않았으면 그것이 장부에 다 적은 뒤에 시작한다.
@@ -32,12 +46,24 @@ final class AnalysisRunner {
         if isRunning, let task, !task.isCancelled { return }
         let previous = task
         let queue = queue
+        let uploader = uploader
         let photoIds = photoIds
+        let every = Self.uploadEvery
         // 화면보다 뒤로 미룬다. 계산은 액터와 분석기 안에서 돌아 메인 액터를 쓰지 않는다.
         let next = Task.detached(priority: .background) { () -> AnalysisReport? in
             _ = await previous?.value
+            // 앞에서 네트워크가 없어 남긴 얼굴부터 올린다. 사진 목록을 못 읽어도(서버가 꺼짐) 장부만으로 해 본다.
+            _ = await uploader?.upload()
             guard !Task.isCancelled, let ids = try? await photoIds() else { return nil }
-            return await queue.run(ids)
+            var report = AnalysisReport()
+            for start in stride(from: 0, to: ids.count, by: every) {
+                let part = await queue.run(Array(ids[start..<min(start + every, ids.count)]))
+                report.add(part)
+                if part.isCancelled { break }
+                if !part.analyzed.isEmpty { _ = await uploader?.upload() }
+            }
+            report.isCancelled = Task.isCancelled
+            return report
         }
         task = next
         isRunning = true

@@ -70,4 +70,12 @@ struct AnalysisReport: Equatable, Sendable {
     var waiting: [Photo.ID] = []
     var failed: [Photo.ID] = []
     var isCancelled = false
+
+    /// 나눠 돌린 결과를 이어 붙인다.
+    mutating func add(_ other: AnalysisReport) {
+        analyzed += other.analyzed
+        waiting += other.waiting
+        failed += other.failed
+        isCancelled = isCancelled || other.isCancelled
+    }
 }
