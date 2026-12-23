@@ -11,6 +11,10 @@ ios/Chaenpics/Info.plist
 ios/ChaenpicsWidget/Info.plist
 ios/*/*.entitlements
 
+# 얼굴 벡터 모델. 비상업 연구용 가중치라 레포에 넣지 않는다(docs/FACE_MODEL.md)
+ios/Chaenpics/Resources/FaceModel/*
+!ios/Chaenpics/Resources/FaceModel/.gitkeep
+
 # 빌드 결과물
 build/
 dist/
