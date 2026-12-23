@@ -1,0 +1,197 @@
+# staging 만들기 (Cloudflare)
+
+이슈 #18의 Cloudflare 부분을 실제로 만드는 순서다. 소유자가 자기 맥에서 `npx wrangler login`을 한 뒤 위에서부터 차례로 실행한다.
+레포의 설정(`api/wrangler.jsonc`의 `env.staging`)은 이 순서대로 만든 것에 맞춰 두었고, 실제 값은 레포에 넣지 않는다.
+
+Sign in with Apple은 유료 Apple 계정이 생긴 뒤에 따로 붙인다. 그 전에는 배포한 서버가 `localhost`가 아닌 요청을 모두 403 `local_only`로 거절해서, 앱으로 올리고 지우는 확인은 아직 할 수 없다. 이 문서에서는 만들기, 잠금 확인, 배포까지만 한다.
+
+## 먼저 알아 둘 것
+
+> **staging에는 가짜 사진만 올린다.** 버킷 잠금을 걸면 올린 파일은 30일 동안 소유자 본인도 지울 수 없다. 실제 사진을 실수로 올리면 30일 동안 그대로 남는다. 시험 파일은 아래처럼 직접 만든 글자 파일이나 목데이터 이미지만 쓴다(AGENTS.md 0-8).
+
+> **R2를 처음 켤 때 결제 수단 등록을 요구할 수 있다.** 무료 한도(저장 10GB) 안에서 쓰더라도 대시보드의 R2 화면에서 결제 정보를 먼저 넣으라고 할 수 있다. Workers와 D1은 무료 플랜으로 된다.
+
+> **prod는 이 문서로 만들지 않는다.** staging에서 아래 확인이 모두 끝난 뒤 따로 확인받고 연다. prod 버킷 이름을 staging 설정에 넣지 않게, `staging/config.ts`는 이름에 `staging`이 없는 버킷을 거절한다.
+
+| 표시 | 뜻 |
+| --- | --- |
+| ⚠️ 되돌릴 수 없음 | 실행한 뒤 30일 동안 무를 수 없거나, 무르려면 지우는 작업이 필요하다 |
+| ✅ 되돌릴 수 있음 | 지우거나 다시 실행하면 처음으로 돌아간다 |
+
+## 만드는 것
+
+| 무엇 | 이름 | 레포에 적는 곳 |
+| --- | --- | --- |
+| Worker | `chaenpics-api-staging` | `api/wrangler.jsonc`의 `env.staging.name` |
+| D1 데이터베이스 | `chaenpics-staging` | 이름만 `database_name`에. id는 자리 표시자 |
+| R2 버킷 | 직접 정한다. `staging`이 들어가야 한다 | 자리 표시자만 |
+| R2 버킷 잠금 규칙 | 모든 파일, 올린 뒤 30일 | 적지 않는다 |
+| R2 서명 토큰 | staging 버킷 하나에만 Object Read & Write | 적지 않는다. Worker secret으로만 넣는다 |
+
+실제 D1 id와 버킷 이름은 셸 환경 변수로 들고 다니고, `npm run staging:config`가 커밋하지 않는 `api/wrangler.staging.local.jsonc`에 채운다(`.gitignore`의 `wrangler.*.local.jsonc`). 계정 id, 토큰, 키는 비밀번호 관리자에 두고 레포와 `.env`에 쓰지 않는다.
+
+## 0. 준비 ✅
+
+모든 명령은 `api/` 폴더에서 터미널 창 하나로 친다. 중간에 `export`한 값은 그 창에만 남아서, 창을 닫으면 0번의 `export`부터 다시 한다.
+
+```bash
+cd api
+export WRANGLER_SEND_METRICS=false   # wrangler가 사용 통계를 Cloudflare에 보내지 않게 한다
+npm ci --registry https://registry.npmjs.org
+npm run staging:check      # 원격 없이 staging 설정을 검사한다. 여기서 막히면 다음으로 가지 않는다
+npx wrangler login         # 브라우저가 열린다
+npx wrangler whoami        # 로그인한 계정과 계정 id를 본다. 계정 id는 비밀번호 관리자에 적는다
+```
+
+계정이 여럿이면 `export CLOUDFLARE_ACCOUNT_ID=<계정 id>`로 고른다. 이 값도 셸에만 둔다.
+
+버킷 이름을 정해 셸에 둔다. 소문자, 숫자, 하이픈으로 3~63자이고 `staging`이 들어가야 한다.
+
+```bash
+export CHAENPICS_STAGING_BUCKET=<정한 버킷 이름>
+```
+
+## 1. D1 만들기 ✅
+
+```bash
+npx wrangler d1 create chaenpics-staging --location apac
+```
+
+이름은 `chaenpics-staging` 그대로 쓴다. 설정의 `database_name`과 같아야 한다. 출력에 나온 `database_id`를 셸에 둔다.
+
+> **설정 파일에 추가할지 물으면 아니오를 고른다.** 예를 고르면 실제 id가 `api/wrangler.jsonc`에 들어가 커밋될 수 있다. 끝난 뒤 `git status`에 `wrangler.jsonc`가 보이면 `git checkout wrangler.jsonc`로 되돌린다. 2번의 버킷도 같다.
+
+```bash
+export CHAENPICS_STAGING_D1_ID=<출력의 database_id>
+```
+
+무르려면 `npx wrangler d1 delete chaenpics-staging`이다. 아직 빈 DB라 잃는 것이 없다.
+
+## 2. R2 버킷 만들기 ✅
+
+```bash
+npx wrangler r2 bucket create "$CHAENPICS_STAGING_BUCKET" --location apac
+```
+
+빈 버킷은 대시보드나 wrangler로 지울 수 있다. 3번의 잠금을 걸고 파일을 하나라도 올린 뒤에는 30일 동안 지울 수 없다.
+
+## 3. 버킷 잠금 걸기 ⚠️ 되돌릴 수 없음
+
+```bash
+npx wrangler r2 bucket lock add "$CHAENPICS_STAGING_BUCKET" keep-30-days "" --retention-days 30
+npx wrangler r2 bucket lock list "$CHAENPICS_STAGING_BUCKET"
+```
+
+`""`는 모든 경로에 건다는 뜻이다. `lock list`에 `keep-30-days`, 모든 경로, 30일이 보여야 한다.
+
+이 뒤로 올린 파일은 올린 때부터 30일 동안 누구도 지우거나 덮어쓸 수 없다. 버킷도 비어야 지울 수 있어서, 파일을 하나 올리면 버킷도 30일 동안 남는다.
+잠금 규칙은 계정 관리자가 지울 수 있지만 AGENTS.md 0-7에 따라 끄거나 바꾸지 않는다.
+
+## 4. 잠금이 거절하는지 확인 ⚠️ 되돌릴 수 없음
+
+이슈 #18의 끝난 기준 "잠긴 파일의 삭제와 덮어쓰기가 staging에서 거절돼요"를 여기서 확인한다. 시험 파일은 30일 동안 남는다.
+
+```bash
+printf 'chaenpics staging lock check\n' > /tmp/lock-check.txt
+npx wrangler r2 object put "$CHAENPICS_STAGING_BUCKET/lock-check/first.txt" --file /tmp/lock-check.txt --remote
+```
+
+| 시도 | 명령 | 기대 |
+| --- | --- | --- |
+| 덮어쓰기 | 위 `put`을 같은 키로 한 번 더 | 거절 |
+| 지우기 | `npx wrangler r2 object delete "$CHAENPICS_STAGING_BUCKET/lock-check/first.txt" --remote` | 거절 |
+| 남았는지 | `npx wrangler r2 object get "$CHAENPICS_STAGING_BUCKET/lock-check/first.txt" --remote --pipe` | 처음 내용 그대로 |
+
+> **하나라도 통과하면 멈춘다.** 덮어쓰기나 지우기가 성공했다면 잠금이 걸리지 않은 것이다. 다음 단계로 가지 않고 3번의 `lock list`부터 다시 본다. 이 확인은 `wrangler login`의 권한(계정 전체)으로 한다. 가장 센 권한으로도 지워지지 않는 걸 보는 것이다.
+
+## 5. 서명 토큰 만들기 ✅
+
+Worker가 앱에 줄 업로드·다운로드 주소에 서명하는 키다. wrangler로는 만들 수 없어서 대시보드에서 만든다.
+
+1. 대시보드 → R2 → API 토큰 관리 → API 토큰 만들기
+2. 권한: **Object Read & Write**. 업로드 주소에 서명해야 해서 읽기 전용으로는 안 된다
+3. 적용 대상: **특정 버킷만** → staging 버킷 하나. 계정의 모든 버킷을 고르지 않는다
+4. 만든 뒤 보이는 Access Key ID와 Secret Access Key를 비밀번호 관리자에 적는다. 한 번만 보인다
+
+> **이 토큰은 파일을 지울 수 있다고 보고 다룬다.** Cloudflare 문서는 Object Read & Write에서 지우기만 뺄 수 있는지 밝히지 않는다. 그래서 막는 장치는 세 겹이다. 토큰은 staging 버킷 하나에만 닿고, Worker는 GET과 PUT 주소만 서명하며(`api/src/storage.ts`, 메서드도 서명에 들어간다), 올린 지 30일이 안 된 파일은 잠금이 막는다. 앱은 이 토큰을 받지 않는다.
+
+이 토큰으로도 4번의 시험 파일이 지워지지 않는지 본다. rclone이 필요하다(없으면 `brew install rclone`). rclone 설정 파일에 남기지 않게 환경 변수로만 넘긴다.
+
+```bash
+read -rs R2_ACCESS_KEY_ID && export R2_ACCESS_KEY_ID          # 붙여 넣고 엔터. 화면에 안 보인다
+read -rs R2_SECRET_ACCESS_KEY && export R2_SECRET_ACCESS_KEY
+export R2_S3_ENDPOINT="https://<계정 id>.r2.cloudflarestorage.com"
+export RCLONE_CONFIG_STG_TYPE=s3 RCLONE_CONFIG_STG_PROVIDER=Cloudflare \
+  RCLONE_CONFIG_STG_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" RCLONE_CONFIG_STG_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+  RCLONE_CONFIG_STG_ENDPOINT="$R2_S3_ENDPOINT"
+
+rclone ls "stg:$CHAENPICS_STAGING_BUCKET/lock-check"                   # 보여야 한다
+rclone deletefile "stg:$CHAENPICS_STAGING_BUCKET/lock-check/first.txt" # 거절돼야 한다
+```
+
+마지막으로 대시보드 → R2 → API 토큰 관리에서 만든 토큰의 적용 대상이 staging 버킷 하나로만 보이는지 확인한다. 모든 버킷이면 토큰을 지우고 다시 만든다.
+rclone으로는 이 범위를 확인할 수 없다. 버킷 목록을 보려면 계정 권한이 필요해서, 범위가 staging 하나든 계정 전체든 Object Read & Write 토큰은 똑같이 권한 오류가 난다.
+
+## 6. staging 설정 채우기 ✅
+
+```bash
+npx wrangler d1 list       # chaenpics-staging 줄의 id가 아래 값과 같은지 본다
+echo "$CHAENPICS_STAGING_D1_ID"
+npm run staging:config
+```
+
+`CHAENPICS_STAGING_D1_ID`와 `CHAENPICS_STAGING_BUCKET`으로 `api/wrangler.staging.local.jsonc`를 만든다. 이 파일은 커밋하지 않는다. `git status`에 보이면 멈추고 `.gitignore`를 확인한다.
+아래 wrangler 명령에는 모두 `--config wrangler.staging.local.jsonc --env staging`을 붙인다. 빠뜨리면 로컬 설정을 읽어서 staging에 닿지 않는다.
+
+## 7. D1 마이그레이션 ✅
+
+```bash
+npx wrangler d1 migrations apply DB --remote --config wrangler.staging.local.jsonc --env staging
+```
+
+`api/migrations/`를 빈 staging DB에 적용한다. 마이그레이션은 추가만 하므로 다시 실행해도 이미 적용한 것은 건너뛴다. 시드는 넣지 않는다. 시드는 로컬에만 들어가게 막혀 있다(`api/seed/run.ts`).
+
+## 8. 배포 ✅
+
+설정의 `secrets.required` 때문에 첫 배포 때 secret 세 개를 같이 넣어야 한다. 레포 밖 임시 파일로 넘기고 바로 지운다.
+
+```bash
+secrets=$(mktemp)   # /var/folders 아래, 레포 밖
+node -e 'const e = process.env; console.log(JSON.stringify({ R2_S3_ENDPOINT: e.R2_S3_ENDPOINT, R2_ACCESS_KEY_ID: e.R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY: e.R2_SECRET_ACCESS_KEY }))' > "$secrets"
+npx wrangler deploy --config wrangler.staging.local.jsonc --env staging --secrets-file "$secrets"
+rm -P "$secrets"
+```
+
+배포할 때 "vars exist at the top level, but not on env.staging.vars" 경고가 나온다. 이 세 값은 vars가 아니라 secret으로 넣어서 나는 경고라 그대로 둔다.
+
+계정에 `workers.dev` 서브도메인이 없으면 처음 배포할 때 하나 정하라고 묻는다. 배포가 끝나면 출력에 나온 주소로 확인한다.
+
+```bash
+curl -s https://chaenpics-api-staging.<내 workers.dev 서브도메인>/folders
+# {"error":"local_only"} 와 403이 와야 한다. 사진 목록이 오면 멈추고 서버를 내린다
+```
+
+무르려면 `npx wrangler delete --config wrangler.staging.local.jsonc --env staging`이다. Worker만 내리고 D1과 R2는 그대로 둔다.
+
+## 9. 로그아웃 ✅
+
+```bash
+npx wrangler logout
+unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID \
+  RCLONE_CONFIG_STG_TYPE RCLONE_CONFIG_STG_PROVIDER RCLONE_CONFIG_STG_ACCESS_KEY_ID \
+  RCLONE_CONFIG_STG_SECRET_ACCESS_KEY RCLONE_CONFIG_STG_ENDPOINT
+```
+
+`wrangler login`의 권한은 계정 전체라 파일과 버킷을 지울 수 있다. 개발하는 맥에 지우기 권한이 남지 않게, 만들기가 끝나면 로그아웃한다(AGENTS.md 0-3).
+
+## 다 했는지 보기
+
+| 확인 | 어디서 | 지금 할 수 있나 |
+| --- | --- | --- |
+| 잠긴 파일의 지우기와 덮어쓰기가 거절된다 | 4번 | 된다 |
+| 서명 토큰이 staging 버킷 하나에만 닿는다 | 5번 끝, 대시보드의 API 토큰 관리에서 적용 대상 | 된다 |
+| 배포한 서버가 로그인 없는 요청을 거절한다 | 8번 | 된다 |
+| 앱이 받은 주소로 지우기를 시도하면 거절된다 | 로그인 뒤. 앱이 받은 GET 주소에 DELETE를 보내 본다 | 로그인 뒤 |
+| 업로드, 휴지통, 복구, 지금 비우기를 한 번씩 | 로그인 뒤. 가짜 사진으로 | 로그인 뒤 |
+| 백업 복원 | 로그인 뒤. `scripts/backup.sh`를 staging 버킷에 돌리고 디스크에서 되살려 본다 | 로그인 뒤 |
+| 예약 실행(휴지통 비우기, 알림) 켜기 | 위 확인이 끝난 뒤 `env.staging.triggers` | 로그인 뒤 |
