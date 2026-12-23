@@ -61,15 +61,23 @@ const detectBody = z.strictObject({
 });
 
 /**
- * 같은 사진의 같은 id라도 위치가 이만큼(사진 비율) 넘게 다르면 다른 얼굴로 보고 벡터를 채우지 않는다.
+ * 같은 사진의 같은 id라도 저장된 위치와 겹치는 정도(IoU, 겹친 넓이 / 합친 넓이)가 이보다 낮으면 다른 얼굴로 보고 벡터를 채우지 않는다.
  * 얼굴 id는 사진 안의 순번이라, 다시 찾아 얼굴 수가 바뀌면 같은 id가 옆 얼굴을 가리킬 수 있다. 그 벡터가 이름 붙은 얼굴에 들어가면 다른 사람으로 묶인다.
- * 같은 썸네일을 같은 Vision 개정으로 다시 보면 위치가 같아서, 썸네일을 다시 만들 때의 작은 차이만 넘긴다. 나란히 선 두 얼굴은 얼굴 폭만큼 떨어진다.
+ * 옆 얼굴은 거의 겹치지 않아 걸러지고, 썸네일이나 Vision 개정 차이로 가장자리가 조금 움직인 얼굴은 크기에 상관없이 넘어간다.
  */
-const SAME_BOX_TOLERANCE = 0.01;
-/** `x`는 저장된 얼굴, `f`는 요청의 얼굴. */
-const SAME_BOX = ["x", "y", "width", "height"]
-  .map((key) => `abs((x.bbox ->> '${key}') - (f.value -> 'bbox' ->> '${key}')) <= ${SAME_BOX_TOLERANCE}`)
-  .join(" AND ");
+const SAME_BOX_IOU = 0.5;
+/** `x`는 저장된 얼굴, `f`는 요청의 얼굴. 요청의 위치는 `detectedFace`가 확인했다. */
+const stored = (key: string) => `(x.bbox ->> '${key}')`;
+const sent = (key: string) => `(f.value -> 'bbox' ->> '${key}')`;
+/** 저장된 위치에 키가 빠졌거나 숫자가 아니거나 넓이가 없으면 같은 얼굴인지 알 수 없어 채우지 않는다. */
+const STORED_BOX_VALID = `${["x", "y", "width", "height"].map((key) => `json_type(x.bbox, '$.${key}') IN ('integer', 'real')`).join(" AND ")}
+  AND ${stored("width")} > 0 AND ${stored("height")} > 0`;
+const overlap = (start: string, size: string) =>
+  `max(0, min(${stored(start)} + ${stored(size)}, ${sent(start)} + ${sent(size)}) - max(${stored(start)}, ${sent(start)}))`;
+const INTERSECTION = `(${overlap("x", "width")} * ${overlap("y", "height")})`;
+const UNION = `(${stored("width")} * ${stored("height")} + ${sent("width")} * ${sent("height")} - ${INTERSECTION})`;
+/** 나누지 않고 곱해서 비교한다. 저장된 값이 이상하면 NULL 대신 거짓이 되게 해 `NOT`이 mismatched로 보낸다. */
+const SAME_BOX = `coalesce(${STORED_BOX_VALID} AND ${INTERSECTION} >= ${SAME_BOX_IOU} * ${UNION}, 0)`;
 /** 모델 없이 올라가 벡터가 빈 같은 사진의 얼굴에, 이번에는 벡터가 있다. 둘 다 비었으면 바꿀 것이 없다. */
 const FILLABLE = `x.photo_id = f.value ->> 'photo_id' AND typeof(x.embedding) = 'text' AND x.embedding = '[]'
   AND json_array_length(f.value -> 'embedding') > 0`;
@@ -147,7 +155,7 @@ const toFace = ({ bbox, embedding, ...face }: Row) => ({
  * 얼굴을 더하거나 벡터를 채운 결과. 처음 응답과 다시 보낸 요청의 응답이 같은 모양이다.
  * `added`는 이 요청이 더한 얼굴, `filled`는 빈 벡터를 채운 얼굴의 지금 값이다.
  * `skipped`는 다른 사진의 얼굴이 이미 그 id를 써서 건너뛴 id다. 앱이 id를 잘못 만들었다는 뜻이다.
- * `mismatched`는 같은 사진의 빈 벡터 얼굴인데 위치가 달라 채우지 않은 id다(`SAME_BOX_TOLERANCE`).
+ * `mismatched`는 같은 사진의 빈 벡터 얼굴인데 위치가 달라(겹침이 `SAME_BOX_IOU`보다 낮거나 저장된 위치가 이상해) 채우지 않은 id다.
  * 같은 사진에 이미 있고 벡터가 찼거나 둘 다 빈 id는 다시 보낸 것이라 어디에도 넣지 않는다.
  * 이 칸들이 생기기 전의 기록에는 `filled`, `mismatched`가 없어 빈 배열로 준다.
  */

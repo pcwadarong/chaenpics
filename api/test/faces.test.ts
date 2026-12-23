@@ -175,23 +175,48 @@ describe("빈 벡터 채우기", () => {
     expect(await face("face-new-1")).toEqual(before);
   });
 
-  it("빈 벡터 얼굴과 사진과 id가 같은데 위치가 다르면, 채우지 않고 mismatched로 알려야 한다. 순번이 밀려 옆 얼굴일 수 있다", async () => {
+  it("같은 사진과 id인데 위치가 옆 얼굴이면, 채우지 않고 mismatched로 알려야 한다. 순번이 밀려 옆 얼굴일 수 있다", async () => {
     const before = await empty();
 
-    const moved = { ...found("face-new-1", "photo-01", [1, 2, 3]), bbox: { ...BOX, x: BOX.x + 0.2 } };
-    const response = await detect([moved]);
+    const beside = { ...found("face-new-1", "photo-01", [1, 2, 3]), bbox: { ...BOX, x: BOX.x + BOX.width + 0.01 } };
+    const response = await detect([beside]);
 
     expect(response.body).toMatchObject({ added: [], filled: [], skipped: [], mismatched: ["face-new-1"] });
     expect(await face("face-new-1")).toEqual(before);
   });
 
-  it("위치가 썸네일을 다시 만든 정도(0.01 안)로만 다르면, 채우고 위치는 처음 것을 둬야 한다", async () => {
-    const before = await empty();
+  it("반만 걸친 옆 얼굴(IoU 0.5 미만)이면, 채우지 않아야 한다", async () => {
+    await empty();
+    // 폭의 절반만큼 옆: 겹친 넓이 0.5, 합친 넓이 1.5라 IoU는 1/3이다.
+    const half = { ...found("face-new-1", "photo-01", [1]), bbox: { ...BOX, x: BOX.x + BOX.width / 2 } };
+    expect((await detect([half])).body.mismatched).toEqual(["face-new-1"]);
+  });
 
-    const nudged = { ...found("face-new-1", "photo-01", [1, 2]), bbox: { ...BOX, x: BOX.x + 0.005, width: BOX.width - 0.005 } };
+  it("크게 찍힌 얼굴의 가장자리가 조금 움직였으면, 채우고 위치는 처음 것을 둬야 한다", async () => {
+    const big = { x: 0.1, y: 0.1, width: 0.6, height: 0.7 };
+    await detect([{ ...found("face-new-1", "photo-01"), bbox: big }]);
+    const before = await face("face-new-1");
+
+    // 값마다 0.03씩 움직여도 IoU는 0.8을 넘는다.
+    const nudged = { ...found("face-new-1", "photo-01", [1, 2]), bbox: { x: 0.13, y: 0.07, width: 0.57, height: 0.73 } };
     const response = await detect([nudged]);
 
-    expect(response.body.filled).toEqual([{ ...before, embedding: [1, 2] }]);
+    expect(response.body).toMatchObject({ filled: [{ ...before, embedding: [1, 2] }], mismatched: [] });
+  });
+
+  it.each([
+    ["키가 빠졌을 때", '{"x":0.25,"y":0.1,"width":0.2}'],
+    ["값이 숫자가 아닐 때", '{"x":"0.25","y":0.1,"width":0.2,"height":0.3}'],
+    ["넓이가 0일 때", '{"x":0.25,"y":0.1,"width":0,"height":0.3}'],
+    ["객체가 아닐 때", "[0.25,0.1,0.2,0.3]"],
+  ])("저장된 위치의 %s, 조용히 넘기지 않고 mismatched로 알려야 한다", async (_, bbox) => {
+    await empty();
+    await sql(`UPDATE faces SET bbox = '${bbox}' WHERE id = 'face-new-1'`);
+
+    const response = await detect([found("face-new-1", "photo-01", [1, 2])]);
+
+    expect(response.body).toMatchObject({ filled: [], mismatched: ["face-new-1"] });
+    expect((await face("face-new-1"))!.embedding).toEqual([]);
   });
 
   it("새 얼굴과 채울 얼굴이 섞여 있으면, 더할 것은 added, 채울 것은 filled로 나눠야 한다", async () => {
