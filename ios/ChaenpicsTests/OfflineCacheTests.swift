@@ -336,7 +336,10 @@ struct LibraryCacheTests {
         let patch = LibraryPatch(photos: [restored, trashedNow, favorite], folders: [folder])
 
         let patched = library.applying(patch)
-        await cache.apply(patch, trashed: patched.trashed, faces: patched.faces, hidden: patched.hidden)
+        await cache.apply(
+            patch, trashed: patched.trashed, faces: patched.faces, hidden: patched.hidden,
+            similarGroups: patched.similarGroups, similarMembers: patched.similarMembers
+        )
 
         #expect(patched.photos.map(\.id) == library.photos.map(\.id).filter { $0 != trashedNow.id } + [restored.id])
         #expect(patched.photos.first { $0.id == favorite.id } == favorite)
@@ -346,7 +349,10 @@ struct LibraryCacheTests {
 
         // 완전히 지운 사진은 휴지통에서 빠진다.
         let purged = patched.applying(LibraryPatch(purgedIds: [trashedNow.id]))
-        await cache.apply(LibraryPatch(purgedIds: [trashedNow.id]), trashed: purged.trashed, faces: purged.faces, hidden: purged.hidden)
+        await cache.apply(
+            LibraryPatch(purgedIds: [trashedNow.id]), trashed: purged.trashed, faces: purged.faces, hidden: purged.hidden,
+            similarGroups: purged.similarGroups, similarMembers: purged.similarMembers
+        )
         #expect(purged.trashed.isEmpty)
         #expect(await LibraryCache(directory: cache.directory).load() == purged)
 
@@ -375,7 +381,10 @@ struct LibraryCacheTests {
         let patch = LibraryPatch(photos: thrown)
 
         let patched = library.applying(patch)
-        await cache.apply(patch, trashed: patched.trashed, faces: patched.faces, hidden: patched.hidden)
+        await cache.apply(
+            patch, trashed: patched.trashed, faces: patched.faces, hidden: patched.hidden,
+            similarGroups: patched.similarGroups, similarMembers: patched.similarMembers
+        )
 
         #expect(patched.trashed.map(\.id) == thrown.map(\.id) + library.trashed.map(\.id))
         #expect(await LibraryCache(directory: cache.directory).load() == patched)
@@ -420,7 +429,10 @@ struct LibraryCacheTests {
         )
 
         let patched = library.applying(patch)
-        await cache.apply(patch, trashed: patched.trashed, faces: patched.faces, hidden: patched.hidden)
+        await cache.apply(
+            patch, trashed: patched.trashed, faces: patched.faces, hidden: patched.hidden,
+            similarGroups: patched.similarGroups, similarMembers: patched.similarMembers
+        )
 
         #expect(await LibraryCache(directory: cache.directory).load() == patched)
         #expect(patched.tags.last == newTag && patched.tags.contains(fixed) && !patched.tags.contains { $0.id == "tag-wave" })
@@ -438,7 +450,9 @@ struct LibraryCacheTests {
         let library = try Self.library()
         let cache = emptyCache()
 
-        await cache.apply(LibraryPatch(photos: [library.photos[0]]), trashed: [], faces: [], hidden: [])
+        await cache.apply(
+            LibraryPatch(photos: [library.photos[0]]), trashed: [], faces: [], hidden: [], similarGroups: [], similarMembers: []
+        )
 
         #expect(await cache.load() == nil)
     }

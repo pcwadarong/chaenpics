@@ -284,8 +284,10 @@ struct PendingChangesSheet: View {
 }
 
 extension PendingChange {
-    /// 바뀌는 사진 수. 순서를 정하려고 함께 둔 얼굴(`face:`)과 사람(`person:`)은 세지 않는다.
-    var photoCount: Int { photoIds.filter { !$0.hasPrefix("face:") && !$0.hasPrefix("person:") }.count }
+    /// 바뀌는 사진 수. 순서를 정하려고 함께 둔 얼굴(`face:`), 사람(`person:`), 비슷한 사진 묶음(`similar:`)은 세지 않는다.
+    var photoCount: Int {
+        photoIds.filter { !$0.hasPrefix("face:") && !$0.hasPrefix("person:") && !$0.hasPrefix("similar:") }.count
+    }
 
     /// 무엇을 바꾸는 변경인지. 모르는 요청이면 "사진 바꾸기"다.
     var summary: String {
@@ -306,8 +308,16 @@ extension PendingChange {
         case (.post, "links", 3): return "링크 지우기"
         case (.post, "faces", 2): return "얼굴에 이름 붙이기"
         case (.post, "people", 3): return "인물 합치기"
+        case (.post, "similar-groups", 2) where parts[1] == "manual": return "비슷한 사진 묶기"
+        case (.post, "similar-groups", 4): return "묶음에서 한 장 빼기"
+        case (.patch, "similar-groups", 2): return Self.similarEditSummary(body)
         default: return "사진 바꾸기"
         }
+    }
+
+    private static func similarEditSummary(_ body: Data) -> String {
+        let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        return json?["stacked"] as? Bool == false ? "묶음 풀기" : "묶음 대표 바꾸기"
     }
 
     private static func photoEditSummary(_ body: Data) -> String {

@@ -15,6 +15,36 @@ extension HTTPPhotoRepository {
         return try APIClient.decode(status: status, data: data)
     }
 
+    /// 사용자가 누른 쓰기라 `ChangeSender`의 줄에 서고, 답을 못 받으면 같은 `change_id`로 다시 보낸다.
+    /// 답의 묶음은 받아 둔 목록에도 넣는다(`LibraryPatch.similar`). 바로 뒤에 서버가 꺼져도 앱을 다시 열면 바꾼 묶음이 보인다.
+    func editSimilar(_ edit: SimilarEdit, changeId: PhotoChange.ID) async throws -> SimilarChange {
+        let method: APIClient.Method
+        let path: String
+        let body: SimilarEditBody
+        switch edit {
+        case .group(let photoIds, let cover):
+            guard Set(photoIds).count == photoIds.count, photoIds.count > 1, photoIds.contains(cover) else {
+                throw PhotoRepositoryError.invalidRequest
+            }
+            (method, path) = (.post, "/similar-groups/manual")
+            body = SimilarEditBody(photoIds: photoIds, coverPhotoId: cover)
+        case .unstack(let groupId):
+            (method, path) = (.patch, "/similar-groups/\(groupId)")
+            body = SimilarEditBody(stacked: false)
+        case .cover(let groupId, let photoId):
+            (method, path) = (.patch, "/similar-groups/\(groupId)")
+            body = SimilarEditBody(coverPhotoId: photoId)
+        case .remove(let groupId, let photoId):
+            (method, path) = (.post, "/similar-groups/\(groupId)/members/remove")
+            body = SimilarEditBody(photoId: photoId)
+        }
+        let reply = try await sender.send(
+            method, path, changeId: changeId, photoIds: edit.orderKeys, as: SimilarEditReply.self,
+            patch: { LibraryPatch(similar: [$0.change(edit)]) }
+        ) { try APIClient.encoder.encode(body.with(changeId: $0)) }
+        return reply.change(edit)
+    }
+
     /// `saveSimilarGroups`처럼 분석이 보내는 것이라 `ChangeSender`의 줄에 서지 않고, 다시 보내는 건 `BlurScoreUploader`가 장부를 보고 한다.
     /// 서버가 `revision`을 바꾸지 않아 `confirmCurrent`와 `whileWriting`을 거치지 않는다. 받아 둔 목록의 점수는 다음에 목록을 받을 때 맞춰진다.
     func saveBlurScores(_ scores: [BlurScore]) async throws -> [BlurScore] {
@@ -34,4 +64,34 @@ private struct SimilarBody: Encodable {
     let changeId: PhotoChange.ID
     let photoIds: [Photo.ID]
     let groups: [SimilarUpload.Group]
+}
+
+private struct SimilarEditBody: Encodable {
+    var changeId: PhotoChange.ID?
+    var photoIds: [Photo.ID]?
+    var photoId: Photo.ID?
+    var stacked: Bool?
+    var coverPhotoId: Photo.ID?
+
+    func with(changeId: PhotoChange.ID) -> SimilarEditBody {
+        var body = self
+        body.changeId = changeId
+        return body
+    }
+}
+
+private struct SimilarEditReply: Decodable {
+    let changeId: PhotoChange.ID
+    var groupId: SimilarGroup.ID?
+    let similarGroups: [SimilarGroup]
+    let similarMembers: [SimilarMember]
+    let removedGroupIds: [SimilarGroup.ID]
+    var undone: Bool?
+
+    func change(_ edit: SimilarEdit) -> SimilarChange {
+        SimilarChange(
+            id: changeId, edit: edit, groupId: groupId, groups: similarGroups, members: similarMembers,
+            removedGroupIds: removedGroupIds, isUndone: undone == true
+        )
+    }
 }

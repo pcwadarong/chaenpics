@@ -355,6 +355,9 @@ private actor CountingLiveRepository: PhotoRepository {
         try await base.saveSimilarGroups(upload, changeId: changeId)
     }
     func saveBlurScores(_ scores: [BlurScore]) async throws -> [BlurScore] { try await base.saveBlurScores(scores) }
+    func editSimilar(_ edit: SimilarEdit, changeId: PhotoChange.ID) async throws -> SimilarChange {
+        try await base.editSimilar(edit, changeId: changeId)
+    }
     func nameFaces(_ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID) async throws -> PersonChange {
         try await base.nameFaces(faceIds, as: name, confirmedCount: confirmedCount, changeId: changeId)
     }
