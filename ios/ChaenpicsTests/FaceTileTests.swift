@@ -117,12 +117,27 @@ struct FaceTileBoxTests {
         #expect(mom.facePhotoId != nil && mom.faceBox == nil)
     }
 
+    @Test("위치를 아는 얼굴이 있는 사진이 있을 때, 사람 타일이 그 사진을 먼저 골라야 한다")
+    func personTilePrefersPhotoWithBox() throws {
+        let box = FaceBox(x: 0.3, y: 0.2, width: 0.2, height: 0.2)
+        let photos = ["photo-28", "photo-34", "photo-40"]
+        let newest = try #require(try people().person("tag-mom")?.facePhotoId)
+        let people = try people { faces in
+            for index in faces.indices where faces[index].tagId == "tag-mom" {
+                faces[index].bbox = faces[index].photoId == newest ? nil : box
+            }
+        }
+        let mom = try #require(people.person("tag-mom"))
+        #expect(mom.facePhotoId != newest && photos.contains(mom.facePhotoId ?? "") && mom.faceBox == box)
+    }
+
     @Test("한 사진에 같은 사람의 얼굴이 둘일 때, 위치를 아는 얼굴 중 id가 앞선 것을 보여줘야 한다")
     func picksFirstFaceInPhoto() throws {
         let first = FaceBox(x: 0.1, y: 0.1, width: 0.1, height: 0.1)
         let people = try people { faces in
-            faces.append(Face(id: "face-a-0", photoId: "photo-28", tagId: nil, embedding: [0.2, 0.1, 0.9], bbox: first))
-            faces.append(Face(id: "face-a-00", photoId: "photo-28", tagId: nil, embedding: [0.2, 0.1, 0.9]))
+            // 위치 없는 얼굴이 id가 앞서도 건너뛴다.
+            faces.append(Face(id: "face-a-0", photoId: "photo-28", tagId: nil, embedding: [0.2, 0.1, 0.9]))
+            faces.append(Face(id: "face-a-00", photoId: "photo-28", tagId: nil, embedding: [0.2, 0.1, 0.9], bbox: first))
         }
         let face = try #require(people.unknownFaces.first { $0.photoIds.contains("photo-28") })
         #expect(face.boxes["photo-28"] == first)

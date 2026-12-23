@@ -128,7 +128,9 @@ struct People: Sendable, PhotoEditable {
         everyone = tags.filter(\.kind.isPerson).map { tag in
             let photoIds = photoIdsByTag[tag.id] ?? []
             let named = faceBoxesByTag[tag.id]
-            let facePhotoId = photoIds.first { named?.photoIds.contains($0) == true } ?? photoIds.first
+            // 얼굴 둘레를 잘라 보일 수 있는 사진, 얼굴이 있는 사진, 아무 사진 순으로 고른다.
+            let facePhotoId = photoIds.first { named?.boxes[$0] != nil }
+                ?? photoIds.first { named?.photoIds.contains($0) == true } ?? photoIds.first
             return Person(
                 tag: tag, photoCount: photoIds.count, facePhotoId: facePhotoId,
                 faceBox: facePhotoId.flatMap { named?.boxes[$0] }
