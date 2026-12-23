@@ -1,6 +1,7 @@
 import { ApiError } from "./errors.ts";
 import { PERSON_UNDO_BLOCKED, PERSON_UNDO_STATUS, PERSON_UNDOABLE, personWrites } from "./people.ts";
 import { findPhotos, findRemainingPhotos, LIST_COLUMNS, toPhoto } from "./photo.ts";
+import { UNDO_SIMILAR } from "./similar.ts";
 import { nowUtc } from "./validate.ts";
 
 /** 변경 기록으로 바꾸고 되돌릴 수 있는 컬럼. 아래 SQL은 이 목록으로만 만든다. */
@@ -411,6 +412,7 @@ const UNDO_STATUS = `
  *
  * 인물 탭의 이름 붙이기와 합치기, 임시 태그 지우기(people.ts)도 같은 change_id로 함께 되돌린다. 얼굴이 그 뒤에 다른 사람에게 갔거나
  * 되살릴 태그의 이름을 다른 태그가 쓰면 되돌리지 않는다.
+ * 비슷한 사진 묶음의 풀기, 직접 묶기, 대표 바꾸기, 한 장 빼기(similar.ts)도 같은 기록이라 함께 되돌린다. 그 뒤에 묶음이 바뀌었으면 되돌리지 않는다.
  */
 export async function undoChange(db: D1Database, changeId: string, confirmedCount: number | undefined) {
   const claim = crypto.randomUUID();
@@ -425,7 +427,7 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
     erased: 0 | 1;
     video_erased: 0 | 1;
   };
-  type PersonStatus = { undone_at: string | null; moved: string; taken: string | null };
+  type PersonStatus = { undone_at: string | null; moved: string; taken: string | null; similar_moved: string };
   const [status, personStatus] = await db.batch<Status | PersonStatus>([
     db.prepare(UNDO_STATUS).bind(changeId),
     db.prepare(PERSON_UNDO_STATUS).bind(changeId),
@@ -454,6 +456,7 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
     db.prepare(`${writeValues("before_json")} AND c.undone_at = ?2`).bind(changeId, claim),
     ...ATTACHED_TABLES.flatMap((table) => writeAttached(table, "before_json", "AND c.undone_at = ?2")).map(claimed),
     ...person.last.map(claimed),
+    ...UNDO_SIMILAR.map(claimed),
     // 복구를 되돌리면 다시 휴지통이다. 예전 시각을 그대로 쓰면 30일이 이미 지나 바로 지워질 수 있다.
     db
       .prepare(
@@ -481,9 +484,10 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
   const erased = rows.filter((row) => row.erased === 1).map(({ photo_id }) => photo_id);
   if (erased.length > 0) throw new ApiError(409, "memo_erased", describeTargets(erased));
   // 다른 사람에게 간 얼굴의 사진도 그 뒤에 바뀐 사진으로 알린다. 되돌리면 그 사람의 얼굴을 가져오게 된다.
-  const movedFaces: string[] = personRow === undefined ? [] : JSON.parse(personRow.moved);
+  // 비슷한 사진 묶음도 그 뒤에 바뀐 묶음의 사진을 알린다.
+  const movedElsewhere: string[] = personRow === undefined ? [] : [...JSON.parse(personRow.moved), ...JSON.parse(personRow.similar_moved)];
   const changedLater = [
-    ...new Set([...rows.filter(({ changed_later }) => changed_later === 1).map(({ photo_id }) => photo_id), ...movedFaces]),
+    ...new Set([...rows.filter(({ changed_later }) => changed_later === 1).map(({ photo_id }) => photo_id), ...movedElsewhere]),
   ];
   if (changedLater.length > 0) throw new ApiError(409, "changed_later", describeTargets(changedLater.sort()));
   const purging = rows.filter((row) => row.purging === 1).map(({ photo_id }) => photo_id);

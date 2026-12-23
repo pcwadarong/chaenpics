@@ -274,7 +274,9 @@ describe("POST /photos/trash에 남길 사진(keep_photo_id)을 함께 보냈을
   async function makeGroups() {
     const { DB } = await server.env();
     await DB.batch([
-      DB.prepare("INSERT INTO similar_groups VALUES ('group-a', 1, 'photo-01'), ('group-b', 1, 'photo-04')"),
+      DB.prepare(
+        "INSERT INTO similar_groups (id, stacked, cover_photo_id) VALUES ('group-a', 1, 'photo-01'), ('group-b', 1, 'photo-04')",
+      ),
       DB.prepare(
         `INSERT INTO similar_members VALUES ('group-a', 'photo-01', 0, 1), ('group-a', 'photo-02', 0.1, 0),
            ('group-a', 'photo-03', 0.2, 0), ('group-b', 'photo-04', 0, 1), ('group-b', 'photo-05', 0.1, 0)`,
