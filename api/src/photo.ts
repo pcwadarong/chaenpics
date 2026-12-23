@@ -106,6 +106,7 @@ export const LIST_COLUMNS = [
   ...["duration_ms", "kind", "favorite", "film_stock", "roll_no", "taken_at_original", "taken_at_override", "tz_offset"],
   ...["lat", "lng", "location_override", "place_name", "place_detail", "source", "source_asset_id", "file_name", "imported_at"],
   ...["live_video_key", "live_video_off_at", "bundle_id", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
+  "blur_score",
 ].join(", ");
 
 /** 사진 목록 한 장. 목록마다 조건만 다르다. */

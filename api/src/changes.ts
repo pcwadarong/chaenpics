@@ -252,7 +252,10 @@ async function runChange(
 /** 바꾼 뒤의 사진. `exif_json`은 뺀다. 바뀌지 않는 값인데 5,000장이면 약 20MB다. */
 const changedPhotos = async (db: D1Database, ids: string[]) => (await findPhotos(db, ids, LIST_COLUMNS)).map(toPhoto);
 
-/** `photos`의 값을 바꾸는 유일한 길. 바꾸기 전 값을 같은 트랜잭션에서 기록한 뒤, 그 기록대로 사진을 바꾼다. */
+/**
+ * `photos`의 값을 바꾸는 유일한 길. 바꾸기 전 값을 같은 트랜잭션에서 기록한 뒤, 그 기록대로 사진을 바꾼다.
+ * 폰이 사진에서 계산한 선명도(`blur_score`)만 기록 없이 `POST /photos/blur`가 쓴다. 되돌릴 사용자의 변경이 아니다.
+ */
 export async function changePhotos(
   db: D1Database,
   action: Action,
