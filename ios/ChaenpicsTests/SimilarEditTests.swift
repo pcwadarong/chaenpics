@@ -128,6 +128,21 @@ struct SimilarEditTests {
         #expect(try await repository.similarGroups().first { $0.id == "group-1" }?.origin == .manual)
     }
 
+    @Test("대표를 바꾼 뒤 남길 사진을 뺐을 때, 서버처럼 대표가 남길 사진이 되어야 한다")
+    func removingKeepMakesCoverTheKeep() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let editor = PhotoEditor(repository: repository)
+        // 처음에는 photo-46이 대표이자 남길 사진이다. 가장 비슷한 다음 사진은 photo-47이다.
+        #expect(await editor.editSimilar(.cover("group-1", "photo-48")))
+        #expect(try await repository.similarMembers().first { $0.keep }?.photoId == "photo-46")
+
+        #expect(await editor.editSimilar(.remove("group-1", "photo-46")))
+
+        let group = try #require(try await repository.similarGroups().first { $0.id == "group-1" })
+        #expect(group.coverPhotoId == "photo-48")
+        #expect(try await repository.similarMembers().filter(\.keep).map(\.photoId) == ["photo-48"])
+    }
+
     // MARK: - 저장 실패와 다시 보내기
 
     @Test("저장했는데 답을 못 받았을 때, 실패 알림의 다시 시도는 같은 변경 id로 보내 묶음이 한 번만 생겨야 한다")

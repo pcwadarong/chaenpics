@@ -677,8 +677,8 @@ actor MockPhotoRepository: PhotoRepository {
         library.similarGroups[index] = change(library.similarGroups[index])
     }
 
-    /// 구성원이 빠진 묶음을 서버처럼 고친다. 한 장 이하면 없애고, 대표나 남길 사진이 빠졌으면 휴지통에 없는 것,
-    /// 남기기로 한 것, 가장 비슷한 것 순으로 다시 고른다. 없앤 묶음을 준다.
+    /// 구성원이 빠진 묶음을 서버(`FIX_GROUPS`)처럼 고친다. 한 장 이하면 없앤다. 대표가 빠졌으면 휴지통에 없는 것,
+    /// 남기기로 한 것, 가장 비슷한 것 순으로 다시 고르고, 그다음 남길 사진이 없으면 대표를 남길 사진으로 한다. 없앤 묶음을 준다.
     private func settleSimilarGroups(_ groupIds: Set<SimilarGroup.ID>) -> [SimilarGroup.ID] {
         var removed: [SimilarGroup.ID] = []
         for id in groupIds.sorted() {
@@ -694,15 +694,14 @@ actor MockPhotoRepository: PhotoRepository {
                 (trashed.contains($0.photoId) ? 1 : 0, $0.keep ? 0 : 1, $0.distance, $0.photoId)
                     < (trashed.contains($1.photoId) ? 1 : 0, $1.keep ? 0 : 1, $1.distance, $1.photoId)
             }
-            if !members.contains(where: \.keep) {
-                let keep = ranked[0].photoId
-                library.similarMembers = library.similarMembers.map {
-                    $0.groupId == id && $0.photoId == keep ? SimilarMember(groupId: id, photoId: keep, distance: $0.distance, keep: true) : $0
-                }
-            }
             updateGroup(id) { group in
                 guard !members.contains(where: { $0.photoId == group.coverPhotoId }) else { return group }
                 return SimilarGroup(id: group.id, stacked: group.stacked, coverPhotoId: ranked[0].photoId, origin: group.origin)
+            }
+            if !members.contains(where: \.keep), let cover = library.similarGroups.first(where: { $0.id == id })?.coverPhotoId {
+                library.similarMembers = library.similarMembers.map {
+                    $0.groupId == id && $0.photoId == cover ? SimilarMember(groupId: id, photoId: cover, distance: $0.distance, keep: true) : $0
+                }
             }
         }
         return removed
