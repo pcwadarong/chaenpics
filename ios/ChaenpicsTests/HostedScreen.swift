@@ -39,7 +39,33 @@ final class HostedScreen {
     func tap(_ label: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         let element = try await find(label, sourceLocation: sourceLocation)
         #expect(element.isEnabled, "\(label)을 누를 수 없다", sourceLocation: sourceLocation)
-        #expect(element.accessibilityActivate(), "\(label)이 눌리지 않는다", sourceLocation: sourceLocation)
+        #expect(element.accessibilityActivate() || press(element), "\(label)이 눌리지 않는다", sourceLocation: sourceLocation)
+    }
+
+    /// iOS 세그먼트의 칸과 확인 메뉴(`confirmationDialog`)의 버튼은 `accessibilityActivate`에 답하지 않아 손가락이 하는 일을 직접 한다.
+    private func press(_ element: NSObject) -> Bool {
+        let control = sequence(first: element as? UIView, next: { $0?.superview }).lazy.compactMap { $0 as? UISegmentedControl }.first
+        if let control, let index = (0..<control.numberOfSegments).first(where: { control.titleForSegment(at: $0) == element.accessibilityLabel }) {
+            control.selectedSegmentIndex = index
+            control.sendActions(for: .valueChanged)
+            return true
+        }
+        if let control {
+            Issue.record("세그먼트에서 \(element.accessibilityLabel ?? "")을 찾지 못했다: \((0..<control.numberOfSegments).map { control.titleForSegment(at: $0) ?? "nil" })")
+            return false
+        }
+        guard let alert = Self.presented(from: window.rootViewController) as? UIAlertController,
+              let action = alert.actions.first(where: { $0.title == element.accessibilityLabel }),
+              let handler = action.value(forKey: "handler") else { return false }
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let call = unsafeBitCast(handler as AnyObject, to: Handler.self)
+        alert.dismiss(animated: false) { call(action) }
+        return true
+    }
+
+    private static func presented(from controller: UIViewController?) -> UIViewController? {
+        guard let next = controller?.presentedViewController else { return controller }
+        return presented(from: next)
     }
 
     /// SwiftUI는 VoiceOver나 UI 테스트가 켜져 있을 때만 접근성 요소를 만든다. 공개되지 않은 함수로 켠다. 앱에는 들어가지 않는다.

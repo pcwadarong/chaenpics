@@ -18,25 +18,18 @@ struct OptionRow<Value: View>: View {
     }
 }
 
-/// 켜고 끄는 설정 줄. 켜면 ink 바탕의 ON이다.
+/// 켜고 끄는 설정 줄. 오른쪽은 iOS 스위치다(소유자 결정, 2026-12-25).
 struct OnOffRow: View {
     let title: String
     @Binding var isOn: Bool
 
     var body: some View {
-        Button { isOn.toggle() } label: {
-            OptionRow(title: title) {
-                Text(isOn ? "ON" : "OFF")
-                    .centeredMetaFont()
-                    .foregroundStyle(isOn ? Theme.Colors.white : Theme.Colors.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .outlined(fill: isOn ? Theme.Colors.ink : Theme.Colors.white)
-            }
+        Toggle(isOn: $isOn) {
+            Text(title).font(Theme.Fonts.body)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue(isOn ? "켜짐" : "꺼짐")
-        .accessibilityAddTraits(.isToggle)
+        .tint(Theme.Colors.accent)
+        .foregroundStyle(Theme.Colors.ink)
+        .padding(.horizontal, 14)
+        .frame(minHeight: Theme.Spacing.minTouchTarget)
     }
 }
