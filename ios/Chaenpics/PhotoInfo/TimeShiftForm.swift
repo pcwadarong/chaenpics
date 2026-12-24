@@ -42,6 +42,9 @@ final class TimeShiftForm {
 
     func pickAgain() { saving.pickAgain() }
 
+    /// 날짜 시트로 돌아갈 때. 안내는 지우지 않는다.
+    func leaveConfirmation() { saving.leaveConfirmation() }
+
     /// 저장했으면 true. 실패하면 고른 시간을 그대로 두고 이유를 알린다.
     func save(with store: (_ minutes: Int, _ confirmed: TimeShiftTarget) async throws -> Void) async -> Bool {
         guard canProceed, isConfirming || !needsConfirmation else { return false }

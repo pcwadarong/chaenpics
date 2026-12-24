@@ -252,6 +252,29 @@ struct TimeShiftFormTests {
         #expect(!form.canPick && !form.canProceed)
     }
 
+    @Test("저장하지 못하고 날짜 시트로 돌아갔을 때, 확인은 내려놓되 안내는 남고, 시간을 다시 고르면 안내가 지워져야 한다")
+    func leavesConfirmationWithMessage() async throws {
+        let form = TimeShiftForm(target: target)
+        form.amount.hours = 9
+        form.confirm()
+        #expect(await form.save { _, _ in throw APIError.unreachable(.notConnectedToInternet) } == false)
+        #expect(form.isConfirming && form.errorMessage == ConfirmedSave.unreachableMessage)
+        form.leaveConfirmation()
+        #expect(!form.isConfirming && form.errorMessage == ConfirmedSave.unreachableMessage && form.shift == 540)
+
+        let latest = TimeShiftTarget(
+            photo: target.photo, roll: FilmRoll(rollNo: "07", photos: target.photos.filter { $0.id != "photo-40" })
+        )
+        form.confirm()
+        _ = await form.save { _, _ in throw TimeShiftTargetChangedError(target: latest) }
+        let changed = "롤의 사진이 7장에서 6장으로 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
+        form.leaveConfirmation()
+        #expect(form.errorMessage == changed)
+
+        form.pickAgain()
+        #expect(form.errorMessage == nil)
+    }
+
     @Test("무엇을 얼마나 밀었는지에 따라, 대상과 부호가 붙은 시간을 알려야 한다")
     func describesChange() {
         let change = { (rollNo: String?, count: Int, minutes: Int) in

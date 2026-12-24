@@ -27,8 +27,8 @@ struct DateSheet<DayForm: AnyObject, DayContent: View>: View {
     var body: some View {
         if showsShift {
             TimeShiftSheet(form: shiftForm, store: shift, back: BackButton.Stop(name: dayTitle) {
-                // 장 수 확인까지 갔다 돌아왔으면, 다시 넘어올 때는 시간을 고르는 데서 시작한다.
-                shiftForm.pickAgain()
+                // 장 수 확인까지 갔다 돌아왔으면, 다시 넘어올 때는 시간을 고르는 데서 시작한다. 저장하지 못한 안내는 남긴다.
+                shiftForm.leaveConfirmation()
                 showsShift = false
             })
         } else {
