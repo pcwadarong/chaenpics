@@ -27,7 +27,7 @@ struct BundleTrashSheet: View {
             BatchSheet(form: form) { trashed(form.target) }
                 .onDisappear { if form.isUncertain { reload() } }
         } else {
-            SheetScaffold(title: "묶음 지우기") {
+            SheetScaffold(title: "묶음 지우기", height: .half) {
                 Text("RAW와 JPEG를 함께 찍은 사진이에요. 하나만 지우면 다른 하나는 혼자 남아요")
                     .font(Theme.Fonts.body)
                     .foregroundStyle(Theme.Colors.ink)

@@ -8,7 +8,7 @@ struct BatchSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        SheetScaffold(title: form.target.title, isCloseDisabled: form.isSaving) {
+        SheetScaffold(title: form.target.title, isCloseDisabled: form.isSaving, height: .half) {
             if form.hasPhotosToChange {
                 Text(form.target.detail)
                     .font(Theme.Fonts.body)

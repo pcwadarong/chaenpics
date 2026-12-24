@@ -24,7 +24,7 @@ struct UndoSheet: View {
     }
 
     var body: some View {
-        SheetScaffold(title: title, isCloseDisabled: form.isSaving) {
+        SheetScaffold(title: title, isCloseDisabled: form.isSaving, height: .half) {
             Text(detail)
                 .font(Theme.Fonts.body)
                 .foregroundStyle(Theme.Colors.ink)

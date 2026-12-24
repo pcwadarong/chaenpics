@@ -36,7 +36,7 @@ struct PlaceBorrowSheet: View {
     }
 
     var body: some View {
-        SheetScaffold(title: "장소 빌려 오기", isCloseDisabled: picker.isSaving) {
+        SheetScaffold(title: "장소 빌려 오기", isCloseDisabled: picker.isSaving, height: .half) {
             Text(places.count == 1
                 ? "같은 날 가장 가까운 때에 찍은 사진의 장소예요"
                 : "같은 날 비슷한 때에 찍은 사진의 장소가 \(places.count.countText)곳이에요. 넣을 곳을 골라 주세요")

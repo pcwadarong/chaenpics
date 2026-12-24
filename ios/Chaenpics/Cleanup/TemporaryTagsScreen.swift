@@ -101,7 +101,7 @@ private struct TagDeletionSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        SheetScaffold(title: form.title, isCloseDisabled: form.isSaving) {
+        SheetScaffold(title: form.title, isCloseDisabled: form.isSaving, height: .half) {
             Text(form.detail)
                 .font(Theme.Fonts.body)
                 .foregroundStyle(Theme.Colors.ink)

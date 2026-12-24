@@ -1,7 +1,26 @@
 import SwiftUI
 
-/// 시트의 틀. 제목, 닫기 버튼, 위 테두리를 두고 화면 양옆과 아래에 여백 없이 붙인다.
+/// 시트의 틀. 제목과 닫기 버튼을 두고, 모양(손잡이, 모서리, 높이 단계, 쓸어 닫기)은 iOS 시트를 그대로 쓴다.
 struct SheetScaffold<Content: View>: View {
+    /// 처음 열리는 높이. 반 높이 시트도 끌어 올리거나 내용을 위로 밀면 전체 높이가 된다.
+    enum Height {
+        case half, full
+
+        var detents: Set<PresentationDetent> {
+            switch self {
+            case .half: [.medium, .large]
+            case .full: [.large]
+            }
+        }
+
+        var initial: PresentationDetent {
+            switch self {
+            case .half: .medium
+            case .full: .large
+            }
+        }
+    }
+
     let title: String
     /// 제목 아래 한 줄로 붙는 작은 글.
     var subtitle: String?
@@ -10,7 +29,10 @@ struct SheetScaffold<Content: View>: View {
     var askBeforeClosing: (() -> Void)?
     /// 시트 안에서 넘어온 단계면 앞 단계로 돌아가는 길. 제목 위에 뒤로 버튼을 두고, ×는 그대로 시트 전체를 닫는다.
     var back: BackButton.Stop?
+    var height = Height.full
     @ViewBuilder let content: Content
+
+    @State private var detent: PresentationDetent?
 
     var body: some View {
         ScrollView {
@@ -44,13 +66,12 @@ struct SheetScaffold<Content: View>: View {
             .padding(.vertical, 16)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .overlay(alignment: .top) {
-            Theme.Colors.ink.frame(height: Theme.Shape.outline)
-        }
-        // 이보다 낮은 시트는 iOS 26이 화면 가장자리에서 띄워 그린다.
-        .presentationDetents([.large])
-        .presentationCornerRadius(Theme.Shape.cornerRadius)
+        // 반 높이는 iOS 26에서 화면 가장자리에서 떠 있는 시트가 된다. 소유자가 이 모양을 골랐다.
+        .presentationDetents(height.detents, selection: Binding { detent ?? height.initial } set: { detent = $0 })
+        .presentationDragIndicator(.visible)
+        // 쓸어 내리기는 닫기 버튼과 같은 때 막는다. 저장 중이면 닫지 못하고, 쓰던 글이 있으면 닫기 버튼으로 물어본다.
         .interactiveDismissDisabled(isCloseDisabled || askBeforeClosing != nil)
+        // 시트 안의 흰 박스와 아래 막대가 paper 위에 놓이게 그려져 있어 시스템 바탕(iOS 26의 유리) 대신 paper를 쓴다.
         .presentationBackground(Theme.Colors.paper)
     }
 }

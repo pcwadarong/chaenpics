@@ -8,7 +8,7 @@ struct PurgeSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        SheetScaffold(title: "지금 비우기", isCloseDisabled: form.isSaving) {
+        SheetScaffold(title: "지금 비우기", isCloseDisabled: form.isSaving, height: .half) {
             if let result = form.result {
                 ForEach(result.messages, id: \.self, content: text)
                     .onAppear { AccessibilityNotification.Announcement(result.messages.joined(separator: "\n")).post() }
