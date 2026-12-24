@@ -9,6 +9,8 @@ struct AppTabBar: View {
     private static let itemHeight: CGFloat = 50
     /// 고른 탭의 잉크 칸을 막대 안쪽으로 들여 놓는 폭. 칸끼리 붙지 않아 구분선이 없어도 갈린다.
     private static let selectionInset: CGFloat = 6
+    /// 고른 탭 캡슐 안에서 글자 양옆을 비우는 폭. 글자와 함께 커져, 가장 큰 글자에서도 글자 끝이 캡슐 반원 밖으로 나가지 않는다.
+    @ScaledMetric(relativeTo: .footnote) private var labelInset: CGFloat = 8
     /// 위 알림과 막대 사이. 알림이 막대에 붙어 한 덩어리로 보이지 않게 한다.
     private static let gapAbove: CGFloat = 8
 
@@ -54,6 +56,7 @@ struct AppTabBar: View {
                 // 양옆을 띄운 만큼 칸이 좁아, 가장 큰 글자에서 두 글자가 세로로 갈라지지 않게 한 줄에서 줄인다.
                 .lineLimit(1)
                 .shrinksToMinimum(from: .footnote)
+                .padding(.horizontal, labelInset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(isSelected ? Theme.Colors.ink : .clear, in: .capsule)
                 .padding(Self.selectionInset)

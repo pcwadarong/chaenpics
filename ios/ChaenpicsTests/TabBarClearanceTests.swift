@@ -52,4 +52,34 @@ struct TabBarClearanceTests {
         #expect(AppTabBar.gapFromScreenEdge(homeIndicator: 34) == 22)
         #expect(AppTabBar.gapFromScreenEdge(homeIndicator: 0) == 12)
     }
+
+    /// 탭 막대가 차지하는 자리(잰 높이)는 막대 위 끝에서 8pt 위까지다. 홈 표시줄 영역에 걸친 만큼은 빠져,
+    /// 스크롤 끝 여백과 아래 알림이 막대 위 끝 + 8pt에 맞는다. 막대 아래 끝은 화면 끝에서 정한 만큼 떠 있다.
+    @Test func measuredHeightEndsAboveFloatingBar() async throws {
+        let screen = try HostedScreen(FloatingBarHost())
+        let tab = try await screen.find("폴더")
+        let end = try await screen.find("막대 자리 위")
+        try await Task.sleep(for: .milliseconds(100))
+        let window = screen.window
+        #expect(tab.accessibilityFrame.minY - end.accessibilityFrame.maxY == 8)
+        #expect(window.bounds.maxY - tab.accessibilityFrame.maxY
+            == AppTabBar.gapFromScreenEdge(homeIndicator: window.safeAreaInsets.bottom))
+    }
+}
+
+/// `RootView`처럼 안전 영역 아래 높이를 재서 막대에 넘긴다. 막대 위 빈 자리의 끝에 표식을 둔다.
+private struct FloatingBarHost: View {
+    @State private var homeIndicator: CGFloat = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.overlay(alignment: .bottom) {
+                Color.clear.frame(height: 2)
+                    .accessibilityElement()
+                    .accessibilityLabel("막대 자리 위")
+            }
+            AppTabBar(selection: .constant(.folders), homeIndicator: homeIndicator)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { homeIndicator = $0 }
+    }
 }
