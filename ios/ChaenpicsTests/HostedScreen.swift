@@ -63,6 +63,23 @@ final class HostedScreen {
         return true
     }
 
+    /// 열린 확인 메뉴를 바깥을 누른 것처럼 닫는다. iOS 26은 취소 버튼을 보이지 않고, 바깥을 누르면 취소 동작을 부른다.
+    func cancelDialog(sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        for _ in 0..<500 {
+            if let alert = Self.presented(from: window.rootViewController) as? UIAlertController {
+                let cancel = try #require(alert.actions.first { $0.style == .cancel }, sourceLocation: sourceLocation)
+                let handler = try #require(cancel.value(forKey: "handler"), sourceLocation: sourceLocation)
+                typealias Handler = @convention(block) (UIAlertAction) -> Void
+                let call = unsafeBitCast(handler as AnyObject, to: Handler.self)
+                alert.dismiss(animated: false) { call(cancel) }
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("확인 메뉴가 열리지 않았다", sourceLocation: sourceLocation)
+        throw CancellationError()
+    }
+
     private static func presented(from controller: UIViewController?) -> UIViewController? {
         guard let next = controller?.presentedViewController else { return controller }
         return presented(from: next)
