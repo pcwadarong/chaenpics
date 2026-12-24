@@ -46,4 +46,10 @@ struct TabBarClearanceTests {
         #expect(bottom - lower.accessibilityFrame.maxY >= 50)
         #expect(lower.accessibilityFrame.minY - upper.accessibilityFrame.maxY < 50)
     }
+
+    /// 홈 표시줄이 있으면 막대가 그 영역에 걸쳐 표시줄 바로 위에 서고, 홈 버튼 기기에서도 화면 끝에 붙지 않는다.
+    @Test func floatingGapFromScreenEdge() {
+        #expect(AppTabBar.gapFromScreenEdge(homeIndicator: 34) == 22)
+        #expect(AppTabBar.gapFromScreenEdge(homeIndicator: 0) == 12)
+    }
 }
