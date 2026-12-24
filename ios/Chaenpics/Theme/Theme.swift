@@ -17,7 +17,6 @@ enum Theme {
     }
 
     enum Shape {
-        static let cornerRadius: CGFloat = 0
         static let outline: CGFloat = 1.5
         static let divider: CGFloat = 1
     }

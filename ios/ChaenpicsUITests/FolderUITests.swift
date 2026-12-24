@@ -434,6 +434,16 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(screen.contains(app.buttons["고른 사진 날짜와 시간"].frame))
         XCTAssertGreaterThanOrEqual(unstack.frame.height, 44)
         XCTAssertTrue(unstack.isEnabled)
+
+        // 반 높이 확인 시트에서 글이 넘쳐도 확인 버튼은 시트 바닥에 보여야 한다.
+        open("고른 사진 삭제")
+        let confirm = app.buttons["5장 휴지통으로 보내기"]
+        XCTAssertTrue(confirm.appears(within: 5))
+        capture("largest-trash-confirm")
+        XCTAssertTrue(confirm.isHittable)
+        XCTAssertTrue(screen.contains(confirm.frame))
+        open("닫기")
+        XCTAssertTrue(confirm.disappears(within: 5))
         open("취소")
     }
 }

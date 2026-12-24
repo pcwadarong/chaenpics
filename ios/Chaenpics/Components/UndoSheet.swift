@@ -24,18 +24,24 @@ struct UndoSheet: View {
     }
 
     var body: some View {
-        SheetScaffold(title: title, isCloseDisabled: form.isSaving) {
+        SheetScaffold(title: title, isCloseDisabled: form.isSaving, height: .half) {
             Text(detail)
                 .font(Theme.Fonts.body)
                 .foregroundStyle(Theme.Colors.ink)
-            if let errorMessage = form.errorMessage { ErrorText(errorMessage) }
-            Button {
-                Task { if await form.undo(with: store, fileName: fileName) { dismiss() } }
-            } label: {
-                Text(form.isSaving ? "되돌리는 중" : count < 2 ? "되돌리기" : "\(count.photoCountText) 모두 되돌리기").frame(maxWidth: .infinity)
+        }
+        // 반 높이에서 글이 넘쳐도 되돌리기 버튼이 스크롤 아래로 숨지 않게 시트 바닥에 붙인다.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 10) {
+                if let errorMessage = form.errorMessage { ErrorText(errorMessage) }
+                Button {
+                    Task { if await form.undo(with: store, fileName: fileName) { dismiss() } }
+                } label: {
+                    Text(form.isSaving ? "되돌리는 중" : count < 2 ? "되돌리기" : "\(count.photoCountText) 모두 되돌리기").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
+                .disabled(!form.canUndo)
             }
-            .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
-            .disabled(!form.canUndo)
+            .sheetBarStyle()
         }
     }
 }

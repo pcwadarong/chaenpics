@@ -14,7 +14,7 @@ struct ImportConfirmSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        SheetScaffold(title: "\(confirmation.assets.count.photoCountText) 가져오기", isCloseDisabled: model.isAdding) {
+        SheetScaffold(title: "\(confirmation.assets.count.photoCountText) 가져오기", isCloseDisabled: model.isAdding, height: .half) {
             VStack(spacing: 0) {
                 OptionRow(title: "새 사진") { value(confirmation.assets.count.photoCountText) }
                 divider

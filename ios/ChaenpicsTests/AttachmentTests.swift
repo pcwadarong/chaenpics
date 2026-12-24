@@ -516,8 +516,12 @@ struct AttachmentSheetTests {
         try await screen.tap("메모 추가")
         #expect(try await !screen.find("저장").isEnabled)
         try await waitUntil { screen.window.descendant(UITextView.self) != nil }
+        let sheet = try #require(screen.window.rootViewController?.presentedViewController)
+        #expect(!sheet.isModalInPresentation)
         try #require(screen.window.descendant(UITextView.self)).insertText("쓰던 글")
         try await waitUntil { screen.element("저장")?.isEnabled == true }
+        // 쓰던 글이 있으면 쓸어 내려도 닫히지 않는다. 묻는 건 닫기 버튼이 맡는다.
+        #expect(sheet.isModalInPresentation)
         #expect(!screen.exists("메모 지우기"))
         try await screen.tap("닫기")
         try await screen.find("저장하지 않은 글이 있어요. 닫으면 사라져요")

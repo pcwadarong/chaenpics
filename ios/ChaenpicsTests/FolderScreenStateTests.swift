@@ -153,6 +153,11 @@ struct FolderScreenStateTests {
         #expect(try await !screen.find("만들기").isEnabled)
         let sheet = try #require(screen.window.rootViewController?.presentedViewController)
         #expect(!sheet.isModalInPresentation)
+        // 짧은 시트라 반 높이로 열고, 끌어 올릴 수 있으며 손잡이가 보인다.
+        let presentation = try #require(sheet.sheetPresentationController)
+        #expect(Set(presentation.detents.map(\.identifier)) == [.medium, .large])
+        #expect(presentation.selectedDetentIdentifier == .medium)
+        #expect(presentation.prefersGrabberVisible)
         try #require(sheet.view.descendant(UITextField.self)).insertText("느린 폴더")
         try await waitUntil { screen.element("만들기")?.isEnabled == true }
 
