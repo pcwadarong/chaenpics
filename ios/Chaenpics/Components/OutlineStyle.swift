@@ -17,6 +17,12 @@ extension View {
         background(fill, ignoresSafeAreaEdges: [])
     }
 
+    /// 테두리 없는 카드 안에서 칸을 꽉 채운 글자 버튼의 바탕. 보조 버튼(`.normal`)과 같은 옅은 잉크라
+    /// 카드의 값 줄과 다르게 눌리는 것으로 읽힌다.
+    func buttonCellFill(_ fill: Color = Theme.Colors.ink.opacity(OutlineButtonStyle.tint)) -> some View {
+        background(fill)
+    }
+
     /// 아직 없는 것을 새로 만드는 버튼의 점선 테두리.
     func dashedOutline() -> some View {
         padding(Theme.Shape.outline)
@@ -39,7 +45,7 @@ struct OutlineButtonStyle: ButtonStyle {
         case selected
         /// 새로 만드는 버튼.
         case dashed
-        /// 시트의 삭제 버튼.
+        /// 삭제 버튼. 시트와 선택 바(ink 바탕) 모두 red 바탕에 흰 글자다.
         case destructive
         /// 잉크 바탕 위의 버튼. 글자색을 정하고, 바탕은 그 색을 옅게 깐다.
         case onInk(Color)

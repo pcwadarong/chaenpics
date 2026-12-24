@@ -26,7 +26,9 @@ struct BackButton: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityLabel)
         }
-        .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, prominence: .plain, typeface: .meta))
+        .buttonStyle(OutlineButtonStyle(
+            height: Theme.Spacing.minTouchTarget, horizontalPadding: 10, prominence: .plain, typeface: .meta
+        ))
     }
 }
 

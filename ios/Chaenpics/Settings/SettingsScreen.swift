@@ -134,6 +134,7 @@ struct SettingsScreen: View {
                 .font(Theme.Fonts.body)
                 .foregroundStyle(Theme.Colors.ink)
                 .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
+                .buttonCellFill()
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

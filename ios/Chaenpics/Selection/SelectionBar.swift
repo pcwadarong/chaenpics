@@ -61,7 +61,7 @@ struct SelectionBar: View {
                 // 고르기를 끝내지 않는다. 블로그에 올리려고 내보낸 사진은 이어서 옮기거나 지울 때가 많다.
                 button("내보내기", spokenTitle: "고른 사진 내보내기") { exportPhotos(selected.photos) }
                     .disabled(isEmpty || isDisabled)
-                button("삭제", spokenTitle: "고른 사진 삭제", prominence: .onInk(Theme.Colors.redOnInk)) {
+                button("삭제", spokenTitle: "고른 사진 삭제", prominence: .destructive) {
                     start(BatchTarget(action: .trash, photos: selected.photos))
                 }
                 .disabled(isEmpty || isDisabled)

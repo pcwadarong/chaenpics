@@ -87,6 +87,7 @@ struct TemporaryTagsScreen: View {
                 .lineLimit(1)
                 .shrinksToMinimum(from: .footnote)
                 .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
+                .buttonCellFill()
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

@@ -94,9 +94,8 @@ struct PhotoInfoView: View {
                     Button {
                         changeRollDate(roll)
                     } label: {
-                        dateButtonLabel("롤 \(roll.photos.count.photoCountText) 전부 바꾸기")
+                        dateButtonLabel("롤 \(roll.photos.count.photoCountText) 전부 바꾸기", fill: Theme.Colors.accent)
                             .fontWeight(.bold)
-                            .background(Theme.Colors.accent)
                     }
                 }
             }
@@ -114,12 +113,15 @@ struct PhotoInfoView: View {
         UndoRow(message: change.summary, spokenTitle: "\(change.name) 되돌리기") { undoDateChange(change) }
     }
 
-    private func dateButtonLabel(_ title: String) -> some View {
+    private func dateButtonLabel(
+        _ title: String, fill: Color = Theme.Colors.ink.opacity(OutlineButtonStyle.tint)
+    ) -> some View {
         Text(title)
             .font(Theme.Fonts.label)
             .foregroundStyle(Theme.Colors.ink)
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
+            .buttonCellFill(fill)
             .contentShape(.rect)
     }
 

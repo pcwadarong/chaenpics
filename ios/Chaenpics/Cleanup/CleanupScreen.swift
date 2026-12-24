@@ -379,6 +379,7 @@ private struct CleanupRowButton: View {
                 .shrinksToMinimum(from: .footnote)
                 .padding(.horizontal, 4)
                 .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
+                .buttonCellFill()
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
