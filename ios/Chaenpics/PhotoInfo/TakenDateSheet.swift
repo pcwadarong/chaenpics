@@ -2,23 +2,24 @@ import SwiftUI
 
 struct TakenDateSheet: View {
     let photo: Photo
+    /// 시간 밀기에 다녀와도 고른 날짜가 남게 `DateSheet`가 쥔다.
+    @Bindable var form: TakenDateForm
     /// 함께 바뀌는 장 수. RAW와 함께 찍은 사진이면 2장이고, 누르기 전에 보여준다.
     let count: Int
     let showShift: () -> Void
     let store: (PhotoEdits.Override<Date>) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var form: TakenDateForm
 
     init(
-        photo: Photo, count: Int = 1, showShift: @escaping () -> Void,
+        photo: Photo, form: TakenDateForm, count: Int = 1, showShift: @escaping () -> Void,
         store: @escaping (PhotoEdits.Override<Date>) async throws -> Void
     ) {
         self.photo = photo
+        self.form = form
         self.count = count
         self.showShift = showShift
         self.store = store
-        _form = State(initialValue: TakenDateForm(photo: photo))
     }
 
     /// 여러 장이면 버튼에도 장 수를 넣어, 누르는 것이 그 장 수를 확인하는 일이 되게 한다.

@@ -52,6 +52,12 @@ final class ConfirmedSave {
         isConfirming = false
     }
 
+    /// 앞 단계로 돌아갈 때. 확인은 내려놓고 안내는 남겨, 다시 넘어와도 왜 저장되지 않았는지 보인다.
+    func leaveConfirmation() {
+        guard isReady else { return }
+        isConfirming = false
+    }
+
     /// 고른 값이 바뀌면 앞의 실패는 지난 일이다. 지우는 중이라는 안내는 값을 바꿔도 풀리지 않아 남긴다.
     func clearError() {
         if !isPurging { errorMessage = nil }

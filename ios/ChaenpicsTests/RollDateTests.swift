@@ -328,7 +328,7 @@ struct RollDateSheetTests {
         let photo = try #require(photos.first { $0.id == "photo-40" })
         let roll = try #require(FilmRoll.grouped(photos).first { $0.photoIds == rollIds })
         var stored: [(Date, FilmRoll)] = []
-        let screen = try HostedScreen(RollDateSheet(photo: photo, roll: roll, showShift: {}) { stored.append(($0, $1)) })
+        let screen = try HostedScreen(RollDateSheet(form: RollDateForm(photo: photo, roll: roll), showShift: {}) { stored.append(($0, $1)) })
         try await waitUntil { screen.window.descendant(UIDatePicker.self) != nil }
         let picker = try #require(screen.window.descendant(UIDatePicker.self))
         picker.date = try Date("2026-10-05T12:00:00Z", strategy: .iso8601)
