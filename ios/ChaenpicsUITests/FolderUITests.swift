@@ -224,9 +224,9 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
 
         open("검색")
-        let field = app.textFields["검색어"]
+        let field = app.searchFields.firstMatch
         XCTAssertTrue(field.appears(within: 5))
-        // 누르지 않고 바로 쓴다. 검색을 열면 입력창에 커서가 있어야 한다.
+        // 누르지 않고 바로 쓴다. 검색을 열면 검색 막대에 커서가 있어야 한다.
         field.typeText("애월 콩이")
         assertText("사진 4장")
         XCTAssertTrue(["장소 · 애월", "반려동물 · 콩이"].allSatisfy { app.buttons[$0].isSelected })
@@ -251,7 +251,11 @@ final class FolderUITests: AppUITestCase {
         found.firstMatch.tap()
         XCTAssertTrue(found.firstMatch.isSelected)
         open("선택 취소")
-        open("검색 닫기")
+        // iOS 검색 막대는 켜져 있는 동안 뒤로 버튼을 숨긴다. 검색을 끄고 나서 뒤로 간다.
+        let cancel = app.navigationBars.buttons.matching(NSPredicate(format: "label IN {'취소', 'Cancel', '닫기', 'Close'}")).firstMatch
+        XCTAssertTrue(cancel.appears(within: 5))
+        cancel.tap()
+        app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
     }
 

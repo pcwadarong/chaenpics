@@ -8,7 +8,6 @@ struct SearchScreen: View {
     let editor: PhotoEditor
     let open: (FolderRoute) -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @State private var model: SearchModel
     @State private var query: SearchQuery
     @State private var showsAllMemos = false
@@ -16,7 +15,8 @@ struct SearchScreen: View {
     @State private var selection: PhotoSelection?
     /// 키보드는 처음 들어왔을 때만 올린다.
     @State private var hasFocused = false
-    @FocusState private var isFocused: Bool
+    /// 검색 막대가 켜져 있는지. 켜면 커서가 들어간다.
+    @State private var isSearching = false
     @State private var view = ResultView.photos
     /// 지도가 마지막으로 묶은 핀. 그리드는 지도 범위의 사진만 보여 준다.
     @State private var shownPins: ShownPins<MapVersion>?
@@ -66,7 +66,6 @@ struct SearchScreen: View {
             reload: model.loader.load
         ) {
             VStack(spacing: 0) {
-                searchBar
                 ScrollView {
                     LoadableContent(loader: model.loader, failureMessage: "사진을 불러오지 못해서 찾을 수 없어요") { library in
                         if let result {
@@ -82,9 +81,15 @@ struct SearchScreen: View {
             }
             .screenBackground()
         }
+        .searchable(
+            text: $query.text, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "메모, 태그, 사람, 장소, 폴더, 필름"
+        )
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
         .loads(model.loader)
         .onAppear {
-            if !hasFocused { isFocused = query.text.isEmpty }
+            if !hasFocused { isSearching = query.text.isEmpty }
             hasFocused = true
         }
         .onChange(of: query.text) {
@@ -93,27 +98,11 @@ struct SearchScreen: View {
             let ids = Set(model.loader.value?.words(in: query.text).flatMap(\.meanings).map(\.id) ?? [])
             query.offMeanings.formIntersection(ids)
         }
-        .onChange(of: selection == nil) { _, isOver in if !isOver { isFocused = false } }
+        .onChange(of: selection == nil) { _, isOver in if !isOver { hideKeyboard() } }
         // 지도를 떠나 있는 동안 사진이 바뀌거나 돌아왔을 때 지도가 다른 범위에서 시작하니, 옛 범위의 핀은 버린다.
         .onChange(of: view) { _, now in if now == .photos { shownPins = nil } }
         // 결과가 없으면 "선택 취소"도 없다. 고르는 중으로 두면 빈 선택 바만 남고 하단 탭이 돌아오지 않는다.
         .onChange(of: sections.isEmpty) { _, isEmpty in if isEmpty { selection = nil } }
-    }
-
-    private var searchBar: some View {
-        HStack(spacing: 8) {
-            OutlineTextField(label: "메모, 태그, 사람, 장소, 폴더, 필름", text: $query.text)
-                .focused($isFocused)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-                .accessibilityLabel("검색어")
-            // 아래의 선택을 그만두는 버튼과 헷갈리지 않게 어디로 가는지 읽어 준다.
-            Button { dismiss() } label: { Text("취소").accessibilityLabel("검색 닫기") }
-                .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .meta))
-        }
-        .padding(.horizontal, Theme.Spacing.screenMargin)
-        .padding(.vertical, 8)
     }
 
     @ViewBuilder
@@ -223,8 +212,13 @@ struct SearchScreen: View {
 
     /// 커서를 남긴 채로 떠나면 돌아왔을 때 키보드가 다시 올라와 결과를 가린다.
     private func leave(to route: FolderRoute) {
-        isFocused = false
+        hideKeyboard()
         open(route)
+    }
+
+    /// 키보드만 내린다. 검색 막대를 끄면(`isSearching = false`) iOS가 검색어까지 지운다.
+    private func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private func memos(_ result: SearchResult) -> some View {
