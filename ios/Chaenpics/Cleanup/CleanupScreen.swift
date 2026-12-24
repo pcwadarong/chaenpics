@@ -25,10 +25,11 @@ struct CleanupScreen: View {
         VStack(spacing: 0) {
             NavigationStack(path: $path) {
                 CleanupHome(model: model, repository: repository, editor: editor) { path.append($0) }
+                    // 막대는 숨겨도 제목은 남긴다. 들어간 화면의 뒤로 버튼과 길게 눌러 고르는 목록에 이 이름이 나온다.
+                    .navigationTitle(AppTab.cleanup.label)
                     .toolbar(.hidden, for: .navigationBar)
                     .navigationDestination(for: CleanupRoute.self) { route in
                         destination(for: route)
-                            .toolbar(.hidden, for: .navigationBar)
                     }
             }
             // 탭 막대에 가리지 않게 알림이 떠 있을 때만 그 높이만큼 올린다.
@@ -45,9 +46,6 @@ struct CleanupScreen: View {
             }
             .clearsTabBar()
         }
-        .environment(\.returnToDepth) { depth in
-            path.removeLast(max(path.count - depth, 0))
-        }
         .environment(\.openConnections) { path.append(.tag($0)) }
     }
 
@@ -58,7 +56,7 @@ struct CleanupScreen: View {
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
         case .tag(let id):
             ConnectionsScreen(
-                tagId: id, origin: .photoInfo, model: PeopleModel(repository: repository, editor: editor), repository: repository,
+                tagId: id, model: PeopleModel(repository: repository, editor: editor), repository: repository,
                 open: { path.append(.photo($0, in: $1, from: $2)) }
             )
         case .dismissed:
@@ -238,7 +236,7 @@ private struct DismissedCleanupScreen: View {
     var body: some View {
         let items = model.loader.value?.dismissedItems ?? []
 
-        SubScreen(title: Self.title, tab: .cleanup, meta: "\(items.count.countText)개") {
+        SubScreen(title: Self.title, meta: "\(items.count.countText)개") {
             EmptyView()
         } content: {
             LoadableView(loader: model.loader, failureMessage: "항목을 불러오지 못했어요") { _ in

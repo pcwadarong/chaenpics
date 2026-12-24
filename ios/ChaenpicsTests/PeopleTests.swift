@@ -879,7 +879,7 @@ struct PeopleScreenTests {
         try await screen.tap("인물 탭에서 숨기기")
         try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
         try await screen.find("숨김")
-        try await screen.tap("인물로 돌아가기")
+        try await screen.back(to: "인물")
         try await screen.find("사람 1 · 반려동물 1 · 모르는 얼굴 3")
         #expect(screen.exists("엄마, 7장") && !screen.exists("지민이, 2장"))
         try await screen.tap("숨긴 인물 1")

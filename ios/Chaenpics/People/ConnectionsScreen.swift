@@ -2,12 +2,6 @@ import SwiftUI
 
 /// 태그, 폴더, 필름 롤 하나를 가운데 두고, 같은 사진에 나온 이웃과 그 사진을 보여준다.
 struct ConnectionsScreen: View {
-    /// 돌아갈 화면.
-    enum Origin {
-        case people, photoInfo
-    }
-
-    let origin: Origin
     let repository: any PhotoRepository
     let open: (_ photoId: Photo.ID, _ photoIds: [Photo.ID], _ origin: String) -> Void
     /// 합친 뒤에 남은 사람을 알린다. nil이면 이름을 바꾸거나 숨길 수 없다. 되돌리기 알림이 인물 탭에만 있어서다.
@@ -19,10 +13,9 @@ struct ConnectionsScreen: View {
     @State private var isEditing = false
 
     init(
-        tagId: Tag.ID, origin: Origin, model: PeopleModel, repository: any PhotoRepository,
+        tagId: Tag.ID, model: PeopleModel, repository: any PhotoRepository,
         open: @escaping (Photo.ID, [Photo.ID], String) -> Void, didMerge: ((Tag.ID) -> Void)? = nil
     ) {
-        self.origin = origin
         self.repository = repository
         self.open = open
         self.didMerge = didMerge
@@ -38,8 +31,6 @@ struct ConnectionsScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                header
-                    .padding(.horizontal, Theme.Spacing.screenMargin)
                 LoadableView(loader: model.loader, failureMessage: "연결을 불러오지 못했어요") { people in
                     if let connections = people.connections(of: center) {
                         loaded(connections, people: people)
@@ -52,30 +43,23 @@ struct ConnectionsScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, Theme.Spacing.screenMargin)
         }
-        .screenBackground()
+        .background(Theme.Colors.paper)
+        // 가운데의 이름을 제목으로 둔다. 사진을 보고 돌아올 때 뒤로 버튼이 "‹ 지민"처럼 누구에게 돌아가는지 알려 준다.
+        .navigationTitle(model.loader.value?.connections(of: center)?.center.name ?? "연결 보기")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if person != nil, didMerge != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { isEditing = true } label: { HeaderIcon("이름 · 숨기기", systemImage: "pencil") }
+                        .tint(Theme.Colors.ink)
+                }
+            }
+        }
         .sheet(isPresented: $isEditing) {
             if let person, let didMerge {
                 NamingSheet(
                     subject: .person(person.tag), name: person.tag.name, model: model, repository: repository, didMerge: didMerge
                 )
-            }
-        }
-    }
-
-    private var header: some View {
-        AdaptiveStack(spacing: 10) {
-            BackButton(
-                destination: origin == .people ? AppTab.people.label : "사진 정보",
-                accessibilityLabel: origin == .people ? "인물로 돌아가기" : "사진 정보로 돌아가기"
-            )
-            Spacer(minLength: 0)
-            Text("연결 보기")
-                .centeredMetaFont()
-                .foregroundStyle(Theme.Colors.pencil)
-                .accessibilityAddTraits(.isHeader)
-            if person != nil, didMerge != nil {
-                Button("이름 · 숨기기") { isEditing = true }
-                    .buttonStyle(OutlineButtonStyle(height: 36, typeface: .body(Theme.Fonts.label)))
             }
         }
     }

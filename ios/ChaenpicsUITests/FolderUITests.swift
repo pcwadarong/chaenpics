@@ -43,7 +43,7 @@ final class FolderUITests: AppUITestCase {
         page("2장 중 2번째")
         open("모임")
         XCTAssertTrue(app.buttons["지민, 함께 1장"].appears(within: 5))
-        open("사진 정보로 돌아가기")
+        back(to: "사진")
         back(to: "지민")
         // 길게 눌렀다 떼면 좁혀지지 않고 가운데로 온다.
         let gathering = app.buttons["모임, 함께 1장"]
@@ -71,8 +71,8 @@ final class FolderUITests: AppUITestCase {
         page("7장 중 1번째").swipeLeft()
         XCTAssertEqual(page("7장 중 2번째").label, second)
         // 즐겨찾기를 꺼도 보던 사진이 사라지지 않고, 돌아가면 목록에서 빠져 있다.
-        app.buttons["즐겨찾기"].tap()
-        XCTAssertFalse(app.buttons["즐겨찾기"].isSelected)
+        app.buttons["즐겨찾기 해제"].tap()
+        XCTAssertTrue(app.buttons["즐겨찾기"].appears(within: 5))
         page("7장 중 2번째")
         swipeFromLeftEdge()
         assertText("6장")
@@ -91,7 +91,7 @@ final class FolderUITests: AppUITestCase {
         assertText("3장 · 하루 1개")
         capture("memos")
 
-        open("폴더로 돌아가기")
+        back(to: "폴더")
         open("날짜별, 연·월·주·달력")
         open("이전 달")
         open("이전 달")
@@ -133,7 +133,8 @@ final class FolderUITests: AppUITestCase {
         openWidgetLink("chaenpics://photo/photo-01")
         page("1장 중 1번째")
         XCTAssertFalse(petName.exists)
-        XCTAssertTrue(app.buttons["폴더"].isSelected)
+        // 뒤로 버튼도 "폴더"라, 고른 탭으로 찾는다.
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == '폴더' AND selected == true")).firstMatch.exists)
         capture("widget-link")
         back(to: "폴더")
         XCTAssertTrue(app.buttons["받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 5))
@@ -161,7 +162,7 @@ final class FolderUITests: AppUITestCase {
         assertText("아직 사진이 없어요")
         createFolder("인물", from: "하위 폴더 만들기")
         open("인물, 0장")
-        XCTAssertTrue(app.buttons["빈 폴더 폴더로 돌아가기"].appears(within: 5))
+        XCTAssertTrue(app.navigationBars.buttons["빈 폴더"].appears(within: 5))
         capture("empty-folder")
     }
 
@@ -173,7 +174,8 @@ final class FolderUITests: AppUITestCase {
         assertText("사진 27장은 모두 하위 폴더에 있어요")
         open("2026.10 제주, 27장")
         assertText("이 폴더에 바로 든 사진 · 4장")
-        let home = app.buttons["여행 폴더로 돌아가기"]
+        // 막대는 늘 제자리라 그 아래 첫 줄인 하위 폴더 칸으로 본다.
+        let home = app.buttons["1일차, 12장"]
         let top = home.frame.minY
 
         for label in ["콩이", "엄마"] {
@@ -215,12 +217,12 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(stack.appears(within: 5))
 
         // 깊이 들어간 폴더에서는 뒤로 버튼을 길게 눌러 더 앞의 폴더로 바로 간다.
-        app.buttons["2026.10 제주 폴더로 돌아가기"].press(forDuration: 1)
+        app.navigationBars.buttons["2026.10 제주"].press(forDuration: 1)
         open("여행")
         assertText("사진 27장은 모두 하위 폴더에 있어요")
         open("2026.10 제주, 27장")
-        open("여행 폴더로 돌아가기")
-        open("폴더로 돌아가기")
+        back(to: "여행")
+        back(to: "폴더")
         XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
 
         open("검색")
@@ -285,7 +287,7 @@ final class FolderUITests: AppUITestCase {
             XCTAssertEqual(firstRow.map(\.isSelected), [isOn, isOn])
         }
         assertText("0장 선택")
-        open("취소")
+        open("선택 취소")
         swipeFromLeftEdge()
         open("여행, 폴더 3 · 27장")
         open("2026.10 제주, 27장")
@@ -379,7 +381,7 @@ final class FolderUITests: AppUITestCase {
         stack.tap()
         open("고른 사진 삭제")
         open("5장 휴지통으로 보내기")
-        for back in ["2026.10 제주 폴더로 돌아가기", "여행 폴더로 돌아가기", "폴더로 돌아가기"] { open(back) }
+        for folder in ["2026.10 제주", "여행", "폴더"] { back(to: folder) }
         XCTAssertTrue(app.buttons["여행, 폴더 3 · 22장"].appears(within: 5))
         let trash = app.buttons["휴지통, 버린 사진을 30일 동안 보관해요"]
         scrollTo(trash)
@@ -395,7 +397,7 @@ final class FolderUITests: AppUITestCase {
         open("5장 복구하기")
         assertText("휴지통이 비어 있어요")
         assertText("사진 5장을 복구했어요")
-        open("폴더로 돌아가기")
+        back(to: "폴더")
         XCTAssertTrue(app.buttons["여행, 폴더 3 · 27장"].appears(within: 5))
     }
 
@@ -448,6 +450,6 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(screen.contains(confirm.frame))
         open("닫기")
         XCTAssertTrue(confirm.disappears(within: 5))
-        open("취소")
+        open("선택 취소")
     }
 }

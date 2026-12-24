@@ -30,7 +30,12 @@ class AppUITestCase: XCTestCase {
 
     func openInbox() { open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요") }
 
-    func back(to origin: String) { open("\(origin) 화면으로 돌아가기") }
+    /// 시스템 뒤로 버튼. VoiceOver 이름이 앞 화면의 제목이라, 그 이름으로 어디로 돌아가는지도 함께 본다.
+    func back(to origin: String) {
+        let button = app.navigationBars.buttons[origin]
+        XCTAssertTrue(button.appears(within: 5), origin)
+        button.tap()
+    }
 
     func assertText(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.staticTexts[text].appears(within: 5), text, file: file, line: line)

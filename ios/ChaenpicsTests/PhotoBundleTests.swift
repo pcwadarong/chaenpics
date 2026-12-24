@@ -88,7 +88,7 @@ struct PhotoBundleTests {
         let inbox = library.photos.filter { $0.folderId == "folder-inbox" }.map(\.id)
         let screen = try HostedScreen(PhotoScreen(
             photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
-        ))
+        ), pushed: true)
 
         try await screen.find("IMG_4042.HEIC · \(library.photos.first { $0.id == "photo-06" }!.bytes.byteText)")
         try await waitUntil { screen.elements.contains { $0.accessibilityValue == "10장 중 6번째" } }
@@ -133,7 +133,7 @@ struct PhotoBundleTests {
         let inbox = library.photos.filter { $0.folderId == "folder-inbox" }.map(\.id)
         let screen = try HostedScreen(PhotoScreen(
             photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
-        ))
+        ), pushed: true)
 
         try await screen.tap("이 묶음 삭제")
         try await screen.tap("묶음 전체 지우기 · 2장")
@@ -148,7 +148,7 @@ struct PhotoBundleTests {
         let inbox = library.photos.filter { $0.folderId == "folder-inbox" }.map(\.id)
         let screen = try HostedScreen(PhotoScreen(
             photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
-        ))
+        ), pushed: true)
 
         try await screen.tap("이 묶음 삭제")
         try await screen.find("묶음 전체 지우기 · 2장")
@@ -170,7 +170,7 @@ struct PhotoBundleTests {
         let editor = PhotoEditor(repository: repository)
         let screen = try HostedScreen(PhotoScreen(
             photoId: "photo-06-raw", photoIds: ["photo-06-raw"], origin: "인물", repository: repository, editor: editor
-        ))
+        ), pushed: true)
 
         try await screen.find("IMG_4042.DNG · \(25_000_000.byteText)")
         #expect(screen.element("RAW")?.accessibilityTraits.contains(.selected) == true)
@@ -197,13 +197,13 @@ struct PhotoBundleTests {
         let screen = try HostedScreen(VStack(spacing: 0) {
             PhotoScreen(photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: editor)
             SaveNotices(editor: editor)
-        })
+        }, pushed: true)
 
         try await screen.tap("즐겨찾기")
         try await waitUntil { editor.failedFavoriteIds.count == 1 && editor.unsavedFavorites.count == 1 }
         try await waitUntil { screen.elements.contains { $0.accessibilityLabel?.contains("즐겨찾기 1장을 저장하지 못했어요") == true } }
         // 표지의 별은 고른 대로 켜져 보인다. 저장하지 못한 쪽도 고른 값을 들고 있다.
-        #expect(screen.element("즐겨찾기")?.accessibilityTraits.contains(.selected) == true)
+        #expect(screen.exists("즐겨찾기 해제"))
 
         try await screen.tap("다시 저장")
         try await waitUntil {
@@ -237,7 +237,7 @@ struct PhotoBundleTests {
         let repository = MockPhotoRepository(library: try Self.bundledLibrary())
         let screen = try HostedScreen(PhotoScreen(
             photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
-        ))
+        ), pushed: true)
 
         try await screen.tap("날짜 바꾸기")
         try await screen.find("RAW와 함께 찍은 사진 2장의 날짜를 같이 바꿔요")
@@ -264,7 +264,7 @@ struct PhotoBundleTests {
         let repository = ScriptedRepository(base: base, editStep: { _ in .succeedThenFail })
         let screen = try HostedScreen(PhotoScreen(
             photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
-        ))
+        ), pushed: true)
 
         try await screen.tap("이 묶음 삭제")
         try await screen.tap(choice)

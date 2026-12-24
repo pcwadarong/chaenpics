@@ -22,12 +22,12 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertTrue(app.staticTexts["정보"].disappears(within: 5))
         XCTAssertGreaterThan(page("10장 중 2번째").frame.height, height * 2)
         app.buttons["즐겨찾기"].tap()
-        XCTAssertTrue(app.buttons["즐겨찾기"].isSelected)
+        XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
         capture("whole-photo")
         page("10장 중 2번째").swipeLeft()
         let next = page("10장 중 3번째")
         XCTAssertGreaterThan(next.frame.height, height * 2)
-        XCTAssertFalse(app.buttons["즐겨찾기"].isSelected)
+        XCTAssertTrue(app.buttons["즐겨찾기"].appears(within: 5))
         // 라이브 포토다. 길게 누르면 영상만 재생하고 크게 보기는 그대로다.
         XCTAssertTrue(next.label.hasPrefix("라이브 포토"))
         next.press(forDuration: 1)
@@ -131,7 +131,7 @@ final class PhotoScreenUITests: AppUITestCase {
         if isAtEnd { shown.swipeRight() } else { shown.swipeLeft() }
         let label = page("10장 중 \(isAtEnd ? last : last + 2)번째").label
         app.buttons["즐겨찾기"].tap()
-        XCTAssertTrue(app.buttons["즐겨찾기"].isSelected)
+        XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
         back(to: "받은 편지함")
         let saved = app.buttons["\(label), 즐겨찾기"]
         for _ in 0..<4 where !saved.appears(within: 2) { app.swipeUp() }

@@ -57,16 +57,13 @@ struct FolderScreen: View {
     private func screen(_ current: Folder, grid: FolderDetail.Grid?, filter: PhotoFilter) -> some View {
         SubScreen(
             title: current.name,
-            parents: parents.map(\.name),
             meta: model.loader.value?.meta,
             metaBadge: current.offlinePinned ? "기기에 보관 ON" : nil
         ) {
             if selection == nil {
-                Button("검색") { open(.search(in: current)) }
-                    .buttonStyle(OutlineButtonStyle(height: 34, typeface: .meta))
+                Button { open(.search(in: current)) } label: { HeaderIcon("검색", systemImage: "magnifyingglass") }
             }
-            Button(selection == nil ? "선택" : "취소") { selection = selection == nil ? PhotoSelection() : nil }
-                .buttonStyle(OutlineButtonStyle(height: 34, typeface: .meta))
+            SelectToggle(selection: $selection)
                 .disabled(selection == nil && grid?.sections.isEmpty != false)
         } content: {
             LoadableView(loader: model.loader, failureMessage: "폴더를 불러오지 못했어요") { detail in
