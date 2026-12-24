@@ -194,8 +194,9 @@ final class PhotoScreenUITests: AppUITestCase {
         let save = app.buttons["이 날짜로 바꾸기"]
         XCTAssertTrue(save.appears(within: 5))
         capture("largest-date-sheet")
+        // 닫기 ×는 제목과 같은 글꼴의 한 줄이라, 두 줄로 꺾이면 그 두 배쯤 된다.
         XCTAssertLessThan(
-            app.staticTexts["날짜 바꾸기"].frame.height, app.buttons["닫기"].frame.height, "제목이 두 줄로 꺾였다"
+            app.staticTexts["날짜 바꾸기"].frame.height, app.buttons["닫기"].frame.height * 1.5, "제목이 두 줄로 꺾였다"
         )
         let revert = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '파일 날짜로 되돌리기'")).firstMatch
         for _ in 0..<5 where !app.frame.contains(revert.frame) { app.swipeUp() }
