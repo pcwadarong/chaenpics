@@ -573,12 +573,12 @@ struct ExportScreenTests {
         try await screen.find("5장 내보내기")
         try await screen.find("2일차 · 원본 15.8MB")
         try await screen.tap("위치정보 빼기")
-        try await waitUntil { screen.element("위치정보 빼기")?.accessibilityValue == "켜짐" }
+        try await waitUntil { screen.element("위치정보 빼기")?.accessibilityValue == "1" }
         try await screen.tap("ZIP 만들어 저장")
         try await waitForMaking { screen.exists("내보낼 수 있는 사진이 없어요") }
         #expect(screen.elements.contains { $0.accessibilityLabel?.hasPrefix("원본을 받지 못했어요 · 5장") == true })
         try await screen.tap("설정 다시 고르기")
-        try await waitUntil { screen.element("위치정보 빼기")?.accessibilityValue == "켜짐" }
+        try await waitUntil { screen.element("위치정보 빼기")?.accessibilityValue == "1" }
         #expect(screen.window.rootViewController?.presentedViewController?.presentedViewController == nil)
     }
 }

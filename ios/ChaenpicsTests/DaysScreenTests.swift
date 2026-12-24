@@ -19,7 +19,8 @@ struct DaysScreenTests {
         #expect(screen.element("달력")?.isSelected == true)
         #expect(screen.element("2026.12.18 금, 사진 2장")?.isSelected == true)
         try await screen.tap("월")
-        #expect(try await !screen.find("다음 달").isEnabled)
+        // iOS 세그먼트는 고른 값을 다음 그리기에 넘겨, 달력의 "다음 달"이 잠깐 남아 있다.
+        try await waitUntil { screen.element("다음 달")?.isEnabled == false }
         try await screen.tap("달력")
         try await screen.tap("이전 달")
         try await screen.tap("이전 달")

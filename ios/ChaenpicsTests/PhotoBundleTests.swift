@@ -112,6 +112,57 @@ struct PhotoBundleTests {
         #expect(!remaining.contains("photo-06-raw"))
     }
 
+    @Test("묶음 지우기에서 고른 것이 장 수 확인에 그대로 넘어가야 한다. 전체는 묶음의 사진 전부, 이것만은 보고 있는 한 장이다")
+    func bundleTrashChoiceTargets() throws {
+        let library = try Self.bundledLibrary()
+        let members = library.photos.filter { $0.bundleId == Self.bundleId }
+        #expect(members.map(\.id) == ["photo-06", "photo-06-raw"])
+        let raw = try #require(members.last)
+        let choice = BundleTrashChoice(members: members, shown: raw)
+
+        #expect(choice.title(.all) == "묶음 전체 지우기 · 2장")
+        #expect(choice.title(.shownOnly) == "이것만 지우기 · RAW")
+        #expect(choice.target(.all) == BatchTarget(action: .trash, photos: members))
+        #expect(choice.target(.shownOnly) == BatchTarget(action: .trash, photos: [raw]))
+    }
+
+    @Test("사진 화면에서 묶음 전체 지우기를 고르면, 두 장의 장 수 확인을 거쳐 둘 다 휴지통으로 가야 한다", .timeLimit(.minutes(1)))
+    func photoScreenTrashesWholeBundle() async throws {
+        let library = try Self.bundledLibrary()
+        let repository = MockPhotoRepository(library: library)
+        let inbox = library.photos.filter { $0.folderId == "folder-inbox" }.map(\.id)
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
+        ))
+
+        try await screen.tap("이 묶음 삭제")
+        try await screen.tap("묶음 전체 지우기 · 2장")
+        try await screen.tap("2장 휴지통으로 보내기")
+        try await waitUntil { Set((try? await repository.trashedPhotos().map(\.photo.id)) ?? []) == ["photo-06", "photo-06-raw"] }
+    }
+
+    @Test("묶음 지우기 메뉴를 취소하거나 바깥을 누르면, 장 수 확인도 열리지 않고 아무것도 지워지지 않아야 한다", .timeLimit(.minutes(1)))
+    func cancellingBundleTrashKeepsPhotos() async throws {
+        let library = try Self.bundledLibrary()
+        let repository = MockPhotoRepository(library: library)
+        let inbox = library.photos.filter { $0.folderId == "folder-inbox" }.map(\.id)
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
+        ))
+
+        try await screen.tap("이 묶음 삭제")
+        try await screen.find("묶음 전체 지우기 · 2장")
+        try await screen.cancelDialog()
+        try await waitUntil { !screen.exists("묶음 전체 지우기 · 2장") }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!screen.elements.contains { $0.accessibilityLabel?.hasSuffix("휴지통으로 보내기") == true })
+        #expect(try await repository.trashedPhotos().isEmpty)
+        #expect(try await repository.allPhotos().map(\.id).contains("photo-06-raw"))
+        // 닫은 뒤에도 다시 누르면 메뉴가 열린다.
+        try await screen.tap("이 묶음 삭제")
+        try await screen.find("묶음 전체 지우기 · 2장")
+    }
+
     @Test("RAW만 보이는 그리드에서 RAW를 누르면 그 RAW를 보여야 하고, 태그는 묶음 전체에 붙어야 한다", .timeLimit(.minutes(1)))
     func entersOnTappedRaw() async throws {
         let library = try Self.bundledLibrary()

@@ -13,6 +13,10 @@ enum FolderRoute: Hashable {
     case search(in: Folder? = nil)
     /// 날짜별 보기를 이 날부터 연다. 날짜를 GMT로 읽은 값이다.
     case day(Date)
+
+    var isSearch: Bool {
+        if case .search = self { true } else { false }
+    }
 }
 
 struct FolderHomeScreen: View {
@@ -43,7 +47,8 @@ struct FolderHomeScreen: View {
                     .toolbar(.hidden, for: .navigationBar)
                     .navigationDestination(for: FolderRoute.self) { route in
                         destination(for: route)
-                            .toolbar(.hidden, for: .navigationBar)
+                            // 검색 막대(`.searchable`)는 내비게이션 막대 안에 있어 검색에서만 막대를 보인다.
+                            .toolbar(route.isSearch ? .visible : .hidden, for: .navigationBar)
                     }
             }
             // 탭 막대에 가리지 않게 알림이 떠 있을 때만 그 높이만큼 올린다.
