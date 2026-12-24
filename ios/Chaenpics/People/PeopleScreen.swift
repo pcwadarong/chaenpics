@@ -27,13 +27,15 @@ struct PeopleScreen: View {
         VStack(spacing: 0) {
             NavigationStack(path: $path) {
                 PeopleHome(model: model, repository: repository)
+                    .screenTint()
                     // 막대는 숨겨도 제목은 남긴다. 들어간 화면의 뒤로 버튼과 길게 눌러 고르는 목록에 이 이름이 나온다.
                     .navigationTitle(AppTab.people.label)
                     .toolbar(.hidden, for: .navigationBar)
                     .navigationDestination(for: PeopleRoute.self) { route in
-                        destination(for: route)
+                        destination(for: route).screenTint()
                     }
             }
+            .barTint()
             // 탭 막대에 가리지 않게 알림이 떠 있을 때만 그 높이만큼 올린다.
             VStack(spacing: 0) {
                 SaveNotices(editor: editor)

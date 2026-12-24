@@ -51,7 +51,7 @@ struct ConnectionsScreen: View {
             if person != nil, didMerge != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { isEditing = true } label: { HeaderIcon("이름 · 숨기기", systemImage: "pencil") }
-                        .tint(Theme.Colors.ink)
+                        .barTint()
                 }
             }
         }

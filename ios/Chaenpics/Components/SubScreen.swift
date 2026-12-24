@@ -22,7 +22,8 @@ struct SubScreen<Actions: View, Content: View>: View {
     var body: some View {
         // 덮어 연 화면은 밀어 넣은 스택이 없어 막대를 그릴 곳을 만든다.
         if exit == .close {
-            NavigationStack { screen }
+            NavigationStack { screen.screenTint() }
+                .barTint()
         } else {
             screen
         }
@@ -46,14 +47,13 @@ struct SubScreen<Actions: View, Content: View>: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                // 막대의 버튼은 앱의 tint(mint)로 칠해진다. mint는 선택과 주요 버튼에만 쓰므로 ink로 둔다.
                 Group {
                     actions
                     if exit == .close {
                         Button { dismiss() } label: { HeaderIcon("닫기", systemImage: "xmark") }
                     }
                 }
-                .tint(Theme.Colors.ink)
+                .barTint()
             }
         }
     }

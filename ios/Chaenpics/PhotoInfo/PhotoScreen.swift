@@ -151,7 +151,7 @@ struct PhotoScreen: View {
         // 사진이 막대 뒤까지 차고, 버튼만 사진 위에 뜬다. 제목은 보이지 않게 두고 다음 화면의 뒤로 버튼과 길게 눌러 고르는 목록에만 쓴다.
         .navigationTitle("사진")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .modifier(PhotoBarBackground())
         .toolbar {
             ToolbarItem(placement: .principal) { Text(verbatim: "").accessibilityHidden(true) }
             controls
@@ -306,7 +306,6 @@ struct PhotoScreen: View {
             let isFavorite = editor.unsavedFavorites[cover.id] ?? cover.favorite
 
             ToolbarItemGroup(placement: .topBarTrailing) {
-                // 막대의 버튼은 앱의 tint(mint)로 칠해진다. mint는 선택과 주요 버튼에만 쓰므로 ink로 둔다.
                 Group {
                     Button { exportPhotos(members) } label: {
                         HeaderIcon(members.count > 1 ? "이 묶음 내보내기" : "이 사진 내보내기", systemImage: "square.and.arrow.up")
@@ -328,8 +327,20 @@ struct PhotoScreen: View {
                         HeaderIcon(isFavorite ? "즐겨찾기 해제" : "즐겨찾기", systemImage: isFavorite ? "star.fill" : "star")
                     }
                 }
-                .tint(Theme.Colors.ink)
+                .barTint()
             }
+        }
+    }
+}
+
+/// iOS 26은 막대 바탕을 숨겨 사진이 막대 뒤까지 차고, 버튼은 유리 동그라미 위에 떠서 어떤 사진 위에서도 보인다.
+/// 그 아래는 유리 동그라미가 없어 어두운 사진 위에서 ink 아이콘이 묻히므로 막대 바탕(흐린 막)을 그대로 둔다.
+private struct PhotoBarBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.toolbarBackground(.hidden, for: .navigationBar)
+        } else {
+            content.toolbarBackground(.visible, for: .navigationBar)
         }
     }
 }
