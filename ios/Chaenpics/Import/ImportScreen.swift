@@ -136,7 +136,7 @@ private struct ImportContent: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .outlined()
+            .card()
         }
     }
 
@@ -184,7 +184,7 @@ private struct ImportContent: View {
             divider
             OptionRow(title: "끝") { dayPicker("끝", $periodEnd) }
         }
-        .outlined()
+        .card()
         section { candidates(model.periodPhotos, total: "이 기간") }
             .padding(.top, 12)
     }
@@ -238,7 +238,7 @@ private struct ImportContent: View {
         VStack(spacing: 0) {
             OnOffRow(title: "와이파이에서만 올리기", isOn: $wifiOnly)
         }
-        .outlined()
+        .card()
         Text(UploadStatus(remaining: summary.pending, wifiOnly: wifiOnly, path: network.path).text)
             .font(Theme.Fonts.body.weight(.bold))
             .foregroundStyle(Theme.Colors.ink)
@@ -256,7 +256,7 @@ private struct ImportContent: View {
             divider
             countRow("올릴 수 없음", summary.notUploadable)
         }
-        .outlined()
+        .card()
         .padding(.top, 16)
     }
 
@@ -345,8 +345,7 @@ private struct ImportContent: View {
                     .padding(.vertical, 10)
             }
         }
-        .background(Theme.Colors.white)
-        .outlined()
+        .card()
         .padding(.top, 8)
     }
 
@@ -397,8 +396,7 @@ private struct ProgressBar: View {
                     .frame(width: geometry.size.width * CGFloat(done) / CGFloat(max(total, 1)))
             }
             .frame(height: 10)
-            .background(Theme.Colors.white)
-            .outlined()
+            .card(fill: Theme.Colors.line)
             Text("\(total.photoCountText) 중 \(done.photoCountText) 끝")
                 .font(Theme.Fonts.meta(.small))
                 .foregroundStyle(Theme.Colors.pencil)

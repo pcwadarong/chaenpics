@@ -1,7 +1,8 @@
 import SwiftUI
 
 extension View {
-    /// 흰 바탕에 잉크 외곽선. 카드, 버튼, 입력창이 같이 쓴다. 시안처럼 선 두께만큼 안쪽 내용이 밀린다.
+    /// 잉크 외곽선. 입력창, 메인 색 버튼, 연결 그림의 상자처럼 테두리가 뜻을 가진 곳에만 쓴다(docs/DESIGN.md "테두리").
+    /// 시안처럼 선 두께만큼 안쪽 내용이 밀린다.
     func outlined(fill: Color = Theme.Colors.white, stroke: Color = Theme.Colors.ink) -> some View {
         padding(Theme.Shape.outline)
             // 상태 막대에 닿은 버튼의 바탕이 상태 막대까지 번지지 않게 한다.
@@ -9,6 +10,17 @@ extension View {
             .overlay {
                 Rectangle().strokeBorder(stroke, lineWidth: Theme.Shape.outline)
             }
+    }
+
+    /// 정보를 묶는 카드와 박스. 테두리 없이 종이 바탕과의 색 차이로 묶는다.
+    func card(fill: Color = Theme.Colors.white) -> some View {
+        background(fill, ignoresSafeAreaEdges: [])
+    }
+
+    /// 테두리 없는 카드 안에서 칸을 꽉 채운 글자 버튼의 바탕. 보조 버튼(`.normal`)과 같은 옅은 잉크라
+    /// 카드의 값 줄과 다르게 눌리는 것으로 읽힌다.
+    func buttonCellFill(_ fill: Color = Theme.Colors.ink.opacity(OutlineButtonStyle.tint)) -> some View {
+        background(fill)
     }
 
     /// 아직 없는 것을 새로 만드는 버튼의 점선 테두리.
@@ -25,17 +37,30 @@ extension View {
 
 struct OutlineButtonStyle: ButtonStyle {
     enum Prominence: Equatable {
-        case normal, primary
-        /// 고른 칩.
+        /// 보조 버튼. 테두리 없이 옅은 잉크 바탕이다.
+        case normal
+        /// 잉크 바탕의 주요 버튼.
+        case primary
+        /// 메인 색 바탕의 확인 버튼과 고른 칩. 메인 색은 종이 위에서 경계가 흐려 테두리를 둔다.
         case selected
         /// 새로 만드는 버튼.
         case dashed
-        /// 시트의 삭제 버튼.
+        /// 삭제 버튼. 시트와 선택 바(ink 바탕) 모두 red 바탕에 흰 글자다.
         case destructive
-        /// 잉크 바탕 위의 버튼. 글자와 외곽선의 색을 정한다.
+        /// 잉크 바탕 위의 버튼. 글자색을 정하고, 바탕은 그 색을 옅게 깐다.
         case onInk(Color)
         /// 잉크 바탕 위의 주요 버튼.
         case accentOnInk
+        /// 바탕도 테두리도 없는 글자 버튼. 시트의 닫기와 뒤로.
+        case plain
+
+        /// 테두리를 그리는지. 그리면 그 두께만큼 안쪽 내용이 줄어든다.
+        var hasOutline: Bool {
+            switch self {
+            case .selected, .dashed: true
+            default: false
+            }
+        }
     }
 
     enum Typeface {
@@ -45,7 +70,7 @@ struct OutlineButtonStyle: ButtonStyle {
 
     /// 눈에 보이는 높이. 44pt보다 작아도 터치 영역은 44pt다.
     let height: CGFloat
-    /// 외곽선 안쪽의 좌우 여백.
+    /// 안쪽의 좌우 여백.
     var horizontalPadding: CGFloat = 12
     var prominence = Prominence.normal
     var typeface = Typeface.body(Theme.Fonts.label.weight(.bold))
@@ -62,19 +87,23 @@ struct OutlineButtonStyle: ButtonStyle {
     @ViewBuilder
     private func box(_ label: some View) -> some View {
         switch prominence {
-        case .normal: innerText(label).outlined()
+        case .normal: filled(label, fill: Theme.Colors.ink.opacity(Self.tint))
+        case .primary: filled(label, fill: Theme.Colors.ink, color: Theme.Colors.white)
         case .selected: innerText(label).outlined(fill: Theme.Colors.accent)
         case .dashed: innerText(label).dashedOutline()
-        case .destructive: innerText(label, color: Theme.Colors.white).outlined(fill: Theme.Colors.red)
-        case .onInk(let color): innerText(label, color: color).outlined(fill: .clear, stroke: color)
-        case .accentOnInk: innerText(label).outlined(fill: Theme.Colors.accent, stroke: Theme.Colors.white)
-        case .primary:
-            text(label)
-                .foregroundStyle(Theme.Colors.white)
-                .padding(.horizontal, horizontalPadding)
-                .frame(minWidth: height, minHeight: height)
-                .background(Theme.Colors.ink)
+        case .destructive: filled(label, fill: Theme.Colors.red, color: Theme.Colors.white)
+        case .onInk(let color): filled(label, fill: color.opacity(Self.onInkTint), color: color)
+        case .accentOnInk: filled(label, fill: Theme.Colors.accent)
+        case .plain: filled(label, fill: .clear)
         }
+    }
+
+    private func filled(_ label: some View, fill: Color, color: Color = Theme.Colors.ink) -> some View {
+        text(label)
+            .foregroundStyle(color)
+            .padding(.horizontal, horizontalPadding)
+            .frame(minWidth: height, minHeight: height)
+            .background(fill, ignoresSafeAreaEdges: [])
     }
 
     private func innerText(_ label: some View, color: Color = Theme.Colors.ink) -> some View {
@@ -92,4 +121,9 @@ struct OutlineButtonStyle: ButtonStyle {
         case .meta: label.centeredMetaFont().lineLimit(1)
         }
     }
+
+    /// 보조 버튼의 바탕. 종이와 흰 박스 위 어디서나 버튼 자리가 보이는 가장 옅은 값이다.
+    static let tint = 0.07
+    /// 잉크 바탕 위 버튼의 바탕.
+    static let onInkTint = 0.16
 }

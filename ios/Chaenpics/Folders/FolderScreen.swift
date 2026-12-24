@@ -86,7 +86,7 @@ struct FolderScreen: View {
             ForEach(subfolders) { card in
                 NavigationLink(value: FolderRoute.folder(card.folder, parents: parents + [folder])) {
                     SubfolderLabel(name: card.folder.name, count: card.photoCount.countText)
-                        .outlined()
+                        .card()
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

@@ -46,7 +46,6 @@ struct ImportBanner: View {
         }
         .padding(.leading, 14)
         .padding(.trailing, 6)
-        .background(Theme.Colors.white)
-        .outlined()
+        .card()
     }
 }

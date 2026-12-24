@@ -74,7 +74,6 @@ struct PhotoMap<Version: Equatable & Sendable, Framing: Equatable>: View {
                     .accessibilityHidden(true)
             }
         }
-        .outlined()
         .task(id: framing) {
             // 사진 수만큼 돌아서 메인 스레드 밖에서 계산한다.
             let photos = photos

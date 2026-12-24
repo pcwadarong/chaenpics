@@ -49,7 +49,7 @@ struct PlaceBorrowSheet: View {
                     row(place)
                 }
             }
-            .outlined()
+            .card()
             .disabled(!picker.canPick)
         }
         .batchBar(picker) {

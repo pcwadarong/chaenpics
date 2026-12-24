@@ -120,7 +120,7 @@ struct SettingsScreen: View {
                     }
                 }
             }
-            .outlined()
+            .card()
             caption("이 폰에만 저장해요")
         } else {
             wideButton("집 위치 정하기") { homeForm = HomeLocationForm(home: nil) }
@@ -134,6 +134,7 @@ struct SettingsScreen: View {
                 .font(Theme.Fonts.body)
                 .foregroundStyle(Theme.Colors.ink)
                 .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
+                .buttonCellFill()
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -148,7 +149,7 @@ struct SettingsScreen: View {
                     OnOffRow(title: kind.title, isOn: binding(kind))
                 }
             }
-            .outlined()
+            .card()
         }
     }
 

@@ -82,44 +82,46 @@ struct PhotoInfoView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Theme.Colors.ink.frame(height: Theme.Shape.outline)
+            Theme.Colors.line.frame(height: Theme.Shape.divider)
             let isStacked = dynamicTypeSize.isAccessibilitySize
             AdaptiveStack(spacing: 0) {
                 Button(action: changeDate) { dateButtonLabel("날짜 바꾸기") }
                 if let roll = info.roll {
-                    Theme.Colors.ink.frame(
-                        width: isStacked ? nil : Theme.Shape.outline,
-                        height: isStacked ? Theme.Shape.outline : nil
+                    Theme.Colors.line.frame(
+                        width: isStacked ? nil : Theme.Shape.divider,
+                        height: isStacked ? Theme.Shape.divider : nil
                     )
                     Button {
                         changeRollDate(roll)
                     } label: {
-                        dateButtonLabel("롤 \(roll.photos.count.photoCountText) 전부 바꾸기")
+                        dateButtonLabel("롤 \(roll.photos.count.photoCountText) 전부 바꾸기", fill: Theme.Colors.accent)
                             .fontWeight(.bold)
-                            .background(Theme.Colors.accent)
                     }
                 }
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: false, vertical: true)
             if let dateChange {
-                Theme.Colors.ink.frame(height: Theme.Shape.outline)
+                Theme.Colors.line.frame(height: Theme.Shape.divider)
                 dateUndo(dateChange)
             }
         }
-        .outlined()
+        .card()
     }
 
     private func dateUndo(_ change: DateChange) -> some View {
         UndoRow(message: change.summary, spokenTitle: "\(change.name) 되돌리기") { undoDateChange(change) }
     }
 
-    private func dateButtonLabel(_ title: String) -> some View {
+    private func dateButtonLabel(
+        _ title: String, fill: Color = Theme.Colors.ink.opacity(OutlineButtonStyle.tint)
+    ) -> some View {
         Text(title)
             .font(Theme.Fonts.label)
             .foregroundStyle(Theme.Colors.ink)
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
+            .buttonCellFill(fill)
             .contentShape(.rect)
     }
 
@@ -147,7 +149,7 @@ struct PhotoInfoView: View {
 
     private var memos: some View {
         section("메모") {
-            MemoList(memos: info.memos, removed: removedMemo, isOutlined: true, edit: editMemo, undoRemoval: undoRemoval)
+            MemoList(memos: info.memos, removed: removedMemo, isCard: true, edit: editMemo, undoRemoval: undoRemoval)
         }
     }
 
@@ -156,7 +158,7 @@ struct PhotoInfoView: View {
             ForEach(info.links) { link in
                 HStack(spacing: 0) {
                     openLink(link)
-                    Theme.Colors.ink.frame(width: Theme.Shape.outline)
+                    Theme.Colors.line.frame(width: Theme.Shape.divider)
                     Button {
                         editLink(link)
                     } label: {
@@ -172,9 +174,7 @@ struct PhotoInfoView: View {
                     .disabled(removedLink?.undo == .sending)
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                // 외곽선이 두 버튼의 위아래에 겹치게 해, 시안처럼 44pt로 두면서 터치 영역도 44pt를 지킨다.
-                .padding(.vertical, -Theme.Shape.outline)
-                .outlined()
+                .card()
             }
             AddAttachmentButton(title: "링크 추가", removed: removedLink) { editLink(nil) }
             if let removedLink { RemovalUndoRow(removed: removedLink, undo: undoRemoval) }
@@ -229,11 +229,11 @@ struct PhotoInfoView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Theme.Colors.ink.frame(height: Theme.Shape.outline)
+                Theme.Colors.line.frame(height: Theme.Shape.divider)
                 Button { turnLiveVideo(isOff) } label: { dateButtonLabel(isOff ? "라이브 다시 켜기" : "라이브 끄기") }
                     .buttonStyle(.plain)
             }
-            .outlined()
+            .card()
         }
     }
 
@@ -256,11 +256,11 @@ struct PhotoInfoView: View {
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
-                Theme.Colors.ink.frame(height: Theme.Shape.outline)
+                Theme.Colors.line.frame(height: Theme.Shape.divider)
                 Button(action: borrowPlace) { dateButtonLabel(isSplit ? "장소 고르기" : "이 장소 쓰기") }
                     .buttonStyle(.plain)
             }
-            .outlined()
+            .card()
         }
     }
 
@@ -350,7 +350,7 @@ private struct ExifText: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .outlined()
+        .card()
     }
 }
 

@@ -28,7 +28,7 @@ struct FilmImportSheet: View {
             folderCard
             if model.canDeleteFromLibrary {
                 OnOffRow(title: "가져온 뒤 사진 앱에서 지우기", isOn: $deleteAfterUpload)
-                    .outlined()
+                    .card()
                 Text("다 올라가면 서버에 원본이 있는 사진의 수를 보여 주고, 눌러야 사진 앱에서 지워요")
                     .font(Theme.Fonts.caption)
                     .foregroundStyle(Theme.Colors.pencil)
@@ -229,7 +229,7 @@ struct FilmImportSheet: View {
         .padding(.leading, 14)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .outlined(fill: form.isFolderSuggested ? Theme.Colors.accent : Theme.Colors.white)
+        .card(fill: form.isFolderSuggested ? Theme.Colors.accent : Theme.Colors.white)
     }
 
     // MARK: 가져오기
@@ -282,7 +282,7 @@ private struct FilmFolderSheet: View {
                         )
                     }
                 }
-                .outlined()
+                .card()
             }
         }
         .onAppear {

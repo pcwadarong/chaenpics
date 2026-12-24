@@ -340,7 +340,7 @@ private struct MemoHitCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(8)
-        .outlined()
+        .card()
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }

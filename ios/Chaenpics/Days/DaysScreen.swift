@@ -273,7 +273,6 @@ private struct DayPanel: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(Theme.Colors.accent)
-            Theme.Colors.ink.frame(height: Theme.Shape.outline)
             VStack(alignment: .leading, spacing: 10) {
                 if day.photos.isEmpty {
                     Text("이날 찍은 사진이 없어요")
@@ -283,7 +282,7 @@ private struct DayPanel: View {
                     photoRow
                 }
                 MemoList(
-                    memos: day.memos, removed: removedMemo, isOutlined: false, edit: editMemo, undoRemoval: undoRemoval
+                    memos: day.memos, removed: removedMemo, isCard: false, edit: editMemo, undoRemoval: undoRemoval
                 )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -291,7 +290,7 @@ private struct DayPanel: View {
             .padding(.top, 10)
             .padding(.bottom, 12)
         }
-        .outlined()
+        .card()
         .padding(.horizontal, Theme.Spacing.screenMargin)
     }
 

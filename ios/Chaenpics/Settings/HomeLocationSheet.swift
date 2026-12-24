@@ -188,7 +188,7 @@ struct HomeLocationSheet: View {
                 .buttonStyle(.plain)
             }
         }
-        .outlined()
+        .card()
     }
 
     private var map: some View {
@@ -208,7 +208,6 @@ struct HomeLocationSheet: View {
                     .accessibilityHidden(true)
             }
             .frame(height: 320)
-            .outlined()
             .accessibilityLabel("집 위치를 고르는 지도")
     }
 }

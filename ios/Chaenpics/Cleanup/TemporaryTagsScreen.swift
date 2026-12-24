@@ -74,7 +74,7 @@ struct TemporaryTagsScreen: View {
             .opacity(isKeeping ? 0.4 : 1)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .outlined()
+        .card()
     }
 
     private func rowButton(
@@ -87,6 +87,7 @@ struct TemporaryTagsScreen: View {
                 .lineLimit(1)
                 .shrinksToMinimum(from: .footnote)
                 .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
+                .buttonCellFill()
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

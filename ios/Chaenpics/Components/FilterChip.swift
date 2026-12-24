@@ -24,8 +24,8 @@ struct FilterChip: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// `primary`에는 외곽선이 없다.
-    private var outline: CGFloat { prominence == .primary ? 0 : Theme.Shape.outline }
+    /// 테두리가 있는 칩(고른 칩, 점선)만 그 두께만큼 안쪽이 줄어든다.
+    private var outline: CGFloat { prominence.hasOutline ? Theme.Shape.outline : 0 }
 
     private static let horizontalPadding: CGFloat = 10
 }

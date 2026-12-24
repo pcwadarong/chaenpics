@@ -25,7 +25,7 @@ struct MoveSheet: View {
                     folderRow(row)
                 }
             }
-            .outlined()
+            .card()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if form.showsMoveBar, let batch = form.batch {
@@ -70,7 +70,7 @@ struct MoveSheet: View {
             .disabled(!form.canMoveToRecommended)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .outlined(fill: Theme.Colors.accent)
+        .card(fill: Theme.Colors.accent)
     }
 
     private func folderRow(_ row: MoveForm.Row) -> some View {

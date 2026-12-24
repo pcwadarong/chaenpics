@@ -109,7 +109,7 @@ private struct TrashSelectionBar: View {
                     .disabled(isEmpty)
                 SelectionBarButton(
                     title: "지금 비우기", spokenTitle: "고른 사진 지금 비우기",
-                    prominence: .onInk(Theme.Colors.redOnInk), action: purge
+                    prominence: .destructive, action: purge
                 )
                 .disabled(isEmpty)
             }

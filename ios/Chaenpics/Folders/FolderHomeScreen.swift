@@ -211,7 +211,7 @@ private struct FolderHomeContent: View {
             .padding(.horizontal, 16)
             // 시스템 글꼴은 시안의 글꼴보다 줄이 낮아, 높이가 시안과 같아지게 여백으로 채운다. 아래 카드들도 같다.
             .padding(.vertical, 15)
-            .outlined(fill: Theme.Colors.accent)
+            .card(fill: Theme.Colors.accent)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -245,7 +245,7 @@ private struct FolderHomeContent: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
-            .outlined()
+            .card()
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -311,7 +311,6 @@ private struct FolderCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             FolderMosaic(photoIds: card.coverPhotoIds, repository: repository)
                 .frame(height: 68)
-            Theme.Colors.ink.frame(height: Theme.Shape.outline)
             VStack(alignment: .leading, spacing: 1) {
                 Text(card.folder.name)
                     .font(Theme.Fonts.label.weight(.medium))
@@ -327,7 +326,7 @@ private struct FolderCardView: View {
             .padding(.bottom, 9)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .outlined()
+        .card()
         .contentShape(.rect)
     }
 }

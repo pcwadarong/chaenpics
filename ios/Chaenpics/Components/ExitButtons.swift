@@ -26,7 +26,9 @@ struct BackButton: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityLabel)
         }
-        .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .meta))
+        .buttonStyle(OutlineButtonStyle(
+            height: Theme.Spacing.minTouchTarget, horizontalPadding: 10, prominence: .plain, typeface: .meta
+        ))
     }
 }
 
@@ -42,6 +44,6 @@ struct CloseButton: View {
         } label: {
             Text("×").accessibilityLabel("닫기")
         }
-        .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.sheetTitle)))
+        .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .plain, typeface: .body(Theme.Fonts.sheetTitle)))
     }
 }

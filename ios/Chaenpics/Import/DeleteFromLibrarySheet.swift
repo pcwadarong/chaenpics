@@ -38,8 +38,7 @@ struct DeleteFromLibrarySheet: View {
                 countRow(row.reason.text, row.count)
             }
         }
-        .background(Theme.Colors.white)
-        .outlined()
+        .card()
         if target.assets.isEmpty {
             text("지울 수 있는 사진이 없어요. 서버에 원본이 있다고 확인한 사진만 지워요")
         } else {

@@ -48,7 +48,6 @@ struct MemosScreen: View {
                 ThumbnailView(photoId: photo.id, repository: repository)
                     .frame(width: 88)
                     .frame(minHeight: 88)
-                Theme.Colors.ink.frame(width: Theme.Shape.outline)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(entry.caption)
@@ -64,7 +63,7 @@ struct MemosScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .outlined()
+        .card()
         .contentShape(.rect)
     }
 }

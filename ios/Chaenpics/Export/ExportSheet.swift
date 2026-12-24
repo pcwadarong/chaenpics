@@ -107,7 +107,7 @@ struct ExportSheet: View {
             divider
             naming
         }
-        .outlined()
+        .card()
     }
 
     private var naming: some View {
@@ -298,7 +298,7 @@ private struct ExportReportView: View {
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .outlined()
+                    .card()
                     .accessibilityElement(children: .combine)
                 }
             }
@@ -324,7 +324,7 @@ private struct OptionCard: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .outlined(fill: isSelected ? Theme.Colors.accent : Theme.Colors.white)
+            .card(fill: isSelected ? Theme.Colors.accent : Theme.Colors.white)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
