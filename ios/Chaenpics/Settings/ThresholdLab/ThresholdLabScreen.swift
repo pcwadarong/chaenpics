@@ -103,8 +103,7 @@ struct ThresholdLabScreen: View {
                     tableRow([ThresholdLab.rangeText(row), row.answered.countText, row.same.countText, ThresholdLab.ratioText(row.sameRatio)])
                 }
             }
-            .background(Theme.Colors.white)
-            .outlined()
+            .card()
             caption(ThresholdLab.recommendationText(ThresholdLab.recommendation(answers), total: answers.count))
             caption("지금 기준값: \(model.kind.currentThresholds). 틀리게 묶는 게 놓치는 것보다 나빠서, 다르다를 처음 만난 거리 바로 아래를 추천해요")
             wideButton(copied ? "복사했어요" : "결과 복사") {

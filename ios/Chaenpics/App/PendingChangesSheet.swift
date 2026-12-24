@@ -165,7 +165,7 @@ struct PendingChangesSheet: View {
                 UndoRow(message: "변경을 버렸어요", title: "되살리기", spokenTitle: "버린 변경 되살리기", isDisabled: form.isWorking) {
                     Task { await form.undoDiscard() }
                 }
-                .outlined()
+                .card()
             }
             if let message = form.message { ErrorText(message).id(message) }
         }
@@ -207,7 +207,7 @@ struct PendingChangesSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .outlined(fill: Theme.Colors.white)
+        .card()
     }
 
     /// 치울 파일이 없는 막힘. 주소 파일이나 폴더를 읽지 못한 것이라 다시 읽어 본다.
@@ -222,7 +222,7 @@ struct PendingChangesSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .outlined(fill: Theme.Colors.white)
+        .card()
     }
 
     /// 다시 읽어도 안 풀리는 막힘. 남은 변경은 어느 서버의 것인지 몰라 보내지 않고 함께 옆에 둔다.
@@ -237,7 +237,7 @@ struct PendingChangesSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .outlined(fill: Theme.Colors.white)
+        .card()
     }
 
     static func brokenServerMarkerText(_ count: Int) -> String {
@@ -257,7 +257,7 @@ struct PendingChangesSheet: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .outlined(fill: Theme.Colors.white)
+        .card()
     }
 
     static func discardQuestion(_ change: PendingChange) -> String {

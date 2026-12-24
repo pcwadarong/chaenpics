@@ -177,7 +177,7 @@ private struct CleanupHome: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
-            .outlined(fill: isSelected ? Theme.Colors.accent : Theme.Colors.white)
+            .card(fill: isSelected ? Theme.Colors.accent : Theme.Colors.white)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -290,11 +290,9 @@ private struct CleanupRow<Actions: View>: View {
                 }
                 .scrollIndicators(.hidden)
                 .frame(height: thumbnailWidth)
-                Theme.Colors.ink.frame(height: Theme.Shape.outline)
             } else if let photo = item.photos.first {
                 thumbnail(photo)
                     .frame(height: dynamicTypeSize.isAccessibilitySize ? thumbnailWidth : nil)
-                if !dynamicTypeSize.isAccessibilitySize { Theme.Colors.ink.frame(width: Theme.Shape.outline) }
             }
             VStack(spacing: 0) {
                 details
@@ -303,7 +301,7 @@ private struct CleanupRow<Actions: View>: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .outlined()
+        .card()
     }
 
     private var details: some View {

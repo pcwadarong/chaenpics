@@ -26,8 +26,7 @@ struct ImportConfirmSheet: View {
                     OnOffRow(title: "올린 뒤 사진 앱에서 지우기", isOn: $deleteAfterUpload)
                 }
             }
-            .background(Theme.Colors.white)
-            .outlined()
+            .card()
             Text(note)
                 .font(Theme.Fonts.label)
                 .foregroundStyle(Theme.Colors.pencil)

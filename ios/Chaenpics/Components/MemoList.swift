@@ -4,8 +4,8 @@ import SwiftUI
 struct MemoList: View {
     let memos: [Memo]
     let removed: RemovedAttachment?
-    /// 이미 외곽선 안에 있으면 시안처럼 글만 둔다.
-    let isOutlined: Bool
+    /// 메모마다 흰 카드에 담는다. 이미 카드 안에 있으면(날짜별) 시안처럼 글만 둔다.
+    let isCard: Bool
     /// nil이면 새로 쓴다.
     let edit: (Memo?) -> Void
     let undoRemoval: (RemovedAttachment) -> Void
@@ -36,15 +36,15 @@ struct MemoList: View {
             .lineSpacing(5)
             .fixedSize(horizontal: false, vertical: true)
 
-        if isOutlined {
+        if isCard {
             text
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .frame(
-                    maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget - Theme.Shape.outline * 2,
+                    maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget,
                     alignment: .leading
                 )
-                .outlined()
+                .card()
         } else {
             text.frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
         }
@@ -84,7 +84,7 @@ struct RemovalUndoRow: View {
         ) {
             undo(removed)
         }
-        .outlined()
+        .card()
         // 글자만 바뀌면 VoiceOver는 알아채지 못한다.
         .onChange(of: removed.message) { _, message in AccessibilityNotification.Announcement(message).post() }
     }

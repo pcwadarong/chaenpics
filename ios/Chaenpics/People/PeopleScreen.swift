@@ -307,7 +307,7 @@ private struct UnknownFaceCard: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .outlined()
+        .card()
         .allowsHitTesting(acceptsTouch)
         .task {
             try? await Task.sleep(for: .milliseconds(500))

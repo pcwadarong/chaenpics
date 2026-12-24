@@ -74,7 +74,7 @@ struct TemporaryTagsScreen: View {
             .opacity(isKeeping ? 0.4 : 1)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .outlined()
+        .card()
     }
 
     private func rowButton(

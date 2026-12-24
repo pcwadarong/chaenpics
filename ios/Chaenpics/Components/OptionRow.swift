@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 외곽선 박스 안의 설정 한 줄. 왼쪽에 이름, 오른쪽에 값. 높이 44pt.
+/// 흰 박스 안의 설정 한 줄. 왼쪽에 이름, 오른쪽에 값. 높이 44pt.
 struct OptionRow<Value: View>: View {
     let title: String
     @ViewBuilder let value: Value
