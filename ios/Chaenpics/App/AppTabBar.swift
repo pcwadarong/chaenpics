@@ -2,11 +2,23 @@ import SwiftUI
 
 struct AppTabBar: View {
     @Binding var selection: AppTab
+    /// 기기의 홈 표시줄 영역 높이. 막대를 얼마나 띄울지 정한다.
+    var homeIndicator: CGFloat = 0
 
-    /// 시안의 탭 막대 84pt에서 홈 표시줄 영역 34pt를 뺀 높이. 칸 전체가 터치 영역이다.
+    /// 막대 안쪽 칸의 높이. 칸 전체가 터치 영역이다.
     private static let itemHeight: CGFloat = 50
-    /// 고른 탭의 잉크 칸을 터치 영역 안쪽으로 들여 놓는 폭. 칸끼리 붙지 않아 구분선이 없어도 갈린다.
+    /// 고른 탭의 잉크 칸을 막대 안쪽으로 들여 놓는 폭. 칸끼리 붙지 않아 구분선이 없어도 갈린다.
     private static let selectionInset: CGFloat = 6
+    /// 고른 탭 캡슐 안에서 글자 양옆을 비우는 폭. 글자와 함께 커져, 가장 큰 글자에서도 글자 끝이 캡슐 반원 밖으로 나가지 않는다.
+    @ScaledMetric(relativeTo: .footnote) private var labelInset: CGFloat = 8
+    /// 위 알림과 막대 사이. 알림이 막대에 붙어 한 덩어리로 보이지 않게 한다.
+    private static let gapAbove: CGFloat = 8
+
+    /// 화면 아래 끝에서 막대 아래 끝까지. 홈 표시줄이 있으면 그 영역에 반쯤 걸쳐 막대가 표시줄 바로 위에 서고,
+    /// 없으면(홈 버튼 기기) 화면 끝에서 띄운다.
+    nonisolated static func gapFromScreenEdge(homeIndicator: CGFloat) -> CGFloat {
+        max(12, homeIndicator - 12)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -16,15 +28,20 @@ struct AppTabBar: View {
         }
         .padding(.horizontal, Self.selectionInset)
         .fixedSize(horizontal: false, vertical: true)
-        // 위 경계선 없이 흐린 바탕이 홈 표시줄 영역까지 이어 덮는다. 스크롤한 사진이 아래로 비쳐 보인다.
+        // 화면 가장자리에서 띄운 둥근 막대. 흐린 바탕 뒤로 스크롤한 사진이 비쳐 보인다.
         .background {
-            Rectangle()
+            Capsule()
                 .fill(.ultraThinMaterial)
-                .overlay(Theme.Colors.paper.opacity(0.35))
-                .ignoresSafeArea(edges: .bottom)
+                .overlay(Capsule().fill(Theme.Colors.paper.opacity(0.35)))
+                .shadow(color: Theme.Colors.ink.opacity(0.12), radius: 10, y: 2)
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isTabBar)
+        .padding(.horizontal, Theme.Spacing.screenMargin)
+        .padding(.top, Self.gapAbove)
+        // 안전 영역 아래 끝 기준이라, 홈 표시줄 영역에 걸치는 만큼은 음수다. 잰 높이도 그만큼 줄어
+        // 스크롤 끝 여백과 알림이 막대 위 끝에 맞는다.
+        .padding(.bottom, Self.gapFromScreenEdge(homeIndicator: homeIndicator) - homeIndicator)
     }
 
     private func item(_ tab: AppTab) -> some View {
@@ -36,13 +53,19 @@ struct AppTabBar: View {
             Text(tab.label)
                 .font(Theme.Fonts.label.weight(isSelected ? .bold : .regular))
                 .foregroundStyle(isSelected ? Theme.Colors.white : Theme.Colors.ink)
+                // 양옆을 띄운 만큼 칸이 좁아, 가장 큰 글자에서 두 글자가 세로로 갈라지지 않게 한 줄에서 줄인다.
+                .lineLimit(1)
+                .shrinksToMinimum(from: .footnote)
+                .padding(.horizontal, labelInset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(isSelected ? Theme.Colors.ink : .clear, ignoresSafeAreaEdges: [])
+                .background(isSelected ? Theme.Colors.ink : .clear, in: .capsule)
                 .padding(Self.selectionInset)
                 .frame(minHeight: Self.itemHeight)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        // 줄여 보이는 큰 글자에서도 길게 누르면 탭 이름을 크게 보여 준다.
+        .accessibilityShowsLargeContentViewer()
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

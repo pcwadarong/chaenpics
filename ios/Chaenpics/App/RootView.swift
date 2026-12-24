@@ -32,8 +32,10 @@ struct RootView: View {
     @State private var server: ServerStatusModel?
     /// 위젯을 누르면 받는 사진 주소. 앱이 꺼져 있다가 열려도, 이미 열려 있어도 여기로 온다.
     @State private var photoLinks: PhotoLinkOpener
-    /// 탭 막대와 그 위 알림을 합친 높이. 홈 표시줄 영역은 빼고 잰다.
+    /// 탭 막대와 그 위 알림을 합친 높이. 안전 영역 안쪽만 잰다. 막대가 홈 표시줄 영역에 걸친 만큼은 빠진다.
     @State private var bottomBarHeight: CGFloat = 0
+    /// 홈 표시줄 영역 높이. 떠 있는 탭 막대를 얼마나 띄울지 정한다.
+    @State private var homeIndicator: CGFloat = 0
     /// 맨 아래 알림이 떠 있는 탭.
     @State private var tabsWithNotice: Set<AppTab> = []
 
@@ -45,7 +47,8 @@ struct RootView: View {
     }
 
     var body: some View {
-        // 기본 탭 막대는 iOS 26에서 둥근 유리 모양이라 숨기고 AppTabBar를 쓴다.
+        // 기본 탭 막대는 숨기고 떠 있는 AppTabBar를 쓴다. iOS 26의 기본 막대도 떠 있지만 17~25에서는 화면 아래에 붙고,
+        // 고른 탭의 잉크 칸과 아래 알림 자리(`tabBarHeight`)를 iOS 버전마다 따로 맞춰야 한다.
         // TabView 자체는 남겨야 탭을 오가도 각 탭의 스크롤과 화면 이동 상태가 유지된다.
         VStack(spacing: 0) {
             TabView(selection: $selection) {
@@ -70,7 +73,7 @@ struct RootView: View {
                     if !isSelectingPhotos {
                         photoLinkNotice
                         if let server { ServerNotices(model: server) }
-                        AppTabBar(selection: $selection)
+                        AppTabBar(selection: $selection, homeIndicator: homeIndicator)
                     }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 }
@@ -101,6 +104,7 @@ struct RootView: View {
         .environment(\.isSelectingPhotos, $isSelectingPhotos)
         .exportsPhotos(from: repository)
         .background(Theme.Colors.paper)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { homeIndicator = $0 }
         // 키보드가 올라올 때 탭 막대가 그 위로 따라 올라오지 않게 한다.
         .ignoresSafeArea(.keyboard)
     }
