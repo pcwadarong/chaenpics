@@ -189,8 +189,9 @@ struct BatchTagDateTests {
         #expect(editor.batchChanges.isEmpty && editor.dateChanges.isEmpty)
     }
 
-    @Test("시간 밀기에서 날짜로 돌아왔을 때, 고른 날짜로 다시 저장할 수 있고 다시 넘어가면 밀 시간이 남아 있어야 한다")
+    @Test("시간 밀기에서 날짜로 돌아왔을 때, 고른 날짜로 다시 저장할 수 있고 다시 넘어가면 밀 시간이 남아 있으며 저장하기 전에는 사진이 그대로여야 한다")
     func returnsFromShiftToDay() async throws {
+        let before = try await snapshot()
         let form = BatchDateForm(photos: picked(pickedIds), editor: PhotoEditor(repository: base))
         let day = try gmtDay("2026-10-03")
         form.day = day
@@ -202,6 +203,7 @@ struct BatchTagDateTests {
         #expect(form.picker.batch?.target.detail == dayDetail)
         form.showShift()
         #expect(form.amount.total == 120 && form.picker.batch?.target.confirmTitle == "7장 시간 밀기")
+        #expect(try await snapshot() == before)
     }
 
     enum Kind: CaseIterable { case tags, day, shift }

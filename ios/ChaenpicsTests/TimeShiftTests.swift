@@ -266,7 +266,7 @@ struct TimeShiftFormTests {
     @Test("여러 장의 시간을 고르고 눌렀을 때, 장 수와 바뀔 시각을 보여주고 확인을 눌러야만 저장해야 한다", .timeLimit(.minutes(1)))
     func sheetConfirmsCount() async throws {
         var stored: [(Int, TimeShiftTarget)] = []
-        let screen = try HostedScreen(TimeShiftSheet(target: target) { stored.append(($0, $1)) })
+        let screen = try HostedScreen(TimeShiftSheet(form: TimeShiftForm(target: target)) { stored.append(($0, $1)) })
         #expect(try await !screen.find("이만큼 밀기").isEnabled)
         try await screen.find("롤 07 · 7장")
         try await waitUntil { screen.window.descendant(UIPickerView.self) != nil }

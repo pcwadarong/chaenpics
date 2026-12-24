@@ -1,20 +1,12 @@
 import SwiftUI
 
 struct RollDateSheet: View {
+    /// 시간 밀기에 다녀와도 고른 날짜가 남게 `DateSheet`가 쥔다.
+    @Bindable var form: RollDateForm
     let showShift: () -> Void
     let store: (_ day: Date, _ confirmed: FilmRoll) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var form: RollDateForm
-
-    init(
-        photo: Photo, roll: FilmRoll, showShift: @escaping () -> Void,
-        store: @escaping (_ day: Date, _ confirmed: FilmRoll) async throws -> Void
-    ) {
-        self.showShift = showShift
-        self.store = store
-        _form = State(initialValue: RollDateForm(photo: photo, roll: roll))
-    }
 
     private var countText: String { form.roll.photos.count.photoCountText }
 
