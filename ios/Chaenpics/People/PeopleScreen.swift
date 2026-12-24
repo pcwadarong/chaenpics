@@ -27,12 +27,15 @@ struct PeopleScreen: View {
         VStack(spacing: 0) {
             NavigationStack(path: $path) {
                 PeopleHome(model: model, repository: repository)
+                    .screenTint()
+                    // 막대는 숨겨도 제목은 남긴다. 들어간 화면의 뒤로 버튼과 길게 눌러 고르는 목록에 이 이름이 나온다.
+                    .navigationTitle(AppTab.people.label)
                     .toolbar(.hidden, for: .navigationBar)
                     .navigationDestination(for: PeopleRoute.self) { route in
-                        destination(for: route)
-                            .toolbar(.hidden, for: .navigationBar)
+                        destination(for: route).screenTint()
                     }
             }
+            .barTint()
             // 탭 막대에 가리지 않게 알림이 떠 있을 때만 그 높이만큼 올린다.
             VStack(spacing: 0) {
                 SaveNotices(editor: editor)
@@ -59,9 +62,6 @@ struct PeopleScreen: View {
                 try await model.undo(change)
             }
         }
-        .environment(\.returnToDepth) { depth in
-            path.removeLast(max(path.count - depth, 0))
-        }
         .environment(\.openConnections) { path.append(.tag($0)) }
     }
 
@@ -85,18 +85,18 @@ struct PeopleScreen: View {
     private func destination(for route: PeopleRoute) -> some View {
         switch route {
         case .person(let id, _):
-            connections(of: id, origin: .people)
+            connections(of: id)
                 // 같은 깊이에서 경로만 바뀌면 앞 화면에서 옮겨 둔 가운데가 남는다.
                 .id(route)
-        case .tag(let id): connections(of: id, origin: .photoInfo)
+        case .tag(let id): connections(of: id)
         case .photo(let id, let photoIds, let origin):
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
         }
     }
 
-    private func connections(of id: Tag.ID, origin: ConnectionsScreen.Origin) -> some View {
+    private func connections(of id: Tag.ID) -> some View {
         ConnectionsScreen(
-            tagId: id, origin: origin, model: model, repository: repository,
+            tagId: id, model: model, repository: repository,
             open: { path.append(.photo($0, in: $1, from: $2)) },
             // 합치면 보던 사람이 없어져서 남은 사람으로 바꿔 연다.
             didMerge: {

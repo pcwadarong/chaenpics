@@ -12,7 +12,7 @@ struct TemporaryTagsScreen: View {
     var body: some View {
         let uses = model.loader.value?.temporaryTags ?? []
 
-        SubScreen(title: Self.title, tab: .cleanup, meta: "\(uses.count.countText)개") {
+        SubScreen(title: Self.title, meta: "\(uses.count.countText)개") {
             EmptyView()
         } content: {
             LoadableView(loader: model.loader, failureMessage: "태그를 불러오지 못했어요") { contents in

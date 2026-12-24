@@ -39,26 +39,15 @@ struct FolderScreenStateTests {
             return try HostedScreen(FolderScreen(
                 folder: folder(id), parents: parents.map(folder), repository: repository,
                 editor: PhotoEditor(repository: repository), open: { _ in }
-            ))
+            ), pushed: true)
         }
         let jeju = try screen("folder-jeju", parents: ["folder-travel"])
-        try await expectTouchable(
-            ["선택", "전체", "즐겨찾기", "콩이", "하위 폴더 만들기", "1일차, 12장", "여행 폴더로 돌아가기"], in: jeju
-        )
+        try await expectTouchable(["전체", "즐겨찾기", "콩이", "하위 폴더 만들기", "1일차, 12장"], in: jeju)
+        // 막대의 버튼은 크기를 시스템이 정한다.
+        try await waitUntil { jeju.barElement("검색") != nil && jeju.barElement("선택") != nil }
         let inbox = try screen("folder-inbox")
         try await inbox.find("동영상, 2026.12.16 · 여의도, 12분 34초")
         #expect(!inbox.exists("하위 폴더 만들기"))
-    }
-
-    @Test("깊이 들어갔을 때, 뒤로 버튼이 바로 앞 폴더로 화면 안에 보여야 한다", .timeLimit(.minutes(1)))
-    func deepPathShowsNearestFolder() async throws {
-        let parents = ["간직", "인물", "이름이 조금 긴 하위 폴더", "그 안의 하위 폴더"]
-        let screen = try HostedScreen(SubScreen(title: "더 안쪽 폴더", parents: parents) { EmptyView() })
-        let width = screen.window.bounds.width
-        try await waitUntil {
-            guard let frame = screen.element("그 안의 하위 폴더 폴더로 돌아가기")?.accessibilityFrame else { return false }
-            return frame.width > 0 && frame.maxX <= width
-        }
     }
 
     @Test("읽지 못했을 때, 다시 시도를 누르면 진행 중임을 보이고 내용이 나와야 한다", .timeLimit(.minutes(1)))
@@ -107,14 +96,14 @@ struct FolderScreenStateTests {
         try await screen.tap("사진, 2026.12.18 · 서울")
         try await screen.find("정보")
         // 넘어가는 동안에는 폴더 안의 즐겨찾기 칩도 남아 있다.
-        try await waitUntil { !screen.exists("선택") }
+        try await waitUntil { !screen.exists("10장 · 1.3GB") }
         try await screen.tap("즐겨찾기")
         let notice = "즐겨찾기 1장을 저장하지 못했어요"
         try await screen.find(notice)
-        #expect(screen.element("즐겨찾기")?.isSelected == true)
+        #expect(screen.exists("즐겨찾기 해제"))
         try await expectTouchable(["다시 저장"], in: screen)
 
-        try await screen.tap("받은 편지함 화면으로 돌아가기")
+        try await screen.back(to: "받은 편지함")
         try await screen.find("선택")
         #expect(screen.exists(notice))
         #expect(!screen.exists("사진, 2026.12.18 · 서울, 즐겨찾기"))
@@ -131,11 +120,11 @@ struct FolderScreenStateTests {
         try await screen.tap("사진, 2026.12.18 · 서울")
         try await screen.find("정보")
         // 넘어가는 동안에는 폴더 안의 즐겨찾기 칩도 남아 있다.
-        try await waitUntil { !screen.exists("선택") }
+        try await waitUntil { !screen.exists("10장 · 1.3GB") }
         try await screen.tap("즐겨찾기")
         let notice = "완전히 지우는 중인 사진이라 즐겨찾기를 바꿀 수 없어요"
         try await screen.find(notice)
-        #expect(screen.element("즐겨찾기")?.isSelected == false)
+        #expect(screen.exists("즐겨찾기") && !screen.exists("즐겨찾기 해제"))
         #expect(!screen.exists("다시 저장"))
         try await screen.tap("닫기")
         try await waitUntil { !screen.exists(notice) }

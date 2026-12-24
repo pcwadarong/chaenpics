@@ -26,8 +26,7 @@ struct TrashScreen: View {
 
         VStack(spacing: 0) {
             SubScreen(title: "휴지통", meta: trash?.meta) {
-                Button(selection == nil ? "선택" : "취소") { selection = selection == nil ? PhotoSelection() : nil }
-                    .buttonStyle(OutlineButtonStyle(height: 34, typeface: .meta))
+                SelectToggle(selection: $selection)
                     .disabled(selection == nil && trash?.photos.isEmpty != false)
             } content: {
                 LoadableView(loader: loader, failureMessage: "휴지통을 불러오지 못했어요", content: content)

@@ -474,9 +474,10 @@ struct BatchTagDateScreenTests {
         let screen = try HostedScreen(FolderScreen(
             folder: try #require(library.folders.first { $0.id == "folder-jeju-day2" }), parents: [], repository: base,
             editor: editor, open: { _ in }
-        ))
+        ), pushed: true)
         try await screen.find(Self.stack)
         try await screen.tap("선택")
+        try await screen.find("선택 취소")
         try await screen.tap(Self.stack)
         // 필름 사진에는 콩이가 없다.
         let film = try #require(screen.elements.compactMap(\.accessibilityLabel).last { $0.hasPrefix("필름 사진") })

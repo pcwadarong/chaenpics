@@ -69,9 +69,10 @@ final class ServerUITests: AppUITestCase {
         inbox.tap()
         XCTAssertTrue(photoButtons.firstMatch.appears(within: 10))
         photoButtons.firstMatch.tap()
-        let star = app.buttons["즐겨찾기"]
+        // 별의 이름이 지금 상태다. 켜져 있으면 "즐겨찾기 해제"다.
+        let star = app.navigationBars.buttons.matching(NSPredicate(format: "label IN {'즐겨찾기', '즐겨찾기 해제'}")).firstMatch
         XCTAssertTrue(star.appears(within: 10))
-        let wasFavorite = star.isSelected
+        let wasFavorite = star.label == "즐겨찾기 해제"
 
         relay.stop()
         star.tap()
@@ -97,7 +98,7 @@ final class ServerUITests: AppUITestCase {
         XCTAssertTrue(photoButtons.firstMatch.appears(within: 10))
         photoButtons.firstMatch.tap()
         XCTAssertTrue(star.appears(within: 10))
-        XCTAssertTrue(waitUntil(timeout: 5) { star.isSelected != wasFavorite })
+        XCTAssertTrue(waitUntil(timeout: 5) { (star.label == "즐겨찾기 해제") != wasFavorite })
 
         // 서버의 값을 처음대로 돌린다.
         star.tap()

@@ -1,66 +1,61 @@
 import SwiftUI
 
-/// 들어간 화면을 어떻게 빠져나가는지. 밀어 넣은 화면은 왼쪽 위 뒤로, 덮어 연 화면은 오른쪽 위 닫기다.
+/// 들어간 화면을 어떻게 빠져나가는지. 밀어 넣은 화면은 시스템 뒤로 버튼, 덮어 연 화면은 오른쪽 위 닫기다.
 enum ScreenExit {
     case back, close
 }
 
-/// 탭의 첫 화면에서 들어간 화면의 틀. 위에 뒤로 버튼(덮어 열면 닫기 버튼)과 제목, 장 수를 둔다.
+/// 탭의 첫 화면에서 들어간 화면의 틀. 머리는 iOS 내비게이션 막대 한 줄이다. 가운데 제목, 오른쪽 아이콘 버튼(`actions`),
+/// 왼쪽에는 시스템 뒤로 버튼이 놓인다. 장 수(`meta`)는 막대 아래 내용 맨 위에 둔다.
 struct SubScreen<Actions: View, Content: View>: View {
     let title: String
-    var tab = AppTab.folders
-    /// 폴더 홈과 이 화면 사이의 폴더 이름. 뒤로 버튼은 맨 끝 폴더로 가고, 길게 누르면 더 앞으로 바로 간다.
-    var parents: [String] = []
     var exit = ScreenExit.back
     var meta: String?
     /// 장 수 옆에 붙는 상태. "기기에 보관 ON"
     var metaBadge: String?
+    /// 막대 오른쪽에 놓을 버튼. `HeaderIcon`을 라벨로 쓴다.
     @ViewBuilder let actions: Actions
     @ViewBuilder let content: Content
 
-    @Environment(\.returnToDepth) private var returnToDepth
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        // 덮어 연 화면은 밀어 넣은 스택이 없어 막대를 그릴 곳을 만든다.
+        if exit == .close {
+            NavigationStack { screen.screenTint() }
+                .barTint()
+        } else {
+            screen
+        }
+    }
+
+    private var screen: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 8) {
-                        if exit == .back { backButton }
-                        Spacer(minLength: 0)
-                        actions
-                        if exit == .close { CloseButton() }
-                    }
-                    Text(title)
-                        .titleStyle(.screen)
-                        .accessibilityAddTraits(.isHeader)
-                        .padding(.top, 5)
-                    if let meta { metaRow(meta) }
+                if let meta {
+                    metaRow(meta)
+                        .padding(.horizontal, Theme.Spacing.screenMargin)
                 }
-                .padding(.horizontal, Theme.Spacing.screenMargin)
                 content
-                    .padding(.top, 14)
+                    .padding(.top, meta == nil ? 4 : 14)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, Theme.Spacing.screenMargin)
         }
-        .screenBackground()
-    }
-
-    /// 지나온 경로를 글자로 늘어놓으면 버튼으로 보이지 않아, 앞 화면 하나만 버튼으로 둔다.
-    /// 깊이 들어간 폴더에서 한 번에 돌아가는 길은 iOS의 뒤로 버튼처럼 길게 눌러 고른다.
-    private var backButton: some View {
-        let names = [tab.label] + parents
-        return BackButton(
-            destination: names[names.count - 1],
-            accessibilityLabel: backLabel(depth: names.count - 1),
-            earlier: names.enumerated().dropLast().reversed().map { depth, name in
-                BackButton.Stop(name: name) { returnToDepth(depth) }
+        .background(Theme.Colors.paper)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Group {
+                    actions
+                    if exit == .close {
+                        Button { dismiss() } label: { HeaderIcon("닫기", systemImage: "xmark") }
+                    }
+                }
+                .barTint()
             }
-        )
-    }
-
-    private func backLabel(depth: Int) -> String {
-        depth == 0 ? "\(tab.label)로 돌아가기" : "\(parents[depth - 1]) 폴더로 돌아가기"
+        }
     }
 
     private func metaRow(_ meta: String) -> some View {
@@ -82,15 +77,9 @@ struct SubScreen<Actions: View, Content: View>: View {
 }
 
 extension SubScreen where Actions == EmptyView {
-    init(title: String, parents: [String] = [], meta: String? = nil, @ViewBuilder content: () -> Content) {
-        self.init(title: title, parents: parents, meta: meta, actions: { EmptyView() }, content: content)
+    init(title: String, exit: ScreenExit = .back, meta: String? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title: title, exit: exit, meta: meta, actions: { EmptyView() }, content: content)
     }
-}
-
-extension EnvironmentValues {
-    /// 들어온 화면을 이만큼만 남기고 돌아간다. 0이면 탭의 첫 화면이다. 뒤로 버튼을 길게 눌러 고를 때 쓴다.
-    /// 몇 번 뒤로 갈지가 아니라 남길 수로 정해, 잇달아 눌러도 더 돌아가지 않는다.
-    @Entry var returnToDepth: (Int) -> Void = { _ in }
 }
 
 extension View {

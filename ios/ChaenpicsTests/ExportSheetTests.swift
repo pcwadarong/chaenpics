@@ -564,10 +564,11 @@ struct ExportScreenTests {
         let screen = try HostedScreen(FolderScreen(
             folder: try #require(library.folders.first { $0.id == "folder-jeju-day2" }), parents: [], repository: base,
             editor: PhotoEditor(repository: base), open: { _ in }
-        ).exportsPhotos(from: base))
+        ).exportsPhotos(from: base), pushed: true)
         let stack = "묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기"
         try await screen.find(stack)
         try await screen.tap("선택")
+        try await screen.find("선택 취소")
         try await screen.tap(stack)
         try await screen.tap("고른 사진 내보내기")
         try await screen.find("5장 내보내기")

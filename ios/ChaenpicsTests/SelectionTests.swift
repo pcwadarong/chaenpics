@@ -423,7 +423,7 @@ struct SelectionScreenTests {
         try HostedScreen(FolderScreen(
             folder: try #require(library.folders.first { $0.id == id }), parents: [], repository: repository,
             editor: editor, open: { _ in Issue.record("고르는 중에 사진이 열렸다") }
-        ))
+        ), pushed: true)
     }
 
     @Test("고르는 중일 때, 고른 상태가 VoiceOver에 전달되고 버튼은 44pt 이상이어야 한다", .timeLimit(.minutes(1)))
@@ -433,6 +433,7 @@ struct SelectionScreenTests {
         let stack = "묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기"
         try await screen.find(stack)
         try await screen.tap("선택")
+        try await screen.find("선택 취소")
         try await screen.find("0장 선택")
         let actions = [
             "고른 사진 이동", "고른 사진 태그", "고른 사진 즐겨찾기", "고른 사진 내보내기", "고른 사진 삭제", "고른 사진 날짜와 시간",
@@ -443,7 +444,8 @@ struct SelectionScreenTests {
         try await waitUntil { screen.element(stack)?.isSelected == true }
         try await screen.find("5장 선택 · 15.8MB")
         for label in actions { #expect(screen.element(label)?.isEnabled == true) }
-        for label in actions + ["취소"] {
+        #expect(screen.barElement("선택 취소") != nil)
+        for label in actions {
             let frame = try await screen.find(label).accessibilityFrame
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }
@@ -453,7 +455,7 @@ struct SelectionScreenTests {
         try await screen.tap("전체")
         try await screen.find("0장 선택")
         #expect(screen.element(stack)?.isSelected == false)
-        try await screen.tap("취소")
+        try await screen.tap("선택 취소")
         try await screen.find("선택")
         #expect(!screen.exists("고른 사진 삭제"))
     }
@@ -465,6 +467,7 @@ struct SelectionScreenTests {
         let screen = try folder("folder-inbox", repository, editor: editor)
         try await screen.find(Self.photo)
         try await screen.tap("선택")
+        try await screen.find("선택 취소")
         try await screen.tap(Self.photo)
         try await screen.find("1장 선택 · 2.8MB")
         try await screen.tap("고른 사진 즐겨찾기")
@@ -522,6 +525,7 @@ struct SelectionScreenTests {
     func dragAfterScrollingBack() async throws {
         let (screen, area, scroll, _, _) = try await longInbox(days: Array(repeating: 3, count: 20))
         try await screen.tap("선택")
+        try await screen.find("선택 취소")
         let top = scroll.contentOffset.y
         try await glide(scroll, to: 2_000)
         #expect(cell(0, on: screen) == nil)
@@ -551,6 +555,7 @@ struct SelectionScreenTests {
     func filterDuringRemovingDrag() async throws {
         let (screen, area, _, _, _) = try await longInbox(days: [3, 3], favorites: [1])
         try await screen.tap("선택")
+        try await screen.find("선택 취소")
         try await waitUntil { cell(2, on: screen) != nil }
         let (first, last) = (try point(of: 0, on: screen, in: area), try point(of: 2, on: screen, in: area))
         area.changed(first, last)

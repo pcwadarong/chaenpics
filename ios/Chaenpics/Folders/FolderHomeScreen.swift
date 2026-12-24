@@ -13,10 +13,6 @@ enum FolderRoute: Hashable {
     case search(in: Folder? = nil)
     /// 날짜별 보기를 이 날부터 연다. 날짜를 GMT로 읽은 값이다.
     case day(Date)
-
-    var isSearch: Bool {
-        if case .search = self { true } else { false }
-    }
 }
 
 struct FolderHomeScreen: View {
@@ -44,13 +40,15 @@ struct FolderHomeScreen: View {
                 FolderHomeContent(repository: repository, editor: editor, importModel: importModel) {
                     path.append(.importPhotos)
                 }
+                    .screenTint()
+                    // 막대는 숨겨도 제목은 남긴다. 들어간 화면의 뒤로 버튼과 길게 눌러 고르는 목록에 이 이름이 나온다.
+                    .navigationTitle(AppTab.folders.label)
                     .toolbar(.hidden, for: .navigationBar)
                     .navigationDestination(for: FolderRoute.self) { route in
-                        destination(for: route)
-                            // 검색 막대(`.searchable`)는 내비게이션 막대 안에 있어 검색에서만 막대를 보인다.
-                            .toolbar(route.isSearch ? .visible : .hidden, for: .navigationBar)
+                        destination(for: route).screenTint()
                     }
             }
+            .barTint()
             // 탭 막대에 가리지 않게 알림이 떠 있을 때만 그 높이만큼 올린다.
             VStack(spacing: 0) {
                 SaveNotices(editor: editor)
@@ -58,9 +56,6 @@ struct FolderHomeScreen: View {
                 SimilarNotices(editor: editor, isSelecting: isSelectingPhotos.wrappedValue)
             }
             .clearsTabBar()
-        }
-        .environment(\.returnToDepth) { depth in
-            path.removeLast(max(path.count - depth, 0))
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
         // 보던 폴더 위에 쌓지 않고 폴더 홈 바로 위에 연다. 돌아가면 늘 폴더 홈이라 어디로 가는지 헷갈리지 않는다.
@@ -94,13 +89,16 @@ struct FolderHomeScreen: View {
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
         case .tag(let id):
             ConnectionsScreen(
-                tagId: id, origin: .photoInfo, model: PeopleModel(repository: repository, editor: editor), repository: repository,
+                tagId: id, model: PeopleModel(repository: repository, editor: editor), repository: repository,
                 open: { path.append(.photo($0, in: $1, from: $2)) }
             )
         case .days: DaysScreen(repository: repository, editor: editor) { path.append($0) }
         case .day(let date): DaysScreen(date: date, repository: repository, editor: editor) { path.append($0) }
         case .search(let folder):
             SearchScreen(scope: folder, repository: repository, editor: editor) { path.append($0) }
+                // 검색에서 연 사진의 뒤로 버튼에 "검색"이 나온다.
+                .navigationTitle("검색")
+                .navigationBarTitleDisplayMode(.inline)
         case .importPhotos: ImportScreen(model: importModel)
         }
     }
@@ -164,14 +162,10 @@ private struct FolderHomeContent: View {
 
     private var header: some View {
         TabHeader(tab: .folders) {
-            NavigationLink("검색", value: FolderRoute.search())
-                .buttonStyle(OutlineButtonStyle(height: 36, typeface: .meta))
-            NavigationLink(value: FolderRoute.importPhotos) {
-                Text("+ 가져오기").accessibilityLabel("가져오기")
-            }
-            .buttonStyle(OutlineButtonStyle(
-                height: 36, horizontalPadding: 14, prominence: .primary, typeface: .meta
-            ))
+            NavigationLink(value: FolderRoute.search()) { HeaderIcon("검색", systemImage: "magnifyingglass") }
+                .buttonStyle(.headerIcon)
+            NavigationLink(value: FolderRoute.importPhotos) { HeaderIcon("가져오기", systemImage: "photo.badge.plus") }
+                .buttonStyle(.headerIcon)
         }
     }
 

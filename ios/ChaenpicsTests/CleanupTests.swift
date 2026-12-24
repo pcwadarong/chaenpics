@@ -797,7 +797,7 @@ struct CleanupScreenTests {
         try await screen.tap("다시 추천 안 하기로 한 항목 1개")
         try await screen.tap("다시 추천하기, \(title)")
         try await screen.find("다시 추천 안 하기로 한 항목이 없어요")
-        try await screen.tap("정리로 돌아가기")
+        try await screen.back(to: "정리")
         try await screen.find("삭제, \(title)")
     }
 
@@ -835,13 +835,13 @@ struct CleanupScreenTests {
         await people.loader.load()
         let jimin = try #require(people.loader.value?.person("tag-jimin")).tag
         try await people.save(.person(jimin), as: .existing("tag-mom"), confirmedCount: 3, changeId: "merge")
-        try await screen.tap("사진 정보로 돌아가기")
+        try await screen.back(to: "사진")
         try await screen.find("태그 추가")
         try await screen.find("엄마")
         // 넘어가는 중에는 연결 보기의 지민이 아직 있다.
-        try await waitUntil { !screen.exists("사진 정보로 돌아가기") }
+        try await waitUntil { !screen.elements.contains { $0.accessibilityLabel?.hasPrefix("가운데 ") == true } }
         #expect(!screen.exists("지민"))
-        try await screen.tap("정리 화면으로 돌아가기")
+        try await screen.back(to: "정리")
         try await screen.find("정리하면 아낄 수 있는 용량이에요")
     }
 }

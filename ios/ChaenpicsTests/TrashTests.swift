@@ -472,15 +472,17 @@ struct TrashScreenTests {
         let repository = MockPhotoRepository(library: try .load())
         try await repository.trash(["photo-57", "photo-58", "photo-60"])
         await repository.startPurging(["photo-60"])
-        let screen = try HostedScreen(TrashScreen(repository: repository, editor: PhotoEditor(repository: repository)))
+        let screen = try HostedScreen(TrashScreen(repository: repository, editor: PhotoEditor(repository: repository)), pushed: true)
         try await screen.find("30일 남음")
         try await screen.find("완전히 지우는 중, 복구할 수 없어요")
         try await screen.tap("선택")
+        try await screen.find("선택 취소")
         try await screen.find("0장 선택")
         #expect(screen.element("고른 사진 복구")?.isEnabled == false)
         #expect(screen.element("고른 사진 지금 비우기")?.isEnabled == false)
         try await screen.tap("모두 선택")
-        for label in ["모두 선택", "고른 사진 복구", "고른 사진 지금 비우기", "취소"] {
+        #expect(screen.barElement("선택 취소") != nil)
+        for label in ["모두 선택", "고른 사진 복구", "고른 사진 지금 비우기"] {
             let frame = try await screen.find(label).accessibilityFrame
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }
@@ -508,9 +510,10 @@ struct TrashScreenTests {
         try await base.trash(["photo-57"])
         // 1은 화면을 열 때, 2는 비우기 직전, 3은 비운 뒤다.
         let repository = ScriptedRepository(base: base, trashStep: { $0 == 3 ? .fail : .normal })
-        let screen = try HostedScreen(TrashScreen(repository: repository, editor: PhotoEditor(repository: repository)))
+        let screen = try HostedScreen(TrashScreen(repository: repository, editor: PhotoEditor(repository: repository)), pushed: true)
         try await screen.find("30일 남음")
         try await screen.tap("선택")
+        try await screen.find("선택 취소")
         try await screen.tap("모두 선택")
         try await screen.tap("고른 사진 지금 비우기")
         try await screen.tap("1장 완전히 지우기")

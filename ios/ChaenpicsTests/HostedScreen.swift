@@ -8,11 +8,14 @@ import UIKit
 final class HostedScreen {
     let window: UIWindow
 
-    init(_ view: some View) throws {
+    /// `pushed`면 앱에서 밀어 넣은 화면처럼 내비게이션 스택 안에 띄운다. 제목과 막대의 버튼은 스택이 있어야 나온다.
+    init(_ view: some View, pushed: Bool = false) throws {
         try Self.enableAccessibility()
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: view)
+        window.rootViewController = pushed
+            ? UIHostingController(rootView: AnyView(NavigationStack { view }))
+            : UIHostingController(rootView: AnyView(view))
         window.isHidden = false
     }
 
@@ -37,9 +40,14 @@ final class HostedScreen {
 
     /// 나타날 때까지 기다려 누른다.
     func tap(_ label: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let element = try await find(label, sourceLocation: sourceLocation)
+        var element = try await find(label, sourceLocation: sourceLocation)
+        // 막대가 있는 화면은 접근성 정보가 한 박자 늦게 바뀐다. 막 켜진 버튼을 기다린다.
+        for _ in 0..<100 where !element.isEnabled {
+            try await Task.sleep(for: .milliseconds(10))
+            element = self.element(label) ?? element
+        }
         #expect(element.isEnabled, "\(label)을 누를 수 없다", sourceLocation: sourceLocation)
-        #expect(element.accessibilityActivate() || press(element), "\(label)이 눌리지 않는다", sourceLocation: sourceLocation)
+        #expect(element.activate() || press(element), "\(label)이 눌리지 않는다", sourceLocation: sourceLocation)
     }
 
     /// iOS 세그먼트의 칸과 확인 메뉴(`confirmationDialog`)의 버튼은 `accessibilityActivate`에 답하지 않아 손가락이 하는 일을 직접 한다.
@@ -85,6 +93,29 @@ final class HostedScreen {
         return presented(from: next)
     }
 
+    /// 보이는 내비게이션 막대 안의 요소. 뒤로 버튼의 이름은 앞 화면 제목이라 탭 막대의 "정리" 같은 같은 이름과 섞이지 않게 막대 안에서만 찾는다.
+    func barElement(_ label: String) -> NSObject? {
+        window.descendants(UINavigationBar.self)
+            .flatMap(\.accessibilityLeaves)
+            .first { $0.accessibilityLabel == label }
+    }
+
+    /// 시스템 뒤로 버튼을 눌러 `title` 화면으로 돌아간다.
+    func back(to title: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        for _ in 0..<500 {
+            for bar in window.descendants(UINavigationBar.self) {
+                guard bar.accessibilityLeaves.contains(where: { $0.accessibilityLabel == title }) else { continue }
+                // 시스템 뒤로 버튼은 접근성 동작을 받지 않아, 그 버튼이 하는 일(스택에서 한 화면 꺼내기)을 직접 한다.
+                let navigation = try #require(bar.delegate as? UINavigationController, sourceLocation: sourceLocation)
+                navigation.popViewController(animated: true)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("\(title)로 가는 뒤로 버튼이 없다", sourceLocation: sourceLocation)
+        throw CancellationError()
+    }
+
     /// SwiftUI는 VoiceOver나 UI 테스트가 켜져 있을 때만 접근성 요소를 만든다. 공개되지 않은 함수로 켠다. 앱에는 들어가지 않는다.
     private static func enableAccessibility() throws {
         let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
@@ -96,6 +127,16 @@ final class HostedScreen {
 extension NSObject {
     var isEnabled: Bool { !accessibilityTraits.contains(.notEnabled) }
     var isSelected: Bool { accessibilityTraits.contains(.selected) }
+
+    /// VoiceOver처럼 누른다. 내비게이션 막대의 버튼은 접근성 동작을 받지 않아 버튼 동작을 직접 보낸다.
+    @MainActor func activate() -> Bool {
+        if accessibilityActivate() { return true }
+        guard let control = self as? UIControl,
+              sequence(first: control as UIView, next: \.superview).contains(where: { $0 is UINavigationBar })
+        else { return false }
+        control.sendActions(for: control.allControlEvents.contains(.primaryActionTriggered) ? .primaryActionTriggered : .touchUpInside)
+        return true
+    }
 
     fileprivate var accessibilityLeaves: [NSObject] {
         if accessibilityElementsHidden || (self as? UIView)?.isHidden == true { return [] }
@@ -109,5 +150,11 @@ extension NSObject {
 extension UIView {
     func descendant<Target: UIView>(_ type: Target.Type) -> Target? {
         self as? Target ?? subviews.lazy.compactMap { $0.descendant(type) }.first
+    }
+
+    /// 보이는 것만. 숨긴 막대 안의 버튼은 누를 수 없다.
+    func descendants<Target: UIView>(_ type: Target.Type) -> [Target] {
+        if isHidden { return [] }
+        return (self as? Target).map { [$0] } ?? subviews.flatMap { $0.descendants(type) }
     }
 }

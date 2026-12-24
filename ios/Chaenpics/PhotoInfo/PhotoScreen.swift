@@ -95,11 +95,6 @@ struct PhotoScreen: View {
                     // 크게 볼 때는 사진이 탭 막대 바로 위까지 차서 경계선 없이 흐린 탭 막대로 이어진다.
                     if !showsWholePhoto { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
                 }
-                .overlay(alignment: .top) {
-                    controls
-                        .padding(.horizontal, 16)
-                        .padding(.top, statusBar)
-                }
                 // 탭 막대는 화면 위에 얹혀 안전 영역에 들지 않는다. 크게 볼 때 그 높이만큼 비켜야
                 // "사진 다시 불러오기"와 오른쪽 아래 배지가 탭 막대에 깔리지 않는다.
                 .frame(height: showsWholePhoto ? geometry.size.height + statusBar - tabBarHeight : Self.photoHeight + statusBar)
@@ -153,6 +148,14 @@ struct PhotoScreen: View {
             .ignoresSafeArea(edges: .top)
         }
         .background(Theme.Colors.paper)
+        // 사진이 막대 뒤까지 차고, 버튼만 사진 위에 뜬다. 제목은 보이지 않게 두고 다음 화면의 뒤로 버튼과 길게 눌러 고르는 목록에만 쓴다.
+        .navigationTitle("사진")
+        .navigationBarTitleDisplayMode(.inline)
+        .modifier(PhotoBarBackground())
+        .toolbar {
+            ToolbarItem(placement: .principal) { Text(verbatim: "").accessibilityHidden(true) }
+            controls
+        }
         // 사진을 크게 보면 정보가 사라지고, 넘기면 새로 만들어진다. 그래도 읽기와 별은 이어져야 해서 화면에 단다.
         .loads(loader)
         .sheet(item: $datedPhoto) { photo in
@@ -293,50 +296,51 @@ struct PhotoScreen: View {
         try await editor.shiftTime(of: confirmed, byMinutes: minutes)
     }
 
-    private var controls: some View {
-        HStack(alignment: .top, spacing: 8) {
-            BackButton(destination: origin, accessibilityLabel: "\(origin) 화면으로 돌아가기")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let photo = loader.value?.info(of: shownId)?.photo {
-                // 내보내기와 즐겨찾기는 그리드처럼 묶음 전체에 한다. 묶음 전체가 한 칸이라 표지의 별이 묶음의 별이다.
-                let members = members.isEmpty ? [photo] : members
-                let cover = members[0]
-                let isFavorite = editor.unsavedFavorites[cover.id] ?? cover.favorite
+    /// 내보내기, 삭제, 즐겨찾기는 내비게이션 막대 오른쪽 아이콘으로 둔다. 뒤로는 시스템 버튼이다.
+    @ToolbarContentBuilder
+    private var controls: some ToolbarContent {
+        if let photo = loader.value?.info(of: shownId)?.photo {
+            // 내보내기와 즐겨찾기는 그리드처럼 묶음 전체에 한다. 묶음 전체가 한 칸이라 표지의 별이 묶음의 별이다.
+            let members = members.isEmpty ? [photo] : members
+            let cover = members[0]
+            let isFavorite = editor.unsavedFavorites[cover.id] ?? cover.favorite
 
-                Button { exportPhotos(members) } label: {
-                    Text("내보내기")
-                        .shrinksToMinimum(from: .footnote)
-                        .accessibilityLabel(members.count > 1 ? "이 묶음 내보내기" : "이 사진 내보내기")
-                }
-                .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .body(Theme.Fonts.label)))
-                Button {
-                    if members.count > 1 {
-                        for member in members { trashedBundles[member.id] = members.map(\.id) }
-                        trashChoice = BundleTrashChoice(members: members, shown: photo)
-                    } else {
-                        trashForm = BatchForm(target: BatchTarget(action: .trash, photos: [photo]), editor: editor)
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Group {
+                    Button { exportPhotos(members) } label: {
+                        HeaderIcon(members.count > 1 ? "이 묶음 내보내기" : "이 사진 내보내기", systemImage: "square.and.arrow.up")
                     }
-                } label: {
-                    Text("삭제")
-                        .shrinksToMinimum(from: .footnote)
-                        .accessibilityLabel(members.count > 1 ? "이 묶음 삭제" : "이 사진 삭제")
+                    Button {
+                        if members.count > 1 {
+                            for member in members { trashedBundles[member.id] = members.map(\.id) }
+                            trashChoice = BundleTrashChoice(members: members, shown: photo)
+                        } else {
+                            trashForm = BatchForm(target: BatchTarget(action: .trash, photos: [photo]), editor: editor)
+                        }
+                    } label: {
+                        HeaderIcon(members.count > 1 ? "이 묶음 삭제" : "이 사진 삭제", systemImage: "trash")
+                    }
+                    Button {
+                        for member in members { editor.setFavorite(!isFavorite, for: member.id) }
+                    } label: {
+                        // 막대의 버튼은 VoiceOver에 선택 상태를 넘기지 않아, 사진 앱처럼 이름으로 지금 상태를 알린다.
+                        HeaderIcon(isFavorite ? "즐겨찾기 해제" : "즐겨찾기", systemImage: isFavorite ? "star.fill" : "star")
+                    }
                 }
-                .buttonStyle(OutlineButtonStyle(height: 36, horizontalPadding: 10, typeface: .body(Theme.Fonts.label)))
-                Button {
-                    for member in members { editor.setFavorite(!isFavorite, for: member.id) }
-                } label: {
-                    Text(isFavorite ? "★" : "☆")
-                        .frame(minWidth: Theme.Spacing.minTouchTarget - Theme.Shape.outline * 2)
-                        .accessibilityLabel("즐겨찾기")
-                }
-                .buttonStyle(OutlineButtonStyle(
-                    height: 36,
-                    horizontalPadding: 0,
-                    prominence: isFavorite ? .selected : .normal,
-                    typeface: .body(Theme.Fonts.symbol)
-                ))
-                .accessibilityAddTraits(isFavorite ? .isSelected : [])
+                .barTint()
             }
+        }
+    }
+}
+
+/// iOS 26은 막대 바탕을 숨겨 사진이 막대 뒤까지 차고, 버튼은 유리 동그라미 위에 떠서 어떤 사진 위에서도 보인다.
+/// 그 아래는 유리 동그라미가 없어 어두운 사진 위에서 ink 아이콘이 묻히므로 막대 바탕(흐린 막)을 그대로 둔다.
+private struct PhotoBarBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.toolbarBackground(.hidden, for: .navigationBar)
+        } else {
+            content.toolbarBackground(.visible, for: .navigationBar)
         }
     }
 }

@@ -166,7 +166,9 @@ struct ConnectionsScreenTests {
         try await screen.tap("엄마, 7장")
         try await screen.find("가운데 엄마, 7장")
         try await screen.find("점을 누르면 같이 나온 사진으로 좁혀져요")
-        for label in ["인물로 돌아가기", "이름 · 숨기기", "콩이, 함께 3장", "롤 07 필름, 함께 2장"] {
+        // 막대의 버튼은 크기를 시스템이 정한다.
+        #expect(screen.barElement("인물") != nil && screen.barElement("이름 · 숨기기") != nil)
+        for label in ["콩이, 함께 3장", "롤 07 필름, 함께 2장"] {
             let frame = try await screen.find(label).accessibilityFrame
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }
@@ -190,8 +192,8 @@ struct ConnectionsScreenTests {
         #expect(action.name == "가운데로 옮기기")
         #expect(action.actionHandler?(action) == true)
         try await screen.find("가운데 바다, 15장")
-        // 바다는 사람이 아니라 이름을 바꾸거나 숨기지 않는다.
-        #expect(!screen.exists("이름 · 숨기기"))
+        // 바다는 사람이 아니라 이름을 바꾸거나 숨기지 않는다. 막대의 버튼은 한 박자 늦게 바뀐다.
+        try await waitUntil { !screen.exists("이름 · 숨기기") }
     }
 
     @Test("사진이 없는 반려동물을 열었을 때, 이유를 알리고 이름은 바꿀 수 있어야 한다", .timeLimit(.minutes(1)))
@@ -214,12 +216,12 @@ struct ConnectionsScreenTests {
         let frame = try await screen.find("콩이").accessibilityFrame
         #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44)
         // 화면이 넘어가는 중에는 손가락으로 누를 수 없다. 앞 화면이 사라진 뒤에 누른다.
-        try await waitUntil { !screen.exists("폴더로 돌아가기") }
+        try await waitUntil { !screen.exists("10장 · 1.3GB") }
         try await screen.tap("콩이")
         try await screen.find("가운데 콩이, 14장")
         // 되돌리기 알림이 없는 탭에서는 이름을 바꾸거나 합치지 않는다.
         #expect(!screen.exists("이름 · 숨기기"))
-        try await screen.tap("사진 정보로 돌아가기")
+        try await screen.back(to: "사진")
         try await screen.find("태그 추가")
     }
 
@@ -280,13 +282,13 @@ struct ConnectionsScreenTests {
         try await screen.find("가운데 지민, 3장")
         try await screen.tap(try await repository.photo(id: "photo-24").spokenSummary)
         try await screen.find("태그 추가")
-        try await waitUntil { !screen.exists("인물로 돌아가기") }
+        try await waitUntil { !screen.exists("가운데 지민, 3장") }
         try await screen.tap("지민")
         try await screen.find("가운데 지민, 3장")
         try await waitUntil { !screen.exists("태그 추가") }
         try await mergeJiminIntoMom(screen)
         try await screen.find("가운데 엄마, 9장")
-        #expect(screen.exists("인물로 돌아가기"))
+        #expect(screen.barElement("인물") != nil)
     }
 
     @Test("저장하지 못한 태그가 있는 사람을 합칠 때, 태그를 저장하지 못하면 보던 화면이 그대로이고 저장하면 합친 뒤 남은 사람이 열려야 한다", .timeLimit(.minutes(1)), arguments: [false, true])
@@ -305,7 +307,7 @@ struct ConnectionsScreenTests {
         if isFromPhotoInfo {
             try await screen.tap(try await base.photo(id: "photo-24").spokenSummary)
             try await screen.find("태그 추가")
-            try await waitUntil { !screen.exists("인물로 돌아가기") }
+            try await waitUntil { !screen.exists("가운데 지민, 3장") }
             try await screen.tap("지민")
             try await screen.find("가운데 지민, 3장")
             try await waitUntil { !screen.exists("태그 추가") }
@@ -322,7 +324,7 @@ struct ConnectionsScreenTests {
         try await Task.sleep(for: .milliseconds(300))
         #expect(screen.exists("가운데 지민, 3장") && screen.exists("지민 + 엄마") && photoCount(screen) == 1)
         #expect(screen.element("엄마, 함께 1장")?.isSelected == true)
-        #expect(screen.exists(isFromPhotoInfo ? "사진 정보로 돌아가기" : "인물로 돌아가기"))
+        #expect(screen.barElement(isFromPhotoInfo ? "사진" : "인물") != nil)
         #expect(try await base.tags().contains { $0.id == "tag-jimin" } && editor.personChanges.isEmpty)
 
         try await renameJiminToMom(screen)
@@ -333,7 +335,7 @@ struct ConnectionsScreenTests {
         try await screen.find("가운데 엄마, 10장")
         // 열 번째 사진은 화면 아래에 있어 그려지지 않는다. 방금 태그를 저장한 사진이 나오는지로 확인한다.
         try await screen.find(try await base.photo(id: "photo-01").spokenSummary)
-        #expect(screen.exists("인물로 돌아가기") && !screen.exists("목록에서 없어졌어요"))
+        #expect(screen.barElement("인물") != nil && !screen.exists("목록에서 없어졌어요"))
         #expect(screen.elements.allSatisfy { !$0.isSelected })
     }
 

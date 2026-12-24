@@ -79,13 +79,10 @@ enum Theme {
     enum TitleStyle {
         /// 탭 제목. 영문 소문자 한 단어.
         case tab
-        /// 화면과 폴더 제목. 한글.
-        case screen
 
         var size: CGFloat {
             switch self {
             case .tab: 68
-            case .screen: 32
             }
         }
 
@@ -95,7 +92,6 @@ enum Theme {
         var tracking: CGFloat {
             switch self {
             case .tab: -0.01
-            case .screen: 0
             }
         }
     }

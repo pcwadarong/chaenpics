@@ -20,7 +20,7 @@ struct PhotoScreenStateTests {
         try HostedScreen(PhotoScreen(
             photoId: photoId, photoIds: photoIds ?? inbox, origin: "받은 편지함",
             repository: repository, editor: editor ?? PhotoEditor(repository: repository)
-        ))
+        ), pushed: true)
     }
 
     @Test("사진을 열었을 때, 시안의 정보가 순서대로 보이고 누르는 요소는 44pt 이상이어야 한다", .timeLimit(.minutes(1)))
@@ -41,7 +41,9 @@ struct PhotoScreenStateTests {
         for label in ["roll07_14.jpg · 4.8MB", "파일 날짜 2026.11.20", "폴더 여행, 2026.10 제주, 1일차"] {
             #expect(screen.exists(label), "\(label)")
         }
-        for label in ["받은 편지함 화면으로 돌아가기", "즐겨찾기", "날짜 바꾸기", "롤 7장 전부 바꾸기", "태그 추가", "링크 추가", "제주 글 2편 링크 고치기"] {
+        // 막대의 버튼은 크기를 시스템이 정한다.
+        try await waitUntil { screen.barElement("이 사진 내보내기") != nil }
+        for label in ["날짜 바꾸기", "롤 7장 전부 바꾸기", "태그 추가", "링크 추가", "제주 글 2편 링크 고치기"] {
             let frame = try await screen.find(label).accessibilityFrame
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }
@@ -91,13 +93,13 @@ struct PhotoScreenStateTests {
         try await waitUntil { !screen.exists("정보") }
 
         for (index, isOn) in [true, false, true].enumerated() {
-            try await screen.tap("즐겨찾기")
+            try await screen.tap(isOn ? "즐겨찾기" : "즐겨찾기 해제")
             try await waitUntil { editor.savedEdits.count == index + 1 && editor.unsavedFavorites.isEmpty }
-            try await waitUntil { screen.element("즐겨찾기")?.isSelected == isOn }
+            try await waitUntil { screen.exists(isOn ? "즐겨찾기 해제" : "즐겨찾기") }
             #expect(try await repository.photo(id: "photo-01").favorite == isOn)
         }
         try #require(screen.elements.first { $0.accessibilityValue == "10장 중 1번째" }).accessibilityIncrement()
-        try await waitUntil { screen.element("즐겨찾기")?.isSelected == false }
+        try await waitUntil { screen.exists("즐겨찾기") }
         #expect(!screen.exists("정보"))
     }
 
@@ -109,13 +111,13 @@ struct PhotoScreenStateTests {
         let screen = try screen("photo-01", repository: repository, editor: editor)
 
         for isOn in [true, false, true, false, true] {
-            try await screen.tap("즐겨찾기")
-            try await waitUntil { screen.element("즐겨찾기")?.isSelected == isOn }
+            try await screen.tap(isOn ? "즐겨찾기" : "즐겨찾기 해제")
+            try await waitUntil { screen.exists(isOn ? "즐겨찾기 해제" : "즐겨찾기") }
         }
         await repository.editGate.waitForCalls(1)
         await repository.editGate.open(1)
         try await waitUntil { editor.unsavedFavorites.isEmpty }
-        try await waitUntil { screen.element("즐겨찾기")?.isSelected == true }
+        try await waitUntil { screen.exists("즐겨찾기 해제") }
         #expect(try await base.photo(id: "photo-01").favorite)
     }
 
@@ -144,7 +146,7 @@ struct PhotoScreenStateTests {
         let screen = try screen("photo-04", in: ["photo-04"], repository: repository)
         try await screen.find("사진 정보를 불러오지 못했어요")
         try await screen.find("사진을 불러오지 못했어요")
-        #expect(screen.element("받은 편지함 화면으로 돌아가기")?.isEnabled == true)
+        #expect(screen.barElement("이 사진 삭제") == nil, "읽기 전에는 무엇을 지울지 모른다")
 
         try await screen.tap("다시 시도")
         try await screen.find("찍은 날, 2026.12.16")
