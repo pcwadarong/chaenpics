@@ -14,29 +14,35 @@ struct BatchSheet: View {
                     .font(Theme.Fonts.body)
                     .foregroundStyle(Theme.Colors.ink)
             }
-            if let errorMessage = form.errorMessage { ErrorText(errorMessage) }
-            if form.isConfirming {
-                Button {
-                    Task {
-                        guard await form.save() else { return }
-                        saved()
-                        dismiss()
+        }
+        // 반 높이에서 글이 넘쳐도 확인 버튼이 스크롤 아래로 숨지 않게 시트 바닥에 붙인다.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 10) {
+                if let errorMessage = form.errorMessage { ErrorText(errorMessage) }
+                if form.isConfirming {
+                    Button {
+                        Task {
+                            guard await form.save() else { return }
+                            saved()
+                            dismiss()
+                        }
+                    } label: {
+                        Text(form.isSaving ? "저장하는 중" : form.target.confirmTitle).frame(maxWidth: .infinity)
                     }
-                } label: {
-                    Text(form.isSaving ? "저장하는 중" : form.target.confirmTitle).frame(maxWidth: .infinity)
+                    .buttonStyle(OutlineButtonStyle(
+                        height: Theme.Spacing.minTouchTarget,
+                        prominence: form.target.action == .trash ? .destructive : .selected
+                    ))
+                    .disabled(!form.isReady)
+                } else if form.hasPhotosToChange {
+                    // 확인 버튼이 있던 곳이라, 이어서 눌러도 바뀐 장 수를 보지 않고 저장되지 않는다.
+                    Button(action: form.confirmAgain) {
+                        Text("\(form.target.changingPhotos.count.photoCountText)으로 다시 확인하기").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget))
                 }
-                .buttonStyle(OutlineButtonStyle(
-                    height: Theme.Spacing.minTouchTarget,
-                    prominence: form.target.action == .trash ? .destructive : .selected
-                ))
-                .disabled(!form.isReady)
-            } else if form.hasPhotosToChange {
-                // 확인 버튼이 있던 곳이라, 이어서 눌러도 바뀐 장 수를 보지 않고 저장되지 않는다.
-                Button(action: form.confirmAgain) {
-                    Text("\(form.target.changingPhotos.count.photoCountText)으로 다시 확인하기").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget))
             }
+            .sheetBarStyle()
         }
     }
 }
