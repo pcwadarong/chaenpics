@@ -25,6 +25,16 @@ export type AuthEnv = {
   SESSION_SECRET?: string;
   /** 맥의 백업 스크립트 토큰. `POST /backups`만 통과한다. 비어 있으면 아무것도 통과하지 않는다. */
   BACKUP_TOKEN?: string;
+} & PushEnv;
+
+/** 애플 푸시에 쓰는 값(docs/APPLE.md 6번, 7번). 하나라도 비어 있으면 알림을 판정만 하고 보내지 않는다(src/apns.ts). */
+export type PushEnv = {
+  /** APNs 키의 Key ID(10자). 공개 값이다. */
+  APNS_KEY_ID?: string;
+  /** Apple Developer 팀 id(10자). 공개 값이다. */
+  APPLE_TEAM_ID?: string;
+  /** `.p8` 파일의 내용. secret으로만 넣고 로그에 남기지 않는다. */
+  APNS_PRIVATE_KEY?: string;
 };
 
 export type ReadableBucket = Pick<R2Bucket, "head" | "list">;

@@ -37,7 +37,10 @@
     // 아래 셋은 공개 값이다(docs/APPLE.md "값이 어디로 가나"). Services ID와 웹 주소는 웹을 올린 뒤 채운다(#21).
     "APPLE_BUNDLE_ID": "com.pcwadarong.chaenpics",
     "APPLE_SERVICES_ID": "",
-    "WEB_ORIGIN": ""
+    "WEB_ORIGIN": "",
+    // 로컬에서는 비워 둬서 푸시를 보내지 않는다. APNS_PRIVATE_KEY도 넣지 않는다.
+    "APNS_KEY_ID": "",
+    "APPLE_TEAM_ID": ""
   },
   // 만드는 순서는 docs/STAGING.md에 있다. 바인딩과 vars는 위에서 물려받지 않아서 여기에 다시 적는다.
   // 밑줄 두 개로 감싼 대문자 값은 실제 값이 아니다. 레포가 공개라 실제 DB id와 버킷 이름은 staging/config.ts가
@@ -65,10 +68,14 @@
         "R2_BUCKET": "__CHAENPICS_STAGING_BUCKET__",
         "APPLE_BUNDLE_ID": "com.pcwadarong.chaenpics",
         "APPLE_SERVICES_ID": "",
-        "WEB_ORIGIN": ""
+        "WEB_ORIGIN": "",
+        // 푸시(docs/APPLE.md 6번). 둘 다 공개 값이라 소유자가 받은 뒤 여기에 적는다. 비어 있으면 알림은 판정만 한다.
+        "APNS_KEY_ID": "",
+        "APPLE_TEAM_ID": ""
       },
       // 계정 id가 든 R2 주소와 서명 키는 레포에 두지 않고 배포할 때 secret으로 넣는다(docs/STAGING.md).
       // 세션 서명 키와 백업 토큰은 docs/APPLE.md 7번. OWNER_APPLE_SUB는 첫 로그인 뒤에 넣어서(8번) 여기에 두지 않는다.
+      // APNS_PRIVATE_KEY도 7번에서 넣지만 required에 두지 않는다. 없으면 알림을 보내지 않을 뿐이라 배포를 막을 까닭이 없다.
       "secrets": {
         "required": ["R2_S3_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "SESSION_SECRET", "BACKUP_TOKEN"]
       }

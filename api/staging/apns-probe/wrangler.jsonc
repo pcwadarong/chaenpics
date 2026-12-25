@@ -1,0 +1,9 @@
+// APNs가 Cloudflare에서 보낸 fetch를 받는지 보는 확인용 Worker(docs/APPLE.md "APNs에 닿는지 보기").
+// 바인딩도 vars도 secret도 없다. 키, 기기 토큰, DB, 버킷에 닿지 않는다.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "chaenpics-apns-probe",
+  "main": "index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false
+}

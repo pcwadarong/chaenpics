@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { apnsSenderFor } from "./apns.ts";
 import { AppleKeys } from "./auth/apple.ts";
 import { requireSession } from "./auth/session.ts";
 import { undoChange } from "./changes.ts";
@@ -77,9 +78,11 @@ export default {
       [
         "알림",
         async () => {
-          // 애플 푸시로 보내는 곳은 푸시 키가 생긴 뒤에 붙인다(#20). 그 전에는 규칙만 보고 보내지도 남기지도 않는다.
-          const { sent, held, unsent, failed } = await notify(env.DB, { now: controller.scheduledTime });
-          console.log(`알림: 보냄 [${sent}], 일주일 안에 보내서 쉼 [${held}], 보낼 곳 없음 [${unsent}], 실패 [${failed}]`);
+          // 푸시 키가 하나라도 비어 있으면 sender가 없어서 규칙만 보고 보내지도 남기지도 않는다.
+          const { sent, held, unsent, failed, removed_devices } = await notify(env.DB, { now: controller.scheduledTime, sender: apnsSenderFor(env) });
+          console.log(
+            `알림: 보냄 [${sent}], 일주일 안에 보내서 쉼 [${held}], 보낼 곳 없음 [${unsent}], 실패 [${failed}], 받을 수 없어 없앤 기기 ${removed_devices.length}대`,
+          );
         },
       ],
     ]);

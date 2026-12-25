@@ -27,6 +27,13 @@ const REMOVE_DEVICES = "DELETE FROM devices";
 
 const removal = z.strictObject({});
 
+/**
+ * APNs가 더는 받을 수 없다고 답한 토큰의 기기를 없애는 문장. 알림을 보낸 뒤 그 batch에 넣는다(jobs/notify.ts).
+ * id가 아니라 토큰으로 지운다. 보내는 사이에 앱이 같은 id로 새 토큰을 등록했으면 그 줄은 남는다.
+ */
+export const removeUnregisteredDevices = (db: D1Database, apnsTokens: string[]) =>
+  db.prepare(`${REMOVE_DEVICES} WHERE apns_token IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(apnsTokens));
+
 type DeviceRow = { id: string; apns_env: string; notify_backup: number; notify_blog_waiting: number; updated_at: string };
 
 /** 토큰은 응답에도 싣지 않는다. 앱은 보낸 값을 알고, 응답이 로그에 남아도 토큰이 새지 않는다. */

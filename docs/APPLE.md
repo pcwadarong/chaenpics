@@ -146,7 +146,7 @@ APNs 키와 한 키로 합치지 않는다. 하나가 새면 다른 기능까지
 
 ## 6. APNs 키
 
-서버가 푸시를 보낼 때 쓰는 키다. 서버 알림(백업, 블로그 대기)을 실제로 보내는 #20 조각에서 쓴다.
+서버가 푸시를 보낼 때 쓰는 키다. 서버 알림(백업, 블로그 대기)을 보내는 `api/src/apns.ts`가 쓴다. 넣은 뒤에는 아래 "APNs에 닿는지 보기"를 한다.
 
 Keys → `+`.
 
@@ -236,6 +236,8 @@ npx wrangler logout
 | 폰에 Xcode로 설치된다 | 3번. `ChaenpicsStaging` 스킴 | Team ID를 넣은 뒤 |
 | APNs 키(.p8)와 Key ID가 비밀번호 관리자에 있다 | 6번 | 된다 |
 | Worker에 `APNS_PRIVATE_KEY`, `SESSION_SECRET`, `BACKUP_TOKEN`이 들어갔다 | 7번, `secret list` | staging 설정이 있으면 된다 |
+| APNs가 Worker의 요청을 받는다 | "APNs에 닿는지 보기" 1 | 된다. 키가 없어도 된다 |
+| 내 폰에 서버 알림이 온다 | "APNs에 닿는지 보기" 2 | 키를 넣고 정기 실행을 켠 뒤 |
 | 내 계정으로만 로그인된다 | 8번 뒤 앱에서 로그인. 다른 Apple 계정은 거절된다 | 서버 로그인 배포 뒤 |
 | Services ID와 돌아올 주소 | 4번 | 웹을 staging에 올린 뒤 |
 
@@ -249,7 +251,7 @@ npx wrangler logout
 | 2. 앱: 로그인 화면과 staging 빌드 | #18 | Team ID, 2번 App ID | 1, 로그인 시안 확인 |
 | 3. staging에서 업로드, 삭제, 복구, 백업 확인 | #18 | STAGING.md의 값 | 1, 2 |
 | 4. 서버와 앱: `devices` 테이블, 기기 토큰과 APNs 환경 등록, 알림 설정 보내기 | #20 | 2번의 Push Notifications | 1 |
-| 5. 서버: APNs 발송(`PushSender`). sandbox로 한 번 보내 보는 것부터 | #20 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, Team ID | 4 |
+| 5. 서버: APNs 발송(`ApnsSender`). 코드는 있고, staging에서 닿는지 보는 것은 아래 "APNs에 닿는지 보기" | #20 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APPLE_TEAM_ID` | 4 |
 | 6a. 웹: Pages에 staging 배포, `/api`를 Worker로 넘기는 Functions | #21 | 없음 | 1 |
 | 6b. 소유자: Services ID와 돌아올 주소 만들기(4번) | #21 | 6a의 staging 웹 주소 | 6a |
 | 6c. 웹: 로그인과 세션 쿠키 | #21 | Services ID, 돌아올 주소 | 6b, 로그인 시안 확인 |
@@ -276,4 +278,61 @@ identity token은 아래를 모두 통과해야 받는다. 하나라도 어긋�
 
 > **빼 간 identity token은 `exp` 안에 다시 쓸 수 있다.** `nonce`는 앱과 웹이 만들고 서버는 대조만 해서, 로그인 요청 하나(토큰과 원래 `nonce`)를 통째로 빼 간 사람은 토큰이 만료되기 전(10분 안팎)에 같은 요청을 다시 보내 세션을 받을 수 있다. 혼자 쓰는 앱이고 요청은 HTTPS로만 오가서 지금은 이대로 둔다. 필요해지면 서버가 `nonce`를 내주고 한 번 쓰면 지우는 방식으로 바꾼다.
 
-> **APNs는 HTTP/2로만 받는다.** Worker의 `fetch`가 `api.sandbox.push.apple.com`에 HTTP/2로 닿는지 확인하지 못했다. 5번 조각은 staging에서 내 폰으로 한 번 보내 보는 것부터 하고, 안 되면 발송 방식을 다시 정한다.
+## APNs에 닿는지 보기 (조각 5 뒤)
+
+APNs는 HTTP/2만 받는데, Worker의 `fetch`가 HTTP/2로 나가는지 Cloudflare 문서에는 적혀 있지 않다. 서버는 `fetch`로 보내도록 만들었다(`api/src/apns.ts`). 같은 방식을 쓰는 Worker용 라이브러리([`@fivesheepco/cloudflare-apns2`](https://www.npmjs.com/package/@fivesheepco/cloudflare-apns2))가 있고, Worker에서 APNs로 보냈다는 [커뮤니티 글](https://community.cloudflare.com/t/workers-fetch-and-http-2/389945)이 있지만 직접 확인한 것은 아니다. 그래서 키를 넣기 전에 아래 1을, 알림을 켜기 전에 2를 한다.
+
+### 1. 키 없이 APNs가 받는지 보기
+
+`api/staging/apns-probe/`는 바인딩도 secret도 없는 작은 Worker다. 서명 토큰 없이, 어디에도 없는 기기 토큰(0 64개)으로 sandbox와 production에 하나씩 보낸다. 알림은 어느 폰에도 가지 않고, staging의 DB와 버킷에도 닿지 않는다. `--remote`라 Cloudflare에서 돌고, 끄면 남는 것이 없다.
+
+```bash
+cd api
+export WRANGLER_SEND_METRICS=false
+npx wrangler login
+npx wrangler dev --remote --config staging/apns-probe/wrangler.jsonc   # 이 창은 띄워 둔다
+curl -s http://localhost:8787   # 다른 창에서
+npx wrangler logout              # 확인한 뒤 dev를 끄고
+```
+
+| 응답 | 뜻 | 다음 |
+| --- | --- | --- |
+| `"http2_reached_apns": true`. 두 호스트 모두 JSON `reason`으로 답했다(보통 `403` `MissingProviderToken`, `400` `BadDeviceToken`일 수도 있다) | APNs가 요청을 읽고 답했다. HTTP/2로 닿는다 | 2로 간다 |
+| `status: null`(연결이 끊김), JSON `reason`이 없는 답(HTML 본문 등) | HTTP/2로 닿지 못했다 | 멈추고 응답을 이슈 #20에 남긴다. 보내는 방식을 다시 정한다(맥이나 다른 서버가 대신 보내기 등) |
+
+### 2. 내 폰으로 한 번 받기
+
+1. 6번의 Key ID와 1번의 Team ID를 `api/wrangler.jsonc`의 `env.staging.vars`(`APNS_KEY_ID`, `APPLE_TEAM_ID`)에 적어 커밋한다. 둘 다 공개 값이다.
+2. 7번대로 `APNS_PRIVATE_KEY`를 secret으로 넣는다. 세 값 중 하나라도 비면 서버는 알림을 판정만 하고 보내지 않는다.
+3. 폰의 staging 앱에서 로그인하고, 설정 탭에서 알림을 허용하고 서버 알림을 켠다. 이때 `devices`에 이 폰이 등록된다.
+4. 정기 실행을 켜는 것은 [STAGING.md](STAGING.md)의 순서(업로드와 삭제를 확인한 뒤)를 따른다. 켠 뒤 첫 실행에서 백업 기록이 없으면 백업 알림이 간다.
+5. `npx wrangler tail --config wrangler.staging.local.jsonc --env staging`을 띄워 두고 실행 로그를 본다.
+
+| 로그 | 뜻 |
+| --- | --- |
+| `알림: 보냄 [backup_due] ...`, 폰에 "백업할 때예요" | 된다 |
+| `보낼 곳 없음 [...]` | 세 값 중 하나가 비었거나, 그 종류를 켠 기기가 없다 |
+| `알림 보내기 실패(..., 기기 <id>): APNs 403 InvalidProviderToken` | Key ID, Team ID, 키 셋이 서로 맞지 않는다 |
+| `알림 보내기 실패(..., 기기 <id>): APNs에 닿지 못했어요(...)` | 1이 실패한 것과 같다 |
+| `받을 수 없어 없앤 기기 1대` | APNs가 410으로 답했다. 앱을 지웠거나 토큰이 바뀌었다. 다시 설치한 앱은 로그인하면 새로 등록된다 |
+| `알림 보내기 실패(..., 기기 <id>): APNs 400 BadDeviceToken` | 아래 함정을 본다 |
+
+로그에는 기기 id만 나오고 기기 토큰, 서명 토큰, 키는 나오지 않는다.
+
+> **`BadDeviceToken`이 계속 나오면 앱의 `apns_env`가 엇갈린 것이다.** 앱의 `apns_env`는 빌드 설정 `CHAENPICS_APNS_ENVIRONMENT`를 손으로 맞춘 값이다. TestFlight로 올리며 이 값을 `production`으로 바꾸지 않으면(또는 반대) APNs가 `BadDeviceToken`으로 거절하고 알림이 오지 않는다. 서버는 이 답으로 기기 줄을 지우지 않고 매 실행 로그만 남긴다(지우면 앱이 다시 등록하지 않아 영영 끊긴다). 이 로그가 보이면 빌드 설정을 고쳐 다시 설치하고, 설정 탭에서 서버 알림을 껐다 켜서 다시 등록한다.
+
+## 기기 줄 직접 지우기 (폰을 잃어버렸을 때)
+
+로그인이 풀린 폰도 기기 토큰은 살아 있어서 서버 알림을 계속 받는다(`api/README.md` "기기"). 알림 문구는 종류, 장 수, 지난 날수뿐이다. 폰을 잃어버렸으면 `SESSION_SECRET`을 바꾼 뒤 그 폰의 줄을 지운다. 기기 토큰은 보지 않고 id와 등록 시각으로 고른다.
+
+```bash
+cd api
+npx wrangler login
+npx wrangler d1 execute chaenpics-staging --remote --config wrangler.staging.local.jsonc --env staging \
+  --command "SELECT id, apns_env, updated_at FROM devices"
+npx wrangler d1 execute chaenpics-staging --remote --config wrangler.staging.local.jsonc --env staging \
+  --command "DELETE FROM devices WHERE id = '<잃어버린 폰의 id>'"
+npx wrangler logout
+```
+
+남은 폰은 다시 로그인하면 새로 등록된다. 어느 줄이 잃어버린 폰인지 모르면 모두 지워도 된다. 사진이 아니라 보낼 곳이다.
