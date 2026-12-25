@@ -1,6 +1,6 @@
 # 웹 뷰어
 
-맥에서 사진을 보는 웹페이지. 지금은 로컬에서만 돈다. 폴더 나무, 폴더 안의 사진, 검색, 사진 보기와 메모 복사, 끌어다 놓아 받은 편지함에 올리기, ZIP 내보내기와 전체 빼내기가 된다. 계획은 이슈 #21에 있다.
+맥에서 사진을 보는 웹페이지. 로컬에서 돌고, staging은 Cloudflare Pages에 올린다(docs/STAGING.md 9번). 로그인은 아직 없어서 staging에서는 사진을 볼 수 없다. 폴더 나무, 폴더 안의 사진, 검색, 사진 보기와 메모 복사, 끌어다 놓아 받은 편지함에 올리기, ZIP 내보내기와 전체 빼내기가 된다. 계획은 이슈 #21에 있다.
 
 Node 22.19 이상이 필요하다.
 
@@ -24,6 +24,21 @@ npm run build      # 빌드 뒤 가짜 로그인이 빠졌는지 확인한다
 브라우저는 개발 서버의 `/api`로 부르고, 개발 서버가 `http://localhost:8787`로 넘긴다(`vite.config.ts`의 `server.proxy`). 같은 출처라서 api에 CORS를 더하지 않는다. `Host`를 바꾸지 않아 api의 `localhost` 검사를 그대로 통과한다. 이 검사는 인증이 아니다(api/README.md).
 
 파일을 받을 서명된 주소는 로컬 api가 요청한 Host 아래의 `/cdn-cgi/local/r2/`로 준다. 그래서 개발 서버가 이 경로도 Host를 바꾸지 않고 로컬 api로 넘긴다. Host를 바꾸면 서명이 맞지 않는다.
+
+### 배포한 웹에서
+
+Pages에서는 개발 서버 대신 Pages Functions가 같은 일을 한다. `functions/api/[[path]].ts`가 `/api`와 그 아래 경로를 받아 `src/edge/apiProxy.ts`로 넘기고, 이 파일이 앞의 `/api`를 떼어 서비스 바인딩 `API`(`wrangler.jsonc`)로 Worker를 부른다.
+
+| 무엇 | 하는 일 | 왜 |
+| --- | --- | --- |
+| 요청 | 메서드, 본문, 헤더(`Cookie`, `Origin`, `Authorization`)를 그대로 넘긴다. 출처(Host)도 그대로 둔다 | api가 쓰기 요청의 `Origin`을 `WEB_ORIGIN`과 견준다(api/src/auth/session.ts) |
+| 응답 | 상태, 본문, 헤더를 고치지 않는다. `Set-Cookie`가 여러 줄이어도 그대로다 | 세션 쿠키 `__Host-session`은 `Path=/`, `Secure`, `Domain` 없음이라 웹 출처의 쿠키로 저장되고, 다음 `/api` 요청에 붙는다 |
+| 302 | 따라가지 않고 브라우저에 돌려준다 | 따라가면 원본이 Pages를 거쳐 흐르고, 만료된 서명된 주소의 403이 api의 응답처럼 보인다 |
+| 바인딩이 없음 | 502 `{"error":"api_unavailable"}` | Pages의 500 화면 대신 api와 같은 모양의 오류로 원인을 보이게 한다 |
+
+`functions/` 안의 파일은 모두 주소가 되므로 로직과 테스트는 `src/edge/`에 둔다.
+
+로컬에서 Functions까지 확인하려면 로컬 api를 띄운 채로 `npm run build && npm run pages:dev`를 하고 `http://localhost:8788`을 연다. 서비스 바인딩이 같은 맥의 `wrangler dev`(이름 `chaenpics-api`)에 붙는다. 이때 썸네일과 원본은 열리지 않는다. 로컬 api가 주는 `/cdn-cgi/local/r2/` 주소를 Functions가 넘기지 않아서다. 화면은 `npm run dev`로 보고, 이 명령은 프록시만 확인할 때 쓴다.
 
 ## 나눠 받기와 시점 맞추기
 
