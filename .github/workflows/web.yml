@@ -1,0 +1,40 @@
+# web의 린트, 타입 검사, vitest, 빌드를 돌린다. 비밀 값은 없다.
+# npm run build가 끝에 scripts/check-dist.ts를 돌려 dist에 가짜 로그인이 남았는지 검사한다.
+# TZ는 러너 기본(UTC)을 그대로 쓴다.
+name: web
+
+on:
+  pull_request:
+    paths:
+      - "web/**"
+      - ".github/workflows/web.yml"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.19.0" # web/package.json engines 하한
+      - run: npm ci --registry https://registry.npmjs.org
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      # vite build 뒤에 check-dist(가짜 로그인 빠짐 확인)가 이어서 돈다.
+      - run: npm run build
