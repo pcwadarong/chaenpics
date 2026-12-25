@@ -8,11 +8,12 @@ type TestEnv = Omit<Env, "BUCKET"> & { BUCKET: R2Bucket };
 
 export type Json = Record<string, any>;
 
-/** `wrangler dev`와 같은 로컬 서버를 쓴다. 서명된 주소까지 실제로 요청해 볼 수 있다. */
-const harness = createTestHarness({ workers: [{ configPath: "./wrangler.jsonc" }] });
-
-/** 테스트마다 빈 DB와 R2에서 시작해 마이그레이션과 시드를 넣는다. `seed`를 끄면 실제 DB의 첫 실행과 같다. */
-export function useServer({ seed = true } = {}) {
+/**
+ * 테스트마다 빈 DB와 R2에서 시작해 마이그레이션과 시드를 넣는다. `seed`를 끄면 실제 DB의 첫 실행과 같다.
+ * `wrangler dev`와 같은 로컬 서버를 쓴다. 서명된 주소까지 실제로 요청해 볼 수 있다. `secrets`는 시험에서만 쓰는 가짜 값이다.
+ */
+export function useServer({ seed = true, secrets }: { seed?: boolean; secrets?: Record<string, string> } = {}) {
+  const harness = createTestHarness({ workers: [{ configPath: "./wrangler.jsonc", secrets }] });
   beforeEach(async () => {
     await harness.listen();
     const worker = harness.getWorker<TestEnv>();

@@ -21,7 +21,8 @@ const copies = (dest: string, extra: string[] = []) => [
 function fakeCommand(bin: string, name: string, log: string) {
   const path = join(bin, name);
   const exitVar = `FAKE_${name.toUpperCase()}_EXIT`;
-  writeFileSync(path, `#!/bin/sh\necho "${name} $*" >> "${log}"\nexit "\${${exitVar}:-0}"\n`);
+  // 표준 입력도 남긴다. 백업 토큰은 인자가 아니라 표준 입력으로 가야 한다.
+  writeFileSync(path, `#!/bin/sh\necho "${name} $*" >> "${log}"\ncat >> "${log}.stdin" 2>/dev/null\nexit "\${${exitVar}:-0}"\n`);
   chmodSync(path, 0o755);
 }
 
@@ -52,10 +53,11 @@ function backup(args: string[] = [], env: Record<string, string> = {}) {
     },
   });
   const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-  return { status: result.status, stderr: result.stderr, calls };
+  const stdin = existsSync(`${log}.stdin`) ? readFileSync(`${log}.stdin`, "utf8") : "";
+  return { status: result.status, stderr: result.stderr, calls, stdin };
 }
 
-const RECORD = 'curl --fail-with-body --silent --show-error --max-time 30 -X POST -H content-type: application/json --data {} http://localhost:8787/backups';
+const RECORD = 'curl --fail-with-body --silent --show-error --max-time 30 -X POST -H content-type: application/json -H @- --data {} http://localhost:8787/backups';
 
 describe("백업 스크립트", () => {
   it("복사가 성공하면, 그다음에 서버에 기록해야 한다", () => {
@@ -71,6 +73,20 @@ describe("백업 스크립트", () => {
     expect(status).toBe(1);
     expect(calls).toEqual([copies(dest)[0]]);
     expect(stderr).toContain("서버에 기록하지 않았어요");
+  });
+
+  it("백업 토큰이 있으면 인자가 아니라 표준 입력의 헤더로 넘겨야 한다", () => {
+    const token = "fake-backup-token-for-test";
+    const { status, calls, stdin } = backup([], { CHAENPICS_BACKUP_TOKEN: token });
+
+    expect(status).toBe(0);
+    expect(calls.at(-1)).toBe(RECORD);
+    expect(calls.join("\n")).not.toContain(token);
+    expect(stdin).toBe(`Authorization: Bearer ${token}\n`);
+  });
+
+  it("백업 토큰이 없으면(로컬 서버) 헤더를 넘기지 않아야 한다", () => {
+    expect(backup().stdin).toBe("");
   });
 
   it("기록이 실패하면, 실패로 끝나 다시 실행하라고 알려야 한다", () => {

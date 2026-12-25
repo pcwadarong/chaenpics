@@ -1,12 +1,15 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { AppleKeys } from "./auth/apple.ts";
+import { requireSession } from "./auth/session.ts";
 import { undoChange } from "./changes.ts";
 import type { AppEnv, Env } from "./env.ts";
 import { ApiError } from "./errors.ts";
 import { notify } from "./jobs/notify.ts";
 import { purgeTrash } from "./jobs/purgeTrash.ts";
 import { runSteps } from "./jobs/runSteps.ts";
+import { auth } from "./routes/auth.ts";
 import { backups } from "./routes/backups.ts";
 import { cleanup } from "./routes/cleanup.ts";
 import { folders } from "./routes/folders.ts";
@@ -18,8 +21,6 @@ import { temporaryTags } from "./routes/temporaryTags.ts";
 import { uploads } from "./routes/uploads.ts";
 import { parseBody } from "./validate.ts";
 
-const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
-
 /** 본문의 값을 D1에 문자열 하나로 넘긴다. 서버가 더하는 값까지 D1의 문자열 제한(2,000,000바이트)에 들어가야 한다. */
 const MAX_BODY_BYTES = 1_900_000;
 
@@ -27,14 +28,12 @@ const undoBody = z.strictObject({ confirmed_count: z.int().optional() });
 
 const app = new Hono<AppEnv>();
 
-// 로그인이 아직 없어(#18) 로컬 주소만 받는다. 실수를 막는 장치일 뿐 인증을 대신하지 못한다.
-app.use(async (c, next) => {
-  if (!LOCAL_HOSTS.includes(new URL(c.req.url).hostname)) throw new ApiError(403, "local_only");
-  await next();
-});
+// 로그인(POST /auth/apple) 밖의 모든 요청은 세션이 있어야 한다. 로컬 설정의 localhost만 예외다.
+app.use(requireSession);
 
 app.use(bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "body_too_large" }, 413) }));
 
+app.route("/auth", auth(new AppleKeys()));
 app.route("/folders", folders);
 app.route("/photos", photos);
 app.route("/uploads", uploads);

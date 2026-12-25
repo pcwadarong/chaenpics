@@ -36,7 +36,7 @@ async function countRowsRead(path: string) {
   let cursor: string | null = null;
   do {
     const query: string = cursor === null ? "" : `?${new URLSearchParams({ cursor })}`;
-    const response = await app.fetch(new Request(`http://localhost${path}${query}`), { DB: counting });
+    const response = await app.fetch(new Request(`http://localhost${path}${query}`), { DB: counting, LOCAL_DEV: "1" });
     ({ next_cursor: cursor } = (await response.json()) as Json as { next_cursor: string | null });
   } while (cursor !== null);
   return rowsRead;

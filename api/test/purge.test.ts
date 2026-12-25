@@ -1178,7 +1178,7 @@ describe("POST /photos/purge", () => {
     expect(await count("purge_log")).toBe(2);
   });
 
-  it("localhost가 아닌 주소로 왔을 때, 아무것도 지우지 않고 거절해야 한다", async () => {
+  it("세션 없이 localhost가 아닌 주소로 왔을 때, 아무것도 지우지 않고 거절해야 한다", async () => {
     await trash(["photo-01"], JUST_NOW);
     const request = new Request("https://chaenpics.example/photos/purge", {
       method: "POST",
@@ -1186,7 +1186,7 @@ describe("POST /photos/purge", () => {
       body: JSON.stringify({ photos: await seenNow(["photo-01"]), confirmed_count: 1 }),
     });
 
-    expect((await worker.fetch(request, await server.env())).status).toBe(403);
+    expect((await worker.fetch(request, await server.env())).status).toBe(401);
     expect((await row("photo-01"))!.purge_requested_at).toBeNull();
   });
 });

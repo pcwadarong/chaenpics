@@ -13,6 +13,7 @@
 #   CHAENPICS_BACKUP_SOURCE  rclone이 읽을 곳. "<remote 이름>:<버킷 이름>" 꼴이다
 #   CHAENPICS_BACKUP_DEST    복사해 둘 디스크의 폴더. 미리 만들어 둔다
 #   CHAENPICS_API_URL        백업한 때를 남길 서버 주소. --dry-run이면 쓰지 않는다
+#   CHAENPICS_BACKUP_TOKEN   배포한 서버의 BACKUP_TOKEN(docs/APPLE.md 7번). 로컬 서버에는 없어도 된다
 set -euo pipefail
 
 usage() {
@@ -85,8 +86,12 @@ if [[ "$copied" != true ]]; then
 fi
 
 # 끝난 시각은 서버가 받은 때로 정한다. 그래서 복사가 끝나자마자 부른다.
-if ! curl --fail-with-body --silent --show-error --max-time 30 \
-  -X POST -H "content-type: application/json" --data "{}" \
+# 토큰은 인자가 아니라 표준 입력의 헤더(-H @-)로 넘긴다. 인자는 ps로 다른 프로세스가 볼 수 있다. printf는 셸 안에서 돈다.
+backup_auth_header() {
+  [[ -z "${CHAENPICS_BACKUP_TOKEN:-}" ]] || printf 'Authorization: Bearer %s\n' "$CHAENPICS_BACKUP_TOKEN"
+}
+if ! backup_auth_header | curl --fail-with-body --silent --show-error --max-time 30 \
+  -X POST -H "content-type: application/json" -H @- --data "{}" \
   "${CHAENPICS_API_URL%/}/backups"; then
   echo >&2
   echo "복사는 끝났지만 서버에 기록하지 못했어요. 서버를 켜고 다시 실행해 주세요. 이미 받은 파일은 건너뛰어요." >&2

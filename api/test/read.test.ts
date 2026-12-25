@@ -127,11 +127,12 @@ describe("사진에 딸린 정보", () => {
   });
 });
 
+// 로컬 설정이라도 localhost가 아닌 주소는 세션이 있어야 한다(src/auth/session.ts).
 describe("로컬 전용", () => {
   it.each(["https://api.example.com", "http://localhost.example.com"])(
-    "로컬이 아닌 주소 %s로 열렸을 때, 모든 요청은 거절되어야 한다",
+    "로컬이 아닌 주소 %s로 세션 없이 열렸을 때, 모든 요청은 거절되어야 한다",
     async (origin) => {
-      expect(await server.request("GET", `${origin}/folders`)).toEqual({ status: 403, body: { error: "local_only" } });
+      expect(await server.request("GET", `${origin}/folders`)).toEqual({ status: 401, body: { error: "unauthorized" } });
     },
   );
 
@@ -139,7 +140,7 @@ describe("로컬 전용", () => {
     ...["/photos", "/photos/trash", "/photos/photo-01/original", "/photos/photo-01/thumb_sm", "/tags", "/photo-tags"],
     ...["/memos", "/links", "/similar-groups", "/similar-members"],
   ])("로컬이 아닌 주소로 %s를 읽었을 때도, 거절되어야 한다", async (path) => {
-    expect(await server.request("GET", `https://api.example.com${path}`)).toEqual({ status: 403, body: { error: "local_only" } });
+    expect(await server.request("GET", `https://api.example.com${path}`)).toEqual({ status: 401, body: { error: "unauthorized" } });
   });
 
   it.each([
@@ -152,6 +153,6 @@ describe("로컬 전용", () => {
     ["PATCH", "/links/link-1"],
     ["POST", "/links/link-1/remove"],
   ])("로컬이 아닌 주소로 %s %s를 보냈을 때도, 거절되어야 한다", async (method, path) => {
-    expect(await server.request(method, `https://api.example.com${path}`, {})).toEqual({ status: 403, body: { error: "local_only" } });
+    expect(await server.request(method, `https://api.example.com${path}`, {})).toEqual({ status: 401, body: { error: "unauthorized" } });
   });
 });

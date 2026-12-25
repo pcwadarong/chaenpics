@@ -1,10 +1,10 @@
 # 로컬 서버
 
-Cloudflare Worker + D1 + R2. 지금은 로컬에서만 돈다. 로그인이 없어서 `localhost`가 아닌 주소로 온 요청은 모두 거절한다.
+Cloudflare Worker + D1 + R2. 로그인 세션이 없는 요청은 모두 401로 거절한다(아래 "로그인"). 로컬 설정(`wrangler.jsonc`의 `LOCAL_DEV`)으로 띄운 서버만 `localhost`로 온 요청을 로그인 없이 받는다.
 
 staging을 Cloudflare에 만드는 순서와 설정은 [docs/STAGING.md](../docs/STAGING.md)에 있다. 원격 없이 staging 설정만 검사하려면 `npm run staging:check`를 돌린다.
 
-이 주소 검사를 배포 환경의 인증으로 쓰면 안 된다. `wrangler dev`에서는 `MF-Original-URL` 헤더로 Worker가 보는 주소를 바꿀 수 있어서, 포트에 닿는 사람은 검사를 통과한다. 배포하기 전에 로그인(#18)이 있어야 한다.
+이 주소 검사는 인증이 아니다. `wrangler dev`에서는 `MF-Original-URL` 헤더로 Worker가 보는 주소를 바꿀 수 있어서, 포트에 닿는 사람은 검사를 통과한다. 그래서 `LOCAL_DEV`는 로컬 설정에만 두고 staging과 prod의 설정에는 넣지 않는다(`test/stagingConfig.test.ts`가 확인한다).
 
 ```bash
 npm ci
@@ -40,12 +40,38 @@ node seed/run.ts --persist-to <폴더>
 
 시드와 같은 위치에 같은 이름의 폴더를 만들어 두었거나, 목데이터 사진을 휴지통에서 완전히 지웠으면 시드는 무엇이 문제인지 알리고 아무것도 넣지 않는다.
 
+## 로그인
+
+규칙과 그렇게 정한 이유는 [docs/APPLE.md](../docs/APPLE.md) "조각 1의 규칙"에 있다. 코드는 `src/auth/`(검증과 세션)와 `src/routes/auth.ts`(로그인 라우트)다.
+
+| 누가 | 보내는 것 | 통과하는 곳 |
+| --- | --- | --- |
+| 앱 | `Authorization: Bearer <세션 토큰>` | 모든 라우트 |
+| 웹 | 쿠키 `__Host-session`. 쓰기 요청(GET, HEAD, OPTIONS 밖)은 `Origin`이 `WEB_ORIGIN`과 같아야 한다 | 모든 라우트 |
+| 맥의 백업 스크립트 | `Authorization: Bearer <BACKUP_TOKEN>` | `POST /backups` 하나 |
+| 로컬 설정의 `localhost` | 아무것도. 앱의 Local 빌드가 붙이는 `Bearer local`도 보지 않는다 | 모든 라우트 |
+
+`POST /auth/apple`은 `{identity_token, nonce}`를 받는다. `nonce`는 앱이나 웹이 로그인마다 새로 만든 16~256자의 값이고, Apple에는 그 SHA-256(16진수 소문자)을 넘긴다. 서버는 받은 값을 해시해 토큰의 `nonce`와 비교한다. 토큰의 `aud`가 번들 id(`APPLE_BUNDLE_ID`)면 앱 세션을 본문 `{client: "app", session_token}`으로, Services ID(`APPLE_SERVICES_ID`)면 웹 세션을 `Set-Cookie`로 주고 본문은 `{client: "web"}`이다.
+
+| 응답 | 언제 |
+| --- | --- |
+| 401 `login_rejected` | identity token이 검사 하나라도 어긋났을 때. 어느 검사인지는 싣지 않는다 |
+| 401 `unauthorized` | 세션이 없거나, 서명이 틀렸거나, 만료됐거나, 앱 토큰을 쿠키로(웹 토큰을 헤더로) 보냈을 때 |
+| 403 `origin_mismatch` | 웹 세션의 쓰기 요청, 웹 로그인에서 `Origin`이 다르거나 없을 때 |
+| 502 `apple_keys_unavailable` | Apple의 키 목록을 받지 못했을 때 |
+| 500 `session_not_configured` | `SESSION_SECRET`이 비었거나 32자보다 짧을 때. 이때는 세션도 받지 않는다 |
+
+세션은 `{c: "app"|"web", exp}`와 그 HMAC-SHA256이고 DB에 남기지 않는다. 앱은 1년, 웹은 30일이고, 남은 기간이 절반 아래면 응답에 같은 쪽의 새 토큰을 붙인다. 앱은 응답 헤더 `X-Session-Token`으로, 웹은 `Set-Cookie`로 받는다. 라우트가 4xx로 거절한 응답에도 붙는다.
+
+> **`OWNER_APPLE_SUB`가 비어 있으면 모든 로그인이 401이다.** 서명, `iss`, `aud`, `exp`, `nonce`를 모두 넘은 토큰의 `sub`만 Worker 로그에 한 줄 남긴다(docs/APPLE.md 8번). 값을 넣은 뒤에는 남기지 않는다.
+
 ## 라우트
 
 응답의 키와 형식은 `library.json`과 같다. 사진 목록과 변경 응답에는 `exif_json`이 없다. 시각은 초까지만 있는 UTC(`2026-10-02T14:30:00Z`)로 주고받는다.
 
 | 요청 | 하는 일 |
 | --- | --- |
+| `POST /auth/apple` | `{identity_token, nonce}`. Sign in with Apple의 토큰을 세션으로 바꾼다. 세션 없이 받는 유일한 라우트다(위 "로그인") |
 | `GET /folders` | 폴더 전체. 나눠 준다 |
 | `GET /folders/inbox` | `{id}`. 새로 가져온 사진이 들어오는 폴더 |
 | `POST /folders` | `{name, parent_id}`. 맨 위 폴더는 `parent_id`가 `null`이다 |
@@ -895,6 +921,8 @@ async scheduled(_: ScheduledController, env: Env) {
 export CHAENPICS_BACKUP_SOURCE="<rclone remote 이름>:<버킷 이름>"
 export CHAENPICS_BACKUP_DEST="/Volumes/<디스크>/chaenpics"   # 처음에 직접 만든다
 export CHAENPICS_API_URL="http://localhost:8787"
+# 배포한 서버에 남길 때만. 비밀번호 관리자에서 셸 변수로 바로 넣고 셸 기록에 남기지 않는다(docs/APPLE.md 7번)
+# read -rs CHAENPICS_BACKUP_TOKEN && export CHAENPICS_BACKUP_TOKEN
 scripts/backup.sh --dry-run   # 받아 올 파일만 보여준다. 복사도 기록도 하지 않는다
 scripts/backup.sh
 ```
@@ -919,14 +947,13 @@ scripts/backup.sh
 - **R2는 읽기만 한다.** `rclone copy`는 디스크에 없거나 달라진 파일만 받고 어느 쪽 파일도 없애지 않는다. `sync`는 R2에서 없어진 파일을 디스크에서도 없애서, 코드 실수로 R2에서 사라진 사진이 백업에서도 사라진다. 그래서 쓰지 않는다(`test/backupScript.test.ts`가 확인한다).
 - **rclone의 R2 키는 읽기 전용으로 만든다**(Cloudflare의 Object Read only). 이 스크립트는 쓰기 권한이 필요 없다.
 - **끝난 시각은 서버가 받은 때다.** 스크립트는 시각을 보내지 않는다. 맥의 시계가 앞서 있으면 미래 시각이 남아 백업 알림이 오래 오지 않아서다.
-- **지금은 로컬 서버에만 남길 수 있다.** 다른 라우트처럼 `localhost`가 아닌 주소는 거절한다. 배포한 서버에 남기는 건 로그인(#18)이 붙은 뒤다. 그 전까지 배포한 서버의 백업 알림은 기록이 없어 일주일마다 간다.
+- **배포한 서버에는 `BACKUP_TOKEN`으로 남긴다.** `CHAENPICS_BACKUP_TOKEN`이 있으면 `Authorization: Bearer`로 보낸다. 인자가 아니라 표준 입력의 헤더(`curl -H @-`)로 넘겨서 `ps`에 보이지 않는다. 이 토큰은 `POST /backups` 하나만 통과한다.
 - 버킷 이름, 폴더, 서버 주소는 레포에 적지 않는다. rclone 설정(`rclone config`)과 셸의 환경 변수에 둔다.
 
 ### 배포하기 전에 할 것 (#18)
 
 - 파일 내려받기를 실제 R2에서 확인한다. `response-content-type`을 따르는지, 받는 중에 만료돼도 끝까지 오는지, `Authorization`이 함께 오면 거절하는지를 본다.
-- 로그인을 먼저 붙인다. `localhost` 검사는 인증이 아니라서 그대로 열면 누구나 비우기를 부를 수 있다. `wrangler dev`에서는 `MF-Original-URL` 헤더로 이 검사를 통과할 수도 있다.
-- 정기 실행에는 `localhost` 검사가 없다. `triggers.crons`를 켜면 그 환경의 사진을 바로 지우므로 이 목록의 나머지를 끝낸 뒤 켠다.
+- 정기 실행에는 로그인 확인이 없다. `triggers.crons`를 켜면 그 환경의 사진을 바로 지우므로 이 목록의 나머지를 끝낸 뒤 켠다.
 - 지우기 권한을 purge 전용으로 나눈다. 지금은 앱의 라우트와 정기 실행이 한 Worker라 바인딩도 하나다. 별도 Worker로 나누면 `POST /photos/purge`는 요청만 남기고 지우기는 그쪽이 맡으면 된다.
 - 비우는 Worker가 DB와 같은 환경의 버킷에 연결됐는지 사람이 확인한다. 원본이 없는 사진의 정보는 남기도록 막았지만, 다른 버킷에 같은 키의 파일이 있으면(staging에 복사한 사진 등) 그 파일과 사진 정보를 지운다. 지우던 중에 멈춘 사진은 그 뒤 버킷이 바뀌면 원본이 지워진 것으로 본다.
 - 버킷에 환경 이름을 적은 작은 파일을 두고, 실행을 시작할 때 DB에 적은 값과 비교해 다르면 멈추게 한다. 위의 두 경우를 코드로 막을 수 있다. "지금 비우기"를 열거나 정기 실행을 켜기 전에 넣는다. 둘 다 같은 코드를 거친다.
@@ -935,7 +962,6 @@ scripts/backup.sh
 - 지우기 요청이 결과를 알 수 없는 오류로 끝났을 때 복구를 막을지 소유자가 정한다. 지금은 원본이 보이면 복구할 수 있게 푼다. staging에서 Worker 바인딩이 잠긴 파일에 어떤 오류를 주는지 먼저 확인하고, "지금 비우기"를 열거나 정기 실행을 켜기 전에 정한다. 둘 다 같은 코드를 거친다.
 - `eraseDayMemos`를 정기 실행에 붙인다. 붙이지 않으면 지운 하루 메모의 글이 계속 남는다.
 - 알림을 실제로 보내려면 애플 푸시 키, 앱의 기기 토큰 등록, `PushSender` 구현이 필요하다(#20). 붙이기 전까지 `scheduled`는 알림을 판정만 한다.
-- `scripts/backup.sh`가 배포한 서버에 백업을 남기려면 로그인이 필요하다. 스크립트가 쓸 인증 방법(토큰을 환경 변수로 받는 등)을 로그인과 함께 정한다. 그 전까지 배포한 서버는 백업 기록이 없어 백업 알림을 일주일마다 보낸다.
 - 원본이 정말 없는 사진(`original_missing`)을 휴지통에서 없애는 방법을 정한다. 지금은 비워도 계속 남는다.
 - 정기 실행 간격을 정해 `triggers.crons`를 켠다. 한 번에 25장이라 밀린 사진을 비우는 데 걸리는 시간이 간격에 따라 크게 다르다. 잠긴 사진도 한 번의 장 수에 들어가므로 실제로는 더 걸릴 수 있다.
 

@@ -3,7 +3,7 @@
 이슈 #18의 Cloudflare 부분을 실제로 만드는 순서다. 소유자가 자기 맥에서 `npx wrangler login`을 한 뒤 위에서부터 차례로 실행한다.
 레포의 설정(`api/wrangler.jsonc`의 `env.staging`)은 이 순서대로 만든 것에 맞춰 두었고, 실제 값은 레포에 넣지 않는다.
 
-Sign in with Apple은 유료 Apple 계정이 생긴 뒤에 따로 붙인다. Apple Developer 사이트에서 만들 값은 [APPLE.md](APPLE.md)에 있다. 그 전에는 배포한 서버가 `localhost`가 아닌 요청을 모두 403 `local_only`로 거절해서, 앱으로 올리고 지우는 확인은 아직 할 수 없다. 이 문서에서는 만들기, 잠금 확인, 배포까지만 한다.
+Sign in with Apple은 유료 Apple 계정이 생긴 뒤에 따로 붙인다. Apple Developer 사이트에서 만들 값은 [APPLE.md](APPLE.md)에 있다. 배포한 서버는 로그인 세션이 없는 요청을 모두 401 `unauthorized`로 거절해서, 로그인(APPLE.md "남은 구현" 1, 2)이 붙기 전에는 앱으로 올리고 지우는 확인을 할 수 없다. 이 문서에서는 만들기, 잠금 확인, 배포까지만 한다.
 
 ## 먼저 알아 둘 것
 
@@ -162,13 +162,15 @@ npx wrangler deploy --config wrangler.staging.local.jsonc --env staging --secret
 rm -P "$secrets"
 ```
 
-배포할 때 "vars exist at the top level, but not on env.staging.vars" 경고가 나온다. 이 세 값은 vars가 아니라 secret으로 넣어서 나는 경고라 그대로 둔다.
+배포할 때 "vars exist at the top level, but not on env.staging.vars" 경고가 나온다. R2의 세 값은 vars가 아니라 secret으로 넣고, `LOCAL_DEV`는 로컬에만 두어서 나는 경고라 그대로 둔다. `LOCAL_DEV`를 staging에 넣으면 안 된다.
+
+로그인(#18)이 붙은 뒤에는 `SESSION_SECRET`과 `BACKUP_TOKEN`도 `secrets.required`에 있다. [APPLE.md](APPLE.md) 7번으로 먼저 넣어 두지 않으면 배포가 "required secrets have not been set"으로 멈춘다. 위 `--secrets-file`에는 넣지 않는다(두 값은 만들자마자 `wrangler secret put`으로만 넘긴다).
 
 계정에 `workers.dev` 서브도메인이 없으면 처음 배포할 때 하나 정하라고 묻는다. 배포가 끝나면 출력에 나온 주소로 확인한다.
 
 ```bash
 curl -s https://chaenpics-api-staging.<내 workers.dev 서브도메인>/folders
-# {"error":"local_only"} 와 403이 와야 한다. 사진 목록이 오면 멈추고 서버를 내린다
+# {"error":"unauthorized"} 와 401이 와야 한다. 사진 목록이 오면 멈추고 서버를 내린다
 ```
 
 무르려면 `npx wrangler delete --config wrangler.staging.local.jsonc --env staging`이다. Worker만 내리고 D1과 R2는 그대로 둔다.

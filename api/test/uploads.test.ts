@@ -199,7 +199,7 @@ describe("POST /photos", () => {
       body: JSON.stringify({ ...newPhoto, ...overrides }),
     });
     const real = { list: (options: R2ListOptions) => BUCKET.list(options), head: (key: string) => BUCKET.head(key) };
-    const response = await app.fetch(request, { DB, BUCKET: { ...real, ...bucket(BUCKET) } });
+    const response = await app.fetch(request, { DB, LOCAL_DEV: "1", BUCKET: { ...real, ...bucket(BUCKET) } });
     return { status: response.status, body: (await response.json()) as Json };
   }
 
