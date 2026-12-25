@@ -16,6 +16,9 @@ actor UploadQueue {
         /// 잠긴 폰, iCloud, 끊긴 연결처럼 다음에 깨거나 앱이 켜지면 풀릴 수 있어 실패로 남기지 않고 그 단계에 둔다.
         /// 다른 사진은 끝까지 올린 뒤에 던진다.
         case deferredToForeground
+        /// 서버가 세션을 받지 않았거나 로그아웃된 채다(401). 이 사진과 남은 사진을 그 단계에 두고 멈춘다.
+        /// 다시 로그인하면 이어서 올린다. 실패로 남기면 유일한 사본인 사진이 서버가 거절한 것처럼 보인다.
+        case signedOut
     }
 
     /// 저장 파일의 모양이 바뀌면 올린다. 다른 값이면 깨진 파일과 같게 멈춘다.
@@ -378,6 +381,8 @@ actor UploadQueue {
         } catch APIError.server(status: 409, code: "bundle_mismatch") {
             try? FileManager.default.removeItem(at: folder)
             try update(item.id, to: .notUploadable(.bundleMismatch))
+        } catch APIError.server(status: 401, _) {
+            throw QueueError.signedOut
         } catch {
             let failure = Self.failure(error)
             // 뒤에서 깨어난 짧은 시간에 연결이 끊기면 사본과 꺼낸 단계를 그대로 두고 다음에 깰 때 다시 보낸다.

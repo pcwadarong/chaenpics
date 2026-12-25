@@ -56,6 +56,9 @@ actor FakeUploadServer: UploadServer {
     func dropVideoWhileRecording() { dropVideoOnNextRecord = true }
 
     func failUploadRequests(_ count: Int) { unreachableUploads = count }
+    /// 다음 `POST /uploads`를 이 횟수만큼 401로 거절한다. 세션이 끝난 서버다.
+    func endSession(_ count: Int) { signedOutUploads = count }
+    private var signedOutUploads = 0
     func failRecords(_ count: Int) { unreachableRecords = count }
     /// `count`번 기록한 다음 기록 한 번을 연결 끊김으로 실패시킨다.
     func failRecordsAfter(_ count: Int) { recordsBeforeFailure = count }
@@ -77,6 +80,10 @@ actor FakeUploadServer: UploadServer {
 
     func requestUploads(sha256: String, fileName: String, liveVideoSha256: String?) throws -> UploadsAnswer {
         uploadRequests.append(sha256)
+        if signedOutUploads > 0 {
+            signedOutUploads -= 1
+            throw APIError.server(status: 401, code: "unauthorized")
+        }
         if unreachableUploads > 0 {
             unreachableUploads -= 1
             throw APIError.unreachable(.networkConnectionLost)
@@ -643,6 +650,33 @@ struct UploadQueueTests {
         states = await stateById(queue)
         #expect(states["a1"] == .failed(.libraryUnreadable, prepared: nil))
         #expect(recorded(states["a2"]) != nil)
+    }
+
+    @Test("로그아웃돼 401을 받으면 실패로 남기지 않고 멈췄다가, 다시 로그인한 뒤 이어 올린다")
+    func signedOutStopsWithoutFailing() async throws {
+        let items = [photo("a1", jpeg(1)), photo("a2", jpeg(2))]
+        let library = MockPhotoLibrary(items), server = FakeUploadServer()
+        await server.endSession(1)
+        let queue = try await queue(library, server)
+        try await queue.add(items.map(\.asset))
+
+        // 앞에 있어도 미룬다. 실패로 남기면 유일한 사본이 서버가 거절한 것처럼 보인다.
+        await #expect(throws: UploadQueue.QueueError.signedOut) {
+            try await queue.run(known: KnownOriginals(), isInBackground: { false })
+        }
+        let states = await stateById(queue)
+        guard case .prepared = states["a1"] else {
+            Issue.record("a1은 꺼낸 단계로 남아야 한다: \(String(describing: states["a1"]))")
+            return
+        }
+        #expect(states["a2"] == .waiting)
+        #expect(await queue.summary.failed == 0)
+        #expect(await server.photos.isEmpty)
+
+        try await queue.run(known: KnownOriginals(), isInBackground: { false })
+        let after = await stateById(queue)
+        #expect(recorded(after["a1"]) != nil)
+        #expect(recorded(after["a2"]) != nil)
     }
 
     @Test("백그라운드에서 서버에 닿지 못하면 꺼낸 단계로 미루고 뒤 사진은 계속 올리며, 다음 run이 저절로 이어야 한다",

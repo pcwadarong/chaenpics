@@ -12,12 +12,15 @@ struct SettingsScreen: View {
     @State private var enabled: [AppNotification.Kind: Bool] = [:]
     @State private var home: HomeLocation?
     @State private var homeForm: HomeLocationForm?
+    @State private var confirmsSignOut = false
     @AppStorage(SimilarSettings.levelKey) private var similarLevel = SimilarSettings.levelDefault
     #if DEBUG
     @State private var showsThresholdLab = false
     #endif
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    /// 로그인해야 쓰는 빌드에서만 있다(`LoginGate`).
+    @Environment(\.signOut) private var signOut
 
     static let phoneKinds = AppNotification.Kind.allCases.filter { !$0.isServerPush }
     static let serverKinds = AppNotification.Kind.allCases.filter(\.isServerPush)
@@ -40,6 +43,11 @@ struct SettingsScreen: View {
                         .padding(.top, 32)
                     SegmentPicker(options: SimilarSettings.Level.allCases, selection: $similarLevel, title: \.title)
                     caption("직접 묶거나 푼 건 두고, 다음에 앱을 열 때 다시 묶어요")
+                    if signOut != nil {
+                        sectionTitle("계정")
+                            .padding(.top, 32)
+                        wideButton("로그아웃") { confirmsSignOut = true }
+                    }
                     #if DEBUG
                     sectionTitle("개발용")
                         .padding(.top, 32)
@@ -66,6 +74,12 @@ struct SettingsScreen: View {
             ThresholdLabScreen()
         }
         #endif
+        // 지우는 것이 아니라 red를 쓰지 않는다. 다시 로그인하면 그대로 돌아온다.
+        .confirmationDialog("로그아웃할까요?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
+            Button("이 폰에서 로그아웃") { signOut?() }
+        } message: {
+            Text("올린 사진은 그대로예요. 다시 로그인하면 이어서 써요")
+        }
         .sheet(item: $homeForm) { form in
             HomeLocationSheet(form: form) { picked in
                 homes.save(picked)

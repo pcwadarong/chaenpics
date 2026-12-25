@@ -41,14 +41,14 @@ struct UploadCenterTests {
     }
 
     /// a1은 사진 앱에서 꺼내지 못하고 a2는 올라가는 큐.
-    private func center(_ lifecycle: FakeLifecycle) async throws -> UploadCenter {
+    private func center(_ lifecycle: FakeLifecycle, isSignedIn: @escaping @MainActor () -> Bool = { true }) async throws -> UploadCenter {
         let items = [photo("a1", 1), photo("a2", 2)]
         let library = MockPhotoLibrary(items)
         await library.makeUnreadable(.original, of: "a1")
         let queue = UploadQueue(directory: directory, library: library, server: FakeUploadServer())
         try await queue.open()
         try await queue.add(items.map(\.asset))
-        return UploadCenter(queue: queue, uploads: uploads, lifecycle: lifecycle)
+        return UploadCenter(queue: queue, uploads: uploads, lifecycle: lifecycle, isSignedIn: isSignedIn)
     }
 
     private func states(_ center: UploadCenter) async -> [String: UploadItem.State] {
@@ -57,6 +57,21 @@ struct UploadCenterTests {
 
     private func isRecorded(_ state: UploadItem.State?) -> Bool {
         if case .recorded = state { true } else { false }
+    }
+
+    @Test("로그아웃돼 있으면 resume이 돌지 않아 사진이 그대로 기다리고, 로그인한 뒤 resume하면 올라간다")
+    func signedOutDoesNotRun() async throws {
+        var signedIn = false
+        let center = try await center(FakeLifecycle(.active), isSignedIn: { signedIn })
+
+        center.resume()
+        await center.waitUntilIdle()
+        #expect(await states(center).values.allSatisfy { $0 == .waiting })
+
+        signedIn = true
+        center.resume()
+        await center.waitUntilIdle()
+        #expect(isRecorded(await states(center)["a2"]))
     }
 
     @Test("앱이 막 뜰 때(inactive)는 앞에 있는 것이라, 꺼내지 못한 사진은 실패로 남고 뒤 사진은 올라가야 한다")

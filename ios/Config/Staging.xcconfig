@@ -1,0 +1,6 @@
+// Chaenpics 타깃의 Staging 설정이 읽는다(ios/project.yml의 configFiles).
+// staging Worker 주소의 자리 표시자. 실제 주소는 커밋하지 않는 Staging.local.xcconfig에 적는다(docs/APPLE.md 3번).
+// xcconfig는 // 뒤를 주석으로 읽어서 주소의 //를 /$()/로 끊어 적는다. Info.plist에는 https://로 들어간다.
+CHAENPICS_API_BASE_URL = https:/$()/chaenpics-api-staging.SUBDOMAIN.workers.dev
+
+#include? "Staging.local.xcconfig"

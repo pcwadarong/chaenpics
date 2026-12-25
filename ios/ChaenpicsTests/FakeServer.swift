@@ -5,6 +5,8 @@ import Foundation
 final class FakeServer: URLProtocol, @unchecked Sendable {
     enum Reply {
         case json(Int, String)
+        /// JSON에 응답 헤더를 더한다. 세션을 새로 주는 `X-Session-Token` 같은 것.
+        case jsonWithHeaders(Int, String, headers: [String: String])
         case file(Int, contentType: String, Data)
         /// 서버가 서명된 R2 주소로 넘기는 302.
         case redirect(to: URL)
@@ -50,6 +52,8 @@ final class FakeServer: URLProtocol, @unchecked Sendable {
         switch reply {
         case .json(let status, let text):
             respond(status, ["Content-Type": "application/json"], Data(text.utf8))
+        case .jsonWithHeaders(let status, let text, let headers):
+            respond(status, headers.merging(["Content-Type": "application/json"]) { $1 }, Data(text.utf8))
         case .file(let status, let contentType, let data):
             respond(status, ["Content-Type": contentType], data)
         case .redirect(let url):

@@ -2,8 +2,8 @@
 # Chaenpics 앱 타깃의 마지막 빌드 단계. project.yml의 postBuildScripts가 부른다. 읽기만 한다.
 #
 # LOCAL 조건이 있는 빌드(Local 설정): 가짜 로그인과 로컬 네트워크 예외가 실제로 들어갔는지 본다.
-# 그 밖의 빌드(Debug, Release, 앞으로 생길 staging·prod): 가짜 로그인 코드와 평문 HTTP 예외가 없는지 보고, 있으면 빌드를 멈춘다.
-# DEBUG 조건이 없는 빌드(Release, 앞으로 생길 staging·prod): 기준값 실험실(사진 앱의 사진을 읽는 개발용 화면)이 없는지 본다.
+# 그 밖의 빌드(Debug, Staging, Release, 앞으로 생길 prod): 가짜 로그인 코드와 평문 HTTP 예외가 없는지 보고, 있으면 빌드를 멈춘다.
+# DEBUG 조건이 없는 빌드(Staging, Release, 앞으로 생길 prod): 기준값 실험실(사진 앱의 사진을 읽는 개발용 화면)이 없는지 본다.
 set -eu
 
 PLIST="$SCRIPT_INPUT_FILE_0"

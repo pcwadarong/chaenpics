@@ -90,7 +90,25 @@ Xcode → Settings → Accounts에 이 Apple 계정을 넣는다. 앱의 서명�
 
 > **Xcode로 바로 설치한 앱은 1년 뒤 열리지 않는다.** 유료 계정의 개발용 프로필은 1년마다 만료된다. 만료되면 폰을 맥에 연결해 Xcode로 한 번 더 설치한다. 앱의 데이터와 Keychain의 로그인은 그대로 남는다.
 
-`DEVELOPMENT_TEAM`과 entitlements(`com.apple.developer.applesignin`, `aps-environment: development`)는 구현 PR이 `project.yml`에 넣는다. 사이트에서 기능을 켜기만 하고 entitlements가 없으면 앱은 에러 없이 로그인 버튼이나 푸시 등록에서 실패한다.
+entitlements(`com.apple.developer.applesignin`, `aps-environment: development`)는 `ios/project.yml`에 있다. 사이트에서 기능을 켜기만 하고 entitlements가 없으면 앱은 에러 없이 로그인 버튼이나 푸시 등록에서 실패한다.
+
+폰에 설치하기 전에 `ios/project.yml`의 두 값을 채운다.
+
+| 값 | 자리 | 비어 있으면 |
+| --- | --- | --- |
+| Team ID | 맨 위 `settings.base`의 `DEVELOPMENT_TEAM`. 앱과 위젯이 같이 쓴다 | 시뮬레이터와 테스트는 돌고, 폰에는 설치할 수 없다 |
+| staging 주소 | 커밋하지 않는 `ios/Config/Staging.local.xcconfig`. 레포의 `Staging.xcconfig`는 `SUBDOMAIN` 자리 표시자만 둔다 | 앱은 뜨지만 로그인에서 "서버에 닿지 못했어요"가 나온다 |
+
+staging 주소는 이렇게 채운다. `.gitignore`가 이 파일을 빼서 `git status`에 보이지 않아야 한다. 보이면 멈추고 `.gitignore`를 본다.
+
+```bash
+cd ios
+# xcconfig는 // 뒤를 주석으로 읽어서 /$()/로 끊어 적는다. 앱에는 https://로 들어간다
+printf 'CHAENPICS_API_BASE_URL = https:/$()/chaenpics-api-staging.%s.workers.dev\n' '<내 workers.dev 서브도메인>' > Config/Staging.local.xcconfig
+git status --short Config/   # 아무것도 나오지 않아야 한다
+```
+
+채운 뒤 `xcodegen generate`를 하고 Xcode에서 `ChaenpicsStaging` 스킴으로 폰에 설치한다.
 
 ## 4. 웹 로그인용 Services ID (웹을 staging에 올린 뒤)
 
@@ -215,7 +233,7 @@ npx wrangler logout
 | Team ID를 적었다 | 1번 | 된다 |
 | 앱 App ID에 Sign in with Apple, Push Notifications, App Groups가 켜져 있다 | 2번, Identifiers | 된다 |
 | 위젯 App ID와 App Group이 있고 둘이 이어져 있다 | 2번 | 된다 |
-| 폰에 Xcode로 설치된다 | 3번. entitlements는 구현 PR 뒤 | 구현 PR 뒤 |
+| 폰에 Xcode로 설치된다 | 3번. `ChaenpicsStaging` 스킴 | Team ID를 넣은 뒤 |
 | APNs 키(.p8)와 Key ID가 비밀번호 관리자에 있다 | 6번 | 된다 |
 | Worker에 `APNS_PRIVATE_KEY`, `SESSION_SECRET`, `BACKUP_TOKEN`이 들어갔다 | 7번, `secret list` | staging 설정이 있으면 된다 |
 | 내 계정으로만 로그인된다 | 8번 뒤 앱에서 로그인. 다른 Apple 계정은 거절된다 | 서버 로그인 배포 뒤 |
