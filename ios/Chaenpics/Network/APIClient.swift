@@ -1,8 +1,14 @@
 import Foundation
 
-/// 요청 하나에 로그인 정보를 붙인다. 로컬은 `LocalLogin`, 그 밖의 환경은 #18에서 만든다.
+/// 요청 하나에 로그인 정보를 붙인다. 로컬은 `LocalLogin`, 그 밖의 서버는 `SessionLogin`이다.
 protocol Login: Sendable {
     func authorize(_ request: inout URLRequest) async throws
+    /// 서버의 답을 본다. `request`는 `authorize`를 지난 요청이다. 세션을 바꾸거나 끊는 데 쓴다.
+    func received(_ response: HTTPURLResponse, for request: URLRequest)
+}
+
+extension Login {
+    func received(_ response: HTTPURLResponse, for request: URLRequest) {}
 }
 
 /// 서버에 닿지 못했거나, 서버의 답을 `PhotoRepositoryError`로 옮기지 못했다.
@@ -76,8 +82,9 @@ struct APIClient: Sendable {
             if error.code == .cancelled { throw CancellationError() }
             throw APIError.unreachable(error.code)
         }
-        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw APIError.invalidResponse(status: 0) }
-        return (status, data)
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse(status: 0) }
+        login.received(http, for: request)
+        return (http.statusCode, data)
     }
 
     /// 2xx면 `Response`로 읽고, 아니면 서버의 오류를 `ServerError`로 옮겨 던진다.
@@ -106,6 +113,7 @@ struct APIClient: Sendable {
             }
             defer { try? FileManager.default.removeItem(at: file) }
             guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse(status: 0) }
+            login.received(http, for: request)
             let fromR2 = http.value(forHTTPHeaderField: "Content-Type")?.contains("xml") == true
             switch http.statusCode {
             case 200:

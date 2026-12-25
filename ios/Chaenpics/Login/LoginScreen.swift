@@ -1,0 +1,114 @@
+import AuthenticationServices
+import SwiftUI
+
+/// 로그인해야 쓰는 서버에 붙은 빌드에서 앱 화면을 감싼다. 로그아웃돼 있으면 로그인 화면만 보인다.
+/// 로그인하면 `content`를 새로 만들어서, 로그아웃 전 화면의 상태를 이어 받지 않는다.
+struct LoginGate<Content: View>: View {
+    let model: LoginModel
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        Group {
+            if model.isSignedIn {
+                content().environment(\.signOut, model.signOut)
+            } else {
+                LoginScreen(model: model)
+            }
+        }
+        .task { await model.watch() }
+    }
+}
+
+extension EnvironmentValues {
+    /// 로그인해야 쓰는 빌드에서만 있다. 설정 탭이 로그아웃 줄을 보일지 정한다.
+    @Entry var signOut: (@MainActor () -> Void)?
+}
+
+/// 시안 Login.dc.html. 가운데 앱 이름, 아래에 안내 한 칸과 Apple 버튼.
+struct LoginScreen: View {
+    let model: LoginModel
+
+    /// 안내 칸의 높이(시안 64pt)와 버튼과의 간격(12pt). 안내가 없어도 자리를 비워 둬서 버튼이 움직이지 않는다.
+    static let noticeHeight: CGFloat = 64
+    static let noticeGap: CGFloat = 12
+    static let buttonHeight: CGFloat = 50
+    static let margin: CGFloat = 24
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Chaenpics")
+                .font(.custom(Theme.FontName.title, size: 40, relativeTo: .largeTitle))
+                .foregroundStyle(Theme.Colors.ink)
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // 큰 글자에서 안내가 길어지면 위로 자란다. 버튼은 그대로다.
+            ZStack(alignment: .bottom) {
+                Color.clear
+                if let notice = model.notice { LoginNoticeBox(notice: notice).id(notice) }
+            }
+            .frame(minHeight: Self.noticeHeight)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, Self.noticeGap)
+            appleButton
+        }
+        .padding(.horizontal, Self.margin)
+        .padding(.bottom, Self.margin)
+        .background(Theme.Colors.paper)
+    }
+
+    private var appleButton: some View {
+        SignInWithAppleButton(.signIn) { request in
+            // 이름과 메일은 받지 않는다. 그래야 identity token에도 메일이 없다(docs/APPLE.md 8번).
+            request.requestedScopes = []
+            request.nonce = model.startSignIn()
+        } onCompletion: { result in
+            Task { await model.finish(AppleSignInOutcome(result)) }
+        }
+        .signInWithAppleButtonStyle(.black)
+        .frame(height: Self.buttonHeight)
+        // 시스템 버튼은 모서리 반경을 바꿀 수 없다. 둥근 모서리 밖의 빈 곳을 같은 검정으로 채워 각진 모서리로 보이게 한다.
+        .background(Color.black)
+        .disabled(model.isSigningIn)
+        .overlay {
+            if model.isSigningIn { ProgressView().tint(.white) }
+        }
+    }
+}
+
+/// 버튼 위의 안내 한 칸. 흰 박스에 굵은 결과와 pencil 이유.
+struct LoginNoticeBox: View {
+    let notice: LoginModel.Notice
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(notice.title)
+                .font(Theme.Fonts.label.weight(.bold))
+                .foregroundStyle(Theme.Colors.ink)
+            Text(notice.detail)
+                .font(.caption)
+                .foregroundStyle(Theme.Colors.pencil)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, minHeight: LoginScreen.noticeHeight - 24, alignment: .topLeading)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+        .card()
+        .accessibilityElement(children: .combine)
+        .onAppear { AccessibilityNotification.Announcement("\(notice.title). \(notice.detail)").post() }
+    }
+}
+
+extension AppleSignInOutcome {
+    init(_ result: Result<ASAuthorization, any Error>) {
+        switch result {
+        case .success(let authorization):
+            let token = (authorization.credential as? ASAuthorizationAppleIDCredential)?.identityToken
+                .flatMap { String(data: $0, encoding: .utf8) }
+            self = token.map(Self.identityToken) ?? .failed
+        case .failure(let error as ASAuthorizationError) where error.code == .canceled:
+            self = .canceled
+        case .failure:
+            self = .failed
+        }
+    }
+}

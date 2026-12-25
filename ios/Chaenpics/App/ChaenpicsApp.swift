@@ -4,6 +4,8 @@ import SwiftUI
 struct ChaenpicsApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     private let repository: any PhotoRepository
+    /// 로그인해야 쓰는 서버에 붙은 빌드에서만 있다. Local 빌드와 목데이터에는 없다.
+    private let login: LoginModel?
     private let widgetRefresher: WidgetRefresher?
     /// 폰에서 사진을 계산하는 일꾼. 돌릴 계산이 없거나 단위 테스트가 앱을 띄웠으면 없다.
     private let analysis: AnalysisRunner?
@@ -14,7 +16,7 @@ struct ChaenpicsApp: App {
         let backend: AppBackend
         do {
             backend = try AppBackend(info: Self.info)
-            repository = try Self.makeRepository(for: backend)
+            (repository, login) = try Self.makeRepository(for: backend)
         } catch {
             // 앱에 함께 들어 있는 파일과 빌드 설정이라, 못 읽으면 실행 환경이 아니라 빌드가 잘못된 것이다.
             fatalError("저장소를 만들지 못했다: \(error)")
@@ -31,19 +33,23 @@ struct ChaenpicsApp: App {
         return environment["XCTestConfigurationFilePath"] == nil && !environment.keys.contains { $0.hasPrefix("MOCK_") }
     }
 
-    private static func makeRepository(for backend: AppBackend) throws -> any PhotoRepository {
+    private static func makeRepository(for backend: AppBackend) throws -> (any PhotoRepository, LoginModel?) {
         switch backend {
         case .mock:
-            return MockPhotoRepository(library: try .load(), trouble: trouble)
+            return (MockPhotoRepository(library: try .load(), trouble: trouble), nil)
         case .http(let baseURL):
             #if LOCAL
-            // 업로드가 앱이 꺼진 사이에 끝났으면 iOS가 앱을 다시 띄운다. 그때 결과를 받을 세션과 큐를 여기서 만든다.
-            UploadCenter.start(client: APIClient(baseURL: baseURL, login: LocalLogin()))
-            return HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: LocalLogin()))
+            let login: any Login = LocalLogin()
+            let model: LoginModel? = nil
             #else
-            // 진짜 로그인(#18)이 생기기 전에는 서버를 Local 설정 빌드에서만 쓴다.
-            fatalError("로그인이 없는 빌드라 서버 저장소를 쓸 수 없다")
+            // 업로드, 목록, 로그인 화면이 같은 세션을 본다. 401을 받은 쪽이 지우면 로그인 화면으로 돌아간다.
+            let session = SessionLogin(store: KeychainTokenStore(server: baseURL))
+            let login: any Login = session
+            let model: LoginModel? = LoginModel(session: session, server: HTTPLoginServer(baseURL: baseURL))
             #endif
+            // 업로드가 앱이 꺼진 사이에 끝났으면 iOS가 앱을 다시 띄운다. 그때 결과를 받을 세션과 큐를 여기서 만든다.
+            UploadCenter.start(client: APIClient(baseURL: baseURL, login: login))
+            return (HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: login)), model)
         }
     }
 
@@ -77,8 +83,14 @@ struct ChaenpicsApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(repository: repository)
-                .tint(Theme.Colors.accent)
+            Group {
+                if let login {
+                    LoginGate(model: login) { RootView(repository: repository) }
+                } else {
+                    RootView(repository: repository)
+                }
+            }
+            .tint(Theme.Colors.accent)
         }
         // 열 때는 오늘 목록을, 닫을 때는 앱에서 바꾼 것(휴지통, 즐겨찾기)을 위젯에 넘긴다.
         .onChange(of: scenePhase, initial: true) { _, phase in

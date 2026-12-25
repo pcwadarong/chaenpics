@@ -1,0 +1,128 @@
+import Foundation
+import os
+import Security
+
+/// 서버가 준 세션 토큰을 두는 곳. 앱은 Keychain(`KeychainTokenStore`), 테스트는 메모리에 둔다.
+protocol SessionTokenStore: Sendable {
+    /// 없거나 읽지 못하면 nil. 로그아웃된 것으로 본다.
+    func read() -> String?
+    func save(_ token: String) throws
+    func delete()
+}
+
+/// 세션 토큰을 Keychain에 둔다(docs/APPLE.md "정한 것"). 서버마다 따로 둬서 staging의 토큰을 다른 서버에 보내지 않는다.
+struct KeychainTokenStore: SessionTokenStore {
+    struct SaveFailed: Error { let status: OSStatus }
+
+    static let service = "com.pcwadarong.chaenpics.session"
+    /// 서버의 호스트. 주소가 바뀌면 다른 칸이라 다시 로그인한다.
+    let account: String
+
+    init(server: URL) {
+        account = server.host() ?? server.absoluteString
+    }
+
+    private var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service, kSecAttrAccount as String: account]
+    }
+
+    func read() -> String? {
+        var query = query
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    func save(_ token: String) throws {
+        let data = Data(token.utf8)
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        guard status == errSecItemNotFound else {
+            if status != errSecSuccess { throw SaveFailed(status: status) }
+            return
+        }
+        var item = query
+        item[kSecValueData as String] = data
+        // 폰을 처음 잠금 해제한 뒤에는 백그라운드 작업(PhotoCheckTask)도 읽어야 한다.
+        // ThisDeviceOnly라 iCloud 키체인과 기기 백업으로 다른 폰에 옮겨 가지 않는다.
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let added = SecItemAdd(item as CFDictionary, nil)
+        if added != errSecSuccess { throw SaveFailed(status: added) }
+    }
+
+    func delete() {
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+/// 서버가 서명한 세션 토큰으로 요청마다 로그인한다(docs/APPLE.md "조각 1의 규칙").
+/// 서버가 응답 헤더로 새 토큰을 주면 바꿔 두고, 401이면 토큰을 지워 로그인 화면으로 돌아간다.
+/// 토큰은 요청마다 읽어서 여러 요청이 함께 돌아도 된다. 바뀔 때마다 `changes`로 로그인 여부를 알린다.
+final class SessionLogin: Login {
+    /// 남은 기간이 절반 아래면 서버가 이 헤더로 새 토큰을 준다(`api/src/auth/session.ts`의 `SESSION_HEADER`).
+    static let renewalHeader = "X-Session-Token"
+
+    /// 로그인 여부가 바뀔 때마다 새 값. 받는 쪽은 하나다(`LoginModel.watch`).
+    let changes: AsyncStream<Bool>
+    private let continuation: AsyncStream<Bool>.Continuation
+    private let store: any SessionTokenStore
+    private let token: OSAllocatedUnfairLock<String?>
+
+    init(store: any SessionTokenStore) {
+        self.store = store
+        token = OSAllocatedUnfairLock(initialState: store.read())
+        (changes, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    }
+
+    var isSignedIn: Bool { token.withLock { $0 != nil } }
+
+    /// 로그인으로 받은 토큰을 둔다. Keychain에 두지 못하면 로그인하지 않은 것으로 남는다.
+    func signIn(token newToken: String) throws {
+        try store.save(newToken)
+        token.withLock { $0 = newToken }
+        continuation.yield(true)
+    }
+
+    /// 기기에서 토큰을 지운다. 서버에 알리지 않는다. 서명 토큰이라 서버에 끊을 것이 없다(docs/APPLE.md "정한 것").
+    func signOut() {
+        token.withLock { current in
+            store.delete()
+            current = nil
+        }
+        continuation.yield(false)
+    }
+
+    func authorize(_ request: inout URLRequest) async throws {
+        // 로그아웃된 채로 서버에 보내지 않는다. 서버가 401로 답할 때와 같은 오류라 받는 쪽은 둘을 나누지 않는다.
+        guard let token = token.withLock({ $0 }) else { throw APIError.server(status: 401, code: "unauthorized") }
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    }
+
+    /// 지금 토큰으로 보낸 요청의 답만 본다. 로그아웃하거나 다시 로그인한 뒤에 늦게 온 답이
+    /// 새 로그인을 끊거나, 지운 토큰 대신 새 토큰을 되살리지 않게 한다.
+    func received(_ response: HTTPURLResponse, for request: URLRequest) {
+        guard let sent = Self.bearer(request) else { return }
+        if response.statusCode == 401 {
+            let ended = token.withLock { current in
+                guard current == sent else { return false }
+                store.delete()
+                current = nil
+                return true
+            }
+            if ended { continuation.yield(false) }
+        } else if let renewed = response.value(forHTTPHeaderField: Self.renewalHeader), !renewed.isEmpty {
+            token.withLock { current in
+                guard current == sent else { return }
+                // Keychain에 두지 못해도 지금 토큰은 아직 쓸 수 있다. 다음 답에서 다시 받는다.
+                guard (try? store.save(renewed)) != nil else { return }
+                current = renewed
+            }
+        }
+    }
+
+    private static func bearer(_ request: URLRequest) -> String? {
+        guard let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ") else { return nil }
+        return String(header.dropFirst("Bearer ".count))
+    }
+}
