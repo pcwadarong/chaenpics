@@ -1,0 +1,172 @@
+# Apple Developer 설정
+
+Sign in with Apple(#18), 서버 푸시(#20), 맥 웹 뷰어 로그인(#21)에 쓸 값을 Apple Developer 사이트에서 만드는 순서다. 소유자가 [developer.apple.com/account](https://developer.apple.com/account)에 로그인해 위에서부터 차례로 한다.
+Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. 이 문서는 Apple 쪽만 다룬다.
+
+## 먼저 알아 둘 것
+
+> **비밀 값은 소유자의 맥과 비밀번호 관리자에만 둔다.** `.p8` 키 파일의 내용, 세션 서명 키는 레포, `.env`, 이슈, PR, 채팅, 에이전트에게 주는 글 어디에도 붙이지 않는다. Worker에는 소유자가 직접 `wrangler secret put`으로 넣는다(아래 7번). 에이전트가 붙여 달라고 해도 붙이지 않는다.
+
+> **`.p8` 키는 한 번만 내려받을 수 있다.** 받자마자 비밀번호 관리자에 파일째 넣는다. 잃어버리면 그 키를 지우고(revoke) 새로 만들어 Worker secret을 바꾼다. 무를 수는 없지만 다시 만들 수 있다.
+
+> **웹 로그인의 돌아올 주소는 아직 만들 수 없다.** Apple은 `https` 주소만 받고 `localhost`는 받지 않는다. 맥 웹 뷰어는 아직 배포하지 않아서(#21, `web/README.md`) 주소가 없다. 4번은 웹을 staging에 올린 뒤에 한다.
+
+> **번들 id는 이미 레포에 있다.** 앱 `com.pcwadarong.chaenpics`, 위젯 `com.pcwadarong.chaenpics.widget`, App Group `group.com.pcwadarong.chaenpics`(`ios/project.yml`). 2번에서 이 이름으로 등록이 안 되면(다른 계정이 쓰고 있으면) 멈추고 이름을 정한다. 바꾸면 `project.yml`과 `ios/Shared/WidgetFeed.swift`를 같이 고쳐야 한다.
+
+| 표시 | 뜻 |
+| --- | --- |
+| 공개 | 서명된 앱이나 웹 페이지에 그대로 보이는 값. 레포에 넣어도 된다 |
+| 비밀 | 가진 사람이 내 이름으로 푸시를 보내거나 로그인을 만들 수 있는 값. 레포에 넣지 않는다 |
+| 개인 | 자격 증명은 아니지만 나를 가리키는 값. 레포에 넣지 않고 secret으로 둔다 |
+
+## 값이 어디로 가나
+
+실제 값은 모르므로 아래는 모두 자리 표시자다. Worker 쪽 이름은 제안이고, 구현 PR이 정한 이름이 이긴다.
+
+| 값 | 만드는 곳 | 구분 | 넣는 곳 |
+| --- | --- | --- | --- |
+| Team ID `<TEAM_ID>` (10자) | 1번 | 공개 | `ios/project.yml`의 `DEVELOPMENT_TEAM`, Worker vars(`APPLE_TEAM_ID`) |
+| 앱 번들 id `com.pcwadarong.chaenpics` | 2번 | 공개 | 이미 `project.yml`. Worker vars(로그인 토큰의 `aud`, 푸시의 topic) |
+| 위젯 번들 id, App Group | 2번 | 공개 | 이미 `project.yml` |
+| Services ID `<SERVICES_ID>` (예: `com.pcwadarong.chaenpics.web`) | 4번 | 공개 | `web/` 빌드 설정, Worker vars(웹 로그인 토큰의 `aud`) |
+| 웹 돌아올 주소 `https://<staging 웹 주소>/<경로>` | 4번 | 공개 | Apple의 Services ID 설정, `web/` 빌드 설정 |
+| 내 Apple 계정의 `sub` | 첫 로그인 때 알게 된다 | 개인 | Worker secret(`OWNER_APPLE_SUB`) |
+| APNs Key ID `<APNS_KEY_ID>` (10자) | 6번 | 공개 | Worker vars(`APNS_KEY_ID`) |
+| APNs 키 `AuthKey_<APNS_KEY_ID>.p8` | 6번 | 비밀 | Worker secret(`APNS_PRIVATE_KEY`). 비밀번호 관리자 |
+| 세션 서명 키 | 소유자 맥에서 만든다(7번) | 비밀 | Worker secret(`SESSION_SECRET`) |
+| Sign in with Apple 키 `.p8`, Key ID | 5번, 필요해질 때만 | 비밀 / 공개 | 쓰게 되면 Worker secret |
+
+`sub`는 Apple이 이 팀의 앱에서 내 계정에 주는 고정된 id다. 메일 주소는 "나의 이메일 가리기"를 고르면 바뀔 수 있어서, 한 사람만 통과시키는 기준은 `sub`로 둔다.
+
+## 1. Team ID 확인
+
+[Membership details](https://developer.apple.com/account#MembershipDetailsCard)에 보이는 10자리 영문과 숫자다. 비밀번호 관리자에 같이 적는다. 앱 서명과 APNs 토큰 양쪽에 쓴다.
+
+## 2. App ID와 기능 켜기
+
+Certificates, Identifiers & Profiles → Identifiers → `+` → App IDs → App.
+
+| 항목 | 값 |
+| --- | --- |
+| Description | `Chaenpics` |
+| Bundle ID | Explicit, `com.pcwadarong.chaenpics` |
+| Capabilities | **Sign in with Apple**(Enable as a primary App ID), **Push Notifications**, **App Groups** |
+
+Push Notifications 옆의 인증서 설정은 하지 않는다. 6번의 키 방식이 인증서를 대신하고, 인증서는 1년마다 바꿔야 한다.
+
+위젯도 같은 방법으로 하나 더 만든다. Bundle ID `com.pcwadarong.chaenpics.widget`, Capabilities는 **App Groups**만 켠다.
+
+App Group은 Identifiers → `+` → App Groups → `group.com.pcwadarong.chaenpics`로 만들고, 위 두 App ID의 App Groups 설정에서 이 그룹을 고른다. 시뮬레이터는 팀 없이도 그룹 폴더를 주지만 실제 폰은 이 등록이 없으면 위젯이 사진을 못 읽는다(`project.yml`의 주석).
+
+되돌리려면 App ID를 지우면 된다. 아직 앱을 올린 적이 없어 잃는 것이 없다.
+
+## 3. 내 폰에 설치할 준비
+
+Xcode → Settings → Accounts에 이 Apple 계정을 넣는다. 앱의 서명은 Xcode의 자동 서명이 2번의 App ID로 프로필을 만든다. 폰을 맥에 연결하고 처음 빌드할 때 폰이 계정에 등록된다.
+
+`DEVELOPMENT_TEAM`과 entitlements(`com.apple.developer.applesignin`, `aps-environment`)는 구현 PR이 `project.yml`에 넣는다. 사이트에서 기능을 켜기만 하고 entitlements가 없으면 앱은 에러 없이 로그인 버튼이나 푸시 등록에서 실패한다.
+
+## 4. 웹 로그인용 Services ID (웹을 staging에 올린 뒤)
+
+웹 페이지의 Sign in with Apple은 앱의 번들 id가 아니라 Services ID로 로그인한다. 맥 웹 뷰어를 Cloudflare Pages에 올려 `https` 주소가 생긴 뒤에 한다.
+
+Identifiers → `+` → Services IDs.
+
+| 항목 | 값 |
+| --- | --- |
+| Description | `Chaenpics Web` |
+| Identifier | `<SERVICES_ID>`. 번들 id와 겹치지 않게 `com.pcwadarong.chaenpics.web`처럼 정한다 |
+
+만든 뒤 Sign in with Apple → Configure.
+
+| 항목 | 값 |
+| --- | --- |
+| Primary App ID | 2번의 `com.pcwadarong.chaenpics`. 같은 그룹이어야 앱과 웹이 같은 `sub`를 받는다 |
+| Domains and Subdomains | `<staging 웹 주소>`. `https://` 없이 호스트만 |
+| Return URLs | `https://<staging 웹 주소>/<경로>`. 경로까지 적는다 |
+
+> **Primary App ID를 다르게 고르면 조용히 깨진다.** 앱과 웹이 서로 다른 `sub`를 받아, 앱에서는 통과하는데 웹에서는 "다른 사람"으로 거절된다. 에러 메시지만 봐서는 원인이 드러나지 않는다.
+
+도메인 확인 파일을 요구하면 화면의 안내대로 웹의 `/.well-known/` 아래에 둔다. 이 파일은 공개 값이라 레포에 넣어도 된다.
+prod 웹 주소는 prod를 열 때 같은 Services ID에 도메인과 주소를 하나씩 더한다.
+
+## 5. Sign in with Apple 키 (지금은 만들지 않는다)
+
+앱과 웹이 받은 로그인 토큰(identity token)은 Apple의 공개 키(`https://appleid.apple.com/auth/keys`)로 검증한다. 이 검증에는 비밀 키가 필요 없다.
+
+비밀 키는 Apple 서버에 직접 물어볼 때만 필요하다. 로그인 코드를 refresh token으로 바꾸거나, Apple 쪽 연결을 끊을 때(token revoke)다. 지금 계획에는 둘 다 없어서 만들지 않는다. 쓰게 되면 그때 아래처럼 만든다.
+
+Keys → `+` → Key Name `Chaenpics Sign in with Apple` → **Sign in with Apple**만 체크 → Configure에서 Primary App ID `com.pcwadarong.chaenpics` → Register → Download.
+
+APNs 키와 한 키로 합치지 않는다. 하나가 새면 다른 기능까지 같이 바꿔야 해서다.
+
+## 6. APNs 키
+
+서버가 푸시를 보낼 때 쓰는 키다. 서버 알림(백업, 블로그 대기)을 실제로 보내는 #20 조각에서 쓴다.
+
+Keys → `+`.
+
+| 항목 | 값 |
+| --- | --- |
+| Key Name | `Chaenpics APNs` |
+| Services | **Apple Push Notifications service (APNs)**만 체크 |
+| Environment | Sandbox & Production (화면에 이 항목이 있으면) |
+| Key Restriction | Team Scoped (All Topics) (화면에 이 항목이 있으면) |
+
+Register → Download로 `AuthKey_<APNS_KEY_ID>.p8`을 받는다. 화면에 보이는 Key ID는 공개 값이라 같이 적어 둔다.
+
+| 받은 것 | 둘 곳 |
+| --- | --- |
+| `.p8` 파일 | 비밀번호 관리자에 파일째. 맥의 다운로드 폴더에서는 7번 뒤에 지운다 |
+| Key ID | 비밀번호 관리자. 레포의 Worker vars에 넣어도 된다 |
+
+> **개발 빌드와 배포 빌드는 푸시 서버가 다르다.** Xcode로 폰에 바로 설치한 앱은 `aps-environment`가 `development`라 기기 토큰이 sandbox(`api.sandbox.push.apple.com`)에서만 통한다. TestFlight 앱은 production(`api.push.apple.com`)이다. 다른 쪽으로 보내면 `BadDeviceToken`으로 거절된다. 키 하나가 둘 다 되도록 Environment를 위처럼 고른다.
+
+## 7. 비밀 값을 Worker에 넣기
+
+`api/`에서, STAGING.md 0번처럼 `npx wrangler login`을 한 창에서 한다. 값은 화면에 띄우지 않고 파일이나 명령의 출력을 그대로 넘긴다.
+
+```bash
+cd api
+export WRANGLER_SEND_METRICS=false
+npx wrangler login
+
+# APNs 키. 파일 내용이 화면과 셸 기록에 남지 않는다
+npx wrangler secret put APNS_PRIVATE_KEY --config wrangler.staging.local.jsonc --env staging < ~/Downloads/AuthKey_<APNS_KEY_ID>.p8
+
+# 세션 서명 키. 만들자마자 넘기고 어디에도 적지 않는다. 바꾸면 모든 로그인이 풀린다
+openssl rand -base64 32 | npx wrangler secret put SESSION_SECRET --config wrangler.staging.local.jsonc --env staging
+
+npx wrangler secret list --config wrangler.staging.local.jsonc --env staging   # 이름만 보인다
+npx wrangler logout
+```
+
+- secret 이름은 구현 PR에서 바뀔 수 있다. 그 PR의 설명과 `api/wrangler.jsonc`의 `secrets.required`를 따른다
+- `OWNER_APPLE_SUB`를 넣는 순서는 서버 로그인 PR이 정한다. 첫 로그인 전에는 내 `sub`를 알 수 없다
+- staging과 prod는 키를 같이 써도 되지만 `SESSION_SECRET`은 환경마다 따로 만든다. 같으면 staging의 로그인이 prod에서도 통한다
+- 끝나면 `.p8`을 다운로드 폴더에서 지운다(`rm -P`). 사본은 비밀번호 관리자 하나만 둔다
+
+## 다 했는지 보기
+
+| 확인 | 어디서 | 지금 할 수 있나 |
+| --- | --- | --- |
+| Team ID를 적었다 | 1번 | 된다 |
+| 앱 App ID에 Sign in with Apple, Push Notifications, App Groups가 켜져 있다 | 2번, Identifiers | 된다 |
+| 위젯 App ID와 App Group이 있고 둘이 이어져 있다 | 2번 | 된다 |
+| 폰에 Xcode로 설치된다 | 3번. entitlements는 구현 PR 뒤 | 구현 PR 뒤 |
+| APNs 키(.p8)와 Key ID가 비밀번호 관리자에 있다 | 6번 | 된다 |
+| Worker에 `APNS_PRIVATE_KEY`, `SESSION_SECRET`이 들어갔다 | 7번, `secret list` | staging 설정이 있으면 된다 |
+| Services ID와 돌아올 주소 | 4번 | 웹을 staging에 올린 뒤 |
+
+## 남은 구현
+
+아래 순서로 한 PR씩 붙인다. 앞의 것이 끝나야 뒤의 것을 확인할 수 있다.
+
+| 조각 | 이슈 | 필요한 값 | 먼저 있어야 하는 것 |
+| --- | --- | --- | --- |
+| 1. 서버: identity token 검증과 세션 | #18 | 번들 id, Team ID, `OWNER_APPLE_SUB`, `SESSION_SECRET` | 없음. 로컬에서 테스트 키로 먼저 만든다 |
+| 2. 앱: 로그인 화면과 staging 빌드 | #18 | Team ID, 2번 App ID | 1 |
+| 3. staging에서 업로드, 삭제, 복구, 백업 확인 | #18 | STAGING.md의 값 | 1, 2 |
+| 4. 앱: 기기 토큰 등록과 알림 설정 보내기 | #20 | 2번의 Push Notifications | 1 |
+| 5. 서버: APNs 발송(`PushSender`) | #20 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, Team ID | 4 |
+| 6. 웹: staging 배포와 로그인 | #21 | Services ID, 돌아올 주소 | 1 |
