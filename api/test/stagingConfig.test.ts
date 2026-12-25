@@ -25,6 +25,9 @@ function readFilledStaging() {
   }
 }
 
+/** 로그인에 쓰는 공개 값. Services ID와 웹 주소는 웹을 올린 뒤 채운다. */
+const AUTH_VARS = { APPLE_BUNDLE_ID: "com.pcwadarong.chaenpics", APPLE_SERVICES_ID: "", WEB_ORIGIN: "" };
+
 describe("커밋한 wrangler 설정", () => {
   it("기본 환경은 그대로 로컬에만 닿아야 한다", () => {
     const local = read(CONFIG);
@@ -32,13 +35,14 @@ describe("커밋한 wrangler 설정", () => {
     expect(local.d1_databases).toEqual([expect.objectContaining({ binding: "DB", database_id: "local" })]);
     expect(local.r2_buckets).toEqual([expect.objectContaining({ binding: "BUCKET", bucket_name: "chaenpics-local" })]);
     expect(local.triggers.crons ?? []).toEqual([]);
+    expect(local.vars).toMatchObject({ LOCAL_DEV: "1", ...AUTH_VARS });
   });
 
   it("staging은 실제 id와 버킷 이름 대신 자리 표시자만 가져야 한다", () => {
     const staging = experimental_readRawConfig({ config: CONFIG }).rawConfig.env?.staging;
     expect(staging?.d1_databases?.[0]?.database_id).toBe(PLACEHOLDERS.d1Id);
     expect(staging?.r2_buckets?.[0]?.bucket_name).toBe(PLACEHOLDERS.bucket);
-    expect(staging?.vars).toEqual({ R2_BUCKET: PLACEHOLDERS.bucket });
+    expect(staging?.vars).toEqual({ R2_BUCKET: PLACEHOLDERS.bucket, ...AUTH_VARS });
   });
 
   it("값을 채운 staging은 로컬과 같은 바인딩 이름을 쓰고, 키는 secret으로만 받고, 예약 실행은 꺼져 있어야 한다", () => {
@@ -46,9 +50,10 @@ describe("커밋한 wrangler 설정", () => {
     expect(staging.name).toBe("chaenpics-api-staging");
     expect(staging.d1_databases).toEqual([expect.objectContaining({ binding: "DB", database_id: values.d1Id })]);
     expect(staging.r2_buckets).toEqual([expect.objectContaining({ binding: "BUCKET", bucket_name: values.bucket })]);
-    expect(staging.vars).toEqual({ R2_BUCKET: values.bucket });
-    // 서명 키와 계정 id가 든 R2 주소는 secret으로만 넣는다.
-    expect(staging.secrets?.required).toEqual(["R2_S3_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"]);
+    // localhost를 로그인 없이 받는 LOCAL_DEV는 로컬에만 있어야 한다.
+    expect(staging.vars).toEqual({ R2_BUCKET: values.bucket, ...AUTH_VARS });
+    // 서명 키와 계정 id가 든 R2 주소, 세션 서명 키, 백업 토큰은 secret으로만 넣는다.
+    expect(staging.secrets?.required).toEqual(["R2_S3_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "SESSION_SECRET", "BACKUP_TOKEN"]);
     expect(staging.triggers.crons ?? []).toEqual([]);
   });
 
