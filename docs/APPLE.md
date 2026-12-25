@@ -8,20 +8,23 @@ Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. �
 | 무엇 | 정한 것 | 정한 사람 |
 | --- | --- | --- |
 | 누가 들어오나 | Apple 계정의 `sub` 하나만. 메일 주소로 거르지 않는다 | 소유자 |
-| 내 `sub`를 처음 아는 법 | 거절된 로그인의 `sub`를 `wrangler tail` 로그에만 남긴다. 소유자가 보고 `OWNER_APPLE_SUB` secret으로 넣는다. 응답과 DB에는 남기지 않는다 | 소유자 |
+| 내 `sub`를 처음 아는 법 | `OWNER_APPLE_SUB`가 비어 있을 때만, 거절된 로그인의 `sub` 한 줄을 Worker 로그에 남긴다. 소유자가 `wrangler tail`로 보고 secret으로 넣는다(8번). 응답과 DB에는 남기지 않는다 | 소유자 |
 | 앱 설치 | Xcode로 소유자 폰에 바로 설치. `aps-environment`는 `development`, 푸시는 sandbox APNs | 소유자 |
 | 기기 등록 | `devices` 테이블을 더한다(추가만). 기기 토큰과 함께 어느 APNs(sandbox, production)인지 보낸다 | 소유자 |
 | 로그인 화면 | 시안 [Login.dc.html](mockups/Login.dc.html)(앱), [WebLogin.dc.html](mockups/WebLogin.dc.html)(웹) | 소유자 확인 대기 |
 | 세션 | 서버가 HMAC으로 서명한 토큰을 준다. DB를 바꾸지 않는다. 모든 기기를 한꺼번에 끊으려면 `SESSION_SECRET`을 바꾼다 | 데스크 |
+| 세션 토큰을 두는 곳 | 앱은 Keychain. 웹은 `HttpOnly`, `Secure`, `SameSite=Strict` 쿠키이고, JS가 읽는 저장소(localStorage 등)에는 두지 않는다 | 데스크 |
 | 세션 기간 | 쓸 때마다 만료를 늘린다(sliding). 앱은 마지막으로 쓴 뒤 1년, 웹은 30일. 그 안에 한 번이라도 쓰면 계속 유지된다 | 소유자 |
 | 로그아웃과 탈퇴 | 로그아웃은 기기에서 토큰을 지운다. 탈퇴는 만들지 않는다. 그래서 Sign in with Apple 키도 지금 만들지 않는다 | 데스크 |
-| 백업 스크립트 | `BACKUP_TOKEN`을 따로 둔다. 이 토큰은 `/backups`만 통과한다 | 데스크 |
+| 백업 스크립트 | `BACKUP_TOKEN`을 따로 둔다. `POST /backups`만 통과하고, 환경마다 다른 값을 쓴다 | 데스크 |
 | Team ID | `ios/project.yml`에 커밋한다. 서명된 앱 안에 보이는 공개 값이다 | 데스크 |
-| 웹과 API | Pages Functions가 `/api`를 Worker로 넘긴다. 같은 출처라 Worker에 CORS를 더하지 않는다 | 데스크 |
+| 웹과 API | Pages Functions가 `/api`를 Worker로 넘긴다. 같은 출처라 Worker에 CORS를 더하지 않고, 세션 쿠키를 쓸 수 있다 | 데스크 |
+| Apple 버튼 | 시안은 모양만 보인다. 앱은 SwiftUI의 `SignInWithAppleButton`(검정), 웹은 Apple JS의 공식 버튼(검정)을 그대로 쓰고 모서리만 0으로 줄인다 | 데스크 |
 
 > **세션은 하나씩 끊을 수 없다.** 서명 토큰은 서버에 남지 않아서, 폰을 잃어버리면 `SESSION_SECRET`을 바꿔 모든 기기의 로그인을 푼다. 혼자 쓰는 앱이라 기기가 둘(폰, 맥)뿐이어서 이렇게 정했다. 하나씩 끊어야 하면 그때 세션 테이블을 더한다.
 
 > **sliding이라 쓰는 동안은 만료되지 않는다.** 앱을 1년(웹은 30일) 동안 한 번도 열지 않았을 때만 다시 로그인한다. 처음 로그인한 때부터 세는 최대 기간은 두지 않는다. 폰을 잃어버렸을 때는 기간을 기다리지 않고 `SESSION_SECRET`을 바꾼다.
+> 같은 이유로 몰래 빼 간 토큰도 그 사람이 쓰는 동안은 계속 살아 있다. 모르는 로그인이 의심되면 `SESSION_SECRET`을 바꾼다. 내 기기들도 다시 로그인하게 된다.
 
 ## 먼저 알아 둘 것
 
@@ -84,6 +87,8 @@ App Group은 Identifiers → `+` → App Groups → `group.com.pcwadarong.chaenp
 ## 3. 내 폰에 설치할 준비
 
 Xcode → Settings → Accounts에 이 Apple 계정을 넣는다. 앱의 서명은 Xcode의 자동 서명이 2번의 App ID로 프로필을 만든다. 폰을 맥에 연결하고 처음 빌드할 때 폰이 계정에 등록된다.
+
+> **Xcode로 바로 설치한 앱은 1년 뒤 열리지 않는다.** 유료 계정의 개발용 프로필은 1년마다 만료된다. 만료되면 폰을 맥에 연결해 Xcode로 한 번 더 설치한다. 앱의 데이터와 Keychain의 로그인은 그대로 남는다.
 
 `DEVELOPMENT_TEAM`과 entitlements(`com.apple.developer.applesignin`, `aps-environment: development`)는 구현 PR이 `project.yml`에 넣는다. 사이트에서 기능을 켜기만 하고 entitlements가 없으면 앱은 에러 없이 로그인 버튼이나 푸시 등록에서 실패한다.
 
@@ -158,9 +163,11 @@ npx wrangler secret put APNS_PRIVATE_KEY --config wrangler.staging.local.jsonc -
 # 세션 서명 키. 만들자마자 넘기고 어디에도 적지 않는다. 바꾸면 모든 로그인이 풀린다
 openssl rand -base64 32 | npx wrangler secret put SESSION_SECRET --config wrangler.staging.local.jsonc --env staging
 
-# 백업 스크립트 토큰. 같은 값을 맥에서도 써야 해서 비밀번호 관리자에 먼저 넣고, 거기서 복사해 붙인다(화면에 안 보인다)
-read -rs BACKUP_TOKEN && printf '%s' "$BACKUP_TOKEN" | npx wrangler secret put BACKUP_TOKEN --config wrangler.staging.local.jsonc --env staging
-unset BACKUP_TOKEN
+# 백업 스크립트 토큰. 셸 변수에만 잠깐 두고, Worker에 넣은 뒤 클립보드로 비밀번호 관리자에 옮긴다(화면에 안 보인다)
+BACKUP_TOKEN=$(openssl rand -base64 32)
+printf '%s' "$BACKUP_TOKEN" | npx wrangler secret put BACKUP_TOKEN --config wrangler.staging.local.jsonc --env staging
+printf '%s' "$BACKUP_TOKEN" | pbcopy     # 비밀번호 관리자의 "chaenpics staging BACKUP_TOKEN" 항목에 붙인다
+pbcopy < /dev/null; unset BACKUP_TOKEN  # 붙인 뒤 클립보드와 변수를 비운다
 
 npx wrangler secret list --config wrangler.staging.local.jsonc --env staging   # 이름만 보인다
 npx wrangler logout
@@ -168,12 +175,21 @@ npx wrangler logout
 
 - secret 이름은 구현 PR에서 바뀔 수 있다. 그 PR의 설명과 `api/wrangler.jsonc`의 `secrets.required`를 따른다
 - `OWNER_APPLE_SUB`는 8번에서 넣는다. 첫 로그인 전에는 내 `sub`를 알 수 없다
-- staging과 prod는 키를 같이 써도 되지만 `SESSION_SECRET`은 환경마다 따로 만든다. 같으면 staging의 로그인이 prod에서도 통한다
+- staging과 prod는 APNs 키를 같이 써도 되지만 `SESSION_SECRET`과 `BACKUP_TOKEN`은 환경마다 따로 만든다. 같으면 staging의 로그인이나 백업 기록이 prod에서도 통한다
+- `BACKUP_TOKEN`을 바꾸려면 위 세 줄을 다시 돌리고 비밀번호 관리자의 값을 새 값으로 바꾼다. 넣는 순간 예전 값은 거절된다. 맥이나 비밀번호 관리자가 샜다고 의심될 때 바꾼다
 - 끝나면 `.p8`을 다운로드 폴더에서 지운다(`rm -P`). 사본은 비밀번호 관리자 하나만 둔다
 
 ## 8. 내 `sub` 넣기 (서버 로그인을 배포한 뒤)
 
-`OWNER_APPLE_SUB`가 없거나 다른 계정이면 서버는 로그인을 거절하고, 그 토큰의 `sub`를 Worker 로그에만 한 줄 남긴다. 응답에는 넣지 않는다.
+`OWNER_APPLE_SUB`가 없으면 서버는 모든 로그인을 거절하고, 거절한 토큰의 `sub`만 Worker 로그에 한 줄 남긴다.
+
+| 남기는 것 | 남기지 않는 것 |
+| --- | --- |
+| `sub` 한 줄 | identity token 원문, email, 이름, 응답 본문, DB |
+
+- 앱과 웹은 로그인을 요청할 때 scope(이름, 이메일)를 비워 둔다. 그러면 identity token에 email이 아예 들어 있지 않다
+- `OWNER_APPLE_SUB`를 넣은 뒤에는 다른 계정이 거절돼도 `sub`를 남기지 않는다. 모르는 사람의 id가 로그에 쌓이지 않게 하려는 것이다
+- Worker의 로그 저장(`observability`)은 켜 두지 않았다. 그래서 로그는 `wrangler tail`을 띄워 둔 동안에만 보이고 나중에 찾아볼 수 없다. tail을 먼저 켜고 그 상태에서 로그인을 누른다
 
 ```bash
 cd api
@@ -210,11 +226,33 @@ npx wrangler logout
 
 | 조각 | 이슈 | 필요한 값 | 먼저 있어야 하는 것 |
 | --- | --- | --- | --- |
-| 1. 서버: identity token 검증, 서명 토큰 세션, `BACKUP_TOKEN` | #18 | 번들 id, Team ID, `OWNER_APPLE_SUB`, `SESSION_SECRET`, `BACKUP_TOKEN` | 없음. 로컬에서 테스트 키로 먼저 만든다. 갱신: 로그인이 통과한 응답에서 토큰의 남은 기간이 절반 아래(앱 6개월, 웹 15일)면 새 토큰을 응답 헤더로 같이 주고, 앱과 웹은 받으면 바꿔 둔다 |
+| 1. 서버: identity token 검증, 서명 토큰 세션, `BACKUP_TOKEN` | #18 | 번들 id, Services ID, Team ID, `OWNER_APPLE_SUB`, `SESSION_SECRET`, `BACKUP_TOKEN` | 없음. 로컬에서 테스트 키로 먼저 만든다. 자세한 규칙은 아래 "조각 1의 규칙" |
 | 2. 앱: 로그인 화면과 staging 빌드 | #18 | Team ID, 2번 App ID | 1, 로그인 시안 확인 |
 | 3. staging에서 업로드, 삭제, 복구, 백업 확인 | #18 | STAGING.md의 값 | 1, 2 |
 | 4. 서버와 앱: `devices` 테이블, 기기 토큰과 APNs 환경 등록, 알림 설정 보내기 | #20 | 2번의 Push Notifications | 1 |
 | 5. 서버: APNs 발송(`PushSender`). sandbox로 한 번 보내 보는 것부터 | #20 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, Team ID | 4 |
-| 6. 웹: Pages 배포, `/api`를 Worker로 넘기는 Functions, 로그인 | #21 | Services ID, 돌아올 주소 | 1, 로그인 시안 확인 |
+| 6a. 웹: Pages에 staging 배포, `/api`를 Worker로 넘기는 Functions | #21 | 없음 | 1 |
+| 6b. 소유자: Services ID와 돌아올 주소 만들기(4번) | #21 | 6a의 staging 웹 주소 | 6a |
+| 6c. 웹: 로그인과 세션 쿠키 | #21 | Services ID, 돌아올 주소 | 6b, 로그인 시안 확인 |
+
+### 조각 1의 규칙
+
+identity token은 아래를 모두 통과해야 받는다. 하나라도 어긋나면 401이다.
+
+| 무엇 | 맞아야 하는 값 |
+| --- | --- |
+| 서명 | `https://appleid.apple.com/auth/keys`의 공개 키 가운데 토큰 머리의 `kid`와 같은 키. 키 목록은 캐시하고, 모르는 `kid`가 오면 한 번만 다시 받는다 |
+| `iss` | `https://appleid.apple.com` |
+| `aud` | 앱이면 번들 id `com.pcwadarong.chaenpics`, 웹이면 `<SERVICES_ID>`. 둘 밖의 값은 거절한다 |
+| `exp` | 지금보다 뒤 |
+| `nonce` | 앱과 웹이 로그인마다 새로 만들어 Apple 요청과 서버 요청에 같이 보내고, 서버가 토큰의 값과 대조한다. 앱은 SHA-256 값을 Apple에 넘기므로 서버도 해시해서 비교한다 |
+| `sub` | `OWNER_APPLE_SUB`와 같음 |
+
+세션 토큰은 이렇게 다룬다.
+
+- **앱인지 웹인지를 토큰에 넣는다.** identity token의 `aud`로 정하고(번들 id면 앱, Services ID면 웹), 갱신할 때도 그대로 옮긴다. 그래서 웹 토큰은 늘 30일짜리이고 갱신하다 1년짜리가 되지 않는다.
+- **두는 곳과 갱신이 다르다.** 앱은 Keychain에 두고 `Authorization` 헤더로 보내며, 남은 기간이 절반 아래(6개월)면 서버가 응답 헤더로 새 토큰을 준다. 웹은 쿠키라서, 남은 기간이 절반 아래(15일)면 서버가 `Set-Cookie`로 바꿔 준다. JS는 웹 토큰을 볼 수 없다.
+- **웹 쿠키의 CSRF는 두 겹으로 막는다.** `SameSite=Strict`라 다른 사이트에서 시작한 요청에는 쿠키가 붙지 않고, 쓰기 요청(GET 밖)은 `Origin`이 웹의 주소와 같을 때만 받는다.
+- **`BACKUP_TOKEN`은 `POST /backups` 하나만 통과한다.** 다른 경로에 보내면 401이다.
 
 > **APNs는 HTTP/2로만 받는다.** Worker의 `fetch`가 `api.sandbox.push.apple.com`에 HTTP/2로 닿는지 확인하지 못했다. 5번 조각은 staging에서 내 폰으로 한 번 보내 보는 것부터 하고, 안 되면 발송 방식을 다시 정한다.
