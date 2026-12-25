@@ -78,7 +78,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
         CHAENPICS_REPOSITORY: mock
-        CHAENPICS_API_BASE_URL: ""
+        # CHAENPICS_API_BASE_URL은 base에 두지 않는다. 두면 Staging의 xcconfig 값을 덮는다. 없으면 빈 글자로 들어간다.
         # 빌드 스크립트는 project.yml에 적은 입력만 읽고 출력만 쓴다.
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         # 가짜 로그인이 있는지 볼 파일. 디버그 빌드는 코드를 실행 파일이 아니라 .debug.dylib에 둔다.
@@ -96,9 +96,11 @@ targets:
           INFOPLIST_FILE: $(DERIVED_FILE_DIR)/Local-Info.plist
         Staging:
           CHAENPICS_REPOSITORY: http
-          # docs/STAGING.md의 staging Worker 주소. SUBDOMAIN을 내 workers.dev 서브도메인으로 바꾼다.
-          # 그대로 두면 앱은 뜨지만 로그인에서 "서버에 닿지 못했어요"가 나온다.
-          CHAENPICS_API_BASE_URL: https://chaenpics-api-staging.SUBDOMAIN.workers.dev
+          # 주소는 여기 적지 않는다. 타깃 설정이 xcconfig보다 앞서서, 적으면 로컬 파일로 바꿀 수 없다.
+    # staging 주소. 자리 표시자를 커밋하고, 실제 주소는 커밋하지 않는 Config/Staging.local.xcconfig로 덮는다.
+    # 그대로 두면 앱은 뜨지만 로그인에서 "서버에 닿지 못했어요"가 나온다.
+    configFiles:
+      Staging: Config/Staging.xcconfig
     preBuildScripts:
       - name: Make Local Info.plist
         path: scripts/make-local-info-plist.sh

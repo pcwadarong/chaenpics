@@ -30,3 +30,5 @@ node_modules/
 wrangler.*.local.jsonc
 
 .DS_Store
+# staging 주소처럼 소유자가 로컬에서 채우는 빌드 값(docs/APPLE.md 3번)
+ios/Config/*.local.xcconfig

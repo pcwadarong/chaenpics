@@ -97,9 +97,18 @@ entitlements(`com.apple.developer.applesignin`, `aps-environment: development`)�
 | 값 | 자리 | 비어 있으면 |
 | --- | --- | --- |
 | Team ID | 맨 위 `settings.base`의 `DEVELOPMENT_TEAM`. 앱과 위젯이 같이 쓴다 | 시뮬레이터와 테스트는 돌고, 폰에는 설치할 수 없다 |
-| staging 주소 | `Chaenpics` 타깃의 `Staging` 설정 `CHAENPICS_API_BASE_URL`(`SUBDOMAIN` 자리) | 앱은 뜨지만 로그인에서 "서버에 닿지 못했어요"가 나온다 |
+| staging 주소 | 커밋하지 않는 `ios/Config/Staging.local.xcconfig`. 레포의 `Staging.xcconfig`는 `SUBDOMAIN` 자리 표시자만 둔다 | 앱은 뜨지만 로그인에서 "서버에 닿지 못했어요"가 나온다 |
 
-채운 뒤 `cd ios && xcodegen generate`를 하고 Xcode에서 `ChaenpicsStaging` 스킴으로 폰에 설치한다.
+staging 주소는 이렇게 채운다. `.gitignore`가 이 파일을 빼서 `git status`에 보이지 않아야 한다. 보이면 멈추고 `.gitignore`를 본다.
+
+```bash
+cd ios
+# xcconfig는 // 뒤를 주석으로 읽어서 /$()/로 끊어 적는다. 앱에는 https://로 들어간다
+printf 'CHAENPICS_API_BASE_URL = https:/$()/chaenpics-api-staging.%s.workers.dev\n' '<내 workers.dev 서브도메인>' > Config/Staging.local.xcconfig
+git status --short Config/   # 아무것도 나오지 않아야 한다
+```
+
+채운 뒤 `xcodegen generate`를 하고 Xcode에서 `ChaenpicsStaging` 스킴으로 폰에 설치한다.
 
 ## 4. 웹 로그인용 Services ID (웹을 staging에 올린 뒤)
 
