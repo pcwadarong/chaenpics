@@ -26,7 +26,7 @@ struct SaveNotice: View {
         .padding(.horizontal, Theme.Spacing.screenMargin)
         .padding(.vertical, 8)
         .background(Theme.Colors.white)
-        .overlay(alignment: .top) { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
+        .overlay(alignment: .top) { Theme.Colors.rule.frame(height: Theme.Shape.outline) }
         .onAppear { AccessibilityNotification.Announcement(message).post() }
         // 밀어 넣은 화면 맨 아래에 두어도 탭 막대에 깔리지 않는다. 탭 막대 묶음과 시트 안에서는 0이라 그대로다.
         .clearsTabBar()

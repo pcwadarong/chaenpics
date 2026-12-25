@@ -29,12 +29,12 @@ extension View {
         background(fill)
     }
 
-    /// 아직 없는 것을 새로 만드는 버튼의 점선 테두리.
-    func dashedOutline() -> some View {
+    /// 아직 없는 것을 새로 만드는 버튼의 점선 테두리. 연결 보기의 필름 롤 상자는 다른 상자처럼 ink로 그린다.
+    func dashedOutline(_ stroke: Color = Theme.Colors.rule) -> some View {
         padding(Theme.Shape.outline)
             .overlay {
                 Rectangle().strokeBorder(
-                    Theme.Colors.ink,
+                    stroke,
                     style: StrokeStyle(lineWidth: Theme.Shape.outline, dash: [4.5, 3])
                 )
             }

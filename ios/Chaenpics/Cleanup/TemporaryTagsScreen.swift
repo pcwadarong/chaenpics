@@ -62,10 +62,10 @@ struct TemporaryTagsScreen: View {
             .foregroundStyle(Theme.Colors.ink)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            Theme.Colors.line.frame(height: Theme.Shape.divider)
+            Theme.Colors.divider.frame(height: Theme.Shape.divider)
             HStack(spacing: 0) {
                 rowButton(isKeeping ? "저장하는 중" : "남기기", use: use) { Task { await model.keep(use.tag) } }
-                Theme.Colors.line.frame(width: Theme.Shape.divider)
+                Theme.Colors.divider.frame(width: Theme.Shape.divider)
                 rowButton("지우기", use: use, color: Theme.Colors.red) {
                     deletionForm = TagDeletionForm(uses: [use], editor: editor)
                 }

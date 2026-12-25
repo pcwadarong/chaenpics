@@ -381,7 +381,7 @@ private struct ImportContent: View {
         .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: prominence))
     }
 
-    private var divider: some View { Theme.Colors.line.frame(height: Theme.Shape.divider) }
+    private var divider: some View { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
 }
 
 /// 이번 묶음에서 끝난 장 수. 칸을 ink로 채운다.

@@ -163,7 +163,7 @@ struct HomeLocationSheet: View {
     private var results: some View {
         VStack(spacing: 0) {
             ForEach(form.results) { place in
-                if place.id != form.results.first?.id { Theme.Colors.line.frame(height: Theme.Shape.divider) }
+                if place.id != form.results.first?.id { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
                 Button {
                     form.pick(place)
                     withAnimation {

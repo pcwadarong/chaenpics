@@ -99,7 +99,7 @@ struct ThresholdLabScreen: View {
             VStack(spacing: 0) {
                 tableRow(["거리", "답한 쌍", "같다", "비율"], isHeader: true)
                 ForEach(ThresholdLab.rows(answers, bins: model.kind.bins), id: \.self) { row in
-                    Theme.Colors.line.frame(height: Theme.Shape.divider)
+                    Theme.Colors.divider.frame(height: Theme.Shape.divider)
                     tableRow([ThresholdLab.rangeText(row), row.answered.countText, row.same.countText, ThresholdLab.ratioText(row.sameRatio)])
                 }
             }

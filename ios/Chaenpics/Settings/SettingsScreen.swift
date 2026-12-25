@@ -110,10 +110,10 @@ struct SettingsScreen: View {
                         .multilineTextAlignment(.trailing)
                 }
                 .accessibilityElement(children: .combine)
-                Theme.Colors.line.frame(height: Theme.Shape.divider)
+                Theme.Colors.divider.frame(height: Theme.Shape.divider)
                 HStack(spacing: 0) {
                     plainButton("바꾸기") { homeForm = HomeLocationForm(home: home) }
-                    Theme.Colors.line.frame(width: Theme.Shape.divider)
+                    Theme.Colors.divider.frame(width: Theme.Shape.divider)
                     plainButton("지우기") {
                         homes.clear()
                         self.home = nil
@@ -145,7 +145,7 @@ struct SettingsScreen: View {
             sectionTitle(title)
             VStack(spacing: 0) {
                 ForEach(Array(kinds.enumerated()), id: \.element) { index, kind in
-                    if index > 0 { Theme.Colors.line.frame(height: Theme.Shape.divider) }
+                    if index > 0 { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
                     OnOffRow(title: kind.title, isOn: binding(kind))
                 }
             }

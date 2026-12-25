@@ -21,7 +21,7 @@ struct MoveSheet: View {
             }
             VStack(spacing: 0) {
                 ForEach(form.rows) { row in
-                    if row.id != form.rows.first?.id { Theme.Colors.line.frame(height: Theme.Shape.divider) }
+                    if row.id != form.rows.first?.id { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
                     folderRow(row)
                 }
             }

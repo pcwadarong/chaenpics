@@ -119,7 +119,7 @@ private struct NeighborBox: View {
         .padding(-Theme.Shape.outline)
         // 필름 롤은 폴더처럼 자리가 있는 것이 아니라 사진 정보라서 시안이 점선으로 구분한다.
         if case .roll = neighbor.node {
-            label.dashedOutline().background(fill)
+            label.dashedOutline(Theme.Colors.ink).background(fill)
         } else {
             label.outlined(fill: fill)
         }

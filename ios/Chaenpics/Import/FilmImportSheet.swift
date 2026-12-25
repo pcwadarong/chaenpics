@@ -271,7 +271,7 @@ private struct FilmFolderSheet: View {
                 VStack(spacing: 0) {
                     let rows = tree.rows(expanded: expanded)
                     ForEach(rows) { row in
-                        if row.id != rows.first?.id { Theme.Colors.line.frame(height: Theme.Shape.divider) }
+                        if row.id != rows.first?.id { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
                         FolderTreeRow(
                             row: row, isPicked: row.folder.id == form.folder?.id,
                             toggleExpansion: { expanded.formSymmetricDifference([row.folder.id]) },
