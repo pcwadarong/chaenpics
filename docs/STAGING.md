@@ -186,6 +186,8 @@ curl -s https://chaenpics-api-staging.<내 workers.dev 서브도메인>/folders
 
 브라우저는 웹 주소의 `/api/...`를 부르고, Pages Functions(`web/functions/api/[[path]].ts`)가 앞의 `/api`를 떼어 서비스 바인딩으로 Worker에 넘긴다. 메서드, 본문, 헤더(`Cookie`, `Origin`)를 그대로 넘기고 응답(`Set-Cookie`, 302)도 고치지 않는다. 웹과 api가 같은 출처라 Worker에 CORS를 더하지 않고, Worker 주소를 웹에 적지 않는다.
 
+> 이미 10번으로 로그아웃했으면 `api/`에서 `npx wrangler login`부터 다시 하고, 9번이 끝나면 10번으로 다시 로그아웃한다.
+
 8번에 이어 같은 창에서 레포 맨 위로 돌아와 친다. 새 창이면 0번처럼 `export WRANGLER_SEND_METRICS=false`를 먼저 한다. wrangler는 api의 것을 같이 쓰고, 로그인도 0번의 것이 그대로 쓰인다.
 
 ```bash
@@ -210,13 +212,13 @@ curl -s -w ' %{http_code}\n' https://<staging 웹 주소>/api/folders
 
 > **`--branch main`을 빠뜨리면 미리보기로 올라간다.** wrangler가 지금 git 브랜치 이름으로 올려서, 바뀌지 않는 주소가 아니라 `<브랜치>.chaenpics-web-staging.pages.dev`에만 나온다. 미리보기 주소는 출처가 달라서 로그인 쿠키와 `WEB_ORIGIN` 검사가 맞지 않는다.
 
-나온 주소는 이렇게 쓴다. 주소는 레포에 적지 않고 비밀번호 관리자 옆 메모에 둔다.
+나온 주소는 이렇게 쓴다. Pages 프로젝트 이름과 `*.pages.dev` 주소는 누구나 볼 수 있는 공개 값이라 레포에 적어도 된다(예: `chaenpics-web-staging.pages.dev`). 계정 id와 Worker 주소(`workers.dev` 서브도메인)는 계속 적지 않는다.
 
 | 어디에 | 무엇을 | 언제 |
 | --- | --- | --- |
 | Apple Services ID의 Domains | `<staging 웹 주소>`(`https://` 없이) | APPLE.md 4번 |
 | Apple Services ID의 Return URLs | `https://<staging 웹 주소>/<경로>` | APPLE.md 4번. 경로는 웹 로그인(APPLE.md "남은 구현" 6c)이 정한다 |
-| Worker vars `WEB_ORIGIN` | `https://<staging 웹 주소>`(끝에 `/` 없이) | 웹 로그인(6c)과 같이. 비어 있는 동안 Worker는 웹의 쓰기 요청과 웹 로그인을 모두 거절한다 |
+| Worker vars `WEB_ORIGIN` | `https://<staging 웹 주소>`(끝에 `/` 없이) | 웹 로그인(6c)과 같이. 비어 있는 동안 Worker는 웹의 쓰기 요청과 웹 로그인을 모두 거절한다. 대시보드에서 넣으면 다음 `wrangler deploy`가 설정의 빈 값으로 되돌리므로, 넣는 방법(`staging:config`로 채우기, 또는 공개 이름이라 `wrangler.jsonc`에 커밋)은 6c에서 정한다 |
 
 무르려면 `../api/node_modules/.bin/wrangler pages project delete chaenpics-web-staging`이다. Pages에는 화면 파일만 있어서 D1과 R2는 그대로다.
 
