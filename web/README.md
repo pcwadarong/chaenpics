@@ -19,6 +19,8 @@ npm test
 npm run build      # 빌드 뒤 가짜 로그인이 빠졌는지 확인한다
 ```
 
+PR에서는 `.github/workflows/web.yml`이 위 네 개를 같은 순서로 돌린다(Node 22.19.0, UTC, 비밀 값 없음).
+
 ## api를 부르는 길
 
 브라우저는 개발 서버의 `/api`로 부르고, 개발 서버가 `http://localhost:8787`로 넘긴다(`vite.config.ts`의 `server.proxy`). 같은 출처라서 api에 CORS를 더하지 않는다. `Host`를 바꾸지 않아 api의 `localhost` 검사를 그대로 통과한다. 이 검사는 인증이 아니다(api/README.md).
