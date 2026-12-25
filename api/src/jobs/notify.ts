@@ -1,3 +1,4 @@
+import { removeUnregisteredDevices } from "../routes/devices.ts";
 import { toUtcSeconds } from "../validate.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -13,8 +14,22 @@ export type NotificationKind = "blog_waiting" | "backup_due";
 /** `photo_count`는 사진을 세는 알림에만 있다. 백업 알림은 비어 있다. */
 export type Notification = { kind: NotificationKind; title: string; body: string; photo_count: number | null };
 
-/** 폰으로 알림을 보내는 곳. 애플 푸시로 보내는 구현은 푸시 키가 생긴 뒤에 붙인다(#20 조각 5). 받을 기기와 종류별로 켠 값은 `devices`에 있다(routes/devices.ts). */
-export type PushSender = { send(notification: Notification): Promise<void> };
+/** 받을 기기. 토큰은 보내는 데만 쓰고 로그에 남기지 않는다. 로그에는 `id`를 쓴다. */
+export type PushDevice = { id: string; apns_token: string; apns_env: string };
+
+/** `unregistered`는 APNs가 이 기기는 더 받을 수 없다고 답한 것(410, `BadDeviceToken`)이다. 그 밖의 실패는 던진다. */
+export type PushResult = "sent" | "unregistered";
+
+/** 기기 하나에 알림 하나를 보내는 곳. 애플 푸시로 보내는 구현은 `src/apns.ts`다. */
+export type PushSender = { send(device: PushDevice, notification: Notification): Promise<PushResult> };
+
+type DeviceRow = PushDevice & { notify_backup: number; notify_blog_waiting: number };
+
+/** 알림 종류마다 그것을 켜고 끄는 `devices`의 칸. 앱의 설정 이름과 서버의 종류 이름이 달라서(backup과 backup_due) 여기서 잇는다. */
+const DEVICE_SWITCH = {
+  blog_waiting: "notify_blog_waiting",
+  backup_due: "notify_backup",
+} as const satisfies Record<NotificationKind, keyof DeviceRow>;
 
 export type NotifyResult = {
   sent: NotificationKind[];
@@ -24,6 +39,8 @@ export type NotifyResult = {
   unsent: NotificationKind[];
   /** 보내다 실패해 남기지 않은 것. 다음 실행에서 다시 보낸다. */
   failed: NotificationKind[];
+  /** APNs가 더는 받을 수 없다고 답해서 없앤 기기의 id */
+  removed_devices: string[];
 };
 
 /**
@@ -79,53 +96,81 @@ export async function dueNotifications(db: D1Database, now: number): Promise<Not
 
 /**
  * 일주일 안에 보낸 종류. 정확히 7일이면 다시 보낸다. 예약 실행은 매번 같은 시각에 잡혀서, 7일 전에 보냈으면 오늘 보내야 한다.
- * 종류마다 따로 읽지 않고 한 번에 읽는다. 정기 실행 한 번의 D1 쿼리 한도(무료 플랜 50개)에 휴지통 비우기가 이미 44개를 쓴다.
+ * 종류마다 따로 읽지 않고 한 번에 읽고, 받을 기기도 같은 batch로 읽는다. 정기 실행 한 번의 D1 쿼리 한도(무료 플랜 50개)에 휴지통 비우기가 이미 44개를 쓴다.
  */
-async function sentWithinWeek(db: D1Database, now: number): Promise<Set<string>> {
-  const { results } = await db
-    .prepare("SELECT kind FROM notification_sends GROUP BY kind HAVING max(sent_at) > ?1")
-    .bind(toUtcSeconds(now - RESEND_AFTER_MS))
-    .all<{ kind: string }>();
-  return new Set(results.map((row) => row.kind));
+async function readSentAndDevices(db: D1Database, now: number): Promise<{ recent: Set<string>; devices: DeviceRow[] }> {
+  const [sent, devices] = await db.batch<any>([
+    db.prepare("SELECT kind FROM notification_sends GROUP BY kind HAVING max(sent_at) > ?1").bind(toUtcSeconds(now - RESEND_AFTER_MS)),
+    db.prepare("SELECT id, apns_token, apns_env, notify_backup, notify_blog_waiting FROM devices ORDER BY id"),
+  ]);
+  return {
+    recent: new Set((sent!.results as { kind: string }[]).map((row) => row.kind)),
+    devices: devices!.results as DeviceRow[],
+  };
+}
+
+/** 한 종류를 켠 기기에 모두 보낸 결과. 한 기기라도 받았으면 보낸 것으로 친다. */
+type Delivery = { delivered: number; failed: number; unregistered: PushDevice[] };
+
+async function deliver(sender: PushSender, devices: DeviceRow[], notification: Notification): Promise<Delivery> {
+  const delivery: Delivery = { delivered: 0, failed: 0, unregistered: [] };
+  for (const device of devices) {
+    try {
+      if ((await sender.send(device, notification)) === "sent") delivery.delivered += 1;
+      else delivery.unregistered.push(device);
+    } catch (error) {
+      // 에러 객체를 그대로 찍으면 붙어 있는 값(기기 토큰, 키)까지 로그에 남는다. 기기는 id로만 남긴다.
+      console.error(`알림 보내기 실패(${notification.kind}, 기기 ${device.id}): ${error instanceof Error ? error.message : "unknown"}`);
+      delivery.failed += 1;
+    }
+  }
+  return delivery;
 }
 
 /**
  * 알림 규칙을 보고 보낼 것을 보낸다. `now`는 예약 실행이 잡힌 시각이다(`ScheduledController.scheduledTime`).
  *
- * 보낸 뒤에 남긴다. 보내기가 실패하면 남기지 않아서 다음 실행에서 다시 보낸다. 남기기는 보낸 것 모두를 batch 하나로 하므로, 실패하면 이번에 보낸 것이 모두 다음 실행에서 한 번 더 갈 수 있다.
+ * 받을 기기는 `devices` 가운데 그 종류를 켠 기기다. 기기마다 따로 보내고, 한 기기라도 받았으면 보낸 것으로 남긴다.
+ * 모든 기기에서 실패하면 남기지 않아서 다음 실행에서 다시 보낸다. 일부만 실패한 기기는 일주일 뒤 다음 알림을 받는다.
+ * 남기기는 보낸 것 모두를 batch 하나로 하므로, 실패하면 이번에 보낸 것이 모두 다음 실행에서 한 번 더 갈 수 있다.
  * 반대로 남기고 보내다 실패하면 알림 없이 일주일을 넘긴다. 놓치는 것보다 두 번 받는 쪽이 낫다.
  * 한 종류가 실패해도 다른 종류는 보낸다.
- * 보낼 곳이 없으면(`sender` 없음) 규칙만 보고 남기지 않는다. 보낸 적 없는 알림을 보냈다고 남기면 실제로 보내기 시작한 뒤 일주일을 쉰다.
+ * 보낼 곳이 없으면(`sender`가 없거나 켠 기기가 없음) 규칙만 보고 남기지 않는다. 보낸 적 없는 알림을 보냈다고 남기면 실제로 보내기 시작한 뒤 일주일을 쉰다.
+ * APNs가 더는 받을 수 없다고 답한 기기는 남기는 batch에서 함께 없앤다. 다시 설치한 앱은 로그인한 뒤 새 토큰으로 다시 등록한다.
  */
 export async function notify(db: D1Database, { now, sender }: { now: number; sender?: PushSender }): Promise<NotifyResult> {
-  const result: NotifyResult = { sent: [], held: [], unsent: [], failed: [] };
+  const result: NotifyResult = { sent: [], held: [], unsent: [], failed: [], removed_devices: [] };
   const due = await dueNotifications(db, now);
-  const recent = due.length > 0 ? await sentWithinWeek(db, now) : new Set<string>();
+  if (due.length === 0) return result;
+  const { recent, devices } = await readSentAndDevices(db, now);
   const delivered: Notification[] = [];
+  const unregistered = new Map<string, PushDevice>();
   for (const notification of due) {
     if (recent.has(notification.kind)) {
       result.held.push(notification.kind);
       continue;
     }
-    if (!sender) {
+    const targets = devices.filter((device) => device[DEVICE_SWITCH[notification.kind]] === 1 && !unregistered.has(device.id));
+    if (!sender || targets.length === 0) {
       result.unsent.push(notification.kind);
       continue;
     }
-    try {
-      await sender.send(notification);
-    } catch (error) {
-      // 에러 객체를 그대로 찍으면 붙어 있는 값(기기 토큰, 키)까지 로그에 남는다.
-      console.error(`알림 보내기 실패(${notification.kind}): ${error instanceof Error ? error.message : "unknown"}`);
-      result.failed.push(notification.kind);
-      continue;
-    }
-    delivered.push(notification);
+    const delivery = await deliver(sender, targets, notification);
+    for (const device of delivery.unregistered) unregistered.set(device.id, device);
+    if (delivery.delivered > 0) delivered.push(notification);
+    else if (delivery.failed > 0) result.failed.push(notification.kind);
+    // 켠 기기가 모두 더는 받을 수 없는 기기였으면 보낼 곳이 없던 것과 같다.
+    else result.unsent.push(notification.kind);
   }
-  // 보낸 것을 batch 하나로 남긴다. D1은 batch를 쿼리 하나로 센다.
+  // 보낸 것과 없앨 기기를 batch 하나로 남긴다. D1은 batch를 쿼리 하나로 센다.
+  const writes: D1PreparedStatement[] = [];
   if (delivered.length > 0) {
     const insert = db.prepare("INSERT INTO notification_sends (id, kind, sent_at, photo_count) VALUES (?1, ?2, ?3, ?4)");
-    await db.batch(delivered.map((n) => insert.bind(crypto.randomUUID(), n.kind, toUtcSeconds(now), n.photo_count)));
-    result.sent.push(...delivered.map((n) => n.kind));
+    writes.push(...delivered.map((n) => insert.bind(crypto.randomUUID(), n.kind, toUtcSeconds(now), n.photo_count)));
   }
+  if (unregistered.size > 0) writes.push(removeUnregisteredDevices(db, [...unregistered.values()].map((device) => device.apns_token)));
+  if (writes.length > 0) await db.batch(writes);
+  result.sent.push(...delivered.map((n) => n.kind));
+  result.removed_devices.push(...unregistered.keys());
   return result;
 }

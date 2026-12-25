@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { countBlogWaiting, lastBackupAt, notify, type Notification, type PushSender } from "../src/jobs/notify.ts";
+import { countBlogWaiting, lastBackupAt, notify, type Notification, type PushDevice, type PushResult, type PushSender } from "../src/jobs/notify.ts";
 import { runSteps } from "../src/jobs/runSteps.ts";
 import { useServer } from "./server.ts";
 
@@ -21,19 +21,49 @@ const count = (now: number) => db().then((d) => countBlogWaiting(d, now));
 const sends = async () =>
   (await (await db()).prepare("SELECT kind, sent_at, photo_count FROM notification_sends ORDER BY sent_at").all()).results;
 
-/** 보낸 알림을 모아 두는 가짜 발송자. 실제로는 아무 데도 보내지 않는다. */
-function fakeSender({ fail = false } = {}): PushSender & { sent: Notification[] } {
+/** 시험에서만 쓰는 기기 토큰. 16진수 64자이고 기기마다 다르다. */
+const tokenOf = (id: string) => id.replace(/[^0-9a-f]/g, "").padEnd(64, "0").slice(0, 64);
+const PHONE = "11111111-1111-4111-8111-111111111111";
+
+/** 받을 기기를 DB에 직접 넣는다. 라우트는 앱 세션과 서버의 지금 시각을 써서, 정한 값이 필요한 시험은 이렇게 넣는다. */
+const addDevice = (id: string, { backup = true, blog = true, env = "sandbox" } = {}) =>
+  sql(
+    "INSERT INTO devices (id, apns_token, apns_env, notify_backup, notify_blog_waiting, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, '2026-12-01T00:00:00Z')",
+    id,
+    tokenOf(id),
+    env,
+    backup ? 1 : 0,
+    blog ? 1 : 0,
+  );
+const deviceIds = async () => (await (await db()).prepare("SELECT id FROM devices ORDER BY id").all<{ id: string }>()).results.map((row) => row.id);
+
+/**
+ * 보낸 알림을 모아 두는 가짜 발송자. 실제로는 아무 데도 보내지 않는다.
+ * `answers`에 기기 id마다 답을 정한다. 정하지 않은 기기는 받는다.
+ */
+function fakeSender({ fail = false, answers = {} }: { fail?: boolean; answers?: Record<string, PushResult | "fail"> } = {}): PushSender & {
+  sent: Notification[];
+  calls: { device: string; kind: string }[];
+} {
   const sent: Notification[] = [];
+  const calls: { device: string; kind: string }[] = [];
   return {
     sent,
-    async send(notification) {
-      if (fail) throw new Error("push failed");
-      sent.push(notification);
+    calls,
+    async send(device: PushDevice, notification) {
+      calls.push({ device: device.id, kind: notification.kind });
+      const answer = fail ? "fail" : (answers[device.id] ?? "sent");
+      if (answer === "fail") throw new Error("push failed");
+      if (answer === "sent") sent.push(notification);
+      return answer;
     },
   };
 }
 
 const run = async (now: number, sender?: PushSender) => notify(await db(), { now, sender });
+
+// 두 알림을 모두 켠 폰 하나. 받을 기기를 보는 시험은 이 줄을 고치거나 기기를 더한다.
+beforeEach(() => addDevice(PHONE));
 
 describe("블로그 대기 30일", () => {
   it("가져온 지 정확히 30일이면 아직이고, 1초 지나면 세야 한다", async () => {
@@ -84,7 +114,7 @@ describe("알림 보내기", () => {
   it("30일 넘은 사진이 있을 때, 장 수를 담아 보내고 보낸 시각을 남겨야 한다", async () => {
     const sender = fakeSender();
 
-    expect(await run(due, sender)).toEqual({ sent: ["blog_waiting"], held: [], unsent: [], failed: [] });
+    expect(await run(due, sender)).toEqual({ sent: ["blog_waiting"], held: [], unsent: [], failed: [], removed_devices: [] });
     expect(sender.sent).toEqual([
       { kind: "blog_waiting", title: "블로그 대기 30일 넘음", body: "가져온 지 30일 넘은 사진이 1장 있어요", photo_count: 1 },
     ]);
@@ -94,7 +124,7 @@ describe("알림 보내기", () => {
   it("30일 넘은 사진이 없으면, 보내지도 남기지도 않아야 한다", async () => {
     const sender = fakeSender();
 
-    expect(await run(OLDEST + 30 * DAY, sender)).toEqual({ sent: [], held: [], unsent: [], failed: [] });
+    expect(await run(OLDEST + 30 * DAY, sender)).toEqual({ sent: [], held: [], unsent: [], failed: [], removed_devices: [] });
     expect(sender.sent).toEqual([]);
     expect(await sends()).toEqual([]);
   });
@@ -122,7 +152,7 @@ describe("알림 보내기", () => {
   });
 
   it("보내다 실패하면, 남기지 않고 다음 실행에서 다시 보내야 한다", async () => {
-    expect(await run(due, fakeSender({ fail: true }))).toEqual({ sent: [], held: [], unsent: [], failed: ["blog_waiting"] });
+    expect(await run(due, fakeSender({ fail: true }))).toEqual({ sent: [], held: [], unsent: [], failed: ["blog_waiting"], removed_devices: [] });
     expect(await sends()).toEqual([]);
 
     const sender = fakeSender();
@@ -131,11 +161,118 @@ describe("알림 보내기", () => {
   });
 
   it("보낼 곳이 없으면, 규칙만 보고 남기지 않아 나중에 보낼 곳이 생겼을 때 바로 보내야 한다", async () => {
-    expect(await run(due)).toEqual({ sent: [], held: [], unsent: ["blog_waiting"], failed: [] });
+    expect(await run(due)).toEqual({ sent: [], held: [], unsent: ["blog_waiting"], failed: [], removed_devices: [] });
     expect(await sends()).toEqual([]);
 
     const sender = fakeSender();
     expect(await run(due + SECOND, sender)).toMatchObject({ sent: ["blog_waiting"] });
+  });
+});
+
+describe("받을 기기", () => {
+  /** 블로그 대기와 백업 알림이 모두 나오는 시각(백업 기록 없음). */
+  const both = OLDEST + 30 * DAY + SECOND;
+  const TABLET = "22222222-2222-4222-8222-222222222222";
+
+  it("켠 기기가 없으면, 보내지도 남기지도 않아야 한다", async () => {
+    await sql("UPDATE devices SET notify_backup = 0, notify_blog_waiting = 0");
+    const sender = fakeSender();
+
+    expect(await run(both, sender)).toEqual({ sent: [], held: [], unsent: ["blog_waiting", "backup_due"], failed: [], removed_devices: [] });
+    expect(sender.calls).toEqual([]);
+    expect(await sends()).toEqual([]);
+  });
+
+  it("기기가 하나도 없으면, 보낼 곳이 없는 것으로 남기지 않아야 한다", async () => {
+    await sql("DELETE FROM devices");
+
+    expect(await run(both, fakeSender())).toMatchObject({ sent: [], unsent: ["blog_waiting", "backup_due"] });
+    expect(await sends()).toEqual([]);
+  });
+
+  it("앱의 백업 알림(notify_backup)은 backup_due, 블로그 대기 알림(notify_blog_waiting)은 blog_waiting만 막아야 한다", async () => {
+    await sql("UPDATE devices SET notify_backup = 0 WHERE id = ?1", PHONE);
+    await addDevice(TABLET, { blog: false, env: "production" });
+    const sender = fakeSender();
+
+    expect(await run(both, sender)).toMatchObject({ sent: ["blog_waiting", "backup_due"], unsent: [] });
+    expect(sender.calls).toEqual([
+      { device: PHONE, kind: "blog_waiting" },
+      { device: TABLET, kind: "backup_due" },
+    ]);
+  });
+
+  it("켠 기기마다 한 번씩 보내고, 종류마다 한 줄만 남겨야 한다", async () => {
+    await addDevice(TABLET);
+    const sender = fakeSender();
+
+    expect(await run(both, sender)).toMatchObject({ sent: ["blog_waiting", "backup_due"] });
+    expect(sender.calls).toHaveLength(4);
+    expect((await sends()).map((row) => row.kind).sort()).toEqual(["backup_due", "blog_waiting"]);
+  });
+
+  it("APNs가 더는 받을 수 없다고 하면, 그 기기 줄을 없애고 다음 종류는 그 기기에 보내지 않아야 한다", async () => {
+    await addDevice(TABLET);
+    const sender = fakeSender({ answers: { [PHONE]: "unregistered" } });
+
+    expect(await run(both, sender)).toEqual({ sent: ["blog_waiting", "backup_due"], held: [], unsent: [], failed: [], removed_devices: [PHONE] });
+    expect(sender.calls).toEqual([
+      { device: PHONE, kind: "blog_waiting" },
+      { device: TABLET, kind: "blog_waiting" },
+      { device: TABLET, kind: "backup_due" },
+    ]);
+    expect(await deviceIds()).toEqual([TABLET]);
+  });
+
+  it("받을 수 있는 기기가 남지 않으면, 보내지 않은 것으로 두고 남기지 않아야 한다", async () => {
+    expect(await run(both, fakeSender({ answers: { [PHONE]: "unregistered" } }))).toEqual({
+      sent: [],
+      held: [],
+      unsent: ["blog_waiting", "backup_due"],
+      failed: [],
+      removed_devices: [PHONE],
+    });
+    expect(await deviceIds()).toEqual([]);
+    expect(await sends()).toEqual([]);
+  });
+
+  it("보내는 사이에 앱이 같은 id로 새 토큰을 등록했으면, 그 줄은 남겨야 한다", async () => {
+    const sender = fakeSender({ answers: { [PHONE]: "unregistered" } });
+    const send = sender.send.bind(sender);
+    sender.send = async (device, notification) => {
+      await sql("UPDATE devices SET apns_token = ?1 WHERE id = ?2", "f".repeat(64), PHONE);
+      return send(device, notification);
+    };
+
+    expect(await run(both, sender)).toMatchObject({ removed_devices: [PHONE] });
+    expect(await deviceIds()).toEqual([PHONE]);
+  });
+
+  it("그 밖의 오류면, 기기는 두고 기기 id만 로그에 남겨야 한다", async () => {
+    const logged: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((line: string) => void logged.push(line));
+
+    expect(await run(both, fakeSender({ fail: true }))).toEqual({ sent: [], held: [], unsent: [], failed: ["blog_waiting", "backup_due"], removed_devices: [] });
+    expect(await deviceIds()).toEqual([PHONE]);
+    expect(logged).toEqual([`알림 보내기 실패(blog_waiting, 기기 ${PHONE}): push failed`, `알림 보내기 실패(backup_due, 기기 ${PHONE}): push failed`]);
+    expect(logged.join("\n")).not.toContain(tokenOf(PHONE));
+  });
+
+  it("한 기기라도 받았으면, 다른 기기가 실패해도 보낸 것으로 남겨야 한다", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await addDevice(TABLET);
+
+    expect(await run(both, fakeSender({ answers: { [PHONE]: "fail" } }))).toMatchObject({ sent: ["blog_waiting", "backup_due"], failed: [] });
+    expect(await sends()).toHaveLength(2);
+    expect(await deviceIds()).toEqual([PHONE, TABLET]);
+  });
+
+  it("일주일 안에 보낸 종류는, 기기에 보내지 않아야 한다", async () => {
+    await run(both, fakeSender());
+    const sender = fakeSender();
+
+    expect(await run(both + DAY, sender)).toMatchObject({ sent: [], held: ["blog_waiting", "backup_due"] });
+    expect(sender.calls).toEqual([]);
   });
 });
 
@@ -183,7 +320,7 @@ describe("백업 알림", () => {
   it("백업 기록이 한 번도 없으면, 바로 보내야 한다", async () => {
     const sender = fakeSender();
 
-    expect(await run(BACKED_UP, sender)).toEqual({ sent: ["backup_due"], held: [], unsent: [], failed: [] });
+    expect(await run(BACKED_UP, sender)).toEqual({ sent: ["backup_due"], held: [], unsent: [], failed: [], removed_devices: [] });
     expect(sender.sent).toEqual([backup("아직 백업한 기록이 없어요")]);
     expect(await sends()).toEqual([{ kind: "backup_due", sent_at: "2026-11-01T00:00:00Z", photo_count: null }]);
   });
@@ -192,8 +329,8 @@ describe("백업 알림", () => {
     await backedUpAt("2026-11-01T00:00:00Z");
     const sender = fakeSender();
 
-    expect(await run(BACKED_UP + 30 * DAY, sender)).toEqual({ sent: [], held: [], unsent: [], failed: [] });
-    expect(await run(BACKED_UP + 30 * DAY + SECOND, sender)).toEqual({ sent: ["backup_due"], held: [], unsent: [], failed: [] });
+    expect(await run(BACKED_UP + 30 * DAY, sender)).toEqual({ sent: [], held: [], unsent: [], failed: [], removed_devices: [] });
+    expect(await run(BACKED_UP + 30 * DAY + SECOND, sender)).toEqual({ sent: ["backup_due"], held: [], unsent: [], failed: [], removed_devices: [] });
     expect(sender.sent).toEqual([backup("마지막 백업 뒤 30일 지났어요")]);
   });
 
@@ -203,14 +340,14 @@ describe("백업 알림", () => {
     await backedUpAt("2026-10-01T00:00:00Z");
 
     expect(await lastBackupAt(await db())).toBe(BACKED_UP);
-    expect(await run(BACKED_UP + 30 * DAY)).toEqual({ sent: [], held: [], unsent: [], failed: [] });
+    expect(await run(BACKED_UP + 30 * DAY)).toEqual({ sent: [], held: [], unsent: [], failed: [], removed_devices: [] });
   });
 
   it("보낸 지 7일에서 1초 모자라면 쉬고, 정확히 7일이면 다시 보내야 한다", async () => {
     const sender = fakeSender();
     await run(BACKED_UP, sender);
 
-    expect(await run(BACKED_UP + 7 * DAY - SECOND, sender)).toEqual({ sent: [], held: ["backup_due"], unsent: [], failed: [] });
+    expect(await run(BACKED_UP + 7 * DAY - SECOND, sender)).toEqual({ sent: [], held: ["backup_due"], unsent: [], failed: [], removed_devices: [] });
     expect(await run(BACKED_UP + 7 * DAY, sender)).toMatchObject({ sent: ["backup_due"], held: [] });
     expect(sender.sent).toHaveLength(2);
   });
@@ -220,7 +357,7 @@ describe("백업 알림", () => {
     await run(BACKED_UP, sender);
     await backedUpAt("2026-11-02T00:00:00Z");
 
-    expect(await run(BACKED_UP + 7 * DAY, sender)).toEqual({ sent: [], held: [], unsent: [], failed: [] });
+    expect(await run(BACKED_UP + 7 * DAY, sender)).toEqual({ sent: [], held: [], unsent: [], failed: [], removed_devices: [] });
     expect(sender.sent).toHaveLength(1);
   });
 
@@ -229,7 +366,7 @@ describe("백업 알림", () => {
     const sender = fakeSender();
     expect(await run(blogDue - 3 * DAY, sender)).toMatchObject({ sent: ["backup_due"] });
 
-    expect(await run(blogDue, sender)).toEqual({ sent: ["blog_waiting"], held: ["backup_due"], unsent: [], failed: [] });
+    expect(await run(blogDue, sender)).toEqual({ sent: ["blog_waiting"], held: ["backup_due"], unsent: [], failed: [], removed_devices: [] });
   });
 });
 
@@ -271,6 +408,17 @@ describe("D1 쿼리 수", () => {
     expect(await notify(counted, { now: OLDEST + 30 * DAY + SECOND, sender })).toMatchObject({ sent: ["blog_waiting", "backup_due"] });
     expect(queries()).toBe(4);
     expect((await sends()).map((row) => row.kind).sort()).toEqual(["backup_due", "blog_waiting", "blog_waiting"]);
+  });
+
+  it("받을 수 없는 기기를 없애는 날에도, 4개여야 한다", async () => {
+    await addDevice("22222222-2222-4222-8222-222222222222");
+    const { db: counted, queries } = countingDb(await db());
+
+    expect(await notify(counted, { now: OLDEST + 30 * DAY + SECOND, sender: fakeSender({ answers: { [PHONE]: "unregistered" } }) })).toMatchObject({
+      sent: ["blog_waiting", "backup_due"],
+      removed_devices: [PHONE],
+    });
+    expect(queries()).toBe(4);
   });
 });
 
