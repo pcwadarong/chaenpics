@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension View {
-    /// 잉크 외곽선. 입력창, 메인 색 버튼, 연결 그림의 상자처럼 테두리가 뜻을 가진 곳에만 쓴다(docs/DESIGN.md "테두리").
+    /// 잉크 외곽선. 메인 색 버튼과 고른 칩, 연결 그림의 상자처럼 진한 테두리가 뜻을 가진 곳에만 쓴다(docs/DESIGN.md "테두리").
     /// 시안처럼 선 두께만큼 안쪽 내용이 밀린다.
     func outlined(fill: Color = Theme.Colors.white, stroke: Color = Theme.Colors.ink) -> some View {
         padding(Theme.Shape.outline)
@@ -12,9 +12,15 @@ extension View {
             }
     }
 
-    /// 정보를 묶는 카드와 박스. 테두리 없이 종이 바탕과의 색 차이로 묶는다.
+    /// 정보를 묶는 카드와 박스, 입력창. 바탕에 연한 테두리를 둘러 종이 위에서 묶음의 끝이 보이게 한다.
+    /// 테두리는 안쪽에 겹쳐 그려 크기를 바꾸지 않는다.
     func card(fill: Color = Theme.Colors.white) -> some View {
         background(fill, ignoresSafeAreaEdges: [])
+            .overlay {
+                Rectangle()
+                    .strokeBorder(Theme.Colors.softEdge, lineWidth: Theme.Shape.softEdge)
+                    .allowsHitTesting(false)
+            }
     }
 
     /// 테두리 없는 카드 안에서 칸을 꽉 채운 글자 버튼의 바탕. 보조 버튼(`.normal`)과 같은 옅은 잉크라

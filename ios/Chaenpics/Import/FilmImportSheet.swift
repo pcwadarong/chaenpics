@@ -107,8 +107,8 @@ struct FilmImportSheet: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: Theme.Spacing.minTouchTarget - Theme.Shape.outline * 2)
-                    .outlined()
+                    .frame(minHeight: Theme.Spacing.minTouchTarget)
+                    .card()
             }
             row("필름", alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -175,8 +175,8 @@ struct FilmImportSheet: View {
                 .lineLimit(1)
                 .shrinksToMinimum(from: .footnote)
                 .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget - Theme.Shape.outline * 2, alignment: .leading)
-                .outlined(fill: isEditing ? Theme.Colors.accent : Theme.Colors.white)
+                .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
+                .card(fill: isEditing ? Theme.Colors.accent : Theme.Colors.white)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
