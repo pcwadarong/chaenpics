@@ -5,7 +5,11 @@ import { type Client, decodeJsonPart, fromBase64url, sha256 } from "./session.ts
 export const APPLE_ISSUER = "https://appleid.apple.com";
 const APPLE_KEYS_URL = "https://appleid.apple.com/auth/keys";
 
-/** 모르는 `kid`가 와서 키 목록을 다시 받은 뒤 이 시간 안에는 또 받지 않는다. 지어낸 `kid`로 Apple에 요청을 몰아 보내지 못하게 한다. */
+/**
+ * 키 목록을 받으려고 한 뒤 이 시간 안에는 또 받지 않는다. 성공과 상관없이 시도한 때부터 센다.
+ * 지어낸 `kid`나 Apple이 느리거나 실패할 때 요청마다 Apple에 다시 묻지 않게 한다.
+ * 그 대신 Apple이 키를 바꾼 직후 누가 지어낸 `kid`로 먼저 다시 받게 하면, 새 `kid`로 온 진짜 로그인은 최대 이 시간 동안 거절된다.
+ */
 export const KEYS_REFETCH_INTERVAL_MS = 60_000;
 
 const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
@@ -13,10 +17,12 @@ const RS256 = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 /**
  * Apple의 공개 키 목록. Worker가 살아 있는 동안 캐시하고, 모르는 `kid`가 오면 한 번만 다시 받는다.
  * Apple이 키를 바꾸면 새 `kid`로 서명한 토큰이 오므로 기한을 두지 않아도 새 키를 받는다.
+ * 받는 중에 온 요청은 같은 받기를 기다린다. 동시에 여러 번 와도 Apple에는 한 번만 묻는다.
  */
 export class AppleKeys {
   #keys = new Map<string, CryptoKey>();
-  #fetchedAt = Number.NEGATIVE_INFINITY;
+  #attemptedAt = Number.NEGATIVE_INFINITY;
+  #loading: Promise<Map<string, CryptoKey>> | null = null;
 
   constructor(
     private readonly load: () => Promise<unknown> = loadAppleKeys,
@@ -25,11 +31,16 @@ export class AppleKeys {
 
   async get(kid: string): Promise<CryptoKey | undefined> {
     const known = this.#keys.get(kid);
-    if (known || this.clock() - this.#fetchedAt < KEYS_REFETCH_INTERVAL_MS) return known;
-    const keys = await importKeys(await this.load());
-    this.#keys = keys;
-    this.#fetchedAt = this.clock();
-    return keys.get(kid);
+    if (known) return known;
+    if (!this.#loading) {
+      if (this.clock() - this.#attemptedAt < KEYS_REFETCH_INTERVAL_MS) return undefined;
+      this.#attemptedAt = this.clock();
+      this.#loading = this.load()
+        .then(importKeys)
+        .then((keys) => (this.#keys = keys))
+        .finally(() => (this.#loading = null));
+    }
+    return (await this.#loading).get(kid);
   }
 }
 

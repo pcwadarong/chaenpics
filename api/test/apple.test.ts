@@ -128,17 +128,66 @@ describe("Apple 키 목록 캐시", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
-  it("키 목록을 받지 못하면 502로 알리고, 다음 요청에서 다시 받아야 한다", async () => {
+  it("키 목록을 받지 못하면 502로 알리고, 잠시 동안은 다시 받지 않다가 지나면 다시 받아야 한다", async () => {
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(new Response("down", { status: 503 }))
       .mockResolvedValue(Response.json({ keys: [apple.jwk] }));
     vi.stubGlobal("fetch", fetch);
-    const keys = new AppleKeys(undefined, () => NOW);
+    let now = NOW;
+    const keys = new AppleKeys(undefined, () => now);
     const token = await signToken(apple, await claims(NOW));
     await expect(verify(token, { keys })).rejects.toMatchObject({ status: 502, code: "apple_keys_unavailable" });
+
+    // 실패한 뒤에도 시도한 때부터 세어, 모르는 kid마다 Apple에 다시 묻지 않는다.
+    expect(await verify(token, { keys })).toEqual({ rejected: "signature" });
+    expect(await verify(await signToken(apple, await claims(NOW), { kid: "made-up-kid" }), { keys })).toEqual({ rejected: "signature" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    now += KEYS_REFETCH_INTERVAL_MS;
     expect(await verify(token, { keys })).toEqual({ client: "app" });
     expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://appleid.apple.com/auth/keys", "https://appleid.apple.com/auth/keys"]);
+  });
+
+  it("지어낸 kid로 동시에 20번 와도 키 목록은 한 번만 받아야 한다", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const load = vi.fn(async () => {
+      await gate;
+      return { keys: [apple.jwk] };
+    });
+    const keys = new AppleKeys(load, () => NOW);
+    const forged = await Promise.all(Array.from({ length: 20 }, async (_, i) => signToken(apple, await claims(NOW), { kid: `made-up-${i}` })));
+    const verdicts = Promise.all(forged.map((token) => verify(token, { keys })));
+    release();
+    expect(new Set((await verdicts).map((v) => JSON.stringify(v)))).toEqual(new Set([JSON.stringify({ rejected: "signature" })]));
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("받는 중에 온 진짜 로그인은 같은 받기를 기다려 통과해야 한다", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const load = vi.fn(async () => {
+      await gate;
+      return { keys: [apple.jwk] };
+    });
+    const keys = new AppleKeys(load, () => NOW);
+    const forged = verify(await signToken(apple, await claims(NOW), { kid: "made-up" }), { keys });
+    const real = verify(await signToken(apple, await claims(NOW)), { keys });
+    release();
+    expect([await forged, await real]).toEqual([{ rejected: "signature" }, { client: "app" }]);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("동시에 기다리던 요청은 받기가 실패하면 모두 502여야 한다", async () => {
+    const load = vi.fn(async () => {
+      throw Object.assign(new Error("down"), { status: 502, code: "apple_keys_unavailable" });
+    });
+    const keys = new AppleKeys(load, () => NOW);
+    const token = await signToken(apple, await claims(NOW));
+    const results = await Promise.allSettled([verify(token, { keys }), verify(token, { keys })]);
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   it("RS256 RSA 키가 아닌 항목은 건너뛰어야 한다", async () => {
