@@ -131,7 +131,7 @@ struct ExportSheet: View {
         .accessibilityValue("\(form.draft.naming == .takenAt ? "찍은 날짜와 시각" : "원래 파일 이름"), \(example)")
     }
 
-    private var divider: some View { Theme.Colors.line.frame(height: Theme.Shape.divider) }
+    private var divider: some View { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
 
     // MARK: 프리셋
 

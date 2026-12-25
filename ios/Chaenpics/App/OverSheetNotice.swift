@@ -15,7 +15,7 @@ enum OverSheetNotice {
         else { return }
         let content = SaveNotice(message: message, buttonTitle: "확인", action: close)
             // 위쪽에 놓여 아래 선도 있어야 시트와 갈린다.
-            .overlay(alignment: .bottom) { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
+            .overlay(alignment: .bottom) { Theme.Colors.rule.frame(height: Theme.Shape.outline) }
             .frame(maxHeight: .infinity, alignment: .top)
         let host = UIHostingController(rootView: content)
         host.view.backgroundColor = .clear

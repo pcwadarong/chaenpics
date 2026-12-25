@@ -93,7 +93,7 @@ struct PhotoScreen: View {
                 )
                 .overlay(alignment: .bottom) {
                     // 크게 볼 때는 사진이 탭 막대 바로 위까지 차서 경계선 없이 흐린 탭 막대로 이어진다.
-                    if !showsWholePhoto { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
+                    if !showsWholePhoto { Theme.Colors.rule.frame(height: Theme.Shape.outline) }
                 }
                 // 탭 막대는 화면 위에 얹혀 안전 영역에 들지 않는다. 크게 볼 때 그 높이만큼 비켜야
                 // "사진 다시 불러오기"와 오른쪽 아래 배지가 탭 막대에 깔리지 않는다.

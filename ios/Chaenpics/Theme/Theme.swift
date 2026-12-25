@@ -8,6 +8,12 @@ enum Theme {
         static let white = Color(hex: 0xFFFFFF)
         static let pencil = Color(hex: 0x555555)
         static let line = Color(hex: 0xDCDCD8)
+        /// 카드, 박스, 입력창의 연한 테두리. 진하기는 이 값 하나로 앱 전체가 바뀐다.
+        static let softEdge = ink.opacity(0.14)
+        /// 카드 안 줄 사이의 구분선. 카드 테두리(`softEdge`)보다 옅어 묶음의 끝과 안쪽 줄이 갈린다.
+        static let divider = ink.opacity(0.09)
+        /// 점선 "+ 추가"와 시트·알림 막대의 가로선. 점선의 점이 보일 만큼은 진해야 해서 `softEdge`보다 진하다.
+        static let rule = ink.opacity(0.35)
         /// 메인 색. 민트라는 이름 대신 역할로 불러야 핑크나 레몬으로 바꿔도 이름이 맞는다.
         static let accent = Color(hex: 0x85CED1)
         /// 삭제에만 쓴다.
@@ -17,6 +23,8 @@ enum Theme {
     enum Shape {
         static let outline: CGFloat = 1.5
         static let divider: CGFloat = 1
+        /// 연한 테두리(`Colors.softEdge`)의 두께.
+        static let softEdge: CGFloat = 1
     }
 
     enum Spacing {

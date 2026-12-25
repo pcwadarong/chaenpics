@@ -82,12 +82,12 @@ struct PhotoInfoView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Theme.Colors.line.frame(height: Theme.Shape.divider)
+            Theme.Colors.divider.frame(height: Theme.Shape.divider)
             let isStacked = dynamicTypeSize.isAccessibilitySize
             AdaptiveStack(spacing: 0) {
                 Button(action: changeDate) { dateButtonLabel("날짜 바꾸기") }
                 if let roll = info.roll {
-                    Theme.Colors.line.frame(
+                    Theme.Colors.divider.frame(
                         width: isStacked ? nil : Theme.Shape.divider,
                         height: isStacked ? Theme.Shape.divider : nil
                     )
@@ -102,7 +102,7 @@ struct PhotoInfoView: View {
             .buttonStyle(.plain)
             .fixedSize(horizontal: false, vertical: true)
             if let dateChange {
-                Theme.Colors.line.frame(height: Theme.Shape.divider)
+                Theme.Colors.divider.frame(height: Theme.Shape.divider)
                 dateUndo(dateChange)
             }
         }
@@ -158,7 +158,7 @@ struct PhotoInfoView: View {
             ForEach(info.links) { link in
                 HStack(spacing: 0) {
                     openLink(link)
-                    Theme.Colors.line.frame(width: Theme.Shape.divider)
+                    Theme.Colors.divider.frame(width: Theme.Shape.divider)
                     Button {
                         editLink(link)
                     } label: {
@@ -229,7 +229,7 @@ struct PhotoInfoView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Theme.Colors.line.frame(height: Theme.Shape.divider)
+                Theme.Colors.divider.frame(height: Theme.Shape.divider)
                 Button { turnLiveVideo(isOff) } label: { dateButtonLabel(isOff ? "라이브 다시 켜기" : "라이브 끄기") }
                     .buttonStyle(.plain)
             }
@@ -256,7 +256,7 @@ struct PhotoInfoView: View {
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
-                Theme.Colors.line.frame(height: Theme.Shape.divider)
+                Theme.Colors.divider.frame(height: Theme.Shape.divider)
                 Button(action: borrowPlace) { dateButtonLabel(isSplit ? "장소 고르기" : "이 장소 쓰기") }
                     .buttonStyle(.plain)
             }
@@ -276,7 +276,7 @@ struct PhotoInfoView: View {
         .foregroundStyle(Theme.Colors.pencil)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 10)
-        .overlay(alignment: .top) { Theme.Colors.ink.frame(height: Theme.Shape.outline) }
+        .overlay(alignment: .top) { Theme.Colors.rule.frame(height: Theme.Shape.outline) }
     }
 
     private var fileDetails: some View {

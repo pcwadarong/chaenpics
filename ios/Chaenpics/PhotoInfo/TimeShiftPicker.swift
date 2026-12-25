@@ -50,7 +50,7 @@ struct TimeShiftPicker: View {
                 .pickerStyle(.menu)
                 .tint(Theme.Colors.ink)
                 .frame(minHeight: Theme.Spacing.minTouchTarget)
-                .outlined()
+                .card()
         } else {
             picker.pickerStyle(.wheel)
         }

@@ -296,7 +296,7 @@ private struct CleanupRow<Actions: View>: View {
             }
             VStack(spacing: 0) {
                 details
-                Theme.Colors.line.frame(height: Theme.Shape.divider)
+                Theme.Colors.divider.frame(height: Theme.Shape.divider)
                 buttons
             }
         }
@@ -384,7 +384,7 @@ private struct CleanupRowButton: View {
         }
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1 : 0.4)
-        .overlay(alignment: .trailing) { Theme.Colors.line.frame(width: Theme.Shape.divider) }
+        .overlay(alignment: .trailing) { Theme.Colors.divider.frame(width: Theme.Shape.divider) }
         .accessibilityLabel("\(title), \(item.spokenSummary)")
     }
 }

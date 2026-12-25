@@ -107,8 +107,8 @@ struct FilmImportSheet: View {
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: Theme.Spacing.minTouchTarget - Theme.Shape.outline * 2)
-                    .outlined()
+                    .frame(minHeight: Theme.Spacing.minTouchTarget)
+                    .card()
             }
             row("필름", alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -175,8 +175,8 @@ struct FilmImportSheet: View {
                 .lineLimit(1)
                 .shrinksToMinimum(from: .footnote)
                 .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget - Theme.Shape.outline * 2, alignment: .leading)
-                .outlined(fill: isEditing ? Theme.Colors.accent : Theme.Colors.white)
+                .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
+                .card(fill: isEditing ? Theme.Colors.accent : Theme.Colors.white)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -271,7 +271,7 @@ private struct FilmFolderSheet: View {
                 VStack(spacing: 0) {
                     let rows = tree.rows(expanded: expanded)
                     ForEach(rows) { row in
-                        if row.id != rows.first?.id { Theme.Colors.line.frame(height: Theme.Shape.divider) }
+                        if row.id != rows.first?.id { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
                         FolderTreeRow(
                             row: row, isPicked: row.folder.id == form.folder?.id,
                             toggleExpansion: { expanded.formSymmetricDifference([row.folder.id]) },

@@ -45,7 +45,7 @@ struct PlaceBorrowSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
                 ForEach(Array(places.enumerated()), id: \.element) { index, place in
-                    if index > 0 { Theme.Colors.line.frame(height: Theme.Shape.divider) }
+                    if index > 0 { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
                     row(place)
                 }
             }

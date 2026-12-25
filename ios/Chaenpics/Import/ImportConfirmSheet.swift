@@ -58,6 +58,6 @@ struct ImportConfirmSheet: View {
     }
 
     private var divider: some View {
-        Theme.Colors.line.frame(height: Theme.Shape.divider)
+        Theme.Colors.divider.frame(height: Theme.Shape.divider)
     }
 }

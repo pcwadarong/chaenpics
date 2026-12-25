@@ -87,5 +87,5 @@ struct DeleteFromLibrarySheet: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var divider: some View { Theme.Colors.line.frame(height: Theme.Shape.divider) }
+    private var divider: some View { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
 }

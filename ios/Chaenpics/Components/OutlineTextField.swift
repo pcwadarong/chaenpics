@@ -17,7 +17,7 @@ struct OutlineTextField: View {
             .tint(Theme.Colors.ink)
             .padding(.horizontal, 12)
             .padding(.vertical, lines == nil ? 0 : 10)
-            .frame(minHeight: Theme.Spacing.minTouchTarget - Theme.Shape.outline * 2)
-            .outlined()
+            .frame(minHeight: Theme.Spacing.minTouchTarget)
+            .card()
     }
 }
