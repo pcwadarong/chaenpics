@@ -1,0 +1,11 @@
+// Cloudflare Pages 설정. staging 웹 뷰어(`chaenpics-web-staging`)를 올린다. 순서는 docs/STAGING.md "9. 웹 올리기".
+// 계정 id, 실제 주소, 비밀 값은 여기에 두지 않는다. 아래 이름은 이미 레포에 있는 공개 이름이다.
+{
+  "$schema": "../api/node_modules/wrangler/config-schema.json",
+  "name": "chaenpics-web-staging",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-12-01",
+  // functions/api/[[path]].ts가 /api를 이 Worker로 넘긴다. 인터넷을 거치지 않고, Worker 주소를 웹에 적지 않아도 된다.
+  // 이름은 api/wrangler.jsonc의 env.staging.name과 같아야 한다. 다르면 /api가 모두 502 api_unavailable이다.
+  "services": [{ "binding": "API", "service": "chaenpics-api-staging" }]
+}
