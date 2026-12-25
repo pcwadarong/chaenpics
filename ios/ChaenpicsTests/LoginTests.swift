@@ -357,6 +357,25 @@ struct LoginModelTests {
         #expect(store.saved == "session-2")
     }
 
+    @Test func renewalDuringSignOutDoesNotKeepTheSession() async {
+        let store = MemoryTokenStore("session-1")
+        let session = SessionLogin(store: store)
+        let model = LoginModel(
+            session: session, server: FakeLoginServer { "unused" },
+            beforeSignOut: { [session] in
+                // 기기를 지우는 요청의 답에 서버가 새 토큰을 붙였다.
+                let (response, request) = answer(200, to: "session-1", headers: [SessionLogin.renewalHeader: "session-1-renewed"])
+                session.received(response, for: request)
+                #expect(store.saved == "session-1-renewed")
+            }
+        )
+
+        await model.signOut()
+
+        #expect(!session.isSignedIn)
+        #expect(store.saved == nil)
+    }
+
     @Test func noticeWordsFollowTheMockup() {
         // 시안 docs/mockups/Login.dc.html의 2, 3.
         #expect(LoginModel.Notice.unreachable.title == "로그인하지 못했어요")

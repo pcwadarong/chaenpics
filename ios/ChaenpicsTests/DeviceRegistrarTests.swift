@@ -6,23 +6,31 @@ import Testing
 actor FakeDeviceServer: DeviceServer {
     private(set) var registered: [(id: String, registration: DeviceRegistration)] = []
     private(set) var removed: [String] = []
+    /// 서버가 처리한 순서.
+    private(set) var handled: [String] = []
     private var failures = 0
     /// 지우는 요청이 서버에 닿은 사이에 할 일.
     private var whileRemoving: (@Sendable () async -> Void)?
+    /// 등록 요청이 서버에 닿기 전에 할 일.
+    private var beforeRegistering: (@Sendable () async -> Void)?
 
     func failNext(_ count: Int) { failures = count }
     func whileRemoving(_ action: @escaping @Sendable () async -> Void) { whileRemoving = action }
+    func beforeRegistering(_ action: @escaping @Sendable () async -> Void) { beforeRegistering = action }
 
     func register(_ registration: DeviceRegistration, id: String) async throws {
+        await beforeRegistering?()
         if failures > 0 {
             failures -= 1
             throw APIError.unreachable(.notConnectedToInternet)
         }
         registered.append((id, registration))
+        handled.append("register")
     }
 
     func remove(id: String) async throws {
         removed.append(id)
+        handled.append("remove")
         await whileRemoving?()
         if failures > 0 {
             failures -= 1
@@ -153,6 +161,30 @@ struct DeviceRegistrarTests {
         await registrar.signOut()
 
         #expect(await server.registered.count == 1)
+        #expect(registrar.lastSent == nil)
+    }
+
+    @Test func signOutRemovesAfterTheRegistrationInFlight() async throws {
+        let registrar = registrar()
+        let (arrived, arrive) = AsyncStream.makeStream(of: Void.self)
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
+        await server.beforeRegistering {
+            arrive.finish()
+            for await _ in released {}
+        }
+        let registering = Task { await registrar.received(token: Self.token) }
+        for await _ in arrived {}
+
+        let signingOut = Task { await registrar.signOut() }
+        // 기다리지 않는다면 이 사이에 지우기가 먼저 닿는다.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await server.handled.isEmpty)
+        release.finish()
+        await registering.value
+        await signingOut.value
+
+        // 세션은 아직 있다. 그래도 늦게 끝난 등록을 보낸 것으로 남기지 않는다.
+        #expect(await server.handled == ["register", "remove"])
         #expect(registrar.lastSent == nil)
     }
 

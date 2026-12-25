@@ -75,42 +75,53 @@ final class SessionLogin: Login {
     let changes: AsyncStream<Change>
     private let continuation: AsyncStream<Change>.Continuation
     private let store: any SessionTokenStore
-    private let token: OSAllocatedUnfairLock<String?>
+    private let state: OSAllocatedUnfairLock<State>
+
+    private struct State {
+        var token: String?
+        /// 로그인할 때마다 하나씩 는다. 서버가 토큰을 새로 줘도 같은 로그인이라 그대로다.
+        var generation = 0
+    }
 
     init(store: any SessionTokenStore) {
         self.store = store
-        token = OSAllocatedUnfairLock(initialState: store.read())
+        state = OSAllocatedUnfairLock(initialState: State(token: store.read()))
         (changes, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
-    var isSignedIn: Bool { token.withLock { $0 != nil } }
+    var isSignedIn: Bool { state.withLock { $0.token != nil } }
 
     /// 로그인으로 받은 토큰을 둔다. Keychain에 두지 못하면 로그인하지 않은 것으로 남는다.
     func signIn(token newToken: String) throws {
-        try store.save(newToken)
-        token.withLock { $0 = newToken }
+        // 저장도 잠금 안에서 한다. 밖에서 하면 로그아웃이나 늦은 갱신이 끼어들어 Keychain과 메모리의 토큰이 달라질 수 있다.
+        try state.withLock { current in
+            try store.save(newToken)
+            current.token = newToken
+            current.generation += 1
+        }
         continuation.yield(.signedIn)
     }
 
     /// 기기에서 토큰을 지운다. 서버의 세션은 끊지 않는다. 서명 토큰이라 끊을 것이 없다(docs/APPLE.md "정한 것").
     /// 서버에 등록한 이 기기는 그 전에 `LoginModel.signOut`이 지운다.
     func signOut() {
-        token.withLock { current in
+        state.withLock { current in
             store.delete()
-            current = nil
+            current.token = nil
         }
         continuation.yield(.signedOut)
     }
 
-    /// 지금 토큰. 로그아웃을 시작할 때 잡아 두고 `signOut(ifCurrent:)`에 넘긴다.
-    var currentToken: String? { token.withLock { $0 } }
+    /// 지금 로그인의 번호. 로그아웃을 시작할 때 잡아 두고 `signOut(ifGeneration:)`에 넘긴다.
+    var generation: Int { state.withLock { $0.generation } }
 
-    /// 토큰이 아직 `expected`일 때만 로그아웃한다. 로그아웃이 서버를 기다리는 사이 다시 로그인했으면 새 토큰을 지우지 않는다.
-    func signOut(ifCurrent expected: String?) {
-        let ended = token.withLock { current in
-            guard current == expected else { return false }
+    /// 그 뒤로 다시 로그인하지 않았을 때만 로그아웃한다. 토큰 값으로 비교하면 기다리는 사이 서버가 토큰을 새로 줬을 때
+    /// 다시 로그인한 것으로 잘못 보고 새 토큰을 Keychain에 남긴다.
+    func signOut(ifGeneration expected: Int) {
+        let ended = state.withLock { current in
+            guard current.generation == expected, current.token != nil else { return false }
             store.delete()
-            current = nil
+            current.token = nil
             return true
         }
         if ended { continuation.yield(.signedOut) }
@@ -118,7 +129,7 @@ final class SessionLogin: Login {
 
     func authorize(_ request: inout URLRequest) async throws {
         // 로그아웃된 채로 서버에 보내지 않는다. 서버가 401로 답할 때와 같은 오류라 받는 쪽은 둘을 나누지 않는다.
-        guard let token = token.withLock({ $0 }) else { throw APIError.server(status: 401, code: "unauthorized") }
+        guard let token = state.withLock({ $0.token }) else { throw APIError.server(status: 401, code: "unauthorized") }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     }
 
@@ -127,19 +138,19 @@ final class SessionLogin: Login {
     func received(_ response: HTTPURLResponse, for request: URLRequest) {
         guard let sent = Self.bearer(request) else { return }
         if response.statusCode == 401 {
-            let ended = token.withLock { current in
-                guard current == sent else { return false }
+            let ended = state.withLock { current in
+                guard current.token == sent else { return false }
                 store.delete()
-                current = nil
+                current.token = nil
                 return true
             }
             if ended { continuation.yield(.expired) }
         } else if let renewed = response.value(forHTTPHeaderField: Self.renewalHeader), !renewed.isEmpty {
-            token.withLock { current in
-                guard current == sent else { return }
+            state.withLock { current in
+                guard current.token == sent else { return }
                 // Keychain에 두지 못해도 지금 토큰은 아직 쓸 수 있다. 다음 답에서 다시 받는다.
                 guard (try? store.save(renewed)) != nil else { return }
-                current = renewed
+                current.token = renewed
             }
         }
     }
