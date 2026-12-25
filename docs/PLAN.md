@@ -122,7 +122,10 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 
 ### 로그인·오프라인·ZIP
 
-- **로그인**: Sign in with Apple로 받은 토큰을 Worker가 검증하고, 내 Apple ID 하나만 통과시켜요. Apple Developer 사이트에서 만들 값과 넣는 곳은 [APPLE.md](APPLE.md)에 있어요.
+- **로그인**: Sign in with Apple로 받은 토큰을 Worker가 검증하고, 내 Apple 계정의 `sub` 하나만 통과시켜요(소유자 결정 2026-12-26). Apple Developer 사이트에서 만들 값과 넣는 곳은 [APPLE.md](APPLE.md)에 있어요.
+  - 통과하면 서버가 서명한 세션 토큰을 줘요. DB에 남기지 않아서, 모든 기기를 한꺼번에 끊으려면 서명 키를 바꿔요. 기간은 아직 정하지 않았고(소유자 결정 대기), 쓸 때마다 늘리는 방식이 되게 만들어요.
+  - 로그아웃은 기기에서 토큰을 지워요. 탈퇴는 없어요. 맥의 백업 스크립트는 `/backups`만 통과하는 토큰을 따로 써요.
+  - 화면은 시안 [Login.dc.html](mockups/Login.dc.html)(앱), [WebLogin.dc.html](mockups/WebLogin.dc.html)(웹)을 따라요. Apple 로그인 버튼 하나와, 서버에 닿지 못했거나 허용하지 않은 계정일 때 버튼 위(웹은 아래)의 알림 한 칸이에요. 로그인 창을 사용자가 닫으면 알리지 않아요.
 - **오프라인**: 메타 전체와 썸네일은 항상 폰에 캐시해요. EXIF 원문만 빼고, 사진 정보를 열 때 받아요. 사진 2만 장이면 EXIF 원문이 나머지 정보의 세 배쯤이에요(한 장에 3KB로 어림). 원본은 "이 폴더 기기에 보관"을 켠 폴더만 내려받아요.
   - 메타는 SQLite 파일 하나에 둬요(`ios/Chaenpics/Cache/LibraryCache.swift`). 12개 목록을 같은 `revision`으로 끝까지 받았을 때만 한 트랜잭션으로 바꾸고, 받다 말면 앞의 캐시가 그대로예요. 앱에서 쓴 뒤에는 서버가 답한 사진의 줄만 고쳐요.
   - 서버에 닿지 못하면 캐시를 보여줘요. 캐시를 본 화면에서 쓰기 전에는 서버의 `revision`이 캐시와 같은지 확인하고, 다르면 보내지 않고 다시 읽게 해요. 캐시를 본 채로 서버에 닿지 못하면 쓰기를 남기지 않고 실패로 알려요.
@@ -165,6 +168,7 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 | `purge_log` | photo\_id, run\_id, r2\_key, bytes, deleted\_at, requested\_at, purged\_at | requested\_at | 완전히 지운 사진마다 한 줄이에요. 사진이 없어진 뒤에도 남아요. deleted\_at은 휴지통에 넣은 시각, purged\_at은 다 지운 시각이에요 |
 | `notification_sends` | id, kind, sent\_at, photo\_count | photo\_count | 서버가 보낸 알림. 같은 알림을 일주일에 한 번만 보내려고 남겨요. kind: blog\_waiting, backup\_due. sent\_at은 예약 실행이 잡힌 시각이에요. photo\_count는 보낼 때 센 장 수이고, 백업 알림이면 비어 있어요. 보낸 줄을 더하기만 하고 고치거나 지우지 않아요 |
 | `backup_runs` | id, finished\_at | 없음 | 맥의 백업 스크립트가 R2를 외장 디스크로 다 복사한 때예요. 복사가 성공했을 때만 한 줄씩 더하고, 고치거나 지우지 않아요. finished\_at은 서버가 기록 요청을 받은 시각이에요. 맥의 시계가 앞서 있으면 미래 시각이 남아 백업 알림이 오래 오지 않아서 서버가 정해요. 가장 최근 것 뒤 30일이 넘으면 백업 알림을 보내요 |
+| `devices` (#20에서 더함) | id, apns\_token, apns\_env, notify\_backup, notify\_blog\_waiting, updated\_at | 없음 | 서버 푸시를 받을 기기예요. apns\_env는 sandbox나 production이에요. 지금은 Xcode로 폰에 바로 설치해서 sandbox예요. notify\_\*는 설정 탭의 서버 알림 켜고 끈 값이에요. 추가만 하는 마이그레이션으로 더해요(소유자 결정 2026-12-26). 컬럼은 구현 PR에서 정해요 |
 | `export_presets` | name, quality, max\_edge, video, packaging, keep\_folders, write\_dates, strip\_gps, naming | max\_edge, keep\_folders, video | 자주 쓰는 내보내기 설정 저장. 같은 이름은 하나만 있어서 name으로 구별하고, 폴더 이름처럼 앞뒤 공백과 NFC를 맞춰요. quality: original, compressed. max\_edge는 긴 변의 픽셀 수이고 원본이면 비어 있어요. video는 압축일 때 동영상의 화질이에요: 1080p, 720p, original. 이 칸이 없던 예전 프리셋은 1080p로 읽어요. packaging: each, zip. keep\_folders는 ZIP의 폴더 구조를 유지할지이고 각각 저장이면 비어 있어요. write\_dates와 strip\_gps는 true/false. naming: taken\_at(찍은 날짜와 시각), original(원래 파일 이름). 서버 테이블은 만들지 않고 폰에만 둬요(#14에서 정함). 앱 설정에 가깝고 혼자 쓰는 앱이라서예요. 폰을 바꾸면 다시 만들어야 해요 |
 
 ## 기능 명세

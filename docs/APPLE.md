@@ -1,7 +1,27 @@
 # Apple Developer 설정
 
 Sign in with Apple(#18), 서버 푸시(#20), 맥 웹 뷰어 로그인(#21)에 쓸 값을 Apple Developer 사이트에서 만드는 순서다. 소유자가 [developer.apple.com/account](https://developer.apple.com/account)에 로그인해 위에서부터 차례로 한다.
-Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. 이 문서는 Apple 쪽만 다룬다.
+Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. 이 문서는 Apple 쪽과, 그 값을 쓰는 로그인과 푸시의 정해진 방식을 다룬다.
+
+## 정한 것 (2026-12-26)
+
+| 무엇 | 정한 것 | 정한 사람 |
+| --- | --- | --- |
+| 누가 들어오나 | Apple 계정의 `sub` 하나만. 메일 주소로 거르지 않는다 | 소유자 |
+| 내 `sub`를 처음 아는 법 | 거절된 로그인의 `sub`를 `wrangler tail` 로그에만 남긴다. 소유자가 보고 `OWNER_APPLE_SUB` secret으로 넣는다. 응답과 DB에는 남기지 않는다 | 소유자 |
+| 앱 설치 | Xcode로 소유자 폰에 바로 설치. `aps-environment`는 `development`, 푸시는 sandbox APNs | 소유자 |
+| 기기 등록 | `devices` 테이블을 더한다(추가만). 기기 토큰과 함께 어느 APNs(sandbox, production)인지 보낸다 | 소유자 |
+| 로그인 화면 | 시안 [Login.dc.html](mockups/Login.dc.html)(앱), [WebLogin.dc.html](mockups/WebLogin.dc.html)(웹) | 소유자 확인 대기 |
+| 세션 | 서버가 HMAC으로 서명한 토큰을 준다. DB를 바꾸지 않는다. 모든 기기를 한꺼번에 끊으려면 `SESSION_SECRET`을 바꾼다 | 데스크 |
+| 세션 기간 | 미정(소유자 결정 대기). 쓸 때마다 만료를 늘리는(sliding) 방식이 되게 만든다 | 대기 |
+| 로그아웃과 탈퇴 | 로그아웃은 기기에서 토큰을 지운다. 탈퇴는 만들지 않는다. 그래서 Sign in with Apple 키도 지금 만들지 않는다 | 데스크 |
+| 백업 스크립트 | `BACKUP_TOKEN`을 따로 둔다. 이 토큰은 `/backups`만 통과한다 | 데스크 |
+| Team ID | `ios/project.yml`에 커밋한다. 서명된 앱 안에 보이는 공개 값이다 | 데스크 |
+| 웹과 API | Pages Functions가 `/api`를 Worker로 넘긴다. 같은 출처라 Worker에 CORS를 더하지 않는다 | 데스크 |
+
+> **세션은 하나씩 끊을 수 없다.** 서명 토큰은 서버에 남지 않아서, 폰을 잃어버리면 `SESSION_SECRET`을 바꿔 모든 기기의 로그인을 푼다. 혼자 쓰는 앱이라 기기가 둘(폰, 맥)뿐이어서 이렇게 정했다. 하나씩 끊어야 하면 그때 세션 테이블을 더한다.
+
+> **sliding으로 하면 쓰는 동안은 만료되지 않는다.** 기간이 정해지면 "마지막으로 쓴 뒤 n일"로 세고, 서버가 만료가 가까운 토큰에 새 토큰을 같이 돌려준다. 최초 로그인부터 세는 최대 기간을 둘지도 그때 같이 정한다.
 
 ## 먼저 알아 둘 것
 
@@ -25,16 +45,17 @@ Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. �
 
 | 값 | 만드는 곳 | 구분 | 넣는 곳 |
 | --- | --- | --- | --- |
-| Team ID `<TEAM_ID>` (10자) | 1번 | 공개 | `ios/project.yml`의 `DEVELOPMENT_TEAM`, Worker vars(`APPLE_TEAM_ID`) |
+| Team ID `<TEAM_ID>` (10자) | 1번 | 공개 | `ios/project.yml`의 `DEVELOPMENT_TEAM`(커밋한다), Worker vars(`APPLE_TEAM_ID`) |
 | 앱 번들 id `com.pcwadarong.chaenpics` | 2번 | 공개 | 이미 `project.yml`. Worker vars(로그인 토큰의 `aud`, 푸시의 topic) |
 | 위젯 번들 id, App Group | 2번 | 공개 | 이미 `project.yml` |
 | Services ID `<SERVICES_ID>` (예: `com.pcwadarong.chaenpics.web`) | 4번 | 공개 | `web/` 빌드 설정, Worker vars(웹 로그인 토큰의 `aud`) |
 | 웹 돌아올 주소 `https://<staging 웹 주소>/<경로>` | 4번 | 공개 | Apple의 Services ID 설정, `web/` 빌드 설정 |
-| 내 Apple 계정의 `sub` | 첫 로그인 때 알게 된다 | 개인 | Worker secret(`OWNER_APPLE_SUB`) |
+| 내 Apple 계정의 `sub` | 첫 로그인 때 `wrangler tail`로 본다(8번) | 개인 | Worker secret(`OWNER_APPLE_SUB`) |
 | APNs Key ID `<APNS_KEY_ID>` (10자) | 6번 | 공개 | Worker vars(`APNS_KEY_ID`) |
 | APNs 키 `AuthKey_<APNS_KEY_ID>.p8` | 6번 | 비밀 | Worker secret(`APNS_PRIVATE_KEY`). 비밀번호 관리자 |
 | 세션 서명 키 | 소유자 맥에서 만든다(7번) | 비밀 | Worker secret(`SESSION_SECRET`) |
-| Sign in with Apple 키 `.p8`, Key ID | 5번, 필요해질 때만 | 비밀 / 공개 | 쓰게 되면 Worker secret |
+| 백업 스크립트 토큰 | 소유자 맥에서 만든다(7번) | 비밀 | Worker secret(`BACKUP_TOKEN`), 맥의 비밀번호 관리자. `scripts/backup.sh`는 환경 변수로 받는다 |
+| Sign in with Apple 키 `.p8`, Key ID | 만들지 않는다(5번) | 비밀 / 공개 | 쓰게 되면 Worker secret |
 
 `sub`는 Apple이 이 팀의 앱에서 내 계정에 주는 고정된 id다. 메일 주소는 "나의 이메일 가리기"를 고르면 바뀔 수 있어서, 한 사람만 통과시키는 기준은 `sub`로 둔다.
 
@@ -64,7 +85,7 @@ App Group은 Identifiers → `+` → App Groups → `group.com.pcwadarong.chaenp
 
 Xcode → Settings → Accounts에 이 Apple 계정을 넣는다. 앱의 서명은 Xcode의 자동 서명이 2번의 App ID로 프로필을 만든다. 폰을 맥에 연결하고 처음 빌드할 때 폰이 계정에 등록된다.
 
-`DEVELOPMENT_TEAM`과 entitlements(`com.apple.developer.applesignin`, `aps-environment`)는 구현 PR이 `project.yml`에 넣는다. 사이트에서 기능을 켜기만 하고 entitlements가 없으면 앱은 에러 없이 로그인 버튼이나 푸시 등록에서 실패한다.
+`DEVELOPMENT_TEAM`과 entitlements(`com.apple.developer.applesignin`, `aps-environment: development`)는 구현 PR이 `project.yml`에 넣는다. 사이트에서 기능을 켜기만 하고 entitlements가 없으면 앱은 에러 없이 로그인 버튼이나 푸시 등록에서 실패한다.
 
 ## 4. 웹 로그인용 Services ID (웹을 staging에 올린 뒤)
 
@@ -94,7 +115,7 @@ prod 웹 주소는 prod를 열 때 같은 Services ID에 도메인과 주소를 
 
 앱과 웹이 받은 로그인 토큰(identity token)은 Apple의 공개 키(`https://appleid.apple.com/auth/keys`)로 검증한다. 이 검증에는 비밀 키가 필요 없다.
 
-비밀 키는 Apple 서버에 직접 물어볼 때만 필요하다. 로그인 코드를 refresh token으로 바꾸거나, Apple 쪽 연결을 끊을 때(token revoke)다. 지금 계획에는 둘 다 없어서 만들지 않는다. 쓰게 되면 그때 아래처럼 만든다.
+비밀 키는 Apple 서버에 직접 물어볼 때만 필요하다. 로그인 코드를 refresh token으로 바꾸거나, Apple 쪽 연결을 끊을 때(token revoke)다. 세션은 서버가 따로 주고 탈퇴는 만들지 않기로 해서(위 "정한 것") 둘 다 쓰지 않는다. 쓰게 되면 그때 아래처럼 만든다.
 
 Keys → `+` → Key Name `Chaenpics Sign in with Apple` → **Sign in with Apple**만 체크 → Configure에서 Primary App ID `com.pcwadarong.chaenpics` → Register → Download.
 
@@ -120,7 +141,7 @@ Register → Download로 `AuthKey_<APNS_KEY_ID>.p8`을 받는다. 화면에 보�
 | `.p8` 파일 | 비밀번호 관리자에 파일째. 맥의 다운로드 폴더에서는 7번 뒤에 지운다 |
 | Key ID | 비밀번호 관리자. 레포의 Worker vars에 넣어도 된다 |
 
-> **개발 빌드와 배포 빌드는 푸시 서버가 다르다.** Xcode로 폰에 바로 설치한 앱은 `aps-environment`가 `development`라 기기 토큰이 sandbox(`api.sandbox.push.apple.com`)에서만 통한다. TestFlight 앱은 production(`api.push.apple.com`)이다. 다른 쪽으로 보내면 `BadDeviceToken`으로 거절된다. 키 하나가 둘 다 되도록 Environment를 위처럼 고른다.
+> **개발 빌드와 배포 빌드는 푸시 서버가 다르다.** 이 앱은 Xcode로 소유자 폰에 바로 설치하므로 sandbox로 보낸다. Xcode로 폰에 바로 설치한 앱은 `aps-environment`가 `development`라 기기 토큰이 sandbox(`api.sandbox.push.apple.com`)에서만 통한다. TestFlight 앱은 production(`api.push.apple.com`)이다. 다른 쪽으로 보내면 `BadDeviceToken`으로 거절된다. 키 하나가 둘 다 되도록 Environment를 위처럼 고른다.
 
 ## 7. 비밀 값을 Worker에 넣기
 
@@ -137,14 +158,38 @@ npx wrangler secret put APNS_PRIVATE_KEY --config wrangler.staging.local.jsonc -
 # 세션 서명 키. 만들자마자 넘기고 어디에도 적지 않는다. 바꾸면 모든 로그인이 풀린다
 openssl rand -base64 32 | npx wrangler secret put SESSION_SECRET --config wrangler.staging.local.jsonc --env staging
 
+# 백업 스크립트 토큰. 같은 값을 맥에서도 써야 해서 비밀번호 관리자에 먼저 넣고, 거기서 복사해 붙인다(화면에 안 보인다)
+read -rs BACKUP_TOKEN && printf '%s' "$BACKUP_TOKEN" | npx wrangler secret put BACKUP_TOKEN --config wrangler.staging.local.jsonc --env staging
+unset BACKUP_TOKEN
+
 npx wrangler secret list --config wrangler.staging.local.jsonc --env staging   # 이름만 보인다
 npx wrangler logout
 ```
 
 - secret 이름은 구현 PR에서 바뀔 수 있다. 그 PR의 설명과 `api/wrangler.jsonc`의 `secrets.required`를 따른다
-- `OWNER_APPLE_SUB`를 넣는 순서는 서버 로그인 PR이 정한다. 첫 로그인 전에는 내 `sub`를 알 수 없다
+- `OWNER_APPLE_SUB`는 8번에서 넣는다. 첫 로그인 전에는 내 `sub`를 알 수 없다
 - staging과 prod는 키를 같이 써도 되지만 `SESSION_SECRET`은 환경마다 따로 만든다. 같으면 staging의 로그인이 prod에서도 통한다
 - 끝나면 `.p8`을 다운로드 폴더에서 지운다(`rm -P`). 사본은 비밀번호 관리자 하나만 둔다
+
+## 8. 내 `sub` 넣기 (서버 로그인을 배포한 뒤)
+
+`OWNER_APPLE_SUB`가 없거나 다른 계정이면 서버는 로그인을 거절하고, 그 토큰의 `sub`를 Worker 로그에만 한 줄 남긴다. 응답에는 넣지 않는다.
+
+```bash
+cd api
+npx wrangler login
+npx wrangler tail --config wrangler.staging.local.jsonc --env staging   # 이 창을 띄워 둔 채로 앱에서 로그인을 누른다
+```
+
+로그에 나온 `sub`가 지금 로그인한 내 계정의 것인지, 그 시각에 다른 로그인이 없었는지 본다. 맞으면 tail을 끄고 넣는다.
+
+```bash
+read -rs OWNER_APPLE_SUB && printf '%s' "$OWNER_APPLE_SUB" | npx wrangler secret put OWNER_APPLE_SUB --config wrangler.staging.local.jsonc --env staging
+unset OWNER_APPLE_SUB
+npx wrangler logout
+```
+
+> **로그에 `sub`가 여러 개면 넣지 않는다.** tail을 띄운 동안 다른 사람이 로그인을 시도했다는 뜻이다. 어느 것이 내 것인지 모르면 tail을 다시 띄우고 한 번 더 누른다.
 
 ## 다 했는지 보기
 
@@ -155,7 +200,8 @@ npx wrangler logout
 | 위젯 App ID와 App Group이 있고 둘이 이어져 있다 | 2번 | 된다 |
 | 폰에 Xcode로 설치된다 | 3번. entitlements는 구현 PR 뒤 | 구현 PR 뒤 |
 | APNs 키(.p8)와 Key ID가 비밀번호 관리자에 있다 | 6번 | 된다 |
-| Worker에 `APNS_PRIVATE_KEY`, `SESSION_SECRET`이 들어갔다 | 7번, `secret list` | staging 설정이 있으면 된다 |
+| Worker에 `APNS_PRIVATE_KEY`, `SESSION_SECRET`, `BACKUP_TOKEN`이 들어갔다 | 7번, `secret list` | staging 설정이 있으면 된다 |
+| 내 계정으로만 로그인된다 | 8번 뒤 앱에서 로그인. 다른 Apple 계정은 거절된다 | 서버 로그인 배포 뒤 |
 | Services ID와 돌아올 주소 | 4번 | 웹을 staging에 올린 뒤 |
 
 ## 남은 구현
@@ -164,9 +210,11 @@ npx wrangler logout
 
 | 조각 | 이슈 | 필요한 값 | 먼저 있어야 하는 것 |
 | --- | --- | --- | --- |
-| 1. 서버: identity token 검증과 세션 | #18 | 번들 id, Team ID, `OWNER_APPLE_SUB`, `SESSION_SECRET` | 없음. 로컬에서 테스트 키로 먼저 만든다 |
-| 2. 앱: 로그인 화면과 staging 빌드 | #18 | Team ID, 2번 App ID | 1 |
+| 1. 서버: identity token 검증, 서명 토큰 세션, `BACKUP_TOKEN` | #18 | 번들 id, Team ID, `OWNER_APPLE_SUB`, `SESSION_SECRET`, `BACKUP_TOKEN` | 없음. 로컬에서 테스트 키로 먼저 만든다. 세션 기간은 소유자 답을 기다린다 |
+| 2. 앱: 로그인 화면과 staging 빌드 | #18 | Team ID, 2번 App ID | 1, 로그인 시안 확인 |
 | 3. staging에서 업로드, 삭제, 복구, 백업 확인 | #18 | STAGING.md의 값 | 1, 2 |
-| 4. 앱: 기기 토큰 등록과 알림 설정 보내기 | #20 | 2번의 Push Notifications | 1 |
-| 5. 서버: APNs 발송(`PushSender`) | #20 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, Team ID | 4 |
-| 6. 웹: staging 배포와 로그인 | #21 | Services ID, 돌아올 주소 | 1 |
+| 4. 서버와 앱: `devices` 테이블, 기기 토큰과 APNs 환경 등록, 알림 설정 보내기 | #20 | 2번의 Push Notifications | 1 |
+| 5. 서버: APNs 발송(`PushSender`). sandbox로 한 번 보내 보는 것부터 | #20 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, Team ID | 4 |
+| 6. 웹: Pages 배포, `/api`를 Worker로 넘기는 Functions, 로그인 | #21 | Services ID, 돌아올 주소 | 1, 로그인 시안 확인 |
+
+> **APNs는 HTTP/2로만 받는다.** Worker의 `fetch`가 `api.sandbox.push.apple.com`에 HTTP/2로 닿는지 확인하지 못했다. 5번 조각은 staging에서 내 폰으로 한 번 보내 보는 것부터 하고, 안 되면 발송 방식을 다시 정한다.
