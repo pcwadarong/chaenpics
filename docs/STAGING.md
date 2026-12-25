@@ -3,7 +3,7 @@
 이슈 #18의 Cloudflare 부분을 실제로 만드는 순서다. 소유자가 자기 맥에서 `npx wrangler login`을 한 뒤 위에서부터 차례로 실행한다.
 레포의 설정(`api/wrangler.jsonc`의 `env.staging`)은 이 순서대로 만든 것에 맞춰 두었고, 실제 값은 레포에 넣지 않는다.
 
-Sign in with Apple은 유료 Apple 계정이 생긴 뒤에 따로 붙인다. 그 전에는 배포한 서버가 `localhost`가 아닌 요청을 모두 403 `local_only`로 거절해서, 앱으로 올리고 지우는 확인은 아직 할 수 없다. 이 문서에서는 만들기, 잠금 확인, 배포까지만 한다.
+Sign in with Apple은 유료 Apple 계정이 생긴 뒤에 따로 붙인다. Apple Developer 사이트에서 만들 값은 [APPLE.md](APPLE.md)에 있다. 그 전에는 배포한 서버가 `localhost`가 아닌 요청을 모두 403 `local_only`로 거절해서, 앱으로 올리고 지우는 확인은 아직 할 수 없다. 이 문서에서는 만들기, 잠금 확인, 배포까지만 한다.
 
 ## 먼저 알아 둘 것
 
