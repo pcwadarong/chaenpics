@@ -39,10 +39,21 @@ const PEOPLE_DELETE = /"DELETE FROM (tags|dismissed_suggestions)"/g;
 const SIMILAR = "api/src/similar.ts";
 const SIMILAR_DELETE = /"DELETE FROM (similar_members|similar_groups)"/g;
 
+/** 푸시를 보낼 기기를 없애는 SQL. 사진이 아니라 보낼 곳이라 로그아웃하면 지운다. */
+const DEVICES = "api/src/routes/devices.ts";
+const DEVICES_DELETE = /"DELETE FROM devices"/g;
+
 describe("R2의 파일을 지우는 코드", () => {
-  it("레포를 훑었을 때, purgeTrash.ts 하나에만 있고 DB의 행을 지우는 SQL은 정해진 세 파일에만 있어야 한다", () => {
+  it("레포를 훑었을 때, purgeTrash.ts 하나에만 있고 DB의 행을 지우는 SQL은 정해진 네 파일에만 있어야 한다", () => {
     expect(files).toEqual(expect.arrayContaining(["api/src/storage.ts", "api/seed/run.ts", "api/wrangler.jsonc"]));
-    expect(filesMatching(DELETE_WORD)).toEqual([CHANGES, PURGE, PEOPLE, SIMILAR]);
+    expect(filesMatching(DELETE_WORD)).toEqual([DEVICES, CHANGES, PURGE, PEOPLE, SIMILAR].sort());
+  });
+
+  it("devices.ts가 지우는 것은 기기의 행뿐이어야 한다", () => {
+    const devices = readFileSync(join(ROOT, DEVICES), "utf8");
+    expect(devices.match(DEVICES_DELETE)).toHaveLength(1);
+    expect(devices.replaceAll(DEVICES_DELETE, "")).not.toMatch(DELETE_WORD);
+    expect(devices).not.toMatch(/bucket|storage/i);
   });
 
   it("changes.ts가 지우는 것은 메모, 링크, 사진에 붙은 태그의 행뿐이어야 한다", () => {

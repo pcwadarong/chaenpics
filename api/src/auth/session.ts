@@ -142,6 +142,7 @@ export const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
         : null;
   if (!session) throw new ApiError(401, "unauthorized");
   if (session.client === "web") requireWebOrigin(c);
+  c.set("client", session.client);
 
   await next();
   if (needsRenewal(session, now)) deliverSession(c, session.client, await issueSession(c.env.SESSION_SECRET, session.client, now));

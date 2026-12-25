@@ -32,4 +32,5 @@ export type ReadableBucket = Pick<R2Bucket, "head" | "list">;
 /** 로컬 시드(seed/)만 쓴다. `Env`에는 넣지 않아서 라우트는 파일을 쓸 수 없다. */
 export type SeedableBucket = Pick<R2Bucket, "list" | "put">;
 
-export type AppEnv = { Bindings: Env };
+/** `client`는 세션이 확인한 쪽이다(`requireSession`). 로컬 설정의 localhost와 `BACKUP_TOKEN`으로 온 요청에는 없다. */
+export type AppEnv = { Bindings: Env; Variables: { client?: "app" | "web" } };

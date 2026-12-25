@@ -71,7 +71,7 @@ struct AppNotification: Hashable, Sendable {
     }
 }
 
-/// 알림 종류마다 켜고 끈 값. 이 폰에만 둔다. 서버 알림의 값을 서버에 보내는 건 기기 토큰을 등록할 때 한다(20-N3b).
+/// 알림 종류마다 켜고 끈 값. 폰에 둔다. 서버 알림의 값은 기기를 서버에 등록할 때 함께 보낸다(`DeviceRegistrar`).
 struct NotificationSettings {
     let defaults: UserDefaults
 

@@ -12,7 +12,7 @@ struct LoginGate<Content: View>: View {
         // ZStack 하나에 붙여 게이트가 떠 있는 동안 한 번만 돈다.
         ZStack {
             if model.isSignedIn {
-                content().environment(\.signOut, model.signOut)
+                content().environment(\.signOut) { Task { await model.signOut() } }
             } else {
                 LoginScreen(model: model)
             }

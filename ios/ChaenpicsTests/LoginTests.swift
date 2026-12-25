@@ -312,12 +312,66 @@ struct LoginModelTests {
         let watching = Task { await model.watch() }
         defer { watching.cancel() }
 
-        model.signOut()
+        await model.signOut()
         // 직접 로그아웃은 안내 없이 로그인 화면으로 간다. watch가 받은 뒤에도 그대로다.
         try await Task.sleep(for: .milliseconds(100))
 
         #expect(!model.isSignedIn)
         #expect(model.notice == nil)
+        #expect(!session.isSignedIn)
+        #expect(store.saved == nil)
+    }
+
+    @Test func signOutRemovesTheDeviceWhileTheSessionIsStillThere() async {
+        let session = SessionLogin(store: MemoryTokenStore("session-1"))
+        let seen = SignOutSeen()
+        var model: LoginModel!
+        model = LoginModel(
+            session: session, server: FakeLoginServer { "unused" },
+            beforeSignOut: { [session] in
+                // 화면은 이미 로그인 화면이고, 서버에 보낼 세션은 아직 있어야 한다.
+                seen.value = (model.isSignedIn, session.isSignedIn)
+            }
+        )
+
+        await model.signOut()
+
+        #expect(seen.value.map { [$0.0, $0.1] } == [false, true])
+        #expect(!session.isSignedIn)
+    }
+
+    @Test func signInDuringSignOutKeepsTheNewToken() async {
+        let store = MemoryTokenStore("session-1")
+        let session = SessionLogin(store: store)
+        let model = LoginModel(
+            session: session, server: FakeLoginServer { "unused" },
+            beforeSignOut: { [session] in
+                // 서버에서 기기를 지우는 사이 로그인 화면에서 다시 로그인했다.
+                try? session.signIn(token: "session-2")
+            }
+        )
+
+        await model.signOut()
+
+        #expect(session.isSignedIn)
+        #expect(store.saved == "session-2")
+    }
+
+    @Test func renewalDuringSignOutDoesNotKeepTheSession() async {
+        let store = MemoryTokenStore("session-1")
+        let session = SessionLogin(store: store)
+        let model = LoginModel(
+            session: session, server: FakeLoginServer { "unused" },
+            beforeSignOut: { [session] in
+                // 기기를 지우는 요청의 답에 서버가 새 토큰을 붙였다.
+                let (response, request) = answer(200, to: "session-1", headers: [SessionLogin.renewalHeader: "session-1-renewed"])
+                session.received(response, for: request)
+                #expect(store.saved == "session-1-renewed")
+            }
+        )
+
+        await model.signOut()
+
         #expect(!session.isSignedIn)
         #expect(store.saved == nil)
     }
@@ -390,4 +444,9 @@ struct LoginScreenTests {
 
         #expect(!screen.exists("로그아웃"))
     }
+}
+
+@MainActor
+private final class SignOutSeen {
+    var value: (Bool, Bool)?
 }
