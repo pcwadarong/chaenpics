@@ -123,6 +123,8 @@ node seed/run.ts --persist-to <폴더>
 | `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다. 라이브 포토는 `live_video_sha256`를 더한다 |
 | `POST /photos` | 업로드가 끝난 사진을 기록한다. 라이브 포토는 `live_video: {sha256, bytes, md5}`를, 함께 찍은 RAW와 JPEG는 `bundle_id`를 더한다 |
 | `POST /backups` | `{}`. 맥의 백업이 끝났다고 남긴다. 201과 `{backup_run: {id, finished_at}}`을 준다(아래 "백업") |
+| `POST /devices/:id` | `{apns_token, apns_env, notify_backup, notify_blog_waiting}`. 서버 푸시를 받을 기기를 등록하거나 고친다. 앱 세션으로만 받는다(아래 "기기") |
+| `POST /devices/:id/remove` | `{}`. 로그아웃할 때 이 기기를 없앤다. 없는 id도 200이다 |
 
 사진에 붙은 태그, 메모, 링크, 묶음에는 휴지통에 있는 사진의 것도 들어 있다.
 
@@ -901,7 +903,7 @@ async scheduled(_: ScheduledController, env: Env) {
 - **시각**: `now`는 예약 실행이 잡힌 시각(`controller.scheduledTime`)이다. 실제로 돈 시각은 몇 초씩 흔들려서, 그걸로 세면 7일째 실행이 1초 모자라 하루 밀린다. 모든 계산이 UTC 밀리초라 서버의 시간대와 상관없다.
 - **기록**: 보낸 알림은 `notification_sends`에 한 줄씩 더한다(`kind`, `sent_at`, `photo_count`). 한 실행에서 보낸 것은 batch 하나로 남긴다. 고치거나 지우지 않는다.
 - **순서**: 보낸 뒤에 남긴다. 보내기가 실패하면 남기지 않아 다음 실행에서 다시 보낸다. 남기기가 실패하면 이번에 보낸 것이 모두 한 번 더 갈 수 있다. 놓치는 것보다 두 번 받는 쪽을 골랐다.
-- **보낼 곳**: 발송은 `PushSender` 뒤에 있다. 애플 푸시로 보내는 구현은 아직 없어서 `scheduled`는 `sender` 없이 부른다. 그러면 규칙만 보고 로그에 "보낼 곳 없음"으로 남기며 `notification_sends`에는 쓰지 않는다. 보내지 않은 알림을 남기면 실제로 보내기 시작한 뒤 일주일을 쉬게 된다.
+- **보낼 곳**: 발송은 `PushSender` 뒤에 있다. 받을 기기와 종류별로 켠 값은 `devices`에 있다(아래 "기기"). 애플 푸시로 보내는 구현은 아직 없어서 `scheduled`는 `sender` 없이 부른다. 그러면 규칙만 보고 로그에 "보낼 곳 없음"으로 남기며 `notification_sends`에는 쓰지 않는다. 보내지 않은 알림을 남기면 실제로 보내기 시작한 뒤 일주일을 쉬게 된다.
 - 한 실행에 D1 쿼리를 최대 4개 쓴다(`test/notify.test.ts`의 "D1 쿼리 수"가 확인한다).
 
 | 쿼리 | 개수 |
@@ -912,6 +914,24 @@ async scheduled(_: ScheduledController, env: Env) {
 | 보낸 것 남기기(batch 하나) | 1 |
 
 정기 실행 전체로는 휴지통 비우기 최대 44개, `eraseDayMemos`를 붙이면 1개, 알림 4개로 최대 49개다. 무료 플랜의 한도 50개에 1개 남는다. 알림 종류를 더하면 세는 쿼리가 하나씩 늘어서, 그 전에 세는 쿼리를 묶거나 한도를 다시 센다.
+
+### 기기
+
+서버 푸시를 받을 기기는 `devices`에 한 줄씩 있다(`migrations/0014_devices.sql`). 앱이 로그인한 뒤 APNs에서 받은 기기 토큰을 보낸다.
+
+| 칸 | 값 |
+| --- | --- |
+| `id` | 앱이 설치될 때 한 번 만든 UUID. 소문자로 맞춘다. 토큰이 바뀌어도 같은 줄을 고친다 |
+| `apns_token` | APNs 기기 토큰. 16진수 64~200자이고 소문자로 맞춘다. 같은 토큰은 한 줄만 둔다 |
+| `apns_env` | `sandbox`(Xcode로 바로 설치한 앱) 또는 `production`(TestFlight, App Store). 그 밖의 값은 400이다 |
+| `notify_backup`, `notify_blog_waiting` | 설정 탭의 서버 알림을 켜고 끈 값. 응답은 `true`/`false`, DB는 1/0이다 |
+| `updated_at` | 서버가 마지막으로 등록을 받은 시각 |
+
+- **앱 세션만**: 웹 세션은 403 `app_session_required`다. 로컬 설정의 localhost는 다른 라우트처럼 세션 없이 받는다.
+- **같은 토큰은 하나**: 다른 id가 같은 토큰을 보내면 옛 줄을 지우고 새 id로 둔다. 다시 설치해 id만 바뀐 때라, 남기면 같은 폰에 두 번 보낸다.
+- **토큰은 남기지 않는다**: 응답에 싣지 않고, 로그에도 찍지 않는다. 주소에 넣지 않으려고 본문으로 받는다.
+- **지우기**: `POST /devices/:id/remove`가 이 기기의 줄만 없앤다. 사진이 아니라 보낼 곳이라 변경 기록을 남기지 않는다. 앱을 지우거나 토큰이 바뀌어 남은 옛 줄은 푸시를 보낼 때 APNs가 거절하면 그때 지운다(#20 조각 5).
+- **앱이 다시 보내는 때**: 로그인한 뒤, 토큰이 바뀌었을 때, 설정 탭에서 서버 알림을 켜고 껐을 때, 지난번 등록이 실패해 앱으로 돌아왔을 때.
 
 ### 백업
 

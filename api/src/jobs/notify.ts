@@ -13,7 +13,7 @@ export type NotificationKind = "blog_waiting" | "backup_due";
 /** `photo_count`는 사진을 세는 알림에만 있다. 백업 알림은 비어 있다. */
 export type Notification = { kind: NotificationKind; title: string; body: string; photo_count: number | null };
 
-/** 폰으로 알림을 보내는 곳. 애플 푸시로 보내는 구현은 푸시 키와 기기 등록이 생긴 뒤에 붙인다(#20). */
+/** 폰으로 알림을 보내는 곳. 애플 푸시로 보내는 구현은 푸시 키가 생긴 뒤에 붙인다(#20 조각 5). 받을 기기와 종류별로 켠 값은 `devices`에 있다(routes/devices.ts). */
 export type PushSender = { send(notification: Notification): Promise<void> };
 
 export type NotifyResult = {
