@@ -102,6 +102,20 @@ final class SessionLogin: Login {
         continuation.yield(.signedOut)
     }
 
+    /// 지금 토큰. 로그아웃을 시작할 때 잡아 두고 `signOut(ifCurrent:)`에 넘긴다.
+    var currentToken: String? { token.withLock { $0 } }
+
+    /// 토큰이 아직 `expected`일 때만 로그아웃한다. 로그아웃이 서버를 기다리는 사이 다시 로그인했으면 새 토큰을 지우지 않는다.
+    func signOut(ifCurrent expected: String?) {
+        let ended = token.withLock { current in
+            guard current == expected else { return false }
+            store.delete()
+            current = nil
+            return true
+        }
+        if ended { continuation.yield(.signedOut) }
+    }
+
     func authorize(_ request: inout URLRequest) async throws {
         // 로그아웃된 채로 서버에 보내지 않는다. 서버가 401로 답할 때와 같은 오류라 받는 쪽은 둘을 나누지 않는다.
         guard let token = token.withLock({ $0 }) else { throw APIError.server(status: 401, code: "unauthorized") }

@@ -340,6 +340,23 @@ struct LoginModelTests {
         #expect(!session.isSignedIn)
     }
 
+    @Test func signInDuringSignOutKeepsTheNewToken() async {
+        let store = MemoryTokenStore("session-1")
+        let session = SessionLogin(store: store)
+        let model = LoginModel(
+            session: session, server: FakeLoginServer { "unused" },
+            beforeSignOut: { [session] in
+                // 서버에서 기기를 지우는 사이 로그인 화면에서 다시 로그인했다.
+                try? session.signIn(token: "session-2")
+            }
+        )
+
+        await model.signOut()
+
+        #expect(session.isSignedIn)
+        #expect(store.saved == "session-2")
+    }
+
     @Test func noticeWordsFollowTheMockup() {
         // 시안 docs/mockups/Login.dc.html의 2, 3.
         #expect(LoginModel.Notice.unreachable.title == "로그인하지 못했어요")

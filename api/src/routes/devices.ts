@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { isLocalDev } from "../auth/session.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { nowUtc, parseBody } from "../validate.ts";
@@ -43,7 +44,8 @@ const toDevice = (row: DeviceRow) => ({
  */
 export const devices = new Hono<AppEnv>()
   .use(async (c, next) => {
-    if (c.get("client") === "web") throw new ApiError(403, "app_session_required");
+    // 통과시킬 것만 적는다. 웹만 막으면 나중에 세션 확인에 다른 우회가 생길 때 여기도 같이 열린다.
+    if (c.get("client") !== "app" && !isLocalDev(c.env, c.req.url)) throw new ApiError(403, "app_session_required");
     await next();
   })
   /**

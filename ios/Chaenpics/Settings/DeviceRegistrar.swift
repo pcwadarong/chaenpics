@@ -82,6 +82,8 @@ final class DeviceRegistrar {
     /// iOS에 기기 토큰을 달라고 한다. 앱은 `registerForRemoteNotifications`다. 답은 `received(token:)`로 온다.
     private let requestToken: @MainActor () -> Void
     private var isSyncing = false
+    /// 서버에서 이 기기를 지우는 중. 세션이 아직 있어도 다시 등록하지 않는다. 등록하면 로그아웃 뒤에도 줄이 남는다.
+    private var isSigningOut = false
     /// 보내는 중에 값이 또 바뀌었다. 끝나면 한 번 더 본다.
     private var syncAgain = false
 
@@ -149,7 +151,7 @@ final class DeviceRegistrar {
         defer { isSyncing = false }
         repeat {
             syncAgain = false
-            guard isSignedIn(), let registration = current, registration != lastSent else { return }
+            guard !isSigningOut, isSignedIn(), let registration = current, registration != lastSent else { return }
             do {
                 try await server.register(registration, id: deviceId)
                 // 보내는 사이 로그아웃했으면 남기지 않는다. 남기면 다시 로그인했을 때 보내지 않는다.
@@ -163,6 +165,8 @@ final class DeviceRegistrar {
 
     /// 로그아웃 직전에 부른다. 세션이 아직 있어야 서버에서 지울 수 있다. 실패해도 로그아웃은 이어 간다.
     func signOut() async {
+        isSigningOut = true
+        defer { isSigningOut = false }
         if defaults.string(forKey: Self.tokenKey) != nil { try? await server.remove(id: deviceId) }
         forget()
     }

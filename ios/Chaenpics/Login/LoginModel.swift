@@ -134,10 +134,12 @@ final class LoginModel {
     /// 설정의 로그아웃. 화면은 바로 로그인 화면으로 가고, `beforeSignOut`이 끝난 뒤 기기에서 토큰을 지운다.
     /// 서버의 세션은 끊지 않는다. 서명 토큰이라 끊을 것이 없다(docs/APPLE.md "정한 것").
     func signOut() async {
+        let token = session.currentToken
         isSignedIn = false
         notice = nil
         await beforeSignOut()
-        session.signOut()
+        // 기다리는 사이 다시 로그인했으면 그 토큰은 두고 간다(SessionLogin.received와 같은 "지금 토큰의 일만" 규칙).
+        session.signOut(ifCurrent: token)
     }
 
     static func notice(for error: any Error) -> Notice {

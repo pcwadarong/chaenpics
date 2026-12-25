@@ -7,8 +7,11 @@ actor FakeDeviceServer: DeviceServer {
     private(set) var registered: [(id: String, registration: DeviceRegistration)] = []
     private(set) var removed: [String] = []
     private var failures = 0
+    /// 지우는 요청이 서버에 닿은 사이에 할 일.
+    private var whileRemoving: (@Sendable () async -> Void)?
 
     func failNext(_ count: Int) { failures = count }
+    func whileRemoving(_ action: @escaping @Sendable () async -> Void) { whileRemoving = action }
 
     func register(_ registration: DeviceRegistration, id: String) async throws {
         if failures > 0 {
@@ -20,6 +23,7 @@ actor FakeDeviceServer: DeviceServer {
 
     func remove(id: String) async throws {
         removed.append(id)
+        await whileRemoving?()
         if failures > 0 {
             failures -= 1
             throw APIError.unreachable(.timedOut)
@@ -137,6 +141,19 @@ struct DeviceRegistrarTests {
         signedIn.value = true
         await registrar.refresh()
         #expect(await server.registered.count == 2)
+    }
+
+    @Test func doesNotRegisterAgainWhileRemoving() async {
+        let registrar = registrar()
+        await registrar.received(token: Self.token)
+        // 로그아웃 화면이 먼저 바뀌어 보낸 기록이 지워졌고, 세션은 아직 있다.
+        registrar.forget()
+        await server.whileRemoving { await registrar.sync() }
+
+        await registrar.signOut()
+
+        #expect(await server.registered.count == 1)
+        #expect(registrar.lastSent == nil)
     }
 
     @Test func signOutGoesOnWhenTheServerCannotRemove() async {
