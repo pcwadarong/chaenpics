@@ -13,7 +13,7 @@ Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. �
 | 기기 등록 | `devices` 테이블을 더한다(추가만). 기기 토큰과 함께 어느 APNs(sandbox, production)인지 보낸다 | 소유자 |
 | 로그인 화면 | 시안 [Login.dc.html](mockups/Login.dc.html)(앱), [WebLogin.dc.html](mockups/WebLogin.dc.html)(웹) | 소유자 확인 대기 |
 | 세션 | 서버가 HMAC으로 서명한 토큰을 준다. DB를 바꾸지 않는다. 모든 기기를 한꺼번에 끊으려면 `SESSION_SECRET`을 바꾼다 | 데스크 |
-| 세션 기간 | 미정(소유자 결정 대기). 쓸 때마다 만료를 늘리는(sliding) 방식이 되게 만든다 | 대기 |
+| 세션 기간 | 쓸 때마다 만료를 늘린다(sliding). 앱은 마지막으로 쓴 뒤 1년, 웹은 30일. 그 안에 한 번이라도 쓰면 계속 유지된다 | 소유자 |
 | 로그아웃과 탈퇴 | 로그아웃은 기기에서 토큰을 지운다. 탈퇴는 만들지 않는다. 그래서 Sign in with Apple 키도 지금 만들지 않는다 | 데스크 |
 | 백업 스크립트 | `BACKUP_TOKEN`을 따로 둔다. 이 토큰은 `/backups`만 통과한다 | 데스크 |
 | Team ID | `ios/project.yml`에 커밋한다. 서명된 앱 안에 보이는 공개 값이다 | 데스크 |
@@ -21,7 +21,7 @@ Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. �
 
 > **세션은 하나씩 끊을 수 없다.** 서명 토큰은 서버에 남지 않아서, 폰을 잃어버리면 `SESSION_SECRET`을 바꿔 모든 기기의 로그인을 푼다. 혼자 쓰는 앱이라 기기가 둘(폰, 맥)뿐이어서 이렇게 정했다. 하나씩 끊어야 하면 그때 세션 테이블을 더한다.
 
-> **sliding으로 하면 쓰는 동안은 만료되지 않는다.** 기간이 정해지면 "마지막으로 쓴 뒤 n일"로 세고, 서버가 만료가 가까운 토큰에 새 토큰을 같이 돌려준다. 최초 로그인부터 세는 최대 기간을 둘지도 그때 같이 정한다.
+> **sliding이라 쓰는 동안은 만료되지 않는다.** 앱을 1년(웹은 30일) 동안 한 번도 열지 않았을 때만 다시 로그인한다. 처음 로그인한 때부터 세는 최대 기간은 두지 않는다. 폰을 잃어버렸을 때는 기간을 기다리지 않고 `SESSION_SECRET`을 바꾼다.
 
 ## 먼저 알아 둘 것
 
@@ -210,7 +210,7 @@ npx wrangler logout
 
 | 조각 | 이슈 | 필요한 값 | 먼저 있어야 하는 것 |
 | --- | --- | --- | --- |
-| 1. 서버: identity token 검증, 서명 토큰 세션, `BACKUP_TOKEN` | #18 | 번들 id, Team ID, `OWNER_APPLE_SUB`, `SESSION_SECRET`, `BACKUP_TOKEN` | 없음. 로컬에서 테스트 키로 먼저 만든다. 세션 기간은 소유자 답을 기다린다 |
+| 1. 서버: identity token 검증, 서명 토큰 세션, `BACKUP_TOKEN` | #18 | 번들 id, Team ID, `OWNER_APPLE_SUB`, `SESSION_SECRET`, `BACKUP_TOKEN` | 없음. 로컬에서 테스트 키로 먼저 만든다. 갱신: 로그인이 통과한 응답에서 토큰의 남은 기간이 절반 아래(앱 6개월, 웹 15일)면 새 토큰을 응답 헤더로 같이 주고, 앱과 웹은 받으면 바꿔 둔다 |
 | 2. 앱: 로그인 화면과 staging 빌드 | #18 | Team ID, 2번 App ID | 1, 로그인 시안 확인 |
 | 3. staging에서 업로드, 삭제, 복구, 백업 확인 | #18 | STAGING.md의 값 | 1, 2 |
 | 4. 서버와 앱: `devices` 테이블, 기기 토큰과 APNs 환경 등록, 알림 설정 보내기 | #20 | 2번의 Push Notifications | 1 |
