@@ -65,7 +65,7 @@ api/        Cloudflare Worker (TypeScript, wrangler)
   src/jobs/       예약 작업 (purgeTrash, 알림)
   migrations/     D1 마이그레이션 (추가만)
   seed/           로컬 목데이터
-web/        맥용 웹 뷰어 (Vite + TypeScript). 배포(Cloudflare Pages)는 로그인(#18) 뒤
+web/        맥용 웹 뷰어 (Vite + TypeScript). Cloudflare Pages에 올리고 functions/가 /api를 Worker로 넘긴다(docs/STAGING.md 9번)
 docs/       PLAN.md, DESIGN.md
 ```
 

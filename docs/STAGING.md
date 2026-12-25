@@ -175,7 +175,54 @@ curl -s https://chaenpics-api-staging.<내 workers.dev 서브도메인>/folders
 
 무르려면 `npx wrangler delete --config wrangler.staging.local.jsonc --env staging`이다. Worker만 내리고 D1과 R2는 그대로 둔다.
 
-## 9. 로그아웃 ✅
+## 9. 웹 올리기 (Pages) ✅
+
+맥 웹 뷰어(`web/`)를 Cloudflare Pages에 올려 `https` 주소를 만든다. 이 주소가 있어야 [APPLE.md](APPLE.md) 4번의 Services ID에 돌아올 주소를 적을 수 있다. 8번의 Worker가 먼저 있어야 한다.
+
+| 무엇 | 이름 | 레포에 적는 곳 |
+| --- | --- | --- |
+| Pages 프로젝트 | `chaenpics-web-staging` | `web/wrangler.jsonc`의 `name` |
+| `/api`를 넘길 Worker | `chaenpics-api-staging`(8번) | `web/wrangler.jsonc`의 `services` |
+
+브라우저는 웹 주소의 `/api/...`를 부르고, Pages Functions(`web/functions/api/[[path]].ts`)가 앞의 `/api`를 떼어 서비스 바인딩으로 Worker에 넘긴다. 메서드, 본문, 헤더(`Cookie`, `Origin`)를 그대로 넘기고 응답(`Set-Cookie`, 302)도 고치지 않는다. 웹과 api가 같은 출처라 Worker에 CORS를 더하지 않고, Worker 주소를 웹에 적지 않는다.
+
+> 이미 10번으로 로그아웃했으면 `api/`에서 `npx wrangler login`부터 다시 하고, 9번이 끝나면 10번으로 다시 로그아웃한다.
+
+8번에 이어 같은 창에서 레포 맨 위로 돌아와 친다. 새 창이면 0번처럼 `export WRANGLER_SEND_METRICS=false`를 먼저 한다. wrangler는 api의 것을 같이 쓰고, 로그인도 0번의 것이 그대로 쓰인다.
+
+```bash
+cd web
+npm ci --registry https://registry.npmjs.org
+npm test
+npm run build              # 가짜 로그인이 빠졌는지도 확인한다(web/README "가짜 로그인")
+
+# 처음 한 번만. 이름이 겹친다고 하면 멈추고 web/wrangler.jsonc의 name과 같이 바꾼다
+../api/node_modules/.bin/wrangler pages project create chaenpics-web-staging --production-branch main
+
+../api/node_modules/.bin/wrangler pages deploy --branch main
+```
+
+배포가 끝나면 출력에 주소가 두 개 나온다. 배포마다 바뀌는 `https://<해시>.chaenpics-web-staging.pages.dev`가 아니라, 바뀌지 않는 `https://<staging 웹 주소>`(보통 `chaenpics-web-staging.pages.dev`, 이름이 겹치면 뒤에 글자가 붙는다)를 쓴다. 대시보드 → Workers & Pages → `chaenpics-web-staging`에서도 볼 수 있다.
+
+```bash
+curl -s -w ' %{http_code}\n' https://<staging 웹 주소>/api/folders
+# {"error":"unauthorized"} 401이 와야 한다. Worker가 답한 것이라 프록시가 닿았다는 뜻이다
+# {"error":"api_unavailable"} 502면 바인딩이 Worker를 찾지 못한 것이다. 8번의 Worker 이름과 web/wrangler.jsonc를 견준다
+```
+
+> **`--branch main`을 빠뜨리면 미리보기로 올라간다.** wrangler가 지금 git 브랜치 이름으로 올려서, 바뀌지 않는 주소가 아니라 `<브랜치>.chaenpics-web-staging.pages.dev`에만 나온다. 미리보기 주소는 출처가 달라서 로그인 쿠키와 `WEB_ORIGIN` 검사가 맞지 않는다.
+
+나온 주소는 이렇게 쓴다. Pages 프로젝트 이름과 `*.pages.dev` 주소는 누구나 볼 수 있는 공개 값이라 레포에 적어도 된다(예: `chaenpics-web-staging.pages.dev`). 계정 id와 Worker 주소(`workers.dev` 서브도메인)는 계속 적지 않는다.
+
+| 어디에 | 무엇을 | 언제 |
+| --- | --- | --- |
+| Apple Services ID의 Domains | `<staging 웹 주소>`(`https://` 없이) | APPLE.md 4번 |
+| Apple Services ID의 Return URLs | `https://<staging 웹 주소>/<경로>` | APPLE.md 4번. 경로는 웹 로그인(APPLE.md "남은 구현" 6c)이 정한다 |
+| Worker vars `WEB_ORIGIN` | `https://<staging 웹 주소>`(끝에 `/` 없이) | 웹 로그인(6c)과 같이. 비어 있는 동안 Worker는 웹의 쓰기 요청과 웹 로그인을 모두 거절한다. 대시보드에서 넣으면 다음 `wrangler deploy`가 설정의 빈 값으로 되돌리므로, 넣는 방법(`staging:config`로 채우기, 또는 공개 이름이라 `wrangler.jsonc`에 커밋)은 6c에서 정한다 |
+
+무르려면 `../api/node_modules/.bin/wrangler pages project delete chaenpics-web-staging`이다. Pages에는 화면 파일만 있어서 D1과 R2는 그대로다.
+
+## 10. 로그아웃 ✅
 
 ```bash
 npx wrangler logout
@@ -193,6 +240,7 @@ unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID
 | 잠긴 파일의 지우기와 덮어쓰기가 거절된다 | 4번 | 된다 |
 | 서명 토큰이 staging 버킷 하나에만 닿는다 | 5번 끝, 대시보드의 API 토큰 관리에서 적용 대상 | 된다 |
 | 배포한 서버가 로그인 없는 요청을 거절한다 | 8번 | 된다 |
+| 웹 주소의 `/api`가 Worker에 닿는다 | 9번. 401 `unauthorized`가 오면 닿은 것 | 된다 |
 | 앱이 받은 주소로 지우기를 시도하면 거절된다 | 로그인 뒤. 앱이 받은 GET 주소에 DELETE를 보내 본다 | 로그인 뒤 |
 | 업로드, 휴지통, 복구, 지금 비우기를 한 번씩 | 로그인 뒤. 가짜 사진으로 | 로그인 뒤 |
 | 백업 복원 | 로그인 뒤. `scripts/backup.sh`를 staging 버킷에 돌리고 디스크에서 되살려 본다 | 로그인 뒤 |

@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "lint": "biome check .",
     "typecheck": "tsc",
-    "test": "vitest run"
+    "test": "vitest run",
+    "pages:dev": "../api/node_modules/.bin/wrangler pages dev --port 8788 --service API=chaenpics-api"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",

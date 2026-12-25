@@ -32,7 +32,7 @@ Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. �
 
 > **`.p8` 키는 한 번만 내려받을 수 있다.** 받자마자 비밀번호 관리자에 파일째 넣는다. 잃어버리면 그 키를 지우고(revoke) 새로 만들어 Worker secret을 바꾼다. 무를 수는 없지만 다시 만들 수 있다.
 
-> **웹 로그인의 돌아올 주소는 아직 만들 수 없다.** Apple은 `https` 주소만 받고 `localhost`는 받지 않는다. 맥 웹 뷰어는 아직 배포하지 않아서(#21, `web/README.md`) 주소가 없다. 4번은 웹을 staging에 올린 뒤에 한다.
+> **웹 로그인의 돌아올 주소는 웹을 올린 뒤에 만든다.** Apple은 `https` 주소만 받고 `localhost`는 받지 않는다. 맥 웹 뷰어를 [STAGING.md](STAGING.md) 9번으로 Pages에 올리면 주소가 생긴다. 4번은 그 뒤에 한다.
 
 > **번들 id는 이미 레포에 있다.** 앱 `com.pcwadarong.chaenpics`, 위젯 `com.pcwadarong.chaenpics.widget`, App Group `group.com.pcwadarong.chaenpics`(`ios/project.yml`). 2번에서 이 이름으로 등록이 안 되면(다른 계정이 쓰고 있으면) 멈추고 이름을 정한다. 바꾸면 `project.yml`과 `ios/Shared/WidgetFeed.swift`를 같이 고쳐야 한다.
 
@@ -94,7 +94,7 @@ Xcode → Settings → Accounts에 이 Apple 계정을 넣는다. 앱의 서명�
 
 ## 4. 웹 로그인용 Services ID (웹을 staging에 올린 뒤)
 
-웹 페이지의 Sign in with Apple은 앱의 번들 id가 아니라 Services ID로 로그인한다. 맥 웹 뷰어를 Cloudflare Pages에 올려 `https` 주소가 생긴 뒤에 한다.
+웹 페이지의 Sign in with Apple은 앱의 번들 id가 아니라 Services ID로 로그인한다. 맥 웹 뷰어를 Cloudflare Pages에 올려([STAGING.md](STAGING.md) 9번) `https` 주소가 생긴 뒤에 한다. `<staging 웹 주소>`는 그때 나온 바뀌지 않는 주소이고, 배포마다 바뀌는 `<해시>.` 주소가 아니다.
 
 Identifiers → `+` → Services IDs.
 
