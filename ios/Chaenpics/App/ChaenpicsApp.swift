@@ -46,11 +46,17 @@ struct ChaenpicsApp: App {
             // 업로드, 목록, 로그인 화면이 같은 세션을 본다. 401을 받은 쪽이 지우면 로그인 화면으로 돌아간다.
             let session = SessionLogin(store: KeychainTokenStore(server: baseURL))
             let login: any Login = session
-            let model: LoginModel? = LoginModel(session: session, server: HTTPLoginServer(baseURL: baseURL))
+            let model: LoginModel? = LoginModel(
+                session: session, server: HTTPLoginServer(baseURL: baseURL),
+                beforeSignOut: { await DeviceRegistrar.shared?.signOut() }
+            )
             let isSignedIn: @MainActor () -> Bool = { session.isSignedIn }
             #endif
             // 업로드가 앱이 꺼진 사이에 끝났으면 iOS가 앱을 다시 띄운다. 그때 결과를 받을 세션과 큐를 여기서 만든다.
             UploadCenter.start(client: APIClient(baseURL: baseURL, login: login), isSignedIn: isSignedIn)
+            DeviceRegistrar.start(
+                client: APIClient(baseURL: baseURL, login: login), environment: try APNsEnvironment(info: Self.info), isSignedIn: isSignedIn
+            )
             return (HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: login)), model)
         }
     }
@@ -93,9 +99,14 @@ struct ChaenpicsApp: App {
                 }
             }
             .tint(Theme.Colors.accent)
-            // 로그아웃된 동안 멈춰 둔 업로드를 다시 로그인하면 이어 간다.
+            // 로그아웃된 동안 멈춰 둔 업로드를 다시 로그인하면 이어 간다. 서버 푸시를 받을 기기도 다시 등록한다.
             .onChange(of: login?.isSignedIn) { _, signedIn in
-                if signedIn == true { UploadCenter.shared?.resume() }
+                if signedIn == true {
+                    UploadCenter.shared?.resume()
+                    Task { await DeviceRegistrar.shared?.refresh() }
+                } else {
+                    DeviceRegistrar.shared?.forget()
+                }
             }
         }
         // 열 때는 오늘 목록을, 닫을 때는 앱에서 바꾼 것(휴지통, 즐겨찾기)을 위젯에 넘긴다.
@@ -103,7 +114,10 @@ struct ChaenpicsApp: App {
             if phase != .inactive { widgetRefresher?.refresh() }
             // 분석은 앱이 앞에 있을 때만 한다. 뒤로 가면 하던 사진에서 멈추고, 다시 열면 남은 것부터 한다.
             switch phase {
-            case .active: analysis?.resume()
+            case .active:
+                analysis?.resume()
+                // 지난번 기기 등록이 실패했으면 다시 보낸다. 같은 값이면 보내지 않는다.
+                Task { await DeviceRegistrar.shared?.sync() }
             case .background: analysis?.pause()
             default: break
             }

@@ -70,6 +70,7 @@ targets:
         # 아래 빌드 설정을 앱이 읽는다(AppBackend).
         ChaenpicsRepository: $(CHAENPICS_REPOSITORY)
         ChaenpicsAPIBaseURL: $(CHAENPICS_API_BASE_URL)
+        ChaenpicsAPNsEnvironment: $(CHAENPICS_APNS_ENVIRONMENT)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pcwadarong.chaenpics
@@ -78,6 +79,9 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
         CHAENPICS_REPOSITORY: mock
+        # 기기 토큰과 함께 서버에 보내는 APNs 환경(APNsEnvironment). 위 entitlements의 aps-environment와 짝이다.
+        # development면 sandbox, TestFlight로 바꿔 production이 되면 이것도 production으로 바꾼다. 어긋나면 푸시가 BadDeviceToken으로 거절된다.
+        CHAENPICS_APNS_ENVIRONMENT: sandbox
         # CHAENPICS_API_BASE_URL은 base에 두지 않는다. 두면 Staging의 xcconfig 값을 덮는다. 없으면 빈 글자로 들어간다.
         # 빌드 스크립트는 project.yml에 적은 입력만 읽고 출력만 쓴다.
         ENABLE_USER_SCRIPT_SANDBOXING: YES

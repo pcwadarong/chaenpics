@@ -74,13 +74,19 @@ final class LoginModel {
     private let session: SessionLogin
     private let server: any LoginServer
     private let makeNonce: @Sendable () -> LoginNonce
+    /// 로그아웃에서 토큰을 지우기 전에 할 일. 서버에서 이 기기를 지운다(`DeviceRegistrar.signOut`). 세션이 있어야 한다.
+    private let beforeSignOut: @MainActor () async -> Void
     /// Apple 창을 연 로그인의 값. 창이 끝나면 비운다.
     private var pending: LoginNonce?
 
-    init(session: SessionLogin, server: any LoginServer, makeNonce: @escaping @Sendable () -> LoginNonce = LoginNonce.random) {
+    init(
+        session: SessionLogin, server: any LoginServer, makeNonce: @escaping @Sendable () -> LoginNonce = LoginNonce.random,
+        beforeSignOut: @escaping @MainActor () async -> Void = {}
+    ) {
         self.session = session
         self.server = server
         self.makeNonce = makeNonce
+        self.beforeSignOut = beforeSignOut
         isSignedIn = session.isSignedIn
     }
 
@@ -125,11 +131,13 @@ final class LoginModel {
         }
     }
 
-    /// 설정의 로그아웃. 기기에서 토큰만 지운다.
-    func signOut() {
-        session.signOut()
+    /// 설정의 로그아웃. 화면은 바로 로그인 화면으로 가고, `beforeSignOut`이 끝난 뒤 기기에서 토큰을 지운다.
+    /// 서버의 세션은 끊지 않는다. 서명 토큰이라 끊을 것이 없다(docs/APPLE.md "정한 것").
+    func signOut() async {
         isSignedIn = false
         notice = nil
+        await beforeSignOut()
+        session.signOut()
     }
 
     static func notice(for error: any Error) -> Notice {

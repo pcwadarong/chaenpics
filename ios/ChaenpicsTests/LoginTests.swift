@@ -312,7 +312,7 @@ struct LoginModelTests {
         let watching = Task { await model.watch() }
         defer { watching.cancel() }
 
-        model.signOut()
+        await model.signOut()
         // 직접 로그아웃은 안내 없이 로그인 화면으로 간다. watch가 받은 뒤에도 그대로다.
         try await Task.sleep(for: .milliseconds(100))
 
@@ -320,6 +320,24 @@ struct LoginModelTests {
         #expect(model.notice == nil)
         #expect(!session.isSignedIn)
         #expect(store.saved == nil)
+    }
+
+    @Test func signOutRemovesTheDeviceWhileTheSessionIsStillThere() async {
+        let session = SessionLogin(store: MemoryTokenStore("session-1"))
+        let seen = SignOutSeen()
+        var model: LoginModel!
+        model = LoginModel(
+            session: session, server: FakeLoginServer { "unused" },
+            beforeSignOut: { [session] in
+                // 화면은 이미 로그인 화면이고, 서버에 보낼 세션은 아직 있어야 한다.
+                seen.value = (model.isSignedIn, session.isSignedIn)
+            }
+        )
+
+        await model.signOut()
+
+        #expect(seen.value.map { [$0.0, $0.1] } == [false, true])
+        #expect(!session.isSignedIn)
     }
 
     @Test func noticeWordsFollowTheMockup() {
@@ -390,4 +408,9 @@ struct LoginScreenTests {
 
         #expect(!screen.exists("로그아웃"))
     }
+}
+
+@MainActor
+private final class SignOutSeen {
+    var value: (Bool, Bool)?
 }

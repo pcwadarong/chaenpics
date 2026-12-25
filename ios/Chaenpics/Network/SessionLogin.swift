@@ -92,7 +92,8 @@ final class SessionLogin: Login {
         continuation.yield(.signedIn)
     }
 
-    /// 기기에서 토큰을 지운다. 서버에 알리지 않는다. 서명 토큰이라 서버에 끊을 것이 없다(docs/APPLE.md "정한 것").
+    /// 기기에서 토큰을 지운다. 서버의 세션은 끊지 않는다. 서명 토큰이라 끊을 것이 없다(docs/APPLE.md "정한 것").
+    /// 서버에 등록한 이 기기는 그 전에 `LoginModel.signOut`이 지운다.
     func signOut() {
         token.withLock { current in
             store.delete()

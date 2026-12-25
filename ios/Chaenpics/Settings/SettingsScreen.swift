@@ -172,7 +172,11 @@ struct SettingsScreen: View {
             enabled[kind] ?? NotificationSettings.enabledDefault
         } set: { isOn in
             enabled[kind] = isOn
-            Task { await notifier.setEnabled(kind, isOn) }
+            Task {
+                await notifier.setEnabled(kind, isOn)
+                // 서버 알림의 값은 등록한 기기와 함께 서버에 있다. 로그아웃돼 있거나 토큰이 아직 없으면 보내지 않는다.
+                if kind.isServerPush { await DeviceRegistrar.shared?.sync() }
+            }
         }
     }
 
