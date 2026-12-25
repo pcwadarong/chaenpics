@@ -119,8 +119,10 @@ export class ApnsSender implements PushSender {
       .json<{ reason?: string }>()
       .then((body) => body.reason ?? "")
       .catch(() => "");
-    // 앱을 지웠거나 토큰이 바뀌어 더는 받을 수 없는 기기다.
-    if (response.status === 410 || (response.status === 400 && reason === "BadDeviceToken")) return "unregistered";
+    // 앱을 지웠거나 토큰이 바뀌어 더는 받을 수 없는 기기다. 410만 본다.
+    // 400 BadDeviceToken은 토큰이 틀린 것과 환경(sandbox, production)이 엇갈린 것을 가르지 못한다. 엇갈림으로 줄을 지우면
+    // 앱은 같은 값이면 다시 등록하지 않아 백업 알림이 조용히 끊기므로, 기기를 두고 실패로 남겨 다음 실행에서 다시 보낸다.
+    if (response.status === 410) return "unregistered";
     // 서명 토큰이 오래됐다는 답이면 다음 보내기에서 새로 만든다. 방금 만든 것이면(20분 안) 그대로 둬서 429를 부르지 않는다.
     if (response.status === 403 && reason === "ExpiredProviderToken" && this.token && this.now() - this.token.issuedAt >= TOKEN_MIN_AGE_MS) {
       this.token = undefined;

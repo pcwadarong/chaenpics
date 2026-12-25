@@ -297,8 +297,8 @@ npx wrangler logout              # 확인한 뒤 dev를 끄고
 
 | 응답 | 뜻 | 다음 |
 | --- | --- | --- |
-| `"http2_reached_apns": true`, 두 호스트 모두 `403`, `MissingProviderToken` | APNs가 요청을 읽고 답했다. HTTP/2로 닿는다 | 2로 간다 |
-| `status: null`(연결이 끊김), 다른 상태, HTML 본문 | HTTP/2로 닿지 못했다 | 멈추고 응답을 이슈 #20에 남긴다. 보내는 방식을 다시 정한다(맥이나 다른 서버가 대신 보내기 등) |
+| `"http2_reached_apns": true`. 두 호스트 모두 JSON `reason`으로 답했다(보통 `403` `MissingProviderToken`, `400` `BadDeviceToken`일 수도 있다) | APNs가 요청을 읽고 답했다. HTTP/2로 닿는다 | 2로 간다 |
+| `status: null`(연결이 끊김), JSON `reason`이 없는 답(HTML 본문 등) | HTTP/2로 닿지 못했다 | 멈추고 응답을 이슈 #20에 남긴다. 보내는 방식을 다시 정한다(맥이나 다른 서버가 대신 보내기 등) |
 
 ### 2. 내 폰으로 한 번 받기
 
@@ -314,11 +314,12 @@ npx wrangler logout              # 확인한 뒤 dev를 끄고
 | `보낼 곳 없음 [...]` | 세 값 중 하나가 비었거나, 그 종류를 켠 기기가 없다 |
 | `알림 보내기 실패(..., 기기 <id>): APNs 403 InvalidProviderToken` | Key ID, Team ID, 키 셋이 서로 맞지 않는다 |
 | `알림 보내기 실패(..., 기기 <id>): APNs에 닿지 못했어요(...)` | 1이 실패한 것과 같다 |
-| `받을 수 없어 없앤 기기 1대` | APNs가 그 토큰을 거절했다(410, `BadDeviceToken`). 아래 함정을 본다 |
+| `받을 수 없어 없앤 기기 1대` | APNs가 410으로 답했다. 앱을 지웠거나 토큰이 바뀌었다. 다시 설치한 앱은 로그인하면 새로 등록된다 |
+| `알림 보내기 실패(..., 기기 <id>): APNs 400 BadDeviceToken` | 아래 함정을 본다 |
 
 로그에는 기기 id만 나오고 기기 토큰, 서명 토큰, 키는 나오지 않는다.
 
-> **`BadDeviceToken`이면 기기 줄이 조용히 사라진다.** 앱이 보낸 `apns_env`가 실제와 다르면(Xcode로 설치했는데 `production`) APNs가 `BadDeviceToken`으로 거절하고, 서버는 받을 수 없는 기기로 보고 줄을 없앤다. 앱은 로그인, 토큰 변경, 설정 변경 때만 다시 등록해서 그 뒤로 알림이 오지 않는다. 이 로그가 보이면 앱의 `apns_env`를 고치고 설정 탭에서 서버 알림을 껐다 켜서 다시 등록한다.
+> **`BadDeviceToken`이 계속 나오면 앱의 `apns_env`가 엇갈린 것이다.** 앱의 `apns_env`는 빌드 설정 `CHAENPICS_APNS_ENVIRONMENT`를 손으로 맞춘 값이다. TestFlight로 올리며 이 값을 `production`으로 바꾸지 않으면(또는 반대) APNs가 `BadDeviceToken`으로 거절하고 알림이 오지 않는다. 서버는 이 답으로 기기 줄을 지우지 않고 매 실행 로그만 남긴다(지우면 앱이 다시 등록하지 않아 영영 끊긴다). 이 로그가 보이면 빌드 설정을 고쳐 다시 설치하고, 설정 탭에서 서버 알림을 껐다 켜서 다시 등록한다.
 
 ## 기기 줄 직접 지우기 (폰을 잃어버렸을 때)
 

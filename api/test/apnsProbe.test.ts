@@ -26,7 +26,16 @@ describe("APNs에 닿는지 보는 Worker", () => {
     expect(calls.every((c) => !new Headers(c.init.headers).has("authorization"))).toBe(true);
   });
 
-  it("연결이 끊기거나 다른 답이면, 닿지 않은 것으로 봐야 한다", async () => {
+  it("APNs가 다른 이유(400 BadDeviceToken)로 답해도, JSON reason이 왔으면 닿은 것으로 봐야 한다", async () => {
+    const { fetch } = fakeFetch(reject(400, "BadDeviceToken"));
+
+    expect((await probe(fetch)).map((r) => [r.ok, r.status, r.reason])).toEqual([
+      [true, 400, "BadDeviceToken"],
+      [true, 400, "BadDeviceToken"],
+    ]);
+  });
+
+  it("연결이 끊기거나 JSON reason이 없는 답이면, 닿지 않은 것으로 봐야 한다", async () => {
     const { fetch } = fakeFetch(({ url }) =>
       url.startsWith(APNS_HOSTS.sandbox) ? Promise.reject(new TypeError("Network connection lost.")) : new Response("<html>", { status: 400 }),
     );

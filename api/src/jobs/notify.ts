@@ -17,7 +17,7 @@ export type Notification = { kind: NotificationKind; title: string; body: string
 /** 받을 기기. 토큰은 보내는 데만 쓰고 로그에 남기지 않는다. 로그에는 `id`를 쓴다. */
 export type PushDevice = { id: string; apns_token: string; apns_env: string };
 
-/** `unregistered`는 APNs가 이 기기는 더 받을 수 없다고 답한 것(410, `BadDeviceToken`)이다. 그 밖의 실패는 던진다. */
+/** `unregistered`는 APNs가 이 기기는 더 받을 수 없다고 답한 것(410)이다. 그 밖의 실패는 던진다. */
 export type PushResult = "sent" | "unregistered";
 
 /** 기기 하나에 알림 하나를 보내는 곳. 애플 푸시로 보내는 구현은 `src/apns.ts`다. */

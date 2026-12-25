@@ -117,13 +117,14 @@ describe("보내기", () => {
   it.each([
     [410, "Unregistered"],
     [410, "ExpiredToken"],
-    [400, "BadDeviceToken"],
   ])("%i %s이면, 더는 받을 수 없는 기기로 알려야 한다", async (status, reason) => {
     const { sender } = await setup(reject(status, reason));
     expect(await sender.send(device(), backup)).toBe("unregistered");
   });
 
   it.each([
+    // 토큰이 틀린 것과 환경이 엇갈린 것을 가르지 못해서 기기를 지우지 않는다.
+    [400, "BadDeviceToken"],
     [400, "DeviceTokenNotForTopic"],
     [400, "BadTopic"],
     [403, "InvalidProviderToken"],
