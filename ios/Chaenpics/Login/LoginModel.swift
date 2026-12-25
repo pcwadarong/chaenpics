@@ -43,6 +43,8 @@ final class LoginModel {
         case unreachable
         /// 서버가 이 Apple 계정을 받지 않았다(401).
         case rejected
+        /// 쓰는 중에 서버가 세션을 받지 않아(401) 로그인 화면으로 돌아왔다. 직접 로그아웃했을 때는 띄우지 않는다.
+        case expired
         /// Apple 창이 실패했거나, 서버가 뜻밖의 답을 줬거나, 받은 토큰을 폰에 두지 못했다. 시안에 없어 2번 모양에 이유만 뺐다.
         case failed
 
@@ -50,6 +52,7 @@ final class LoginModel {
             switch self {
             case .unreachable, .failed: "로그인하지 못했어요"
             case .rejected: "이 Apple 계정은 들어올 수 없어요"
+            case .expired: "로그인이 풀렸어요"
             }
         }
 
@@ -58,6 +61,7 @@ final class LoginModel {
             case .unreachable: "서버에 닿지 못했어요. 다시 눌러 주세요"
             case .rejected: "다른 계정으로 로그인해 주세요"
             case .failed: "다시 눌러 주세요"
+            case .expired: "다시 로그인해 주세요"
             }
         }
     }
@@ -112,9 +116,12 @@ final class LoginModel {
     /// 401이나 로그아웃으로 세션이 끝나면 로그인 화면으로 돌아간다. 화면이 떠 있는 동안 돈다.
     func watch() async {
         isSignedIn = session.isSignedIn
-        for await signedIn in session.changes {
-            isSignedIn = signedIn
-            if signedIn { notice = nil }
+        for await change in session.changes {
+            isSignedIn = change == .signedIn
+            switch change {
+            case .signedIn, .signedOut: notice = nil
+            case .expired: notice = .expired
+            }
         }
     }
 

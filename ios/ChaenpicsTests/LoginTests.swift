@@ -78,7 +78,7 @@ struct SessionLoginTests {
         #expect(!session.isSignedIn)
         #expect(store.saved == nil)
         var changes = session.changes.makeAsyncIterator()
-        #expect(await changes.next() == false)
+        #expect(await changes.next() == .expired)
 
         // 로그아웃된 뒤에는 서버에 보내지 않고 같은 오류를 준다.
         await #expect(throws: APIError.server(status: 401, code: "unauthorized")) {
@@ -303,16 +303,21 @@ struct LoginModelTests {
 
         for _ in 0..<200 where model.isSignedIn { try await Task.sleep(for: .milliseconds(5)) }
         #expect(!model.isSignedIn)
-        #expect(model.notice == nil)
+        #expect(model.notice == .expired)
     }
 
-    @Test func signOutForgetsTheTokenOnThisPhone() {
+    @Test func signOutForgetsTheTokenOnThisPhone() async throws {
         let store = MemoryTokenStore("session-1")
         let (model, session) = model(store: store, server: FakeLoginServer { "unused" })
+        let watching = Task { await model.watch() }
+        defer { watching.cancel() }
 
         model.signOut()
+        // 직접 로그아웃은 안내 없이 로그인 화면으로 간다. watch가 받은 뒤에도 그대로다.
+        try await Task.sleep(for: .milliseconds(100))
 
         #expect(!model.isSignedIn)
+        #expect(model.notice == nil)
         #expect(!session.isSignedIn)
         #expect(store.saved == nil)
     }
@@ -323,6 +328,7 @@ struct LoginModelTests {
         #expect(LoginModel.Notice.unreachable.detail == "서버에 닿지 못했어요. 다시 눌러 주세요")
         #expect(LoginModel.Notice.rejected.title == "이 Apple 계정은 들어올 수 없어요")
         #expect(LoginModel.Notice.rejected.detail == "다른 계정으로 로그인해 주세요")
+        #expect(LoginModel.Notice.expired.detail == "다시 로그인해 주세요")
     }
 }
 
@@ -339,6 +345,26 @@ struct LoginScreenTests {
         await model.finish(.identityToken("identity"))
 
         try await screen.find("이 Apple 계정은 들어올 수 없어요, 다른 계정으로 로그인해 주세요")
+    }
+
+    @Test func gateFollowsEverySessionEnd() async throws {
+        let session = SessionLogin(store: MemoryTokenStore("session-1"))
+        let model = LoginModel(session: session, server: FakeLoginServer { "session-2" })
+        let screen = try HostedScreen(LoginGate(model: model) { Text("앱 화면") })
+        try await screen.find("앱 화면")
+
+        let (first, firstRequest) = answer(401, to: "session-1")
+        session.received(first, for: firstRequest)
+        try await screen.find("로그인이 풀렸어요, 다시 로그인해 주세요")
+
+        _ = model.startSignIn()
+        await model.finish(.identityToken("identity"))
+        try await screen.find("앱 화면")
+
+        // 화면이 한 번 바뀐 뒤의 401도 받아야 한다.
+        let (second, secondRequest) = answer(401, to: "session-2")
+        session.received(second, for: secondRequest)
+        try await screen.find("로그인이 풀렸어요, 다시 로그인해 주세요")
     }
 
     @Test func settingsSignsOutAfterOneConfirmation() async throws {

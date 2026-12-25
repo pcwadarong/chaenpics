@@ -8,7 +8,9 @@ struct LoginGate<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        Group {
+        // Group이면 `.task`가 갈래마다 붙어 화면이 바뀔 때 끝나고, 끝나면 세션의 알림 흐름도 닫혀 다음 401을 놓친다.
+        // ZStack 하나에 붙여 게이트가 떠 있는 동안 한 번만 돈다.
+        ZStack {
             if model.isSignedIn {
                 content().environment(\.signOut, model.signOut)
             } else {

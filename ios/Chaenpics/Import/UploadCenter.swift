@@ -33,22 +33,30 @@ final class UploadCenter {
     /// 도는 중에 `resume`을 받았다. 지금 run이 뒤에서 사진을 미뤘을 수 있어 끝나면 한 번 더 돈다.
     private var rerunRequested = false
 
-    init(queue: UploadQueue, uploads: BackgroundUploads, lifecycle: any Lifecycle = ApplicationLifecycle()) {
+    /// 로그인해야 쓰는 서버에서 지금 로그인돼 있는지. 로그아웃된 채로 돌면 모든 사진이 401을 받는다.
+    private let isSignedIn: @MainActor () -> Bool
+
+    init(
+        queue: UploadQueue, uploads: BackgroundUploads, lifecycle: any Lifecycle = ApplicationLifecycle(),
+        isSignedIn: @escaping @MainActor () -> Bool = { true }
+    ) {
         self.queue = queue
         self.uploads = uploads
         self.lifecycle = lifecycle
+        self.isSignedIn = isSignedIn
     }
 
     /// 앱이 켜질 때 한 번 부른다. 백그라운드 세션이 앱을 다시 띄웠을 때도 여기로 온다.
     /// 세션은 여기서 만들어 iOS가 넘길 결과를 받게 하고, 올리기는 앱 델리게이트가 앱을 다 띄운 뒤 `resume`으로 시작한다.
-    static func start(client: APIClient) {
+    static func start(client: APIClient, isSignedIn: @escaping @MainActor () -> Bool = { true }) {
         guard shared == nil, let directory = try? UploadQueue.standardDirectory() else { return }
         let uploads = BackgroundUploads.shared
         let center = UploadCenter(
             queue: UploadQueue(
                 directory: directory, library: PhotoKitLibrary(), server: HTTPUploadServer(client: client, uploads: uploads)
             ),
-            uploads: uploads
+            uploads: uploads,
+            isSignedIn: isSignedIn
         )
         shared = center
         center.activeObserver = NotificationCenter.default.addObserver(
@@ -60,8 +68,9 @@ final class UploadCenter {
 
     /// 남은 사진을 이어 올린다. 이미 도는 중이면 그 run이 끝난 뒤 한 번 더 돈다.
     /// `known`이 비어 있어도 서버가 같은 해시를 `exists`로 알려 겹쳐 올리지 않는다. 사진 앱에서 한 번 더 꺼낼 뿐이다.
+    /// 로그아웃돼 있으면 돌지 않는다. 로그인하면 `ChaenpicsApp`이 다시 부른다.
     func resume(known: KnownOriginals = KnownOriginals()) {
-        guard !isSwitching else { return }
+        guard !isSwitching, isSignedIn() else { return }
         guard running == nil else {
             rerunRequested = true
             return
@@ -84,7 +93,7 @@ final class UploadCenter {
                 try await queue.open()
                 try await queue.run(known: known, isInBackground: isInBackground)
             } catch {
-                // 취소, 사진 앱 권한 없음, 백그라운드라 미룬 사진, 깨진 저장 파일. 사진의 단계는 큐가 이미 남겼다.
+                // 취소, 사진 앱 권한 없음, 백그라운드라 미룬 사진, 로그아웃(401), 깨진 저장 파일. 사진의 단계는 큐가 이미 남겼다.
             }
             self?.finish()
         }

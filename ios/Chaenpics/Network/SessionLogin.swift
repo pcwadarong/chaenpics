@@ -60,12 +60,20 @@ struct KeychainTokenStore: SessionTokenStore {
 /// 서버가 응답 헤더로 새 토큰을 주면 바꿔 두고, 401이면 토큰을 지워 로그인 화면으로 돌아간다.
 /// 토큰은 요청마다 읽어서 여러 요청이 함께 돌아도 된다. 바뀔 때마다 `changes`로 로그인 여부를 알린다.
 final class SessionLogin: Login {
+    enum Change: Equatable, Sendable {
+        case signedIn
+        /// 사용자가 로그아웃했다.
+        case signedOut
+        /// 서버가 401로 세션을 받지 않았다. 로그인 화면이 다시 로그인하라고 알린다.
+        case expired
+    }
+
     /// 남은 기간이 절반 아래면 서버가 이 헤더로 새 토큰을 준다(`api/src/auth/session.ts`의 `SESSION_HEADER`).
     static let renewalHeader = "X-Session-Token"
 
     /// 로그인 여부가 바뀔 때마다 새 값. 받는 쪽은 하나다(`LoginModel.watch`).
-    let changes: AsyncStream<Bool>
-    private let continuation: AsyncStream<Bool>.Continuation
+    let changes: AsyncStream<Change>
+    private let continuation: AsyncStream<Change>.Continuation
     private let store: any SessionTokenStore
     private let token: OSAllocatedUnfairLock<String?>
 
@@ -81,7 +89,7 @@ final class SessionLogin: Login {
     func signIn(token newToken: String) throws {
         try store.save(newToken)
         token.withLock { $0 = newToken }
-        continuation.yield(true)
+        continuation.yield(.signedIn)
     }
 
     /// 기기에서 토큰을 지운다. 서버에 알리지 않는다. 서명 토큰이라 서버에 끊을 것이 없다(docs/APPLE.md "정한 것").
@@ -90,7 +98,7 @@ final class SessionLogin: Login {
             store.delete()
             current = nil
         }
-        continuation.yield(false)
+        continuation.yield(.signedOut)
     }
 
     func authorize(_ request: inout URLRequest) async throws {
@@ -110,7 +118,7 @@ final class SessionLogin: Login {
                 current = nil
                 return true
             }
-            if ended { continuation.yield(false) }
+            if ended { continuation.yield(.expired) }
         } else if let renewed = response.value(forHTTPHeaderField: Self.renewalHeader), !renewed.isEmpty {
             token.withLock { current in
                 guard current == sent else { return }
