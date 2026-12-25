@@ -195,7 +195,7 @@ private struct DayCalendar: View {
                     ThumbnailView(photoId: cover.id, repository: repository)
                 } else {
                     Theme.Colors.white
-                        .overlay { Rectangle().strokeBorder(Theme.Colors.line, lineWidth: Theme.Shape.divider) }
+                        .overlay { Rectangle().strokeBorder(Theme.Colors.softEdge, lineWidth: Theme.Shape.softEdge) }
                 }
             }
             .frame(height: Self.cellHeight)
