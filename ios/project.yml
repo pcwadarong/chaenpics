@@ -6,16 +6,20 @@ options:
   developmentLanguage: ko
   createIntermediateGroups: true
 
-# Debug와 Release는 목데이터, Local은 내 맥의 로컬 서버(`api/`의 `npm run dev`)를 쓴다.
-# 다른 환경의 주소와 로그인은 #18에서 설정을 따로 만들어 넣는다. 여기에 적지 않는다.
+# Debug와 Release는 목데이터, Local은 내 맥의 로컬 서버(`api/`의 `npm run dev`), Staging은 staging 서버와 Apple 로그인을 쓴다.
+# Staging은 Release처럼 최적화하고 개발용 화면(기준값 실험실)을 넣지 않는다. 소유자 폰에 Xcode로 바로 설치한다(docs/APPLE.md 3번).
 configs:
   Debug: debug
   Local: debug
+  Staging: release
   Release: release
 
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    # Apple Developer의 Team ID(10자). 서명된 앱 안에 보이는 공개 값이라 커밋한다(docs/APPLE.md "정한 것").
+    # 앱과 위젯이 모두 이 값 하나를 쓴다. 비어 있으면 시뮬레이터와 단위 테스트는 팀 없이 돌고, 폰에는 설치할 수 없다.
+    DEVELOPMENT_TEAM: ""
 
 targets:
   Chaenpics:
@@ -33,10 +37,14 @@ targets:
     dependencies:
       - target: ChaenpicsWidget
     # 시뮬레이터는 팀 없이 서명해도 App Group 폴더를 준다. 실기기는 개발자 계정에서 이 그룹을 등록해야 한다.
+    # Apple 로그인과 푸시는 사이트에서 기능을 켜도 여기 없으면 에러 없이 실패한다(docs/APPLE.md 3번).
+    # 푸시는 Xcode로 바로 설치한 앱이라 development(sandbox APNs)다. TestFlight로 바꾸면 production으로 바꾼다.
     entitlements:
       path: Chaenpics/Chaenpics.entitlements
       properties:
         com.apple.security.application-groups: [group.com.pcwadarong.chaenpics]
+        com.apple.developer.applesignin: [Default]
+        aps-environment: development
     # Info.plist는 여기 값으로 매번 새로 만들어진다. 파일을 직접 고치면 사라진다.
     info:
       path: Chaenpics/Info.plist
@@ -86,6 +94,11 @@ targets:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) LOCAL
           # 위 info의 Info.plist에 로컬 예외를 더한 사본. 아래 Make Local Info.plist가 만든다.
           INFOPLIST_FILE: $(DERIVED_FILE_DIR)/Local-Info.plist
+        Staging:
+          CHAENPICS_REPOSITORY: http
+          # docs/STAGING.md의 staging Worker 주소. SUBDOMAIN을 내 workers.dev 서브도메인으로 바꾼다.
+          # 그대로 두면 앱은 뜨지만 로그인에서 "서버에 닿지 못했어요"가 나온다.
+          CHAENPICS_API_BASE_URL: https://chaenpics-api-staging.SUBDOMAIN.workers.dev
     preBuildScripts:
       - name: Make Local Info.plist
         path: scripts/make-local-info-plist.sh
@@ -173,3 +186,14 @@ schemes:
       targets:
         - name: ChaenpicsUITests
           selectedTests: [ServerUITests]
+  # staging 서버에 붙여 소유자 폰에 설치할 때 고른다. 테스트는 Chaenpics 스킴(목데이터)으로 돌린다.
+  ChaenpicsStaging:
+    build:
+      targets:
+        Chaenpics: all
+    run:
+      config: Staging
+    profile:
+      config: Staging
+    archive:
+      config: Staging
