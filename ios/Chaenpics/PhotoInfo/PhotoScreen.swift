@@ -366,17 +366,28 @@ struct PhotoScreen: View {
 
     /// 내보내기와 즐겨찾기, 삭제는 그리드처럼 묶음 전체에 한다. 묶음 전체가 한 칸이라 표지의 별이 묶음의 별이다.
     /// 읽기 전에는 무엇을 다룰지 몰라 자리만 두고 누를 수 없다. 자리가 비면 i가 옆으로 밀린다.
-    /// 장이 넘어가는 동안은 앞 사진을 다루게 되어 누르기를 무시한다. 꺼진 모양으로 바꾸면 빠르게 넘길 때 깜빡여 모양은 둔다.
+    /// 장이 넘어가는 동안은 앞 사진을 다루게 되어 누르기를 무시한다(`pressedMembers`). 꺼진 모양으로 바꾸면 빠르게 넘길 때 깜빡여 모양은 둔다.
     private func controlMembers(_ photo: Photo?) -> [Photo] {
         guard let photo else { return [] }
         return members.isEmpty ? [photo] : members
     }
 
+    /// 누른 순간의 대상. 막대의 버튼은 앞서 그린 때의 동작을 들고 있기도 해서, 그린 때의 값을 쓰면 잇달아 누를 때 같은 값을 다시 쓴다.
+    /// 장이 넘어가는 동안은 앞 사진이라 nil이다.
+    private func pressedMembers() -> (shown: Photo, members: [Photo])? {
+        guard !isTurning, let photo = loader.value?.info(of: shownId)?.photo else { return nil }
+        return (photo, controlMembers(photo))
+    }
+
+    private func isFavorite(_ members: [Photo]) -> Bool {
+        members.first.map { editor.unsavedFavorites[$0.id] ?? $0.favorite } ?? false
+    }
+
     private func exportButton(_ photo: Photo?) -> some View {
         let members = controlMembers(photo)
         return Button {
-            guard !isTurning else { return }
-            exportPhotos(members)
+            guard let pressed = pressedMembers() else { return }
+            exportPhotos(pressed.members)
         } label: {
             HeaderIcon(members.count > 1 ? "이 묶음 내보내기" : "이 사진 내보내기", systemImage: "square.and.arrow.up")
         }
@@ -385,10 +396,11 @@ struct PhotoScreen: View {
 
     private func favoriteButton(_ photo: Photo?) -> some View {
         let members = controlMembers(photo)
-        let isFavorite = members.first.map { editor.unsavedFavorites[$0.id] ?? $0.favorite } ?? false
+        let isFavorite = isFavorite(members)
         return Button {
-            guard !isTurning else { return }
-            for member in members { editor.setFavorite(!isFavorite, for: member.id) }
+            guard let pressed = pressedMembers() else { return }
+            let isOn = !self.isFavorite(pressed.members)
+            for member in pressed.members { editor.setFavorite(isOn, for: member.id) }
         } label: {
             // 막대의 버튼은 VoiceOver에 선택 상태를 넘기지 않아, 사진 앱처럼 이름으로 지금 상태를 알린다.
             HeaderIcon(isFavorite ? "즐겨찾기 해제" : "즐겨찾기", systemImage: isFavorite ? "star.fill" : "star")
@@ -399,7 +411,7 @@ struct PhotoScreen: View {
     private func trashButton(_ photo: Photo?) -> some View {
         let members = controlMembers(photo)
         return Button {
-            guard !isTurning, let photo else { return }
+            guard let (photo, members) = pressedMembers() else { return }
             if members.count > 1 {
                 for member in members { trashedBundles[member.id] = members.map(\.id) }
                 trashChoice = BundleTrashChoice(members: members, shown: photo)
