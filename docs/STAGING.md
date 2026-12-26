@@ -162,7 +162,7 @@ npx wrangler deploy --config wrangler.staging.local.jsonc --env staging --secret
 rm -P "$secrets"
 ```
 
-배포할 때 "vars exist at the top level, but not on env.staging.vars" 경고가 나온다. R2의 세 값은 vars가 아니라 secret으로 넣고, `LOCAL_DEV`는 로컬에만 두어서 나는 경고라 그대로 둔다. `LOCAL_DEV`를 staging에 넣으면 안 된다.
+배포할 때와 `wrangler secret put`을 할 때 "vars exist at the top level, but not on env.staging.vars" 경고가 나온다. R2의 세 값은 vars가 아니라 secret으로 넣고, `LOCAL_DEV`는 로컬에만 두어서 나는 경고라 그대로 둔다. `LOCAL_DEV`를 staging에 넣으면 안 된다.
 
 로그인(#18)이 붙은 뒤에는 `SESSION_SECRET`과 `BACKUP_TOKEN`도 `secrets.required`에 있다. [APPLE.md](APPLE.md) 7번으로 먼저 넣어 두지 않으면 배포가 "required secrets have not been set"으로 멈춘다. 위 `--secrets-file`에는 넣지 않는다(두 값은 만들자마자 `wrangler secret put`으로만 넘긴다).
 
