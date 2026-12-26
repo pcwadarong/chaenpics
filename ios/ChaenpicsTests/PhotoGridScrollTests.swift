@@ -41,8 +41,8 @@ struct PhotoGridScrollTests {
         // 그리드만 본다. 막대의 제목과 버튼은 칸 자리 계산에 끼지 않게 스택 없이 띄운다.
         let screen = try typeSize.map { try HostedScreen(view.environment(\.dynamicTypeSize, $0)) } ?? HostedScreen(view)
         try await waitUntil { !self.shownCells(on: screen).isEmpty }
-        try await waitUntil { screen.window.descendant(DragSelectArea.Area.self)?.pan.view != nil }
-        let area = try #require(screen.window.descendant(DragSelectArea.Area.self))
+        try await waitUntil { screen.window.descendant(SelectGestureArea.Area.self)?.pan.view != nil }
+        let area = try #require(screen.window.descendant(SelectGestureArea.Area.self))
         return (screen, try #require(area.pan.view as? UIScrollView), editor, repository)
     }
 

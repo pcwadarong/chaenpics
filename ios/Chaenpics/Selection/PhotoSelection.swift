@@ -7,6 +7,14 @@ struct PhotoSelection: Equatable, Sendable {
 
     init() {}
 
+    /// 칸을 꾹 눌렀을 때. 고르는 중이 아니면 그 칸만 고른 채 시작하고, 고르는 중이면 그 칸을 고른다.
+    /// 이미 고른 칸은 그대로 둔다. 꾹 누르기는 고르려는 손짓이라 빼지 않는다.
+    static func selecting(_ cell: PhotoGridCell, in selection: PhotoSelection?) -> PhotoSelection {
+        var selection = selection ?? PhotoSelection()
+        selection.set([cell], isOn: true)
+        return selection
+    }
+
     mutating func toggle(_ cell: PhotoGridCell) { set([cell], isOn: !contains(cell)) }
 
     mutating func selectAll(_ cells: [PhotoGridCell]) { set(cells, isOn: true) }

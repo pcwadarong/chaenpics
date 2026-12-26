@@ -57,6 +57,23 @@ struct PhotoSelectionTests {
         #expect(selection.selected(in: cells).summary == "0장 선택")
     }
 
+    @Test("칸을 꾹 눌렀을 때, 고르는 중이 아니면 그 칸만 고른 채 시작하고 고르는 중이면 그 칸을 더하되 이미 고른 칸은 빼지 않아야 한다")
+    func longPressSelects() async throws {
+        let cells = try #require(await detail("folder-jeju-day2", of: repository).value).cells()
+        let (photo, stack) = (try #require(cells.first { $0.id == "photo-54" }), try #require(cells.first { $0.id == "photo-46" }))
+
+        let started = PhotoSelection.selecting(stack, in: nil)
+        #expect(Set(started.photoIds) == stackIds)
+        #expect(started.selected(in: cells).numbers == ["photo-46": 1])
+
+        let added = PhotoSelection.selecting(photo, in: started)
+        #expect(added.selected(in: cells).numbers == ["photo-46": 1, "photo-54": 2])
+        #expect(PhotoSelection.selecting(stack, in: added) == added)
+
+        // 고르기를 막 시작해 아무것도 고르지 않은 채여도 누른 칸이 들어간다.
+        #expect(PhotoSelection.selecting(photo, in: PhotoSelection()).selected(in: cells).numbers == ["photo-54": 1])
+    }
+
     @Test("태그로 거른 채 묶음을 골랐을 때, 걸러져 안 보이는 사진은 대상이 아니고 하위 폴더에서 나온 사진은 대상이어야 한다")
     func filteredStackTargetsShownPhotos() async throws {
         var library = library
@@ -481,7 +498,7 @@ struct SelectionScreenTests {
     /// 날짜마다 `days`의 장 수만큼 든 받은 편지함을 띄운다. 장소 이름은 "0번"부터 놓인 순서다.
     private func longInbox(
         days: [Int], favorites: Set<Int> = []
-    ) async throws -> (screen: HostedScreen, area: DragSelectArea.Area, scroll: UIScrollView, editor: PhotoEditor, repository: MockPhotoRepository) {
+    ) async throws -> (screen: HostedScreen, area: SelectGestureArea.Area, scroll: UIScrollView, editor: PhotoEditor, repository: MockPhotoRepository) {
         var library = library
         let template = try #require(library.photos.first { $0.id == "photo-01" })
         library.photos = try days.enumerated().flatMap { day, count in
@@ -499,13 +516,20 @@ struct SelectionScreenTests {
         let editor = PhotoEditor(repository: repository)
         let screen = try folder("folder-inbox", repository, editor: editor)
         try await waitUntil { screen.element("선택")?.isEnabled == true }
-        try await waitUntil { screen.window.descendant(DragSelectArea.Area.self)?.pan.view != nil }
-        let area = try #require(screen.window.descendant(DragSelectArea.Area.self))
+        try await waitUntil { screen.window.descendant(SelectGestureArea.Area.self)?.pan.view != nil }
+        let area = try #require(screen.window.descendant(SelectGestureArea.Area.self))
         return (screen, area, try #require(area.pan.view as? UIScrollView), editor, repository)
     }
 
     private func cell(_ index: Int, on screen: HostedScreen) -> NSObject? {
         screen.elements.first { $0.accessibilityLabel?.firstMatch(of: /사진, .* · (\d+)번/)?.1 == "\(index)" }
+    }
+
+    /// 꾹 누르기가 인식됐을 때 하는 일을 부른다. 손가락을 흉내 내지 않고 칸의 자리만 넘긴다.
+    private func press(_ index: Int, on screen: HostedScreen, in area: SelectGestureArea.Area) throws {
+        let action = area.pressed(try point(of: index, on: screen, in: area))
+        try #require(action != nil)
+        action?()
     }
 
     private func glide(_ scroll: UIScrollView, to offset: CGFloat) async throws {
@@ -537,6 +561,24 @@ struct SelectionScreenTests {
         area.ended()
         try await screen.find("3장 선택 · 8.4MB")
         #expect(area.hitTest(start, with: nil) == nil)
+    }
+
+    @Test("받은 편지함에서 칸을 꾹 눌렀을 때, 고르기가 시작되고 누른 칸만 골라져야 한다. 칸이 없는 곳은 인식하지 않아야 한다", .timeLimit(.minutes(1)))
+    func longPressStartsSelecting() async throws {
+        let (screen, area, _, _, _) = try await longInbox(days: [3, 3])
+        try await waitUntil { cell(1, on: screen) != nil }
+        #expect(area.pressed(CGPoint(x: 1, y: -50)) == nil)
+
+        try press(1, on: screen, in: area)
+        try await screen.find("선택 취소")
+        try await screen.find("1장 선택 · 2.8MB")
+        try await waitUntil { cell(1, on: screen)?.accessibilityTraits.contains(.selected) == true }
+        #expect(cell(0, on: screen)?.accessibilityTraits.contains(.selected) == false)
+
+        // 고르는 중에 다시 꾹 누르면 더해지고, 이미 고른 칸은 그대로다.
+        try press(0, on: screen, in: area)
+        try press(1, on: screen, in: area)
+        try await screen.find("2장 선택 · 5.6MB")
     }
 
     /// 화면 밖의 줄을 나중에 만들게 두면, 빠르게 돌아올 때 그 줄이 빈 채로 남을 때가 있었다.
