@@ -109,7 +109,7 @@ describe("verify", () => {
     };
 
     const result = verify(compare(plan, snapshot));
-    const byName = Object.fromEntries(result.rows.map((row) => [path.relative(root, row.path), row.check]));
+    const byName = Object.fromEntries(result.rows.map((row) => [path.relative(root, row.path).split(path.sep).join("/"), row.check]));
     expect(byName).toEqual<Record<string, Check>>({
       "여행/2024.10 제주/planned.jpg": "planned",
       "여행/2024.10 제주/moved.jpg": "moved",
@@ -194,7 +194,7 @@ describe("verify", () => {
       trash: [photo(c.photo, { folder_id: "folder-c", live_video_key: `live/${c.video.sha256}.mov`, deleted_at: "2026-12-20T00:00:00Z" })],
     };
     const result = verify(compare(plan, snapshot));
-    expect(Object.fromEntries(result.rows.map((row) => [path.relative(root, row.path), row.check]))).toEqual({
+    expect(Object.fromEntries(result.rows.map((row) => [path.relative(root, row.path).split(path.sep).join("/"), row.check]))).toEqual({
       "A/IMG_1.jpg": "planned",
       "A/IMG_1.MOV": "live",
       "C/IMG_2.jpg": "trash",

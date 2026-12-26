@@ -147,7 +147,7 @@ const COOKIE_HELP = [
 ].join("\n");
 
 /** 쿠키를 받아 서버에 한 번 물어본다. 401이면 다시 묻는다. 끝내 안 되거나 Ctrl+C면 `null`. */
-async function login(server: Server, prompt: Prompt): Promise<Client | null> {
+async function login(server: Server, prompt: Prompt, beforeAnnounce: () => void = () => {}): Promise<Client | null> {
   console.log(COOKIE_HELP);
   for (let attempt = 1; attempt <= LOGIN_ATTEMPTS; attempt++) {
     let pasted: string | null;
@@ -167,6 +167,7 @@ async function login(server: Server, prompt: Prompt): Promise<Client | null> {
     const client = openClient(server, value);
     try {
       await client.request("GET /folders/inbox");
+      beforeAnnounce();
       console.log("로그인됐어요.");
       return client;
     } catch (error) {
@@ -253,10 +254,10 @@ async function compareCommand(folder: string, reportDir: string, serverInput: st
     process.exit(130);
   };
   try {
-    client = await login(server, prompt);
-    loggedIn = client !== null;
     // 훑는 몇 시간 사이에 Ctrl+C로 끝내면 finally가 돌지 않는다. 그때도 로그인 값 안내를 보여 주고 끝낸다.
-    if (loggedIn) process.once("SIGINT", onInterrupt);
+    // "로그인됐어요"를 찍기 전에 건다. 찍은 뒤에 걸면 그 사이의 Ctrl+C가 안내 없이 프로세스를 끝낸다.
+    client = await login(server, prompt, () => process.once("SIGINT", onInterrupt));
+    loggedIn = client !== null;
     if (client === null) {
       console.error("로그인하지 못해 멈췄어요. 아무것도 올리지 않았어요");
       return 1;
