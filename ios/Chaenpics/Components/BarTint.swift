@@ -12,8 +12,15 @@ extension View {
     }
 
     /// `barTint()`를 붙인 NavigationStack 안의 맨 처음 화면과 들어간 화면에 붙여 앱 tint를 되돌린다.
-    /// 스위치, 입력 커서, 확인 메뉴의 글자가 ink로 바뀌지 않게 한다.
+    /// 스위치, 입력 커서가 ink로 바뀌지 않게 한다.
     func screenTint() -> some View {
         tint(Theme.Colors.accent)
+    }
+
+    /// 알림창과 확인 메뉴(`alert`, `confirmationDialog`)는 띄운 자리의 tint로 버튼 글자를 칠한다.
+    /// mint 글자는 알림창의 옅은 바탕 위에서 대비가 2:1도 안 돼, 뒤에 깐 빈 뷰에서 ink로 띄운다.
+    /// 화면의 tint는 그대로고, 파괴 버튼의 빨강은 시스템이 칠한다. `.dialogs { $0.alert(...) }`
+    func dialogs<Dialogs: View>(@ViewBuilder _ attach: (Color) -> Dialogs) -> some View {
+        background { attach(Color.clear).tint(Theme.Colors.ink) }
     }
 }

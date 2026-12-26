@@ -201,17 +201,19 @@ struct PhotoScreen: View {
             PlaceBorrowSheet(target: target, editor: editor, reload: reload)
         }
         // 고르기만 하는 자리라 시트 대신 iOS 메뉴로 묻는다. 고른 뒤의 장 수 확인과 되돌리기는 다른 삭제와 같은 `trashForm`이다.
-        .confirmationDialog(
-            BundleTrashChoice.title, isPresented: Binding(get: { trashChoice != nil }, set: { if !$0 { trashChoice = nil } }),
-            titleVisibility: .visible, presenting: trashChoice
-        ) { choice in
-            ForEach(BundleTrashChoice.Option.allCases, id: \.self) { option in
-                Button(choice.title(option), role: .destructive) {
-                    trashForm = BatchForm(target: choice.target(option), editor: editor)
+        .dialogs { anchor in
+            anchor.confirmationDialog(
+                BundleTrashChoice.title, isPresented: Binding(get: { trashChoice != nil }, set: { if !$0 { trashChoice = nil } }),
+                titleVisibility: .visible, presenting: trashChoice
+            ) { choice in
+                ForEach(BundleTrashChoice.Option.allCases, id: \.self) { option in
+                    Button(choice.title(option), role: .destructive) {
+                        trashForm = BatchForm(target: choice.target(option), editor: editor)
+                    }
                 }
+            } message: { _ in
+                Text(BundleTrashChoice.message)
             }
-        } message: { _ in
-            Text(BundleTrashChoice.message)
         }
         // 묶음의 표지를 휴지통에 보내면 장의 id가 남은 사진으로 바뀐다. 보던 자리를 그 사진으로 옮긴다.
         .onChange(of: pageIds) { followPage() }
