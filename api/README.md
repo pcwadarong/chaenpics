@@ -973,6 +973,8 @@ SQL 한 문장이라 중간에 실패하면 아무것도 바뀌지 않는다. �
 
 `scripts/backup.sh`가 D1(폴더, 태그, 메모, 고친 날짜 같은 사진 정보)을 SQL 파일로 남기고 R2를 맥의 외장 디스크로 복사한다. 둘 다 성공했을 때만 `POST /backups`로 서버에 남긴다. 위의 백업 알림이 이 기록을 본다.
 
+아래 명령은 맥 기준이다. 윈도우에서는 Git Bash로 같은 스크립트를 돌리고, 설치부터 확인까지의 순서는 [docs/BACKUP-WINDOWS.md](../docs/BACKUP-WINDOWS.md)에 있다.
+
 ```bash
 export CHAENPICS_BACKUP_SOURCE="<rclone remote 이름>:<버킷 이름>"
 export CHAENPICS_BACKUP_DEST="/Volumes/<디스크>/chaenpics"   # 처음에 직접 만든다. APFS나 Mac OS 확장(HFS+) 디스크
@@ -1037,7 +1039,7 @@ scripts/backup.sh
 - **쪽은 `rowid` 순서로 나눈다.** 앞 쪽의 마지막 `rowid`보다 큰 것부터 500줄씩 읽어서 OFFSET처럼 밀려 빠지거나 두 번 읽히는 줄이 없다. `rowid`도 글자로 받아 2^53을 넘어도 어긋나지 않는다.
 - **값은 SQLite의 `quote()`로 받는다.** 따옴표가 든 글, BLOB, 실수, 2^53을 넘는 정수가 그대로 되살아난다.
 - 파일 첫머리에 읽은 `database_id`와 사진 장 수를 적는다.
-- 파일은 `.partial`에 쓰고 다 쓰면 최종 이름으로 링크를 건다. 같은 이름이 이미 있으면 덮어쓰지 않고 실패한다. exFAT, FAT 디스크는 링크를 만들 수 없어 실패하므로 백업 디스크는 APFS나 Mac OS 확장(HFS+)으로 포맷한다. D1 내부 표(`_cf_KV`)와 `sqlite_` 표는 넣지 않는다. `d1_migrations`는 넣는다.
+- 파일은 `.partial`에 쓰고 다 쓰면 최종 이름으로 링크를 건다. 같은 이름이 이미 있으면 덮어쓰지 않고 실패한다. exFAT, FAT 디스크는 링크를 만들 수 없어 실패하므로 백업 디스크는 APFS나 Mac OS 확장(HFS+), 윈도우는 NTFS로 포맷한다. D1 내부 표(`_cf_KV`)와 `sqlite_` 표는 넣지 않는다. `d1_migrations`는 넣는다.
 
 #### D1 읽기 토큰
 
