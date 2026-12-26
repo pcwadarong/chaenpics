@@ -13,9 +13,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type ExifReader, openExifReader } from "../src/exiftool.ts";
 import { frameArgs, needsToneMap } from "../src/ffmpeg.ts";
 import type { Plan } from "../src/plan.ts";
-import { orient } from "../src/thumbRender.ts";
+import { keepsProfile, orient } from "../src/thumbRender.ts";
 import { heicColor, openThumbnailer, sameShape, type ThumbJob, thumbJobs, type Thumbnailer, thumbSizes } from "../src/thumbs.ts";
-import { centerPixel, corners, fakeCr2, ffmpegMake, jobFor, QUAD, quad, quadJpeg, size, withIrot, withPrimaries } from "./fakeMedia.ts";
+import { centerPixel, corners, fakeCr2, ffmpegMake, jobFor, profileName, QUAD, quad, quadJpeg, size, storedPixel, withIrot, withPrimaries } from "./fakeMedia.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
 
@@ -176,38 +176,79 @@ describe("실제 도구로 만든다", () => {
     }
   });
 
-  it("넓은 색(Display P3) HEIC는 sRGB로 옮긴다. ICC 프로필과 nclx 둘 다", async () => {
+  it("Display P3 HEIC는 P3 프로필을 붙여 값을 지킨다. ICC 프로필과 nclx 둘 다", async () => {
     // fixtures/p3.heic는 sRGB (60, 170, 90) 색을 Display P3 값 (93, 168, 99)로 적고 P3 ICC 프로필을 붙인 판이다.
-    // 프로필을 따라 sRGB로 옮기면 (60, 170, 90)으로 돌아오고, 놓치면 (93, 168, 99)로 바래 보인다. HEVC 압축 오차를 조금 둔다.
+    // 앱처럼 P3 값을 그대로 두고 프로필을 붙인다. 프로필대로 읽으면 (60, 170, 90)이고, 프로필을 잃으면 (93, 168, 99)로 바래 보인다.
+    // HEVC 압축 오차를 조금 둔다.
+    const near = (pixel: number[], want: number[]) => pixel.every((v, i) => Math.abs(v - want[i]!) < 8);
     const viaIcc = await ok(await jobFor(await write("p3.heic", Promise.resolve(fixture("p3.heic"))), 64, 32));
-    const [r, g, b] = await centerPixel(viaIcc.lg);
-    expect([Math.abs(r - 60), Math.abs(g - 170), Math.abs(b - 90)].every((d) => d < 8), `${r},${g},${b}`).toBe(true);
+    for (const image of [viaIcc.lg, viaIcc.sm]) {
+      expect(await profileName(image)).toMatch(/P3/);
+      expect(near(await centerPixel(image), [60, 170, 90]), `${await centerPixel(image)}`).toBe(true);
+      expect(near(await storedPixel(image), [93, 168, 99]), `${await storedPixel(image)}`).toBe(true);
+    }
 
+    // nclx로만 P3라고 적힌 HEIC에도 P3 프로필을 붙인다. 값은 파일 그대로라 sRGB라고 적힌 같은 화소와 값이 같고 프로필만 다르다.
     const plain = await ok(await jobFor(await write("nclx-srgb.heic", Promise.resolve(fixture("quad.heic"))), 64, 32));
     const p3 = await ok(await jobFor(await write("nclx-p3.heic", Promise.resolve(withPrimaries(fixture("quad.heic"), 12))), 64, 32));
-    // 같은 화소라도 P3라고 적혀 있으면 sRGB 밖의 빨강이 되어, 옮긴 값이 다르다(초록, 파랑 칸이 더 짙어지지는 않음).
+    expect(await profileName(plain.lg)).toBe(null);
+    expect(await profileName(p3.lg)).toMatch(/P3/);
     expect(await corners(p3.lg)).toBe("rgby");
-    expect(Buffer.compare(plain.lg, p3.lg)).not.toBe(0);
+    expect(await storedPixel(p3.lg)).toEqual(await storedPixel(plain.lg));
     const bt2020 = await make(await jobFor(await write("nclx-2020.heic", Promise.resolve(withPrimaries(fixture("quad.heic"), 9))), 64, 32));
     expect(bt2020).toMatchObject({ ok: false, reason: expect.stringContaining("색 영역") });
   });
 
-  it("PNG(투명, 16비트, 흑백), CMYK, P3 JPEG를 바래거나 까맣지 않은 sRGB로 바꾼다", async () => {
+  it("P3 JPEG, P3 16비트 PNG는 P3 프로필을 지키고 흑백, CMYK, 프로필 없는 것은 sRGB로 바꾼다. 바래거나 까맣지 않다", async () => {
     const red = { width: 40, height: 20, channels: 3 as const, background: { r: 200, g: 30, b: 30 } };
-    const cases: [string, Promise<Buffer>, (pixel: number[]) => void][] = [
-      ["clear.png", sharp({ create: { width: 40, height: 20, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toBuffer(), (p) => expect(p).toEqual([255, 255, 255])],
-      ["half.png", sharp({ create: { width: 40, height: 20, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0.5 } } }).png().toBuffer(), (p) => p.forEach((v) => expect(Math.abs(v - 128)).toBeLessThan(6))],
-      ["deep.png", sharp({ create: red }).toColourspace("rgb16").png().toBuffer(), (p) => expect(p.map((v, i) => Math.abs(v - [200, 30, 30][i]!) < 6)).toEqual([true, true, true])],
-      ["gray.png", sharp({ create: red }).toColourspace("b-w").png().toBuffer(), (p) => expect(new Set(p).size).toBe(1)],
-      ["cmyk.jpg", sharp({ create: red }).toColourspace("cmyk").jpeg().toBuffer(), (p) => expect(p[0]! > 150 && p[1]! < 80 && p[2]! < 80).toBe(true)],
-      ["p3.jpg", sharp({ create: red }).withIccProfile("p3", { attach: true }).jpeg().toBuffer(), (p) => expect(p.map((v, i) => Math.abs(v - [200, 30, 30][i]!) < 8)).toEqual([true, true, true])],
+    const nearRed = (p: number[]) => expect(p.map((v, i) => Math.abs(v - [200, 30, 30][i]!) < 8)).toEqual([true, true, true]);
+    const cases: [string, Promise<Buffer>, string | null, (pixel: number[]) => void][] = [
+      ["clear.png", sharp({ create: { width: 40, height: 20, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toBuffer(), null, (p) => expect(p).toEqual([255, 255, 255])],
+      ["half.png", sharp({ create: { width: 40, height: 20, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0.5 } } }).png().toBuffer(), null, (p) => p.forEach((v) => expect(Math.abs(v - 128)).toBeLessThan(6))],
+      ["deep.png", sharp({ create: red }).toColourspace("rgb16").png().toBuffer(), null, nearRed],
+      ["gray.png", sharp({ create: red }).toColourspace("b-w").png().toBuffer(), null, (p) => expect(new Set(p).size).toBe(1)],
+      ["cmyk.jpg", sharp({ create: red }).toColourspace("cmyk").jpeg().toBuffer(), null, (p) => expect(p[0]! > 150 && p[1]! < 80 && p[2]! < 80).toBe(true)],
+      ["p3.jpg", sharp({ create: red }).withIccProfile("p3", { attach: true }).jpeg().toBuffer(), "P3", nearRed],
+      ["p3-deep.png", sharp({ create: red }).withIccProfile("p3", { attach: true }).toColourspace("rgb16").png().toBuffer(), "P3", nearRed],
     ];
-    for (const [name, bytes, check] of cases) {
+    for (const [name, bytes, profile, check] of cases) {
       const result = await ok(await jobFor(await write(name, bytes), 40, 20));
       const meta = await sharp(result.lg).metadata();
       expect([name, meta.space, meta.channels, meta.depth]).toEqual([name, "srgb", 3, "uchar"]);
+      const kept = await profileName(result.lg);
+      if (profile === null) expect(kept, name).toBe(null);
+      else expect(kept, name).toContain(profile);
+      // 프로필대로 sRGB로 읽은 색이 원본과 가깝다.
       check(await centerPixel(result.lg));
     }
+    // P3 값 자체는 옮기지 않았다(sRGB 빨강 (200, 30, 30)의 P3 값은 대략 (184, 50, 41)).
+    const p3 = await ok(await jobFor(await write("p3-again.jpg", cases[5]![1]), 40, 20));
+    expect((await storedPixel(p3.lg)).map((v, i) => Math.abs(v - [184, 50, 41][i]!) < 6)).toEqual([true, true, true]);
+  });
+
+  it("지킬 프로필: RGB이고 HDR(PQ, HLG)이 아닐 때만", () => {
+    const icc = (space: string, cicpTransfer?: number) => {
+      const tags = cicpTransfer === undefined ? 0 : 1;
+      const bytes = Buffer.alloc(132 + tags * 12 + 12);
+      bytes.write(space, 16, "latin1");
+      bytes.writeUInt32BE(tags, 128);
+      if (tags) {
+        bytes.write("cicp", 132, "latin1");
+        bytes.writeUInt32BE(144, 136);
+        bytes.writeUInt32BE(12, 140);
+        bytes.write("cicp", 144, "latin1");
+        bytes[144 + 8] = 9;
+        bytes[144 + 9] = cicpTransfer!;
+      }
+      return bytes;
+    };
+    expect(keepsProfile({ icc: icc("RGB "), channels: 3 })).toBe(true);
+    expect(keepsProfile({ icc: icc("RGB ", 1), channels: 4 })).toBe(true);
+    expect(keepsProfile({ icc: icc("RGB ", 16), channels: 3 })).toBe(false);
+    expect(keepsProfile({ icc: icc("RGB ", 18), channels: 3 })).toBe(false);
+    expect(keepsProfile({ icc: icc("GRAY"), channels: 1 })).toBe(false);
+    expect(keepsProfile({ icc: icc("CMYK"), channels: 4 })).toBe(false);
+    expect(keepsProfile({ channels: 3 })).toBe(false);
   });
 
   it("RAW: 내장 JPEG에 방향이 있으면 그것만, 없으면 RAW의 방향을 적용한다", async () => {

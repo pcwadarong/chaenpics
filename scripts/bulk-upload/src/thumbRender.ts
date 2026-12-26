@@ -2,7 +2,11 @@
  * 썸네일 두 장을 그리는 계산. 작업 스레드(`thumbWorker.ts`) 안에서만 부른다. 사진을 풀고 줄이는 무거운 계산(sharp, HEIC 풀기)만
  * 하고 다른 프로그램(ffmpeg, exiftool)은 띄우지 않는다. 스레드를 죽여도 남는 프로세스가 없게 하려는 것이다(`thumbs.ts`).
  *
- *   파일 읽기(읽기 전용) + SHA-256 확인 ─→ 풀기, 방향 ─→ 흰 바탕, sRGB, 큰 썸네일 크기 안으로 ─→ 정해 둔 크기 두 장 JPEG
+ *   파일 읽기(읽기 전용) + SHA-256 확인 ─→ 풀기, 방향 ─→ 흰 바탕, 색 공간 정하기, 큰 썸네일 크기 안으로 ─→ 정해 둔 크기 두 장 JPEG
+ *
+ * 색은 앱(`ios/Chaenpics/Import/Thumbnails.swift`의 `canvas`)과 같은 규칙이다. 8비트로 그릴 수 있는 RGB 색 공간(Display P3 등)은
+ * 프로필을 붙인 채 값을 그대로 두고, HDR(PQ, HLG), 흑백, CMYK는 sRGB로 옮긴다. 프로필이 없는 그림은 sRGB로 본다.
+ * 썸네일은 한 번 올리면 바꾸지 않아서, 앱으로 올린 같은 사진과 색이 같아야 한다.
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -99,7 +103,7 @@ export function orient(image: Sharp, orientation: number): Sharp {
   }
 }
 
-/** PNG에 ICC 색 프로필(iCCP)을 붙인다. 풀어 낸 HEIC 화소에 원래 색 공간을 알려 sRGB로 바르게 옮기려는 것이다. */
+/** PNG에 ICC 색 프로필(iCCP)을 붙인다. 풀어 낸 HEIC 화소에 원래 색 공간을 알려, 썸네일에 그 프로필이 붙게 하려는 것이다. */
 export function withIcc(png: Buffer, icc: Uint8Array): Buffer {
   const IHDR_END = 8 + 25;
   const data = Buffer.concat([Buffer.from("icc\0\0", "latin1"), deflateSync(icc)]);
@@ -113,7 +117,7 @@ export function withIcc(png: Buffer, icc: Uint8Array): Buffer {
 }
 
 let p3Profile: Buffer | undefined;
-/** sharp에 든 Display P3 프로필. 색 정보가 nclx로만 적힌 HEIC에 붙인다. */
+/** sharp(libvips)에 든 Display P3 프로필. 색 정보가 nclx로만 적힌 HEIC에 붙인다. 프로필 없이 P3 값만 남지 않게 한다. */
 async function displayP3(): Promise<Buffer> {
   p3Profile ??= (await sharp({ create: { width: 1, height: 1, channels: 3, background: "#000" } }).withIccProfile("p3").png().toBuffer().then((png) => sharp(png).metadata())).icc;
   if (p3Profile === undefined) throw new Error("Display P3 프로필을 만들지 못했어요");
@@ -156,22 +160,42 @@ async function opened(task: WorkerTask): Promise<{ image: Sharp; decoded: Size }
   return { image: orient(sharp(bytes, options), orientation.fallback), decoded: turned(size, orientation.fallback) };
 }
 
+/** ICC 프로필의 `cicp` 태그가 PQ(16)나 HLG(18)를 적었는지. 앱의 `CGColorSpaceUsesITUR_2100TF`에 맞춘다. */
+function hdrProfile(icc: Buffer): boolean {
+  const count = icc.readUInt32BE(128);
+  for (let i = 0; i < count && 132 + i * 12 + 12 <= icc.length; i++) {
+    const entry = 132 + i * 12;
+    if (icc.toString("latin1", entry, entry + 4) !== "cicp") continue;
+    const offset = icc.readUInt32BE(entry + 4);
+    const transfer = icc[offset + 9];
+    return transfer === 16 || transfer === 18;
+  }
+  return false;
+}
+
+/** 붙은 프로필을 지킬지. RGB 프로필이고 HDR이 아니면 지킨다. 흑백, CMYK, 프로필 없음, HDR은 sRGB로 간다. */
+export function keepsProfile(meta: { icc?: Buffer; channels?: number }): boolean {
+  const icc = meta.icc;
+  if (icc === undefined || icc.length < 132 || (meta.channels ?? 0) < 3) return false;
+  return icc.toString("latin1", 16, 20) === "RGB " && !hdrProfile(icc);
+}
+
 export async function makeThumbs(task: WorkerTask): Promise<WorkerAnswer> {
   try {
     const { image, decoded } = await opened(task);
-    // 흰 바탕에 놓고 sRGB 8비트로 바꾼다. 넓은 색(Display P3), CMYK, 흑백, 16비트는 붙은 프로필로 sRGB에 옮긴다.
-    const { data, info } = await image
-      .resize(task.lg.width, task.lg.height, { fit: "inside", withoutEnlargement: true })
-      .flatten({ background: MATTE })
-      .toColourspace("srgb")
-      .raw({ depth: "uchar" })
+    const keep = keepsProfile(await image.metadata());
+    // 흰 바탕에 놓는다. 지키는 프로필이면 값을 옮기지 않고 프로필을 그대로 붙이고, 아니면 sRGB 8비트로 옮긴다.
+    const placed = image.resize(task.lg.width, task.lg.height, { fit: "inside", withoutEnlargement: true }).flatten({ background: MATTE });
+    const { data: png, info } = await (keep ? placed.keepIccProfile() : placed.toColourspace("srgb"))
+      .png({ compressionLevel: 0 })
       .toBuffer({ resolveWithObject: true });
-    const raw = { raw: { width: info.width, height: info.height, channels: info.channels } };
-    const jpeg = (size: Size) =>
-      sharp(data, raw).resize(size.width, size.height, { fit: "fill" }).jpeg({ quality: Math.round(JPEG_QUALITY * 100) }).toBuffer();
+    const jpeg = (size: Size) => {
+      const resized = sharp(png).resize(size.width, size.height, { fit: "fill" });
+      return (keep ? resized.keepIccProfile() : resized).jpeg({ quality: Math.round(JPEG_QUALITY * 100) }).toBuffer();
+    };
     const [lg, sm] = await Promise.all([jpeg(task.lg), jpeg(task.sm)]);
     let uniform = false;
-    if (task.measureUniform) uniform = (await sharp(data, raw).stats()).channels.every((channel) => channel.stdev < 2);
+    if (task.measureUniform) uniform = (await sharp(png).stats()).channels.slice(0, 3).every((channel) => channel.stdev < 2);
     return { ok: true, lg, sm, shape: { width: info.width, height: info.height }, decoded, uniform };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -133,3 +133,27 @@ export async function jobFor(path: string, width: number, height: number, sha256
     source: { path, size: info.size, mtimeMs: info.mtimeMs, sha256: createHash("sha256").update(bytes).digest("hex"), format },
   };
 }
+
+/** 그림에 붙은 ICC 프로필의 이름(`desc` 태그). 프로필이 없으면 `null`. */
+export async function profileName(image: Buffer): Promise<string | null> {
+  const icc = (await sharp(image).metadata()).icc;
+  if (icc === undefined) return null;
+  for (let i = 0; i < icc.readUInt32BE(128); i++) {
+    const entry = 132 + i * 12;
+    if (icc.toString("latin1", entry, entry + 4) !== "desc") continue;
+    const offset = icc.readUInt32BE(entry + 4);
+    if (icc.toString("latin1", offset, offset + 4) === "mluc") {
+      const start = offset + icc.readUInt32BE(offset + 24);
+      return Buffer.from(icc.subarray(start, start + icc.readUInt32BE(offset + 20))).swap16().toString("utf16le");
+    }
+    return icc.toString("latin1", offset + 12, offset + 12 + icc.readUInt32BE(offset + 8)).replace(/\0.*$/s, "");
+  }
+  return "";
+}
+
+/** 프로필을 무시한 화소 값(파일에 적힌 그대로). */
+export async function storedPixel(image: Buffer): Promise<[number, number, number]> {
+  const { data, info } = await sharp(image, { ignoreIcc: true }).raw().toBuffer({ resolveWithObject: true });
+  const at = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * info.channels;
+  return [data[at]!, data[at + 1]!, data[at + 2]!];
+}
