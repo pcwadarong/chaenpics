@@ -51,16 +51,16 @@ describe.skipIf(process.platform === "win32")("실제 디스크에서 원본을 
     await writeFile(path.join(root, "빈.jpg"), "");
     await symlink(path.join(root, "여행"), path.join(root, "바로 가기"));
     // 파일은 0444, 폴더는 0555. 쓰려고 하면 EACCES가 난다.
-    const lock = async (dir: string) => {
+    const makeReadOnly = async (dir: string) => {
       for (const entry of await readdir(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name);
         if (entry.isSymbolicLink()) continue;
-        if (entry.isDirectory()) await lock(full);
+        if (entry.isDirectory()) await makeReadOnly(full);
         else await chmod(full, 0o444);
       }
       await chmod(dir, 0o555);
     };
-    await lock(root);
+    await makeReadOnly(root);
   });
 
   afterAll(async () => {
