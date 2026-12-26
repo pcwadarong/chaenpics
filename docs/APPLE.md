@@ -229,6 +229,18 @@ unset OWNER_APPLE_SUB
 npx wrangler logout
 ```
 
+로그인이 거절될 때마다 Worker 로그에 `로그인 거절: <이유>` 한 줄이 남는다. 앱의 "이 Apple 계정은 들어올 수 없어요"는 이 모든 이유에 똑같이 뜨므로, 이유는 tail로만 가를 수 있다. 이 줄에는 이유의 코드값만 있고 토큰 원문, `sub`, email은 없다.
+
+| 로그의 이유 | 뜻 | 볼 곳 |
+| --- | --- | --- |
+| `subject` | 다른 검사를 모두 넘었다. `OWNER_APPLE_SUB`가 비어 있으면 바로 위에 `sub` 줄이 같이 나오고, 넣은 뒤라면 다른 계정이다 | 비어 있으면 위 순서대로 `sub`를 넣는다 |
+| `audience` | 토큰의 `aud`가 Worker vars의 `APPLE_BUNDLE_ID`, `APPLE_SERVICES_ID` 어느 것과도 같지 않다 | 배포한 설정에 `APPLE_BUNDLE_ID`가 있는지. 옛 `wrangler.staging.local.jsonc`로 배포했으면 빠져 있다([STAGING.md](STAGING.md) 6번에서 다시 만들고 다시 배포) |
+| `signature` | Apple 키로 서명을 확인하지 못했다 | Apple이 키를 바꾼 직후면 1분 뒤 다시 누른다 |
+| `nonce` | 앱이 Apple에 넘긴 값과 서버에 보낸 값이 맞지 않는다 | 앱 코드(`LoginNonce`) |
+| `expired`, `issuer`, `malformed` | 토큰이 지났거나 Apple 것이 아니거나 모양이 틀렸다 | 폰 시각, 앱 코드 |
+
+Apple 키 목록을 받지 못하면 이 줄 없이 502로 끝나고, 앱은 "서버에 닿지 못했어요"를 띄운다.
+
 > **로그에 `sub`가 여러 개면 넣지 않는다.** tail을 띄운 동안 다른 사람이 로그인을 시도했다는 뜻이다. 어느 것이 내 것인지 모르면 tail을 다시 띄우고 한 번 더 누른다.
 
 ## 다 했는지 보기

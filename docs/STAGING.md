@@ -143,6 +143,8 @@ npm run staging:config
 `CHAENPICS_STAGING_D1_ID`와 `CHAENPICS_STAGING_BUCKET`으로 `api/wrangler.staging.local.jsonc`를 만든다. 이 파일은 커밋하지 않는다. `git status`에 보이면 멈추고 `.gitignore`를 확인한다.
 아래 wrangler 명령에는 모두 `--config wrangler.staging.local.jsonc --env staging`을 붙인다. 빠뜨리면 로컬 설정을 읽어서 staging에 닿지 않는다.
 
+> **`wrangler.jsonc`가 바뀌면 배포 전에 이 파일을 다시 만든다.** 이 파일은 만든 때의 `wrangler.jsonc`를 복사한 것이라 뒤에 더한 vars(`APPLE_BUNDLE_ID`, `APNS_KEY_ID`, `APPLE_TEAM_ID`)가 들어 있지 않다. 옛 파일로 배포하면 오류 없이 그 칸이 빈 Worker가 올라간다. `APPLE_BUNDLE_ID`가 없으면 앱 로그인이 모두 `aud`에서 거절되고, APNs 두 칸이 없으면 푸시를 보내지 않는다. 그래서 8번 배포는 늘 `npm run staging:config`로 시작한다.
+
 ## 7. D1 마이그레이션 ✅
 
 ```bash
@@ -156,6 +158,7 @@ npx wrangler d1 migrations apply DB --remote --config wrangler.staging.local.jso
 설정의 `secrets.required` 때문에 첫 배포 때 secret 세 개를 같이 넣어야 한다. 레포 밖 임시 파일로 넘기고 바로 지운다.
 
 ```bash
+npm run staging:config   # 6번. 지금 wrangler.jsonc로 설정을 다시 만든다
 secrets=$(mktemp)   # /var/folders 아래, 레포 밖
 node -e 'const e = process.env; console.log(JSON.stringify({ R2_S3_ENDPOINT: e.R2_S3_ENDPOINT, R2_ACCESS_KEY_ID: e.R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY: e.R2_SECRET_ACCESS_KEY }))' > "$secrets"
 npx wrangler deploy --config wrangler.staging.local.jsonc --env staging --secrets-file "$secrets"
