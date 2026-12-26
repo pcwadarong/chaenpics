@@ -11,7 +11,7 @@ Sign in with Apple은 유료 Apple 계정이 생긴 뒤에 따로 붙인다. App
 
 > **R2를 처음 켤 때 결제 수단 등록을 요구할 수 있다.** 무료 한도(저장 10GB) 안에서 쓰더라도 대시보드의 R2 화면에서 결제 정보를 먼저 넣으라고 할 수 있다. Workers와 D1은 무료 플랜으로 된다.
 
-> **prod는 이 문서로 만들지 않는다.** staging에서 아래 확인이 모두 끝난 뒤 따로 확인받고 연다. prod 버킷 이름을 staging 설정에 넣지 않게, `staging/config.ts`는 이름에 `staging`이 없는 버킷을 거절한다.
+> **prod는 이 문서로 만들지 않는다.** staging에서 아래 확인이 모두 끝난 뒤 [PROD.md](PROD.md)의 순서로 따로 연다. prod 버킷 이름을 staging 설정에 넣지 않게, `staging/config.ts`는 이름에 `staging`이 없는 버킷을 거절한다.
 
 | 표시 | 뜻 |
 | --- | --- |

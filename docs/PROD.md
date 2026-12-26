@@ -1,0 +1,699 @@
+# prod 만들기 (Cloudflare)
+
+진짜 사진이 들어갈 서버(prod)를 만드는 순서다. 소유자가 자기 맥에서 위에서부터 한 단계씩 친다. 에이전트는 이 문서의 원격 명령을 실행하지 않는다.
+레포의 설정(`api/wrangler.jsonc`의 `env.prod`, `web/wrangler.prod.jsonc`, `ios/Config/Prod.xcconfig`)은 이 순서에 맞춰 두었고, 실제 값은 레포에 넣지 않는다.
+
+명령은 staging과 거의 같다. 다른 점은 셋이다. 명령마다 `--config wrangler.prod.local.jsonc --env prod`를 붙이고, 되돌릴 수 없는 명령 앞에는 조건이 맞을 때만 이어서 도는 확인 줄이 있고, 예약 실행(cron)은 켜지 않는다.
+
+## 먼저 알아 둘 것
+
+> **prod 버킷에 들어간 파일은 30일 동안 누구도 지우거나 고칠 수 없다.** 4번의 잠금 뒤로는 시험 파일, 환경 이름 파일, 진짜 사진 모두 같다. 그래서 ⚠️ 단계 앞의 확인 줄이 `멈춘다:`를 찍으면 다음 명령을 치지 않는다.
+
+> **비밀 값을 채팅, 이슈, 레포의 파일에 붙여 넣지 않는다.** 토큰과 키는 비밀번호 관리자에서 `read -rs`(화면에 안 보이는 입력)나 클립보드로 셸에 바로 넣는다. 이 문서의 명령이 만드는 임시 파일은 레포 밖(`mktemp`)에 생기고 쓰자마자 지운다. 막히면 출력에서 토큰, 계정 id, 버킷 이름, `workers.dev` 주소를 지우고 남긴다.
+
+> **이 창은 prod 전용이다.** staging 일을 하려면 창을 따로 연다. 한 창에 staging 값과 prod 값이 섞이면 staging 버킷이 prod 설정에 들어갈 수 있다(0번).
+
+레포에 적는 값과 적지 않는 값은 이렇다(AGENTS.md 0-1의 예외 기록).
+
+| 값 | 레포에 | 두는 곳 |
+| --- | --- | --- |
+| 웹 주소 `https://chaenpics-web-prod.pages.dev` | 적는다 | `api/wrangler.jsonc`의 `WEB_ORIGIN`, `web/wrangler.prod.jsonc` |
+| api 주소(`chaenpics-api-prod.<내 workers.dev 서브도메인>.workers.dev`) | 적지 않는다 | `ios/Config/Prod.local.xcconfig`(커밋하지 않음), 윈도우 백업의 저장 값 |
+| 버킷 이름, D1 id, 계정 id | 적지 않는다 | 비밀번호 관리자의 "chaenpics prod" 항목, 셸 환경 변수 |
+| 토큰과 키(R2 서명 토큰, `SESSION_SECRET`, `BACKUP_TOKEN`, APNs `.p8`) | 적지 않는다 | 비밀번호 관리자, Worker secret |
+
+| 표시 | 뜻 |
+| --- | --- |
+| ⚠️ 되돌릴 수 없음 | 실행한 뒤 30일 동안 무를 수 없다 |
+| ✅ 되돌릴 수 있음 | 지우거나 다시 실행하면 처음으로 돌아간다 |
+| 🛑 멈추는 확인 | 조건이 맞을 때만 `&&` 뒤의 명령이 돈다. 맞지 않으면 `멈춘다:`를 찍고 아무것도 하지 않는다 |
+
+### 시작하기 전에
+
+하나라도 아니면 시작하지 않는다.
+
+| 확인 | 어디서 |
+| --- | --- |
+| staging의 "다 했는지 보기" 표가 모두 끝났다(업로드, 휴지통, 복구, 앱이 받은 주소로 지우기 거절, 백업 복원) | [STAGING.md](STAGING.md) 맨 끝 |
+| 환경 이름 확인이 main에 머지됐다. `api/migrations/0015_environment.sql`이 있고 STAGING.md에 12번이 있다 | 1번의 첫 명령이 본다 |
+| staging에 환경 이름 `staging`을 적었다 | STAGING.md 12번 |
+| 윈도우 백업을 staging으로 한 번 따라 했다 | [BACKUP-WINDOWS.md](BACKUP-WINDOWS.md)를 `$BackupEnv = "staging"`으로 |
+| 비밀번호 관리자에 "chaenpics prod" 항목을 새로 만들었다. 버킷 이름, D1 id, R2 서명 토큰 두 값, `BACKUP_TOKEN`을 여기에 적는다 | |
+| APNs 키(`.p8`)가 비밀번호 관리자에 있다. staging과 같은 키를 쓴다 | [APPLE.md](APPLE.md) 6번 |
+
+## 만드는 것
+
+| 무엇 | 이름 | 레포에 적는 곳 |
+| --- | --- | --- |
+| Worker | `chaenpics-api-prod` | `api/wrangler.jsonc`의 `env.prod.name` |
+| D1 데이터베이스 | `chaenpics-prod`, 위치 `apac` | 이름만 `database_name`에. id는 자리 표시자 `__CHAENPICS_PROD_D1_ID__` |
+| R2 버킷 | 직접 정한다. `prod`가 들어가고 `staging`이 없어야 한다. 위치 `apac` | 자리 표시자 `__CHAENPICS_PROD_BUCKET__`만 |
+| R2 버킷 잠금 규칙 | `keep-30-days`, 모든 파일, 30일 | 적지 않는다 |
+| R2 서명 토큰 | prod 버킷 하나에만 Object Read & Write. staging 토큰을 다시 쓰지 않는다 | 적지 않는다. Worker secret으로만 |
+| 환경 이름 | DB `environment` 표와 버킷 `meta/environment`에 `prod` | 적지 않는다 |
+| Pages 프로젝트 | `chaenpics-web-prod` | `web/wrangler.prod.jsonc`의 `name` |
+| Worker secret | 새 `SESSION_SECRET`, 새 `BACKUP_TOKEN`, staging과 같은 `APNS_PRIVATE_KEY`, 첫 로그인 뒤 `OWNER_APPLE_SUB` | 적지 않는다 |
+| Apple Services ID | staging과 같은 `com.pcwadarong.chaenpics.web`에 prod 도메인과 돌아올 주소를 더한다 | `api/wrangler.jsonc`, `web/src/auth/appleId.ts`에 이미 있다 |
+| 폰의 앱 | staging과 같은 번들 id `com.pcwadarong.chaenpics`. prod 앱을 깔면 staging 앱을 덮는다 | `ios/project.yml`의 `ChaenpicsProd` 스킴 |
+
+## 어디서 멈추면 어떤 상태인가
+
+한 번에 다 하지 않아도 된다. 아래 표의 단계 끝에서 멈추면 그 상태로 남고, 다음에 0번부터 창을 다시 열어 이어서 한다. 순서를 바꿔 쳤을 때도 표에 적었다.
+
+| 끝낸 단계 | 남는 것 | 사진이 위험한가 | 무르려면 |
+| --- | --- | --- | --- |
+| 2. D1 | 빈 DB | 아니다 | `d1 delete chaenpics-prod` |
+| 3. 버킷 | 빈 버킷 | 아니다 | 대시보드나 `r2 bucket delete`(아래 "다시 시작하기") |
+| 4. 잠금 ⚠️ | 잠긴 빈 버킷 | 아니다 | 규칙은 끄지 않는다(AGENTS.md 0-7). 빈 버킷을 지울 수 있는지는 해 보지 않았다 |
+| 5. 잠금 확인 ⚠️ | 시험 파일 하나. 버킷을 30일 동안 지울 수 없다 | 아니다 | 30일 기다린다 |
+| 6. 서명 토큰 | 대시보드의 토큰 | 아니다 | 대시보드에서 토큰을 지운다 |
+| 7. 설정 채우기 | 맥에만 있는 `wrangler.prod.local.jsonc`, `r2-cors.prod.local.json` | 아니다 | 다시 만들면 덮인다 |
+| 8. 마이그레이션 | 빈 표 | 아니다 | `d1 delete`로 DB째 |
+| 9. 환경 이름 ⚠️ | 버킷 파일은 30일 동안 고칠 수 없다. DB 줄은 지우고 다시 넣을 수 있다 | 아니다. 이름이 틀리면 비우기만 멈춘다 | STAGING.md 12번 |
+| 10. 배포 | 로그인 없는 요청을 401로 거절하는 Worker. `OWNER_APPLE_SUB`가 없어 아무도 로그인하지 못한다 | 아니다 | `wrangler delete`로 Worker만 |
+| 11~13. 웹, CORS, Apple | 화면, 규칙, Apple 설정 | 아니다 | 각 절의 "무르려면" |
+| 14. 폰의 앱 | prod 앱. staging 앱은 덮여 사라진다 | 아니다 | `ChaenpicsStaging`으로 다시 깐다 |
+| 15. 로그아웃 | 빠뜨리면 맥에 계정 전체 권한(지우기 포함)이 남는다 | **남겨 두면 위험하다** | 15번을 친다 |
+| 16-4. 진짜 사진 ⚠️ | 올린 사진은 30일 동안 지울 수 없다 | 사본이 R2와 폰 둘 | 무르지 않는다 |
+
+| 순서를 바꿔 치면 | 일어나는 일 |
+| --- | --- |
+| 9번 DB 줄을 8번(마이그레이션)보다 먼저 | `no such table: environment`로 실패하고 아무것도 바뀌지 않는다. 8번을 하고 다시 친다 |
+| 10번 배포를 9번보다 먼저 | 된다. 이름을 적기 전에는 휴지통 비우기만 `environment_unverified`로 멈추고, 앱의 다른 기능은 돈다 |
+| 10번 배포를 8번보다 먼저 | 앱의 요청이 표가 없어 실패한다. 사진은 올라가지 않는다. 8번을 하고 다시 배포한다 |
+| 12번 CORS를 11번 웹보다 먼저 | 된다. 버킷만 있으면 된다 |
+| 14번 앱 로그인을 `OWNER_APPLE_SUB`보다 먼저 | 로그인이 거절되고 tail에 `sub`가 찍힌다. 14번이 이 순서를 쓴다 |
+| 진짜 사진을 4번 잠금보다 먼저 | 이 순서로는 생기지 않는다. 4번 전에는 Worker도 앱도 없다 |
+
+---
+
+## 0. 새 창 열고 변수 비우기 ✅
+
+터미널 창을 새로 연다. 지금 열려 있는 창(특히 staging 일을 한 창)은 쓰지 않는다.
+
+아래 블록은 zsh 창에 그대로 붙여 넣는다. 이 문서의 코드 블록에는 `#` 설명을 두지 않는다. zsh는 설정(`interactive_comments`)이 꺼져 있으면 `#` 뒤도 명령의 인자로 넘긴다.
+
+```bash
+cd ~/chaenpics/api
+unset CHAENPICS_STAGING_BUCKET CHAENPICS_STAGING_D1_ID CHAENPICS_PROD_BUCKET CHAENPICS_PROD_D1_ID \
+  R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN \
+  RCLONE_CONFIG_STG_TYPE RCLONE_CONFIG_STG_PROVIDER RCLONE_CONFIG_STG_ACCESS_KEY_ID \
+  RCLONE_CONFIG_STG_SECRET_ACCESS_KEY RCLONE_CONFIG_STG_ENDPOINT bucket config envname label secrets
+env | grep -E '^(CHAENPICS_|R2_|RCLONE_|CLOUDFLARE_)' && echo "멈춘다: 위 변수가 남았다" || echo "비었다"
+export WRANGLER_SEND_METRICS=false
+```
+
+`cd`의 경로는 레포를 받은 곳으로 바꾼다.
+
+| 보이는 것 | 뜻 |
+| --- | --- |
+| `비었다` | 정상. 1번으로 간다 |
+| 변수 이름 줄 다음 `멈춘다: 위 변수가 남았다` | 셸 설정 파일(`~/.zshrc` 등)이 값을 넣고 있다. 그 줄을 지우고 창을 새로 연 뒤 0번부터 |
+
+staging D1 id를 비워서 `npm run prod:config`의 "staging과 같은 D1 id" 검사(`api/staging/fill.ts`의 `checkDistinctD1`)는 견줄 값이 없어 지나간다. 대신 7번에서 `d1 list`로 prod DB의 id인지 직접 본다.
+
+## 1. 준비 ✅
+
+```bash
+git switch main && git pull --ff-only
+test -f migrations/0015_environment.sql && echo "환경 이름 마이그레이션 있음" || echo "멈춘다: 환경 이름 확인이 아직 main에 없다"
+npm ci --registry https://registry.npmjs.org
+npm run prod:check
+```
+
+| 명령 | 정상 |
+| --- | --- |
+| `test -f` | `환경 이름 마이그레이션 있음`. `멈춘다:`면 그 PR이 머지될 때까지 기다린다 |
+| `npm run prod:check` | 원격에 닿지 않는다. 끝에 출처가 `https://chaenpics-web-prod.pages.dev` 하나, 메서드 `GET`, `PUT`인 CORS 규칙과 `prod 설정과 R2 CORS 규칙을 원격에 올리지 않고 검사했어요.`가 나온다. 다른 말이면 멈춘다 |
+
+이제 로그인한다. 브라우저가 열리고 Cloudflare 화면에서 허락을 누른다.
+
+```bash
+npx wrangler login
+npx wrangler whoami
+```
+
+`whoami`에 내 이메일과 계정 이름, Account ID가 보인다. 계정이 여럿이면 staging과 같은 계정을 고른다(`export CLOUDFLARE_ACCOUNT_ID="<Account ID>"`). Account ID는 비밀번호 관리자의 "chaenpics prod"에 적는다. 5번 rclone과 윈도우 백업에 쓴다.
+
+## 2. D1 만들기 ✅
+
+```bash
+npx wrangler d1 create chaenpics-prod --location apac
+```
+
+출력 끝에 `"database_id": "<uuid>"`가 있다. 설정 파일에 추가할지 물으면 **아니오**를 고른다. 예를 고르면 실제 id가 `wrangler.jsonc`에 들어가 커밋될 수 있다. 3번의 버킷도 같다.
+
+id를 비밀번호 관리자에 적고, 따옴표 안에 붙여 넣어 셸에 둔다.
+
+```bash
+export CHAENPICS_PROD_D1_ID="<출력의 database_id>"
+git status --short
+```
+
+`git status`에 아무것도 나오지 않아야 한다. `wrangler.jsonc`가 보이면 `git checkout wrangler.jsonc`로 되돌린다.
+
+| 이런 글이 나오면 | 이렇게 |
+| --- | --- |
+| `A database with that name already exists` | 전에 만든 것이 있다. `npx wrangler d1 list`로 보고, 빈 DB면 그 id를 쓴다. 모르면 멈춘다 |
+
+무르려면 `npx wrangler d1 delete chaenpics-prod`다. 빈 DB라 잃는 것이 없다.
+
+## 3. R2 버킷 만들기 ✅
+
+이름을 정한다. 소문자, 숫자, 하이픈으로 3~63자이고 `prod`가 들어가고 `staging`이 없어야 한다. 이름과 위치는 만든 뒤 바꿀 수 없다(바꾸려면 새 버킷을 만들어 옮긴다). 비밀번호 관리자에 적고 셸에 둔다.
+
+```bash
+export CHAENPICS_PROD_BUCKET="<정한 버킷 이름>"
+[[ -n "$CHAENPICS_PROD_BUCKET" && "$CHAENPICS_PROD_BUCKET" == *prod* && "$CHAENPICS_PROD_BUCKET" != *staging* && "$CHAENPICS_PROD_BUCKET" != *"<"* ]] && npx wrangler r2 bucket create "$CHAENPICS_PROD_BUCKET" --location apac || echo "멈췄거나 만들지 못했다. 위 출력을 본다"
+```
+
+🛑 앞의 `[[ ]]`가 이름을 본다. 비었거나, `prod`가 없거나, `staging`이 있거나, `<`가 남아 있으면(자리 표시자를 안 바꿨으면) 만들지 않는다.
+
+| 보이는 것 | 뜻 |
+| --- | --- |
+| `Created bucket '<이름>' with default storage class of Standard.` 비슷한 줄 | 정상 |
+| `멈췄거나 만들지 못했다` | 위에 wrangler 오류가 없으면 이름 검사에서 멈춘 것이다. 이름을 고쳐 `export`부터 다시 |
+| `The bucket you tried to create already exists` | 이름이 겹친다. 다른 이름으로 |
+
+무르려면 대시보드 → R2 → 그 버킷 → Settings → Delete bucket이다. 4번 잠금 전의 빈 버킷이라 지울 수 있다.
+
+## 4. 버킷 잠금 걸기 ⚠️ 되돌릴 수 없음
+
+🛑 멈추는 확인: 셸의 버킷 이름을 한 번 더 보고 맞을 때만 잠근다.
+
+```bash
+echo "잠글 버킷: $CHAENPICS_PROD_BUCKET"
+[[ -n "$CHAENPICS_PROD_BUCKET" && "$CHAENPICS_PROD_BUCKET" == *prod* && "$CHAENPICS_PROD_BUCKET" != *staging* && "$CHAENPICS_PROD_BUCKET" != *"<"* ]] && npx wrangler r2 bucket lock add "$CHAENPICS_PROD_BUCKET" keep-30-days "" --retention-days 30 || echo "멈췄거나 잠그지 못했다. 위 출력을 본다"
+npx wrangler r2 bucket lock list "$CHAENPICS_PROD_BUCKET"
+```
+
+`""`는 모든 경로라는 뜻이다. 확인을 물으면 `y`를 누른다.
+
+| 보이는 것 | 뜻 |
+| --- | --- |
+| `lock list`에 `keep-30-days`, 경로 없음(모든 파일), 30일 | 정상 |
+| 규칙이 없거나 다르면 | 5번으로 가지 않는다. 위 `lock add`의 출력을 본다 |
+
+이 뒤로 올린 파일은 올린 때부터 30일 동안 누구도 지우거나 덮어쓸 수 없다. 잠금 규칙은 계정 관리자가 지울 수 있지만 AGENTS.md 0-7에 따라 끄거나 바꾸지 않는다.
+
+## 5. 잠금이 거절하는지 확인 ⚠️ 되돌릴 수 없음
+
+시험 파일 하나를 올린다. 사진이 아닌 글자 파일이고 30일 동안 남는다. 백업은 `originals/`, `live/`, `thumbs/`만 받아서 이 파일은 백업에 가지 않는다.
+
+```bash
+printf 'chaenpics prod lock check\n' > /tmp/lock-check.txt
+[[ -n "$CHAENPICS_PROD_BUCKET" && "$CHAENPICS_PROD_BUCKET" == *prod* && "$CHAENPICS_PROD_BUCKET" != *staging* && "$CHAENPICS_PROD_BUCKET" != *"<"* ]] && npx wrangler r2 object put "$CHAENPICS_PROD_BUCKET/lock-check/first.txt" --file /tmp/lock-check.txt --remote || echo "멈췄거나 올리지 못했다. 위 출력을 본다"
+```
+
+`--remote`를 빠뜨리면 맥 안의 로컬 R2에 쓰고 끝난다. 이어서 하나씩 친다.
+
+| 시도 | 명령 | 정상 |
+| --- | --- | --- |
+| 덮어쓰기 | 위 `put` 줄을 한 번 더 | 거절(`locked` 또는 409가 든 오류) |
+| 지우기 | `npx wrangler r2 object delete "$CHAENPICS_PROD_BUCKET/lock-check/first.txt" --remote` | 거절 |
+| 남았는지 | `npx wrangler r2 object get "$CHAENPICS_PROD_BUCKET/lock-check/first.txt" --remote --pipe` | `chaenpics prod lock check` |
+
+> **하나라도 통과하면 멈춘다.** 잠금이 걸리지 않은 것이다. 6번으로 가지 않고 4번의 `lock list`부터 다시 본다. 이 확인은 `wrangler login`의 권한(계정 전체)으로 한다. 가장 센 권한으로도 지워지지 않는 것을 보는 것이다.
+
+## 6. 서명 토큰 만들기 ✅
+
+Worker가 앱에 줄 업로드·다운로드 주소에 서명하는 키다. wrangler로는 만들 수 없어 대시보드에서 만든다.
+
+1. 대시보드 → R2 → API 토큰 관리(Manage API tokens) → API 토큰 만들기
+2. 이름: `chaenpics prod signing`
+3. 권한: **Object Read & Write**
+4. 적용 대상: **특정 버킷만** → prod 버킷 하나. 모든 버킷이나 staging 버킷을 고르지 않는다
+5. 만든 뒤 보이는 **Access Key ID**와 **Secret Access Key**를 비밀번호 관리자의 "chaenpics prod"에 적는다. 한 번만 보인다. 같은 화면의 S3 주소(`https://<Account ID>.r2.cloudflarestorage.com`)도 적는다
+
+> **이 토큰은 파일을 지울 수 있다고 보고 다룬다**(STAGING.md 5번). 막는 장치는 토큰이 prod 버킷 하나에만 닿는 것, Worker가 GET과 PUT 주소만 서명하는 것, 30일 잠금 셋이다.
+
+이 토큰으로도 5번의 시험 파일이 지워지지 않는지 본다. 값은 비밀번호 관리자에서 복사해 `read -rs` 줄을 친 뒤 붙여 넣고 엔터를 누른다. 화면에 안 보인다. rclone이 없으면 `brew install rclone`.
+
+```bash
+read -rs R2_ACCESS_KEY_ID && export R2_ACCESS_KEY_ID
+read -rs R2_SECRET_ACCESS_KEY && export R2_SECRET_ACCESS_KEY
+export R2_S3_ENDPOINT="https://<Account ID>.r2.cloudflarestorage.com"
+export RCLONE_CONFIG_PROD_TYPE=s3 RCLONE_CONFIG_PROD_PROVIDER=Cloudflare \
+  RCLONE_CONFIG_PROD_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" RCLONE_CONFIG_PROD_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+  RCLONE_CONFIG_PROD_ENDPOINT="$R2_S3_ENDPOINT"
+rclone ls "prod:$CHAENPICS_PROD_BUCKET/lock-check"
+rclone deletefile "prod:$CHAENPICS_PROD_BUCKET/lock-check/first.txt"
+```
+
+| 명령 | 정상 |
+| --- | --- |
+| `rclone ls` | `first.txt` 한 줄 |
+| `rclone deletefile` | 거절(`locked` 또는 `AccessDenied`가 든 오류). 지워졌다면 멈춘다 |
+| `rclone ls`에 `SignatureDoesNotMatch` | 키를 잘못 붙였다. `read -rs` 두 줄부터 다시 |
+
+마지막으로 대시보드 → R2 → API 토큰 관리에서 이 토큰의 적용 대상이 prod 버킷 하나로만 보이는지 본다. 모든 버킷이면 토큰을 지우고 다시 만든다. rclone으로는 범위를 확인할 수 없다(STAGING.md 5번 끝).
+
+## 7. prod 설정 채우기 ✅
+
+🛑 멈추는 확인: 셸의 D1 id가 계정의 `chaenpics-prod` 줄의 id와 같은지 본다.
+
+```bash
+npx wrangler d1 list --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).find(d=>d.name==="chaenpics-prod");process.exit(r&&r.uuid===process.env.CHAENPICS_PROD_D1_ID?0:1)})' && npm run prod:config || echo "멈춘다: D1 id가 chaenpics-prod의 것이 아니거나 설정을 만들지 못했다"
+git status --short
+```
+
+| 보이는 것 | 뜻 |
+| --- | --- |
+| `wrangler.prod.local.jsonc을 만들었어요`, `r2-cors.prod.local.json을 만들었어요`와 CORS 규칙 | 정상. 두 파일은 `api/`에 생기고 커밋하지 않는다 |
+| `git status`에 아무것도 없음 | 정상. 두 파일이 보이면 멈추고 `.gitignore`를 본다 |
+| `prod 버킷 이름에는 prod가 들어가야 해요` 등 | 버킷 이름 규칙(`api/staging/fill.ts`). 3번의 이름을 본다 |
+| `멈춘다: D1 id가 ...` | `npx wrangler d1 list`를 그냥 쳐서 `chaenpics-prod` 줄의 id를 눈으로 견준다. 다르면 2번의 `export`를 고친다. 같은데도 멈추면 이 확인 줄이 틀린 것이니(아래 "아직 해 보지 않은 것") 눈으로 본 뒤 `npm run prod:config`만 친다 |
+
+이 아래 wrangler 명령에는 모두 `--config wrangler.prod.local.jsonc --env prod`를 붙인다. 빠뜨리면 로컬 설정을 읽어서 prod에 닿지 않는다(맨 위 설정의 DB id가 `local`이라 원격에 닿을 곳이 없다).
+
+> **`wrangler.jsonc`가 바뀌면 배포 전에 이 파일을 다시 만든다.** 만든 때의 복사본이라, 옛 파일로 배포하면 오류 없이 새 vars가 빠진 Worker가 올라간다(STAGING.md 6번의 함정). 그래서 배포는 늘 `npm run prod:config`로 시작한다.
+
+## 8. D1 마이그레이션 ✅
+
+```bash
+npx wrangler d1 migrations apply DB --remote --config wrangler.prod.local.jsonc --env prod
+```
+
+적용할 목록을 보여 주고 물으면 `y`를 누른다. 끝에 마이그레이션마다 ✅가 보이면 정상이다. 시드는 넣지 않는다(`api/seed/run.ts`가 로컬에만 들어가게 막는다).
+
+## 9. 환경 이름 적기 ⚠️ 되돌릴 수 없음
+
+DB와 버킷에 `prod`라고 적는다. 휴지통 비우기는 둘이 같을 때만 지운다(STAGING.md 12번). 명령은 STAGING.md 12번 "prod에 쓸 명령"과 같다.
+
+> **버킷 파일은 한 번 쓰면 30일 동안 고치거나 지울 수 없다.** 잘못된 이름을 쓰면 30일 동안 prod의 휴지통 비우기가 멈춘다. 사진은 지워지지 않는 쪽으로 틀린다. 그래도 버킷과 DB에 둘 다 틀린 같은 이름(예: `staging`)을 쓰면 이 확인이 막지 못하므로 값은 `prod` 그대로 친다.
+
+**1. 이름을 확인한다.**
+
+```bash
+bucket="$CHAENPICS_PROD_BUCKET"
+config="wrangler.prod.local.jsonc"
+envname="prod"
+[[ -n "$bucket" && "$bucket" == *prod* && "$bucket" != *staging* && "$bucket" != *"<"* ]] && grep -qF "\"bucket_name\": \"$bucket\"" "$config" && echo "이름 확인: $bucket" || echo "멈춘다: 이름이 비었거나 prod가 없거나 staging이 있거나 설정 파일과 다르다"
+npx wrangler r2 object get "$bucket/meta/environment" --remote --pipe
+```
+
+`이름 확인:` 다음의 이름이 비밀번호 관리자의 버킷 이름과 같아야 한다. 마지막 줄은 처음이면 없다는 오류(`The specified key does not exist` 비슷한 글)가 맞다. 이미 `prod`가 나오면 3번은 건너뛴다. 다른 값이 나오면 멈춘다.
+
+**2. DB에 한 줄 넣는다.**
+
+```bash
+npx wrangler d1 execute DB --remote --config "$config" --env "$envname" --command "INSERT INTO environment (id, name) VALUES (1, 'prod')"
+```
+
+`environment name is written once`가 나오면 이미 줄이 있다. 4번의 `SELECT`로 값을 보고, `prod`면 그대로 둔다.
+
+**3. 버킷에 파일을 쓴다.** ⚠️ 여기서부터 30일 동안 고칠 수 없다. 🛑 창을 새로 열었을 수 있어서 쓰기 바로 앞에서 이름 확인을 다시 하고, 맞을 때만 쓴다.
+
+```bash
+label=$(mktemp)
+printf 'prod\n' > "$label"
+[[ -n "$bucket" && "$bucket" == *prod* && "$bucket" != *staging* && "$bucket" != *"<"* ]] && grep -qF "\"bucket_name\": \"$bucket\"" "$config" && npx wrangler r2 object put "$bucket/meta/environment" --file "$label" --content-type text/plain --remote || echo "멈췄거나 쓰지 못했다. 위 출력을 본다"
+rm -f "$label"
+```
+
+**4. 두 쪽을 확인한다.**
+
+```bash
+npx wrangler d1 execute DB --remote --config "$config" --env "$envname" --command "SELECT id, name FROM environment"
+[[ -n "$bucket" ]] && npx wrangler r2 object get "$bucket/meta/environment" --remote --pipe || echo "멈춘다: bucket이 비었다"
+```
+
+| 확인 | 정상 |
+| --- | --- |
+| `SELECT` | `id` 1, `name` `prod` 한 줄 |
+| `object get` | `prod` |
+
+## 10. 배포 ✅
+
+설정의 `secrets.required`에 다섯 개(`R2_S3_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `SESSION_SECRET`, `BACKUP_TOKEN`)가 있어서 첫 배포 때 다 같이 넣어야 한다. 세 R2 값은 6번에서 셸에 넣었다. `SESSION_SECRET`과 `BACKUP_TOKEN`은 여기서 staging과 다른 값으로 새로 만든다. 같으면 staging의 로그인 토큰이 prod에서 통한다.
+
+```bash
+npm run prod:config
+secrets=$(mktemp)
+BACKUP_TOKEN=$(openssl rand -base64 32)
+SESSION_SECRET=$(openssl rand -base64 32) BACKUP_TOKEN="$BACKUP_TOKEN" node -e 'const e = process.env; const s = { R2_S3_ENDPOINT: e.R2_S3_ENDPOINT, R2_ACCESS_KEY_ID: e.R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY: e.R2_SECRET_ACCESS_KEY, SESSION_SECRET: e.SESSION_SECRET, BACKUP_TOKEN: e.BACKUP_TOKEN }; const empty = Object.keys(s).filter((k) => !s[k]); if (empty.length) { console.error("비어 있다: " + empty.join(" ")); process.exit(1) } console.log(JSON.stringify(s))' > "$secrets" && npx wrangler deploy --config wrangler.prod.local.jsonc --env prod --secrets-file "$secrets" && echo "배포했다" || echo "멈췄다: 위 출력을 본다"
+rm -P "$secrets"
+```
+
+`SESSION_SECRET`은 이 명령 안에서만 만들어지고 셸에도 화면에도 남지 않는다. 다시 알 필요가 없는 값이다(바꾸면 모든 로그인이 풀릴 뿐이다). 임시 파일은 레포 밖 `/var/folders/` 아래에 생기고 마지막 줄이 지운다.
+
+| 보이는 것 | 뜻 |
+| --- | --- |
+| 바인딩 표(`env.DB (chaenpics-prod)`, `env.BUCKET (<버킷>)`, vars), `Deployed chaenpics-api-prod triggers`, 주소 `https://chaenpics-api-prod.<서브도메인>.workers.dev`, `배포했다` | 정상. 트리거 줄에 `schedule:`이 **없어야** 한다 |
+| `비어 있다: R2_ACCESS_KEY_ID` 등 | 6번의 `read -rs`를 안 했거나 창을 새로 열었다. 그 줄부터 다시 |
+| `required secrets have not been set` | 위 파일에 빠진 값이 있다. `멈췄다:`를 보고 블록을 처음부터 다시 친다 |
+| 트리거 줄에 `schedule: ...`이 보임 | **멈추고 바로 `npx wrangler delete --config wrangler.prod.local.jsonc --env prod`로 내린다.** prod에 cron이 들어간 것이다. 레포의 설정이 바뀐 것이니 이슈에 남긴다 |
+| `vars exist at the top level, but not on env.prod.vars` 경고 | 맨 위의 `LOCAL_DEV`가 prod에 없어서 나는 경고다. 그대로 둔다. `LOCAL_DEV`를 prod에 넣으면 안 된다 |
+
+계정에 `workers.dev` 서브도메인이 없으면 처음 배포할 때 정하라고 묻는다. staging을 만들 때 이미 정했으면 묻지 않는다.
+
+**`배포했다`가 나왔을 때만** `BACKUP_TOKEN`을 비밀번호 관리자에 옮긴다. 배포가 실패했으면 옮기지 않는다. 블록을 다시 치면 새 값이 만들어진다.
+
+```bash
+printf '%s' "$BACKUP_TOKEN" | pbcopy
+```
+
+비밀번호 관리자의 "chaenpics prod" 항목에 `BACKUP_TOKEN`으로 붙여 넣은 뒤 클립보드와 변수를 비운다.
+
+```bash
+pbcopy < /dev/null; unset BACKUP_TOKEN
+```
+
+**로그인 없이 거절하는지 본다.** 주소는 배포 출력이나 대시보드 → Workers & Pages → `chaenpics-api-prod`에서 복사한다. 이 주소는 레포에 적지 않는다.
+
+```bash
+curl -s -w ' %{http_code}\n' https://chaenpics-api-prod.<내 workers.dev 서브도메인>.workers.dev/folders
+```
+
+`{"error":"unauthorized"} 401`이 와야 한다. 다른 답(특히 폴더 목록)이 오면 멈추고 `npx wrangler delete --config wrangler.prod.local.jsonc --env prod`로 내린다.
+
+**APNs 키를 넣는다.** staging과 같은 `.p8`이다. 비밀번호 관리자에서 파일을 다운로드 폴더로 받은 뒤 넣고 바로 지운다.
+
+```bash
+npx wrangler secret put APNS_PRIVATE_KEY --config wrangler.prod.local.jsonc --env prod < ~/Downloads/AuthKey_2W2HAJ3XJR.p8
+rm -P ~/Downloads/AuthKey_2W2HAJ3XJR.p8
+npx wrangler secret list --config wrangler.prod.local.jsonc --env prod
+```
+
+`secret list`에 이름만 여섯 개(`APNS_PRIVATE_KEY`, `BACKUP_TOKEN`, `R2_ACCESS_KEY_ID`, `R2_S3_ENDPOINT`, `R2_SECRET_ACCESS_KEY`, `SESSION_SECRET`)가 보이면 정상이다. `OWNER_APPLE_SUB`는 14번에서 넣는다.
+
+> **왜 `SESSION_SECRET`과 `BACKUP_TOKEN`을 `--secrets-file`로 넣나.** staging은 두 값을 `wrangler secret put`으로만 넣었다([APPLE.md](APPLE.md) 7번). 그때는 Worker가 이미 있었고 두 값이 `secrets.required`에 뒤늦게 들어갔다. prod는 첫 배포부터 다섯 개가 다 필요해서, Worker가 없는 채로 `secret put`을 먼저 하는 길(아직 해 보지 않음)보다 한 번에 넣는 쪽을 골랐다. 두 값은 사람이 보거나 붙여 넣지 않고 `openssl`에서 바로 레포 밖 임시 파일로 가고, 배포 직후 지운다.
+
+무르려면 `npx wrangler delete --config wrangler.prod.local.jsonc --env prod`다. Worker와 secret만 내리고 D1과 R2는 그대로 둔다.
+
+## 11. 웹 올리기 (Pages) ✅
+
+같은 창에서 `web/`으로 간다. wrangler와 로그인은 api의 것을 그대로 쓴다. 자세한 까닭은 [web/README.md](../web/README.md) "prod에 올리기"에 있다.
+
+```bash
+cd ../web
+npm ci --registry https://registry.npmjs.org
+npm test
+../api/node_modules/.bin/wrangler pages project create chaenpics-web-prod --production-branch main
+npm run deploy:prod
+```
+
+| 명령 | 정상 | 이런 글이 나오면 |
+| --- | --- | --- |
+| `pages project create` | 주소 `https://chaenpics-web-prod.pages.dev`가 나온다 | 이름이 겹친다고 하면 **멈춘다.** 주소가 바뀌면 `WEB_ORIGIN`, CORS, Apple 설정, `web/wrangler.prod.jsonc`를 같이 고치는 PR이 필요하다 |
+| `npm run deploy:prod` | `chaenpics-web-prod → chaenpics-api-prod` 다음 올리기 출력 | `Pages 설정이 환경과 맞지 않아요`면 올라가지 않은 것이다. 레포를 `git pull`했는지 본다 |
+
+`--project-name`을 손으로 붙여 `wrangler pages deploy`를 치지 않는다. prod 화면이 staging Worker에 붙을 수 있다(web/README).
+
+```bash
+curl -s -w ' %{http_code}\n' https://chaenpics-web-prod.pages.dev/api/folders
+```
+
+| 답 | 뜻 |
+| --- | --- |
+| `{"error":"unauthorized"} 401` | Worker에 닿았다 |
+| `{"error":"api_unavailable"} 502` | 바인딩이 Worker를 찾지 못했다. 10번의 Worker 이름을 본다 |
+
+401은 staging Worker도 똑같이 준다. 그래서 대시보드 → Workers & Pages → `chaenpics-web-prod` → 설정(Settings) → 바인딩(Bindings)에서 `API`가 `chaenpics-api-prod`인지 눈으로 본다. `chaenpics-api-staging`이면 멈추고 `pages project delete`로 내린다.
+
+무르려면 `../api/node_modules/.bin/wrangler pages project delete chaenpics-web-prod`다. 화면 파일만 있어서 D1과 R2는 그대로다. 다시 `api/`로 돌아간다.
+
+```bash
+cd ../api
+```
+
+## 12. 버킷 CORS 걸기 ✅
+
+웹이 올리기와 ZIP 내보내기 때 R2에 직접 보내는 요청을 허락한다. 규칙은 7번이 만든 `r2-cors.prod.local.json`이다. `staging/r2-cors.json`에서 출처만 prod 웹 주소로 바꾼 것이라 따로 고칠 것이 없다.
+
+```bash
+[[ -n "$CHAENPICS_PROD_BUCKET" && "$CHAENPICS_PROD_BUCKET" == *prod* && "$CHAENPICS_PROD_BUCKET" != *staging* ]] && test -f r2-cors.prod.local.json && npx wrangler r2 bucket cors set "$CHAENPICS_PROD_BUCKET" --file r2-cors.prod.local.json || echo "멈췄거나 걸지 못했다. 위 출력을 본다"
+npx wrangler r2 bucket cors list "$CHAENPICS_PROD_BUCKET"
+```
+
+`set`은 덮어쓸지 묻는다. `list`에 출처 `https://chaenpics-web-prod.pages.dev` 하나, 메서드 `GET`, `PUT`, 헤더 `content-type`, `if-none-match`, `x-amz-checksum-sha256`만 보여야 한다. `DELETE`나 `*`가 보이면 멈춘다. 브라우저 확인은 로그인 뒤 16번에서 한다.
+
+무르려면 `npx wrangler r2 bucket cors delete "$CHAENPICS_PROD_BUCKET"`이다. 웹의 올리기와 내보내기만 막히고 파일은 그대로다.
+
+## 13. Apple Services ID에 prod 주소 더하기 ✅
+
+[developer.apple.com](https://developer.apple.com/account) → Certificates, Identifiers & Profiles → Identifiers → 오른쪽 위 목록에서 **Services IDs** → `com.pcwadarong.chaenpics.web` → Sign in with Apple 옆 **Configure**.
+
+| 칸 | 더할 값 | 지우지 않는 값 |
+| --- | --- | --- |
+| Domains and Subdomains | `chaenpics-web-prod.pages.dev`(`https://` 없이) | `chaenpics-web-staging.pages.dev` |
+| Return URLs | `https://chaenpics-web-prod.pages.dev/login`(끝에 `/` 없이) | staging 줄 |
+
+Primary App ID는 `com.pcwadarong.chaenpics` 그대로 둔다. 다르면 앱과 웹이 다른 `sub`를 받아 웹 로그인이 조용히 거절된다([APPLE.md](APPLE.md) 4번). 마지막 화면의 Save까지 눌러야 저장된다(버튼 순서는 열어 보지 못했다).
+
+## 14. 폰의 앱을 prod로 바꾸고 내 `sub` 넣기 ✅
+
+**1. staging 앱을 정리한다.** [APPLE.md](APPLE.md) 3번 "prod 앱으로 바꾸기"의 표대로 업로드 큐를 비우고 설정 탭에서 로그아웃한다.
+
+**2. prod 앱을 깐다.** 주소의 서브도메인은 10번에서 본 것이다. `ios/`에서 친다.
+
+```bash
+cd ../ios
+printf 'CHAENPICS_API_BASE_URL = https:/$()/chaenpics-api-prod.%s.workers.dev\n' '<내 workers.dev 서브도메인>' > Config/Prod.local.xcconfig
+git status --short Config/
+xcodegen generate
+cd ../api
+```
+
+`git status`에 아무것도 나오지 않아야 한다. Xcode에서 `ChaenpicsProd` 스킴과 폰을 고르고 Run. 주소가 자리 표시자 그대로거나 `staging`이 들어 있으면 빌드가 멈춘다(`ios/scripts/check-local-only.sh`). 설치한 날을 달력에 적는다. 1년 뒤 앱이 열리지 않으면 같은 방법으로 다시 깐다.
+
+**3. 로그를 띄우고 로그인한다.** [APPLE.md](APPLE.md) 8번을 prod에 한다. `OWNER_APPLE_SUB`가 비어 있어서 첫 로그인은 거절되고, 로그에 내 `sub`가 한 줄 찍힌다. staging과 같은 값일 것으로 짐작하지만 옮겨 넣지 않고 prod 로그로 다시 본다.
+
+```bash
+npx wrangler tail --config wrangler.prod.local.jsonc --env prod
+```
+
+이 창을 띄운 채 폰의 prod 앱에서 Apple로 로그인을 누른다. 로그에 `sub` 줄과 `로그인 거절: subject`가 보인다. `sub`가 하나뿐인지 보고 Ctrl+C로 tail을 끈다. 여러 개면 넣지 않고 다시 한다.
+
+```bash
+read -rs OWNER_APPLE_SUB && printf '%s' "$OWNER_APPLE_SUB" | npx wrangler secret put OWNER_APPLE_SUB --config wrangler.prod.local.jsonc --env prod
+unset OWNER_APPLE_SUB
+```
+
+`read -rs` 뒤에 로그의 `sub` 값을 붙여 넣고 엔터. `Success! Uploaded secret OWNER_APPLE_SUB`가 나오면 앱에서 로그인을 다시 누른다. 들어가면 빈 받은 편지함이 보인다.
+
+| 로그인 화면에서 | 볼 곳 |
+| --- | --- |
+| "서버에 닿지 못했어요" | `Prod.local.xcconfig`의 주소, 10번의 `curl` |
+| "이 Apple 계정은 들어올 수 없어요"가 계속 | tail을 다시 띄우고 `로그인 거절:` 뒤의 이유를 APPLE.md 8번 표에서 찾는다 |
+
+## 15. 로그아웃 ✅
+
+```bash
+npx wrangler logout
+unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID \
+  RCLONE_CONFIG_PROD_TYPE RCLONE_CONFIG_PROD_PROVIDER RCLONE_CONFIG_PROD_ACCESS_KEY_ID \
+  RCLONE_CONFIG_PROD_SECRET_ACCESS_KEY RCLONE_CONFIG_PROD_ENDPOINT
+```
+
+`wrangler login`의 권한은 계정 전체라 파일과 버킷을 지울 수 있다. 맥에 지우기 권한이 남지 않게 만들기가 끝나면 바로 로그아웃한다(AGENTS.md 0-3). 뒤에서 다시 로그인이 필요한 절은 그 절 안에서 로그인하고 끝에 다시 이 15번을 친다. `CHAENPICS_PROD_D1_ID`와 `CHAENPICS_PROD_BUCKET`은 비밀번호 관리자에 있으니 창을 닫아도 된다.
+
+## 16. 만든 뒤 확인
+
+**1~3은 사진 없이 한다.** 4부터 진짜 사진이 들어간다.
+
+**1. 다른 Apple 계정이 거절되는지.** 맥의 Safari 개인 정보 보호 창에서 `https://chaenpics-web-prod.pages.dev`를 열고 다른 Apple 계정으로 로그인한다. "이 Apple 계정은 들어올 수 없어요"가 나와야 한다. 다른 Apple 계정이 없으면 하지 못했다고 "다 했는지 보기"에 적는다.
+
+**2. 웹에 내 계정으로 로그인되는지.** 보통 창에서 같은 주소로 내 Apple 계정 로그인. 빈 받은 편지함이 보여야 한다. 개발자 도구(⌥⌘I) → 저장 공간 → 쿠키에 `__Host-session`이 있어야 한다.
+
+**3. 잠금과 토큰을 대시보드에서 직접 본다(이슈 #18 "prod 첫 업로드 전에 버킷 잠금과 토큰 권한을 사람이 직접 확인").**
+
+| 볼 곳 | 정상 |
+| --- | --- |
+| 대시보드 → R2 → prod 버킷 → Settings → Bucket lock rules(버킷 잠금 규칙) | `keep-30-days`, 모든 경로, 30일 하나 |
+| 대시보드 → R2 → API 토큰 관리 | prod 서명 토큰의 권한이 Object Read & Write, 적용 대상이 prod 버킷 하나 |
+| 6번 | 서명 토큰으로 `rclone deletefile`이 거절됐다 |
+
+**4. 진짜 사진 몇 장.** ⚠️ 올린 사진은 30일 동안 지울 수 없다.
+
+🛑 하나라도 아니면 올리지 않는다.
+
+| 확인 | 아니면 |
+| --- | --- |
+| 폰 앱에 staging의 가짜 사진이 하나도 보이지 않는다(prod는 비어 있다) | staging에 붙은 앱이다. 14번 2를 다시 본다 |
+| 1~3이 모두 맞았다 | 그 줄로 돌아간다 |
+| 가져오기 확인 시트의 **"올린 뒤 사진 앱에서 지우기"를 껐다** | 끈다. 이 토글은 매번 켜진 채로 열린다 |
+
+사진 3~5장을 가져온다. 라이브 포토 한 장을 섞으면 영상까지 본다. 맥의 prod 웹에서도 같은 사진이 보여야 한다. 웹에서 한 장을 원본으로 받아 열어 본다(CORS GET). 웹에서 가짜가 아닌 JPEG 한 장을 끌어다 올려 본다(CORS PUT). 막히면 개발자 도구 콘솔에 `blocked by CORS policy`가 찍힌다. 12번을 다시 본다.
+
+이어서 한 장을 휴지통에 넣고 복구한다. 원래 폴더로 돌아와야 한다. "지금 비우기"는 하지 않는다. 올린 지 30일 안이라 잠금이 막아 `original_remains`로 실패할 뿐이다.
+
+**5. 앱이 받은 주소로 지우기가 거절되는지.** 웹에서 사진을 열고 개발자 도구 → 네트워크에서 `r2.cloudflarestorage.com`으로 간 GET 요청의 주소를 복사한다. 5분 안에 친다. 이 주소는 채팅에 붙여 넣지 않는다.
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X DELETE '<복사한 주소>'
+curl -s -o /dev/null -w '%{http_code}\n' '<복사한 주소>'
+```
+
+첫 줄은 4로 시작하는 거절(보통 403), 둘째 줄은 200이어야 한다. 서명에 GET이 들어 있어 DELETE로는 쓸 수 없다. 첫 줄이 2로 시작하면 멈추고 이슈에 남긴다. 둘째 줄이 403이면 5분이 지난 것이니 주소를 새로 복사한다.
+
+**6. 첫 백업과 되살려 보기(윈도우).** [BACKUP-WINDOWS.md](BACKUP-WINDOWS.md)를 `$BackupEnv = "prod"`로 처음부터 한다. 1번에서 prod 폴더와 이름표를 만들고, 4번에서 prod용 D1 읽기 토큰과 R2 읽기 토큰을 새로 만들고(staging 것을 다시 쓰지 않는다), 5번에서 `prod-*` 값 여덟 개를 저장한다. 서버 주소는 10번의 api 주소, `backup-token`은 10번에서 비밀번호 관리자에 넣은 prod `BACKUP_TOKEN`이다.
+
+| 단계 | 정상 |
+| --- | --- |
+| BACKUP-WINDOWS 7번 읽기 전용 확인 | D1 토큰이 코드 7500으로 거절 |
+| 8번 dry-run | `photos` 줄 수가 4에서 올린 장 수와 맞는다. 몇 배 다르면 staging의 D1 id를 저장한 것이다 |
+| 9번 백업 | `백업을 마치고 서버에 기록했어요.` |
+| 10번 확인 | `백업이 서버 목록과 맞아요.` |
+| 11번 사진 열어 보기 | 되살린 폴더의 사진이 열린다 |
+
+D1 백업 파일(`E:/chaenpics-prod/d1/chaenpics-d1-<시각>.sql`)은 맥으로 옮겨 [api/README.md](../api/README.md) "D1 되살리기"대로 로컬 wrangler에 넣고 폴더와 사진 수가 보이는지 본다. 윈도우에서 바로 해 보는 길은 확인하지 못했다.
+
+> **"사진 앱에서 지우기"는 6을 끝내기 전에는 누르지 않는다.** 앱이 막지 않는다. 첫 백업 전에 지우면 30일 뒤에는 사진이 R2 한 곳에만 남고, iCloud 사진을 켜 두었으면 iCloud에서도 같이 지워진다.
+
+## 17. Workers Paid 한 달
+
+Cloudflare 유료 플랜(Workers Paid, 계정당 월 $5)은 컴퓨터에서 사진을 한꺼번에 올리는 한 달만 쓴다(소유자 결정). 무료 플랜으로는 한꺼번에 올리기가 하루 한도에 걸린다.
+
+| 무료 한도 | 무료 | 유료 | 한꺼번에 올릴 때 |
+| --- | --- | --- | --- |
+| D1 쓴 행 | 하루 10만 | 월 5,000만 포함 | 사진 행, 태그, 변경 기록, 분석 결과를 합치면 하루 2만 장에서 넘을 수 있다(추정). 넘으면 그날 남은 쓰기가 실패한다 |
+| Worker 요청 | 하루 10만(Pages Functions와 합산) | 월 1,000만 포함 | 사진마다 3번 안팎(추정) |
+| Worker CPU | 요청당 10ms | 기본 30초 | 배포한 Worker에서 잰 적이 없다 |
+| D1 DB 하나 크기 | 500MB | 10GB | 2만 장에 100MB~200MB로 어림한다(추정) |
+| D1 Time Travel | 7일 | 30일 | |
+
+출처: [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/), [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/), [D1 limits](https://developers.cloudflare.com/d1/platform/limits/)(2026-12-26 확인). R2 저장비는 Workers 플랜과 따로 내고, 단가는 [PLAN.md](PLAN.md) "비용 비교"에 있다.
+
+### 켜는 때
+
+16번이 다 끝나고, 18번(한꺼번에 올리기)을 시작하기 바로 전이다. 일찍 켜면 올리는 데 쓸 날이 줄어든다.
+
+1. 대시보드 → Workers & Pages → 플랜(Plans) → Workers Paid를 고르고 결제한다. 메뉴 이름은 열어 보지 못했다. 찾기 어려우면 대시보드 → Manage account → Billing에서 찾는다.
+2. **Worker를 다시 배포한다.** 유료로 바꾸기 전에 배포한 Worker는 유료의 CPU 한도를 저절로 받지 않는다([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). 0번처럼 새 창을 열고, 비밀번호 관리자에서 두 값을 넣고, 로그인해서 다시 배포한다.
+
+```bash
+cd ~/chaenpics/api
+export WRANGLER_SEND_METRICS=false
+export CHAENPICS_PROD_D1_ID="<비밀번호 관리자의 D1 id>"
+export CHAENPICS_PROD_BUCKET="<비밀번호 관리자의 버킷 이름>"
+npx wrangler login
+npm run prod:config && npx wrangler deploy --config wrangler.prod.local.jsonc --env prod
+npx wrangler logout
+```
+
+secret은 배포해도 지워지지 않아서 `--secrets-file` 없이 된다고 본다(아직 해 보지 않음). `required secrets have not been set`이 나오면 6번의 `read -rs` 세 줄로 R2 값을 넣고 10번의 블록에서 `SESSION_SECRET`, `BACKUP_TOKEN`을 빼고 친다. 트리거 줄에 `schedule:`이 없어야 하는 것은 10번과 같다.
+
+3. 켠 날을 달력에 적는다. 끄는 날은 그로부터 한 달 안에 잡는다.
+
+### 쓰는 동안
+
+- 18번으로 올린다.
+- 다 올린 뒤 폰에서 앱을 **열어 둔다.** 얼굴, 흐림 점수, 비슷한 사진의 분석은 앱이 앞에 열려 있는 동안에만 돌고(`ios/Chaenpics/Analysis/AnalysisRunner.swift`), 결과를 올리는 것도 D1 쓰기다.
+
+### 끄기 전에 확인할 것
+
+모두 맞아야 끈다. 하나라도 아니면 그 달은 그대로 둔다. 로그인이 필요한 명령은 위 "켜는 때" 2처럼 새 창에서 로그인하고, 끝나면 15번처럼 로그아웃한다.
+
+| 확인 | 하는 법 | 정상 | 아니면 |
+| --- | --- | --- | --- |
+| 다 올렸다 | 18번 문서의 끝난 기준 | | 다 올린 뒤에 끈다 |
+| 분석이 끝났다 | 아래 첫 명령 | 휴지통 밖에서 흐림 점수가 빈 사진이 0이거나, 남은 것이 동영상뿐이다 | 앱을 열어 두고 다음 날 다시 본다 |
+| D1 크기 | 아래 둘째 명령. staging도 `chaenpics-staging`으로 같이 본다 | 각각 500MB보다 넉넉히 작다(400MB 아래로 잡는다) | **끄지 않는다.** 무료로 돌아가면 어떻게 되는지 공식 문서에 없다 |
+| 백업 한 번 | 다 올리고 분석이 끝난 뒤 16번 6의 BACKUP-WINDOWS 9번, 10번 | `백업이 서버 목록과 맞아요.` | 무료로 돌아가면 Time Travel이 30일에서 7일로 준다. 그 전에 사본을 하나 만든다 |
+
+```bash
+npx wrangler d1 execute DB --remote --config wrangler.prod.local.jsonc --env prod --command "SELECT kind, count(*) AS not_measured FROM photos WHERE deleted_at IS NULL AND blur_score IS NULL GROUP BY kind"
+npx wrangler d1 info chaenpics-prod
+```
+
+첫 명령은 읽기만 한다. 결과가 비어 있거나 `video` 줄만 남으면 분석이 끝난 것으로 본다. 동영상에도 흐림 점수를 재는지는 확인하지 못했다. `d1 info`의 크기 줄(`database_size` 비슷한 이름)을 본다.
+
+### 끄는 때와 끄기
+
+위 확인이 모두 맞은 날, 켠 지 한 달이 되기 전에 끈다. 대시보드 → Workers & Pages → 플랜(Plans)에서 Free로 바꾼다(메뉴 이름은 열어 보지 못했다). Workers 문서는 유료에서 무료로 내릴 때 Durable Object(키-값 저장 방식) 이름 공간을 먼저 지우라고 한다. 이 프로젝트는 Durable Object를 쓰지 않는다(`api/wrangler.jsonc`에 없다).
+
+끈 뒤에는 다시 무료 한도다. 평소처럼 하루 몇십 장을 올리는 데는 걸리지 않는다. 끈 것이 바로 적용되는지 결제 주기가 끝날 때 적용되는지는 확인하지 못했다.
+
+## 18. 컴퓨터에서 한꺼번에 올리기
+
+`scripts/bulk-upload`(소유자의 윈도우 PC에서 사진 폴더를 읽기만 하며 올린다)는 만드는 중이다. 그 문서가 나오면 여기에 링크하고 그 순서를 따른다. 지금은 자리만 둔다.
+
+그 문서와 상관없이 지킬 것은 이렇다.
+
+- 17번의 Workers Paid를 켠 뒤에 시작한다.
+- 처음에는 한 달치나 폴더 하나(수백 장)로 시작해서 웹과 앱에 보이는지 보고 늘린다.
+- 다 올리고 분석이 끝나면 17번 "끄기 전에 확인할 것"으로 간다.
+
+## 정기 실행(cron)은 처음에 켜지 않는다
+
+prod Worker에는 예약 실행이 없다(`api/wrangler.jsonc`의 `env.prod`에 `triggers`가 없고, `api/test/safety.test.ts`가 staging 밖의 cron을 막는다). 없으면 이렇다.
+
+| 하지 않는 일 | 영향 |
+| --- | --- |
+| 버린 지 30일이 넘은 휴지통 사진 지우기 | 저장 용량만 는다. 사진은 남는 쪽이다 |
+| 백업, 블로그 대기 알림 | 오지 않는다. 백업은 달력에 적어 손으로 한다 |
+| 지운 하루 메모의 글 없애기 | 변경 기록에 남는다 |
+
+"지금 비우기"는 cron 없이 앱에서 바로 돈다. 같은 비우기 코드를 거쳐서 9번의 환경 이름이 맞을 때만 지운다.
+
+**켜는 때.** 아래가 모두 끝난 뒤, 소유자가 따로 정한다.
+
+| 앞 조건 | 어디서 |
+| --- | --- |
+| staging 예약 실행의 첫 실행 로그, 알림, **30일 뒤 실제로 지워진 것** | STAGING.md 11번의 4~6. staging에서 켠 날로부터 30일 뒤에야 끝난다 |
+| staging에 환경 이름을 적은 뒤 비우기가 돈 로그 | STAGING.md 12번의 6 |
+| prod 환경 이름(9번)과 첫 백업, 되살려 보기(16번 6) | 이 문서 |
+| `env.prod.triggers`를 더하고 `safety.test.ts`가 prod를 받게 고치는 PR을 소유자가 확인하고 머지 | 그 PR |
+
+머지한 뒤 10번처럼 `npm run prod:config`부터 다시 배포하고, 트리거 줄에 `schedule: 0 19 * * *`가 보이는지, 다음 새벽 4시(한국 시각) 첫 실행 로그를 STAGING.md 11번 4의 표처럼 본다.
+
+## 다 했는지 보기
+
+| 확인 | 어디서 | 했나 |
+| --- | --- | --- |
+| 새 창에서 staging 변수가 비었다 | 0번 | |
+| `lock list`에 `keep-30-days`, 모든 경로, 30일 | 4번, 16번 3 대시보드 | |
+| 잠긴 파일의 덮어쓰기와 지우기가 거절된다(`wrangler login`) | 5번 | |
+| 서명 토큰이 잠긴 파일을 지우지 못하고 prod 버킷 하나에만 닿는다 | 6번, 16번 3 | |
+| DB와 버킷의 환경 이름이 `prod` | 9번 4 | |
+| 배포 출력에 `schedule:`이 없다 | 10번 | |
+| 로그인 없는 요청이 401 | 10번(api), 11번(웹) | |
+| 웹 `/api`가 `chaenpics-api-prod`에 붙었다 | 11번 대시보드 바인딩 | |
+| `secret list`에 여섯 개, 14번 뒤 `OWNER_APPLE_SUB`까지 일곱 개 | 10번, 14번 | |
+| 버킷 CORS가 prod 출처 하나, GET과 PUT만 | 12번 | |
+| 폰의 prod 앱에 내 계정으로 로그인된다 | 14번 | |
+| 맥에서 로그아웃했다 | 15번 | |
+| 다른 Apple 계정이 거절된다 | 16번 1 | |
+| 웹에 내 계정으로 로그인된다 | 16번 2 | |
+| 진짜 사진 몇 장이 앱과 웹에 보이고, 휴지통과 복구가 된다 | 16번 4 | |
+| 웹의 올리기와 원본 받기가 CORS에 막히지 않는다 | 16번 4 | |
+| 앱이 받은 주소로 DELETE가 거절된다 | 16번 5 | |
+| 첫 윈도우 백업이 서버와 맞고 되살린 사진이 열린다 | 16번 6 | |
+| D1 백업을 로컬에 넣어 폴더와 사진 수가 보인다 | 16번 6 | |
+| Workers Paid를 켜고 다시 배포했다 | 17번 | |
+| 끄기 전 확인(다 올림, 분석, D1 크기, 백업)이 끝나고 무료로 돌아갔다 | 17번 | |
+
+## 잘못 만들었을 때 다시 시작하기
+
+**16번 4(진짜 사진) 전까지만** 이 방법을 쓴다. 사진을 올린 뒤에는 무엇도 지우지 않고 멈춘 뒤 이슈에 남긴다.
+
+| 잘못된 것 | 다시 하는 법 |
+| --- | --- |
+| Worker 설정(vars, 이름) | `npx wrangler delete --config wrangler.prod.local.jsonc --env prod` 뒤 10번부터. secret도 같이 지워져서 10번 블록을 다시 친다 |
+| D1(이름, 위치) | `npx wrangler d1 delete chaenpics-prod` 뒤 2번부터. 버킷은 그대로 쓰고, 9번은 DB 쪽(2번 `INSERT`)만 다시 한다. 버킷 파일이 이미 `prod`면 그대로 둔다 |
+| 버킷, 4번 잠금 전 | 대시보드에서 버킷을 지우고 3번부터 |
+| 버킷, 5번 시험 파일을 올린 뒤(이름이나 위치가 틀림) | 그 버킷은 30일 동안 지울 수 없다. 새 이름으로 3번부터 하고, `CHAENPICS_PROD_BUCKET`과 비밀번호 관리자를 바꾼다. 옛 버킷에는 시험 파일과 환경 이름 파일만 있는지 대시보드 → R2 → 그 버킷 → Objects에서 보고, 30일 뒤 지울지는 소유자가 정한다 |
+| 서명 토큰(범위, 권한) | 대시보드에서 지우고 6번부터. 이미 배포했으면 새 값으로 `wrangler secret put R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`를 다시 넣는다 |
+| 버킷의 환경 이름이 `prod`가 아님 | 30일 동안 고칠 수 없다. 그동안 prod의 비우기만 멈춘다. 30일 뒤 STAGING.md 12번처럼 고치거나 새 버킷으로 다시 한다 |
+| DB의 환경 이름 | `DELETE FROM environment` 뒤 9번 2부터(STAGING.md 12번) |
+| Pages 이름 | `pages project delete chaenpics-web-prod` 뒤 11번부터 |
+| `OWNER_APPLE_SUB`를 잘못 넣음 | 14번 3을 다시 한다. 넣으면 덮어쓴다 |
+
+## 아직 해 보지 않은 것
+
+prod는 아직 없어서 이 문서의 원격 명령은 한 번도 돌려 보지 않았다. 대부분은 staging에서 같은 명령을 돌렸다. 아래는 staging에서도 해 보지 않았거나 prod에서만 다른 것이다. 해 보고 다르면 이 문서를 고친다.
+
+| 무엇 | 확인한 것 | 해 보지 않은 것 |
+| --- | --- | --- |
+| 7번 `d1 list --json`으로 id 견주기 | 가짜 JSON으로 맞는 id, 다른 id, 빈 값, 깨진 출력에서 의도대로 멈추는지 zsh에서 돌렸다 | 실제 출력의 칸 이름이 `uuid`인지. 다르면 늘 멈춘다(안전한 쪽) |
+| 3, 4, 5, 9, 12번의 이름 확인 줄 | 빈 값, `staging`이 든 이름, 둘 다 든 이름, 자리 표시자, 설정 파일과 다른 이름에서 `멈춘다`가 나오고 맞는 이름에서만 명령이 도는지 가짜 값으로 zsh에서 돌렸다(wrangler는 `echo`로 바꿈) | 실제 wrangler 출력 |
+| 10번 첫 배포에 다섯 secret을 `--secrets-file`로 | 값이 비면 멈추고, `SESSION_SECRET`이 셸에 남지 않는 것을 가짜 R2 값으로 돌렸다. `--secrets-file`이 있는 것은 `wrangler deploy --help`(4.176.0)로 봤다 | secret이 다섯 개 다 필요한 첫 배포가 이 파일로 통과하는지 |
+| 17번 다시 배포를 `--secrets-file` 없이 | | 이미 있는 secret으로 `secrets.required`가 통과하는지 |
+| 17번 Workers Paid 켜기와 끄기 | 공식 문서의 가격과 한도 | 대시보드 메뉴 이름, 끈 것이 언제 적용되는지, 500MB를 넘은 DB가 무료로 내려가면 어떻게 되는지(문서에 없다) |
+| Workers Paid를 켜고 끄는 것이 R2 단가에 닿는지 | R2 문서: 2027-01-01 이후 구독하거나 다시 구독하면 처음부터 $0.0185 | R2 구독이 Workers 플랜과 따로라 바뀌지 않는다고 보지만 확인하지 못했다 |
+| 17번 분석이 끝났는지 보는 쿼리 | `photos`의 `blur_score`, `deleted_at`, `kind` 칸은 마이그레이션에서 봤다 | 동영상에도 흐림 점수를 재는지, 얼굴과 비슷한 사진 분석이 흐림 점수와 같이 끝나는지 |
+| 11번, 16번 3의 대시보드 메뉴 이름 | | 열어 보지 못했다(Bindings, Bucket lock rules) |
+| 4번 잠금을 건 빈 버킷을 지울 수 있는지 | | 해 보지 않았다 |
+| 16번 6 D1 되살리기 | 맥 로컬에서 staging 백업으로 해 봤다(api/README) | 윈도우에서, 원격 D1에 넣는 것 |
+| 18번 한꺼번에 올리기 | | 문서가 아직 없다 |
