@@ -53,10 +53,11 @@ Get-Volume -DriveLetter $Drive | Select-Object DriveLetter, FileSystemLabel, Fil
 
 ### 백업 폴더와 이름표 만들기 (환경마다 처음 한 번)
 
-백업 폴더는 여기서만 만든다. 폴더 안에 이름표 파일(`chaenpics-disk.txt`)을 두고, 6번이 매번 그 이름표가 이 디스크, 이 환경의 것인지 확인한다. 위 두 줄을 고친 뒤 블록 전체를 한 번에 붙여 넣는다.
+백업 폴더는 여기서만 만든다. 폴더 안에 환경 이름을 적은 이름표 파일(`chaenpics-disk.txt`)을 두고, 6번이 매번 그 이름표가 있는지와 환경이 맞는지 확인한다. 위 세 줄을 고친 뒤 블록 전체를 한 번에 붙여 넣는다.
 
 ```powershell
 $BackupEnv = "staging"   # prod 폴더를 만들 때는 "prod"
+$Drive = "E"             # 위에서 확인한 외장 디스크의 문자. 쌍점 없이 글자 하나
 $AllowNotUsb = $false    # 썬더볼트처럼 USB로 안 보이는 외장 디스크를 위에서 눈으로 확인했을 때만 $true
 & {
   $ErrorActionPreference = "Stop"
@@ -65,16 +66,21 @@ $AllowNotUsb = $false    # 썬더볼트처럼 USB로 안 보이는 외장 디스
   $disk = Get-Partition -DriveLetter $Drive -ErrorAction Stop | Get-Disk
   if ($disk.Number -eq (Get-Partition -DriveLetter C | Get-Disk).Number) { throw "${Drive}는 C와 같은 내장 디스크예요" }
   if ($disk.BusType -ne "USB" -and -not $AllowNotUsb) { throw "${Drive} 디스크가 USB가 아니에요($($disk.BusType)). 위 썬더볼트 안내를 보세요" }
-  if (-not $disk.UniqueId) { throw "디스크의 고유 번호를 읽지 못했어요" }
   $dest = "${Drive}:/chaenpics-$BackupEnv"
   if (Test-Path $dest) { throw "이미 있어요: $dest" }
   New-Item -ItemType Directory $dest | Out-Null
-  Set-Content "$dest/chaenpics-disk.txt" $BackupEnv, $disk.UniqueId
+  Set-Content "$dest/chaenpics-disk.txt" $BackupEnv
   "만들었어요: $dest ($($disk.FriendlyName))"
 }
 ```
 
 정상이면 `만들었어요: E:/chaenpics-staging (디스크 이름)`이 찍힌다. 빨간 글씨로 멈추면 그 문장대로 고친다. 이름표는 지우거나 고치지 않는다.
+
+`이미 있어요`로 멈췄는데 그 폴더에 백업이 들어 있고 이름표만 없으면, 위 표로 그 외장 디스크인지 확인한 뒤 이름표만 만든다. 폴더와 백업은 건드리지 않는다. `New-Item`은 이름표가 이미 있으면 덮지 않고 멈춘다.
+
+```powershell
+New-Item -ItemType File "${Drive}:/chaenpics-$BackupEnv/chaenpics-disk.txt" -Value $BackupEnv
+```
 
 ## 2. 설치
 
@@ -147,6 +153,7 @@ function Read-ChaenpicsSecret([string]$Name) {
 
 ```powershell
 $BackupEnv = "staging"   # prod 값을 저장할 때는 "prod"
+if ($BackupEnv -notin "staging", "prod") { throw "BackupEnv는 staging이나 prod여야 해요" }
 "저장할 환경: $BackupEnv"
 Save-ChaenpicsSecret "$BackupEnv-api-url"            # https://로 시작하는 서버 주소
 Save-ChaenpicsSecret "$BackupEnv-bucket"             # 버킷 이름
@@ -182,31 +189,33 @@ Get-ChildItem Env:CHAENPICS_*, Env:RCLONE_CONFIG_* | Remove-Item   # 앞 환경�
   if (-not (Test-Path "$dest/chaenpics-disk.txt")) {
     throw "$dest 에 이름표가 없어요. 외장 디스크를 꽂았는지, Drive 글자가 맞는지 보세요. 처음이면 1번에서 폴더를 만드세요"
   }
-  $label = Get-Content "$dest/chaenpics-disk.txt"
-  $disk = Get-Partition -DriveLetter $Drive | Get-Disk
-  if ($label[0] -ne $BackupEnv -or $label[1] -ne $disk.UniqueId) { throw "이름표가 이 디스크, 이 환경의 것이 아니에요: $dest" }
+  if (@(Get-Content "$dest/chaenpics-disk.txt")[0] -ne $BackupEnv) { throw "이름표의 환경이 $BackupEnv 가 아니에요: $dest" }
 
+  # 값을 모두 읽은 뒤에 한꺼번에 넣는다. 하나라도 못 읽으면 아무것도 넣지 않고 멈춘다
+  $values = @{
+    CHAENPICS_BACKUP_DEST = $dest
+    CHAENPICS_API_URL = Read-ChaenpicsSecret "$BackupEnv-api-url"
+    CHAENPICS_BACKUP_SOURCE = "${BackupEnv}:" + (Read-ChaenpicsSecret "$BackupEnv-bucket")
+    CHAENPICS_D1_ACCOUNT_ID = Read-ChaenpicsSecret "$BackupEnv-account-id"
+    CHAENPICS_D1_DATABASE_ID = Read-ChaenpicsSecret "$BackupEnv-d1-database-id"
+    CHAENPICS_D1_TOKEN = Read-ChaenpicsSecret "$BackupEnv-d1-token"
+    CHAENPICS_BACKUP_TOKEN = Read-ChaenpicsSecret "$BackupEnv-backup-token"
+  }
   $Remote = $BackupEnv.ToUpper()
-  $env:CHAENPICS_BACKUP_DEST = $dest
-  $env:CHAENPICS_API_URL = Read-ChaenpicsSecret "$BackupEnv-api-url"
-  $env:CHAENPICS_BACKUP_SOURCE = "${BackupEnv}:" + (Read-ChaenpicsSecret "$BackupEnv-bucket")
-  $env:CHAENPICS_D1_ACCOUNT_ID = Read-ChaenpicsSecret "$BackupEnv-account-id"
-  $env:CHAENPICS_D1_DATABASE_ID = Read-ChaenpicsSecret "$BackupEnv-d1-database-id"
-  $env:CHAENPICS_D1_TOKEN = Read-ChaenpicsSecret "$BackupEnv-d1-token"
-  $env:CHAENPICS_BACKUP_TOKEN = Read-ChaenpicsSecret "$BackupEnv-backup-token"
-  Set-Item "Env:RCLONE_CONFIG_${Remote}_TYPE" "s3"
-  Set-Item "Env:RCLONE_CONFIG_${Remote}_PROVIDER" "Cloudflare"
-  Set-Item "Env:RCLONE_CONFIG_${Remote}_REGION" "auto"
-  Set-Item "Env:RCLONE_CONFIG_${Remote}_ENDPOINT" "https://$env:CHAENPICS_D1_ACCOUNT_ID.r2.cloudflarestorage.com"
-  Set-Item "Env:RCLONE_CONFIG_${Remote}_ACCESS_KEY_ID" (Read-ChaenpicsSecret "$BackupEnv-r2-access-key-id")
-  Set-Item "Env:RCLONE_CONFIG_${Remote}_SECRET_ACCESS_KEY" (Read-ChaenpicsSecret "$BackupEnv-r2-secret-access-key")
-  "환경 $BackupEnv / 폴더 $dest ($($disk.FriendlyName)) / 서버 $env:CHAENPICS_API_URL"
+  $values["RCLONE_CONFIG_${Remote}_TYPE"] = "s3"
+  $values["RCLONE_CONFIG_${Remote}_PROVIDER"] = "Cloudflare"
+  $values["RCLONE_CONFIG_${Remote}_REGION"] = "auto"
+  $values["RCLONE_CONFIG_${Remote}_ENDPOINT"] = "https://$($values.CHAENPICS_D1_ACCOUNT_ID).r2.cloudflarestorage.com"
+  $values["RCLONE_CONFIG_${Remote}_ACCESS_KEY_ID"] = Read-ChaenpicsSecret "$BackupEnv-r2-access-key-id"
+  $values["RCLONE_CONFIG_${Remote}_SECRET_ACCESS_KEY"] = Read-ChaenpicsSecret "$BackupEnv-r2-secret-access-key"
+  foreach ($name in $values.Keys) { Set-Item "Env:$name" $values[$name] }
+  "환경 $BackupEnv / 폴더 $dest / 서버 $env:CHAENPICS_API_URL"
 }
 ```
 
-정상이면 빨간 글씨 없이 마지막 줄만 찍힌다. 예: `환경 staging / 폴더 E:/chaenpics-staging (디스크 이름) / 서버 https://...`. **이 줄의 환경과 디스크가 하려던 것인지 본다.**
+정상이면 빨간 글씨 없이 마지막 줄만 찍힌다. 예: `환경 staging / 폴더 E:/chaenpics-staging / 서버 https://...`. **이 줄의 환경과 폴더가 하려던 것인지 본다.**
 
-이 블록은 폴더를 만들지 않는다. 디스크가 빠졌거나 문자가 바뀌었거나 `$Drive`에 다른 디스크를 넣으면 이름표를 찾지 못해 멈추고, 환경 변수가 비어 있어 `backup.sh`도 돌지 않는다. 멈췄으면 1번의 첫 명령으로 외장 디스크의 문자를 다시 보고 `$Drive`를 고친다.
+이 블록은 폴더를 만들지 않는다. 디스크가 빠졌거나 문자가 바뀌었거나 `$Drive`에 다른 디스크를 넣으면 이름표를 찾지 못해 멈추고, 환경 변수가 비어 있어 `backup.sh`도 돌지 않는다. 멈췄으면 1번의 첫 명령으로 외장 디스크의 문자를 다시 보고 `$Drive`를 고친다. **백업 폴더를 지우거나 새로 만들지 않는다.**
 
 ## 7. 읽기 전용 확인 (토큰을 만든 뒤 한 번)
 
@@ -349,8 +358,8 @@ explorer.exe "$restore\originals"
 | `BackupEnv는 staging이나 prod여야 해요` | `$BackupEnv`에 다른 글자를 넣었다 | `"staging"`이나 `"prod"`로 고친다 |
 | `Get-Content : ... 경로를 찾을 수 없습니다` | 그 환경의 값을 5번에서 저장하지 않았다 | `Get-ChildItem $SecretDir -Name`으로 보고 빠진 것을 저장한다 |
 | `ConvertTo-SecureString : Key not valid for use in specified state` | 다른 윈도우 사용자나 다른 PC에서 저장한 파일이다 | 이 PC, 이 사용자로 5번을 다시 한다. 토큰을 잃었으면 4번에서 새로 만든다 |
-| 6번에서 `이름표가 없어요` | 디스크가 빠졌거나 문자가 바뀌었거나 `$Drive`가 다른 디스크다. 처음이면 1번에서 폴더를 만들지 않았다 | 1번의 첫 명령으로 문자를 보고 `$Drive`를 고쳐 6번을 다시 넣는다. 폴더를 손으로 만들지 않는다 |
-| 6번에서 `이름표가 이 디스크, 이 환경의 것이 아니에요` | 다른 디스크에 같은 이름의 폴더가 있거나, `$BackupEnv`와 폴더의 환경이 다르다 | `$Drive`와 `$BackupEnv`를 본다. 이름표를 고쳐 맞추지 않는다 |
+| 6번에서 `이름표가 없어요` | 디스크가 빠졌거나 문자가 바뀌었거나 `$Drive`가 다른 디스크다. 처음이면 1번에서 폴더를 만들지 않았다 | 멈추고 1번의 첫 명령으로 디스크 문자를 확인한다. **백업 폴더를 지우지 않는다.** 백업이 든 폴더에 이름표만 없으면 [1번](#1-외장-디스크-확인)의 한 줄로 이름표만 만든다 |
+| 6번에서 `이름표의 환경이 ... 가 아니에요` | 폴더 이름과 이름표의 환경이 다르다. 손으로 폴더 이름을 바꿨을 수 있다 | 멈추고 그 폴더에 든 것이 어느 환경의 백업인지 본다. 이름표를 고쳐 맞추지 않는다 |
 | `Drive는 E 같은 글자 하나여야 해요` | `$Drive`가 비었거나 `"E:"`처럼 쌍점을 넣었다 | `"E"`처럼 글자만 넣는다 |
 | 1번에서 `USB가 아니에요` | 썬더볼트 등으로 붙은 외장 디스크다 | 1번의 썬더볼트 안내대로 눈으로 확인한 뒤 `$AllowNotUsb = $true`로 다시 넣는다 |
 | `복사해 둘 폴더가 없어요` | 6번을 넣은 뒤 디스크가 빠졌다 | 디스크를 꽂고 6번을 다시 넣는다. 스크립트는 아무것도 하지 않고 멈췄다 |
@@ -401,7 +410,7 @@ rclone 설정도 `rclone config` 파일을 만들지 않고 `RCLONE_CONFIG_<이�
 
 `backup.sh`는 백업 폴더가 없으면 멈춘다. 디스크가 빠졌거나 문자가 바뀌었다는 뜻이라서다. 매번 도는 6번이 폴더를 만들면 이 확인이 소용없어지고, 문자가 바뀌어 `E:`가 다른 디스크(USB 메모리, 내장 디스크의 다른 파티션)가 되었을 때 오류 없이 거기에 백업한다. 그래서 폴더는 사람이 디스크를 확인하는 1번에서만 만든다.
 
-이름표에는 환경 이름과 그 디스크의 고유 번호(`Get-Disk`의 `UniqueId`)를 적는다. 6번은 지금 `$Drive`의 디스크 번호와 이름표가 같아야 넘어간다. 버스 종류(`BusType`)로 매번 거르지 않는 건 썬더볼트 외장 SSD가 `USB`로 보이지 않아서다. 처음 한 번 사람이 그 디스크를 확인했다는 표시가 이름표다. 6번 블록은 앞 환경의 환경 변수를 먼저 지우고, 한 줄이라도 실패하면 뒤 줄을 돌리지 않아서 staging 값과 prod 값이 섞여 남지 않는다.
+이름표는 그 외장 디스크 안에만 있어서, 이름표가 있고 환경이 맞으면 그 디스크로 본다. 처음 한 번 사람이 1번에서 디스크를 확인했다는 표시다. 디스크 고유 번호(`Get-Disk`의 `UniqueId`)는 적지 않는다. 같은 디스크라도 PC나 USB 포트를 바꾸면 달라질 수 있어서, 정상 백업이 막히면 길을 찾다 백업 폴더를 지우게 될 수 있다. 버스 종류(`BusType`)로 매번 거르지 않는 건 썬더볼트 외장 SSD가 `USB`로 보이지 않아서다. 6번 블록은 앞 환경의 환경 변수를 먼저 지우고, 한 줄이라도 실패하면 뒤 줄을 돌리지 않아서 staging 값과 prod 값이 섞여 남지 않는다.
 
 ### staging과 prod가 섞이는 자리
 
@@ -439,7 +448,7 @@ Git Bash(MSYS2)는 윈도우 프로그램(node, rclone)을 부를 때 "Unix 경�
 - 윈도우 사용자 이름이 한글일 때 `/c/Users/<한글>/...`가 node에 제대로 넘어가는지. 한국어 콘솔에서 bash의 한글 안내문이 깨지지 않는지.
 - 윈도우 node가 NTFS 외장 디스크에 링크를 거는지.
 - 썬더볼트로 붙은 외장 SSD, UASP를 쓰는 USB 디스크의 `BusType`이 무엇으로 보이는지.
-- `Get-Disk`, `Get-Partition`이 관리자 권한 없이 도는지, `UniqueId`가 디스크마다 늘 같은 값으로 나오는지.
+- `Get-Disk`, `Get-Partition`이 관리자 권한 없이 도는지.
 - 여러 줄 블록을 붙여 넣을 때 PowerShell이 한 번에 돌리는지. 1번과 6번 블록은 `& { }`로 묶어 줄마다 돌아도 실패하면 멈추게 했다.
 - Cloudflare 대시보드와 윈도우 설정의 한글 화면 이름, 7번 실패 응답의 정확한 모양.
 - `winget`의 Git(`Git.Git`)과 Node(`OpenJS.NodeJS.LTS`) 패키지 이름. rclone만 [공식 문서](https://rclone.org/install/)로 확인했다.
