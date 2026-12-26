@@ -244,6 +244,8 @@ struct PhotoGrid: View {
     /// 손을 뗐을 때. 벌리는 중에 보이던 단계를 지키고 튕기듯 놓았으면 한 번 더 고른다(`GridColumns.released`).
     /// 바뀌지 않으면 지금 단계의 칸 크기로 돌아간다. 취소되면(`scale`이 nil) 벌리는 중에 바꾼 단계는 그대로 둔다.
     private func settle(_ scale: CGFloat?, velocity: CGFloat) -> SelectGestureArea.Shift {
+        // 벌리는 중에 손가락 밑 사진이 목록에서 빠지면 `step`이 먼저 풀어 둔다. 그때도 늦게 뗀 손가락이 사진을 열지 않게 뗀 때를 찍는다.
+        zoom.lifted()
         guard let columns = zoom.columns, let first = zoom.startColumns else {
             zoom.release(animated: !reduceMotion)
             return .init()
@@ -474,13 +476,12 @@ private final class GridZoom {
         return settledColumns == columns
     }
 
-    /// 손가락을 뗀 때. 손가락 하나가 늦게 떨어져 들어오는 탭을 잠시 받지 않는다.
-    @ObservationIgnored private var endedAt: ContinuousClock.Instant?
-    private static let tapPause: Duration = .milliseconds(400)
+    /// 손가락 하나가 늦게 떨어져 들어오는 탭을 잠시 받지 않는다.
+    @ObservationIgnored private var tapPause = GridTapPause()
 
     /// 벌리는 중이거나 방금 놓았는지.
     var suppressesTaps: Bool {
-        start != nil || endedAt.map { ContinuousClock.now - $0 < Self.tapPause } == true
+        tapPause.suppresses(isPinching: start != nil, at: .now)
     }
 
     /// 앞서 바꾼 단계로 맞추는 움직임이 돌고 있으면 그대로 둔다.
@@ -527,9 +528,12 @@ private final class GridZoom {
         }
     }
 
+    /// 두 손가락을 뗐다. 벌리는 중에 이미 풀렸어도(`release`) 뗀 때부터 탭을 잠시 막는다.
+    func lifted() { tapPause.lift(at: .now) }
+
     /// 손을 뗐다. 손가락 배율과 맞추는 배율 모두 새 칸 크기로 돌아간다.
     func release(animated: Bool) {
-        if start != nil { endedAt = .now }
+        if start != nil { tapPause.lift(at: .now) }
         start = nil
         startColumns = nil
         columns = nil
