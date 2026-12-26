@@ -148,16 +148,24 @@ describe("찍은 때 고르는 순서", () => {
     });
   });
 
-  it("영상: 파일 이름의 날짜, 시각이 CreateDate와 같으면 현지 시각으로 읽는다", () => {
-    const input = { isVideo: true, quicktimeUtc: "2024:10:02 14:30:00", pcZone: "Asia/Seoul" };
+  it("영상: 파일이 시간대를 알려 주고 이름의 날짜, 시각이 CreateDate와 같으면 현지 시각으로 읽는다", () => {
+    const input = { isVideo: true, quicktimeUtc: "2024:10:02 14:30:00", pcZone: "Asia/Seoul", fileZone: { zone: "Asia/Seoul", source: "gps" as const } };
     expect(taken({ ...input, fileName: "VID_20241002_143000.mp4" })).toEqual({
       takenAtOriginal: "2024-10-02T05:30:00Z",
       tzOffset: 540,
       takenAtSource: "quicktime_wall",
-      tzSource: "pc",
+      tzSource: "gps",
     });
     // 이름이 1초라도 다르면 UTC로 읽는다.
     expect(taken({ ...input, fileName: "VID_20241002_143001.mp4" })).toMatchObject({ takenAtOriginal: "2024-10-02T14:30:00Z", takenAtSource: "quicktime_camera" });
+  });
+
+  it("영상: 시간대를 모르면 이름이 같아도 UTC로 읽고 틀릴 수 있는 영상으로 센다(런던 겨울, 위치 끔)", () => {
+    const london = { isVideo: true, fileName: "VID_20240115_143000.mp4", quicktimeUtc: "2024:01:15 14:30:00", pcZone: "Asia/Seoul" };
+    expect(taken(london)).toMatchObject({ takenAtOriginal: "2024-01-15T14:30:00Z", takenAtSource: "quicktime_camera" });
+    expect(taken({ ...london, appleDevice: true })).toMatchObject({ takenAtOriginal: "2024-01-15T14:30:00Z", takenAtSource: "quicktime_camera" });
+    // GPS 시간대가 있으면 현지 시각으로 읽어도 같은 순간이다.
+    expect(taken({ ...london, fileZone: { zone: "Europe/London", source: "gps" } })).toMatchObject({ takenAtOriginal: "2024-01-15T14:30:00Z", tzOffset: 0 });
   });
 
   it("영상: 비워 둔 QuickTime 날짜와 1970, 1904년 시작점은 건너뛴다", () => {
@@ -170,6 +178,9 @@ describe("찍은 때 고르는 순서", () => {
     expect(parseTagDate("1970:01:01 00:00:00Z")).toBeNull();
     expect(parseTagDate("1970:01:01 00:00:00")).toBeNull();
     expect(parseTagDate("1904:01:01 00:00:00")).toBeNull();
+    // 시차가 붙어도 같은 순간이면 시작점이다.
+    expect(parseTagDate("1970:01:01 09:00:00+09:00")).toBeNull();
+    expect(parseTagDate("1970:01:01 00:00:00+09:00")).not.toBeNull();
     expect(parseTagDate("1970:01:01 00:00:01")).not.toBeNull();
     expect(taken({ exifOriginal: "1970:01:01 00:00:00", fileName: "IMG_20241002_143000.jpg" }).takenAtSource).toBe("file_name");
   });

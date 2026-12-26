@@ -119,7 +119,7 @@ describe("한 장의 기록", () => {
       {
         "MVI_0001.MOV": { CreateDate: "2024:10:02 14:30:00", Make: "Canon" },
         "IMG_0002.MOV": { CreateDate: "2024:10:02 05:30:00", Make: "Apple" },
-        "VID_20241002_143000.MOV": { CreateDate: "2024:10:02 14:30:00" },
+        "VID_20241002_143000.MOV": { CreateDate: "2024:10:02 14:30:00", tz: "Asia/Seoul", tzSource: "GPSLatitude/GPSLongitude" },
       },
     );
     expect(uploadOf(plan, "MVI_0001.MOV").meta!.takenAtSource).toBe("quicktime_camera");
@@ -307,6 +307,18 @@ describe("못 읽은 파일", () => {
     expect(at(plan, "다\\IMG_1.MOV")).toMatchObject({ status: "rejected", reason: PAIR_BLOCKED });
     expect(at(plan, "다\\other.jpg").status).toBe("upload");
     expect(plan.metadata!.pairBlocked).toHaveLength(4);
+  });
+
+  it("짝이 될 수 없는 같은 이름의 파일(PNG)을 못 읽으면 그 파일만 못 올림이고 라이브 짝은 그대로 묶는다", async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+    const { plan } = await described(
+      { "IMG_1.HEIC": heic("h"), "IMG_1.MOV": mov("m"), "IMG_1.PNG": png },
+      { "IMG_1.HEIC": live("A"), "IMG_1.MOV": liveVideo("A"), "IMG_1.PNG": "fail" },
+    );
+    expect(at(plan, "IMG_1.PNG").status).toBe("rejected");
+    expect(uploadOf(plan, "IMG_1.HEIC").meta!.fields.kind).toBe("live");
+    expect(at(plan, "IMG_1.MOV").status).toBe("live_video");
+    expect(plan.metadata!.pairBlocked).toEqual([]);
   });
 
   it("ffprobe가 실패한 영상은 못 올림", async () => {

@@ -251,8 +251,10 @@ export async function describePlan(plan: Plan, options: MetadataOptions): Promis
   // 짝 후보(같은 폴더, 같은 이름의 사진과 영상이나 RAW)에 못 읽은 파일이 있으면 묶음 전체를 미룬다.
   // 읽은 것만 올리면 짝이 없는 한 장으로 서버에 기록되고, 그 뒤에는 짝을 다시 붙일 수 없다.
   // 같은 내용이 다른 폴더의 짝 후보에도 있으면 그쪽도 함께 미룬다. 내용(SHA-256)마다 한 번만 올라가기 때문이다.
+  // 짝이 될 수 있는 형식만 본다. 같은 이름의 PNG를 못 읽었다고 멀쩡한 라이브 짝을 미루지 않는다.
   const stemGroups = new Map<string, (typeof copies)[number][]>();
   for (const copy of copies) {
+    if (!isPairAnchor(copy.format) && !isPairPartner(copy.format)) continue;
     const key = stemKey(copy.segments);
     stemGroups.set(key, [...(stemGroups.get(key) ?? []), copy]);
   }

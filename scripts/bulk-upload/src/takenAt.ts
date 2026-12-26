@@ -4,8 +4,9 @@
  *   사진  1 EXIF DateTimeOriginal                       → 2 테이크아웃 JSON → 3 분명한 파일 이름 → 4 파일 수정 시각
  *   영상  1 QuickTime creationdate(시차 포함) 2 DateTimeOriginal 3 CreateDate → 4 테이크아웃 JSON → 5 분명한 파일 이름 → 6 파일 수정 시각
  *
- * 영상의 CreateDate는 규격상 UTC지만 카메라는 현지 시각을 적는 일이 많다. 그래서 파일 이름의 날짜와 시각이 CreateDate와
- * 똑같으면 현지 시각으로 읽고, 아니면 UTC로 읽되 애플 기기가 아니면 `quicktime_camera`로 남겨 보고에 따로 센다.
+ * 영상의 CreateDate는 규격상 UTC지만 카메라는 현지 시각을 적는 일이 많다. 파일이 시간대를 알려 주고 파일 이름의 날짜와
+ * 시각이 CreateDate와 똑같을 때만 현지 시각으로 읽는다. 그 밖에는 UTC로 읽되 애플 기기가 아니거나 이름과 같아 헷갈리면
+ * `quicktime_camera`로 남겨 보고에 따로 센다.
  *
  * 파일에는 시각이 벽시계 값(`2024:10:02 14:30:00`)으로만 있을 때가 많다. 시차는 날짜에 붙은 것 → 파일이 알려 주는 시간대
  * (`OffsetTimeOriginal`, GPS 자리) → 이 PC의 시간대 순으로 정한다. PC 시간대로 읽으면 해외 사진이 몇 시간 밀릴 수 있어
@@ -74,8 +75,8 @@ function offsetText(text: string): number | null {
   return minutes >= MIN_OFFSET && minutes <= MAX_OFFSET ? minutes : null;
 }
 
-/** 시계를 맞추지 않은 기기가 적는 시작점. 그 순간에 찍은 사진은 없다고 보고 빈 값으로 둔다. */
-const EPOCHS = new Set(["1970-01-01 00:00:00", "1904-01-01 00:00:00"]);
+/** 시계를 맞추지 않은 기기가 적는 시작점(순간). 그 순간에 찍은 사진은 없다고 보고 빈 값으로 둔다. */
+const EPOCHS = new Set([Date.UTC(1970, 0, 1), Date.UTC(1904, 0, 1)]);
 
 /** EXIF, QuickTime 날짜 글자. `0000:00:00 00:00:00`처럼 비워 둔 값, 1970년과 1904년의 시작점, 없는 날은 `null`. */
 export function parseTagDate(raw: string | null): { wall: Wall; offset: number | null } | null {
@@ -84,9 +85,11 @@ export function parseTagDate(raw: string | null): { wall: Wall; offset: number |
   if (match === null) return null;
   const [, y, mo, d, h, mi, s, zone] = match;
   const wall = { year: Number(y), month: Number(mo), day: Number(d), hour: Number(h), minute: Number(mi), second: Number(s) };
-  if (!validWall(wall) || EPOCHS.has(`${y}-${mo}-${d} ${h}:${mi}:${s}`)) return null;
+  if (!validWall(wall)) return null;
   const offset = zone === undefined ? null : offsetText(zone);
   if (zone !== undefined && offset === null) return null;
+  // `1970:01:01 09:00:00+09:00`도 같은 시작점이다. 시차가 없으면 UTC로 보고 견준다.
+  if (EPOCHS.has(wallMs(wall) - (offset ?? 0) * 60_000)) return null;
   return { wall, offset };
 }
 
@@ -187,10 +190,13 @@ export function chooseTakenAt(input: DateInputs): TakenAt {
           const parsed = parseTagDate(input.quicktimeUtc);
           if (parsed === null) return null;
           if (parsed.offset !== null) return fromTag(input.quicktimeUtc, "quicktime_utc");
-          // 파일 이름이 같은 벽시계 값이면 카메라가 현지 시각을 적은 것이다. UTC로 읽으면 시차만큼 밀린다.
           const named = fileNameDate(input.fileName);
-          if (named !== null && wallMs(named) === wallMs(parsed.wall)) return fromWall(parsed.wall, "quicktime_wall");
-          return fromInstant(wallMs(parsed.wall), input.appleDevice ? "quicktime_utc" : "quicktime_camera");
+          const sameAsName = named !== null && wallMs(named) === wallMs(parsed.wall);
+          // 파일이 시간대를 알려 주고 이름이 같은 벽시계 값이면 카메라가 현지 시각을 적은 것이다.
+          // 시간대를 모르면 그러지 않는다. 날짜가 든 이름은 대개 폰이고, 이름과 CreateDate가 같아지는 것은 시차 0인 곳에서
+          // UTC가 맞는 폰 영상일 때가 많다. 그 영상을 PC 시간대로 읽으면 시차만큼 틀리고 보고에도 안 보인다.
+          if (sameAsName && input.fileZone !== null) return fromWall(parsed.wall, "quicktime_wall");
+          return fromInstant(wallMs(parsed.wall), input.appleDevice && !sameAsName ? "quicktime_utc" : "quicktime_camera");
         },
       ]
     : [() => fromTag(input.exifOriginal, "exif")];
