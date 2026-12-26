@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -19,6 +20,8 @@ actor UploadQueue {
         /// 서버가 세션을 받지 않았거나 로그아웃된 채다(401). 이 사진과 남은 사진을 그 단계에 두고 멈춘다.
         /// 다시 로그인하면 이어서 올린다. 실패로 남기면 유일한 사본인 사진이 서버가 거절한 것처럼 보인다.
         case signedOut
+        /// 큐 폴더에 적힌 서버가 이 서버가 아니다(폴더 이름의 해시가 겹쳤거나 누가 고쳤다). 남의 큐를 이 서버로 올리지 않는다.
+        case otherServer
     }
 
     /// 저장 파일의 모양이 바뀌면 올린다. 다른 값이면 깨진 파일과 같게 멈춘다.
@@ -55,14 +58,87 @@ actor UploadQueue {
         self.onChange = onChange
     }
 
-    /// 앱의 Application Support 아래. 사진 사본이 들어 있어 iCloud 백업에서 뺀다.
-    static func standardDirectory() throws -> URL {
-        var url = URL.applicationSupportDirectory.appending(path: "UploadQueue", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    /// 이 서버의 큐 폴더. 앱의 Application Support 아래 `UploadQueues/<서버 주소의 해시>`이고, 사진 사본이 들어 있어 iCloud 백업에서 뺀다.
+    /// 다른 서버의 큐는 이어 올리지 않는다. 기록할 폴더(받은 편지함 id)와 올림 확인이 그 서버의 것이라, 섞이면 엉뚱한 폴더로 가거나
+    /// 이 서버에 없는 사진을 이미 넣은 것으로 봐 다시 넣지 못한다. 다른 서버의 폴더는 지우지 않아서, 그 서버 빌드로 돌아가면 이어 올린다.
+    /// 서버를 가르기 전의 큐(`UploadQueue/`)는 그 주인 서버의 큐로 옮긴다(`directory(for:in:lastServer:)`).
+    static func standardDirectory(for server: URL) throws -> URL {
+        try directory(
+            for: server, in: URL.applicationSupportDirectory,
+            lastServer: LibraryCache.legacyQueueServer(LibraryCache.standardDirectory)
+        )
+    }
+
+    /// 큐 폴더 안에 이 큐가 어느 서버의 것인지 적은 파일. 폴더 이름은 해시라, 남은 폴더를 사람이 볼 때 이것으로 안다.
+    static let serverFileName = "server"
+
+    /// 해시하기 전에 주소의 표기를 맞춘다. 스킴과 호스트는 대소문자를 가리지 않고, 끝의 `/`는 같은 Worker를 가리킨다.
+    /// 포트, 경로, 쿼리는 그대로 둔다. 다른 서버일 수 있어 같은 값으로 묶지 않는다.
+    static func serverName(_ text: String) -> String {
+        guard var components = URLComponents(string: text), components.scheme != nil, components.host != nil else { return text }
+        components.scheme = components.scheme?.lowercased()
+        components.host = components.host?.lowercased()
+        while components.path.hasSuffix("/") { components.path.removeLast() }
+        return components.string ?? text
+    }
+
+    /// `root` 아래에서 `server`의 큐 폴더를 정해 만든다.
+    ///
+    /// 서버를 가르기 전의 큐 `root/UploadQueue/`가 남아 있으면 지우지 않고 통째로 옮긴다. 옮길 곳은 옛 큐 안의 `server` 파일로 정한다.
+    /// 그 파일이 없으면 먼저 `lastServer`(옛 빌드가 사진 목록 캐시에 적은 마지막 서버)를 거기 적고, 적은 뒤에만 옮긴다.
+    /// 이미 적혀 있으면 바꾸지 않아서, 옮기기가 실패해 다음 실행에서 다시 와도 같은 곳으로 간다.
+    /// 적지 못하면 던지고 옮기지 않는다. 그 사이 캐시 표시가 이 서버로 바뀌어도 `LibraryCache.legacyQueueServer`가 nil을 줘서
+    /// 다음 실행은 주인을 모르는 큐로 본다. 이 서버로 잘못 정하지 않는다.
+    /// - 주인이 이 서버면 이 서버의 큐가 되어 그대로 이어 올린다(같은 서버의 빌드를 새로 깐 때).
+    /// - 다른 서버면 그 서버의 폴더로 간다. 이 서버에서는 올리지 않는다(staging 앱을 지우지 않고 prod 앱으로 덮은 때).
+    /// - 모르거나 옮길 자리에 이미 큐가 있으면 `legacy-<UUID>`로 옆에 둔다. 어느 서버로도 올리지 않는다.
+    static func directory(for server: URL, in root: URL, lastServer: String?) throws -> URL {
+        let fileManager = FileManager.default
+        let legacy = root.appending(path: "UploadQueue", directoryHint: .isDirectory)
+        let hasLegacy = fileManager.fileExists(atPath: legacy.path(percentEncoded: false))
+        var owner: String?
+        if hasLegacy {
+            let ownerFile = legacy.appending(path: serverFileName)
+            if let saved = try? String(contentsOf: ownerFile, encoding: .utf8) {
+                owner = serverName(saved)
+            } else if let lastServer {
+                let name = serverName(lastServer)
+                try Data(name.utf8).write(to: ownerFile, options: .atomic)
+                owner = name
+            }
+        }
+
+        let parent = root.appending(path: "UploadQueues", directoryHint: .isDirectory)
+        try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        try url.setResourceValues(values)
-        return url
+        var excluded = parent
+        try excluded.setResourceValues(values)
+
+        if hasLegacy {
+            let owned = owner.map { folder(named: $0, in: parent) }
+            let target = owned.flatMap { fileManager.fileExists(atPath: $0.path(percentEncoded: false)) ? nil : $0 }
+                ?? parent.appending(path: "legacy-\(UUID().uuidString.lowercased())", directoryHint: .isDirectory)
+            // 같은 볼륨 안의 이름 바꾸기라 반쯤 옮겨진 채 남지 않는다. 실패하면 던져서 이번에는 어느 큐도 돌리지 않는다.
+            // 주인을 적은 큐는 그 파일째 옮겨져 옮긴 곳의 `server`가 된다.
+            try fileManager.moveItem(at: legacy, to: target)
+        }
+
+        let name = serverName(server.absoluteString)
+        let mine = folder(named: name, in: parent)
+        try fileManager.createDirectory(at: mine, withIntermediateDirectories: true)
+        let marker = mine.appending(path: serverFileName)
+        if let saved = try? String(contentsOf: marker, encoding: .utf8) {
+            guard serverName(saved) == name else { throw QueueError.otherServer }
+        } else {
+            try Data(name.utf8).write(to: marker, options: .atomic)
+        }
+        return mine
+    }
+
+    private static func folder(named server: String, in parent: URL) -> URL {
+        let hash = SHA256.hash(data: Data(server.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return parent.appending(path: hash, directoryHint: .isDirectory)
     }
 
     var items: [UploadItem] { loaded ?? [] }

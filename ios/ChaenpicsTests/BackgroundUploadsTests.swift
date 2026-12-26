@@ -83,6 +83,18 @@ struct BackgroundUploadsTests {
         #expect(BackgroundUploads.request(signed, wifiOnly: false).allowsCellularAccess)
     }
 
+    @Test("다른 서버의 같은 파일은 키가 달라, 그 서버로 가던 PUT의 결과를 이 서버의 업로드에 내주지 않아야 한다")
+    func otherBucketIsOtherKey() {
+        // 서명된 주소는 `{R2_S3_ENDPOINT}/{버킷}/{키}`다(api/src/storage.ts). 같은 계정이어도 버킷이 경로에 들어간다.
+        let staging = BackgroundUploads.key(URL(string: "https://r2.test/photos-staging/originals/abc.heic?X-Amz-Signature=s")!)
+        let prod = BackgroundUploads.key(URL(string: "https://r2.test/photos-prod/originals/abc.heic?X-Amz-Signature=p")!)
+        #expect(staging != prod)
+        var book = TransferBook<String>()
+        // staging 앱이 보내던 PUT이 prod 앱이 깔린 뒤에 끝났다.
+        #expect(book.complete(staging, taskId: 1, status: 200).isEmpty)
+        #expect(book.claim(prod, id: UUID(), waiter: "a") == .start)
+    }
+
     @Test("iOS가 task와 함께 남기는 키에는 서명을 넣지 않아야 한다")
     func keyHasNoSignature() {
         #expect(BackgroundUploads.key(signed.url) == "/bucket/original/abc.heic")

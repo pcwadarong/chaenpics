@@ -96,6 +96,41 @@ struct DeleteFromLibraryTests {
         #expect(try await library.assets(ids: ["a1", "a2", "a3", "a4"]).map(\.id) == ["a3", "a4"])
     }
 
+    @Test("다른 서버에만 올린 사진은 이 서버의 큐에도 목록에도 없으니 지우지 않아야 하고, 옛 큐의 올림 확인이 남아도 같아야 한다")
+    func photosOnlyOnOtherServerAreKept() async throws {
+        let library = MockPhotoLibrary((1...2).map { photo("a\($0)", $0) })
+        let stagingServer = FakeUploadServer()
+        // staging 앱으로 두 장을 올렸다. 같은 번들 id라 prod 앱이 이 폰의 사진 앱을 그대로 본다.
+        let staging = try await importModel(library, server: stagingServer, list: ServerList(), uploading: ["a1", "a2"])
+        #expect(staging.summary.recorded == 2)
+
+        // prod 앱은 서버마다 가른 제 큐(비어 있음)와 prod 목록(a2 한 장은 해시가 다른 같은 사진 앱 id)을 본다.
+        let prodServer = FakeUploadServer()
+        let prodList = ServerList()
+        prodList.answer = .success(LibraryDeletionTarget.Server(
+            photos: [serverPhoto(sha256: "ff", assetId: "a2")], trashedAssetIds: []
+        ))
+        let prodDirectory = directory.appending(path: "prod", directoryHint: .isDirectory)
+        let prod = ImportModel(
+            library: library, queue: UploadQueue(directory: prodDirectory, library: library, server: prodServer),
+            server: { ImportModel.ServerPhotos() }, resume: { _ in },
+            deletion: LibraryDeletionTools(eraser: library) { try prodList.answer!.get() }
+        )
+        try await prod.queue.open()
+        await prod.refresh()
+        #expect(prod.deletionForm() == nil, "prod 큐에 올림 확인이 없으면 지우기를 열지 않는다")
+
+        // 서버를 가르기 전의 큐처럼 staging의 올림 확인이 이 큐에 남았어도 prod 목록으로 다시 가른다.
+        let leftover = await staging.queue.items
+        let target = LibraryDeletionTarget(
+            ids: leftover.map(\.id), items: leftover, library: try await library.assets(ids: ["a1", "a2"]),
+            server: try prodList.answer!.get()
+        )
+        #expect(target.ids.isEmpty)
+        #expect(target.kept == ["a1": .notOnServer, "a2": .notOnServer])
+        #expect(await library.eraseRequests.isEmpty)
+    }
+
     @Test("장 수를 확인하기 전에는 지우지 않고, 지울 사진이 없으면 지우기를 기다리지 않아야 한다")
     func needsConfirmedCount() async throws {
         let library = MockPhotoLibrary([photo("a1", 1), photo("a2", 2)])
