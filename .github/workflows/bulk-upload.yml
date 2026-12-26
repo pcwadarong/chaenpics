@@ -14,7 +14,7 @@ on:
       - "web/src/upload/sniff.ts"
       - "api/src/**"
       - "api/migrations/**"
-      - "api/package-lock.json"
+      - "api/package*.json"
       - "ios/Chaenpics/Resources/MockData/library.json"
       - ".github/workflows/bulk-upload.yml"
   push:
@@ -26,7 +26,7 @@ on:
       - "web/src/upload/sniff.ts"
       - "api/src/**"
       - "api/migrations/**"
-      - "api/package-lock.json"
+      - "api/package*.json"
       - "ios/Chaenpics/Resources/MockData/library.json"
       - ".github/workflows/bulk-upload.yml"
 

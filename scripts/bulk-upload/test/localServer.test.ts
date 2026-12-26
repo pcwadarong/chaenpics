@@ -56,7 +56,7 @@ describe.skipIf(!existsSync(WRANGLER) || process.platform === "win32")("로컬 w
       headers: { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    return { status: response.status, body: (await response.json()) as any };
+    return { status: response.status, body: (await response.json()) as Record<string, any> };
   };
 
   /** 앱과 같은 순서로 한 장을 올린다. 시험 준비로만 쓰고, 스크립트에는 이런 코드가 없다. */
