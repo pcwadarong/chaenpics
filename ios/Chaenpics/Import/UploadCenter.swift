@@ -49,7 +49,6 @@ final class UploadCenter {
     /// 앱이 켜질 때 한 번 부른다. 백그라운드 세션이 앱을 다시 띄웠을 때도 여기로 온다.
     /// 세션은 여기서 만들어 iOS가 넘길 결과를 받게 하고, 올리기는 앱 델리게이트가 앱을 다 띄운 뒤 `resume`으로 시작한다.
     /// 큐는 이 빌드의 서버(`client.baseURL`) 것만 연다. 백그라운드 세션이 다시 띄운 때도 같은 서버의 큐라 다른 서버의 사진을 이어 올리지 않는다.
-    /// 저장소(`HTTPPhotoRepository`)를 만들기 전에 불러야 한다. 서버를 가르기 전의 큐를 옮길 때 캐시에 적힌 지난 서버를 읽는다.
     static func start(client: APIClient, isSignedIn: @escaping @MainActor () -> Bool = { true }) {
         guard shared == nil, let directory = try? UploadQueue.standardDirectory(for: client.baseURL) else { return }
         let uploads = BackgroundUploads.shared

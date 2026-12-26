@@ -301,10 +301,16 @@ extension LibraryCache {
     /// 캐시가 어느 서버의 것인지 적어 둔 파일. 다른 서버의 캐시면 사진 id가 겹쳐도 다른 사진이라 모두 지운다.
     private static let serverFileName = "server"
 
-    /// 이 캐시를 마지막으로 쓴 서버 주소. 적어 둔 적이 없거나 읽지 못하면 nil이다.
-    /// `claim`이 이 서버로 고쳐 쓰기 전에 읽어야 지난 서버가 나온다. 서버를 가르기 전의 업로드 큐가 어느 서버의 것인지 이것으로 본다.
-    nonisolated static func lastServer(_ directory: URL) -> String? {
-        try? String(contentsOf: directory.appending(path: serverFileName), encoding: .utf8)
+    /// 업로드 큐를 서버마다 가른 빌드가 표시를 적었다는 파일. `claim`이 표시보다 먼저 쓴다.
+    private static let queuesSplitFileName = "server.queues-split"
+
+    /// 서버를 가르기 전의 업로드 큐(`UploadQueue/`)를 마지막으로 쓴 서버 주소. 모르면 nil이다.
+    /// 옛 빌드만 표시를 적었을 때 그 주소를 준다. 큐를 가른 빌드가 표시를 고쳐 쓴 뒤라면(`queuesSplitFileName`이 있으면)
+    /// 그 주소는 옛 큐의 주인이 아니라 지금 빌드의 서버라 nil이다. 옛 큐를 옮기다 실패했거나 `claim`이 먼저 불린 때다.
+    nonisolated static func legacyQueueServer(_ directory: URL) -> String? {
+        guard !FileManager.default.fileExists(atPath: directory.appending(path: queuesSplitFileName).path(percentEncoded: false))
+        else { return nil }
+        return try? String(contentsOf: directory.appending(path: serverFileName), encoding: .utf8)
     }
 
     /// 이 서버의 캐시로 쓴다. 다른 서버의 캐시였으면 `directory`와 `others`를 지운다. 폴더는 iCloud 백업에서 뺀다.
@@ -328,6 +334,8 @@ extension LibraryCache {
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try folder.setResourceValues(values)
+            // 표시보다 먼저 쓴다. 표시가 바뀌었으면 이 파일도 있어서, 옛 큐의 주인으로 지금 서버를 읽지 않는다.
+            try Data().write(to: directory.appending(path: queuesSplitFileName), options: .atomic)
             try Data(name.utf8).write(to: marker, options: .atomic)
         } catch {
             // 표시를 못 남기면 다음에 켤 때 다시 지우고 받는다. 남의 캐시를 쓰는 것보다 낫다.

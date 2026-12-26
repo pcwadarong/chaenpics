@@ -150,13 +150,110 @@ struct UploadQueueServerTests {
         }
     }
 
-    @Test("캐시가 고쳐 쓰기 전에 읽은 지난 서버가 나와야 한다")
-    func lastServerIsReadBeforeClaim() {
+    @Test("옛 큐를 옮기다 실패하면 다음 실행은 캐시 표시가 이 서버로 바뀌었어도 적어 둔 주인에게 옮겨야 한다")
+    func failedMoveKeepsOwner() async throws {
+        let (library, copies) = try await preparedQueue(at: legacy, ["a1"])
+        // 큐 폴더들을 둘 자리에 파일이 있어 폴더를 만들지 못한다. 주인을 적은 뒤에 실패한다.
+        try Data().write(to: parent)
+        #expect(throws: (any Error).self) { try UploadQueue.directory(for: prod, in: root, lastServer: staging.absoluteString) }
+        #expect(exists(legacy))
+        #expect(try String(contentsOf: legacy.appending(path: UploadQueue.serverFileName), encoding: .utf8) == staging.absoluteString)
+
+        // 그 사이 캐시 표시가 prod로 바뀌었다. 다음 실행이 prod를 지난 서버로 넘겨도 적어 둔 staging이 이긴다.
+        try FileManager.default.removeItem(at: parent)
+        let prodDirectory = try UploadQueue.directory(for: prod, in: root, lastServer: prod.absoluteString)
+        let prodQueue = UploadQueue(directory: prodDirectory, library: library, server: FakeUploadServer())
+        try await prodQueue.open()
+        #expect(await prodQueue.items.isEmpty)
+        let stagingDirectory = try UploadQueue.directory(for: staging, in: root, lastServer: nil)
+        #expect(children(stagingDirectory.appending(path: "files")) == copies)
+    }
+
+    @Test("옛 큐에 주인을 적지 못하면 옮기지 않고, 다음 실행은 바뀐 캐시 표시로 이 서버를 주인으로 정하지 않아야 한다")
+    func unwritableOwnerIsNotGuessed() async throws {
+        let (library, copies) = try await preparedQueue(at: legacy, ["a1"])
         let cache = root.appending(path: "LibraryCache", directoryHint: .isDirectory)
-        #expect(LibraryCache.lastServer(cache) == nil)
-        LibraryCache.claim(cache, for: staging)
-        #expect(LibraryCache.lastServer(cache) == staging.absoluteString)
+        // 옛 빌드가 적은 캐시 표시.
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data(staging.absoluteString.utf8).write(to: cache.appending(path: "server"))
+        #expect(LibraryCache.legacyQueueServer(cache) == staging.absoluteString)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: legacy.path(percentEncoded: false))
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: legacy.path(percentEncoded: false)) }
+        #expect(throws: (any Error).self) {
+            try UploadQueue.directory(for: prod, in: root, lastServer: LibraryCache.legacyQueueServer(cache))
+        }
+        #expect(exists(legacy), "적지 못하면 옮기지 않는다")
+        #expect(!exists(parent))
+
+        // 앱은 이어서 저장소를 만들고, 캐시 표시가 prod로 바뀐다.
         LibraryCache.claim(cache, for: prod)
-        #expect(LibraryCache.lastServer(cache) == prod.absoluteString)
+        #expect(LibraryCache.legacyQueueServer(cache) == nil, "바뀐 표시는 옛 큐의 주인이 아니다")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: legacy.path(percentEncoded: false))
+
+        let prodDirectory = try UploadQueue.directory(for: prod, in: root, lastServer: LibraryCache.legacyQueueServer(cache))
+        let prodQueue = UploadQueue(directory: prodDirectory, library: library, server: FakeUploadServer())
+        try await prodQueue.open()
+        #expect(await prodQueue.items.isEmpty, "staging 큐가 prod 큐로 들어가지 않는다")
+        let aside = children(parent).filter { $0.hasPrefix("legacy-") }
+        #expect(aside.count == 1)
+        #expect(children(parent.appending(path: aside[0]).appending(path: "files")) == copies)
+    }
+
+    @Test("저장소가 큐보다 먼저 만들어져 캐시 표시가 먼저 바뀌어도 옛 큐를 이 서버로 가져오지 않아야 한다")
+    func claimBeforeQueueDoesNotAdopt() async throws {
+        let (library, _) = try await preparedQueue(at: legacy, ["a1"])
+        let cache = root.appending(path: "LibraryCache", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data(staging.absoluteString.utf8).write(to: cache.appending(path: "server"))
+
+        LibraryCache.claim(cache, for: prod)
+        let prodDirectory = try UploadQueue.directory(for: prod, in: root, lastServer: LibraryCache.legacyQueueServer(cache))
+        let prodQueue = UploadQueue(directory: prodDirectory, library: library, server: FakeUploadServer())
+        try await prodQueue.open()
+        #expect(await prodQueue.items.isEmpty)
+        #expect(!exists(legacy))
+        #expect(children(parent).filter { $0.hasPrefix("legacy-") }.count == 1)
+
+        // 같은 서버의 빌드면 표시가 그대로라 순서가 바뀌어도 이어 올린다.
+        let sameRoot = root.appending(path: "same", directoryHint: .isDirectory)
+        let sameLegacy = sameRoot.appending(path: "UploadQueue", directoryHint: .isDirectory)
+        _ = try await preparedQueue(at: sameLegacy, ["b1"])
+        let sameCache = sameRoot.appending(path: "LibraryCache", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sameCache, withIntermediateDirectories: true)
+        try Data(staging.absoluteString.utf8).write(to: sameCache.appending(path: "server"))
+        LibraryCache.claim(sameCache, for: staging)
+        let same = try UploadQueue.directory(for: staging, in: sameRoot, lastServer: LibraryCache.legacyQueueServer(sameCache))
+        let sameQueue = UploadQueue(directory: same, library: MockPhotoLibrary([]), server: FakeUploadServer())
+        try await sameQueue.open()
+        #expect(await sameQueue.items.map(\.id) == ["b1"])
+    }
+
+    @Test("주소의 스킴과 호스트 대소문자, 끝의 /만 다르면 같은 큐이고, 포트나 경로가 다르면 다른 큐여야 한다")
+    func serverNameIsNormalized() throws {
+        let base = try UploadQueue.directory(for: prod, in: root, lastServer: nil)
+        for same in ["HTTPS://Chaenpics-API-Prod.example.workers.dev/", "https://chaenpics-api-prod.example.workers.dev//"] {
+            #expect(try UploadQueue.directory(for: URL(string: same)!, in: root, lastServer: nil) == base, "\(same)")
+        }
+        for other in [
+            "http://chaenpics-api-prod.example.workers.dev", "https://chaenpics-api-prod.example.workers.dev:8443",
+            "https://chaenpics-api-prod.example.workers.dev/v2", "https://chaenpics-api-staging.example.workers.dev",
+        ] {
+            #expect(try UploadQueue.directory(for: URL(string: other)!, in: root, lastServer: nil) != base, "\(other)")
+        }
+        #expect(UploadQueue.serverName("https://Example.workers.dev/Path/") == "https://example.workers.dev/Path", "경로의 대소문자는 그대로")
+    }
+
+    @Test("옛 빌드가 적은 캐시 표시만 옛 큐의 주인으로 읽고, 큐를 가른 빌드가 고쳐 쓴 표시는 읽지 않아야 한다")
+    func legacyQueueServerIsOldMarkerOnly() throws {
+        let cache = root.appending(path: "LibraryCache", directoryHint: .isDirectory)
+        #expect(LibraryCache.legacyQueueServer(cache) == nil)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data(staging.absoluteString.utf8).write(to: cache.appending(path: "server"))
+        #expect(LibraryCache.legacyQueueServer(cache) == staging.absoluteString)
+        LibraryCache.claim(cache, for: staging)
+        #expect(LibraryCache.legacyQueueServer(cache) == staging.absoluteString, "같은 서버면 표시를 고쳐 쓰지 않는다")
+        LibraryCache.claim(cache, for: prod)
+        #expect(LibraryCache.legacyQueueServer(cache) == nil)
     }
 }
