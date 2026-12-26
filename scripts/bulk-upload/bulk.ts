@@ -1,13 +1,14 @@
 /**
- * 컴퓨터의 사진 폴더를 Chaenpics로 올리는 스크립트. 지금은 계획(plan), 썸네일 확인(thumbs-check), 서버와 견주기(compare)만 있다.
- * 아직 아무것도 올리지 않는다. 원본은 읽기만 하고, 서버에는 compare만 닿아 목록을 읽는다(`src/server.ts`).
- * 계획은 폴더를 훑어 해시를 만들고, exiftool과 ffprobe로 사진 정보(찍은 때, 위치, 크기, 짝)를 읽는다.
- * 썸네일 확인은 폴더의 몇 장으로 썸네일을 만들어 보고서 폴더에 HTML 한 장으로 남긴다. 방향과 색을 눈으로 보는 용도다.
- * 견주기는 웹 로그인 쿠키를 화면에 보이지 않게 받아 서버의 폴더, 사진, 휴지통 목록과 계획을 맞춰 본다. 쿠키는 메모리에만 둔다.
+ * 컴퓨터의 사진 폴더를 Chaenpics로 올리는 스크립트. 원본은 읽기만 한다.
+ * 계획(plan)은 폴더를 훑어 해시를 만들고, exiftool과 ffprobe로 사진 정보(찍은 때, 위치, 크기, 짝)를 읽는다.
+ * 썸네일 확인(thumbs-check)은 폴더의 몇 장으로 썸네일을 만들어 보고서 폴더에 HTML 한 장으로 남긴다. 방향과 색을 눈으로 보는 용도다.
+ * 견주기(compare)는 웹 로그인 쿠키를 화면에 보이지 않게 받아 서버의 폴더, 사진, 휴지통 목록과 계획을 맞춰 본다. 쿠키는 메모리에만 둔다.
+ * 올리기(upload)는 견주기를 한 뒤 장 수를 직접 쳐야 새 사진만 올린다(`src/upload.ts`). 끊겨도 같은 명령을 다시 치면 남은 것만 한다.
  *
  *   node bulk.ts plan "D:\사진"
  *   node bulk.ts thumbs-check "D:\사진" [--count 24]
  *   node bulk.ts compare "D:\사진" --server https://<웹 뷰어 주소>/api
+ *   node bulk.ts upload "D:\사진" --server https://<웹 뷰어 주소>/api
  *
  * 보고서는 `%LOCALAPPDATA%\chaenpics-bulk\보고서`(맥, 리눅스는 `~/.chaenpics-bulk/보고서`)에 남는다.
  * `--report-dir <폴더>`로 바꿀 수 있지만 고른 사진 폴더 안은 거절한다.
@@ -18,18 +19,22 @@ import { ffprobe } from "./src/ffprobe.ts";
 import { describePlan } from "./src/metadata.ts";
 import { hostPath, normalizeRoot } from "./src/paths.ts";
 import { makePlan, type Plan } from "./src/plan.ts";
-import { compare, comparisonRows, folderRows, readSnapshot, serverLine, type Snapshot, summarizeComparison } from "./src/compare.ts";
-import { NotTerminal, openPrompt, type Prompt } from "./src/prompt.ts";
+import { compare, type Comparison, comparisonRows, folderRows, readSnapshot, serverLine, type Snapshot, summarizeComparison } from "./src/compare.ts";
+import { confirmUpload, countLabel, sizeLabel } from "./src/confirm.ts";
+import { Cancelled, NotTerminal, openPrompt, type Prompt } from "./src/prompt.ts";
 import { csv, filesCsv, reportInsideRoot, summarize, writeReport, writeReportFiles } from "./src/report.ts";
 import { type Client, KIND_LABEL, openClient, parseServer, type Server, SESSION_COOKIE, sessionValue, SignedOut } from "./src/server.ts";
-import { diskSource, rootProblem } from "./src/source.ts";
-import { openThumbnailer, thumbToolProblems } from "./src/thumbs.ts";
+import { diskSource, readStream, rootProblem } from "./src/source.ts";
+import { openThumbnailer, type Thumbnailer, thumbToolProblems } from "./src/thumbs.ts";
+import { type Progress, runUpload } from "./src/upload.ts";
+import { account, finalRows, finalSummary } from "./src/uploadReport.ts";
 import { runThumbsCheck, SAMPLE_COUNT, summaryLine, writeThumbsCheck } from "./src/thumbsCheck.ts";
 
 const USAGE = [
   `쓰는 법: node bulk.ts plan "<사진 폴더>" [--report-dir "<보고서 폴더>"]`,
   `         node bulk.ts thumbs-check "<사진 폴더>" [--count ${SAMPLE_COUNT}] [--report-dir "<보고서 폴더>"]`,
   `         node bulk.ts compare "<사진 폴더>" --server https://<API 주소> [--report-dir "<보고서 폴더>"]`,
+  `         node bulk.ts upload "<사진 폴더>" --server https://<API 주소> [--report-dir "<보고서 폴더>"]`,
 ].join("\n");
 
 function defaultReportDir(): string {
@@ -37,10 +42,14 @@ function defaultReportDir(): string {
   return process.env.LOCALAPPDATA === undefined ? hostPath.join(base, "보고서") : hostPath.join(base, "chaenpics-bulk", "보고서");
 }
 
-/** 보고서 파일 이름에 붙이는 이 컴퓨터 시각. 같은 날 여러 번 돌려도 겹치지 않게 초까지 쓴다. */
+/**
+ * 보고서 파일 이름에 붙이는 이 컴퓨터 시각. 밀리초까지 쓴다. 보고서는 덮어쓰지 않아서(`wx`), 같은 초에 다시 실행하면
+ * (장 수를 틀리게 친 뒤 바로 다시 치는 경우) 이름이 겹쳐 그 실행이 멈춘다.
+ */
 function stamp(now = new Date()): string {
   const two = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+  const date = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}`;
+  return `${date}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}-${String(now.getMilliseconds()).padStart(3, "0")}`;
 }
 
 /** 옵션 값. 없으면 기본값, 값 없이 이름만 있으면 `undefined`. */
@@ -129,11 +138,17 @@ const COOKIE_HELP = [
   `  3. ${SESSION_COOKIE} 줄의 값(Value)을 두 번 눌러 복사해요`,
 ].join("\n");
 
-/** 쿠키를 받아 서버에 한 번 물어본다. 401이면 다시 묻는다. 끝내 안 되면 `null`. */
+/** 쿠키를 받아 서버에 한 번 물어본다. 401이면 다시 묻는다. 끝내 안 되거나 Ctrl+C면 `null`. */
 async function login(server: Server, prompt: Prompt): Promise<Client | null> {
   console.log(COOKIE_HELP);
   for (let attempt = 1; attempt <= LOGIN_ATTEMPTS; attempt++) {
-    const pasted = await prompt.hidden(`값을 붙여 넣고 Enter (Ctrl+V 또는 마우스 오른쪽 클릭, 화면에는 보이지 않아요): `);
+    let pasted: string | null;
+    try {
+      pasted = await prompt.hidden(`값을 붙여 넣고 Enter (Ctrl+V 또는 마우스 오른쪽 클릭, 화면에는 보이지 않아요): `);
+    } catch (error) {
+      if (error instanceof Cancelled) return null;
+      throw error;
+    }
     if (pasted === null) return null;
     const value = sessionValue(pasted);
     if (value === null) {
@@ -181,12 +196,13 @@ function sessionNotice(server: Server): string {
 const PIPED_FOR_TESTS = process.env.CHAENPICS_BULK_PIPED_INPUT_FOR_TESTS === "1";
 
 /**
- * 서버에 로그인해 지금 목록을 받고, 폴더를 훑은 계획과 견준다. 서버에는 읽기만 하고 아무것도 올리거나 만들지 않는다.
+ * 서버에 로그인해 지금 목록을 받고, 폴더를 훑은 계획과 견준다. 견주기만이면 서버에는 읽기만 하고 아무것도 올리거나 만들지 않는다.
  * 서버 목록은 두 번 받는다. 처음은 훑기 전에 서버를 보여 주고 목록을 끝까지 받을 수 있는지 보려고,
  * 두 번째는 몇 시간 훑는 동안 바뀐 것을 반영하려고.
  * 훑은 결과는 두 번째 목록을 받기 전에 계획 보고서로 먼저 남긴다. 목록을 못 받아도 몇 시간의 훑기를 잃지 않게.
+ * `upload`면 견준 뒤 장 수를 직접 쳐야 새 사진을 올린다(`uploadAfterCompare`).
  */
-async function compareCommand(folder: string, reportDir: string, serverInput: string): Promise<number> {
+async function compareCommand(folder: string, reportDir: string, serverInput: string, upload = false): Promise<number> {
   const server = parseServer(serverInput);
   if ("error" in server) {
     console.error(server.error);
@@ -199,6 +215,14 @@ async function compareCommand(folder: string, reportDir: string, serverInput: st
     // 윈도우의 Git Bash(mintty)는 Node에 터미널로 보이지 않는다. 문서는 PowerShell 기준이다.
     if (process.env.MSYSTEM !== undefined) console.error("Git Bash 창에서는 붙여 넣기를 받을 수 없어요. PowerShell 창을 열어 같은 명령을 실행해 주세요");
     return 2;
+  }
+  if (upload) {
+    // 몇 시간 훑은 뒤가 아니라 로그인 전에 도구가 덜 깔린 것을 알린다.
+    const problems = await thumbToolProblems();
+    if (problems.length > 0) {
+      for (const problem of problems) console.error(problem);
+      return 1;
+    }
   }
   console.log(`서버: ${KIND_LABEL[server.kind]}  ${server.base}\n`);
 
@@ -260,12 +284,109 @@ async function compareCommand(folder: string, reportDir: string, serverInput: st
     console.log(`\n${summary}\n`);
     console.log("자세한 목록:");
     for (const file of [...files, ...planFiles]) console.log(`  ${file}`);
-    return 0;
+    if (!upload) return 0;
+    return await uploadAfterCompare({ server, prompt, comparison, root: chosen.root, reports: chosen.reports, client: () => client!, setClient: (next) => (client = next) });
   } finally {
     prompt.close();
     // 서버가 받은 값을 한 번이라도 붙여 넣었으면, 오류로 끝나도 알린다.
     process.off("SIGINT", onInterrupt);
     if (loggedIn) console.log(sessionNotice(server));
+  }
+}
+
+/** 시험만 다시 보내기 전 기다림을 줄인다. 실제 실행은 2초, 8초를 기다린다(`src/upload.ts`). */
+const FAST_RETRY_FOR_TESTS = process.env.CHAENPICS_BULK_FAST_RETRY_FOR_TESTS === "1";
+
+/** 지난 진행 줄을 찍은 시각. 너무 자주 찍지 않는다. */
+let lastProgressAt = 0;
+
+function progressLine(p: Progress, startedAt: number): string {
+  const elapsed = (Date.now() - startedAt) / 1000;
+  const percent = p.total === 0 ? 100 : Math.floor((p.done / p.total) * 100);
+  let eta = "";
+  if (p.doneBytes > 0 && p.done < p.total && elapsed > 5) {
+    const seconds = ((p.totalBytes - p.doneBytes) / p.doneBytes) * elapsed;
+    eta = ` · 남은 시간 약 ${seconds >= 3600 ? `${(seconds / 3600).toFixed(1)}시간` : `${Math.max(1, Math.round(seconds / 60))}분`}(지금까지 속도로 어림)`;
+  }
+  return `  진행 ${countLabel(p.done)} / ${countLabel(p.total)}장 (${percent}%) · 올림 ${countLabel(p.uploaded)} · ${sizeLabel(p.doneBytes)} / ${sizeLabel(p.totalBytes)}${eta}`;
+}
+
+type UploadContext = {
+  server: Server;
+  prompt: Prompt;
+  comparison: Comparison;
+  root: string;
+  reports: string;
+  client(): Client;
+  setClient(client: Client): void;
+};
+
+/**
+ * 견준 결과를 보여 준 뒤 확인을 받고 올린다. prod면 "prod"를, 그다음 올릴 장 수를 그대로 쳐야 시작한다(AGENTS.md 0-6).
+ * 끝나면(멈춰도) 파일마다의 결과를 보고서로 남기고 올림 + 건너뜀 + 못 올림이 훑은 항목 수와 맞는지 보인다.
+ */
+async function uploadAfterCompare(ctx: UploadContext): Promise<number> {
+  const { server, prompt, comparison } = ctx;
+  const fresh = comparison.matched.filter((m) => m.verdict === "new");
+  const newFolders = comparison.folders.filter((f) => f.id === null).length;
+  if (fresh.length > 0) {
+    if (!(await confirmUpload(prompt, server, { photos: fresh.length, bytes: comparison.newBytes, newFolders }))) return 1;
+  } else {
+    console.log("새로 올릴 사진이 없어요.");
+  }
+
+  const exif = openExifReader();
+  let thumbs: Thumbnailer | undefined;
+  let stopRequested = false;
+  const onInterrupt = () => {
+    if (stopRequested) {
+      console.error("\n바로 멈췄어요. 보고서는 남기지 못했어요. 같은 명령을 다시 실행하면 서버와 견줘 남은 것만 올려요");
+      process.exit(130);
+    }
+    stopRequested = true;
+    console.error("\n지금 올리는 사진까지 마치고 멈춰요. 바로 멈추려면 Ctrl+C를 한 번 더 눌러 주세요");
+  };
+  process.on("SIGINT", onInterrupt);
+  try {
+    if (fresh.length > 0 && !(await exifReady(exif))) return 1;
+    thumbs = openThumbnailer({ exif });
+    const startedAt = Date.now();
+    if (fresh.length > 0) console.log("\n올리는 중");
+    const run = await runUpload({
+      comparison,
+      client: ctx.client,
+      renew: async () => {
+        const next = await login(server, prompt);
+        if (next !== null) ctx.setClient(next);
+        return next;
+      },
+      thumbs,
+      source: diskSource,
+      readStream,
+      stopRequested: () => stopRequested,
+      ...(FAST_RETRY_FOR_TESTS ? { retryDelayMs: () => 20 } : {}),
+      onProgress: (p) => {
+        if (p.done === p.total || Date.now() - lastProgressAt >= 3_000) {
+          lastProgressAt = Date.now();
+          console.log(progressLine(p, startedAt));
+        }
+      },
+    });
+    const final = account(comparison, run);
+    const summary = finalSummary(final, `서버: ${KIND_LABEL[server.kind]}  ${server.base}`);
+    const at = stamp();
+    const files = await writeReportFiles(hostPath, ctx.root, ctx.reports, [
+      [`올리기-${at}.txt`, `${summary}\n`],
+      [`올리기-파일-${at}.csv`, csv(finalRows(final))],
+    ]);
+    console.log(`\n${summary}\n`);
+    console.log("자세한 목록:");
+    for (const file of files) console.log(`  ${file}`);
+    return final.halt === null && final.retryable === 0 ? 0 : 1;
+  } finally {
+    process.off("SIGINT", onInterrupt);
+    await thumbs?.close();
+    await exif.close();
   }
 }
 
@@ -316,13 +437,13 @@ async function main(args: string[]): Promise<number> {
     return 2;
   }
   if (command === "plan") return plan(folder, reportDir);
-  if (command === "compare") {
+  if (command === "compare" || command === "upload") {
     const server = option(rest, "--server", "");
     if (server === undefined || server === "") {
       console.error(USAGE);
       return 2;
     }
-    return compareCommand(folder, reportDir, server);
+    return compareCommand(folder, reportDir, server, command === "upload");
   }
   if (command === "thumbs-check") {
     const count = Number(option(rest, "--count", String(SAMPLE_COUNT)));

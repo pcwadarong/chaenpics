@@ -128,7 +128,7 @@ describe("compare 명령", () => {
 
     const written = await allFiles(base);
     const reportFiles = [...written.keys()].filter((file) => file.startsWith(reports)).map((file) => path.basename(file));
-    expect(reportFiles.map((name) => name.replace(/\d{8}-\d{6}/, "*")).sort()).toEqual(
+    expect(reportFiles.map((name) => name.replace(/\d{8}-\d{6}-\d{3}/, "*")).sort()).toEqual(
       ["견주기-*.txt", "견주기-파일-*.csv", "견주기-폴더-*.csv", "요약-*.txt", "파일-*.csv"].sort(),
     );
     for (const canary of CANARIES) {
@@ -190,7 +190,7 @@ describe("compare 명령", () => {
       const run = await runBulk(["compare", root, "--server", `${server.url}/api`, "--report-dir", reports], `${RENEWED}\n`, { LOCALAPPDATA: base });
       expect(run.code).toBe(1);
       expect(run.stderr).toContain("GET /photos, 500 internal");
-      expect((await readdir(reports)).map((name) => name.replace(/\d{8}-\d{6}/, "*")).sort()).toEqual(["요약-*.txt", "파일-*.csv"]);
+      expect((await readdir(reports)).map((name) => name.replace(/\d{8}-\d{6}-\d{3}/, "*")).sort()).toEqual(["요약-*.txt", "파일-*.csv"]);
       expect(run.stdout).toContain("SESSION_SECRET을 바꿔요");
       expect(run.stdout).not.toContain("아직 아무것도 올리지 않았어요");
     } finally {
