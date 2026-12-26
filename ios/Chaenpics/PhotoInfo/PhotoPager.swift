@@ -6,15 +6,23 @@ struct PhotoPager: View {
     @Binding var photoId: Photo.ID
     let thumbnails: LargeThumbnails
     let liveVideos: LiveVideos
-    /// 사진 전체를 보여줄지. 아니면 자리를 가득 채우고 넘치는 부분을 자른다.
-    let showsWholePhoto: Bool
+    /// 0이면 사진 전체를 보여주고, 1이면 자리를 가득 채우고 넘치는 부분을 자른다. 그 사이는 크기를 이어서 바꾼다.
+    let fill: CGFloat
     let photo: (Photo.ID) -> Photo?
     /// 장의 묶음에서 휴지통 밖에 있는 사진. RAW가 있으면 칸처럼 RAW 표시를 단다.
     var bundle: (Photo.ID) -> [Photo] = { _ in [] }
-    let toggleSize: () -> Void
+    /// 사진을 한 번 눌렀을 때 할 일과 VoiceOver에 알릴 말. 할 일이 없으면 nil이다.
+    var tap: (action: () -> Void, hint: String)?
+    /// 위아래로 끄는 손가락. 라이브 포토를 길게 누르는 중에는 시작하지 않는다.
+    var verticalDrag: (changed: (CGFloat) -> Void, ended: (CGFloat) -> Void) = (changed: { _ in }, ended: { _ in })
 
     var body: some View {
-        Pager(ids: photoIds, selection: $photoId) { id in
+        Pager(
+            ids: photoIds, selection: $photoId,
+            verticalDrag: .init(
+                canBegin: { !liveVideos.ignoresTap(on: photoId) }, changed: verticalDrag.changed, ended: verticalDrag.ended
+            )
+        ) { id in
             page(id)
                 // 옆 장은 화면 밖에 있다. VoiceOver에서는 아래의 조절 동작으로 넘긴다.
                 .accessibilityHidden(id != photoId)
@@ -54,19 +62,17 @@ struct PhotoPager: View {
             .background(Theme.Colors.line)
         case .loaded(let image):
             Button {
-                // 길게 눌러 재생한 손을 떼도 버튼이 눌린다. 그 누름은 크게 보기를 바꾸지 않는다.
-                if !liveVideos.ignoresTap(on: id) { toggleSize() }
+                // 길게 눌러 재생한 손을 떼도 버튼이 눌린다. 그 누름은 정보를 닫지 않는다.
+                if !liveVideos.ignoresTap(on: id) { tap?.action() }
             } label: {
                 Color.clear
                     .overlay {
-                        Image(uiImage: image)
-                            .resizable()
-                            .aspectRatio(contentMode: showsWholePhoto ? .fit : .fill)
+                        FittedImage(image: image, fill: fill)
                             .allowsHitTesting(false)
                     }
                     .overlay {
                         if liveVideos.isPlaying(id), case .loaded(let url) = liveVideos.video {
-                            LiveVideoPlayer(url: url, fills: !showsWholePhoto) { liveVideos.finished(id) }
+                            LiveVideoPlayer(url: url, fills: fill >= 0.5) { liveVideos.finished(id) }
                         }
                     }
                     .clipped()
@@ -80,7 +86,7 @@ struct PhotoPager: View {
             }
             .modifier(LivePhotoHold(photo: photo(id), videos: liveVideos))
             .accessibilityLabel(spokenLabel(of: id))
-            .accessibilityHint(showsWholePhoto ? "두 번 탭하면 정보가 보여요" : "두 번 탭하면 크게 보여요")
+            .accessibilityHint(tap?.hint ?? "")
             .modifier(pageTurning(id))
         }
     }
@@ -115,7 +121,30 @@ struct PhotoPager: View {
     }
 }
 
-/// 라이브 포토를 길게 누르는 동안 짧은 영상을 재생한다. 짧게 누르면 원래대로 크게 보기를 바꾼다.
+/// 사진을 자리에 맞춘다. `fill`이 0이면 전체가 보이고 1이면 자리를 채운다. 그 사이는 배율을 이어서 바꿔,
+/// 정보를 끌어 올리는 동안 사진이 한 번에 튀지 않고 손가락을 따라 커지고 잘린다.
+private struct FittedImage: View {
+    let image: UIImage
+    let fill: CGFloat
+
+    var body: some View {
+        GeometryReader { proxy in
+            let frame = proxy.size
+            let size = image.size
+            if size.width > 0, size.height > 0 {
+                let fit = min(frame.width / size.width, frame.height / size.height)
+                let cover = max(frame.width / size.width, frame.height / size.height)
+                let scale = fit + (cover - fit) * min(max(fill, 0), 1)
+                Image(uiImage: image)
+                    .resizable()
+                    .frame(width: size.width * scale, height: size.height * scale)
+                    .position(x: frame.width / 2, y: frame.height / 2)
+            }
+        }
+    }
+}
+
+/// 라이브 포토를 길게 누르는 동안 짧은 영상을 재생한다. 짧게 누르면 원래대로 사진을 누른 것이다.
 /// 따로 제스처를 붙이지 않고 버튼이 눌린 상태를 본다. 제스처를 더하면 좌우로 넘길 때 버튼이 취소되지 않고 눌린다.
 private struct LivePhotoHold: ViewModifier {
     let photo: Photo?

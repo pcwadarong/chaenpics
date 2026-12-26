@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// 사진 한 장을 크게 보고 정보를 읽는다. 들어온 화면에 보이던 순서대로 좌우로 넘긴다.
+/// 사진 앱처럼 들어오면 사진만 보이고, 위로 쓸거나 막대의 i를 누르면 사진이 위로 작아지며 정보가 올라온다(소유자 결정, 2026-12-26).
 struct PhotoScreen: View {
     /// 들어온 순간의 목록. 날짜나 즐겨찾기를 바꿔도 보던 사진의 앞뒤가 바뀌지 않게 그대로 둔다.
     let photoIds: [Photo.ID]
@@ -11,13 +12,17 @@ struct PhotoScreen: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.exportPhotos) private var exportPhotos
-    /// 크게 볼 때 사진이 비켜야 하는 탭 막대 높이.
-    @Environment(\.tabBarHeight) private var tabBarHeight
+    /// 이 화면이 떠 있는 동안 탭 막대를 숨기게 알린다.
+    @Environment(\.photoScreenPresence) private var photoScreenPresence
+    @State private var presenceId = UUID()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var photoId: Photo.ID
+    @State private var panel: InfoPanel
+    /// 정보를 맨 위에서 더 끌어 내린 거리. 손을 뗄 때 충분히 내렸으면 정보를 닫는다.
+    @State private var infoPull: CGFloat = 0
     @State private var loader: Loader<PhotoLibrary>
     @State private var thumbnails: LargeThumbnails
     @State private var liveVideos: LiveVideos
-    @State private var showsWholePhoto = false
     @State private var datedPhoto: Photo?
     @State private var datedRoll: DatedRoll?
     @State private var undoneChange: DateChange?
@@ -41,15 +46,22 @@ struct PhotoScreen: View {
         var id: Photo.ID { photo.id }
     }
 
-    /// 시안의 사진 높이 210pt에서 상태 막대 47pt를 뺀 높이.
+    /// 정보가 열렸을 때의 사진 높이. 시안의 사진 높이 210pt에서 상태 막대 47pt를 뺀 높이다.
     private static let photoHeight: CGFloat = 210 - 47
+    /// 정보를 맨 위에서 이만큼 더 끌어 내렸다 놓으면 닫는다.
+    private static let closingPull: CGFloat = 60
 
-    init(photoId: Photo.ID, photoIds: [Photo.ID], origin: String, repository: any PhotoRepository, editor: PhotoEditor) {
+    /// `showsInfo`면 정보가 열린 채로 시작한다. 메모 모아보기처럼 정보를 보러 들어오는 길에서 쓴다.
+    init(
+        photoId: Photo.ID, photoIds: [Photo.ID], origin: String, repository: any PhotoRepository, editor: PhotoEditor,
+        showsInfo: Bool = false
+    ) {
         self.photoIds = photoIds
         self.origin = origin
         self.repository = repository
         self.editor = editor
         _photoId = State(initialValue: photoId)
+        _panel = State(initialValue: InfoPanel(isOpen: showsInfo))
         _loader = State(initialValue: PhotoLibrary.loader(repository: repository, editor: editor))
         _thumbnails = State(initialValue: LargeThumbnails(repository: repository))
         _liveVideos = State(initialValue: LiveVideos(repository: repository))
@@ -79,6 +91,12 @@ struct PhotoScreen: View {
     var body: some View {
         GeometryReader { geometry in
             let statusBar = geometry.safeAreaInsets.top
+            // 아래 막대는 안전 영역에 들어 있어, 사진만 볼 때도 사진이 아래 막대 위에서 끝난다.
+            let wholeHeight = geometry.size.height + statusBar
+            let openHeight = Self.photoHeight + statusBar
+            let progress = panel.progress
+            // 끝을 넘겨 끌 때도 사진이 사진만인 자리보다 커지거나 열린 자리보다 작아지지 않게 둔다.
+            let photoHeight = wholeHeight - (wholeHeight - openHeight) * min(max(progress, 0), 1)
 
             VStack(spacing: 0) {
                 PhotoPager(
@@ -86,66 +104,28 @@ struct PhotoScreen: View {
                     photoId: $photoId,
                     thumbnails: thumbnails,
                     liveVideos: liveVideos,
-                    showsWholePhoto: showsWholePhoto,
+                    fill: progress,
                     photo: { loader.value?.info(of: $0)?.photo },
                     bundle: { loader.value?.bundleMembers(of: $0) ?? [] },
-                    toggleSize: { withAnimation(.easeOut(duration: 0.2)) { showsWholePhoto.toggle() } }
+                    // 사진 앱처럼 정보가 열렸을 때 사진을 누르면 닫힌다. 사진만 볼 때 누르는 일은 아직 없다.
+                    tap: panel.isOpen ? (action: { move { $0.close() } }, hint: "두 번 탭하면 정보를 닫아요") : nil,
+                    verticalDrag: (
+                        changed: { panel.drag(lift: $0, over: wholeHeight - openHeight) },
+                        ended: { velocity in move { $0.endDrag(velocity: velocity) } }
+                    )
                 )
                 .overlay(alignment: .bottom) {
-                    // 크게 볼 때는 사진이 탭 막대 바로 위까지 차서 경계선 없이 흐린 탭 막대로 이어진다.
-                    if !showsWholePhoto { Theme.Colors.rule.frame(height: Theme.Shape.outline) }
+                    // 사진만 볼 때는 사진이 아래 막대 바로 위까지 차서 경계선 없이 이어진다.
+                    if panel.showsInfo { Theme.Colors.rule.frame(height: Theme.Shape.outline) }
                 }
-                // 탭 막대는 화면 위에 얹혀 안전 영역에 들지 않는다. 크게 볼 때 그 높이만큼 비켜야
-                // "사진 다시 불러오기"와 오른쪽 아래 배지가 탭 막대에 깔리지 않는다.
-                .frame(height: showsWholePhoto ? geometry.size.height + statusBar - tabBarHeight : Self.photoHeight + statusBar)
-                if !showsWholePhoto {
-                    ScrollView {
-                        LoadableContent(loader: loader, failureMessage: "사진 정보를 불러오지 못했어요") { library in
-                            let photoId = shownId
-                            if members.count > 1 { memberPicker }
-                            if let stack = library.stack(of: similarPhotoId) { similarRow(stack.group, count: stack.count) }
-                            if let info = bundleInfo(library, shown: photoId) {
-                                PhotoInfoView(
-                                    info: info,
-                                    dateChange: editor.lastDateChange(of: photoId),
-                                    changeDate: { datedPhoto = info.photo },
-                                    changeRollDate: { datedRoll = DatedRoll(photo: info.photo, roll: $0) },
-                                    undoDateChange: { undoneChange = $0 },
-                                    changeTags: { taggedPhoto = info.photo },
-                                    editMemo: {
-                                        editedMemo = AttachmentTarget(owner: .photo(attachmentOwnerId), item: $0, items: info.memos)
-                                    },
-                                    editLink: {
-                                        editedLink = AttachmentTarget(owner: .photo(attachmentOwnerId), item: $0, items: info.links)
-                                    },
-                                    removedMemo: editor.lastRemoved(.memo, of: .photo(attachmentOwnerId)),
-                                    removedLink: editor.lastRemoved(.link, of: .photo(attachmentOwnerId)),
-                                    undoRemoval: { removed in Task { await editor.undo(removed) } },
-                                    turnLiveVideo: { isOn in
-                                        // 여러 장 끄기는 아직 없다. 보고 있는 한 장만 보내고, 되돌리기는 탭 아래 알림이 맡는다.
-                                        let target = BatchTarget(action: .liveVideo(isOn), photos: [info.photo])
-                                        liveVideoForm = BatchForm(target: target, editor: editor)
-                                    },
-                                    placeSuggestions: library.placeSuggestions(for: photoId),
-                                    borrowPlace: {
-                                        // 묶음은 날짜처럼 함께 바꾼다. 한쪽만 위치가 생기면 지도에서 갈라진다.
-                                        let places = library.placeSuggestions(for: photoId)
-                                        guard !places.isEmpty else { return }
-                                        borrowedPlace = PlaceBorrowTarget(photos: bundle(of: info.photo), places: places)
-                                    }
-                                )
-                            } else {
-                                MessageText("사진을 찾을 수 없어요")
-                                    .padding(.top, 16)
-                            }
-                        }
-                    }
-                    .accessibilityIdentifier("사진 정보")
-                    // 다른 사진의 정보는 맨 위부터 보여준다. 묶음에서 JPEG와 RAW를 바꿔도 같다.
-                    .id(shownId)
-                }
+                .frame(height: photoHeight)
+                if panel.showsInfo { info }
             }
             .ignoresSafeArea(edges: .top)
+            // 사진 앱처럼 이 화면에서는 탭 막대를 숨기고 아래 막대를 쓴다. 되돌리기 알림은 아래 막대 위에 뜨게 그 높이를 알린다.
+            .onAppear { photoScreenPresence(presenceId, geometry.safeAreaInsets.bottom) }
+            .onChange(of: geometry.safeAreaInsets.bottom) { photoScreenPresence(presenceId, geometry.safeAreaInsets.bottom) }
+            .onDisappear { photoScreenPresence(presenceId, nil) }
         }
         .background(Theme.Colors.paper)
         // 사진이 막대 뒤까지 차고, 버튼만 사진 위에 뜬다. 제목은 보이지 않게 두고 다음 화면의 뒤로 버튼과 길게 눌러 고르는 목록에만 쓴다.
@@ -156,7 +136,8 @@ struct PhotoScreen: View {
             ToolbarItem(placement: .principal) { Text(verbatim: "").accessibilityHidden(true) }
             controls
         }
-        // 사진을 크게 보면 정보가 사라지고, 넘기면 새로 만들어진다. 그래도 읽기와 별은 이어져야 해서 화면에 단다.
+        .toolbar(.visible, for: .bottomBar)
+        // 정보는 닫히면 사라지고, 넘기면 새로 만들어진다. 그래도 읽기와 별은 이어져야 해서 화면에 단다.
         .loads(loader)
         .sheet(item: $datedPhoto) { photo in
             // 묶음은 한 장처럼 다뤄 날짜를 함께 바꾼다. 한쪽만 바뀌면 그리드에서 두 칸으로 갈라진다.
@@ -223,6 +204,59 @@ struct PhotoScreen: View {
     }
 
     private func reload() { Task { await loader.load() } }
+
+    /// 정보를 열고 닫는다. 움직임 줄이기를 켰으면 미끄러지지 않고 바로 바뀐다.
+    private func move(_ change: (inout InfoPanel) -> Void) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0)) { change(&panel) }
+    }
+
+    private var info: some View {
+        ScrollView {
+            LoadableContent(loader: loader, failureMessage: "사진 정보를 불러오지 못했어요") { library in
+                let photoId = shownId
+                if members.count > 1 { memberPicker }
+                if let stack = library.stack(of: similarPhotoId) { similarRow(stack.group, count: stack.count) }
+                if let info = bundleInfo(library, shown: photoId) {
+                    PhotoInfoView(
+                        info: info,
+                        dateChange: editor.lastDateChange(of: photoId),
+                        changeDate: { datedPhoto = info.photo },
+                        changeRollDate: { datedRoll = DatedRoll(photo: info.photo, roll: $0) },
+                        undoDateChange: { undoneChange = $0 },
+                        changeTags: { taggedPhoto = info.photo },
+                        editMemo: {
+                            editedMemo = AttachmentTarget(owner: .photo(attachmentOwnerId), item: $0, items: info.memos)
+                        },
+                        editLink: {
+                            editedLink = AttachmentTarget(owner: .photo(attachmentOwnerId), item: $0, items: info.links)
+                        },
+                        removedMemo: editor.lastRemoved(.memo, of: .photo(attachmentOwnerId)),
+                        removedLink: editor.lastRemoved(.link, of: .photo(attachmentOwnerId)),
+                        undoRemoval: { removed in Task { await editor.undo(removed) } },
+                        turnLiveVideo: { isOn in
+                            // 여러 장 끄기는 아직 없다. 보고 있는 한 장만 보내고, 되돌리기는 탭 아래 알림이 맡는다.
+                            let target = BatchTarget(action: .liveVideo(isOn), photos: [info.photo])
+                            liveVideoForm = BatchForm(target: target, editor: editor)
+                        },
+                        placeSuggestions: library.placeSuggestions(for: photoId),
+                        borrowPlace: {
+                            // 묶음은 날짜처럼 함께 바꾼다. 한쪽만 위치가 생기면 지도에서 갈라진다.
+                            let places = library.placeSuggestions(for: photoId)
+                            guard !places.isEmpty else { return }
+                            borrowedPlace = PlaceBorrowTarget(photos: bundle(of: info.photo), places: places)
+                        }
+                    )
+                } else {
+                    MessageText("사진을 찾을 수 없어요")
+                        .padding(.top, 16)
+                }
+            }
+        }
+        .accessibilityIdentifier("사진 정보")
+        .modifier(PullToClose(pull: $infoPull, threshold: Self.closingPull) { move { $0.close() } })
+        // 다른 사진의 정보는 맨 위부터 보여준다. 묶음에서 JPEG와 RAW를 바꿔도 같다.
+        .id(shownId)
+    }
 
     /// 장의 id가 묶음의 표지로 바뀌면 보던 자리를 그리로 옮긴다. 들어올 때 누른 사진이 RAW였거나(RAW만 보이는 그리드),
     /// 보던 표지를 휴지통에 보내 남은 사진이 장을 이을 때다. 누른 사진은 그대로 보여 준다.
@@ -298,40 +332,69 @@ struct PhotoScreen: View {
         try await editor.shiftTime(of: confirmed, byMinutes: minutes)
     }
 
-    /// 내보내기, 삭제, 즐겨찾기는 내비게이션 막대 오른쪽 아이콘으로 둔다. 뒤로는 시스템 버튼이다.
+    /// 사진 앱처럼 내보내기, 즐겨찾기, 정보, 삭제를 아래 막대에 고르게 둔다. 위 막대에는 시스템 뒤로 버튼만 남는다.
     @ToolbarContentBuilder
     private var controls: some ToolbarContent {
-        if let photo = loader.value?.info(of: shownId)?.photo {
-            // 내보내기와 즐겨찾기는 그리드처럼 묶음 전체에 한다. 묶음 전체가 한 칸이라 표지의 별이 묶음의 별이다.
-            let members = members.isEmpty ? [photo] : members
-            let cover = members[0]
-            let isFavorite = editor.unsavedFavorites[cover.id] ?? cover.favorite
-
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Group {
-                    Button { exportPhotos(members) } label: {
-                        HeaderIcon(members.count > 1 ? "이 묶음 내보내기" : "이 사진 내보내기", systemImage: "square.and.arrow.up")
-                    }
-                    Button {
-                        if members.count > 1 {
-                            for member in members { trashedBundles[member.id] = members.map(\.id) }
-                            trashChoice = BundleTrashChoice(members: members, shown: photo)
-                        } else {
-                            trashForm = BatchForm(target: BatchTarget(action: .trash, photos: [photo]), editor: editor)
-                        }
-                    } label: {
-                        HeaderIcon(members.count > 1 ? "이 묶음 삭제" : "이 사진 삭제", systemImage: "trash")
-                    }
-                    Button {
-                        for member in members { editor.setFavorite(!isFavorite, for: member.id) }
-                    } label: {
-                        // 막대의 버튼은 VoiceOver에 선택 상태를 넘기지 않아, 사진 앱처럼 이름으로 지금 상태를 알린다.
-                        HeaderIcon(isFavorite ? "즐겨찾기 해제" : "즐겨찾기", systemImage: isFavorite ? "star.fill" : "star")
-                    }
+        ToolbarItemGroup(placement: .bottomBar) {
+            Group {
+                let photo = loader.value?.info(of: shownId)?.photo
+                exportButton(photo)
+                Spacer()
+                favoriteButton(photo)
+                Spacer()
+                // 정보를 읽지 못했을 때도 열어서 다시 시도할 수 있어야 해서, 읽기와 상관없이 누를 수 있다.
+                Button { move { $0.toggle() } } label: {
+                    // 막대의 버튼은 VoiceOver에 선택 상태를 넘기지 않아, 즐겨찾기처럼 이름으로 지금 상태를 알린다.
+                    HeaderIcon(panel.isOpen ? "정보 닫기" : "정보 보기", systemImage: panel.isOpen ? "info.circle.fill" : "info.circle")
                 }
-                .barTint()
+                Spacer()
+                trashButton(photo)
             }
+            .barTint()
         }
+    }
+
+    /// 내보내기와 즐겨찾기, 삭제는 그리드처럼 묶음 전체에 한다. 묶음 전체가 한 칸이라 표지의 별이 묶음의 별이다.
+    /// 읽기 전에는 무엇을 다룰지 몰라 자리만 두고 누를 수 없다. 자리가 비면 i가 옆으로 밀린다.
+    private func controlMembers(_ photo: Photo?) -> [Photo] {
+        guard let photo else { return [] }
+        return members.isEmpty ? [photo] : members
+    }
+
+    private func exportButton(_ photo: Photo?) -> some View {
+        let members = controlMembers(photo)
+        return Button { exportPhotos(members) } label: {
+            HeaderIcon(members.count > 1 ? "이 묶음 내보내기" : "이 사진 내보내기", systemImage: "square.and.arrow.up")
+        }
+        .disabled(members.isEmpty)
+    }
+
+    private func favoriteButton(_ photo: Photo?) -> some View {
+        let members = controlMembers(photo)
+        let isFavorite = members.first.map { editor.unsavedFavorites[$0.id] ?? $0.favorite } ?? false
+        return Button {
+            for member in members { editor.setFavorite(!isFavorite, for: member.id) }
+        } label: {
+            // 막대의 버튼은 VoiceOver에 선택 상태를 넘기지 않아, 사진 앱처럼 이름으로 지금 상태를 알린다.
+            HeaderIcon(isFavorite ? "즐겨찾기 해제" : "즐겨찾기", systemImage: isFavorite ? "star.fill" : "star")
+        }
+        .disabled(members.isEmpty)
+    }
+
+    private func trashButton(_ photo: Photo?) -> some View {
+        let members = controlMembers(photo)
+        return Button {
+            guard let photo else { return }
+            if members.count > 1 {
+                for member in members { trashedBundles[member.id] = members.map(\.id) }
+                trashChoice = BundleTrashChoice(members: members, shown: photo)
+            } else {
+                trashForm = BatchForm(target: BatchTarget(action: .trash, photos: [photo]), editor: editor)
+            }
+        } label: {
+            HeaderIcon(members.count > 1 ? "이 묶음 삭제" : "이 사진 삭제", systemImage: "trash")
+        }
+        .disabled(members.isEmpty)
     }
 }
 
@@ -343,6 +406,29 @@ private struct PhotoBarBackground: ViewModifier {
             content.toolbarBackground(.hidden, for: .navigationBar)
         } else {
             content.toolbarBackground(.visible, for: .navigationBar)
+        }
+    }
+}
+
+/// 정보를 맨 위에서 더 끌어 내렸다 놓으면 닫는다. 스크롤 위치를 읽는 방법이 iOS 18부터 있어, 그 아래는 사진을 쓸어 내리거나 i로 닫는다.
+private struct PullToClose: ViewModifier {
+    @Binding var pull: CGFloat
+    let threshold: CGFloat
+    let close: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    -(geometry.contentOffset.y + geometry.contentInsets.top)
+                } action: { _, pulled in
+                    pull = pulled
+                }
+                .onScrollPhaseChange { old, new in
+                    if old == .interacting, new != .interacting, pull >= threshold { close() }
+                }
+        } else {
+            content
         }
     }
 }

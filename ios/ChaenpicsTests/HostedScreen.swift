@@ -93,10 +93,10 @@ final class HostedScreen {
         return presented(from: next)
     }
 
-    /// 보이는 내비게이션 막대 안의 요소. 뒤로 버튼의 이름은 앞 화면 제목이라 탭 막대의 "정리" 같은 같은 이름과 섞이지 않게 막대 안에서만 찾는다.
+    /// 보이는 내비게이션 막대와 아래 막대 안의 요소. 뒤로 버튼의 이름은 앞 화면 제목이라 탭 막대의 "정리" 같은 같은 이름과 섞이지 않게 막대 안에서만 찾는다.
     func barElement(_ label: String) -> NSObject? {
-        window.descendants(UINavigationBar.self)
-            .flatMap(\.accessibilityLeaves)
+        (window.descendants(UINavigationBar.self).flatMap(\.accessibilityLeaves)
+            + window.descendants(where: \.isBottomBar).flatMap(\.accessibilityLeaves))
             .first { $0.accessibilityLabel == label }
     }
 
@@ -128,11 +128,11 @@ extension NSObject {
     var isEnabled: Bool { !accessibilityTraits.contains(.notEnabled) }
     var isSelected: Bool { accessibilityTraits.contains(.selected) }
 
-    /// VoiceOver처럼 누른다. 내비게이션 막대의 버튼은 접근성 동작을 받지 않아 버튼 동작을 직접 보낸다.
+    /// VoiceOver처럼 누른다. 내비게이션 막대와 아래 막대의 버튼은 접근성 동작을 받지 않아 버튼 동작을 직접 보낸다.
     @MainActor func activate() -> Bool {
         if accessibilityActivate() { return true }
         guard let control = self as? UIControl,
-              sequence(first: control as UIView, next: \.superview).contains(where: { $0 is UINavigationBar })
+              sequence(first: control as UIView, next: \.superview).contains(where: { $0 is UINavigationBar || $0.isBottomBar })
         else { return false }
         control.sendActions(for: control.allControlEvents.contains(.primaryActionTriggered) ? .primaryActionTriggered : .touchUpInside)
         return true
@@ -150,6 +150,14 @@ extension NSObject {
 extension UIView {
     func descendant<Target: UIView>(_ type: Target.Type) -> Target? {
         self as? Target ?? subviews.lazy.compactMap { $0.descendant(type) }.first
+    }
+
+    /// 아래 막대(`.bottomBar`). iOS 26은 `UIToolbar` 대신 떠 있는 막대(`FloatingBarContainerView`)에 버튼을 놓는다.
+    var isBottomBar: Bool { self is UIToolbar || String(describing: type(of: self)).hasPrefix("FloatingBarContainer") }
+
+    func descendants(where matches: (UIView) -> Bool) -> [UIView] {
+        if isHidden { return [] }
+        return matches(self) ? [self] : subviews.flatMap { $0.descendants(where: matches) }
     }
 
     /// 보이는 것만. 숨긴 막대 안의 버튼은 누를 수 없다.

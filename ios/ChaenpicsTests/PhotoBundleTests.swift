@@ -87,7 +87,7 @@ struct PhotoBundleTests {
         let repository = MockPhotoRepository(library: library)
         let inbox = library.photos.filter { $0.folderId == "folder-inbox" }.map(\.id)
         let screen = try HostedScreen(PhotoScreen(
-            photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
+            photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
         ), pushed: true)
 
         try await screen.find("IMG_4042.HEIC · \(library.photos.first { $0.id == "photo-06" }!.bytes.byteText)")
@@ -132,7 +132,7 @@ struct PhotoBundleTests {
         let repository = MockPhotoRepository(library: library)
         let inbox = library.photos.filter { $0.folderId == "folder-inbox" }.map(\.id)
         let screen = try HostedScreen(PhotoScreen(
-            photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
+            photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
         ), pushed: true)
 
         try await screen.tap("이 묶음 삭제")
@@ -147,7 +147,7 @@ struct PhotoBundleTests {
         let repository = MockPhotoRepository(library: library)
         let inbox = library.photos.filter { $0.folderId == "folder-inbox" }.map(\.id)
         let screen = try HostedScreen(PhotoScreen(
-            photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
+            photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
         ), pushed: true)
 
         try await screen.tap("이 묶음 삭제")
@@ -169,7 +169,7 @@ struct PhotoBundleTests {
         let repository = MockPhotoRepository(library: library)
         let editor = PhotoEditor(repository: repository)
         let screen = try HostedScreen(PhotoScreen(
-            photoId: "photo-06-raw", photoIds: ["photo-06-raw"], origin: "인물", repository: repository, editor: editor
+            photoId: "photo-06-raw", photoIds: ["photo-06-raw"], origin: "인물", repository: repository, editor: editor, showsInfo: true
         ), pushed: true)
 
         try await screen.find("IMG_4042.DNG · \(25_000_000.byteText)")
@@ -195,7 +195,7 @@ struct PhotoBundleTests {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .fail : .normal })
         let editor = PhotoEditor(repository: repository)
         let screen = try HostedScreen(VStack(spacing: 0) {
-            PhotoScreen(photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: editor)
+            PhotoScreen(photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: editor, showsInfo: true)
             SaveNotices(editor: editor)
         }, pushed: true)
 
@@ -236,7 +236,7 @@ struct PhotoBundleTests {
     func changesBundleDateOnScreen() async throws {
         let repository = MockPhotoRepository(library: try Self.bundledLibrary())
         let screen = try HostedScreen(PhotoScreen(
-            photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
+            photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
         ), pushed: true)
 
         try await screen.tap("날짜 바꾸기")
@@ -263,7 +263,7 @@ struct PhotoBundleTests {
         let base = MockPhotoRepository(library: try Self.bundledLibrary())
         let repository = ScriptedRepository(base: base, editStep: { _ in .succeedThenFail })
         let screen = try HostedScreen(PhotoScreen(
-            photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository)
+            photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
         ), pushed: true)
 
         try await screen.tap("이 묶음 삭제")

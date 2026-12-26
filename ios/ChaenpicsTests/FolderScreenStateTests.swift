@@ -31,6 +31,19 @@ struct FolderScreenStateTests {
         ], in: screen)
     }
 
+    @Test("사진을 열었을 때, 사진 앱처럼 탭 막대가 숨고 아래 막대에 사진의 버튼이 있으며 돌아가면 탭 막대가 다시 보여야 한다", .timeLimit(.minutes(1)))
+    func photoHidesTabBar() async throws {
+        let screen = try HostedScreen(RootView(repository: MockPhotoRepository(library: library)))
+        try await screen.tap(Self.inbox)
+        try await screen.tap("사진, 2026.12.18 · 서울")
+        try await waitUntil { !screen.exists("인물") }
+        for label in ["이 사진 내보내기", "즐겨찾기", "정보 보기", "이 사진 삭제"] {
+            try await waitUntil { screen.barElement(label) != nil }
+        }
+        try await screen.back(to: "받은 편지함")
+        try await screen.find("인물")
+    }
+
     @Test("폴더에 들어갔을 때, 누르는 요소는 44pt 이상이고 받은 편지함에서만 하위 폴더를 만들 수 없어야 한다", .timeLimit(.minutes(1)))
     func folderControls() async throws {
         let repository = MockPhotoRepository(library: library)
@@ -94,6 +107,7 @@ struct FolderScreenStateTests {
         let screen = try HostedScreen(FolderHomeScreen(repository: repository, editor: PhotoEditor(repository: repository)))
         try await screen.tap(Self.inbox)
         try await screen.tap("사진, 2026.12.18 · 서울")
+        try await screen.tap("정보 보기")
         try await screen.find("정보")
         // 넘어가는 동안에는 폴더 안의 즐겨찾기 칩도 남아 있다.
         try await waitUntil { !screen.exists("10장 · 1.3GB") }
@@ -118,6 +132,7 @@ struct FolderScreenStateTests {
         let screen = try HostedScreen(FolderHomeScreen(repository: repository, editor: PhotoEditor(repository: repository)))
         try await screen.tap(Self.inbox)
         try await screen.tap("사진, 2026.12.18 · 서울")
+        try await screen.tap("정보 보기")
         try await screen.find("정보")
         // 넘어가는 동안에는 폴더 안의 즐겨찾기 칩도 남아 있다.
         try await waitUntil { !screen.exists("10장 · 1.3GB") }

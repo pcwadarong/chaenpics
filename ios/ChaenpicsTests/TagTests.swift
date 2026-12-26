@@ -281,7 +281,7 @@ struct TagSheetTests {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 2 ? .fail : .normal })
         let editor = PhotoEditor(repository: repository)
         let screen = try HostedScreen(PhotoScreen(
-            photoId: "photo-03", photoIds: ["photo-03"], origin: "받은 편지함", repository: repository, editor: editor
+            photoId: "photo-03", photoIds: ["photo-03"], origin: "받은 편지함", repository: repository, editor: editor, showsInfo: true
         ))
         try await screen.tap("태그 추가")
         try await screen.find("새 태그")

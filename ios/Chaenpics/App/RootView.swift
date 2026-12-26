@@ -38,6 +38,9 @@ struct RootView: View {
     @State private var homeIndicator: CGFloat = 0
     /// 맨 아래 알림이 떠 있는 탭.
     @State private var tabsWithNotice: Set<AppTab> = []
+    /// 떠 있는 사진 화면마다 아래 막대까지의 안전 영역 아래 여백. 비어 있지 않으면 사진 앱처럼 탭 막대를 숨긴다.
+    /// 화면이 나타나고 사라지는 순서가 엇갈려도 맞게 화면마다 따로 센다.
+    @State private var photoScreens: [UUID: CGFloat] = [:]
 
     init(repository: any PhotoRepository) {
         self.repository = repository
@@ -73,10 +76,12 @@ struct RootView: View {
                     if !isSelectingPhotos {
                         photoLinkNotice
                         if let server { ServerNotices(model: server) }
-                        AppTabBar(selection: $selection, homeIndicator: homeIndicator)
+                        if photoScreens.isEmpty { AppTabBar(selection: $selection, homeIndicator: homeIndicator) }
                     }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 }
+                // 사진 화면의 아래 막대를 가리지 않게 그 위에 띄운다. 잰 높이에는 넣지 않아 화면의 끝 여백이 두 번 생기지 않는다.
+                .padding(.bottom, max((photoScreens.values.max() ?? 0) - homeIndicator, 0))
             }
             // 위젯으로 연 사진의 알림은 고르는 중에도 보인다. 탭 막대 자리에 얹으면 화면의 선택 바를 가려 아래에 쌓는다.
             if isSelectingPhotos { photoLinkNotice }
@@ -102,6 +107,7 @@ struct RootView: View {
         }
         .environment(\.serverReloads, server?.reloads ?? 0)
         .environment(\.isSelectingPhotos, $isSelectingPhotos)
+        .environment(\.photoScreenPresence) { id, bottomInset in photoScreens[id] = bottomInset }
         .exportsPhotos(from: repository)
         .background(Theme.Colors.paper)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { homeIndicator = $0 }
@@ -130,4 +136,6 @@ struct RootView: View {
 extension EnvironmentValues {
     /// 사진을 고르는 화면이 바꾼다. 하단 탭과 되돌리기 알림이 고르는 동안 자리를 비킨다.
     @Entry var isSelectingPhotos: Binding<Bool> = .constant(false)
+    /// 사진 화면이 나타나면 아래 막대까지의 안전 영역 아래 여백을, 사라지면 nil을 알린다. 그동안 탭 막대를 숨긴다.
+    @Entry var photoScreenPresence: (UUID, CGFloat?) -> Void = { _, _ in }
 }

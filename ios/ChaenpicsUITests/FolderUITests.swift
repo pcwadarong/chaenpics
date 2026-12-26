@@ -41,6 +41,7 @@ final class FolderUITests: AppUITestCase {
         photoButtons.firstMatch.tap()
         page("2장 중 1번째").swipeLeft()
         page("2장 중 2번째")
+        open("정보 보기")
         open("모임")
         XCTAssertTrue(app.buttons["지민, 함께 1장"].appears(within: 5))
         back(to: "사진")
@@ -83,6 +84,7 @@ final class FolderUITests: AppUITestCase {
         // 홈에서 한 번 더 쓸어도 화면이 멈추지 않아야 한다.
         swipeFromLeftEdge()
         open("메모, 3장 · 하루 1개")
+        // 메모를 읽으러 들어온 길이라 정보가 열린 채로 시작한다.
         app.buttons.matching(NSPredicate(format: "label CONTAINS '애월 카페'")).firstMatch.tap()
         page("3장 중 2번째").swipeLeft()
         page("3장 중 3번째")
@@ -133,8 +135,8 @@ final class FolderUITests: AppUITestCase {
         openWidgetLink("chaenpics://photo/photo-01")
         page("1장 중 1번째")
         XCTAssertFalse(petName.exists)
-        // 뒤로 버튼도 "폴더"라, 고른 탭으로 찾는다.
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == '폴더' AND selected == true")).firstMatch.exists)
+        // 사진 화면은 탭 막대를 숨긴다. 폴더 탭에서 열렸는지는 뒤로 버튼의 이름("폴더")으로 본다.
+        XCTAssertFalse(app.buttons["인물"].exists)
         capture("widget-link")
         back(to: "폴더")
         XCTAssertTrue(app.buttons["받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 5))

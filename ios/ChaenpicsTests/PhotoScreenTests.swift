@@ -115,7 +115,7 @@ struct PhotoScreenReadTests {
         let photoIds = (1...6).map { "photo-0\($0)" }
         let screen = PhotoScreen(
             photoId: photoIds[0], photoIds: photoIds, origin: "받은 편지함",
-            repository: repository, editor: PhotoEditor(repository: repository)
+            repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
         )
         let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
@@ -298,7 +298,7 @@ struct PhotoPagerAccessibilityTests {
         let pager = PhotoPager(
             photoIds: photoIds,
             photoId: Binding { shownId } set: { shownId = $0 },
-            thumbnails: thumbnails, liveVideos: LiveVideos { _, _ in }, showsWholePhoto: false, photo: { _ in nil }, toggleSize: {}
+            thumbnails: thumbnails, liveVideos: LiveVideos { _, _ in }, fill: 0, photo: { _ in nil }
         )
         let screen = try HostedScreen(pager)
         if !isLoading {

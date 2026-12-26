@@ -15,11 +15,12 @@ struct PhotoScreenStateTests {
     }
 
     private func screen(
-        _ photoId: Photo.ID, in photoIds: [Photo.ID]? = nil, repository: any PhotoRepository, editor: PhotoEditor? = nil
+        _ photoId: Photo.ID, in photoIds: [Photo.ID]? = nil, repository: any PhotoRepository, editor: PhotoEditor? = nil,
+        showsInfo: Bool = true
     ) throws -> HostedScreen {
         try HostedScreen(PhotoScreen(
             photoId: photoId, photoIds: photoIds ?? inbox, origin: "받은 편지함",
-            repository: repository, editor: editor ?? PhotoEditor(repository: repository)
+            repository: repository, editor: editor ?? PhotoEditor(repository: repository), showsInfo: showsInfo
         ), pushed: true)
     }
 
@@ -83,14 +84,13 @@ struct PhotoScreenStateTests {
         _ = try await page(11)
     }
 
-    @Test("크게 본 채로 별을 켜고 껐을 때, 저장된 뒤에도 고른 대로 보이고 옆 사진의 별은 그대로여야 한다", .timeLimit(.minutes(1)))
-    func favoriteInWholePhoto() async throws {
+    @Test("사진만 보는 채로 별을 켜고 껐을 때, 저장된 뒤에도 고른 대로 보이고 옆 사진의 별은 그대로여야 한다", .timeLimit(.minutes(1)))
+    func favoriteWithoutInfo() async throws {
         let repository = MockPhotoRepository(library: library)
         let editor = PhotoEditor(repository: repository)
-        let screen = try screen("photo-01", repository: repository, editor: editor)
-        try await screen.find("정보")
-        try await screen.tap("사진, 2026.12.18 · 서울")
-        try await waitUntil { !screen.exists("정보") }
+        let screen = try screen("photo-01", repository: repository, editor: editor, showsInfo: false)
+        try await screen.find("사진, 2026.12.18 · 서울")
+        #expect(!screen.exists("정보"))
 
         for (index, isOn) in [true, false, true].enumerated() {
             try await screen.tap(isOn ? "즐겨찾기" : "즐겨찾기 해제")
@@ -121,21 +121,48 @@ struct PhotoScreenStateTests {
         #expect(try await base.photo(id: "photo-01").favorite)
     }
 
-    @Test("정보를 읽기 전에 크게 봤을 때도, 읽기가 이어져 별과 사진의 이름이 나와야 한다", .timeLimit(.minutes(1)))
-    func wholePhotoBeforeInfoLoads() async throws {
+    @Test("들어왔을 때, 사진만 보이고 i를 누르면 정보가 열리며 다시 누르거나 사진을 누르면 닫혀야 한다", .timeLimit(.minutes(1)))
+    func infoOpensAndCloses() async throws {
         let repository = ScriptedRepository(base: MockPhotoRepository(library: library)) { _ in .wait }
-        let screen = try screen("photo-01", repository: repository)
+        let screen = try screen("photo-01", repository: repository, showsInfo: false)
         await repository.gate.waitForCalls(1)
-        try await screen.tap("사진")
-        try await waitUntil { screen.element("사진")?.accessibilityHint == "두 번 탭하면 정보가 보여요" }
-        #expect(!screen.exists("즐겨찾기"))
-        // 정보는 0.2초 동안 사라진 뒤에 없어진다. 그때 읽기도 같이 취소되지 않는지 본다.
-        try await Task.sleep(for: .milliseconds(500))
-
+        // 정보를 읽기 전에도 i는 누를 수 있다. 읽지 못했을 때 열어서 다시 시도해야 한다. 별은 읽을 때까지 누를 수 없다.
+        try await waitUntil { screen.barElement("정보 보기")?.isEnabled == true }
+        #expect(screen.barElement("즐겨찾기")?.isEnabled == false)
         await repository.gate.open(1)
-        try await screen.find("즐겨찾기")
-        try await screen.find("사진, 2026.12.18 · 서울")
+        try await waitUntil { screen.barElement("즐겨찾기")?.isEnabled == true }
+        let photo = try await screen.find("사진, 2026.12.18 · 서울")
         #expect(!screen.exists("정보"))
+        #expect(photo.accessibilityHint?.isEmpty != false)
+
+        try await screen.tap("정보 보기")
+        try await screen.find("정보")
+        try await waitUntil { screen.barElement("정보 닫기") != nil }
+        try await waitUntil { screen.element("사진, 2026.12.18 · 서울")?.accessibilityHint == "두 번 탭하면 정보를 닫아요" }
+        try await screen.tap("정보 닫기")
+        try await waitUntil { !screen.exists("정보") && screen.barElement("정보 보기") != nil }
+
+        try await screen.tap("정보 보기")
+        try await screen.find("정보")
+        try await screen.tap("사진, 2026.12.18 · 서울")
+        try await waitUntil { !screen.exists("정보") && screen.barElement("정보 보기") != nil }
+    }
+
+    @Test("정보가 열린 채 옆 사진으로 넘겼을 때, 열린 채로 넘긴 사진의 정보가 보여야 한다", .timeLimit(.minutes(1)))
+    func infoStaysOpenAcrossPages() async throws {
+        let screen = try screen("photo-01", repository: MockPhotoRepository(library: library))
+        try await screen.find(fileText("photo-01"))
+        try #require(screen.elements.first { $0.accessibilityValue == "10장 중 1번째" }).accessibilityIncrement()
+        try await screen.find(fileText("photo-02"))
+        #expect(screen.exists("정보"))
+        #expect(!screen.exists(fileText("photo-01")))
+        try await waitUntil { screen.barElement("정보 닫기") != nil }
+    }
+
+    /// 정보 맨 위에 적힌 파일 이름과 용량.
+    private func fileText(_ photoId: Photo.ID) -> String {
+        let photo = library.photos.first { $0.id == photoId }!
+        return "\(photo.fileName) · \(photo.bytes.byteText)"
     }
 
     @Test("정보와 큰 사진을 읽지 못했을 때, 돌아갈 수 있고 다시 시도하면 나와야 한다", .timeLimit(.minutes(1)))
@@ -146,7 +173,7 @@ struct PhotoScreenStateTests {
         let screen = try screen("photo-04", in: ["photo-04"], repository: repository)
         try await screen.find("사진 정보를 불러오지 못했어요")
         try await screen.find("사진을 불러오지 못했어요")
-        #expect(screen.barElement("이 사진 삭제") == nil, "읽기 전에는 무엇을 지울지 모른다")
+        #expect(screen.barElement("이 사진 삭제")?.isEnabled != true, "읽기 전에는 무엇을 지울지 모른다")
 
         try await screen.tap("다시 시도")
         try await screen.find("찍은 날, 2026.12.16")

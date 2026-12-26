@@ -7,7 +7,17 @@ import SwiftUI
 struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
     let ids: [ID]
     @Binding var selection: ID
+    /// 위아래로 끄는 손가락. nil이면 받지 않는다. 옆으로 넘기는 중에는 시작하지 않는다.
+    var verticalDrag: VerticalDrag?
     @ViewBuilder let page: (ID) -> Page
+
+    /// 위아래로 끄는 손가락을 받는 곳. 거리와 속도는 위로가 +다.
+    struct VerticalDrag {
+        /// 지금 끌기를 시작해도 되는지. 라이브 포토를 길게 누르는 중처럼 다른 손가락 동작이 먼저면 false다.
+        var canBegin: () -> Bool = { true }
+        let changed: (_ lift: CGFloat) -> Void
+        let ended: (_ velocity: CGFloat) -> Void
+    }
 
     func makeUIViewController(context: Context) -> UIPageViewController {
         let controller = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
@@ -15,6 +25,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         controller.delegate = context.coordinator
         controller.view.backgroundColor = .clear
         controller.setViewControllers([context.coordinator.makePage(selection)], direction: .forward, animated: false)
+        context.coordinator.addVerticalPan(to: controller)
         return controller
     }
 
@@ -23,6 +34,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         coordinator.pager = self
         for case let live as PageController in coordinator.livePages.allObjects { live.rootView = page(live.id) }
         coordinator.showSelectionIfChanged(in: controller)
+        coordinator.yieldToEdgeSwipe(in: controller)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(pager: self) }
@@ -43,7 +55,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
         var pager: Pager
         /// 미리 만들어 둔 옆 장도 바뀐 값으로 다시 그려야 한다.
         let livePages = NSHashTable<UIViewController>.weakObjects()
@@ -94,6 +106,47 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             controller.view.subviews.contains { view in
                 guard let scroll = view as? UIScrollView else { return false }
                 return scroll.isTracking || scroll.isDragging || scroll.isDecelerating
+            }
+        }
+
+        /// 옆으로 넘기는 스크롤은 위아래 끌기가 아니라고 판정된 뒤에 시작한다. 같이 받으면 비스듬히 쓸 때 장이 넘어가면서
+        /// 정보도 열려, 넘어가는 장과 열리는 정보가 어긋날 수 있다.
+        func addVerticalPan(to controller: UIPageViewController) {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(verticalPan(_:)))
+            pan.delegate = self
+            controller.view.addGestureRecognizer(pan)
+            for case let scroll as UIScrollView in controller.view.subviews {
+                scroll.panGestureRecognizer.require(toFail: pan)
+            }
+        }
+
+        private var yieldsToEdgeSwipe = false
+
+        /// 사진이 화면을 채우면 왼쪽 끝에서 쓸어 돌아가기가 장을 넘기는 스크롤에 먹힌다. 끝에서 시작한 쓸기는 돌아가기가 먼저 받는다.
+        /// 화면에 들어간 뒤에야 내비게이션을 알 수 있어 다시 그릴 때 한 번 건다.
+        func yieldToEdgeSwipe(in controller: UIPageViewController) {
+            guard !yieldsToEdgeSwipe, let pop = controller.navigationController?.interactivePopGestureRecognizer else { return }
+            yieldsToEdgeSwipe = true
+            for case let scroll as UIScrollView in controller.view.subviews {
+                scroll.panGestureRecognizer.require(toFail: pop)
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            // 손가락이 닿기만 해도 스크롤은 `isTracking`이라 `isMoving`으로는 거를 수 없다. 장이 실제로 움직이는 중만 막는다.
+            let isPaging = recognizer.view?.subviews.contains { ($0 as? UIScrollView).map { $0.isDragging || $0.isDecelerating } ?? false }
+            guard let pan = recognizer as? UIPanGestureRecognizer, let drag = pager.verticalDrag, isPaging == false else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.y) > abs(velocity.x) && drag.canBegin()
+        }
+
+        @objc private func verticalPan(_ pan: UIPanGestureRecognizer) {
+            guard let drag = pager.verticalDrag else { return }
+            switch pan.state {
+            case .began, .changed: drag.changed(-pan.translation(in: pan.view).y)
+            case .ended: drag.ended(-pan.velocity(in: pan.view).y)
+            case .cancelled, .failed: drag.ended(0)
+            default: break
             }
         }
 
