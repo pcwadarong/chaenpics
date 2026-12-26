@@ -128,11 +128,10 @@ struct SelectGestureArea: UIViewRepresentable {
             }
         }
 
-        /// 손가락 하나라도 그리드나 그 아래 빈자리에 있으면 받는다. 사진이 적은 폴더를 작게 줄이면 화면 대부분이 그리드 아래
-        /// 빈자리라 거기서도 받고, 기준은 가장 가까운 칸이다. 손가락이 모두 그리드 위(하위 폴더 줄, 칩, 버튼)에 있으면 받지 않는다.
-        /// 그리드 맨 위를 보다가 손가락 하나가 칩 줄에 걸쳐도 시작되고, 시작되면 그 버튼의 터치는 취소된다.
-        nonisolated static func pinchMayStart(touches: [CGPoint], in grid: CGRect) -> Bool {
-            touches.contains { $0.y >= grid.minY && $0.x >= grid.minX && $0.x <= grid.maxX }
+        /// 사진이 적은 폴더를 작게 줄이면 화면 대부분이 그리드 아래 빈자리라 거기서도 받는다. 기준은 가장 가까운 칸이다.
+        /// 두 손가락의 가운데가 그리드 위(하위 폴더 줄, 칩, 버튼)면 받지 않는다. 늦게 뗀 손가락이 그 버튼의 탭으로 들어갈 수 있다.
+        nonisolated static func pinchMayStart(at point: CGPoint, in grid: CGRect) -> Bool {
+            point.y >= grid.minY && point.x >= grid.minX && point.x <= grid.maxX
         }
 
         private var activeGestures: Set<Gesture> {
@@ -142,9 +141,8 @@ struct SelectGestureArea: UIViewRepresentable {
 
         override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             if recognizer === pinch {
-                let touches = (0..<pinch.numberOfTouches).map { pinch.location(ofTouch: $0, in: self) }
                 return pinchHandlers != nil && Self.mayBegin(.pinch, while: activeGestures)
-                    && Self.pinchMayStart(touches: touches, in: bounds)
+                    && Self.pinchMayStart(at: pinch.location(in: self), in: bounds)
             }
             let settling = pinchHandlers?.isSettling() == true
             guard Self.mayBegin(recognizer === press ? .press : .pan, while: activeGestures, settling: settling) else { return false }

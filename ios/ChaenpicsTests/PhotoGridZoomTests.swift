@@ -54,16 +54,28 @@ struct GridColumnsTests {
 
     @Test("빠르게 벌리거나 오므린 채 놓을 때, 짧게 움직였어도 한 단계는 가고 크게 움직였으면 한 단계 더 갈 수 있어야 한다")
     func flickReachesFurther() {
-        // 6%만 벌렸어도 빠르면(초당 2배) 한 단계 간다. 천천히면 그대로다.
-        #expect(GridColumns.settled(from: 3, scale: 1.06, velocity: 2) == 1)
-        #expect(GridColumns.settled(from: 3, scale: 1.06, velocity: 0.1) == 3)
-        #expect(GridColumns.settled(from: 3, scale: 0.94, velocity: -2) == 6)
+        // 7%만 벌렸어도 튕기면(초당 2배) 한 단계 간다. 천천히면 그대로다.
+        #expect(GridColumns.settled(from: 3, scale: 1.07, velocity: 2) == 1)
+        #expect(GridColumns.settled(from: 3, scale: 1.07, velocity: 0.1) == 3)
+        #expect(GridColumns.settled(from: 3, scale: 0.93, velocity: -2) == 6)
+        // 인식기에 1.107배, 초당 0.22배로 들어온 가벼운 벌리기(화면 시험)는 빠르기 없이 한 단계 간다.
+        #expect(GridColumns.settled(from: 3, scale: 1.107, velocity: 0.22) == 1)
         // 1.5배는 천천히면 6, 빠르면 3이다.
         #expect(GridColumns.settled(from: 10, scale: 1.5) == 6)
         #expect(GridColumns.settled(from: 10, scale: 1.5, velocity: 4) == 3)
         // 아무리 빨라도 한 단계를 더 넘지 않는다.
         #expect(GridColumns.settled(from: 10, scale: 1.12, velocity: 100) == 6)
         #expect(GridColumns.settled(from: 1, scale: 0.88, velocity: -100) == 3)
+    }
+
+    @Test("두 손가락으로 빠르게 스크롤하다 사이가 조금 변한 채 놓을 때, 단계가 그대로여야 한다", arguments: [
+        (CGFloat(1.05), CGFloat(0.25)), (1.04, 0.30), (1.05, 0.20), (1.08, 0),
+        (1 / 1.05, -0.25), (1 / 1.04, -0.30), (1 / 1.05, -0.20), (1 / 1.08, 0),
+        // 움직임은 작은데 손을 떼며 빠르기가 튄 경우.
+        (1.05, 5), (1 / 1.05, -5),
+    ] as [(CGFloat, CGFloat)])
+    func twoFingerScrollKeepsStep(scale: CGFloat, velocity: CGFloat) {
+        #expect(GridColumns.settled(from: 3, scale: scale, velocity: velocity) == 3)
     }
 
     @Test("거의 움직이지 않았거나 되돌아오며 놓을 때, 빠르기 때문에 단계가 바뀌거나 뒤집히지 않아야 한다")
@@ -206,14 +218,12 @@ struct GridGestureTests {
         #expect(Area.mayBegin(.pinch, while: [], settling: true))
     }
 
-    @Test("벌리기를 시작할 때, 손가락 하나라도 그리드나 그 아래 빈자리에 있으면 받고 모두 그리드 위의 버튼 줄이면 받지 않아야 한다")
+    @Test("벌리기를 시작할 때, 두 손가락의 가운데가 그리드와 그 아래 빈자리면 받고 그리드 위의 버튼 줄이면 받지 않아야 한다")
     func pinchStartsOnGridOrBelow() {
         let grid = CGRect(x: 0, y: 0, width: 390, height: 124)
-        #expect(Area.pinchMayStart(touches: [CGPoint(x: 150, y: 40), CGPoint(x: 250, y: 80)], in: grid))
-        #expect(Area.pinchMayStart(touches: [CGPoint(x: 150, y: 450), CGPoint(x: 250, y: 550)], in: grid))
-        // 하나는 칩 줄, 하나는 그리드.
-        #expect(Area.pinchMayStart(touches: [CGPoint(x: 150, y: -60), CGPoint(x: 250, y: 30)], in: grid))
-        #expect(!Area.pinchMayStart(touches: [CGPoint(x: 150, y: -60), CGPoint(x: 250, y: -10)], in: grid))
+        #expect(Area.pinchMayStart(at: CGPoint(x: 200, y: 60), in: grid))
+        #expect(Area.pinchMayStart(at: CGPoint(x: 200, y: 500), in: grid))
+        #expect(!Area.pinchMayStart(at: CGPoint(x: 200, y: -10), in: grid))
     }
 
     @MainActor @Test("두 손가락을 댈 때, 벌리기가 꾹 누르기의 실패를 기다리지 않아야 한다")
