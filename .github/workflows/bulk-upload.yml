@@ -12,6 +12,11 @@ on:
       - ".github/workflows/bulk-upload.yml"
   push:
     branches: [main]
+    paths:
+      - "scripts/bulk-upload/**"
+      - "web/src/upload/format.ts"
+      - "api/src/validate.ts"
+      - ".github/workflows/bulk-upload.yml"
 
 permissions:
   contents: read
