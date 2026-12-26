@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Photo } from "../api/types.ts";
 import type { ExportResult } from "./exporter.ts";
-import { failureText, liveResultText, progressText, resultHeadline } from "./exportPanel.ts";
+import { exportNotes, failureText, liveResultText, progressText, resultHeadline } from "./exportPanel.ts";
 import { SessionError } from "./originals.ts";
 
 describe("내보내기가 멈췄을 때 문구", () => {
@@ -58,5 +58,26 @@ describe("라이브 영상을 세는 문구", () => {
     expect(resultHeadline(result())).toBe("3장을 모두 담았어요");
     expect(liveResultText(20, 20)).toBe("라이브 영상 20개도 함께 담았어요.");
     expect(liveResultText(20, 18)).toBe("라이브 영상 20개 중 18개를 담았어요.");
+  });
+});
+
+describe("내보내기 창의 안내", () => {
+  const texts = (isAll: boolean, liveCount = 0) =>
+    exportNotes({ isAll, liveCount, largest: 0, toFile: true })
+      .map(({ text }) => text)
+      .join(" ");
+
+  it("사진 정보 JSON과 휴지통 이야기는 전체 빼내기에만 한다", () => {
+    expect(texts(true)).toContain("사진 정보는 옆 JSON에 둬요");
+    expect(texts(true)).toContain("휴지통 사진은 들어가지 않아요");
+    // 폴더와 검색 결과 내보내기에는 원본만 들어간다(exporter.ts withInfo).
+    expect(texts(false)).not.toContain("JSON");
+    expect(texts(false)).not.toContain("휴지통");
+    expect(texts(false)).toContain("서버 기록과 SHA-256이나 크기가 다른 파일은 넣지 않고 알려요");
+  });
+
+  it("라이브 영상이 있을 때만 용량에 영상이 들지 않는다고 알린다", () => {
+    expect(texts(false, 2)).toContain("원본 용량에 라이브 영상은 들지 않아요");
+    expect(texts(false, 0)).not.toContain("라이브");
   });
 });

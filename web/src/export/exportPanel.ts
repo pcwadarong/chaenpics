@@ -157,25 +157,12 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
             `${request.title} · 원본 ${byteText(request.bytes)}`,
             true,
           ),
-          // 꼭 알릴 것만 남긴다: 무엇이 빠지는지(휴지통, 서버 기록과 다른 파일)와 이 브라우저에서만 생기는 제약.
           h(
             "ul",
             { class: "export-notes" },
-            h("li", { text: `원본을 폴더 구조대로 ZIP${picker === null ? "으로" : " 하나에"} 묶고, 사진 정보는 옆 JSON에 둬요.` }),
-            h("li", {
-              text: `서버 기록과 SHA-256이나 크기가 다른 파일은 넣지 않고 알려요.${isAll ? " 휴지통 사진은 들어가지 않아요." : ""}`,
-            }),
-            picker === null &&
-              h("li", {
-                class: "export-warning",
-                text: `이 브라우저는 파일에 바로 쓸 수 없어 ${byteText(PART_LIMIT)}씩 나눠 받아요. 묶음마다 받기를 눌러 주세요.${isAll ? " 전체 빼내기는 크롬이 편해요." : ""}`,
-              }),
-            picker === null &&
-              request.largest > PART_LIMIT &&
-              h("li", {
-                class: "export-warning",
-                text: `${byteText(PART_LIMIT)}보다 큰 파일(가장 큰 것 ${byteText(request.largest)})은 통째로 메모리에 담겨요. 크롬에서 내보내 주세요.`,
-              }),
+            ...exportNotes({ isAll, liveCount: request.liveCount, largest: request.largest, toFile: picker !== null }).map((note) =>
+              h("li", { class: note.warning ? "export-warning" : "", text: note.text }),
+            ),
           ),
           state.note !== undefined && h("p", { class: "meta export-problem", text: state.note, attrs: { role: "alert" } }),
           h(
@@ -305,6 +292,47 @@ export function failureText(error: unknown, aborted: boolean, toFile: boolean, d
 }
 
 /** "라이브 영상 20개" */
+/**
+ * 내보내기 창의 안내. 꼭 알릴 것만 둔다: 실제로 무엇이 들어가고 빠지는지, 이 브라우저에서만 생기는 제약.
+ * 사진 정보 JSON과 휴지통 이야기는 전체 빼내기에만 맞다(exporter.ts의 `withInfo`). 폴더와 검색 결과에는 원본만 들어간다.
+ */
+export function exportNotes({
+  isAll,
+  liveCount,
+  largest,
+  toFile,
+}: {
+  isAll: boolean;
+  liveCount: number;
+  largest: number;
+  toFile: boolean;
+}): { text: string; warning: boolean }[] {
+  const notes = [
+    {
+      text: `원본을 폴더 구조대로 ZIP${toFile ? " 하나에" : "으로"} 묶어요.${isAll ? " 사진 정보는 옆 JSON에 둬요." : ""}`,
+      warning: false,
+    },
+    {
+      text: `서버 기록과 SHA-256이나 크기가 다른 파일은 넣지 않고 알려요.${isAll ? " 휴지통 사진은 들어가지 않아요." : ""}`,
+      warning: false,
+    },
+  ];
+  if (liveCount > 0) notes.push({ text: "원본 용량에 라이브 영상은 들지 않아요.", warning: false });
+  if (!toFile) {
+    notes.push({
+      text: `이 브라우저는 파일에 바로 쓸 수 없어 ${byteText(PART_LIMIT)}씩 나눠 받아요. 묶음마다 받기를 눌러 주세요.${isAll ? " 전체 빼내기는 크롬이 편해요." : ""}`,
+      warning: true,
+    });
+    if (largest > PART_LIMIT) {
+      notes.push({
+        text: `${byteText(PART_LIMIT)}보다 큰 파일(가장 큰 것 ${byteText(largest)})은 통째로 메모리에 담겨요. 크롬에서 내보내 주세요.`,
+        warning: true,
+      });
+    }
+  }
+  return notes;
+}
+
 export const videoCountText = (count: number) => `라이브 영상 ${countText(count)}개`;
 
 /** "12/100장 · 라이브 영상 3/20개 · 12%". 라이브 포토가 없으면 영상은 적지 않는다. */

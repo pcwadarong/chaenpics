@@ -421,8 +421,17 @@ p.meta {
   max-width: 100%;
   content-visibility: auto;
   /* 화면 밖에서 그리지 않는 동안의 어림 크기. 한 번 그린 뒤에는 그린 크기를 기억한다(auto). */
+  /* round()를 모르는 브라우저(Chrome 125, Safari 15.4, Firefox 118 전)는 한 줄 높이로 어림한다. 아래 @supports가 정확한 값으로 덮는다. */
   contain-intrinsic-size: auto calc(min(var(--n, 1), var(--cols)) * (var(--cell) + var(--grid-gap)) - var(--grid-gap)) auto
-    calc(26px + round(up, var(--n, 1) / var(--cols), 1) * (var(--cell) * 122 / 128.7 + var(--grid-gap)));
+    calc(26px + var(--cell) * 122 / 128.7);
+}
+
+/* var()가 든 선언은 읽을 때 버려지지 않아 앞 선언으로 돌아가지 않는다. 그래서 round()를 아는지 먼저 묻는다. */
+@supports (width: round(up, 1.5px, 1px)) {
+  .day-section {
+    contain-intrinsic-size: auto calc(min(var(--n, 1), var(--cols)) * (var(--cell) + var(--grid-gap)) - var(--grid-gap)) auto
+      calc(26px + round(up, var(--n, 1) / var(--cols), 1) * (var(--cell) * 122 / 128.7 + var(--grid-gap)));
+  }
 }
 
 @container (min-width: 560px) {
