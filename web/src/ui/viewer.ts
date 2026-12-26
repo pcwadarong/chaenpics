@@ -28,6 +28,15 @@ export function openableUrl(text: string): string | null {
   return url.href;
 }
 
+/**
+ * 한 장을 바꿔 그린다. 좁은 창에서는 정보가 사진 아래에 있어 내려 본 스크롤이 남으면 다음 사진 대신 정보가 보인다.
+ * 그래서 바꿀 때마다 맨 위(사진)로 돌린다. 넓은 창에서는 이 칸이 스크롤하지 않아 늘 0이다.
+ */
+export function showPage(body: Pick<HTMLElement, "replaceChildren" | "scrollTop">, ...children: Node[]) {
+  body.replaceChildren(...children);
+  body.scrollTop = 0;
+}
+
 /** 라벨이 없으면 주소의 사이트 이름. */
 const linkLabel = (link: PhotoLink) => link.label ?? (URL.canParse(link.url) ? new URL(link.url).hostname : link.url);
 
@@ -67,7 +76,7 @@ export function openViewer(library: Library, loader: FileLoader, photos: readonl
     previous.disabled = index === 0;
     next.disabled = index === photos.length - 1;
     position.textContent = `${index + 1} / ${photos.length}`;
-    body.replaceChildren(picture(photo), info(library, photo));
+    showPage(body, picture(photo), info(library, photo));
   }
 
   function picture(photo: Photo) {
