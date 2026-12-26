@@ -130,3 +130,72 @@ struct PhotoZoom: Equatable {
         )
     }
 }
+
+/// 손가락 동작마다 확대를 고친다. 벌리기와 끌기의 시작값을 들고 있다가, 손을 떼면 멈출 자리를 준다.
+/// 정보가 열려 있거나 열리는 중(`canZoom`이 false)에 온 움직임은 무시한다. 손가락이 남아 있어도 정보가 열린 채 다시 커지거나 밀리지 않는다.
+struct ZoomTracking: Equatable {
+    private(set) var zoom = PhotoZoom()
+    /// 벌리기나 끌기를 시작한 때의 확대와 두 손가락 가운데.
+    private var start: PhotoZoom?
+    private var anchor: CGPoint = .zero
+    /// 정보가 열려 무시하기 시작한 손가락 동작. 그 동작이 끝날 때까지 무시한다. 정보를 닫은 뒤에도 같은 손가락이 이어지면
+    /// 벌리기의 배율이 처음부터 쌓인 값이라, 새로 시작한 것으로 치면 한 번에 커진다.
+    private var isIgnoring = false
+
+    /// 손가락 동작 하나가 바꾼 것.
+    struct Step: Equatable {
+        /// 원래 크기에서 새로 키우기 시작했다. 앞서 원본을 받지 못했어도 이번에는 다시 받아 본다.
+        var beginsZoom = false
+        /// 손을 뗐다. 이 자리로 옮긴다.
+        var settled: PhotoZoom?
+    }
+
+    /// 두 손가락으로 벌린다. `ratio`는 벌리기 시작한 때부터의 배율, `point`는 화면 가운데에서 잰 두 손가락 가운데다.
+    mutating func pinch(ratio: CGFloat, at point: CGPoint, ended: Bool, canZoom: Bool, content: CGSize, container: CGSize) -> Step {
+        guard canZoom, !isIgnoring else { return ignore(ended: ended) }
+        var step = Step()
+        if start == nil {
+            step.beginsZoom = !zoom.isZoomed
+            start = zoom
+            anchor = point
+        }
+        zoom = PhotoZoom.pinched(from: start ?? zoom, ratio: ratio, anchor: anchor, to: point, content: content, container: container)
+        if ended {
+            start = nil
+            step.settled = zoom.settled(content: content, container: container)
+        }
+        return step
+    }
+
+    /// 커진 사진을 한 손가락으로 끈다. 손을 떼면 `velocity`가 있다.
+    mutating func pan(by translation: CGSize, velocity: CGSize?, canZoom: Bool, content: CGSize, container: CGSize) -> Step {
+        guard canZoom, !isIgnoring else { return ignore(ended: velocity != nil) }
+        let from = start ?? zoom
+        start = from
+        zoom = PhotoZoom.panned(from: from, by: translation, content: content, container: container)
+        guard let velocity else { return Step() }
+        start = nil
+        return Step(settled: zoom.settled(content: content, container: container, velocity: velocity))
+    }
+
+    mutating func doubleTap(at point: CGPoint, content: CGSize, container: CGSize) -> Step {
+        start = nil
+        isIgnoring = false
+        return Step(beginsZoom: !zoom.isZoomed, settled: zoom.doubleTapped(at: point, content: content, container: container))
+    }
+
+    /// 손을 뗀 자리로 옮긴다. 화면이 움직임을 입혀 부른다.
+    mutating func settle(to zoom: PhotoZoom) { self.zoom = zoom }
+
+    /// 다른 사진으로 넘기거나 정보를 열었다. 하던 손가락 동작도 잊는다.
+    mutating func reset() {
+        zoom = PhotoZoom()
+        start = nil
+    }
+
+    private mutating func ignore(ended: Bool) -> Step {
+        start = nil
+        isIgnoring = !ended
+        return Step()
+    }
+}

@@ -41,6 +41,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         for case let live as PageController in coordinator.livePages.allObjects { live.rootView = page(live.id) }
         coordinator.showSelectionIfChanged(in: controller)
         coordinator.yieldToEdgeSwipe(in: controller)
+        coordinator.cancelZoomIfBlocked()
         coordinator.lockForZoom(controller.view)
     }
 
@@ -217,6 +218,17 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             self.pinch = pinch
             self.doubleTap = doubleTap
             self.zoomPan = zoomPan
+        }
+
+        /// 벌리거나 끄는 중에 i로 정보가 열리면 그 손가락 동작을 취소한다. 두 손가락이 남아 있어도 정보가 열린 채 다시 커지지 않고,
+        /// 취소가 `pinched`의 끝으로 와 장 넘기기와 위로 쓸기의 잠금도 풀린다.
+        func cancelZoomIfBlocked() {
+            guard pager.zoom?.canBegin == false else { return }
+            for recognizer in [pinch, zoomPan].compactMap(\.self) as [UIGestureRecognizer]
+            where recognizer.state == .began || recognizer.state == .changed {
+                recognizer.isEnabled = false
+                recognizer.isEnabled = true
+            }
         }
 
         /// 커져 있거나 벌리는 중에는 장이 넘어가지 않게 스크롤을 끈다. 끄면 하던 스크롤도 멈춘다.

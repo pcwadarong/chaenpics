@@ -12,7 +12,7 @@ final class ZoomedOriginal {
 
     private let fetch: @Sendable (Photo) async throws -> UIImage
     private var read: Task<Void, Never>?
-    /// 이 사진의 원본을 받지 못했다. 같은 사진에서 끌 때마다 다시 요청하지 않게 `retryAfterFailure`나 `release`까지 기다린다.
+    /// 이 사진의 원본을 받지 못했다. 같은 사진에서 끌 때마다 다시 요청하지 않게, 새로 키우기 시작하거나(`beginZoom`) 놓을 때(`release`)까지 기다린다.
     private(set) var failed = false
 
     init(fetch: @escaping @Sendable (Photo) async throws -> UIImage) {
@@ -47,7 +47,7 @@ final class ZoomedOriginal {
     func image(of photoId: Photo.ID) -> UIImage? { self.photoId == photoId ? image : nil }
 
     /// 동영상은 원본이 그림이 아니라 받지 않는다. 같은 사진을 받는 중이거나 받았으면 다시 받지 않는다.
-    /// 받지 못하면 알리지 않고 썸네일을 그대로 보여 준다. 다른 사진으로 넘겼다 오거나 원래 크기로 돌아갔다 다시 키우면 한 번 더 받는다.
+    /// 받지 못하면 알리지 않고 썸네일을 그대로 보여 준다. 다른 사진으로 넘겼다 오거나 원래 크기에서 다시 키우기 시작하면 한 번 더 받는다.
     func load(_ photo: Photo) {
         guard !photo.isVideoFile, photoId != photo.id || (image == nil && read == nil && !failed) else { return }
         release()
@@ -70,8 +70,9 @@ final class ZoomedOriginal {
         failed = false
     }
 
-    /// 원래 크기로 돌아갔다. 받지 못했던 사진도 다시 키우면 한 번 더 받는다.
-    func retryAfterFailure() { failed = false }
+    /// 원래 크기에서 새로 키우기 시작했다. 실패를 언제 알았든(원래 크기로 돌아온 뒤에 실패가 와도, 정보를 열어 확대가 풀렸어도)
+    /// 이번 확대에서는 한 번 더 받는다. 받는 중이면 그대로 둔다.
+    func beginZoom() { failed = false }
 
     /// 방향을 맞춰 긴 변이 `maxPixels`를 넘지 않게 읽는다. 큰 원본을 통째로 풀지 않아 메모리를 아낀다.
     nonisolated static func decode(_ url: URL, maxPixels: Int) -> UIImage? {

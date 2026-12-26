@@ -22,10 +22,10 @@ struct PhotoPager: View {
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 보이는 장의 확대. 옆 장은 늘 원래 크기다.
-    @State private var zoom = PhotoZoom()
-    /// 벌리기나 끌기를 시작한 때의 확대와 두 손가락 가운데.
-    @State private var gestureStart: (zoom: PhotoZoom, anchor: CGPoint)?
+    /// 보이는 장의 확대와 하던 손가락 동작. 옆 장은 늘 원래 크기다.
+    @State private var tracking = ZoomTracking()
+
+    private var zoom: PhotoZoom { tracking.zoom }
 
     /// 손가락으로 한 번 누를 때와 VoiceOver로 두 번 탭할 때. VoiceOver에서는 위로 쓸기를 할 수 없어 누르기로 정보를 열고 닫는다.
     struct Tap {
@@ -53,16 +53,13 @@ struct PhotoPager: View {
             thumbnails.show(photoId, in: photoIds)
             liveVideos.release()
             // 다른 사진은 원래 크기에서 시작한다.
-            gestureStart = nil
-            zoom = PhotoZoom()
+            tracking.reset()
             original.release()
         }
         // 정보를 열면 사진이 작아지는 자리로 가니 확대를 푼다.
         .onChange(of: fill > 0) { _, isLifted in
-            guard isLifted else { return }
-            // 끌던 손가락이 남아 있으면 다음 움직임이 시작 때의 배율로 되돌려, 정보가 열린 채 다시 커진다.
-            gestureStart = nil
-            if zoom != PhotoZoom() { animate { zoom = PhotoZoom() } }
+            // 벌리거나 끌던 손가락은 Pager가 취소하고, 그 사이에 온 움직임은 `tracking`이 무시한다.
+            if isLifted, tracking != ZoomTracking() { animate { tracking.reset() } }
         }
         .onDisappear {
             thumbnails.releaseAll()
@@ -75,34 +72,31 @@ struct PhotoPager: View {
 
     private var zoomGestures: PagerZoom {
         let image = loadedImage(photoId)
+        let canZoom = PhotoZoom.canZoom(infoProgress: fill, isTurning: isTurning?.wrappedValue ?? false, isLoaded: image != nil)
         return .init(
-            canBegin: PhotoZoom.canZoom(infoProgress: fill, isTurning: isTurning?.wrappedValue ?? false, isLoaded: image != nil),
+            canBegin: canZoom,
             isZoomed: zoom.isZoomed,
             pinch: { ratio, location, bounds, ended in
                 guard let image else { return }
-                let content = PhotoZoom.fitted(image.size, in: bounds)
-                let point = centered(location, in: bounds)
-                let start = gestureStart ?? (zoom, point)
-                gestureStart = start
-                zoom = PhotoZoom.pinched(from: start.zoom, ratio: ratio, anchor: start.anchor, to: point, content: content, container: bounds)
-                guard ended else { return }
-                gestureStart = nil
-                settle(zoom.settled(content: content, container: bounds), image: image, container: bounds)
+                let step = tracking.pinch(
+                    ratio: ratio, at: centered(location, in: bounds), ended: ended, canZoom: canZoom,
+                    content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
+                )
+                apply(step, image: image, container: bounds)
             },
             pan: { translation, bounds, velocity in
                 guard let image else { return }
-                let content = PhotoZoom.fitted(image.size, in: bounds)
-                let start = gestureStart ?? (zoom, .zero)
-                gestureStart = start
-                zoom = PhotoZoom.panned(from: start.zoom, by: translation, content: content, container: bounds)
-                guard let velocity else { return }
-                gestureStart = nil
-                settle(zoom.settled(content: content, container: bounds, velocity: velocity), image: image, container: bounds)
+                let step = tracking.pan(
+                    by: translation, velocity: velocity, canZoom: canZoom, content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
+                )
+                apply(step, image: image, container: bounds)
             },
             doubleTap: { location, bounds in
-                guard let image else { return }
-                let content = PhotoZoom.fitted(image.size, in: bounds)
-                settle(zoom.doubleTapped(at: centered(location, in: bounds), content: content, container: bounds), image: image, container: bounds)
+                guard let image, canZoom else { return }
+                let step = tracking.doubleTap(
+                    at: centered(location, in: bounds), content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
+                )
+                apply(step, image: image, container: bounds)
             }
         )
     }
@@ -116,10 +110,12 @@ struct PhotoPager: View {
         CGPoint(x: location.x - bounds.width / 2, y: location.y - bounds.height / 2)
     }
 
-    /// 손을 뗀 자리로 옮기고, 썸네일로는 흐릴 만큼 커졌으면 원본을 받는다.
-    private func settle(_ settled: PhotoZoom, image: UIImage, container: CGSize) {
-        animate { zoom = settled }
-        guard settled.isZoomed else { return original.retryAfterFailure() }
+    /// 새로 키우기 시작했으면 원본 실패를 잊고, 손을 뗐으면 그 자리로 옮긴 뒤 썸네일로는 흐릴 만큼 커졌을 때 원본을 받는다.
+    private func apply(_ step: ZoomTracking.Step, image: UIImage, container: CGSize) {
+        if step.beginsZoom { original.beginZoom() }
+        guard let settled = step.settled else { return }
+        animate { tracking.settle(to: settled) }
+        guard settled.isZoomed else { return }
         guard let photo = photo(photoId), original.image(of: photoId) == nil else { return }
         let fitted = PhotoZoom.fitted(image.size, in: container)
         let originalEdge = CGFloat(min(max(photo.width, photo.height), ZoomedOriginal.maxEdge))

@@ -117,8 +117,8 @@ struct ZoomedOriginalTests {
         func add() { count += 1 }
     }
 
-    @Test("원본을 받지 못하면 같은 사진에서 다시 받지 않고, 원래 크기로 돌아갔거나 다른 사진에 다녀오면 한 번 더 받아야 한다")
-    func retriesOnlyAfterReset() async throws {
+    @Test("원본을 받지 못하면 같은 사진에서 다시 받지 않고, 원래 크기에서 다시 키우기 시작했거나 다른 사진에 다녀오면 한 번 더 받아야 한다")
+    func retriesOnlyAfterNewZoom() async throws {
         let calls = Calls()
         let original = ZoomedOriginal { _ in
             await calls.add()
@@ -131,7 +131,7 @@ struct ZoomedOriginalTests {
         original.load(photo)
         #expect(await calls.count == 1)
 
-        original.retryAfterFailure()
+        original.beginZoom()
         original.load(photo)
         try await waitUntil { await calls.count == 2 && original.failed }
 
@@ -139,5 +139,89 @@ struct ZoomedOriginalTests {
         original.load(photo)
         try await waitUntil { await calls.count == 3 }
         #expect(original.image(of: photo.id) == nil)
+    }
+
+    @Test("받는 동안 원래 크기로 돌아왔다가 그 뒤에 실패가 와도, 다시 키우기 시작하면 한 번 더 받아야 한다")
+    func failureAfterZoomOutStillRetries() async throws {
+        let gate = Gate()
+        let original = ZoomedOriginal { _ in
+            _ = await gate.enter()
+            throw URLError(.timedOut)
+        }
+        let photo = Photo.exported("photo")
+        original.load(photo)
+        await gate.waitForCalls(1)
+        // 원래 크기로 돌아온 때다. 아직 실패를 모른다.
+        await gate.open(1)
+        try await waitUntil { original.failed }
+
+        original.beginZoom()
+        original.load(photo)
+        await gate.waitForCalls(2)
+        await gate.open(2)
+        try await waitUntil { original.failed }
+    }
+}
+
+/// 손가락 동작마다 확대가 어떻게 바뀌는지. 세운 아이폰에 가로 4:3 사진이다.
+struct ZoomTrackingTests {
+    private let container = CGSize(width: 393, height: 852)
+    private let content = CGSize(width: 393, height: 294.75)
+
+    private func pinch(_ tracking: inout ZoomTracking, _ ratio: CGFloat, ended: Bool = false, canZoom: Bool = true) -> ZoomTracking.Step {
+        tracking.pinch(ratio: ratio, at: .zero, ended: ended, canZoom: canZoom, content: content, container: container)
+    }
+
+    @Test("원래 크기에서 벌리거나 두 번 누르기 시작할 때만 새 확대로 쳐야 한다")
+    func beginsZoomOnlyFromOriginalSize() {
+        var tracking = ZoomTracking()
+        #expect(pinch(&tracking, 1.5).beginsZoom)
+        #expect(!pinch(&tracking, 2).beginsZoom)
+        let settled = pinch(&tracking, 2, ended: true).settled
+        #expect(settled?.scale == 2)
+        tracking.settle(to: settled!)
+        #expect(!pinch(&tracking, 1.2).beginsZoom)
+        _ = pinch(&tracking, 0.3, ended: true)
+
+        var tapped = ZoomTracking()
+        #expect(tapped.doubleTap(at: .zero, content: content, container: container).beginsZoom)
+    }
+
+    @Test("커진 채 정보가 열려 확대가 풀린 뒤 다시 키우면, 새 확대로 쳐야 한다")
+    func zoomAfterInfoIsNew() {
+        var tracking = ZoomTracking()
+        tracking.settle(to: PhotoZoom(scale: 3))
+        tracking.reset()
+        #expect(tracking.zoom == PhotoZoom())
+        #expect(pinch(&tracking, 2).beginsZoom)
+    }
+
+    @Test("벌리는 중에 정보가 열리면 그 벌리기는 끝날 때까지 무시해, 정보를 닫아도 원래 크기여야 한다")
+    func pinchDuringInfoIsIgnored() {
+        var tracking = ZoomTracking()
+        _ = pinch(&tracking, 2)
+        tracking.reset()
+        // 정보가 열려 있는 동안 남은 손가락이 더 벌린다.
+        #expect(pinch(&tracking, 2.5, canZoom: false) == .init())
+        #expect(tracking.zoom == PhotoZoom())
+        // 정보를 닫았는데 같은 손가락이 이어진다. 누적 배율 2.5배로 한 번에 커지지 않는다.
+        #expect(pinch(&tracking, 2.6) == .init())
+        #expect(pinch(&tracking, 2.6, ended: true) == .init())
+        #expect(tracking.zoom == PhotoZoom())
+        // 새로 벌리면 다시 받는다.
+        #expect(pinch(&tracking, 1.5).beginsZoom)
+        #expect(tracking.zoom.scale == 1.5)
+    }
+
+    @Test("끄는 중에 정보가 열리면 사진이 밀린 채 남지 않아야 한다")
+    func panDuringInfoIsIgnored() {
+        var tracking = ZoomTracking()
+        tracking.settle(to: PhotoZoom(scale: 2))
+        _ = tracking.pan(by: CGSize(width: 80, height: 0), velocity: nil, canZoom: true, content: content, container: container)
+        #expect(tracking.zoom.offset.width == 80)
+        tracking.reset()
+        let step = tracking.pan(by: CGSize(width: 120, height: 0), velocity: .zero, canZoom: false, content: content, container: container)
+        #expect(step == .init())
+        #expect(tracking.zoom == PhotoZoom())
     }
 }
