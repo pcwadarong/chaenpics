@@ -11,7 +11,7 @@ Sign in with Apple은 유료 Apple 계정이 생긴 뒤에 따로 붙인다. App
 
 > **R2를 처음 켤 때 결제 수단 등록을 요구할 수 있다.** 무료 한도(저장 10GB) 안에서 쓰더라도 대시보드의 R2 화면에서 결제 정보를 먼저 넣으라고 할 수 있다. Workers와 D1은 무료 플랜으로 된다.
 
-> **prod는 이 문서로 만들지 않는다.** staging에서 아래 확인이 모두 끝난 뒤 [PROD.md](PROD.md)의 순서로 따로 연다. prod 버킷 이름을 staging 설정에 넣지 않게, `staging/config.ts`는 이름에 `staging`이 없는 버킷을 거절한다.
+> **prod는 이 문서로 만들지 않는다.** staging에서 아래 "다 했는지 보기" 중 업로드, 휴지통, 복구, 앱이 받은 주소로 지우기 거절이 끝난 뒤 [PROD.md](PROD.md)의 순서로 따로 연다. 백업 복원과 예약 실행(11번)은 prod를 여는 조건이 아니다. 윈도우 백업은 prod에 올린 폰 사진을 사진 앱에서 지우기 전에 prod로 한다. prod 버킷 이름을 staging 설정에 넣지 않게, `staging/config.ts`는 이름에 `staging`이 없는 버킷을 거절한다.
 
 | 표시 | 뜻 |
 | --- | --- |
@@ -57,13 +57,18 @@ export CHAENPICS_STAGING_BUCKET=<정한 버킷 이름>
 npx wrangler d1 create chaenpics-staging --location apac
 ```
 
-이름은 `chaenpics-staging` 그대로 쓴다. 설정의 `database_name`과 같아야 한다. 출력에 나온 `database_id`를 셸에 둔다.
+이름은 `chaenpics-staging` 그대로 쓴다. 설정의 `database_name`과 같아야 한다.
 
-> **설정 파일에 추가할지 물으면 아니오를 고른다.** 예를 고르면 실제 id가 `api/wrangler.jsonc`에 들어가 커밋될 수 있다. 끝난 뒤 `git status`에 `wrangler.jsonc`가 보이면 `git checkout wrangler.jsonc`로 되돌린다. 2번의 버킷도 같다.
+> **설정 파일에 추가할지 물으면 반드시 No(아니오)를 고른다.** Yes를 고르면 wrangler가 `api/wrangler.jsonc`를 다시 써서 모든 줄 모양이 바뀌고, 실제 id와 `remote: true`가 들어가 커밋될 수 있다(prod에서 확인했다). 2번의 버킷에서 같은 질문이 나와도 No다. Yes를 골랐으면 `api/`에서 **그 파일만** `git checkout -- wrangler.jsonc`로 되돌리고 `git status --short`가 비는지 본다.
+
+id는 출력에서 복사하지 않고, 계정의 D1 목록에서 이름으로 꺼내 셸에 둔다.
 
 ```bash
-export CHAENPICS_STAGING_D1_ID=<출력의 database_id>
+export CHAENPICS_STAGING_D1_ID=$(npx wrangler d1 list --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).filter(d=>d.name==="chaenpics-staging");if(r.length!==1)process.exit(1);console.log(r[0].uuid)})')
+echo "$CHAENPICS_STAGING_D1_ID"
 ```
+
+uuid 한 줄이 나와야 한다. 빈 줄이면 `chaenpics-staging`을 하나로 찾지 못한 것이니 6번으로 가지 않는다.
 
 무르려면 `npx wrangler d1 delete chaenpics-staging`이다. 아직 빈 DB라 잃는 것이 없다.
 
@@ -99,10 +104,12 @@ npx wrangler r2 object put "$CHAENPICS_STAGING_BUCKET/lock-check/first.txt" --fi
 | 시도 | 명령 | 기대 |
 | --- | --- | --- |
 | 덮어쓰기 | 위 `put`을 같은 키로 한 번 더 | 거절 |
-| 지우기 | `npx wrangler r2 object delete "$CHAENPICS_STAGING_BUCKET/lock-check/first.txt" --remote` | 거절 |
+| 지우기 | `npx wrangler r2 object delete "$CHAENPICS_STAGING_BUCKET/lock-check/first.txt" --remote` | 출력으로 판정하지 않는다. 아래 `object get`과 5번의 `rclone deletefile`이 판정한다 |
 | 남았는지 | `npx wrangler r2 object get "$CHAENPICS_STAGING_BUCKET/lock-check/first.txt" --remote --pipe` | 처음 내용 그대로 |
 
-> **하나라도 통과하면 멈춘다.** 덮어쓰기나 지우기가 성공했다면 잠금이 걸리지 않은 것이다. 다음 단계로 가지 않고 3번의 `lock list`부터 다시 본다. 이 확인은 `wrangler login`의 권한(계정 전체)으로 한다. 가장 센 권한으로도 지워지지 않는 걸 보는 것이다.
+> **`object delete`는 거절됐는데도 `Delete complete.`라고 찍을 수 있다**(prod에서 잠긴 파일로 확인했다. 직후 `object get`은 성공했다). 지우기가 막혔는지는 `object get`이 파일을 돌려주는지와 5번의 `rclone deletefile`이 409 `ObjectLockedByBucketPolicy`로 거절되는지로 본다. 덮어쓰기도 같은 409로 거절된다.
+
+> **하나라도 통과하면 멈춘다.** 덮어쓰기가 성공했거나, `object get`이 파일을 못 찾거나 내용이 다르거나, `rclone deletefile`이 지웠다면 잠금이 걸리지 않은 것이다. 다음 단계로 가지 않고 3번의 `lock list`부터 다시 본다. 이 확인은 `wrangler login`의 권한(계정 전체)으로 한다. 가장 센 권한으로도 지워지지 않는 걸 보는 것이다.
 
 ## 5. 서명 토큰 만들기 ✅
 
@@ -126,7 +133,7 @@ export RCLONE_CONFIG_STG_TYPE=s3 RCLONE_CONFIG_STG_PROVIDER=Cloudflare \
   RCLONE_CONFIG_STG_ENDPOINT="$R2_S3_ENDPOINT"
 
 rclone ls "stg:$CHAENPICS_STAGING_BUCKET/lock-check"                   # 보여야 한다
-rclone deletefile "stg:$CHAENPICS_STAGING_BUCKET/lock-check/first.txt" # 거절돼야 한다
+rclone deletefile "stg:$CHAENPICS_STAGING_BUCKET/lock-check/first.txt" # 409 ObjectLockedByBucketPolicy로 거절돼야 한다. 지우기가 막혔는지를 가르는 판정이다
 ```
 
 마지막으로 대시보드 → R2 → API 토큰 관리에서 만든 토큰의 적용 대상이 staging 버킷 하나로만 보이는지 확인한다. 모든 버킷이면 토큰을 지우고 다시 만든다.
@@ -448,13 +455,13 @@ npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env 
 
 | 확인 | 어디서 | 지금 할 수 있나 |
 | --- | --- | --- |
-| 잠긴 파일의 지우기와 덮어쓰기가 거절된다 | 4번 | 된다 |
+| 잠긴 파일의 덮어쓰기가 거절되고(409), 지우기 뒤에도 `object get`이 파일을 돌려준다. `rclone deletefile`도 409로 거절된다 | 4번, 5번 | 된다 |
 | 서명 토큰이 staging 버킷 하나에만 닿는다 | 5번 끝, 대시보드의 API 토큰 관리에서 적용 대상 | 된다 |
 | 배포한 서버가 로그인 없는 요청을 거절한다 | 8번 | 된다 |
 | 웹 주소의 `/api`가 Worker에 닿는다 | 9번. 401 `unauthorized`가 오면 닿은 것 | 된다 |
 | 웹에서 올리고 내보내는 요청이 브라우저 CORS에 막히지 않는다 | 9-1. `cors list`는 지금, 브라우저 확인은 로그인 뒤 | 규칙 걸기는 된다, 브라우저 확인은 로그인 뒤 |
 | 앱이 받은 주소로 지우기를 시도하면 거절된다 | 로그인 뒤. 앱이 받은 GET 주소에 DELETE를 보내 본다 | 로그인 뒤 |
 | 업로드, 휴지통, 복구, 지금 비우기를 한 번씩 | 로그인 뒤. 가짜 사진으로 | 로그인 뒤 |
-| 백업 복원 | 로그인 뒤. `scripts/backup.sh`를 staging 버킷에 돌리고 `scripts/verify-backup.ts`로 확인한 뒤 디스크에서 되살려 열어 본다([BACKUP.md](BACKUP.md) "staging에서 해 보기", 윈도우는 [BACKUP-WINDOWS.md](BACKUP-WINDOWS.md)를 `$BackupEnv = "staging"`으로) | 로그인 뒤 |
+| 백업 복원. prod를 여는 조건은 아니다(prod는 폰 사진을 사진 앱에서 지우기 전에 [PROD.md](PROD.md) 16번 6으로 한다) | 로그인 뒤. `scripts/backup.sh`를 staging 버킷에 돌리고 `scripts/verify-backup.ts`로 확인한 뒤 디스크에서 되살려 열어 본다([BACKUP.md](BACKUP.md) "staging에서 해 보기", 윈도우는 [BACKUP-WINDOWS.md](BACKUP-WINDOWS.md)를 `$BackupEnv = "staging"`으로) | 로그인 뒤 |
 | 예약 실행(휴지통 비우기, 알림, 하루 메모 글 지우기) 켜기 | 11번. 손 확인이 끝난 뒤 그 PR을 머지하고 배포한다 | 로그인 뒤 |
 | 버킷과 DB에 환경 이름 `staging`을 적는다 | 12번. 적기 전에는 비우기만 멈춘다 | 된다 |
