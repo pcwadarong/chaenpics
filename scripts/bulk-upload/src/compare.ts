@@ -66,14 +66,30 @@ function parseAll<T>(items: unknown[], parse: (item: unknown) => T | null, what:
   });
 }
 
-/** 서버의 폴더, 사진, 휴지통을 끝까지 받는다. 하나라도 다 받지 못하면 오류를 던진다. */
+/** 세 목록의 시점이 맞지 않을 때 처음부터 다시 받는 횟수. */
+export const SNAPSHOT_ATTEMPTS = 3;
+
+/**
+ * 서버의 폴더, 사진, 휴지통을 끝까지 받는다. 하나라도 다 받지 못하면 오류를 던진다.
+ * 세 목록의 `revision`이 다르면 받는 사이에 사진이 바뀐 것이라 처음부터 다시 받는다.
+ * 사진 목록을 받은 뒤 휴지통을 받기 전에 사진을 복구하면 그 사진은 두 목록 어디에도 없어 "새로 올림"으로 세게 된다.
+ */
 export async function readSnapshot(client: Client, onProgress?: (what: string, pages: number) => void): Promise<Snapshot> {
-  const inbox = (await client.request("GET /folders/inbox")) as { id?: unknown } | null;
-  if (!isString(inbox?.id)) throw new ServerError("서버가 받은 편지함을 알려 주지 않았어요");
-  const folders = parseAll(await readAll(client, "GET /folders", (n) => onProgress?.("폴더", n)), asFolder, "폴더");
-  const photos = parseAll(await readAll(client, "GET /photos", (n) => onProgress?.("사진", n)), asPhoto, "사진");
-  const trash = parseAll(await readAll(client, "GET /photos/trash", (n) => onProgress?.("휴지통", n)), asPhoto, "휴지통");
-  return { inboxId: inbox.id, folders, photos, trash };
+  for (let attempt = 1; attempt <= SNAPSHOT_ATTEMPTS; attempt++) {
+    const inbox = (await client.request("GET /folders/inbox")) as { id?: unknown } | null;
+    if (!isString(inbox?.id)) throw new ServerError("서버가 받은 편지함을 알려 주지 않았어요");
+    const folders = await readAll(client, "GET /folders", (n) => onProgress?.("폴더", n));
+    const photos = await readAll(client, "GET /photos", (n) => onProgress?.("사진", n));
+    const trash = await readAll(client, "GET /photos/trash", (n) => onProgress?.("휴지통", n));
+    if (folders.revision !== photos.revision || photos.revision !== trash.revision) continue;
+    return {
+      inboxId: inbox.id,
+      folders: parseAll(folders.items, asFolder, "폴더"),
+      photos: parseAll(photos.items, asPhoto, "사진"),
+      trash: parseAll(trash.items, asPhoto, "휴지통"),
+    };
+  }
+  throw new ServerError(`목록을 받는 동안 서버의 사진이 계속 바뀌어 ${SNAPSHOT_ATTEMPTS}번 다시 받다가 멈췄어요. 폰에서 정리를 멈추고 다시 실행해 주세요`);
 }
 
 type Upload = Extract<Outcome, { status: "upload" }>;
@@ -106,7 +122,16 @@ export type Note =
   /** 휴지통 비우기가 지우는 중이다. */
   | "purging";
 
-export type FolderMatch = { names: AppPath; id: string | null; files: number };
+export type FolderMatch = {
+  names: AppPath;
+  id: string | null;
+  files: number;
+  /**
+   * 새로 만들 폴더인데 같은 위치에 대소문자만 다른 서버 폴더가 있으면 그 이름. 저절로 합치지 않고 알리기만 한다.
+   * 서버는 이름을 글자 그대로 가르므로(`folders_sibling_name`) 그대로 두면 두 폴더가 생긴다.
+   */
+  caseVariant?: string;
+};
 
 export type Comparison = {
   plan: Plan;
@@ -141,6 +166,15 @@ function folderIndex(folders: readonly ServerFolder[]) {
         parent = found.id;
       }
       return parent === "" ? null : parent;
+    },
+    /** 위 폴더는 다 있고 마지막 이름만 없을 때, 같은 위치에 대소문자만 다른 서버 폴더의 이름. */
+    caseVariant(names: AppPath): string | undefined {
+      const parent = names.length === 1 ? "" : this.find(names.slice(0, -1));
+      if (parent === null) return undefined;
+      const last = names.at(-1)!;
+      const lower = last.toLowerCase();
+      for (const name of children.get(parent)?.keys() ?? []) if (name !== last && name.toLowerCase() === lower) return name;
+      return undefined;
     },
     /** 서버 폴더의 이름 경로. 부모를 따라 올라간다. 고리가 있거나 부모가 없으면 `null`. */
     pathOf(id: string): AppPath | null {
@@ -202,7 +236,12 @@ export function compare(plan: Plan, snapshot: Snapshot): Comparison {
     for (let depth = 1; depth <= folder.length; depth++) {
       const names = folder.slice(0, depth);
       const key = JSON.stringify(names);
-      const entry = needed.get(key) ?? { names, id: index.find(names), files: 0 };
+      let entry = needed.get(key);
+      if (entry === undefined) {
+        const id = index.find(names);
+        const caseVariant = id === null ? index.caseVariant(names) : undefined;
+        entry = { names, id, files: 0, ...(caseVariant === undefined ? {} : { caseVariant }) };
+      }
       if (depth === folder.length) entry.files++;
       needed.set(key, entry);
     }
@@ -300,6 +339,13 @@ export function summarizeComparison(c: Comparison, header: string): string {
   );
   for (const folder of newFolders.slice(0, 20)) lines.push(`    + ${folderLabel(folder.names)} (${count(folder.files)}장)`);
   if (newFolders.length > 20) lines.push(`    … ${count(newFolders.length - 20)}개 더, 폴더 CSV에 다 있어요`);
+  const variants = newFolders.filter((f) => f.caseVariant !== undefined);
+  if (variants.length > 0) {
+    lines.push(`   !! 서버에 대소문자만 다른 폴더가 있어 따로 만들어요 ${count(variants.length)}개. 합치려면 PC 폴더 이름을 서버와 같게 바꾸고 다시 실행해요`);
+    for (const folder of variants.slice(0, 20)) {
+      lines.push(`      ${folderLabel(folder.names)} ↔ 서버 ${folderLabel([...folder.names.slice(0, -1), folder.caseVariant!])}`);
+    }
+  }
   lines.push(`이미 서버에 있음  ${count(of("exists").length)}장 (건너뜀, 서버의 폴더 그대로)`);
   if (c.elsewhere > 0) lines.push(`    계획과 다른 폴더에 있음 ${count(c.elsewhere)}장 (옮기지 않아요. 옮기려면 앱에서)`);
   lines.push(`휴지통에 있음     ${count(of("trash").length)}장 (건너뜀. 30일이 지나면 지워져요. 살리려면 앱의 휴지통에서)`);
@@ -352,7 +398,10 @@ export function comparisonRows(c: Comparison): (string | number)[][] {
 }
 
 export function folderRows(c: Comparison): (string | number)[][] {
-  const rows: (string | number)[][] = [["앱 폴더", "서버", "새로 올릴 사진 수(바로 든 것)", "서버 폴더 id"]];
-  for (const folder of c.folders) rows.push([folderLabel(folder.names), folder.id === null ? "새로 만듦" : "이미 있음", folder.files, folder.id ?? ""]);
+  const rows: (string | number)[][] = [["앱 폴더", "서버", "새로 올릴 사진 수(바로 든 것)", "서버 폴더 id", "주의"]];
+  for (const folder of c.folders) {
+    const note = folder.caseVariant === undefined ? "" : `서버에 대소문자만 다른 "${folder.caseVariant}"가 있음`;
+    rows.push([folderLabel(folder.names), folder.id === null ? "새로 만듦" : "이미 있음", folder.files, folder.id ?? "", note]);
+  }
   return rows;
 }

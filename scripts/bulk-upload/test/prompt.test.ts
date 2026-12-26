@@ -4,7 +4,7 @@
  */
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { Cancelled, openPrompt } from "../src/prompt.ts";
+import { Cancelled, NotTerminal, openPrompt } from "../src/prompt.ts";
 
 const SECRET = "c2VjcmV0LXByb21wdA.c2lnbmF0dXJl";
 
@@ -47,6 +47,27 @@ describe("터미널에서", () => {
     expect(input.modes).toEqual([true, false]);
   });
 
+  it("붙여 넣기 표시가 두 덩어리로 나뉘어 와도 값에 남지 않는다", async () => {
+    const { input, output } = fakeTerminal();
+    const answer = openPrompt(input, output).hidden("값: ");
+    input.write("\u001b[20");
+    input.write(`0~${SECRET}\u001b`);
+    input.write("[201~\r");
+    expect(await answer).toBe(SECRET);
+  });
+
+  it("값 없이 온 Enter는 넘긴다. 앞에서 붙여 넣은 줄바꿈이 남아 다음 물음에 빈 값으로 들어가지 않게", async () => {
+    const { input, output } = fakeTerminal();
+    const prompt = openPrompt(input, output);
+    const first = prompt.hidden("값: ");
+    input.write("a\r\n");
+    expect(await first).toBe("a");
+    const second = prompt.hidden("값: ");
+    input.write("\r");
+    input.write("b\r");
+    expect(await second).toBe("b");
+  });
+
   it("여러 번 물을 수 있다", async () => {
     const { input, output } = fakeTerminal();
     const prompt = openPrompt(input, output);
@@ -60,12 +81,18 @@ describe("터미널에서", () => {
 });
 
 describe("터미널이 아니면", () => {
+  it("시험용으로 켜지 않으면 받지 않는다(파이프로 넘긴 값은 PowerShell 기록에 남는다)", async () => {
+    const input = new PassThrough();
+    input.end(`${SECRET}\n`);
+    await expect(openPrompt(input, new PassThrough()).hidden("값: ")).rejects.toBeInstanceOf(NotTerminal);
+  });
+
   it("한 줄씩 읽고, 한꺼번에 온 줄은 다음 물음에 쓴다. 끝나면 null", async () => {
     const input = new PassThrough();
     const output = new PassThrough();
     let shown = "";
     output.on("data", (chunk) => (shown += chunk));
-    const prompt = openPrompt(input, output);
+    const prompt = openPrompt(input, output, { allowPiped: true });
     input.end(`첫째\r\n${SECRET}\n`);
     expect(await prompt.hidden("값: ")).toBe("첫째");
     expect(await prompt.hidden("값: ")).toBe(SECRET);

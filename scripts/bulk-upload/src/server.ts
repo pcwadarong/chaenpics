@@ -166,31 +166,45 @@ export function openClient(server: Server, cookie: string, fetchImpl: FetchLike 
 export const LIST_ATTEMPTS = 3;
 
 /** 목록 한 쪽의 모양. 서버의 `Page`와 같다(`api/src/page.ts`). */
-type Page = { items: unknown[]; next_cursor: string | null };
+type Page = { items: unknown[]; next_cursor: string | null; revision: string };
 
 function isPage(body: unknown): body is Page {
   const page = body as Page | null;
-  return Array.isArray(page?.items) && (page.next_cursor === null || typeof page.next_cursor === "string");
+  return Array.isArray(page?.items) && (page.next_cursor === null || typeof page.next_cursor === "string") && typeof page.revision === "string";
 }
+
+/**
+ * 끝까지 받은 목록과 그 시점. 서버는 사진이 바뀔 때마다 달라지는 `revision`을 쪽마다 준다.
+ * 한 목록 안에서는 쪽마다 같다(다르면 서버가 409 `list_changed`를 준다). 여러 목록끼리 시점을 맞출 때 견준다.
+ */
+export type List = { items: unknown[]; revision: string };
 
 /**
  * 나눠 주는 목록을 끝까지 받는다. 중간에 하나라도 실패하면 받은 것을 버리고 오류를 던진다.
  * 반쯤 받은 목록으로 견주면 이미 있는 사진을 "새로 올림"으로 세게 된다.
  */
-export async function readAll(client: Client, route: "GET /folders" | "GET /photos" | "GET /photos/trash", onPage?: (pages: number) => void): Promise<unknown[]> {
+export async function readAll(client: Client, route: "GET /folders" | "GET /photos" | "GET /photos/trash", onPage?: (pages: number) => void): Promise<List> {
   for (let attempt = 1; ; attempt++) {
     const items: unknown[] = [];
     let cursor: string | null = null;
+    let revision: string | null = null;
+    // 서버가 같은 다음 쪽을 다시 주면 끝없이 돈다. 그때는 멈춘다.
+    const seen = new Set<string>();
     let pages = 0;
     try {
       do {
         const body = await client.request(route, cursor === null ? {} : { cursor });
         if (!isPage(body)) throw new ServerError(`서버의 목록 모양이 예상과 달라요(${route})`);
         items.push(...body.items);
+        revision ??= body.revision;
         cursor = body.next_cursor;
+        if (cursor !== null) {
+          if (seen.has(cursor)) throw new ServerError(`서버가 같은 쪽을 다시 줘서 멈췄어요(${route})`);
+          seen.add(cursor);
+        }
         onPage?.(++pages);
       } while (cursor !== null);
-      return items;
+      return { items, revision: revision! };
     } catch (error) {
       // 폰이 사진을 고치는 중이면 목록이 바뀐다. 처음부터 다시 받으면 된다.
       if (error instanceof ServerError && error.code === "list_changed" && attempt < LIST_ATTEMPTS) continue;

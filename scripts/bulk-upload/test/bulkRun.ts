@@ -10,10 +10,13 @@ const BULK = fileURLToPath(new URL("../bulk.ts", import.meta.url));
 
 export type Run = { code: number | null; stdout: string; stderr: string };
 
-/** bulk.ts를 띄워 `input`을 표준 입력으로 넣는다. 터미널이 아니라 붙여 넣기는 한 줄씩 읽힌다. */
+/**
+ * bulk.ts를 띄워 `input`을 표준 입력으로 넣는다. 터미널이 아니라 시험용 환경 변수를 켜야 붙여 넣기가 한 줄씩 읽힌다.
+ * `env`에서 그 변수를 빈 값으로 주면 실제 실행처럼 거절된다.
+ */
 export function runBulk(args: string[], input: string, env: Record<string, string>): Promise<Run> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [BULK, ...args], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [BULK, ...args], { env: { ...process.env, CHAENPICS_BULK_PIPED_INPUT_FOR_TESTS: "1", ...env }, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));

@@ -2,7 +2,20 @@
  * 계획과 서버 목록 견주기(`src/compare.ts`). 서버에 닿지 않고 만든 계획과 목록으로 본다.
  */
 import { describe, expect, it } from "vitest";
-import { compare, comparisonRows, folderRows, monthlyCost, type ServerFolder, type ServerPhoto, type Snapshot, summarizeComparison } from "../src/compare.ts";
+import {
+  compare,
+  comparisonRows,
+  folderRows,
+  monthlyCost,
+  readSnapshot,
+  SNAPSHOT_ATTEMPTS,
+  type ServerFolder,
+  type ServerPhoto,
+  type Snapshot,
+  summarizeComparison,
+} from "../src/compare.ts";
+import { openClient, parseServer, type Server, ServerError } from "../src/server.ts";
+import { pathOf, startFakeServer } from "./fakeServer.ts";
 import type { Meta } from "../src/metadata.ts";
 import type { AppPath, Outcome, Plan } from "../src/plan.ts";
 
@@ -170,9 +183,9 @@ describe("폴더", () => {
     ]);
     expect(result.elsewhere).toBe(1);
     expect(folderRows(result).slice(1)).toEqual([
-      ["여행", "이미 있음", 0, "folder-travel"],
-      ["여행 / 2026.10 제주", "이미 있음", 1, "folder-jeju"],
-      ["여행 / 2026.10 제주 / 1일차", "새로 만듦", 1, ""],
+      ["여행", "이미 있음", 0, "folder-travel", ""],
+      ["여행 / 2026.10 제주", "이미 있음", 1, "folder-jeju", ""],
+      ["여행 / 2026.10 제주 / 1일차", "새로 만듦", 1, "", ""],
     ]);
     const summary = summarizeComparison(result, "");
     expect(summary).toContain("새로 만들 폴더    1개   이미 있는 폴더 2개에도 넣음");
@@ -183,7 +196,21 @@ describe("폴더", () => {
   it("이름은 글자 그대로 견준다. 대소문자가 다르면 다른 폴더다(서버의 유니크 인덱스와 같다)", () => {
     const plan = planOf([upload("D:\\사진\\Travel\\a.jpg", ["Travel"], "a")]);
     const snapshot = { ...snapshotOf(), folders: [...FOLDERS, { id: "folder-t", parent_id: null, name: "travel" }] };
-    expect(compare(plan, snapshot).folders.map((f) => f.id)).toEqual([null]);
+    const result = compare(plan, snapshot);
+    expect(result.folders.map((f) => [f.id, f.caseVariant])).toEqual([[null, "travel"]]);
+    // 저절로 합치지 않고 알리기만 한다.
+    expect(summarizeComparison(result, "")).toContain("!! 서버에 대소문자만 다른 폴더가 있어 따로 만들어요 1개");
+    expect(summarizeComparison(result, "")).toContain("Travel ↔ 서버 travel");
+    expect(folderRows(result)[1]![4]).toBe('서버에 대소문자만 다른 "travel"가 있음');
+  });
+
+  it("대소문자만 다른 폴더는 같은 위치에서만 찾는다", () => {
+    const plan = planOf([upload("D:\\사진\\여행\\Jeju\\a.jpg", ["여행", "Jeju"], "a")]);
+    const snapshot = { ...snapshotOf(), folders: [...FOLDERS, { id: "folder-j", parent_id: null, name: "jeju" }] };
+    expect(compare(plan, snapshot).folders.map((f) => [f.names.join("/"), f.caseVariant])).toEqual([
+      ["여행", undefined],
+      ["여행/Jeju", undefined],
+    ]);
   });
 
   it("이미 있는 사진이 계획과 같은 폴더에 있으면 다른 폴더로 세지 않는다", () => {
@@ -221,5 +248,47 @@ describe("보고", () => {
       ["새로 올림", "D:\\사진\\l.heic", 1000, ""],
       ["이미 있음", "D:\\사진\\b.jpg", 100, "photo-b"],
     ]);
+  });
+});
+
+describe("서버 목록 받기", () => {
+  const COOKIE = "c25hcHNob3Q.c2lnbmF0dXJl";
+
+  /** `revisions(n)`이 n번째 받기에서 [폴더, 사진, 휴지통]의 revision을 준다. */
+  async function serveLists(revisions: (round: number) => [string, string, string]) {
+    let round = 0;
+    const server = await startFakeServer((request) => {
+      const path = pathOf(request.url);
+      if (path === "/folders/inbox") {
+        round++;
+        return { body: { id: "folder-inbox" } };
+      }
+      const [folders, photos, trash] = revisions(round);
+      if (path === "/folders") return { body: { items: FOLDERS, next_cursor: null, revision: folders } };
+      if (path === "/photos") return { body: { items: [photo("a", "folder-inbox")], next_cursor: null, revision: photos } };
+      return { body: { items: [], next_cursor: null, revision: trash } };
+    });
+    return { server, client: openClient(parseServer(server.url) as Server, COOKIE) };
+  }
+
+  it("세 목록의 시점이 다르면 처음부터 다시 받는다(사진 목록과 휴지통 사이에 복구된 사진을 놓치지 않게)", async () => {
+    const { server, client } = await serveLists((round) => (round === 1 ? ["1.0.0.0.0", "1.0.0.0.0", "2.0.0.0.0"] : ["2.0.0.0.0", "2.0.0.0.0", "2.0.0.0.0"]));
+    try {
+      const snapshot = await readSnapshot(client);
+      expect(snapshot.photos.map((p) => p.id)).toEqual(["photo-a"]);
+      expect(server.requests.filter((r) => pathOf(r.url) === "/photos/trash")).toHaveLength(2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("계속 다르면 정한 횟수만큼만 받고 멈춘다", async () => {
+    const { server, client } = await serveLists((round) => ["1", "1", String(round + 1)]);
+    try {
+      await expect(readSnapshot(client)).rejects.toThrow(ServerError);
+      expect(server.requests.filter((r) => pathOf(r.url) === "/folders/inbox")).toHaveLength(SNAPSHOT_ATTEMPTS);
+    } finally {
+      await server.close();
+    }
   });
 });

@@ -190,7 +190,7 @@ describe("목록 끝까지 받기", () => {
   it("다음 쪽이 없을 때까지 받는다", async () => {
     const list = pagedList(3);
     const server = await serve((r) => list(r.url));
-    expect(await readAll(openClient(serverOf(server.url), COOKIE), "GET /photos")).toEqual([{ n: 0 }, { n: 1 }, { n: 2 }]);
+    expect(await readAll(openClient(serverOf(server.url), COOKIE), "GET /photos")).toEqual({ items: [{ n: 0 }, { n: 1 }, { n: 2 }], revision: "r" });
     expect(server.requests.map((r) => [pathOf(r.url), cursorOf(r.url)])).toEqual([
       ["/photos", null],
       ["/photos", "1"],
@@ -201,7 +201,7 @@ describe("목록 끝까지 받기", () => {
   it("받는 중에 목록이 바뀌면 처음부터 다시 받는다", async () => {
     const list = pagedList(3, { changedAt: 2, failures: 2 });
     const server = await serve((r) => list(r.url));
-    expect(await readAll(openClient(serverOf(server.url), COOKIE), "GET /photos/trash")).toEqual([{ n: 0 }, { n: 1 }, { n: 2 }]);
+    expect((await readAll(openClient(serverOf(server.url), COOKIE), "GET /photos/trash")).items).toEqual([{ n: 0 }, { n: 1 }, { n: 2 }]);
     expect(server.requests.filter((r) => cursorOf(r.url) === null)).toHaveLength(3);
   });
 
@@ -217,6 +217,13 @@ describe("목록 끝까지 받기", () => {
     const server = await serve((r) => list(r.url));
     const error = await failure(() => readAll(openClient(serverOf(server.url), COOKIE), "GET /folders"));
     expect(error.status).toBe(500);
+  });
+
+  it("서버가 같은 다음 쪽을 다시 주면 끝없이 돌지 않고 멈춘다", async () => {
+    const server = await serve(() => ({ body: { items: [{ n: 1 }], next_cursor: "same", revision: "r" } }));
+    const error = await failure(() => readAll(openClient(serverOf(server.url), COOKIE), "GET /photos"));
+    expect(error.message).toContain("같은 쪽");
+    expect(server.requests).toHaveLength(2);
   });
 
   it("목록 모양이 아니면 멈춘다", async () => {

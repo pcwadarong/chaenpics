@@ -19,7 +19,7 @@ import { describePlan } from "./src/metadata.ts";
 import { hostPath, normalizeRoot } from "./src/paths.ts";
 import { makePlan, type Plan } from "./src/plan.ts";
 import { compare, comparisonRows, folderRows, readSnapshot, serverLine, type Snapshot, summarizeComparison } from "./src/compare.ts";
-import { openPrompt, type Prompt } from "./src/prompt.ts";
+import { NotTerminal, openPrompt, type Prompt } from "./src/prompt.ts";
 import { csv, filesCsv, reportInsideRoot, summarize, writeReport, writeReportFiles } from "./src/report.ts";
 import { type Client, KIND_LABEL, openClient, parseServer, type Server, SESSION_COOKIE, sessionValue, SignedOut } from "./src/server.ts";
 import { diskSource, rootProblem } from "./src/source.ts";
@@ -161,9 +161,27 @@ async function readServer(client: Client): Promise<Snapshot> {
 }
 
 /**
+ * 붙여 넣은 값이 서버에서 언제까지 통하는지. 로그인한 뒤에는 성공이든 오류든 끝날 때 늘 보여 준다.
+ * 웹 세션은 서명된 값이라 서버에 끊을 목록이 없다(`api/src/routes/auth.ts`). 남은 기간이 15일 아래일 때 쓰면
+ * 새 30일 값을 받는다(`needsRenewal`). 모든 세션을 끊는 길은 `SESSION_SECRET`을 바꾸는 것 하나다(앱 세션도 같은 비밀 값).
+ */
+const SESSION_NOTICE = [
+  "",
+  "붙여 넣은 로그인 값은 이 창이 끝나면 이 PC의 메모리에서 사라져요. 하지만 값 자체는 서버에서 아직 통해요.",
+  "  - 웹에서 로그아웃해도 브라우저의 쿠키만 지워지고, 복사한 값은 끊기지 않아요",
+  "  - 아무도 그 값을 쓰지 않으면 길어야 30일 뒤에 끊겨요. 누가 계속 쓰면 그때마다 늘어나요",
+  "  - 값이 샜다고 생각되면 Cloudflare 대시보드에서 Worker의 SESSION_SECRET을 바꿔요. 바로 끊기고, 폰과 웹 모두 다시 로그인해야 해요",
+  "복사해 둔 곳(메모장 등)이 있으면 지워 주세요.",
+].join("\n");
+
+/** 시험만 표준 입력을 파이프로 받는다. 실제 실행에서는 터미널이 아니면 로그인 값을 받지 않는다(`src/prompt.ts`). */
+const PIPED_FOR_TESTS = process.env.CHAENPICS_BULK_PIPED_INPUT_FOR_TESTS === "1";
+
+/**
  * 서버에 로그인해 지금 목록을 받고, 폴더를 훑은 계획과 견준다. 서버에는 읽기만 하고 아무것도 올리거나 만들지 않는다.
  * 서버 목록은 두 번 받는다. 처음은 훑기 전에 서버를 보여 주고 목록을 끝까지 받을 수 있는지 보려고,
  * 두 번째는 몇 시간 훑는 동안 바뀐 것을 반영하려고.
+ * 훑은 결과는 두 번째 목록을 받기 전에 계획 보고서로 먼저 남긴다. 목록을 못 받아도 몇 시간의 훑기를 잃지 않게.
  */
 async function compareCommand(folder: string, reportDir: string, serverInput: string): Promise<number> {
   const server = parseServer(serverInput);
@@ -173,44 +191,70 @@ async function compareCommand(folder: string, reportDir: string, serverInput: st
   }
   const chosen = await folders(folder, reportDir);
   if (chosen === null) return 2;
+  if (!process.stdin.isTTY && !PIPED_FOR_TESTS) {
+    console.error(new NotTerminal().message);
+    return 2;
+  }
   console.log(`서버: ${KIND_LABEL[server.kind]}  ${server.base}\n`);
 
-  const prompt = openPrompt(process.stdin, process.stdout);
-  let client: Client | null;
+  const prompt = openPrompt(process.stdin, process.stdout, { allowPiped: PIPED_FOR_TESTS });
+  let client: Client | null = null;
+  let loggedIn = false;
   try {
     client = await login(server, prompt);
+    loggedIn = client !== null;
+    if (client === null) {
+      console.error("로그인하지 못해 멈췄어요. 아무것도 올리지 않았어요");
+      return 1;
+    }
+    /** 목록을 받다 401이 나면(값이 만료됐거나 서버의 비밀 값이 바뀜) 다시 붙여 넣게 한다. */
+    const readWithLogin = async (): Promise<Snapshot | null> => {
+      for (;;) {
+        try {
+          return await readServer(client!);
+        } catch (error) {
+          if (!(error instanceof SignedOut)) throw error;
+          console.error(error.message);
+          client = await login(server, prompt);
+          if (client === null) return null;
+        }
+      }
+    };
+
+    const before = await readWithLogin();
+    if (before === null) return 1;
+    console.log(`\n${serverLine(KIND_LABEL[server.kind], server.base, before)}\n`);
+    const scanned = await scan(chosen.root);
+    if (scanned === null) return 1;
+    const at = stamp();
+    const planFiles = await writeReportFiles(hostPath, chosen.root, chosen.reports, [
+      [`요약-${at}.txt`, `${summarize(scanned)}\n`],
+      [`파일-${at}.csv`, filesCsv(scanned)],
+    ]);
+    console.log("훑은 결과를 계획 보고서로 남겼어요:");
+    for (const file of planFiles) console.log(`  ${file}`);
+    console.log("서버의 지금 목록을 다시 받는 중");
+    const snapshot = await readWithLogin();
+    if (snapshot === null) {
+      console.error("로그인하지 못해 견주지 못했어요. 계획 보고서는 위에 남아 있어요");
+      return 1;
+    }
+    const comparison = compare(scanned, snapshot);
+    const summary = summarizeComparison(comparison, serverLine(KIND_LABEL[server.kind], server.base, snapshot));
+    const files = await writeReportFiles(hostPath, chosen.root, chosen.reports, [
+      [`견주기-${at}.txt`, `${summary}\n`],
+      [`견주기-파일-${at}.csv`, csv(comparisonRows(comparison))],
+      [`견주기-폴더-${at}.csv`, csv(folderRows(comparison))],
+    ]);
+    console.log(`\n${summary}\n`);
+    console.log("자세한 목록:");
+    for (const file of [...files, ...planFiles]) console.log(`  ${file}`);
+    return 0;
   } finally {
     prompt.close();
+    // 서버가 받은 값을 한 번이라도 붙여 넣었으면, 오류로 끝나도 알린다.
+    if (loggedIn) console.log(SESSION_NOTICE);
   }
-  if (client === null) {
-    console.error("로그인하지 못해 멈췄어요. 아무것도 올리지 않았어요");
-    return 1;
-  }
-
-  const before = await readServer(client);
-  console.log(`\n${serverLine(KIND_LABEL[server.kind], server.base, before)}\n`);
-  const scanned = await scan(chosen.root);
-  if (scanned === null) return 1;
-  console.log("서버의 지금 목록을 다시 받는 중");
-  const snapshot = await readServer(client);
-  const comparison = compare(scanned, snapshot);
-  const summary = summarizeComparison(comparison, serverLine(KIND_LABEL[server.kind], server.base, snapshot));
-  const at = stamp();
-  const files = await writeReportFiles(hostPath, chosen.root, chosen.reports, [
-    [`견주기-${at}.txt`, `${summary}\n`],
-    [`견주기-파일-${at}.csv`, csv(comparisonRows(comparison))],
-    [`견주기-폴더-${at}.csv`, csv(folderRows(comparison))],
-    [`요약-${at}.txt`, `${summarize(scanned)}\n`],
-    [`파일-${at}.csv`, filesCsv(scanned)],
-  ]);
-  console.log(`\n${summary}\n`);
-  console.log("자세한 목록:");
-  for (const file of files) console.log(`  ${file}`);
-  console.log(
-    `\n붙여 넣은 로그인 값은 이 창이 끝나면 사라져요. 다만 웹 로그아웃은 브라우저의 쿠키만 지우고 그 값은 웹에서 받은 때부터 30일 동안 서버에서 통해요(서명된 값이라 서버가 따로 끊지 않아요).` +
-      `\n다른 사람이 이 PC를 쓴다면 끝난 뒤 웹 뷰어에서 로그아웃하고, 복사해 둔 곳(메모장 등)이 있으면 지워 주세요.`,
-  );
-  return 0;
 }
 
 async function thumbsCheck(folder: string, reportDir: string, count: number): Promise<number> {

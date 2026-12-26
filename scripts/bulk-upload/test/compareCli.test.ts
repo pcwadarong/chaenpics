@@ -13,7 +13,8 @@ import { type FakeServer, cursorOf, pathOf, startFakeServer } from "./fakeServer
 const COOKIE = "Y2FuYXJ5LWNvb2tpZS1jbGk.c2lnbmF0dXJlLWNhbmFyeS1jbGk";
 const RENEWED = "cmVuZXdlZC1jYW5hcnktY2xp.bmV3LXNpZ25hdHVyZS1jbGk";
 const STALE = "c3RhbGUtY2FuYXJ5LWNsaQ.b2xkLXNpZ25hdHVyZS1jbGk";
-const CANARIES = [COOKIE, RENEWED, STALE];
+const SECOND = "c2Vjb25kLWNhbmFyeS1jbGk.c2Vjb25kLXNpZ25hdHVyZQ";
+const CANARIES = [COOKIE, RENEWED, STALE, SECOND];
 
 const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
@@ -27,6 +28,11 @@ describe("compare 명령", () => {
   /** 지금 통하는 쿠키. 처음 통한 요청에 새 값을 주고, 그 뒤로는 새 값만 받는다(서버의 갱신과 같다). */
   let valid: string;
   let failPhotos = false;
+  /** 사진 목록을 몇 번째 요청부터 실패시킬지. 훑은 뒤 두 번째 목록에서 실패하게 할 때 쓴다. */
+  let failPhotosFrom = Number.POSITIVE_INFINITY;
+  let photoCalls = 0;
+  /** 휴지통 목록을 준 뒤 통하는 값을 이것으로 바꾼다(첫 목록 뒤 값이 끊긴 경우). */
+  let switchAfterTrash: string | null = null;
 
   beforeAll(async () => {
     base = await mkdtemp(path.join(tmpdir(), "bulk-compare-cli-"));
@@ -73,8 +79,17 @@ describe("compare 명령", () => {
           ]),
         );
       }
-      if (route === "GET /api/photos") return failPhotos ? { status: 500, body: { error: "internal" } } : reply(page([photo("a.jpg")]));
-      if (route === "GET /api/photos/trash") return reply(page([photo("b.jpg", { deleted_at: "2026-12-20T00:00:00Z", purging: false })]));
+      if (route === "GET /api/photos") {
+        photoCalls++;
+        return failPhotos || photoCalls >= failPhotosFrom ? { status: 500, body: { error: "internal" } } : reply(page([photo("a.jpg")]));
+      }
+      if (route === "GET /api/photos/trash") {
+        if (switchAfterTrash !== null) {
+          valid = switchAfterTrash;
+          switchAfterTrash = null;
+        }
+        return reply(page([photo("b.jpg", { deleted_at: "2026-12-20T00:00:00Z", purging: false })]));
+      }
       return { status: 404, body: { error: "not_found" } };
     });
   }, 30_000);
@@ -102,7 +117,8 @@ describe("compare 명령", () => {
     expect(run.stdout).toContain("못 올림           1개");
     expect(run.stdout).toContain("합계: 훑은 항목 5개 = 새로 올림 2 + 라이브 영상 0 + 이미 있음 1 + 휴지통 1 + 같은 사진 0 + 못 올림 1");
     expect(run.stdout).toContain("아직 아무것도 올리지 않았어요.");
-    expect(run.stdout).toContain("웹 로그아웃은 브라우저의 쿠키만 지우고");
+    expect(run.stdout).toContain("웹에서 로그아웃해도 브라우저의 쿠키만 지워지고");
+    expect(run.stdout).toContain("SESSION_SECRET을 바꿔요");
 
     // 갱신된 값으로 이어 받았고, 길은 읽기 넷뿐이었다.
     const routes = new Set(server.requests.map((r) => `${r.method} ${pathOf(r.url)}`));
@@ -149,6 +165,46 @@ describe("compare 명령", () => {
     expect(empty.stderr).toContain("로그인하지 못해");
     const noServer = await runBulk(["compare", root], "", { LOCALAPPDATA: base });
     expect(noServer.code).toBe(2);
+    expect(server.requests.length).toBe(before);
+  }, 60_000);
+  it("훑은 뒤 값이 끊기면(401) 다시 붙여 넣게 하고 이어서 견준다", async () => {
+    valid = COOKIE;
+    photoCalls = 0;
+    switchAfterTrash = SECOND;
+    const reports = path.join(base, "보고서-다시-로그인");
+    const run = await runBulk(["compare", root, "--server", `${server.url}/api`, "--report-dir", reports], `${COOKIE}\n${SECOND}\n`, { LOCALAPPDATA: base });
+    expect(run.code, run.stderr).toBe(0);
+    expect(run.stderr).toContain("401");
+    expect(run.stdout).toContain("아직 아무것도 올리지 않았어요.");
+    expect(server.requests.at(-1)!.cookie).toBe(`__Host-session=${SECOND}`);
+    for (const canary of CANARIES) expect(run.stdout + run.stderr).not.toContain(canary);
+  }, 60_000);
+
+  it("훑은 뒤 목록을 못 받아도 계획 보고서는 남기고, 로그인 값 안내를 보여 준다", async () => {
+    valid = RENEWED;
+    photoCalls = 0;
+    failPhotosFrom = 2;
+    const reports = path.join(base, "보고서-두번째-실패");
+    try {
+      const run = await runBulk(["compare", root, "--server", `${server.url}/api`, "--report-dir", reports], `${RENEWED}\n`, { LOCALAPPDATA: base });
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("GET /photos, 500 internal");
+      expect((await readdir(reports)).map((name) => name.replace(/\d{8}-\d{6}/, "*")).sort()).toEqual(["요약-*.txt", "파일-*.csv"]);
+      expect(run.stdout).toContain("SESSION_SECRET을 바꿔요");
+      expect(run.stdout).not.toContain("아직 아무것도 올리지 않았어요");
+    } finally {
+      failPhotosFrom = Number.POSITIVE_INFINITY;
+    }
+  }, 60_000);
+
+  it("터미널이 아니면 로그인 값을 받지 않는다(시험용 환경 변수가 없을 때)", async () => {
+    const before = server.requests.length;
+    const run = await runBulk(["compare", root, "--server", `${server.url}/api`], `${COOKIE}\n`, {
+      LOCALAPPDATA: base,
+      CHAENPICS_BULK_PIPED_INPUT_FOR_TESTS: "",
+    });
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("터미널(PowerShell 창)에서 직접 붙여 넣어");
     expect(server.requests.length).toBe(before);
   }, 60_000);
 });
