@@ -2,8 +2,10 @@
 # Chaenpics 앱 타깃의 마지막 빌드 단계. project.yml의 postBuildScripts가 부른다. 읽기만 한다.
 #
 # LOCAL 조건이 있는 빌드(Local 설정): 가짜 로그인과 로컬 네트워크 예외가 실제로 들어갔는지 본다.
-# 그 밖의 빌드(Debug, Staging, Release, 앞으로 생길 prod): 가짜 로그인 코드와 평문 HTTP 예외가 없는지 보고, 있으면 빌드를 멈춘다.
-# DEBUG 조건이 없는 빌드(Staging, Release, 앞으로 생길 prod): 기준값 실험실(사진 앱의 사진을 읽는 개발용 화면)이 없는지 본다.
+# 그 밖의 빌드(Debug, Staging, Prod, Release): 가짜 로그인 코드와 평문 HTTP 예외가 없는지 보고, 있으면 빌드를 멈춘다.
+# DEBUG 조건이 없는 빌드(Staging, Prod, Release): 기준값 실험실(사진 앱의 사진을 읽는 개발용 화면)이 없는지 본다.
+# Prod 빌드: 서버 주소가 https이고, 자리 표시자(SUBDOMAIN)나 staging 주소가 아닌지 본다. 진짜 사진이 staging에 올라가거나
+# 닿지 않는 주소로 깔리는 것을 막는다.
 set -eu
 
 PLIST="$SCRIPT_INPUT_FILE_0"
@@ -60,4 +62,24 @@ case " ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} " in
   fi
   ;;
 esac
+if [ "${CONFIGURATION:-}" = Prod ]; then
+  URL=$("$BUDDY" -c "Print :ChaenpicsAPIBaseURL" "$PLIST" 2>/dev/null || true)
+  case "$URL" in
+  https://*) ;;
+  *)
+    echo "error: Prod 빌드의 서버 주소가 https가 아니다($URL). ios/Config/Prod.local.xcconfig를 본다(docs/APPLE.md 3번)." >&2
+    exit 1
+    ;;
+  esac
+  case "$URL" in
+  *SUBDOMAIN*)
+    echo "error: Prod 빌드의 서버 주소가 자리 표시자 그대로다. ios/Config/Prod.local.xcconfig에 prod 주소를 적는다(docs/APPLE.md 3번)." >&2
+    exit 1
+    ;;
+  esac
+  if printf '%s' "$URL" | grep -qi staging; then
+    echo "error: Prod 빌드에 staging 주소가 들어갔다. ios/Config/Prod.local.xcconfig를 본다." >&2
+    exit 1
+  fi
+fi
 touch "$STAMP"

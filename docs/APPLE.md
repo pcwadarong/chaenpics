@@ -96,12 +96,13 @@ Xcode → Settings → Accounts에 이 Apple 계정을 넣는다. 앱의 서명�
 
 entitlements(`com.apple.developer.applesignin`, `aps-environment: development`)는 `ios/project.yml`에 있다. 사이트에서 기능을 켜기만 하고 entitlements가 없으면 앱은 에러 없이 로그인 버튼이나 푸시 등록에서 실패한다.
 
-폰에 설치하기 전에 `ios/project.yml`의 두 값이 채워져 있어야 한다. Team ID는 이미 들어 있다.
+폰에 설치하기 전에 아래 값이 채워져 있어야 한다. Team ID는 이미 들어 있다.
 
 | 값 | 자리 | 비어 있으면 |
 | --- | --- | --- |
 | Team ID | 맨 위 `settings.base`의 `DEVELOPMENT_TEAM`. 앱과 위젯이 같이 쓴다 | `R829AGX289`가 들어 있다. 비우면 시뮬레이터와 테스트는 돌고 폰에는 설치할 수 없다 |
 | staging 주소 | 커밋하지 않는 `ios/Config/Staging.local.xcconfig`. 레포의 `Staging.xcconfig`는 `SUBDOMAIN` 자리 표시자만 둔다 | 앱은 뜨지만 로그인에서 "서버에 닿지 못했어요"가 나온다 |
+| prod 주소 | 커밋하지 않는 `ios/Config/Prod.local.xcconfig`. 레포의 `Prod.xcconfig`는 `SUBDOMAIN` 자리 표시자만 둔다 | 빌드가 멈춘다. `https`가 아니거나 주소에 `staging`이 들어 있어도 멈춘다(`ios/scripts/check-local-only.sh`) |
 
 staging 주소는 이렇게 채운다. `.gitignore`가 이 파일을 빼서 `git status`에 보이지 않아야 한다. 보이면 멈추고 `.gitignore`를 본다.
 
@@ -113,6 +114,34 @@ git status --short Config/   # 아무것도 나오지 않아야 한다
 ```
 
 채운 뒤 `xcodegen generate`를 하고 Xcode에서 `ChaenpicsStaging` 스킴으로 폰에 설치한다.
+
+### prod 앱으로 바꾸기
+
+prod 앱과 staging 앱은 번들 id가 같은 한 앱이다(소유자 결정 2026-12-26). 폰에는 하나만 깔리고, prod 앱을 설치하면 staging 앱을 덮는다. prod를 연 뒤 staging은 시뮬레이터와 웹으로 시험한다.
+
+덮기 전에 staging 앱에서 두 가지를 끝낸다.
+
+| 할 것 | 어떻게 | 안 하면 |
+| --- | --- | --- |
+| 업로드 큐 비우기 | 가져오기 화면이 "남은 사진이 없어요"가 될 때까지 둔다. 실패한 사진은 다시 시도하거나 치운다 | 남은 사진은 prod로 가지 않고 폰에 staging 큐로 남는다. 꺼낸 원본 사본이 폰 공간을 차지한 채 staging 앱을 다시 깔기 전까지 올라가지 않는다 |
+| 로그아웃 | 설정 탭에서 로그아웃한다. 서버의 기기 줄이 지워진다 | staging의 새벽 실행이 prod 앱에 "백업할 때예요" 같은 알림을 보낸다. 앱 아이콘과 푸시 topic이 같아 prod 알림과 구별되지 않는다 |
+
+> **큐를 비우지 않고 덮어도 사진을 잃지는 않는다.** 업로드 큐는 서버마다 따로 있어서(`UploadQueue.standardDirectory(for:)`), prod 앱은 staging 큐를 열지도 지우지도 않는다. 사진 앱에서 지우기도 prod 서버 목록으로 다시 확인해서, staging에만 올린 사진은 지우지 않는다.
+
+prod 주소는 Worker를 배포하면 생긴다(`chaenpics-api-prod.<내 workers.dev 서브도메인>.workers.dev`). staging처럼 채운다.
+
+```bash
+cd ios
+printf 'CHAENPICS_API_BASE_URL = https:/$()/chaenpics-api-prod.%s.workers.dev\n' '<내 workers.dev 서브도메인>' > Config/Prod.local.xcconfig
+git status --short Config/   # 아무것도 나오지 않아야 한다
+xcodegen generate
+```
+
+Xcode에서 `ChaenpicsProd` 스킴을 고르고 폰을 대상으로 설치한다. 처음 열면 로그인 화면이 나온다. Keychain의 로그인은 서버마다 따로라 staging 로그인이 prod로 넘어가지 않는다.
+
+푸시는 staging과 같은 sandbox다(`aps-environment: development`, `CHAENPICS_APNS_ENVIRONMENT: sandbox`). prod 앱도 Xcode로 바로 설치하기 때문이다. TestFlight로 바꾸는 날 두 값을 같이 `production`으로 바꾼다(6번 함정).
+
+> **prod 앱도 1년 뒤 열리지 않는다.** 위의 개발용 프로필 만료가 그대로 적용된다. 사진은 서버에 그대로 있고, 맥에 폰을 연결해 `ChaenpicsProd`로 다시 설치하면 된다. 만료 전 알림은 없어서 설치한 날을 달력에 적어 둔다.
 
 ## 4. 웹 로그인용 Services ID (웹을 staging에 올린 뒤)
 
