@@ -4,21 +4,24 @@ import type { Photo } from "../api/types.ts";
 import { buildLibrary, folderIdsUnder, type LibraryLists } from "../library/library.ts";
 import { mockLists } from "../testing/mockLibrary.ts";
 import { blobBytes, readZip, type ZipFile } from "../testing/readZip.ts";
-import { type Destination, exportZip, FolderGoneError, type Scope } from "./exporter.ts";
+import { type Destination, exportZip, FolderGoneError, type Progress, type Scope } from "./exporter.ts";
 import { MANIFEST_NAME } from "./info.ts";
 import { retryAfterMs, SessionError } from "./originals.ts";
 import { memorySink } from "./sinks.ts";
 
-/** 사진마다 다른 가짜 원본. 실제 사진은 쓰지 않는다(AGENTS.md 0-8). */
+/** 사진마다 다른 가짜 원본과 라이브 영상. 실제 사진은 쓰지 않는다(AGENTS.md 0-8). */
 const contentOf = (id: string) => new TextEncoder().encode(`원본:${id}:`.repeat(40));
+const videoOf = (id: string) => new TextEncoder().encode(`영상:${id}:`.repeat(30));
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const liveKey = (bytes: Uint8Array) => `live/${sha(bytes)}.mov`;
 
-/** 목데이터의 SHA-256과 크기는 지어낸 값이라(api/README.md "시드") 가짜 원본의 값으로 바꾼다. */
+/** 목데이터의 SHA-256과 크기, 영상 키는 지어낸 값이라(api/README.md "시드") 가짜 원본과 영상의 값으로 바꾼다. */
 function lists(change: (lists: LibraryLists) => void = () => {}): LibraryLists {
   const value = mockLists();
   value.photos = value.photos.map((photo) => {
     const bytes = contentOf(photo.id);
-    return { ...photo, sha256: sha(bytes), bytes: bytes.length };
+    const live = photo.live_video_key == null ? {} : { live_video_key: liveKey(videoOf(photo.id)) };
+    return { ...photo, sha256: sha(bytes), bytes: bytes.length, ...live };
   });
   change(value);
   return value;
@@ -27,14 +30,19 @@ function lists(change: (lists: LibraryLists) => void = () => {}): LibraryLists {
 /** `status` 0은 네트워크 오류, `cut`은 앞 절반만 주고 끊기. */
 type Reply = { status: number; type?: string; bytes?: Uint8Array; cut?: boolean; retryAfter?: string };
 
-/** `/api/photos/:id/original`에 답하는 가짜 서버. 원본은 두 조각으로 나눠 준다. */
+/**
+ * `/api/photos/:id/original`과 `/api/photos/:id/live_video`에 답하는 가짜 서버. 파일은 두 조각으로 나눠 준다.
+ * `replies`의 키는 원본이면 사진 id, 영상이면 `<사진 id>/live_video`다.
+ */
 function fakeFetch(replies: Record<string, Reply[]> = {}) {
   const requested: string[] = [];
   const send = async (input: RequestInfo | URL) => {
     const url = String(input);
     requested.push(url);
-    const id = decodeURIComponent(/^\/api\/photos\/([^/]+)\/original$/.exec(url)?.[1] ?? "");
-    const reply = replies[id]?.shift() ?? { status: 200, bytes: contentOf(id) };
+    const [, encoded = "", file] = /^\/api\/photos\/([^/]+)\/(original|live_video)$/.exec(url) ?? [];
+    const id = decodeURIComponent(encoded);
+    const key = file === "live_video" ? `${id}/live_video` : id;
+    const reply = replies[key]?.shift() ?? { status: 200, bytes: file === "live_video" ? videoOf(id) : contentOf(id) };
     if (reply.status === 0) throw new TypeError("Failed to fetch");
     if (reply.status !== 200)
       return new Response("<Error/>", {
@@ -92,6 +100,7 @@ async function run(
   const server = fakeFetch(options.replies);
   const output = memoryDestination(options.partLimit ?? null);
   const value = options.lists ?? lists();
+  const progress: Progress[] = [];
   const result = await exportZip({
     scope,
     readLists: async () => value,
@@ -100,9 +109,10 @@ async function run(
     retryDelays: [0, 0],
     rateLimitDelays: options.rateLimitDelays ?? [0, 0, 0],
     now: () => new Date(2026, 11, 21, 10, 0, 0),
+    onProgress: (each) => void progress.push(each),
   });
   const zips = await Promise.all(output.parts.map(async (part) => readZip(await blobBytes(part))));
-  return { result, zips, files: zips.flat(), requested: server.requested, lists: value };
+  return { result, zips, files: zips.flat(), requested: server.requested, lists: value, progress };
 }
 
 const byName = (files: ZipFile[]) => new Map(files.map((file) => [file.name, file]));
@@ -124,6 +134,7 @@ describe("전체 빼내기", () => {
       server: server.photos.length,
       included: server.photos.length,
       excluded: 0,
+      live_videos: { total: 2, included: 2, excluded: 0 },
     });
     // ZIP 안의 원본마다 실제 SHA-256을 다시 재서 서버 목록의 그 사진과 견준다.
     const serverSha = new Map(server.photos.map((photo) => [photo.id, photo.sha256]));
@@ -134,8 +145,8 @@ describe("전체 빼내기", () => {
       expect(json(zip.get(entry.info_path)).id).toBe(entry.id);
     }
     expect(new Set(list.photos.map((entry: { id: string }) => entry.id))).toEqual(new Set(serverSha.keys()));
-    // 원본, 사진마다 JSON 하나, 목록 하나.
-    expect(files).toHaveLength(server.photos.length * 2 + 1);
+    // 원본, 사진마다 JSON 하나, 라이브 영상 두 개, 목록 하나.
+    expect(files).toHaveLength(server.photos.length * 2 + 2 + 1);
   });
 
   it("폴더 구조대로 묶고, 사진 JSON에 날짜 수정, 태그, 메모, 링크, 롤 정보가 있다", async () => {
@@ -274,7 +285,7 @@ describe("맞지 않는 원본", () => {
     );
     expect(result.included.map((each) => each.photo.id).toSorted()).toEqual([a.id, b.id].toSorted());
     expect(result.excluded).toEqual([{ photoId: c.id, fileName: c.file_name, reason: "failed" }]);
-    expect(requested.filter((url) => url.includes(`/${c.id}/`))).toHaveLength(3);
+    expect(requested.filter((url) => url === `/api/photos/${c.id}/original`)).toHaveLength(3);
     expect(files.map((file) => sha(file.bytes)).toSorted()).toEqual([a.sha256, b.sha256].toSorted());
   });
 
@@ -429,6 +440,7 @@ describe("시트를 연 뒤 바뀐 목록", () => {
       server: fresh.photos.length,
       included: fresh.photos.length,
       excluded: 1,
+      live_videos: expect.objectContaining({ excluded: 0 }),
     });
     expect(list.excluded).toEqual([expect.objectContaining({ id: gone.id, reason: "gone" })]);
   });
@@ -576,5 +588,177 @@ describe("폴더와 묶음", () => {
     await expect(promise).rejects.toThrow("disk full");
     expect(server.requested).toEqual([`/api/photos/${a.id}/original`]);
     expect(output.aborted()).toBe(true);
+  });
+});
+
+describe("라이브 포토의 영상", () => {
+  const livePhotos = (server: LibraryLists) => server.photos.filter((photo) => photo.live_video_key != null);
+  const stem = (path: string) => path.slice(0, path.lastIndexOf("."));
+  const videoUrl = (photo: Photo) => `/api/photos/${photo.id}/live_video`;
+  /** `from`을 본떠 id만 다른 사진. 원본과 영상도 그 id의 가짜 파일이다. */
+  const copyOf = (from: Photo, id: string, change: Partial<Photo> = {}): Photo => {
+    const bytes = contentOf(id);
+    return { ...from, id, sha256: sha(bytes), bytes: bytes.length, live_video_key: liveKey(videoOf(id)), ...change };
+  };
+
+  it("사진과 같은 폴더에 같은 이름의 .mov로 받은 바이트 그대로 넣고, 결과와 목록에 따로 센다", async () => {
+    const server = lists();
+    const live = livePhotos(server);
+    expect(live.length).toBeGreaterThan(1);
+    const { result, files, progress } = await run({ kind: "all", seen: server.photos }, { lists: server });
+    const zip = byName(files);
+    const list = json(zip.get(MANIFEST_NAME));
+    expect(result.live.total).toBe(live.length);
+    expect(result.live.included).toHaveLength(live.length);
+    expect(result.live.excluded).toEqual([]);
+    expect(list.counts.live_videos).toEqual({ total: live.length, included: live.length, excluded: 0 });
+    expect(list.excluded_live_videos).toEqual([]);
+    for (const photo of live) {
+      const entry = list.photos.find((each: { id: string }) => each.id === photo.id);
+      expect(entry.live_video.path).toBe(`${stem(entry.path)}.mov`);
+      const video = zip.get(entry.live_video.path);
+      // 받은 바이트 그대로이고, 다시 잰 SHA-256이 서버의 영상 키와 같다.
+      expect(video?.bytes).toEqual(videoOf(photo.id));
+      expect(liveKey(video?.bytes ?? new Uint8Array())).toBe(photo.live_video_key);
+      expect(entry.live_video).toEqual({
+        path: entry.live_video.path,
+        sha256: sha(videoOf(photo.id)),
+        bytes: videoOf(photo.id).length,
+        part: 1,
+      });
+      expect(json(zip.get(entry.info_path)).live_video).toEqual({
+        path: entry.live_video.path,
+        sha256: entry.live_video.sha256,
+        bytes: entry.live_video.bytes,
+      });
+    }
+    // 원본, 사진마다 JSON 하나, 라이브 영상, 목록 하나.
+    expect(files).toHaveLength(server.photos.length * 2 + live.length + 1);
+    expect(progress.at(-1)).toMatchObject({ done: server.photos.length, videos: live.length, videoTotal: live.length });
+  });
+
+  it("라이브가 아닌 사진은 영상을 묻지 않고 .mov도 만들지 않는다", async () => {
+    const server = lists();
+    const plain = server.photos.find((photo) => photo.live_video_key == null && photo.kind === "photo");
+    if (plain === undefined) throw new Error("목데이터에 보통 사진이 없어요");
+    const { result, files, requested } = await run({ kind: "photos", photos: [plain] }, { lists: server });
+    expect(requested).toEqual([`/api/photos/${plain.id}/original`]);
+    expect(files.map((file) => file.name)).toEqual([result.included[0]?.path]);
+    expect(result.live).toEqual({ total: 0, included: [], excluded: [] });
+  });
+
+  it("이름이 겹치면 영상에도 사진과 같은 번호를 붙이고, 다른 사진의 이름과도 겹치지 않는다", async () => {
+    let picked: Photo[] = [];
+    const server = lists((value) => {
+      const [live] = value.photos.filter((photo) => photo.live_video_key != null);
+      if (live === undefined) throw new Error("목데이터에 라이브 포토가 없어요");
+      // 같은 폴더, 같은 시각의 라이브 포토 두 장과 동영상 한 개(.mov). 순서는 id 순이라 동영상이 가운데다.
+      const twin = copyOf(live, "live-a");
+      const movie = copyOf(live, "live-b-movie", { kind: "video", r2_key: "originals/movie.mov", live_video_key: null });
+      const other = copyOf(live, "live-c");
+      value.photos.push(twin, movie, other);
+      picked = [twin, movie, other];
+    });
+    const { result, files } = await run({ kind: "all", seen: server.photos }, { lists: server });
+    const pathOf = new Map(result.included.map(({ photo, path }) => [photo.id, path]));
+    const videoOfPhoto = new Map(result.live.included.map(({ photoId, path }) => [photoId, path]));
+    const [twin, movie, other] = picked.map((photo) => pathOf.get(photo.id) ?? "");
+    const base = stem(twin ?? "");
+    expect(twin?.endsWith(".heic") || twin?.endsWith(".jpg")).toBe(true);
+    expect(videoOfPhoto.get("live-a")).toBe(`${base}.mov`);
+    expect(movie).toBe(`${base}_2.mov`);
+    expect(other).toBe(`${base}_3${twin?.slice(twin.lastIndexOf("."))}`);
+    expect(videoOfPhoto.get("live-c")).toBe(`${base}_3.mov`);
+    // ZIP 안의 이름은 모두 다르다(대소문자도 구분하지 않고).
+    const names = files.map((file) => file.name.toLowerCase());
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it("영상 하나를 받지 못하면 사진은 담고, 영상은 받지 못한 사진처럼 이유와 함께 알린다", async () => {
+    const server = lists();
+    const [a, b] = livePhotos(server);
+    if (a === undefined || b === undefined) throw new Error("목데이터에 라이브 포토가 두 장 있어야 해요");
+    const { result, files, requested } = await run(
+      { kind: "all", seen: server.photos },
+      { lists: server, replies: { [`${a.id}/live_video`]: [{ status: 500 }, { status: 0 }, { status: 503 }] } },
+    );
+    expect(result.included).toHaveLength(server.photos.length);
+    expect(result.excluded).toEqual([]);
+    expect(result.live.excluded).toEqual([{ photoId: a.id, fileName: a.file_name, reason: "failed" }]);
+    expect(result.live.included.map((video) => video.photoId)).toEqual([b.id]);
+    // 다시 받기는 원본과 같은 횟수(두 번)까지다.
+    expect(requested.filter((url) => url === videoUrl(a))).toHaveLength(3);
+
+    const zip = byName(files);
+    const list = json(zip.get(MANIFEST_NAME));
+    const path = result.included.find((each) => each.photo.id === a.id)?.path ?? "";
+    expect(zip.has(`${stem(path)}.mov`)).toBe(false);
+    expect(json(zip.get(`${path}.json`)).live_video).toBeNull();
+    expect(list.counts.live_videos).toEqual({ total: 2, included: 1, excluded: 1 });
+    expect(list.excluded_live_videos).toEqual([
+      { id: a.id, file_name: a.file_name, reason: "failed", reason_text: "라이브 영상을 받지 못했어요" },
+    ]);
+  });
+
+  it("서버에 영상 파일이 없거나 다른 영상이 오면 다시 받지 않고 이유를 나눠 남긴다", async () => {
+    const server = lists();
+    const [a, b] = livePhotos(server);
+    if (a === undefined || b === undefined) throw new Error("목데이터에 라이브 포토가 두 장 있어야 해요");
+    const { result, files, requested } = await run(
+      { kind: "photos", photos: [a, b] },
+      {
+        lists: server,
+        replies: { [`${a.id}/live_video`]: [{ status: 404 }], [`${b.id}/live_video`]: [{ status: 200, bytes: videoOf(a.id) }] },
+      },
+    );
+    expect(result.included).toHaveLength(2);
+    expect(result.live.excluded).toEqual([
+      { photoId: a.id, fileName: a.file_name, reason: "file_missing" },
+      { photoId: b.id, fileName: b.file_name, reason: "damaged" },
+    ]);
+    expect(requested.filter((url) => url.endsWith("/live_video"))).toEqual([videoUrl(a), videoUrl(b)]);
+    expect(files.filter((file) => file.name.endsWith(".mov"))).toEqual([]);
+  });
+
+  it("영상을 받다 끊기면 다시 받아 온전한 영상을 넣는다", async () => {
+    const server = lists();
+    const [a] = livePhotos(server);
+    if (a === undefined) throw new Error("목데이터에 라이브 포토가 없어요");
+    const { result, files } = await run(
+      { kind: "photos", photos: [a] },
+      { lists: server, replies: { [`${a.id}/live_video`]: [{ status: 200, bytes: videoOf(a.id), cut: true }] } },
+    );
+    expect(result.live.excluded).toEqual([]);
+    const video = files.find((file) => file.name.endsWith(".mov"));
+    expect(video?.bytes).toEqual(videoOf(a.id));
+  });
+
+  it("사진을 넣지 못하면 영상도 넣지 않고 사진 때문이라고 알린다", async () => {
+    const server = lists();
+    const [a] = livePhotos(server);
+    if (a === undefined) throw new Error("목데이터에 라이브 포토가 없어요");
+    const { result, parts } = await run(
+      { kind: "photos", photos: [a] },
+      { lists: server, replies: { [a.id]: [{ status: 200, bytes: contentOf("other") }] } },
+    ).then((value) => ({ ...value, parts: value.zips.length }));
+    expect(result.excluded).toEqual([{ photoId: a.id, fileName: a.file_name, reason: "damaged" }]);
+    expect(result.live.excluded).toEqual([{ photoId: a.id, fileName: a.file_name, reason: "photo_excluded" }]);
+    expect(parts).toBe(0);
+  });
+
+  it("묶음으로 나눌 때 사진과 영상을 같은 묶음에 둔다", async () => {
+    const server = lists();
+    const [a, b] = livePhotos(server);
+    if (a === undefined || b === undefined) throw new Error("목데이터에 라이브 포토가 두 장 있어야 해요");
+    // 사진 두 장과 첫 영상, 머리말까지는 들어가고 둘째 영상(약 500바이트)은 넘치는 한도. 사진 크기만 보면 한 묶음에 넣는다.
+    const limit = a.bytes + videoOf(a.id).length + b.bytes + 400;
+    const { result, zips } = await run({ kind: "photos", photos: [a, b] }, { lists: server, partLimit: limit });
+    expect(zips).toHaveLength(2);
+    for (const [index, zip] of zips.entries()) {
+      const names = zip.map((file) => file.name);
+      expect(names).toHaveLength(2);
+      expect(stem(names[0] ?? "")).toBe(stem(names[1] ?? ""));
+      expect(result.live.included[index]?.part).toBe(index + 1);
+    }
   });
 });
