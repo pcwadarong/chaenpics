@@ -3,13 +3,13 @@
  * 웹은 원본 ZIP만 만든다. 압축(JPG로 줄이기), 각각 저장, 날짜 쓰기, 위치 빼기는 앱에만 있다.
  */
 
-import { byteText, photoCountText } from "../library/format.ts";
+import { byteText, countText, photoCountText } from "../library/format.ts";
 import type { LibraryLists } from "../library/library.ts";
 import { button, h, present } from "../ui/dom.ts";
 import { guardLeaving } from "../ui/leaving.ts";
 import { type Delivery, fileDestination, PART_LIMIT, partsDestination, pickZipFile, savePicker } from "./destinations.ts";
 import { type ExportResult, exportZip, FolderGoneError, type Progress, type Scope } from "./exporter.ts";
-import { EXCLUDED_TEXT, MANIFEST_NAME } from "./info.ts";
+import { EXCLUDED_TEXT, EXCLUDED_VIDEO_TEXT, MANIFEST_NAME } from "./info.ts";
 import { safeName } from "./names.ts";
 import { SessionError } from "./originals.ts";
 
@@ -18,6 +18,9 @@ export type ExportRequest = {
   /** "제주", "검색 결과", "전체" */
   title: string;
   count: number;
+  /** 그중 라이브 포토 수. 영상도 같은 이름의 `.mov`로 넣는다. */
+  liveCount: number;
+  /** 사진 원본의 합. 서버가 영상의 크기를 적어 두지 않아 라이브 영상은 들지 않는다. */
   bytes: number;
   /** 가장 큰 한 장. 사파리 묶음 한도보다 크면 크롬을 권한다. */
   largest: number;
@@ -143,7 +146,8 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
         h("div", {}, h("h2", { class: "export-title", text: title }), h("p", { class: "meta", text: meta })),
         closable && close,
       );
-    const summary = `${photoCountText(request.count)} · 원본 ${byteText(request.bytes)}`;
+    const videos = request.liveCount > 0 ? ` · ${videoCountText(request.liveCount)}` : "";
+    const summary = `${photoCountText(request.count)}${videos} · 원본 ${byteText(request.bytes)}`;
 
     if (state.phase === "ready") {
       body.replaceChildren(
@@ -162,6 +166,9 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
                 text: `사진마다 날짜 수정, 태그, 메모, 링크, 롤 정보를 원본 옆 JSON에, 전체 목록을 맨 위 ${MANIFEST_NAME}에 둬요.`,
               }),
             h("li", { text: "받은 원본마다 SHA-256과 크기를 서버 기록과 맞춰 보고, 다르면 넣지 않고 알려요." }),
+            request.liveCount > 0 &&
+              h("li", { text: "라이브 포토는 영상도 같은 이름의 .mov로 넣고 SHA-256을 맞춰 봐요. 원본 용량에 영상은 들지 않아요." }),
+            isAll && h("li", { text: "휴지통 사진은 들어가지 않아요." }),
             picker === null &&
               h("li", {
                 class: "export-warning",
@@ -190,11 +197,7 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
       const { progress, waiting } = state;
       const percent = progress === null || progress.totalBytes === 0 ? 0 : Math.floor((progress.bytes / progress.totalBytes) * 100);
       body.replaceChildren(
-        head(
-          "내보내는 중",
-          progress === null ? "사진 목록을 다시 읽는 중이에요" : `${progress.done}/${photoCountText(progress.total)} · ${percent}%`,
-          false,
-        ),
+        head("내보내는 중", progress === null ? "사진 목록을 다시 읽는 중이에요" : progressText(progress, percent), false),
         h("progress", { class: "export-progress", attrs: { max: "100", value: String(percent), "aria-label": "내보내기 진행" } }),
         ...present([
           waiting !== null &&
@@ -225,15 +228,20 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
     }
 
     const { result, savedAs } = state;
-    const headline =
-      result.excluded.length === 0
-        ? `${photoCountText(result.included.length)}을 모두 담았어요`
-        : `${photoCountText(result.total)} 중 ${photoCountText(result.included.length)}을 담았어요`;
+    const { live } = result;
     const where = savedAs !== null ? `${savedAs}에 저장했어요` : `ZIP ${result.parts}개로 받았어요`;
     body.replaceChildren(
       ...present([
-        head(headline, result.parts === 0 ? "담을 사진이 없어 ZIP을 만들지 않았어요" : where, true),
-        result.included.length > 0 && h("p", { class: "meta", text: "담은 원본은 모두 SHA-256과 크기가 서버 기록과 같아요." }),
+        head(resultHeadline(result), result.parts === 0 ? "담을 사진이 없어 ZIP을 만들지 않았어요" : where, true),
+        live.total > 0 && h("p", { class: "meta", text: liveResultText(live.total, live.included.length) }),
+        result.included.length > 0 &&
+          h("p", {
+            class: "meta",
+            text:
+              live.included.length > 0
+                ? "담은 원본은 모두 SHA-256과 크기가, 라이브 영상은 SHA-256이 서버 기록과 같아요."
+                : "담은 원본은 모두 SHA-256과 크기가 서버 기록과 같아요.",
+          }),
         result.added > 0 &&
           h("p", { class: "meta", text: `시트를 연 뒤 새로 들어온 ${photoCountText(result.added)}도 함께 담으려 했어요.` }),
         result.excluded.length > 0 &&
@@ -250,6 +258,24 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
                   { class: "upload-row is-failed" },
                   h("span", { class: "upload-name", text: fileName }),
                   h("span", { class: "meta", text: EXCLUDED_TEXT[reason] }),
+                ),
+              ),
+            ),
+          ),
+        live.excluded.length > 0 &&
+          h(
+            "div",
+            { class: "export-excluded" },
+            h("p", { class: "export-problem", text: `넣지 않은 ${videoCountText(live.excluded.length)}`, attrs: { role: "alert" } }),
+            h(
+              "ol",
+              { class: "upload-rows" },
+              ...live.excluded.map(({ fileName, reason }) =>
+                h(
+                  "li",
+                  { class: "upload-row is-failed" },
+                  h("span", { class: "upload-name", text: fileName }),
+                  h("span", { class: "meta", text: EXCLUDED_VIDEO_TEXT[reason] }),
                 ),
               ),
             ),
@@ -280,6 +306,30 @@ export function failureText(error: unknown, aborted: boolean, toFile: boolean, d
   })();
   if (toFile) return `${reason} 고른 파일은 비어 있을 수 있어요.`;
   return delivered === 0 ? reason : `${reason} 이미 받은 묶음 ${delivered}개에는 일부 사진만 있어요.`;
+}
+
+/** "라이브 영상 20개" */
+export const videoCountText = (count: number) => `라이브 영상 ${countText(count)}개`;
+
+/** "12/100장 · 라이브 영상 3/20개 · 12%". 라이브 포토가 없으면 영상은 적지 않는다. */
+export function progressText(progress: Progress, percent: number): string {
+  const videos = progress.videoTotal > 0 ? ` · 라이브 영상 ${countText(progress.videos)}/${countText(progress.videoTotal)}개` : "";
+  return `${countText(progress.done)}/${photoCountText(progress.total)}${videos} · ${percent}%`;
+}
+
+/** 끝난 뒤 맨 위 글. 사진을 다 담았어도 영상이 빠졌으면 "모두 담았어요"라고 하지 않는다. */
+export function resultHeadline(result: ExportResult): string {
+  const missingVideos = result.live.excluded.length;
+  if (result.excluded.length > 0) return `${photoCountText(result.total)} 중 ${photoCountText(result.included.length)}을 담았어요`;
+  if (missingVideos > 0) return `${photoCountText(result.included.length)}을 담고 ${videoCountText(missingVideos)}를 넣지 못했어요`;
+  return `${photoCountText(result.included.length)}을 모두 담았어요`;
+}
+
+/** "라이브 영상 20개도 함께 담았어요." 또는 "라이브 영상 20개 중 18개를 담았어요." */
+export function liveResultText(total: number, included: number): string {
+  return included === total
+    ? `${videoCountText(total)}도 함께 담았어요.`
+    : `${videoCountText(total)} 중 ${countText(included)}개를 담았어요.`;
 }
 
 /** 이 맥의 시계로 "2026-12-22 1530". 파일 이름에 쓴다. */
