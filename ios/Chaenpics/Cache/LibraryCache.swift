@@ -301,6 +301,12 @@ extension LibraryCache {
     /// 캐시가 어느 서버의 것인지 적어 둔 파일. 다른 서버의 캐시면 사진 id가 겹쳐도 다른 사진이라 모두 지운다.
     private static let serverFileName = "server"
 
+    /// 이 캐시를 마지막으로 쓴 서버 주소. 적어 둔 적이 없거나 읽지 못하면 nil이다.
+    /// `claim`이 이 서버로 고쳐 쓰기 전에 읽어야 지난 서버가 나온다. 서버를 가르기 전의 업로드 큐가 어느 서버의 것인지 이것으로 본다.
+    nonisolated static func lastServer(_ directory: URL) -> String? {
+        try? String(contentsOf: directory.appending(path: serverFileName), encoding: .utf8)
+    }
+
     /// 이 서버의 캐시로 쓴다. 다른 서버의 캐시였으면 `directory`와 `others`를 지운다. 폴더는 iCloud 백업에서 뺀다.
     /// 앱을 켤 때 한 번 부른다. 지우는 것은 이름만 바꿔 두고 뒤에서 하므로 오래 걸리지 않는다.
     nonisolated static func claim(_ directory: URL, for server: URL, clearing others: [URL] = []) {

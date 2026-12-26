@@ -53,6 +53,7 @@ struct ChaenpicsApp: App {
             let isSignedIn: @MainActor () -> Bool = { session.isSignedIn }
             #endif
             // 업로드가 앱이 꺼진 사이에 끝났으면 iOS가 앱을 다시 띄운다. 그때 결과를 받을 세션과 큐를 여기서 만든다.
+            // 아래 저장소보다 먼저 둔다. 저장소가 캐시의 서버 표시를 고쳐 쓰기 전에 큐가 지난 서버를 읽는다(`UploadQueue.standardDirectory`).
             UploadCenter.start(client: APIClient(baseURL: baseURL, login: login), isSignedIn: isSignedIn)
             DeviceRegistrar.start(
                 client: APIClient(baseURL: baseURL, login: login), environment: try APNsEnvironment(info: Self.info), isSignedIn: isSignedIn

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -19,6 +20,8 @@ actor UploadQueue {
         /// 서버가 세션을 받지 않았거나 로그아웃된 채다(401). 이 사진과 남은 사진을 그 단계에 두고 멈춘다.
         /// 다시 로그인하면 이어서 올린다. 실패로 남기면 유일한 사본인 사진이 서버가 거절한 것처럼 보인다.
         case signedOut
+        /// 큐 폴더에 적힌 서버가 이 서버가 아니다(폴더 이름의 해시가 겹쳤거나 누가 고쳤다). 남의 큐를 이 서버로 올리지 않는다.
+        case otherServer
     }
 
     /// 저장 파일의 모양이 바뀌면 올린다. 다른 값이면 깨진 파일과 같게 멈춘다.
@@ -55,14 +58,63 @@ actor UploadQueue {
         self.onChange = onChange
     }
 
-    /// 앱의 Application Support 아래. 사진 사본이 들어 있어 iCloud 백업에서 뺀다.
-    static func standardDirectory() throws -> URL {
-        var url = URL.applicationSupportDirectory.appending(path: "UploadQueue", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    /// 이 서버의 큐 폴더. 앱의 Application Support 아래 `UploadQueues/<서버 주소의 해시>`이고, 사진 사본이 들어 있어 iCloud 백업에서 뺀다.
+    /// 다른 서버의 큐는 이어 올리지 않는다. 기록할 폴더(받은 편지함 id)와 올림 확인이 그 서버의 것이라, 섞이면 엉뚱한 폴더로 가거나
+    /// 이 서버에 없는 사진을 이미 넣은 것으로 봐 다시 넣지 못한다. 다른 서버의 폴더는 지우지 않아서, 그 서버 빌드로 돌아가면 이어 올린다.
+    /// 서버를 가르기 전의 큐(`UploadQueue/`)는 마지막으로 쓴 서버의 큐로 옮긴다(`directory(for:in:lastServer:)`).
+    /// `LibraryCache.claim`이 마지막 서버를 이 서버로 고쳐 쓰기 전에 불러야 한다.
+    static func standardDirectory(for server: URL) throws -> URL {
+        try directory(
+            for: server, in: URL.applicationSupportDirectory, lastServer: LibraryCache.lastServer(LibraryCache.standardDirectory)
+        )
+    }
+
+    /// 큐 폴더 안에 이 큐가 어느 서버의 것인지 적은 파일. 폴더 이름은 해시라, 남은 폴더를 사람이 볼 때 이것으로 안다.
+    static let serverFileName = "server"
+
+    /// `root` 아래에서 `server`의 큐 폴더를 정해 만든다.
+    ///
+    /// 서버를 가르기 전의 큐 `root/UploadQueue/`가 남아 있으면 지우지 않고 통째로 옮긴다. 옛 빌드는 큐와 함께
+    /// 사진 목록 캐시에 서버 주소를 적어 두었고(`lastServer`), 그 서버의 큐로 본다.
+    /// - 마지막 서버가 이 서버면 이 서버의 큐가 되어 그대로 이어 올린다(같은 서버의 빌드를 새로 깐 때).
+    /// - 다른 서버면 그 서버의 폴더로 간다. 이 서버에서는 올리지 않는다(staging 앱을 지우지 않고 prod 앱으로 덮은 때).
+    /// - 모르거나 옮길 자리에 이미 큐가 있으면 `legacy-<UUID>`로 옆에 둔다. 어느 서버로도 올리지 않는다.
+    static func directory(for server: URL, in root: URL, lastServer: String?) throws -> URL {
+        let fileManager = FileManager.default
+        let parent = root.appending(path: "UploadQueues", directoryHint: .isDirectory)
+        try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        try url.setResourceValues(values)
-        return url
+        var excluded = parent
+        try excluded.setResourceValues(values)
+
+        let legacy = root.appending(path: "UploadQueue", directoryHint: .isDirectory)
+        if fileManager.fileExists(atPath: legacy.path(percentEncoded: false)) {
+            let owned = lastServer.map { folder(named: $0, in: parent) }
+            let target = owned.flatMap { fileManager.fileExists(atPath: $0.path(percentEncoded: false)) ? nil : $0 }
+                ?? parent.appending(path: "legacy-\(UUID().uuidString.lowercased())", directoryHint: .isDirectory)
+            // 같은 볼륨 안의 이름 바꾸기라 반쯤 옮겨진 채 남지 않는다. 실패하면 던져서 이번에는 어느 큐도 돌리지 않는다.
+            try fileManager.moveItem(at: legacy, to: target)
+            if let lastServer, target == owned {
+                try Data(lastServer.utf8).write(to: target.appending(path: serverFileName), options: .atomic)
+            }
+        }
+
+        let name = server.absoluteString
+        let mine = folder(named: name, in: parent)
+        try fileManager.createDirectory(at: mine, withIntermediateDirectories: true)
+        let marker = mine.appending(path: serverFileName)
+        if let saved = try? String(contentsOf: marker, encoding: .utf8) {
+            guard saved == name else { throw QueueError.otherServer }
+        } else {
+            try Data(name.utf8).write(to: marker, options: .atomic)
+        }
+        return mine
+    }
+
+    private static func folder(named server: String, in parent: URL) -> URL {
+        let hash = SHA256.hash(data: Data(server.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return parent.appending(path: hash, directoryHint: .isDirectory)
     }
 
     var items: [UploadItem] { loaded ?? [] }
