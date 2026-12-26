@@ -1,0 +1,125 @@
+import SwiftUI
+
+/// 사진 그리드 한 줄의 칸 수. 사진 앱처럼 두 손가락으로 벌리고 오므려 단계 사이를 오간다.
+enum GridColumns {
+    /// 1은 사진을 자르지 않고 칸 안에 맞춘다. 6과 10은 칸이 작아 표시를 줄이고 날짜 머리글 없이 이어 놓는다.
+    static let steps = [1, 3, 6, 10]
+    /// 앱을 다시 열어도, 다른 화면으로 가도 같은 단계를 쓴다.
+    static let storageKey = "photoGrid.columns"
+    /// 단계가 생기기 전 그리드의 칸 수.
+    static let standard = 3
+
+    /// 저장된 값이 단계가 아니면(예전 값, 잘못 쓴 값) 가장 가까운 단계로 읽는다. 같은 거리면 큰 칸이다.
+    static func nearest(to count: Int) -> Int {
+        steps.min { abs($0 - count) < abs($1 - count) } ?? standard
+    }
+
+    /// 칸이 작아 날짜 머리글과 LIVE, 길이 같은 표시를 빼는 단계.
+    static func isCompact(_ columns: Int) -> Bool { columns >= 6 }
+
+    /// 손가락 사이가 `scale`배가 된 채 놓았을 때 맞출 단계.
+    /// 칸 크기의 비로 가장 가까운 단계를 고르고, 조금만 움직였어도 그쪽으로 한 단계는 옮긴다. 사진 앱처럼 짧게 벌려도 바뀐다.
+    static func settled(from columns: Int, scale: CGFloat) -> Int {
+        guard scale.isFinite, scale > 0 else { return columns }
+        let target = CGFloat(columns) / scale
+        let nearest = steps.min { abs(log(CGFloat($0) / target)) < abs(log(CGFloat($1) / target)) } ?? columns
+        if scale >= 1 + nudge, nearest >= columns { return larger(than: columns) ?? columns }
+        if scale <= 1 / (1 + nudge), nearest <= columns { return smaller(than: columns) ?? columns }
+        return nearest
+    }
+
+    /// 이만큼 벌리거나 오므리면 한 단계는 옮긴다.
+    private static let nudge: CGFloat = 0.15
+
+    /// 사진이 더 크게 보이는(칸 수가 적은) 다음 단계.
+    static func larger(than columns: Int) -> Int? { steps.last { $0 < columns } }
+
+    /// 사진이 더 작게 보이는(칸 수가 많은) 다음 단계.
+    static func smaller(than columns: Int) -> Int? { steps.first { $0 > columns } }
+
+    /// 손가락을 따라 그림을 키우고 줄이는 범위. 끝 단계를 넘어서는 조금만 더 간다.
+    static func shownScale(_ scale: CGFloat, from columns: Int) -> CGFloat {
+        let smallest = CGFloat(columns) / CGFloat(steps.last ?? columns) * 0.85
+        let largest = CGFloat(columns) / CGFloat(steps.first ?? columns) * 1.15
+        return min(largest, max(smallest, scale.isFinite ? scale : 1))
+    }
+
+    /// UI 테스트가 정한 단계(`CHAENPICS_GRID_COLUMNS`)로 시작하고, 단위 테스트가 띄운 앱은 처음 단계로 시작한다.
+    /// 테스트 시뮬레이터는 여러 작업이 같이 써서, 앞선 실행이 남긴 단계로 칸 자리를 세는 테스트가 깨지지 않게 한다.
+    static func prepareForTests(environment: [String: String], defaults: UserDefaults = .standard) {
+        if let value = environment["CHAENPICS_GRID_COLUMNS"].flatMap(Int.init) {
+            defaults.set(nearest(to: value), forKey: storageKey)
+        } else if environment["XCTestConfigurationFilePath"] != nil {
+            defaults.removeObject(forKey: storageKey)
+        }
+    }
+
+    /// 그리드가 보이는 영역 밖에 그려 두는 여유와 한 번에 늘리는 양(`BuiltRange`). 칸이 작을수록 화면 하나에 칸이 많아
+    /// 여유를 줄이고 조금씩 늘린다. 한 줄에 열 장이면 한 번에 칸 25개 남짓을 만든다.
+    static func buildMargin(_ columns: Int) -> BuildMargin {
+        switch columns {
+        case ..<6: BuildMargin(margin: 1, step: 0.5)
+        case 6..<10: BuildMargin(margin: 0.5, step: 0.2)
+        default: BuildMargin(margin: 0.5, step: 0.12)
+        }
+    }
+
+    /// VoiceOver가 바뀐 뒤 읽는 말.
+    static func spokenText(_ columns: Int) -> String { "한 줄에 \(columns)장" }
+}
+
+/// 그릴 범위의 여유. 화면 높이를 1로 센다.
+struct BuildMargin: Equatable {
+    let margin: CGFloat
+    let step: CGFloat
+
+    func scaled(by height: CGFloat) -> (margin: CGFloat, step: CGFloat) { (margin * height, step * height) }
+}
+
+/// 두 손가락 사이에 있던 사진과 그 안의 자리. 단계를 바꾼 뒤 이 사진의 같은 자리를 손가락 밑에 둔다.
+struct GridZoomAnchor: Equatable {
+    let cellId: PhotoGridCell.ID
+    /// 칸 왼쪽 위에서 잰 자리를 칸 크기로 나눈 값. 머리글이나 빈자리에서 시작했으면 0과 1 밖일 수 있다.
+    let unit: CGPoint
+
+    /// `point`(그리드 왼쪽 위가 원점)에 있거나 가장 가까운 칸. 머리글이면 그 날짜의 첫 칸, 줄 끝의 빈자리면 그 줄의 마지막 칸이다.
+    init?(at point: CGPoint, in sections: [PhotoGridSection], tops: SectionTops) {
+        guard let place = tops.nearestCell(to: point, in: sections) else { return nil }
+        let frame = tops.frame(ofCell: place.cell, inSection: place.section)
+        cellId = sections[place.section].cells[place.cell].id
+        unit = CGPoint(
+            x: frame.width > 0 ? (point.x - frame.minX) / frame.width : 0,
+            y: frame.height > 0 ? (point.y - frame.minY) / frame.height : 0
+        )
+    }
+
+    /// 바뀐 배치에서 같은 사진의 같은 자리. 사진이 없으면 nil이다.
+    func point(in sections: [PhotoGridSection], tops: SectionTops) -> CGPoint? {
+        for (sectionIndex, section) in sections.enumerated() {
+            guard let cellIndex = section.cells.firstIndex(where: { $0.id == cellId }) else { continue }
+            let frame = tops.frame(ofCell: cellIndex, inSection: sectionIndex)
+            return CGPoint(x: frame.minX + unit.x * frame.width, y: frame.minY + unit.y * frame.height)
+        }
+        return nil
+    }
+}
+
+extension ThumbnailSize {
+    /// 칸을 흐리지 않게 채우는 가장 작은 썸네일. 작은 썸네일은 긴 변이 512px이라 세 칸까지는 작은 것으로 충분하다.
+    /// 칸에 맞춰 넣으면(1단계) 사진의 긴 변이 칸의 긴 변에 닿아 같은 기준으로 본다.
+    static func fitting(cell: CGSize, displayScale: CGFloat) -> ThumbnailSize {
+        max(cell.width, cell.height) * displayScale > CGFloat(small.maxEdge) ? .large : .small
+    }
+}
+
+extension [PhotoGridSection] {
+    /// 날짜 머리글 없이 한 덩어리로 이은 칸. 작은 단계에서 날짜마다 줄이 끊겨 빈칸이 생기지 않게 한다.
+    var joined: [PhotoGridSection] {
+        let cells = flatMap(\.cells)
+        return cells.isEmpty ? [] : [PhotoGridSection(id: PhotoGridSection.joinedId, header: nil, cells: cells)]
+    }
+}
+
+extension PhotoGridSection {
+    static let joinedId = "photoGrid.joined"
+}

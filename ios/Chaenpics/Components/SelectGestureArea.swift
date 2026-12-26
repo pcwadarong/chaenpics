@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// 사진 그리드에서 고르는 두 손짓을 스크롤 뷰에 단다.
+/// 사진 그리드의 손짓을 스크롤 뷰에 단다.
 /// - 꾹 누르기: 고르기를 시작하거나 누른 칸을 고른다. 누르는 동안 손가락이 움직이면 취소되어 스크롤과 쓸어 돌아가기가 그대로 된다.
 /// - 옆으로 끌기: 고르는 중에만 받는다. 위아래로 시작하면 바깥 `ScrollView`가 평소처럼 스크롤한다.
+/// - 두 손가락으로 벌리고 오므리기: 칸 크기를 바꾼다. 하는 동안 스크롤을 멈추고, 칸의 탭과 위의 두 손짓은 시작하지 않는다.
 /// SwiftUI의 `DragGesture`는 시작한 방향을 보고 스크롤에 넘길 수 없고, 칸마다 꾹 누르기를 달면 칸의 탭과 겹쳐
 /// 손을 뗄 때 한 번 더 눌려 고른 칸이 바로 빠진다. 그래서 UIKit의 것을 스크롤 뷰에 하나씩 단다.
 struct SelectGestureArea: UIViewRepresentable {
@@ -16,6 +17,31 @@ struct SelectGestureArea: UIViewRepresentable {
     /// 시작한 곳과 지금 곳. 이 뷰의 왼쪽 위가 원점이다.
     let changed: (_ start: CGPoint, _ current: CGPoint) -> Void
     let ended: () -> Void
+    /// 칸 크기를 바꾸는 손짓. nil이면 받지 않는다.
+    var pinch: Pinch?
+
+    struct Pinch {
+        /// 손짓이 달린 곳을 알려 준다. 손가락 없이 단계를 바꿀 때(VoiceOver) 스크롤을 옮기는 데 쓴다.
+        let attach: (Area) -> Void
+        /// 두 손가락 사이의 가운데. 이 뷰의 왼쪽 위가 원점이다.
+        let began: (CGPoint) -> Void
+        /// 처음 손가락 사이를 1로 잰 배율.
+        let changed: (CGFloat) -> Void
+        /// 놓은 배율. 취소되면 1이다. 손가락 밑의 사진을 제자리에 두려면 스크롤을 얼마나 옮겨야 하는지 돌려준다.
+        let ended: (CGFloat) -> Shift
+    }
+
+    /// 칸 크기를 바꾼 뒤 스크롤을 옮길 거리와, 그리드의 높이가 바뀐 만큼.
+    struct Shift: Equatable {
+        var offset: CGFloat = 0
+        var heightChange: CGFloat = 0
+    }
+
+    func zooming(_ pinch: Pinch?) -> Self {
+        var area = self
+        area.pinch = pinch
+        return area
+    }
 
     func makeUIView(context: Context) -> Area { Area() }
 
@@ -23,10 +49,13 @@ struct SelectGestureArea: UIViewRepresentable {
         area.pressed = pressed
         area.changed = changed
         area.ended = ended
+        area.pinchHandlers = pinch
+        pinch?.attach(area)
         // 인식기는 `.disabled`가 걸린 내용 밖의 스크롤 뷰에 달려 있어, 그리드를 막은 화면(휴지통을 비우는 중)도 따라가게 직접 끈다.
         let isEnabled = context.environment.isEnabled
         area.press.isEnabled = isPressEnabled && isEnabled
         area.pan.isEnabled = isDragEnabled && isEnabled
+        area.pinch.isEnabled = pinch != nil && isEnabled
     }
 
     static func dismantleUIView(_ area: Area, coordinator: ()) { area.detach() }
@@ -37,6 +66,10 @@ struct SelectGestureArea: UIViewRepresentable {
 
         let pan = UIPanGestureRecognizer()
         let press = UILongPressGestureRecognizer()
+        let pinch = UIPinchGestureRecognizer()
+        var pinchHandlers: Pinch?
+        /// 칸 크기를 바꾼 뒤 맞출 스크롤 자리. 새 배치로 그리드 높이가 바뀐 뒤에 옮긴다.
+        private var pendingOffset: (y: CGFloat, height: CGFloat)?
         var pressed: (CGPoint) -> (() -> Void)? = { _ in nil }
         private var pressAction: (() -> Void)?
         var changed: (CGPoint, CGPoint) -> Void = { _, _ in }
@@ -52,6 +85,8 @@ struct SelectGestureArea: UIViewRepresentable {
             press.delegate = self
             // 사진 앱처럼 시스템의 기본(0.5초, 10pt)을 그대로 쓴다. 10pt를 넘게 움직이면 취소되고 스크롤이 이어받는다.
             press.addTarget(self, action: #selector(longPressed))
+            pinch.delegate = self
+            pinch.addTarget(self, action: #selector(pinched))
         }
 
         @available(*, unavailable)
@@ -65,6 +100,7 @@ struct SelectGestureArea: UIViewRepresentable {
             guard let scroll = next as? UIScrollView else { return }
             scroll.addGestureRecognizer(pan)
             scroll.addGestureRecognizer(press)
+            scroll.addGestureRecognizer(pinch)
             scroll.panGestureRecognizer.require(toFail: pan)
         }
 
@@ -72,11 +108,31 @@ struct SelectGestureArea: UIViewRepresentable {
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
 
         func detach() {
+            (pinch.view as? UIScrollView)?.panGestureRecognizer.isEnabled = true
             pan.view?.removeGestureRecognizer(pan)
             press.view?.removeGestureRecognizer(press)
+            pinch.view?.removeGestureRecognizer(pinch)
+        }
+
+        enum Gesture: Hashable { case press, pan, pinch }
+
+        /// 벌리는 중에 손가락 하나가 칸에 머물러도 고르기가 시작되지 않고, 고르는 손짓 중에는 크기가 바뀌지 않는다.
+        nonisolated static func mayBegin(_ gesture: Gesture, while active: Set<Gesture>) -> Bool {
+            switch gesture {
+            case .pinch: active.isDisjoint(with: [.press, .pan])
+            case .press, .pan: !active.contains(.pinch)
+            }
+        }
+
+        private var activeGestures: Set<Gesture> {
+            let recognizers: [(Gesture, UIGestureRecognizer)] = [(.press, press), (.pan, pan), (.pinch, pinch)]
+            return Set(recognizers.filter { [.began, .changed].contains($0.1.state) }.map(\.0))
         }
 
         override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            // 사진 앱처럼 그리드 밖(사진이 적은 폴더의 아래 빈자리, 위의 머리글)에서 벌려도 바뀐다. 기준은 가장 가까운 칸이다.
+            if recognizer === pinch { return pinchHandlers != nil && Self.mayBegin(.pinch, while: activeGestures) }
+            guard Self.mayBegin(recognizer === press ? .press : .pan, while: activeGestures) else { return false }
             if recognizer === press {
                 let point = press.location(in: self)
                 guard bounds.contains(point), convert(point, to: nil).x > Self.backSwipeWidth else { return false }
@@ -98,6 +154,62 @@ struct SelectGestureArea: UIViewRepresentable {
             else { return false }
             let point = press.location(in: self)
             return bounds.contains(point) && convert(point, to: nil).x > Self.backSwipeWidth && pressed(point) != nil
+        }
+
+        /// 스크롤과 같이 시작해도 벌리기가 이기게 한다. 벌리기가 시작되면 스크롤을 멈춘다.
+        func gestureRecognizer(
+            _ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool {
+            recognizer === pinch && other === (pinch.view as? UIScrollView)?.panGestureRecognizer
+        }
+
+        @objc private func pinched() {
+            handlePinch(pinch.state, scale: pinch.scale, at: pinch.location(in: self))
+        }
+
+        /// 시험에서 손가락 없이 같은 길을 밟을 수 있게 상태를 받아 처리한다.
+        func handlePinch(_ state: UIGestureRecognizer.State, scale: CGFloat, at location: CGPoint) {
+            guard let scroll = pinch.view as? UIScrollView else { return }
+            // 벌리는 중에 칸 크기를 바꿀 수 없게 되어도(검색의 지도 보기) 스크롤은 되살린다.
+            if [.ended, .cancelled, .failed].contains(state) { scroll.panGestureRecognizer.isEnabled = true }
+            guard let handlers = pinchHandlers else { return }
+            switch state {
+            case .began:
+                // 끄면 하던 스크롤과 미끄러짐이 멈추고, 손가락 둘이 움직여도 스크롤되지 않는다.
+                scroll.panGestureRecognizer.isEnabled = false
+                scroll.setContentOffset(scroll.contentOffset, animated: false)
+                handlers.began(location)
+            case .changed:
+                handlers.changed(scale)
+            case .ended, .cancelled, .failed:
+                shift(handlers.ended(state == .ended ? scale : 1))
+            default:
+                break
+            }
+        }
+
+        /// 칸 크기를 바꾼 만큼 스크롤을 옮긴다.
+        func shift(_ shift: Shift) {
+            guard shift != Shift(), let scroll = pinch.view as? UIScrollView else { return }
+            let bottom = scroll.contentSize.height + shift.heightChange - scroll.bounds.height + scroll.adjustedContentInset.bottom
+            let top = -scroll.adjustedContentInset.top
+            pendingOffset = (max(top, min(max(top, bottom), scroll.contentOffset.y + shift.offset)), bounds.height)
+            // 그리드 높이가 그대로면 layoutSubviews가 불리지 않아 다음 차례에 옮긴다.
+            // 높이가 바뀔 줄 알았는데 그대로여도 자리는 맞춘다.
+            let delay: TimeInterval = shift.heightChange == 0 ? 0 : 0.3
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.applyPendingOffset() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if let pendingOffset, pendingOffset.height != bounds.height { applyPendingOffset() }
+        }
+
+        /// 새 배치가 스크롤 뷰에 들어간 뒤에 옮겨야 SwiftUI가 예전 높이로 자리를 되돌리지 않는다.
+        private func applyPendingOffset() {
+            guard let pendingOffset, let scroll = pinch.view as? UIScrollView else { return }
+            self.pendingOffset = nil
+            scroll.contentOffset.y = pendingOffset.y
         }
 
         @objc private func panned() {

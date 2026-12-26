@@ -11,6 +11,8 @@ class AppUITestCase: XCTestCase {
         continueAfterFailure = false
         // 폰에서 사진을 계산하는 분석(`AnalysisRunner.disabledKey`)을 끈다. 목데이터 저장소의 읽기와 실패 횟수를 화면 대신 써 버린다.
         app.launchEnvironment["CHAENPICS_ANALYSIS_OFF"] = "1"
+        // 사진 칸 크기는 앱에 남는 설정이라, 앞선 실행이 남긴 단계 대신 세 칸으로 시작한다.
+        app.launchEnvironment["CHAENPICS_GRID_COLUMNS"] = "3"
     }
 
     /// 그리드의 칸.

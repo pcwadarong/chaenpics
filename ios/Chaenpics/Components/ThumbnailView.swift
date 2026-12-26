@@ -4,22 +4,38 @@ import SwiftUI
 struct ThumbnailView: View {
     let photoId: Photo.ID
     let repository: any PhotoRepository
+    /// 큰 썸네일이면 작은 것을 먼저 보여 주고, 칸이 잠시 머문 뒤에 큰 것으로 바꾼다.
+    var size: ThumbnailSize = .small
+    /// 칸의 픽셀 크기. 주면 작은 썸네일을 칸을 덮는 크기로 줄여 들고 있는다. 칸이 수백 개인 그리드에 쓴다.
+    var pixelSize: CGSize?
+    /// 칸을 채우려고 자르지 않고 사진 전체를 칸 안에 맞춘다. 남는 곳은 화면 바탕이 보인다.
+    var fitsInside = false
     /// 넘기면 사진 전체 대신 이 얼굴 둘레를 잘라 보여준다(`FaceCrop`).
     var face: FaceBox? = nil
 
     /// 받은 그림과 그 사진. 칸이 다른 사진으로 바뀌었는데 앞 사진의 그림을 남기지 않게 같이 둔다.
-    @State private var shown: (photoId: Photo.ID, image: UIImage)?
+    /// `shrunkTo`는 줄여 둔 칸 크기다. 칸이 커지면 다시 읽는다.
+    @State private var shown: (photoId: Photo.ID, size: ThumbnailSize, image: UIImage, shrunkTo: CGSize?)?
     @Environment(\.serverReloads) private var reloads
 
+    /// 큰 썸네일로 바꾸기 전에 칸이 머물러야 하는 시간. 빠르게 넘기는 동안 지나가는 칸마다 큰 파일을 받지 않게 한다.
+    private static let largeDelay: Duration = .milliseconds(350)
+
     var body: some View {
-        Theme.Colors.line
+        let image = shown.flatMap { $0.photoId == photoId ? $0.image : nil }
+
+        (fitsInside && image != nil ? Color.clear : Theme.Colors.line)
             .overlay {
-                if let shown, shown.photoId == photoId {
+                if let image {
                     Group {
                         if let face {
-                            FaceImage(image: shown.image, face: face)
+                            FaceImage(image: image, face: face)
+                        } else if fitsInside {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFit()
                         } else {
-                            Image(uiImage: shown.image)
+                            Image(uiImage: image)
                                 .resizable()
                                 .scaledToFill()
                         }
@@ -30,14 +46,24 @@ struct ThumbnailView: View {
             }
             .clipped()
             // 서버가 꺼져 못 받은 칸은 다시 연결하거나 서버가 저절로 돌아오면(`serverReloads`) 다시 받는다.
-            .task(id: Read(photoId: photoId, reloads: reloads)) {
-                // 받은 파일은 바뀌지 않아 다시 받지 않는다.
-                if shown?.photoId == photoId { return }
-                // 한 장을 못 읽어도 나머지 화면은 쓸 수 있게 회색 칸으로 남긴다.
-                guard let image = try? await repository.thumbnail(for: photoId, size: .small) else { return }
-                // 칸이 다른 사진으로 바뀌어 취소된 읽기가 늦게 끝나면, 새 사진의 결과를 덮지 않는다.
-                guard !Task.isCancelled else { return }
-                shown = (photoId, image)
+            .task(id: Read(photoId: photoId, size: size, pixelSize: pixelSize, reloads: reloads)) {
+                // 받은 파일은 바뀌지 않아 다시 받지 않는다. 큰 것을 받아 둔 칸은 작게 보여도 그대로 쓴다.
+                if shown?.photoId != photoId || shown?.shrunkTo.map({ !Self.covers($0, pixelSize) }) == true {
+                    // 한 장을 못 읽어도 나머지 화면은 쓸 수 있게 회색 칸으로 남긴다.
+                    guard let image = try? await repository.thumbnail(for: photoId, size: .small) else { return }
+                    var shrunk: UIImage?
+                    if let pixelSize { shrunk = await Self.shrink(image, toCover: pixelSize) }
+                    // 칸이 다른 사진으로 바뀌어 취소된 읽기가 늦게 끝나면, 새 사진의 결과를 덮지 않는다.
+                    guard !Task.isCancelled else { return }
+                    shown = (photoId, .small, shrunk ?? image, shrunk == nil ? nil : pixelSize)
+                }
+                guard size == .large, shown?.size != .large else { return }
+                try? await Task.sleep(for: Self.largeDelay)
+                // 큰 것을 못 받으면 작은 것을 그대로 둔다.
+                guard !Task.isCancelled, let image = try? await repository.thumbnail(for: photoId, size: .large),
+                      !Task.isCancelled
+                else { return }
+                shown = (photoId, .large, image, nil)
             }
             .accessibilityHidden(true)
     }
@@ -67,6 +93,23 @@ struct ThumbnailView: View {
 
     private struct Read: Equatable {
         let photoId: Photo.ID
+        let size: ThumbnailSize
+        let pixelSize: CGSize?
         let reloads: Int
+    }
+
+    /// 줄여 둔 크기가 지금 칸을 덮는지. 칸이 작아졌으면 그대로 쓴다.
+    private static func covers(_ shrunk: CGSize, _ wanted: CGSize?) -> Bool {
+        guard let wanted else { return false }
+        return shrunk.width >= wanted.width - 1 && shrunk.height >= wanted.height - 1
+    }
+
+    /// 칸을 덮는 크기로 줄인다. 줄일 만큼 크지 않거나 줄이지 못하면 nil이다. 그림을 푸는 일도 메인 스레드 밖에서 한다.
+    private static func shrink(_ image: UIImage, toCover pixels: CGSize) async -> UIImage? {
+        let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = max(pixels.width / size.width, pixels.height / size.height)
+        guard scale < 0.8 else { return nil }
+        return await image.byPreparingThumbnail(ofSize: CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up)))
     }
 }

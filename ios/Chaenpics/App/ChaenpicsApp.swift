@@ -13,6 +13,7 @@ struct ChaenpicsApp: App {
 
     init() {
         ExportWorkspace.removeLeftovers()
+        GridColumns.prepareForTests(environment: ProcessInfo.processInfo.environment)
         let backend: AppBackend
         do {
             backend = try AppBackend(info: Self.info)
