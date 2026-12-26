@@ -79,8 +79,8 @@ export function mountApp(
       button(
         "전체 빼내기",
         () => {
-          folders.close();
-          exportPhotos({ kind: "all", seen: library.photos }, "전체", library.photos);
+          // 서랍이 다 닫힌 뒤에 연다. 먼저 열면 내보내기 창이 숨은 사이드바의 이 단추를 기억해, 닫을 때 초점이 갈 곳을 잃는다.
+          folders.close(() => exportPhotos({ kind: "all", seen: library.photos }, "전체", library.photos));
         },
         "link-button",
       ),
@@ -94,7 +94,10 @@ export function mountApp(
     h("div", { class: "main" }, h("header", { class: "topbar" }, opener, h("p", { class: "app-name", text: "chaenpics" })), pane),
   );
   const drawerDialog = h("dialog", { class: "drawer", attrs: { "aria-label": "폴더 목록" } });
-  const folders = drawer({ dialog: drawerDialog, sidebar, home: shell, opener, narrow: matchMedia(NARROW) });
+  // 다시 그릴 때마다(휴지통 보내기, 목록 새로 읽기) 지난 서랍이 창 폭을 지켜보던 것을 놓는다.
+  mounted.abort();
+  mounted = new AbortController();
+  const folders = drawer({ dialog: drawerDialog, sidebar, home: shell, opener, narrow: matchMedia(NARROW), signal: mounted.signal });
   root.replaceChildren(shell, drawerDialog);
   go(view);
 
@@ -477,6 +480,9 @@ export function mountApp(
 
 /** 서랍을 쓰는 폭. app.css의 `@media (max-width: 899px)`와 같아야 한다. */
 const NARROW = "(max-width: 899px)";
+
+/** 지금 그려 둔 화면의 수명. `mountApp`을 다시 부르면 끊는다. */
+let mounted = new AbortController();
 
 /** 휴지통 보내기와 되돌리기가 쓰는 것. `reload`는 목록을 처음부터 다시 받는다. */
 export type TrashDeps = { client: Client; reload: () => void };
