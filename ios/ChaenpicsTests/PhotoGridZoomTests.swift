@@ -89,6 +89,59 @@ struct GridColumnsTests {
         #expect(GridColumns.settled(from: 3, scale: 1.2, velocity: .nan) == 1)
     }
 
+    /// 시작한 단계에서 손가락 배율을 차례로 밟아 가며 보이는 단계.
+    private func liveSteps(from start: Int, through scales: [CGFloat]) -> [Int] {
+        var current = start
+        return scales.map { scale in
+            current = GridColumns.live(from: start, current: current, scale: scale)
+            return current
+        }
+    }
+
+    @Test("벌리는 중에 10%를 넘으면, 손을 떼기 전에 그쪽으로 한 단계 가야 한다", arguments: GridColumns.steps)
+    func liveFirstStep(columns: Int) {
+        #expect(GridColumns.live(from: columns, current: columns, scale: 1.11) == GridColumns.larger(than: columns) ?? columns)
+        #expect(GridColumns.live(from: columns, current: columns, scale: 1 / 1.11) == GridColumns.smaller(than: columns) ?? columns)
+        // 떨림이나 두 손가락 스크롤 정도로는 그대로다.
+        #expect(GridColumns.live(from: columns, current: columns, scale: 1.08) == columns)
+        #expect(GridColumns.live(from: columns, current: columns, scale: 1 / 1.08) == columns)
+    }
+
+    @Test("한 번에 이어서 벌리거나 오므릴 때, 칸 크기의 비를 따라 여러 단계를 가고 30%쯤 오므리면 한 단계에서 멈춰야 한다")
+    func liveContinuesAcrossSteps() {
+        let pinchIn = stride(from: 1.0, through: 0.3, by: -0.02).map { CGFloat($0) }
+        #expect(liveSteps(from: 3, through: pinchIn).last == 10)
+        #expect(liveSteps(from: 3, through: [0.95, 0.9, 0.85, 0.8, 0.75, 0.7]).last == 6)
+        #expect(liveSteps(from: 3, through: [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.38]) == [6, 6, 6, 6, 6, 6, 10])
+        // 10 → 1은 칸이 10배가 되는 단계라, 3과 1 사이의 가운데(10/√3≈5.8배)를 넘겨야 간다.
+        let spread = stride(from: 1.0, through: 6.0, by: 0.05).map { CGFloat($0) }
+        #expect(liveSteps(from: 10, through: spread).last == 1)
+        #expect(liveSteps(from: 10, through: [1.05, 1.11, 1.2, 1.5, 1.8]) == [10, 6, 6, 6, 6])
+    }
+
+    @Test("벌리다 되돌아올 때, 시작한 단계로 돌아가되 경계에서 떨려도 단계가 오가지 않아야 한다")
+    func liveReturnsWithHysteresis() {
+        // 3에서 오므려 6이 된 뒤 경계(1/1.1≈0.909) 근처에서 떨려도 6이다. 5% 넘게 되돌아오면 3이다.
+        #expect(liveSteps(from: 3, through: [0.9, 0.92, 0.89, 0.93, 0.9]) == [6, 6, 6, 6, 6])
+        #expect(liveSteps(from: 3, through: [0.9, 0.97]) == [6, 3])
+        // 반대로 벌리면 시작한 단계를 지나 1까지 간다.
+        #expect(liveSteps(from: 3, through: [0.9, 1.0, 1.2]) == [6, 3, 1])
+        // 6 → 10의 경계(3/√60≈0.387)에서도 같다.
+        #expect(liveSteps(from: 3, through: [0.9, 0.38, 0.39, 0.395, 0.38]) == [6, 10, 10, 10, 10])
+    }
+
+    @Test("손을 뗄 때, 벌리는 중에 보이던 단계를 지키고 튕겼으면 그만큼 더 가야 한다")
+    func releaseKeepsLiveStep() {
+        // 경계 근처에서 되돌아온 채 놓아도 보이던 6이다.
+        #expect(GridColumns.released(from: 3, current: 6, scale: 0.93, velocity: 0) == 6)
+        // 10% 안쪽이어도 튕기면 한 단계 간다.
+        #expect(GridColumns.released(from: 3, current: 3, scale: 1.07, velocity: 2) == 1)
+        #expect(GridColumns.released(from: 3, current: 3, scale: 1.07, velocity: 0.1) == 3)
+        // 이미 바꾼 뒤 튕기면 한 단계 더 간다.
+        #expect(GridColumns.released(from: 10, current: 6, scale: 1.5, velocity: 4) == 3)
+        #expect(GridColumns.released(from: 10, current: 6, scale: 1.5, velocity: 0) == 6)
+    }
+
     @Test("손가락을 따라 그림을 키울 때, 끝 단계를 조금만 넘어야 한다")
     func clampsShownScale() {
         #expect(abs(GridColumns.shownScale(10, from: 3) - 3.45) < 0.001)
@@ -224,6 +277,19 @@ struct GridGestureTests {
         #expect(Area.pinchMayStart(at: CGPoint(x: 200, y: 60), in: grid))
         #expect(Area.pinchMayStart(at: CGPoint(x: 200, y: 500), in: grid))
         #expect(!Area.pinchMayStart(at: CGPoint(x: 200, y: -10), in: grid))
+    }
+
+    @Test("인식기가 시작하기 전에 벌린 만큼을 배율에 더해야 한다")
+    func catchUpCountsMovementBeforeRecognized() {
+        // 손가락 사이가 100pt로 닿아 113pt에서 인식기가 시작했다(배율 1). 그때부터 1.107배면 손가락은 1.25배 벌렸다.
+        let catchUp = Area.catchUp(touchDown: 100, began: 113, recognizerScale: 1)
+        #expect(abs(1.107 * catchUp - 1.25) < 0.01)
+        #expect(Area.catchUp(touchDown: 100, began: 90, recognizerScale: 1) == 0.9)
+        // 잴 수 없거나 터무니없으면 인식기 배율을 그대로 쓴다.
+        #expect(Area.catchUp(touchDown: nil, began: 113, recognizerScale: 1) == 1)
+        #expect(Area.catchUp(touchDown: 0, began: 113, recognizerScale: 1) == 1)
+        #expect(Area.catchUp(touchDown: 100, began: 300, recognizerScale: 1) == 1)
+        #expect(Area.catchUp(touchDown: 7.8, began: 16, recognizerScale: 1) > 2)
     }
 
     @MainActor @Test("두 손가락을 댈 때, 벌리기가 꾹 누르기의 실패를 기다리지 않아야 한다")

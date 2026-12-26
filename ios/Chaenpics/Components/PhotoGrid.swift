@@ -153,7 +153,7 @@ struct PhotoGrid: View {
                 Color.clear.frame(height: tops.height(below: shown))
             }
             .coordinateSpace(.named(Self.coordinateSpace))
-            // 손가락을 따라 그림만 키우고 줄인다. 칸을 다시 놓는 건 손을 뗄 때 한 번이다.
+            // 손가락을 따라 그림만 키우고 줄인다. 칸을 다시 놓는 건 단계가 바뀔 때다.
             .modifier(ZoomEffect(zoom: zoom))
             .clipped()
             .background(alignment: .top) {
@@ -171,9 +171,14 @@ struct PhotoGrid: View {
                 .zooming(isZoomable ? .init(
                     attach: { [zoom] in zoom.area = $0 },
                     // 그려 둔 여유가 한 단계 줄인 그림을 덮어서, 벌리기를 시작할 때 칸을 더 만들지 않는다.
-                    began: { zoom.begin(at: $0, anchor: GridZoomAnchor(at: $0, in: laid, tops: tops), gridHeight: tops.height, width: gridWidth) },
-                    changed: { zoom.follow(GridColumns.shownScale($0, from: columns)) },
-                    ended: { settle($0, velocity: $1, from: columns) },
+                    began: {
+                        zoom.begin(
+                            at: $0, anchor: GridZoomAnchor(at: $0, in: laid, tops: tops), columns: columns,
+                            gridHeight: tops.height, width: gridWidth
+                        )
+                    },
+                    changed: { step($0) },
+                    ended: { settle($0, velocity: $1) },
                     // 놓은 크기에서 새 칸 크기로 줄어드는 동안은 그림과 칸 자리가 달라 고르는 손짓을 받지 않는다.
                     isSettling: { zoom.suppressesTaps }
                 ) : nil)
@@ -216,16 +221,42 @@ struct PhotoGrid: View {
         }
     }
 
-    /// 손을 뗀 배율로 단계를 정한다. 바뀌면 손가락 밑에 있던 사진이 놓은 크기 그대로 그 자리에 오게 새 배치를 놓고,
-    /// 새 칸 크기로 줄어들게 한다. 스크롤을 옮길 거리를 돌려준다.
-    private func settle(_ scale: CGFloat, velocity: CGFloat, from columns: Int) -> SelectGestureArea.Shift {
-        let next = GridColumns.settled(from: columns, scale: scale, velocity: velocity)
+    /// 벌리는 중에 손가락을 따른다. 보일 단계(`GridColumns.live`)가 바뀌면 손을 떼기 전에 바로 바꾸고,
+    /// 손가락 밑의 사진이 지금 크기 그대로 그 자리에 오게 새 배치를 놓은 뒤 새 칸 크기로 맞춘다. 스크롤을 옮길 거리를 돌려준다.
+    private func step(_ scale: CGFloat) -> SelectGestureArea.Shift {
+        guard let columns = zoom.columns, let first = zoom.startColumns else { return .init() }
+        let shown = GridColumns.shownScale(scale / zoom.baseline, from: columns)
+        let next = GridColumns.live(from: first, current: columns, scale: scale)
+        guard next != columns, let start = zoom.start, let anchor = start.anchor else {
+            zoom.follow(shown)
+            return .init()
+        }
+        let (shift, point) = relayout(to: next, from: columns, anchor: anchor, fingerAt: start.point, shownScale: shown * zoom.landing)
+        guard let point else {
+            zoom.release(animated: false)
+            return shift
+        }
+        zoom.stepped(to: next, at: scale, point: point)
+        zoom.landAnimated(!reduceMotion)
+        return shift
+    }
+
+    /// 손을 뗐을 때. 벌리는 중에 보이던 단계를 지키고 튕기듯 놓았으면 한 번 더 고른다(`GridColumns.released`).
+    /// 바뀌지 않으면 지금 단계의 칸 크기로 돌아간다. 취소되면(`scale`이 nil) 벌리는 중에 바꾼 단계는 그대로 둔다.
+    private func settle(_ scale: CGFloat?, velocity: CGFloat) -> SelectGestureArea.Shift {
+        guard let columns = zoom.columns, let first = zoom.startColumns else {
+            zoom.release(animated: !reduceMotion)
+            return .init()
+        }
+        let next = scale.map { GridColumns.released(from: first, current: columns, scale: $0, velocity: velocity) } ?? columns
         guard next != columns, let start = zoom.start, let anchor = start.anchor else {
             zoom.release(animated: !reduceMotion)
             resetBuiltRange(columns)
             return .init()
         }
-        return relayout(to: next, from: columns, anchor: anchor, fingerAt: start.point, shownScale: zoom.scale)
+        let shift = relayout(to: next, from: columns, anchor: anchor, fingerAt: start.point, shownScale: zoom.scale * zoom.landing).shift
+        zoom.release(animated: !reduceMotion)
+        return shift
     }
 
     /// VoiceOver의 동작으로 바꿀 때. 그 칸의 가운데를 손가락 자리로 본다.
@@ -238,14 +269,17 @@ struct PhotoGrid: View {
         let frame = tops.frame(ofCell: index, inSection: section)
         let point = CGPoint(x: frame.midX, y: frame.midY)
         guard let anchor = GridZoomAnchor(at: point, in: laid, tops: tops) else { return }
-        let shift = relayout(to: next, from: columns, anchor: anchor, fingerAt: point, shownScale: 1)
+        let shift = relayout(to: next, from: columns, anchor: anchor, fingerAt: point, shownScale: 1).shift
+        zoom.release(animated: !reduceMotion)
         zoom.area?.shift(shift)
         AccessibilityNotification.Announcement(GridColumns.spokenText(next)).post()
     }
 
+    /// `next` 단계로 다시 놓고, 손가락 밑에 있던 사진이 `shownScale`로 보이던 크기 그대로 그 자리에 오게 둔다.
+    /// 새 칸 크기로 맞추는 움직임은 부르는 쪽이 시작한다. 그 사진의 새 자리(그리드 왼쪽 위가 원점)를 함께 돌려준다.
     private func relayout(
         to next: Int, from columns: Int, anchor: GridZoomAnchor, fingerAt finger: CGPoint, shownScale: CGFloat
-    ) -> SelectGestureArea.Shift {
+    ) -> (shift: SelectGestureArea.Shift, point: CGPoint?) {
         let before = SectionTops(sections: laidOut(columns), gridWidth: gridWidth, columns: columns, headerHeights: headerHeights)
         let laid = laidOut(next)
         let tops = SectionTops(sections: laid, gridWidth: gridWidth, columns: next, headerHeights: headerHeights)
@@ -257,7 +291,7 @@ struct PhotoGrid: View {
             visibleSections.columns = next
             zoom.release(animated: false)
             resetBuiltRange(next)
-            return .init(offset: 0, heightChange: tops.height - before.height)
+            return (.init(offset: 0, heightChange: tops.height - before.height), nil)
         }
         let offset = point.y - finger.y
         var viewport = visibleSections.viewport
@@ -273,8 +307,7 @@ struct PhotoGrid: View {
                 at: point, gridHeight: tops.height, width: gridWidth, offsetX: finger.x - point.x
             )
         }
-        zoom.release(animated: !reduceMotion)
-        return .init(offset: offset, heightChange: tops.height - before.height)
+        return (.init(offset: offset, heightChange: tops.height - before.height), point)
     }
 
     /// 이 그리드 밖에서 단계가 바뀌었을 때. 같은 스크롤 자리에 두면 줄 높이가 달라 전혀 다른 사진이 보인다.
@@ -405,18 +438,28 @@ private struct PhotoRows: Layout {
 }
 
 /// 벌리는 동안의 배율과 손가락 자리. 이 값을 읽는 건 `ZoomEffect`뿐이라 손가락이 움직일 때 칸은 다시 그리지 않는다.
+/// 손가락을 따르는 배율(`scale`)과 단계를 바꾼 뒤 새 칸 크기로 맞추는 배율(`landing`)을 따로 둔다. 맞추는 움직임이 도는 동안에도
+/// 손가락을 따라야 하는데, 한 값에 두면 움직임 없이 바꾼 손가락 배율이 도는 움직임을 끊는다.
 @MainActor @Observable
 private final class GridZoom {
     struct Start {
-        /// 처음 두 손가락 사이의 가운데. 그리드 왼쪽 위가 원점이다.
+        /// 손가락 밑 사진의 자리. 처음엔 두 손가락 사이의 가운데이고, 단계를 바꾸면 그 사진의 새 자리다. 그리드 왼쪽 위가 원점이다.
         let point: CGPoint
         let anchor: GridZoomAnchor?
     }
 
     private(set) var scale: CGFloat = 1
     private(set) var anchor = UnitPoint.center
+    private(set) var landing: CGFloat = 1
+    private(set) var landingAnchor = UnitPoint.center
     private(set) var offsetX: CGFloat = 0
     @ObservationIgnored private(set) var start: Start?
+    /// 벌리기를 시작한 때의 단계. 보일 단계는 늘 여기서부터 잰다.
+    @ObservationIgnored private(set) var startColumns: Int?
+    /// 벌리는 중의 지금 단계. 그리드를 다시 그리기 전에 다음 움직임이 와도 바꾼 단계를 쓴다.
+    @ObservationIgnored private(set) var columns: Int?
+    /// 지난번에 단계를 바꾼 때의 배율(두 번째 손가락이 닿은 때를 1로 잰다). 바꾼 단계는 제 크기로 맞춘 뒤 여기서부터 손가락을 따른다.
+    @ObservationIgnored private(set) var baseline: CGFloat = 1
     /// VoiceOver로 단계를 바꿀 때 스크롤을 옮기는 곳.
     @ObservationIgnored weak var area: SelectGestureArea.Area?
     /// VoiceOver 동작으로 칸(두 번째 값)을 기준으로 단계(첫 번째 값)를 바꾼다. 그리드를 그릴 때마다 지금 단계로 바꿔 둔다.
@@ -440,35 +483,66 @@ private final class GridZoom {
         start != nil || endedAt.map { ContinuousClock.now - $0 < Self.tapPause } == true
     }
 
-    func begin(at point: CGPoint, anchor: GridZoomAnchor?, gridHeight: CGFloat, width: CGFloat) {
+    /// 앞서 바꾼 단계로 맞추는 움직임이 돌고 있으면 그대로 둔다.
+    func begin(at point: CGPoint, anchor: GridZoomAnchor?, columns: Int, gridHeight: CGFloat, width: CGFloat) {
         start = Start(point: point, anchor: anchor)
+        startColumns = columns
+        self.columns = columns
+        baseline = 1
         self.anchor = Self.unit(point, gridHeight: gridHeight, width: width)
         scale = 1
-        offsetX = 0
     }
 
     func follow(_ scale: CGFloat) { self.scale = scale }
 
-    /// 새 배치에서 `point`가 손가락 밑에 오도록 놓는다.
+    /// 새 배치에서 `point`가 손가락 밑에 오도록 놓는다. 보이던 크기는 `landing`이 잇고 손가락 배율은 1에서 다시 시작한다.
     func land(scale: CGFloat, at point: CGPoint, gridHeight: CGFloat, width: CGFloat, offsetX: CGFloat) {
-        self.scale = scale
-        anchor = Self.unit(point, gridHeight: gridHeight, width: width)
+        landing = scale
+        landingAnchor = Self.unit(point, gridHeight: gridHeight, width: width)
+        anchor = landingAnchor
+        self.scale = 1
         self.offsetX = offsetX
     }
 
-    /// 새 칸 크기로 돌아간다. 움직임 줄이기를 켰으면 바로 바뀐다.
-    func release(animated: Bool) {
-        if start != nil { endedAt = .now }
-        start = nil
+    /// 벌리는 중에 `columns`로 바꿨다. 손가락은 지금 배율(`scale`)부터 따르고, 손가락 밑 사진의 자리는 `point`다.
+    func stepped(to columns: Int, at scale: CGFloat, point: CGPoint) {
+        self.columns = columns
+        baseline = scale
+        start = start.map { Start(point: point, anchor: $0.anchor) }
+    }
+
+    /// 새 칸 크기로 맞춘다. 움직임 줄이기를 켰으면 바로 맞춘다.
+    func landAnimated(_ animated: Bool) {
         guard animated else {
-            scale = 1
+            landing = 1
             offsetX = 0
             return
         }
         // 새 배치가 화면에 한 번 그려진 뒤에 줄여야 놓은 크기에서 시작한다.
         DispatchQueue.main.async {
             withAnimation(.snappy(duration: 0.28)) {
+                self.landing = 1
+                self.offsetX = 0
+            }
+        }
+    }
+
+    /// 손을 뗐다. 손가락 배율과 맞추는 배율 모두 새 칸 크기로 돌아간다.
+    func release(animated: Bool) {
+        if start != nil { endedAt = .now }
+        start = nil
+        startColumns = nil
+        columns = nil
+        baseline = 1
+        guard animated else {
+            scale = 1
+            landAnimated(false)
+            return
+        }
+        DispatchQueue.main.async {
+            withAnimation(.snappy(duration: 0.28)) {
                 self.scale = 1
+                self.landing = 1
                 self.offsetX = 0
             }
         }
@@ -506,6 +580,7 @@ private struct ZoomEffect: ViewModifier {
     func body(content: Content) -> some View {
         content
             .scaleEffect(zoom.scale, anchor: zoom.anchor)
+            .scaleEffect(zoom.landing, anchor: zoom.landingAnchor)
             .offset(x: zoom.offsetX)
     }
 }

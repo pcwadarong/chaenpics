@@ -285,7 +285,7 @@ struct PhotoGridScrollTests {
         var testDescription: String { self == .expand ? "펼치기" : "거르기" }
     }
 
-    @Test("두 손가락으로 벌리고 오므려 놓을 때, 단계가 바뀌고 손가락 밑에 있던 사진이 그 자리에 남아야 한다", .timeLimit(.minutes(1)))
+    @Test("두 손가락으로 벌리고 오므릴 때, 벌리는 중에 단계가 바뀌고 손가락 밑에 있던 사진이 그 자리에 남아야 한다", .timeLimit(.minutes(1)))
     func pinchKeepsPhotoUnderFingers() async throws {
         let suite = "PhotoGridScrollTests.pinch.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -305,8 +305,12 @@ struct PhotoGridScrollTests {
             })
             let finger = CGPoint(x: frame.minX + frame.width / 3, y: frame.minY + frame.height * 2 / 3)
             let location = area.convert(finger, from: nil)
+            // 손가락처럼 여러 번에 나눠 벌린다. 벌리는 중에 단계가 바뀌고(3 → 10이면 6을 거쳐), 바뀔 때마다 스크롤이 옮겨진 뒤 다음 움직임이 온다.
             area.handlePinch(.began, scale: 1, at: location)
-            area.handlePinch(.changed, scale: scale, at: location)
+            for part in 1...8 {
+                area.handlePinch(.changed, scale: pow(scale, CGFloat(part) / 8), at: location)
+                try await Task.sleep(for: .milliseconds(40))
+            }
             area.handlePinch(.ended, scale: scale, at: location)
             // 놓은 크기에서 새 칸 크기로 줄어드는 움직임이 끝날 때까지 기다린다.
             let width = PhotoGrid.cellSize(gridWidth: scroll.bounds.width, columns: columns).width
@@ -318,6 +322,37 @@ struct PhotoGridScrollTests {
             let landed = after.minY + after.height * 2 / 3
             #expect(abs(landed - finger.y) < 2, "\(columns)칸: 사진의 같은 자리가 \(finger.y)에서 \(landed)로 옮겨 갔다")
         }
+    }
+
+    @Test("한 번에 크게 벌려 여러 단계를 빠르게 지날 때, 손가락 밑에 있던 사진이 그 자리에 남아야 한다", .timeLimit(.minutes(1)))
+    func fastPinchAcrossStepsKeepsPhoto() async throws {
+        let suite = "PhotoGridScrollTests.fast.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(10, forKey: GridColumns.storageKey)
+        let (screen, scroll, _, _) = try await folder(days: Self.mixedDays + Array(repeating: 7, count: 200), defaults: defaults)
+        try await move(scroll, to: 3_000)
+        let area = try #require(screen.window.descendant(SelectGestureArea.Area.self))
+        let window = scroll.convert(scroll.bounds, to: nil)
+        let middle = CGPoint(x: window.midX, y: window.midY)
+        let (place, frame) = try #require(shownCells(on: screen).min {
+            hypot($0.value.midX - middle.x, $0.value.midY - middle.y) < hypot($1.value.midX - middle.x, $1.value.midY - middle.y)
+        })
+        let finger = CGPoint(x: frame.midX, y: frame.midY)
+        let location = area.convert(finger, from: nil)
+        // 화면 시험의 손가락처럼 1초 안에 60번 남짓 움직여 10 → 6 → 3 → 1을 지난다.
+        area.handlePinch(.began, scale: 1, at: location)
+        for part in 1...60 {
+            area.handlePinch(.changed, scale: pow(6, CGFloat(part) / 60), at: location)
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        area.handlePinch(.ended, scale: 6, at: location)
+        let width = PhotoGrid.cellSize(gridWidth: scroll.bounds.width, columns: 1).width
+        try await waitUntil { shownCells(on: screen)[place].map { abs($0.width - width) < 0.5 } == true }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(defaults.integer(forKey: GridColumns.storageKey) == 1)
+        let after = try #require(shownCells(on: screen)[place], "손가락 밑의 사진이 화면에 없다")
+        #expect(abs(after.midY - finger.y) < after.height / 2 + 2, "사진이 \(finger.y)에서 \(after.midY)로 옮겨 갔다")
     }
 
     @Test("고르는 중에 칸 크기를 바꿀 때, 고른 사진이 그대로고 휴지통을 비우는 중처럼 막힌 그리드는 벌리기를 받지 않아야 한다",
