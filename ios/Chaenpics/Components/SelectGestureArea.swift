@@ -27,8 +27,9 @@ struct SelectGestureArea: UIViewRepresentable {
         let began: (CGPoint) -> Void
         /// 처음 손가락 사이를 1로 잰 배율.
         let changed: (CGFloat) -> Void
-        /// 놓은 배율. 취소되면 1이다. 손가락 밑의 사진을 제자리에 두려면 스크롤을 얼마나 옮겨야 하는지 돌려준다.
-        let ended: (CGFloat) -> Shift
+        /// 놓은 배율과 놓는 순간의 빠르기(초당 배율). 취소되면 1과 0이다.
+        /// 손가락 밑의 사진을 제자리에 두려면 스크롤을 얼마나 옮겨야 하는지 돌려준다.
+        let ended: (_ scale: CGFloat, _ velocity: CGFloat) -> Shift
         /// 놓은 뒤 새 칸 크기로 돌아가는 중인지. 그동안은 꾹 누르기와 끌어 고르기를 받지 않는다.
         var isSettling: () -> Bool = { false }
     }
@@ -127,10 +128,11 @@ struct SelectGestureArea: UIViewRepresentable {
             }
         }
 
-        /// 사진이 적은 폴더를 작게 줄이면 화면 대부분이 그리드 아래 빈자리라 거기서도 받는다. 기준은 가장 가까운 칸이다.
-        /// 그리드 위(하위 폴더 줄, 칩, 버튼)에서는 받지 않는다. 늦게 뗀 손가락이 그 버튼의 탭으로 들어간다.
-        nonisolated static func pinchMayStart(at point: CGPoint, in grid: CGRect) -> Bool {
-            point.y >= grid.minY && point.x >= grid.minX && point.x <= grid.maxX
+        /// 손가락 하나라도 그리드나 그 아래 빈자리에 있으면 받는다. 사진이 적은 폴더를 작게 줄이면 화면 대부분이 그리드 아래
+        /// 빈자리라 거기서도 받고, 기준은 가장 가까운 칸이다. 손가락이 모두 그리드 위(하위 폴더 줄, 칩, 버튼)에 있으면 받지 않는다.
+        /// 그리드 맨 위를 보다가 손가락 하나가 칩 줄에 걸쳐도 시작되고, 시작되면 그 버튼의 터치는 취소된다.
+        nonisolated static func pinchMayStart(touches: [CGPoint], in grid: CGRect) -> Bool {
+            touches.contains { $0.y >= grid.minY && $0.x >= grid.minX && $0.x <= grid.maxX }
         }
 
         private var activeGestures: Set<Gesture> {
@@ -140,12 +142,15 @@ struct SelectGestureArea: UIViewRepresentable {
 
         override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             if recognizer === pinch {
+                let touches = (0..<pinch.numberOfTouches).map { pinch.location(ofTouch: $0, in: self) }
                 return pinchHandlers != nil && Self.mayBegin(.pinch, while: activeGestures)
-                    && Self.pinchMayStart(at: pinch.location(in: self), in: bounds)
+                    && Self.pinchMayStart(touches: touches, in: bounds)
             }
             let settling = pinchHandlers?.isSettling() == true
             guard Self.mayBegin(recognizer === press ? .press : .pan, while: activeGestures, settling: settling) else { return false }
             if recognizer === press {
+                // 두 손가락이면 벌리기다. 꾹 누르기는 손가락 하나일 때만 칸을 고른다.
+                guard press.numberOfTouches == 1 else { return false }
                 let point = press.location(in: self)
                 guard bounds.contains(point), convert(point, to: nil).x > Self.backSwipeWidth else { return false }
                 pressAction = pressed(point)
@@ -160,8 +165,10 @@ struct SelectGestureArea: UIViewRepresentable {
         /// 칸의 버튼은 꾹 누르기가 실패한 뒤에 눌린다. 그러지 않으면 버튼이 터치를 먼저 가져가 꾹 누르기가 인식되지 않는다.
         /// SwiftUI는 버튼의 손짓을 스크롤 뷰 위쪽 뷰에 달기도 해서, 달린 뷰로 가리지 않고 누른 곳이 칸인지로 정한다.
         /// 손을 떼거나 움직이면 꾹 누르기는 바로 실패하니 탭과 스크롤은 늦어지지 않는다.
+        /// 벌리기는 기다리지 않는다. 두 손가락이 칸 위에서 가운데를 거의 그대로 둔 채 벌어지면 꾹 누르기가 언제 실패할지
+        /// 시스템에 달려 있어, 그만큼 벌리기가 늦게 시작될 수 있다. 꾹 누르기는 손가락이 둘이면 시작하지 않는다.
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            guard recognizer === press, press.isEnabled, other !== pan,
+            guard recognizer === press, press.isEnabled, other !== pan, other !== pinch,
                   let scroll = press.view as? UIScrollView, other !== scroll.panGestureRecognizer
             else { return false }
             let point = press.location(in: self)
@@ -176,11 +183,11 @@ struct SelectGestureArea: UIViewRepresentable {
         }
 
         @objc private func pinched() {
-            handlePinch(pinch.state, scale: pinch.scale, at: pinch.location(in: self))
+            handlePinch(pinch.state, scale: pinch.scale, velocity: pinch.velocity, at: pinch.location(in: self))
         }
 
         /// 시험에서 손가락 없이 같은 길을 밟을 수 있게 상태를 받아 처리한다.
-        func handlePinch(_ state: UIGestureRecognizer.State, scale: CGFloat, at location: CGPoint) {
+        func handlePinch(_ state: UIGestureRecognizer.State, scale: CGFloat, velocity: CGFloat = 0, at location: CGPoint) {
             guard let scroll = pinch.view as? UIScrollView else { return }
             // 벌리는 중에 칸 크기를 바꿀 수 없게 되어도(검색의 지도 보기) 스크롤은 되살린다.
             if [.ended, .cancelled, .failed].contains(state) { scroll.panGestureRecognizer.isEnabled = true }
@@ -194,7 +201,7 @@ struct SelectGestureArea: UIViewRepresentable {
             case .changed:
                 handlers.changed(scale)
             case .ended, .cancelled, .failed:
-                shift(handlers.ended(state == .ended ? scale : 1))
+                shift(state == .ended ? handlers.ended(scale, velocity) : handlers.ended(1, 0))
             default:
                 break
             }

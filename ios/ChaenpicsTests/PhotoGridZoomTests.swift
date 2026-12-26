@@ -32,6 +32,51 @@ struct GridColumnsTests {
         #expect(GridColumns.settled(from: 3, scale: .nan) == 3)
     }
 
+    @Test("어느 단계에서든 손가락 사이를 10% 벌리거나 오므리면, 그쪽으로 한 단계 가야 한다", arguments: GridColumns.steps)
+    func oneStepEverywhere(columns: Int) {
+        let out = GridColumns.settled(from: columns, scale: 1.11)
+        let into = GridColumns.settled(from: columns, scale: 1 / 1.11)
+        #expect(out == GridColumns.larger(than: columns) ?? columns)
+        #expect(into == GridColumns.smaller(than: columns) ?? columns)
+        // 떨림이나 두 손가락 스크롤 정도로는 그대로다.
+        #expect(GridColumns.settled(from: columns, scale: 1.08) == columns)
+        #expect(GridColumns.settled(from: columns, scale: 1 / 1.08) == columns)
+    }
+
+    @Test("천천히 놓으면 두 단계를 넘는 데 칸 크기의 비가 가장 가까운 단계만큼 벌려야 한다")
+    func twoStepsNeedCellRatio() {
+        // 10 → 3은 칸이 3.3배가 되는 단계라, 두 단계 사이의 가운데(√(10/3·10/6)≈2.36배)를 넘겨야 간다.
+        #expect(GridColumns.settled(from: 10, scale: 2.3) == 6)
+        #expect(GridColumns.settled(from: 10, scale: 2.4) == 3)
+        #expect(GridColumns.settled(from: 3, scale: 0.4) == 6)
+        #expect(GridColumns.settled(from: 3, scale: 0.38) == 10)
+    }
+
+    @Test("빠르게 벌리거나 오므린 채 놓을 때, 짧게 움직였어도 한 단계는 가고 크게 움직였으면 한 단계 더 갈 수 있어야 한다")
+    func flickReachesFurther() {
+        // 6%만 벌렸어도 빠르면(초당 2배) 한 단계 간다. 천천히면 그대로다.
+        #expect(GridColumns.settled(from: 3, scale: 1.06, velocity: 2) == 1)
+        #expect(GridColumns.settled(from: 3, scale: 1.06, velocity: 0.1) == 3)
+        #expect(GridColumns.settled(from: 3, scale: 0.94, velocity: -2) == 6)
+        // 1.5배는 천천히면 6, 빠르면 3이다.
+        #expect(GridColumns.settled(from: 10, scale: 1.5) == 6)
+        #expect(GridColumns.settled(from: 10, scale: 1.5, velocity: 4) == 3)
+        // 아무리 빨라도 한 단계를 더 넘지 않는다.
+        #expect(GridColumns.settled(from: 10, scale: 1.12, velocity: 100) == 6)
+        #expect(GridColumns.settled(from: 1, scale: 0.88, velocity: -100) == 3)
+    }
+
+    @Test("거의 움직이지 않았거나 되돌아오며 놓을 때, 빠르기 때문에 단계가 바뀌거나 뒤집히지 않아야 한다")
+    func velocityNeverFlipsOrStartsAChange() {
+        // 떨림(2%) 중에 빠르기가 튀어도 그대로다.
+        #expect(GridColumns.settled(from: 3, scale: 1.02, velocity: 5) == 3)
+        #expect(GridColumns.settled(from: 3, scale: 0.98, velocity: -5) == 3)
+        // 벌린 뒤 손을 떼며 살짝 되돌아와도 벌린 쪽으로 간다. 반대쪽으로 가지 않는다.
+        #expect(GridColumns.settled(from: 3, scale: 1.3, velocity: -3) == 1)
+        #expect(GridColumns.settled(from: 3, scale: 0.8, velocity: 3) == 6)
+        #expect(GridColumns.settled(from: 3, scale: 1.2, velocity: .nan) == 1)
+    }
+
     @Test("손가락을 따라 그림을 키울 때, 끝 단계를 조금만 넘어야 한다")
     func clampsShownScale() {
         #expect(abs(GridColumns.shownScale(10, from: 3) - 3.45) < 0.001)
@@ -161,11 +206,19 @@ struct GridGestureTests {
         #expect(Area.mayBegin(.pinch, while: [], settling: true))
     }
 
-    @Test("벌리기를 시작할 때, 그리드와 그 아래 빈자리에서는 받고 그리드 위의 버튼 줄에서는 받지 않아야 한다")
+    @Test("벌리기를 시작할 때, 손가락 하나라도 그리드나 그 아래 빈자리에 있으면 받고 모두 그리드 위의 버튼 줄이면 받지 않아야 한다")
     func pinchStartsOnGridOrBelow() {
         let grid = CGRect(x: 0, y: 0, width: 390, height: 124)
-        #expect(Area.pinchMayStart(at: CGPoint(x: 200, y: 60), in: grid))
-        #expect(Area.pinchMayStart(at: CGPoint(x: 200, y: 500), in: grid))
-        #expect(!Area.pinchMayStart(at: CGPoint(x: 200, y: -10), in: grid))
+        #expect(Area.pinchMayStart(touches: [CGPoint(x: 150, y: 40), CGPoint(x: 250, y: 80)], in: grid))
+        #expect(Area.pinchMayStart(touches: [CGPoint(x: 150, y: 450), CGPoint(x: 250, y: 550)], in: grid))
+        // 하나는 칩 줄, 하나는 그리드.
+        #expect(Area.pinchMayStart(touches: [CGPoint(x: 150, y: -60), CGPoint(x: 250, y: 30)], in: grid))
+        #expect(!Area.pinchMayStart(touches: [CGPoint(x: 150, y: -60), CGPoint(x: 250, y: -10)], in: grid))
+    }
+
+    @MainActor @Test("두 손가락을 댈 때, 벌리기가 꾹 누르기의 실패를 기다리지 않아야 한다")
+    func pinchDoesNotWaitForPress() {
+        let area = Area()
+        #expect(!area.gestureRecognizer(area.press, shouldBeRequiredToFailBy: area.pinch))
     }
 }

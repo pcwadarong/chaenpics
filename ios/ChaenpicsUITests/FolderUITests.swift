@@ -290,6 +290,26 @@ final class FolderUITests: AppUITestCase {
         // 칩 줄도 가로 스크롤 영역이라 가장 높은 것을 고른다.
         let grid = app.scrollViews.allElementsBoundByIndex.max { $0.frame.height < $1.frame.height } ?? app.scrollViews.firstMatch
         let center = CGPoint(x: app.frame.midX, y: app.frame.midY)
+        // 가볍게 벌리고 오므려도 한 단계 바뀐다. XCUITest의 1.25배는 인식기에 1.11배로 들어온다(예전 문턱 1.15배에서는 그대로였다).
+        func centerPhoto() -> XCUIElement? {
+            photoButtons.allElementsBoundByIndex.filter(\.isHittable).min {
+                hypot($0.frame.midX - center.x, $0.frame.midY - center.y) < hypot($1.frame.midX - center.x, $1.frame.midY - center.y)
+            }
+        }
+        func shownWidth() -> CGFloat { centerPhoto()?.frame.width ?? 0 }
+        grid.pinch(withScale: 1.25, velocity: 1)
+        XCTAssertTrue(waitUntil(timeout: 3) { shownWidth() > threeWidth * 2.5 }, "가볍게 벌려도 한 줄에 한 장이 되지 않는다")
+        centerPhoto()?.pinch(withScale: 0.8, velocity: -1)
+        XCTAssertTrue(waitUntil(timeout: 3) { abs(shownWidth() - threeWidth) < 1 }, "가볍게 오므려도 한 줄에 세 장으로 돌아오지 않는다")
+        // 스크롤한 바로 뒤에 벌려도 바뀐다. XCUITest는 앱이 멈출 때까지 기다려서 미끄러지는 도중에 벌리지는 못한다.
+        grid.swipeUp(velocity: .fast)
+        grid.pinch(withScale: 1.25, velocity: 1)
+        XCTAssertTrue(waitUntil(timeout: 3) { shownWidth() > threeWidth * 2.5 }, "스크롤 중에 벌리면 바뀌지 않는다")
+        XCTAssertFalse(app.buttons["선택 취소"].exists, "벌리다 고르기가 시작됐다")
+        XCTAssertTrue(app.buttons["선택"].exists, "벌리다 사진이 열렸다")
+        centerPhoto()?.pinch(withScale: 0.8, velocity: -1)
+        XCTAssertTrue(waitUntil(timeout: 3) { abs(shownWidth() - threeWidth) < 1 })
+        for _ in 0..<3 { app.swipeDown() }
         for scale in [3.0, 0.33, 0.3, 3.3] as [CGFloat] {
             let fingered = photoButtons.allElementsBoundByIndex.filter(\.isHittable).min {
                 hypot($0.frame.midX - center.x, $0.frame.midY - center.y) < hypot($1.frame.midX - center.x, $1.frame.midY - center.y)
