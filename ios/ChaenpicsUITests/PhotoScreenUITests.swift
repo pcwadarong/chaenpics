@@ -163,10 +163,11 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertTrue(zoomed.appears(within: 5))
         capture("zoom-pinched")
 
-        // 옆으로 넘기는 손가락과 위로 쓸어 정보를 여는 손가락이 사진을 옮기기만 한다.
+        // 옆으로 넘기는 손가락, 위로 쓸어 정보를 여는 손가락, 아래로 내려 닫는 손가락이 사진을 옮기기만 한다.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)))
         drag(from: 0.7, to: 0.3)
+        drag(from: 0.3, to: 0.8)
         XCTAssertTrue(zoomed.exists)
         XCTAssertEqual(zoomed.value as? String, "10장 중 2번째")
         XCTAssertFalse(app.staticTexts["정보"].exists)
@@ -182,11 +183,64 @@ final class PhotoScreenUITests: AppUITestCase {
         let next = page("10장 중 3번째")
         XCTAssertEqual(next.identifier, "사진")
         XCTAssertTrue(app.buttons["즐겨찾기"].exists, "커진 채 누른 별이 다른 사진에 붙었다")
-        // 원래보다 작게 오므리면 놓을 때 원래대로 돌아와 넘길 수 있다.
-        next.pinch(withScale: 0.5, velocity: -1)
+        // 커진 사진을 원래보다 작게 오므리면 놓을 때 원래대로 돌아오고, 그 한 번으로는 화면이 닫히지 않아 넘길 수 있다.
+        next.pinch(withScale: 3, velocity: 3)
+        XCTAssertTrue(zoomed.appears(within: 5))
+        zoomed.pinch(withScale: 0.2, velocity: -3)
+        XCTAssertTrue(zoomed.disappears(within: 5))
+        XCTAssertTrue(app.buttons["정보 보기"].exists, "커진 사진을 오므린 손가락에 화면이 닫혔다")
         next.swipeRight()
         XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
         page("10장 중 2번째")
+    }
+
+    /// 사진만 보일 때 아래로 내리면 목록으로 돌아가야 한다. 넘겨서 다른 사진을 보다 내려도 목록으로 돌아가고,
+    /// 조금만 내렸다 되돌리면 그 사진에 남아 별은 보이는 사진에 붙는다
+    func testDragDownClosesPhoto() {
+        app.launch()
+        openInbox()
+        let cell = app.buttons["사진, 2026.12.18 · 서울"]
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째").swipeLeft()
+        let next = page("10장 중 3번째")
+
+        // 조금 내렸다가 제자리로 되돌리면 닫히지 않는다.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).press(
+            forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
+            withVelocity: .slow, thenHoldForDuration: 0.3
+        )
+        XCTAssertTrue(app.buttons["정보 보기"].appears(within: 5))
+        XCTAssertTrue(next.exists)
+        app.buttons["즐겨찾기"].tap()
+        XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
+        capture("dismiss-cancelled")
+
+        drag(from: 0.4, to: 0.8)
+        XCTAssertTrue(app.buttons["정보 보기"].disappears(within: 5))
+        XCTAssertTrue(cell.appears(within: 5))
+        capture("dismiss-dragged")
+        // 별은 넘겨서 보던 3번째 사진에 붙었다.
+        open("사진, 2026.12.18 · 서울")
+        XCTAssertTrue(app.buttons["즐겨찾기"].appears(within: 5))
+        page("10장 중 2번째").swipeLeft()
+        XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
+    }
+
+    /// 사진만 보이고 원래 크기일 때 오므리면 목록으로 돌아가야 한다. 뒤로 버튼과 왼쪽 끝에서 쓸기로도 그대로 돌아간다
+    func testPinchClosesPhoto() {
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        back(to: "받은 편지함")
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째")
+        swipeFromLeftEdge()
+        XCTAssertTrue(app.buttons["정보 보기"].disappears(within: 5))
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째").pinch(withScale: 0.6, velocity: -1)
+        XCTAssertTrue(app.buttons["정보 보기"].disappears(within: 5))
+        XCTAssertTrue(app.buttons["사진, 2026.12.18 · 서울"].appears(within: 5))
+        capture("dismiss-pinched")
     }
 
     /// 보던 사진의 날짜를 바꿔 위쪽에 새 날짜가 생겼을 때, 돌아온 그리드에서 다른 사진은 제자리에 있어야 한다.
@@ -347,3 +401,4 @@ final class PhotoScreenUITests: AppUITestCase {
         return (1...10).first { shown == "10장 중 \($0)번째" }.map { $0 - 1 }
     }
 }
+

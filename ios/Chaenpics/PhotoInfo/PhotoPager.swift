@@ -19,6 +19,8 @@ struct PhotoPager: View {
     var isTurning: Binding<Bool>?
     /// 위아래로 끄는 손가락. 라이브 포토를 길게 누르는 중에는 시작하지 않는다.
     var verticalDrag: (changed: (CGFloat) -> Void, ended: (CGFloat) -> Void) = (changed: { _ in }, ended: { _ in })
+    /// 사진만 보이고 원래 크기일 때 아래로 끌거나 오므려 화면을 닫을 수 있는지(iOS의 확대 전환으로 들어왔을 때).
+    var canDismiss = false
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -76,6 +78,8 @@ struct PhotoPager: View {
         return .init(
             canBegin: canZoom,
             isZoomed: zoom.isZoomed,
+            canDismiss: canDismiss,
+            infoProgress: fill,
             pinch: { ratio, location, bounds, phase in
                 guard let image else { return }
                 let step = tracking.pinch(

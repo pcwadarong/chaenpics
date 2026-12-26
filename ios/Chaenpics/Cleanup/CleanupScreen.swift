@@ -34,6 +34,8 @@ struct CleanupScreen: View {
                     }
             }
             .barTint()
+            // 사진 칸과 사진 화면이 같은 이름표를 써서, 사진 화면이 칸에서 커져 나오고 보던 사진의 칸으로 돌아간다.
+            .photoZoomNamespace()
             // 탭 막대에 가리지 않게 알림이 떠 있을 때만 그 높이만큼 올린다.
             VStack(spacing: 0) {
                 SaveNotices(editor: editor)

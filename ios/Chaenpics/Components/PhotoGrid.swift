@@ -637,6 +637,7 @@ private struct PhotoCellView: View {
             photoId: cell.photo.id, repository: repository, size: thumbnailSize, pixelSize: pixelSize, fitsInside: columns == 1
         )
             .aspectRatio(PhotoGrid.cellAspectRatio, contentMode: .fit)
+            .photoZoomSource(cell.photo.id)
             .overlay { if selecting?.number != nil { selectionRing } }
             .overlay(alignment: .topTrailing) {
                 if showsSelectionNumber, let number = selecting?.number {

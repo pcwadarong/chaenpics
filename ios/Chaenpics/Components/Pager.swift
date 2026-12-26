@@ -156,6 +156,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         /// 사진이 화면을 채우면 왼쪽 끝에서 쓸어 돌아가기가 장을 넘기는 스크롤에 먹힌다. 끝에서 시작한 쓸기는 돌아가기가 먼저 받는다.
         /// 화면에 들어간 뒤에야 내비게이션을 알 수 있어 다시 그릴 때 한 번 건다.
         func yieldToEdgeSwipe(in controller: UIPageViewController) {
+            if navigationView == nil { navigationView = controller.navigationController?.view }
             guard !yieldsToEdgeSwipe, let pop = controller.navigationController?.interactivePopGestureRecognizer else { return }
             yieldsToEdgeSwipe = true
             for case let scroll as UIScrollView in controller.view.subviews {
@@ -169,14 +170,42 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             guard isPaging == false else { return false }
             let gestures = zoomGestures
             switch recognizer {
-            case pinch, doubleTap: return pager.zoom?.canBegin == true
+            case doubleTap: return pager.zoom?.canBegin == true
+            case pinch:
+                // 사진만 보이고 원래 크기에서 오므리면 iOS의 닫기가 받는다.
+                guard let pinch else { return false }
+                return pager.zoom?.canBegin == true && !yieldsToDismiss(.pinch(scale: pinch.scale, velocity: pinch.velocity))
             case zoomPan: return gestures.movesPhoto
             default:
                 guard let pan = recognizer as? UIPanGestureRecognizer, let drag = pager.verticalDrag, gestures.liftsInfo else { return false }
                 let velocity = pan.velocity(in: pan.view)
+                // 사진만 보이고 원래 크기에서 아래로 끌면 iOS의 닫기가 받는다. 위로 끌면 정보를 올린다.
+                guard !yieldsToDismiss(.drag(velocity: CGVector(dx: velocity.x, dy: velocity.y))) else { return false }
                 return abs(velocity.y) > abs(velocity.x) && drag.canBegin()
             }
         }
+
+        private func yieldsToDismiss(_ motion: PhotoZoom.DismissMotion) -> Bool {
+            guard let zoom = pager.zoom else { return false }
+            return PhotoZoom.yieldsToDismiss(
+                motion, canDismiss: zoom.canDismiss, infoProgress: zoom.infoProgress, isZoomed: zoom.isZoomed, isPinching: isPinching
+            )
+        }
+
+        /// 사진 화면의 끌기와 벌리기가 먼저다. iOS의 닫기와 왼쪽 끝 돌아가기는 사진 화면이 받지 않은 손가락만 받는다.
+        /// 커진 사진을 끌거나 오므리는 손가락, 정보를 닫는 아래 끌기가 화면을 닫지 않는다.
+        func gestureRecognizer(
+            _ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+        ) -> Bool {
+            // 창(UIWindow)에 달린 홈 화면 가기 같은 시스템 손가락은 기다리게 하지 않는다. 내비게이션 안의 것만 본다.
+            guard recognizer !== doubleTap, let view = recognizer.view, let otherView = other.view, otherView !== view,
+                  let navigationView, otherView.isDescendant(of: navigationView)
+            else { return false }
+            return view.isDescendant(of: otherView)
+        }
+
+        /// 사진 화면을 담은 내비게이션. 화면에 들어간 뒤에 알 수 있다.
+        private weak var navigationView: UIView?
 
         /// 사진 버튼은 첫 누름에서 끝나, 함께 받지 않으면 두 번 누르기가 두 번째 누름을 기다리지 못하고 실패한다.
         func gestureRecognizer(
@@ -358,6 +387,10 @@ struct PagerZoom {
     /// 지금 벌리거나 두 번 눌러 키울 수 있는지.
     let canBegin: Bool
     let isZoomed: Bool
+    /// 아래로 끌거나 오므려 화면을 닫을 수 있는지. iOS의 확대 전환으로 들어왔을 때만 닫는 손가락이 있다.
+    var canDismiss = false
+    /// 정보가 올라온 정도. 0이면 사진만 보인다.
+    var infoProgress: CGFloat = 0
     /// 벌리기 시작한 때부터의 배율과 두 손가락 가운데. 끝나면 `ended`가 true다.
     let pinch: (_ ratio: CGFloat, _ location: CGPoint, _ bounds: CGSize, _ phase: ZoomTracking.PinchPhase) -> Void
     /// 커진 사진을 끈 거리. 끝나면 놓을 때의 속도(pt/초)를 준다.
