@@ -1,0 +1,3 @@
+# 셸 스크립트는 어느 운영체제에서 받아도 줄 끝을 LF로 둔다.
+# 윈도우의 Git은 기본 설정(core.autocrlf=true)에서 CRLF로 바꿔 받는데, 그러면 bash가 줄 끝의 \r을 명령의 일부로 읽어 멈춘다.
+*.sh text eol=lf

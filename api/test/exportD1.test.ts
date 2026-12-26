@@ -220,7 +220,7 @@ describe("D1 백업 파일", () => {
       throw Object.assign(new Error("operation not supported"), { code: "ENOTSUP" });
     };
 
-    await expect(writeDump(fakeD1(db).query, dir, { link })).rejects.toThrow("exFAT이나 FAT으로 포맷한 디스크는 링크를 만들 수 없어요");
+    await expect(writeDump(fakeD1(db).query, dir, { link })).rejects.toThrow(/exFAT이나 FAT으로 포맷한 디스크는 링크를 만들 수 없어요.*윈도우는 NTFS/);
     expect(readdirSync(dir)).toEqual([]);
   });
 });

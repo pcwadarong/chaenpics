@@ -186,7 +186,7 @@ export async function writeDump(
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "EEXIST") throw new Error(`같은 이름의 백업 파일이 이미 있어서 덮어쓰지 않았어요: ${target}`);
       throw new Error(
-        `백업 파일을 최종 이름으로 만들지 못했어요(${code ?? "알 수 없음"}). exFAT이나 FAT으로 포맷한 디스크는 링크를 만들 수 없어요. APFS나 Mac OS 확장(HFS+) 디스크를 써 주세요.`,
+        `백업 파일을 최종 이름으로 만들지 못했어요(${code ?? "알 수 없음"}). exFAT이나 FAT으로 포맷한 디스크는 링크를 만들 수 없어요. 맥은 APFS나 Mac OS 확장(HFS+), 윈도우는 NTFS 디스크를 써 주세요.`,
       );
     }
     rmSync(partial);
