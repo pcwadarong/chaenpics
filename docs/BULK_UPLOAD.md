@@ -71,11 +71,12 @@ Test-Path $Photos
 올리지 않고, 사진 몇 장으로 앱에 보일 썸네일만 만들어 본다. **최근 아이폰으로 찍은 HEIC가 꼭 들어가야 한다.** iOS 18 이후 HEIC는 파일 안에 그림이 둘로 들어 있는 경우가 있어서, 윈도우에서 엉뚱한 그림(반쪽, 작은 미리보기, 두 번 돈 그림)이 나오지 않는지 여기서 본다.
 
 1. 바탕 화면에 `썸네일 확인` 폴더를 만들고, 최근 아이폰 HEIC 몇 장과 영상(MOV) 한두 개, 세로로 찍은 사진을 **복사**해 넣는다(옮기지 않는다).
-2. 그 폴더로 돌린다.
+2. 바탕 화면의 실제 위치를 `$Desk`에 받고, 그 폴더로 돌린다. OneDrive 백업을 켠 PC는 바탕 화면이 `$HOME\Desktop`이 아니라 OneDrive 안에 있어서 이렇게 받는다. 새 창에서는 첫 줄을 다시 친다.
 
 ```powershell
+$Desk = [Environment]::GetFolderPath("Desktop")
 cd "$HOME\chaenpics\scripts\bulk-upload"
-node bulk.ts thumbs-check "$HOME\Desktop\썸네일 확인"
+node bulk.ts thumbs-check "$Desk\썸네일 확인"
 ```
 
 정상이면 끝에 이렇게 나온다.
@@ -127,16 +128,17 @@ node bulk.ts thumbs-check "$HOME\Desktop\썸네일 확인"
 > **가짜라도 staging에서 30일 동안 지울 수 없다.** 버킷 잠금 때문이다. 아주 작은 파일이라 비용은 없다. 연습 폴더는 **staging에만** 올린다.
 
 ```powershell
+$Desk = [Environment]::GetFolderPath("Desktop")
 cd "$HOME\chaenpics\scripts\bulk-upload"
-node bulk.ts make-sample "$HOME\Desktop\연습 사진"
+node bulk.ts make-sample "$Desk\연습 사진"
 ```
 
-`연습 폴더를 만들었어요`가 나오면 정상이다. 이미 같은 이름의 폴더가 있으면 덮지 않고 멈춘다. 그때는 `연습 사진 2`처럼 이름을 바꾼다. 연습 폴더는 사진 폴더(`$Photos`) **밖에** 만든다. 안에 만들면 진짜 올릴 때 같이 올라간다.
+`연습 폴더를 만들었어요`가 나오면 정상이다. 이미 같은 이름의 폴더가 있으면 덮지 않고 멈춘다. 그때는 `연습 사진 2`처럼 이름을 바꾼다. 만들다 멈춰 반쯤 생긴 연습 폴더면 그 폴더를 지우고 다시 친다(가짜다). 연습 폴더는 사진 폴더(`$Photos`) **밖에** 만든다. 안에 만들면 진짜 올릴 때 같이 올라간다.
 
 **올리기.** 5번처럼 **staging** 웹 뷰어의 로그인 값을 준비하고 친다.
 
 ```powershell
-node bulk.ts upload "$HOME\Desktop\연습 사진" --server https://chaenpics-web-staging.pages.dev/api
+node bulk.ts upload "$Desk\연습 사진" --server https://chaenpics-web-staging.pages.dev/api
 ```
 
 1. 맨 위에 `서버: STAGING  https://chaenpics-web-staging.pages.dev/api`가 보이는지 본다. 아니면 Ctrl+C.
@@ -150,14 +152,14 @@ node bulk.ts upload "$HOME\Desktop\연습 사진" --server https://chaenpics-web
 **확인.** 같은 폴더로 verify를 친다(10번에서 읽는 법을 자세히 본다).
 
 ```powershell
-node bulk.ts verify "$HOME\Desktop\연습 사진" --server https://chaenpics-web-staging.pages.dev/api
+node bulk.ts verify "$Desk\연습 사진" --server https://chaenpics-web-staging.pages.dev/api; "끝나는 값: $LASTEXITCODE"
 ```
 
 ```
-모두 9 = 계획한 폴더 5 + 다른 폴더 0 + 같은 사진 1 + 라이브 영상 1 + 묶음 다름 0 + 휴지통 0 + 서버에 없음 0 + 올릴 수 없음 1 + 사진 아님 1
+모두 9 = 계획한 폴더 5 + 다른 폴더 0 + 같은 사진 1 + 라이브 영상 1 + 묶음 다름 0 + 휴지통 0 + 서버에 없음 0 + 올릴 수 없음 1 + 사진 아님 1 + 안 본 폴더 0 + 시스템 폴더 0
 ```
 
-이 줄이 나오면 연습은 끝이다. `올릴 수 없음 1`(WebM)과 `사진 아님 1`(.AAE)은 일부러 넣은 것이다. 끝나는 값이 1인 것도 WebM 때문이라 정상이다. 바탕 화면의 `연습 사진` 폴더는 지워도 된다(가짜다).
+이 줄이 나오면 연습은 끝이다. `올릴 수 없음 1`(WebM)과 `사진 아님 1`(.AAE)은 일부러 넣은 것이다. 맨 끝 줄 `끝나는 값: 1`도 WebM 때문이라 정상이다. 바탕 화면의 `연습 사진` 폴더는 지워도 된다(가짜다).
 
 ## 7. 오래 돌리기 전에: 잠자기 끄기
 
@@ -165,15 +167,17 @@ node bulk.ts verify "$HOME\Desktop\연습 사진" --server https://chaenpics-web
 
 ## 8. 진짜 올리기: 작은 폴더 하나 먼저
 
-처음에는 사진 폴더 안의 작은 폴더 하나(수백 장, 한 달치나 여행 하나)만 고른다. 3번처럼 그 폴더의 경로를 `$Small`에 넣는다.
+처음에는 사진 폴더 안의 작은 폴더 하나(수백 장)만 고른다.
+
+> ⚠️ **작은 폴더를 고르면 그 폴더가 맨 위가 된다.** 안에 바로 있는 사진은 **받은 편지함**으로 가고, 나중에 전체를 올려도 이미 올라간 사진은 건너뛰고 폴더를 옮기지 않는다. 그래서 "여행 / 2024.10 제주"처럼 앱에 그 이름으로 넣고 싶은 폴더는 고르지 않는다. 받은 편지함에 들어가도 괜찮은 폴더, 안에 하위 폴더가 없는 폴더를 고른다(아직 정리하지 않은 한 달치 같은 것). 전체를 올린 뒤 verify는 이 사진들을 "다른 폴더"로 센다. 잘못이 아니고, 옮기고 싶으면 앱에서 옮긴다.
+
+3번처럼 그 폴더의 경로를 `$Small`에 넣는다.
 
 ```powershell
-$Small = "D:\사진\여행\2024.10 제주"
+$Small = "D:\사진\2024.03 정리 전"
 cd "$HOME\chaenpics\scripts\bulk-upload"
 node bulk.ts upload $Small --server https://chaenpics-web-prod.pages.dev/api
 ```
-
-> 작은 폴더를 고르면 **그 폴더가 맨 위**가 된다. 안에 바로 있는 사진은 받은 편지함으로, 그 안의 폴더는 앱의 맨 위 폴더로 간다. 앱에 "여행 / 2024.10 제주"로 넣고 싶으면 이 단계는 받은 편지함으로 가도 괜찮은 폴더(한 달치 등)로 한다. 전체를 올릴 때 이미 올라간 사진은 건너뛰고 폴더를 옮기지 않는다.
 
 순서는 이렇다.
 
@@ -238,13 +242,13 @@ explorer "$env:LOCALAPPDATA\chaenpics-bulk\보고서"
 ### verify로 확인
 
 ```powershell
-node bulk.ts verify $Photos --server https://chaenpics-web-prod.pages.dev/api
+node bulk.ts verify $Photos --server https://chaenpics-web-prod.pages.dev/api; "끝나는 값: $LASTEXITCODE"
 ```
 
 서버에는 읽기만 한다. 폴더를 다시 훑어 파일마다 서버에 있는지 하나로 나누고, 마지막에 이 줄이 나온다.
 
 ```
-모두 19,873 = 계획한 폴더 19,500 + 다른 폴더 280 + 같은 사진 40 + 라이브 영상 30 + 묶음 다름 0 + 휴지통 3 + 서버에 없음 0 + 올릴 수 없음 15 + 사진 아님 5
+모두 19,873 = 계획한 폴더 19,500 + 다른 폴더 280 + 같은 사진 40 + 라이브 영상 30 + 묶음 다름 0 + 휴지통 3 + 서버에 없음 0 + 올릴 수 없음 15 + 사진 아님 5 + 안 본 폴더 0 + 시스템 폴더 2
 ```
 
 | 칸 | 뜻 | 할 일 |
@@ -255,11 +259,21 @@ node bulk.ts verify $Photos --server https://chaenpics-web-prod.pages.dev/api
 | 라이브 영상 | 사진에 붙어 서버에 있다 | |
 | 묶음 다름 | 사진은 있는데 RAW와 JPEG가 한 칸으로 묶이지 않았다 | 사진은 잃지 않았다. 알려 준다 |
 | 휴지통 | 휴지통에 있다. **30일이 지나면 지워진다** | 지울 게 아니면 앱의 휴지통에서 살린다 |
-| 서버에 없음 | 서버에 없거나 확인하지 못했다 | `확인-서버에-없음-시각.csv`의 이유를 본다. 대개 upload를 다시 치면 된다 |
+| 서버에 없음 | 서버에 없거나 확인하지 못했다 | `확인-서버에-없음-시각.csv`의 이유를 본다. 아래 표 |
 | 올릴 수 없음 | 처음부터 올릴 수 없던 파일(WebM, 5GB 넘는 파일 등) | 따로 보관한다 |
-| 사진 아님 | .AAE, .json 같은 옆 파일 | |
+| 안 본 폴더 | 점(`.`)으로 시작하는 숨김 폴더나 파일이 아닌 항목. **안을 보지 않아 사진이 있어도 세지 않았다** | 탐색기에서 열어 본다. 사진이 있으면 이름을 바꿔(점을 빼고) upload를 다시 친다 |
+| 사진 아님 | .AAE, .json, .xmp 같은 옆 파일과 숨김 파일 | 요약에 종류별 수가 나온다 |
+| 시스템 폴더 | `$RECYCLE.BIN`, `System Volume Information`, `@eaDir`(NAS 썸네일), `__MACOSX` | 사진을 두는 곳이 아니라 끝나는 값에 넣지 않는다 |
 
-`올릴 사진은 모두 서버에 있어요.`가 나오고 끝나는 값이 0이면 올릴 수 있는 사진은 다 올라갔다. `서버에 없는 사진 N개가 있어요`면 그 CSV를 본다.
+"서버에 없음"의 이유마다 할 일이 다르다. **upload를 다시 쳐서 풀리는 것은 첫째 줄뿐이다.**
+
+| 이유 | 할 일 |
+| --- | --- |
+| `서버에 없어요`, `라이브 영상, 사진과 함께 서버에 없어요`, `같은 사진(...)이 서버에 없어요` | upload를 다시 친다 |
+| `크기가 달라 확인하지 못했어요` | 다시 쳐도 그대로다. 그 파일을 따로 보관하고 알린다 |
+| `이 라이브 영상은 붙어 있지 않아요` | 사진이 영상 없이 올라갔거나 앱에서 라이브를 껐다. 다시 쳐도 그대로다. 영상이 필요하면 MOV를 따로 보관한다 |
+
+`올릴 사진은 모두 서버에 있어요.`가 나오고 맨 끝 줄이 `끝나는 값: 0`이면 올릴 수 있는 사진은 다 올라갔다. `서버에 없는 사진 N개가 있어요`나 `안을 보지 않은 폴더·항목 N개가 있어요`가 나오면 그 CSV를 본다.
 
 > ⚠️ **verify가 다 맞아도 컴퓨터 원본을 지우지 않는다.** verify는 서버에 사진 기록이 있는지만 본다. 지우기 전에 다음 셋을 끝낸다.
 > 1. [BACKUP-WINDOWS.md](BACKUP-WINDOWS.md)로 prod 백업을 받고 10번(웹 쿠키로 확인)에서 `백업이 서버 목록과 맞아요.`를 본다.
