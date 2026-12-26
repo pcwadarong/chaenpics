@@ -373,10 +373,78 @@ p.meta {
   cursor: pointer;
 }
 
-.home-cards .subfolder-card {
-  min-height: 84px;
-  padding: 14px;
+/* 첫 화면의 카드는 위에 대표 사진 모자이크를 카드 끝까지 붙이고, 아래에 이름과 장 수를 둔다(시안 Main, 앱의 FolderCardView). */
+.folder-card {
+  justify-content: flex-start;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/*
+ * 모자이크. 첫 장이 왼쪽 3분의 2, 나머지가 오른쪽 한 줄이다. 사진이 모자라면 있는 장이 칸을 채운다.
+ * 크기는 카드 폭에만 따른다. 장 수, 불러오는 중, 받지 못한 칸이어도 카드가 흔들리지 않는다.
+ * 비율은 시안의 폰 카드(폭 약 165, 높이 68)와 같다.
+ */
+.mosaic {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: var(--grid-gap);
+  flex: none;
+  width: 100%;
+  aspect-ratio: 12 / 5;
+  /* 넘침을 숨겨야 비율이 내용의 최소 높이에 밀리지 않는다. */
+  overflow: hidden;
+  background: var(--white);
+}
+
+.mosaic[data-count="0"] {
+  background: var(--paper);
+}
+
+.mosaic-tile {
+  position: relative;
+  display: block;
+  background: var(--line);
+}
+
+.mosaic-tile:first-child {
+  grid-column: span 2;
+  grid-row: span 2;
+}
+
+.mosaic[data-count="1"] .mosaic-tile {
+  grid-column: span 3;
+}
+
+.mosaic[data-count="2"] .mosaic-tile + .mosaic-tile {
+  grid-row: span 2;
+}
+
+/* 그림의 원래 크기가 칸을 키우지 않게 칸 위에 띄운다. */
+.mosaic-tile img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.folder-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 12px 10px;
+}
+
+/* 긴 이름은 한 줄에서 줄인다. 카드 높이가 이름 길이로 달라지지 않는다. */
+.folder-card-name {
+  overflow: hidden;
   font-size: 15px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 @media (hover: hover) {
@@ -1334,6 +1402,9 @@ p.export-problem {
     scrollbar-width: none;
     margin-inline: calc(-1 * var(--pane-x));
     padding-inline: var(--pane-x);
+    /* overflow-x를 주면 위아래도 잘린다. 칩의 초점 테두리(2px + 띄움 2px)만큼 위아래를 비워 두고 바깥 여백에서 되돌린다. */
+    padding-block: 4px;
+    margin-block: 12px -4px;
   }
 
   .pane .chips > * {
@@ -1381,11 +1452,15 @@ p.export-problem {
   }
 
   /* 창은 화면 안에 들어오고, 길면 창 안에서만 스크롤한다. 아래 막대(.export-bar)는 붙어 있어 확인 단추가 늘 보인다. */
-  .panel-dialog,
-  .panel-dialog.is-small {
+  .panel-dialog {
     width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
     max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     overscroll-behavior: contain;
+  }
+
+  /* 작은 확인 창은 넓은 창과 같은 400px까지만. 폰에서는 좌우 12px만 남긴다. */
+  .panel-dialog.is-small {
+    width: min(400px, 100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
   }
 
   .export-body,

@@ -2,6 +2,7 @@ import type { Client } from "../api/client.ts";
 import type { Folder, Photo } from "../api/types.ts";
 import { type ExportDeps, type ExportRequest, openExport } from "../export/exportPanel.ts";
 import type { FileLoader } from "../files/fileLoader.ts";
+import { folderCard } from "../folders/folderCard.ts";
 import { folderDetail, NO_FILTER, type PhotoFilter, photoCountUnder } from "../folders/folderDetail.ts";
 import { byteText, countText, photoCountText } from "../library/format.ts";
 import { daySections, folderIdsUnder, folderPath, type Library, newestFirst, withPhotos } from "../library/library.ts";
@@ -10,6 +11,7 @@ import { type Trashed, toggled, trashRequest, trashTargets, trashTexts, undoRequ
 import { openConfirmSheet, showUndoNotice } from "../trash/trashUi.ts";
 import { button, closeButton, h, icon, iconButton, present } from "./dom.ts";
 import { drawer } from "./drawer.ts";
+import { homeFolderCards } from "./folderCards.ts";
 import { markPicked, photoGrid } from "./photoGrid.ts";
 import { openViewer } from "./viewer.ts";
 
@@ -164,7 +166,7 @@ export function mountApp(
     tree.replaceChildren(...rows);
   }
 
-  /** 첫 화면. 시안 Main처럼 맨 위 폴더를 카드로 늘어놓는다. 나무와 같은 곳으로 간다. */
+  /** 첫 화면. 시안 Main처럼 맨 위 폴더를 대표 사진 모자이크 카드로 늘어놓는다. 나무와 같은 곳으로 간다. */
   function drawHome() {
     const bytes = library.photos.reduce((sum, photo) => sum + photo.bytes, 0);
     const roots = library.childrenOf.get(null) ?? [];
@@ -177,18 +179,21 @@ export function mountApp(
         }),
         roots.length === 0
           ? h("p", { class: "empty", text: "아직 폴더가 없어요" })
-          : folderCards(
-              roots.map((folder) => ({ folder, photoCount: photoCountUnder(library, folder.id) })),
-              "home-cards",
+          : homeFolderCards(
+              roots.map((folder) => folderCard(library, folder)),
+              loader,
+              openFolder,
+              screen.signal,
             ),
       ]),
     );
   }
 
-  function folderCards(folders: readonly { folder: Folder; photoCount: number }[], extraClass = "") {
+  /** 폴더 안 화면 위의 하위 폴더 카드. 이름과 장 수만 둔다. */
+  function folderCards(folders: readonly { folder: Folder; photoCount: number }[]) {
     return h(
       "div",
-      { class: `subfolders${extraClass === "" ? "" : ` ${extraClass}`}` },
+      { class: "subfolders" },
       ...folders.map(({ folder, photoCount }) => {
         const card = button(folder.name, () => openFolder(folder.id), "subfolder-card");
         card.append(h("span", { class: "meta", text: countText(photoCount) }));
