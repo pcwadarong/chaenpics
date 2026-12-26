@@ -11,6 +11,7 @@ import { mountApp, type SignOutResult } from "./ui/app.ts";
 import { confirmSignOut } from "./ui/confirmSignOut.ts";
 import { button, h } from "./ui/dom.ts";
 import { isBusy, reloadOnPurpose } from "./ui/leaving.ts";
+import { isIosDevice } from "./upload/device.ts";
 import { mountUploader } from "./upload/uploadPanel.ts";
 
 const app = document.querySelector<HTMLElement>("#app");
@@ -24,9 +25,19 @@ if (import.meta.env.DEV) {
   const files = createFileLoader({ headers: devSession.headers });
   const exportDeps: ExportDeps = { readLists: () => readLists(client), headers: devSession.headers };
   load(client, files, exportDeps);
-  mountUploader(document.body, client, () => load(client, files, exportDeps));
+  mountUploaderUnlessIos(client, () => load(client, files, exportDeps));
 } else {
   startSignedInOrLogin(app);
+}
+
+/** 아이폰과 아이패드에서는 올리기를 달지 않는다(upload/device.ts). 파일을 창에 놓아도 브라우저가 그 파일을 열지 않게만 막는다. */
+function mountUploaderUnlessIos(client: Client, onReload: () => void) {
+  if (!isIosDevice(navigator)) return mountUploader(document.body, client, onReload);
+  for (const type of ["dragover", "drop"] as const) {
+    window.addEventListener(type, (event) => {
+      if (event.dataTransfer?.types.includes("Files") === true) event.preventDefault();
+    });
+  }
 }
 
 /**
@@ -62,7 +73,7 @@ function startSignedInOrLogin(root: HTMLElement) {
     onLoaded: () => {
       if (signedIn) return;
       signedIn = true;
-      mountUploader(document.body, client, () => load(client, files, exportDeps, session));
+      mountUploaderUnlessIos(client, () => load(client, files, exportDeps, session));
     },
     onUnauthorized: () => {
       if (signedIn) return expire();

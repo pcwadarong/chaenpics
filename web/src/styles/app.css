@@ -1158,7 +1158,7 @@ p.export-problem {
 /* 고르는 동안 그리드 아래에 붙는 막대. 앱의 선택 바처럼 ink 바탕에 흰 글자, 삭제만 red 바탕이다. */
 .pick-bar {
   position: sticky;
-  bottom: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
   z-index: 5;
   margin-top: 16px;
   display: flex;
@@ -1214,7 +1214,7 @@ p.export-problem {
 .undo-notice {
   position: fixed;
   right: 32px;
-  bottom: 20px;
+  bottom: max(20px, env(safe-area-inset-bottom));
   z-index: 15;
   max-width: min(480px, 100vw - var(--sidebar) - 64px);
   display: flex;
@@ -1276,8 +1276,8 @@ p.export-problem {
 
   /* 아래는 고정된 업로드 패널이 덮는 만큼 더 비운다. */
   .pane {
-    padding: 16px calc(var(--pane-x) + env(safe-area-inset-right)) calc(32px + var(--upload-panel-height, 0px))
-      calc(var(--pane-x) + env(safe-area-inset-left));
+    padding: 16px calc(var(--pane-x) + env(safe-area-inset-right))
+      calc(32px + max(var(--upload-panel-height, 0px), env(safe-area-inset-bottom))) calc(var(--pane-x) + env(safe-area-inset-left));
   }
 
   /* 서랍. 왼쪽에 붙은 모달 창이라 열린 동안 바깥은 누를 수 없고, 어두운 뒤판을 누르면 닫힌다. */
@@ -1420,13 +1420,13 @@ p.export-problem {
 
   /* 고르는 막대와 알림은 업로드 패널 위에 뜬다. */
   .pick-bar {
-    bottom: calc(12px + var(--upload-panel-height, 0px));
+    bottom: calc(12px + max(var(--upload-panel-height, 0px), env(safe-area-inset-bottom)));
   }
 
   .undo-notice {
     left: calc(var(--pane-x) + env(safe-area-inset-left));
     right: calc(var(--pane-x) + env(safe-area-inset-right));
-    bottom: calc(12px + var(--upload-panel-height, 0px));
+    bottom: calc(12px + max(var(--upload-panel-height, 0px), env(safe-area-inset-bottom)));
     max-width: none;
   }
 
