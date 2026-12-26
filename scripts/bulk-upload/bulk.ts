@@ -165,14 +165,17 @@ async function readServer(client: Client): Promise<Snapshot> {
  * 웹 세션은 서명된 값이라 서버에 끊을 목록이 없다(`api/src/routes/auth.ts`). 남은 기간이 15일 아래일 때 쓰면
  * 새 30일 값을 받는다(`needsRenewal`). 모든 세션을 끊는 길은 `SESSION_SECRET`을 바꾸는 것 하나다(앱 세션도 같은 비밀 값).
  */
-const SESSION_NOTICE = [
-  "",
-  "붙여 넣은 로그인 값은 이 창이 끝나면 이 PC의 메모리에서 사라져요. 하지만 값 자체는 서버에서 아직 통해요.",
-  "  - 웹에서 로그아웃해도 브라우저의 쿠키만 지워지고, 복사한 값은 끊기지 않아요",
-  "  - 아무도 그 값을 쓰지 않으면 길어야 30일 뒤에 끊겨요. 누가 계속 쓰면 그때마다 늘어나요",
-  "  - 값이 샜다고 생각되면 Cloudflare 대시보드에서 Worker의 SESSION_SECRET을 바꿔요. 바로 끊기고, 폰과 웹 모두 다시 로그인해야 해요",
-  "복사해 둔 곳(메모장 등)이 있으면 지워 주세요.",
-].join("\n");
+function sessionNotice(server: Server): string {
+  return [
+    "",
+    "붙여 넣은 로그인 값은 이 창이 끝나면 이 PC의 메모리에서 사라져요. 하지만 값 자체는 서버에서 아직 통해요.",
+    "  - 웹에서 로그아웃해도 브라우저의 쿠키만 지워지고, 복사한 값은 끊기지 않아요",
+    "  - 아무도 그 값을 쓰지 않으면 길어야 30일 뒤에 끊겨요. 누가 계속 쓰면 그때마다 늘어나요",
+    `  - 값이 샜다고 생각되면 Cloudflare 대시보드에서 이 서버(${KIND_LABEL[server.kind]}  ${server.base})의 Worker SESSION_SECRET을 바꿔요.`,
+    "    바로 끊기고, 그 서버의 폰과 웹 모두 다시 로그인해야 해요",
+    "복사해 둔 곳(메모장 등)이 있으면 지워 주세요.",
+  ].join("\n");
+}
 
 /** 시험만 표준 입력을 파이프로 받는다. 실제 실행에서는 터미널이 아니면 로그인 값을 받지 않는다(`src/prompt.ts`). */
 const PIPED_FOR_TESTS = process.env.CHAENPICS_BULK_PIPED_INPUT_FOR_TESTS === "1";
@@ -193,6 +196,8 @@ async function compareCommand(folder: string, reportDir: string, serverInput: st
   if (chosen === null) return 2;
   if (!process.stdin.isTTY && !PIPED_FOR_TESTS) {
     console.error(new NotTerminal().message);
+    // 윈도우의 Git Bash(mintty)는 Node에 터미널로 보이지 않는다. 문서는 PowerShell 기준이다.
+    if (process.env.MSYSTEM !== undefined) console.error("Git Bash 창에서는 붙여 넣기를 받을 수 없어요. PowerShell 창을 열어 같은 명령을 실행해 주세요");
     return 2;
   }
   console.log(`서버: ${KIND_LABEL[server.kind]}  ${server.base}\n`);
@@ -200,9 +205,15 @@ async function compareCommand(folder: string, reportDir: string, serverInput: st
   const prompt = openPrompt(process.stdin, process.stdout, { allowPiped: PIPED_FOR_TESTS });
   let client: Client | null = null;
   let loggedIn = false;
+  const onInterrupt = () => {
+    console.log(`\n멈췄어요. 아무것도 올리지 않았어요.${sessionNotice(server)}`);
+    process.exit(130);
+  };
   try {
     client = await login(server, prompt);
     loggedIn = client !== null;
+    // 훑는 몇 시간 사이에 Ctrl+C로 끝내면 finally가 돌지 않는다. 그때도 로그인 값 안내를 보여 주고 끝낸다.
+    if (loggedIn) process.once("SIGINT", onInterrupt);
     if (client === null) {
       console.error("로그인하지 못해 멈췄어요. 아무것도 올리지 않았어요");
       return 1;
@@ -253,7 +264,8 @@ async function compareCommand(folder: string, reportDir: string, serverInput: st
   } finally {
     prompt.close();
     // 서버가 받은 값을 한 번이라도 붙여 넣었으면, 오류로 끝나도 알린다.
-    if (loggedIn) console.log(SESSION_NOTICE);
+    process.off("SIGINT", onInterrupt);
+    if (loggedIn) console.log(sessionNotice(server));
   }
 }
 

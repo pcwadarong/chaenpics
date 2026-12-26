@@ -119,6 +119,7 @@ describe("compare 명령", () => {
     expect(run.stdout).toContain("아직 아무것도 올리지 않았어요.");
     expect(run.stdout).toContain("웹에서 로그아웃해도 브라우저의 쿠키만 지워지고");
     expect(run.stdout).toContain("SESSION_SECRET을 바꿔요");
+    expect(run.stdout).toContain(`이 서버(로컬  ${server.url}/api)의 Worker SESSION_SECRET을 바꿔요`);
 
     // 갱신된 값으로 이어 받았고, 길은 읽기 넷뿐이었다.
     const routes = new Set(server.requests.map((r) => `${r.method} ${pathOf(r.url)}`));
@@ -205,6 +206,30 @@ describe("compare 명령", () => {
     });
     expect(run.code).toBe(2);
     expect(run.stderr).toContain("터미널(PowerShell 창)에서 직접 붙여 넣어");
+    expect(run.stderr).not.toContain("Git Bash");
+    // Git Bash(mintty)는 Node에 터미널로 보이지 않아 PowerShell로 실행하라고 알린다.
+    const gitBash = await runBulk(["compare", root, "--server", `${server.url}/api`], `${COOKIE}\n`, {
+      LOCALAPPDATA: base,
+      CHAENPICS_BULK_PIPED_INPUT_FOR_TESTS: "",
+      MSYSTEM: "MINGW64",
+    });
+    expect(gitBash.code).toBe(2);
+    expect(gitBash.stderr).toContain("PowerShell 창을 열어");
     expect(server.requests.length).toBe(before);
+  }, 60_000);
+  it.skipIf(process.platform === "win32")("로그인한 뒤 Ctrl+C로 멈춰도 로그인 값 안내를 보여 준다", async () => {
+    valid = RENEWED;
+    let sent = false;
+    const run = await runBulk(["compare", root, "--server", `${server.url}/api`], `${RENEWED}\n`, { LOCALAPPDATA: base }, (stdout, child) => {
+      if (!sent && stdout.includes("로그인됐어요")) {
+        sent = true;
+        child.kill("SIGINT");
+      }
+    });
+    expect(sent).toBe(true);
+    expect(run.code).toBe(130);
+    expect(run.stdout).toContain("멈췄어요. 아무것도 올리지 않았어요.");
+    expect(run.stdout).toContain("SESSION_SECRET을 바꿔요");
+    expect(run.stdout + run.stderr).not.toContain(RENEWED);
   }, 60_000);
 });
