@@ -51,7 +51,7 @@ struct SelectToggle: View {
             if selection == nil {
                 HeaderIcon("선택", systemImage: "checkmark.circle")
             } else {
-                HeaderIcon("선택 취소", systemImage: "xmark")
+                CloseIcon(title: "선택 취소")
             }
         }
     }

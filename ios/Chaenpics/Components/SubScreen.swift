@@ -50,7 +50,7 @@ struct SubScreen<Actions: View, Content: View>: View {
                 Group {
                     actions
                     if exit == .close {
-                        Button { dismiss() } label: { HeaderIcon("닫기", systemImage: "xmark") }
+                        Button { dismiss() } label: { CloseIcon() }
                     }
                 }
                 .barTint()

@@ -32,8 +32,19 @@ struct BackButton: View {
     }
 }
 
-/// 덮어 연 화면과 시트의 오른쪽 위 닫기 버튼.
+/// 닫기 아이콘 하나. 앱의 모든 닫기가 SF Symbol `xmark` 하나를 쓰고, VoiceOver는 `title`을 읽는다.
+/// 막대(`SubScreen`)의 버튼은 막대가 바탕을 그리므로 이 라벨만 쓰고, 막대가 없는 시트와 알림은 `CloseButton`을 쓴다.
+struct CloseIcon: View {
+    var title = "닫기"
+
+    var body: some View {
+        HeaderIcon(title, systemImage: "xmark")
+    }
+}
+
+/// 시트와 알림의 닫기 버튼. 44pt `xmark`이고 iOS 26은 유리 동그라미다(`HeaderIconButtonStyle`).
 struct CloseButton: View {
+    var title = "닫기"
     var action: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
@@ -42,8 +53,8 @@ struct CloseButton: View {
         Button {
             if let action { action() } else { dismiss() }
         } label: {
-            Text("×").accessibilityLabel("닫기")
+            CloseIcon(title: title)
         }
-        .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .plain, typeface: .body(Theme.Fonts.sheetTitle)))
+        .buttonStyle(.headerIcon)
     }
 }

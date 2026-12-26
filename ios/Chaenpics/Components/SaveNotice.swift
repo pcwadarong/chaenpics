@@ -17,10 +17,7 @@ struct SaveNotice: View {
             Button(buttonTitle, action: action)
                 .buttonStyle(OutlineButtonStyle(height: 36))
             if let close {
-                Button(action: close) {
-                    Text("×").accessibilityLabel("알림 닫기")
-                }
-                .buttonStyle(OutlineButtonStyle(height: 36, typeface: .body(Theme.Fonts.symbol)))
+                CloseButton(title: "알림 닫기", action: close)
             }
         }
         .padding(.horizontal, Theme.Spacing.screenMargin)
