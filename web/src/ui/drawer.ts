@@ -1,17 +1,17 @@
 /** 좁은 창에서 폴더 목록을 여는 서랍. 넓은 창에서는 아무것도 하지 않는다. */
 export type Drawer = { open: () => void; close: () => void; isOpen: () => boolean };
 
-/** 서랍이 다루는 것. 화면 없이 시험하려고 DOM 대신 필요한 모양만 받는다. */
+/** 서랍이 다루는 것. 화면 없이 시험하려고 만들지 않고 받는다(drawer.test.ts는 가짜를 넣는다). */
 export type DrawerParts = {
   /** 열린 동안 사이드바를 담는 모달 창. 모달이라 바깥은 누를 수도, 초점이 갈 수도 없다. */
-  dialog: Pick<HTMLDialogElement, "open" | "showModal" | "close" | "append" | "addEventListener">;
-  sidebar: Pick<HTMLElement, "querySelector">;
+  dialog: HTMLDialogElement;
+  sidebar: HTMLElement;
   /** 닫으면 사이드바를 돌려 놓을 곳. 넓은 창에서는 여기 맨 앞에 있다. */
-  home: Pick<HTMLElement, "prepend">;
+  home: HTMLElement;
   /** 위 막대의 여는 단추. 닫히면 초점이 여기로 돌아온다. */
-  opener: Pick<HTMLElement, "focus" | "setAttribute">;
+  opener: HTMLElement;
   /** 서랍을 쓰는 폭인지. app.css의 같은 폭과 맞춘다. */
-  narrow: Pick<MediaQueryList, "matches" | "addEventListener">;
+  narrow: MediaQueryList;
 };
 
 /**
@@ -20,7 +20,7 @@ export type DrawerParts = {
  */
 export function drawer({ dialog, sidebar, home, opener, narrow }: DrawerParts): Drawer {
   dialog.addEventListener("close", () => {
-    home.prepend(sidebar as Node);
+    home.prepend(sidebar);
     opener.setAttribute("aria-expanded", "false");
     opener.focus();
   });
@@ -35,7 +35,7 @@ export function drawer({ dialog, sidebar, home, opener, narrow }: DrawerParts): 
   return {
     open() {
       if (!narrow.matches || dialog.open) return;
-      dialog.append(sidebar as Node);
+      dialog.append(sidebar);
       dialog.showModal();
       opener.setAttribute("aria-expanded", "true");
       // 보던 폴더가 있으면 그 줄에, 없으면 맨 위 "folders"에 초점을 둔다.

@@ -4,12 +4,18 @@ import { type DrawerParts, drawer } from "./drawer.ts";
 /** 초점과 부모만 흉내 낸다. 브라우저의 모달 창처럼 `close()`가 `close` 이벤트를 낸다. */
 function setup(isNarrow = true, hasCurrent = true) {
   let focused: string | null = null;
-  const focusable = (name: string) => ({ name, focus: () => void (focused = name) });
+  const focusable = (name: string) => ({
+    name,
+    focus: () => {
+      focused = name;
+    },
+  });
   const current = focusable("보던 폴더");
   const title = focusable("folders");
   let parent = "shell";
   const sidebar = {
-    querySelector: (selector: string) => (selector === '[aria-current="page"]' ? (hasCurrent ? current : null) : selector === ".tab-title" ? title : null),
+    querySelector: (selector: string) =>
+      selector === '[aria-current="page"]' ? (hasCurrent ? current : null) : selector === ".tab-title" ? title : null,
   };
   const attrs = new Map<string, string>();
   const opener = { ...focusable("여는 단추"), setAttribute: (name: string, value: string) => void attrs.set(name, value) };
@@ -33,7 +39,11 @@ function setup(isNarrow = true, hasCurrent = true) {
   const parts = {
     dialog,
     sidebar,
-    home: { prepend: () => void (parent = "shell") },
+    home: {
+      prepend: () => {
+        parent = "shell";
+      },
+    },
     opener,
     narrow,
   } as unknown as DrawerParts;
