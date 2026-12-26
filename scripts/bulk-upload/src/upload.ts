@@ -184,6 +184,11 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
   const delay = options.retryDelayMs ?? defaultDelay;
   const results = new Map<string, FileResult>();
   let halt: Halt | null = null;
+  /**
+   * 다시 보내도 안 된 요청 수. 사진 기록(POST /photos)이 받아들여졌을 때만 0으로 되돌린다.
+   * 주소 받기나 R2가 될 때 되돌리면, 기록만 계속 실패할 때(D1 한도) 멈추지 않고 기록 못 할 원본을 계속 보낸다.
+   * 이미 있음으로 끝난 사진도 기록이 되는지는 알려 주지 않아 되돌리지 않는다.
+   */
   let failures = 0;
   let renewing: Promise<Client | null> | null = null;
   let halfPairs = 0;
@@ -208,9 +213,7 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
       if (halt !== null && halt.reason !== "user") throw new Halted();
       const client = options.client();
       try {
-        const answer = await client.send(route, body);
-        failures = 0;
-        return answer;
+        return await client.send(route, body);
       } catch (error) {
         if (error instanceof SignedOut) {
           await renewOrHalt();
@@ -246,9 +249,10 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
   /** R2로 한 파일. 잠깐의 오류면 몇 번 더 보낸다. 만료, 바뀜, 거절은 부른 쪽이 정한다. */
   async function toR2(target: SignedTarget, payload: Payload): Promise<void> {
     for (let attempt = 1; ; attempt++) {
+      // 멈춘 뒤에는 R2로 더 보내지 않는다. 기록하지 못할 원본이 30일 잠긴 채 쌓이지 않게.
+      if (halt !== null && halt.reason !== "user") throw new Halted();
       try {
         await sendToR2(target, payload, options.client().server);
-        failures = 0;
         return;
       } catch (error) {
         if (!(error instanceof R2Error) || error.failure !== "temporary") throw error;
@@ -405,6 +409,12 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
     return { bucket: "left", reason: `올릴 주소를 ${ATTEMPTS}번 다시 받아도 끝나지 않았어요${RETRY_HINT}`, retry: true };
   }
 
+  /** 기록이 받아들여졌다. 서버와 R2가 끝까지 되는 것이라 두 셈을 처음부터 센다. */
+  function recordWorks() {
+    failures = 0;
+    refused = { code: "", count: 0 };
+  }
+
   /** POST /photos. 서버가 받았다고 답해야 올린 것이다. R2에 아직 다 오지 않았다고 하면 "again". */
   async function record(item: Item, folder: string): Promise<ItemResult | "again"> {
     const { fields } = item.matched.meta;
@@ -426,6 +436,7 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
     }
     const photo = asPhoto(answer.body);
     if (photo === null) throw new BadAnswer("서버의 답 모양이 예상과 달라요(POST /photos)");
+    recordWorks();
     if (answer.status === 201 && (fields.bundle_id === undefined || photo.bundle_id === fields.bundle_id)) return { bucket: "uploaded", reason: "올림", photoId: photo.id };
     return alreadyThere(item, photo);
   }
@@ -444,13 +455,10 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
     if (result.bucket === "uploaded") progress.uploaded++;
   };
 
-  /** 연달아 같은 까닭으로 거절된 사진 수. 다른 끝이 나오면 처음부터 센다. */
+  /** 연달아 같은 까닭으로 거절된 사진 수. 다른 까닭이 나오거나 기록이 받아들여지면 처음부터 센다. */
   let refused = { code: "", count: 0 };
-  function countRefusal(error: ServerError | null) {
-    if (error === null || error.temporary) {
-      refused = { code: "", count: 0 };
-      return;
-    }
+  function countRefusal(error: ServerError) {
+    if (error.temporary) return;
     const code = error.code ?? `${error.status ?? ""}`;
     refused = refused.code === code ? { code, count: refused.count + 1 } : { code, count: 1 };
     if (refused.count >= REFUSALS_TO_HALT) {
@@ -464,7 +472,6 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
       let result: ItemResult;
       try {
         result = await uploadItem(item);
-        countRefusal(null);
       } catch (error) {
         if (error instanceof Halted) result = { bucket: "left", reason: `멈춰서 끝내지 못했어요${RETRY_HINT}`, retry: true };
         else if (error instanceof ServerError) {

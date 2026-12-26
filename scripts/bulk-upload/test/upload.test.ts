@@ -17,7 +17,7 @@ import { sendToR2, UPLOAD_METHOD } from "../src/r2.ts";
 import { openClient, parseServer, type Server } from "../src/server.ts";
 import { diskSource, readStream } from "../src/source.ts";
 import type { PlannedFile } from "../src/plan.ts";
-import { REFUSALS_TO_HALT, runUpload } from "../src/upload.ts";
+import { FAILURES_TO_HALT, LANES, REFUSALS_TO_HALT, runUpload } from "../src/upload.ts";
 import { CR3, fakeThumbnailer, JPEG, jpegBytes, MOV, type PlanEntry, plannedFile, planOf } from "./fakePlan.ts";
 import { type FakeServer, pathOf, type Recorded, type Reply, startFakeServer } from "./fakeServer.ts";
 
@@ -262,6 +262,42 @@ describe("R2로 보내기와 서버 답 처리", () => {
     expect(run.results.get(file.path)).toMatchObject({ bucket: "uploaded" });
     const recorded = apiServer.requests.find((r) => pathOf(r.url) === "/api/photos")!;
     expect(JSON.parse(recorded.body.toString()).folder_id).toBe("folder-new");
+  });
+
+  /** 사진 n장을 기본 lane 수로 올린다. 짝수 번째는 `/uploads`가 이미 있음으로 답하게 할 수 있다. */
+  async function uploadMany(tag: string, n: number, photos: Reply, existsEven = false) {
+    const dir = path.join(base, tag);
+    const entries: PlanEntry[] = [];
+    for (let i = 0; i < n; i++) entries.push({ kind: "photo", file: await plannedFile(dir, `m${String(i).padStart(2, "0")}.jpg`, await jpegBytes(`${tag}-${i}`), JPEG, []) });
+    const existing = new Set(entries.filter((_, i) => existsEven && i % 2 === 0).map((e) => (e as { file: PlannedFile }).file.sha256));
+    apiReply = (request, route) => {
+      if (route === "POST /api/photos") return photos;
+      if (route === "POST /api/uploads" && existing.has(JSON.parse(request.body.toString()).sha256)) return { body: { status: "exists", photo: { id: "photo-old", deleted_at: null, bundle_id: null, live_video_key: null } } };
+      return null;
+    };
+    const client = openClient(parseServer(`${apiServer.url}/api`) as Server, COOKIE);
+    const run = await runUpload({ comparison: compare(planOf(dir, entries), SNAPSHOT), client: () => client, renew: async () => null, thumbs: fakeThumbnailer(), source: diskSource, readStream, retryDelayMs: () => 1 });
+    apiReply = null;
+    return { run, originals: r2.requests.filter((r) => pathOf(r.url) === "/r2/original").length };
+  }
+
+  it("주소 받기와 R2는 되는데 기록만 계속 5xx면(D1 한도) 몇 장 안에 멈춘다", async () => {
+    for (const existsEven of [false, true]) {
+      const { run, originals } = await uploadMany(`기록만 500 ${existsEven}`, 30, { status: 500, body: { error: "internal" } }, existsEven);
+      expect(run.halt?.reason).toBe("server");
+      // 기록하지 못한 원본은 R2에 30일 잠긴다. 멈추기 전에 보낸 장 수는 실패 셈과 동시에 하던 lane 수를 넘지 않는다.
+      expect(originals).toBeLessThanOrEqual(FAILURES_TO_HALT + LANES - 1);
+      expect([...run.results.values()].filter((r) => r.bucket === "uploaded")).toEqual([]);
+      r2.requests.length = 0;
+      apiServer.requests.length = 0;
+    }
+  });
+
+  it("기록만 같은 까닭으로 계속 거절되면 사이에 이미 있음이 끼어도 멈춘다", async () => {
+    const { run, originals } = await uploadMany("기록만 거절", 60, { status: 400, body: { error: "invalid_body" } }, true);
+    expect(run.halt?.reason).toBe("fatal");
+    expect(run.halt?.message).toContain("invalid_body");
+    expect(originals).toBeLessThanOrEqual(REFUSALS_TO_HALT + LANES - 1);
   });
 
   it("썸네일러가 멈추면 그 사진은 다시 할 것으로 두고 새 사진을 시작하지 않는다", async () => {
