@@ -1,6 +1,7 @@
 # scripts/bulk-upload(컴퓨터 사진 폴더 올리기)의 타입 검사와 vitest. 비밀 값은 없고 서버에 닿지 않는다.
 # 소유자는 윈도우에서 돌리므로 윈도우 러너에서도 돈다. 원본 잠금 시험(chmod)은 윈도우에서 건너뛴다.
-# 계획이 web의 형식 판별(web/src/upload/format.ts)을, 썸네일이 크기 규칙(web/src/upload/fit.ts)을 가져다 쓰므로 그 파일이 바뀌어도 돈다.
+# 계획이 web의 형식 판별(web/src/upload/format.ts)과 올릴 이름(web/src/upload/sniff.ts)을, 썸네일이 크기 규칙(web/src/upload/fit.ts)을
+# 가져다 쓰므로 그 파일이 바뀌어도 돈다.
 name: bulk-upload
 
 on:
@@ -9,6 +10,7 @@ on:
       - "scripts/bulk-upload/**"
       - "web/src/upload/format.ts"
       - "web/src/upload/fit.ts"
+      - "web/src/upload/sniff.ts"
       - "api/src/validate.ts"
       - ".github/workflows/bulk-upload.yml"
   push:
@@ -17,6 +19,7 @@ on:
       - "scripts/bulk-upload/**"
       - "web/src/upload/format.ts"
       - "web/src/upload/fit.ts"
+      - "web/src/upload/sniff.ts"
       - "api/src/validate.ts"
       - ".github/workflows/bulk-upload.yml"
 

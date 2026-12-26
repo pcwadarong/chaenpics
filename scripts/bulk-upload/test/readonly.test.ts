@@ -259,6 +259,7 @@ describe("쓰기 API를 가져다 쓰지 않는다", () => {
     new URL("../bulk.ts", import.meta.url),
     new URL("../../../web/src/upload/format.ts", import.meta.url),
     new URL("../../../web/src/upload/fit.ts", import.meta.url),
+    new URL("../../../web/src/upload/sniff.ts", import.meta.url),
   ];
   /** 원본을 읽는 데 필요한 것만. 이 목록을 넓히려면 그 API가 쓰지 않는다는 걸 먼저 확인한다. */
   const ALLOWED_FS = new Set(["constants", "open", "readdir", "readlink", "realpath", "stat"]);
