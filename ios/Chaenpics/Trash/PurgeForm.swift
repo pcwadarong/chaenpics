@@ -47,6 +47,8 @@ final class PurgeForm: Identifiable {
     var isReady: Bool { saving.isReady }
     var isConfirming: Bool { saving.isConfirming }
     var errorMessage: String? { saving.errorMessage }
+    /// 서버가 답하고 아무것도 지우지 않고 멈췄다. 응답을 못 받은 것과 달리 사진이 그대로 있다고 말할 수 있다.
+    private(set) var isStoppedByServer = false
     var hasPhotos: Bool { !target.photos.isEmpty }
 
     func confirmAgain() {
@@ -57,6 +59,7 @@ final class PurgeForm: Identifiable {
     /// 요청이 끝났으면 true. 잠긴 사진은 남아 있을 수 있어 `result`를 보여준다.
     func purge() async -> Bool {
         guard isConfirming, hasPhotos else { return false }
+        isStoppedByServer = false
         return await saving.save { result = try await editor.purge(target) } changedMessage: { error in
             let confirmed = target
             switch error {
@@ -68,6 +71,9 @@ final class PurgeForm: Identifiable {
                 return "응답을 받지 못해 비우기가 시작됐는지 알 수 없어요. " + (
                     target == confirmed ? "사진을 다시 확인해 주세요" : target.changedMessage(from: confirmed)
                 )
+            case PhotoRepositoryError.environmentUnverified:
+                isStoppedByServer = true
+                return PurgeAlert.stoppedMessage
             default: return nil
             }
         }
@@ -89,6 +95,9 @@ struct PurgeAlert: Equatable {
     let title: String
     let message: String
 
+    static let failureTitle = "지금 비우기"
+    static let stoppedTitle = "비우지 않았어요"
+    static let stoppedMessage = "서버 설정을 확인해야 해요. 사진은 그대로 있어요"
     static let purgeTitle = "완전히 지우기"
     static let confirmAgainTitle = "다시 확인"
     static let irreversibleNote = "원본까지 지워져 되돌릴 수 없어요"
@@ -100,7 +109,9 @@ extension PurgeForm {
         if let result {
             return PurgeAlert(step: .result, title: result.title, message: result.messages.joined(separator: "\n"))
         }
-        if let errorMessage { return PurgeAlert(step: .failure, title: "지금 비우기", message: errorMessage) }
+        if let errorMessage { return PurgeAlert(
+                step: .failure, title: isStoppedByServer ? PurgeAlert.stoppedTitle : PurgeAlert.failureTitle, message: errorMessage
+            ) }
         guard isConfirming, hasPhotos else { return nil }
         return PurgeAlert(step: .confirm, title: target.question, message: PurgeAlert.irreversibleNote)
     }
