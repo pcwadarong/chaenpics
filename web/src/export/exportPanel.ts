@@ -6,6 +6,7 @@
 import { byteText, photoCountText } from "../library/format.ts";
 import type { LibraryLists } from "../library/library.ts";
 import { button, h, present } from "../ui/dom.ts";
+import { guardLeaving } from "../ui/leaving.ts";
 import { type Delivery, fileDestination, PART_LIMIT, partsDestination, pickZipFile, savePicker } from "./destinations.ts";
 import { type ExportResult, exportZip, FolderGoneError, type Progress, type Scope } from "./exporter.ts";
 import { EXCLUDED_TEXT, MANIFEST_NAME } from "./info.ts";
@@ -51,16 +52,13 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
   let delivered = 0;
 
   const isRunning = () => state.phase === "running";
-  const guardUnload = (event: BeforeUnloadEvent) => {
-    if (isRunning()) event.preventDefault();
-  };
-  window.addEventListener("beforeunload", guardUnload);
+  const stopGuarding = guardLeaving(isRunning);
   // Esc로 닫으면 만들던 것이 조용히 멈춘다. 만드는 동안은 "그만두기"로만 멈춘다.
   dialog.addEventListener("cancel", (event) => {
     if (isRunning()) event.preventDefault();
   });
   dialog.addEventListener("close", () => {
-    window.removeEventListener("beforeunload", guardUnload);
+    stopGuarding();
     const url = lastUrl;
     // 마지막 묶음을 내려받는 중일 수 있어 바로 풀지 않는다.
     if (url !== null) setTimeout(() => URL.revokeObjectURL(url), 60_000);

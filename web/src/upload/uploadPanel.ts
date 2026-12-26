@@ -4,6 +4,7 @@
  */
 import type { Client } from "../api/client.ts";
 import { button, h } from "../ui/dom.ts";
+import { guardLeaving } from "../ui/leaving.ts";
 import { hashFile } from "./hash.ts";
 import { prepareMedia } from "./media.ts";
 import type { Accepted } from "./sniff.ts";
@@ -59,9 +60,7 @@ export function mountUploader(root: HTMLElement, client: Client, onReload: () =>
     void receive([...(event.dataTransfer?.files ?? [])]);
   });
   // 올리는 중에 탭을 닫으면 남은 장이 올라가지 않는다. 브라우저가 확인을 묻게 한다.
-  window.addEventListener("beforeunload", (event) => {
-    if (batch?.phase === "running") event.preventDefault();
-  });
+  guardLeaving(() => batch?.phase === "running");
 
   draw();
 

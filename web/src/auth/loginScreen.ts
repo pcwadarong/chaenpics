@@ -47,8 +47,13 @@ export function mountLoginScreen(
   void loadAppleId()
     .then(async (apple) => {
       if (controller.signal.aborted) return;
+      // Apple 창이 열려 있는 동안 버튼을 막는다. 열린 채 다시 누르면 Apple이 옛 창을 실패로 끝내고 새 창을 여는데,
+      // 그 새 창이 언제의 nonce와 state로 열리는지 확인하지 못했다. 막아 두면 창 하나에 준비한 값 하나만 쓴다.
+      // 창이 끝나면 Apple이 성공이나 실패(닫음 포함) 이벤트를 보내고, 아래에서 풀린다.
+      // 누른 바로 그 클릭은 Apple의 처리에 닿아야 해서 다음 차례에 막는다.
+      appleButton.addEventListener("click", () => setTimeout(() => setBusy(true), 0), { capture: true, signal: controller.signal });
       listenAppleId(async (outcome) => {
-        // 서버에 보내는 동안은 버튼을 다시 누를 수 없다.
+        // 서버에 보내는 동안도 버튼을 다시 누를 수 없다.
         if (outcome.kind === "token") setBusy(true);
         const result = await attempts.finish(outcome);
         if (result === "ignored") {

@@ -827,3 +827,7 @@ p.export-problem {
   font-size: 12px;
   color: var(--pencil);
 }
+
+.confirm-detail {
+  margin: 6px 0 0;
+}

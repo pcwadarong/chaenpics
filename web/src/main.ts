@@ -7,8 +7,10 @@ import { mountLoginScreen } from "./auth/loginScreen.ts";
 import type { ExportDeps } from "./export/exportPanel.ts";
 import { createFileLoader, type FileLoader } from "./files/fileLoader.ts";
 import { buildLibrary, type LibraryLists } from "./library/library.ts";
-import { mountApp } from "./ui/app.ts";
+import { mountApp, type SignOutResult } from "./ui/app.ts";
+import { confirmSignOut } from "./ui/confirmSignOut.ts";
 import { button, h } from "./ui/dom.ts";
+import { isBusy, reloadOnPurpose } from "./ui/leaving.ts";
 import { mountUploader } from "./upload/uploadPanel.ts";
 
 const app = document.querySelector<HTMLElement>("#app");
@@ -31,6 +33,7 @@ if (import.meta.env.DEV) {
  * 배포한 웹. 세션은 JS가 읽을 수 없는 쿠키라 로그인했는지는 서버에 물어서만 안다.
  * 목록을 받다가 401이면 로그인 화면을 띄운다. 로그인, 로그아웃, 쓰는 중에 풀린 세션은 페이지를 다시 불러 처음부터 한다.
  * 올리기와 내보내기, 받아 둔 썸네일이 이전 세션의 것으로 남지 않고, 로그인 화면에서 받은 Apple 스크립트도 남지 않는다.
+ * 다시 불러올 때는 브라우저의 "떠날까요?" 창을 띄우지 않는다(ui/leaving.ts). 묻는 것은 앱 안에서 먼저 한다.
  */
 function startSignedInOrLogin(root: HTMLElement) {
   const plainFetch = globalThis.fetch.bind(globalThis);
@@ -38,9 +41,13 @@ function startSignedInOrLogin(root: HTMLElement) {
   let leaving = false;
   const reload = () => {
     leaving = true;
-    location.reload();
+    reloadOnPurpose();
   };
-  /** 로그인한 뒤 어느 요청이든 401이면 "로그인이 풀렸어요"와 함께 로그인 화면으로 간다. 올리는 중이면 브라우저가 먼저 묻는다. */
+  /**
+   * 로그인한 뒤 어느 요청이든 401이면 "로그인이 풀렸어요"와 함께 로그인 화면으로 간다.
+   * 올리거나 내보내는 중이어도 묻지 않는다. 세션이 없어 남은 요청은 모두 401로 실패하고, 머물러도 할 수 있는 것이 없다.
+   * 올리지 못한 사진은 맥에 그대로 있고, 다시 올리면 이미 올라간 것은 "이미 있어요"로 건너뛴다.
+   */
   const expire = () => {
     if (!signedIn || leaving) return;
     rememberExpired(sessionStorage);
@@ -63,17 +70,19 @@ function startSignedInOrLogin(root: HTMLElement) {
       mountLoginScreen(root, { notice: takeExpired(sessionStorage) ? "expired" : null, onSignedIn: reload, fetch: plainFetch });
     },
     onSignOut: async () => {
+      // 올리거나 내보내는 중이면 쿠키를 지우기 전에 묻는다. 그만두면 세션도 화면도 그대로다.
+      if (isBusy() && !(await confirmSignOut())) return "canceled";
       // 401은 이미 풀린 세션이라 watchUnauthorized를 거치지 않는다. "풀렸어요" 없이 로그인 화면으로 간다.
-      const done = await signOut(plainFetch);
-      if (done) reload();
-      return done;
+      if (!(await signOut(plainFetch))) return "failed";
+      reload();
+      return "done";
     },
   };
   load(client, files, exportDeps, session);
 }
 
 /** 배포한 웹에서만 있다. 로컬의 가짜 로그인에는 없다. */
-type Session = { onLoaded: () => void; onUnauthorized: () => void; onSignOut: () => Promise<boolean> };
+type Session = { onLoaded: () => void; onUnauthorized: () => void; onSignOut: () => Promise<SignOutResult> };
 
 /**
  * 목록을 같은 시점으로 모두 받는다. 하나라도 받지 못하면 던진다.
