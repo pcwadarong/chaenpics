@@ -17,10 +17,12 @@ struct SaveNotice: View {
             Button(buttonTitle, action: action)
                 .buttonStyle(OutlineButtonStyle(height: 36))
             if let close {
-                Button(action: close) {
-                    Text("×").accessibilityLabel("알림 닫기")
-                }
-                .buttonStyle(OutlineButtonStyle(height: 36, typeface: .body(Theme.Fonts.symbol)))
+                // 36pt 버튼 옆에서 높이가 어긋나지 않게 막대는 36pt로 두고, 터치만 위아래로 4pt씩 넓혀 44pt를 지킨다.
+                Button(action: close) { CloseIcon(title: "알림 닫기") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.Colors.ink)
+                    .frame(width: Theme.Spacing.minTouchTarget, height: 36)
+                    .contentShape(Rectangle().inset(by: -4))
             }
         }
         .padding(.horizontal, Theme.Spacing.screenMargin)
