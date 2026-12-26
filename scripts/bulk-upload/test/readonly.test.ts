@@ -227,7 +227,12 @@ describe("exiftool에는 읽는 인자만 넘긴다", () => {
     const sourceDir = new URL("../src/", import.meta.url);
     for (const name of readdirSync(sourceDir).filter((file) => file.endsWith(".ts"))) {
       // 주석의 설명은 빼고 코드만 본다.
-      const code = readFileSync(new URL(name, sourceDir), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+      let code = readFileSync(new URL(name, sourceDir), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+      // 로그인 값을 묻는 글을 터미널에 쓰는 곳. exiftool은 가져오지 않는다.
+      if (name === "prompt.ts") {
+        expect(code).not.toMatch(/exiftool/i);
+        code = code.replace(/\boutput\.write\(/g, "");
+      }
       expect(code, name).not.toMatch(/\.(write|editTags|deleteAllTags|extractThumbnail|extractPreview|extractJpgFromRaw|extractBinaryTag|extractBinaryTagToBuffer|rewriteAllTags|enqueueTask)\(/);
       // `readRaw`는 정해 둔 읽기 인자(`PARTS_ARGS`)로만, exiftool.ts에서만 부른다.
       const raws = [...code.matchAll(/\.readRaw\((.*)$/gm)].map((match) => match[1]);
@@ -279,7 +284,7 @@ describe("쓰기 API를 가져다 쓰지 않는다", () => {
   });
 
   it.each([
-    ["report.ts", "await reportInsideRoot(p, plan.root, reportDir)"],
+    ["report.ts", "await reportInsideRoot(p, root, reportDir)"],
     ["thumbsCheck.ts", "await reportInsideRoot(p, check.root, reportDir)"],
   ])("%s는 보고서 폴더가 원본 안이면 쓰기 전에 멈춘다", (name, guardCall) => {
     const code = readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
