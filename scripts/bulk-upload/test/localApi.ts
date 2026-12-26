@@ -63,42 +63,52 @@ export async function startLocalApi({ login = false }: { login?: boolean } = {})
   const persist = path.join(base, "state");
   await run(WRANGLER, ["d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: API, env: { ...process.env, CI: "1" } });
   await run(process.execPath, ["seed/run.ts", "--persist-to", persist], { cwd: API });
-  const port = await freePort();
-  const url = `http://127.0.0.1:${port}`;
-  const vars = login ? ["--var", "LOCAL_DEV:0", "--var", `WEB_ORIGIN:${url}`, "--var", `SESSION_SECRET:${TEST_SECRET}`] : [];
-  // 프로세스 묶음으로 띄워 끝날 때 그 묶음만 끈다(wrangler가 workerd를 자식으로 띄운다).
-  const dev: ChildProcess = spawn(WRANGLER, ["dev", "--local", "--ip", "127.0.0.1", "--port", String(port), "--persist-to", persist, ...vars], {
-    cwd: API,
-    detached: true,
-    env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  let url = "";
+  let dev: ChildProcess | undefined;
   let log = "";
-  dev.stdout!.on("data", (chunk) => (log += chunk));
-  dev.stderr!.on("data", (chunk) => (log += chunk));
-
   const headers = (json: boolean): Record<string, string> => ({
     ...(json ? { "content-type": "application/json" } : {}),
     ...(login ? { cookie: `__Host-session=${cookie}`, origin: url } : {}),
   });
-
   const stop = async () => {
-    if (dev.pid !== undefined && dev.exitCode === null) {
-      const closed = new Promise((resolve) => dev.once("close", resolve));
-      process.kill(-dev.pid, "SIGTERM");
+    const running = dev;
+    if (running?.pid !== undefined && running.exitCode === null) {
+      const closed = new Promise((resolve) => running.once("close", resolve));
+      process.kill(-running.pid, "SIGTERM");
       await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 10_000))]);
     }
   };
 
-  const deadline = Date.now() + 90_000;
-  for (;;) {
-    const ready = await fetch(`${url}/folders/inbox`, { headers: headers(false) }).then((r) => r.ok, () => false);
-    if (ready) break;
-    if (Date.now() > deadline || dev.exitCode !== null) {
-      await stop();
-      throw new Error(`wrangler dev가 뜨지 않았다\n${log}`);
+  // 빈 포트를 고른 뒤 wrangler가 잡기 전에 다른 시험의 wrangler가 가져갈 수 있다. 그때는 새 포트로 다시 띄운다.
+  for (let attempt = 1; ; attempt++) {
+    const port = await freePort();
+    url = `http://127.0.0.1:${port}`;
+    const vars = login ? ["--var", "LOCAL_DEV:0", "--var", `WEB_ORIGIN:${url}`, "--var", `SESSION_SECRET:${TEST_SECRET}`] : [];
+    // 프로세스 묶음으로 띄워 끝날 때 그 묶음만 끈다(wrangler가 workerd를 자식으로 띄운다).
+    const args = ["dev", "--local", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(await freePort()), "--persist-to", persist, ...vars];
+    const child = spawn(WRANGLER, args, {
+      cwd: API,
+      detached: true,
+      env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    dev = child;
+    log = "";
+    child.stdout!.on("data", (chunk) => (log += chunk));
+    child.stderr!.on("data", (chunk) => (log += chunk));
+
+    const deadline = Date.now() + 90_000;
+    let ready = false;
+    while (!ready) {
+      ready = await fetch(`${url}/folders/inbox`, { headers: headers(false) }).then((r) => r.ok, () => false);
+      if (ready) break;
+      if (Date.now() > deadline || child.exitCode !== null) break;
+      await new Promise((resolve) => setTimeout(resolve, 300));
     }
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (ready) break;
+    await stop();
+    if (attempt < 3 && log.includes("Address already in use")) continue;
+    throw new Error(`wrangler dev가 뜨지 않았다\n${log}`);
   }
 
   return {
