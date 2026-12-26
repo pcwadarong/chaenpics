@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "seed", "staging", "backup", "test", "vitest.config.ts"]
+  "include": ["src", "seed", "staging", "backup", "test", "vitest.config.ts", "../scripts"]
 }
