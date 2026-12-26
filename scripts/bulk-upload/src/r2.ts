@@ -41,6 +41,12 @@ export class R2Error extends Error {
   }
 }
 
+/**
+ * 이만큼 동안 R2로 한 바이트도 나가지 않거나 답이 없으면 끊고 잠깐의 오류로 본다.
+ * 전체 시간으로 재면 느린 회선의 큰 영상을 멀쩡한데도 끊는다. 조금씩이라도 나가면 기다린다.
+ */
+export const R2_IDLE_MS = 60_000;
+
 /** 보낼 내용. 파일은 열 때마다 처음부터 읽는 흐름을 새로 만든다(다시 보낼 때). */
 export type Payload = { bytes: number; stream(): Promise<{ body: ReadableStream<Uint8Array> | Uint8Array; close(): Promise<void> }> };
 
@@ -64,23 +70,32 @@ export function targetProblem(target: SignedTarget, server: Server): string | nu
  * 서명된 주소로 한 파일을 보낸다. 새로 저장했으면 "stored", 같은 키가 이미 있으면(412) "exists".
  * 412는 앞선 실행이 이미 보낸 것이다. 키가 내용 해시라 있는 파일은 같은 내용이다.
  */
-export async function sendToR2(target: SignedTarget, payload: Payload, server: Server): Promise<"stored" | "exists"> {
+export async function sendToR2(target: SignedTarget, payload: Payload, server: Server, idleMs = R2_IDLE_MS): Promise<"stored" | "exists"> {
   if (target.method !== UPLOAD_METHOD || target.headers["if-none-match"] !== "*") throw new R2Error("refused", "덮어쓰기를 막지 않는 올릴 주소라 보내지 않았어요");
   const problem = targetProblem(target, server);
   if (problem !== null) throw new R2Error("refused", problem);
 
-  const { body, close } = await payload.stream();
+  const opened = await payload.stream();
+  const watch = watchdog(idleMs);
+  const body = watched(opened.body, watch.poke);
   let response: Response;
+  let text: string;
   try {
-    response = await fetch(target.url, { method: UPLOAD_METHOD, headers: { ...target.headers, "content-length": String(payload.bytes) }, body, duplex: "half", redirect: "error" } as RequestInit);
-  } catch (error) {
-    const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : error instanceof Error ? error.message : "";
-    throw new R2Error("temporary", `R2에 닿지 못했어요. 인터넷 연결을 봐 주세요${cause === "" ? "" : ` (${cause})`}`);
+    try {
+      response = await fetch(target.url, { method: UPLOAD_METHOD, headers: { ...target.headers, "content-length": String(payload.bytes) }, body, duplex: "half", redirect: "error", signal: watch.signal } as RequestInit);
+    } catch (error) {
+      if (watch.signal.aborted) throw new R2Error("temporary", `R2로 ${idleMs / 1000}초 동안 아무것도 나가지 않아 끊었어요. 인터넷 연결을 봐 주세요`);
+      const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : error instanceof Error ? error.message : "";
+      throw new R2Error("temporary", `R2에 닿지 못했어요. 인터넷 연결을 봐 주세요${cause === "" ? "" : ` (${cause})`}`);
+    } finally {
+      await opened.close();
+    }
+    // 오류 본문은 R2의 XML이다. 주소(서명)는 오류 글에 넣지 않는다.
+    watch.poke();
+    text = await response.text().catch(() => "");
   } finally {
-    await close();
+    watch.stop();
   }
-  // 오류 본문은 R2의 XML이다. 주소(서명)는 오류 글에 넣지 않는다.
-  const text = await response.text().catch(() => "");
   if (response.ok) return "stored";
   if (response.status === 412) return "exists";
   if (response.status === 429 || response.status >= 500) throw new R2Error("temporary", `R2가 잠깐 받지 못했어요(${response.status})`, response.status);
@@ -88,4 +103,38 @@ export async function sendToR2(target: SignedTarget, payload: Payload, server: S
   if (response.status === 400 && /BadDigest|checksum|digest/i.test(text)) throw new R2Error("changed", "보내는 동안 파일이 바뀌었어요(R2의 해시 확인)", 400);
   const code = /<Code>([^<]{1,64})<\/Code>/.exec(text)?.[1];
   throw new R2Error("refused", `R2가 거절했어요(${response.status}${code === undefined ? "" : ` ${code}`})`, response.status);
+}
+
+/** 진행이 멈추면 끊는 타이머. `poke`를 부를 때마다 처음부터 다시 잰다. */
+function watchdog(idleMs: number) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => clearTimeout(timer);
+  const poke = () => {
+    stop();
+    timer = setTimeout(() => controller.abort(), idleMs);
+  };
+  poke();
+  return { signal: controller.signal, poke, stop };
+}
+
+/**
+ * fetch가 다음 덩어리를 가져갈 때마다 타이머를 다시 잰다. 미리 읽어 두지 않아야(highWaterMark 0)
+ * 회선이 막혔을 때 읽기도 멈춰 타이머가 울린다. 메모리에 든 썸네일은 그대로 보낸다.
+ */
+function watched(body: ReadableStream<Uint8Array> | Uint8Array, poke: () => void): ReadableStream<Uint8Array> | Uint8Array {
+  if (body instanceof Uint8Array) return body;
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        poke();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
+  );
 }

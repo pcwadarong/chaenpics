@@ -3,6 +3,9 @@
  * 쿠키가 R2로 가지 않는지, 쓰기에 Origin이 붙는지, 덮어쓰기 금지가 없는 주소를 거절하는지, 412, 만료, 429, 해시가 다른 답을 본다.
  * 서버가 실제로 받는지는 `uploadLocal.test.ts`가 진짜 API로 본다.
  */
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,11 +13,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { compare, type Snapshot } from "../src/compare.ts";
 import { confirmUpload, typedCount } from "../src/confirm.ts";
 import type { Prompt } from "../src/prompt.ts";
-import { UPLOAD_METHOD } from "../src/r2.ts";
+import { sendToR2, UPLOAD_METHOD } from "../src/r2.ts";
 import { openClient, parseServer, type Server } from "../src/server.ts";
 import { diskSource, readStream } from "../src/source.ts";
-import { runUpload } from "../src/upload.ts";
-import { fakeThumbnailer, JPEG, jpegBytes, plannedFile, planOf } from "./fakePlan.ts";
+import type { PlannedFile } from "../src/plan.ts";
+import { REFUSALS_TO_HALT, runUpload } from "../src/upload.ts";
+import { CR3, fakeThumbnailer, JPEG, jpegBytes, MOV, type PlanEntry, plannedFile, planOf } from "./fakePlan.ts";
 import { type FakeServer, pathOf, type Recorded, type Reply, startFakeServer } from "./fakeServer.ts";
 
 const COOKIE = "dXBsb2FkLWNhbmFyeQ.c2lnbmF0dXJlLXVwbG9hZA";
@@ -158,12 +162,154 @@ describe("R2로 보내기와 서버 답 처리", () => {
     expect(r2.requests).toHaveLength(3);
   });
 
+  /** 견주기 때는 새 사진이었는데 올리는 사이에 서버에 생긴 경우. `/uploads`가 그 사진을 exists로 준다. */
+  async function raceExists(entries: (dir: string) => Promise<PlanEntry[]>, photo: Record<string, unknown>) {
+    const dir = path.join(base, `race-${Math.random().toString(36).slice(2)}`);
+    const plan = planOf(dir, await entries(dir));
+    apiReply = (_request, route) => (route === "POST /api/uploads" ? { body: { status: "exists", photo: { id: "photo-race", deleted_at: null, bundle_id: null, live_video_key: null, ...photo } } } : null);
+    const client = openClient(parseServer(`${apiServer.url}/api`) as Server, COOKIE);
+    const run = await runUpload({ comparison: compare(plan, SNAPSHOT), client: () => client, renew: async () => null, thumbs: fakeThumbnailer(), source: diskSource, readStream, retryDelayMs: () => 1 });
+    apiReply = null;
+    return run;
+  }
+
+  it("라이브 사진이 올리는 사이에 영상 없이(또는 다른 영상과) 서버에 생기면 사진은 건너뛰고 영상은 못 올림으로 센다", async () => {
+    for (const live_video_key of [null, "live/other.mov"]) {
+      let photo!: PlannedFile;
+      let video!: PlannedFile;
+      const run = await raceExists(async (dir) => {
+        photo = await plannedFile(dir, "a.jpg", await jpegBytes(`live-${live_video_key}`), JPEG, []);
+        video = await plannedFile(dir, "a.mov", Buffer.from(`video-${live_video_key}`), MOV, []);
+        return [{ kind: "live", photo, video }];
+      }, { live_video_key });
+      expect(run.results.get(photo.path)).toMatchObject({ bucket: "skipped", photoId: "photo-race" });
+      expect(run.results.get(video.path)?.bucket).toBe("left");
+      expect(run.results.get(video.path)?.reason).toContain("라이브 영상은 올리지 않았어요");
+      expect(apiServer.requests.some((r) => pathOf(r.url) === "/api/photos")).toBe(false);
+      apiServer.requests.length = 0;
+    }
+  });
+
+  it("라이브 사진이 같은 영상과 함께 서버에 생겼으면 둘 다 건너뜀이다", async () => {
+    let photo!: PlannedFile;
+    let video!: PlannedFile;
+    const bytes = Buffer.from("video-same");
+    const run = await raceExists(async (dir) => {
+      photo = await plannedFile(dir, "a.jpg", await jpegBytes("live-same"), JPEG, []);
+      video = await plannedFile(dir, "a.mov", bytes, MOV, []);
+      return [{ kind: "live", photo, video }];
+    }, { live_video_key: `live/${createHash("sha256").update(bytes).digest("hex")}.mov` });
+    expect(run.results.get(photo.path)?.bucket).toBe("skipped");
+    expect(run.results.get(video.path)?.bucket).toBe("skipped");
+  });
+
+  it("RAW 짝의 사진이 올리는 사이에 묶음 없이 서버에 생기면 알리고 RAW는 혼자 묶음으로 기록하지 않는다", async () => {
+    let picture!: PlannedFile;
+    let raw!: PlannedFile;
+    const run = await raceExists(async (dir) => {
+      picture = await plannedFile(dir, "b.jpg", await jpegBytes("raw-race"), JPEG, []);
+      raw = await plannedFile(dir, "b.cr3", Buffer.from("raw-race"), CR3, []);
+      return [{ kind: "raw", picture, raw }];
+    }, { bundle_id: null });
+    expect(run.results.get(picture.path)?.bucket).toBe("left");
+    expect(run.results.get(picture.path)?.reason).toContain("RAW 묶음으로 기록되지 않았어요");
+    expect(run.results.get(raw.path)?.bucket).toBe("left");
+    expect(apiServer.requests.some((r) => pathOf(r.url) === "/api/photos")).toBe(false);
+  });
+
+  it("서버가 모든 사진을 같은 이유로 거절하면 연달아 몇 번 뒤 멈춘다", async () => {
+    apiReply = (_request, route) => (route === "POST /api/uploads" ? { status: 400, body: { error: "invalid_body" } } : null);
+    const dir = path.join(base, "같은 거절");
+    const entries: PlanEntry[] = [];
+    for (let i = 0; i < REFUSALS_TO_HALT + 5; i++) entries.push({ kind: "photo", file: await plannedFile(dir, `r${i}.jpg`, await jpegBytes(`refuse-${i}`), JPEG, []) });
+    const client = openClient(parseServer(`${apiServer.url}/api`) as Server, COOKIE);
+    const run = await runUpload({ comparison: compare(planOf(dir, entries), SNAPSHOT), client: () => client, renew: async () => null, thumbs: fakeThumbnailer(), source: diskSource, readStream, retryDelayMs: () => 1, lanes: 1 });
+    apiReply = null;
+    expect(run.halt?.reason).toBe("fatal");
+    expect(run.halt?.message).toContain("invalid_body");
+    expect(apiServer.requests.filter((r) => pathOf(r.url) === "/api/uploads")).toHaveLength(REFUSALS_TO_HALT);
+    expect(run.results.size).toBe(entries.length);
+  });
+
+  it("폴더가 이미 있다는 답 뒤에 목록을 다시 받다 로그인이 끊기면 다시 로그인한다", async () => {
+    let renewed = 0;
+    let folderReads = 0;
+    apiReply = (request, route) => {
+      if (route === "POST /api/folders") return { status: 409, body: { error: "folder_name_taken" } };
+      if (route === "GET /api/folders") {
+        folderReads++;
+        if (request.cookie === `__Host-session=${COOKIE}`) return { status: 401, body: { error: "unauthorized" } };
+        return { body: { items: [{ id: "folder-new", parent_id: null, name: "새 폴더" }], next_cursor: null, revision: "r1" } };
+      }
+      return null;
+    };
+    const dir = path.join(base, "폴더 401");
+    const file = await plannedFile(dir, "f.jpg", await jpegBytes("folder-401"), JPEG, ["새 폴더"]);
+    const server = parseServer(`${apiServer.url}/api`) as Server;
+    let client = openClient(server, COOKIE);
+    const run = await runUpload({
+      comparison: compare(planOf(dir, [{ kind: "photo", file }]), SNAPSHOT),
+      client: () => client,
+      renew: async () => (renewed++, (client = openClient(server, `${COOKIE}x`))),
+      thumbs: fakeThumbnailer(),
+      source: diskSource,
+      readStream,
+      retryDelayMs: () => 1,
+    });
+    apiReply = null;
+    expect(renewed).toBe(1);
+    expect(folderReads).toBe(2);
+    expect(run.results.get(file.path)).toMatchObject({ bucket: "uploaded" });
+    const recorded = apiServer.requests.find((r) => pathOf(r.url) === "/api/photos")!;
+    expect(JSON.parse(recorded.body.toString()).folder_id).toBe("folder-new");
+  });
+
   it("서버가 Origin을 받지 않으면(웹 뷰어 주소가 아님) 바로 멈춘다", async () => {
     apiReply = (_request, route) => (route === "POST /api/uploads" ? { status: 403, body: { error: "origin_mismatch" } } : null);
     const { run } = await uploadOne("origin");
     apiReply = null;
     expect(run.halt?.reason).toBe("fatal");
     expect(run.halt?.message).toContain("/api");
+  });
+});
+
+describe("R2로 보내는 동안 진행이 멈추면", () => {
+  it("정한 시간 동안 아무것도 나가지 않거나 답이 없으면 끊고 잠깐의 오류로 본다", async () => {
+    // 받기는 하되 답하지 않는 서버. 잠든 뒤 깨어나 죽은 연결과 비슷하게 멈춘다.
+    const hanging = createServer((request) => request.resume());
+    await new Promise<void>((resolve) => hanging.listen(0, "127.0.0.1", resolve));
+    const { port } = hanging.address() as AddressInfo;
+    const server = parseServer(`http://127.0.0.1:${port}/api`) as Server;
+    const bytes = Buffer.from("idle");
+    const started = Date.now();
+    const sent = sendToR2({ method: UPLOAD_METHOD, url: `http://127.0.0.1:${port}/r2/x`, headers: { "if-none-match": "*" } }, { bytes: bytes.length, stream: async () => ({ body: bytes, close: async () => {} }) }, server, 200);
+    await expect(sent).rejects.toMatchObject({ failure: "temporary" });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    hanging.closeAllConnections();
+    await new Promise((resolve) => hanging.close(resolve));
+  });
+
+  it("느려도 조금씩 나가면 전체 시간이 길어도 끊지 않는다", async () => {
+    const slow = await startFakeServer(() => ({ text: "" }));
+    const server = parseServer(`${slow.url}/api`) as Server;
+    const chunks = 8;
+    const body = () =>
+      new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (sentChunks === chunks) return controller.close();
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          sentChunks++;
+          controller.enqueue(new Uint8Array([sentChunks]));
+        },
+      });
+    let sentChunks = 0;
+    const started = Date.now();
+    // 덩어리 사이 80ms, 전체 약 640ms. 진행 없음 기준(250ms)보다 전체가 길어도 끝까지 간다.
+    const result = await sendToR2({ method: UPLOAD_METHOD, url: `${slow.url}/r2/slow`, headers: { "if-none-match": "*" } }, { bytes: chunks, stream: async () => ({ body: body(), close: async () => {} }) }, server, 250);
+    expect(result).toBe("stored");
+    expect(Date.now() - started).toBeGreaterThan(250);
+    expect(slow.requests[0]!.body.length).toBe(chunks);
+    await slow.close();
   });
 });
 

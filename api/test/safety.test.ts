@@ -54,7 +54,7 @@ const BULK_R2_LINES = {
   guard:
     '  if (target.method !== UPLOAD_METHOD || target.headers["if-none-match"] !== "*") throw new R2Error("refused", "덮어쓰기를 막지 않는 올릴 주소라 보내지 않았어요");',
   send:
-    '    response = await fetch(target.url, { method: UPLOAD_METHOD, headers: { ...target.headers, "content-length": String(payload.bytes) }, body, duplex: "half", redirect: "error" } as RequestInit);',
+    '      response = await fetch(target.url, { method: UPLOAD_METHOD, headers: { ...target.headers, "content-length": String(payload.bytes) }, body, duplex: "half", redirect: "error", signal: watch.signal } as RequestInit);',
 };
 
 /** staging 버킷의 CORS 규칙과 그 검사. 규칙은 소유자가 직접 걸고, 이 파일들은 R2에 닿지 않는다. */

@@ -44,11 +44,16 @@ class BadAnswer extends Error {}
 export const ATTEMPTS = 3;
 /** 다시 보내도 안 된 요청이 연달아 이만큼이면 새 일을 멈춘다(설계 5.6). */
 export const FAILURES_TO_HALT = 3;
+/** 같은 까닭의 거절(다시 보내도 같은 답)이 사진마다 연달아 이만큼이면 멈춘다. 서버 규칙이 바뀌어 모두 거절될 때 끝까지 헛돌지 않게. */
+export const REFUSALS_TO_HALT = 20;
 /** 동시에 올리는 사진 수. 집 회선은 연결 2~4개면 다 찬다(설계 5.5). */
 export const LANES = 4;
 
 /** 서버의 사진 한 장 가운데 여기서 보는 칸. */
-type PhotoAnswer = { id: string; deleted_at: string | null; bundle_id: string | null };
+type PhotoAnswer = { id: string; deleted_at: string | null; bundle_id: string | null; live_video_key: string | null };
+
+/** 사진 한 장의 끝. 라이브 영상이 사진과 다르게 끝나면(서버에 영상 없이 있음 등) `live`에 따로 둔다. */
+type ItemResult = FileResult & { live?: FileResult };
 
 /** 기록 한 번. 라이브 포토는 영상 파일이 함께다. 썸네일은 `thumbFrom`(RAW면 짝 사진)으로 만든다. */
 type Item = { matched: Matched; live: PlannedFile | undefined; thumbFrom: PlannedFile };
@@ -124,7 +129,7 @@ const isTarget = (value: unknown): value is SignedTarget =>
 function asPhoto(value: unknown): PhotoAnswer | null {
   if (!isObject(value) || typeof value.id !== "string") return null;
   const nullable = (v: unknown) => (typeof v === "string" ? v : null);
-  return { id: value.id, deleted_at: nullable(value.deleted_at), bundle_id: nullable(value.bundle_id) };
+  return { id: value.id, deleted_at: nullable(value.deleted_at), bundle_id: nullable(value.bundle_id), live_video_key: nullable(value.live_video_key) };
 }
 
 /** 계획 파일의 크기, 고친 시각, SHA-256, md5가 지금과 같은지. 다르면 이유. 읽는 동안 바뀌어도 잡게 다 읽은 뒤 한 번 더 본다. */
@@ -149,6 +154,28 @@ async function changedSince(source: Source, file: PlannedFile): Promise<string |
   }
 }
 
+/** 서버의 라이브 영상 키. `api/src/storage.ts`의 `liveVideoKey`와 같다. */
+const liveVideoKey = (sha256: string) => `live/${sha256}.mov`;
+
+/**
+ * 이미 서버에 있는 사진(올리는 사이에 생겼거나 이번 실행이 기록했는데 답을 못 받은 것)의 끝.
+ * 서버가 영상 없이(또는 다른 영상과) 갖고 있으면 영상은 올리지 않았으니 못 올림이다. 견주기의 `live_without_video`와 같은 셈.
+ * 묶음 번호가 다르면 RAW 묶음이 되지 않은 것이라 사진을 남겨 뒤 RAW를 보내지 않는다(혼자인 묶음이 생기지 않게).
+ */
+function alreadyThere(item: Item, photo: PhotoAnswer): ItemResult {
+  const fields = item.matched.meta.fields;
+  if (photo.deleted_at !== null) return { bucket: "left", reason: "휴지통에 있어요(올리는 사이에 휴지통으로 갔어요). 되살리려면 앱의 휴지통에서", photoId: photo.id };
+  if (fields.bundle_id !== undefined && photo.bundle_id !== fields.bundle_id) {
+    return { bucket: "left", reason: "RAW 묶음으로 기록되지 않았어요(같은 사진이 묶음 없이 이미 있어요)", photoId: photo.id };
+  }
+  const result: ItemResult = { bucket: "skipped", reason: "이미 서버에 있어요(올리는 사이에 생겼거나 이번 실행이 올렸을 수 있어요)", photoId: photo.id };
+  if (fields.live_video !== undefined && photo.live_video_key !== liveVideoKey(fields.live_video.sha256)) {
+    const how = photo.live_video_key === null ? "영상 없이" : "다른 영상과 묶여";
+    result.live = { bucket: "left", reason: `사진이 ${how} 이미 서버에 있어 라이브 영상은 올리지 않았어요`, photoId: photo.id };
+  }
+  return result;
+}
+
 const CHANGED_HINT = ". 다시 실행하면 새로 훑어 지금 파일로 올려요";
 const RETRY_HINT = ". 같은 명령을 다시 실행하면 이어서 해요";
 
@@ -165,6 +192,15 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
     halt ??= next;
   };
 
+  /** 로그인 값을 다시 받는다. 여러 lane이 함께 기다려도 한 번만 묻는다. 받지 못하면 멈춘다. */
+  async function renewOrHalt(): Promise<void> {
+    renewing ??= options.renew().finally(() => (renewing = null));
+    if ((await renewing) === null) {
+      stopWith({ reason: "login", message: "다시 로그인하지 못해 멈췄어요" });
+      throw new Halted();
+    }
+  }
+
   /** 서버에 한 번 묻는다. 401이면 다시 로그인하고, 잠깐의 오류면 몇 번 더 보낸다. */
   async function api(route: WriteRoute, body: unknown): Promise<{ status: number; body: unknown }> {
     for (let attempt = 1; ; attempt++) {
@@ -177,11 +213,7 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
         return answer;
       } catch (error) {
         if (error instanceof SignedOut) {
-          renewing ??= options.renew().finally(() => (renewing = null));
-          if ((await renewing) === null) {
-            stopWith({ reason: "login", message: "다시 로그인하지 못해 멈췄어요" });
-            throw new Halted();
-          }
+          await renewOrHalt();
           attempt = 0;
           continue;
         }
@@ -231,6 +263,18 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
   }
 
   // ── 폴더 ──
+  /** 폴더 목록을 다시 받는다. 목록 읽기도 로그인이 끊기면 다시 받고 한 번 더 읽는다. */
+  async function readFolders() {
+    for (;;) {
+      if (halt !== null && halt.reason !== "user") throw new Halted();
+      try {
+        return await readAll(options.client(), "GET /folders");
+      } catch (error) {
+        if (!(error instanceof SignedOut)) throw error;
+        await renewOrHalt();
+      }
+    }
+  }
   const children = new Map<string, Map<string, string>>();
   const learn = (folders: readonly ServerFolder[]) => {
     for (const f of folders) {
@@ -260,7 +304,7 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
         } catch (error) {
           // 앞선 실행이나 폰이 같은 이름으로 먼저 만들었다. 목록을 다시 받아 그 폴더에 넣는다.
           if (!(error instanceof ServerError && error.code === "folder_name_taken")) throw error;
-          learn((await readAll(options.client(), "GET /folders")).items as ServerFolder[]);
+          learn((await readFolders()).items as ServerFolder[]);
           const found = children.get(parent ?? "")?.get(name);
           if (found === undefined) throw new ServerError(`폴더 "${name}"이 있다는데 목록에서 찾지 못했어요`);
           return found;
@@ -277,7 +321,7 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
   const fileOf = (path: string, size: number) => ({ bytes: size, stream: () => options.readStream(path) }) satisfies Payload;
   const bufferOf = (bytes: Buffer): Payload => ({ bytes: bytes.length, stream: async () => ({ body: bytes, close: async () => {} }) });
 
-  async function uploadItem(item: Item): Promise<FileResult> {
+  async function uploadItem(item: Item): Promise<ItemResult> {
     const { outcome, meta } = item.matched;
     const files = [outcome, ...(item.live === undefined ? [] : [item.live]), ...(item.thumbFrom === outcome ? [] : [item.thumbFrom])];
     for (const file of files) {
@@ -297,8 +341,7 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
       if (isObject(answer) && answer.status === "exists") {
         const photo = asPhoto(answer.photo);
         if (photo === null) throw new BadAnswer("서버의 답 모양이 예상과 달라요(POST /uploads)");
-        if (photo.deleted_at !== null) return { bucket: "left", reason: "휴지통에 있어요(올리는 사이에 휴지통으로 갔어요). 되살리려면 앱의 휴지통에서", photoId: photo.id };
-        return { bucket: "skipped", reason: "이미 서버에 있어요(올리는 사이에 생겼어요)", photoId: photo.id };
+        return alreadyThere(item, photo);
       }
       const uploads = isObject(answer) && answer.status === "upload" && isObject(answer.uploads) ? answer.uploads : null;
       const target = (name: string): SignedTarget | null => {
@@ -355,7 +398,7 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
   }
 
   /** POST /photos. 서버가 받았다고 답해야 올린 것이다. R2에 아직 다 오지 않았다고 하면 "again". */
-  async function record(item: Item, folder: string): Promise<FileResult | "again"> {
+  async function record(item: Item, folder: string): Promise<ItemResult | "again"> {
     const { fields } = item.matched.meta;
     let answer: { status: number; body: unknown };
     try {
@@ -375,12 +418,8 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
     }
     const photo = asPhoto(answer.body);
     if (photo === null) throw new BadAnswer("서버의 답 모양이 예상과 달라요(POST /photos)");
-    if (fields.bundle_id !== undefined && photo.bundle_id !== fields.bundle_id) {
-      return { bucket: "left", reason: "RAW 묶음으로 기록되지 않았어요(같은 사진이 묶음 없이 이미 있어요)", photoId: photo.id };
-    }
-    if (answer.status === 201) return { bucket: "uploaded", reason: "올림", photoId: photo.id };
-    if (photo.deleted_at !== null) return { bucket: "left", reason: "휴지통에 있어요(올리는 사이에 휴지통으로 갔어요). 되살리려면 앱의 휴지통에서", photoId: photo.id };
-    return { bucket: "skipped", reason: "이미 서버에 있어요(올리는 사이에 생겼어요)", photoId: photo.id };
+    if (answer.status === 201 && (fields.bundle_id === undefined || photo.bundle_id === fields.bundle_id)) return { bucket: "uploaded", reason: "올림", photoId: photo.id };
+    return alreadyThere(item, photo);
   }
 
   // ── 묶음과 차례 ──
@@ -389,23 +428,41 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
   const progress: Progress = { done: 0, total: 0, uploaded: 0, doneBytes: 0, totalBytes: 0 };
   for (const unit of units) for (const item of unit) (progress.total++, (progress.totalBytes += itemBytes(item)));
 
-  const settle = (item: Item, result: FileResult) => {
+  const settle = (item: Item, { live, ...result }: ItemResult) => {
     results.set(item.matched.outcome.path, result);
-    if (item.live !== undefined) results.set(item.live.path, { ...result, reason: result.bucket === "uploaded" ? "올림(라이브 영상)" : result.reason });
+    if (item.live !== undefined) results.set(item.live.path, live ?? { ...result, reason: result.bucket === "uploaded" ? "올림(라이브 영상)" : result.reason });
     progress.done++;
     progress.doneBytes += itemBytes(item);
     if (result.bucket === "uploaded") progress.uploaded++;
   };
 
+  /** 연달아 같은 까닭으로 거절된 사진 수. 다른 끝이 나오면 처음부터 센다. */
+  let refused = { code: "", count: 0 };
+  function countRefusal(error: ServerError | null) {
+    if (error === null || error.temporary) {
+      refused = { code: "", count: 0 };
+      return;
+    }
+    const code = error.code ?? `${error.status ?? ""}`;
+    refused = refused.code === code ? { code, count: refused.count + 1 } : { code, count: 1 };
+    if (refused.count >= REFUSALS_TO_HALT) {
+      stopWith({ reason: "fatal", message: `서버가 사진 ${REFUSALS_TO_HALT}장을 연달아 같은 까닭(${code}: ${error.message})으로 받지 않아 멈췄어요. 서버가 바뀌었을 수 있어요` });
+    }
+  }
+
   async function runUnit(unit: Unit) {
     let recorded = 0;
     for (const [index, item] of unit.entries()) {
-      let result: FileResult;
+      let result: ItemResult;
       try {
         result = await uploadItem(item);
+        countRefusal(null);
       } catch (error) {
         if (error instanceof Halted) result = { bucket: "left", reason: `멈춰서 끝내지 못했어요${RETRY_HINT}`, retry: true };
-        else if (error instanceof ServerError) result = refusal(error);
+        else if (error instanceof ServerError) {
+          result = refusal(error);
+          countRefusal(error);
+        }
         else {
           // 모양이 다른 답이나 예상하지 못한 오류는 사진마다 되풀이될 수 있어 멈춘다. 이미 기록된 것은 서버에 그대로 있다.
           stopWith({ reason: "fatal", message: error instanceof Error ? error.message : String(error) });

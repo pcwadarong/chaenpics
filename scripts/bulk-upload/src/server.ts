@@ -127,6 +127,9 @@ function renewedSession(setCookie: string): string | null {
   return sessionValue(pair.slice(index + 1));
 }
 
+/** 서버 요청 하나를 기다리는 시간. 답과 본문이 작아 넉넉하다. 목록 한 쪽(GET)도 이 안에 온다. */
+export const REQUEST_TIMEOUT_MS = 120_000;
+
 export function openClient(server: Server, cookie: string, fetchImpl: FetchLike = fetch): Client {
   if (sessionValue(cookie) !== cookie) throw new ServerError(`${SESSION_COOKIE} 값의 모양이 맞지 않아요`);
   let session = cookie;
@@ -150,8 +153,11 @@ export function openClient(server: Server, cookie: string, fetchImpl: FetchLike 
         ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
         // 따라가면 쿠키가 다른 곳으로 갈 수 있다. 서버는 이 길들에서 리다이렉트하지 않는다.
         redirect: "manual",
+        // 잠든 뒤 깨어나 죽은 연결을 붙들고 멈추지 않게 한다. 시간이 지나면 잠깐의 오류(status null)로 다시 보낸다.
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError") throw new ServerError(`서버가 ${REQUEST_TIMEOUT_MS / 1000}초 동안 답하지 않았어요(${route}). 인터넷 연결을 봐 주세요`);
       const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : error instanceof Error ? error.message : "";
       throw new ServerError(`서버에 닿지 못했어요(${route}). 주소와 인터넷 연결을 봐 주세요${cause === "" ? "" : ` (${cause})`}`);
     }
