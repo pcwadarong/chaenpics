@@ -1032,6 +1032,8 @@ scripts/backup.sh
 - **배포한 서버에는 `BACKUP_TOKEN`으로 남긴다.** `CHAENPICS_BACKUP_TOKEN`이 있으면 `Authorization: Bearer`로 보낸다. 인자가 아니라 표준 입력의 헤더(`curl -H @-`)로 넘겨서 `ps`에 보이지 않는다. 이 토큰은 `POST /backups` 하나만 통과한다.
 - 버킷 이름, 폴더, 서버 주소는 레포에 적지 않는다. rclone 설정(`rclone config`)과 셸의 환경 변수에 둔다.
 
+백업이 온전한지 확인하고 디스크에서 사진을 꺼내 열어 보는 순서는 [docs/BACKUP.md](../docs/BACKUP.md)에 있다. 확인은 `scripts/verify-backup.ts`가 서버의 사진 목록과 백업 폴더의 원본, 라이브 영상을 크기와 SHA-256으로 견준다. 디스크와 서버 어느 쪽에도 쓰지 않고, R2에 다시 올리는 기능은 없다.
+
 #### D1 내보내기
 
 `api/backup/exportD1.ts`가 Cloudflare API의 D1 `/raw`로 읽는다. Node만 있으면 되고 `npm ci`는 필요 없다.
