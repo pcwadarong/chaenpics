@@ -289,7 +289,7 @@ unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID
 | 앱이 받은 주소로 지우기 | 앱이 받은 원본 GET 주소에 `curl -X DELETE`를 보낸다 | 거절되고, 같은 주소로 GET하면 파일이 그대로 온다 |
 | 휴지통과 복구 | 한 장을 휴지통에 넣고 복구한 뒤 다시 휴지통에 넣는다 | 복구하면 원래 폴더에 돌아오고, 다시 넣으면 휴지통에 보인다 |
 | 0일차 지금 비우기 | 휴지통의 그 사진을 장 수 확인 뒤 "지금 비우기"한다 | **`original_remains`로 실패하는 게 정상이다.** 올린 지 30일이 안 돼 버킷 잠금(3번)이 막는다. 사진은 휴지통에 남고 복구할 수 있다. 이때 띄워 둔 `wrangler tail`에 찍힌 로그를 이슈 #18에 남긴다. prod에서 켜기 전에 정할 것(아래)의 근거가 된다 |
-| 백업 | `scripts/backup.sh`를 staging 버킷에 돌리고 `scripts/verify-backup.ts`로 서버 목록과 견준다([BACKUP.md](BACKUP.md)) | 빠진 파일과 SHA-256이 다른 파일이 없다. 한 장을 열어 본다 |
+| 백업 | `scripts/backup.sh`를 staging 버킷에 돌리고 `scripts/verify-backup.ts`로 서버 목록과 견준다([BACKUP.md](BACKUP.md), 윈도우는 [BACKUP-WINDOWS.md](BACKUP-WINDOWS.md)) | 빠진 파일과 SHA-256이 다른 파일이 없다. 한 장을 열어 본다 |
 | 웹 전체 빼내기 | 웹에서 "전체 빼내기"를 한다 | 장 수와 SHA-256이 서버와 같다 |
 
 **2. 이 설정이 든 PR을 머지한다.**
@@ -353,5 +353,5 @@ staging은 아래 둘 없이 먼저 켠다. 가짜 사진만 올리고, 버킷 �
 | 웹에서 올리고 내보내는 요청이 브라우저 CORS에 막히지 않는다 | 9-1. `cors list`는 지금, 브라우저 확인은 로그인 뒤 | 규칙 걸기는 된다, 브라우저 확인은 로그인 뒤 |
 | 앱이 받은 주소로 지우기를 시도하면 거절된다 | 로그인 뒤. 앱이 받은 GET 주소에 DELETE를 보내 본다 | 로그인 뒤 |
 | 업로드, 휴지통, 복구, 지금 비우기를 한 번씩 | 로그인 뒤. 가짜 사진으로 | 로그인 뒤 |
-| 백업 복원 | 로그인 뒤. `scripts/backup.sh`를 staging 버킷에 돌리고 `scripts/verify-backup.ts`로 확인한 뒤 디스크에서 되살려 열어 본다([BACKUP.md](BACKUP.md) "staging에서 해 보기") | 로그인 뒤 |
+| 백업 복원 | 로그인 뒤. `scripts/backup.sh`를 staging 버킷에 돌리고 `scripts/verify-backup.ts`로 확인한 뒤 디스크에서 되살려 열어 본다([BACKUP.md](BACKUP.md) "staging에서 해 보기", 윈도우는 [BACKUP-WINDOWS.md](BACKUP-WINDOWS.md)를 `$BackupEnv = "staging"`으로) | 로그인 뒤 |
 | 예약 실행(휴지통 비우기, 알림, 하루 메모 글 지우기) 켜기 | 11번. 손 확인이 끝난 뒤 그 PR을 머지하고 배포한다 | 로그인 뒤 |
