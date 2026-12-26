@@ -261,7 +261,7 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
     }
 
-    /// 사진이 없는 빈칸을 쓸어도 스크롤되고, 돌아온 첫 줄을 끌어 고르거나 뺄 수 있어야 한다.
+    /// 사진이 없는 빈칸을 쓸어도 스크롤되고, 칸을 꾹 눌러 고르기를 시작하고, 돌아온 첫 줄을 끌어 고르거나 뺄 수 있어야 한다.
     /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 내보내거나, 삭제하거나, 새 폴더로 옮기거나, 날짜를 바꿨을 때, 고른 사진만 바뀌고 한 번에 되돌릴 수 있어야 한다.
     /// 다시 버린 사진은 휴지통에서 복구할 수 있어야 한다
     func testSelectTrashAndUndo() {
@@ -280,6 +280,18 @@ final class FolderUITests: AppUITestCase {
         swipeBlank(from: 0.75, to: 0.35)
         XCTAssertTrue(waitUntil(timeout: 5) { !firstRow[0].exists || firstRow[0].frame.minY < top - 100 }, "빈칸을 쓸어도 스크롤되지 않는다")
         app.swipeDown()
+        // 칸에서 시작해도 손가락이 움직이면 스크롤이라 고르기가 시작되지 않는다. 가만히 꾹 누르면 그 칸을 고른 채 시작한다.
+        firstRow[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.8)),
+            withVelocity: .slow, thenHoldForDuration: 1
+        )
+        XCTAssertTrue(app.buttons["선택"].appears(within: 2), "움직인 손가락이 꾹 누르기로 잡혔다")
+        XCTAssertFalse(app.buttons["선택 취소"].exists)
+        firstRow[0].press(forDuration: 1)
+        XCTAssertTrue(app.buttons["선택 취소"].appears(within: 5))
+        XCTAssertEqual(firstRow.map(\.isSelected), [true, false])
+        capture("long-press-select")
+        open("선택 취소")
         open("선택")
         for _ in 0..<2 { app.swipeUp() }
         XCTAssertTrue(waitUntil(timeout: 5) { !firstRow[0].exists || firstRow[0].frame.maxY < 0 })

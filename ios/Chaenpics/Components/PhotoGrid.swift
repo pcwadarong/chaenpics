@@ -73,8 +73,9 @@ struct PhotoGrid: View {
     /// `Loader.appliedEditCount`. 사진을 바꿔서 `sections`가 달라졌을 때만 보던 자리를 지킨다.
     let editCount: Int
     let actions: Actions
-    /// nil이 아니면 칸을 눌러 사진을 열거나 묶음을 펼치는 대신 고른다.
-    var selection: Binding<PhotoSelection?> = .constant(nil)
+    /// 고르는 화면이 아니면 nil이다. 값이 nil이 아니면 칸을 눌러 사진을 열거나 묶음을 펼치는 대신 고른다.
+    /// 고르는 화면에서는 칸을 꾹 눌러 고르기를 시작한다.
+    var selection: Binding<PhotoSelection?>?
 
     @State private var visibleSections = VisibleSections()
     @State private var builtRange: BuiltRange?
@@ -82,7 +83,7 @@ struct PhotoGrid: View {
     @State private var headerHeights = HeaderHeights()
 
     var body: some View {
-        let numbers = selection.wrappedValue?.selected(in: sections.flatMap(\.cells)).numbers
+        let numbers = selection?.wrappedValue?.selected(in: sections.flatMap(\.cells)).numbers
         let tops = SectionTops(sections: sections, gridWidth: gridWidth, headerHeights: headerHeights)
         let built = builtRange.map { $0.resolved(in: tops) }
         let shown = built.map { tops.indices(overlapping: $0) } ?? 0..<0
@@ -106,7 +107,7 @@ struct PhotoGrid: View {
                                     PhotoCellView(
                                         cell: cell, repository: repository, actions: actions,
                                         selecting: numbers.map { numbers in
-                                            .init(number: numbers[cell.id]) { selection.wrappedValue?.toggle(cell) }
+                                            .init(number: numbers[cell.id]) { selection?.wrappedValue?.toggle(cell) }
                                         }
                                     )
                                 }
@@ -125,13 +126,16 @@ struct PhotoGrid: View {
             }
             .coordinateSpace(.named(Self.coordinateSpace))
             .background(alignment: .top) {
-                DragSelectArea(isEnabled: numbers != nil) { start, current in
+                SelectGestureArea(isPressEnabled: selection != nil, isDragEnabled: numbers != nil) { point in
+                    guard let selection, let cell = visibleSections.cell(at: point, in: sections) else { return nil }
+                    return { selection.wrappedValue = .selecting(cell, in: selection.wrappedValue) }
+                } changed: { start, current in
                     guard let first = visibleSections.cell(at: start, in: sections),
                           let last = visibleSections.cell(at: current, in: sections)
                     else { return }
-                    selection.wrappedValue?.drag(from: first.id, to: last.id, in: sections.flatMap(\.cells))
+                    selection?.wrappedValue?.drag(from: first.id, to: last.id, in: sections.flatMap(\.cells))
                 } ended: {
-                    selection.wrappedValue?.endDrag()
+                    selection?.wrappedValue?.endDrag()
                 }
                 headerSamples
             }

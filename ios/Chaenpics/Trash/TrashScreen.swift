@@ -82,11 +82,7 @@ struct TrashScreen: View {
                 editCount: loader.appliedEditCount,
                 // 여기서 할 일은 복구와 비우기뿐이라, 사진을 누르면 바로 고르기 시작한다.
                 actions: .init(
-                    open: { photo in
-                        var started = PhotoSelection()
-                        started.toggle(PhotoGridCell(photo: photo))
-                        selection = started
-                    },
+                    open: { selection = .selecting(PhotoGridCell(photo: $0), in: nil) },
                     toggleStack: { _ in }
                 ),
                 selection: $selection

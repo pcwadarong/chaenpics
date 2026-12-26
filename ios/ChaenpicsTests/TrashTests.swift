@@ -572,6 +572,7 @@ struct TrashScreenTests {
         #expect(swipeBack(in: screen) == true)
         try await screen.tap("선택")
         try await screen.tap("모두 선택")
+        #expect(gestures(on: screen) == [true, true])
         try await screen.tap("고른 사진 지금 비우기")
         try await screen.tap("완전히 지우기")
         await repository.editGate.waitForCalls(1)
@@ -580,6 +581,8 @@ struct TrashScreenTests {
         #expect(swipeBack(in: screen) == false)
         let cells = screen.elements.filter(\.isSelected)
         #expect(cells.count == 2 && cells.allSatisfy { !$0.isEnabled })
+        // 꾹 누르기와 끌어 고르기는 스크롤 뷰에 달려 있어 그리드의 `.disabled`가 닿지 않는다.
+        #expect(gestures(on: screen) == [false, false])
         for label in ["선택 취소", "모두 선택", "고른 사진 복구", "지우는 중"] {
             #expect(screen.element(label)?.isEnabled == false, "\(label)")
         }
@@ -594,6 +597,18 @@ struct TrashScreenTests {
             }
             let lockedCells = screen.elements.filter { $0.isSelected && !$0.isEnabled }
             #expect(lockedCells.isEmpty)
+            try await waitUntil { gestures(on: screen) == [true, true] }
+        } else if gestures(on: screen) != nil {
+            // 모두 지워 그리드가 없으면 인식기도 없다. 남아 있으면 고르기를 끝냈으니 꾹 누르기만 켜져 있다.
+            try await waitUntil { gestures(on: screen) == [true, false] }
+        }
+    }
+
+    /// 그리드의 꾹 누르기와 끌어 고르기가 켜져 있는지. 그리드가 없으면 nil이다.
+    /// 테스트의 `NSObject.isEnabled`와 이름이 겹쳐 KVC로 읽는다.
+    private func gestures(on screen: HostedScreen) -> [Bool]? {
+        screen.window.descendant(SelectGestureArea.Area.self).map { area in
+            [area.press, area.pan].map { $0.value(forKey: "enabled") as? Bool == true }
         }
     }
 
