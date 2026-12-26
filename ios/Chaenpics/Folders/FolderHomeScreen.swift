@@ -86,7 +86,10 @@ struct FolderHomeScreen: View {
         case .folder(let folder, let parents):
             FolderScreen(folder: folder, parents: parents, repository: repository, editor: editor) { path.append($0) }
         case .photo(let id, let photoIds, let origin):
-            PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
+            PhotoScreen(
+                photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor,
+                showsInfo: origin == MemosScreen.origin
+            )
         case .tag(let id):
             ConnectionsScreen(
                 tagId: id, model: PeopleModel(repository: repository, editor: editor), repository: repository,

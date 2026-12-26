@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct MemosScreen: View {
+    /// 메모에서 연 사진의 뒤로 버튼에 쓰는 이름. 사진 화면은 이 길로 오면 메모를 읽으러 온 것이라 정보가 열린 채로 시작한다.
+    static let origin = "메모"
+
     let repository: any PhotoRepository
     let open: (FolderRoute) -> Void
 
@@ -28,7 +31,7 @@ struct MemosScreen: View {
                                 if let day = entry.day {
                                     open(.day(day))
                                 } else if let photo = entry.photo {
-                                    open(.photo(photo.id, in: memos.photoIds, from: "메모"))
+                                    open(.photo(photo.id, in: memos.photoIds, from: Self.origin))
                                 }
                             } label: {
                                 row(entry)

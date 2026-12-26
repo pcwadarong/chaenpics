@@ -213,6 +213,7 @@ struct ConnectionsScreenTests {
         try await waitUntil { photoCount(screen) > 0 }
         let photo = try await repository.photo(id: "photo-03")
         try await screen.tap(photo.spokenSummary)
+        try await screen.tap("정보 보기")
         let frame = try await screen.find("콩이").accessibilityFrame
         #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44)
         // 화면이 넘어가는 중에는 손가락으로 누를 수 없다. 앞 화면이 사라진 뒤에 누른다.
@@ -281,6 +282,7 @@ struct ConnectionsScreenTests {
         try await screen.tap("지민 가운데로 옮기기")
         try await screen.find("가운데 지민, 3장")
         try await screen.tap(try await repository.photo(id: "photo-24").spokenSummary)
+        try await screen.tap("정보 보기")
         try await screen.find("태그 추가")
         try await waitUntil { !screen.exists("가운데 지민, 3장") }
         try await screen.tap("지민")
@@ -306,6 +308,7 @@ struct ConnectionsScreenTests {
         try await screen.find("가운데 지민, 3장")
         if isFromPhotoInfo {
             try await screen.tap(try await base.photo(id: "photo-24").spokenSummary)
+            try await screen.tap("정보 보기")
             try await screen.find("태그 추가")
             try await waitUntil { !screen.exists("가운데 지민, 3장") }
             try await screen.tap("지민")

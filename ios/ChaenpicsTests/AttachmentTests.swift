@@ -504,7 +504,7 @@ struct AttachmentSheetTests {
     private func screen(_ repository: any PhotoRepository, _ photoId: Photo.ID) throws -> HostedScreen {
         try HostedScreen(PhotoScreen(
             photoId: photoId, photoIds: [photoId], origin: "받은 편지함",
-            repository: repository, editor: PhotoEditor(repository: repository)
+            repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
         ))
     }
 
@@ -536,6 +536,32 @@ struct AttachmentSheetTests {
         try await screen.find("쓰던 글")
         try await waitUntil { !screen.exists("메모 추가") }
         #expect(try await base.memos().filter { $0.targetId == "photo-01" }.count == 1)
+    }
+
+    @Test("메모를 쓰는 동안 뒤의 사진이 옆 사진으로 넘어갔을 때, 쓰던 글은 그대로이고 처음 연 사진에만 저장되어야 한다", .timeLimit(.minutes(1)))
+    func memoStaysWithOpenedPhoto() async throws {
+        let base = MockPhotoRepository(library: try .load())
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-01", photoIds: ["photo-01", "photo-02"], origin: "받은 편지함",
+            repository: base, editor: PhotoEditor(repository: base), showsInfo: true
+        ))
+        try await waitUntil { screen.elements.contains { $0.accessibilityValue == "2장 중 1번째" } }
+        // 시트가 뒤를 가리면 VoiceOver가 넘기는 사진을 찾지 못해, 시트를 열기 전에 잡아 둔다.
+        let pager = try #require(screen.elements.first { $0.accessibilityValue == "2장 중 1번째" })
+        try await screen.tap("메모 추가")
+        try await waitUntil { screen.window.descendant(UITextView.self) != nil }
+        try #require(screen.window.descendant(UITextView.self)).insertText("첫 사진의 글")
+        pager.accessibilityIncrement()
+        try await waitUntil { screen.element("저장")?.isEnabled == true }
+        #expect(screen.window.descendant(UITextView.self)?.text == "첫 사진의 글")
+        try await screen.tap("저장")
+        try await waitUntil { screen.window.descendant(UITextView.self) == nil }
+        // 뒤의 사진은 정말 넘어가 있었다.
+        try await waitUntil { screen.elements.contains { $0.accessibilityValue == "2장 중 2번째" } }
+
+        let memos = try await base.memos()
+        #expect(memos.filter { $0.targetId == "photo-01" }.map(\.body) == ["첫 사진의 글"])
+        #expect(!memos.contains { $0.targetId == "photo-02" })
     }
 
     @Test("링크를 지웠을 때, 정보 화면에서 되돌릴 수 있고 글을 고치던 중이면 지우기 전에 물어야 한다", .timeLimit(.minutes(1)))

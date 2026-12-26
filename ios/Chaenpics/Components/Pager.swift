@@ -7,7 +7,19 @@ import SwiftUI
 struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
     let ids: [ID]
     @Binding var selection: ID
+    /// 위아래로 끄는 손가락. nil이면 받지 않는다. 옆으로 넘기는 중에는 시작하지 않는다.
+    var verticalDrag: VerticalDrag?
+    /// 장이 움직이기 시작하면 true, 멈춰서 `selection`을 맞춘 뒤 false가 된다. 그동안 `selection`은 아직 앞 장이다.
+    var isTurning: Binding<Bool>?
     @ViewBuilder let page: (ID) -> Page
+
+    /// 위아래로 끄는 손가락을 받는 곳. 거리와 속도는 위로가 +다.
+    struct VerticalDrag {
+        /// 지금 끌기를 시작해도 되는지. 라이브 포토를 길게 누르는 중처럼 다른 손가락 동작이 먼저면 false다.
+        var canBegin: () -> Bool = { true }
+        let changed: (_ lift: CGFloat) -> Void
+        let ended: (_ velocity: CGFloat) -> Void
+    }
 
     func makeUIViewController(context: Context) -> UIPageViewController {
         let controller = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
@@ -15,6 +27,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         controller.delegate = context.coordinator
         controller.view.backgroundColor = .clear
         controller.setViewControllers([context.coordinator.makePage(selection)], direction: .forward, animated: false)
+        context.coordinator.addVerticalPan(to: controller)
+        context.coordinator.watchTurning(of: controller)
         return controller
     }
 
@@ -23,6 +37,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         coordinator.pager = self
         for case let live as PageController in coordinator.livePages.allObjects { live.rootView = page(live.id) }
         coordinator.showSelectionIfChanged(in: controller)
+        coordinator.yieldToEdgeSwipe(in: controller)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(pager: self) }
@@ -43,7 +58,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate,
+        PagerMotion {
         var pager: Pager
         /// 미리 만들어 둔 옆 장도 바뀐 값으로 다시 그려야 한다.
         let livePages = NSHashTable<UIViewController>.weakObjects()
@@ -78,15 +94,37 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
 
         /// 끝났다는 알림이 빠질 때를 대비해, 멈춘 것을 직접 보고도 맞춘다. 늘 맞는다는 보장은 아니다. 손을 댔다 떼며 이어서
         /// 넘기면 시작 알림이 한 번만 올 때가 있고, 그때 끝났다는 알림까지 빠지면 다음에 넘길 때까지 어긋난 채 남는다.
+        /// 움직이는 동안은 `isTurning`이 true다. 이 기다림만 false로 되돌려, 끝났다는 알림이 빠져도 켜진 채 남지 않는다.
         private func settleAfterMoving(_ controller: UIPageViewController) {
             guard settling == nil else { return }
+            setTurning(true)
             settling = Task { [weak self, weak controller] in
                 repeat {
                     try? await Task.sleep(for: .milliseconds(50))
                 } while controller.map { self?.isMoving($0) == true } == true
                 guard let self else { return }
                 settling = nil
+                setTurning(false)
                 if let controller { settle(controller) }
+            }
+        }
+
+        private func setTurning(_ isTurning: Bool) {
+            guard let binding = pager.isTurning, binding.wrappedValue != isTurning else { return }
+            binding.wrappedValue = isTurning
+        }
+
+        private var offsetObservations: [NSKeyValueObservation] = []
+
+        /// 시작 알림(`willTransitionTo`)은 손을 댔다 떼며 이어서 넘길 때 빠지기도 한다. 스크롤이 실제로 움직이는 것을 보고도 시작으로 친다.
+        func watchTurning(of controller: UIPageViewController) {
+            offsetObservations = controller.view.subviews.compactMap { $0 as? UIScrollView }.map { scroll in
+                scroll.observe(\.contentOffset) { [weak self, weak controller] _, _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let controller, self.isMoving(controller) else { return }
+                        self.settleAfterMoving(controller)
+                    }
+                }
             }
         }
 
@@ -94,6 +132,47 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             controller.view.subviews.contains { view in
                 guard let scroll = view as? UIScrollView else { return false }
                 return scroll.isTracking || scroll.isDragging || scroll.isDecelerating
+            }
+        }
+
+        /// 옆으로 넘기는 스크롤은 위아래 끌기가 아니라고 판정된 뒤에 시작한다. 같이 받으면 비스듬히 쓸 때 장이 넘어가면서
+        /// 정보도 열려, 넘어가는 장과 열리는 정보가 어긋날 수 있다.
+        func addVerticalPan(to controller: UIPageViewController) {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(verticalPan(_:)))
+            pan.delegate = self
+            controller.view.addGestureRecognizer(pan)
+            for case let scroll as UIScrollView in controller.view.subviews {
+                scroll.panGestureRecognizer.require(toFail: pan)
+            }
+        }
+
+        private var yieldsToEdgeSwipe = false
+
+        /// 사진이 화면을 채우면 왼쪽 끝에서 쓸어 돌아가기가 장을 넘기는 스크롤에 먹힌다. 끝에서 시작한 쓸기는 돌아가기가 먼저 받는다.
+        /// 화면에 들어간 뒤에야 내비게이션을 알 수 있어 다시 그릴 때 한 번 건다.
+        func yieldToEdgeSwipe(in controller: UIPageViewController) {
+            guard !yieldsToEdgeSwipe, let pop = controller.navigationController?.interactivePopGestureRecognizer else { return }
+            yieldsToEdgeSwipe = true
+            for case let scroll as UIScrollView in controller.view.subviews {
+                scroll.panGestureRecognizer.require(toFail: pop)
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            // 손가락이 닿기만 해도 스크롤은 `isTracking`이라 `isMoving`으로는 거를 수 없다. 장이 실제로 움직이는 중만 막는다.
+            let isPaging = recognizer.view?.subviews.contains { ($0 as? UIScrollView).map { $0.isDragging || $0.isDecelerating } ?? false }
+            guard let pan = recognizer as? UIPanGestureRecognizer, let drag = pager.verticalDrag, isPaging == false else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.y) > abs(velocity.x) && drag.canBegin()
+        }
+
+        @objc private func verticalPan(_ pan: UIPanGestureRecognizer) {
+            guard let drag = pager.verticalDrag else { return }
+            switch pan.state {
+            case .began, .changed: drag.changed(-pan.translation(in: pan.view).y)
+            case .ended: drag.ended(-pan.velocity(in: pan.view).y)
+            case .cancelled, .failed: drag.ended(0)
+            default: break
             }
         }
 
@@ -137,4 +216,10 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             return makePage(pager.ids[index + offset])
         }
     }
+}
+
+/// 손가락으로 넘기는 상태를 단위 테스트에서 만들 때 쓴다. 장의 종류와 상관없이 `Coordinator`를 꺼내도록 따로 둔다.
+@MainActor
+protocol PagerMotion: AnyObject {
+    var isMoving: @MainActor (UIPageViewController) -> Bool { get set }
 }

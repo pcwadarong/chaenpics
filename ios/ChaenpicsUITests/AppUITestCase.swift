@@ -75,8 +75,14 @@ class AppUITestCase: XCTestCase {
         XCTAssertTrue(field.disappears(within: 5))
     }
 
+    /// 사진 화면의 아래 막대 위쪽 끝. 그 밑의 칸은 보여도 누르면 막대의 버튼이 눌린다. 막대가 없거나 시트에 가렸으면 화면 끝.
+    var bottomBarTop: CGFloat {
+        let toggle = app.buttons.matching(NSPredicate(format: "label == '정보 보기' OR label == '정보 닫기'")).firstMatch
+        return toggle.exists && toggle.isHittable ? toggle.frame.minY : app.frame.maxY
+    }
+
     func scrollTo(_ element: XCUIElement, in scroll: XCUIElement? = nil) {
-        for _ in 0..<12 where !element.isHittable {
+        for _ in 0..<12 where !element.isHittable || element.frame.maxY > bottomBarTop {
             // 작은 화면에서는 한 번에 지나칠 수 있어, 위로 지나갔으면 천천히 되돌린다.
             if element.exists, element.frame.maxY < app.frame.midY {
                 (scroll ?? app).swipeDown(velocity: .slow)
@@ -84,7 +90,7 @@ class AppUITestCase: XCTestCase {
                 (scroll ?? app).swipeUp()
             }
         }
-        XCTAssertTrue(element.isHittable, element.debugDescription)
+        XCTAssertTrue(element.isHittable && element.frame.maxY <= bottomBarTop, element.debugDescription)
     }
 
     func capture(_ name: String) {

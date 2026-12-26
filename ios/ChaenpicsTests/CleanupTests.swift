@@ -823,6 +823,7 @@ struct CleanupScreenTests {
         let editor = PhotoEditor(repository: repository)
         let screen = try HostedScreen(CleanupScreen(repository: repository, editor: editor))
         try await screen.tap("동영상, 2026.12.16 · 여의도, 12분 34초")
+        try await screen.tap("정보 보기")
         try await screen.find("지민")
         // 화면이 넘어가는 중에는 손가락으로 누를 수 없다. 앞 화면이 사라진 뒤에 누른다.
         try await waitUntil { !screen.exists("큰 순서") }

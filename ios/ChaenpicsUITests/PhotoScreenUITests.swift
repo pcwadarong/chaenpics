@@ -8,33 +8,42 @@ final class PhotoScreenUITests: AppUITestCase {
         "IMG_4070.HEIC · 14.2MB", "IMG_4063.HEIC · 2.8MB",
     ]
 
-    /// 사진을 눌렀을 때, 정보 대신 사진이 화면을 채우고 그대로 넘기며 별을 켤 수 있고 다시 누르면 정보가 나와야 한다.
-    /// 그 사진에 메모를 쓰다 닫으려 하면 글이 남아 이어서 저장할 수 있고, 라이브를 끄면 보통 사진이 되며,
-    /// 태그를 바꾸고 돌아가면 폴더의 칩과 거르기가 바로 맞아야 한다
-    func testPhotoExpands() {
+    /// 들어가면 사진만 보이고, 위로 쓸면 사진이 작아지며 정보가 올라와야 한다. 열린 채 넘기면 그 사진의 정보가 열려 있고,
+    /// 아래로 쓸면 닫혀 사진만 남는다. 그 사진에 메모를 쓰다 닫으려 하면 글이 남아 이어서 저장할 수 있고,
+    /// 라이브를 끄면 보통 사진이 되며, 태그를 바꾸고 돌아가면 폴더의 칩과 거르기가 바로 맞아야 한다
+    func testPhotoInfoSlidesUp() {
         app.launch()
         openInbox()
         open("사진, 2026.12.18 · 서울")
-        let height = page("10장 중 2번째").frame.height
-        assertText("정보")
-
-        page("10장 중 2번째").tap()
-        XCTAssertTrue(app.staticTexts["정보"].disappears(within: 5))
-        XCTAssertGreaterThan(page("10장 중 2번째").frame.height, height * 2)
+        let whole = page("10장 중 2번째").frame.height
+        XCTAssertFalse(app.staticTexts["정보"].exists)
         app.buttons["즐겨찾기"].tap()
         XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
-        capture("whole-photo")
+        capture("photo-only")
+
+        drag(from: 0.75, to: 0.25)
+        assertText("정보")
+        assertText(Self.inboxFiles[1])
+        XCTAssertLessThan(page("10장 중 2번째").frame.height, whole / 2)
+        XCTAssertTrue(app.buttons["정보 닫기"].exists)
+        capture("info-open")
+
         page("10장 중 2번째").swipeLeft()
         let next = page("10장 중 3번째")
-        XCTAssertGreaterThan(next.frame.height, height * 2)
-        XCTAssertTrue(app.buttons["즐겨찾기"].appears(within: 5))
-        // 라이브 포토다. 길게 누르면 영상만 재생하고 크게 보기는 그대로다.
+        assertText(Self.inboxFiles[2])
+        // 라이브 포토다. 길게 누르면 영상만 재생하고 정보는 열린 채다.
         XCTAssertTrue(next.label.hasPrefix("라이브 포토"))
         next.press(forDuration: 1)
-        XCTAssertFalse(app.staticTexts["정보"].exists)
-        next.tap()
+        XCTAssertTrue(app.staticTexts["정보"].exists)
+
+        // 열렸을 때 사진은 화면 위쪽 4분의 1 안에 있다.
+        drag(from: 0.18, to: 0.7)
+        XCTAssertTrue(app.staticTexts["정보"].disappears(within: 5))
+        XCTAssertGreaterThan(page("10장 중 3번째").frame.height, whole * 0.9)
+        XCTAssertTrue(app.buttons["정보 보기"].exists)
+        capture("photo-only-again")
+        open("정보 보기")
         assertText("정보")
-        XCTAssertEqual(page("10장 중 3번째").frame.height, height, accuracy: 1)
 
         open("태그 추가")
         let sea = app.buttons["바다"]
@@ -84,6 +93,7 @@ final class PhotoScreenUITests: AppUITestCase {
 
         // 위치 없는 사진에는 같은 날 사진의 장소를 제안하고, 시트에서 장 수를 확인받은 뒤에만 넣는다.
         open("사진, 2026.12.14")
+        open("정보 보기")
         let borrow = app.buttons["이 장소 쓰기"]
         scrollTo(borrow, in: app.scrollViews["사진 정보"])
         capture("place-suggestion")
@@ -103,6 +113,7 @@ final class PhotoScreenUITests: AppUITestCase {
         openInbox()
         open("사진, 2026.12.18")
         page("10장 중 1번째")
+        open("정보 보기")
 
         // 가끔만 어긋나는 문제라, 고칠 때는 TEST_RUNNER_SWIPE_ROUNDS로 더 많이 되풀이해 본다.
         let rounds = Int(ProcessInfo.processInfo.environment["SWIPE_ROUNDS"] ?? "") ?? 8
@@ -153,6 +164,7 @@ final class PhotoScreenUITests: AppUITestCase {
         capture("place-before")
 
         open("사진, 2026.12.18 · 서울")
+        open("정보 보기")
         open("날짜 바꾸기")
         let save = app.buttons["이 날짜로 바꾸기"]
         XCTAssertTrue(save.appears(within: 5))
@@ -185,6 +197,7 @@ final class PhotoScreenUITests: AppUITestCase {
         scrollTo(app.buttons["즐겨찾기, 7장"])
         app.buttons["즐겨찾기, 7장"].tap()
         open("필름 사진, 2026.10.02 · 애월, 즐겨찾기")
+        open("정보 보기")
         assertText("정보")
         capture("largest-photo")
         let info = app.scrollViews["사진 정보"]
@@ -264,15 +277,22 @@ final class PhotoScreenUITests: AppUITestCase {
         capture("largest-photo-bottom")
     }
 
+    /// 화면 가운데 세로줄에서 위아래로 끈다. 자리는 화면 높이의 비율이다.
+    private func drag(from: CGFloat, to: CGFloat) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
+    }
+
     /// 잘린 데 없이 다 보일 때까지 조금씩 올린다.
     private func showWhole(_ element: XCUIElement, in scroll: XCUIElement) {
-        for _ in 0..<12 where !scroll.frame.contains(element.frame) {
+        func isWhole() -> Bool { scroll.frame.contains(element.frame) && element.frame.maxY <= bottomBarTop }
+        for _ in 0..<12 where !isWhole() {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.8)).press(
                 forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.6)),
                 withVelocity: .default, thenHoldForDuration: 0.2
             )
         }
-        XCTAssertTrue(scroll.frame.contains(element.frame), element.label)
+        XCTAssertTrue(isWhole(), element.label)
     }
 
     /// 정보에 적힌 파일 이름과 용량.
