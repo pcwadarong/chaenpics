@@ -343,11 +343,13 @@ export function mountApp(
   }
 
   function grid(photos: Photo[]) {
+    // 고를 때 짝을 함께 넣는 것은 이 그리드에 보이는 칸까지다(앱의 보이는 칸 기준과 같다).
+    const visible = new Set(photos.map(({ id }) => id));
     const element = photoGrid(daySections(photos), loader, (photo) => openViewer(library, loader, photos, photo), screen.signal, {
       isOn: () => picked !== null,
       toggle: (photo) => {
         if (picked === null) return;
-        picked = toggled(library, picked, photo.id);
+        picked = toggled(library, visible, picked, photo.id);
         drawPicked();
       },
     });
@@ -399,7 +401,7 @@ export function mountApp(
     // 되돌리지 못했을 때 어느 사진인지 알리려고 이름을 받아 둔다. 보내고 나면 목록에 없다.
     const names = new Map(ids.map((id) => [id, library.photoById.get(id)?.file_name ?? id]));
     openConfirmSheet({
-      texts: trashTexts(library, ids),
+      texts: trashTexts(ids.length),
       tone: "danger",
       run: trashRequest(trash.client, ids),
       reload: trash.reload,

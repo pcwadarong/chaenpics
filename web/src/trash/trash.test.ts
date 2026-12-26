@@ -44,27 +44,46 @@ const changed = (library: ReturnType<typeof mockLibrary>, ids: string[], deleted
     return photo === undefined ? [] : [{ ...photo, deleted_at }];
   });
 
-describe("고르기", () => {
-  it("묶음의 한 장을 누르면 짝까지 함께 고르고, 다시 누르면 함께 푼다", () => {
-    const library = bundled();
-    expect(membersOf(library, "photo-01").toSorted()).toEqual(["photo-01", "photo-02"]);
+/** 그리드에 보이는 칸. 기본은 그 라이브러리의 사진 전부다. */
+const all = (library: ReturnType<typeof mockLibrary>) => new Set(library.photos.map(({ id }) => id));
 
-    const on = toggled(library, new Set(), "photo-02");
+describe("고르기", () => {
+  it("짝이 둘 다 보이면 한 장을 누를 때 함께 고르고, 다시 누르면 함께 푼다", () => {
+    const library = bundled();
+    const visible = all(library);
+    expect(membersOf(library, visible, "photo-01").toSorted()).toEqual(["photo-01", "photo-02"]);
+
+    const on = toggled(library, visible, new Set(), "photo-02");
     expect([...on].toSorted()).toEqual(["photo-01", "photo-02"]);
-    expect([...toggled(library, on, "photo-01")]).toEqual([]);
+    expect([...toggled(library, visible, on, "photo-01")]).toEqual([]);
   });
 
   it("짝의 하나만 골라져 있으면 누를 때 둘 다 고른다", () => {
     const library = bundled();
-    expect([...toggled(library, new Set(["photo-01"]), "photo-01")].toSorted()).toEqual(["photo-01", "photo-02"]);
+    expect([...toggled(library, all(library), new Set(["photo-01"]), "photo-01")].toSorted()).toEqual(["photo-01", "photo-02"]);
+  });
+
+  it("화면에 없는 짝은 고르지도 보내지도 않는다(메모 검색, 태그로 거른 폴더)", () => {
+    const library = bundled();
+    const visible = new Set(["photo-01", "photo-04"]);
+    expect(membersOf(library, visible, "photo-01")).toEqual(["photo-01"]);
+    const picked = toggled(library, visible, new Set(), "photo-01");
+    expect([...picked]).toEqual(["photo-01"]);
+    expect(trashTargets(library, picked)).toEqual(["photo-01"]);
+  });
+
+  it("화면에 없는 칸은 눌러도 고르지 않는다", () => {
+    const library = bundled();
+    expect([...toggled(library, new Set(["photo-04"]), new Set(), "photo-01")]).toEqual([]);
   });
 
   it("혼자인 사진과 라이브 포토는 그 한 장만 고른다", () => {
     const library = bundled();
+    const visible = all(library);
     // photo-03은 라이브 포토다. 영상은 같은 사진 줄에 있어 따로 고를 것이 없다.
     expect(library.photoById.get("photo-03")?.kind).toBe("live");
-    expect([...toggled(library, new Set(), "photo-03")]).toEqual(["photo-03"]);
-    expect([...toggled(library, new Set(["photo-03"]), "photo-03")]).toEqual([]);
+    expect([...toggled(library, visible, new Set(), "photo-03")]).toEqual(["photo-03"]);
+    expect([...toggled(library, visible, new Set(["photo-03"]), "photo-03")]).toEqual([]);
   });
 
   it("짝이 휴지통에 가 목록에 없으면 남은 한 장만 고른다", () => {
@@ -72,7 +91,7 @@ describe("고르기", () => {
       bundled(),
       bundled().photos.filter((photo) => photo.id !== "photo-02"),
     );
-    expect(membersOf(library, "photo-01")).toEqual(["photo-01"]);
+    expect(membersOf(library, all(bundled()), "photo-01")).toEqual(["photo-01"]);
   });
 
   it("고른 뒤 목록에서 빠진 사진은 보내지 않는다", () => {
@@ -86,18 +105,13 @@ describe("고르기", () => {
 });
 
 describe("장 수 확인", () => {
-  it("한 장이어도 장 수를 보여 주고, 되살리는 곳이 앱이라고 알린다", () => {
-    expect(trashTexts(mockLibrary(), ["photo-04"])).toEqual({
+  it("한 장이어도 장 수를 보여 주고, 설명은 앱과 같은 한 줄이다", () => {
+    expect(trashTexts(1)).toEqual({
       title: "휴지통으로 보내기",
-      detail: "고른 사진 1장을 휴지통으로 보내요. 30일 안에는 앱의 휴지통에서 되살릴 수 있고, 그 뒤에는 원본까지 완전히 지워져요",
+      detail: "고른 사진 1장을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요",
       confirm: "1장 휴지통으로 보내기",
     });
-  });
-
-  it("묶음이 섞이면 장 수에 짝을 넣고 짝의 장 수를 따로 적는다", () => {
-    const texts = trashTexts(bundled(), ["photo-01", "photo-02", "photo-04"]);
-    expect(texts.detail).toContain("고른 사진 3장을 휴지통으로 보내요. 그중 1장은 함께 찍은 RAW와 JPEG 짝이에요.");
-    expect(texts.confirm).toBe("3장 휴지통으로 보내기");
+    expect(trashTexts(3).confirm).toBe("3장 휴지통으로 보내기");
   });
 });
 
@@ -192,6 +206,14 @@ describe("휴지통 보내기가 실패했을 때", () => {
     expect(fail(403, "origin_mismatch")).toEqual({ message: "이 주소에서는 사진을 바꿀 수 없어요", retry: false, reload: false });
   });
 
+  it("400처럼 다시 보내도 같은 거절은 다시 시도를 주지 않고 이유를 보인다", () => {
+    expect(fail(400, "invalid_body")).toEqual({
+      message: "서버가 받지 않아 아무것도 보내지 않았어요 (400 invalid_body)",
+      retry: false,
+      reload: false,
+    });
+  });
+
   it("쓰기가 겹쳤거나 서버 오류면 같은 요청으로 다시 보낼 수 있다", () => {
     expect(fail(409, "write_conflict")).toMatchObject({ retry: true });
     expect(fail(500, "internal")).toMatchObject({ retry: true, reload: true });
@@ -199,7 +221,7 @@ describe("휴지통 보내기가 실패했을 때", () => {
 });
 
 describe("확인 시트의 상태", () => {
-  const texts = trashTexts(mockLibrary(), ["photo-04", "photo-05"]);
+  const texts = trashTexts(2);
 
   it("처음에는 장 수가 든 버튼을 누를 수 있다", () => {
     expect(sheetView(texts, { phase: "ready" })).toEqual({

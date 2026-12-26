@@ -38,7 +38,16 @@ export function openConfirmSheet<T>({ texts, tone, run, onDone, onCancel, reload
   let state: SheetState = { phase: "ready" };
   let done = false;
   const error = h("p", { class: "export-problem confirm-error", attrs: { role: "alert" } });
-  const reloadButton = button("목록 새로 읽기", () => reload(), "button");
+  // 새로 읽으면 앱을 처음부터 다시 그린다. 시트가 남으면 지난 화면에 결과를 그리게 되어 먼저 닫는다. 고른 것도 함께 풀린다.
+  const reloadButton = button(
+    "목록 새로 읽기",
+    () => {
+      done = true;
+      dialog.close();
+      reload();
+    },
+    "button",
+  );
   const close = button("취소", () => dialog.close(), "button");
   const confirm = button("", () => void send(), `button ${tone === "danger" ? "button-danger" : "button-primary"}`);
   const dialog = h(

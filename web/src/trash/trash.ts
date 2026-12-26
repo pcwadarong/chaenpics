@@ -15,20 +15,20 @@ export type ChangedPhoto = Photo & { deleted_at: string | null };
 type ChangeResponse = { change_id: string | null; changed_count: number; photos: ChangedPhoto[] };
 
 /**
- * 사진 하나를 누르면 넣거나 빼는 사진들. 앱의 그리드에서 RAW와 JPEG 묶음은 한 칸이라 고르면 함께 가서(docs/PLAN.md
- * "RAW와 함께 찍은 사진"), 웹은 두 칸으로 보여도 같이 고르고 같이 푼다. 하나만 보내는 "이것만 지우기"는 앱에만 있다.
- * 짝이 지금 화면에 없어도(태그로 거른 폴더) 들어간다. 확인 시트가 짝의 장 수를 따로 알린다.
+ * 사진 하나를 누르면 넣거나 빼는 사진들. 앱과 같게 화면에 보이는 칸의 사진만 보낸다(앱의 `PhotoSelection`은 보이는 칸 기준).
+ * 앱의 그리드는 RAW와 JPEG 묶음을 한 칸으로 보여 그 칸의 두 장이 함께 가고, 웹은 짝을 두 칸으로 보여서
+ * 두 칸이 모두 보일 때만 함께 고르고 함께 푼다. 메모 검색이나 태그로 거른 폴더에서 화면에 없는 짝은 보내지 않는다.
  */
-export function membersOf(library: Library, photoId: string): string[] {
+export function membersOf(library: Library, visible: ReadonlySet<string>, photoId: string): string[] {
   const photo = library.photoById.get(photoId);
-  if (photo === undefined) return [];
+  if (photo === undefined || !visible.has(photoId)) return [];
   if (photo.bundle_id === null) return [photo.id];
-  return (library.photosByBundle.get(photo.bundle_id) ?? [photo]).map(({ id }) => id);
+  return (library.photosByBundle.get(photo.bundle_id) ?? [photo]).map(({ id }) => id).filter((id) => visible.has(id));
 }
 
 /** 누른 사진의 묶음이 모두 골라져 있으면 빼고, 아니면 넣는다. */
-export function toggled(library: Library, selected: ReadonlySet<string>, photoId: string): Set<string> {
-  const members = membersOf(library, photoId);
+export function toggled(library: Library, visible: ReadonlySet<string>, selected: ReadonlySet<string>, photoId: string): Set<string> {
+  const members = membersOf(library, visible, photoId);
   const next = new Set(selected);
   const isOn = members.length > 0 && members.every((id) => selected.has(id));
   for (const id of members) {
@@ -43,18 +43,11 @@ export const trashTargets = (library: Library, selected: ReadonlySet<string>) =>
 
 export type ConfirmTexts = { title: string; detail: string; confirm: string };
 
-/**
- * 장 수 확인 시트의 글. 한 장이어도 확인받는다(docs/PLAN.md "고른 사진 삭제"). 개수는 칸이 아니라 사진 장 수로 센다.
- * 웹에는 휴지통 화면이 없어서, 되살리는 곳이 앱이라는 것까지 적는다.
- */
-export function trashTexts(library: Library, photoIds: readonly string[]): ConfirmTexts {
-  const count = photoIds.length;
-  const groups = new Set(photoIds.map((id) => library.photoById.get(id)?.bundle_id ?? id)).size;
-  const pairs = count - groups;
-  const paired = pairs > 0 ? ` 그중 ${photoCountText(pairs)}은 함께 찍은 RAW와 JPEG 짝이에요.` : "";
+/** 장 수 확인 시트의 글. 앱의 `BatchTarget`(휴지통)과 같다. 한 장이어도 확인받는다(docs/PLAN.md "고른 사진 삭제"). */
+export function trashTexts(count: number): ConfirmTexts {
   return {
     title: "휴지통으로 보내기",
-    detail: `고른 사진 ${photoCountText(count)}을 휴지통으로 보내요.${paired} 30일 안에는 앱의 휴지통에서 되살릴 수 있고, 그 뒤에는 원본까지 완전히 지워져요`,
+    detail: `고른 사진 ${photoCountText(count)}을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요`,
     confirm: `${photoCountText(count)} 휴지통으로 보내기`,
   };
 }
@@ -108,8 +101,9 @@ export function trashFailure(error: unknown): Failure {
     if (error.code === "change_id_reused") return stopped("보냈는지 확인하지 못했어요. 목록을 새로 읽어 주세요");
     if (error.status === 401) return { message: "로그인이 풀렸어요. 다시 로그인해 주세요", retry: false, reload: false };
     if (error.status === 403) return { message: "이 주소에서는 사진을 바꿀 수 없어요", retry: false, reload: false };
+    // 그 밖의 거절(400 등)은 다시 보내도 같다. 다시 시도를 주지 않고 이유만 보인다.
     if (error.status < 500 && error.code !== "write_conflict" && error.code !== "unreadable_response") {
-      return { message: "보내지 못했어요. 다시 시도해 주세요", retry: true, reload: false };
+      return { message: `서버가 받지 않아 아무것도 보내지 않았어요 (${error.status} ${error.code})`, retry: false, reload: false };
     }
   }
   // 5xx, 답을 읽지 못함, 네트워크 오류. 저장됐는지 모른다. 같은 요청으로 다시 보내면 두 번 바뀌지 않는다.
