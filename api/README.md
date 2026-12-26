@@ -983,7 +983,7 @@ async scheduled(_: ScheduledController, env: Env) {
 
 ```bash
 export CHAENPICS_BACKUP_SOURCE="<rclone remote 이름>:<버킷 이름>"
-export CHAENPICS_BACKUP_DEST="/Volumes/<디스크>/chaenpics"   # 처음에 직접 만든다
+export CHAENPICS_BACKUP_DEST="/Volumes/<디스크>/chaenpics"   # 처음에 직접 만든다. APFS나 Mac OS 확장(HFS+) 디스크
 export CHAENPICS_API_URL="http://localhost:8787"
 # D1을 읽을 곳과 읽기 전용 토큰. 값은 키체인에서 바로 넣어 셸 기록에 남기지 않는다(아래 "D1 읽기 토큰")
 export CHAENPICS_D1_ACCOUNT_ID="$(security find-generic-password -a "$USER" -s chaenpics-d1-account -w)"
@@ -1006,7 +1006,8 @@ scripts/backup.sh
 | 경우 | 하는 일 |
 | --- | --- |
 | D1과 복사 둘 다 성공 | 서버에 남기고 0으로 끝난다 |
-| D1 실패(토큰, 네트워크, 읽는 사이에 줄 수가 바뀜) | 사진 복사는 그대로 하고, 남기지 않고 1로 끝난다. 어느 쪽이 실패했는지 따로 적는다 |
+| D1 실패(토큰, 네트워크, 읽는 사이에 줄 수가 바뀜, 표나 사진이 없는 DB, exFAT 디스크) | 사진 복사는 그대로 하고, 남기지 않고 1로 끝난다. 어느 쪽이 실패했는지 따로 적는다 |
+| D1 환경 변수가 비었거나 node가 없음 | 사진 복사도 하지 않는다. 환경 변수는 2, node는 1로 끝난다. 시작하기 전에 거르는 설정 문제라 고치고 다시 돌리면 된다 |
 | 복사 실패 | 남기지 않고 1로 끝난다. 다시 실행하면 이미 받은 파일은 건너뛴다 |
 | 복사는 됐는데 기록 실패(서버 꺼짐 등) | 1로 끝난다. 서버를 켜고 다시 실행한다 |
 | 받을 폴더가 없음(디스크가 빠짐) | 아무것도 하지 않고 1로 끝난다. 그대로 돌리면 rclone이 내장 디스크의 `/Volumes` 아래에 같은 이름의 폴더를 만들어 채운다 |
@@ -1035,11 +1036,13 @@ scripts/backup.sh
 `api/backup/exportD1.ts`가 Cloudflare API의 D1 `/raw`로 읽는다. Node만 있으면 되고 `npm ci`는 필요 없다.
 
 - **`wrangler d1 export`를 쓰지 않는다.** 그 API는 D1 Write 권한을 요구한다([Cloudflare 문서](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/export/)). 맥에는 읽기 토큰만 둔다(소유자 결정 2026-12-26). 게다가 내보내는 동안 DB가 다른 요청을 받지 못한다.
-- **보내는 SQL은 코드에 고정한 읽기 문장뿐이다.** `sqlite_master` 조회, `PRAGMA table_info`, 표마다 `SELECT`. 인자나 환경 변수로 SQL을 받지 않고, 이 모양이 아닌 문장은 보내기 전에 멈춘다(`test/exportD1.test.ts`가 확인한다).
+- **보내는 SQL은 코드에 고정한 읽기 문장뿐이다.** `sqlite_master` 조회, `PRAGMA table_info`, 표마다 `SELECT`. 인자나 환경 변수로 SQL을 받지 않고, 이 모양이 아니거나 `;`로 다른 문장을 이은 문장은 보내기 전에 멈춘다(`test/exportD1.test.ts`가 확인한다).
+- **빈 백업을 성공으로 남기지 않는다.** `folders`, `photos`, `tags` 표가 없거나 사진이 0장이면 실패한다. 응답의 `results.columns`, `results.rows`가 배열이 아니어도 실패한다. 빈 값으로 넘기면 표 없는 파일이 생기고 서버에 백업 기록이 남아 30일 동안 알림이 오지 않는다.
 - **표마다 따로 읽는다. 그래서 표끼리 시점이 다를 수 있다.** 백업하는 동안 앱과 웹에서 사진을 올리거나 고치지 않는다. 표를 다 읽은 뒤 줄 수를 다시 세어 다르면 실패로 끝낸다. 줄 수가 같은 수정(값만 바뀜)은 이걸로 잡지 못한다.
-- **쪽은 `rowid` 순서로 나눈다.** 앞 쪽의 마지막 `rowid`보다 큰 것부터 500줄씩 읽어서 OFFSET처럼 밀려 빠지거나 두 번 읽히는 줄이 없다.
+- **쪽은 `rowid` 순서로 나눈다.** 앞 쪽의 마지막 `rowid`보다 큰 것부터 500줄씩 읽어서 OFFSET처럼 밀려 빠지거나 두 번 읽히는 줄이 없다. `rowid`도 글자로 받아 2^53을 넘어도 어긋나지 않는다.
 - **값은 SQLite의 `quote()`로 받는다.** 따옴표가 든 글, BLOB, 실수, 2^53을 넘는 정수가 그대로 되살아난다.
-- 파일은 `.partial`에 쓰고 다 쓰면 최종 이름으로 바꾼다. 같은 이름이 이미 있으면 덮어쓰지 않고 실패한다. D1 내부 표(`_cf_KV`)와 `sqlite_` 표는 넣지 않는다. `d1_migrations`는 넣는다.
+- 파일 첫머리에 읽은 `database_id`와 사진 장 수를 적는다.
+- 파일은 `.partial`에 쓰고 다 쓰면 최종 이름으로 링크를 건다. 같은 이름이 이미 있으면 덮어쓰지 않고 실패한다. exFAT, FAT 디스크는 링크를 만들 수 없어 실패하므로 백업 디스크는 APFS나 Mac OS 확장(HFS+)으로 포맷한다. D1 내부 표(`_cf_KV`)와 `sqlite_` 표는 넣지 않는다. `d1_migrations`는 넣는다.
 
 #### D1 읽기 토큰
 
@@ -1058,7 +1061,9 @@ security add-generic-password -a "$USER" -s chaenpics-d1-account -w
 security add-generic-password -a "$USER" -s chaenpics-d1-database -w
 ```
 
-> **토큰을 DB 하나로 좁힐 수 없다.** Cloudflare 문서(2026-12-26 확인)에서 토큰의 대상은 계정 단위이고 D1 데이터베이스를 고르는 칸이 없다. 그래서 이 토큰은 같은 계정의 다른 D1(staging과 prod)도 읽을 수 있다. 읽기만 되니 지우거나 바꿀 수는 없다. 샜다고 의심되면 대시보드에서 바로 지우고 새로 만든다.
+> **토큰을 DB 하나로 좁힐 수 없다.** Cloudflare 문서(2026-12-26 확인)에서 토큰의 대상은 계정 단위이고 D1 데이터베이스를 고르는 칸이 없다. 이 토큰은 같은 계정의 다른 D1(staging과 prod)도 읽을 수 있다. 읽기만 되니 지우거나 바꿀 수는 없다. 샜다고 의심되면 대시보드에서 바로 지우고 새로 만든다.
+>
+> 그래서 `CHAENPICS_D1_DATABASE_ID`에 staging id를 넣어도 백업이 되고 prod 서버에 기록이 남는다. 처음 설정했을 때와 id를 바꿨을 때 `scripts/backup.sh --dry-run`의 `photos` 줄 수가 앱에 보이는 사진 수와 맞는지 본다.
 
 **읽기 전용인지 확인한다.** 만든 직후 한 번, 데이터를 바꾸지 않는 쓰기 문장을 보내 본다. 조건이 늘 거짓이라 넣는 줄이 없다.
 

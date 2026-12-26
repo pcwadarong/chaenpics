@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { check, cloudflareQuery, type D1Query, dump, dumpFileName, PAGE_SIZE, writeDump } from "../backup/exportD1.ts";
+import { check, cloudflareQuery, type D1Query, dump, dumpFileName, isReadOnlySql, PAGE_SIZE, writeDump } from "../backup/exportD1.ts";
 
 const MIGRATIONS = join(import.meta.dirname, "../migrations");
 
@@ -50,14 +50,14 @@ let db: DatabaseSync;
 
 beforeEach(() => {
   db = migratedDb();
+  seedTrickyRows(db);
 });
 
 describe("D1 내보내기", () => {
   it("빈 DB에 넣으면 표, 색인, 트리거와 모든 값이 그대로 되살아나야 한다", async () => {
-    seedTrickyRows(db);
     const { query } = fakeD1(db);
     let text = "";
-    const counts = await dump(query, (chunk) => (text += chunk), new Date("2026-12-26T03:15:00Z"));
+    const counts = await dump(query, (chunk) => (text += chunk), { now: new Date("2026-12-26T03:15:00Z") });
 
     const restored = new DatabaseSync(":memory:");
     restored.exec("PRAGMA foreign_keys = ON");
@@ -77,14 +77,13 @@ describe("D1 내보내기", () => {
     let text = "";
     await dump(query, (chunk) => (text += chunk));
 
-    const inserted = text.split("\n").filter((line) => line.startsWith('INSERT INTO "tags"'));
+    const inserted = text.split("\n").filter((line) => line.startsWith('INSERT INTO "tags"') && line.includes("'태그 "));
     expect(inserted).toHaveLength(total);
     expect(new Set(inserted).size).toBe(total);
     expect(sent.filter((sql) => sql.includes('FROM "tags"') && sql.includes("LIMIT"))).toHaveLength(3);
   });
 
   it("보내는 문장은 읽기(SELECT, PRAGMA table_info)뿐이어야 한다", async () => {
-    seedTrickyRows(db);
     const { query, sent } = fakeD1(db);
     await dump(query, () => {});
     await check(query);
@@ -116,13 +115,63 @@ describe("D1 내보내기", () => {
   });
 
   it("dry-run의 확인은 표마다 줄 수를 세고, 한 줄씩만 읽어야 한다", async () => {
-    seedTrickyRows(db);
     const { query, sent } = fakeD1(db);
     const counts = await check(query);
 
     expect(counts.faces).toBe(1);
     expect(counts.d1_migrations).toBe(readdirSync(MIGRATIONS).filter((name) => name.endsWith(".sql")).length);
     for (const sql of sent.filter((line) => line.includes("LIMIT"))) expect(sql).toMatch(/LIMIT 1$/);
+  });
+});
+
+describe("D1 내보내기가 빈 백업을 성공으로 남기지 않게", () => {
+  it("표가 하나도 없는 DB면, 실패로 끝나야 한다", async () => {
+    const { query } = fakeD1(new DatabaseSync(":memory:"));
+
+    await expect(dump(query, () => {})).rejects.toThrow("Chaenpics의 D1이 아니거나 비어 있어요(없는 표: folders, photos, tags)");
+    await expect(check(query)).rejects.toThrow("Chaenpics의 D1이 아니거나 비어 있어요");
+  });
+
+  it("다른 앱의 DB처럼 핵심 표(photos)가 없으면, 실패로 끝나야 한다", async () => {
+    const other = new DatabaseSync(":memory:");
+    other.exec("CREATE TABLE folders (id TEXT); CREATE TABLE tags (id TEXT)");
+
+    await expect(dump(fakeD1(other).query, () => {})).rejects.toThrow("없는 표: photos");
+  });
+
+  it("마이그레이션만 있고 사진이 한 장도 없으면, 실패로 끝나야 한다", async () => {
+    const { query } = fakeD1(migratedDb());
+
+    await expect(dump(query, () => {})).rejects.toThrow("이 D1에는 사진이 한 장도 없어요");
+    await expect(check(query)).rejects.toThrow("이 D1에는 사진이 한 장도 없어요");
+  });
+
+  it("머리말에 읽은 DB의 id와 사진 장 수를 남겨야 한다. 토큰이 계정의 모든 D1을 읽을 수 있어서다", async () => {
+    let text = "";
+    await dump(fakeD1(db).query, (chunk) => (text += chunk), { databaseId: "fake-database-id" });
+
+    expect(text.split("\n")[1]).toBe("-- database_id: fake-database-id, 사진 1장");
+  });
+
+  it("rowid가 2^53을 넘어도 쪽을 나눠 빠지거나 겹치는 줄 없이 읽어야 한다", async () => {
+    const insert = db.prepare("INSERT INTO tags (rowid, id, kind, name, status) VALUES (?, ?, 'topic', ?, 'fixed')");
+    insert.setReadBigInts(true); // 돌려받는 마지막 rowid가 2^53을 넘는다
+    const start = 2n ** 53n + 1n;
+    for (let i = 0n; i < BigInt(PAGE_SIZE) + 3n; i += 1n) insert.run(start + i * 2n, `big-${i}`, `큰 ${i}`);
+    let text = "";
+    await dump(fakeD1(db).query, (chunk) => (text += chunk));
+
+    const big = text.split("\n").filter((line) => line.includes("'big-"));
+    expect(big).toHaveLength(PAGE_SIZE + 3);
+    expect(new Set(big).size).toBe(PAGE_SIZE + 3);
+  });
+
+  it("읽기 문장이라도 ';'로 다른 문장을 이으면 보내지 않아야 한다", () => {
+    expect(isReadOnlySql("SELECT count(*) FROM \"photos\"")).toBe(true);
+    expect(isReadOnlySql("PRAGMA table_info(\"photos\")")).toBe(true);
+    expect(isReadOnlySql("SELECT 1; DROP TABLE photos")).toBe(false);
+    expect(isReadOnlySql("SELECT 1;")).toBe(false);
+    expect(isReadOnlySql("PRAGMA foreign_keys = OFF")).toBe(false);
   });
 });
 
@@ -139,7 +188,7 @@ describe("D1 백업 파일", () => {
 
   it("다 쓴 파일만 최종 이름으로 남기고, 쓰던 파일(.partial)은 남기지 않아야 한다", async () => {
     const now = new Date("2026-12-26T03:15:00Z");
-    const { path } = await writeDump(fakeD1(db).query, join(dir, "d1"), now);
+    const { path } = await writeDump(fakeD1(db).query, join(dir, "d1"), { now });
 
     expect(path).toBe(join(dir, "d1", "chaenpics-d1-2026-12-26T031500Z.sql"));
     expect(readdirSync(join(dir, "d1"))).toEqual(["chaenpics-d1-2026-12-26T031500Z.sql"]);
@@ -150,7 +199,7 @@ describe("D1 백업 파일", () => {
     const now = new Date("2026-12-26T03:15:00Z");
     writeFileSync(join(dir, dumpFileName(now)), "이전 백업");
 
-    await expect(writeDump(fakeD1(db).query, dir, now)).rejects.toThrow();
+    await expect(writeDump(fakeD1(db).query, dir, { now })).rejects.toThrow("같은 이름의 백업 파일이 이미 있어서 덮어쓰지 않았어요");
     expect(readFileSync(join(dir, dumpFileName(now)), "utf8")).toBe("이전 백업");
     expect(readdirSync(dir)).toEqual([dumpFileName(now)]);
   });
@@ -164,6 +213,15 @@ describe("D1 백업 파일", () => {
     await expect(writeDump(failing, dir)).rejects.toThrow("HTTP 403");
     expect(readdirSync(dir)).toEqual([]);
     expect(existsSync(join(dir, "d1"))).toBe(false);
+  });
+
+  it("링크를 만들 수 없는 디스크(exFAT)면 이유를 알리고 쓰던 파일을 치워야 한다", async () => {
+    const link = () => {
+      throw Object.assign(new Error("operation not supported"), { code: "ENOTSUP" });
+    };
+
+    await expect(writeDump(fakeD1(db).query, dir, { link })).rejects.toThrow("exFAT이나 FAT으로 포맷한 디스크는 링크를 만들 수 없어요");
+    expect(readdirSync(dir)).toEqual([]);
   });
 });
 
@@ -211,6 +269,16 @@ describe("Cloudflare D1 /raw 호출", () => {
     const error = await query("SELECT 1").catch((caught: Error) => caught);
     expect(String(error)).toContain("HTTP 403: 10000 Authentication error");
     expect(String(error)).not.toContain(ids.token);
+  });
+
+  it("성공이라면서 results가 비었거나 배열이 아니면, 빈 결과로 넘기지 않고 오류로 끝나야 한다", async () => {
+    const answer = (results: unknown) => async () =>
+      new Response(JSON.stringify({ success: true, errors: [], result: [{ success: true, results }] }), { status: 200 });
+
+    await expect(cloudflareQuery(ids, answer({}))("SELECT 1")).rejects.toThrow("D1의 응답 모양이 달라요");
+    await expect(cloudflareQuery(ids, answer({ columns: ["a"], rows: "x" }))("SELECT 1")).rejects.toThrow("D1의 응답 모양이 달라요");
+    await expect(cloudflareQuery(ids, answer({ columns: ["a"], rows: [{ a: 1 }] }))("SELECT 1")).rejects.toThrow("D1의 응답 모양이 달라요");
+    await expect(cloudflareQuery(ids, answer({ columns: [], rows: [] }))("SELECT 1")).resolves.toEqual({ columns: [], rows: [] });
   });
 });
 
