@@ -14,7 +14,7 @@ import { folderName } from "./names.ts";
 import type { PathApi } from "./paths.ts";
 import type { Source } from "./source.ts";
 
-/** R2에 한 번의 PUT으로 올릴 수 있는 크기(5GiB에서 5MiB를 뺀 값). API에 나눠 올리기가 없어서 넘는 파일은 올릴 수 없다. */
+/** R2에 한 번의 요청으로 올릴 수 있는 크기(5GiB에서 5MiB를 뺀 값). API에 나눠 올리기가 없어서 넘는 파일은 올릴 수 없다. */
 export const MAX_FILE_BYTES = 5 * 1024 ** 3 - 5 * 1024 ** 2;
 
 /** 썸네일을 만들 수 있어 올리는 형식. WebM은 앱이 재생하지 못해 받지 않는다. */
