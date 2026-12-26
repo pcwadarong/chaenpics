@@ -112,7 +112,7 @@ npm run deploy:prod    # .pages-prod를 지우고 → 빌드, 가짜 로그인 �
 
 > 로그인(#18)을 붙일 때: 다른 출처로 넘어갈 때 브라우저가 빼는 헤더는 `Authorization` 하나뿐이다(Fetch 표준). 로그인 토큰을 다른 이름의 헤더에 넣으면 서명된 주소와 함께 R2로 간다. `Authorization`만 쓰거나, 넘기기를 fetch에 맡기지 말고 직접 따라가야 한다. 브라우저의 `redirect: "manual"`은 `Location`을 읽을 수 없어서, 직접 따라가려면 서버가 서명된 주소를 응답 본문으로 줘야 한다.
 
-> 실제 R2는 다른 출처라 fetch로 읽으려면 R2 버킷에 CORS가 필요하다. 로컬에서는 같은 출처라 확인하지 못했다. 규칙은 `api/staging/r2-cors.json`에 있고 거는 방법과 확인은 [docs/STAGING.md 9-1](../docs/STAGING.md)에 있다.
+> 실제 R2는 다른 출처라 fetch로 읽으려면 R2 버킷에 CORS가 필요하다. 로컬에서는 같은 출처라 확인하지 못했다. 규칙은 `api/staging/r2-cors.json`에 있고 거는 방법과 확인은 [docs/STAGING.md 9-1](../docs/STAGING.md)에 있다. prod 버킷의 규칙은 이 파일에서 출처만 바꿔 `api`의 `npm run prod:config`가 만든다([api/README.md](../api/README.md)).
 
 ## 올리기
 

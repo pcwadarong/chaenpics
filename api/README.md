@@ -4,7 +4,7 @@ Cloudflare Worker + D1 + R2. 로그인 세션이 없는 요청은 모두 401로 
 
 staging을 Cloudflare에 만드는 순서와 설정은 [docs/STAGING.md](../docs/STAGING.md)에 있다. 원격 없이 staging 설정만 검사하려면 `npm run staging:check`를 돌린다.
 
-prod 설정(`wrangler.jsonc`의 `env.prod`)은 같은 방식이다. `npm run prod:check`가 원격 없이 검사하고, `npm run prod:config`가 `CHAENPICS_PROD_D1_ID`, `CHAENPICS_PROD_BUCKET`으로 커밋하지 않는 `wrangler.prod.local.jsonc`를 만든다. 버킷 이름은 prod에는 `prod`만, staging에는 `staging`만 들어가야 받는다. prod 버킷의 R2 CORS 규칙은 커밋하지 않고 `prod:config`가 `staging/r2-cors.json`에서 출처만 prod `WEB_ORIGIN`으로 바꿔 `r2-cors.prod.local.json`으로 만든다. 그래서 staging 규칙(메서드, 헤더)을 고치면 prod 규칙도 같이 바뀌니, 고친 뒤 `prod:config`를 다시 돌리고 prod 버킷에 다시 건다. prod를 만드는 순서는 아직 문서가 없다.
+prod 설정(`wrangler.jsonc`의 `env.prod`)은 같은 방식이다. `npm run prod:check`가 원격 없이 검사하고, `npm run prod:config`가 `CHAENPICS_PROD_D1_ID`, `CHAENPICS_PROD_BUCKET`으로 커밋하지 않는 `wrangler.prod.local.jsonc`를 만든다. `prod:config`는 시작할 때 지난번에 만든 두 파일을 먼저 지워서, 검사에 걸리면 옛 파일이 남지 않는다. 셸에 `CHAENPICS_STAGING_D1_ID`도 있고 값이 prod와 같으면 거절한다. 버킷 이름은 prod에는 `prod`만, staging에는 `staging`만 들어가야 받는다. prod 버킷의 R2 CORS 규칙은 커밋하지 않고 `prod:config`가 `staging/r2-cors.json`에서 출처만 prod `WEB_ORIGIN`으로 바꿔 `r2-cors.prod.local.json`으로 만든다. 그래서 staging 규칙(메서드, 헤더)을 고치면 prod 규칙도 같이 바뀌니, 고친 뒤 `prod:config`를 다시 돌리고 prod 버킷에 다시 건다. prod를 만드는 순서는 아직 문서가 없다.
 
 이 주소 검사는 인증이 아니다. `wrangler dev`에서는 `MF-Original-URL` 헤더로 Worker가 보는 주소를 바꿀 수 있어서, 포트에 닿는 사람은 검사를 통과한다. 그래서 `LOCAL_DEV`는 로컬 설정에만 두고 staging과 prod의 설정에는 넣지 않는다(`test/stagingConfig.test.ts`가 확인한다).
 
