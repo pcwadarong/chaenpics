@@ -83,13 +83,18 @@ describe("커밋한 wrangler 설정", () => {
   });
 
   it("staging의 WEB_ORIGIN은 Pages의 바뀌지 않는 https 출처 그대로여야 한다", () => {
+    // 시험 안의 기대값이 아니라 커밋한 설정 파일의 값을 읽는다.
+    const vars = experimental_readRawConfig({ config: CONFIG }).rawConfig.env?.staging?.vars ?? {};
+    const webOrigin = String(vars.WEB_ORIGIN);
     // 브라우저가 보내는 Origin과 글자까지 같아야 한다. 끝의 /, 경로, 배포마다 바뀌는 <해시>. 주소면 웹의 쓰기가 모두 403이다.
-    const origin = new URL(STAGING_AUTH_VARS.WEB_ORIGIN);
-    expect(origin.origin).toBe(STAGING_AUTH_VARS.WEB_ORIGIN);
+    const origin = new URL(webOrigin);
+    expect(origin.origin).toBe(webOrigin);
     expect(origin.protocol).toBe("https:");
     expect(origin.hostname).toBe("chaenpics-web-staging.pages.dev");
     // Services ID는 앱 번들 id와 달라야 웹 토큰과 앱 토큰을 aud로 가를 수 있다.
-    expect(STAGING_AUTH_VARS.APPLE_SERVICES_ID).not.toBe(STAGING_AUTH_VARS.APPLE_BUNDLE_ID);
+    expect(vars.APPLE_SERVICES_ID).toEqual(expect.any(String));
+    expect(vars.APPLE_SERVICES_ID).not.toBe("");
+    expect(vars.APPLE_SERVICES_ID).not.toBe(vars.APPLE_BUNDLE_ID);
   });
 });
 

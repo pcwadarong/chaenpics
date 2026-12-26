@@ -305,6 +305,7 @@ identity token은 아래를 모두 통과해야 받는다. 하나라도 어긋�
 | 창에 Apple의 `invalid_client`나 돌아올 주소 오류 | Services ID나 Return URLs가 4번과 다르다. 주소창이 `<해시>.` 주소가 아닌지도 본다 |
 | "이 Apple 계정은 들어올 수 없어요" | `OWNER_APPLE_SUB`가 비었거나 다른 계정이다. 비었으면 8번을 tail을 띄운 채 웹에서 해도 된다. 앱과 같은 `sub`가 나와야 한다 |
 | "로그인하지 못했어요 / 다시 눌러 주세요"가 계속 | api가 403 `origin_mismatch`를 준다. api를 다시 배포했는지 본다 |
+| 버튼이 깨지거나 창이 열리지 않고, 브라우저 콘솔에 Content Security Policy 오류 | `web/public/_headers`가 Apple이 쓰는 출처를 막았다. 막힌 주소를 그 파일에 더하고 웹을 다시 배포한다 |
 
 ## APNs에 닿는지 보기 (조각 5 뒤)
 
