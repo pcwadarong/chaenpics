@@ -6,6 +6,8 @@ struct PhotoPager: View {
     @Binding var photoId: Photo.ID
     let thumbnails: LargeThumbnails
     let liveVideos: LiveVideos
+    /// 크게 키웠을 때 받는 원본 그림.
+    let original: ZoomedOriginal
     /// 0이면 사진 전체를 보여주고, 1이면 자리를 가득 채우고 넘치는 부분을 자른다. 그 사이는 크기를 이어서 바꾼다.
     let fill: CGFloat
     let photo: (Photo.ID) -> Photo?
@@ -17,6 +19,13 @@ struct PhotoPager: View {
     var isTurning: Binding<Bool>?
     /// 위아래로 끄는 손가락. 라이브 포토를 길게 누르는 중에는 시작하지 않는다.
     var verticalDrag: (changed: (CGFloat) -> Void, ended: (CGFloat) -> Void) = (changed: { _ in }, ended: { _ in })
+
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 보이는 장의 확대와 하던 손가락 동작. 옆 장은 늘 원래 크기다.
+    @State private var tracking = ZoomTracking()
+
+    private var zoom: PhotoZoom { tracking.zoom }
 
     /// 손가락으로 한 번 누를 때와 VoiceOver로 두 번 탭할 때. VoiceOver에서는 위로 쓸기를 할 수 없어 누르기로 정보를 열고 닫는다.
     struct Tap {
@@ -32,7 +41,8 @@ struct PhotoPager: View {
             verticalDrag: .init(
                 canBegin: { !liveVideos.ignoresTap(on: photoId) }, changed: verticalDrag.changed, ended: verticalDrag.ended
             ),
-            isTurning: isTurning
+            isTurning: isTurning,
+            zoom: zoomGestures
         ) { id in
             page(id)
                 // 옆 장은 화면 밖에 있다. VoiceOver에서는 아래의 조절 동작으로 넘긴다.
@@ -42,11 +52,82 @@ struct PhotoPager: View {
         .onChange(of: photoId) {
             thumbnails.show(photoId, in: photoIds)
             liveVideos.release()
+            // 다른 사진은 원래 크기에서 시작한다.
+            tracking.reset()
+            original.release()
+        }
+        // 정보를 열면 사진이 작아지는 자리로 가니 확대를 푼다.
+        .onChange(of: fill > 0) { _, isLifted in
+            // 벌리거나 끌던 손가락은 Pager가 취소하고, 그 사이에 온 움직임은 `tracking`이 무시한다.
+            if isLifted, tracking != ZoomTracking() { animate { tracking.reset() } }
         }
         .onDisappear {
             thumbnails.releaseAll()
             liveVideos.release()
+            original.release()
         }
+    }
+
+    // MARK: 확대
+
+    private var zoomGestures: PagerZoom {
+        let image = loadedImage(photoId)
+        let canZoom = PhotoZoom.canZoom(infoProgress: fill, isTurning: isTurning?.wrappedValue ?? false, isLoaded: image != nil)
+        return .init(
+            canBegin: canZoom,
+            isZoomed: zoom.isZoomed,
+            pinch: { ratio, location, bounds, phase in
+                guard let image else { return }
+                let step = tracking.pinch(
+                    ratio: ratio, at: centered(location, in: bounds), phase: phase, canZoom: canZoom,
+                    content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
+                )
+                apply(step, image: image, container: bounds)
+            },
+            pan: { translation, bounds, velocity in
+                guard let image else { return }
+                let step = tracking.pan(
+                    by: translation, velocity: velocity, canZoom: canZoom, content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
+                )
+                apply(step, image: image, container: bounds)
+            },
+            doubleTap: { location, bounds in
+                guard let image, canZoom else { return }
+                let step = tracking.doubleTap(
+                    at: centered(location, in: bounds), content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
+                )
+                apply(step, image: image, container: bounds)
+            }
+        )
+    }
+
+    private func loadedImage(_ id: Photo.ID) -> UIImage? {
+        guard case .loaded(let image) = thumbnails.images[id] else { return nil }
+        return image
+    }
+
+    private func centered(_ location: CGPoint, in bounds: CGSize) -> CGPoint {
+        CGPoint(x: location.x - bounds.width / 2, y: location.y - bounds.height / 2)
+    }
+
+    /// 새로 키우기 시작했으면 원본 실패를 잊고, 손을 뗐으면 그 자리로 옮긴 뒤 썸네일로는 흐릴 만큼 커졌을 때 원본을 받는다.
+    private func apply(_ step: ZoomTracking.Step, image: UIImage, container: CGSize) {
+        if step.beginsZoom { original.beginZoom() }
+        guard let settled = step.settled else { return }
+        animate { tracking.settle(to: settled) }
+        guard settled.isZoomed else { return }
+        guard let photo = photo(photoId), original.image(of: photoId) == nil else { return }
+        let fitted = PhotoZoom.fitted(image.size, in: container)
+        let originalEdge = CGFloat(min(max(photo.width, photo.height), ZoomedOriginal.maxEdge))
+        let needsSharper = PhotoZoom.needsSharper(
+            scale: settled.scale, fittedEdge: max(fitted.width, fitted.height), displayScale: displayScale,
+            imageEdge: max(image.size.width, image.size.height) * image.scale, originalEdge: originalEdge
+        )
+        if needsSharper { original.load(photo) }
+    }
+
+    private func animate(_ change: () -> Void) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) { change() }
     }
 
     @ViewBuilder
@@ -76,9 +157,11 @@ struct PhotoPager: View {
                 // 길게 눌러 재생한 손을 떼도 버튼이 눌린다. 그 누름은 정보를 닫지 않는다.
                 if !liveVideos.ignoresTap(on: id) { tap?.touch?() }
             } label: {
+                let pageZoom = id == photoId ? zoom : PhotoZoom()
                 Color.clear
                     .overlay {
-                        FittedImage(image: image, fill: fill)
+                        // 원본은 썸네일과 가로세로 비율이 같아 바꿔 그려도 자리가 그대로다.
+                        FittedImage(image: original.image(of: id) ?? image, fill: fill)
                             .allowsHitTesting(false)
                     }
                     .overlay {
@@ -86,6 +169,8 @@ struct PhotoPager: View {
                             LiveVideoPlayer(url: url, fills: fill >= 0.5) { liveVideos.finished(id) }
                         }
                     }
+                    .scaleEffect(pageZoom.scale)
+                    .offset(pageZoom.offset)
                     .clipped()
                     .overlay(alignment: .bottomTrailing) {
                         if let text = badgeText(of: id) {
@@ -97,6 +182,8 @@ struct PhotoPager: View {
             }
             .modifier(LivePhotoHold(photo: photo(id), videos: liveVideos))
             .accessibilityLabel(spokenLabel(of: id))
+            // 화면 테스트가 확대했는지 본다. VoiceOver는 읽지 않는다.
+            .accessibilityIdentifier(id == photoId && zoom.isZoomed ? "확대한 사진" : "사진")
             .accessibilityHint(tap?.hint ?? "")
             .accessibilityAction { tap?.voiceOver() }
             .modifier(pageTurning(id))
