@@ -467,15 +467,18 @@ p.meta {
   }
 }
 
-/* 머리글은 묶음 폭을 넓히지 않는다(width 0, min-width 100%). 좁으면 장소가 줄임표로 줄어든다. */
+/*
+ * 머리글은 묶음 폭을 넓히지 않는다(width 0, min-width 100%). 장소는 날짜 바로 옆에 옅게 붙고, 좁으면 줄임표로 줄어든다.
+ * 묶음이 옆으로 이어져 다음 묶음의 날짜가 2px 뒤에 오므로 오른쪽을 12px 비워 앞 묶음의 장소와 붙어 읽히지 않게 한다.
+ * 칸 사이 간격을 벌리면 묶음끼리 열이 어긋나서 간격 대신 머리글 안을 비운다.
+ */
 .day-header {
   width: 0;
   min-width: 100%;
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   margin: 0;
-  padding: 2px 2px 6px 0;
+  padding: 2px 12px 6px 0;
   font-family: var(--font-meta);
   font-size: 11px;
   font-weight: 400;

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Photo } from "../api/types.ts";
 import { mockLists } from "../testing/mockLibrary.ts";
 import { byteText, withWeekday } from "./format.ts";
-import { buildLibrary, folderIdsUnder, folderPath, localDay, localTimeText } from "./library.ts";
+import { buildLibrary, daySections, folderIdsUnder, folderPath, localDay, localTimeText, newestFirst } from "./library.ts";
 
 const base = mockLists().photos[0] as Photo;
 const at = (taken: string, offset: number, override: string | null = null): Photo => ({
@@ -53,5 +53,25 @@ describe("용량", () => {
     expect(byteText(2_801_237)).toBe("2.8MB");
     expect(byteText(999_950)).toBe("1.0MB");
     expect(byteText(186_400_000_000)).toBe("186.4GB");
+  });
+});
+
+describe("날짜 묶음", () => {
+  // 그리드는 묶음을 옆으로 흘려 그리지만 칸은 이 순서대로 DOM에 놓여 왼쪽에서 오른쪽, 위에서 아래로 읽힌다.
+  // 사진 보기의 ←, →와 Tab 순서도 같은 배열을 쓰므로, 묶음으로 나눠도 순서가 그대로여야 고른 칸과 보이는 칸이 어긋나지 않는다.
+  it("묶음으로 나눠도 사진 순서가 그대로이고, 하루는 한 묶음에만 든다", () => {
+    // 서울(+540분) 기준이라 d는 UTC로 17일이어도 18일 0시다.
+    const seoul = (id: string, taken: string): Photo => ({ ...at(taken, 540), id });
+    const sorted = newestFirst([
+      seoul("c", "2026-12-17T14:59:00Z"),
+      seoul("a", "2026-12-18T03:00:00Z"),
+      seoul("e", "2026-12-16T00:00:00Z"),
+      seoul("d", "2026-12-17T15:00:00Z"),
+      seoul("b", "2026-12-18T01:00:00Z"),
+    ]);
+    expect(sorted.map(({ id }) => id)).toEqual(["a", "b", "d", "c", "e"]);
+    const sections = daySections(sorted);
+    expect(sections.flatMap((section) => section.photos.map(({ id }) => id))).toEqual(sorted.map(({ id }) => id));
+    expect(sections.map((section) => section.day)).toEqual(["2026-12-18", "2026-12-17", "2026-12-16"]);
   });
 });

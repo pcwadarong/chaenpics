@@ -9,7 +9,7 @@ import { button, closeButton, h, present } from "../ui/dom.ts";
 import { guardLeaving } from "../ui/leaving.ts";
 import { type Delivery, fileDestination, PART_LIMIT, partsDestination, pickZipFile, savePicker } from "./destinations.ts";
 import { type ExportResult, exportZip, FolderGoneError, type Progress, type Scope } from "./exporter.ts";
-import { EXCLUDED_TEXT, EXCLUDED_VIDEO_TEXT, MANIFEST_NAME } from "./info.ts";
+import { EXCLUDED_TEXT, EXCLUDED_VIDEO_TEXT } from "./info.ts";
 import { safeName } from "./names.ts";
 import { SessionError } from "./originals.ts";
 
@@ -157,18 +157,14 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
             `${request.title} · 원본 ${byteText(request.bytes)}`,
             true,
           ),
+          // 꼭 알릴 것만 남긴다: 무엇이 빠지는지(휴지통, 서버 기록과 다른 파일)와 이 브라우저에서만 생기는 제약.
           h(
             "ul",
             { class: "export-notes" },
-            h("li", { text: `받은 그대로의 원본을 폴더 구조대로 ZIP${picker === null ? "으로" : " 하나에"} 묶어요.` }),
-            isAll &&
-              h("li", {
-                text: `사진마다 날짜 수정, 태그, 메모, 링크, 롤 정보를 원본 옆 JSON에, 전체 목록을 맨 위 ${MANIFEST_NAME}에 둬요.`,
-              }),
-            h("li", { text: "받은 원본마다 SHA-256과 크기를 서버 기록과 맞춰 보고, 다르면 넣지 않고 알려요." }),
-            request.liveCount > 0 &&
-              h("li", { text: "라이브 포토는 영상도 같은 이름의 .mov로 넣고 SHA-256을 맞춰 봐요. 원본 용량에 영상은 들지 않아요." }),
-            isAll && h("li", { text: "휴지통 사진은 들어가지 않아요." }),
+            h("li", { text: `원본을 폴더 구조대로 ZIP${picker === null ? "으로" : " 하나에"} 묶고, 사진 정보는 옆 JSON에 둬요.` }),
+            h("li", {
+              text: `서버 기록과 SHA-256이나 크기가 다른 파일은 넣지 않고 알려요.${isAll ? " 휴지통 사진은 들어가지 않아요." : ""}`,
+            }),
             picker === null &&
               h("li", {
                 class: "export-warning",
