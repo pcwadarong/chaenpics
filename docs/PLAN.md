@@ -106,11 +106,11 @@ SwiftUI로 가는 걸 추천해요. 이 앱의 핵심 기능이 거의 다 애�
 | 항목 | Cloudflare R2 | Supabase Storage |
 | --- | --- | --- |
 | 무료 | 저장 10GB/월 | 파일 1GB, 1주일 안 쓰면 프로젝트 정지 |
-| 저장 | GB당 $0.015/월 | Pro $25/월에 100GB 포함, 이후 GB당 $0.021 |
+| 저장 | GB당 $0.0185/월. 2027-01-01 전에 시작한 구독은 2027-03-15까지 $0.015 | Pro $25/월에 100GB 포함, 이후 GB당 $0.021 |
 | 내려받기(전송료) | 없음 | Pro 250GB 포함, 이후 GB당 $0.09 |
-| 사진 200GB 보관 시 | 약 $2.85/월 | $25/월 |
+| 사진 200GB 보관 시 | 약 $3.52/월(무료 10GB를 뺀 190GB × $0.0185). 2027-03-15까지는 약 $2.85 | $25/월 |
 
-출처: [R2 가격](https://developers.cloudflare.com/r2/pricing/), [Supabase 가격](https://supabase.com/pricing), [Supabase 전송료](https://supabase.com/kb/faqs/platform/egress-cost). Supabase는 WIMC에서 써봐서 익숙하다는 장점이 있으니, DB만 Supabase로 두고 파일은 R2에 두는 섞어 쓰기도 가능해요. 다만 서비스가 둘로 나뉘면 인증과 배포가 두 번이라 혼자 쓰는 앱엔 하나가 편해요.
+출처: [R2 가격](https://developers.cloudflare.com/r2/pricing/)(2026-12-26 확인, 문서 갱신 2026-12-15), [Supabase 가격](https://supabase.com/pricing), [Supabase 전송료](https://supabase.com/kb/faqs/platform/egress-cost). Supabase는 WIMC에서 써봐서 익숙하다는 장점이 있으니, DB만 Supabase로 두고 파일은 R2에 두는 섞어 쓰기도 가능해요. 다만 서비스가 둘로 나뉘면 인증과 배포가 두 번이라 혼자 쓰는 앱엔 하나가 편해요.
 
 ### 업로드 흐름
 
@@ -501,7 +501,7 @@ Claude Code로 넘길 때는 이 문서를 `docs/PLAN.md`로, 디자인 토큰�
 
 ## 정해야 할 것들
 
-- [x] 동영상도 보관해요. 지금 영상 포함 100GB 아래라 R2 저장비는 월 약 $1.35예요. 너무 무거워지면 영상만 구글 포토에 올리고 링크로 붙이는 방식을 나중에 검토해요.
+- [x] 동영상도 보관해요. 지금 영상 포함 100GB 아래라 R2 저장비는 월 약 $1.67이에요(무료 10GB를 뺀 90GB × $0.0185, 2027-03-15까지는 약 $1.35). 이 밖에 Workers Paid를 켠 달은 $5가 더 들어요([PROD.md](PROD.md) "Workers Paid 한 달"). 너무 무거워지면 영상만 구글 포토에 올리고 링크로 붙이는 방식을 나중에 검토해요.
 - [x] 가져온 사진은 사진 앱에서 지워요(가져오기 화면의 기본값).
 - [x] 백업은 내 컴퓨터에. 방식은 위 "백업" 참고.
 - [x] 앱 이름은 **Chaenpics**.
