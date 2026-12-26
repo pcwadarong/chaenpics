@@ -18,8 +18,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     # Apple Developer의 Team ID(10자). 서명된 앱 안에 보이는 공개 값이라 커밋한다(docs/APPLE.md "정한 것").
-    # 앱과 위젯이 모두 이 값 하나를 쓴다. 비어 있으면 시뮬레이터와 단위 테스트는 팀 없이 돌고, 폰에는 설치할 수 없다.
-    DEVELOPMENT_TEAM: ""
+    # 앱, 위젯, 테스트 타깃이 모두 이 값 하나를 쓴다.
+    DEVELOPMENT_TEAM: R829AGX289
 
 targets:
   Chaenpics:
