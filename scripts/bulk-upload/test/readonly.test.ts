@@ -82,7 +82,7 @@ describe.skipIf(process.platform === "win32")("실제 디스크에서 원본을 
     const status = Object.fromEntries(plan.outcomes.map((o) => [path.relative(root, o.path), o.status]));
     expect(status).toEqual({
       "IMG_1.JPG": "upload",
-      "바로 가기": "skipped",
+      "바로 가기": "unfollowed",
       "빈.jpg": "rejected",
       [path.join("여행", "IMG_1 복사본.JPG")]: "duplicate",
       [path.join("여행", "IMG_2.AAE")]: "skipped",
@@ -101,7 +101,7 @@ describe("쓰기 API를 가져다 쓰지 않는다", () => {
     new URL("../../../web/src/upload/format.ts", import.meta.url),
   ];
   /** 원본을 읽는 데 필요한 것만. 이 목록을 넓히려면 그 API가 쓰지 않는다는 걸 먼저 확인한다. */
-  const ALLOWED_FS = new Set(["constants", "open", "readdir", "stat"]);
+  const ALLOWED_FS = new Set(["constants", "open", "readdir", "readlink", "realpath", "stat"]);
 
   it.each(files.map((url) => [path.basename(url.pathname), url] as const))("%s", (_, url) => {
     const code = readFileSync(url, "utf8");
@@ -119,7 +119,7 @@ describe("쓰기 API를 가져다 쓰지 않는다", () => {
 
   it("보고서만 파일을 쓰고, 원본 안이면 쓰기 전에 멈춘다", () => {
     const report = readFileSync(new URL("../src/report.ts", import.meta.url), "utf8");
-    const guard = report.indexOf("isInside(p, plan.root, reportDir)");
+    const guard = report.indexOf("await reportInsideRoot(p, plan.root, reportDir)");
     expect(guard).toBeGreaterThan(0);
     expect(guard).toBeLessThan(report.indexOf("await mkdir("));
   });

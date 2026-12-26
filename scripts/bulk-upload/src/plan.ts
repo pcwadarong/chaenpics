@@ -40,9 +40,17 @@ export type Outcome =
   /** 같은 내용의 파일이 다른 곳에 있어 그쪽에 넣는다. */
   | ({ status: "duplicate"; keptPath: string } & PlannedFile)
   /** 사진인데 올릴 수 없다. 소유자가 봐야 한다. */
-  | { status: "rejected"; path: string; segments: readonly string[]; reason: string }
+  | ({ status: "rejected" } & Passed)
   /** 사진이 아니라서 건너뛴다(숨김 파일, 옆에 붙는 정보 파일). */
-  | { status: "skipped"; path: string; segments: readonly string[]; reason: string };
+  | ({ status: "skipped" } & Passed)
+  /**
+   * 링크나 클라우드 파일이라 열지 않았다. 안에 사진이 있을 수 있어 소유자가 봐야 한다.
+   * `target`은 진짜 링크가 가리키는 곳이고, OneDrive 클라우드 파일 같은 그 밖의 재분석 지점이면 `null`이다.
+   */
+  | ({ status: "unfollowed"; target: string | null } & Passed);
+
+/** 올리지 않는 항목. `item`이 "folder"면 폴더째라 안의 파일 수는 세지 않았다. */
+export type Passed = { path: string; segments: readonly string[]; item: "file" | "folder"; reason: string };
 
 export type AppFolder = {
   names: AppPath;
@@ -54,6 +62,8 @@ export type AppFolder = {
 
 export type Plan = {
   root: string;
+  /** 받은 편지함으로 가는 컴퓨터 폴더. 맨 위 폴더와 맨 위의 "받은 편지함" 폴더(공백, 자모 변형 포함)다. */
+  inboxSources: string[];
   outcomes: Outcome[];
   /** 만들 앱 폴더. 올릴 파일이 있는 폴더와 그 위 폴더만, 위에서부터. */
   folders: AppFolder[];
@@ -88,6 +98,7 @@ export async function makePlan(rootPath: string, options: PlanOptions): Promise<
   const inboxName = folderName(options.inboxName ?? INBOX_NAME);
   const outcomes: Outcome[] = [];
   const sourcesOf = new Map<string, Set<string>>();
+  const inboxSources: string[] = [];
   let done = 0;
 
   /** 컴퓨터 폴더의 경로(맨 위 아래)를 앱 폴더로. 이름 하나라도 쓸 수 없으면 그 아래 파일은 못 올린다. */
@@ -110,13 +121,14 @@ export async function makePlan(rootPath: string, options: PlanOptions): Promise<
     try {
       entries = await source.list(dir);
     } catch {
-      outcomes.push({ status: "rejected", path: dir, segments: dirSegments, reason: "폴더를 읽지 못했어요" });
+      outcomes.push({ status: "rejected", path: dir, segments: dirSegments, item: "folder", reason: "폴더를 읽지 못했어요" });
       return;
     }
     // 같은 폴더도 컴퓨터마다 목록 순서가 달라서, 이름순으로 돌아 결과를 늘 같게 한다.
     entries.sort((a, b) => (a.name.normalize("NFC") < b.name.normalize("NFC") ? -1 : 1));
     const target = targetOf(dirSegments);
-    if (target.ok && target.folder.length > 0) {
+    if (target.ok && target.folder.length === 0) inboxSources.push(dir);
+    else if (target.ok) {
       const key = JSON.stringify(target.folder);
       sourcesOf.set(key, (sourcesOf.get(key) ?? new Set()).add(dir));
     }
@@ -125,10 +137,16 @@ export async function makePlan(rootPath: string, options: PlanOptions): Promise<
       const segments = [...dirSegments, entry.name];
       const lower = entry.name.toLowerCase();
       if (entry.type === "link") {
-        outcomes.push({ status: "skipped", path: full, segments, reason: "바로 가기라 따라가지 않아요" });
+        // 파일은 열지 않고 링크 정보만 본다. 클라우드 파일을 열면 내려받기가 시작된다.
+        const linkTarget = await source.linkTarget(full);
+        outcomes.push(
+          linkTarget === null
+            ? { status: "unfollowed", path: full, segments, item: "file", target: null, reason: "클라우드 파일이나 특수 항목이라 열지 않았어요(OneDrive 같은 곳)" }
+            : { status: "unfollowed", path: full, segments, item: "file", target: linkTarget, reason: `링크라 따라가지 않았어요(→ ${linkTarget})` },
+        );
       } else if (entry.type === "dir") {
         if (entry.name.startsWith(".") || SKIPPED_DIRS.has(lower)) {
-          outcomes.push({ status: "skipped", path: full, segments, reason: "숨김·시스템 폴더" });
+          outcomes.push({ status: "skipped", path: full, segments, item: "folder", reason: "숨김·시스템 폴더" });
         } else {
           await visit(full, segments);
         }
@@ -136,28 +154,28 @@ export async function makePlan(rootPath: string, options: PlanOptions): Promise<
         const extension = /\.([^.]+)$/.exec(lower)?.[1] ?? "";
         const sidecar = SIDECAR_EXTENSIONS[extension];
         if (entry.name.startsWith(".") || SKIPPED_FILES.has(lower)) {
-          outcomes.push({ status: "skipped", path: full, segments, reason: "숨김·시스템 파일" });
+          outcomes.push({ status: "skipped", path: full, segments, item: "file", reason: "숨김·시스템 파일" });
         } else if (sidecar !== undefined) {
-          outcomes.push({ status: "skipped", path: full, segments, reason: sidecar });
+          outcomes.push({ status: "skipped", path: full, segments, item: "file", reason: sidecar });
         } else if (!target.ok) {
-          outcomes.push({ status: "rejected", path: full, segments, reason: target.reason });
+          outcomes.push({ status: "rejected", path: full, segments, item: "file", reason: target.reason });
         } else {
           outcomes.push(await planFile(source, full, segments, target.folder));
           options.onProgress?.(++done, full);
         }
       } else {
-        outcomes.push({ status: "skipped", path: full, segments, reason: "파일이 아니에요" });
+        outcomes.push({ status: "skipped", path: full, segments, item: "file", reason: "파일이 아니에요" });
       }
     }
   };
 
   await visit(rootPath, []);
   const resolved = resolveDuplicates(outcomes);
-  return { root: rootPath, outcomes: resolved, folders: foldersOf(resolved, sourcesOf) };
+  return { root: rootPath, inboxSources, outcomes: resolved, folders: foldersOf(resolved, sourcesOf) };
 }
 
 async function planFile(source: Source, file: string, segments: readonly string[], folder: AppPath): Promise<Outcome> {
-  const rejected = (reason: string): Outcome => ({ status: "rejected", path: file, segments, reason });
+  const rejected = (reason: string): Outcome => ({ status: "rejected", path: file, segments, item: "file", reason });
   let size: number;
   let mtimeMs: number;
   try {
@@ -187,8 +205,15 @@ async function planFile(source: Source, file: string, segments: readonly string[
   } catch {
     return rejected("파일을 읽지 못했어요");
   }
-  // 해시를 만드는 사이에 파일이 바뀌었으면 해시와 크기가 맞지 않는다.
+  // 해시를 만드는 사이에 파일이 바뀌었으면 해시가 섞인다. 크기가 같은 채로 고쳐 쓰는 경우(EXIF 고치기, 동기화 앱)도 있어
+  // 읽은 바이트 수와 함께 다시 잰 크기와 고친 시각을 본다.
   if (read !== size) return rejected("읽는 동안 파일이 바뀌었어요");
+  try {
+    const after = await source.stat(file);
+    if (after.size !== size || after.mtimeMs !== mtimeMs) return rejected("읽는 동안 파일이 바뀌었어요");
+  } catch {
+    return rejected("파일을 읽지 못했어요");
+  }
 
   const fileName = segments.at(-1)!;
   const format = detectFormat(head.subarray(0, headLength), fileName);

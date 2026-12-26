@@ -3,7 +3,8 @@
  * 실제 디스크(`diskSource`)와 시험용 가짜(`test/fakeSource.ts`)가 같은 모양을 따른다.
  */
 import { constants } from "node:fs";
-import { open, readdir, stat } from "node:fs/promises";
+import { open, readdir, readlink, realpath, stat } from "node:fs/promises";
+import type { PathApi } from "./paths.ts";
 
 export type EntryType = "dir" | "file" | "link" | "other";
 export type Entry = { name: string; type: EntryType };
@@ -13,6 +14,12 @@ export type Source = {
   stat(file: string): Promise<{ size: number; mtimeMs: number }>;
   /** 파일을 처음부터 끝까지 차례로 읽는다. */
   read(file: string, onChunk: (chunk: Uint8Array) => void): Promise<void>;
+  /**
+   * `list`가 "link"로 준 항목이 가리키는 곳. 진짜 링크(심볼릭 링크, 정션)면 경로, 아니면 `null`.
+   * 윈도우는 OneDrive 클라우드 파일 같은 재분석 지점도 "link"로 주는데, 그런 것은 경로가 없다.
+   * 링크 정보만 읽고 파일은 열지 않는다. 클라우드 파일을 열면 내려받기가 시작된다.
+   */
+  linkTarget(entry: string): Promise<string | null>;
 };
 
 /** 한 번에 읽는 크기. 몇 GB짜리 영상도 이만큼씩만 메모리에 올린다. */
@@ -45,4 +52,31 @@ export const diskSource: Source = {
       await handle.close();
     }
   },
+  async linkTarget(entry) {
+    try {
+      return await readlink(entry);
+    } catch {
+      return null;
+    }
+  },
 };
+
+/** 고른 폴더를 훑을 수 있는지. 없거나 파일이면 훑기 전에 이유를 준다. */
+export async function rootProblem(root: string): Promise<string | null> {
+  try {
+    return (await stat(root)).isDirectory() ? null : `폴더가 아니라 파일이에요: ${root}`;
+  } catch {
+    return `폴더를 찾지 못했어요: ${root}`;
+  }
+}
+
+/** 링크를 모두 푼 실제 경로. 아직 없는 경로는 있는 가장 가까운 위 폴더까지 풀고 나머지를 붙인다. 하나도 없으면 `null`. */
+export async function realPathOf(p: PathApi, target: string): Promise<string | null> {
+  for (let existing = target; ; existing = p.dirname(existing)) {
+    try {
+      return p.join(await realpath(existing), p.relative(existing, target));
+    } catch {
+      if (p.dirname(existing) === existing) return null;
+    }
+  }
+}

@@ -7,10 +7,10 @@
  * `--report-dir <폴더>`로 바꿀 수 있지만 고른 사진 폴더 안은 거절한다.
  */
 import { homedir } from "node:os";
-import { hostPath, isInside, normalizeRoot } from "./src/paths.ts";
+import { hostPath, normalizeRoot } from "./src/paths.ts";
 import { makePlan } from "./src/plan.ts";
-import { summarize, writeReport } from "./src/report.ts";
-import { diskSource } from "./src/source.ts";
+import { reportInsideRoot, summarize, writeReport } from "./src/report.ts";
+import { diskSource, rootProblem } from "./src/source.ts";
 
 const USAGE = `쓰는 법: node bulk.ts plan "<사진 폴더>" [--report-dir "<보고서 폴더>"]`;
 
@@ -40,8 +40,13 @@ async function main(args: string[]): Promise<number> {
 
   const root = normalizeRoot(hostPath, folder);
   const reports = normalizeRoot(hostPath, reportDir);
-  // 훑기는 몇 시간 걸릴 수 있어서, 보고서를 못 쓸 자리면 훑기 전에 멈춘다. `writeReport`도 한 번 더 막는다.
-  if (isInside(hostPath, root, reports)) {
+  // 훑기는 몇 시간 걸릴 수 있어서, 고른 폴더가 없거나 보고서를 못 쓸 자리면 훑기 전에 멈춘다. `writeReport`도 한 번 더 막는다.
+  const problem = await rootProblem(root);
+  if (problem !== null) {
+    console.error(problem);
+    return 2;
+  }
+  if (await reportInsideRoot(hostPath, root, reports)) {
     console.error(`보고서 폴더(${reports})가 고른 사진 폴더 안이에요. 원본 폴더에는 쓰지 않으니 다른 곳을 골라 주세요`);
     return 2;
   }

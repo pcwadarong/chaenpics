@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAX_FILE_BYTES, makePlan, type Outcome } from "../src/plan.ts";
-import { fakeSource, type FakeNode, heic, jpeg, ROOT, webm } from "./fakeSource.ts";
+import { fakeSource, type FakeNode, heic, jpeg, LINK_TARGET, ROOT, webm } from "./fakeSource.ts";
 
 const p = path.win32;
 const plan = (tree: Record<string, FakeNode>, root = ROOT) => makePlan(root, { path: p, source: fakeSource(tree, root) });
@@ -41,6 +41,16 @@ describe("폴더 옮기기", () => {
       reason: "받은 편지함에는 하위 폴더를 만들 수 없어요",
     });
     expect(result.folders).toEqual([]);
+  });
+
+  it("맨 위 폴더와 받은 편지함 폴더(공백 변형 포함)는 받은 편지함으로 합쳐졌다고 남긴다", async () => {
+    const result = await plan({
+      "a.jpg": jpeg("a"),
+      "받은 편지함\\b.jpg": jpeg("b"),
+      "받은 편지함 \\c.jpg": jpeg("c"),
+    });
+    expect(result.outcomes.filter((o) => o.status === "upload").map((o) => o.status === "upload" && o.folder)).toEqual([[], [], []]);
+    expect(result.inboxSources).toEqual([ROOT, p.join(ROOT, "받은 편지함"), p.join(ROOT, "받은 편지함 ")]);
   });
 
   it("앱이 쓸 수 없는 폴더 이름이면 그 아래 파일은 이유와 함께 못 올린다", async () => {
@@ -91,7 +101,7 @@ describe("폴더 옮기기", () => {
 });
 
 describe("건너뛰는 것", () => {
-  it("숨김·시스템 항목, 옆에 붙는 정보 파일, 바로 가기는 사진 아님으로 센다", async () => {
+  it("숨김·시스템 항목과 옆에 붙는 정보 파일은 사진 아님, 링크는 따라가지 않음으로 센다", async () => {
     const result = await plan({
       ".DS_Store": new Uint8Array([1]),
       "Thumbs.db": new Uint8Array([1]),
@@ -117,8 +127,21 @@ describe("건너뛰는 것", () => {
       "IMG_1.JPG.json": "skipped",
       "System Volume Information": "skipped",
       "Thumbs.db": "skipped",
-      "바로 가기": "skipped",
+      "바로 가기": "unfollowed",
     });
+    expect(find(result.outcomes, "$RECYCLE.BIN")).toMatchObject({ item: "folder" });
+    expect(find(result.outcomes, "DESKTOP.INI")).toMatchObject({ item: "file" });
+  });
+
+  it("진짜 링크와 OneDrive 같은 클라우드 항목을 갈라 이유를 다르게 적고, 클라우드 항목은 열지 않는다", async () => {
+    const source = fakeSource({ "링크": "link", "OneDrive 사진": "cloud", "IMG.JPG": "cloud" });
+    const opened: string[] = [];
+    const watched = { ...source, read: (file: string, onChunk: (c: Uint8Array) => void) => (opened.push(file), source.read(file, onChunk)) };
+    const result = await makePlan(ROOT, { path: p, source: watched });
+    expect(find(result.outcomes, "링크")).toMatchObject({ status: "unfollowed", target: LINK_TARGET, reason: expect.stringContaining("링크라") });
+    expect(find(result.outcomes, "OneDrive 사진")).toMatchObject({ status: "unfollowed", target: null, reason: expect.stringContaining("OneDrive") });
+    expect(find(result.outcomes, "IMG.JPG")).toMatchObject({ status: "unfollowed", target: null });
+    expect(opened).toEqual([]);
   });
 });
 
@@ -139,6 +162,11 @@ describe("못 올리는 파일", () => {
     expect(find(result.outcomes, "메모.txt")).toMatchObject({ status: "rejected", reason: "사진이나 영상으로 읽을 수 없는 파일이에요" });
   });
 
+  it("크기는 같은 채로 읽는 동안 고친 시각이 바뀌면 못 올린다", async () => {
+    const result = await plan({ "편집 중.jpg": { bytes: jpeg("edit"), touchedWhileRead: true } });
+    expect(find(result.outcomes, "편집 중.jpg")).toMatchObject({ status: "rejected", reason: "읽는 동안 파일이 바뀌었어요" });
+  });
+
   it("해시는 조각을 이어 내용 전체로 만든다", async () => {
     const bytes = jpeg("hello");
     const result = await plan({ "a.jpg": bytes });
@@ -157,11 +185,11 @@ describe("같은 사진", () => {
       "간직\\x.jpg": jpeg("same"),
       "간직\\2024\\x.jpg": jpeg("same"),
     });
-    const kept = p.join(ROOT, "간직\\2024\\x.jpg");
-    expect(find(result.outcomes, "간직\\2024\\x.jpg")).toMatchObject({ status: "upload", folder: ["간직", "2024"] });
-    expect(find(result.outcomes, "간직\\x.jpg")).toMatchObject({ status: "duplicate", keptPath: kept });
+    const kept = p.join(ROOT, "간직\\x.jpg");
+    expect(find(result.outcomes, "간직\\x.jpg")).toMatchObject({ status: "upload", folder: ["간직"] });
+    expect(find(result.outcomes, "간직\\2024\\x.jpg")).toMatchObject({ status: "duplicate", keptPath: kept });
     expect(find(result.outcomes, "여행\\x.jpg")).toMatchObject({ status: "duplicate", keptPath: kept });
-    expect(result.folders.map((f) => f.names.join("/"))).toEqual(["간직", "간직/2024"]);
+    expect(result.folders.map((f) => f.names.join("/"))).toEqual(["간직"]);
   });
 
   it("목록이 어떤 순서로 와도 같은 곳을 고른다", async () => {
