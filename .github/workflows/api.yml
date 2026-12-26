@@ -6,6 +6,8 @@ on:
   pull_request:
     paths:
       - "api/**"
+      # 타입 검사와 test/safety.test.ts가 scripts도 읽는다. scripts만 바꾼 PR에서도 돌아야 main이 깨지기 전에 본다.
+      - "scripts/**"
       - ".github/workflows/api.yml"
   push:
     branches: [main]

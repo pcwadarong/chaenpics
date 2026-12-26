@@ -46,3 +46,8 @@ jobs:
       - run: npm ci --registry https://registry.npmjs.org
       - run: npm run typecheck
       - run: npm test
+      # 찍은 때와 시차 계산이 그 컴퓨터의 시간대에 기대지 않는지 본다. 러너는 UTC라 소유자 PC의 시간대로 한 번 더 돈다.
+      - if: runner.os == 'Linux'
+        run: npm test
+        env:
+          TZ: Asia/Seoul
