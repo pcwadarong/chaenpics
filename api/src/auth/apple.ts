@@ -62,10 +62,18 @@ async function importKeys(body: unknown): Promise<Map<string, CryptoKey>> {
   return keys;
 }
 
-/** 어느 검사에서 걸렸는지. 응답에는 싣지 않고(모두 `login_rejected`) 시험에서만 본다. */
+/** 어느 검사에서 걸렸는지. 응답에는 싣지 않고(모두 `login_rejected`) Worker 로그에 이 값만 남긴다(`logRejection`). */
 export type Rejection = "malformed" | "signature" | "issuer" | "audience" | "expired" | "nonce" | "subject";
 
 export type Verdict = { client: Client } | { rejected: Rejection };
+
+/**
+ * 거절한 이유를 Worker 로그에 코드값 하나로 남긴다. 응답은 모두 같은 `login_rejected`라서 `wrangler tail`로만 가를 수 있다(docs/APPLE.md 8번).
+ * 토큰 원문, sub, email은 받지도 않는다.
+ */
+export function logRejection(reason: Rejection) {
+  console.log(`로그인 거절: ${reason}`);
+}
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 

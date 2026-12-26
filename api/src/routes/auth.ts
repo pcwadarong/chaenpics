@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { type AppleKeys, verifyIdentityToken } from "../auth/apple.ts";
+import { type AppleKeys, logRejection, verifyIdentityToken } from "../auth/apple.ts";
 import { clearedSessionCookie, deliverSession, issueSession, requireWebOrigin } from "../auth/session.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
@@ -16,13 +16,17 @@ const login = z.strictObject({
 /**
  * Sign in with Apple로 받은 토큰을 세션으로 바꾼다. 세션 없이 받는 유일한 라우트다(session.ts).
  * 앱은 본문의 `session_token`을 Keychain에 두고, 웹은 쿠키로 받는다. 어긋난 이유는 응답에 싣지 않는다.
+ * 대신 어느 검사에서 걸렸는지 코드값 하나만 Worker 로그에 남긴다(`logRejection`).
  */
 export const auth = (keys: AppleKeys) =>
   new Hono<AppEnv>().post("/apple", async (c) => {
     const { identity_token, nonce } = await parseBody(c.req.raw, login);
     const now = Date.now();
     const verdict = await verifyIdentityToken(identity_token, { nonce, env: c.env, keys, now });
-    if ("rejected" in verdict) throw new ApiError(401, "login_rejected");
+    if ("rejected" in verdict) {
+      logRejection(verdict.rejected);
+      throw new ApiError(401, "login_rejected");
+    }
     if (verdict.client === "web") requireWebOrigin(c);
     const token = await issueSession(c.env.SESSION_SECRET, verdict.client, now);
     if (verdict.client === "app") return c.json({ client: "app", session_token: token });
