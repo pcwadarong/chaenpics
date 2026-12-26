@@ -8,7 +8,8 @@ import { daySections, folderIdsUnder, folderPath, type Library, newestFirst, wit
 import { type SearchIndex, search, searchIndex, words } from "../search/search.ts";
 import { type Trashed, toggled, trashRequest, trashTargets, trashTexts, undoRequest, undoTexts } from "../trash/trash.ts";
 import { openConfirmSheet, showUndoNotice } from "../trash/trashUi.ts";
-import { button, h, icon, present } from "./dom.ts";
+import { button, closeButton, h, icon, iconButton, present } from "./dom.ts";
+import { drawer } from "./drawer.ts";
 import { markPicked, photoGrid } from "./photoGrid.ts";
 import { openViewer } from "./viewer.ts";
 
@@ -51,36 +52,58 @@ export function mountApp(
   /** 화면을 바꿀 때 지난 화면의 그리드가 지켜보던 칸을 놓는다. */
   let screen = new AbortController();
 
-  root.replaceChildren(
+  // 좁은 창에서는 사이드바를 숨기고 위 막대의 단추로 서랍에 담아 연다. 폭은 app.css의 @media와 같다.
+  const opener = iconButton("menu", "폴더 목록", () => folders.open(), "menu-button");
+  opener.setAttribute("aria-haspopup", "dialog");
+  opener.setAttribute("aria-expanded", "false");
+  const sidebar = h(
+    "aside",
+    { class: "sidebar" },
     h(
       "div",
-      { class: "shell" },
+      { class: "sidebar-head" },
       h(
-        "aside",
-        { class: "sidebar" },
-        h(
-          "div",
-          { class: "sidebar-head" },
-          h("p", { class: "app-name", text: "chaenpics" }),
-          button("folders", () => go({ kind: "home" }), "tab-title"),
-          searchField(() => go(searchFrom(null))),
-        ),
-        tree,
-        // 가끔 쓰는 것은 나무 아래로 내린다. 업로드 패널이 덮는 만큼은 .sidebar의 아래 여백이 비운다.
-        h(
-          "div",
-          { class: "sidebar-foot" },
-          button("전체 빼내기", () => exportPhotos({ kind: "all", seen: library.photos }, "전체", library.photos), "link-button"),
-          onSignOut && signOutButton(onSignOut),
-        ),
+        "div",
+        { class: "sidebar-top" },
+        h("p", { class: "app-name", text: "chaenpics" }),
+        closeButton(() => folders.close()),
       ),
-      pane,
+      button("folders", () => go({ kind: "home" }), "tab-title"),
+      searchField(() => go(searchFrom(null))),
+    ),
+    tree,
+    // 가끔 쓰는 것은 나무 아래로 내린다. 업로드 패널이 덮는 만큼은 .sidebar의 아래 여백이 비운다.
+    h(
+      "div",
+      { class: "sidebar-foot" },
+      button(
+        "전체 빼내기",
+        () => {
+          // 서랍이 다 닫힌 뒤에 연다. 먼저 열면 내보내기 창이 숨은 사이드바의 이 단추를 기억해, 닫을 때 초점이 갈 곳을 잃는다.
+          folders.close(() => exportPhotos({ kind: "all", seen: library.photos }, "전체", library.photos));
+        },
+        "link-button",
+      ),
+      onSignOut && signOutButton(onSignOut),
     ),
   );
+  const shell = h(
+    "div",
+    { class: "shell" },
+    sidebar,
+    h("div", { class: "main" }, h("header", { class: "topbar" }, opener, h("p", { class: "app-name", text: "chaenpics" })), pane),
+  );
+  const drawerDialog = h("dialog", { class: "drawer", attrs: { "aria-label": "폴더 목록" } });
+  // 다시 그릴 때마다(휴지통 보내기, 목록 새로 읽기) 지난 서랍이 창 폭을 지켜보던 것을 놓는다.
+  mounted.abort();
+  mounted = new AbortController();
+  const folders = drawer({ dialog: drawerDialog, sidebar, home: shell, opener, narrow: matchMedia(NARROW), signal: mounted.signal });
+  root.replaceChildren(shell, drawerDialog);
   go(view);
 
   /** 다른 화면으로 가거나 목록이 바뀌면 고른 것을 푼다. */
   function go(next: View) {
+    folders.close();
     view = next;
     picked = null;
     draw();
@@ -454,6 +477,12 @@ export function mountApp(
     go(view);
   }
 }
+
+/** 서랍을 쓰는 폭. app.css의 `@media (max-width: 899px)`와 같아야 한다. */
+const NARROW = "(max-width: 899px)";
+
+/** 지금 그려 둔 화면의 수명. `mountApp`을 다시 부르면 끊는다. */
+let mounted = new AbortController();
 
 /** 휴지통 보내기와 되돌리기가 쓰는 것. `reload`는 목록을 처음부터 다시 받는다. */
 export type TrashDeps = { client: Client; reload: () => void };

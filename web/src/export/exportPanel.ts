@@ -291,7 +291,6 @@ export function failureText(error: unknown, aborted: boolean, toFile: boolean, d
   return delivered === 0 ? reason : `${reason} 이미 받은 묶음 ${delivered}개에는 일부 사진만 있어요.`;
 }
 
-/** "라이브 영상 20개" */
 /**
  * 내보내기 창의 안내. 꼭 알릴 것만 둔다: 실제로 무엇이 들어가고 빠지는지, 이 브라우저에서만 생기는 제약.
  * 사진 정보 JSON과 휴지통 이야기는 전체 빼내기에만 맞다(exporter.ts의 `withInfo`). 폴더와 검색 결과에는 원본만 들어간다.
@@ -333,6 +332,7 @@ export function exportNotes({
   return notes;
 }
 
+/** "라이브 영상 20개" */
 export const videoCountText = (count: number) => `라이브 영상 ${countText(count)}개`;
 
 /** "12/100장 · 라이브 영상 3/20개 · 12%". 라이브 포토가 없으면 영상은 적지 않는다. */

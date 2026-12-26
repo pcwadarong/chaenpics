@@ -27,6 +27,7 @@ const SVG = "http://www.w3.org/2000/svg";
 /** 글자 대신 쓰는 작은 선 그림. 색은 글자색을 따른다. 이름표는 감싸는 버튼이 맡아 그림은 읽히지 않는다. */
 const ICON_PATHS = {
   close: "M4 4l8 8M12 4l-8 8",
+  menu: "M2 4h12M2 8h12M2 12h12",
   previous: "M10 3L5 8l5 5",
   next: "M6 3l5 5-5 5",
   search: "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.6 10.6L14 14",
