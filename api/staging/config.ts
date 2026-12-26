@@ -3,13 +3,16 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { experimental_readRawConfig } from "wrangler";
+import { checkCorsRules } from "./cors.ts";
 import { fillStagingConfig } from "./fill.ts";
 
 /**
  * staging 배포에 쓸 wrangler 설정을 만든다. 원격에는 아무것도 하지 않는다.
  *
  *   node staging/config.ts          환경 변수의 실제 값으로 wrangler.staging.local.jsonc를 만든다(커밋하지 않음)
- *   node staging/config.ts --check  가짜 값으로 채운 설정을 `wrangler deploy --dry-run`으로 검사하고 지운다
+ *   node staging/config.ts --check  가짜 값으로 채운 설정을 `wrangler deploy --dry-run`으로 검사하고 지운다.
+ *                                   R2 CORS 규칙 파일(`r2-cors.json`)이 WEB_ORIGIN 하나와 내려받기, 올리기만 허용하는지도 본다
  *
  * 받는 환경 변수:
  *   CHAENPICS_STAGING_D1_ID   `wrangler d1 create`가 준 database_id
@@ -39,7 +42,10 @@ try {
     } finally {
       rmSync(outdir, { recursive: true, force: true });
     }
-    console.log("staging 설정을 원격에 올리지 않고 검사했어요.");
+    const webOrigin = String(experimental_readRawConfig({ config: join(API, "wrangler.jsonc") }).rawConfig.env?.staging?.vars?.WEB_ORIGIN);
+    const problems = checkCorsRules(JSON.parse(readFileSync(join(API, "staging/r2-cors.json"), "utf8")), webOrigin);
+    if (problems.length > 0) throw new Error(`staging/r2-cors.json이 어긋나요:\n- ${problems.join("\n- ")}`);
+    console.log("staging 설정과 R2 CORS 규칙을 원격에 올리지 않고 검사했어요.");
   } else {
     const d1Id = process.env.CHAENPICS_STAGING_D1_ID ?? "";
     const bucket = process.env.CHAENPICS_STAGING_BUCKET ?? "";
