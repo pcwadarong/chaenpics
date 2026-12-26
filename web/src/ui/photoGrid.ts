@@ -26,10 +26,22 @@ export function fileProblemText(error: unknown): string {
 }
 
 /**
+ * 고르는 중인 그리드. 고르는 동안 칸을 누르면 사진을 열지 않고 고르거나 푼다.
+ * 칸의 표시는 `markPicked`로 다시 칠한다. 묶음의 짝처럼 누른 칸이 아닌 칸도 함께 바뀌어서다.
+ */
+export type Picking = { isOn: () => boolean; toggle: (photo: Photo) => void };
+
+/**
  * 날짜 머리글로 나눈 사진 그리드. 썸네일은 칸이 화면 가까이 왔을 때 받는다.
  * 사진이 수천 장이어도 보이는 칸만 받는다. 화면을 바꿀 때 `signal`을 끊으면 지켜보던 칸을 놓는다.
  */
-export function photoGrid(sections: DaySection[], loader: FileLoader, onOpen: (photo: Photo) => void, signal: AbortSignal): HTMLElement {
+export function photoGrid(
+  sections: DaySection[],
+  loader: FileLoader,
+  onOpen: (photo: Photo) => void,
+  signal: AbortSignal,
+  picking?: Picking,
+): HTMLElement {
   const observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
@@ -65,7 +77,10 @@ export function photoGrid(sections: DaySection[], loader: FileLoader, onOpen: (p
         photo.favorite && h("span", { class: "badge badge-favorite", text: "★", attrs: { "aria-hidden": "true" } }),
         photo.duration_ms !== null && h("span", { class: "badge badge-duration", text: clockText(photo.duration_ms) }),
       );
-      cell.addEventListener("click", () => onOpen(photo));
+      cell.addEventListener("click", () => {
+        if (picking?.isOn()) picking.toggle(photo);
+        else onOpen(photo);
+      });
       observer.observe(cell);
       grid.append(cell);
     }
@@ -79,4 +94,21 @@ export function photoGrid(sections: DaySection[], loader: FileLoader, onOpen: (p
     );
   }
   return root;
+}
+
+/**
+ * 고른 칸에 표시를 칠한다. 고르는 중이 아니면(`picked`가 `null`) 표시와 눌림 상태를 모두 뗀다.
+ * 고르는 동안에는 칸이 사진을 여는 버튼이 아니라 켜고 끄는 버튼이라 `aria-pressed`로 알린다.
+ */
+export function markPicked(root: HTMLElement, picked: ReadonlySet<string> | null) {
+  for (const cell of root.querySelectorAll<HTMLElement>(".photo-cell")) {
+    const id = cell.dataset.photoId ?? "";
+    if (picked === null) {
+      cell.classList.remove("is-picked");
+      cell.removeAttribute("aria-pressed");
+    } else {
+      cell.classList.toggle("is-picked", picked.has(id));
+      cell.setAttribute("aria-pressed", String(picked.has(id)));
+    }
+  }
 }

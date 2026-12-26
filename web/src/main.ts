@@ -111,7 +111,8 @@ async function load(client: Client, files: FileLoader, exportDeps: ExportDeps, s
     const lists = await readLists(client);
     // 그리기 전에 로그인한 것으로 둔다. 썸네일을 받다 401이 오면 로그인 화면으로 가야 한다.
     session?.onLoaded();
-    mountApp(app, buildLibrary(lists), files, exportDeps, session?.onSignOut);
+    const trash = { client, reload: () => load(client, files, exportDeps, session) };
+    mountApp(app, buildLibrary(lists), files, exportDeps, trash, session?.onSignOut);
   } catch (error) {
     if (session && error instanceof ApiError && error.status === 401) {
       session.onUnauthorized();

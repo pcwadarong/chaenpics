@@ -8,7 +8,8 @@ import { buildLibrary, type Library, type LibraryLists } from "../library/librar
 
 type MockFile = {
   folders: Folder[];
-  photos: (Photo & { deleted_at: string | null })[];
+  /** 목데이터에는 `bundle_id`가 없어서 서버처럼 `null`로 채운다. */
+  photos: (Omit<Photo, "bundle_id"> & { bundle_id?: string | null; deleted_at: string | null })[];
   tags: Tag[];
   photo_tags: PhotoTag[];
   memos: Memo[];
@@ -23,7 +24,7 @@ export function mockLists(): LibraryLists {
   const mock = JSON.parse(readFileSync(file, "utf8")) as MockFile;
   return {
     folders: mock.folders,
-    photos: mock.photos.filter((photo) => photo.deleted_at === null),
+    photos: mock.photos.filter((photo) => photo.deleted_at === null).map((photo) => ({ ...photo, bundle_id: photo.bundle_id ?? null })),
     tags: mock.tags,
     photoTags: mock.photo_tags,
     memos: mock.memos,

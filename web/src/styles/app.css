@@ -831,3 +831,113 @@ p.export-problem {
 .confirm-detail {
   margin: 6px 0 0;
 }
+
+/* 고르기(DESIGN.md "사진 칸 표시"). 고른 칸은 mint 3px와 그 안쪽 ink 1.5px 테두리, 오른쪽 위 mint 네모. */
+.photo-cell.is-picked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 3px solid var(--accent);
+  outline: 1.5px solid var(--ink);
+  outline-offset: -4.5px;
+  pointer-events: none;
+}
+
+.photo-cell.is-picked::before {
+  content: "✓";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--ink);
+  background: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* 고르는 동안 그리드 아래에 붙는 막대. 앱의 선택 바처럼 ink 바탕에 흰 글자, 삭제만 red 바탕이다. */
+.pick-bar {
+  position: sticky;
+  bottom: calc(16px + var(--upload-panel-height, 0px));
+  z-index: 5;
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+  background: var(--ink);
+  color: var(--white);
+}
+
+.pick-count {
+  margin: 0;
+  font-family: var(--font-meta);
+  font-size: 13px;
+}
+
+/* 삭제에만 쓰는 빨강(DESIGN.md). 시트 안과 ink 막대 위에서 같은 모양이다. */
+.button-danger {
+  border: 0;
+  background: var(--red);
+  color: var(--white);
+  font-weight: 700;
+}
+
+.button-danger:disabled {
+  background: rgb(255 255 255 / 0.16);
+  color: rgb(255 255 255 / 0.6);
+}
+
+.export-sheet .button-danger:disabled,
+.export-sheet .button-primary:disabled {
+  background: var(--line);
+  color: var(--pencil);
+}
+
+.sheet-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.confirm-error {
+  white-space: pre-line;
+}
+
+.confirm-error[hidden] {
+  display: none;
+}
+
+/* 보내거나 되돌린 뒤의 알림. 앱의 SaveNotice처럼 아래에 뜨고, 업로드 패널은 가리지 않게 오른쪽에 둔다. */
+.undo-notice {
+  position: fixed;
+  right: var(--page-inset);
+  bottom: 20px;
+  z-index: 15;
+  max-width: min(480px, 100vw - 340px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 16px;
+  border: var(--soft-edge);
+  background: var(--white);
+}
+
+.undo-message {
+  margin: 0;
+  flex: 1;
+}
+
+.undo-close {
+  min-width: var(--hit);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pencil);
+}
