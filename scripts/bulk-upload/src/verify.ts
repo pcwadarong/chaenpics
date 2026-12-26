@@ -12,6 +12,7 @@
  * 확인하지 못한 것(해시가 없는 파일, 크기가 다른 사진)은 모두 "서버에 없음" 쪽에 둔다.
  */
 import { type Comparison, liveVideoKey, type Matched } from "./compare.ts";
+import { SKIPPED_DIRS } from "./plan.ts";
 import { reasonKey } from "./uploadReport.ts";
 
 export type Check =
@@ -23,7 +24,9 @@ export type Check =
   | "trash"
   | "missing"
   | "rejected"
-  | "not_photo";
+  | "unseen"
+  | "not_photo"
+  | "system";
 
 /** 서버에 원본이 있다고 확인한 결과. 이 밖은 모두 서버에 없거나 확인하지 못한 것이다. */
 export const ON_SERVER: ReadonlySet<Check> = new Set<Check>(["planned", "moved", "copy", "live", "unbundled"]);
@@ -41,10 +44,14 @@ const CHECK_LABEL: Record<Check, string> = {
   trash: "휴지통에 있음",
   missing: "서버에 없음",
   rejected: "올릴 수 없던 파일",
+  unseen: "안을 보지 않음",
   not_photo: "사진 아님",
+  system: "시스템 폴더",
 };
 
 const TRASH_REASON = "휴지통에 있어요. 30일이 지나면 지워져요. 살리려면 앱의 휴지통에서";
+/** `plan.ts`가 파일도 폴더도 아닌 항목에 적는 이유. */
+const NOT_A_FILE = "파일이 아니에요";
 const SIZE_DIFFERS = "서버에 같은 해시의 사진이 있지만 크기가 달라 확인하지 못했어요";
 
 export function verify(c: Comparison): Verification {
@@ -67,7 +74,9 @@ export function verify(c: Comparison): Verification {
       }
       case "live_video": {
         const m = byPath.get(o.photoPath)!;
-        if (m.verdict === "exists" && m.serverPhoto!.live_video_key === liveVideoKey(o.sha256)) return row("live", "", m.serverPhoto!.id);
+        // 사진의 크기가 다르면 그 사진을 믿지 않으므로, 거기 붙은 영상도 세지 않는다.
+        const carrier = m.verdict === "exists" && m.serverPhoto!.bytes === m.outcome.size ? m.serverPhoto! : undefined;
+        if (carrier !== undefined && carrier.live_video_key === liveVideoKey(o.sha256)) return row("live", "", carrier.id);
         const standalone = active.get(o.sha256);
         if (standalone !== undefined && standalone.bytes === o.size) return row("copy", "같은 영상이 따로 한 장으로 서버에 있어요", standalone.id);
         if (m.verdict === "trash") return row("trash", `사진이 ${TRASH_REASON}`, m.serverPhoto!.id);
@@ -79,14 +88,25 @@ export function verify(c: Comparison): Verification {
         const found = active.get(o.sha256);
         if (found !== undefined && found.bytes !== o.size) return row("missing", SIZE_DIFFERS, found.id);
         if (found !== undefined) return row("copy", `같은 사진이 서버에 있어요(${o.keptPath})`, found.id);
+        // 라이브 영상의 사본은 사진 줄이 아니라 사진의 영상 키로만 서버에 있다.
+        const key = liveVideoKey(o.sha256);
+        const carrier = c.snapshot.photos.find((p) => p.live_video_key === key);
+        if (carrier !== undefined) return row("copy", `같은 라이브 영상이 사진에 붙어 서버에 있어요(${o.keptPath})`, carrier.id);
         if (trashed.has(o.sha256)) return row("trash", TRASH_REASON, trashed.get(o.sha256)!.id);
+        const trashedCarrier = c.snapshot.trash.find((p) => p.live_video_key === key);
+        if (trashedCarrier !== undefined) return row("trash", `사진이 ${TRASH_REASON}`, trashedCarrier.id);
         return row("missing", `같은 사진(${o.keptPath})이 서버에 없어요`);
       }
       case "rejected":
       case "unfollowed":
         return row("rejected", o.item === "folder" ? `폴더째: ${o.reason}` : o.reason);
-      case "skipped":
+      case "skipped": {
+        // 이름이 정해진 시스템 폴더(휴지통, NAS 썸네일 등)는 사진을 두는 곳이 아니다. 점으로 시작하는 폴더나
+        // 파일이 아닌 항목은 안을 보지 않았으니 사진이 있을 수 있다.
+        if (o.item === "folder" && SKIPPED_DIRS.has(o.segments.at(-1)!.toLowerCase())) return row("system", o.reason);
+        if (o.item === "folder" || o.reason === NOT_A_FILE) return row("unseen", `안을 보지 않았어요: ${o.reason}`);
         return row("not_photo", o.reason);
+      }
     }
   });
 
@@ -101,7 +121,7 @@ export function verify(c: Comparison): Verification {
 }
 
 /** 서버에 없는(또는 확인하지 못한) 파일 수. 사진이 아닌 파일은 뺀다. */
-export const notOnServer = (v: Verification) => v.counts.trash + v.counts.missing + v.counts.rejected;
+export const notOnServer = (v: Verification) => v.counts.trash + v.counts.missing + v.counts.rejected + v.counts.unseen;
 
 const count = (n: number) => n.toLocaleString("ko-KR");
 
@@ -124,19 +144,26 @@ export function verifySummary(v: Verification, header: string, unfollowed: numbe
   );
   if (k.unbundled > 0) lines.push(`  !! RAW 묶음이 다름       ${count(k.unbundled)}  (사진은 있어요. 앱에서 한 칸으로 묶이지 않아요)`);
   lines.push(
-    `서버에 없음                ${count(notOnServer(v) + k.not_photo)}개`,
+    `서버에 없음                ${count(notOnServer(v) + k.not_photo + k.system)}개`,
     `  휴지통에 있음            ${count(k.trash)}  (30일이 지나면 지워져요)`,
     `  서버에 없음              ${count(k.missing)}`,
     ...grouped("missing"),
     `  올릴 수 없던 파일        ${count(k.rejected)}`,
     ...grouped("rejected"),
+    `  !! 안을 보지 않은 폴더·항목 ${count(k.unseen)}  (점으로 시작하는 숨김 폴더 등. 안에 사진이 있을 수 있어요)`,
+    ...grouped("unseen"),
     `  사진 아님                ${count(k.not_photo)}  (숨김 파일, 편집 정보 같은 옆 파일)`,
+    ...grouped("not_photo"),
+    `  시스템 폴더              ${count(k.system)}  ($RECYCLE.BIN, System Volume Information, @eaDir, __MACOSX. 사진을 두는 곳이 아니에요)`,
     "",
     `모두 ${count(v.rows.length)} = 계획한 폴더 ${count(k.planned)} + 다른 폴더 ${count(k.moved)} + 같은 사진 ${count(k.copy)} + 라이브 영상 ${count(k.live)}` +
-      ` + 묶음 다름 ${count(k.unbundled)} + 휴지통 ${count(k.trash)} + 서버에 없음 ${count(k.missing)} + 올릴 수 없음 ${count(k.rejected)} + 사진 아님 ${count(k.not_photo)}`,
+      ` + 묶음 다름 ${count(k.unbundled)} + 휴지통 ${count(k.trash)} + 서버에 없음 ${count(k.missing)} + 올릴 수 없음 ${count(k.rejected)} + 사진 아님 ${count(k.not_photo)}` +
+      ` + 안 본 폴더 ${count(k.unseen)} + 시스템 폴더 ${count(k.system)}`,
     "(폴더째 건너뛴 것은 폴더 하나를 1개로 셈)",
     "",
-    notOnServer(v) === 0 ? "올릴 사진은 모두 서버에 있어요." : `서버에 없는 사진 ${count(notOnServer(v))}개가 있어요. "서버에 없음" 목록을 봐 주세요.`,
+    ...(notOnServer(v) === 0 ? ["올릴 사진은 모두 서버에 있어요."] : []),
+    ...(notOnServer(v) - k.unseen > 0 ? [`서버에 없는 사진 ${count(notOnServer(v) - k.unseen)}개가 있어요. "서버에 없음" 목록을 봐 주세요.`] : []),
+    ...(k.unseen > 0 ? [`안을 보지 않은 폴더·항목 ${count(k.unseen)}개가 있어요. 안의 사진은 세지 않았어요. "서버에 없음" 목록을 봐 주세요.`] : []),
     "이 확인은 서버에 사진 기록이 있는지만 봐요. 컴퓨터 원본을 지워도 된다는 뜻이 아니에요.",
     "원본을 정리하기 전에 할 일은 docs/BULK_UPLOAD.md \"다 올린 뒤\"에 있어요.",
   );

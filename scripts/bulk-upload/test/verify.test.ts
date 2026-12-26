@@ -136,7 +136,7 @@ describe("verify", () => {
       OneDrive: "rejected",
       "IMG_1.AAE": "not_photo",
     });
-    expect(result.counts).toEqual({ planned: 4, moved: 1, copy: 2, live: 1, unbundled: 2, trash: 4, missing: 7, rejected: 2, not_photo: 1 });
+    expect(result.counts).toEqual({ planned: 4, moved: 1, copy: 2, live: 1, unbundled: 2, trash: 4, missing: 7, rejected: 2, unseen: 0, not_photo: 1, system: 0 });
     expect(notOnServer(result)).toBe(13);
 
     const summary = verifySummary(result, "서버: 로컬  http://127.0.0.1", 1);
@@ -176,5 +176,81 @@ describe("verify", () => {
       expect(direct?.bytes === o.size || carrier !== undefined).toBe(true);
     }
     expect(result.rows.map((r) => r.check)).toEqual(["moved", "moved", "missing", "trash"]);
+  });
+
+  it("같은 라이브 포토가 두 폴더에 있으면 둘째 영상도 사진에 붙은 영상 키로 서버에 있음으로 센다", async () => {
+    const photoBytes = await jpegBytes("두 폴더 라이브");
+    const videoBytes = Buffer.from("두 폴더 라이브 영상");
+    const a = { photo: await plannedFile(root, "A/IMG_1.jpg", photoBytes, JPEG, ["A"]), video: await plannedFile(root, "A/IMG_1.MOV", videoBytes, MOV, ["A"]) };
+    const b = { photo: await plannedFile(root, "B/IMG_1.jpg", photoBytes, JPEG, ["B"]), video: await plannedFile(root, "B/IMG_1.MOV", videoBytes, MOV, ["B"]) };
+    const c = { photo: await plannedFile(root, "C/IMG_2.jpg", await jpegBytes("휴지통 라이브"), JPEG, ["C"]), video: await plannedFile(root, "C/IMG_2.MOV", Buffer.from("휴지통 라이브 영상"), MOV, ["C"]) };
+    const plan = planOf(root, [{ kind: "live", ...a }, { kind: "live", ...c }]);
+    const copyOf = (kept: PlannedFile, file: PlannedFile): Outcome => ({ status: "duplicate", ...file, keptPath: kept.path });
+    plan.outcomes.push(copyOf(a.photo, b.photo), copyOf(a.video, b.video), copyOf(c.video, { ...c.video, path: path.join(root, "D/IMG_2.MOV"), segments: ["D", "IMG_2.MOV"] }));
+    const snapshot: Snapshot = {
+      inboxId: "folder-inbox",
+      folders: [{ id: "folder-a", parent_id: null, name: "A" }, { id: "folder-c", parent_id: null, name: "C" }],
+      photos: [photo(a.photo, { folder_id: "folder-a", live_video_key: `live/${a.video.sha256}.mov` })],
+      trash: [photo(c.photo, { folder_id: "folder-c", live_video_key: `live/${c.video.sha256}.mov`, deleted_at: "2026-12-20T00:00:00Z" })],
+    };
+    const result = verify(compare(plan, snapshot));
+    expect(Object.fromEntries(result.rows.map((row) => [path.relative(root, row.path), row.check]))).toEqual({
+      "A/IMG_1.jpg": "planned",
+      "A/IMG_1.MOV": "live",
+      "C/IMG_2.jpg": "trash",
+      "C/IMG_2.MOV": "trash",
+      "B/IMG_1.jpg": "copy",
+      "B/IMG_1.MOV": "copy",
+      "D/IMG_2.MOV": "trash",
+    });
+  });
+
+  it("사진의 크기가 서버와 다르면 그 사진에 붙은 영상도 라이브 영상으로 세지 않는다", async () => {
+    const live = { photo: await file("크기/live.jpg", []), video: await file("크기/live.mov", [], MOV) };
+    const plan = planOf(root, [{ kind: "live", ...live }]);
+    const snapshot: Snapshot = {
+      inboxId: "folder-inbox",
+      folders: [{ id: "folder-inbox", parent_id: null, name: "받은 편지함" }],
+      photos: [photo(live.photo, { folder_id: "folder-inbox", bytes: live.photo.size + 1, live_video_key: `live/${live.video.sha256}.mov` })],
+      trash: [],
+    };
+    expect(verify(compare(plan, snapshot)).rows.map((row) => row.check)).toEqual(["missing", "missing"]);
+  });
+
+  it("안을 보지 않은 숨김 폴더와 파일이 아닌 항목은 서버에 없음 쪽에 세고, 이름이 정해진 시스템 폴더는 따로 보이되 끝나는 값을 바꾸지 않는다", async () => {
+    const kept = await file("보관/a.jpg", ["보관"]);
+    const passed = (relative: string, reason: string, item: "file" | "folder"): Outcome => ({ status: "skipped", path: path.join(root, relative), segments: relative.split("/"), item, reason });
+    const snapshot: Snapshot = {
+      inboxId: "folder-inbox",
+      folders: [{ id: "folder-keep", parent_id: null, name: "보관" }],
+      photos: [photo(kept, { folder_id: "folder-keep" })],
+      trash: [],
+    };
+    const systemOnly = planOf(root, [{ kind: "photo", file: kept }]);
+    systemOnly.outcomes.push(
+      passed("$RECYCLE.BIN", "숨김·시스템 폴더", "folder"),
+      passed("System Volume Information", "숨김·시스템 폴더", "folder"),
+      passed("@eaDir", "숨김·시스템 폴더", "folder"),
+      passed("__MACOSX", "숨김·시스템 폴더", "folder"),
+      passed("IMG_1.AAE", "아이폰 편집 정보(.AAE)", "file"),
+    );
+    const calm = verify(compare(systemOnly, snapshot));
+    expect(calm.rows.map((row) => row.check)).toEqual(["planned", "system", "system", "system", "system", "not_photo"]);
+    expect(notOnServer(calm)).toBe(0);
+    const calmSummary = verifySummary(calm, "서버: 로컬", 0);
+    expect(calmSummary).toContain("시스템 폴더 4");
+    expect(calmSummary).toContain("아이폰 편집 정보(.AAE) 1");
+    expect(calmSummary).toContain("올릴 사진은 모두 서버에 있어요.");
+
+    const hidden = planOf(root, [{ kind: "photo", file: kept }]);
+    hidden.outcomes.push(passed(".숨긴 사진", "숨김·시스템 폴더", "folder"), passed("이상한 항목", "파일이 아니에요", "file"));
+    const result = verify(compare(hidden, snapshot));
+    expect(result.rows.map((row) => row.check)).toEqual(["planned", "unseen", "unseen"]);
+    expect(notOnServer(result)).toBe(2);
+    const summary = verifySummary(result, "서버: 로컬", 0);
+    expect(summary).not.toContain("모두 서버에 있어요");
+    expect(summary).toContain("안을 보지 않은 폴더·항목 2");
+    expect(summary).toMatch(/모두 3 = .* \+ 안 본 폴더 2 \+ 시스템 폴더 0/);
+    expect(missingRows(result).slice(1).map(([label]) => label)).toEqual(["안을 보지 않음", "안을 보지 않음"]);
   });
 });

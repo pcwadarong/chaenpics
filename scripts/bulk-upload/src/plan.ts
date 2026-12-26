@@ -86,7 +86,7 @@ export type PlanOptions = {
 export const INBOX_NAME = "받은 편지함";
 
 /** 따라 들어가지 않는 폴더. 휴지통, 시스템, NAS와 맥이 만드는 폴더다. 소문자로 비교한다. */
-const SKIPPED_DIRS = new Set(["$recycle.bin", "system volume information", "@eadir", "__macosx"]);
+export const SKIPPED_DIRS = new Set(["$recycle.bin", "system volume information", "@eadir", "__macosx"]);
 /** 사진이 아니라서 건너뛰는 파일. 이름(소문자)이나 확장자로 본다. */
 const SKIPPED_FILES = new Set(["desktop.ini", "thumbs.db"]);
 const SIDECAR_EXTENSIONS: Readonly<Record<string, string>> = {
