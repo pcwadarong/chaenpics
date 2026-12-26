@@ -39,6 +39,9 @@ struct CloseIcon: View {
 
     var body: some View {
         HeaderIcon(title, systemImage: "xmark")
+            // 막대의 시스템 버튼이 그리던 크기와 굵기다. 닫기는 어디서나 이 한 곳에서 정해 같게 보인다.
+            // `.headerIcon`의 17pt는 검색 같은 다른 아이콘 몫이라 건드리지 않고, 닫기만 아이콘에 직접 준다.
+            .font(.system(size: 24, weight: .medium))
     }
 }
 

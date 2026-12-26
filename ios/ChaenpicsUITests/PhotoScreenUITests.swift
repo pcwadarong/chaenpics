@@ -194,7 +194,7 @@ final class PhotoScreenUITests: AppUITestCase {
         let save = app.buttons["이 날짜로 바꾸기"]
         XCTAssertTrue(save.appears(within: 5))
         capture("largest-date-sheet")
-        // 닫기 ×는 제목과 같은 글꼴의 한 줄이라, 두 줄로 꺾이면 그 두 배쯤 된다.
+        // 닫기 버튼은 44pt 한 줄이라, 제목이 두 줄로 꺾이면 그 두 배쯤 된다.
         XCTAssertLessThan(
             app.staticTexts["날짜 바꾸기"].frame.height, app.buttons["닫기"].frame.height * 1.5, "제목이 두 줄로 꺾였다"
         )
