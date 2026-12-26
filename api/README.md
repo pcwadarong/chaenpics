@@ -979,25 +979,41 @@ async scheduled(_: ScheduledController, env: Env) {
 
 ### 백업
 
-`scripts/backup.sh`가 R2를 맥의 외장 디스크로 복사하고, 복사가 성공했을 때만 `POST /backups`로 서버에 남긴다. 위의 백업 알림이 이 기록을 본다.
+`scripts/backup.sh`가 D1(폴더, 태그, 메모, 고친 날짜 같은 사진 정보)을 SQL 파일로 남기고 R2를 맥의 외장 디스크로 복사한다. 둘 다 성공했을 때만 `POST /backups`로 서버에 남긴다. 위의 백업 알림이 이 기록을 본다.
 
 ```bash
 export CHAENPICS_BACKUP_SOURCE="<rclone remote 이름>:<버킷 이름>"
 export CHAENPICS_BACKUP_DEST="/Volumes/<디스크>/chaenpics"   # 처음에 직접 만든다
 export CHAENPICS_API_URL="http://localhost:8787"
+# D1을 읽을 곳과 읽기 전용 토큰. 값은 키체인에서 바로 넣어 셸 기록에 남기지 않는다(아래 "D1 읽기 토큰")
+export CHAENPICS_D1_ACCOUNT_ID="$(security find-generic-password -a "$USER" -s chaenpics-d1-account -w)"
+export CHAENPICS_D1_DATABASE_ID="$(security find-generic-password -a "$USER" -s chaenpics-d1-database -w)"
+export CHAENPICS_D1_TOKEN="$(security find-generic-password -a "$USER" -s chaenpics-d1-read-token -w)"
 # 배포한 서버에 남길 때만. 비밀번호 관리자에서 셸 변수로 바로 넣고 셸 기록에 남기지 않는다(docs/APPLE.md 7번)
 # read -rs CHAENPICS_BACKUP_TOKEN && export CHAENPICS_BACKUP_TOKEN
-scripts/backup.sh --dry-run   # 받아 올 파일만 보여준다. 복사도 기록도 하지 않는다
+scripts/backup.sh --dry-run   # D1을 읽을 수 있는지와 받아 올 사진만 본다. 파일도 기록도 만들지 않는다
 scripts/backup.sh
+```
+
+디스크에는 이렇게 쌓인다. D1 파일은 실행할 때마다 새로 생기고(몇 MB) 스크립트는 예전 파일을 치우지 않는다. 파일 이름의 시각은 읽기 시작한 UTC 시각이다.
+
+```
+/Volumes/<디스크>/chaenpics/
+  d1/chaenpics-d1-2026-12-26T031500Z.sql
+  originals/  live/  thumbs/
 ```
 
 | 경우 | 하는 일 |
 | --- | --- |
-| 복사 성공 | 서버에 남기고 0으로 끝난다 |
+| D1과 복사 둘 다 성공 | 서버에 남기고 0으로 끝난다 |
+| D1 실패(토큰, 네트워크, 읽는 사이에 줄 수가 바뀜) | 사진 복사는 그대로 하고, 남기지 않고 1로 끝난다. 어느 쪽이 실패했는지 따로 적는다 |
 | 복사 실패 | 남기지 않고 1로 끝난다. 다시 실행하면 이미 받은 파일은 건너뛴다 |
 | 복사는 됐는데 기록 실패(서버 꺼짐 등) | 1로 끝난다. 서버를 켜고 다시 실행한다 |
 | 받을 폴더가 없음(디스크가 빠짐) | 아무것도 하지 않고 1로 끝난다. 그대로 돌리면 rclone이 내장 디스크의 `/Volumes` 아래에 같은 이름의 폴더를 만들어 채운다 |
 | 환경 변수가 비었거나 모르는 인자 | 아무것도 하지 않고 2로 끝난다 |
+
+- **D1이 실패하면 백업 전체를 실패로 본다.** 사진만 있으면 폴더, 태그, 메모, 고친 날짜와 위치(`*_override`)를 잃는다. 서버에 남기면 30일 동안 백업 알림이 오지 않으니, 되살릴 수 있는 백업이 다 있을 때만 남긴다. 그래도 사진 복사는 미루지 않는다. 사진은 다시 만들 수 없다.
+- **D1을 사진보다 먼저 읽는다.** 사진은 휴지통 비우기 말고는 R2에서 없어지지 않아서, 먼저 읽은 D1에 있는 사진은 뒤이은 복사로 디스크에 온다. 반대 순서면 복사하는 사이에 올린 사진이 D1에만 있다.
 
 - **원본과 영상의 백업본은 고쳐 쓰지 않는다.** 맨 위 폴더마다 따로 받는다.
 
@@ -1013,6 +1029,65 @@ scripts/backup.sh
 - **끝난 시각은 서버가 받은 때다.** 스크립트는 시각을 보내지 않는다. 맥의 시계가 앞서 있으면 미래 시각이 남아 백업 알림이 오래 오지 않아서다.
 - **배포한 서버에는 `BACKUP_TOKEN`으로 남긴다.** `CHAENPICS_BACKUP_TOKEN`이 있으면 `Authorization: Bearer`로 보낸다. 인자가 아니라 표준 입력의 헤더(`curl -H @-`)로 넘겨서 `ps`에 보이지 않는다. 이 토큰은 `POST /backups` 하나만 통과한다.
 - 버킷 이름, 폴더, 서버 주소는 레포에 적지 않는다. rclone 설정(`rclone config`)과 셸의 환경 변수에 둔다.
+
+#### D1 내보내기
+
+`api/backup/exportD1.ts`가 Cloudflare API의 D1 `/raw`로 읽는다. Node만 있으면 되고 `npm ci`는 필요 없다.
+
+- **`wrangler d1 export`를 쓰지 않는다.** 그 API는 D1 Write 권한을 요구한다([Cloudflare 문서](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/export/)). 맥에는 읽기 토큰만 둔다(소유자 결정 2026-12-26). 게다가 내보내는 동안 DB가 다른 요청을 받지 못한다.
+- **보내는 SQL은 코드에 고정한 읽기 문장뿐이다.** `sqlite_master` 조회, `PRAGMA table_info`, 표마다 `SELECT`. 인자나 환경 변수로 SQL을 받지 않고, 이 모양이 아닌 문장은 보내기 전에 멈춘다(`test/exportD1.test.ts`가 확인한다).
+- **표마다 따로 읽는다. 그래서 표끼리 시점이 다를 수 있다.** 백업하는 동안 앱과 웹에서 사진을 올리거나 고치지 않는다. 표를 다 읽은 뒤 줄 수를 다시 세어 다르면 실패로 끝낸다. 줄 수가 같은 수정(값만 바뀜)은 이걸로 잡지 못한다.
+- **쪽은 `rowid` 순서로 나눈다.** 앞 쪽의 마지막 `rowid`보다 큰 것부터 500줄씩 읽어서 OFFSET처럼 밀려 빠지거나 두 번 읽히는 줄이 없다.
+- **값은 SQLite의 `quote()`로 받는다.** 따옴표가 든 글, BLOB, 실수, 2^53을 넘는 정수가 그대로 되살아난다.
+- 파일은 `.partial`에 쓰고 다 쓰면 최종 이름으로 바꾼다. 같은 이름이 이미 있으면 덮어쓰지 않고 실패한다. D1 내부 표(`_cf_KV`)와 `sqlite_` 표는 넣지 않는다. `d1_migrations`는 넣는다.
+
+#### D1 읽기 토큰
+
+소유자가 Cloudflare 대시보드에서 한 번 만든다. 토큰, 계정 id, DB id는 레포, `.env`, 셸 기록에 남기지 않는다.
+
+1. **Manage account → Settings → Account API tokens**에서 계정 소유 토큰을 만든다. 사용자 토큰(프로필 → API tokens)보다 이쪽이 한 계정에만 묶인다.
+2. 권한은 **Account / D1 / Read** 하나만 둔다. D1 Edit, R2, Workers 같은 다른 권한은 넣지 않는다.
+3. 대상은 이 계정 하나만 둔다.
+4. 만료는 1년으로 두고, 끝나기 전에 새로 만든다.
+5. 집 IP가 고정이면 **Client IP address filtering**으로 그 IP만 허용한다. 고정이 아니면 넘긴다.
+6. 만든 값을 키체인에 넣는다. `-w`를 맨 끝에 두면 값을 화면에 보이지 않게 묻는다. 계정 id와 DB id(`wrangler d1 list`의 그 DB 줄)도 같은 방법으로 넣는다.
+
+```bash
+security add-generic-password -a "$USER" -s chaenpics-d1-read-token -w
+security add-generic-password -a "$USER" -s chaenpics-d1-account -w
+security add-generic-password -a "$USER" -s chaenpics-d1-database -w
+```
+
+> **토큰을 DB 하나로 좁힐 수 없다.** Cloudflare 문서(2026-12-26 확인)에서 토큰의 대상은 계정 단위이고 D1 데이터베이스를 고르는 칸이 없다. 그래서 이 토큰은 같은 계정의 다른 D1(staging과 prod)도 읽을 수 있다. 읽기만 되니 지우거나 바꿀 수는 없다. 샜다고 의심되면 대시보드에서 바로 지우고 새로 만든다.
+
+**읽기 전용인지 확인한다.** 만든 직후 한 번, 데이터를 바꾸지 않는 쓰기 문장을 보내 본다. 조건이 늘 거짓이라 넣는 줄이 없다.
+
+```bash
+printf 'Authorization: Bearer %s\n' "$CHAENPICS_D1_TOKEN" | curl --silent -H @- -H 'content-type: application/json' \
+  --data '{"sql":"INSERT INTO backup_runs SELECT * FROM backup_runs WHERE 0"}' \
+  "https://api.cloudflare.com/client/v4/accounts/$CHAENPICS_D1_ACCOUNT_ID/d1/database/$CHAENPICS_D1_DATABASE_ID/raw"
+```
+
+| 응답 | 뜻 |
+| --- | --- |
+| `"success": false`와 권한 오류 | 읽기 전용이다. 쓰면 된다 |
+| `"success": true` | 쓰기 권한이 있다. 멈추고 토큰을 지운 뒤 권한을 다시 고른다 |
+
+없는 표에 쓰는 문장(`... FROM 없는_표`)으로는 가리지 못한다. SQLite는 권한을 보기 전에 표부터 찾아서, 읽기 전용이어도 "no such table"이 올 수 있다.
+
+#### D1 되살리기
+
+백업 파일은 빈 DB에 그대로 넣는 SQL이다. 표를 만들고, 줄을 넣고, 색인을 만든다. 쓰고 있는 로컬 DB(`api/.wrangler`)와 섞이지 않게 새 폴더에 넣는다.
+
+```bash
+cd api
+f="/Volumes/<디스크>/chaenpics/d1/chaenpics-d1-<시각>.sql"
+npx wrangler d1 execute DB --local --persist-to /tmp/chaenpics-restore --file "$f" -y
+npx wrangler d1 execute DB --local --persist-to /tmp/chaenpics-restore --command "SELECT count(*) FROM photos"
+npx wrangler dev --local --persist-to /tmp/chaenpics-restore   # 앱의 Local 빌드나 웹으로 폴더와 태그를 본다
+```
+
+이 로컬 서버의 R2는 비어 있어 사진은 보이지 않는다. 사진은 디스크의 `originals/`에 내용 해시 이름으로 있고, D1의 `r2_key`가 그 이름이다. `sqlite3 /tmp/chaenpics.db < "$f"`로도 열 수 있다.
 
 ### 배포하기 전에 할 것 (#18)
 

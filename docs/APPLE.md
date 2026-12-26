@@ -59,6 +59,7 @@ Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. �
 | APNs 키 `AuthKey_2W2HAJ3XJR.p8` | 6번 | 비밀 | Worker secret(`APNS_PRIVATE_KEY`). 비밀번호 관리자 |
 | 세션 서명 키 | 소유자 맥에서 만든다(7번) | 비밀 | Worker secret(`SESSION_SECRET`) |
 | 백업 스크립트 토큰 | 소유자 맥에서 만든다(7번) | 비밀 | Worker secret(`BACKUP_TOKEN`), 맥의 비밀번호 관리자. `scripts/backup.sh`는 환경 변수 `CHAENPICS_BACKUP_TOKEN`으로 받는다 |
+| D1 읽기 토큰, 계정 id, DB id | Cloudflare 대시보드(`api/README.md` "D1 읽기 토큰") | 비밀 | 맥의 키체인. D1 Read 권한만. `scripts/backup.sh`는 `CHAENPICS_D1_TOKEN`, `CHAENPICS_D1_ACCOUNT_ID`, `CHAENPICS_D1_DATABASE_ID`로 받는다 |
 | Sign in with Apple 키 `.p8`, Key ID | 만들지 않는다(5번) | 비밀 / 공개 | 쓰게 되면 Worker secret |
 
 `sub`는 Apple이 이 팀의 앱에서 내 계정에 주는 고정된 id다. 메일 주소는 "나의 이메일 가리기"를 고르면 바뀔 수 있어서, 한 사람만 통과시키는 기준은 `sub`로 둔다.
