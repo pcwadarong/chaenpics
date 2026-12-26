@@ -1,5 +1,5 @@
 /**
- * staging R2 버킷의 CORS 규칙(`r2-cors.json`)이 넓어지지 않았는지 본다. 원격에는 아무것도 하지 않는다.
+ * R2 버킷의 CORS 규칙(`r2-cors.json`)이 넓어지지 않았는지 본다. 원격에는 아무것도 하지 않는다.
  * 규칙은 소유자가 wrangler로 직접 건다(명령은 docs/STAGING.md 9-1).
  *
  * 웹이 R2로 직접 보내는 요청은 둘뿐이다.
@@ -12,7 +12,7 @@
 export const ALLOWED_METHODS = ["GET", "PUT"];
 export const ALLOWED_HEADERS = ["content-type", "if-none-match", "x-amz-checksum-sha256"];
 
-/** 문제를 모두 돌려준다. 비어 있으면 통과. `webOrigin`은 `api/wrangler.jsonc`의 `env.staging.vars.WEB_ORIGIN`. */
+/** 문제를 모두 돌려준다. 비어 있으면 통과. `webOrigin`은 `api/wrangler.jsonc`에서 같은 환경의 `vars.WEB_ORIGIN`. */
 export function checkCorsRules(json: unknown, webOrigin: string): string[] {
   const problems: string[] = [];
   const rules = (json as { rules?: unknown } | null)?.rules;
@@ -41,6 +41,24 @@ export function checkCorsRules(json: unknown, webOrigin: string): string[] {
     if (expose.length > 0) problems.push(`${at}: 웹은 R2 응답 헤더를 읽지 않아서 exposeHeaders는 비워 둬요. 읽게 되면 이 검사와 문서를 같이 고쳐요.`);
   }
   return problems;
+}
+
+/**
+ * prod 버킷의 규칙을 staging 규칙(`r2-cors.json`)에서 출처만 바꿔 만든다. 메서드와 헤더는 그 파일 한 곳에서만 고치고,
+ * 출처는 `env.prod.vars.WEB_ORIGIN`에서 온다. 둘 다 커밋한 값이라 레포에서 리뷰할 수 있다.
+ * 만든 규칙은 `checkCorsRules`를 거치고, staging 출처가 어디에든 남아 있으면 문제로 돌려준다.
+ */
+export function deriveCorsRules(base: unknown, webOrigin: string, staleOrigin: string): { json: unknown; problems: string[] } {
+  const rules = (base as { rules?: unknown } | null)?.rules;
+  const json = Array.isArray(rules)
+    ? {
+        ...(base as object),
+        rules: rules.map((rule) => ({ ...rule, allowed: { ...(rule as { allowed?: object } | null)?.allowed, origins: [webOrigin] } })),
+      }
+    : base;
+  const problems = checkCorsRules(json, webOrigin);
+  if (JSON.stringify(json).includes(staleOrigin)) problems.push(`만든 규칙에 staging 출처(${staleOrigin})가 남아 있어요.`);
+  return { json, problems };
 }
 
 function isStrings(value: unknown): value is string[] {

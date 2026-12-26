@@ -10,6 +10,8 @@
     "db:setup": "wrangler d1 migrations apply DB --local && node seed/run.ts",
     "staging:config": "node staging/config.ts",
     "staging:check": "node staging/config.ts --check",
+    "prod:config": "node staging/config.ts --env prod",
+    "prod:check": "node staging/config.ts --env prod --check",
     "test": "vitest run",
     "typecheck": "tsc"
   },
