@@ -221,6 +221,9 @@ enum PhotoRepositoryError: Error, Equatable {
     /// 다시 보낸 이름 붙이기나 합치기가 저장됐는데, 그 사람이 그사이 다른 사람에게 합쳐져 보여줄 사람이 없다.
     /// 저장하지 않았다고 알리면 틀린다. 인물 탭을 다시 읽는다.
     case savedButPersonMerged
+    /// 서버가 버킷과 DB의 환경 이름이 맞는지 확인하지 못해 아무것도 지우지 않고 멈췄다(503 `environment_unverified`).
+    /// 서버가 답했으니 응답을 못 받은 것과 다르다. 앱이 고칠 수 있는 일이 아니라 서버 설정을 봐야 한다.
+    case environmentUnverified
 }
 
 /// 화면 하나를 그리려고 여러 목록을 읽는 한 번. 이 안의 읽기에는 저장소가 같은 시점의 값을 준다.

@@ -402,6 +402,30 @@ struct PurgeFormTests {
         #expect(await form.purge())
     }
 
+    @Test("서버가 환경을 확인하지 못해 멈췄을 때, 사진이 그대로라고 알리고 다시 확인한 뒤 보낼 수 있어야 한다")
+    func environmentUnverified() async throws {
+        try await base.trash(unlocked)
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .refuseUnverified : .normal })
+        let form = PurgeForm(target: try await base.target(unlocked), editor: PhotoEditor(repository: repository))
+        #expect(await form.purge() == false)
+        #expect(form.alert == PurgeAlert(step: .failure, title: "비우지 않았어요", message: "서버 설정을 확인해야 해요. 사진은 그대로 있어요"))
+        #expect(try await base.trashedIds == unlocked)
+        #expect(form.canConfirmAgain)
+        form.confirmAgain()
+        #expect(await form.purge())
+        #expect(form.alert?.step == .result)
+    }
+
+    @Test("서버가 환경이 아닌 다른 이유로 못 받았을 때, 예전 제목과 글을 그대로 보여야 한다")
+    func otherFailuresKeepTheOldWording() async throws {
+        try await base.trash(unlocked)
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .fail : .normal })
+        let form = PurgeForm(target: try await base.target(unlocked), editor: PhotoEditor(repository: repository))
+        #expect(await form.purge() == false)
+        #expect(form.alert?.title == "지금 비우기")
+        #expect(form.alert?.message == "응답을 받지 못해 비우기가 시작됐는지 알 수 없어요. 사진을 다시 확인해 주세요")
+    }
+
     @Test("버린 것을 되돌릴 수 있는 동안 그중 일부를 비웠을 때, 이제 할 수 없는 되돌리기는 사라지고 다른 기록은 남아야 한다")
     func forgetsImpossibleUndo() async throws {
         let editor = PhotoEditor(repository: base)

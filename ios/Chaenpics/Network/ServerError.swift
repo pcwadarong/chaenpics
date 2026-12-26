@@ -64,6 +64,8 @@ struct ServerError: Decodable, Equatable {
         case "not_in_group": photoIds.map { .notInGroup($0) }
         case "photo_trashed": photoIds.map { .photoTrashed($0) }
         case "live_video_erased": photoIds.map { .liveVideoErased($0) }
+        // 상태 값(지금은 503)이 아니라 코드로 알아본다.
+        case "environment_unverified": .environmentUnverified
         default: nil
         }
     }

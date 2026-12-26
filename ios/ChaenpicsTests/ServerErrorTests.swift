@@ -22,6 +22,8 @@ struct ServerErrorTests {
         (409, #"{"error":"changed_later","photo_ids":["photo-03"]}"#, .changedLater(["photo-03"])),
         (409, #"{"error":"changed_later","photo_ids":[],"day":"2026-10-02"}"#, .changedLater([])),
         (409, #"{"error":"faces_changed"}"#, .facesChanged),
+        (503, #"{"error":"environment_unverified"}"#, .environmentUnverified),
+        (500, #"{"error":"environment_unverified"}"#, .environmentUnverified),
         (409, #"{"error":"photo_purging","photo_ids":["photo-04"]}"#, .photoPurging(["photo-04"])),
         (409, #"{"error":"confirmation_required","target_count":12}"#, .confirmationRequired(targetCount: 12)),
         (409, #"{"error":"already_undone"}"#, .alreadyUndone),
