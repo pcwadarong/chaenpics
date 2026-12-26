@@ -191,6 +191,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         private weak var doubleTap: UITapGestureRecognizer?
         private weak var zoomPan: UIPanGestureRecognizer?
         private var isPinching = false
+        /// 벌리는 중에 한 손가락을 뗐다. 다시 대면 새 가운데에서 잰다.
+        private var pinchLostFinger = false
 
         private var zoomGestures: PhotoZoom.Gestures {
             PhotoZoom.gestures(isZoomed: pager.zoom?.isZoomed == true, isPinching: isPinching)
@@ -254,15 +256,25 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             switch pinch.state {
             case .began:
                 isPinching = true
+                pinchLostFinger = false
                 lockForZoom(view)
-                zoom.pinch(pinch.scale, pinch.location(in: view), view.bounds.size, false)
+                zoom.pinch(pinch.scale, pinch.location(in: view), view.bounds.size, .moved)
             case .changed:
                 // 한 손가락을 먼저 떼면 가운데가 남은 손가락으로 튄다. 두 손가락일 때만 따라간다.
-                guard pinch.numberOfTouches >= 2 else { return }
-                zoom.pinch(pinch.scale, pinch.location(in: view), view.bounds.size, false)
+                guard pinch.numberOfTouches >= 2 else {
+                    pinchLostFinger = true
+                    return
+                }
+                // 다시 대면 가운데가 달라져, 그 자리와 배율 1에서 새로 잰다.
+                let phase: ZoomTracking.PinchPhase = pinchLostFinger ? .regrabbed : .moved
+                if pinchLostFinger {
+                    pinchLostFinger = false
+                    pinch.scale = 1
+                }
+                zoom.pinch(pinch.scale, pinch.location(in: view), view.bounds.size, phase)
             case .ended, .cancelled, .failed:
                 isPinching = false
-                zoom.pinch(pinch.scale, pinch.location(in: view), view.bounds.size, true)
+                zoom.pinch(pinch.scale, pinch.location(in: view), view.bounds.size, .ended)
                 // 배율이 그대로면 다시 그리지 않아 여기서 푼다. 커진 채 놓았으면 계속 잠긴다.
                 lockForZoom(view)
             default: break
@@ -347,7 +359,7 @@ struct PagerZoom {
     let canBegin: Bool
     let isZoomed: Bool
     /// 벌리기 시작한 때부터의 배율과 두 손가락 가운데. 끝나면 `ended`가 true다.
-    let pinch: (_ ratio: CGFloat, _ location: CGPoint, _ bounds: CGSize, _ ended: Bool) -> Void
+    let pinch: (_ ratio: CGFloat, _ location: CGPoint, _ bounds: CGSize, _ phase: ZoomTracking.PinchPhase) -> Void
     /// 커진 사진을 끈 거리. 끝나면 놓을 때의 속도(pt/초)를 준다.
     let pan: (_ translation: CGSize, _ bounds: CGSize, _ endVelocity: CGSize?) -> Void
     let doubleTap: (_ location: CGPoint, _ bounds: CGSize) -> Void

@@ -150,20 +150,35 @@ struct ZoomTracking: Equatable {
         var settled: PhotoZoom?
     }
 
-    /// 두 손가락으로 벌린다. `ratio`는 벌리기 시작한 때부터의 배율, `point`는 화면 가운데에서 잰 두 손가락 가운데다.
-    mutating func pinch(ratio: CGFloat, at point: CGPoint, ended: Bool, canZoom: Bool, content: CGSize, container: CGSize) -> Step {
-        guard canZoom, !isIgnoring else { return ignore(ended: ended) }
+    /// 벌리기의 어느 때인지.
+    enum PinchPhase: Equatable {
+        /// 두 손가락이 움직였다.
+        case moved
+        /// 한 손가락을 뗐다가 다시 댔다. 가운데가 바뀌어 지금 자리에서 새로 잰다. 배율도 1부터 다시 센다.
+        case regrabbed
+        /// 손을 뗐거나 취소됐다. 이때의 자리는 먼저 뗀 손가락을 빼고 남은 손가락이라 쓰지 않는다.
+        case ended
+    }
+
+    /// 두 손가락으로 벌린다. `ratio`는 벌리기(또는 다시 댄 때)부터의 배율, `point`는 화면 가운데에서 잰 두 손가락 가운데다.
+    mutating func pinch(
+        ratio: CGFloat, at point: CGPoint, phase: PinchPhase, canZoom: Bool, content: CGSize, container: CGSize
+    ) -> Step {
+        guard canZoom, !isIgnoring else { return ignore(ended: phase == .ended) }
+        // 끝에서는 마지막 두 손가락 때의 배율과 자리로 멈출 자리만 정한다. 끝의 자리로 다시 재면 놓는 순간 사진이 옆으로 튄다.
+        if phase == .ended {
+            start = nil
+            return Step(settled: zoom.settled(content: content, container: container))
+        }
         var step = Step()
         if start == nil {
             step.beginsZoom = !zoom.isZoomed
+        }
+        if start == nil || phase == .regrabbed {
             start = zoom
             anchor = point
         }
         zoom = PhotoZoom.pinched(from: start ?? zoom, ratio: ratio, anchor: anchor, to: point, content: content, container: container)
-        if ended {
-            start = nil
-            step.settled = zoom.settled(content: content, container: container)
-        }
         return step
     }
 

@@ -76,10 +76,10 @@ struct PhotoPager: View {
         return .init(
             canBegin: canZoom,
             isZoomed: zoom.isZoomed,
-            pinch: { ratio, location, bounds, ended in
+            pinch: { ratio, location, bounds, phase in
                 guard let image else { return }
                 let step = tracking.pinch(
-                    ratio: ratio, at: centered(location, in: bounds), ended: ended, canZoom: canZoom,
+                    ratio: ratio, at: centered(location, in: bounds), phase: phase, canZoom: canZoom,
                     content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
                 )
                 apply(step, image: image, container: bounds)

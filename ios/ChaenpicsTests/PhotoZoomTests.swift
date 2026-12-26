@@ -169,7 +169,54 @@ struct ZoomTrackingTests {
     private let content = CGSize(width: 393, height: 294.75)
 
     private func pinch(_ tracking: inout ZoomTracking, _ ratio: CGFloat, ended: Bool = false, canZoom: Bool = true) -> ZoomTracking.Step {
-        tracking.pinch(ratio: ratio, at: .zero, ended: ended, canZoom: canZoom, content: content, container: container)
+        tracking.pinch(ratio: ratio, at: .zero, phase: ended ? .ended : .moved, canZoom: canZoom, content: content, container: container)
+    }
+
+    private func pinch(
+        _ tracking: inout ZoomTracking, _ ratio: CGFloat, at point: CGPoint, _ phase: ZoomTracking.PinchPhase
+    ) -> ZoomTracking.Step {
+        tracking.pinch(ratio: ratio, at: point, phase: phase, canZoom: true, content: content, container: container)
+    }
+
+    @Test("한 손가락을 먼저 떼어 끝의 자리가 마지막 두 손가락 가운데와 달라도, 놓는 순간 사진이 옆으로 움직이지 않아야 한다")
+    func endPositionDoesNotMovePhoto() {
+        var tracking = ZoomTracking()
+        let center = CGPoint(x: 40, y: 0)
+        _ = pinch(&tracking, 1, at: center, .moved)
+        _ = pinch(&tracking, 2, at: center, .moved)
+        let before = tracking.zoom
+        // 남은 손가락은 가운데에서 150pt 떨어져 있다.
+        let settled = pinch(&tracking, 2, at: CGPoint(x: 190, y: 0), .ended).settled
+        #expect(tracking.zoom == before)
+        #expect(settled == before.settled(content: content, container: container))
+        #expect(settled?.offset == before.offset)
+    }
+
+    @Test("끝에서 위치를 쓰지 않아도, 1배 아래로 오므렸다 놓으면 원래대로, 4배를 넘겨 벌렸다 놓으면 4배로 와야 한다")
+    func endStillSettlesRange() {
+        var small = ZoomTracking()
+        _ = pinch(&small, 0.5, at: .zero, .moved)
+        #expect(pinch(&small, 0.5, at: CGPoint(x: 100, y: 0), .ended).settled == PhotoZoom())
+
+        var large = ZoomTracking()
+        _ = pinch(&large, 8, at: .zero, .moved)
+        #expect(pinch(&large, 8, at: CGPoint(x: 100, y: 0), .ended).settled?.scale == PhotoZoom.maxScale)
+    }
+
+    @Test("한 손가락을 뗐다가 다른 자리에 다시 대도 사진이 튀지 않고, 그 뒤로는 손가락을 따라가야 한다")
+    func regrabDoesNotJump() {
+        var tracking = ZoomTracking()
+        _ = pinch(&tracking, 1, at: .zero, .moved)
+        _ = pinch(&tracking, 2, at: .zero, .moved)
+        let before = tracking.zoom
+        // 다시 댄 두 손가락의 가운데는 120pt 옆이고, 배율은 1부터 다시 센다.
+        let step = pinch(&tracking, 1, at: CGPoint(x: 120, y: 0), .regrabbed)
+        #expect(!step.beginsZoom)
+        #expect(tracking.zoom == before)
+        _ = pinch(&tracking, 1, at: CGPoint(x: 130, y: 0), .moved)
+        #expect(tracking.zoom.offset.width == before.offset.width + 10)
+        _ = pinch(&tracking, 1.5, at: CGPoint(x: 130, y: 0), .moved)
+        #expect(tracking.zoom.scale == 3)
     }
 
     @Test("원래 크기에서 벌리거나 두 번 누르기 시작할 때만 새 확대로 쳐야 한다")
