@@ -59,7 +59,10 @@ struct PhotoPager: View {
         }
         // 정보를 열면 사진이 작아지는 자리로 가니 확대를 푼다.
         .onChange(of: fill > 0) { _, isLifted in
-            if isLifted, zoom != PhotoZoom() { animate { zoom = PhotoZoom() } }
+            guard isLifted else { return }
+            // 끌던 손가락이 남아 있으면 다음 움직임이 시작 때의 배율로 되돌려, 정보가 열린 채 다시 커진다.
+            gestureStart = nil
+            if zoom != PhotoZoom() { animate { zoom = PhotoZoom() } }
         }
         .onDisappear {
             thumbnails.releaseAll()
@@ -116,6 +119,7 @@ struct PhotoPager: View {
     /// 손을 뗀 자리로 옮기고, 썸네일로는 흐릴 만큼 커졌으면 원본을 받는다.
     private func settle(_ settled: PhotoZoom, image: UIImage, container: CGSize) {
         animate { zoom = settled }
+        guard settled.isZoomed else { return original.retryAfterFailure() }
         guard let photo = photo(photoId), original.image(of: photoId) == nil else { return }
         let fitted = PhotoZoom.fitted(image.size, in: container)
         let originalEdge = CGFloat(min(max(photo.width, photo.height), ZoomedOriginal.maxEdge))

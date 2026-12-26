@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import Chaenpics
 
@@ -103,5 +104,40 @@ struct PhotoZoomTests {
         #expect(needs(2))
         #expect(!needs(4, original: 1600))
         #expect(!needs(4, original: 1700))
+        // 세로로 긴 사진은 1배에서도 썸네일이 모자라지만, 원래 크기로 놓일 때는 받지 않는다.
+        #expect(!PhotoZoom.needsSharper(scale: 1, fittedEdge: 715, displayScale: 3, imageEdge: 1600, originalEdge: 4032))
+        #expect(PhotoZoom.needsSharper(scale: 1.5, fittedEdge: 715, displayScale: 3, imageEdge: 1600, originalEdge: 4032))
+    }
+}
+
+@MainActor
+struct ZoomedOriginalTests {
+    private actor Calls {
+        var count = 0
+        func add() { count += 1 }
+    }
+
+    @Test("원본을 받지 못하면 같은 사진에서 다시 받지 않고, 원래 크기로 돌아갔거나 다른 사진에 다녀오면 한 번 더 받아야 한다")
+    func retriesOnlyAfterReset() async throws {
+        let calls = Calls()
+        let original = ZoomedOriginal { _ in
+            await calls.add()
+            throw URLError(.fileDoesNotExist)
+        }
+        let photo = Photo.exported("photo")
+        original.load(photo)
+        try await waitUntil { original.failed }
+        original.load(photo)
+        original.load(photo)
+        #expect(await calls.count == 1)
+
+        original.retryAfterFailure()
+        original.load(photo)
+        try await waitUntil { await calls.count == 2 && original.failed }
+
+        original.release()
+        original.load(photo)
+        try await waitUntil { await calls.count == 3 }
+        #expect(original.image(of: photo.id) == nil)
     }
 }

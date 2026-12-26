@@ -80,10 +80,12 @@ struct PhotoZoom: Equatable {
     /// 확대한 크기에서 지금 그림의 픽셀이 화면 픽셀보다 모자라 흐려 보이는지. 원본이 지금 그림보다 크지 않으면 받아도 나아지지 않는다.
     /// 모두 긴 변으로 잰다. `fittedEdge`는 맞춘 크기(pt), `imageEdge`와 `originalEdge`는 픽셀이다.
     /// 사진 정보의 가로세로는 방향을 맞추기 전일 수 있어 긴 변끼리 견준다.
+    /// 원래 크기에서는 받지 않는다. 세로로 긴 사진은 1배에서도 썸네일이 모자라지만, 오므렸다 놓기만 해도 큰 파일을 받게 된다.
     static func needsSharper(
         scale: CGFloat, fittedEdge: CGFloat, displayScale: CGFloat, imageEdge: CGFloat, originalEdge: CGFloat
     ) -> Bool {
         let margin: CGFloat = 1.1
+        guard PhotoZoom(scale: scale).isZoomed else { return false }
         return scale * fittedEdge * displayScale > imageEdge * margin && originalEdge > imageEdge * margin
     }
 
