@@ -1,12 +1,15 @@
+import type { Client } from "../api/client.ts";
 import type { Folder, Photo } from "../api/types.ts";
 import { type ExportDeps, type ExportRequest, openExport } from "../export/exportPanel.ts";
 import type { FileLoader } from "../files/fileLoader.ts";
 import { folderDetail, NO_FILTER, type PhotoFilter, photoCountUnder } from "../folders/folderDetail.ts";
 import { byteText, countText, photoCountText } from "../library/format.ts";
-import { daySections, folderIdsUnder, folderPath, type Library, newestFirst } from "../library/library.ts";
+import { daySections, folderIdsUnder, folderPath, type Library, newestFirst, withPhotos } from "../library/library.ts";
 import { type SearchIndex, search, searchIndex, words } from "../search/search.ts";
+import { type Trashed, toggled, trashRequest, trashTargets, trashTexts, undoRequest, undoTexts } from "../trash/trash.ts";
+import { openConfirmSheet, showUndoNotice } from "../trash/trashUi.ts";
 import { button, h, present } from "./dom.ts";
-import { photoGrid } from "./photoGrid.ts";
+import { markPicked, photoGrid } from "./photoGrid.ts";
 import { openViewer } from "./viewer.ts";
 
 type View =
@@ -25,12 +28,22 @@ type View =
  */
 export function mountApp(
   root: HTMLElement,
-  library: Library,
+  received: Library,
   loader: FileLoader,
   exportDeps: ExportDeps,
+  trash: TrashDeps,
   onSignOut?: () => Promise<SignOutResult>,
 ) {
-  const index: SearchIndex = searchIndex(library);
+  /** 휴지통으로 보내거나 되돌리면 사진 목록만 바꿔 끼운다. 목록을 다시 받지 않아서 보던 화면이 그대로다. */
+  let library = received;
+  let index: SearchIndex = searchIndex(library);
+  /** 고르는 중이면 고른 사진 id, 아니면 `null`. 화면을 바꾸면 푼다. */
+  let picked: Set<string> | null = null;
+  /** 지금 화면의 그리드와 선택 막대. 고를 때마다 다시 그리지 않고 표시만 바꾼다. */
+  let pickedGrid: HTMLElement | null = null;
+  let pickBar: { count: HTMLElement; send: HTMLButtonElement } | null = null;
+  // 다시 그렸으면 지난 라이브러리의 되돌리기 알림은 쓸 수 없다. 누르면 떠난 화면에 그린다.
+  document.querySelector(".undo-notice")?.remove();
   const expanded = new Set(library.folders.map((folder) => folder.id));
   const tree = h("ul", { class: "folder-tree", attrs: { "aria-label": "폴더" } });
   const pane = h("section", { class: "pane" });
@@ -65,8 +78,15 @@ export function mountApp(
   );
   go(view);
 
+  /** 다른 화면으로 가거나 목록이 바뀌면 고른 것을 푼다. */
   function go(next: View) {
     view = next;
+    picked = null;
+    draw();
+  }
+
+  /** 지금 화면을 다시 그린다. 고른 것은 그대로다. */
+  function draw() {
     screen.abort();
     screen = new AbortController();
     drawTree();
@@ -154,6 +174,7 @@ export function mountApp(
           h(
             "span",
             { class: "screen-actions" },
+            pickToggle(draw),
             button("이 폴더에서 검색", () => go(searchFrom(folder.id)), "button"),
             // 거르는 중이면 보이는 사진만, 아니면 하위 폴더까지 폴더째로 내보낸다.
             button(
@@ -202,6 +223,7 @@ export function mountApp(
           ),
         detail.countText !== null && h("p", { class: "meta count-line", text: detail.countText }),
         detail.photos.length === 0 ? h("p", { class: "status", text: detail.emptyText }) : grid(detail.photos),
+        selectionBar(),
       ]),
     );
   }
@@ -230,6 +252,8 @@ export function mountApp(
       const ids = new Set(words(index, input.value).flatMap((word) => word.meanings.map((meaning) => meaning.id)));
       view = { ...current, text: input.value, off: new Set([...current.off].filter((id) => ids.has(id))) };
       current = view;
+      // 결과가 바뀌면 고른 것을 푼다. 보이지 않는 사진이 고른 채로 남지 않게.
+      picked = null;
       drawResults();
     });
     input.addEventListener("keydown", (event) => {
@@ -247,6 +271,7 @@ export function mountApp(
         if (!off.delete(id)) off.add(id);
         view = { ...current, off };
         current = view;
+        picked = null;
         drawResults();
       };
       const unknown = result.words.filter((word) => word.meanings.length === 0).map((word) => `‘${word.text}’`);
@@ -265,6 +290,7 @@ export function mountApp(
                 () => {
                   view = { ...current, scopeId: inScope ? null : scope.id };
                   current = view;
+                  picked = null;
                   drawResults();
                 },
                 `chip${inScope ? " is-on" : ""}`,
@@ -279,6 +305,7 @@ export function mountApp(
             result.hasFilters &&
               photos.length > 0 &&
               button("ZIP으로 내보내기", () => exportPhotos({ kind: "photos", photos }, "검색 결과", photos), "link-button"),
+            result.hasFilters && photos.length > 0 && pickToggle(drawResults, "link-button"),
           ),
           ambiguous !== undefined &&
             h("p", { class: "meta count-line", text: `‘${ambiguous.text}’의 뜻이 여러 가지예요. 아닌 칩은 눌러서 꺼 주세요` }),
@@ -289,6 +316,7 @@ export function mountApp(
             : photos.length === 0
               ? h("p", { class: "status", text: inScope ? "이 폴더와 하위 폴더에는 맞는 사진이 없어요" : "맞는 사진이 없어요" })
               : grid(photos),
+          selectionBar(),
         ]),
       );
     }
@@ -315,9 +343,104 @@ export function mountApp(
   }
 
   function grid(photos: Photo[]) {
-    return photoGrid(daySections(photos), loader, (photo) => openViewer(library, loader, photos, photo), screen.signal);
+    const element = photoGrid(daySections(photos), loader, (photo) => openViewer(library, loader, photos, photo), screen.signal, {
+      isOn: () => picked !== null,
+      toggle: (photo) => {
+        if (picked === null) return;
+        picked = toggled(library, picked, photo.id);
+        drawPicked();
+      },
+    });
+    pickedGrid = element;
+    markPicked(element, picked);
+    return element;
+  }
+
+  /** "선택"과 "선택 취소". 누르면 그 화면을 다시 그린다. */
+  function pickToggle(redraw: () => void, className = "button") {
+    return button(
+      picked === null ? "선택" : "선택 취소",
+      () => {
+        picked = picked === null ? new Set() : null;
+        redraw();
+      },
+      className,
+      { "aria-pressed": String(picked !== null) },
+    );
+  }
+
+  /** 고르는 동안 그리드 아래에 붙는 막대. 앱의 선택 바처럼 ink 바탕에 장 수와 빨간 삭제다. */
+  function selectionBar() {
+    if (picked === null) {
+      pickBar = null;
+      return false;
+    }
+    const count = h("p", { class: "pick-count", attrs: { "aria-live": "polite" } });
+    const send = button("휴지통으로 보내기", () => confirmTrash(), "button button-danger");
+    pickBar = { count, send };
+    drawPicked();
+    return h("div", { class: "pick-bar", attrs: { role: "toolbar", "aria-label": "고른 사진" } }, count, send);
+  }
+
+  function drawPicked() {
+    if (pickedGrid !== null) markPicked(pickedGrid, picked);
+    if (pickBar === null || picked === null) return;
+    const ids = trashTargets(library, picked);
+    const bytes = ids.reduce((sum, id) => sum + (library.photoById.get(id)?.bytes ?? 0), 0);
+    pickBar.count.textContent = ids.length === 0 ? "사진을 눌러 골라 주세요" : `${photoCountText(ids.length)} 선택 · ${byteText(bytes)}`;
+    pickBar.send.disabled = ids.length === 0;
+  }
+
+  /** 장 수를 확인받고 보낸다. 실패하면 시트가 열린 채 이유를 보이고 고른 사진도 그대로다. */
+  function confirmTrash() {
+    if (picked === null) return;
+    const ids = trashTargets(library, picked);
+    if (ids.length === 0) return;
+    // 되돌리지 못했을 때 어느 사진인지 알리려고 이름을 받아 둔다. 보내고 나면 목록에 없다.
+    const names = new Map(ids.map((id) => [id, library.photoById.get(id)?.file_name ?? id]));
+    openConfirmSheet({
+      texts: trashTexts(library, ids),
+      tone: "danger",
+      run: trashRequest(trash.client, ids),
+      reload: trash.reload,
+      onDone: (result) => {
+        const gone = new Set(result.trashedIds);
+        setPhotos(library.photos.filter((photo) => !gone.has(photo.id)));
+        showUndoNotice(result.summary, result.changeId === null ? null : (resume) => confirmUndo(result, names, resume));
+      },
+    });
+  }
+
+  function confirmUndo(result: Trashed, names: ReadonlyMap<string, string>, resume: () => void) {
+    openConfirmSheet({
+      texts: undoTexts(result.count),
+      tone: "accent",
+      run: undoRequest(trash.client, result, names),
+      reload: trash.reload,
+      onCancel: resume,
+      onDone: ({ restored, reload }) => {
+        document.querySelector(".undo-notice")?.remove();
+        if (reload) {
+          trash.reload();
+          return;
+        }
+        const back = new Map(restored.map((photo) => [photo.id, photo]));
+        setPhotos([...library.photos.filter((photo) => !back.has(photo.id)), ...back.values()]);
+        showUndoNotice(`사진 ${photoCountText(restored.length)}을 되돌렸어요`, null);
+      },
+    });
+  }
+
+  /** 사진 목록을 바꿔 끼우고 보던 화면을 다시 그린다. 고른 것은 푼다. */
+  function setPhotos(photos: Photo[]) {
+    library = withPhotos(library, photos);
+    index = searchIndex(library);
+    go(view);
   }
 }
+
+/** 휴지통 보내기와 되돌리기가 쓰는 것. `reload`는 목록을 처음부터 다시 받는다. */
+export type TrashDeps = { client: Client; reload: () => void };
 
 /** `done`이면 페이지를 다시 불러오는 중, `canceled`면 묻는 창에서 그만둠, `failed`면 서버에 닿지 못해 쿠키가 그대로다. */
 export type SignOutResult = "done" | "canceled" | "failed";
