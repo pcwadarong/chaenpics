@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { experimental_readRawConfig, unstable_readConfig } from "wrangler";
-import { fillConfig, placeholders } from "../staging/fill.ts";
+import { checkDistinctD1, clearPreviousOutputs, fillConfig, PROD_OUTPUTS, placeholders } from "../staging/fill.ts";
 
 const API = join(import.meta.dirname, "..");
 const CONFIG = join(API, "wrangler.jsonc");
@@ -197,5 +197,38 @@ describe("fillConfig prod", () => {
 
   it("설정에 prod 자리 표시자가 없으면 거절해야 한다", () => {
     expect(() => fillProd(source.replaceAll(PROD_PLACEHOLDERS.bucket, "chaenpics-local"), prodValues)).toThrow(PROD_PLACEHOLDERS.bucket);
+  });
+});
+
+describe("prod:config의 안전장치", () => {
+  it("prod는 지난번에 만든 두 파일만 지우고, staging은 아무것도 지우지 않아야 한다", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chaenpics-outputs-test-"));
+    try {
+      const others = ["wrangler.staging.local.jsonc", "wrangler.jsonc"];
+      for (const file of [...PROD_OUTPUTS, ...others]) writeFileSync(join(dir, file), "old");
+      clearPreviousOutputs(dir, "staging");
+      expect(readdirSync(dir).sort()).toEqual([...PROD_OUTPUTS, ...others].sort());
+      clearPreviousOutputs(dir, "prod");
+      expect(readdirSync(dir).sort()).toEqual([...others].sort());
+      // 이미 없어도 멈추지 않는다.
+      clearPreviousOutputs(dir, "prod");
+      expect(PROD_OUTPUTS.some((file) => existsSync(join(dir, file)))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("prod D1 id가 셸의 staging D1 id와 같으면 id를 찍지 않고 거절해야 한다", () => {
+    const same = { CHAENPICS_STAGING_D1_ID: prodValues.d1Id, CHAENPICS_PROD_D1_ID: prodValues.d1Id };
+    expect(() => checkDistinctD1("prod", same)).toThrow(/CHAENPICS_STAGING_D1_ID/);
+    try {
+      checkDistinctD1("prod", same);
+    } catch (error) {
+      expect(String(error)).not.toContain(prodValues.d1Id);
+    }
+    // 다르거나 staging 변수가 없으면 지나간다. staging 설정을 만들 때는 견주지 않는다.
+    expect(() => checkDistinctD1("prod", { ...same, CHAENPICS_STAGING_D1_ID: values.d1Id })).not.toThrow();
+    expect(() => checkDistinctD1("prod", { CHAENPICS_PROD_D1_ID: prodValues.d1Id })).not.toThrow();
+    expect(() => checkDistinctD1("staging", same)).not.toThrow();
   });
 });

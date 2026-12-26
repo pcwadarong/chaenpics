@@ -1,3 +1,6 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+
 /**
  * wrangler.jsonc의 staging, prod 자리 표시자에 실제 값을 채운다. 레포가 공개라 실제 D1 id와 버킷 이름은 커밋하지 않고,
  * 환경 변수로 받아 커밋하지 않는 파일에만 쓴다(docs/STAGING.md).
@@ -50,4 +53,25 @@ export function fillConfig(source: string, env: DeployEnv, values: DeployValues)
   }
   if (filled.includes(marks.prefix)) throw new Error(`채우지 못한 ${env} 자리 표시자가 남았어요.`);
   return filled;
+}
+
+/** prod:config가 만드는 두 파일. staging은 지금처럼 두고 prod만 새로 만들기 전에 지운다. */
+export const PROD_OUTPUTS = ["wrangler.prod.local.jsonc", "r2-cors.prod.local.json"] as const;
+
+/** 만들다 실패하면 지난번 파일이 남아 그걸로 배포하게 된다. 그래서 prod는 맨 먼저 지난번 파일을 지우고 시작한다. */
+export function clearPreviousOutputs(dir: string, env: DeployEnv) {
+  if (env !== "prod") return;
+  for (const file of PROD_OUTPUTS) rmSync(join(dir, file), { force: true });
+}
+
+/**
+ * 셸에 staging과 prod의 D1 id가 둘 다 있고 같으면 거절한다. staging DB를 prod에 넣으면 실제 사진 정보가 가짜 정보와 섞인다.
+ * id는 레포에 두지 않는 값이라 오류 글에 찍지 않는다. staging 변수가 없으면 견줄 수 없어서 지나간다.
+ */
+export function checkDistinctD1(env: DeployEnv, environ: Record<string, string | undefined>) {
+  if (env !== "prod") return;
+  const staging = environ.CHAENPICS_STAGING_D1_ID;
+  if (staging && staging === environ.CHAENPICS_PROD_D1_ID) {
+    throw new Error("CHAENPICS_PROD_D1_ID가 CHAENPICS_STAGING_D1_ID와 같아요. prod에는 prod D1의 id를 넣어요.");
+  }
 }

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { experimental_readRawConfig } from "wrangler";
 import { checkCorsRules, deriveCorsRules } from "./cors.ts";
-import { type DeployEnv, ENVS, fillConfig } from "./fill.ts";
+import { checkDistinctD1, clearPreviousOutputs, type DeployEnv, ENVS, fillConfig } from "./fill.ts";
 
 /**
  * staging, prod 배포에 쓸 wrangler 설정을 만든다. 원격에는 아무것도 하지 않는다. `--env`를 빼면 staging이다.
@@ -69,11 +69,14 @@ try {
     if (env === "prod") console.log(JSON.stringify(rules, null, 2));
     console.log(`${env} 설정과 R2 CORS 규칙을 원격에 올리지 않고 검사했어요.`);
   } else {
+    clearPreviousOutputs(API, env);
     const d1Id = process.env[`${ENV_PREFIX}D1_ID`] ?? "";
     const bucket = process.env[`${ENV_PREFIX}BUCKET`] ?? "";
     const missing = [!d1Id && `${ENV_PREFIX}D1_ID`, !bucket && `${ENV_PREFIX}BUCKET`].filter(Boolean);
     if (missing.length > 0) throw new Error(`환경 변수를 채워 주세요: ${missing.join(" ")}`);
-    // 둘 다 검사를 통과한 뒤에 쓴다. 하나라도 어긋나면 아무 파일도 남기지 않는다.
+    checkDistinctD1(env, process.env);
+    // 설정과 CORS 규칙이 둘 다 검사를 통과한 뒤에 쓴다. prod는 지난번 파일을 위에서 지웠으니 실패하면 아무 파일도 남지 않는다.
+    // staging은 지우지 않아서, 실패하면 지난번 wrangler.staging.local.jsonc가 그대로 남는다.
     const config = fillConfig(source, env, { d1Id, bucket });
     const rules = corsRules(env);
     writeFileSync(OUT, config);
