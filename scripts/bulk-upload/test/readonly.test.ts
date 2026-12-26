@@ -249,8 +249,8 @@ describe("exiftool에는 읽는 인자만 넘긴다", () => {
 });
 
 describe("쓰기 API를 가져다 쓰지 않는다", () => {
-  /** 보고서 폴더에만 쓰는 파일. 아래에서 원본 안인지 먼저 확인하는지 따로 본다. */
-  const WRITERS = ["report.ts"];
+  /** 보고서 폴더에만 쓰는 두 파일. 아래에서 원본 안인지 먼저 확인하는지 따로 본다. */
+  const WRITERS = ["report.ts", "thumbsCheck.ts"];
   const sourceDir = new URL("../src/", import.meta.url);
   const files = [
     ...readdirSync(sourceDir)
@@ -279,6 +279,7 @@ describe("쓰기 API를 가져다 쓰지 않는다", () => {
 
   it.each([
     ["report.ts", "await reportInsideRoot(p, plan.root, reportDir)"],
+    ["thumbsCheck.ts", "await reportInsideRoot(p, check.root, reportDir)"],
   ])("%s는 보고서 폴더가 원본 안이면 쓰기 전에 멈춘다", (name, guardCall) => {
     const code = readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
     const guard = code.indexOf(guardCall);
