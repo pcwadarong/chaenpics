@@ -5,11 +5,11 @@
 
 import { byteText, countText, photoCountText } from "../library/format.ts";
 import type { LibraryLists } from "../library/library.ts";
-import { button, h, present } from "../ui/dom.ts";
+import { button, closeButton, h, present } from "../ui/dom.ts";
 import { guardLeaving } from "../ui/leaving.ts";
 import { type Delivery, fileDestination, PART_LIMIT, partsDestination, pickZipFile, savePicker } from "./destinations.ts";
 import { type ExportResult, exportZip, FolderGoneError, type Progress, type Scope } from "./exporter.ts";
-import { EXCLUDED_TEXT, EXCLUDED_VIDEO_TEXT, MANIFEST_NAME } from "./info.ts";
+import { EXCLUDED_TEXT, EXCLUDED_VIDEO_TEXT } from "./info.ts";
 import { safeName } from "./names.ts";
 import { SessionError } from "./originals.ts";
 
@@ -46,7 +46,7 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
   // 같은 날 다시 빼내도 아까 만든 백업을 골라 덮어쓰지 않게 시각까지 넣는다.
   const baseName = safeName(`${isAll ? "chaenpics" : request.title} ${stampText(new Date())}`);
   const body = h("div", { class: "export-body" });
-  const dialog = h("dialog", { class: "export-sheet", attrs: { "aria-label": isAll ? "전체 빼내기" : "내보내기" } }, body);
+  const dialog = h("dialog", { class: "panel-dialog", attrs: { "aria-label": isAll ? "전체 빼내기" : "내보내기" } }, body);
   let state: State = { phase: "ready" };
   let controller: AbortController | null = null;
   /** 받기를 누른 묶음의 주소. 내려받는 중일 수 있어 다음 묶음을 넘길 때 푼다. */
@@ -138,7 +138,7 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
   }
 
   function draw() {
-    const close = button("×", () => dialog.close(), "button export-close", { "aria-label": "닫기" });
+    const close = closeButton(() => dialog.close());
     const head = (title: string, meta: string, closable: boolean) =>
       h(
         "div",
@@ -160,26 +160,9 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
           h(
             "ul",
             { class: "export-notes" },
-            h("li", { text: `받은 그대로의 원본을 폴더 구조대로 ZIP${picker === null ? "으로" : " 하나에"} 묶어요.` }),
-            isAll &&
-              h("li", {
-                text: `사진마다 날짜 수정, 태그, 메모, 링크, 롤 정보를 원본 옆 JSON에, 전체 목록을 맨 위 ${MANIFEST_NAME}에 둬요.`,
-              }),
-            h("li", { text: "받은 원본마다 SHA-256과 크기를 서버 기록과 맞춰 보고, 다르면 넣지 않고 알려요." }),
-            request.liveCount > 0 &&
-              h("li", { text: "라이브 포토는 영상도 같은 이름의 .mov로 넣고 SHA-256을 맞춰 봐요. 원본 용량에 영상은 들지 않아요." }),
-            isAll && h("li", { text: "휴지통 사진은 들어가지 않아요." }),
-            picker === null &&
-              h("li", {
-                class: "export-warning",
-                text: `이 브라우저는 파일에 바로 쓸 수 없어 ${byteText(PART_LIMIT)}씩 나눠 받아요. 묶음마다 받기를 눌러 주세요.${isAll ? " 전체 빼내기는 크롬이 편해요." : ""}`,
-              }),
-            picker === null &&
-              request.largest > PART_LIMIT &&
-              h("li", {
-                class: "export-warning",
-                text: `${byteText(PART_LIMIT)}보다 큰 파일(가장 큰 것 ${byteText(request.largest)})은 통째로 메모리에 담겨요. 크롬에서 내보내 주세요.`,
-              }),
+            ...exportNotes({ isAll, liveCount: request.liveCount, largest: request.largest, toFile: picker !== null }).map((note) =>
+              h("li", { class: note.warning ? "export-warning" : "", text: note.text }),
+            ),
           ),
           state.note !== undefined && h("p", { class: "meta export-problem", text: state.note, attrs: { role: "alert" } }),
           h(
@@ -309,6 +292,47 @@ export function failureText(error: unknown, aborted: boolean, toFile: boolean, d
 }
 
 /** "라이브 영상 20개" */
+/**
+ * 내보내기 창의 안내. 꼭 알릴 것만 둔다: 실제로 무엇이 들어가고 빠지는지, 이 브라우저에서만 생기는 제약.
+ * 사진 정보 JSON과 휴지통 이야기는 전체 빼내기에만 맞다(exporter.ts의 `withInfo`). 폴더와 검색 결과에는 원본만 들어간다.
+ */
+export function exportNotes({
+  isAll,
+  liveCount,
+  largest,
+  toFile,
+}: {
+  isAll: boolean;
+  liveCount: number;
+  largest: number;
+  toFile: boolean;
+}): { text: string; warning: boolean }[] {
+  const notes = [
+    {
+      text: `원본을 폴더 구조대로 ZIP${toFile ? " 하나에" : "으로"} 묶어요.${isAll ? " 사진 정보는 옆 JSON에 둬요." : ""}`,
+      warning: false,
+    },
+    {
+      text: `서버 기록과 SHA-256이나 크기가 다른 파일은 넣지 않고 알려요.${isAll ? " 휴지통 사진은 들어가지 않아요." : ""}`,
+      warning: false,
+    },
+  ];
+  if (liveCount > 0) notes.push({ text: "원본 용량에 라이브 영상은 들지 않아요.", warning: false });
+  if (!toFile) {
+    notes.push({
+      text: `이 브라우저는 파일에 바로 쓸 수 없어 ${byteText(PART_LIMIT)}씩 나눠 받아요. 묶음마다 받기를 눌러 주세요.${isAll ? " 전체 빼내기는 크롬이 편해요." : ""}`,
+      warning: true,
+    });
+    if (largest > PART_LIMIT) {
+      notes.push({
+        text: `${byteText(PART_LIMIT)}보다 큰 파일(가장 큰 것 ${byteText(largest)})은 통째로 메모리에 담겨요. 크롬에서 내보내 주세요.`,
+        warning: true,
+      });
+    }
+  }
+  return notes;
+}
+
 export const videoCountText = (count: number) => `라이브 영상 ${countText(count)}개`;
 
 /** "12/100장 · 라이브 영상 3/20개 · 12%". 라이브 포토가 없으면 영상은 적지 않는다. */

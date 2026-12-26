@@ -6,17 +6,26 @@
   box-shadow: none;
 }
 
+/* 글자 크기는 11(숫자와 표시), 12(보조), 13(본문), 15(카드 이름과 작은 창 제목), 22~32(제목 글꼴) 다섯 단계만 쓴다. */
 body {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
   font-family: var(--font-body);
-  font-size: 15px;
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
 }
 
 button {
   font: inherit;
   color: inherit;
+}
+
+/* 클래스의 display(버튼의 inline-flex, 놓기 안내의 grid)가 hidden 속성을 이기지 않게 한다. */
+[hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: hidden은 어떤 클래스보다 앞서야 한다 */
+  display: none !important;
 }
 
 /* 받기 전의 그림은 깨진 그림 표시 대신 빈 칸으로 둔다. */
@@ -29,67 +38,107 @@ img:not([src]) {
   outline-offset: 2px;
 }
 
-/* 맥 화면이라 앱의 탭 대신 왼쪽에 폴더 나무를 늘 둔다. */
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: square;
+}
+
+/* 맥 화면이라 앱의 탭 대신 왼쪽에 폴더 나무를 늘 둔다. 사이드바는 창 높이에 붙고 나무만 스크롤한다. */
 .shell {
   display: grid;
-  grid-template-columns: minmax(240px, 300px) 1fr;
+  grid-template-columns: var(--sidebar) minmax(0, 1fr);
   min-height: 100vh;
 }
 
 .sidebar {
   position: sticky;
   top: 0;
-  align-self: start;
-  max-height: 100vh;
-  overflow-y: auto;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   /* 아래는 고정된 업로드 패널이 덮는 만큼 더 비운다. 높이는 uploadPanel.ts가 잰다. */
-  padding: 24px var(--page-inset) calc(24px + var(--upload-panel-height, 0px));
-  border-right: var(--outline);
+  padding: 20px 12px calc(12px + var(--upload-panel-height, 0px));
+  border-right: var(--soft-edge);
 }
 
 .sidebar-head {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 8px;
+}
+
+.sidebar-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  padding: 0 8px;
 }
 
 .pane {
   min-width: 0;
-  padding: 24px var(--page-inset) 48px;
+  padding: 24px 32px 48px;
 }
 
 .app-name {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--pencil);
 }
 
 .tab-title {
   display: block;
-  margin: 0 0 20px;
+  margin: 0 0 6px;
   padding: 0;
   border: 0;
   background: none;
   font-family: var(--font-title);
   font-weight: 700;
-  font-size: 56px;
+  font-size: 32px;
   letter-spacing: -0.01em;
   line-height: 1.1;
+  text-align: left;
   cursor: pointer;
+}
+
+/* 사이드바의 검색. 맥의 사이드바 검색칸 모양이고 누르면 검색 화면으로 간다. */
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: var(--control);
+  padding: 0 10px;
+  border: 0;
+  background: var(--soft-fill);
+  color: var(--pencil);
+  text-align: left;
+  cursor: pointer;
+}
+
+.search-field:hover {
+  background: var(--soft-fill-strong);
 }
 
 .screen-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  gap: 16px;
+  margin-top: 2px;
 }
 
 .screen-title {
-  margin: 6px 0 0;
+  margin: 0;
   font-family: var(--font-title);
   font-weight: 700;
-  font-size: 32px;
+  font-size: 28px;
   line-height: 1.2;
 }
 
@@ -100,7 +149,7 @@ img:not([src]) {
 }
 
 p.meta {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
 }
 
 .count-line {
@@ -111,11 +160,43 @@ p.meta {
   color: var(--pencil);
 }
 
+.hint {
+  font-size: 12px;
+  color: var(--pencil);
+}
+
+/* 빈 화면. 할 일이 없으니 가운데에 한 줄만 둔다. */
+.empty {
+  margin: 64px 0;
+  text-align: center;
+  color: var(--pencil);
+}
+
+/* 불러오는 중과 오류. 사이드바가 아직 없으니 창 가운데에 둔다. */
+.page-state {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+}
+
+.page-state .status {
+  margin: 0;
+}
+
+/* 버튼. DESIGN.md "테두리": 보조 버튼은 테두리 없이 ink 7% 바탕, 주요(mint)만 진한 테두리, ink와 red 바탕은 테두리 없음. */
 .button {
-  min-height: var(--hit);
-  padding: 0 16px;
-  border: var(--outline);
-  background: var(--white);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control);
+  padding: 0 12px;
+  border: 0;
+  background: var(--soft-fill);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -125,50 +206,80 @@ p.meta {
   cursor: default;
 }
 
+/* 바탕색이 뜻인 버튼(mint, red, ink)은 올려도 바탕을 바꾸지 않는다. */
+.button:not(.button-primary, .button-danger, .export-cta):hover:not(:disabled) {
+  background: var(--soft-fill-strong);
+}
+
+.button-primary {
+  border: 1.5px solid var(--ink);
+  background: var(--accent);
+}
+
+.icon-button {
+  width: var(--control);
+  padding: 0;
+}
+
 .link-button {
-  min-height: var(--hit);
-  padding: 0 4px;
+  min-height: 28px;
+  padding: 0;
   border: 0;
   background: none;
-  font-family: var(--font-meta);
   font-size: 12px;
+  color: var(--pencil);
   cursor: pointer;
 }
 
-.link-button:hover {
-  color: var(--pencil);
+.breadcrumb .link-button {
+  font-family: var(--font-meta);
+  min-height: 24px;
 }
 
-/* 폴더 나무. DESIGN.md "폴더 나무": 흰 바탕 외곽선 박스, 높이 44 줄, 한 단계마다 20 들여쓰기, ▾ ▸는 펼치고 접기. */
+.link-button:hover:not(:disabled) {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+/* 폴더 나무. 맥의 사이드바처럼 상자와 줄 없이 늘어놓고, 고른 줄만 옅은 잉크 바탕이다. ▾ ▸는 펼치고 접기. */
 .folder-tree {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   margin: 0;
   padding: 0;
   list-style: none;
-  background: var(--white);
-  border: var(--outline);
 }
 
 .folder-tree li {
   display: flex;
   align-items: center;
-  min-height: var(--hit);
-  padding-left: calc(var(--depth) * var(--indent));
+  min-height: 34px;
+  padding-left: calc(var(--depth) * 16px);
 }
 
-.folder-tree li + li {
-  border-top: var(--divider);
+/* 나무는 스크롤하는 상자라 바깥으로 그린 초점 테두리가 잘린다. 안쪽에 그린다. */
+.folder-tree :focus-visible {
+  outline-offset: -2px;
+}
+
+.folder-tree li:hover {
+  background: var(--soft-fill);
 }
 
 .folder-tree li.is-selected {
-  background: var(--line);
+  background: var(--soft-fill-strong);
 }
 
 .tree-toggle {
   flex: none;
-  width: 32px;
-  min-height: var(--hit);
+  width: 20px;
+  min-height: 34px;
+  padding: 0;
   border: 0;
   background: none;
+  color: var(--pencil);
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -179,8 +290,8 @@ p.meta {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: var(--hit);
-  padding: 0 12px 0 0;
+  min-height: 34px;
+  padding: 0 8px 0 4px;
   border: 0;
   background: none;
   text-align: left;
@@ -194,6 +305,7 @@ p.meta {
 .tree-count {
   font-family: var(--font-meta);
   font-size: 11px;
+  font-weight: 400;
   color: var(--pencil);
 }
 
@@ -201,22 +313,31 @@ p.meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  gap: 0 4px;
 }
 
+/* 폴더 카드. 흰 바탕에 연한 테두리(DESIGN.md card()). */
 .subfolders {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 6px;
-  margin-top: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.home-cards {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  margin-top: 24px;
 }
 
 .subfolder-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  min-height: var(--hit);
-  padding: 8px 10px;
-  border: var(--outline);
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 60px;
+  padding: 10px 12px;
+  border: var(--soft-edge);
   background: var(--white);
   font-size: 13px;
   font-weight: 700;
@@ -224,31 +345,46 @@ p.meta {
   cursor: pointer;
 }
 
+.home-cards .subfolder-card {
+  min-height: 84px;
+  padding: 14px;
+  font-size: 15px;
+}
+
+.subfolder-card:hover {
+  border-color: var(--rule);
+}
+
 .subfolder-card .meta {
   font-size: 11px;
   font-weight: 400;
 }
 
-/* 칩. DESIGN.md "칩": 외곽선 1.5, 고른 것은 mint, "전체"는 ink. 글자가 하나여도 폭은 44. */
+/* 칩. 옅은 바탕, 고른 것만 mint에 진한 테두리, "전체"는 ink. 테두리 자리는 늘 비워 둬 켜고 꺼도 크기가 같다. */
 .chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 12px;
+  margin-top: 16px;
 }
 
 .chip {
-  min-width: var(--hit);
-  min-height: 32px;
+  min-width: 36px;
+  min-height: 28px;
   padding: 0 10px;
-  border: var(--outline);
-  background: var(--white);
+  border: 1.5px solid transparent;
+  background: var(--soft-fill);
   font-size: 12px;
   cursor: pointer;
 }
 
+.chip:hover:not(.is-on, .is-static) {
+  background: var(--soft-fill-strong);
+}
+
 .chip.is-on {
+  border-color: var(--ink);
   background: var(--accent);
 }
 
@@ -263,41 +399,122 @@ p.meta {
   cursor: default;
 }
 
-/* 사진 그리드. 간격 2, 칸 비율은 시안의 128.7 × 122. */
+/*
+ * 사진 그리드. 날짜 묶음은 장 수만큼의 폭으로 옆으로 흘러, 하루에 몇 장 없어도 줄 끝이 비지 않는다.
+ * 칸 폭은 그리드의 폭을 --cols로 나눈 값이라 묶음이 이어져도 칸이 한 줄의 열에 맞는다. 간격은 2px, 비율은 시안의 128.7 × 122.
+ */
 .day-sections {
+  container-type: inline-size;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 12px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: var(--grid-gap);
+  row-gap: 10px;
+  margin-top: 16px;
 }
 
 .day-section {
+  --cols: 3;
+  /* 조금 덜어 반올림으로 한 칸이 다음 줄로 밀리지 않게 한다. */
+  --cell: calc((100cqw - (var(--cols) - 1) * var(--grid-gap)) / var(--cols) - 0.05px);
+  flex: 0 1 auto;
+  max-width: 100%;
   content-visibility: auto;
-  contain-intrinsic-size: auto 400px;
+  /* 화면 밖에서 그리지 않는 동안의 어림 크기. 한 번 그린 뒤에는 그린 크기를 기억한다(auto). */
+  /* round()를 모르는 브라우저(Chrome 125, Safari 15.4, Firefox 118 전)는 한 줄 높이로 어림한다. 아래 @supports가 정확한 값으로 덮는다. */
+  contain-intrinsic-size: auto calc(min(var(--n, 1), var(--cols)) * (var(--cell) + var(--grid-gap)) - var(--grid-gap)) auto
+    calc(26px + var(--cell) * 122 / 128.7);
 }
 
+/* var()가 든 선언은 읽을 때 버려지지 않아 앞 선언으로 돌아가지 않는다. 그래서 round()를 아는지 먼저 묻는다. */
+@supports (width: round(up, 1.5px, 1px)) {
+  .day-section {
+    contain-intrinsic-size: auto calc(min(var(--n, 1), var(--cols)) * (var(--cell) + var(--grid-gap)) - var(--grid-gap)) auto
+      calc(26px + round(up, var(--n, 1) / var(--cols), 1) * (var(--cell) * 122 / 128.7 + var(--grid-gap)));
+  }
+}
+
+@container (min-width: 560px) {
+  .day-section {
+    --cols: 4;
+  }
+}
+
+@container (min-width: 780px) {
+  .day-section {
+    --cols: 5;
+  }
+}
+
+@container (min-width: 960px) {
+  .day-section {
+    --cols: 6;
+  }
+}
+
+@container (min-width: 1160px) {
+  .day-section {
+    --cols: 7;
+  }
+}
+
+@container (min-width: 1360px) {
+  .day-section {
+    --cols: 8;
+  }
+}
+
+@container (min-width: 1600px) {
+  .day-section {
+    --cols: 9;
+  }
+}
+
+@container (min-width: 1840px) {
+  .day-section {
+    --cols: 10;
+  }
+}
+
+/*
+ * 머리글은 묶음 폭을 넓히지 않는다(width 0, min-width 100%). 장소는 날짜 바로 옆에 옅게 붙고, 좁으면 줄임표로 줄어든다.
+ * 묶음이 옆으로 이어져 다음 묶음의 날짜가 2px 뒤에 오므로 오른쪽을 12px 비워 앞 묶음의 장소와 붙어 읽히지 않게 한다.
+ * 칸 사이 간격을 벌리면 묶음끼리 열이 어긋나서 간격 대신 머리글 안을 비운다.
+ */
 .day-header {
+  width: 0;
+  min-width: 100%;
   display: flex;
-  justify-content: space-between;
+  gap: 6px;
   margin: 0;
-  padding: 6px 0;
+  padding: 2px 12px 6px 0;
   font-family: var(--font-meta);
   font-size: 11px;
   font-weight: 400;
+  white-space: nowrap;
+}
+
+.day-header > :first-child {
+  flex: none;
 }
 
 .day-places {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--pencil);
 }
 
 .photo-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--grid-gap);
 }
 
 .photo-cell {
   position: relative;
+  flex: none;
+  width: var(--cell);
   aspect-ratio: 128.7 / 122;
   padding: 0;
   border: 0;
@@ -352,29 +569,57 @@ p.meta {
   color: var(--pencil);
 }
 
-/* 검색. DESIGN.md "검색": 맨 위에 입력창과 취소, 알아들은 말은 mint 칩, 누르면 흰 칩으로 꺼진다. */
+/* 검색. 맨 위에 입력칸과 취소, 알아들은 말은 mint 칩, 누르면 꺼진다. */
 .search-bar {
   display: flex;
+  align-items: center;
   gap: 8px;
+}
+
+.search-box {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: var(--soft-edge);
+  background: var(--white);
+  color: var(--pencil);
+}
+
+/* 초점 표시는 입력칸이 아니라 감싼 칸 바깥에 그린다. */
+.search-box:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 
 .search-input {
   flex: 1;
-  min-height: var(--hit);
-  padding: 0 12px;
-  border: var(--outline);
-  background: var(--white);
+  min-width: 0;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
   font: inherit;
+  font-size: 14px;
 }
 
-/* 사진 보기. 앱의 사진 정보(Viewer 시안)를 맥 화면에 맞춰 사진 옆에 둔다. */
+/* 크롬의 파란 지우기 단추를 잉크 쪽 무채색으로 맞춘다. */
+.search-input::-webkit-search-cancel-button {
+  filter: grayscale(1);
+}
+
+/* 사진 보기. 창을 거의 다 쓰고, 정보는 맥 화면에 맞춰 사진 옆에 둔다. */
 .viewer {
-  width: min(1200px, 100vw - 40px);
-  height: min(860px, 100vh - 40px);
+  width: calc(100vw - 48px);
+  height: calc(100vh - 48px);
   max-width: none;
   max-height: none;
   padding: 0;
-  border: var(--outline);
+  border: 0;
   background: var(--paper);
   color: var(--ink);
 }
@@ -393,20 +638,20 @@ p.meta {
   justify-content: space-between;
   align-items: center;
   padding: 8px 12px;
-  border-bottom: var(--outline);
+  border-bottom: var(--soft-edge);
 }
 
 .viewer-nav {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 
 .viewer-body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr minmax(300px, 360px);
+  grid-template-columns: 1fr minmax(280px, 320px);
 }
 
 .viewer-picture {
@@ -429,11 +674,11 @@ p.meta {
 
 .viewer-info {
   overflow-y: auto;
-  padding: 16px 20px;
-  border-left: var(--outline);
+  padding: 20px;
+  border-left: var(--soft-edge);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
 }
 
 .info-head {
@@ -444,7 +689,7 @@ p.meta {
 
 .info-title {
   margin: 0;
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -454,6 +699,10 @@ p.meta {
   gap: 6px;
 }
 
+.info-block > .status {
+  margin: 0;
+}
+
 .info-label {
   font-size: 12px;
   color: var(--pencil);
@@ -461,7 +710,7 @@ p.meta {
 
 .info-date {
   font-family: var(--font-meta);
-  font-size: 18px;
+  font-size: 17px;
 }
 
 .info-block .chips {
@@ -470,7 +719,7 @@ p.meta {
 
 .memo {
   padding: 10px 12px;
-  border: var(--outline);
+  border: var(--soft-edge);
   background: var(--white);
 }
 
@@ -478,7 +727,6 @@ p.meta {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 14px;
   line-height: 1.5;
   user-select: text;
 }
@@ -499,13 +747,16 @@ p.meta {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: var(--hit);
+  min-height: 40px;
   padding: 0 12px;
-  border: var(--outline);
+  border: var(--soft-edge);
   background: var(--white);
   color: var(--ink);
   text-decoration: none;
-  font-size: 14px;
+}
+
+.link-row:hover {
+  border-color: var(--rule);
 }
 
 .link-row > :last-child {
@@ -530,7 +781,7 @@ p.meta {
   gap: 4px;
   margin-top: auto;
   padding-top: 12px;
-  border-top: var(--divider);
+  border-top: var(--divider-soft);
 }
 
 .dev-badge {
@@ -543,26 +794,26 @@ p.meta {
   color: var(--pencil);
 }
 
-/* 올리기. 왼쪽 아래에 붙여 두고, 올리는 동안 위로 늘어난다. 그리드는 가리지 않는다. */
+/* 올리기. 사이드바 아래에 붙여 두고, 올리는 동안 위로 늘어난다. 그리드는 가리지 않는다. */
 .upload-panel {
   position: fixed;
   left: 0;
   bottom: 0;
   z-index: 10;
-  width: 300px;
+  width: var(--sidebar);
   max-height: 60vh;
   overflow-y: auto;
-  padding: 12px var(--page-inset);
-  border-top: var(--outline);
-  border-right: var(--outline);
-  background: var(--white);
+  padding: 12px 20px 14px;
+  border-top: var(--soft-edge);
+  border-right: var(--soft-edge);
+  background: var(--paper);
 }
 
 .upload-head,
 .upload-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -570,13 +821,9 @@ p.meta {
   margin-top: 12px;
 }
 
-.button-primary {
-  background: var(--accent);
-}
-
 .upload-title {
   margin: 0;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .upload-rows {
@@ -589,7 +836,16 @@ p.meta {
   display: flex;
   flex-direction: column;
   padding: 6px 0;
-  border-top: var(--divider);
+  border-top: var(--divider-soft);
+}
+
+/* 패널의 안내와 이유는 글이라 본문 글꼴로 쓴다. Orbit은 날짜와 용량에만. */
+.upload-panel .meta {
+  font-family: var(--font-body);
+}
+
+.upload-row .meta {
+  font-size: 12px;
 }
 
 .upload-name {
@@ -613,18 +869,14 @@ p.meta {
   z-index: 20;
   display: grid;
   place-items: center;
-  border: 6px solid var(--accent);
+  border: 4px solid var(--accent);
   background: rgb(245 245 243 / 0.85);
   pointer-events: none;
 }
 
-.drop-overlay[hidden] {
-  display: none;
-}
-
 .drop-overlay p {
   padding: 16px 24px;
-  border: var(--outline);
+  border: var(--soft-edge);
   background: var(--white);
   font-family: var(--font-title);
   font-weight: 700;
@@ -633,34 +885,42 @@ p.meta {
 
 .screen-actions {
   display: flex;
-  gap: 8px;
+  gap: 6px;
 }
 
-/* 내보내기 시트. 앱의 시트처럼 화면 양옆과 아래에 여백 없이 붙고 위에만 테두리가 있다(DESIGN.md "시트"). */
-.export-sheet {
-  inset: auto 0 0 0;
-  width: 100%;
+/*
+ * 창. 내보내기는 가운데의 패널, 내용이 적은 확인(휴지통, 되돌리기, 로그아웃)은 작은 창(.is-small)이다.
+ * 맥의 시트처럼 그림자 없이 어두운 뒤판으로 구분한다.
+ */
+.panel-dialog {
+  width: min(560px, 100vw - 48px);
   max-width: none;
-  max-height: 80vh;
-  margin: 0;
+  max-height: min(80vh, 760px);
+  margin: auto;
   padding: 0;
   border: 0;
-  border-top: var(--outline);
   background: var(--paper);
   color: var(--ink);
 }
 
-.export-sheet::backdrop {
+.panel-dialog.is-small {
+  width: min(400px, 100vw - 48px);
+}
+
+.panel-dialog::backdrop {
   background: rgb(26 26 26 / 0.4);
 }
 
 .export-body {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 16px var(--page-inset) 0;
+  padding: 20px 24px 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+}
+
+.is-small .export-body {
+  padding: 20px 20px 0;
+  gap: 10px;
 }
 
 .export-head {
@@ -674,22 +934,23 @@ p.meta {
   margin: 0;
   font-family: var(--font-title);
   font-weight: 700;
-  font-size: 24px;
+  font-size: 22px;
   line-height: 1.2;
 }
 
-.export-close {
-  min-width: var(--hit);
-  padding: 0;
-  font-size: 20px;
+.is-small .export-title {
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.4;
 }
 
 .export-notes {
   margin: 0;
-  padding: 0 0 0 18px;
+  padding: 0 0 0 16px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
+  color: var(--pencil);
 }
 
 /* 빨강은 삭제에만 쓴다(DESIGN.md). 알릴 것은 잉크색 굵은 글로 눈에 띄게 한다. */
@@ -707,7 +968,7 @@ p.export-problem {
 .export-progress {
   appearance: none;
   width: 100%;
-  height: 8px;
+  height: 6px;
   border: 0;
   background: var(--line);
   color: var(--ink);
@@ -731,7 +992,7 @@ p.export-problem {
   justify-content: space-between;
   gap: 12px;
   padding: 12px;
-  border: var(--outline);
+  border: var(--soft-edge);
   background: var(--white);
 }
 
@@ -751,14 +1012,14 @@ p.export-problem {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 0 16px;
+  gap: 8px;
+  padding: 14px 0 20px;
   background: var(--paper);
 }
 
 .export-cta {
-  min-height: 52px;
-  padding: 0 24px;
+  min-height: 36px;
+  padding: 0 18px;
   background: var(--ink);
   color: var(--white);
   font-weight: 700;
@@ -863,7 +1124,7 @@ p.export-problem {
 /* 고르는 동안 그리드 아래에 붙는 막대. 앱의 선택 바처럼 ink 바탕에 흰 글자, 삭제만 red 바탕이다. */
 .pick-bar {
   position: sticky;
-  bottom: calc(16px + var(--upload-panel-height, 0px));
+  bottom: 16px;
   z-index: 5;
   margin-top: 16px;
   display: flex;
@@ -875,13 +1136,18 @@ p.export-problem {
   color: var(--white);
 }
 
+/* ink 바탕 위에서는 잉크색 초점 테두리가 보이지 않는다. */
+.pick-bar :focus-visible {
+  outline-color: var(--white);
+}
+
 .pick-count {
   margin: 0;
   font-family: var(--font-meta);
   font-size: 13px;
 }
 
-/* 삭제에만 쓰는 빨강(DESIGN.md). 시트 안과 ink 막대 위에서 같은 모양이다. */
+/* 삭제에만 쓰는 빨강(DESIGN.md). 창 안과 ink 막대 위에서 같은 모양이다. */
 .button-danger {
   border: 0;
   background: var(--red);
@@ -894,8 +1160,8 @@ p.export-problem {
   color: rgb(255 255 255 / 0.6);
 }
 
-.export-sheet .button-danger:disabled,
-.export-sheet .button-primary:disabled {
+.panel-dialog .button-danger:disabled,
+.panel-dialog .button-primary:disabled {
   background: var(--line);
   color: var(--pencil);
 }
@@ -910,17 +1176,13 @@ p.export-problem {
   white-space: pre-line;
 }
 
-.confirm-error[hidden] {
-  display: none;
-}
-
 /* 보내거나 되돌린 뒤의 알림. 앱의 SaveNotice처럼 아래에 뜨고, 업로드 패널은 가리지 않게 오른쪽에 둔다. */
 .undo-notice {
   position: fixed;
-  right: var(--page-inset);
+  right: 32px;
   bottom: 20px;
   z-index: 15;
-  max-width: min(480px, 100vw - 340px);
+  max-width: min(480px, 100vw - var(--sidebar) - 64px);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -932,12 +1194,4 @@ p.export-problem {
 .undo-message {
   margin: 0;
   flex: 1;
-}
-
-.undo-close {
-  min-width: var(--hit);
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--pencil);
 }

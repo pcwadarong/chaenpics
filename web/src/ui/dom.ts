@@ -21,3 +21,34 @@ export function button(text: string, onClick: (event: MouseEvent) => void, class
   element.addEventListener("click", onClick);
   return element;
 }
+
+const SVG = "http://www.w3.org/2000/svg";
+
+/** 글자 대신 쓰는 작은 선 그림. 색은 글자색을 따른다. 이름표는 감싸는 버튼이 맡아 그림은 읽히지 않는다. */
+const ICON_PATHS = {
+  close: "M4 4l8 8M12 4l-8 8",
+  previous: "M10 3L5 8l5 5",
+  next: "M6 3l5 5-5 5",
+  search: "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.6 10.6L14 14",
+} as const;
+
+export function icon(name: keyof typeof ICON_PATHS): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(SVG, "path");
+  path.setAttribute("d", ICON_PATHS[name]);
+  svg.append(path);
+  return svg;
+}
+
+/** 그림만 있는 버튼. 글이 없으니 `label`이 이름표다. */
+export function iconButton(name: keyof typeof ICON_PATHS, label: string, onClick: (event: MouseEvent) => void, className = "") {
+  const element = button("", onClick, `button icon-button${className === "" ? "" : ` ${className}`}`, { "aria-label": label });
+  element.append(icon(name));
+  return element;
+}
+
+/** 모든 창과 알림의 닫기(X). 모양을 한 곳에서만 정한다(소유자 결정 2026-12-26). */
+export const closeButton = (onClick: (event: MouseEvent) => void, label = "닫기") => iconButton("close", label, onClick, "close-button");

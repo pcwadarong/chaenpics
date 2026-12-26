@@ -1,4 +1,4 @@
-import { button, h } from "../ui/dom.ts";
+import { button, closeButton, h } from "../ui/dom.ts";
 import type { ConfirmTexts, Failure, Outcome } from "./trash.ts";
 
 /** 확인 시트가 지금 어디에 있는지. 실패하면 시트는 열린 채로 이유를 보이고, 고른 사진도 그대로다. */
@@ -31,7 +31,7 @@ export type ConfirmSheet<T> = {
 };
 
 /**
- * 장 수를 보여 주고 확인받는 아래 시트. 내보내기 시트와 같은 모양이다.
+ * 장 수를 보여 주고 확인받는 작은 창. 내용이 적은 확인이라 가운데의 작은 창으로 띄운다(소유자 결정 2026-12-26).
  * 보내는 동안은 닫을 수 없고(Esc 포함), 실패하면 이유를 보이고 열린 채로 둔다.
  */
 export function openConfirmSheet<T>({ texts, tone, run, onDone, onCancel, reload }: ConfirmSheet<T>) {
@@ -52,7 +52,7 @@ export function openConfirmSheet<T>({ texts, tone, run, onDone, onCancel, reload
   const confirm = button("", () => void send(), `button ${tone === "danger" ? "button-danger" : "button-primary"}`);
   const dialog = h(
     "dialog",
-    { class: "export-sheet", attrs: { "aria-label": texts.title } },
+    { class: "panel-dialog is-small", attrs: { "aria-label": texts.title } },
     h(
       "div",
       { class: "export-body" },
@@ -138,7 +138,7 @@ export function showUndoNotice(message: string, onUndo: ((resume: () => void) =>
         },
         "button",
       ),
-    button("✕", dismiss, "button undo-close", { "aria-label": "알림 닫기" }),
+    closeButton(dismiss, "알림 닫기"),
   );
   const start = () => {
     clearTimeout(timer);
