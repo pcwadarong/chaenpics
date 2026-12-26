@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Chaenpics
 
@@ -160,11 +161,15 @@ struct TrashContentsTests {
         )
         #expect(result.messages == [
             "사진 2장을 완전히 지웠어요",
-            "1장은 아직 남아 있어요. 올린 지 30일이 안 된 사진은 저장소 잠금이 풀린 뒤에 지워지고, 그 전에는 복구할 수 있어요",
+            "1장은 올린 지 30일이 안 돼 잠겨 있어요. 잠금이 풀리면 지워지고, 그 전엔 복구할 수 있어요",
             "1,200장은 이번에 지우지 못했고 다음 차례에 이어서 지워져요",
             "2장은 아직 지우는 중이라 복구할 수 없어요",
             "1장은 저장소에서 원본을 찾지 못해 사진 정보를 남겨 뒀어요",
         ])
+        #expect(result.title == "일부만 지웠어요")
+        #expect(PurgeResult(purgedIds: [], failed: ["c": .originalRemains]).title == "아직 지우지 못했어요")
+        #expect(PurgeResult(purgedIds: ["a"], notAttemptedCount: 1).title == "일부만 지웠어요")
+        #expect(PurgeResult(purgedIds: ["a"]).title == "모두 지웠어요")
     }
 }
 
@@ -307,7 +312,7 @@ struct PurgeFormTests {
 
         #expect(await form.purge())
         #expect(form.result == PurgeResult(purgedIds: ["photo-55", "photo-56"]))
-        #expect(form.alert == PurgeAlert(step: .result, title: "비우기를 마쳤어요", message: "사진 2장을 완전히 지웠어요"))
+        #expect(form.alert == PurgeAlert(step: .result, title: "모두 지웠어요", message: "사진 2장을 완전히 지웠어요"))
         #expect(try await base.trashedIds == ["photo-57", "photo-58"])
         #expect(try await base.allPhotos() == kept)
         #expect(await form.purge() == false)
@@ -549,6 +554,42 @@ struct TrashScreenTests {
         #expect(try await base.trashedIds == ["photo-58"])
     }
 
+    @Test(
+        "지우는 동안에는 뒤로 가기, 선택 취소, 사진, 선택 바를 막고, 응답이 오든 실패하든 끝나면 풀어야 한다",
+        .timeLimit(.minutes(1)), arguments: [false, true]
+    )
+    func blocksLeavingWhilePurging(fails: Bool) async throws {
+        let base = MockPhotoRepository(library: try .load())
+        try await base.trash(["photo-57", "photo-58"])
+        let repository = ScriptedRepository(base: base, editStep: { _ in fails ? .waitThenFail : .wait })
+        let screen = try HostedScreen(PushedTrash(trash: TrashScreen(repository: repository, editor: PhotoEditor(repository: repository))))
+        try await screen.find("30일 남음")
+        #expect(screen.barElement("폴더") != nil)
+        try await screen.tap("선택")
+        try await screen.tap("모두 선택")
+        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("완전히 지우기")
+        await repository.editGate.waitForCalls(1)
+
+        try await waitUntil { screen.barElement("폴더") == nil }
+        let cells = screen.elements.filter(\.isSelected)
+        #expect(cells.count == 2 && cells.allSatisfy { !$0.isEnabled })
+        for label in ["선택 취소", "모두 선택", "고른 사진 복구", "지우는 중"] {
+            #expect(screen.element(label)?.isEnabled == false, "\(label)")
+        }
+
+        await repository.editGate.open(1)
+        try await screen.find(fails ? "지금 비우기" : "모두 지웠어요")
+        try await waitUntil { screen.barElement("폴더") != nil }
+        if fails {
+            for label in ["선택 취소", "고른 사진 지금 비우기"] {
+                #expect(screen.element(label)?.isEnabled == true, "\(label)")
+            }
+            let lockedCells = screen.elements.filter { $0.isSelected && !$0.isEnabled }
+            #expect(lockedCells.isEmpty)
+        }
+    }
+
     @Test("비운 뒤 목록을 다시 읽지 못했을 때, 예전 목록일 수 있다고 알리고 다시 시도하면 지운 사진이 사라져야 한다", .timeLimit(.minutes(1)))
     func failedReloadIsShown() async throws {
         let base = MockPhotoRepository(library: try .load())
@@ -569,5 +610,19 @@ struct TrashScreenTests {
         try await screen.tap("다시 시도")
         try await screen.find("휴지통이 비어 있어요")
         #expect(!screen.exists(notice))
+    }
+}
+
+/// 앞 화면에서 밀어 넣은 휴지통. 시스템 뒤로 버튼("폴더")이 생긴다.
+private struct PushedTrash: View {
+    let trash: TrashScreen
+    @State private var path = [0]
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            Text("폴더 홈")
+                .navigationTitle("폴더")
+                .navigationDestination(for: Int.self) { _ in trash }
+        }
     }
 }

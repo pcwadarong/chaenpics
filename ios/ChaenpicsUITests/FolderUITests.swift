@@ -265,6 +265,8 @@ final class FolderUITests: AppUITestCase {
     /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 내보내거나, 삭제하거나, 새 폴더로 옮기거나, 날짜를 바꿨을 때, 고른 사진만 바뀌고 한 번에 되돌릴 수 있어야 한다.
     /// 다시 버린 사진은 휴지통에서 복구할 수 있어야 한다
     func testSelectTrashAndUndo() {
+        // 지금 비우기 한 번만 서버에 닿지 못한다.
+        app.launchEnvironment["MOCK_FAILED_PURGES"] = "1"
         app.launch()
         openInbox()
         XCTAssertTrue(photoButtons.firstMatch.appears(within: 5))
@@ -393,10 +395,14 @@ final class FolderUITests: AppUITestCase {
         assertText("1장 선택 · 3.2MB")
         open("모두 선택")
         capture("trash-selecting")
-        // 지금 비우기는 알림창으로 묻고, 취소하면 아무것도 지우지 않는다.
+        // 지금 비우기는 알림창으로 묻는다. 서버에 닿지 못하면 곧바로 실패 알림창이 뜨고(앞 알림창이 닫히는 중에 띄운다),
+        // 다시 확인을 누르면 확인 알림창이 다시 뜬다. 취소하면 아무것도 지우지 않는다.
         open("고른 사진 지금 비우기")
         assertText("사진 5장을 완전히 지울까요?")
         capture("trash-purge-alert")
+        open("완전히 지우기")
+        open("다시 확인")
+        assertText("사진 5장을 완전히 지울까요?")
         open("취소")
         XCTAssertTrue(app.buttons["고른 사진 복구"].appears(within: 5))
         open("고른 사진 복구")

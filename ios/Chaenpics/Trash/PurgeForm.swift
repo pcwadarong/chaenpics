@@ -98,7 +98,7 @@ extension PurgeForm {
     var alert: PurgeAlert? {
         if isSaving { return nil }
         if let result {
-            return PurgeAlert(step: .result, title: "비우기를 마쳤어요", message: result.messages.joined(separator: "\n"))
+            return PurgeAlert(step: .result, title: result.title, message: result.messages.joined(separator: "\n"))
         }
         if let errorMessage { return PurgeAlert(step: .failure, title: "지금 비우기", message: errorMessage) }
         guard isConfirming, hasPhotos else { return nil }
@@ -121,6 +121,12 @@ extension PurgeTarget {
 }
 
 extension PurgeResult {
+    /// 한 장도 지우지 못했거나 일부만 지웠으면 다 끝난 것처럼 말하지 않는다.
+    var title: String {
+        if purgedIds.isEmpty { return "아직 지우지 못했어요" }
+        return failed.isEmpty && notAttemptedCount == 0 ? "모두 지웠어요" : "일부만 지웠어요"
+    }
+
     /// 지운 장 수와, 남은 사진은 왜 남았는지.
     var messages: [String] {
         func count(_ reasons: Reason...) -> Int { failed.values.count { reasons.contains($0) } }
@@ -130,7 +136,7 @@ extension PurgeResult {
         return [
             message(purgedIds.count) { "사진 \($0)을 완전히 지웠어요" },
             message(count(.originalRemains)) {
-                "\($0)은 아직 남아 있어요. 올린 지 30일이 안 된 사진은 저장소 잠금이 풀린 뒤에 지워지고, 그 전에는 복구할 수 있어요"
+                "\($0)은 올린 지 30일이 안 돼 잠겨 있어요. 잠금이 풀리면 지워지고, 그 전엔 복구할 수 있어요"
             },
             message(notAttemptedCount) { "\($0)은 이번에 지우지 못했고 다음 차례에 이어서 지워져요" },
             message(count(.unconfirmed, .thumbsRemain, .recordFailed)) { "\($0)은 아직 지우는 중이라 복구할 수 없어요" },

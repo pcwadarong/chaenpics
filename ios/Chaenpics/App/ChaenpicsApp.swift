@@ -82,6 +82,7 @@ struct ChaenpicsApp: App {
             readsBeforeFailure: count("MOCK_READS_BEFORE_FAILURE"),
             failedReadCount: count("MOCK_FAILED_READS"),
             failedEditCount: count("MOCK_FAILED_EDITS"),
+            failedPurgeCount: count("MOCK_FAILED_PURGES"),
             failedLargeThumbnailCount: count("MOCK_FAILED_LARGE_THUMBNAILS"),
             largeThumbnailDelay: seconds("MOCK_LARGE_THUMBNAIL_DELAY"),
             purgingPhotoIds: ids("MOCK_PURGING_PHOTOS"),
