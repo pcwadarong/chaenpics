@@ -81,8 +81,12 @@
       // APNS_PRIVATE_KEY도 7번에서 넣지만 required에 두지 않는다. 없으면 알림을 보내지 않을 뿐이라 배포를 막을 까닭이 없다.
       "secrets": {
         "required": ["R2_S3_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "SESSION_SECRET", "BACKUP_TOKEN"]
+      },
+      // 예약 실행(휴지통 비우기, 알림, 하루 메모 글 지우기. src/index.ts의 scheduled). 하루 한 번, 한국 시각 새벽 4시(UTC 19시)다.
+      // staging에만 둔다. 맨 위와 다른 환경에 넣으면 그 환경의 휴지통도 30일이 지나면 지워진다(test/safety.test.ts가 막는다).
+      "triggers": {
+        "crons": ["0 19 * * *"]
       }
-      // 예약 실행(휴지통 비우기와 알림)은 아직 켜지 않는다. 켜는 건 staging에서 업로드와 삭제를 확인한 뒤다(docs/STAGING.md).
     }
   }
 }
