@@ -29,11 +29,11 @@ struct PhotoScreen: View {
     @State private var taggedPhoto: Photo?
     @State private var editedMemo: AttachmentTarget<Memo>?
     @State private var editedLink: AttachmentTarget<PhotoLink>?
-    /// 묶음마다 보고 있는 사진(JPEG 또는 RAW). 고르지 않았으면 표지다. 고르는 칸이 정보 안에 있어 정보를 닫으면 모두 표지로 돌아간다.
+    /// 정보에서 직접 고른 묶음의 사진(JPEG 또는 RAW). 정보가 열린 동안만 기본값(`defaultMember`)을 이기고, 닫으면 모두 비운다.
     @State private var shownMembers: [Photo.ID: Photo.ID] = [:]
-    /// 들어올 때 누른 묶음의 사진(RAW만 보이는 그리드의 RAW). 정보를 열지 않아도 막대가 그 파일을 다뤄, 누른 파일과 지워지는 파일이 같다.
-    /// 다른 장으로 넘기거나 정보를 닫으면 놓는다.
-    @State private var enteredMember: (page: Photo.ID, member: Photo.ID)?
+    /// 들어올 때 누른 사진. 그 장은 화면을 나갈 때까지 이 파일을 가리켜 누른 파일과 지워지는 파일이 같다.
+    /// 지운 뒤 장이 옮겨 가거나 되돌리기로 돌아와도 새로 적지 않는다.
+    private let enteredId: Photo.ID
     /// 장이 넘어가는 동안 true다. 그동안 `photoId`는 아직 앞 장이라, 막대와 정보가 보이는 사진이 아닌 앞 사진을 고친다.
     @State private var isTurning = false
     @State private var trashForm: BatchForm?
@@ -66,6 +66,7 @@ struct PhotoScreen: View {
         self.repository = repository
         self.editor = editor
         _photoId = State(initialValue: photoId)
+        enteredId = photoId
         _panel = State(initialValue: InfoPanel(isOpen: showsInfo))
         _loader = State(initialValue: PhotoLibrary.loader(repository: repository, editor: editor))
         _thumbnails = State(initialValue: LargeThumbnails(repository: repository))
@@ -86,11 +87,13 @@ struct PhotoScreen: View {
     /// 지금 장의 묶음에서 휴지통 밖에 있는 사진. 묶음이 아니면 한 장이다.
     private var members: [Photo] { loader.value?.bundleMembers(of: photoId) ?? [] }
 
-    /// 정보와 버튼이 다루는 사진. 묶음이면 고른 쪽(JPEG 또는 RAW)이다. 정보가 닫혔으면 들어올 때 누른 사진, 아니면 사진에 보이는 표지다.
+    /// 정보, 막대의 문구, 지워지는 파일이 모두 이 값을 쓴다. 정보가 열린 동안 정보에서 고른 것이 있으면 그것이고,
+    /// 아니면 기본값이다. 기본값은 들어올 때 누른 사진이 이 장에 남아 있으면 그 사진, 아니면 표지다.
     private var shownId: Photo.ID {
         let members = members
-        let chosen = panel.showsInfo ? shownMembers[photoId] : enteredMember.flatMap { $0.page == photoId ? $0.member : nil }
+        let chosen = panel.showsInfo ? shownMembers[photoId] : nil
         if let chosen, members.contains(where: { $0.id == chosen }) { return chosen }
+        if members.contains(where: { $0.id == enteredId }) { return enteredId }
         return members.first?.id ?? photoId
     }
 
@@ -209,12 +212,8 @@ struct PhotoScreen: View {
         }
         // 묶음의 표지를 휴지통에 보내면 장의 id가 남은 사진으로 바뀐다. 보던 자리를 그 사진으로 옮긴다.
         .onChange(of: pageIds) { followPage() }
-        .onChange(of: panel.showsInfo) { _, shows in
-            guard !shows else { return }
-            shownMembers = [:]
-            enteredMember = nil
-        }
-        .onChange(of: photoId) { if enteredMember?.page != photoId { enteredMember = nil } }
+        // 끌다 말거나 열었다 닫아도 정보에서 고른 것만 비운다. 들어올 때 누른 사진은 그대로다.
+        .onChange(of: panel.showsInfo) { _, shows in if !shows { shownMembers = [:] } }
         .onAppear(perform: followPage)
         .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor, reload: reload) }
         .sheet(item: $editedLink) { LinkSheet(target: $0, editor: editor, reload: reload) }
@@ -278,11 +277,9 @@ struct PhotoScreen: View {
     }
 
     /// 장의 id가 묶음의 표지로 바뀌면 보던 자리를 그리로 옮긴다. 들어올 때 누른 사진이 RAW였거나(RAW만 보이는 그리드),
-    /// 보던 표지를 휴지통에 보내 남은 사진이 장을 이을 때다. 누른 사진은 정보를 열었을 때와 막대가 그대로 다룬다(`enteredMember`).
+    /// 보던 표지를 휴지통에 보내 남은 사진이 장을 이을 때다. 어느 파일을 가리킬지는 `shownId`가 정한다.
     private func followPage() {
         guard !pageIds.contains(photoId), let next = pageIds([photoId]).first, pageIds.contains(next) else { return }
-        shownMembers[next] = photoId
-        enteredMember = (next, photoId)
         photoId = next
     }
 

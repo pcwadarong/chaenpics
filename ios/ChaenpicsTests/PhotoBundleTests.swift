@@ -172,45 +172,98 @@ struct PhotoBundleTests {
         try await screen.find("IMG_4042.HEIC · \(library.photos.first { $0.id == "photo-06" }!.bytes.byteText)")
     }
 
-    @Test("RAW만 보이는 그리드에서 RAW를 눌러 들어오면 정보를 열지 않아도 이것만 지우기가 그 RAW이고, 넘겼다 오거나 정보를 열었다 닫으면 표지여야 한다", .timeLimit(.minutes(1)))
-    func enteredRawIsShownUntilLeft() async throws {
+    /// 받은 편지함의 장 id. `raw`면 RAW만 보이는 그리드처럼 photo-06 자리에 RAW가 있다.
+    private static func inbox(_ library: MockLibrary, raw: Bool) -> [Photo.ID] {
+        library.photos.filter { $0.folderId == "folder-inbox" && $0.id != "photo-06-raw" }
+            .map { raw && $0.id == "photo-06" ? "photo-06-raw" : $0.id }
+    }
+
+    private static let heicText = "IMG_4042.HEIC · \(2_807_422.byteText)"
+    private static let rawText = "IMG_4042.DNG · \(25_000_000.byteText)"
+
+    /// 삭제 메뉴를 열어 "이것만 지우기"의 형식을 보고 닫는다.
+    private func expectTrashChoice(_ expected: String, on screen: HostedScreen) async throws {
+        try await screen.tap("이 묶음 삭제")
+        try await screen.find(expected)
+        try await screen.cancelDialog()
+        try await waitUntil { !screen.exists(expected) }
+    }
+
+    /// VoiceOver 조절 동작으로 한 장 넘긴다.
+    private func turn(_ screen: HostedScreen, _ step: (NSObject) -> Void) async throws {
+        let page = try #require(screen.elements.first { $0.accessibilityValue?.hasPrefix("10장 중") == true })
+        let value = page.accessibilityValue
+        step(page)
+        try await waitUntil { screen.elements.contains { $0.accessibilityValue?.hasPrefix("10장 중") == true && $0.accessibilityValue != value } }
+    }
+
+    @Test("RAW를 눌러 들어오면, 넘겼다 돌아오거나 정보를 열었다 닫아도 화면을 나갈 때까지 막대와 정보가 그 RAW를 가리켜야 한다", .timeLimit(.minutes(1)))
+    func enteredRawStaysUntilLeaving() async throws {
         let library = try Self.bundledLibrary()
         let repository = MockPhotoRepository(library: library)
-        // RAW만 보이는 그리드처럼 photo-06 자리에 RAW가 있다.
-        let inbox = library.photos.filter { $0.folderId == "folder-inbox" && $0.id != "photo-06-raw" }
-            .map { $0.id == "photo-06" ? "photo-06-raw" : $0.id }
         let screen = try HostedScreen(PhotoScreen(
-            photoId: "photo-06-raw", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: false
+            photoId: "photo-06-raw", photoIds: Self.inbox(library, raw: true), origin: "받은 편지함",
+            repository: repository, editor: PhotoEditor(repository: repository), showsInfo: false
         ), pushed: true)
-        func trashChoice(_ expected: String) async throws {
-            try await screen.tap("이 묶음 삭제")
-            try await screen.find(expected)
-            try await screen.cancelDialog()
-            try await waitUntil { !screen.exists(expected) }
-        }
-        func turn(_ step: (NSObject) -> Void) async throws {
-            let page = try #require(screen.elements.first { $0.accessibilityValue?.hasPrefix("10장 중") == true })
-            let value = page.accessibilityValue
-            step(page)
-            try await waitUntil { screen.elements.contains { $0.accessibilityValue?.hasPrefix("10장 중") == true && $0.accessibilityValue != value } }
-        }
 
-        try await trashChoice("이것만 지우기 · RAW")
-        // 다른 사진으로 넘겼다 돌아오면 표지다.
-        try await turn { $0.accessibilityIncrement() }
-        try await turn { $0.accessibilityDecrement() }
-        try await trashChoice("이것만 지우기 · HEIC")
+        try await expectTrashChoice("이것만 지우기 · RAW", on: screen)
+        try await turn(screen) { $0.accessibilityIncrement() }
+        try await turn(screen) { $0.accessibilityDecrement() }
+        try await expectTrashChoice("이것만 지우기 · RAW", on: screen)
 
-        // 다시 RAW로 들어와 정보를 열면 그 RAW이고, 닫으면 표지다.
-        let again = try HostedScreen(PhotoScreen(
-            photoId: "photo-06-raw", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: false
+        // 정보를 열면 같은 RAW이고, 정보에서 HEIC를 골라도 닫으면 다시 RAW다.
+        try await screen.tap("정보 보기")
+        try await screen.find(Self.rawText)
+        try await screen.tap("HEIC")
+        try await screen.find(Self.heicText)
+        try await screen.tap("정보 닫기")
+        try await waitUntil { !screen.exists("정보") }
+        try await expectTrashChoice("이것만 지우기 · RAW", on: screen)
+        try await screen.tap("정보 보기")
+        try await screen.find(Self.rawText)
+    }
+
+    @Test("정보를 연 채 RAW를 고르고 넘겼다 돌아오면, 막대와 정보가 같은 RAW를 가리켜야 한다", .timeLimit(.minutes(1)))
+    func choiceWhileOpenSurvivesTurning() async throws {
+        let library = try Self.bundledLibrary()
+        let repository = MockPhotoRepository(library: library)
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-06", photoIds: Self.inbox(library, raw: false), origin: "받은 편지함",
+            repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
         ), pushed: true)
-        try await again.tap("정보 보기")
-        try await again.find("IMG_4042.DNG · \(25_000_000.byteText)")
-        try await again.tap("정보 닫기")
-        try await waitUntil { !again.exists("정보") }
-        try await again.tap("이 묶음 삭제")
-        try await again.find("이것만 지우기 · HEIC")
+
+        try await screen.tap("RAW")
+        try await screen.find(Self.rawText)
+        try await turn(screen) { $0.accessibilityIncrement() }
+        try await turn(screen) { $0.accessibilityDecrement() }
+        try await screen.find(Self.rawText)
+        try await expectTrashChoice("이것만 지우기 · RAW", on: screen)
+    }
+
+    @Test("HEIC로 들어와 이것만 지운 뒤 되돌리면, 다시 지울 때도 HEIC를 가리켜야 한다", .timeLimit(.minutes(1)))
+    func enteredFileSurvivesTrashAndUndo() async throws {
+        let library = try Self.bundledLibrary()
+        let repository = MockPhotoRepository(library: library)
+        let editor = PhotoEditor(repository: repository)
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-06", photoIds: Self.inbox(library, raw: false), origin: "받은 편지함",
+            repository: repository, editor: editor, showsInfo: false
+        ), pushed: true)
+
+        try await screen.tap("이 묶음 삭제")
+        try await screen.tap("이것만 지우기 · HEIC")
+        try await screen.tap("1장 휴지통으로 보내기")
+        try await waitUntil { (try? await repository.trashedPhotos().map(\.photo.id)) == ["photo-06"] }
+        // 남은 RAW가 장을 잇는다. 누른 HEIC가 없으니 RAW를 가리킨다. 장 수 확인 시트가 내려가야 다음 메뉴가 뜬다.
+        try await waitUntil { screen.barElement("이 사진 삭제") != nil }
+        try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
+
+        let change = try #require(editor.batchChanges.last)
+        try await editor.undo(change)
+        try await waitUntil { screen.barElement("이 묶음 삭제") != nil }
+        try await expectTrashChoice("이것만 지우기 · HEIC", on: screen)
+        try await screen.tap("정보 보기")
+        try await screen.find(Self.heicText)
     }
 
     @Test("사진 화면에서 묶음 전체 지우기를 고르면, 두 장의 장 수 확인을 거쳐 둘 다 휴지통으로 가야 한다", .timeLimit(.minutes(1)))
