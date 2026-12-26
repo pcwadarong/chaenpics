@@ -44,18 +44,18 @@ Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. �
 
 ## 값이 어디로 가나
 
-실제 값은 모르므로 아래는 모두 자리 표시자다. Worker 쪽 이름은 제안이고, 구현 PR이 정한 이름이 이긴다.
+값이 정해진 공개 값(Team ID, APNs Key ID)은 실제 값을 적었고, 나머지는 자리 표시자다. Worker 쪽 이름은 제안이고, 구현 PR이 정한 이름이 이긴다.
 
 | 값 | 만드는 곳 | 구분 | 넣는 곳 |
 | --- | --- | --- | --- |
-| Team ID `R829AGX289` (10자) | 1번 | 공개 | `ios/project.yml`의 `DEVELOPMENT_TEAM`(넣었다), Worker vars(`APPLE_TEAM_ID`, 아직 비어 있다) |
+| Team ID `R829AGX289` (10자) | 1번 | 공개 | `ios/project.yml`의 `DEVELOPMENT_TEAM`(넣었다), `api/wrangler.jsonc`의 `env.staging.vars`(`APPLE_TEAM_ID`, 넣었다) |
 | 앱 번들 id `com.pcwadarong.chaenpics` | 2번 | 공개 | 이미 `project.yml`. Worker vars(`APPLE_BUNDLE_ID`, 로그인 토큰의 `aud`. 푸시의 topic) |
 | 위젯 번들 id, App Group | 2번 | 공개 | 이미 `project.yml` |
 | Services ID `<SERVICES_ID>` (예: `com.pcwadarong.chaenpics.web`) | 4번 | 공개 | `web/` 빌드 설정, Worker vars(`APPLE_SERVICES_ID`, 웹 로그인 토큰의 `aud`). 비어 있으면 웹 로그인을 모두 거절한다 |
 | 웹 돌아올 주소 `https://<staging 웹 주소>/<경로>` | 4번 | 공개 | Apple의 Services ID 설정, `web/` 빌드 설정. 그 출처(`https://<staging 웹 주소>`)는 Worker vars(`WEB_ORIGIN`)에도 넣는다. 비어 있으면 웹의 쓰기 요청을 모두 거절한다 |
 | 내 Apple 계정의 `sub` | 첫 로그인 때 `wrangler tail`로 본다(8번) | 개인 | Worker secret(`OWNER_APPLE_SUB`) |
-| APNs Key ID `<APNS_KEY_ID>` (10자) | 6번 | 공개 | Worker vars(`APNS_KEY_ID`) |
-| APNs 키 `AuthKey_<APNS_KEY_ID>.p8` | 6번 | 비밀 | Worker secret(`APNS_PRIVATE_KEY`). 비밀번호 관리자 |
+| APNs Key ID `2W2HAJ3XJR` (10자) | 6번 | 공개 | `api/wrangler.jsonc`의 `env.staging.vars`(`APNS_KEY_ID`, 넣었다) |
+| APNs 키 `AuthKey_2W2HAJ3XJR.p8` | 6번 | 비밀 | Worker secret(`APNS_PRIVATE_KEY`). 비밀번호 관리자 |
 | 세션 서명 키 | 소유자 맥에서 만든다(7번) | 비밀 | Worker secret(`SESSION_SECRET`) |
 | 백업 스크립트 토큰 | 소유자 맥에서 만든다(7번) | 비밀 | Worker secret(`BACKUP_TOKEN`), 맥의 비밀번호 관리자. `scripts/backup.sh`는 환경 변수 `CHAENPICS_BACKUP_TOKEN`으로 받는다 |
 | Sign in with Apple 키 `.p8`, Key ID | 만들지 않는다(5번) | 비밀 / 공개 | 쓰게 되면 Worker secret |
@@ -159,12 +159,12 @@ Keys → `+`.
 | Environment | Sandbox & Production (화면에 이 항목이 있으면) |
 | Key Restriction | Team Scoped (All Topics) (화면에 이 항목이 있으면) |
 
-Register → Download로 `AuthKey_<APNS_KEY_ID>.p8`을 받는다. 화면에 보이는 Key ID는 공개 값이라 같이 적어 둔다.
+Register → Download로 `AuthKey_2W2HAJ3XJR.p8`을 받는다. 화면에 보이는 Key ID(`2W2HAJ3XJR`)는 공개 값이라 이미 `api/wrangler.jsonc`에 적어 뒀다.
 
 | 받은 것 | 둘 곳 |
 | --- | --- |
 | `.p8` 파일 | 비밀번호 관리자에 파일째. 맥의 다운로드 폴더에서는 7번 뒤에 지운다 |
-| Key ID | 비밀번호 관리자. 레포의 Worker vars에 넣어도 된다 |
+| Key ID | 비밀번호 관리자. 레포의 `env.staging.vars`에도 있다 |
 
 > **개발 빌드와 배포 빌드는 푸시 서버가 다르다.** 이 앱은 Xcode로 소유자 폰에 바로 설치하므로 sandbox로 보낸다. Xcode로 폰에 바로 설치한 앱은 `aps-environment`가 `development`라 기기 토큰이 sandbox(`api.sandbox.push.apple.com`)에서만 통한다. TestFlight 앱은 production(`api.push.apple.com`)이다. 다른 쪽으로 보내면 `BadDeviceToken`으로 거절된다. 키 하나가 둘 다 되도록 Environment를 위처럼 고른다.
 
@@ -178,7 +178,7 @@ export WRANGLER_SEND_METRICS=false
 npx wrangler login
 
 # APNs 키. 파일 내용이 화면과 셸 기록에 남지 않는다
-npx wrangler secret put APNS_PRIVATE_KEY --config wrangler.staging.local.jsonc --env staging < ~/Downloads/AuthKey_<APNS_KEY_ID>.p8
+npx wrangler secret put APNS_PRIVATE_KEY --config wrangler.staging.local.jsonc --env staging < ~/Downloads/AuthKey_2W2HAJ3XJR.p8
 
 # 세션 서명 키. 만들자마자 넘기고 어디에도 적지 않는다. 바꾸면 모든 로그인이 풀린다
 openssl rand -base64 32 | npx wrangler secret put SESSION_SECRET --config wrangler.staging.local.jsonc --env staging
@@ -236,7 +236,7 @@ npx wrangler logout
 | 앱 App ID에 Sign in with Apple, Push Notifications, App Groups가 켜져 있다 | 2번, Identifiers | 된다 |
 | 위젯 App ID와 App Group이 있고 둘이 이어져 있다 | 2번 | 된다 |
 | 폰에 Xcode로 설치된다 | 3번. `ChaenpicsStaging` 스킴 | 된다(Team ID가 들어 있다) |
-| APNs 키(.p8)와 Key ID가 비밀번호 관리자에 있다 | 6번 | 된다 |
+| APNs 키(.p8)가 비밀번호 관리자에 있고 Key ID가 `wrangler.jsonc`에 있다 | 6번 | 된다 |
 | Worker에 `APNS_PRIVATE_KEY`, `SESSION_SECRET`, `BACKUP_TOKEN`이 들어갔다 | 7번, `secret list` | staging 설정이 있으면 된다 |
 | APNs가 Worker의 요청을 받는다 | "APNs에 닿는지 보기" 1 | 된다. 키가 없어도 된다 |
 | 내 폰에 서버 알림이 온다 | "APNs에 닿는지 보기" 2 | 키를 넣고 정기 실행을 켠 뒤 |
@@ -304,7 +304,7 @@ npx wrangler logout              # 확인한 뒤 dev를 끄고
 
 ### 2. 내 폰으로 한 번 받기
 
-1. 6번의 Key ID와 1번의 Team ID를 `api/wrangler.jsonc`의 `env.staging.vars`(`APNS_KEY_ID`, `APPLE_TEAM_ID`)에 적어 커밋한다. 둘 다 공개 값이다.
+1. Key ID(`2W2HAJ3XJR`)와 Team ID(`R829AGX289`)는 `api/wrangler.jsonc`의 `env.staging.vars`(`APNS_KEY_ID`, `APPLE_TEAM_ID`)에 이미 커밋했다. 둘 다 공개 값이다. 새 키로 바꾸면 여기서 고친다.
 2. 7번대로 `APNS_PRIVATE_KEY`를 secret으로 넣는다. 세 값 중 하나라도 비면 서버는 알림을 판정만 하고 보내지 않는다.
 3. 폰의 staging 앱에서 로그인하고, 설정 탭에서 알림을 허용하고 서버 알림을 켠다. 이때 `devices`에 이 폰이 등록된다.
 4. 정기 실행을 켜는 것은 [STAGING.md](STAGING.md)의 순서(업로드와 삭제를 확인한 뒤)를 따른다. 켠 뒤 첫 실행에서 백업 기록이 없으면 백업 알림이 간다.

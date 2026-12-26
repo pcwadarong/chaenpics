@@ -69,9 +69,10 @@
         "APPLE_BUNDLE_ID": "com.pcwadarong.chaenpics",
         "APPLE_SERVICES_ID": "",
         "WEB_ORIGIN": "",
-        // 푸시(docs/APPLE.md 6번). 둘 다 공개 값이라 소유자가 받은 뒤 여기에 적는다. 비어 있으면 알림은 판정만 한다.
-        "APNS_KEY_ID": "",
-        "APPLE_TEAM_ID": ""
+        // 푸시(docs/APPLE.md 6번). 둘 다 공개 값이라 커밋한다. 비밀인 APNS_PRIVATE_KEY(.p8)는 secret으로만 넣는다.
+        // 셋 중 하나라도 비면 알림은 판정만 하고 보내지 않는다.
+        "APNS_KEY_ID": "2W2HAJ3XJR",
+        "APPLE_TEAM_ID": "R829AGX289"
       },
       // 계정 id가 든 R2 주소와 서명 키는 레포에 두지 않고 배포할 때 secret으로 넣는다(docs/STAGING.md).
       // 세션 서명 키와 백업 토큰은 docs/APPLE.md 7번. OWNER_APPLE_SUB는 첫 로그인 뒤에 넣어서(8번) 여기에 두지 않는다.

@@ -28,8 +28,11 @@ function readFilledStaging() {
 /** 로그인에 쓰는 공개 값. Services ID와 웹 주소는 웹을 올린 뒤 채운다. */
 const AUTH_VARS = { APPLE_BUNDLE_ID: "com.pcwadarong.chaenpics", APPLE_SERVICES_ID: "", WEB_ORIGIN: "" };
 
-/** 푸시에 쓰는 공개 값. 소유자가 Key ID와 팀 id를 받은 뒤 채운다. 키(`APNS_PRIVATE_KEY`)는 vars에 두지 않고 secret으로만 넣는다. */
-const PUSH_VARS = { APNS_KEY_ID: "", APPLE_TEAM_ID: "" };
+/** 로컬은 푸시를 보내지 않으니 비워 둔다. */
+const LOCAL_PUSH_VARS = { APNS_KEY_ID: "", APPLE_TEAM_ID: "" };
+
+/** staging의 푸시 공개 값(Key ID, Team ID). 키(`APNS_PRIVATE_KEY`)는 vars에 두지 않고 secret으로만 넣는다. */
+const PUSH_VARS = { APNS_KEY_ID: "2W2HAJ3XJR", APPLE_TEAM_ID: "R829AGX289" };
 
 describe("커밋한 wrangler 설정", () => {
   it("기본 환경은 그대로 로컬에만 닿아야 한다", () => {
@@ -38,7 +41,7 @@ describe("커밋한 wrangler 설정", () => {
     expect(local.d1_databases).toEqual([expect.objectContaining({ binding: "DB", database_id: "local" })]);
     expect(local.r2_buckets).toEqual([expect.objectContaining({ binding: "BUCKET", bucket_name: "chaenpics-local" })]);
     expect(local.triggers.crons ?? []).toEqual([]);
-    expect(local.vars).toMatchObject({ LOCAL_DEV: "1", ...AUTH_VARS, ...PUSH_VARS });
+    expect(local.vars).toMatchObject({ LOCAL_DEV: "1", ...AUTH_VARS, ...LOCAL_PUSH_VARS });
     expect(local.vars).not.toHaveProperty("APNS_PRIVATE_KEY");
   });
 
