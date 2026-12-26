@@ -25,6 +25,8 @@ export type ExportRequest = {
 export type ExportDeps = {
   readLists: () => Promise<LibraryLists>;
   headers: () => Record<string, string>;
+  /** 원본을 받는 fetch. 배포한 웹은 401을 알아채는 것을 넘긴다(auth/login.ts `watchUnauthorized`). */
+  fetch?: typeof fetch;
 };
 
 type Waiting = { part: number; zip: Blob; resolve: () => void; reject: (error: unknown) => void };
@@ -89,7 +91,7 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
         scope: request.scope,
         readLists: deps.readLists,
         destination,
-        original: { headers: deps.headers },
+        original: { headers: deps.headers, fetch: deps.fetch },
         signal: controller.signal,
         onProgress: (progress) => {
           if (state.phase === "running") state.progress = progress;

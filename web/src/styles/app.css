@@ -763,3 +763,67 @@ p.export-problem {
   color: var(--white);
   font-weight: 700;
 }
+
+/* 웹 로그인(시안 WebLogin.dc.html). 가운데 320 폭 한 줄에 이름, Apple 공식 버튼, 안내 한 칸. */
+.login {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+  background: var(--paper);
+}
+
+.login-column {
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.login-title {
+  margin: 0 0 40px;
+  font-family: var(--font-title);
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+}
+
+/* Apple JS가 이 안에 공식 버튼을 그린다. 그리기 전에도 자리를 차지해 아래 안내가 움직이지 않는다. */
+.login-apple {
+  width: 320px;
+  height: 50px;
+}
+
+.login-apple[aria-busy="true"] {
+  opacity: 0.5;
+}
+
+/* 안내가 없어도 12 + 64만큼 비워 둔다. 안내가 뜨거나 사라져도 버튼이 움직이지 않는다. */
+.login-notice-slot {
+  width: 100%;
+  min-height: 76px;
+  padding-top: 12px;
+  box-sizing: border-box;
+}
+
+.login-notice {
+  min-height: 64px;
+  padding: 12px 14px;
+  box-sizing: border-box;
+  border: var(--soft-edge);
+  background: var(--white);
+}
+
+.login-notice-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.login-notice-detail {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--pencil);
+}

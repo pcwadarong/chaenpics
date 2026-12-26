@@ -19,7 +19,17 @@ type View =
  * 받은 라이브러리로 그리는 화면 전체. 왼쪽은 폴더 나무, 오른쪽은 폴더 안이나 검색이다.
  * 어느 화면에 있는지는 메모리에만 둔다. 주소에는 아무것도 쓰지 않는다.
  */
-export function mountApp(root: HTMLElement, library: Library, loader: FileLoader, exportDeps: ExportDeps) {
+/**
+ * `onSignOut`이 있으면 왼쪽 위에 "로그아웃"을 둔다. 이 브라우저만 로그아웃하고, 끝나지 못했으면 `false`를 돌려준다.
+ * 로컬 개발의 가짜 로그인에는 없다.
+ */
+export function mountApp(
+  root: HTMLElement,
+  library: Library,
+  loader: FileLoader,
+  exportDeps: ExportDeps,
+  onSignOut?: () => Promise<boolean>,
+) {
   const index: SearchIndex = searchIndex(library);
   const expanded = new Set(library.folders.map((folder) => folder.id));
   const tree = h("ul", { class: "folder-tree", attrs: { "aria-label": "폴더" } });
@@ -44,6 +54,7 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
             {},
             button("검색", () => go(searchFrom(null)), "link-button"),
             button("전체 빼내기", () => exportPhotos({ kind: "all", seen: library.photos }, "전체", library.photos), "link-button"),
+            onSignOut && signOutButton(onSignOut),
           ),
         ),
         button("folders", () => go({ kind: "home" }), "tab-title"),
@@ -306,4 +317,20 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
   function grid(photos: Photo[]) {
     return photoGrid(daySections(photos), loader, (photo) => openViewer(library, loader, photos, photo), screen.signal);
   }
+}
+
+/** 누르면 끝날 때까지 다시 누를 수 없다. 서버에 닿지 못하면 쿠키가 남아 있어서 그대로 머물고 다시 누르게 한다. */
+function signOutButton(onSignOut: () => Promise<boolean>) {
+  const element = button(
+    "로그아웃",
+    async () => {
+      element.disabled = true;
+      element.textContent = "로그아웃 중";
+      if (await onSignOut()) return;
+      element.disabled = false;
+      element.textContent = "로그아웃하지 못했어요. 다시 누르기";
+    },
+    "link-button",
+  );
+  return element;
 }
