@@ -36,6 +36,13 @@ export function argumentPath(file: string, platform = process.platform): string 
   return absolute.length >= WINDOWS_MAX_PATH ? path.win32.toNamespacedPath(absolute) : absolute;
 }
 
+/**
+ * ffprobe, ffmpeg의 입력 자리. 파일 이름이 옵션(`-y`)이나 프로토콜(`http:`, `concat:`)로 읽히지 않게
+ * `file:` 뒤에 절대 경로를 붙이고 파일 프로토콜만 허락한다.
+ */
+export const FILE_PROTOCOL_ONLY = ["-protocol_whitelist", "file"] as const;
+export const fileUrl = (file: string, platform = process.platform) => `file:${argumentPath(file, platform)}`;
+
 type Stream = {
   width?: number;
   height?: number;
@@ -65,7 +72,7 @@ export function ffprobe(options: { timeoutMs?: number; executable?: string } = {
   return (file) => {
     const unsafe = unsafePathReason(file);
     if (unsafe !== null) return Promise.reject(new Error(unsafe));
-    const args = ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-select_streams", "v", argumentPath(file)];
+    const args = ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-select_streams", "v", ...FILE_PROTOCOL_ONLY, fileUrl(file)];
     return new Promise((resolve, reject) => {
       // 셸을 거치지 않아서 이름의 공백, 따옴표, 한글이 그대로 한 인자로 간다. 윈도우에서는 Node가 UTF-16으로 넘긴다.
       execFile(executable, args, { timeout: options.timeoutMs ?? 30_000, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {

@@ -12,8 +12,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     continue;
   }
   appendFileSync(log, `${JSON.stringify(args)}\n`);
-  // exiftool-vendored는 `-all` 바로 뒤에 파일 경로를 둔다.
-  const file = args[args.indexOf("-all") + 1];
+  // exiftool-vendored는 사진 정보 읽기면 `-all` 바로 뒤에, 썸네일 재료 읽기(readRaw)면 `-json` 바로 뒤에 파일 경로를 둔다.
+  const file = args.includes("-all") ? args[args.indexOf("-all") + 1] : args[args.indexOf("-json") + 1];
   process.stdout.write(args[0] === "-ver" ? "13.69\n{ready}\n" : `${JSON.stringify([{ SourceFile: file, ImageWidth: 1, ImageHeight: 1 }])}\n{ready}\n`);
   args = [];
 }
