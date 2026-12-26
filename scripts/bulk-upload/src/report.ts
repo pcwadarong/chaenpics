@@ -162,7 +162,7 @@ function cell(value: string | number): string {
 }
 
 /** UTF-8 BOM을 붙인다. 없으면 엑셀이 한글을 깨뜨린다. */
-const csv = (rows: (string | number)[][]) => `\uFEFF${rows.map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
+export const csv = (rows: (string | number)[][]) => `\uFEFF${rows.map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
 
 export function filesCsv(plan: Plan): string {
   const rows: (string | number)[][] = [
@@ -213,13 +213,27 @@ export async function reportInsideRoot(p: PathApi, root: string, reportDir: stri
 
 /** 보고서를 쓰고 쓴 파일의 경로를 준다. 보고서 폴더가 원본 폴더 안이면 아무것도 쓰지 않고 멈춘다. */
 export async function writeReport(p: PathApi, plan: Plan, reportDir: string, stamp: string): Promise<string[]> {
-  if (await reportInsideRoot(p, plan.root, reportDir)) {
+  return writeReportFiles(p, plan.root, reportDir, [
+    [`파일-${stamp}.csv`, filesCsv(plan)],
+    [`폴더-${stamp}.csv`, foldersCsv(plan)],
+    [`요약-${stamp}.txt`, `${summarize(plan)}\n`],
+  ]);
+}
+
+/**
+ * 보고서 폴더에 파일 몇 개를 새로 쓴다. 이 스크립트가 보고서를 쓰는 길은 이것 하나다(견주기 보고도 여기로 쓴다).
+ * 보고서 폴더가 고른 사진 폴더 안이면 아무것도 쓰지 않고 멈추고, 같은 이름의 파일이 있으면 덮지 않는다(`wx`).
+ */
+export async function writeReportFiles(p: PathApi, root: string, reportDir: string, entries: readonly [name: string, content: string][]): Promise<string[]> {
+  if (await reportInsideRoot(p, root, reportDir)) {
     throw new Error(`보고서 폴더(${reportDir})가 고른 사진 폴더 안이에요. 원본 폴더에는 쓰지 않아요`);
   }
   await mkdir(reportDir, { recursive: true });
-  const files = [p.join(reportDir, `파일-${stamp}.csv`), p.join(reportDir, `폴더-${stamp}.csv`), p.join(reportDir, `요약-${stamp}.txt`)];
-  await writeFile(files[0]!, filesCsv(plan), { flag: "wx" });
-  await writeFile(files[1]!, foldersCsv(plan), { flag: "wx" });
-  await writeFile(files[2]!, `${summarize(plan)}\n`, { flag: "wx" });
+  const files: string[] = [];
+  for (const [name, content] of entries) {
+    const file = p.join(reportDir, name);
+    await writeFile(file, content, { flag: "wx" });
+    files.push(file);
+  }
   return files;
 }

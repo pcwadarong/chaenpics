@@ -1,11 +1,13 @@
 /**
- * 컴퓨터의 사진 폴더를 Chaenpics로 올리는 스크립트. 지금은 계획(plan)과 썸네일 확인(thumbs-check)만 있다.
- * 서버에 닿지 않고 원본은 읽기만 한다.
+ * 컴퓨터의 사진 폴더를 Chaenpics로 올리는 스크립트. 지금은 계획(plan), 썸네일 확인(thumbs-check), 서버와 견주기(compare)만 있다.
+ * 아직 아무것도 올리지 않는다. 원본은 읽기만 하고, 서버에는 compare만 닿아 목록을 읽는다(`src/server.ts`).
  * 계획은 폴더를 훑어 해시를 만들고, exiftool과 ffprobe로 사진 정보(찍은 때, 위치, 크기, 짝)를 읽는다.
  * 썸네일 확인은 폴더의 몇 장으로 썸네일을 만들어 보고서 폴더에 HTML 한 장으로 남긴다. 방향과 색을 눈으로 보는 용도다.
+ * 견주기는 웹 로그인 쿠키를 화면에 보이지 않게 받아 서버의 폴더, 사진, 휴지통 목록과 계획을 맞춰 본다. 쿠키는 메모리에만 둔다.
  *
  *   node bulk.ts plan "D:\사진"
  *   node bulk.ts thumbs-check "D:\사진" [--count 24]
+ *   node bulk.ts compare "D:\사진" --server https://<웹 뷰어 주소>/api
  *
  * 보고서는 `%LOCALAPPDATA%\chaenpics-bulk\보고서`(맥, 리눅스는 `~/.chaenpics-bulk/보고서`)에 남는다.
  * `--report-dir <폴더>`로 바꿀 수 있지만 고른 사진 폴더 안은 거절한다.
@@ -15,8 +17,11 @@ import { type ExifReader, openExifReader } from "./src/exiftool.ts";
 import { ffprobe } from "./src/ffprobe.ts";
 import { describePlan } from "./src/metadata.ts";
 import { hostPath, normalizeRoot } from "./src/paths.ts";
-import { makePlan } from "./src/plan.ts";
-import { reportInsideRoot, summarize, writeReport } from "./src/report.ts";
+import { makePlan, type Plan } from "./src/plan.ts";
+import { compare, comparisonRows, folderRows, readSnapshot, serverLine, type Snapshot, summarizeComparison } from "./src/compare.ts";
+import { NotTerminal, openPrompt, type Prompt } from "./src/prompt.ts";
+import { csv, filesCsv, reportInsideRoot, summarize, writeReport, writeReportFiles } from "./src/report.ts";
+import { type Client, KIND_LABEL, openClient, parseServer, type Server, SESSION_COOKIE, sessionValue, SignedOut } from "./src/server.ts";
 import { diskSource, rootProblem } from "./src/source.ts";
 import { openThumbnailer, thumbToolProblems } from "./src/thumbs.ts";
 import { runThumbsCheck, SAMPLE_COUNT, summaryLine, writeThumbsCheck } from "./src/thumbsCheck.ts";
@@ -24,6 +29,7 @@ import { runThumbsCheck, SAMPLE_COUNT, summaryLine, writeThumbsCheck } from "./s
 const USAGE = [
   `쓰는 법: node bulk.ts plan "<사진 폴더>" [--report-dir "<보고서 폴더>"]`,
   `         node bulk.ts thumbs-check "<사진 폴더>" [--count ${SAMPLE_COUNT}] [--report-dir "<보고서 폴더>"]`,
+  `         node bulk.ts compare "<사진 폴더>" --server https://<API 주소> [--report-dir "<보고서 폴더>"]`,
 ].join("\n");
 
 function defaultReportDir(): string {
@@ -71,15 +77,12 @@ async function exifReady(exif: ExifReader): Promise<boolean> {
   }
 }
 
-async function plan(folder: string, reportDir: string): Promise<number> {
-  const chosen = await folders(folder, reportDir);
-  if (chosen === null) return 2;
-  const { root, reports } = chosen;
+/** 고른 폴더를 훑고 사진 정보까지 읽은 계획. exiftool이 뜨지 않으면 `null`. */
+async function scan(root: string): Promise<Plan | null> {
   const probe = ffprobe();
   const exif = openExifReader();
-  let plan;
   try {
-    if (!(await exifReady(exif))) return 1;
+    if (!(await exifReady(exif))) return null;
     console.log(`훑는 중: ${root}`);
     const scanned = await makePlan(root, {
       path: hostPath,
@@ -89,7 +92,7 @@ async function plan(folder: string, reportDir: string): Promise<number> {
       },
     });
     console.log("사진 정보를 읽는 중");
-    plan = await describePlan(scanned, {
+    return await describePlan(scanned, {
       path: hostPath,
       source: diskSource,
       exif,
@@ -102,11 +105,168 @@ async function plan(folder: string, reportDir: string): Promise<number> {
     // 오류로 끝나도 exiftool 프로세스가 남지 않게 한다.
     await exif.close();
   }
-  console.log(`\n${summarize(plan)}\n`);
-  const files = await writeReport(hostPath, plan, reports, stamp());
+}
+
+async function plan(folder: string, reportDir: string): Promise<number> {
+  const chosen = await folders(folder, reportDir);
+  if (chosen === null) return 2;
+  const scanned = await scan(chosen.root);
+  if (scanned === null) return 1;
+  console.log(`\n${summarize(scanned)}\n`);
+  const files = await writeReport(hostPath, scanned, chosen.reports, stamp());
   console.log("자세한 목록:");
   for (const file of files) console.log(`  ${file}`);
   return 0;
+}
+
+/** 로그인을 몇 번까지 다시 묻나. 401이면 값을 다시 붙여 넣게 한다. */
+const LOGIN_ATTEMPTS = 3;
+
+const COOKIE_HELP = [
+  `웹 뷰어의 로그인 값(${SESSION_COOKIE})이 필요해요. 값은 메모리에만 두고 파일이나 화면에 남기지 않아요.`,
+  "  1. 브라우저로 웹 뷰어에 로그인해요",
+  "  2. F12 → 애플리케이션(Application) → 쿠키(Cookies) → 웹 뷰어 주소",
+  `  3. ${SESSION_COOKIE} 줄의 값(Value)을 두 번 눌러 복사해요`,
+].join("\n");
+
+/** 쿠키를 받아 서버에 한 번 물어본다. 401이면 다시 묻는다. 끝내 안 되면 `null`. */
+async function login(server: Server, prompt: Prompt): Promise<Client | null> {
+  console.log(COOKIE_HELP);
+  for (let attempt = 1; attempt <= LOGIN_ATTEMPTS; attempt++) {
+    const pasted = await prompt.hidden(`값을 붙여 넣고 Enter (Ctrl+V 또는 마우스 오른쪽 클릭, 화면에는 보이지 않아요): `);
+    if (pasted === null) return null;
+    const value = sessionValue(pasted);
+    if (value === null) {
+      // 붙여 넣은 글은 되찍지 않는다. 쿠키 전체나 다른 값일 수 있다.
+      console.error(`붙여 넣은 값의 모양이 ${SESSION_COOKIE} 값과 달라요. 값(Value) 칸만 복사해 주세요`);
+      continue;
+    }
+    const client = openClient(server, value);
+    try {
+      await client.request("GET /folders/inbox");
+      console.log("로그인됐어요.");
+      return client;
+    } catch (error) {
+      if (!(error instanceof SignedOut)) throw error;
+      console.error(error.message);
+    }
+  }
+  return null;
+}
+
+async function readServer(client: Client): Promise<Snapshot> {
+  return readSnapshot(client, (what, pages) => {
+    if (pages % 10 === 0) console.log(`  ${what} 목록 ${pages}쪽 받음`);
+  });
+}
+
+/**
+ * 붙여 넣은 값이 서버에서 언제까지 통하는지. 로그인한 뒤에는 성공이든 오류든 끝날 때 늘 보여 준다.
+ * 웹 세션은 서명된 값이라 서버에 끊을 목록이 없다(`api/src/routes/auth.ts`). 남은 기간이 15일 아래일 때 쓰면
+ * 새 30일 값을 받는다(`needsRenewal`). 모든 세션을 끊는 길은 `SESSION_SECRET`을 바꾸는 것 하나다(앱 세션도 같은 비밀 값).
+ */
+function sessionNotice(server: Server): string {
+  return [
+    "",
+    "붙여 넣은 로그인 값은 이 창이 끝나면 이 PC의 메모리에서 사라져요. 하지만 값 자체는 서버에서 아직 통해요.",
+    "  - 웹에서 로그아웃해도 브라우저의 쿠키만 지워지고, 복사한 값은 끊기지 않아요",
+    "  - 아무도 그 값을 쓰지 않으면 길어야 30일 뒤에 끊겨요. 누가 계속 쓰면 그때마다 늘어나요",
+    `  - 값이 샜다고 생각되면 Cloudflare 대시보드에서 이 서버(${KIND_LABEL[server.kind]}  ${server.base})의 Worker SESSION_SECRET을 바꿔요.`,
+    "    바로 끊기고, 그 서버의 폰과 웹 모두 다시 로그인해야 해요",
+    "복사해 둔 곳(메모장 등)이 있으면 지워 주세요.",
+  ].join("\n");
+}
+
+/** 시험만 표준 입력을 파이프로 받는다. 실제 실행에서는 터미널이 아니면 로그인 값을 받지 않는다(`src/prompt.ts`). */
+const PIPED_FOR_TESTS = process.env.CHAENPICS_BULK_PIPED_INPUT_FOR_TESTS === "1";
+
+/**
+ * 서버에 로그인해 지금 목록을 받고, 폴더를 훑은 계획과 견준다. 서버에는 읽기만 하고 아무것도 올리거나 만들지 않는다.
+ * 서버 목록은 두 번 받는다. 처음은 훑기 전에 서버를 보여 주고 목록을 끝까지 받을 수 있는지 보려고,
+ * 두 번째는 몇 시간 훑는 동안 바뀐 것을 반영하려고.
+ * 훑은 결과는 두 번째 목록을 받기 전에 계획 보고서로 먼저 남긴다. 목록을 못 받아도 몇 시간의 훑기를 잃지 않게.
+ */
+async function compareCommand(folder: string, reportDir: string, serverInput: string): Promise<number> {
+  const server = parseServer(serverInput);
+  if ("error" in server) {
+    console.error(server.error);
+    return 2;
+  }
+  const chosen = await folders(folder, reportDir);
+  if (chosen === null) return 2;
+  if (!process.stdin.isTTY && !PIPED_FOR_TESTS) {
+    console.error(new NotTerminal().message);
+    // 윈도우의 Git Bash(mintty)는 Node에 터미널로 보이지 않는다. 문서는 PowerShell 기준이다.
+    if (process.env.MSYSTEM !== undefined) console.error("Git Bash 창에서는 붙여 넣기를 받을 수 없어요. PowerShell 창을 열어 같은 명령을 실행해 주세요");
+    return 2;
+  }
+  console.log(`서버: ${KIND_LABEL[server.kind]}  ${server.base}\n`);
+
+  const prompt = openPrompt(process.stdin, process.stdout, { allowPiped: PIPED_FOR_TESTS });
+  let client: Client | null = null;
+  let loggedIn = false;
+  const onInterrupt = () => {
+    console.log(`\n멈췄어요. 아무것도 올리지 않았어요.${sessionNotice(server)}`);
+    process.exit(130);
+  };
+  try {
+    client = await login(server, prompt);
+    loggedIn = client !== null;
+    // 훑는 몇 시간 사이에 Ctrl+C로 끝내면 finally가 돌지 않는다. 그때도 로그인 값 안내를 보여 주고 끝낸다.
+    if (loggedIn) process.once("SIGINT", onInterrupt);
+    if (client === null) {
+      console.error("로그인하지 못해 멈췄어요. 아무것도 올리지 않았어요");
+      return 1;
+    }
+    /** 목록을 받다 401이 나면(값이 만료됐거나 서버의 비밀 값이 바뀜) 다시 붙여 넣게 한다. */
+    const readWithLogin = async (): Promise<Snapshot | null> => {
+      for (;;) {
+        try {
+          return await readServer(client!);
+        } catch (error) {
+          if (!(error instanceof SignedOut)) throw error;
+          console.error(error.message);
+          client = await login(server, prompt);
+          if (client === null) return null;
+        }
+      }
+    };
+
+    const before = await readWithLogin();
+    if (before === null) return 1;
+    console.log(`\n${serverLine(KIND_LABEL[server.kind], server.base, before)}\n`);
+    const scanned = await scan(chosen.root);
+    if (scanned === null) return 1;
+    const at = stamp();
+    const planFiles = await writeReportFiles(hostPath, chosen.root, chosen.reports, [
+      [`요약-${at}.txt`, `${summarize(scanned)}\n`],
+      [`파일-${at}.csv`, filesCsv(scanned)],
+    ]);
+    console.log("훑은 결과를 계획 보고서로 남겼어요:");
+    for (const file of planFiles) console.log(`  ${file}`);
+    console.log("서버의 지금 목록을 다시 받는 중");
+    const snapshot = await readWithLogin();
+    if (snapshot === null) {
+      console.error("로그인하지 못해 견주지 못했어요. 계획 보고서는 위에 남아 있어요");
+      return 1;
+    }
+    const comparison = compare(scanned, snapshot);
+    const summary = summarizeComparison(comparison, serverLine(KIND_LABEL[server.kind], server.base, snapshot));
+    const files = await writeReportFiles(hostPath, chosen.root, chosen.reports, [
+      [`견주기-${at}.txt`, `${summary}\n`],
+      [`견주기-파일-${at}.csv`, csv(comparisonRows(comparison))],
+      [`견주기-폴더-${at}.csv`, csv(folderRows(comparison))],
+    ]);
+    console.log(`\n${summary}\n`);
+    console.log("자세한 목록:");
+    for (const file of [...files, ...planFiles]) console.log(`  ${file}`);
+    return 0;
+  } finally {
+    prompt.close();
+    // 서버가 받은 값을 한 번이라도 붙여 넣었으면, 오류로 끝나도 알린다.
+    process.off("SIGINT", onInterrupt);
+    if (loggedIn) console.log(sessionNotice(server));
+  }
 }
 
 async function thumbsCheck(folder: string, reportDir: string, count: number): Promise<number> {
@@ -156,6 +316,14 @@ async function main(args: string[]): Promise<number> {
     return 2;
   }
   if (command === "plan") return plan(folder, reportDir);
+  if (command === "compare") {
+    const server = option(rest, "--server", "");
+    if (server === undefined || server === "") {
+      console.error(USAGE);
+      return 2;
+    }
+    return compareCommand(folder, reportDir, server);
+  }
   if (command === "thumbs-check") {
     const count = Number(option(rest, "--count", String(SAMPLE_COUNT)));
     if (!Number.isInteger(count) || count < 1) {
