@@ -1,7 +1,7 @@
 import { button, h } from "./dom.ts";
 
 /**
- * 올리기나 내보내기가 도는 중에 로그아웃을 누르면 앱 안에서 한 번 묻는다. 내보내기 시트와 같은 아래 시트 모양이다.
+ * 올리기나 내보내기가 도는 중에 로그아웃을 누르면 앱 안에서 한 번 묻는다. 휴지통 확인과 같은 작은 창이다.
  * 브라우저의 "떠날까요?" 창은 머무르기를 골라도 앱이 알 수 없어서 쓰지 않는다(leaving.ts).
  * 그만두면 `false`이고 아무것도 바뀌지 않는다. Esc도 그만두기다.
  */
@@ -10,7 +10,7 @@ export function confirmSignOut(): Promise<boolean> {
     let answer = false;
     const dialog = h(
       "dialog",
-      { class: "export-sheet", attrs: { "aria-label": "로그아웃" } },
+      { class: "panel-dialog is-small", attrs: { "aria-label": "로그아웃" } },
       h(
         "div",
         { class: "export-body" },
@@ -27,14 +27,18 @@ export function confirmSignOut(): Promise<boolean> {
         h(
           "div",
           { class: "export-bar" },
-          button("계속하기", () => dialog.close(), "button"),
-          button(
-            "로그아웃",
-            () => {
-              answer = true;
-              dialog.close();
-            },
-            "button",
+          h(
+            "span",
+            { class: "sheet-actions" },
+            button("계속하기", () => dialog.close(), "button"),
+            button(
+              "로그아웃",
+              () => {
+                answer = true;
+                dialog.close();
+              },
+              "button",
+            ),
           ),
         ),
       ),

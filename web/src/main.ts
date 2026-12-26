@@ -106,7 +106,9 @@ async function readLists(client: Client): Promise<LibraryLists> {
 /** 목록을 모두 받은 뒤에 그린다. */
 async function load(client: Client, files: FileLoader, exportDeps: ExportDeps, session?: Session) {
   if (app === null) return;
-  app.replaceChildren(h("p", { class: "status", text: "사진 정보를 불러오는 중이에요" }));
+  app.replaceChildren(
+    h("div", { class: "page-state" }, h("p", { class: "status", text: "사진 정보를 불러오는 중이에요", attrs: { role: "status" } })),
+  );
   try {
     const lists = await readLists(client);
     // 그리기 전에 로그인한 것으로 둔다. 썸네일을 받다 401이 오면 로그인 화면으로 가야 한다.
@@ -125,8 +127,12 @@ async function load(client: Client, files: FileLoader, exportDeps: ExportDeps, s
         ? "받는 동안 사진이 계속 바뀌었어요. 잠시 뒤 다시 시도해 주세요"
         : "사진 정보를 불러오지 못했어요";
     app.replaceChildren(
-      h("p", { class: "status", text: message }),
-      button("다시 시도", () => load(client, files, exportDeps, session)),
+      h(
+        "div",
+        { class: "page-state" },
+        h("p", { class: "status", text: message, attrs: { role: "alert" } }),
+        button("다시 시도", () => load(client, files, exportDeps, session)),
+      ),
     );
   }
 }

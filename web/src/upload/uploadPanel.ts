@@ -141,7 +141,7 @@ export function mountUploader(root: HTMLElement, client: Client, onReload: () =>
     const opener = button("사진 올리기", () => input.click(), "button");
     if (batch === null) {
       panel.replaceChildren(
-        h("div", { class: "upload-head" }, opener, h("span", { class: "meta", text: "창에 끌어다 놓아도 돼요" })),
+        h("div", { class: "upload-head" }, opener, h("span", { class: "hint", text: "창에 끌어다 놓아도 돼요" })),
         notice !== null ? h("p", { class: "meta upload-notice", text: notice, attrs: { role: "alert" } }) : "",
       );
       return;

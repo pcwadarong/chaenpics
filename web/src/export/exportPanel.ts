@@ -5,7 +5,7 @@
 
 import { byteText, countText, photoCountText } from "../library/format.ts";
 import type { LibraryLists } from "../library/library.ts";
-import { button, h, present } from "../ui/dom.ts";
+import { button, closeButton, h, present } from "../ui/dom.ts";
 import { guardLeaving } from "../ui/leaving.ts";
 import { type Delivery, fileDestination, PART_LIMIT, partsDestination, pickZipFile, savePicker } from "./destinations.ts";
 import { type ExportResult, exportZip, FolderGoneError, type Progress, type Scope } from "./exporter.ts";
@@ -46,7 +46,7 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
   // 같은 날 다시 빼내도 아까 만든 백업을 골라 덮어쓰지 않게 시각까지 넣는다.
   const baseName = safeName(`${isAll ? "chaenpics" : request.title} ${stampText(new Date())}`);
   const body = h("div", { class: "export-body" });
-  const dialog = h("dialog", { class: "export-sheet", attrs: { "aria-label": isAll ? "전체 빼내기" : "내보내기" } }, body);
+  const dialog = h("dialog", { class: "panel-dialog", attrs: { "aria-label": isAll ? "전체 빼내기" : "내보내기" } }, body);
   let state: State = { phase: "ready" };
   let controller: AbortController | null = null;
   /** 받기를 누른 묶음의 주소. 내려받는 중일 수 있어 다음 묶음을 넘길 때 푼다. */
@@ -138,7 +138,7 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
   }
 
   function draw() {
-    const close = button("×", () => dialog.close(), "button export-close", { "aria-label": "닫기" });
+    const close = closeButton(() => dialog.close());
     const head = (title: string, meta: string, closable: boolean) =>
       h(
         "div",

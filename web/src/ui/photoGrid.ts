@@ -84,14 +84,15 @@ export function photoGrid(
       observer.observe(cell);
       grid.append(cell);
     }
-    root.append(
-      h(
-        "section",
-        { class: "day-section" },
-        h("h3", { class: "day-header" }, h("span", { text: section.title }), h("span", { class: "day-places", text: section.places })),
-        grid,
-      ),
+    const day = h(
+      "section",
+      { class: "day-section" },
+      h("h3", { class: "day-header" }, h("span", { text: section.title }), h("span", { class: "day-places", text: section.places })),
+      grid,
     );
+    // 날짜 묶음은 장 수만큼의 폭으로 옆으로 흐른다. 그리기 전에 자리를 어림하는 데 쓴다(app.css .day-section).
+    day.style.setProperty("--n", String(section.photos.length));
+    root.append(day);
   }
   return root;
 }

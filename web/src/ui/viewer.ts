@@ -2,7 +2,7 @@ import type { Memo, Photo, PhotoLink } from "../api/types.ts";
 import type { FileLoader } from "../files/fileLoader.ts";
 import { byteText, clockText, dotted } from "../library/format.ts";
 import { chipOrder, folderPath, type Library, localDay, localTimeText } from "../library/library.ts";
-import { button, h } from "./dom.ts";
+import { button, closeButton, h, iconButton } from "./dom.ts";
 import { fileProblemText, spokenSummary } from "./photoGrid.ts";
 
 /** 메모를 클립보드에 넣는다. 브라우저가 막으면(권한, 보안 출처가 아님) false. */
@@ -41,9 +41,9 @@ export function openViewer(library: Library, loader: FileLoader, photos: readonl
     photos.findIndex((photo) => photo.id === start.id),
   );
   const body = h("div", { class: "viewer-body" });
-  const close = button("닫기", () => dialog.close(), "button viewer-close");
-  const previous = button("←", () => show(index - 1), "button", { "aria-label": "앞 사진" });
-  const next = button("→", () => show(index + 1), "button", { "aria-label": "다음 사진" });
+  const close = closeButton(() => dialog.close());
+  const previous = iconButton("previous", "앞 사진", () => show(index - 1));
+  const next = iconButton("next", "다음 사진", () => show(index + 1));
   const position = h("span", { class: "meta" });
   const dialog = h(
     "dialog",

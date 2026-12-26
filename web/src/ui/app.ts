@@ -8,7 +8,7 @@ import { daySections, folderIdsUnder, folderPath, type Library, newestFirst, wit
 import { type SearchIndex, search, searchIndex, words } from "../search/search.ts";
 import { type Trashed, toggled, trashRequest, trashTargets, trashTexts, undoRequest, undoTexts } from "../trash/trash.ts";
 import { openConfirmSheet, showUndoNotice } from "../trash/trashUi.ts";
-import { button, h, present } from "./dom.ts";
+import { button, h, icon, present } from "./dom.ts";
 import { markPicked, photoGrid } from "./photoGrid.ts";
 import { openViewer } from "./viewer.ts";
 
@@ -62,16 +62,17 @@ export function mountApp(
           "div",
           { class: "sidebar-head" },
           h("p", { class: "app-name", text: "chaenpics" }),
-          h(
-            "span",
-            {},
-            button("검색", () => go(searchFrom(null)), "link-button"),
-            button("전체 빼내기", () => exportPhotos({ kind: "all", seen: library.photos }, "전체", library.photos), "link-button"),
-            onSignOut && signOutButton(onSignOut),
-          ),
+          button("folders", () => go({ kind: "home" }), "tab-title"),
+          searchField(() => go(searchFrom(null))),
         ),
-        button("folders", () => go({ kind: "home" }), "tab-title"),
         tree,
+        // 가끔 쓰는 것은 나무 아래로 내린다. 업로드 패널이 덮는 만큼은 .sidebar의 아래 여백이 비운다.
+        h(
+          "div",
+          { class: "sidebar-foot" },
+          button("전체 빼내기", () => exportPhotos({ kind: "all", seen: library.photos }, "전체", library.photos), "link-button"),
+          onSignOut && signOutButton(onSignOut),
+        ),
       ),
       pane,
     ),
@@ -140,22 +141,43 @@ export function mountApp(
     tree.replaceChildren(...rows);
   }
 
+  /** 첫 화면. 시안 Main처럼 맨 위 폴더를 카드로 늘어놓는다. 나무와 같은 곳으로 간다. */
   function drawHome() {
     const bytes = library.photos.reduce((sum, photo) => sum + photo.bytes, 0);
+    const roots = library.childrenOf.get(null) ?? [];
     pane.replaceChildren(
-      h("h1", { class: "screen-title", text: "모든 폴더" }),
-      h("p", {
-        class: "meta",
-        text: `폴더 ${countText(library.folders.length)} · 사진 ${photoCountText(library.photos.length)} · ${byteText(bytes)}`,
+      ...present([
+        h("h1", { class: "screen-title", text: "모든 폴더" }),
+        h("p", {
+          class: "meta",
+          text: `폴더 ${countText(library.folders.length)} · 사진 ${photoCountText(library.photos.length)} · ${byteText(bytes)}`,
+        }),
+        roots.length === 0
+          ? h("p", { class: "empty", text: "아직 폴더가 없어요" })
+          : folderCards(
+              roots.map((folder) => ({ folder, photoCount: photoCountUnder(library, folder.id) })),
+              "home-cards",
+            ),
+      ]),
+    );
+  }
+
+  function folderCards(folders: readonly { folder: Folder; photoCount: number }[], extraClass = "") {
+    return h(
+      "div",
+      { class: `subfolders${extraClass === "" ? "" : ` ${extraClass}`}` },
+      ...folders.map(({ folder, photoCount }) => {
+        const card = button(folder.name, () => openFolder(folder.id), "subfolder-card");
+        card.append(h("span", { class: "meta", text: countText(photoCount) }));
+        return card;
       }),
-      h("p", { class: "status", text: "왼쪽에서 폴더를 고르거나 검색해 주세요." }),
     );
   }
 
   function drawFolder(current: Extract<View, { kind: "folder" }>) {
     const folder = library.folderById.get(current.folderId);
     if (folder === undefined) {
-      pane.replaceChildren(h("p", { class: "status", text: "이 폴더가 없어요. 다시 읽으면 생길 수 있어요." }));
+      pane.replaceChildren(h("p", { class: "empty", text: "이 폴더가 없어요. 다시 읽으면 생길 수 있어요." }));
       return;
     }
     const detail = folderDetail(library, folder, current.filter);
@@ -192,16 +214,7 @@ export function mountApp(
           ),
         ),
         h("p", { class: "meta", text: detail.meta }),
-        detail.subfolders.length > 0 &&
-          h(
-            "div",
-            { class: "subfolders" },
-            ...detail.subfolders.map(({ folder: child, photoCount }) => {
-              const card = button(child.name, () => openFolder(child.id), "subfolder-card");
-              card.append(h("span", { class: "meta", text: countText(photoCount) }));
-              return card;
-            }),
-          ),
+        detail.subfolders.length > 0 && folderCards(detail.subfolders),
         detail.showsChips &&
           h(
             "div",
@@ -222,7 +235,7 @@ export function mountApp(
             ),
           ),
         detail.countText !== null && h("p", { class: "meta count-line", text: detail.countText }),
-        detail.photos.length === 0 ? h("p", { class: "status", text: detail.emptyText }) : grid(detail.photos),
+        detail.photos.length === 0 ? h("p", { class: "empty", text: detail.emptyText }) : grid(detail.photos),
         selectionBar(),
       ]),
     );
@@ -312,9 +325,9 @@ export function mountApp(
           unknown.length > 0 &&
             h("p", { class: "meta count-line", text: `이름이 아닌 말은 사진 메모에서 찾았어요 · ${unknown.join(", ")}` }),
           !result.hasFilters
-            ? h("p", { class: "status", text: "이름이나 메모의 말로 찾아요. 띄어 쓴 말은 모두 맞아야 해요." })
+            ? h("p", { class: "empty", text: "이름이나 메모의 말로 찾아요. 띄어 쓴 말은 모두 맞아야 해요." })
             : photos.length === 0
-              ? h("p", { class: "status", text: inScope ? "이 폴더와 하위 폴더에는 맞는 사진이 없어요" : "맞는 사진이 없어요" })
+              ? h("p", { class: "empty", text: inScope ? "이 폴더와 하위 폴더에는 맞는 사진이 없어요" : "맞는 사진이 없어요" })
               : grid(photos),
           selectionBar(),
         ]),
@@ -326,7 +339,7 @@ export function mountApp(
         h(
           "div",
           { class: "search-bar" },
-          input,
+          h("label", { class: "search-box" }, icon("search"), input),
           button("취소", () => go(current.back), "button"),
         ),
         results,
@@ -462,5 +475,12 @@ function signOutButton(onSignOut: () => Promise<SignOutResult>) {
     },
     "link-button",
   );
+  return element;
+}
+
+/** 사이드바의 검색. 맥의 사이드바 검색칸처럼 보이지만 누르면 검색 화면으로 간다. */
+function searchField(onClick: () => void) {
+  const element = button("", onClick, "search-field");
+  element.append(icon("search"), h("span", { text: "검색" }));
   return element;
 }
