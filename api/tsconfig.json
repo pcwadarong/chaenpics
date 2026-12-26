@@ -12,5 +12,7 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "seed", "staging", "backup", "test", "vitest.config.ts", "../scripts"]
+  "include": ["src", "seed", "staging", "backup", "test", "vitest.config.ts", "../scripts"],
+  // 자기 package.json과 tsconfig로 .github/workflows/bulk-upload.yml에서 검사한다.
+  "exclude": ["../scripts/bulk-upload"]
 }

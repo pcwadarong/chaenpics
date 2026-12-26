@@ -5,6 +5,7 @@ import { toUtcSeconds } from "../validate.ts";
 /**
  * R2의 파일을 지우는 유일한 코드(AGENTS.md 0-2). 앱에 있는 사진이 유일한 사본일 수 있어서,
  * 확신할 수 없으면 지우지 않고 다음 실행으로 넘긴다. 실패해도 버킷 잠금은 건드리지 않는다.
+ * 지우기 요청의 결과를 모르면 원본이 보여도 복구를 막아 두고 다음 실행이 이어서 지운다(소유자 결정 2026-12-20).
  *
  * 표시(`purge_run_id`) → 원본이 있는지 확인 → 지우기 시작 기록(`purge_erasing_at`) → 원본 → 썸네일과 라이브 포토의 영상
  * → 사진 정보 순서다.
@@ -71,7 +72,8 @@ type ClaimedPhoto = {
 /**
  * - `original_remains`: 원본이 남아 있다. 버킷 잠금이면 잠금이 풀린 뒤에 지워진다
  * - `original_missing`: 지우기 시작한 적이 없는데 원본이 없다. 엉뚱한 버킷에 연결됐을 수 있어 사진 정보를 남긴다
- * - `unconfirmed`: 원본이나 썸네일이 지워졌는지 확인하지 못했다
+ * - `unconfirmed`: 원본이나 썸네일이 지워졌는지 확인하지 못했다. 원본이 보여도 지우기 요청의 결과를 모르면 여기다.
+ *   요청이 늦게 적용될 수 있어 표시를 남기고, 1시간이 지난 다음 실행이 다시 지운다(그때는 앞 요청이 끝났다)
  * - `thumbs_remain`: 원본은 지웠고 썸네일이나 라이브 포토의 영상이 남았다
  * - `record_failed`: 파일은 다 지웠고 사진 정보가 남았다
  */
@@ -93,7 +95,7 @@ type ClaimedVideo = {
  * 끈 영상을 다 지우지 못한 이유. 사진은 휴지통 밖에 있어서 휴지통 화면에 보이지 않으므로 `purge_error`에 남기지 않는다.
  * - `video_remains`: 영상이 남아 있다. 버킷 잠금이면 잠금이 풀린 뒤에 지워진다
  * - `video_missing`: 지우기 시작한 적이 없는데 영상이 없다. 엉뚱한 버킷에 연결됐을 수 있어 `live_video_key`를 남긴다
- * - `unconfirmed`: 영상이 지워졌는지 확인하지 못했다
+ * - `unconfirmed`: 영상이 지워졌는지 확인하지 못했다. 영상이 보여도 지우기 요청의 결과를 모르면 여기다
  * - `record_failed`: 영상은 지웠고 `live_video_key`가 남았다
  */
 type VideoReason = "video_remains" | "video_missing" | "unconfirmed" | "record_failed";
@@ -120,9 +122,18 @@ export async function purgeTrash(env: Env, { photoIds, clock = Date.now }: Purge
   // 다른 파일은 `Env`의 좁은 타입 때문에 지우기를 부를 수 없다.
   const bucket = env.BUCKET as R2Bucket;
 
-  const erase = async (keys: string | string[]) => {
-    if (clock() - startedAt > RUN_SECONDS * 1000) throw new Error("실행 시간이 지나 지우지 않았다");
-    await bucket.delete(keys);
+  const erase = async (keys: string | string[]): Promise<Sent> => {
+    if (clock() - startedAt > RUN_SECONDS * 1000) {
+      console.error("실행 시간이 지나 지우지 않았다");
+      return "refused";
+    }
+    try {
+      await bucket.delete(keys);
+      return "answered";
+    } catch (error) {
+      logError(error);
+      return refusedByPolicy(error) ? "refused" : "unknown";
+    }
   };
 
   const result: PurgeResult = { purged_photo_ids: [], failed: [] };
@@ -338,20 +349,40 @@ async function startErasing(db: D1Database, { runId, cutoff, now, ids }: Start):
 }
 
 /**
+ * 지우기 요청이 어떻게 끝났는지.
+ * - `answered`: R2가 에러 없이 답했다. 그 뒤에 남은 파일은 이 요청으로 지워지지 않는다
+ * - `refused`: 지우지 않은 것이 분명하다. 버킷 정책이 거절했거나(`refusedByPolicy`) 실행 시간이 지나 보내지 않았다
+ * - `unknown`: 시간 초과, 연결 끊김, 모르는 오류. R2에 닿았다면 바로 뒤의 확인보다 늦게 지워질 수 있다
+ */
+type Sent = "answered" | "refused" | "unknown";
+
+/**
+ * R2 바인딩은 `Error("delete: <설명> (<코드>)")`를 던진다(workerd `r2-rpc.c++`의 `throwIfError`). `code` 속성은 없다.
+ * 10069는 버킷 정책이 막아 지우지 않은 파일이다. staging에서 본 메시지는 "delete: The object is locked by the bucket policy. (10069)"다.
+ * 나중에 바인딩이 `code`를 실어 던지게 바뀌어도 알아보게 둘 다 본다. 모양이 다르면 거절로 보지 않는다(`unknown`).
+ */
+function refusedByPolicy(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (error as { code?: unknown }).code === 10069 || /^delete: .* \(10069\)$/s.test(error.message);
+}
+
+/**
  * 다 지웠으면 null. 지우기 요청의 성공이나 실패를 믿지 않고 파일이 남았는지 다시 확인한다.
  * 실패로 보여도 지워졌을 수 있고, R2의 S3 API는 여러 개를 지울 때 잠긴 파일이 있어도 200을 준다.
+ * 원본이 남았어도 요청의 결과를 모르면 `unconfirmed`라 표시를 풀지 않는다. 풀면 복구한 뒤에 원본이 지워질 수 있다.
  */
 async function eraseFiles(
   bucket: R2Bucket,
-  erase: (keys: string | string[]) => Promise<void>,
+  erase: (keys: string | string[]) => Promise<Sent>,
   photo: ClaimedPhoto,
 ): Promise<Reason | null> {
-  await erase(photo.r2_key).catch(logError);
-  if ((await bucket.head(photo.r2_key)) !== null) return "original_remains";
+  const sent = await erase(photo.r2_key);
+  if ((await bucket.head(photo.r2_key)) !== null) return sent === "unknown" ? "unconfirmed" : "original_remains";
 
   // 영상은 원본이 없어진 뒤에 지운다. 원본이 잠겨 남으면 사진을 복구할 수 있고, 그때 영상도 있어야 한다.
+  // 여기서부터는 원본이 없어 복구할 수 없으므로, 요청의 결과와 상관없이 남은 것이 있으면 표시를 남긴다.
   const rest = [photo.thumb_sm_key, photo.thumb_lg_key, ...(photo.live_video_key === null ? [] : [photo.live_video_key])];
-  await erase(rest).catch(logError);
+  await erase(rest);
   const remaining = await Promise.all(rest.map((key) => bucket.head(key)));
   return remaining.some((thumb) => thumb !== null) ? "thumbs_remain" : null;
 }
@@ -399,14 +430,18 @@ async function startErasingVideos(db: D1Database, { runId, cutoff, now, ids }: S
   return new Set(results.map(({ id }) => id));
 }
 
-/** 다 지웠으면 null. `eraseFiles`처럼 지우기 요청의 결과를 믿지 않고 영상이 남았는지 다시 확인한다. */
+/**
+ * 다 지웠으면 null. `eraseFiles`처럼 지우기 요청의 결과를 믿지 않고 영상이 남았는지 다시 확인한다.
+ * 영상이 남았어도 요청의 결과를 모르면 `unconfirmed`다. 표시를 풀면 다시 켠 뒤에 영상이 지워질 수 있다.
+ */
 async function eraseVideo(
   bucket: R2Bucket,
-  erase: (keys: string | string[]) => Promise<void>,
+  erase: (keys: string | string[]) => Promise<Sent>,
   key: string,
 ): Promise<VideoReason | null> {
-  await erase(key).catch(logError);
-  return (await bucket.head(key)) === null ? null : "video_remains";
+  const sent = await erase(key);
+  if ((await bucket.head(key)) === null) return null;
+  return sent === "unknown" ? "unconfirmed" : "video_remains";
 }
 
 /**

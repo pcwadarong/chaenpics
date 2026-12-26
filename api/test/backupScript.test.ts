@@ -174,4 +174,14 @@ describe("백업 스크립트", () => {
     expect([...list("content_hash_prefixes"), ...list("replaceable_prefixes")].sort()).toEqual([...storagePrefixes].sort());
     expect(list("replaceable_prefixes")).toEqual(["thumbs"]);
   });
+
+  it("셸 스크립트는 윈도우에서 받아도 줄 끝이 LF여야 한다. CRLF면 bash가 \\r을 명령으로 읽어 멈춘다", () => {
+    const repo = join(import.meta.dirname, "../..");
+    const scripts = spawnSync("git", ["ls-files", "*.sh"], { cwd: repo, encoding: "utf8" }).stdout.trim().split("\n");
+    // core.autocrlf=true(윈도우의 Git 기본값)여도 eol=lf가 이긴다. 맥의 설정과 상관없이 .gitattributes만 본다.
+    const attrs = spawnSync("git", ["check-attr", "eol", "--", ...scripts], { cwd: repo, encoding: "utf8" }).stdout.trim().split("\n");
+
+    expect(scripts).toContain("scripts/backup.sh");
+    expect(attrs).toEqual(scripts.map((path) => `${path}: eol: lf`));
+  });
 });

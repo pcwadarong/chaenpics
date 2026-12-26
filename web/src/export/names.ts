@@ -38,6 +38,13 @@ function shortened(name: string): string {
 
 const join = (directory: string, name: string) => (directory === "" ? name : `${directory}/${name}`);
 
+/** 같은 이름에 확장자만 바꾼 경로. `a/20261002_1437.heic`과 `.mov`이면 `a/20261002_1437.mov`. */
+export function withExtension(path: string, extension: string): string {
+  const slash = path.lastIndexOf("/");
+  const dot = path.lastIndexOf(".");
+  return (dot > slash + 1 ? path.slice(0, dot) : path) + extension;
+}
+
 /** 한 ZIP 안에서 쓴 이름. 맥과 아이폰은 대소문자만 다른 이름을 같은 파일로 봐서 소문자로 견준다. */
 export class ExportNames {
   private readonly taken = new Set<string>();
@@ -50,15 +57,18 @@ export class ExportNames {
 
   /**
    * 사진 파일과 그 옆에 둘 파일들의 경로. `suffixes`가 `[".json"]`이면 `a.jpg`와 `a.jpg.json`이 함께 비어 있는 번호를 고른다.
+   * `extensions`가 `[".mov"]`이면 확장자만 바꾼 `a.mov`도 함께 비어 있어야 한다(라이브 포토의 영상, `withExtension`).
    * `directory`는 빈 글자이거나 `directory()`가 만든 경로다.
    */
-  file(name: string, directory = "", suffixes: readonly string[] = []): string {
+  file(name: string, directory = "", suffixes: readonly string[] = [], extensions: readonly string[] = []): string {
     const safe = safeName(name);
     const dot = safe.lastIndexOf(".");
     const [stem, extension] = dot > 0 ? [safe.slice(0, dot), safe.slice(dot)] : [safe, ""];
     for (let number = 1; ; number++) {
       const path = join(directory, number === 1 ? safe : `${stem}_${number}${extension}`);
-      const all = [path, ...suffixes.map((suffix) => path + suffix)].map((each) => each.toLowerCase());
+      const all = [path, ...suffixes.map((suffix) => path + suffix), ...extensions.map((each) => withExtension(path, each))].map((each) =>
+        each.toLowerCase(),
+      );
       if (all.some((each) => this.taken.has(each))) continue;
       for (const each of all) this.taken.add(each);
       return path;

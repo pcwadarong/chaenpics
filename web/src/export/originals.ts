@@ -41,12 +41,13 @@ export type OriginalOptions = {
   signal?: AbortSignal;
 };
 
-/** 원본의 바이트를 조각으로. 받은 것이 없거나 받다가 끊기면 던진다. */
+/** 원본이나 라이브 영상의 바이트를 조각으로. 받은 것이 없거나 받다가 끊기면 던진다. */
 export async function* originalChunks(
   photoId: string,
   { fetch: send = globalThis.fetch.bind(globalThis), headers = () => ({}), signal }: OriginalOptions = {},
+  file: "original" | "live_video" = "original",
 ): AsyncGenerator<Uint8Array> {
-  const serverPath = `${API_BASE}/photos/${encodeURIComponent(photoId)}/original`;
+  const serverPath = `${API_BASE}/photos/${encodeURIComponent(photoId)}/${file}`;
   for (let attempt = 1; ; attempt++) {
     const response = await send(serverPath, { headers: sessionHeaders(headers), cache: "no-store", credentials: "same-origin", signal });
     if (response.ok && response.body !== null) {

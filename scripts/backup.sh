@@ -43,7 +43,7 @@ if ((${#missing[@]} > 0)); then
   exit 2
 fi
 
-# 외장 디스크가 빠져 있으면 /Volumes 아래의 경로가 없다. 그대로 복사하면 rclone이 내장 디스크에 같은 이름의 폴더를 만들어 채운다.
+# 외장 디스크가 빠져 있으면 /Volumes 아래(윈도우는 D:/ 같은 드라이브)의 경로가 없다. 그대로 복사하면 rclone이 내장 디스크에 같은 이름의 폴더를 만들어 채운다.
 if [[ ! -d "$CHAENPICS_BACKUP_DEST" ]]; then
   echo "복사해 둘 폴더가 없어요: $CHAENPICS_BACKUP_DEST" >&2
   echo "외장 디스크가 연결됐는지 확인하고, 처음이면 폴더를 먼저 만들어 주세요." >&2
@@ -51,7 +51,7 @@ if [[ ! -d "$CHAENPICS_BACKUP_DEST" ]]; then
 fi
 
 if ! command -v rclone >/dev/null; then
-  echo "rclone이 없어요. brew install rclone으로 설치해 주세요." >&2
+  echo "rclone이 없어요. 맥은 brew install rclone, 윈도우는 winget install Rclone.Rclone으로 설치해 주세요(docs/BACKUP-WINDOWS.md)." >&2
   exit 1
 fi
 

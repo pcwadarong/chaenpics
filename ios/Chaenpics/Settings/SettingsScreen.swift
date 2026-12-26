@@ -75,10 +75,12 @@ struct SettingsScreen: View {
         }
         #endif
         // 지우는 것이 아니라 red를 쓰지 않는다. 다시 로그인하면 그대로 돌아온다.
-        .confirmationDialog("로그아웃할까요?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
-            Button("이 폰에서 로그아웃") { signOut?() }
-        } message: {
-            Text("올린 사진은 그대로예요. 다시 로그인하면 이어서 써요")
+        .dialogs { anchor in
+            anchor.confirmationDialog("로그아웃할까요?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
+                Button("이 폰에서 로그아웃") { signOut?() }
+            } message: {
+                Text("올린 사진은 그대로예요. 다시 로그인하면 이어서 써요")
+            }
         }
         .sheet(item: $homeForm) { form in
             HomeLocationSheet(form: form) { picked in

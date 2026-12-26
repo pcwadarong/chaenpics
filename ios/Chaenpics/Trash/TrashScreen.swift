@@ -23,13 +23,15 @@ struct TrashScreen: View {
         let trash = loader.value
         let cells = trash?.sections.flatMap(\.cells) ?? []
         let selected = selection?.selected(in: cells)
+        let isPurging = purgeForm?.isSaving == true
 
         VStack(spacing: 0) {
             SubScreen(title: "휴지통", meta: trash?.meta) {
                 SelectToggle(selection: $selection)
-                    .disabled(selection == nil && trash?.photos.isEmpty != false)
+                    .disabled(isPurging || selection == nil && trash?.photos.isEmpty != false)
             } content: {
                 LoadableView(loader: loader, failureMessage: "휴지통을 불러오지 못했어요", content: content)
+                    .disabled(isPurging)
             }
             // 비운 뒤에 다시 읽지 못하면 이미 지운 사진이 목록에 남는다.
             if loader.isReloadFailed {
@@ -42,6 +44,7 @@ struct TrashScreen: View {
             if let trash, let selected {
                 TrashSelectionBar(
                     selected: selected,
+                    isPurging: isPurging,
                     selectAll: { selection?.selectAll(trash.selectableCells) },
                     restore: { restoreForm = BatchForm(target: BatchTarget(action: .restore, photos: selected.photos), editor: editor) },
                     purge: {
@@ -56,9 +59,11 @@ struct TrashScreen: View {
         .sheet(item: $restoreForm, onDismiss: reload) { form in
             BatchSheet(form: form) { selection = nil }
         }
-        .sheet(item: $purgeForm, onDismiss: reload) { form in
-            PurgeSheet(form: form) { selection = nil }
-        }
+        .purgeAlert($purgeForm, purged: { selection = nil }, closed: reload)
+        // 지우는 동안 알림창이 없어, 화면을 떠나면 잠겨서 남은 사진의 이유를 보지 못한다.
+        // 뒤로 버튼을 숨겨도 맨 처음 화면의 `SwipeBackEnabler`가 쓸기를 허용해서 쓸기는 따로 막는다.
+        .navigationBarBackButtonHidden(isPurging)
+        .background(SwipeBackBlocker(isBlocked: isPurging))
         // 이 화면에 있는 동안 되돌리기로 다시 들어온 사진은 새로 읽어야 보인다.
         .onChange(of: loader.savedEditCount) { reload() }
         .selectsPhotos($selection, in: cells)
@@ -92,6 +97,8 @@ struct TrashScreen: View {
 
 private struct TrashSelectionBar: View {
     let selected: SelectedCells
+    /// 알림창이 닫힌 뒤 지우는 동안. 같은 사진을 또 고르거나 비우지 않게 막는다.
+    let isPurging: Bool
     let selectAll: () -> Void
     let restore: () -> Void
     let purge: () -> Void
@@ -108,11 +115,12 @@ private struct TrashSelectionBar: View {
                 SelectionBarButton(title: "복구", spokenTitle: "고른 사진 복구", prominence: .accentOnInk, action: restore)
                     .disabled(isEmpty)
                 SelectionBarButton(
-                    title: "지금 비우기", spokenTitle: "고른 사진 지금 비우기",
+                    title: isPurging ? "지우는 중" : "지금 비우기", spokenTitle: isPurging ? nil : "고른 사진 지금 비우기",
                     prominence: .destructive, action: purge
                 )
                 .disabled(isEmpty)
             }
+            .disabled(isPurging)
         }
         .selectionBarStyle()
     }

@@ -10,6 +10,8 @@ actor MockPhotoRepository: PhotoRepository {
         var readsBeforeFailure = 0
         var failedReadCount = 0
         var failedEditCount = 0
+        /// 지금 비우기만 닿지 못하게 한다. 휴지통으로 보내는 것은 `failedEditCount`와 함께 세어 따로 둔다.
+        var failedPurgeCount = 0
         var failedLargeThumbnailCount = 0
         var largeThumbnailDelay = Duration.zero
         /// 서버가 완전히 지우는 중이라고 답할 사진.
@@ -336,6 +338,10 @@ actor MockPhotoRepository: PhotoRepository {
     func purgePhotos(_ deletedAtById: [Photo.ID: Date], confirmedCount: Int) async throws -> PurgeResult {
         guard !deletedAtById.isEmpty else { throw PhotoRepositoryError.invalidRequest }
         try await waitForEdit()
+        if trouble.failedPurgeCount > 0 {
+            trouble.failedPurgeCount -= 1
+            throw URLError(.notConnectedToInternet)
+        }
         let ids = deletedAtById.keys.sorted()
         let photosById = Dictionary(uniqueKeysWithValues: try ids.map { ($0, library.photos[try index(of: $0)]) })
         let outside = ids.filter { photosById[$0]?.deletedAt == nil }

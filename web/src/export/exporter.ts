@@ -4,8 +4,9 @@
  * 순서:
  * 1. 목록을 같은 시점으로 다시 받는다. 그사이 휴지통으로 간 사진은 빼고 알린다(docs/PLAN.md "내보내기 직전에 사진을 다시 읽어요").
  * 2. 사진마다 원본을 받으며 SHA-256과 크기를 잰다. 다시 받은 목록의 그 사진 값과 다르면 ZIP에서 머리말부터 잘라 낸다.
+ *    라이브 포토면 영상을 먼저 메모리에 받아 영상 키의 SHA-256과 견주고, 사진을 넣은 뒤 같은 이름의 `.mov`로 넣는다.
  * 3. 전체 빼내기면 사진 옆에 정보 JSON을, 맨 끝에 `chaenpics.json`을 넣는다.
- * 4. 담은 장 수 + 뺀 장 수가 대상 장 수와 같은지 본다.
+ * 4. 담은 장 수 + 뺀 장 수가 대상 장 수와 같은지, 담은 영상 + 뺀 영상이 라이브 포토 수와 같은지 본다.
  *
  * 원본은 그 사진 id로 받은 바이트를 그 사진의 SHA-256과 견줘서만 넣는다. 한 번에 한 장만 받으므로 다른 사진의 바이트가 섞일 자리가 없다.
  */
@@ -13,8 +14,20 @@ import { createSHA256, type IHasher } from "hash-wasm";
 import type { Photo } from "../api/types.ts";
 import { FileLoadError } from "../files/fileLoader.ts";
 import { buildLibrary, folderIdsUnder, folderPath, type Library, type LibraryLists, takenAt } from "../library/library.ts";
-import { type Excluded, type ExcludedReason, INFO_SUFFIX, type Included, jsonBytes, MANIFEST_NAME, manifest, photoInfo } from "./info.ts";
-import { ExportNames, shotFileName } from "./names.ts";
+import {
+  type Excluded,
+  type ExcludedReason,
+  type ExcludedVideoReason,
+  INFO_SUFFIX,
+  type Included,
+  type IncludedVideo,
+  jsonBytes,
+  type LiveVideos,
+  MANIFEST_NAME,
+  manifest,
+  photoInfo,
+} from "./info.ts";
+import { ExportNames, fileExtension, shotFileName, withExtension } from "./names.ts";
 import { type OriginalOptions, originalChunks, RateLimitedError, SessionError } from "./originals.ts";
 import { type Sink, ZipWriter } from "./zip.ts";
 
@@ -41,7 +54,11 @@ export type Destination = {
   abort(): Promise<void>;
 };
 
-export type Progress = { done: number; total: number; bytes: number; totalBytes: number; part: number };
+/**
+ * `done`/`total`은 사진 장 수, `videos`/`videoTotal`은 라이브 영상 수다. 영상은 사진과 따로 센다.
+ * `bytes`/`totalBytes`는 사진 원본만 센다. 서버가 영상의 크기를 적어 두지 않아 받기 전에는 모른다.
+ */
+export type Progress = { done: number; total: number; videos: number; videoTotal: number; bytes: number; totalBytes: number; part: number };
 
 export type ExportResult = {
   /** 시트를 열 때 본 장 수와 그 뒤 새로 들어온 장 수의 합. 담은 것과 뺀 것의 합과 같다. */
@@ -50,6 +67,8 @@ export type ExportResult = {
   added: number;
   included: Included[];
   excluded: Excluded[];
+  /** 라이브 영상. `total`은 대상 사진 중 라이브 포토 수이고 담은 것과 뺀 것의 합과 같다. */
+  live: LiveVideos;
   parts: number;
 };
 
@@ -140,7 +159,7 @@ export async function exportZip({
   // 고른 사진이 모두 휴지통으로 갔으면 빈 ZIP을 만들지 않는다.
   if (photos.length === 0 && !withInfo) {
     await destination.abort();
-    return { total: gone.length, added, included: [], excluded: gone, parts: 0 };
+    return { total: gone.length, added, included: [], excluded: gone, live: { total: 0, included: [], excluded: [] }, parts: 0 };
   }
   const exportedAt = now();
   const names = new ExportNames();
@@ -148,6 +167,7 @@ export async function exportZip({
 
   const included: Included[] = [];
   const excluded: Excluded[] = [...gone];
+  const live: LiveVideos = { total: photos.filter(isLive).length, included: [], excluded: [] };
   const totalBytes = photos.reduce((sum, photo) => sum + photo.bytes, 0);
   let doneBytes = 0;
   let part = 1;
@@ -161,29 +181,62 @@ export async function exportZip({
   }
 
   const report = () =>
-    onProgress({ done: included.length + excluded.length - gone.length, total: photos.length, bytes: doneBytes, totalBytes, part });
+    onProgress({
+      done: included.length + excluded.length - gone.length,
+      total: photos.length,
+      videos: live.included.length + live.excluded.length,
+      videoTotal: live.total,
+      bytes: doneBytes,
+      totalBytes,
+      part,
+    });
+  const delays = { retryDelays, rateLimitDelays };
 
   try {
     report();
     for (const photo of photos) {
       signal?.throwIfAborted();
+      // 라이브 영상은 몇 MB라 먼저 메모리에 받아 둔다. 크기를 알아야 묶음을 나눌 때 사진과 같은 묶음에 넣을 수 있다.
+      const video = isLive(photo) ? await liveVideo(sha256, photo, { ...original, signal }, delays) : null;
+      const videoBytes = video !== null && typeof video !== "string" ? video.bytes.length : 0;
       // 묶음이 넘치면 다음 묶음으로. 한 장이 한도보다 크면 그 장만 든 묶음이 된다.
-      if (destination.partLimit !== null && current.zip.count > 0 && current.zip.offset + photo.bytes > destination.partLimit) {
+      if (
+        destination.partLimit !== null &&
+        current.zip.count > 0 &&
+        current.zip.offset + photo.bytes + videoBytes > destination.partLimit
+      ) {
         await current.zip.finish();
         await current.close();
         part += 1;
         current = await openPart(part);
       }
       const directory = names.directory(folderPath(library, photo.folder_id));
-      const path = names.file(shotFileName(photo), directory, withInfo ? [INFO_SUFFIX] : []);
-      const reason = await addOriginal(current.zip, sha256, photo, path, { ...original, signal }, { retryDelays, rateLimitDelays });
+      // 영상을 받지 못했어도 이름은 맡아 둔다. 영상이 있고 없고에 따라 다른 사진의 번호가 바뀌지 않게.
+      const videoExtension = liveVideoExtension(photo);
+      const path = names.file(shotFileName(photo), directory, withInfo ? [INFO_SUFFIX] : [], isLive(photo) ? [videoExtension] : []);
+      const reason = await addOriginal(current.zip, sha256, photo, path, { ...original, signal }, delays);
       doneBytes += photo.bytes;
       if (reason !== null) {
         excluded.push({ photoId: photo.id, fileName: photo.file_name, reason });
+        if (isLive(photo)) live.excluded.push({ photoId: photo.id, fileName: photo.file_name, reason: "photo_excluded" });
         report();
         continue;
       }
-      if (withInfo) await current.zip.add(path + INFO_SUFFIX, jsonBytes(photoInfo(library, photo)));
+      let includedVideo: IncludedVideo | null = null;
+      if (typeof video === "string") {
+        live.excluded.push({ photoId: photo.id, fileName: photo.file_name, reason: video });
+      } else if (video !== null) {
+        includedVideo = {
+          photoId: photo.id,
+          path: withExtension(path, videoExtension),
+          sha256: video.sha256,
+          bytes: video.bytes.length,
+          part,
+        };
+        await current.zip.add(includedVideo.path, video.bytes);
+        live.included.push(includedVideo);
+      }
+      if (withInfo) await current.zip.add(path + INFO_SUFFIX, jsonBytes(photoInfo(library, photo, includedVideo)));
       included.push({ photo, path, part });
       report();
     }
@@ -191,9 +244,26 @@ export async function exportZip({
     if (included.length + excluded.length !== photos.length + gone.length) {
       throw new Error(`담은 ${included.length}장과 뺀 ${excluded.length}장의 합이 대상 ${photos.length + gone.length}장과 달라요`);
     }
+    if (live.included.length + live.excluded.length !== live.total) {
+      throw new Error(
+        `담은 영상 ${live.included.length}개와 뺀 영상 ${live.excluded.length}개의 합이 라이브 포토 ${live.total}장과 달라요`,
+      );
+    }
     if (withInfo) {
       const days = lists.memos.filter((memo) => memo.target_kind === "day");
-      const list = manifest({ library, lists, days, exportedAt, seen, added, server: photos.length, included, excluded, parts: part });
+      const list = manifest({
+        library,
+        lists,
+        days,
+        exportedAt,
+        seen,
+        added,
+        server: photos.length,
+        included,
+        excluded,
+        live,
+        parts: part,
+      });
       await current.zip.add(MANIFEST_NAME, jsonBytes(list));
     }
     // 마지막 묶음의 사진이 모두 빠졌으면 빈 ZIP을 넘기지 않는다.
@@ -208,7 +278,19 @@ export async function exportZip({
     await destination.abort().catch(() => {});
     throw error;
   }
-  return { total: photos.length + gone.length, added, included, excluded, parts: part };
+  return { total: photos.length + gone.length, added, included, excluded, live, parts: part };
+}
+
+const isLive = (photo: Photo) => photo.live_video_key != null;
+
+/** 영상 키 `live/{sha256}.mov`의 해시(api/src/storage.ts `liveVideoKey`). 모양이 다르면 견줄 값이 없어 `null`. */
+function liveVideoSha(photo: Photo): string | null {
+  return /^live\/([0-9a-f]{64})\.mov$/i.exec(photo.live_video_key ?? "")?.[1]?.toLowerCase() ?? null;
+}
+
+/** 사진과 같은 이름에 붙일 영상의 확장자. 원본도 `.mov`인 드문 경우에는 사진 파일과 같아지지 않게 `.live.mov`로 둔다. */
+function liveVideoExtension(photo: Photo): string {
+  return fileExtension(photo) === "mov" ? ".live.mov" : ".mov";
 }
 
 /**
@@ -218,29 +300,62 @@ export async function exportZip({
  * 해시나 크기가 다른 것, 서버가 없다고 한 것은 다시 받아도 같아서 다시 받지 않는다.
  * 취소와 로그인 실패(`SessionError`)는 이유가 아니라 그대로 던진다. 로그인 실패는 다음 장도 같아서 사진마다 빼면 빈 ZIP이 성공으로 끝난다.
  */
-async function addOriginal(
+function addOriginal(
   zip: ZipWriter,
   sha256: IHasher,
   photo: Photo,
   path: string,
   options: OriginalOptions,
-  delays: { retryDelays: readonly number[]; rateLimitDelays: readonly number[] },
+  delays: Delays,
 ): Promise<ExcludedReason | null> {
+  return retrying(() => tryOriginal(zip, sha256, photo, path, options), "failed", delays, options.signal);
+}
+
+type LiveVideo = { bytes: Uint8Array; sha256: string };
+
+/**
+ * 라이브 영상 하나를 메모리에 받는다. 다시 받기와 이유는 원본(`addOriginal`)과 같고, 넣지 못하면 그 이유를 준다.
+ * 영상의 SHA-256은 영상 키에 있다. 크기는 서버가 적어 두지 않아 SHA-256만 견준다.
+ */
+function liveVideo(sha256: IHasher, photo: Photo, options: OriginalOptions, delays: Delays): Promise<LiveVideo | ExcludedVideoReason> {
+  const expected = liveVideoSha(photo);
+  // 키의 모양이 다르면 받아도 견줄 값이 없어 넣지 않는다. 확인하지 못한 바이트를 원본처럼 남기지 않는다.
+  if (expected === null) return Promise.resolve("failed");
+  return retrying(() => tryLiveVideo(sha256, photo.id, expected, options), "failed", delays, options.signal);
+}
+
+type Delays = { retryDelays: readonly number[]; rateLimitDelays: readonly number[] };
+/** 한 번 받아 본 결과. 끝났으면 `done`, 네트워크 오류나 5xx면 `retry`, 429면 `retryAfter`. */
+type Attempt<T> = { done: T } | "retry" | { retryAfter: number | null };
+
+async function retrying<T>(attempt: () => Promise<Attempt<T>>, failed: T, delays: Delays, signal: AbortSignal | undefined): Promise<T> {
   let retries = 0;
   let rateLimited = 0;
   for (;;) {
-    const outcome = await tryOriginal(zip, sha256, photo, path, options);
-    if (outcome === null || typeof outcome === "string") {
-      if (outcome !== "retry") return outcome;
+    const outcome = await attempt();
+    if (outcome === "retry") {
       const delay = delays.retryDelays[retries++];
-      if (delay === undefined) return "failed";
-      await wait(delay, options.signal);
+      if (delay === undefined) return failed;
+      await wait(delay, signal);
       continue;
     }
+    if ("done" in outcome) return outcome.done;
     const delay = delays.rateLimitDelays[rateLimited++];
-    if (delay === undefined) return "failed";
-    await wait(Math.max(delay, Math.min(outcome.retryAfter ?? 0, MAX_RETRY_AFTER)), options.signal);
+    if (delay === undefined) return failed;
+    await wait(Math.max(delay, Math.min(outcome.retryAfter ?? 0, MAX_RETRY_AFTER)), signal);
   }
+}
+
+/** 받다 난 오류를 다시 받을지, 어떤 이유로 뺄지로 나눈다. 취소와 로그인 실패는 그대로 던진다. */
+function downloadProblem(
+  error: unknown,
+  signal: AbortSignal | undefined,
+): "retry" | { retryAfter: number | null } | "photo_not_found" | "file_missing" | "failed" {
+  if (signal?.aborted || error instanceof SessionError) throw error;
+  if (error instanceof RateLimitedError) return { retryAfter: error.retryAfter };
+  if (!(error instanceof FileLoadError)) return "retry";
+  if (error.problem === "photo_not_found" || error.problem === "file_missing") return error.problem;
+  return error.problem === "failed" && error.status >= 500 ? "retry" : "failed";
 }
 
 /** `Retry-After`를 따르는 가장 긴 시간. 서버가 한 시간을 말해도 시트를 한 시간 멈춰 두지 않고, 그 뒤에도 429면 그 장을 뺀다. */
@@ -283,7 +398,7 @@ async function tryOriginal(
   photo: Photo,
   path: string,
   options: OriginalOptions,
-): Promise<ExcludedReason | "retry" | { retryAfter: number | null } | null> {
+): Promise<Attempt<ExcludedReason | null>> {
   sha256.init();
   let written = 0;
   await zip.begin(path, photo.bytes);
@@ -292,7 +407,7 @@ async function tryOriginal(
       // 기록보다 크면 더 받지 않는다. 머리말에 적은 크기를 넘겨 쓰지 않게.
       if (written + chunk.length > photo.bytes) {
         await zip.drop();
-        return "damaged";
+        return { done: "damaged" };
       }
       sha256.update(chunk);
       written += chunk.length;
@@ -300,18 +415,46 @@ async function tryOriginal(
     }
   } catch (thrown) {
     if (!(thrown instanceof DownloadError)) throw thrown;
-    const error = thrown.original;
     await zip.drop();
-    if (options.signal?.aborted || error instanceof SessionError) throw error;
-    if (error instanceof RateLimitedError) return { retryAfter: error.retryAfter };
-    if (!(error instanceof FileLoadError)) return "retry";
-    if (error.problem === "photo_not_found" || error.problem === "file_missing") return error.problem;
-    return error.problem === "failed" && error.status >= 500 ? "retry" : "failed";
+    const problem = downloadProblem(thrown.original, options.signal);
+    return typeof problem === "string" && problem !== "retry" ? { done: problem } : problem;
   }
   if (written !== photo.bytes || sha256.digest("hex") !== photo.sha256.toLowerCase()) {
     await zip.drop();
-    return "damaged";
+    return { done: "damaged" };
   }
   await zip.keep();
-  return null;
+  return { done: null };
+}
+
+/** 영상은 ZIP에 쓰기 전에 다 받으므로 잘라 낼 것이 없다. 받은 조각을 모아 SHA-256이 맞을 때만 준다. */
+async function tryLiveVideo(
+  sha256: IHasher,
+  photoId: string,
+  expected: string,
+  options: OriginalOptions,
+): Promise<Attempt<LiveVideo | ExcludedVideoReason>> {
+  sha256.init();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of originalChunks(photoId, options, "live_video")) {
+      sha256.update(chunk);
+      chunks.push(chunk);
+      size += chunk.length;
+    }
+  } catch (error) {
+    const problem = downloadProblem(error, options.signal);
+    if (typeof problem !== "string" || problem === "retry") return problem;
+    // 영상의 404 JSON은 사진이 지워졌거나 받는 사이에 라이브를 끈 것이다(api `live_video_not_found`).
+    return { done: problem === "photo_not_found" ? "video_gone" : problem };
+  }
+  if (sha256.digest("hex") !== expected) return { done: "damaged" };
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.length;
+  }
+  return { done: { bytes, sha256: expected } };
 }

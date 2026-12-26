@@ -62,10 +62,13 @@ async function envWith(override: (real: R2Bucket) => Json, db: (real: D1Database
   };
 }
 
+/** R2 바인딩이 버킷 잠금에 걸린 파일의 지우기를 거절할 때 던지는 오류. staging에서 본 그대로다(docs/STAGING.md 11번). */
+const refusedByPolicy = () => new Error("delete: The object is locked by the bucket policy. (10069)");
+
 /** 잠긴 키의 지우기를 거절한다. 로컬 R2에는 버킷 잠금이 없다. */
 const lockedBucket = (locked: string[]) => (real: R2Bucket) => ({
   delete: async (keys: string | string[]) => {
-    if ([keys].flat().some((key) => locked.includes(key))) throw new Error("object is locked");
+    if ([keys].flat().some((key) => locked.includes(key))) throw refusedByPolicy();
     await real.delete(keys);
   },
 });
@@ -400,6 +403,78 @@ describe("원본을 지우지 못했을 때", () => {
       body: { error: "photo_purging", photo_ids: ["photo-01"] },
     });
     expect((await run(NOW + 2 * HOUR)).purged_photo_ids).toEqual(["photo-01"]);
+  });
+
+  /** 지우기마다 `thrown`을 던진다. 지우지 않는다. */
+  const throwing = (thrown: unknown) => envWith(() => ({ delete: async () => Promise.reject(thrown) }));
+
+  it.each<[string, unknown]>([
+    ["시간 초과", new Error("The operation was aborted due to timeout")],
+    ["연결 끊김", new Error("Network connection lost.")],
+    ["코드가 없는 R2 오류", new Error("delete: Unspecified error (0)")],
+    ["다른 코드의 R2 오류", new Error("delete: We encountered an internal error. Please try again. (10001)")],
+    ["거절 코드가 끝에 있지 않음", new Error("delete: (10069) then something else")],
+    ["Error가 아닌 값", "delete: The object is locked by the bucket policy. (10069)"],
+  ])("지우기가 결과를 모르는 오류(%s)로 끝나면, 원본이 보여도 표시를 남겨 복구할 수 없고 1시간 뒤 이어서 지워야 한다", async (_, thrown) => {
+    await trash(["photo-01"]);
+    const keys = await keysOf("photo-01");
+
+    expect((await purgeTrash(await throwing(thrown), at(NOW))).failed).toEqual([{ photo_id: "photo-01", reason: "unconfirmed" }]);
+    expect(await stored(keys)).toEqual([true, true, true]);
+    expect(await row("photo-01")).toMatchObject({
+      purge_run_id: expect.any(String),
+      purge_erasing_at: expect.any(String),
+      purge_error: "unconfirmed",
+    });
+    expect(await restore(["photo-01"])).toEqual({ status: 409, body: { error: "photo_purging", photo_ids: ["photo-01"] } });
+
+    expect((await run(NOW + HOUR)).purged_photo_ids).toEqual([]);
+    expect(await run(NOW + HOUR + 1000)).toEqual({ purged_photo_ids: ["photo-01"], failed: [], live_videos: NO_VIDEOS });
+    expect(await stored(keys)).toEqual([false, false, false]);
+  });
+
+  it.each<[string, Error]>([
+    ["staging에서 본 메시지", refusedByPolicy()],
+    ["code 속성", Object.assign(new Error("delete: refused"), { code: 10069 })],
+  ])("버킷 정책의 거절이 분명하면(%s), 원본이 남은 것을 확인하고 표시를 풀어 복구할 수 있어야 한다", async (_, thrown) => {
+    await trash(["photo-01"]);
+
+    expect((await purgeTrash(await throwing(thrown), at(NOW))).failed).toEqual([{ photo_id: "photo-01", reason: "original_remains" }]);
+    expect(await row("photo-01")).toMatchObject({ purge_run_id: null, purge_erasing_at: null, purge_error: "original_remains" });
+    expect((await restore(["photo-01"])).status).toBe(200);
+  });
+
+  it("결과를 모르던 지우기가 확인한 뒤에 늦게 적용됐을 때, 그동안 복구할 수 없고 다음 실행이 남은 것을 다 지워야 한다", async () => {
+    await trash(["photo-01"]);
+    const keys = await keysOf("photo-01");
+    let applyLate = async () => {};
+    const env = await envWith((real) => ({
+      delete: async (key: string | string[]) => {
+        applyLate = () => real.delete(key);
+        throw new Error("Network connection lost.");
+      },
+    }));
+
+    expect((await purgeTrash(env, at(NOW))).failed).toEqual([{ photo_id: "photo-01", reason: "unconfirmed" }]);
+    await applyLate();
+    expect(await stored(keys)).toEqual([false, true, true]);
+    expect((await restore(["photo-01"])).body).toEqual({ error: "photo_purging", photo_ids: ["photo-01"] });
+
+    expect(await run(NOW + 2 * HOUR)).toEqual({ purged_photo_ids: ["photo-01"], failed: [], live_videos: NO_VIDEOS });
+    expect(await stored(keys)).toEqual([false, false, false]);
+    expect(await row("photo-01")).toBeNull();
+  });
+
+  it("결과를 모르던 사진을 다음 실행이 다시 지우다 버킷 정책의 거절을 받으면, 그때 표시를 풀어 복구할 수 있어야 한다", async () => {
+    // 1시간이 지나면 앞 요청은 끝났다. 원본이 보이고 이번 요청이 거절됐으니 지워지지 않는다.
+    await trash(["photo-01"]);
+    const [original] = await keysOf("photo-01");
+    await purgeTrash(await throwing(new Error("Network connection lost.")), at(NOW));
+
+    const next = await purgeTrash(await envWith(lockedBucket([original])), at(NOW + 2 * HOUR));
+    expect(next.failed).toEqual([{ photo_id: "photo-01", reason: "original_remains" }]);
+    expect(await row("photo-01")).toMatchObject({ purge_run_id: null, purge_erasing_at: null });
+    expect((await restore(["photo-01"])).status).toBe(200);
   });
 
   it("썸네일만 잠겨 있을 때, 원본이 이미 없으므로 표시를 남기고 다음 실행이 이어서 지워야 한다", async () => {
@@ -988,6 +1063,42 @@ describe("라이브 포토의 영상", () => {
     expect(await stored([...keys, VIDEO])).toEqual([true, true, true, true]);
   });
 
+  it("원본 지우기의 결과를 모를 때, 썸네일과 영상은 지우지 않고 표시를 남겨야 한다", async () => {
+    await makeLive(["photo-01"]);
+    await trash(["photo-01"]);
+    const keys = await keysOf("photo-01");
+    const requested: string[] = [];
+    const env = await envWith(() => ({
+      delete: async (key: string | string[]) => {
+        requested.push(...[key].flat());
+        throw new Error("Network connection lost.");
+      },
+    }));
+
+    expect((await purgeTrash(env, at(NOW))).failed).toEqual([{ photo_id: "photo-01", reason: "unconfirmed" }]);
+    expect(requested).toEqual([keys[0]]);
+    expect(await stored([...keys, VIDEO])).toEqual([true, true, true, true]);
+    expect((await restore(["photo-01"])).body.error).toBe("photo_purging");
+  });
+
+  it("원본을 지운 뒤 썸네일과 영상 지우기의 결과를 모를 때, 표시를 남기고 다음 실행이 이어서 지워야 한다", async () => {
+    await makeLive(["photo-01"]);
+    await trash(["photo-01"]);
+    const keys = await keysOf("photo-01");
+    const env = await envWith((real) => ({
+      delete: async (key: string | string[]) => {
+        if (Array.isArray(key)) throw new Error("Network connection lost.");
+        await real.delete(key);
+      },
+    }));
+
+    expect((await purgeTrash(env, at(NOW))).failed).toEqual([{ photo_id: "photo-01", reason: "thumbs_remain" }]);
+    expect(await stored([...keys, VIDEO])).toEqual([false, true, true, true]);
+    expect((await restore(["photo-01"])).body.error).toBe("photo_purging");
+    expect((await run(NOW + 2 * HOUR)).purged_photo_ids).toEqual(["photo-01"]);
+    expect(await stored([...keys, VIDEO])).toEqual([false, false, false, false]);
+  });
+
   it("영상만 잠겨 있을 때, 원본이 이미 없으므로 표시를 남기고 다음 실행이 이어서 지워야 한다", async () => {
     await makeLive(["photo-01"]);
     await trash(["photo-01"]);
@@ -1139,6 +1250,24 @@ describe("POST /photos/purge", () => {
     expect((await row("photo-01"))!.purge_requested_at).toBe(requestedAt);
 
     expect((await run()).purged_photo_ids).toEqual(["photo-01"]);
+  });
+
+  it("지우기 요청의 결과를 모를 때, unconfirmed로 답하고 바로 다시 비워도 1시간 동안은 맡지 않으며 그 뒤 정기 실행이 지워야 한다", async () => {
+    await trash(["photo-01"], "2026-12-19T00:00:00Z");
+    const keys = await keysOf("photo-01");
+    const unknown = await envWith(() => ({ delete: async () => Promise.reject(new Error("Network connection lost.")) }));
+
+    expect(await emptyTrash(unknown, await seenNow(["photo-01"]), 1)).toEqual({
+      purged_photo_ids: [],
+      failed: [{ photo_id: "photo-01", reason: "unconfirmed" }],
+      not_attempted_count: 0,
+    });
+    expect((await empty(["photo-01"], 1)).body).toEqual({ purged_photo_ids: [], failed: [], not_attempted_count: 1 });
+    expect(await stored(keys)).toEqual([true, true, true]);
+    expect((await restore(["photo-01"])).body.error).toBe("photo_purging");
+
+    expect((await run(Date.now() + 2 * HOUR)).purged_photo_ids).toEqual(["photo-01"]);
+    expect(await stored(keys)).toEqual([false, false, false]);
   });
 
   it("잠금이 풀리기 전에 복구했을 때, 비우기 요청도 취소되어 다시 버리면 30일을 새로 세어야 한다", async () => {
