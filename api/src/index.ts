@@ -7,6 +7,7 @@ import { requireSession } from "./auth/session.ts";
 import { undoChange } from "./changes.ts";
 import type { AppEnv, Env } from "./env.ts";
 import { ApiError } from "./errors.ts";
+import { eraseDayMemos } from "./jobs/eraseDayMemos.ts";
 import { notify } from "./jobs/notify.ts";
 import { purgeTrash } from "./jobs/purgeTrash.ts";
 import { runSteps } from "./jobs/runSteps.ts";
@@ -62,8 +63,8 @@ app.onError((error, c) => {
 export default {
   fetch: app.fetch,
   /**
-   * 예약 실행. 실제로 켜는 설정(`triggers.crons`)은 배포할 때 넣는다(#18).
-   * 휴지통 비우기와 알림은 서로 상관없어서, 하나가 실패해도 다른 하나는 돈다(`runSteps`).
+   * 예약 실행. staging에서만 하루 한 번 돈다(`wrangler.jsonc`의 `env.staging.triggers`).
+   * 휴지통 비우기, 알림, 하루 메모 글 지우기는 서로 상관없어서, 하나가 실패해도 나머지는 돈다(`runSteps`).
    */
   async scheduled(controller: ScheduledController, env: Env) {
     await runSteps([
@@ -83,6 +84,12 @@ export default {
           console.log(
             `알림: 보냄 [${sent}], 일주일 안에 보내서 쉼 [${held}], 보낼 곳 없음 [${unsent}], 실패 [${failed}], 받을 수 없어 없앤 기기 ${removed_devices.length}대`,
           );
+        },
+      ],
+      [
+        "하루 메모 글 지우기",
+        async () => {
+          console.log(`하루 메모 글 지우기: 기록 ${await eraseDayMemos(env.DB)}줄`);
         },
       ],
     ]);

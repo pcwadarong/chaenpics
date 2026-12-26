@@ -59,7 +59,7 @@ describe("커밋한 wrangler 설정", () => {
     expect(staging?.vars).toEqual({ R2_BUCKET: PLACEHOLDERS.bucket, ...STAGING_AUTH_VARS, ...PUSH_VARS });
   });
 
-  it("값을 채운 staging은 로컬과 같은 바인딩 이름을 쓰고, 키는 secret으로만 받고, 예약 실행은 꺼져 있어야 한다", () => {
+  it("값을 채운 staging은 로컬과 같은 바인딩 이름을 쓰고, 키는 secret으로만 받고, 예약 실행은 하루 한 번이어야 한다", () => {
     const staging = readFilledStaging();
     expect(staging.name).toBe("chaenpics-api-staging");
     expect(staging.d1_databases).toEqual([expect.objectContaining({ binding: "DB", database_id: values.d1Id })]);
@@ -68,7 +68,8 @@ describe("커밋한 wrangler 설정", () => {
     expect(staging.vars).toEqual({ R2_BUCKET: values.bucket, ...STAGING_AUTH_VARS, ...PUSH_VARS });
     // 서명 키와 계정 id가 든 R2 주소, 세션 서명 키, 백업 토큰은 secret으로만 넣는다.
     expect(staging.secrets?.required).toEqual(["R2_S3_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "SESSION_SECRET", "BACKUP_TOKEN"]);
-    expect(staging.triggers.crons ?? []).toEqual([]);
+    // 한국 시각 새벽 4시. 주기와 환경은 test/safety.test.ts가 더 넓게 본다.
+    expect(staging.triggers.crons).toEqual(["0 19 * * *"]);
   });
 
   it("계정 id나 실제 D1 id처럼 생긴 값이 없어야 한다", () => {

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { experimental_readRawConfig } from "wrangler";
 import * as purge from "../src/jobs/purgeTrash.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
@@ -131,7 +132,21 @@ describe("R2의 파일을 지우는 코드", () => {
     expect(filesMatching(/r2 buckets?\b|\blocks?\b|lifecycle|retention/i)).toEqual([]);
   });
 
-  it("예약 실행은 아직 켜져 있지 않아야 한다", () => {
-    expect(filesMatching(/"crons"|"triggers"/)).toEqual([]);
+  it("예약 실행은 staging에만 하루 한 번 있고, prod와 로컬에는 없어야 한다", () => {
+    // 예약 실행은 30일 지난 휴지통을 지운다. 설정은 wrangler.jsonc 한 곳에만 둔다. wrangler.toml의 `[triggers]`, `crons = [...]`도 찾는다.
+    expect(filesMatching(/"crons"|"triggers"|\[triggers\]|crons\s*=/)).toEqual(["api/wrangler.jsonc"]);
+    const config = experimental_readRawConfig({ config: join(ROOT, "api/wrangler.jsonc") }).rawConfig;
+    // 맨 위의 triggers는 로컬이 쓰고, env에 적지 않은 환경(나중의 prod)도 물려받는다.
+    expect(config.triggers).toBeUndefined();
+    const { staging, ...others } = config.env ?? {};
+    for (const env of Object.values(others)) expect(env.triggers).toBeUndefined();
+    expect(Object.keys(staging?.triggers ?? {})).toEqual(["crons"]);
+    // 분과 시만 정한 하루 한 번. 한국 시각(UTC+9)으로 새벽 0시~6시 사이다.
+    const crons = staging?.triggers?.crons ?? [];
+    expect(crons).toEqual([expect.stringMatching(/^\d{1,2} \d{1,2} \* \* \*$/)]);
+    const [minute = NaN, hour = NaN] = (crons[0] ?? "").split(" ").map(Number);
+    expect(minute).toBeLessThan(60);
+    expect(hour).toBeLessThan(24);
+    expect((hour + 9) % 24).toBeLessThan(6);
   });
 });
