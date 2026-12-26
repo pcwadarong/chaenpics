@@ -23,6 +23,7 @@ struct PhotoScreen: View {
     @State private var loader: Loader<PhotoLibrary>
     @State private var thumbnails: LargeThumbnails
     @State private var liveVideos: LiveVideos
+    @State private var zoomedOriginal: ZoomedOriginal
     @State private var datedPhoto: Photo?
     @State private var datedRoll: DatedRoll?
     @State private var undoneChange: DateChange?
@@ -71,6 +72,7 @@ struct PhotoScreen: View {
         _loader = State(initialValue: PhotoLibrary.loader(repository: repository, editor: editor))
         _thumbnails = State(initialValue: LargeThumbnails(repository: repository))
         _liveVideos = State(initialValue: LiveVideos(repository: repository))
+        _zoomedOriginal = State(initialValue: ZoomedOriginal(repository: repository))
     }
 
     /// 넘겨 볼 장. 묶음은 표지 한 장이고, 표지가 휴지통에 가면 남은 사진이 그 자리를 잇는다.
@@ -113,6 +115,7 @@ struct PhotoScreen: View {
                     photoId: $photoId,
                     thumbnails: thumbnails,
                     liveVideos: liveVideos,
+                    original: zoomedOriginal,
                     fill: progress,
                     photo: { loader.value?.info(of: $0)?.photo },
                     bundle: { loader.value?.bundleMembers(of: $0) ?? [] },

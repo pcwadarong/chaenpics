@@ -149,6 +149,46 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertTrue(saved.exists, label)
     }
 
+    /// 두 손가락으로 벌리면 사진이 커지고, 커진 동안 한 손가락으로 끌면 옆 사진으로 넘어가거나 정보가 열리지 않고 사진만 옮겨져야 한다.
+    /// 커진 채 누른 별은 보이는 사진에 붙고, 두 번 누르면 원래대로 돌아와 다시 넘길 수 있으며, 넘긴 사진은 원래 크기에서 시작한다
+    func testPinchZoomHoldsPhoto() {
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        let photo = page("10장 중 2번째")
+        let zoomed = app.buttons["확대한 사진"]
+        capture("zoom-before")
+
+        photo.pinch(withScale: 3, velocity: 3)
+        XCTAssertTrue(zoomed.appears(within: 5))
+        capture("zoom-pinched")
+
+        // 옆으로 넘기는 손가락과 위로 쓸어 정보를 여는 손가락이 사진을 옮기기만 한다.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)))
+        drag(from: 0.7, to: 0.3)
+        XCTAssertTrue(zoomed.exists)
+        XCTAssertEqual(zoomed.value as? String, "10장 중 2번째")
+        XCTAssertFalse(app.staticTexts["정보"].exists)
+        capture("zoom-panned")
+
+        app.buttons["즐겨찾기"].tap()
+        XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
+        zoomed.doubleTap()
+        XCTAssertTrue(zoomed.disappears(within: 5))
+        capture("zoom-reset")
+
+        page("10장 중 2번째").swipeLeft()
+        let next = page("10장 중 3번째")
+        XCTAssertEqual(next.identifier, "사진")
+        XCTAssertTrue(app.buttons["즐겨찾기"].exists, "커진 채 누른 별이 다른 사진에 붙었다")
+        // 원래보다 작게 오므리면 놓을 때 원래대로 돌아와 넘길 수 있다.
+        next.pinch(withScale: 0.5, velocity: -1)
+        next.swipeRight()
+        XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
+        page("10장 중 2번째")
+    }
+
     /// 보던 사진의 날짜를 바꿔 위쪽에 새 날짜가 생겼을 때, 돌아온 그리드에서 다른 사진은 제자리에 있어야 한다.
     /// 첫 저장이 실패해도 고른 날짜로 다시 저장할 수 있고, 폰이 다른 시간대에 있어도 고른 날짜로 바뀐다
     func testGridKeepsPlaceAfterDateChange() {

@@ -153,7 +153,7 @@ struct LiveVideosTests {
         let photos = [first.id: first, "still": Photo.exported("still")]
         let pager = PhotoPager(
             photoIds: [first.id, "still"], photoId: Binding { shownId } set: { shownId = $0 },
-            thumbnails: thumbnails, liveVideos: videos, fill: 0, photo: { photos[$0] }
+            thumbnails: thumbnails, liveVideos: videos, original: ZoomedOriginal { _ in throw CancellationError() }, fill: 0, photo: { photos[$0] }
         )
         let screen = try HostedScreen(pager)
         // LIVE 표시는 버튼 안에 있어 따로 읽히지 않는다. 사진을 "라이브 포토"로 읽는다.
