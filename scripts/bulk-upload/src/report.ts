@@ -4,15 +4,34 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { isInside, type PathApi } from "./paths.ts";
+import type { Meta } from "./metadata.ts";
 import type { Outcome, Passed, Plan } from "./plan.ts";
 import { realPathOf } from "./source.ts";
 
 const STATUS_LABEL: Record<Outcome["status"], string> = {
   upload: "올림",
+  live_video: "라이브 영상(사진에 붙음)",
   duplicate: "같은 사진, 건너뜀",
   rejected: "못 올림",
   skipped: "사진 아님, 건너뜀",
   unfollowed: "따라가지 않음",
+};
+
+const TAKEN_LABEL: Record<Meta["takenAtSource"], string> = {
+  exif: "EXIF",
+  quicktime: "QuickTime(시차 포함)",
+  quicktime_utc: "QuickTime(UTC)",
+  takeout: "테이크아웃 JSON",
+  file_name: "파일 이름",
+  modified: "파일 수정 시각",
+};
+const TZ_LABEL: Record<Meta["tzSource"], string> = { date: "날짜에 붙은 시차", file: "파일의 시차 칸", gps: "GPS 자리", pc: "이 PC 시간대" };
+const KIND_LABEL: Record<Meta["fields"]["kind"], string> = {
+  photo: "사진",
+  live: "라이브",
+  video: "영상",
+  screenshot: "스크린샷",
+  screen_recording: "화면 기록",
 };
 
 const folderLabel = (names: readonly string[]) => (names.length === 0 ? "받은 편지함" : names.join(" / "));
@@ -44,6 +63,7 @@ export function summarize(plan: Plan): string {
   const rejected = of("rejected");
   const skipped = of("skipped");
   const unfollowed = of("unfollowed");
+  const liveVideos = of("live_video");
   const photos = uploads.filter((o) => o.format.kind === "photo").length;
   const merged = plan.folders.filter((folder) => folder.sources.length > 1);
   const depth = Math.max(0, ...plan.folders.map((folder) => folder.names.length));
@@ -65,6 +85,7 @@ export function summarize(plan: Plan): string {
     `받은 편지함     ${count(uploads.filter((o) => o.folder.length === 0).length)}개`,
     `만들 폴더       ${count(plan.folders.length)}개   가장 깊은 곳 ${depth}단계`,
   );
+  if (plan.metadata !== undefined) lines.push(...metadataLines(plan, uploads.flatMap((o) => (o.meta === undefined ? [] : [o.meta]))));
   if (merged.length > 0) lines.push(`이름이 같아져 합친 폴더 ${count(merged.length)}개 (자모가 풀린 이름이나 앞뒤 공백)`);
   if (plan.inboxSources.length > 1) lines.push(`받은 편지함으로 합친 폴더 ${count(plan.inboxSources.length)}곳 (맨 위 폴더와 "받은 편지함" 폴더)`);
   lines.push(`같은 사진, 건너뜀 ${count(duplicates.length)}개 (폴더 이름순으로 첫 폴더에만 넣음)`);
@@ -72,10 +93,52 @@ export function summarize(plan: Plan): string {
   const total = plan.outcomes.length;
   lines.push(
     "",
-    `합계: 훑은 항목 ${count(total)}개 = 올림 ${count(uploads.length)} + 같은 사진 ${count(duplicates.length)} + 못 올림 ${count(rejected.length)}` +
+    `합계: 훑은 항목 ${count(total)}개 = 올림 ${count(uploads.length)}` +
+      (plan.metadata === undefined ? "" : ` + 라이브 영상 ${count(liveVideos.length)}`) +
+      ` + 같은 사진 ${count(duplicates.length)} + 못 올림 ${count(rejected.length)}` +
       ` + 사진 아님 ${count(skipped.length)} + 따라가지 않음 ${count(unfollowed.length)} (폴더째 건너뛴 것은 폴더 하나를 1개로 셈)`,
   );
   return lines.join("\n");
+}
+
+/** 셀 수 있는 것을 "이름 수 · 이름 수"로. 0인 것은 뺀다. */
+function tally<K extends string>(labels: Record<K, string>, keys: readonly K[]): string {
+  const counts = new Map<K, number>();
+  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return (Object.keys(labels) as K[])
+    .filter((key) => counts.has(key))
+    .map((key) => `${labels[key]} ${count(counts.get(key)!)}`)
+    .join(" · ");
+}
+
+/** 사진 정보를 읽은 뒤의 줄. 서버에 기록할 장 수, 짝, 날짜와 위치를 어디서 정했는지. */
+function metadataLines(plan: Plan, metas: readonly Meta[]): string[] {
+  const summary = plan.metadata!;
+  const bundles = metas.filter((m) => m.bundle?.role === "raw").length;
+  const guessed = metas.filter((m) => m.takenAtSource === "file_name" || m.takenAtSource === "modified").length;
+  const lives = metas.filter((m) => m.livePath !== undefined).length;
+  const lines = [`  서버에 기록할 사진 ${count(metas.length)}장 = ${tally(KIND_LABEL, metas.map((m) => m.fields.kind)) || "0"}`];
+  if (lives > 0) lines.push(`  라이브 포토 ${count(lives)}장은 영상 파일이 함께 가고 한 장으로 셈 (영상은 "라이브 영상"으로 따로 셈)`);
+  if (bundles > 0) lines.push(`  RAW 묶음 ${count(bundles)}쌍은 RAW와 JPEG를 두 장으로 셈 (앱에서 한 칸으로 보임)`);
+  lines.push("", `찍은 때   ${tally(TAKEN_LABEL, metas.map((m) => m.takenAtSource)) || "없음"}`);
+  if (guessed > 0) lines.push(`   !! 파일 이름이나 수정 시각에서 정한 ${count(guessed)}장은 틀릴 수 있어요. 목록은 파일 CSV의 "찍은 때 출처" 칸, 앱의 날짜 바꾸기로 고쳐요`);
+  lines.push(`시차      ${tally(TZ_LABEL, metas.map((m) => m.tzSource)) || "없음"}`);
+  const located = metas.filter((m) => m.locationSource !== null);
+  lines.push(
+    `위치      파일 ${count(located.filter((m) => m.locationSource === "file").length)} · 테이크아웃 JSON ${count(located.filter((m) => m.locationSource === "takeout").length)} · 없음 ${count(metas.length - located.length)}`,
+  );
+  if (summary.takeoutFiles > 0 || summary.takeoutUnclear.length > 0) {
+    lines.push(`테이크아웃 JSON ${count(summary.takeoutFiles)}개, 같은 title이 여럿이라 쓰지 않은 사진 ${count(summary.takeoutUnclear.length)}장`);
+  }
+  const pairs: [string, readonly string[]][] = [
+    ["이름만 같은 사진+영상 (라이브로 묶지 않고 따로 올림)", summary.liveNameOnly],
+    ["라이브 짝이 분명하지 않음 (같은 표지가 여럿, 따로 올림)", summary.liveUnclear],
+    ["이름만 같은 RAW (날짜나 기종이 달라 따로 올림)", summary.rawNameOnly],
+    ["RAW 짝이 분명하지 않음 (같은 이름이 여럿, 따로 올림)", summary.rawUnclear],
+  ];
+  for (const [label, paths] of pairs) if (paths.length > 0) lines.push(`${label} ${count(paths.length)}개`);
+  lines.push("");
+  return lines;
 }
 
 /**
@@ -92,9 +155,25 @@ function cell(value: string | number): string {
 const csv = (rows: (string | number)[][]) => `\uFEFF${rows.map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
 
 export function filesCsv(plan: Plan): string {
-  const rows: (string | number)[][] = [["결과", "컴퓨터 경로", "앱 폴더", "형식", "크기(바이트)", "SHA-256", "이유"]];
+  const rows: (string | number)[][] = [
+    ["결과", "컴퓨터 경로", "앱 폴더", "형식", "크기(바이트)", "SHA-256", "이유", "종류", "찍은 때(UTC)", "시차(분)", "찍은 때 출처", "시차 출처", "위치 출처", "짝"],
+  ];
+  const metaCells = (meta: Meta | undefined): (string | number)[] => {
+    if (meta === undefined) return [];
+    const pair = meta.livePath !== undefined ? `라이브 영상: ${meta.livePath}` : meta.bundle !== undefined ? `RAW 묶음: ${meta.bundle.partnerPath}` : "";
+    return [
+      KIND_LABEL[meta.fields.kind],
+      meta.fields.taken_at_original,
+      meta.fields.tz_offset,
+      TAKEN_LABEL[meta.takenAtSource],
+      TZ_LABEL[meta.tzSource],
+      meta.locationSource === "file" ? "파일" : meta.locationSource === "takeout" ? "테이크아웃 JSON" : "",
+      pair,
+    ];
+  };
   for (const o of plan.outcomes) {
-    if (o.status === "upload") rows.push([STATUS_LABEL[o.status], o.path, folderLabel(o.folder), o.format.mime, o.size, o.sha256, ""]);
+    if (o.status === "upload") rows.push([STATUS_LABEL[o.status], o.path, folderLabel(o.folder), o.format.mime, o.size, o.sha256, "", ...metaCells(o.meta)]);
+    else if (o.status === "live_video") rows.push([STATUS_LABEL[o.status], o.path, "", o.format.mime, o.size, o.sha256, `사진: ${o.photoPath}`]);
     else if (o.status === "duplicate") {
       rows.push([STATUS_LABEL[o.status], o.path, folderLabel(o.folder), o.format.mime, o.size, o.sha256, `같은 사진: ${o.keptPath}`]);
     } else rows.push([o.item === "folder" ? `${STATUS_LABEL[o.status]}(폴더째)` : STATUS_LABEL[o.status], o.path, "", "", "", "", o.reason]);

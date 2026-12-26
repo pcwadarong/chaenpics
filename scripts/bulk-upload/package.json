@@ -2,7 +2,7 @@
   "name": "chaenpics-bulk-upload",
   "private": true,
   "type": "module",
-  "description": "윈도우 컴퓨터의 사진 폴더를 Chaenpics로 올리는 스크립트. docs/BULK_UPLOAD.md",
+  "description": "윈도우 컴퓨터의 사진 폴더를 Chaenpics로 올리는 스크립트",
   "engines": {
     "node": ">=22.19.0"
   },
@@ -14,5 +14,14 @@
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@ffprobe-installer/ffprobe": "2.1.2",
+    "exiftool-vendored": "39.6.0"
+  },
+  "allowScripts": {
+    "@ffprobe-installer/darwin-arm64@5.0.1": true,
+    "@ffprobe-installer/darwin-x64@5.1.0": true,
+    "@ffprobe-installer/linux-x64@5.2.0": true
   }
 }

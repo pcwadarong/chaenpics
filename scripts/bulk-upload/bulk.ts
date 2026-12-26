@@ -1,5 +1,6 @@
 /**
  * 컴퓨터의 사진 폴더를 Chaenpics로 올리는 스크립트. 지금은 계획(plan)만 있다. 서버에 닿지 않고 원본은 읽기만 한다.
+ * 계획은 폴더를 훑어 해시를 만들고, exiftool과 ffprobe로 사진 정보(찍은 때, 위치, 크기, 짝)를 읽는다.
  *
  *   node bulk.ts plan "D:\사진"
  *
@@ -7,6 +8,9 @@
  * `--report-dir <폴더>`로 바꿀 수 있지만 고른 사진 폴더 안은 거절한다.
  */
 import { homedir } from "node:os";
+import { openExifReader } from "./src/exiftool.ts";
+import { ffprobe } from "./src/ffprobe.ts";
+import { describePlan } from "./src/metadata.ts";
 import { hostPath, normalizeRoot } from "./src/paths.ts";
 import { makePlan } from "./src/plan.ts";
 import { reportInsideRoot, summarize, writeReport } from "./src/report.ts";
@@ -50,14 +54,39 @@ async function main(args: string[]): Promise<number> {
     console.error(`보고서 폴더(${reports})가 고른 사진 폴더 안이에요. 원본 폴더에는 쓰지 않으니 다른 곳을 골라 주세요`);
     return 2;
   }
-  console.log(`훑는 중: ${root}`);
-  const plan = await makePlan(root, {
-    path: hostPath,
-    source: diskSource,
-    onProgress: (done) => {
-      if (done % 500 === 0) console.log(`  ${done.toLocaleString("ko-KR")}개 읽음`);
-    },
-  });
+  // 도구가 덜 깔렸으면 몇 시간 훑은 뒤가 아니라 훑기 전에 멈춘다.
+  const probe = ffprobe();
+  const exif = openExifReader();
+  let plan;
+  try {
+    try {
+      await exif.version();
+    } catch (error) {
+      console.error(`exiftool을 띄우지 못했어요. scripts/bulk-upload에서 npm ci를 다시 해 주세요 (${error instanceof Error ? error.message : error})`);
+      return 1;
+    }
+    console.log(`훑는 중: ${root}`);
+    const scanned = await makePlan(root, {
+      path: hostPath,
+      source: diskSource,
+      onProgress: (done) => {
+        if (done % 500 === 0) console.log(`  ${done.toLocaleString("ko-KR")}개 읽음`);
+      },
+    });
+    console.log("사진 정보를 읽는 중");
+    plan = await describePlan(scanned, {
+      path: hostPath,
+      source: diskSource,
+      exif,
+      probe,
+      onProgress: (done, total) => {
+        if (done % 500 === 0 || done === total) console.log(`  ${done.toLocaleString("ko-KR")} / ${total.toLocaleString("ko-KR")}`);
+      },
+    });
+  } finally {
+    // 오류로 끝나도 exiftool 프로세스가 남지 않게 한다.
+    await exif.close();
+  }
   console.log(`\n${summarize(plan)}\n`);
   const files = await writeReport(hostPath, plan, reports, stamp());
   console.log("자세한 목록:");

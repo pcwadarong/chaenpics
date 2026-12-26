@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { type DetectedFormat, detectFormat, SNIFF_BYTES } from "../../../web/src/upload/format.ts";
 import { chooseHome, comparePaths } from "./home.ts";
 import { folderName } from "./names.ts";
+import type { Meta, MetadataSummary } from "./metadata.ts";
 import type { PathApi } from "./paths.ts";
 import type { Source } from "./source.ts";
 
@@ -36,7 +37,10 @@ export type PlannedFile = {
 };
 
 export type Outcome =
-  | ({ status: "upload" } & PlannedFile)
+  /** `meta`는 사진 정보를 읽은 뒤(`metadata.ts`) 붙는다. */
+  | ({ status: "upload"; meta?: Meta } & PlannedFile)
+  /** 라이브 포토의 영상. 따로 기록하지 않고 `photoPath`의 사진과 함께 올린다. */
+  | ({ status: "live_video"; photoPath: string } & PlannedFile)
   /** 같은 내용의 파일이 다른 곳에 있어 그쪽에 넣는다. */
   | ({ status: "duplicate"; keptPath: string } & PlannedFile)
   /** 사진인데 올릴 수 없다. 소유자가 봐야 한다. */
@@ -67,6 +71,8 @@ export type Plan = {
   outcomes: Outcome[];
   /** 만들 앱 폴더. 올릴 파일이 있는 폴더와 그 위 폴더만, 위에서부터. */
   folders: AppFolder[];
+  /** 사진 정보를 읽은 뒤의 짝, 테이크아웃 수. */
+  metadata?: MetadataSummary;
 };
 
 export type PlanOptions = {
