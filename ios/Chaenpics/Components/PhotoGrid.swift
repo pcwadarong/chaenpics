@@ -173,7 +173,7 @@ struct PhotoGrid: View {
                     // 그려 둔 여유가 한 단계 줄인 그림을 덮어서, 벌리기를 시작할 때 칸을 더 만들지 않는다.
                     began: { zoom.begin(at: $0, anchor: GridZoomAnchor(at: $0, in: laid, tops: tops), gridHeight: tops.height, width: gridWidth) },
                     changed: { zoom.follow(GridColumns.shownScale($0, from: columns)) },
-                    ended: { settle($0, from: columns) },
+                    ended: { settle($0, velocity: $1, from: columns) },
                     // 놓은 크기에서 새 칸 크기로 줄어드는 동안은 그림과 칸 자리가 달라 고르는 손짓을 받지 않는다.
                     isSettling: { zoom.suppressesTaps }
                 ) : nil)
@@ -218,8 +218,8 @@ struct PhotoGrid: View {
 
     /// 손을 뗀 배율로 단계를 정한다. 바뀌면 손가락 밑에 있던 사진이 놓은 크기 그대로 그 자리에 오게 새 배치를 놓고,
     /// 새 칸 크기로 줄어들게 한다. 스크롤을 옮길 거리를 돌려준다.
-    private func settle(_ scale: CGFloat, from columns: Int) -> SelectGestureArea.Shift {
-        let next = GridColumns.settled(from: columns, scale: scale)
+    private func settle(_ scale: CGFloat, velocity: CGFloat, from columns: Int) -> SelectGestureArea.Shift {
+        let next = GridColumns.settled(from: columns, scale: scale, velocity: velocity)
         guard next != columns, let start = zoom.start, let anchor = start.anchor else {
             zoom.release(animated: !reduceMotion)
             resetBuiltRange(columns)
