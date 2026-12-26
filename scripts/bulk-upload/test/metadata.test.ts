@@ -146,9 +146,24 @@ describe("한 장의 기록", () => {
     expect(plan.metadata!.takeoutFiles).toBe(2);
   });
 
-  it("확장자가 없는 이름에는 형식의 확장자를 붙인다(서버가 저장 키를 확장자로 정함)", async () => {
-    const { plan } = await described({ "사진": jpeg("x") }, {});
-    expect(uploadOf(plan, "사진").meta!.fields.file_name).toBe("사진.jpg");
+  it("확장자가 없거나 형식과 맞지 않으면 형식의 확장자로 바꾸고 보고에 남긴다(서버가 저장 키를 확장자로 정함)", async () => {
+    const { plan } = await described(
+      { "사진": jpeg("x"), "IMG_1.jpg_original": jpeg("o"), "photo.사진": jpeg("k"), "a.png": jpeg("p"), "b.JPEG": jpeg("b"), "c.MOV": mov("c") },
+      {},
+    );
+    const name = (relative: string) => uploadOf(plan, relative).meta!.fields.file_name;
+    expect(name("사진")).toBe("사진.jpg");
+    // 웹 올리기와 같이 마지막 점 뒤를 바꾼다.
+    expect(name("IMG_1.jpg_original")).toBe("IMG_1.jpg");
+    expect(name("photo.사진")).toBe("photo.jpg");
+    expect(name("a.png")).toBe("a.jpg");
+    // 같은 형식의 다른 이름이나 대문자는 그대로 둔다.
+    expect(name("b.JPEG")).toBe("b.JPEG");
+    expect(name("c.MOV")).toBe("c.MOV");
+    expect([...plan.metadata!.renamed].sort()).toEqual(["사진", "IMG_1.jpg_original", "photo.사진", "a.png"].map((n) => p.join(ROOT, n)).sort());
+    expect(summarize(plan)).toContain("확장자를 형식에 맞게 바꿔 올림 (파일 CSV의 \"올릴 이름\" 칸) 4개");
+    expect(filesCsv(plan)).toContain(`${p.join(ROOT, "IMG_1.jpg_original")},`);
+    expect(filesCsv(plan)).toMatch(/,IMG_1\.jpg\r\n/);
   });
 });
 

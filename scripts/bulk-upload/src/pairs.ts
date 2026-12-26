@@ -12,6 +12,7 @@
  */
 import type { DetectedFormat } from "../../../web/src/upload/format.ts";
 import { comparePaths } from "./home.ts";
+import { parseTagDate } from "./takenAt.ts";
 
 export type PairCandidate = {
   path: string;
@@ -21,7 +22,7 @@ export type PairCandidate = {
   format: DetectedFormat;
   /** 애플이 라이브 포토의 사진과 영상에 같이 적는 표지. 사진은 제조사 정보, 영상은 QuickTime Keys에 있다. */
   contentId: string | null;
-  /** `DateTimeOriginal`의 벽시계 값(`2024:10:02 14:30:00`), 시차는 뺀다. */
+  /** `DateTimeOriginal`의 글자 그대로(`2024:10:02 14:30:00+09:00`). 벽시계 값만 견준다. */
   originalDate: string | null;
   make: string | null;
   model: string | null;
@@ -127,7 +128,10 @@ export function findPairs(candidates: readonly PairCandidate[]): Pairing {
       continue;
     }
     const [raw, picture] = [raws[0]!, pictures[0]!];
-    const sameMoment = raw.originalDate !== null && raw.originalDate === picture.originalDate;
+    // 비워 둔 값(0000:00:00)이나 시작점(1970, 1904)끼리는 같아도 같은 순간이 아니다. 짝은 되돌릴 수 없어 읽히는 날짜만 견준다.
+    const rawDate = parseTagDate(raw.originalDate);
+    const pictureDate = parseTagDate(picture.originalDate);
+    const sameMoment = rawDate !== null && pictureDate !== null && JSON.stringify(rawDate.wall) === JSON.stringify(pictureDate.wall);
     const sameCamera = raw.model !== null && raw.model === picture.model && (raw.make === null || picture.make === null || raw.make === picture.make);
     if (!sameMoment || !sameCamera) result.rawNameOnly.push(raw.path);
     else if (isEdited(raw, picture)) result.rawEdited.push(raw.path);

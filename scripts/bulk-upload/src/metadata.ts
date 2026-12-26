@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { BinaryField, ExifDate, ExifDateTime, ExifTime } from "exiftool-vendored";
 import type { ExifReader, Tags } from "./exiftool.ts";
 import type { Probe, VideoInfo } from "./ffprobe.ts";
+import { uploadName as webUploadName } from "../../../web/src/upload/sniff.ts";
 import { findPairs, isPairAnchor, isPairPartner, type PairCandidate, stemKey } from "./pairs.ts";
 import type { PathApi } from "./paths.ts";
 import type { AppFolder, AppPath, Outcome, Plan, PlannedFile } from "./plan.ts";
@@ -67,6 +68,8 @@ export type MetadataSummary = {
   rawEdited: string[];
   /** 같은 이름의 짝 후보 가운데 못 읽은 파일이 있어 함께 미룬 파일(사본 포함). */
   pairBlocked: string[];
+  /** 확장자가 형식과 맞지 않아 이름을 바꿔 올리는 파일. */
+  renamed: string[];
   /** 애플 기기가 아닌 영상의 CreateDate를 UTC로 읽은 것. 카메라가 현지 시각을 적었으면 시차만큼 틀린다. */
   cameraVideos: string[];
 };
@@ -158,10 +161,12 @@ function location(t: Readonly<Record<string, unknown>>): { lat: number; lng: num
 const SCREENSHOT_NAME = /^(screenshot|screen shot|스크린샷)/i;
 const SCREEN_RECORDING_NAME = /^(screenrecording|screen recording|rpreplay)/i;
 
-/** 서버는 파일 이름의 확장자로 저장 키를 정한다. 확장자가 없으면 형식의 것을 붙인다(앱의 `fileName`과 같음). */
+/**
+ * 서버는 파일 이름의 확장자(영숫자 1~8자)로 저장 키를 정하고 아니면 거절한다. 웹 올리기와 같은 규칙으로, 내용의 형식과
+ * 맞는 확장자가 아니면(`IMG_1.jpg_original`, `photo.사진`, 확장자 없음) 형식의 확장자로 바꾼다.
+ */
 function uploadName(segments: readonly string[], format: PlannedFile["format"]): string {
-  const name = segments.at(-1)!.normalize("NFC");
-  return /\.[^.]+$/.test(name) ? name : `${name}.${format.extension}`;
+  return webUploadName(segments.at(-1)!.normalize("NFC"), format.extension);
 }
 
 /** 묶음 번호. 두 파일의 내용으로 정해서 계획을 다시 만들어도, 이어 올려도 같은 번호다. */
@@ -286,7 +291,7 @@ export async function describePlan(plan: Plan, options: MetadataOptions): Promis
       sha256: copy.sha256,
       format: copy.format,
       contentId: text(tags.ContentIdentifier),
-      originalDate: text(tags.DateTimeOriginal)?.slice(0, 19) ?? null,
+      originalDate: text(tags.DateTimeOriginal),
       make: text(tags.Make),
       model: text(tags.Model),
       aspect: size === null ? null : Math.max(size.width, size.height) / Math.min(size.width, size.height),
@@ -474,6 +479,7 @@ export async function describePlan(plan: Plan, options: MetadataOptions): Promis
       rawUnclear: pairs.rawUnclear.filter((path) => standalone.has(path)),
       rawEdited: pairs.rawEdited.filter((path) => standalone.has(path)),
       pairBlocked: outcomes.filter((o) => o.status === "rejected" && o.reason.endsWith(PAIR_BLOCKED)).map((o) => o.path),
+      renamed: outcomes.flatMap((o) => (o.status === "upload" && o.meta !== undefined && o.meta.fields.file_name !== o.segments.at(-1)!.normalize("NFC") ? [o.path] : [])),
       cameraVideos: outcomes.flatMap((o) => (o.status === "upload" && o.meta?.takenAtSource === "quicktime_camera" ? [o.path] : [])),
     },
   };

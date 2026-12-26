@@ -144,6 +144,7 @@ function metadataLines(plan: Plan, metas: readonly Meta[]): string[] {
     ["RAW 짝이 분명하지 않음 (같은 이름이 여럿, 따로 올림)", summary.rawUnclear],
     ["RAW와 JPEG가 다른 사진 (JPEG가 잘렸거나 편집본, 따로 올림)", summary.rawEdited],
     ["짝 파일을 못 읽어 함께 미룸 (못 올림에도 있음)", summary.pairBlocked],
+    ["확장자를 형식에 맞게 바꿔 올림 (파일 CSV의 \"올릴 이름\" 칸)", summary.renamed],
   ];
   for (const [label, paths] of pairs) if (paths.length > 0) lines.push(`${label} ${count(paths.length)}개`);
   lines.push("");
@@ -165,7 +166,7 @@ const csv = (rows: (string | number)[][]) => `\uFEFF${rows.map((row) => row.map(
 
 export function filesCsv(plan: Plan): string {
   const rows: (string | number)[][] = [
-    ["결과", "컴퓨터 경로", "앱 폴더", "형식", "크기(바이트)", "SHA-256", "이유", "종류", "찍은 때(UTC)", "시차(분)", "찍은 때 출처", "시차 출처", "위치 출처", "짝"],
+    ["결과", "컴퓨터 경로", "앱 폴더", "형식", "크기(바이트)", "SHA-256", "이유", "종류", "찍은 때(UTC)", "시차(분)", "찍은 때 출처", "시차 출처", "위치 출처", "짝", "올릴 이름"],
   ];
   const metaCells = (meta: Meta | undefined): (string | number)[] => {
     if (meta === undefined) return [];
@@ -178,6 +179,7 @@ export function filesCsv(plan: Plan): string {
       TZ_LABEL[meta.tzSource],
       meta.locationSource === "file" ? "파일" : meta.locationSource === "takeout" ? "테이크아웃 JSON" : "",
       pair,
+      meta.fields.file_name,
     ];
   };
   for (const o of plan.outcomes) {

@@ -112,6 +112,18 @@ describe("RAW와 JPEG", () => {
     expect(pairs.rawNameOnly).toHaveLength(3);
   });
 
+  it("비워 둔 날짜나 시작점끼리는 같아도 묶지 않는다", () => {
+    const empty = ["0000:00:00 00:00:00", "1970:01:01 00:00:00", "1904:01:01 00:00:00", "1970:01:01 09:00:00+09:00", null];
+    const pairs = findPairs(empty.flatMap((originalDate, i) => [file(`a/IMG_${i}.CR2`, { ...shot, originalDate }), file(`a/IMG_${i}.JPG`, { ...shot, originalDate })]));
+    expect(pairs.raw.size).toBe(0);
+    expect(pairs.rawNameOnly).toHaveLength(empty.length);
+  });
+
+  it("시차는 빼고 벽시계 값만 견준다", () => {
+    const pairs = findPairs([file("a/IMG_1.CR2", { ...shot, originalDate: "2024:10:02 14:30:00" }), file("a/IMG_1.JPG", { ...shot, originalDate: "2024:10:02 14:30:00.12+09:00" })]);
+    expect(pairs.raw.size).toBe(1);
+  });
+
   it("같은 이름의 RAW가 둘(CR2와 변환한 DNG)이면 묶지 않는다", () => {
     const pairs = findPairs([file("a/IMG_1.CR2", shot), file("a/IMG_1.DNG", shot), file("a/IMG_1.JPG", shot)]);
     expect(pairs.raw.size).toBe(0);
