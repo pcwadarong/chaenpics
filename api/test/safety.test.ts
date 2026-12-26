@@ -133,8 +133,8 @@ describe("R2의 파일을 지우는 코드", () => {
   });
 
   it("예약 실행은 staging에만 하루 한 번 있고, prod와 로컬에는 없어야 한다", () => {
-    // 예약 실행은 30일 지난 휴지통을 지운다. 설정은 wrangler.jsonc 한 곳에만 둔다.
-    expect(filesMatching(/"crons"|"triggers"/)).toEqual(["api/wrangler.jsonc"]);
+    // 예약 실행은 30일 지난 휴지통을 지운다. 설정은 wrangler.jsonc 한 곳에만 둔다. wrangler.toml의 `[triggers]`, `crons = [...]`도 찾는다.
+    expect(filesMatching(/"crons"|"triggers"|\[triggers\]|crons\s*=/)).toEqual(["api/wrangler.jsonc"]);
     const config = experimental_readRawConfig({ config: join(ROOT, "api/wrangler.jsonc") }).rawConfig;
     // 맨 위의 triggers는 로컬이 쓰고, env에 적지 않은 환경(나중의 prod)도 물려받는다.
     expect(config.triggers).toBeUndefined();
