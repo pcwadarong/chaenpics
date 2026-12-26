@@ -70,7 +70,7 @@ Pages에서는 개발 서버 대신 Pages Functions가 같은 일을 한다. `fu
 
 > 로그인(#18)을 붙일 때: 다른 출처로 넘어갈 때 브라우저가 빼는 헤더는 `Authorization` 하나뿐이다(Fetch 표준). 로그인 토큰을 다른 이름의 헤더에 넣으면 서명된 주소와 함께 R2로 간다. `Authorization`만 쓰거나, 넘기기를 fetch에 맡기지 말고 직접 따라가야 한다. 브라우저의 `redirect: "manual"`은 `Location`을 읽을 수 없어서, 직접 따라가려면 서버가 서명된 주소를 응답 본문으로 줘야 한다.
 
-> 실제 R2는 다른 출처라 fetch로 읽으려면 R2 버킷에 CORS가 필요하다. 로컬에서는 같은 출처라 확인하지 못했다. #18에서 배포할 때 확인한다.
+> 실제 R2는 다른 출처라 fetch로 읽으려면 R2 버킷에 CORS가 필요하다. 로컬에서는 같은 출처라 확인하지 못했다. 규칙은 `api/staging/r2-cors.json`에 있고 거는 방법과 확인은 [docs/STAGING.md 9-1](../docs/STAGING.md)에 있다.
 
 ## 올리기
 
@@ -128,7 +128,7 @@ Pages에서는 개발 서버 대신 Pages Functions가 같은 일을 한다. `fu
 
 > 서명된 주소는 `uploader.ts` 안에서만 쓰고 화면, 오류 문구, 로그, 저장소, 주소창에 남기지 않는다. 실패 이유에는 상태 코드만 담는다.
 
-> R2 직접 업로드의 CORS: 로컬에서는 서명된 주소가 개발 서버 아래의 `/cdn-cgi/local/r2/`라 같은 출처여서 CORS를 거치지 않는다. 실제 R2는 다른 출처라 버킷에 `PUT`과 `if-none-match`, `x-amz-checksum-sha256` 헤더를 허용하는 CORS가 필요하다. #18에서 배포할 때 확인한다.
+> R2 직접 업로드의 CORS: 로컬에서는 서명된 주소가 개발 서버 아래의 `/cdn-cgi/local/r2/`라 같은 출처여서 CORS를 거치지 않는다. 실제 R2는 다른 출처라 버킷에 `PUT`과 `if-none-match`, `x-amz-checksum-sha256`, `content-type` 헤더를 허용하는 CORS가 필요하다. 규칙 파일과 거는 방법은 [docs/STAGING.md 9-1](../docs/STAGING.md)에 있다.
 
 ## 내보내기와 전체 빼내기
 

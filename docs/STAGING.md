@@ -222,6 +222,37 @@ curl -s -w ' %{http_code}\n' https://<staging 웹 주소>/api/folders
 
 무르려면 `../api/node_modules/.bin/wrangler pages project delete chaenpics-web-staging`이다. Pages에는 화면 파일만 있어서 D1과 R2는 그대로다.
 
+## 9-1. 버킷 CORS 걸기 ✅
+
+웹(`https://chaenpics-web-staging.pages.dev`)은 올릴 때 R2의 서명된 PUT 주소로, 내보낼 때 서명된 GET 주소로 브라우저가 직접 부른다. R2는 다른 출처라 버킷에 CORS가 없으면 브라우저가 요청을 막는다(로컬은 같은 출처라 거치지 않아서 지금까지 드러나지 않았다). 앱(iOS)은 브라우저가 아니라 CORS와 상관없다. 규칙은 [`api/staging/r2-cors.json`](../api/staging/r2-cors.json)에 있다.
+
+| 항목 | 값 | 왜 |
+| --- | --- | --- |
+| 출처 | `https://chaenpics-web-staging.pages.dev` 하나 | `WEB_ORIGIN`과 같다. 와일드카드와 미리보기 주소는 열지 않는다 |
+| 메서드 | `GET`, `PUT` | 내려받기와 올리기뿐이다. `DELETE`를 열지 않는다(AGENTS.md 0-2, 0-3) |
+| 요청 헤더 | `content-type`, `if-none-match`, `x-amz-checksum-sha256` | 뒤의 둘은 서명에 든 값(`api/src/storage.ts`), `content-type`은 브라우저가 Blob의 형식으로 붙인다. 이 셋이 있으면 브라우저가 먼저 묻는 확인(preflight)을 한다 |
+| 응답 헤더 노출 | 없음 | 웹은 R2 응답 헤더를 읽지 않는다. 읽는 일이 생기면 규칙과 검사를 같이 고친다 |
+| 캐시 | 3600초 | 같은 확인을 한 시간 동안 다시 하지 않는다 |
+
+`api/`에서 친다. 9번 전에도 할 수 있다(버킷만 있으면 된다).
+
+```bash
+npx wrangler r2 bucket cors set "$CHAENPICS_STAGING_BUCKET" --file staging/r2-cors.json
+npx wrangler r2 bucket cors list "$CHAENPICS_STAGING_BUCKET"
+```
+
+`set`은 버킷의 CORS 규칙을 통째로 바꾸고 덮어쓸지 묻는다(`-y`로 건너뛸 수 있다). `list`에 위 표와 같은 출처, 메서드, 헤더만 보여야 한다. `DELETE`나 `*`가 보이면 멈추고 파일을 다시 본다.
+
+**브라우저에서 확인한다.** staging 웹에 로그인할 수 있게 된 뒤(APPLE.md), 가짜 사진 한 장을 올리고 개발자 도구의 Network 탭에서 R2로 간 `OPTIONS`와 `PUT`이 모두 성공하는지 본다. 올린 사진을 ZIP으로 내보내서 GET도 막히지 않는지 본다. 막히면 콘솔에 `blocked by CORS policy`가 찍힌다. 이 확인은 로그인 뒤에야 할 수 있다.
+
+> **올린 사진은 30일 동안 지울 수 없다**(3번의 잠금). 확인용으로 올리는 것은 직접 만든 가짜 사진 한 장으로 한다(AGENTS.md 0-8).
+
+> **이 규칙은 버킷 잠금과 별개다.** CORS는 브라우저가 읽고 쓰는 것만 정하고, 잠금(3번)은 건드리지 않는다. 규칙을 바꾸거나 지워도 파일은 그대로다.
+
+레포의 규칙 파일이 넓어지지 않았는지는 `api/`에서 `npm run staging:check`가 본다(출처가 `WEB_ORIGIN`과 같은지, 와일드카드와 `DELETE`가 없는지, 웹이 보내지 않는 헤더가 없는지). 이 검사는 원격에 닿지 않는다. 버킷에 실제로 걸린 규칙은 `cors list`로 본다.
+
+무르려면 `npx wrangler r2 bucket cors delete "$CHAENPICS_STAGING_BUCKET"`이다. 규칙이 없어지면 웹의 올리기와 내보내기만 브라우저에서 막히고, 앱과 저장된 파일은 그대로다. 웹 주소가 바뀌면 `api/wrangler.jsonc`의 `WEB_ORIGIN`, `r2-cors.json`의 출처, 9번의 Apple 주소를 같이 고치고 다시 `set`한다.
+
 ## 10. 로그아웃 ✅
 
 ```bash
@@ -241,6 +272,7 @@ unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID
 | 서명 토큰이 staging 버킷 하나에만 닿는다 | 5번 끝, 대시보드의 API 토큰 관리에서 적용 대상 | 된다 |
 | 배포한 서버가 로그인 없는 요청을 거절한다 | 8번 | 된다 |
 | 웹 주소의 `/api`가 Worker에 닿는다 | 9번. 401 `unauthorized`가 오면 닿은 것 | 된다 |
+| 웹에서 올리고 내보내는 요청이 브라우저 CORS에 막히지 않는다 | 9-1. `cors list`는 지금, 브라우저 확인은 로그인 뒤 | 규칙 걸기는 된다, 브라우저 확인은 로그인 뒤 |
 | 앱이 받은 주소로 지우기를 시도하면 거절된다 | 로그인 뒤. 앱이 받은 GET 주소에 DELETE를 보내 본다 | 로그인 뒤 |
 | 업로드, 휴지통, 복구, 지금 비우기를 한 번씩 | 로그인 뒤. 가짜 사진으로 | 로그인 뒤 |
 | 백업 복원 | 로그인 뒤. `scripts/backup.sh`를 staging 버킷에 돌리고 디스크에서 되살려 본다 | 로그인 뒤 |
