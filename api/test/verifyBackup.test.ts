@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -98,10 +98,6 @@ describe("견주기", () => {
     expect(hasProblems(report)).toBe(true);
   });
 
-  it("서버도 백업도 비었으면 문제가 없다", () => {
-    expect(hasProblems(compareBackup([], []))).toBe(false);
-  });
-
   it("같은 영상을 두 장이 가리키면 파일 하나로 센다", () => {
     const files = expectedFiles([photo("p1", "a", "같은 영상"), photo("p2", "b", "같은 영상")]);
     expect(files).toHaveLength(3);
@@ -142,6 +138,8 @@ describe("스크립트", () => {
       requests.push({ method: req.method!, url: req.url!, headers: req.headers });
       const target = new URL(req.url!, "http://x");
       const items = lists[target.pathname];
+      if (target.pathname.startsWith("/changed/")) return res.writeHead(409).end(JSON.stringify({ error: "list_changed" }));
+      if (target.pathname === "/html/photos") return res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html>");
       if (!items) return res.writeHead(404).end();
       const index = Number(target.searchParams.get("cursor") ?? 0);
       const page = {
@@ -203,6 +201,8 @@ describe("스크립트", () => {
     const result = await run({});
     expect(result.stdout).toContain("서버 목록의 파일 4개 중 4개가 백업과 같아요.");
     expect(result.stdout).toContain("숨김 파일과 링크 1개");
+    // 판정은 맨 끝 줄이다(docs/BACKUP.md "결과 읽는 법")
+    expect(result.stdout.trim().split("\n").at(-1)).toBe("백업이 서버 목록과 맞아요.");
     expect(result.status).toBe(0);
     expect(requests.map(({ method, url }) => `${method} ${url}`)).toEqual([
       "GET /photos",
@@ -241,6 +241,45 @@ describe("스크립트", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("목록을 읽는 사이에 서버의 사진이 바뀌었어요");
     expect(result.stdout).toBe("");
+  });
+
+  it("서버 목록이 0장이면 디스크에 파일이 있어도 결과를 내지 않고 1로 끝난다", async () => {
+    // 빈 로컬 서버나 다른 환경을 가리키면 디스크의 파일이 모두 이름이 맞는 여분이 되어 "맞아요"로 끝나던 자리
+    const a = photo("p1", "a");
+    put(a.r2_key, "a");
+    const result = await run({});
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("서버의 사진 목록이 비어 있어서 견주지 않았어요");
+    expect(result.stdout).toBe("");
+  });
+
+  it("서버가 읽는 중에 목록이 바뀌었다(409)고 하면 다시 하라고 알린다", async () => {
+    const result = await run({ CHAENPICS_API_URL: `${url}/changed` });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("409");
+    expect(result.stderr).toContain("앱과 웹을 잠시 쓰지 않고 다시 실행해 주세요");
+  });
+
+  it("목록 대신 HTML이 오면 스택 없이 /api를 붙이라고 알린다", async () => {
+    const result = await run({ CHAENPICS_API_URL: `${url}/html`, CHAENPICS_WEB_SESSION: "test-session" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("/api를 붙여 주세요");
+    expect(result.stderr).not.toMatch(/\bat \S+:\d+/);
+    expect(result.stderr).not.toContain("test-session");
+  });
+
+  it("백업 폴더를 읽을 권한이 없으면 스택 없이 알리고 1로 끝난다", async () => {
+    lists["/photos"] = [photo("p1", "a")];
+    put(photo("p1", "a").r2_key, "a");
+    chmodSync(join(dest, "originals"), 0o000);
+    try {
+      const result = await run({});
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("백업 폴더를 읽지 못했어요(EACCES");
+      expect(result.stderr).not.toMatch(/\bat \S+:\d+/);
+    } finally {
+      chmodSync(join(dest, "originals"), 0o755);
+    }
   });
 
   it("웹 세션 쿠키를 GET에만 붙인다", async () => {

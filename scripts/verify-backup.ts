@@ -26,6 +26,12 @@ function fail(message: string, code: 1 | 2): never {
   process.exit(code);
 }
 
+// 잡지 못한 오류도 스택 대신 이름만 보여준다. 스택과 메시지에는 요청 주소나 본문이 섞일 수 있어, 쿠키가 새는 길을 아예 두지 않는다.
+process.on("uncaughtException", (error) => fail(`확인하지 못하고 멈췄어요(${error.name}). 다시 실행해 주세요.`, 1));
+process.on("unhandledRejection", (error) =>
+  fail(`확인하지 못하고 멈췄어요(${error instanceof Error ? error.name : "알 수 없는 오류"}). 다시 실행해 주세요.`, 1),
+);
+
 if (process.argv.length > 2) {
   fail("사용법: node scripts/verify-backup.ts\n  인자는 받지 않아요. 환경 변수는 docs/BACKUP.md를 봐 주세요.", 2);
 }
@@ -52,6 +58,8 @@ if (session && server.protocol !== "https:" && !LOCAL_HOSTS.includes(server.host
 const destStat = await lstat(dest).catch(() => null);
 if (!destStat?.isDirectory()) fail(`백업 폴더가 없어요: ${dest}\n외장 디스크가 연결됐는지 확인해 주세요.`, 1);
 
+const LIST_CHANGED = "목록을 읽는 사이에 서버의 사진이 바뀌었어요. 앱과 웹을 잠시 쓰지 않고 다시 실행해 주세요.";
+
 type Page = { items: ServerPhoto[]; next_cursor: string | null; revision: string };
 
 /** 목록 하나를 끝까지 읽는다. 쿠키는 보내기만 하고, 서버가 갱신해 준 쿠키는 받지 않는다. */
@@ -71,10 +79,16 @@ async function readList(path: string, revisions: Set<string>): Promise<ServerPho
       const hint =
         response.status === 401
           ? "\n로그인이 필요해요. 웹에 다시 로그인한 뒤 CHAENPICS_WEB_SESSION을 새 값으로 넣어 주세요(docs/BACKUP.md)."
-          : "";
+          : response.status === 409
+            ? `\n${LIST_CHANGED}`
+            : "";
       fail(`서버가 ${path} 목록을 주지 않았어요: ${response.status} ${body.slice(0, 200)}${hint}`, 1);
     }
-    const page = (await response.json()) as Page;
+    // 웹 주소에서 /api를 빠뜨리면 웹의 HTML 화면이 200으로 온다.
+    const page = (await response.json().catch(() =>
+      fail(`서버가 ${path}에 사진 목록이 아닌 것을 줬어요. 웹 주소라면 CHAENPICS_API_URL 끝에 /api를 붙여 주세요.`, 1),
+    )) as Page;
+    if (!Array.isArray(page.items)) fail(`서버가 ${path}에 사진 목록이 아닌 것을 줬어요. CHAENPICS_API_URL을 봐 주세요.`, 1);
     photos.push(...page.items);
     revisions.add(page.revision);
     cursor = page.next_cursor;
@@ -124,13 +138,25 @@ console.error("서버의 사진 목록을 읽어요.");
 const revisions = new Set<string>();
 const photos = [...(await readList("/photos", revisions)), ...(await readList("/photos/trash", revisions))];
 // 읽는 사이 사진이 휴지통으로 옮겨지면 두 목록 어디에서도 못 보고 지나갈 수 있다. 그때는 결과를 믿지 않고 다시 읽게 한다.
-if (revisions.size > 1) fail("목록을 읽는 사이에 서버의 사진이 바뀌었어요. 앱과 웹을 잠시 쓰지 않고 다시 실행해 주세요.", 1);
+if (revisions.size > 1) fail(LIST_CHANGED, 1);
+// 0장이면 디스크의 파일이 모두 이름이 맞는 여분이 되어 "맞아요"로 끝난다. 빈 로컬 서버, 다른 환경, DB를 잃은 서버를 가리켜도 통과하므로 결과를 내지 않는다.
+if (photos.length === 0) {
+  fail(
+    "서버의 사진 목록이 비어 있어서 견주지 않았어요. CHAENPICS_API_URL이 사진을 올린 그 서버인지 봐 주세요.\n" +
+      "서버에 사진이 있어야 하는데 비어 있으면 백업 폴더의 파일을 지우지 말고 그대로 두세요.",
+    1,
+  );
+}
 
 console.error(`사진 ${photos.length}장. 백업 폴더의 파일을 읽어 해시를 재요. 디스크가 느리면 오래 걸려요.`);
-const disk = await readDisk();
+// 권한이 없거나 디스크가 읽는 중에 빠지면 여기서 멈춘다. 경로는 내 맥의 것이라 보여줘도 된다.
+const disk = await readDisk().catch((error: NodeJS.ErrnoException) =>
+  fail(`백업 폴더를 읽지 못했어요(${error.code ?? error.name}${error.path ? ` ${error.path}` : ""}). 디스크 연결과 읽기 권한을 봐 주세요.`, 1),
+);
 
 const report = compareBackup(expectedFiles(photos), disk.files);
-console.log(formatReport(report));
+// 판정 줄이 맨 끝에 오도록 덧붙이는 안내를 먼저 찍는다.
 for (const prefix of disk.absent) console.log(`백업 폴더에 ${prefix}/ 폴더가 없어요. CHAENPICS_BACKUP_DEST가 backup.sh의 것과 같은지 봐 주세요.`);
 if (disk.skipped > 0) console.log(`맥이 만든 숨김 파일과 링크 ${disk.skipped}개는 보지 않았어요.`);
+console.log(formatReport(report));
 process.exit(hasProblems(report) ? 1 : 0);
