@@ -73,7 +73,7 @@ function trashed(m: Matched): FileResult {
 
 const count = (n: number) => n.toLocaleString("ko-KR");
 /** 이유를 묶을 때 경로 부분(괄호 안)은 빼고 본다. */
-const reasonKey = (reason: string) => reason.replace(/\([^)]*[\\/][^)]*\)/g, "").trim();
+export const reasonKey = (reason: string) => reason.replace(/\([^)]*[\\/][^)]*\)/g, "").trim();
 
 const BUCKET_LABEL: Record<Bucket, string> = { uploaded: "올림", skipped: "건너뜀", left: "못 올림" };
 

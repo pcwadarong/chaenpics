@@ -254,8 +254,8 @@ describe("exiftool에는 읽는 인자만 넘긴다", () => {
 });
 
 describe("쓰기 API를 가져다 쓰지 않는다", () => {
-  /** 보고서 폴더에만 쓰는 두 파일. 아래에서 원본 안인지 먼저 확인하는지 따로 본다. */
-  const WRITERS = ["report.ts", "thumbsCheck.ts"];
+  /** 보고서 폴더에만 쓰는 두 파일과 새로 만든 연습 폴더에만 쓰는 하나. 아래에서 따로 본다. */
+  const WRITERS = ["report.ts", "thumbsCheck.ts", "sample.ts"];
   const sourceDir = new URL("../src/", import.meta.url);
   const files = [
     ...readdirSync(sourceDir)
@@ -294,5 +294,17 @@ describe("쓰기 API를 가져다 쓰지 않는다", () => {
     expect(guard).toBeLessThan(code.indexOf("await mkdir("));
     // 덮어쓰지 않는다: 모든 writeFile이 wx로 연다.
     for (const call of code.matchAll(/writeFile\(([^;]*)\);/g)) expect(call[1]).toContain('flag: "wx"');
+  });
+
+  it("sample.ts는 연습 폴더를 새로 만들 때만 쓰고, 이미 있는 폴더와 파일은 덮지 않는다", () => {
+    const code = readFileSync(new URL("../src/sample.ts", import.meta.url), "utf8");
+    // 맨 위 폴더는 recursive 없이 만들어 이미 있으면 멈춘다. 파일 복사는 그 뒤에만 있다.
+    const createRoot = code.indexOf("await mkdir(root);");
+    expect(createRoot).toBeGreaterThan(0);
+    expect(createRoot).toBeLessThan(code.indexOf("await copyFile("));
+    const copies = [...code.matchAll(/copyFile\(([^;]*)\);/g)];
+    expect(copies.length).toBe(1);
+    for (const call of copies) expect(call[1]).toContain("constants.COPYFILE_EXCL");
+    expect(code).not.toMatch(/writeFile|appendFile|rename\(|unlink|rm\(|createWriteStream|O_WRONLY|O_RDWR|O_TRUNC/);
   });
 });

@@ -104,6 +104,8 @@ export type Matched = {
   serverPhoto?: ServerPhoto;
   /** 그대로 올리거나 건너뛰면 짝이 갈라지는 자리. 보고에 따로 센다. */
   notes: Note[];
+  /** `exists`일 때 서버의 폴더가 계획한 폴더와 같은지. 다르면 폰이나 웹에서 옮긴 것이라 옮기지 않는다. */
+  inPlannedFolder?: boolean;
 };
 
 export type Note =
@@ -147,7 +149,7 @@ export type Comparison = {
 };
 
 /** 서버의 라이브 영상 키. `api/src/storage.ts`의 `liveVideoKey`와 같다. */
-const liveVideoKey = (sha256: string) => `live/${sha256}.mov`;
+export const liveVideoKey = (sha256: string) => `live/${sha256}.mov`;
 
 /** 폴더 이름의 경로로 서버 폴더 id를 찾는다. 이름은 계획에서 서버 규칙으로 맞춰 두어 글자 그대로 견준다. */
 function folderIndex(folders: readonly ServerFolder[]) {
@@ -248,14 +250,13 @@ export function compare(plan: Plan, snapshot: Snapshot): Comparison {
   }
   const folders = [...needed.values()].sort((a, b) => comparePaths(a.names, b.names));
 
-  let elsewhere = 0;
   for (const m of matched) {
     if (m.verdict !== "exists") continue;
     const serverFolder = m.serverPhoto!.folder_id;
     const planned = m.outcome.folder;
-    const same = planned.length === 0 ? serverFolder === snapshot.inboxId : JSON.stringify(index.pathOf(serverFolder)) === JSON.stringify(planned);
-    if (!same) elsewhere++;
+    m.inPlannedFolder = planned.length === 0 ? serverFolder === snapshot.inboxId : JSON.stringify(index.pathOf(serverFolder)) === JSON.stringify(planned);
   }
+  const elsewhere = matched.filter((m) => m.inPlannedFolder === false).length;
 
   const counts: Comparison["counts"] = { new: 0, exists: 0, trash: 0, live_video: 0, duplicate: 0, rejected: 0, skipped: 0, unfollowed: 0 };
   for (const m of matched) counts[m.verdict]++;

@@ -118,8 +118,9 @@ describe("compare 명령", () => {
     expect(run.stdout).toContain("합계: 훑은 항목 5개 = 새로 올림 2 + 라이브 영상 0 + 이미 있음 1 + 휴지통 1 + 같은 사진 0 + 못 올림 1");
     expect(run.stdout).toContain("아직 아무것도 올리지 않았어요.");
     expect(run.stdout).toContain("웹에서 로그아웃해도 브라우저의 쿠키만 지워지고");
-    expect(run.stdout).toContain("SESSION_SECRET을 바꿔요");
-    expect(run.stdout).toContain(`이 서버(로컬  ${server.url}/api)의 Worker SESSION_SECRET을 바꿔요`);
+    expect(run.stdout).toContain("SESSION_SECRET을 새 값으로 바꿔요");
+    expect(run.stdout).toContain(`이 서버(로컬  ${server.url}/api)의 SESSION_SECRET을 새 값으로 바꿔요`);
+    expect(run.stdout).toContain("docs/BULK_UPLOAD.md \"로그인 값 끊기\"");
 
     // 갱신된 값으로 이어 받았고, 길은 읽기 넷뿐이었다.
     const routes = new Set(server.requests.map((r) => `${r.method} ${pathOf(r.url)}`));
@@ -191,7 +192,7 @@ describe("compare 명령", () => {
       expect(run.code).toBe(1);
       expect(run.stderr).toContain("GET /photos, 500 internal");
       expect((await readdir(reports)).map((name) => name.replace(/\d{8}-\d{6}-\d{3}/, "*")).sort()).toEqual(["요약-*.txt", "파일-*.csv"]);
-      expect(run.stdout).toContain("SESSION_SECRET을 바꿔요");
+      expect(run.stdout).toContain("SESSION_SECRET을 새 값으로 바꿔요");
       expect(run.stdout).not.toContain("아직 아무것도 올리지 않았어요");
     } finally {
       failPhotosFrom = Number.POSITIVE_INFINITY;
@@ -229,7 +230,7 @@ describe("compare 명령", () => {
     expect(sent).toBe(true);
     expect(run.code).toBe(130);
     expect(run.stdout).toContain("멈췄어요. 아무것도 올리지 않았어요.");
-    expect(run.stdout).toContain("SESSION_SECRET을 바꿔요");
+    expect(run.stdout).toContain("SESSION_SECRET을 새 값으로 바꿔요");
     expect(run.stdout + run.stderr).not.toContain(RENEWED);
   }, 60_000);
 });
