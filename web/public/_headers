@@ -1,0 +1,12 @@
+# Cloudflare Pages가 배포한 웹의 응답에 붙이는 헤더. vite의 개발 서버(npm run dev)에는 붙지 않는다.
+# 허용한 출처는 지금 실제로 쓰는 것뿐이다. 새 출처를 부르게 되면 여기에 더한다(web/README "보안 헤더").
+# - script-src: 우리 파일과 로그인 화면의 Apple JS. 'wasm-unsafe-eval'은 hash-wasm(SHA-256, md5, CRC)의 WebAssembly
+# - style-src 'unsafe-inline': Apple JS가 공식 버튼을 인라인 스타일로 그린다. 빼면 버튼이 깨진다(헤드리스 Chrome으로 확인)
+# - font-src data:: Apple 버튼의 글꼴을 Apple JS가 data: 주소로 넣는다
+# - img-src, media-src blob:: 썸네일과 영상은 받은 바이트로 만든 blob: 주소
+# - connect-src: /api와, 서버가 넘기는 R2의 서명된 주소(받기와 직접 올리기). 계정 id가 든 하위 도메인이라 *로 적는다
+# - frame-src: 로그인 창은 popup이지만, Apple JS가 Apple 출처의 프레임을 쓰면 막히지 않게 그 출처 하나만 둔다(실제 로그인은 확인 전)
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://appleid.cdn-apple.com; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https://*.r2.cloudflarestorage.com; frame-src https://appleid.apple.com; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
