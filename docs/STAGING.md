@@ -155,6 +155,8 @@ npx wrangler d1 migrations apply DB --remote --config wrangler.staging.local.jso
 
 ## 8. 배포 ✅
 
+**아래 블록은 첫 배포용이다.** R2 열쇠 세 값(`R2_S3_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`)을 셸에서 읽어 넣는다. 이미 배포한 Worker를 다시 배포할 때, 또는 새 창에서는 이 값이 비어 있으니 아래 "다시 배포할 때"를 쓴다.
+
 설정의 `secrets.required` 때문에 첫 배포 때 secret 세 개를 같이 넣어야 한다. 레포 밖 임시 파일로 넘기고 바로 지운다.
 
 ```bash
@@ -168,6 +170,16 @@ rm -P "$secrets"
 배포할 때와 `wrangler secret put`을 할 때 "vars exist at the top level, but not on env.staging.vars" 경고가 나온다. R2의 세 값은 vars가 아니라 secret으로 넣고, `LOCAL_DEV`는 로컬에만 두어서 나는 경고라 그대로 둔다. `LOCAL_DEV`를 staging에 넣으면 안 된다.
 
 로그인(#18)이 붙은 뒤에는 `SESSION_SECRET`과 `BACKUP_TOKEN`도 `secrets.required`에 있다. [APPLE.md](APPLE.md) 7번으로 먼저 넣어 두지 않으면 배포가 "required secrets have not been set"으로 멈춘다. 위 `--secrets-file`에는 넣지 않는다(두 값은 만들자마자 `wrangler secret put`으로만 넘긴다).
+
+### 다시 배포할 때
+
+secret은 한 번 넣으면 다시 배포해도 남는다. Cloudflare 문서는 `--secrets-file`에 없는 secret은 이전 버전에서 그대로 이어진다고 적는다([Secrets, Upload secrets alongside code](https://developers.cloudflare.com/workers/configuration/secrets/), 2026-12-26 확인). 그래서 다시 배포할 때는 `--secrets-file`을 쓰지 않는다. 새 창에서 위 첫 배포 블록을 치면 R2 열쇠 변수가 비어 있어 빈 값이 들어간다.
+
+```bash
+npm run staging:config && npx wrangler deploy --config wrangler.staging.local.jsonc --env staging || echo "멈췄다: 위 출력을 본다"
+```
+
+`staging:config`가 실패하면(변수가 비어 있을 때) `&&` 때문에 배포하지 않고 멈춘다. 변수가 비었으면 12번 맨 앞의 블록을 먼저 친다. 배포가 `required secrets have not been set`으로 멈추면 secret이 정말 없는 것이니, 위 첫 배포 블록이나 [APPLE.md](APPLE.md) 7번으로 넣는다. 이 블록은 문서만 보고 적었고 staging에서 돌려 본 적은 없다(PROD.md 17번과 같다).
 
 계정에 `workers.dev` 서브도메인이 없으면 처음 배포할 때 하나 정하라고 묻는다. 배포가 끝나면 출력에 나온 주소로 확인한다.
 
@@ -294,7 +306,7 @@ unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID
 
 **2. 이 설정이 든 PR을 머지한다.**
 
-**3. 다시 배포한다.** `npx wrangler login`을 하고 8번 그대로 `npm run staging:config`부터 한다. 배포 출력의 트리거 줄에 `schedule: 0 19 * * *`가 보여야 한다.
+**3. 다시 배포한다.** `npx wrangler login`을 하고 8번의 "다시 배포할 때" 블록을 친다. 새 창이면 12번 맨 앞의 블록으로 변수를 먼저 채운다. 배포 출력의 트리거 줄에 `schedule: 0 19 * * *`가 보여야 한다.
 
 > **옛 `wrangler.staging.local.jsonc`로 배포하면 예약 실행이 켜지지 않는다.** 이 파일은 만든 때의 `wrangler.jsonc`를 복사한 것이라 `triggers`가 없다. 오류 없이 cron 없는 Worker가 올라가서, 다음 날 로그가 비어 있을 때에야 알게 된다(6번의 함정과 같다).
 
@@ -341,9 +353,23 @@ npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env 
 
 ### 끄기
 
-`api/wrangler.jsonc`의 `env.staging.triggers`를 빼고 8번대로 다시 배포한다. 급하면 대시보드의 Worker 설정에서 cron 트리거를 지운다. 이렇게 끈 것은 다음 배포가 레포의 설정으로 다시 켠다.
+`api/wrangler.jsonc`의 `env.staging.triggers`를 빼고 8번의 "다시 배포할 때" 블록으로 다시 배포한다. 급하면 대시보드의 Worker 설정에서 cron 트리거를 지운다. 이렇게 끈 것은 다음 배포가 레포의 설정으로 다시 켠다.
 
 ## 12. 환경 이름 적기 ⚠️ 되돌릴 수 없음
+
+**새 창이면 먼저 이 블록을 친다.** 환경 변수는 창마다 따로라서, 0번에서 채운 값은 새 창에 없다. 이미 만든 `wrangler.staging.local.jsonc`에 버킷 이름과 D1 id가 들어 있어서, 거기서 꺼내 채우면 된다. `cd`의 경로는 레포를 받은 곳으로 바꾼다.
+
+```bash
+cd ~/chaenpics/api
+export WRANGLER_SEND_METRICS=false
+export CHAENPICS_STAGING_BUCKET=$(sed -n 's/.*"bucket_name": "\([^"]*staging[^"]*\)".*/\1/p' wrangler.staging.local.jsonc | head -1)
+export CHAENPICS_STAGING_D1_ID=$(sed -n 's/.*"database_id": "\([0-9a-f-]\{36\}\)".*/\1/p' wrangler.staging.local.jsonc | head -1)
+[[ -n "$CHAENPICS_STAGING_BUCKET" && -n "$CHAENPICS_STAGING_D1_ID" ]] && echo "준비됐다" && npx wrangler login || echo "멈춘다: 설정 파일에서 값을 못 찾았거나 로그인하지 못했다"
+```
+
+`준비됐다`가 나오고 브라우저에서 로그인하면 아래 1번으로 간다. `멈춘다:`면 `wrangler.staging.local.jsonc`가 없거나 비었다는 뜻이다. 비밀번호 관리자의 버킷 이름과 D1 id로 0번의 `export` 두 줄(`CHAENPICS_STAGING_BUCKET`, `CHAENPICS_STAGING_D1_ID`)을 직접 치고 `npx wrangler login`을 한다.
+
+> **변수가 빈 채로 `npm run staging:config`를 치면 설정 파일은 지워지지 않는다.** `staging/config.ts`는 빈 값이면 `환경 변수를 채워 주세요:`를 찍고 파일을 쓰지 않은 채 끝낸다. staging은 prod와 달리 지난번 파일을 먼저 지우지도 않아서(`clearPreviousOutputs`는 prod만 지운다) 옛 파일이 그대로 남는다. 반대로 틀린 값이 들어 있으면 그 값으로 파일을 덮어쓴다. 그래서 위 블록의 `준비됐다`부터 보고 1번의 이름 확인을 건너뛰지 않는다.
 
 휴지통 비우기는 시작할 때 버킷의 `meta/environment` 파일과 DB의 `environment` 표에 적힌 이름을 견주고, 둘 다 있고 같을 때만 지운다(`api/README.md` "환경 이름 확인"). staging DB에 prod 버킷이 묶이는 실수가 있어도 다른 환경의 원본을 지우지 않게 하려는 것이다. 이름이 없으면 비우기만 멈추고 알림과 하루 메모 글 지우기, 앱의 다른 기능은 그대로 돈다. 그래서 이름을 넣기 전에 배포해도 안전하고, 넣은 다음 날부터 비우기가 다시 돈다.
 
@@ -353,7 +379,7 @@ npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env 
 
 DB의 줄도 한 번 넣으면 고칠 수 없다. 표의 트리거가 두 번째 넣기와 고치기를 거절한다. 잘못 넣었으면 그 줄을 없애고 다시 넣는다. 없애는 동안은 비우기가 멈출 뿐이다.
 
-모든 명령은 `api/`에서 0번의 `export`와 `npx wrangler login`을 한 창으로 친다. 6번처럼 `npm run staging:config`로 설정 파일을 먼저 다시 만든다.
+모든 명령은 `api/`에서 위 블록(또는 0번의 `export`와 `npx wrangler login`)을 한 창으로 친다. 6번처럼 `npm run staging:config`로 설정 파일을 먼저 다시 만든다.
 
 아래 블록은 zsh 창에 그대로 붙여 넣는다. 확인하는 줄은 `exit`로 창을 닫지 않고, 조건이 맞을 때만 `&&` 뒤의 명령이 이어서 돈다. 맞지 않으면 `멈춘다:`를 찍고 다음 명령을 돌리지 않는다. 코드 블록 안에 `#` 설명을 두지 않는다. zsh는 설정(`interactive_comments`)이 꺼져 있으면 `#` 뒤도 명령의 인자로 넘긴다.
 
@@ -401,7 +427,7 @@ npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env 
 | `SELECT` | `id` 1, `name` `staging` 한 줄 |
 | `object get` | `staging` |
 
-**5. 배포한다.** 8번 그대로 `npm run staging:config`부터 한다. 마이그레이션(2번)을 배포보다 먼저 해야 한다. 표 없이 배포하면 비우기가 "DB 읽지 못함"으로 멈춘다(지우지는 않는다).
+**5. 다시 배포한다.** 8번의 "다시 배포할 때" 블록을 친다. 마이그레이션(2번)을 배포보다 먼저 해야 한다. 표 없이 배포하면 비우기가 "DB 읽지 못함"으로 멈춘다(지우지는 않는다).
 
 **6. 다음 예약 실행 로그를 본다.** 11번의 4처럼 `wrangler tail`을 띄운다.
 

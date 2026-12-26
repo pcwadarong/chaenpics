@@ -584,7 +584,7 @@ prod_config && npx wrangler deploy --config wrangler.prod.local.jsonc --env prod
 npx wrangler logout
 ```
 
-secret은 배포해도 지워지지 않아서 `--secrets-file` 없이 된다고 본다(아직 해 보지 않음). `required secrets have not been set`이 나오면 6번의 `read -rs` 세 줄로 R2 값을 넣고 10번의 블록에서 `SESSION_SECRET`, `BACKUP_TOKEN`을 빼고 친다. 트리거 줄에 `schedule:`이 없어야 하는 것은 10번과 같다.
+secret은 배포해도 지워지지 않아서 `--secrets-file` 없이 된다. Cloudflare 문서가 `--secrets-file`에 없는 secret은 이전 버전에서 이어진다고 적는다([Secrets](https://developers.cloudflare.com/workers/configuration/secrets/), 2026-12-26 확인). prod에서 돌려 본 적은 아직 없다. `required secrets have not been set`이 나오면 6번의 `read -rs` 세 줄로 R2 값을 넣고 10번의 블록에서 `SESSION_SECRET`, `BACKUP_TOKEN`을 빼고 친다. 트리거 줄에 `schedule:`이 없어야 하는 것은 10번과 같다.
 
 3. 켠 날을 달력에 적는다. 끄는 날은 그로부터 한 달 안에 잡는다.
 
