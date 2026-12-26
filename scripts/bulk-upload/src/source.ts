@@ -61,6 +61,36 @@ export const diskSource: Source = {
   },
 };
 
+/**
+ * 파일을 처음부터 끝까지 읽는 흐름. R2로 보낼 때 쓴다(`r2.ts`). 몇 GB짜리 영상도 한 덩어리씩만 메모리에 올린다.
+ * 읽기 전용으로만 연다. 다 읽거나 받는 쪽이 그만두면 닫고, 부른 쪽도 `close`로 닫는다(여러 번 불러도 된다).
+ */
+export async function readStream(file: string): Promise<{ body: ReadableStream<Uint8Array>; close(): Promise<void> }> {
+  const handle = await open(file, constants.O_RDONLY);
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    await handle.close();
+  };
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      // 받는 쪽이 덩어리를 붙잡고 있을 수 있어 덩어리마다 새 버퍼를 쓴다.
+      const buffer = new Uint8Array(STREAM_CHUNK_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, STREAM_CHUNK_BYTES, null);
+      if (bytesRead === 0) {
+        await close();
+        controller.close();
+      } else controller.enqueue(buffer.subarray(0, bytesRead));
+    },
+    cancel: close,
+  });
+  return { body, close };
+}
+
+/** 보낼 때 한 번에 읽는 크기. 동시에 여러 파일을 보내도 메모리를 적게 쓰게 해시 읽기보다 작게 둔다. */
+const STREAM_CHUNK_BYTES = 1024 * 1024;
+
 /** 고른 폴더를 훑을 수 있는지. 없거나 파일이면 훑기 전에 이유를 준다. */
 export async function rootProblem(root: string): Promise<string | null> {
   try {

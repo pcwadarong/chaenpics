@@ -56,3 +56,59 @@ export async function fakeJpeg(tag: string): Promise<Buffer> {
   return Buffer.concat([tiny, Buffer.from(tag)]);
 }
 
+
+/** 화면에 `when`이 나오면 `before`를 하고 `send`를 표준 입력으로 넣는다. `signal`이면 그 신호를 보낸다. */
+export type Step = { when: string; send?: string; signal?: NodeJS.Signals; before?: () => Promise<void> };
+
+/**
+ * bulk.ts를 띄워 화면을 보며 차례로 답한다. 확인 질문 사이에 파일을 바꾸거나 Ctrl+C(SIGINT)를 보내는 시험에 쓴다.
+ * 단계가 모두 끝나면 표준 입력을 닫는다. 기다리던 글이 끝내 나오지 않으면 `limitMs` 뒤에 그 프로세스를 끈다(남지 않게).
+ */
+export function runBulkSteps(args: string[], steps: Step[], env: Record<string, string>, limitMs = 170_000): Promise<Run> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [BULK, ...args], { env: { ...process.env, CHAENPICS_BULK_PIPED_INPUT_FOR_TESTS: "1", ...env }, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    /** 두 출력을 온 차례대로 이은 것. 어디까지 봤는지(`seen`)는 여기서 센다. */
+    let all = "";
+    let seen = 0;
+    let busy = false;
+    const pending = [...steps];
+    const advance = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        while (pending.length > 0 && all.indexOf(pending[0]!.when, seen) >= 0) {
+          const step = pending.shift()!;
+          seen = all.indexOf(step.when, seen) + step.when.length;
+          await step.before?.();
+          if (step.send !== undefined) child.stdin.write(step.send);
+          if (step.signal !== undefined) child.kill(step.signal);
+        }
+        if (pending.length === 0) child.stdin.end();
+      } finally {
+        busy = false;
+      }
+    };
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      all += chunk;
+      void advance();
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      all += chunk;
+      void advance();
+    });
+    const timer = setTimeout(() => {
+      stderr += `\n[시험] ${limitMs}ms 안에 끝나지 않아 껐어요. 기다리던 글: ${pending[0]?.when ?? "(없음)"}`;
+      child.kill("SIGKILL");
+    }, limitMs);
+    child.on("error", reject);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
+    void advance();
+  });
+}

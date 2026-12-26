@@ -27,6 +27,8 @@ export class NotTerminal extends Error {
 export type Prompt = {
   /** 보이지 않게 한 줄을 받는다. 입력이 끝나 더 받을 수 없으면 `null`. */
   hidden(question: string): Promise<string | null>;
+  /** 친 글자가 보이게 한 줄을 받는다. 올릴 장 수와 "prod" 확인에 쓴다. */
+  visible(question: string): Promise<string | null>;
   close(): void;
 };
 
@@ -40,19 +42,17 @@ export function openPrompt(input: Input, output: Writable, { allowPiped = false 
   let ended = false;
   const tty = input.isTTY === true && typeof input.setRawMode === "function";
   if (!tty && !allowPiped) {
-    return {
-      hidden: async () => {
-        throw new NotTerminal();
-      },
-      close() {},
+    const refuse = async (): Promise<string | null> => {
+      throw new NotTerminal();
     };
+    return { hidden: refuse, visible: refuse, close() {} };
   }
   if (!tty) {
     input.setEncoding("utf8");
     input.on("end", () => (ended = true));
   }
 
-  function fromTty(): Promise<string> {
+  function fromTty(echo: boolean): Promise<string> {
     return new Promise((resolve, reject) => {
       let value = "";
       let warned = false;
@@ -76,11 +76,16 @@ export function openPrompt(input: Input, output: Writable, { allowPiped = false 
           if ((char === "\r" || char === "\n") && value === "") continue;
           if (char === "\r" || char === "\n") return finish(() => resolve(value));
           if (char === "\u0003") return finish(() => reject(new Cancelled()));
-          if (char === "\u007f" || char === "\b") value = value.slice(0, -1);
-          else if (char === "\u0016") {
+          if (char === "\u007f" || char === "\b") {
+            if (echo && value !== "") output.write("\b \b");
+            value = value.slice(0, -1);
+          } else if (char === "\u0016") {
             if (!warned) output.write("\n(Ctrl+V가 글자로 들어왔어요. 마우스 오른쪽 클릭으로 붙여 넣어 주세요) ");
             warned = true;
-          } else if (char >= " ") value += char;
+          } else if (char >= " ") {
+            value += char;
+            if (echo) output.write(char);
+          }
         }
       };
       input.setEncoding("utf8");
@@ -121,13 +126,22 @@ export function openPrompt(input: Input, output: Writable, { allowPiped = false 
   return {
     async hidden(question) {
       output.write(question);
-      if (tty) return fromTty();
+      if (tty) return fromTty(false);
+      const line = await fromLines();
+      output.write("\n");
+      return line;
+    },
+    async visible(question) {
+      output.write(question);
+      if (tty) return fromTty(true);
       const line = await fromLines();
       output.write("\n");
       return line;
     },
     close() {
       input.pause();
+      // 멈춰 둔 표준 입력(파이프)이 프로세스를 붙잡아, 오류로 끝날 때 창이 닫히지 않는 일이 없게 한다.
+      (input as Input & { unref?: () => void }).unref?.();
     },
   };
 }
