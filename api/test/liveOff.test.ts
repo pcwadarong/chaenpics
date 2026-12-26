@@ -78,9 +78,12 @@ async function envWith(override: (real: R2Bucket) => Json, db: (real: D1Database
   };
 }
 
+/** R2 바인딩이 버킷 잠금에 걸린 파일의 지우기를 거절할 때 던지는 오류. staging에서 본 그대로다(docs/STAGING.md 11번). */
+const refusedByPolicy = () => new Error("delete: The object is locked by the bucket policy. (10069)");
+
 const lockedBucket = (locked: string[]) => (real: R2Bucket) => ({
   delete: async (keys: string | string[]) => {
-    if ([keys].flat().some((key) => locked.includes(key))) throw new Error("object is locked");
+    if ([keys].flat().some((key) => locked.includes(key))) throw refusedByPolicy();
     await real.delete(keys);
   },
 });
@@ -275,6 +278,25 @@ describe("끈 영상 지우기", () => {
     expect(await row("photo-01")).toMatchObject({ live_video_key: VIDEO, purge_run_id: null, purge_erasing_at: null });
 
     expect((await run()).live_videos).toEqual({ erased_photo_ids: ["photo-01"], failed: [] });
+    expect(await stored([VIDEO])).toEqual([false]);
+  });
+
+  it("영상 지우기가 결과를 모르는 오류로 끝나면, 영상이 보여도 표시를 남겨 다시 켜지 못하게 하고 1시간 뒤 이어서 지워야 한다", async () => {
+    await makeLive(["photo-01"]);
+    await liveOff(["photo-01"]);
+    await offSince("photo-01");
+    const unknown = await envWith(() => ({ delete: async () => Promise.reject(new Error("Network connection lost.")) }));
+
+    expect((await purgeTrash(unknown, at(NOW))).live_videos).toEqual({
+      erased_photo_ids: [],
+      failed: [{ photo_id: "photo-01", reason: "unconfirmed" }],
+    });
+    expect(await stored([VIDEO])).toEqual([true]);
+    expect(await row("photo-01")).toMatchObject({ live_video_key: VIDEO, purge_run_id: expect.any(String) });
+    expect(await liveOn(["photo-01"])).toEqual({ status: 409, body: { error: "photo_purging", photo_ids: ["photo-01"] } });
+
+    expect((await run(NOW + HOUR)).live_videos).toEqual(nothing);
+    expect((await run(NOW + 2 * HOUR)).live_videos).toEqual({ erased_photo_ids: ["photo-01"], failed: [] });
     expect(await stored([VIDEO])).toEqual([false]);
   });
 
