@@ -23,8 +23,10 @@ struct SelectGestureArea: UIViewRepresentable {
         area.pressed = pressed
         area.changed = changed
         area.ended = ended
-        area.press.isEnabled = isPressEnabled
-        area.pan.isEnabled = isDragEnabled
+        // 인식기는 `.disabled`가 걸린 내용 밖의 스크롤 뷰에 달려 있어, 그리드를 막은 화면(휴지통을 비우는 중)도 따라가게 직접 끈다.
+        let isEnabled = context.environment.isEnabled
+        area.press.isEnabled = isPressEnabled && isEnabled
+        area.pan.isEnabled = isDragEnabled && isEnabled
     }
 
     static func dismantleUIView(_ area: Area, coordinator: ()) { area.detach() }
