@@ -412,15 +412,16 @@ npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env 
 
 ### prod에 쓸 명령
 
-prod도 순서와 명령이 같고 값만 바꾼다. prod 문서를 쓸 때 아래를 가져다 쓴다. 처음 세 줄의 `<prod 버킷>`, `<prod 설정 파일>`, `<prod env>`만 prod를 만들 때 정한 값으로 바꾸고 나머지는 그대로 둔다. prod 버킷 이름은 `prod`가 들어가고 `staging`이 없어야 한다. prod 버킷에 `staging`을 쓰면 staging DB와 짝이 맞아 이 확인이 막지 못하는 실수라, 이름 확인을 쓰기 바로 앞에서 다시 한다.
+prod도 순서와 명령이 같고 값만 바꾼다. prod 문서를 쓸 때 아래를 가져다 쓴다. prod 설정은 `npm run prod:config`가 `CHAENPICS_PROD_D1_ID`, `CHAENPICS_PROD_BUCKET`으로 만드는 `wrangler.prod.local.jsonc`와 `--env prod`다(`api/README.md`). prod 버킷 이름은 `prod`가 들어가고 `staging`이 없어야 한다. prod 버킷에 `staging`을 쓰면 staging DB와 짝이 맞아 이 확인이 막지 못하는 실수라, 이름 확인을 쓰기 바로 앞에서 다시 한다.
 
 1번, 이름 확인:
 
 ```bash
-bucket="<prod 버킷>"
-config="<prod 설정 파일>"
-envname="<prod env>"
-[[ -n "$bucket" && "$bucket" == *prod* && "$bucket" != *staging* && "$bucket" != *"<"* ]] && grep -qF "\"bucket_name\": \"$bucket\"" "$config" && echo "이름 확인: $bucket" || echo "멈춘다: 이름이 비었거나 prod가 없거나 staging이 있거나 설정 파일과 다르다"
+npm run prod:config
+bucket="$CHAENPICS_PROD_BUCKET"
+config="wrangler.prod.local.jsonc"
+envname="prod"
+[[ -n "$bucket" && "$bucket" == *prod* && "$bucket" != *staging* ]] && grep -qF "\"bucket_name\": \"$bucket\"" "$config" && echo "이름 확인: $bucket" || echo "멈춘다: 이름이 비었거나 prod가 없거나 staging이 있거나 설정 파일과 다르다"
 npx wrangler r2 bucket list
 npx wrangler r2 object get "$bucket/meta/environment" --remote --pipe
 ```
@@ -437,7 +438,9 @@ npx wrangler d1 execute DB --remote --config "$config" --env "$envname" --comman
 ```bash
 label=$(mktemp)
 printf 'prod\n' > "$label"
-[[ -n "$bucket" && "$bucket" == *prod* && "$bucket" != *staging* && "$bucket" != *"<"* ]] && grep -qF "\"bucket_name\": \"$bucket\"" "$config" && npx wrangler r2 object put "$bucket/meta/environment" --file "$label" --content-type text/plain --remote || echo "멈췄거나 쓰지 못했다. 위 출력을 본다"
+bucket="$CHAENPICS_PROD_BUCKET"
+config="wrangler.prod.local.jsonc"
+[[ -n "$bucket" && "$bucket" == *prod* && "$bucket" != *staging* ]] && grep -qF "\"bucket_name\": \"$bucket\"" "$config" && npx wrangler r2 object put "$bucket/meta/environment" --file "$label" --content-type text/plain --remote || echo "멈췄거나 쓰지 못했다. 위 출력을 본다"
 rm -f "$label"
 ```
 
