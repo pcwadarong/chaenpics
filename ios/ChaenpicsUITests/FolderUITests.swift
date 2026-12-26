@@ -393,6 +393,12 @@ final class FolderUITests: AppUITestCase {
         assertText("1장 선택 · 3.2MB")
         open("모두 선택")
         capture("trash-selecting")
+        // 지금 비우기는 알림창으로 묻고, 취소하면 아무것도 지우지 않는다.
+        open("고른 사진 지금 비우기")
+        assertText("사진 5장을 완전히 지울까요?")
+        capture("trash-purge-alert")
+        open("취소")
+        XCTAssertTrue(app.buttons["고른 사진 복구"].appears(within: 5))
         open("고른 사진 복구")
         open("5장 복구하기")
         assertText("휴지통이 비어 있어요")

@@ -42,6 +42,7 @@ struct TrashScreen: View {
             if let trash, let selected {
                 TrashSelectionBar(
                     selected: selected,
+                    isPurging: purgeForm?.isSaving == true,
                     selectAll: { selection?.selectAll(trash.selectableCells) },
                     restore: { restoreForm = BatchForm(target: BatchTarget(action: .restore, photos: selected.photos), editor: editor) },
                     purge: {
@@ -56,9 +57,7 @@ struct TrashScreen: View {
         .sheet(item: $restoreForm, onDismiss: reload) { form in
             BatchSheet(form: form) { selection = nil }
         }
-        .sheet(item: $purgeForm, onDismiss: reload) { form in
-            PurgeSheet(form: form) { selection = nil }
-        }
+        .purgeAlert($purgeForm, purged: { selection = nil }, closed: reload)
         // 이 화면에 있는 동안 되돌리기로 다시 들어온 사진은 새로 읽어야 보인다.
         .onChange(of: loader.savedEditCount) { reload() }
         .selectsPhotos($selection, in: cells)
@@ -92,6 +91,8 @@ struct TrashScreen: View {
 
 private struct TrashSelectionBar: View {
     let selected: SelectedCells
+    /// 알림창이 닫힌 뒤 지우는 동안. 같은 사진을 또 고르거나 비우지 않게 막는다.
+    let isPurging: Bool
     let selectAll: () -> Void
     let restore: () -> Void
     let purge: () -> Void
@@ -108,11 +109,12 @@ private struct TrashSelectionBar: View {
                 SelectionBarButton(title: "복구", spokenTitle: "고른 사진 복구", prominence: .accentOnInk, action: restore)
                     .disabled(isEmpty)
                 SelectionBarButton(
-                    title: "지금 비우기", spokenTitle: "고른 사진 지금 비우기",
+                    title: isPurging ? "지우는 중" : "지금 비우기", spokenTitle: isPurging ? nil : "고른 사진 지금 비우기",
                     prominence: .destructive, action: purge
                 )
                 .disabled(isEmpty)
             }
+            .disabled(isPurging)
         }
         .selectionBarStyle()
     }
