@@ -1081,7 +1081,7 @@ printf 'Authorization: Bearer %s\n' "$CHAENPICS_D1_TOKEN" | curl --silent -H @- 
 | `"success": false`, 코드 7500, "You do not have permission to perform this operation." | 읽기 전용이다. 쓰면 된다 |
 | `"success": true`이고 `changes`가 1 | 쓰기 권한이 있다. 멈추고 토큰을 지운 뒤 권한을 다시 고른다 |
 
-> 줄을 0개 쓰는 문장(`INSERT INTO ... SELECT ... WHERE 0` 같은 것)으로는 가리지 못한다. D1 Read만 가진 토큰에서도 `"success": true`, `changes` 0이 와서 맞는 토큰을 쓰기 토큰으로 잘못 판정한다(2026-12-26 staging에서 확인). 권한은 실제로 줄을 바꾸려 할 때 검사된다.
+> 줄을 0개 쓰는 문장(`INSERT INTO ... SELECT ... WHERE 0` 같은 것)으로는 가리지 못한다. D1 Read만 가진 토큰에서도 `"success": true`, `changes` 0이 와서 맞는 토큰을 쓰기 토큰으로 잘못 판정한다(2026-12-26 staging에서 확인). 권한은 실제로 줄을 바꾸려 할 때 검사되는 것으로 보인다(응답 차이에서 짐작한 것이다).
 >
 > 없는 표에 쓰는 문장(`... FROM 없는_표`)도 안 된다. SQLite는 권한을 보기 전에 표부터 찾아서, 읽기 전용이어도 "no such table"이 올 수 있다.
 
