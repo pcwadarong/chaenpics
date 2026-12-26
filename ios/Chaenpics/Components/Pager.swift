@@ -222,13 +222,23 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
 
         /// 벌리거나 끄는 중에 i로 정보가 열리면 그 손가락 동작을 취소한다. 두 손가락이 남아 있어도 정보가 열린 채 다시 커지지 않고,
         /// 취소가 `pinched`의 끝으로 와 장 넘기기와 위로 쓸기의 잠금도 풀린다.
+        /// 다시 그리는 중에 취소하면 취소 동작이 그 자리에서 화면 상태를 바꿀 수 있어 다음 차례로 미룬다. 그사이 정보를 닫고
+        /// 새로 시작한 손짓은 끊지 않게, 미룬 뒤에 아직 막혔는지 다시 본다. 그사이 온 움직임은 `ZoomTracking`이 무시한다.
         func cancelZoomIfBlocked() {
-            guard pager.zoom?.canBegin == false else { return }
-            for recognizer in [pinch, zoomPan].compactMap(\.self) as [UIGestureRecognizer]
-            where recognizer.state == .began || recognizer.state == .changed {
-                recognizer.isEnabled = false
-                recognizer.isEnabled = true
+            guard isZoomBlocked, !activeZoomRecognizers.isEmpty else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, isZoomBlocked else { return }
+                for recognizer in activeZoomRecognizers {
+                    recognizer.isEnabled = false
+                    recognizer.isEnabled = true
+                }
             }
+        }
+
+        private var isZoomBlocked: Bool { pager.zoom?.canBegin == false }
+
+        private var activeZoomRecognizers: [UIGestureRecognizer] {
+            [pinch, zoomPan].compactMap(\.self).filter { $0.state == .began || $0.state == .changed }
         }
 
         /// 커져 있거나 벌리는 중에는 장이 넘어가지 않게 스크롤을 끈다. 끄면 하던 스크롤도 멈춘다.
