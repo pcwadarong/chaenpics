@@ -3,7 +3,7 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { openClient, parseServer, readAll, ROUTES, type Route, type Server, ServerError, sessionValue, SignedOut } from "../src/server.ts";
+import { openClient, parseServer, readAll, type ReadRoute, ROUTES, type Server, ServerError, sessionValue, SignedOut, type WriteRoute } from "../src/server.ts";
 import { cursorOf, type FakeServer, pathOf, startFakeServer } from "./fakeServer.ts";
 
 const COOKIE = "Y2FuYXJ5LWNvb2tpZQ.c2lnbmF0dXJlLWNhbmFyeQ";
@@ -76,20 +76,30 @@ describe("붙여 넣은 쿠키 값", () => {
 });
 
 describe("부를 수 있는 길", () => {
-  it("이번 조각에서는 읽기 넷뿐이다", () => {
-    expect([...ROUTES].sort()).toEqual(["GET /folders", "GET /folders/inbox", "GET /photos", "GET /photos/trash"]);
+  it("읽기 넷과 새 사진 올리기에 쓰는 셋뿐이다. 휴지통, 되살리기, 비우기, 고치기, 원본 받기는 없다", () => {
+    expect([...ROUTES].sort()).toEqual([
+      "GET /folders",
+      "GET /folders/inbox",
+      "GET /photos",
+      "GET /photos/trash",
+      "POST /folders",
+      "POST /photos",
+      "POST /uploads",
+    ]);
   });
 
   it("목록 밖의 길은 보내지 않는다", async () => {
     const server = await serve(() => ({ body: {} }));
     const client = openClient(serverOf(server.url), COOKIE);
-    for (const route of ["POST /photos", "POST /photos/trash", "POST /photos/purge", "PATCH /photos", "GET /photos/x/original", "GET /photos?x"]) {
-      await failure(() => client.request(route as Route));
+    const outside = ["POST /photos/trash", "POST /photos/restore", "POST /photos/purge", "POST /photos/live-off", "PATCH /photos", "GET /photos/x/original", "GET /photos?x", "POST /folders/x"];
+    for (const route of outside) {
+      await failure(() => client.request(route as ReadRoute));
+      await failure(() => client.send(route as WriteRoute, {}));
     }
     expect(server.requests).toEqual([]);
   });
 
-  it("서버에 닿는 코드는 server.ts 하나뿐이다", () => {
+  it("서버에 닿는 코드는 server.ts, R2에 보내는 코드는 r2.ts뿐이고 r2.ts는 로그인 값을 모른다", () => {
     const sourceDir = new URL("../src/", import.meta.url);
     const files = [
       ...readdirSync(sourceDir).filter((name) => name.endsWith(".ts")).map((name) => [name, new URL(name, sourceDir)] as const),
@@ -99,12 +109,19 @@ describe("부를 수 있는 길", () => {
       const code = readFileSync(url, "utf8");
       // fetch, http(s) 모듈, undici, 소켓. 워커 스레드(thumbPool)는 같은 프로세스 안이라 넣지 않는다.
       const network = /\bfetch\(|["'](?:node:)?(?:https?|http2|net|tls|dgram)["']|["']undici["']|XMLHttpRequest|WebSocket/.test(code);
-      expect(network, name).toBe(name === "server.ts");
+      expect(network, name).toBe(name === "server.ts" || name === "r2.ts");
     }
     const server = readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
-    // 보내는 곳은 request 안의 한 곳이다. 시험이 아니면 Node의 fetch를 쓴다.
+    // 보내는 곳은 call 안의 한 곳이다. 시험이 아니면 Node의 fetch를 쓴다.
     expect(server.match(/fetchImpl\(/g)).toHaveLength(1);
     expect(server).toContain("fetchImpl: FetchLike = fetch)");
+    // R2로 보내는 곳은 한 줄이고 리다이렉트를 따라가지 않는다. 쿠키, 로그인 값, 서버 클라이언트를 가져오지 않는다(타입만).
+    const r2 = readFileSync(new URL("../src/r2.ts", import.meta.url), "utf8");
+    const r2Code = r2.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    expect(r2Code.match(/\bfetch\(/g)).toHaveLength(1);
+    expect(r2Code).toContain('redirect: "error"');
+    expect(r2Code).not.toMatch(/cookie|session|authorization|openClient|Client\b/i);
+    expect(r2Code.match(/^import .*$/gm)).toEqual(['import type { Server } from "./server.ts";']);
   });
 });
 
@@ -113,7 +130,9 @@ describe("요청", () => {
     const server = await serve(() => ({ body: { id: "folder-inbox" } }));
     const client = openClient(serverOf(`${server.url}/api`), COOKIE);
     expect(await client.request("GET /folders/inbox")).toEqual({ id: "folder-inbox" });
-    expect(server.requests).toEqual([{ method: "GET", url: "/api/folders/inbox", cookie: `__Host-session=${COOKIE}`, origin: undefined }]);
+    expect(server.requests).toEqual([
+      expect.objectContaining({ method: "GET", url: "/api/folders/inbox", cookie: `__Host-session=${COOKIE}`, origin: undefined }),
+    ]);
   });
 
   it("리다이렉트를 따라가지 않고, 다른 곳에 쿠키를 보내지 않는다", async () => {

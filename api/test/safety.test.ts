@@ -44,6 +44,19 @@ const SIMILAR_DELETE = /"DELETE FROM (similar_members|similar_groups)"/g;
 const DEVICES = "api/src/routes/devices.ts";
 const DEVICES_DELETE = /"DELETE FROM devices"/g;
 
+/**
+ * 컴퓨터의 사진 폴더를 올리는 스크립트에서 R2로 보내는 파일. 서버가 서명한 주소로 새 사진만 보낸다(소유자 허락 2026-12-26).
+ * 아래 세 줄을 글자 그대로 붙잡는다. 덮어쓰기 금지(`if-none-match: *`)가 없는 주소는 보내지 않는 확인이 빠지면 실패한다.
+ */
+const BULK_R2 = "scripts/bulk-upload/src/r2.ts";
+const BULK_R2_LINES = {
+  method: 'export const UPLOAD_METHOD = "PUT";',
+  guard:
+    '  if (target.method !== UPLOAD_METHOD || target.headers["if-none-match"] !== "*") throw new R2Error("refused", "덮어쓰기를 막지 않는 올릴 주소라 보내지 않았어요");',
+  send:
+    '    response = await fetch(target.url, { method: UPLOAD_METHOD, headers: { ...target.headers, "content-length": String(payload.bytes) }, body, duplex: "half", redirect: "error" } as RequestInit);',
+};
+
 /** staging 버킷의 CORS 규칙과 그 검사. 규칙은 소유자가 직접 걸고, 이 파일들은 R2에 닿지 않는다. */
 const CORS_CHECK = "api/staging/cors.ts";
 const CORS_RULES = "api/staging/r2-cors.json";
@@ -103,13 +116,14 @@ describe("R2의 파일을 지우는 코드", () => {
     expect(Object.keys(purge).sort()).toEqual(["emptyTrash", "purgeTrash"]);
   });
 
-  it("R2에 쓰는 코드는 주소를 만드는 storage.ts와 로컬 시드뿐이고 둘 다 덮어쓰기를 막아야 하며, CORS 규칙에는 허용 메서드 한 줄만 있어야 한다", () => {
+  it("R2에 쓰는 코드는 주소를 만드는 storage.ts, 로컬 시드, 사진 폴더 올리기의 r2.ts뿐이고 모두 덮어쓰기를 막아야 하며, CORS 규칙에는 허용 메서드 한 줄만 있어야 한다", () => {
     expect(filesMatching(/\bput\b|multipart_?upload|(put|copy)_?object/i)).toEqual([
       "api/seed/images.ts",
       "api/src/env.ts",
       "api/src/storage.ts",
       CORS_CHECK,
       CORS_RULES,
+      BULK_R2,
     ]);
     // CORS 파일은 R2에 쓰지 않고 브라우저에 허용할 메서드만 적는다. 다른 줄이 걸리면 쓰는 코드가 들어온 것이다.
     const writeLines = /.*(\bput\b|multipart_?upload|(put|copy)_?object).*/gi;
@@ -126,6 +140,16 @@ describe("R2의 파일을 지우는 코드", () => {
     const storage = readFileSync(join(ROOT, "api/src/storage.ts"), "utf8");
     expect(storage).not.toMatch(/\bput\b|multipart_?upload|(Put|Copy)Object/);
     expect(storage).toContain('"if-none-match": "*"');
+    // 사진 폴더 올리기: 메서드 한 줄만 걸리고, 보내기 전 확인과 보내는 줄은 글자 그대로다. 보내는 곳은 하나다.
+    const bulk = readFileSync(join(ROOT, BULK_R2), "utf8");
+    expect(bulk.match(/.*(\bput\b|multipart_?upload|(put|copy)_?object).*/gi)).toEqual([BULK_R2_LINES.method]);
+    const lines = bulk.split("\n");
+    expect(lines.filter((line) => line === BULK_R2_LINES.guard)).toHaveLength(1);
+    expect(lines.filter((line) => line === BULK_R2_LINES.send)).toHaveLength(1);
+    expect(bulk.match(/\bfetch\(/g)).toHaveLength(1);
+    expect(bulk.match(/UPLOAD_METHOD/g)).toHaveLength(3);
+    // 확인이 보내는 줄보다 먼저 온다.
+    expect(lines.indexOf(BULK_R2_LINES.guard)).toBeLessThan(lines.indexOf(BULK_R2_LINES.send));
   });
 
   it("버킷 잠금이나 수명 주기를 바꾸는 코드는 어디에도 없어야 한다", () => {
