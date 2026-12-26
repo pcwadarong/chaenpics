@@ -410,48 +410,11 @@ npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env 
 | `휴지통 비우기: n장 지움, m장 남음` | 이름이 맞아 비우기가 돌았다 |
 | `환경 이름이 맞지 않아 휴지통 비우기를 멈췄다: DB ..., 버킷 ..., Worker 설정 ...` 다음 `휴지통 비우기 실패: environment_unverified` | 비우기만 멈췄다. `없음`, `읽지 못함`, `모르는 값`이 찍힌 쪽을 2~4번으로 다시 본다 |
 
-### prod에 쓸 명령
+### prod에서는
 
-prod도 순서와 명령이 같고 값만 바꾼다. prod 문서를 쓸 때 아래를 가져다 쓴다. prod 설정은 `npm run prod:config`가 `CHAENPICS_PROD_D1_ID`, `CHAENPICS_PROD_BUCKET`으로 만드는 `wrangler.prod.local.jsonc`와 `--env prod`다(`api/README.md`). prod 버킷 이름은 `prod`가 들어가고 `staging`이 없어야 한다. prod 버킷에 `staging`을 쓰면 staging DB와 짝이 맞아 이 확인이 막지 못하는 실수라, 이름 확인을 쓰기 바로 앞에서 다시 한다.
+순서와 명령은 같고 값만 바꾼다. prod는 [PROD.md](PROD.md) 9번에 블록마다 값을 다시 적어 옮겨 두었다(새 창에서도 그 블록만 치면 되게). prod 버킷 이름은 `prod`가 들어가고 `staging`이 없어야 한다.
 
-1번, 이름 확인:
-
-```bash
-npm run prod:config
-bucket="$CHAENPICS_PROD_BUCKET"
-config="wrangler.prod.local.jsonc"
-envname="prod"
-[[ -n "$bucket" && "$bucket" == *prod* && "$bucket" != *staging* ]] && grep -qF "\"bucket_name\": \"$bucket\"" "$config" && echo "이름 확인: $bucket" || echo "멈춘다: 이름이 비었거나 prod가 없거나 staging이 있거나 설정 파일과 다르다"
-npx wrangler r2 bucket list
-npx wrangler r2 object get "$bucket/meta/environment" --remote --pipe
-```
-
-2번, DB:
-
-```bash
-npx wrangler d1 migrations apply DB --remote --config "$config" --env "$envname"
-npx wrangler d1 execute DB --remote --config "$config" --env "$envname" --command "INSERT INTO environment (id, name) VALUES (1, 'prod')"
-```
-
-3번, 버킷. ⚠️ 30일 동안 고칠 수 없다:
-
-```bash
-label=$(mktemp)
-printf 'prod\n' > "$label"
-bucket="$CHAENPICS_PROD_BUCKET"
-config="wrangler.prod.local.jsonc"
-[[ -n "$bucket" && "$bucket" == *prod* && "$bucket" != *staging* ]] && grep -qF "\"bucket_name\": \"$bucket\"" "$config" && npx wrangler r2 object put "$bucket/meta/environment" --file "$label" --content-type text/plain --remote || echo "멈췄거나 쓰지 못했다. 위 출력을 본다"
-rm -f "$label"
-```
-
-4번, 확인:
-
-```bash
-npx wrangler d1 execute DB --remote --config "$config" --env "$envname" --command "SELECT id, name FROM environment"
-[[ -n "$bucket" ]] && npx wrangler r2 object get "$bucket/meta/environment" --remote --pipe || echo "멈춘다: bucket이 비었다"
-```
-
-> **staging과 prod의 이름을 섞어 쓰지 않는다.** prod 버킷에 `staging`을 쓰면 30일 동안 prod 비우기가 멈춘다. 이름이 맞지 않는 쪽으로 틀리면 지우지 않고 멈추지만, 버킷과 DB에 둘 다 틀린 같은 이름을 쓰면 이 확인이 막지 못한다. 1번의 버킷 확인을 건너뛰지 않는다.
+> **staging과 prod의 이름을 섞어 쓰지 않는다.** prod 버킷에 `staging`을 쓰면 30일 동안 prod 비우기가 멈춘다. 이름이 맞지 않는 쪽으로 틀리면 지우지 않고 멈추지만, 버킷과 DB에 둘 다 틀린 같은 이름을 쓰면 이 확인이 막지 못한다. PROD.md 9번 1의 버킷 확인을 건너뛰지 않는다.
 
 백업(`scripts/backup.sh`)은 `originals/`, `live/`, `thumbs/`만 받아서 이 파일은 백업 디스크에 가지 않는다. D1 백업에는 `environment`의 줄이 들어가서, 다른 환경의 D1에 되살리면 이름이 따라간다(`api/README.md` "D1 되살리기").
 
