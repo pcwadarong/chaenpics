@@ -66,12 +66,13 @@ export function compareBackup(expected: ExpectedFile[], disk: DiskFile[]): Repor
   const report: Report = { expected: expected.length, ok: 0, missing: [], different: [], extras: [] };
   for (const file of expected) {
     const actual = onDisk.get(file.key);
-    onDisk.delete(file.key);
     if (!actual) report.missing.push(file);
     else if (!sameContent(file, actual)) report.different.push({ expected: file, actual });
     else report.ok += 1;
   }
+  const expectedKeys = new Set(expected.map((file) => file.key));
   for (const file of onDisk.values()) {
+    if (expectedKeys.has(file.key)) continue;
     const named = hashFromKey(file.key);
     report.extras.push({ file, name_matches: named === null ? null : named === file.sha256 });
   }
