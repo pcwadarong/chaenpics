@@ -410,21 +410,37 @@ describe("스레드가 멈추거나 죽어도 그 파일만 실패하고, 답이
     expect(thumbs.threadIds()).toEqual([]);
   }, 60_000);
 
-  it("시간 초과가 쌓이면 멈추고, 그 뒤의 파일은 만들지 않고 까닭을 준다", async () => {
+  it("시간 초과가 잇달아 나면 멈추고, 사이에 하나라도 만들어지면 다시 센다", async () => {
     const exif = openExifReader();
     const thumbs = openThumbnailer({ exif, concurrency: 1, timeoutMs: 500, maxTimeouts: 2, workerUrl: new URL("./fixtures/fake-worker.ts", import.meta.url) });
     try {
-      const names = ["stall-a.png", "ok-b.png", "stall-c.png", "ok-d.png"];
+      // 느린 파일이 띄엄띄엄 있으면 멈추지 않는다. e, f가 잇달아 시간 초과라 그 뒤의 g부터 만들지 않는다.
+      const names = ["stall-a.png", "ok-b.png", "stall-c.png", "ok-d.png", "stall-e.png", "stall-f.png", "ok-g.png"];
       const files = await Promise.all(names.map((name, i) => colored(name, i)));
       const results: ThumbResult[] = [];
       for (const [i, f] of files.entries()) results.push(await thumbs.make(await jobFor(f.file, f.width, 20, createHash("sha256").update(names[i]!).digest("hex"))));
-      expect(results.map((r) => r.ok)).toEqual([false, true, false, false]);
+      expect(results.map((r) => r.ok)).toEqual([false, true, false, true, false, false, false]);
       expect(thumbs.halted()).toContain("다시 실행");
-      expect(results[3]).toMatchObject({ ok: false, reason: expect.stringContaining("시간 초과가 2번") });
+      expect(results[6]).toMatchObject({ ok: false, reason: expect.stringContaining("시간 초과가 2번 잇달아") });
     } finally {
       await thumbs.close();
       await exif.close();
     }
+  }, 30_000);
+
+  it("스레드를 장마다 바꿔도 close가 내리는 중인 스레드까지 기다린다", async () => {
+    const exif = openExifReader();
+    const thumbs = openThumbnailer({ exif, concurrency: 2, tasksPerWorker: 1 });
+    try {
+      const files = await Promise.all(Array.from({ length: 4 }, (_, i) => colored(`each-${i}.png`, i)));
+      const results = await Promise.all(files.map((f, i) => jobFor(f.file, f.width, 20, createHash("sha256").update(`each-${i}`).digest("hex")).then((job) => thumbs.make(job))));
+      expect(results.every((r) => r.ok)).toBe(true);
+    } finally {
+      // 마지막 답을 받자마자 그 스레드는 내리는 중이다. close가 그것을 기다리지 않으면 아직 남아 있다.
+      await thumbs.close();
+      await exif.close();
+    }
+    expect(thumbs.threadIds()).toEqual([]);
   }, 30_000);
 
   it("영상을 만들기 전에 ffmpeg 해시를 보고, 다르면 멈춘다", async () => {

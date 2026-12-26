@@ -53,6 +53,12 @@ const MEDIA = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "hei
 /** 들어가 보지 않는 폴더. 계획(`plan.ts`)이 건너뛰는 것과 같다. */
 const SKIPPED_DIRS = new Set(["$recycle.bin", "system volume information", "@eadir", "__macosx"]);
 
+const push = (map: Map<string, string[]>, key: string, value: string) => {
+  const list = map.get(key);
+  if (list === undefined) map.set(key, [value]);
+  else list.push(value);
+};
+
 const extensionOf = (name: string) => /\.([^.]+)$/.exec(name.toLowerCase())?.[1] ?? "";
 const stemOf = (name: string) => name.normalize("NFC").toLowerCase().replace(/\.[^.]*$/, "");
 
@@ -78,9 +84,9 @@ export async function pickSample(p: PathApi, source: Source, root: string, count
       if (entry.type !== "file") continue;
       const extension = extensionOf(entry.name);
       if (!MEDIA.has(extension)) continue;
-      byExtension.set(extension, [...(byExtension.get(extension) ?? []), full]);
-      const key = JSON.stringify([dir, stemOf(entry.name)]);
-      siblings.set(key, [...(siblings.get(key) ?? []), full]);
+      // 있는 배열에 넣는다. 파일마다 배열을 새로 만들면 2만 장에서 고르기 전에 몇십 초가 걸린다.
+      push(byExtension, extension, full);
+      push(siblings, JSON.stringify([dir, stemOf(entry.name)]), full);
     }
   };
   await walk(root);

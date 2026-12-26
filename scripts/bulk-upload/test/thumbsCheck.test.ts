@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { pickSample, sampleSource, type CheckedFile, type ThumbsCheck, thumbsCheckHtml, writeThumbsCheck } from "../src/thumbsCheck.ts";
+import type { Source } from "../src/source.ts";
 import { fakeSource, jpeg, ROOT } from "./fakeSource.ts";
 
 const p = path.win32;
@@ -129,5 +130,25 @@ describe("보고서 폴더에만 쓴다", () => {
     expect(readFileSync(path.join(path.dirname(html), "001-lg.jpg"), "utf8")).toBe("lg-a");
     expect(readdirSync(root)).toEqual(["a.jpg"]);
     await expect(writeThumbsCheck(path, check, reportDir, "20261226-120000")).rejects.toThrow(/EEXIST/);
+  });
+});
+
+describe("큰 폴더", () => {
+  it("한 형식이 8만 장인 폴더에서도 금방 고른다", async () => {
+    // 진짜 파일 대신 이름만 주는 원본. 고르기는 목록만 보고 파일을 열지 않는다.
+    // 파일마다 목록을 새로 복사하면 장 수의 제곱으로 느려져 8만 장에 10초쯤 걸린다(이 맥에서 4만 장 2.7초). 지금은 0.3초 안팎이다.
+    const big: Source = {
+      ...fakeSource({}),
+      async list(dir) {
+        if (dir === ROOT) return Array.from({ length: 2 }, (_, i) => ({ name: `폴더${i}`, type: "dir" as const }));
+        return Array.from({ length: 40_000 }, (_, i) => ({ name: `IMG_${String(i).padStart(5, "0")}.JPG`, type: "file" as const }));
+      },
+    };
+    const started = performance.now();
+    const picked = await pickSample(p, big, ROOT, 24);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(picked).toHaveLength(24);
+    // 두 폴더에 고르게 퍼진다.
+    expect(new Set(picked.map((f) => p.dirname(f))).size).toBe(2);
   });
 });

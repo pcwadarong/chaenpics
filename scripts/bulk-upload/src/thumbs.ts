@@ -120,7 +120,7 @@ export type Thumbnailer = {
 };
 
 /**
- * 시간 초과가 이만큼 쌓이면 멈춘다. 스레드를 끝내도 sharp가 쓰던 libuv 스레드(기본 4개)는 끝나지 않는 계산을 계속 잡고 있어,
+ * 시간 초과가 이만큼 잇달아 나면 멈춘다(사이에 하나라도 만들어지면 다시 센다). 스레드를 끝내도 sharp가 쓰던 libuv 스레드(기본 4개)는 끝나지 않는 계산을 계속 잡고 있어,
  * 쌓이면 그 뒤의 파일이 모두 줄을 서다 시간 초과가 된다. 새로 실행하면 풀린다.
  */
 export const MAX_TIMEOUTS = 3;
@@ -191,10 +191,12 @@ export function openThumbnailer(options: ThumbnailerOptions): Thumbnailer {
     const answer = await pool.run(task);
     if (!answer.ok) {
       if (answer.reason === TIMED_OUT && ++timeouts >= (options.maxTimeouts ?? MAX_TIMEOUTS)) {
-        halt ??= `시간 초과가 ${timeouts}번 쌓여 멈췄어요. 끝나지 않는 계산이 남아 뒤의 파일도 모두 밀리니, 명령을 다시 실행해 주세요`;
+        halt ??= `시간 초과가 ${timeouts}번 잇달아 나서 멈췄어요. 끝나지 않는 계산이 남아 뒤의 파일도 모두 밀리니, 명령을 다시 실행해 주세요`;
       }
       return fail(answer.reason);
     }
+    // 하나라도 만들어지면 줄이 막히지 않았다는 뜻이라 센 것을 되돌린다. 느린 사진 몇 장으로 전체가 멈추지 않게 한다.
+    timeouts = 0;
     // 내장 JPEG, 영상 첫 장은 원본을 따로 읽어 만들어서, 그사이 원본이 바뀌지 않았는지 한 번 더 본다.
     if (!(await unchanged())) return fail("썸네일을 만드는 동안 파일이 바뀌었어요");
     const expected = { width: job.width, height: job.height };

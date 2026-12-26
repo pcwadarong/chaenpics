@@ -22,7 +22,8 @@ export type PoolOptions = {
 };
 
 type Job = { id: number; task: WorkerTask; resolve: (answer: WorkerAnswer) => void };
-type Slot = { worker: Worker; job: Job | null; timer: NodeJS.Timeout | null; served: number; retired: boolean };
+/** `stopping`: 내리는 중이면 그 끝을 기다리는 약속. `retired`는 더 맡기지 않는다는 표시다. */
+type Slot = { worker: Worker; job: Job | null; timer: NodeJS.Timeout | null; served: number; retired: boolean; stopping: Promise<void> | null };
 
 const WORKER_URL = new URL("./thumbWorker.ts", import.meta.url);
 
@@ -71,7 +72,7 @@ export class ThumbPool {
 
   #spawn(): Slot {
     const worker = new Worker(this.#options.workerUrl);
-    const slot: Slot = { worker, job: null, timer: null, served: 0, retired: false };
+    const slot: Slot = { worker, job: null, timer: null, served: 0, retired: false, stopping: null };
     worker.on("message", (reply: WorkerReply) => this.#answered(slot, reply));
     worker.on("error", (error: unknown) => void this.#retire(slot, `썸네일을 만들다 멈췄어요: ${error instanceof Error ? error.message : String(error)}`));
     worker.on("exit", () => void this.#retire(slot, "썸네일을 만들던 스레드가 끝났어요"));
@@ -100,19 +101,25 @@ export class ThumbPool {
     this.#pump();
   }
 
-  /** 스레드를 내리고, 맡던 작업이 있으면 `reason`으로 실패를 돌려준다. 여러 번 불려도 한 번만 한다. */
-  async #retire(slot: Slot, reason: string): Promise<void> {
-    if (slot.retired) return;
+  /**
+   * 스레드를 내리고, 맡던 작업이 있으면 `reason`으로 실패를 돌려준다. 여러 번 불려도 한 번만 내리고, 다시 부른 쪽은
+   * 처음 내리기가 끝날 때까지 기다린다. 그래야 `close`가 이미 내리는 중인 스레드까지 끝난 뒤에 돌아온다.
+   */
+  #retire(slot: Slot, reason: string): Promise<void> {
+    if (slot.stopping !== null) return slot.stopping;
     slot.retired = true;
     if (slot.timer !== null) clearTimeout(slot.timer);
     const job = slot.job;
     slot.job = null;
     job?.resolve({ ok: false, reason });
-    try {
-      await slot.worker.terminate();
-    } finally {
-      this.#slots = this.#slots.filter((s) => s !== slot);
-      if (!this.#closed) this.#pump();
-    }
+    slot.stopping = (async () => {
+      try {
+        await slot.worker.terminate();
+      } finally {
+        this.#slots = this.#slots.filter((s) => s !== slot);
+        if (!this.#closed) this.#pump();
+      }
+    })();
+    return slot.stopping;
   }
 }
