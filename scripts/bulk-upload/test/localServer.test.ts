@@ -3,7 +3,8 @@
  * 서버의 목록 모양, 받은 편지함, 폴더 경로, 휴지통을 가짜가 아니라 서버 코드 그대로 거친다. staging과 prod에는 닿지 않는다.
  *
  * 로컬 설정(`LOCAL_DEV`)은 localhost 요청을 로그인 없이 받아서 쿠키 검사는 여기서 보지 않는다. 그건 `compareCli.test.ts`가 본다.
- * api의 의존성(wrangler)이 깔려 있어야 돈다. CI는 리눅스에서 깔고 돌린다(.github/workflows/bulk-upload.yml).
+ * api의 의존성(wrangler)이 깔린 맥에서만 돈다. 시드(api/seed/images.swift)가 목 사진을 macOS의 swift로 만들어서
+ * 리눅스와 윈도우 CI에서는 건너뛴다. compare를 고치면 맥에서 이 파일을 직접 돌린다.
  * 띄운 서버는 그 프로세스 묶음(PID)만 끈다.
  */
 import { type ChildProcess, execFile, spawn } from "node:child_process";
@@ -43,7 +44,7 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-describe.skipIf(!existsSync(WRANGLER) || process.platform === "win32")("로컬 wrangler dev와 견주기", () => {
+describe.skipIf(!existsSync(WRANGLER) || process.platform !== "darwin")("로컬 wrangler dev와 견주기", () => {
   let base: string;
   let root: string;
   let url: string;

@@ -1,5 +1,4 @@
-# scripts/bulk-upload(컴퓨터 사진 폴더 올리기)의 타입 검사와 vitest. 비밀 값은 없고 staging, prod에 닿지 않는다.
-# 서버와 견주기(compare)는 러너 안에 띄운 로컬 wrangler dev로 시험한다(test/localServer.test.ts). 그래서 리눅스에서는 api 의존성도 깐다.
+# scripts/bulk-upload(컴퓨터 사진 폴더 올리기)의 타입 검사와 vitest. 비밀 값은 없고 서버에 닿지 않는다.
 # 소유자는 윈도우에서 돌리므로 윈도우 러너에서도 돈다. 원본 잠금 시험(chmod)은 윈도우에서 건너뛴다.
 # 계획이 web의 형식 판별(web/src/upload/format.ts)과 올릴 이름(web/src/upload/sniff.ts)을, 썸네일이 크기 규칙(web/src/upload/fit.ts)을
 # 가져다 쓰므로 그 파일이 바뀌어도 돈다.
@@ -12,10 +11,7 @@ on:
       - "web/src/upload/format.ts"
       - "web/src/upload/fit.ts"
       - "web/src/upload/sniff.ts"
-      - "api/src/**"
-      - "api/migrations/**"
-      - "api/package*.json"
-      - "ios/Chaenpics/Resources/MockData/library.json"
+      - "api/src/validate.ts"
       - ".github/workflows/bulk-upload.yml"
   push:
     branches: [main]
@@ -24,10 +20,7 @@ on:
       - "web/src/upload/format.ts"
       - "web/src/upload/fit.ts"
       - "web/src/upload/sniff.ts"
-      - "api/src/**"
-      - "api/migrations/**"
-      - "api/package*.json"
-      - "ios/Chaenpics/Resources/MockData/library.json"
+      - "api/src/validate.ts"
       - ".github/workflows/bulk-upload.yml"
 
 permissions:
@@ -56,10 +49,6 @@ jobs:
         with:
           node-version: "22.19.0" # scripts/bulk-upload/package.json engines 하한
       - run: npm ci --registry https://registry.npmjs.org
-      # 로컬 wrangler dev 시험용. 윈도우에서는 그 시험을 건너뛰어 깔지 않는다.
-      - if: runner.os == 'Linux'
-        run: npm ci --registry https://registry.npmjs.org
-        working-directory: api
       - run: npm run typecheck
       - run: npm test
       # 찍은 때와 시차 계산이 그 컴퓨터의 시간대에 기대지 않는지 본다. 러너는 UTC라 소유자 PC의 시간대로 한 번 더 돈다.
