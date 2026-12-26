@@ -16,6 +16,8 @@ struct PhotoScreen: View {
     @Environment(\.photoScreenPresence) private var photoScreenPresence
     @State private var presenceId = UUID()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 칸에서 커져 들어왔으면 있다. 아래로 끌거나 오므려 그 칸으로 돌아간다.
+    @Environment(\.photoZoomNamespace) private var zoomNamespace
     @State private var photoId: Photo.ID
     @State private var panel: InfoPanel
     /// 정보를 맨 위에서 더 끌어 내린 거리. 손을 뗄 때 충분히 내렸으면 정보를 닫는다.
@@ -129,7 +131,8 @@ struct PhotoScreen: View {
                     verticalDrag: (
                         changed: { panel.drag(lift: $0, over: wholeHeight - openHeight) },
                         ended: { velocity in move { $0.endDrag(velocity: velocity) } }
-                    )
+                    ),
+                    canDismiss: PhotoZoomTransition.isActive(namespace: zoomNamespace, reduceMotion: reduceMotion)
                 )
                 .overlay(alignment: .bottom) {
                     // 사진만 볼 때는 사진이 아래 막대 바로 위까지 차서 경계선 없이 이어진다.
@@ -145,6 +148,10 @@ struct PhotoScreen: View {
             .onDisappear { photoScreenPresence(presenceId, nil) }
         }
         .background(Theme.Colors.paper)
+        // 정보가 열린 동안은 아래로 끌어도 정보만 닫고(`PullToClose`), 장이 넘어가는 동안은 아직 앞 사진의 칸으로 돌아가게 되어
+        // iOS의 닫는 손가락을 끈다. 뒤로 버튼과 왼쪽 끝 돌아가기는 그대로다.
+        .background { DismissLock(isLocked: panel.showsInfo || isTurning).accessibilityHidden(true) }
+        .photoZoomDestination(photoId)
         // 사진이 막대 뒤까지 차고, 버튼만 사진 위에 뜬다. 제목은 보이지 않게 두고 다음 화면의 뒤로 버튼과 길게 눌러 고르는 목록에만 쓴다.
         .navigationTitle("사진")
         .navigationBarTitleDisplayMode(.inline)

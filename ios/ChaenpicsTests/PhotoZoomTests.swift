@@ -110,6 +110,52 @@ struct PhotoZoomTests {
     }
 }
 
+/// 아래로 끌거나 오므리는 손가락을 iOS의 닫기에 넘기는지. 넘기면 놓을 때 iOS가 닫을지 정한다.
+struct PhotoDismissTests {
+    private func yields(
+        _ motion: PhotoZoom.DismissMotion, canDismiss: Bool = true, info: CGFloat = 0, zoomed: Bool = false, pinching: Bool = false
+    ) -> Bool {
+        PhotoZoom.yieldsToDismiss(motion, canDismiss: canDismiss, infoProgress: info, isZoomed: zoomed, isPinching: pinching)
+    }
+
+    private func drag(_ dx: CGFloat, _ dy: CGFloat) -> PhotoZoom.DismissMotion { .drag(velocity: CGVector(dx: dx, dy: dy)) }
+
+    @Test("사진만 보이고 원래 크기면 아래로 끌기와 오므리기는 닫기로 가고, 위로 끌기, 옆으로 끌기, 벌리기는 사진 화면이 받아야 한다")
+    func yieldsDownAndPinchIn() {
+        #expect(yields(drag(0, 40)))
+        #expect(yields(drag(-30, 400)))
+        #expect(yields(.pinch(scale: 0.98, velocity: -0.1)))
+        #expect(!yields(drag(0, -40)))
+        #expect(!yields(drag(400, 100)))
+        #expect(!yields(drag(100, 100)))
+        #expect(!yields(drag(0, 0)))
+        #expect(!yields(.pinch(scale: 1.02, velocity: 0.5)))
+        // 시작하는 순간 빠르기가 0이면 배율로 본다.
+        #expect(yields(.pinch(scale: 0.97, velocity: 0)))
+        #expect(!yields(.pinch(scale: 1.03, velocity: 0)))
+        #expect(!yields(.pinch(scale: 1, velocity: 0)))
+        // 벌렸다가 오므리는 쪽으로 돌아선 손가락은 빠르기의 방향을 따른다.
+        #expect(yields(.pinch(scale: 1.03, velocity: -0.4)))
+    }
+
+    @Test("커져 있거나 벌리는 중이면 아래로 끌기는 사진을 옮기고 오므리기는 작게 하며, 그 손가락으로는 닫히지 않아야 한다")
+    func keepsWhileZoomed() {
+        #expect(!yields(drag(0, 400), zoomed: true))
+        #expect(!yields(.pinch(scale: 0.9, velocity: -2), zoomed: true))
+        #expect(!yields(.pinch(scale: 0.9, velocity: -2), pinching: true))
+        #expect(!yields(drag(0, 400), pinching: true))
+    }
+
+    @Test("정보가 조금이라도 올라와 있으면 아래로 끌기는 정보만 닫고, 칸에서 커져 들어오지 않았으면 넘기지 않아야 한다")
+    func keepsWithInfoOrWithoutZoomTransition() {
+        #expect(!yields(drag(0, 400), info: 1))
+        #expect(!yields(drag(0, 400), info: 0.02))
+        #expect(!yields(.pinch(scale: 0.9, velocity: -2), info: 1))
+        #expect(!yields(drag(0, 400), canDismiss: false))
+        #expect(!yields(.pinch(scale: 0.9, velocity: -2), canDismiss: false))
+    }
+}
+
 @MainActor
 struct ZoomedOriginalTests {
     private actor Calls {

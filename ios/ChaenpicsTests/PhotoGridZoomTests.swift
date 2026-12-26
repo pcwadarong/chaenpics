@@ -246,6 +246,23 @@ struct GridZoomAnchorTests {
 }
 
 /// 손짓끼리 겹치지 않게 하는 규칙.
+struct GridTapPauseTests {
+    @Test("벌리는 중에 먼저 풀렸어도 실제로 손을 뗀 때부터 잠시 칸 누르기를 막아야 한다")
+    func pausesFromActualLift() {
+        let start = ContinuousClock.now
+        var pause = GridTapPause()
+        #expect(!pause.suppresses(isPinching: false, at: start))
+        #expect(pause.suppresses(isPinching: true, at: start))
+        // 손가락 밑 사진이 빠져 벌리는 중에 풀렸다.
+        pause.lift(at: start)
+        // 0.5초 뒤 실제로 손을 뗐다. 그 뒤 늦게 떨어진 손가락의 탭은 막는다.
+        let lifted = start + .milliseconds(500)
+        pause.lift(at: lifted)
+        #expect(pause.suppresses(isPinching: false, at: lifted + .milliseconds(300)))
+        #expect(!pause.suppresses(isPinching: false, at: lifted + .milliseconds(450)))
+    }
+}
+
 struct GridGestureTests {
     typealias Area = SelectGestureArea.Area
 

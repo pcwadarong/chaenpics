@@ -171,3 +171,17 @@ extension [PhotoGridSection] {
 extension PhotoGridSection {
     static let joinedId = "photoGrid.joined"
 }
+
+/// 두 손가락을 뗀 뒤 잠시 칸 누르기를 받지 않는다. 손가락 하나가 늦게 떨어져 탭으로 들어오면 사진을 열거나 고르게 된다.
+struct GridTapPause {
+    static let duration: Duration = .milliseconds(400)
+    private(set) var liftedAt: ContinuousClock.Instant?
+
+    /// 손을 뗐다. 벌리는 중에 먼저 풀렸어도(손가락 밑 사진이 목록에서 빠졌을 때) 실제로 뗀 때부터 다시 잰다.
+    mutating func lift(at now: ContinuousClock.Instant) { liftedAt = now }
+
+    /// 벌리는 중이거나 방금 뗐으면 칸 누르기를 막는다.
+    func suppresses(isPinching: Bool, at now: ContinuousClock.Instant) -> Bool {
+        isPinching || liftedAt.map { now - $0 < Self.duration } == true
+    }
+}

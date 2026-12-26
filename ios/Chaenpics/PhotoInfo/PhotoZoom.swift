@@ -117,6 +117,31 @@ struct PhotoZoom: Equatable {
         return Gestures(turnsPage: !isHolding, liftsInfo: !isHolding, movesPhoto: isZoomed && !isPinching)
     }
 
+    // MARK: 닫기
+
+    /// 사진 화면을 닫을 수도 있는 손가락의 시작.
+    enum DismissMotion: Equatable {
+        /// 한 손가락 끌기. 속도는 pt/초이고 아래와 오른쪽이 +다.
+        case drag(velocity: CGVector)
+        /// 두 손가락. `scale`은 대기 시작한 때부터의 배율, 속도는 초당 배율이고 오므리면 -다.
+        case pinch(scale: CGFloat, velocity: CGFloat)
+    }
+
+    /// 이 손가락을 사진 화면의 동작으로 받지 않고 iOS 확대 전환의 닫기(목록의 칸으로 줄어들기)에 넘길지.
+    /// 사진 앱처럼 사진만 보이고 원래 크기일 때 아래로 끌거나 오므리면 닫힌다. 닫을지는 놓을 때 iOS가 정한다.
+    /// 커져 있거나 벌리는 중이면 넘기지 않는다. 커진 사진을 오므려 원래 크기로 돌아온 손가락은 시작할 때 커져 있어 사진 화면이 받고,
+    /// 그 손가락으로는 닫히지 않는다. 정보가 조금이라도 올라와 있으면 아래로 끌기는 정보를 닫는다.
+    static func yieldsToDismiss(
+        _ motion: DismissMotion, canDismiss: Bool, infoProgress: CGFloat, isZoomed: Bool, isPinching: Bool
+    ) -> Bool {
+        guard canDismiss, infoProgress == 0, !isZoomed, !isPinching else { return false }
+        switch motion {
+        case .drag(let velocity): return velocity.dy > 0 && velocity.dy > abs(velocity.dx)
+        // 시작하는 순간 빠르기가 아직 0이면 그때까지 오므렸는지로 본다.
+        case .pinch(let scale, let velocity): return velocity < 0 || (velocity == 0 && scale < 1)
+        }
+    }
+
     private static func overdragged(_ value: CGFloat, within range: ClosedRange<CGFloat>) -> CGFloat {
         if value < range.lowerBound { return range.lowerBound - (range.lowerBound - value) * overdragRatio }
         if value > range.upperBound { return range.upperBound + (value - range.upperBound) * overdragRatio }
