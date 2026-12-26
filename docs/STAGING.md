@@ -3,7 +3,7 @@
 이슈 #18의 Cloudflare 부분을 실제로 만드는 순서다. 소유자가 자기 맥에서 `npx wrangler login`을 한 뒤 위에서부터 차례로 실행한다.
 레포의 설정(`api/wrangler.jsonc`의 `env.staging`)은 이 순서대로 만든 것에 맞춰 두었고, 실제 값은 레포에 넣지 않는다.
 
-Sign in with Apple은 유료 Apple 계정이 생긴 뒤에 따로 붙인다. Apple Developer 사이트에서 만들 값은 [APPLE.md](APPLE.md)에 있다. 배포한 서버는 로그인 세션이 없는 요청을 모두 401 `unauthorized`로 거절해서, 로그인(APPLE.md "남은 구현" 1, 2)이 붙기 전에는 앱으로 올리고 지우는 확인을 할 수 없다. 이 문서에서는 만들기, 잠금 확인, 배포와 예약 실행 켜기(11번)까지 한다.
+Sign in with Apple은 유료 Apple 계정이 생긴 뒤에 따로 붙인다. Apple Developer 사이트에서 만들 값은 [APPLE.md](APPLE.md)에 있다. 배포한 서버는 로그인 세션이 없는 요청을 모두 401 `unauthorized`로 거절해서, 로그인(APPLE.md "남은 구현" 1, 2)이 붙기 전에는 앱으로 올리고 지우는 확인을 할 수 없다. 이 문서에서는 만들기, 잠금 확인, 배포와 예약 실행 켜기(11번), 환경 이름 적기(12번)까지 한다.
 
 ## 먼저 알아 둘 것
 
@@ -331,17 +331,108 @@ npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env 
 
 ### prod에서 켜기 전에 할 것
 
-staging은 아래 것 없이 먼저 켠다. 가짜 사진만 올리고, 버킷 이름에 `staging`이 없으면 설정을 만들지 않으며(`api/staging/fill.ts`), 올린 지 30일 안의 파일은 잠금이 막아서다. prod 예약 실행은 이것을 끝내고, prod 버킷 잠금과 토큰을 소유자가 직접 본 뒤 따로 켠다. 자세한 것은 `api/README.md` "배포하기 전에 할 것"에 있다.
+버킷과 DB의 환경 이름을 견주는 확인은 코드에 넣었다(12번, `api/README.md` "환경 이름 확인"). prod 예약 실행은 아래를 끝내고, prod 버킷 잠금과 토큰을 소유자가 직접 본 뒤 따로 켠다. 자세한 것은 `api/README.md` "배포하기 전에 할 것"에 있다.
 
 | 할 것 | 왜 |
 | --- | --- |
-| 버킷에 환경 이름을 적은 파일을 두고, 비우기를 시작할 때 DB의 값과 다르면 멈춘다 | DB와 다른 환경의 버킷이 묶이면, 같은 키의 파일이 있는 사진을 지울 수 있다. `purgeTrash.ts`를 고쳐야 해서 소유자 확인을 받는다 |
+| prod 버킷과 DB에 환경 이름 `prod`를 적는다(12번의 명령을 prod 값으로) | 비우기는 버킷과 DB의 이름이 같을 때만 돈다. 적지 않으면 prod 비우기가 멈춘 채로 남는다 |
 
 지우기 요청이 결과를 알 수 없는 오류로 끝났을 때 복구를 막는 것은 넣었다. 잠금 거절(10069)만 지우지 않은 것으로 보고 복구를 풀며, 나머지는 원본이 보여도 막아 두고 1시간 뒤 다음 실행이 이어서 지운다(`api/README.md` "지우기 요청의 결과를 셋으로 나눈다").
 
 ### 끄기
 
 `api/wrangler.jsonc`의 `env.staging.triggers`를 빼고 8번대로 다시 배포한다. 급하면 대시보드의 Worker 설정에서 cron 트리거를 지운다. 이렇게 끈 것은 다음 배포가 레포의 설정으로 다시 켠다.
+
+## 12. 환경 이름 적기 ⚠️ 되돌릴 수 없음
+
+휴지통 비우기는 시작할 때 버킷의 `meta/environment` 파일과 DB의 `environment` 표에 적힌 이름을 견주고, 둘 다 있고 같을 때만 지운다(`api/README.md` "환경 이름 확인"). staging DB에 prod 버킷이 묶이는 실수가 있어도 다른 환경의 원본을 지우지 않게 하려는 것이다. 이름이 없으면 비우기만 멈추고 알림과 하루 메모 글 지우기, 앱의 다른 기능은 그대로 돈다. 그래서 이름을 넣기 전에 배포해도 안전하고, 넣은 다음 날부터 비우기가 다시 돈다.
+
+> **버킷 파일은 한 번 쓰면 30일 동안 고치거나 지울 수 없다.** 3번의 잠금은 경로 없이 걸어서 버킷의 모든 파일에 걸리고, 지우기뿐 아니라 같은 키에 다시 쓰는 것(덮어쓰기)도 409 `ObjectLockedByBucketPolicy`로 거절한다([R2 Bucket locks](https://developers.cloudflare.com/r2/buckets/bucket-locks/): "Rules without prefix apply to all objects in the bucket", "This includes overwrites, deletes"). 잘못된 이름이나 엉뚱한 버킷에 쓰면 그 30일 동안 비우기가 멈추거나, 그 버킷에 쓰레기 파일이 남는다. 그래서 아래 1번에서 버킷 이름부터 확인한다.
+>
+> 잠금이 30일을 언제부터 세는지(올린 때인지)는 공식 문서에 적혀 있지 않다. 이 문서의 다른 곳처럼 "올린 뒤 30일"로 보고, 그 뒤에도 고쳐야 하면 먼저 `object get`으로 지금 값을 보고 한다.
+
+DB의 줄도 한 번 넣으면 고칠 수 없다. 표의 트리거가 두 번째 넣기와 고치기를 거절한다. 잘못 넣었으면 그 줄을 없애고 다시 넣는다. 없애는 동안은 비우기가 멈출 뿐이다.
+
+모든 명령은 `api/`에서 0번의 `export`와 `npx wrangler login`을 한 창으로 친다. 6번처럼 `npm run staging:config`로 설정 파일을 먼저 다시 만든다.
+
+**1. 버킷 이름을 확인한다.** 셋이 모두 같은 이름이어야 하고 `staging`이 들어가야 한다. 다르면 여기서 멈춘다.
+
+```bash
+npm run staging:config
+echo "$CHAENPICS_STAGING_BUCKET"
+grep '"bucket_name"' wrangler.staging.local.jsonc   # 배포할 Worker가 묶일 버킷
+npx wrangler r2 bucket list                          # 계정에 실제로 있는 버킷
+[[ "$CHAENPICS_STAGING_BUCKET" == *staging* ]] && echo "이름 확인" || echo "멈춘다: staging이 없는 이름"
+npx wrangler r2 object get "$CHAENPICS_STAGING_BUCKET/meta/environment" --remote --pipe   # 처음이면 없다는 오류가 맞다
+```
+
+마지막 줄에서 이미 값이 나오면 쓰지 않는다. 그 값이 `staging`이면 1번은 끝난 것이고 3번으로 간다. 다른 값이면 멈추고 이슈에 남긴다.
+
+**2. 마이그레이션을 적용하고 DB에 한 줄 넣는다.** 마이그레이션 `0015_environment.sql`이 표를 만든다. 7번과 같은 명령이라 이미 적용한 것은 건너뛴다.
+
+```bash
+npx wrangler d1 migrations apply DB --remote --config wrangler.staging.local.jsonc --env staging
+npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env staging \
+  --command "INSERT INTO environment (id, name) VALUES (1, 'staging')"
+```
+
+**3. 버킷에 파일을 쓴다.** ⚠️ 여기서부터 30일 동안 고칠 수 없다. 1번의 확인이 끝났을 때만 친다.
+
+```bash
+label=$(mktemp)
+printf 'staging\n' > "$label"
+npx wrangler r2 object put "$CHAENPICS_STAGING_BUCKET/meta/environment" --file "$label" --content-type text/plain --remote
+rm "$label"
+```
+
+`--remote`를 빠뜨리면 로컬 R2에 쓰고 끝난다. 끝 줄바꿈은 비우기가 빼고 본다. 대소문자는 그대로 보니 `staging` 그대로 쓴다.
+
+**4. 두 쪽을 확인한다.**
+
+```bash
+npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env staging --command "SELECT id, name FROM environment"
+npx wrangler r2 object get "$CHAENPICS_STAGING_BUCKET/meta/environment" --remote --pipe
+```
+
+| 확인 | 정상 |
+| --- | --- |
+| `SELECT` | `id` 1, `name` `staging` 한 줄 |
+| `object get` | `staging` |
+
+**5. 배포한다.** 8번 그대로 `npm run staging:config`부터 한다. 마이그레이션(2번)을 배포보다 먼저 해야 한다. 표 없이 배포하면 비우기가 "DB 읽지 못함"으로 멈춘다(지우지는 않는다).
+
+**6. 다음 예약 실행 로그를 본다.** 11번의 4처럼 `wrangler tail`을 띄운다.
+
+| 로그 | 뜻 |
+| --- | --- |
+| `휴지통 비우기: n장 지움, m장 남음` | 이름이 맞아 비우기가 돌았다 |
+| `환경 이름이 맞지 않아 휴지통 비우기를 멈췄다: DB ..., 버킷 ..., Worker 설정 ...` 다음 `휴지통 비우기 실패: environment_unverified` | 비우기만 멈췄다. `없음`, `읽지 못함`, `모르는 값`이 찍힌 쪽을 2~4번으로 다시 본다 |
+
+### prod에 쓸 명령
+
+prod도 순서와 명령이 같고 값만 바꾼다. prod 문서를 쓸 때 아래를 가져다 쓴다. `<prod 버킷>`, `<prod 설정 파일>`, `<prod env>`는 prod를 만들 때 정한 값이다.
+
+```bash
+# 1. 확인: 셋이 같은 버킷이고, staging이 들어가지 않아야 한다
+grep '"bucket_name"' <prod 설정 파일>
+npx wrangler r2 bucket list
+npx wrangler r2 object get "<prod 버킷>/meta/environment" --remote --pipe
+# 2. DB
+npx wrangler d1 migrations apply DB --remote --config <prod 설정 파일> --env <prod env>
+npx wrangler d1 execute DB --remote --config <prod 설정 파일> --env <prod env> \
+  --command "INSERT INTO environment (id, name) VALUES (1, 'prod')"
+# 3. 버킷 ⚠️ 30일 동안 고칠 수 없다
+label=$(mktemp); printf 'prod\n' > "$label"
+npx wrangler r2 object put "<prod 버킷>/meta/environment" --file "$label" --content-type text/plain --remote
+rm "$label"
+# 4. 확인
+npx wrangler d1 execute DB --remote --config <prod 설정 파일> --env <prod env> --command "SELECT id, name FROM environment"
+npx wrangler r2 object get "<prod 버킷>/meta/environment" --remote --pipe
+```
+
+> **staging과 prod의 이름을 섞어 쓰지 않는다.** prod 버킷에 `staging`을 쓰면 30일 동안 prod 비우기가 멈춘다. 이름이 맞지 않는 쪽으로 틀리면 지우지 않고 멈추지만, 버킷과 DB에 둘 다 틀린 같은 이름을 쓰면 이 확인이 막지 못한다. 1번의 버킷 확인을 건너뛰지 않는다.
+
+백업(`scripts/backup.sh`)은 `originals/`, `live/`, `thumbs/`만 받아서 이 파일은 백업 디스크에 가지 않는다. D1 백업에는 `environment`의 줄이 들어가서, 다른 환경의 D1에 되살리면 이름이 따라간다(`api/README.md` "D1 되살리기").
 
 ## 다 했는지 보기
 
@@ -356,3 +447,4 @@ staging은 아래 것 없이 먼저 켠다. 가짜 사진만 올리고, 버킷 �
 | 업로드, 휴지통, 복구, 지금 비우기를 한 번씩 | 로그인 뒤. 가짜 사진으로 | 로그인 뒤 |
 | 백업 복원 | 로그인 뒤. `scripts/backup.sh`를 staging 버킷에 돌리고 `scripts/verify-backup.ts`로 확인한 뒤 디스크에서 되살려 열어 본다([BACKUP.md](BACKUP.md) "staging에서 해 보기", 윈도우는 [BACKUP-WINDOWS.md](BACKUP-WINDOWS.md)를 `$BackupEnv = "staging"`으로) | 로그인 뒤 |
 | 예약 실행(휴지통 비우기, 알림, 하루 메모 글 지우기) 켜기 | 11번. 손 확인이 끝난 뒤 그 PR을 머지하고 배포한다 | 로그인 뒤 |
+| 버킷과 DB에 환경 이름 `staging`을 적는다 | 12번. 적기 전에는 비우기만 멈춘다 | 된다 |
