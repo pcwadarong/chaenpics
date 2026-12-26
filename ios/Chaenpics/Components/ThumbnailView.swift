@@ -17,12 +17,15 @@ struct ThumbnailView: View {
     /// `shrunkTo`는 줄여 둔 칸 크기다. 칸이 커지면 다시 읽는다.
     @State private var shown: (photoId: Photo.ID, size: ThumbnailSize, image: UIImage, shrunkTo: CGSize?)?
     @Environment(\.serverReloads) private var reloads
+    /// 스크롤 뷰의 보이는 곳과 겹치는지. 그리드는 위아래에 칸을 미리 그려 두는데, 그 칸까지 큰 파일을 받지 않는다.
+    @State private var isOnScreen = false
 
     /// 큰 썸네일로 바꾸기 전에 칸이 머물러야 하는 시간. 빠르게 넘기는 동안 지나가는 칸마다 큰 파일을 받지 않게 한다.
     private static let largeDelay: Duration = .milliseconds(350)
 
     var body: some View {
         let image = shown.flatMap { $0.photoId == photoId ? $0.image : nil }
+        let wanted: ThumbnailSize = size == .large && isOnScreen ? .large : .small
 
         (fitsInside && image != nil ? Color.clear : Theme.Colors.line)
             .overlay {
@@ -46,7 +49,12 @@ struct ThumbnailView: View {
             }
             .clipped()
             // 서버가 꺼져 못 받은 칸은 다시 연결하거나 서버가 저절로 돌아오면(`serverReloads`) 다시 받는다.
-            .task(id: Read(photoId: photoId, size: size, pixelSize: pixelSize, reloads: reloads)) {
+            .onGeometryChange(for: Bool.self) { proxy in
+                // 작은 썸네일만 쓰는 칸은 볼 필요가 없다. 스크롤 뷰 밖에 놓인 썸네일은 보이는 것으로 친다.
+                guard size == .large, let visible = proxy.bounds(of: .scrollView) else { return true }
+                return visible.intersects(CGRect(origin: .zero, size: proxy.size))
+            } action: { isOnScreen = $0 }
+            .task(id: Read(photoId: photoId, size: wanted, pixelSize: pixelSize, reloads: reloads)) {
                 // 받은 파일은 바뀌지 않아 다시 받지 않는다. 큰 것을 받아 둔 칸은 작게 보여도 그대로 쓴다.
                 if shown?.photoId != photoId || shown?.shrunkTo.map({ !Self.covers($0, pixelSize) }) == true {
                     // 한 장을 못 읽어도 나머지 화면은 쓸 수 있게 회색 칸으로 남긴다.
@@ -57,7 +65,7 @@ struct ThumbnailView: View {
                     guard !Task.isCancelled else { return }
                     shown = (photoId, .small, shrunk ?? image, shrunk == nil ? nil : pixelSize)
                 }
-                guard size == .large, shown?.size != .large else { return }
+                guard wanted == .large, shown?.size != .large else { return }
                 try? await Task.sleep(for: Self.largeDelay)
                 // 큰 것을 못 받으면 작은 것을 그대로 둔다.
                 guard !Task.isCancelled, let image = try? await repository.thumbnail(for: photoId, size: .large),

@@ -116,7 +116,7 @@ struct GridZoomAnchorTests {
         let row = three.frame(ofCell: 3, inSection: 0)
         let blank = try #require(GridZoomAnchor(at: CGPoint(x: 380, y: row.midY), in: sections, tops: three))
         #expect(blank.cellId == sections[0].cells[3].id)
-        // 그리드 위의 폴더 머리글과 사진이 적은 폴더의 아래 빈자리에서도 벌릴 수 있다.
+        // 그리드 바깥의 점도 가장 가까운 칸으로 찾는다. 사진이 적은 폴더의 아래 빈자리에서 벌릴 수 있다.
         let above = try #require(GridZoomAnchor(at: CGPoint(x: 10, y: -80), in: sections, tops: three))
         #expect(above.cellId == sections[0].cells[0].id)
         let last = try #require(sections.last?.cells.indices.last)
@@ -152,5 +152,20 @@ struct GridGestureTests {
         #expect(!Area.mayBegin(.pinch, while: [.press]))
         #expect(!Area.mayBegin(.pinch, while: [.pan]))
         #expect(Area.mayBegin(.pinch, while: []))
+    }
+
+    @Test("놓은 뒤 새 칸 크기로 돌아가는 중일 때, 꾹 누르기와 끌어 고르기가 시작되지 않고 다시 벌릴 수는 있어야 한다")
+    func settlingBlocksSelecting() {
+        #expect(!Area.mayBegin(.press, while: [], settling: true))
+        #expect(!Area.mayBegin(.pan, while: [], settling: true))
+        #expect(Area.mayBegin(.pinch, while: [], settling: true))
+    }
+
+    @Test("벌리기를 시작할 때, 그리드와 그 아래 빈자리에서는 받고 그리드 위의 버튼 줄에서는 받지 않아야 한다")
+    func pinchStartsOnGridOrBelow() {
+        let grid = CGRect(x: 0, y: 0, width: 390, height: 124)
+        #expect(Area.pinchMayStart(at: CGPoint(x: 200, y: 60), in: grid))
+        #expect(Area.pinchMayStart(at: CGPoint(x: 200, y: 500), in: grid))
+        #expect(!Area.pinchMayStart(at: CGPoint(x: 200, y: -10), in: grid))
     }
 }

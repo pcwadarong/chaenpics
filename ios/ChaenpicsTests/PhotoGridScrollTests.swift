@@ -332,7 +332,7 @@ struct PhotoGridScrollTests {
         let before = box.selection
         let isDisabled = DisabledBox()
         let screen = try HostedScreen(
-            SelectingGrid(cells: cells, repository: MockPhotoRepository(library: library), box: box, isDisabled: isDisabled)
+            SelectingGrid(cells: CellsBox(cells), repository: MockPhotoRepository(library: library), box: box, isDisabled: isDisabled)
                 .defaultAppStorage(defaults)
         )
         try await waitUntil { screen.window.descendant(SelectGestureArea.Area.self)?.pinch.view != nil }
@@ -350,6 +350,96 @@ struct PhotoGridScrollTests {
         isDisabled.value = true
         try await waitUntil { !area.pinch.isOn }
         #expect(!area.press.isOn && !area.pan.isOn)
+    }
+
+    @Test("다른 화면에서 칸 크기 단계가 바뀌었을 때, 보던 맨 위 사진이 그 자리에 남아야 한다", .timeLimit(.minutes(1)))
+    func columnsChangedElsewhereKeepsTop() async throws {
+        let suite = "PhotoGridScrollTests.elsewhere.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (screen, scroll, _, _) = try await folder(days: Self.mixedDays + Array(repeating: 7, count: 200), defaults: defaults)
+        // 열 칸으로 줄여도 그 사진이 목록 끝에 막히지 않을 깊이.
+        try await move(scroll, to: 3_000)
+
+        for columns in [10, 1, 3] {
+            // 상태 막대 아래, 보이는 곳의 위 끝에 걸친 줄의 왼쪽 칸. 그리드가 기준으로 삼는 칸이다.
+            let visibleTop = scroll.convert(scroll.bounds, to: nil).minY + scroll.adjustedContentInset.top
+            let (place, frame) = try #require(shownCells(on: screen).filter { $0.value.maxY > visibleTop }.min {
+                ($0.value.minY, $0.value.minX) < ($1.value.minY, $1.value.minX)
+            })
+            defaults.set(columns, forKey: GridColumns.storageKey)
+            let width = PhotoGrid.cellSize(gridWidth: scroll.bounds.width, columns: columns).width
+            try await waitUntil { shownCells(on: screen)[place].map { abs($0.width - width) < 0.5 } == true }
+            // 스크롤은 새 배치가 들어간 뒤(늦으면 0.3초 뒤)에 옮긴다.
+            try await Task.sleep(for: .milliseconds(500))
+            let after = try #require(shownCells(on: screen)[place], "\(columns)칸으로 바뀐 뒤 보던 사진이 화면에 없다")
+            #expect(abs(after.minY - frame.minY) < 2, "\(columns)칸: 보던 사진이 \(frame.minY)에서 \(after.minY)로 옮겨 갔다")
+        }
+    }
+
+    @Test("큰 썸네일을 쓰는 칸을 화면 밖에 미리 그려 두었을 때, 보이는 칸만 큰 파일을 받아야 한다", .timeLimit(.minutes(1)))
+    func largeThumbnailsOnlyOnScreen() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: library))
+        let ids = library.photos.prefix(30).map(\.id)
+        let screen = try HostedScreen(
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(ids, id: \.self) { ThumbnailView(photoId: $0, repository: repository, size: .large).frame(height: 300) }
+                }
+            }
+        )
+        try await waitUntil { screen.window.descendant(UIScrollView.self) != nil }
+        let scroll = try #require(screen.window.descendant(UIScrollView.self))
+        // 칸이 머무는 0.35초를 넉넉히 기다린다.
+        try await Task.sleep(for: .seconds(1))
+        let visible = Int((scroll.bounds.height / 302).rounded(.up)) + 1
+        let first = await repository.largeThumbnailReads.count
+        #expect(first > 0, "보이는 칸이 큰 파일을 받지 않았다")
+        #expect(first <= visible, "보이는 \(visible)칸보다 많은 \(first)칸이 큰 파일을 받았다")
+
+        try await move(scroll, to: 302 * 20)
+        try await Task.sleep(for: .seconds(1))
+        let second = await repository.largeThumbnailReads.count
+        #expect(second > first, "내려서 보이게 된 칸이 큰 파일을 받지 않았다")
+        #expect(second <= first + visible * 2)
+    }
+
+    @Test("벌리는 동안 손가락 밑의 사진이 목록에서 빠졌을 때, 놓은 뒤 새 칸 크기로 돌아오고 칸을 누를 수 있어야 한다",
+          .timeLimit(.minutes(1)))
+    func pinchAfterAnchorRemoved() async throws {
+        let suite = "PhotoGridScrollTests.removed.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cells = CellsBox(library.photos.prefix(12).map { PhotoGridCell(photo: $0) })
+        let box = SelectionBox()
+        box.selection = .selecting(cells.value[1], in: nil)
+        let screen = try HostedScreen(
+            SelectingGrid(cells: cells, repository: MockPhotoRepository(library: library), box: box, isDisabled: DisabledBox())
+                .defaultAppStorage(defaults)
+        )
+        try await waitUntil { screen.window.descendant(SelectGestureArea.Area.self)?.pinch.view != nil }
+        let area = try #require(screen.window.descendant(SelectGestureArea.Area.self))
+
+        // 첫 칸 위에서 벌리기 시작한 뒤, 다시 읽은 목록에서 그 사진이 빠진다.
+        let location = CGPoint(x: 20, y: 60)
+        area.handlePinch(.began, scale: 1, at: location)
+        area.handlePinch(.changed, scale: 0.5, at: location)
+        cells.value.removeFirst()
+        try await Task.sleep(for: .milliseconds(100))
+        area.handlePinch(.ended, scale: 0.5, at: location)
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(defaults.integer(forKey: GridColumns.storageKey) == 6)
+
+        // 칸은 크기를 바꾸는 접근성 동작을 가진 요소다. 고르지 않은 칸을 누른다.
+        let element = try #require(screen.elements.last {
+            $0.accessibilityCustomActions?.contains { $0.name == "사진 크게 보기" } == true && !$0.isSelected
+        })
+        let width = PhotoGrid.cellSize(gridWidth: area.bounds.width, columns: 6).width
+        let shownWidth = element.accessibilityFrame.width
+        #expect(abs(shownWidth - width) < 0.5, "놓은 배율이 남아 칸이 \(shownWidth)pt다")
+        let before = box.selection
+        #expect(element.activate())
+        try await waitUntil { box.selection != before }
     }
 
 }
@@ -428,8 +518,14 @@ private final class DisabledBox {
 }
 
 /// 고르는 중인 그리드 하나. 고른 사진은 시험이 들고 있는 곳에 둔다.
+@MainActor @Observable
+private final class CellsBox {
+    var value: [PhotoGridCell]
+    init(_ value: [PhotoGridCell]) { self.value = value }
+}
+
 private struct SelectingGrid: View {
-    let cells: [PhotoGridCell]
+    let cells: CellsBox
     let repository: any PhotoRepository
     let box: SelectionBox
     let isDisabled: DisabledBox
@@ -437,7 +533,7 @@ private struct SelectingGrid: View {
     var body: some View {
         ScrollView {
             PhotoGrid(
-                sections: [PhotoGridSection(id: "photos", header: nil, cells: cells)],
+                sections: [PhotoGridSection(id: "photos", header: nil, cells: cells.value)],
                 repository: repository, editCount: 0,
                 actions: .init(open: { _ in }, toggleStack: { _ in }),
                 selection: Binding(get: { box.selection }, set: { box.selection = $0 })

@@ -173,7 +173,9 @@ struct PhotoGrid: View {
                     // 그려 둔 여유가 한 단계 줄인 그림을 덮어서, 벌리기를 시작할 때 칸을 더 만들지 않는다.
                     began: { zoom.begin(at: $0, anchor: GridZoomAnchor(at: $0, in: laid, tops: tops), gridHeight: tops.height, width: gridWidth) },
                     changed: { zoom.follow(GridColumns.shownScale($0, from: columns)) },
-                    ended: { settle($0, from: columns) }
+                    ended: { settle($0, from: columns) },
+                    // 놓은 크기에서 새 칸 크기로 줄어드는 동안은 그림과 칸 자리가 달라 고르는 손짓을 받지 않는다.
+                    isSettling: { zoom.suppressesTaps }
                 ) : nil)
                 headerSamples
             }
@@ -187,9 +189,17 @@ struct PhotoGrid: View {
                 visibleSections.viewport = $0
                 builtRange = BuiltRange(keeping: builtRange, around: $0, in: visibleSections)
             }
-            .onChange(of: Arrangement(sections: laid, editCount: editCount, columns: columns)) { before, after in
-                // 칸 크기를 바꿀 때는 `settle`이 자리와 그릴 범위를 정했다.
-                guard before.columns == after.columns else { return }
+            .onChange(of: Arrangement(source: sections, sections: laid, editCount: editCount, columns: columns)) { before, after in
+                if before.columns != after.columns {
+                    // 이 그리드에서 바꿨으면 `settle`이 자리와 그릴 범위를 정했다. 같은 차례에 목록도 바뀌었으면 범위만 다시 잡는다.
+                    if zoom.takeSettled(after.columns) {
+                        if !before.hasSameSource(as: after) { resetBuiltRange(after.columns) }
+                    } else {
+                        // 다른 그리드나 지도 보기에서 바뀌었다. 보던 맨 위 칸이 그대로 맨 위에 오게 한다.
+                        keepTop(from: before, to: after)
+                    }
+                    return
+                }
                 // 묶음을 펼치거나 거르면 화면은 그대로라, 그릴 범위도 보던 날짜를 따라가지 않고 보이는 영역에서 다시 잡는다.
                 // 따라가면 범위만 밀려 화면 안에 칸이 하나도 남지 않는다.
                 guard before.editCount != after.editCount,
@@ -239,8 +249,14 @@ struct PhotoGrid: View {
         let before = SectionTops(sections: laidOut(columns), gridWidth: gridWidth, columns: columns, headerHeights: headerHeights)
         let laid = laidOut(next)
         let tops = SectionTops(sections: laid, gridWidth: gridWidth, columns: next, headerHeights: headerHeights)
+        zoom.settledColumns = next
+        // 벌리는 동안 손가락 밑의 사진이 목록에서 빠졌으면 맞출 자리가 없다. 그래도 배율과 탭 막기는 풀어야,
+        // 확대된 그림과 배율이 빠진 칸 자리(고르기 손짓이 쓰는 자리)가 어긋난 채 남지 않는다.
         guard let point = anchor.point(in: laid, tops: tops) else {
             storedColumns = next
+            visibleSections.columns = next
+            zoom.release(animated: false)
+            resetBuiltRange(next)
             return .init(offset: 0, heightChange: tops.height - before.height)
         }
         let offset = point.y - finger.y
@@ -259,6 +275,25 @@ struct PhotoGrid: View {
         }
         zoom.release(animated: !reduceMotion)
         return .init(offset: offset, heightChange: tops.height - before.height)
+    }
+
+    /// 이 그리드 밖에서 단계가 바뀌었을 때. 같은 스크롤 자리에 두면 줄 높이가 달라 전혀 다른 사진이 보인다.
+    private func keepTop(from before: Arrangement, to after: Arrangement) {
+        let old = SectionTops(sections: before.sections, gridWidth: gridWidth, columns: before.columns, headerHeights: headerHeights)
+        let tops = SectionTops(sections: after.sections, gridWidth: gridWidth, columns: after.columns, headerHeights: headerHeights)
+        let top = CGPoint(x: 1, y: max(0, -visibleSections.viewport.gridTop))
+        guard let anchor = GridZoomAnchor(at: top, in: before.sections, tops: old),
+              let point = anchor.point(in: after.sections, tops: tops)
+        else {
+            resetBuiltRange(after.columns)
+            return
+        }
+        // 칸 안의 자리는 칸 크기에 따라 달라서, 맨 위 칸의 위 끝을 맞춘다.
+        let offset = (point.y - anchor.unit.y * tops.cellSize.height) - (top.y - anchor.unit.y * old.cellSize.height)
+        var viewport = visibleSections.viewport
+        viewport.gridTop -= offset
+        builtRange = BuiltRange(around: viewport, sections: after.sections, tops: tops)
+        zoom.area?.shift(.init(offset: offset, heightChange: tops.height - old.height))
     }
 
     private func resetBuiltRange(_ columns: Int) {
@@ -287,15 +322,24 @@ struct PhotoGrid: View {
     }
 
     private struct Arrangement: Equatable {
+        /// 단계와 상관없는 받은 목록. 단계가 바뀐 차례에 목록도 바뀌었는지 본다.
+        let source: [PhotoGridSection]
+        /// 그 단계에서 놓은 목록.
         let sections: [PhotoGridSection]
         let editCount: Int
         let columns: Int
 
-        /// 줄의 자리를 정하는 값만 본다. 사진까지 비교하면 장 수만큼 오래 걸린다.
         static func == (left: Arrangement, right: Arrangement) -> Bool {
-            left.editCount == right.editCount && left.columns == right.columns && left.sections.elementsEqual(right.sections) {
-                $0.id == $1.id && $0.header == $1.header && $0.cells.count == $1.cells.count
-            }
+            left.columns == right.columns && left.hasSameSource(as: right) && Self.sameRows(left.sections, right.sections)
+        }
+
+        func hasSameSource(as other: Arrangement) -> Bool {
+            editCount == other.editCount && Self.sameRows(source, other.source)
+        }
+
+        /// 줄의 자리를 정하는 값만 본다. 사진까지 비교하면 장 수만큼 오래 걸린다.
+        private static func sameRows(_ left: [PhotoGridSection], _ right: [PhotoGridSection]) -> Bool {
+            left.elementsEqual(right) { $0.id == $1.id && $0.header == $1.header && $0.cells.count == $1.cells.count }
         }
     }
 
@@ -377,6 +421,15 @@ private final class GridZoom {
     @ObservationIgnored weak var area: SelectGestureArea.Area?
     /// VoiceOver 동작으로 칸(두 번째 값)을 기준으로 단계(첫 번째 값)를 바꾼다. 그리드를 그릴 때마다 지금 단계로 바꿔 둔다.
     @ObservationIgnored var change: ((Int, PhotoGridCell) -> Void)?
+
+    /// 이 그리드가 손짓이나 VoiceOver로 바꾼 단계. 그리드 밖에서 바뀐 것과 가른다.
+    @ObservationIgnored var settledColumns: Int?
+
+    /// 이 그리드가 `columns`로 바꿨는지 보고 지운다.
+    func takeSettled(_ columns: Int) -> Bool {
+        defer { settledColumns = nil }
+        return settledColumns == columns
+    }
 
     /// 손가락을 뗀 때. 손가락 하나가 늦게 떨어져 들어오는 탭을 잠시 받지 않는다.
     @ObservationIgnored private var endedAt: ContinuousClock.Instant?

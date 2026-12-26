@@ -29,6 +29,8 @@ struct SelectGestureArea: UIViewRepresentable {
         let changed: (CGFloat) -> Void
         /// 놓은 배율. 취소되면 1이다. 손가락 밑의 사진을 제자리에 두려면 스크롤을 얼마나 옮겨야 하는지 돌려준다.
         let ended: (CGFloat) -> Shift
+        /// 놓은 뒤 새 칸 크기로 돌아가는 중인지. 그동안은 꾹 누르기와 끌어 고르기를 받지 않는다.
+        var isSettling: () -> Bool = { false }
     }
 
     /// 칸 크기를 바꾼 뒤 스크롤을 옮길 거리와, 그리드의 높이가 바뀐 만큼.
@@ -117,11 +119,18 @@ struct SelectGestureArea: UIViewRepresentable {
         enum Gesture: Hashable { case press, pan, pinch }
 
         /// 벌리는 중에 손가락 하나가 칸에 머물러도 고르기가 시작되지 않고, 고르는 손짓 중에는 크기가 바뀌지 않는다.
-        nonisolated static func mayBegin(_ gesture: Gesture, while active: Set<Gesture>) -> Bool {
+        /// 놓은 뒤 새 칸 크기로 돌아가는 동안(`settling`)은 그림과 칸 자리가 달라 고르는 손짓을 받지 않는다.
+        nonisolated static func mayBegin(_ gesture: Gesture, while active: Set<Gesture>, settling: Bool = false) -> Bool {
             switch gesture {
             case .pinch: active.isDisjoint(with: [.press, .pan])
-            case .press, .pan: !active.contains(.pinch)
+            case .press, .pan: !active.contains(.pinch) && !settling
             }
+        }
+
+        /// 사진이 적은 폴더를 작게 줄이면 화면 대부분이 그리드 아래 빈자리라 거기서도 받는다. 기준은 가장 가까운 칸이다.
+        /// 그리드 위(하위 폴더 줄, 칩, 버튼)에서는 받지 않는다. 늦게 뗀 손가락이 그 버튼의 탭으로 들어간다.
+        nonisolated static func pinchMayStart(at point: CGPoint, in grid: CGRect) -> Bool {
+            point.y >= grid.minY && point.x >= grid.minX && point.x <= grid.maxX
         }
 
         private var activeGestures: Set<Gesture> {
@@ -130,9 +139,12 @@ struct SelectGestureArea: UIViewRepresentable {
         }
 
         override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            // 사진 앱처럼 그리드 밖(사진이 적은 폴더의 아래 빈자리, 위의 머리글)에서 벌려도 바뀐다. 기준은 가장 가까운 칸이다.
-            if recognizer === pinch { return pinchHandlers != nil && Self.mayBegin(.pinch, while: activeGestures) }
-            guard Self.mayBegin(recognizer === press ? .press : .pan, while: activeGestures) else { return false }
+            if recognizer === pinch {
+                return pinchHandlers != nil && Self.mayBegin(.pinch, while: activeGestures)
+                    && Self.pinchMayStart(at: pinch.location(in: self), in: bounds)
+            }
+            let settling = pinchHandlers?.isSettling() == true
+            guard Self.mayBegin(recognizer === press ? .press : .pan, while: activeGestures, settling: settling) else { return false }
             if recognizer === press {
                 let point = press.location(in: self)
                 guard bounds.contains(point), convert(point, to: nil).x > Self.backSwipeWidth else { return false }
