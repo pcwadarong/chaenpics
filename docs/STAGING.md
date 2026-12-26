@@ -216,9 +216,9 @@ curl -s -w ' %{http_code}\n' https://<staging 웹 주소>/api/folders
 
 | 어디에 | 무엇을 | 언제 |
 | --- | --- | --- |
-| Apple Services ID의 Domains | `<staging 웹 주소>`(`https://` 없이) | APPLE.md 4번 |
-| Apple Services ID의 Return URLs | `https://<staging 웹 주소>/<경로>` | APPLE.md 4번. 경로는 웹 로그인(APPLE.md "남은 구현" 6c)이 정한다 |
-| Worker vars `WEB_ORIGIN` | `https://<staging 웹 주소>`(끝에 `/` 없이) | 웹 로그인(6c)과 같이. 비어 있는 동안 Worker는 웹의 쓰기 요청과 웹 로그인을 모두 거절한다. 대시보드에서 넣으면 다음 `wrangler deploy`가 설정의 빈 값으로 되돌리므로, 넣는 방법(`staging:config`로 채우기, 또는 공개 이름이라 `wrangler.jsonc`에 커밋)은 6c에서 정한다 |
+| Apple Services ID의 Domains | `chaenpics-web-staging.pages.dev`(`https://` 없이) | APPLE.md 4번 |
+| Apple Services ID의 Return URLs | `https://chaenpics-web-staging.pages.dev/login` | APPLE.md 4번 |
+| Worker vars `WEB_ORIGIN` | `https://chaenpics-web-staging.pages.dev`(끝에 `/` 없이) | 공개 이름이라 `api/wrangler.jsonc`의 `env.staging.vars`에 커밋했다(6c). 대시보드에 넣으면 다음 `wrangler deploy`가 설정의 값으로 되돌린다. 비어 있으면 Worker는 웹의 쓰기 요청과 웹 로그인을 모두 거절한다. 바꾸면 api를 다시 배포한다 |
 
 무르려면 `../api/node_modules/.bin/wrangler pages project delete chaenpics-web-staging`이다. Pages에는 화면 파일만 있어서 D1과 R2는 그대로다.
 

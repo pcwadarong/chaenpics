@@ -15,10 +15,11 @@ Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. �
 | 세션 | 서버가 HMAC으로 서명한 토큰을 준다. DB를 바꾸지 않는다. 모든 기기를 한꺼번에 끊으려면 `SESSION_SECRET`을 바꾼다 | 데스크 |
 | 세션 토큰을 두는 곳 | 앱은 Keychain. 웹은 `HttpOnly`, `Secure`, `SameSite=Strict` 쿠키이고, JS가 읽는 저장소(localStorage 등)에는 두지 않는다 | 데스크 |
 | 세션 기간 | 쓸 때마다 만료를 늘린다(sliding). 앱은 마지막으로 쓴 뒤 1년, 웹은 30일. 그 안에 한 번이라도 쓰면 계속 유지된다 | 소유자 |
-| 로그아웃과 탈퇴 | 로그아웃은 기기에서 토큰을 지운다. 탈퇴는 만들지 않는다. 그래서 Sign in with Apple 키도 지금 만들지 않는다 | 데스크 |
+| 로그아웃과 탈퇴 | 로그아웃은 기기에서 토큰을 지운다. 웹은 쿠키를 JS가 지울 수 없어 서버(`POST /auth/logout`)가 이 브라우저의 쿠키만 비운다. 탈퇴는 만들지 않는다. 그래서 Sign in with Apple 키도 지금 만들지 않는다 | 데스크 |
 | 백업 스크립트 | `BACKUP_TOKEN`을 따로 둔다. `POST /backups`만 통과하고, 환경마다 다른 값을 쓴다 | 데스크 |
 | Team ID | `ios/project.yml`에 커밋한다. 서명된 앱 안에 보이는 공개 값이다 | 데스크 |
 | 웹과 API | Pages Functions가 `/api`를 Worker로 넘긴다. 같은 출처라 Worker에 CORS를 더하지 않고, 세션 쿠키를 쓸 수 있다 | 데스크 |
+| 웹 로그인 값 | Services ID `com.pcwadarong.chaenpics.web`, 돌아올 주소 `https://chaenpics-web-staging.pages.dev/login`. Apple JS를 창(popup)으로 써서 `/login`이 실제로 요청을 받지 않아도 되고, 정적 Pages와 맞는다 | 데스크 |
 | Apple 버튼 | 시안은 모양만 보인다. 앱은 SwiftUI의 `SignInWithAppleButton`(검정), 웹은 Apple JS의 공식 버튼(검정)을 그대로 쓰고 모서리만 0으로 줄인다 | 데스크 |
 
 > **세션은 하나씩 끊을 수 없다.** 서명 토큰은 서버에 남지 않아서, 폰을 잃어버리면 `SESSION_SECRET`을 바꿔 모든 기기의 로그인을 푼다. 혼자 쓰는 앱이라 기기가 둘(폰, 맥)뿐이어서 이렇게 정했다. 하나씩 끊어야 하면 그때 세션 테이블을 더한다.
@@ -44,15 +45,15 @@ Cloudflare 쪽(staging Worker, D1, R2)은 [STAGING.md](STAGING.md)에 있다. �
 
 ## 값이 어디로 가나
 
-값이 정해진 공개 값(Team ID, APNs Key ID)은 실제 값을 적었고, 나머지는 자리 표시자다. Worker 쪽 이름은 제안이고, 구현 PR이 정한 이름이 이긴다.
+값이 정해진 공개 값(Team ID, APNs Key ID, Services ID, staging 웹 주소)은 실제 값을 적었고, 나머지는 자리 표시자다. Worker 쪽 이름은 제안이고, 구현 PR이 정한 이름이 이긴다.
 
 | 값 | 만드는 곳 | 구분 | 넣는 곳 |
 | --- | --- | --- | --- |
 | Team ID `R829AGX289` (10자) | 1번 | 공개 | `ios/project.yml`의 `DEVELOPMENT_TEAM`(넣었다), `api/wrangler.jsonc`의 `env.staging.vars`(`APPLE_TEAM_ID`, 넣었다) |
 | 앱 번들 id `com.pcwadarong.chaenpics` | 2번 | 공개 | 이미 `project.yml`. Worker vars(`APPLE_BUNDLE_ID`, 로그인 토큰의 `aud`. 푸시의 topic) |
 | 위젯 번들 id, App Group | 2번 | 공개 | 이미 `project.yml` |
-| Services ID `<SERVICES_ID>` (예: `com.pcwadarong.chaenpics.web`) | 4번 | 공개 | `web/` 빌드 설정, Worker vars(`APPLE_SERVICES_ID`, 웹 로그인 토큰의 `aud`). 비어 있으면 웹 로그인을 모두 거절한다 |
-| 웹 돌아올 주소 `https://<staging 웹 주소>/<경로>` | 4번 | 공개 | Apple의 Services ID 설정, `web/` 빌드 설정. 그 출처(`https://<staging 웹 주소>`)는 Worker vars(`WEB_ORIGIN`)에도 넣는다. 비어 있으면 웹의 쓰기 요청을 모두 거절한다 |
+| Services ID `com.pcwadarong.chaenpics.web` | 4번 | 공개 | `web/src/auth/appleId.ts`의 `APPLE_SERVICES_ID`(넣었다), `api/wrangler.jsonc`의 `env.staging.vars`(`APPLE_SERVICES_ID`, 웹 로그인 토큰의 `aud`, 넣었다). 비어 있으면 웹 로그인을 모두 거절한다 |
+| 웹 돌아올 주소 `https://chaenpics-web-staging.pages.dev/login` | 4번 | 공개 | Apple의 Services ID 설정. 웹은 지금 페이지의 출처에 `/login`(`web/src/auth/appleId.ts`의 `RETURN_PATH`)을 붙여 쓴다. 그 출처(`https://chaenpics-web-staging.pages.dev`)는 `api/wrangler.jsonc`의 `env.staging.vars`(`WEB_ORIGIN`, 넣었다)에도 있다. 비어 있으면 웹의 쓰기 요청과 웹 로그인을 모두 거절한다 |
 | 내 Apple 계정의 `sub` | 첫 로그인 때 `wrangler tail`로 본다(8번) | 개인 | Worker secret(`OWNER_APPLE_SUB`) |
 | APNs Key ID `2W2HAJ3XJR` (10자) | 6번 | 공개 | `api/wrangler.jsonc`의 `env.staging.vars`(`APNS_KEY_ID`, 넣었다) |
 | APNs 키 `AuthKey_2W2HAJ3XJR.p8` | 6번 | 비밀 | Worker secret(`APNS_PRIVATE_KEY`). 비밀번호 관리자 |
@@ -114,24 +115,26 @@ git status --short Config/   # 아무것도 나오지 않아야 한다
 
 ## 4. 웹 로그인용 Services ID (웹을 staging에 올린 뒤)
 
-웹 페이지의 Sign in with Apple은 앱의 번들 id가 아니라 Services ID로 로그인한다. 맥 웹 뷰어를 Cloudflare Pages에 올려([STAGING.md](STAGING.md) 9번) `https` 주소가 생긴 뒤에 한다. `<staging 웹 주소>`는 그때 나온 바뀌지 않는 주소이고, 배포마다 바뀌는 `<해시>.` 주소가 아니다.
+웹 페이지의 Sign in with Apple은 앱의 번들 id가 아니라 Services ID로 로그인한다. 맥 웹 뷰어를 Cloudflare Pages에 올려([STAGING.md](STAGING.md) 9번) `https` 주소가 생긴 뒤에 한다. staging 웹 주소는 그때 나온 바뀌지 않는 `chaenpics-web-staging.pages.dev`이고, 배포마다 바뀌는 `<해시>.` 주소가 아니다.
 
 Identifiers → `+` → Services IDs.
 
 | 항목 | 값 |
 | --- | --- |
 | Description | `Chaenpics Web` |
-| Identifier | `<SERVICES_ID>`. 번들 id와 겹치지 않게 `com.pcwadarong.chaenpics.web`처럼 정한다 |
+| Identifier | `com.pcwadarong.chaenpics.web`. 번들 id와 겹치지 않아야 웹 토큰과 앱 토큰을 `aud`로 가를 수 있다. 이 이름으로 만들 수 없으면 멈추고, 웹(`appleId.ts`)과 `wrangler.jsonc`를 같이 바꾼다 |
 
 만든 뒤 Sign in with Apple → Configure.
 
 | 항목 | 값 |
 | --- | --- |
 | Primary App ID | 2번의 `com.pcwadarong.chaenpics`. 같은 그룹이어야 앱과 웹이 같은 `sub`를 받는다 |
-| Domains and Subdomains | `<staging 웹 주소>`. `https://` 없이 호스트만 |
-| Return URLs | `https://<staging 웹 주소>/<경로>`. 경로까지 적는다 |
+| Domains and Subdomains | `chaenpics-web-staging.pages.dev`. `https://` 없이 호스트만 |
+| Return URLs | `https://chaenpics-web-staging.pages.dev/login`. 경로까지, 끝에 `/` 없이 적는다 |
 
 > **Primary App ID를 다르게 고르면 조용히 깨진다.** 앱과 웹이 서로 다른 `sub`를 받아, 앱에서는 통과하는데 웹에서는 "다른 사람"으로 거절된다. 에러 메시지만 봐서는 원인이 드러나지 않는다.
+
+> **배포마다 바뀌는 `<해시>.chaenpics-web-staging.pages.dev`에서는 로그인되지 않는다.** 웹은 지금 페이지의 출처로 돌아올 주소를 만들어서, 그 주소가 Return URLs에 없으면 Apple이 창에서 거절한다. 늘 바뀌지 않는 주소로 연다.
 
 도메인 확인 파일을 요구하면 화면의 안내대로 웹의 `/.well-known/` 아래에 둔다. 이 파일은 공개 값이라 레포에 넣어도 된다.
 prod 웹 주소는 prod를 열 때 같은 Services ID에 도메인과 주소를 하나씩 더한다.
@@ -241,7 +244,8 @@ npx wrangler logout
 | APNs가 Worker의 요청을 받는다 | "APNs에 닿는지 보기" 1 | 된다. 키가 없어도 된다 |
 | 내 폰에 서버 알림이 온다 | "APNs에 닿는지 보기" 2 | 키를 넣고 정기 실행을 켠 뒤 |
 | 내 계정으로만 로그인된다 | 8번 뒤 앱에서 로그인. 다른 Apple 계정은 거절된다 | 서버 로그인 배포 뒤 |
-| Services ID와 돌아올 주소 | 4번 | 웹을 staging에 올린 뒤 |
+| Services ID와 돌아올 주소 | 4번 | 된다. 웹은 staging에 올라가 있다 |
+| 웹에서 내 계정으로만 로그인된다 | 아래 "웹 로그인 켜기" | 4번과 8번 뒤 |
 
 ## 남은 구현
 
@@ -255,8 +259,8 @@ npx wrangler logout
 | 4. 서버와 앱: `devices` 테이블, 기기 토큰과 APNs 환경 등록, 알림 설정 보내기 | #20 | 2번의 Push Notifications | 1 |
 | 5. 서버: APNs 발송(`ApnsSender`). 코드는 있고, staging에서 닿는지 보는 것은 아래 "APNs에 닿는지 보기" | #20 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APPLE_TEAM_ID` | 4 |
 | 6a. 웹: Pages에 staging 배포, `/api`를 Worker로 넘기는 Functions | #21 | 없음 | 1 |
-| 6b. 소유자: Services ID와 돌아올 주소 만들기(4번) | #21 | 6a의 staging 웹 주소 | 6a |
-| 6c. 웹: 로그인과 세션 쿠키 | #21 | Services ID, 돌아올 주소 | 6b, 로그인 시안 확인 |
+| 6b. 소유자: Services ID와 돌아올 주소 만들기(4번) | #21 | 정했다: `com.pcwadarong.chaenpics.web`, `https://chaenpics-web-staging.pages.dev/login` | 6a. 소유자가 Apple 사이트에서 할 일만 남았다 |
+| 6c. 웹: 로그인과 세션 쿠키, 로그아웃 | #21 | 위 두 값(`wrangler.jsonc`, `web/src/auth/appleId.ts`에 넣었다) | 코드는 있다. 실제 로그인은 6b 뒤 아래 "웹 로그인 켜기"로 확인한다 |
 
 ### 조각 1의 규칙
 
@@ -266,7 +270,7 @@ identity token은 아래를 모두 통과해야 받는다. 하나라도 어긋�
 | --- | --- |
 | 서명 | `https://appleid.apple.com/auth/keys`의 공개 키 가운데 토큰 머리의 `kid`와 같은 키. 키 목록은 캐시하고, 모르는 `kid`가 오면 한 번만 다시 받는다 |
 | `iss` | `https://appleid.apple.com` |
-| `aud` | 앱이면 번들 id `com.pcwadarong.chaenpics`, 웹이면 `<SERVICES_ID>`. 둘 밖의 값은 거절한다 |
+| `aud` | 앱이면 번들 id `com.pcwadarong.chaenpics`, 웹이면 Services ID `com.pcwadarong.chaenpics.web`. 둘 밖의 값은 거절한다 |
 | `exp` | 지금보다 뒤 |
 | `nonce` | 앱과 웹이 로그인마다 새로 만들어 Apple 요청과 서버 요청에 같이 보내고, 서버가 토큰의 값과 대조한다. 앱과 웹 모두 SHA-256 값(16진수 소문자)을 Apple에 넘기므로 서버도 해시해서 비교한다. 토큰에는 해시만 들어 있어서, 토큰만 빼 간 사람은 원래 값을 모른다 |
 | `sub` | `OWNER_APPLE_SUB`와 같음 |
@@ -279,6 +283,28 @@ identity token은 아래를 모두 통과해야 받는다. 하나라도 어긋�
 - **`BACKUP_TOKEN`은 `POST /backups` 하나만 통과한다.** 다른 경로에 보내면 401이다.
 
 > **빼 간 identity token은 `exp` 안에 다시 쓸 수 있다.** `nonce`는 앱과 웹이 만들고 서버는 대조만 해서, 로그인 요청 하나(토큰과 원래 `nonce`)를 통째로 빼 간 사람은 토큰이 만료되기 전(10분 안팎)에 같은 요청을 다시 보내 세션을 받을 수 있다. 혼자 쓰는 앱이고 요청은 HTTPS로만 오가서 지금은 이대로 둔다. 필요해지면 서버가 `nonce`를 내주고 한 번 쓰면 지우는 방식으로 바꾼다.
+
+## 웹 로그인 켜기 (6c를 머지한 뒤)
+
+4번을 마치고, 앱으로 8번(`OWNER_APPLE_SUB`)까지 했다면 아래 순서다. 앱과 웹이 같은 Primary App ID라 같은 `sub`를 받아서, 8번을 웹에서 따로 하지 않는다.
+
+1. api를 다시 배포한다. `env.staging.vars`의 `APPLE_SERVICES_ID`와 `WEB_ORIGIN`이 이때 들어간다. 배포는 `wrangler.staging.local.jsonc`를 읽으므로 먼저 다시 만든다(STAGING.md 6번). secret은 이미 들어 있어 `--secrets-file` 없이 배포한다.
+
+   ```bash
+   cd api
+   npx wrangler login
+   npm run staging:config     # CHAENPICS_STAGING_D1_ID, CHAENPICS_STAGING_BUCKET이 셸에 있어야 한다
+   npx wrangler deploy --config wrangler.staging.local.jsonc --env staging
+   ```
+
+2. 웹을 다시 배포한다(STAGING.md 9번의 `npm run build`와 `pages deploy --branch main`). 끝나면 `npx wrangler logout`(STAGING.md 10번).
+3. `https://chaenpics-web-staging.pages.dev`를 열어 로그인 화면이 뜨는지, "Apple로 로그인"으로 들어가 사진이 보이는지, 왼쪽 위 "로그아웃"을 누르면 로그인 화면으로 돌아오는지 본다.
+
+| 보이는 것 | 뜻 |
+| --- | --- |
+| 창에 Apple의 `invalid_client`나 돌아올 주소 오류 | Services ID나 Return URLs가 4번과 다르다. 주소창이 `<해시>.` 주소가 아닌지도 본다 |
+| "이 Apple 계정은 들어올 수 없어요" | `OWNER_APPLE_SUB`가 비었거나 다른 계정이다. 비었으면 8번을 tail을 띄운 채 웹에서 해도 된다. 앱과 같은 `sub`가 나와야 한다 |
+| "로그인하지 못했어요 / 다시 눌러 주세요"가 계속 | api가 403 `origin_mismatch`를 준다. api를 다시 배포했는지 본다 |
 
 ## APNs에 닿는지 보기 (조각 5 뒤)
 
