@@ -278,5 +278,5 @@ unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID
 | 웹에서 올리고 내보내는 요청이 브라우저 CORS에 막히지 않는다 | 9-1. `cors list`는 지금, 브라우저 확인은 로그인 뒤 | 규칙 걸기는 된다, 브라우저 확인은 로그인 뒤 |
 | 앱이 받은 주소로 지우기를 시도하면 거절된다 | 로그인 뒤. 앱이 받은 GET 주소에 DELETE를 보내 본다 | 로그인 뒤 |
 | 업로드, 휴지통, 복구, 지금 비우기를 한 번씩 | 로그인 뒤. 가짜 사진으로 | 로그인 뒤 |
-| 백업 복원 | 로그인 뒤. `scripts/backup.sh`를 staging 버킷에 돌리고 디스크에서 되살려 본다 | 로그인 뒤 |
+| 백업 복원 | 로그인 뒤. `scripts/backup.sh`를 staging 버킷에 돌리고 `scripts/verify-backup.ts`로 확인한 뒤 디스크에서 되살려 열어 본다([BACKUP.md](BACKUP.md) "staging에서 해 보기") | 로그인 뒤 |
 | 예약 실행(휴지통 비우기, 알림) 켜기 | 위 확인이 끝난 뒤 `env.staging.triggers` | 로그인 뒤 |
