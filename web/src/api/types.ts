@@ -25,6 +25,8 @@ export type Photo = {
   height: number;
   duration_ms: number | null;
   kind: "photo" | "video" | "live" | "screenshot" | "screen_recording" | "film_scan";
+  /** RAW와 JPEG를 함께 찍은 묶음 번호. 같은 번호의 사진은 앱의 그리드에서 한 칸이다. 혼자인 사진이면 `null`. */
+  bundle_id: string | null;
   favorite: boolean;
   film_stock: string | null;
   roll_no: string | null;

@@ -9,6 +9,8 @@ export type Library = {
   /** 휴지통 사진은 서버가 이미 뺐다. */
   photos: Photo[];
   photoById: Map<string, Photo>;
+  /** 묶음 번호마다 휴지통 밖의 사진. 혼자인 사진은 없다. */
+  photosByBundle: Map<string, Photo[]>;
   tags: Tag[];
   tagById: Map<string, Tag>;
   tagIdsByPhoto: Map<string, Set<string>>;
@@ -47,8 +49,7 @@ export function buildLibrary({ folders, photos, tags, photoTags, memos, links, h
     folders,
     folderById: new Map(folders.map((folder) => [folder.id, folder])),
     childrenOf,
-    photos,
-    photoById: new Map(photos.map((photo) => [photo.id, photo])),
+    ...photoIndex(photos),
     tags,
     tagById: new Map(tags.map((tag) => [tag.id, tag])),
     tagIdsByPhoto,
@@ -57,6 +58,21 @@ export function buildLibrary({ folders, photos, tags, photoTags, memos, links, h
     hiddenPersonIds: new Set(hidden.filter((entry) => entry.kind === "hidden_person").map((entry) => entry.target_id)),
   };
 }
+
+const photoIndex = (photos: Photo[]) => ({
+  photos,
+  photoById: new Map(photos.map((photo) => [photo.id, photo])),
+  photosByBundle: Map.groupBy(
+    photos.filter((photo) => photo.bundle_id !== null),
+    (photo) => photo.bundle_id as string,
+  ),
+});
+
+/**
+ * 사진 목록만 바꾼 라이브러리. 휴지통으로 보내거나 되돌린 뒤 목록을 다시 받지 않고 보던 화면을 그대로 그리려고 쓴다.
+ * 태그, 메모, 링크는 휴지통에 있는 사진의 것도 서버 목록에 있어서(api/README.md) 그대로 둔다.
+ */
+export const withPhotos = (library: Library, photos: Photo[]): Library => ({ ...library, ...photoIndex(photos) });
 
 /** 이 폴더와 그 아래 모든 폴더의 id. 모르는 폴더면 그 id 하나다. */
 export function folderIdsUnder(library: Library, folderId: string): Set<string> {
