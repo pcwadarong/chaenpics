@@ -1299,6 +1299,12 @@ p.export-problem {
     background: rgb(26 26 26 / 0.4);
   }
 
+  /* 나무 끝에서 더 쓸어도 뒤 화면이 따라 움직이지 않게 한다. */
+  .drawer,
+  .drawer .folder-tree {
+    overscroll-behavior: contain;
+  }
+
   .drawer .sidebar {
     position: static;
     height: 100%;
@@ -1377,7 +1383,7 @@ p.export-problem {
   /* 창은 화면 안에 들어오고, 길면 창 안에서만 스크롤한다. 아래 막대(.export-bar)는 붙어 있어 확인 단추가 늘 보인다. */
   .panel-dialog,
   .panel-dialog.is-small {
-    width: calc(100vw - 24px);
+    width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
     max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     overscroll-behavior: contain;
   }
