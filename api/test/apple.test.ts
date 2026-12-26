@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { AppleKeys, KEYS_REFETCH_INTERVAL_MS, verifyIdentityToken } from "../src/auth/apple.ts";
+import { AppleKeys, KEYS_REFETCH_INTERVAL_MS, logRejection, verifyIdentityToken } from "../src/auth/apple.ts";
 import type { AuthEnv } from "../src/env.ts";
 import { BUNDLE_ID, claims, type FakeKey, fakeKey, NONCE, OWNER, SERVICES_ID, signToken } from "./fakeApple.ts";
 
@@ -63,6 +63,12 @@ describe("identity token 검증", () => {
     expect(await verify(await signToken(apple, await claims(NOW, { aud: "" })), { env: noWeb })).toEqual({ rejected: "audience" });
   });
 
+  it("설정에 APPLE_BUNDLE_ID가 없으면 앱의 토큰을 audience로 거절해야 한다", async () => {
+    // 배포한 wrangler 설정이 이 값을 넣기 전에 만든 것이면 Worker의 env에 이 칸이 아예 없다.
+    const noBundle = { ...env, APPLE_BUNDLE_ID: undefined } as unknown as AuthEnv;
+    expect(await verify(await signToken(apple, await claims(NOW)), { env: noBundle })).toEqual({ rejected: "audience" });
+  });
+
   it.each([["JWT가 아니면", "not-a-token"], ["조각이 base64url이 아니면", "a.b.c"], ["조각이 넷이면", "a.b.c.d"]])("%s 거절해야 한다", async (_, token) => {
     expect(await verify(token)).toEqual({ rejected: "malformed" });
   });
@@ -97,6 +103,14 @@ describe("OWNER_APPLE_SUB가 비어 있을 때", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     expect(await verify(await signToken(apple, await claims(NOW, { sub: "000000.someone-else.0000" })))).toEqual({ rejected: "subject" });
     expect(log).not.toHaveBeenCalled();
+  });
+});
+
+describe("거절 이유 로그", () => {
+  it("이유의 코드값만 한 줄 남겨야 한다", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    logRejection("audience");
+    expect(log.mock.calls).toEqual([["로그인 거절: audience"]]);
   });
 });
 
