@@ -8,7 +8,7 @@
  * 레포에는 ASCII 이름으로 두고 여기서 한글 경로로 바꾼다. 맥에서 받은 한글 파일 이름이 자모로 풀려 들어오는 일을 피한다.
  */
 import { constants } from "node:fs";
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { hostPath, normalizeRoot } from "./paths.ts";
 
@@ -27,15 +27,21 @@ export const SAMPLE_LAYOUT: readonly (readonly [target: readonly string[], sourc
   [["못 올림", "clip.webm"], "clip.webm"],
 ];
 
+const isFolder = (dir: string) => stat(dir).then((info) => info.isDirectory(), () => false);
+
 export async function makeSample(target: string): Promise<number> {
   const root = normalizeRoot(hostPath, target);
-  await mkdir(hostPath.dirname(root), { recursive: true });
+  // 위 폴더는 만들지 않는다. OneDrive가 바탕 화면을 옮긴 PC에서 `$HOME\Desktop`을 새로 만들면 보이지 않는 곳에 연습 폴더가 생긴다.
+  if (!(await isFolder(hostPath.dirname(root)))) {
+    console.error(`그 위 폴더가 없어요: ${hostPath.dirname(root)}\n바탕 화면처럼 이미 있는 폴더 안에 새 이름을 주세요`);
+    return 2;
+  }
   try {
     // 맨 위 폴더를 따로(recursive 없이) 만들어, 이미 있으면 여기서 멈춘다.
     await mkdir(root);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    console.error(`이미 있는 폴더예요: ${root}\n덮지 않아요. 없는 폴더 이름을 주세요(예: 바탕 화면의 "연습 사진 2")`);
+    console.error(`이미 있는 폴더예요: ${root}\n덮지 않아요. 없는 폴더 이름을 주세요(예: 바탕 화면의 "연습 사진 2"). 만들다 멈춘 연습 폴더면 지우고 다시 해요`);
     return 2;
   }
   for (const [segments, source] of SAMPLE_LAYOUT) {

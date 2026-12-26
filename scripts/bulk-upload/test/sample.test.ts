@@ -24,7 +24,7 @@ describe("make-sample", () => {
   });
 
   it("없는 폴더를 주면 레포의 가짜 파일을 바이트 그대로 펼친다", async () => {
-    const root = path.join(base, "바탕 화면", "연습 사진");
+    const root = path.join(base, "연습 사진");
     expect(await makeSample(root)).toBe(0);
     for (const [segments, source] of SAMPLE_LAYOUT) {
       const copied = await readFile(path.join(root, ...segments));
@@ -42,6 +42,12 @@ describe("make-sample", () => {
     expect(await readFile(mine, "utf8")).toBe("내 파일");
     expect((await stat(mine)).mtimeMs).toBe(before.mtimeMs);
     await expect(stat(path.join(root, "여행"))).rejects.toThrow();
+  });
+
+  it("위 폴더가 없으면 만들지 않고 2로 끝난다", async () => {
+    const parent = path.join(base, "OneDrive로 옮긴 바탕 화면");
+    expect(await makeSample(path.join(parent, "연습 사진"))).toBe(2);
+    await expect(stat(parent)).rejects.toThrow();
   });
 
   it("펼친 폴더의 계획은 9개 = 올림 5 + 라이브 영상 1 + 같은 사진 1 + 못 올림 1 + 사진 아님 1이고 라이브 짝을 묶는다", async () => {

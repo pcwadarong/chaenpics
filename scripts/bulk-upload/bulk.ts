@@ -194,9 +194,10 @@ function sessionNotice(server: Server): string {
     "붙여 넣은 로그인 값은 이 창이 끝나면 이 PC의 메모리에서 사라져요. 하지만 값 자체는 서버에서 아직 통해요.",
     "  - 웹에서 로그아웃해도 브라우저의 쿠키만 지워지고, 복사한 값은 끊기지 않아요",
     "  - 아무도 그 값을 쓰지 않으면 길어야 30일 뒤에 끊겨요. 누가 계속 쓰면 그때마다 늘어나요",
-    `  - 값이 샜다고 생각되면 Cloudflare 대시보드에서 이 서버(${KIND_LABEL[server.kind]}  ${server.base})의 Worker SESSION_SECRET을 바꿔요.`,
+    `  - 값이 샜다고 생각되면 이 서버(${KIND_LABEL[server.kind]}  ${server.base})의 SESSION_SECRET을 새 값으로 바꿔요.`,
+    "    순서는 docs/BULK_UPLOAD.md \"로그인 값 끊기\"에 있어요. 새 값이 화면에 남지 않는 명령이에요",
     "    바로 끊기고, 그 서버의 폰과 웹 모두 다시 로그인해야 해요",
-    "복사해 둔 곳(메모장 등)이 있으면 지워 주세요.",
+    "복사해 둔 곳(메모장 등)이 있으면 지우고, Win+V → 모두 지우기로 클립보드 기록도 지워 주세요.",
   ].join("\n");
 }
 
