@@ -5,12 +5,14 @@
  * 견주기(compare)는 웹 로그인 쿠키를 화면에 보이지 않게 받아 서버의 폴더, 사진, 휴지통 목록과 계획을 맞춰 본다. 쿠키는 메모리에만 둔다.
  * 올리기(upload)는 견주기를 한 뒤 장 수를 직접 쳐야 새 사진만 올린다(`src/upload.ts`). 끊겨도 같은 명령을 다시 치면 남은 것만 한다.
  * 확인(verify)은 견주기와 같이 읽기만 하고, 파일마다 서버에 있는지 나눠 "모두 N = ..."으로 보인다(`src/verify.ts`).
+ * 연습 폴더(make-sample)는 레포의 가짜 사진으로 staging 연습용 폴더를 만든다(`src/sample.ts`). 서버에 닿지 않는다.
  *
  *   node bulk.ts plan "D:\사진"
  *   node bulk.ts thumbs-check "D:\사진" [--count 24]
  *   node bulk.ts compare "D:\사진" --server https://<웹 뷰어 주소>/api
  *   node bulk.ts upload "D:\사진" --server https://<웹 뷰어 주소>/api
  *   node bulk.ts verify "D:\사진" --server https://<웹 뷰어 주소>/api
+ *   node bulk.ts make-sample "C:\Users\나\Desktop\연습 사진"
  *
  * 보고서는 `%LOCALAPPDATA%\chaenpics-bulk\보고서`(맥, 리눅스는 `~/.chaenpics-bulk/보고서`)에 남는다.
  * `--report-dir <폴더>`로 바꿀 수 있지만 고른 사진 폴더 안은 거절한다.
@@ -31,6 +33,7 @@ import { openThumbnailer, type Thumbnailer, thumbToolProblems } from "./src/thum
 import { type Progress, runUpload } from "./src/upload.ts";
 import { account, finalRows, finalSummary } from "./src/uploadReport.ts";
 import { runThumbsCheck, SAMPLE_COUNT, summaryLine, writeThumbsCheck } from "./src/thumbsCheck.ts";
+import { makeSample } from "./src/sample.ts";
 import { missingRows, notOnServer, verify, verifyRows, verifySummary } from "./src/verify.ts";
 
 const USAGE = [
@@ -39,6 +42,7 @@ const USAGE = [
   `         node bulk.ts compare "<사진 폴더>" --server https://<API 주소> [--report-dir "<보고서 폴더>"]`,
   `         node bulk.ts upload "<사진 폴더>" --server https://<API 주소> [--report-dir "<보고서 폴더>"]`,
   `         node bulk.ts verify "<사진 폴더>" --server https://<API 주소> [--report-dir "<보고서 폴더>"]`,
+  `         node bulk.ts make-sample "<새로 만들 연습 폴더>"`,
 ].join("\n");
 
 function defaultReportDir(): string {
@@ -490,6 +494,7 @@ async function main(args: string[]): Promise<number> {
     return 2;
   }
   if (command === "plan") return plan(folder, reportDir);
+  if (command === "make-sample") return makeSample(folder);
   if (command === "compare" || command === "upload" || command === "verify") {
     const server = option(rest, "--server", "");
     if (server === undefined || server === "") {
