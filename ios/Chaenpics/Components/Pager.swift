@@ -9,6 +9,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
     @Binding var selection: ID
     /// 위아래로 끄는 손가락. nil이면 받지 않는다. 옆으로 넘기는 중에는 시작하지 않는다.
     var verticalDrag: VerticalDrag?
+    /// 장이 움직이기 시작하면 true, 멈춰서 `selection`을 맞춘 뒤 false가 된다. 그동안 `selection`은 아직 앞 장이다.
+    var isTurning: Binding<Bool>?
     @ViewBuilder let page: (ID) -> Page
 
     /// 위아래로 끄는 손가락을 받는 곳. 거리와 속도는 위로가 +다.
@@ -26,6 +28,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         controller.view.backgroundColor = .clear
         controller.setViewControllers([context.coordinator.makePage(selection)], direction: .forward, animated: false)
         context.coordinator.addVerticalPan(to: controller)
+        context.coordinator.watchTurning(of: controller)
         return controller
     }
 
@@ -55,7 +58,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate,
+        PagerMotion {
         var pager: Pager
         /// 미리 만들어 둔 옆 장도 바뀐 값으로 다시 그려야 한다.
         let livePages = NSHashTable<UIViewController>.weakObjects()
@@ -90,15 +94,37 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
 
         /// 끝났다는 알림이 빠질 때를 대비해, 멈춘 것을 직접 보고도 맞춘다. 늘 맞는다는 보장은 아니다. 손을 댔다 떼며 이어서
         /// 넘기면 시작 알림이 한 번만 올 때가 있고, 그때 끝났다는 알림까지 빠지면 다음에 넘길 때까지 어긋난 채 남는다.
+        /// 움직이는 동안은 `isTurning`이 true다. 이 기다림만 false로 되돌려, 끝났다는 알림이 빠져도 켜진 채 남지 않는다.
         private func settleAfterMoving(_ controller: UIPageViewController) {
             guard settling == nil else { return }
+            setTurning(true)
             settling = Task { [weak self, weak controller] in
                 repeat {
                     try? await Task.sleep(for: .milliseconds(50))
                 } while controller.map { self?.isMoving($0) == true } == true
                 guard let self else { return }
                 settling = nil
+                setTurning(false)
                 if let controller { settle(controller) }
+            }
+        }
+
+        private func setTurning(_ isTurning: Bool) {
+            guard let binding = pager.isTurning, binding.wrappedValue != isTurning else { return }
+            binding.wrappedValue = isTurning
+        }
+
+        private var offsetObservations: [NSKeyValueObservation] = []
+
+        /// 시작 알림(`willTransitionTo`)은 손을 댔다 떼며 이어서 넘길 때 빠지기도 한다. 스크롤이 실제로 움직이는 것을 보고도 시작으로 친다.
+        func watchTurning(of controller: UIPageViewController) {
+            offsetObservations = controller.view.subviews.compactMap { $0 as? UIScrollView }.map { scroll in
+                scroll.observe(\.contentOffset) { [weak self, weak controller] _, _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let controller, self.isMoving(controller) else { return }
+                        self.settleAfterMoving(controller)
+                    }
+                }
             }
         }
 
@@ -190,4 +216,10 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             return makePage(pager.ids[index + offset])
         }
     }
+}
+
+/// 손가락으로 넘기는 상태를 단위 테스트에서 만들 때 쓴다. 장의 종류와 상관없이 `Coordinator`를 꺼내도록 따로 둔다.
+@MainActor
+protocol PagerMotion: AnyObject {
+    var isMoving: @MainActor (UIPageViewController) -> Bool { get set }
 }

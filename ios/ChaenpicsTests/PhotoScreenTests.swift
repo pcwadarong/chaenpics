@@ -421,7 +421,7 @@ struct VisibleSectionsTests {
     }
 }
 
-private extension UIViewController {
+extension UIViewController {
     var pager: UIPageViewController? {
         self as? UIPageViewController ?? children.lazy.compactMap(\.pager).first
     }

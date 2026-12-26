@@ -11,17 +11,28 @@ struct PhotoPager: View {
     let photo: (Photo.ID) -> Photo?
     /// 장의 묶음에서 휴지통 밖에 있는 사진. RAW가 있으면 칸처럼 RAW 표시를 단다.
     var bundle: (Photo.ID) -> [Photo] = { _ in [] }
-    /// 사진을 한 번 눌렀을 때 할 일과 VoiceOver에 알릴 말. 할 일이 없으면 nil이다.
-    var tap: (action: () -> Void, hint: String)?
+    /// 사진을 눌렀을 때 할 일. nil이면 아무것도 하지 않는다.
+    var tap: Tap?
+    /// 장이 넘어가는 동안 true다. 그동안 `photoId`는 아직 앞 장이다.
+    var isTurning: Binding<Bool>?
     /// 위아래로 끄는 손가락. 라이브 포토를 길게 누르는 중에는 시작하지 않는다.
     var verticalDrag: (changed: (CGFloat) -> Void, ended: (CGFloat) -> Void) = (changed: { _ in }, ended: { _ in })
+
+    /// 손가락으로 한 번 누를 때와 VoiceOver로 두 번 탭할 때. VoiceOver에서는 위로 쓸기를 할 수 없어 누르기로 정보를 열고 닫는다.
+    struct Tap {
+        /// nil이면 손가락으로 눌러도 아무 일이 없다.
+        var touch: (() -> Void)?
+        let voiceOver: () -> Void
+        let hint: String
+    }
 
     var body: some View {
         Pager(
             ids: photoIds, selection: $photoId,
             verticalDrag: .init(
                 canBegin: { !liveVideos.ignoresTap(on: photoId) }, changed: verticalDrag.changed, ended: verticalDrag.ended
-            )
+            ),
+            isTurning: isTurning
         ) { id in
             page(id)
                 // 옆 장은 화면 밖에 있다. VoiceOver에서는 아래의 조절 동작으로 넘긴다.
@@ -63,7 +74,7 @@ struct PhotoPager: View {
         case .loaded(let image):
             Button {
                 // 길게 눌러 재생한 손을 떼도 버튼이 눌린다. 그 누름은 정보를 닫지 않는다.
-                if !liveVideos.ignoresTap(on: id) { tap?.action() }
+                if !liveVideos.ignoresTap(on: id) { tap?.touch?() }
             } label: {
                 Color.clear
                     .overlay {
@@ -87,6 +98,7 @@ struct PhotoPager: View {
             .modifier(LivePhotoHold(photo: photo(id), videos: liveVideos))
             .accessibilityLabel(spokenLabel(of: id))
             .accessibilityHint(tap?.hint ?? "")
+            .accessibilityAction { tap?.voiceOver() }
             .modifier(pageTurning(id))
         }
     }

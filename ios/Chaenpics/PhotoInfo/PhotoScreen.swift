@@ -29,8 +29,10 @@ struct PhotoScreen: View {
     @State private var taggedPhoto: Photo?
     @State private var editedMemo: AttachmentTarget<Memo>?
     @State private var editedLink: AttachmentTarget<PhotoLink>?
-    /// 묶음마다 보고 있는 사진(JPEG 또는 RAW). 고르지 않았으면 표지다.
+    /// 묶음마다 보고 있는 사진(JPEG 또는 RAW). 고르지 않았으면 표지다. 고르는 칸이 정보 안에 있어 정보를 닫으면 표지로 돌아간다.
     @State private var shownMembers: [Photo.ID: Photo.ID] = [:]
+    /// 장이 넘어가는 동안 true다. 그동안 `photoId`는 아직 앞 장이라, 막대와 정보가 보이는 사진이 아닌 앞 사진을 고친다.
+    @State private var isTurning = false
     @State private var trashForm: BatchForm?
     @State private var trashChoice: BundleTrashChoice?
     @State private var liveVideoForm: BatchForm?
@@ -81,10 +83,10 @@ struct PhotoScreen: View {
     /// 지금 장의 묶음에서 휴지통 밖에 있는 사진. 묶음이 아니면 한 장이다.
     private var members: [Photo] { loader.value?.bundleMembers(of: photoId) ?? [] }
 
-    /// 정보와 버튼이 다루는 사진. 묶음이면 고른 쪽(JPEG 또는 RAW)이다.
+    /// 정보와 버튼이 다루는 사진. 묶음이면 고른 쪽(JPEG 또는 RAW)이다. 정보가 닫혔으면 사진에 보이는 표지다.
     private var shownId: Photo.ID {
         let members = members
-        if let chosen = shownMembers[photoId], members.contains(where: { $0.id == chosen }) { return chosen }
+        if panel.showsInfo, let chosen = shownMembers[photoId], members.contains(where: { $0.id == chosen }) { return chosen }
         return members.first?.id ?? photoId
     }
 
@@ -107,8 +109,13 @@ struct PhotoScreen: View {
                     fill: progress,
                     photo: { loader.value?.info(of: $0)?.photo },
                     bundle: { loader.value?.bundleMembers(of: $0) ?? [] },
-                    // 사진 앱처럼 정보가 열렸을 때 사진을 누르면 닫힌다. 사진만 볼 때 누르는 일은 아직 없다.
-                    tap: panel.isOpen ? (action: { move { $0.close() } }, hint: "두 번 탭하면 정보를 닫아요") : nil,
+                    // 사진 앱처럼 정보가 열렸을 때 사진을 누르면 닫힌다. 사진만 볼 때 손가락으로 누르는 일은 아직 없다.
+                    tap: .init(
+                        touch: panel.isOpen ? { move { $0.close() } } : nil,
+                        voiceOver: { move { $0.toggle() } },
+                        hint: panel.isOpen ? "두 번 탭하면 정보를 닫아요" : "두 번 탭하면 정보를 열어요"
+                    ),
+                    isTurning: $isTurning,
                     verticalDrag: (
                         changed: { panel.drag(lift: $0, over: wholeHeight - openHeight) },
                         ended: { velocity in move { $0.endDrag(velocity: velocity) } }
@@ -198,6 +205,7 @@ struct PhotoScreen: View {
         }
         // 묶음의 표지를 휴지통에 보내면 장의 id가 남은 사진으로 바뀐다. 보던 자리를 그 사진으로 옮긴다.
         .onChange(of: pageIds) { followPage() }
+        .onChange(of: panel.showsInfo) { _, shows in if !shows { shownMembers[photoId] = nil } }
         .onAppear(perform: followPage)
         .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor, reload: reload) }
         .sheet(item: $editedLink) { LinkSheet(target: $0, editor: editor, reload: reload) }
@@ -253,6 +261,8 @@ struct PhotoScreen: View {
             }
         }
         .accessibilityIdentifier("사진 정보")
+        // 넘어가는 동안 보이는 정보는 앞 사진의 것이다. 모양은 두고 누르기만 막아 빠르게 넘길 때 깜빡이지 않는다.
+        .allowsHitTesting(!isTurning)
         .modifier(PullToClose(pull: $infoPull, threshold: Self.closingPull) { move { $0.close() } })
         // 다른 사진의 정보는 맨 위부터 보여준다. 묶음에서 JPEG와 RAW를 바꿔도 같다.
         .id(shownId)
@@ -356,6 +366,7 @@ struct PhotoScreen: View {
 
     /// 내보내기와 즐겨찾기, 삭제는 그리드처럼 묶음 전체에 한다. 묶음 전체가 한 칸이라 표지의 별이 묶음의 별이다.
     /// 읽기 전에는 무엇을 다룰지 몰라 자리만 두고 누를 수 없다. 자리가 비면 i가 옆으로 밀린다.
+    /// 장이 넘어가는 동안은 앞 사진을 다루게 되어 누르기를 무시한다. 꺼진 모양으로 바꾸면 빠르게 넘길 때 깜빡여 모양은 둔다.
     private func controlMembers(_ photo: Photo?) -> [Photo] {
         guard let photo else { return [] }
         return members.isEmpty ? [photo] : members
@@ -363,7 +374,10 @@ struct PhotoScreen: View {
 
     private func exportButton(_ photo: Photo?) -> some View {
         let members = controlMembers(photo)
-        return Button { exportPhotos(members) } label: {
+        return Button {
+            guard !isTurning else { return }
+            exportPhotos(members)
+        } label: {
             HeaderIcon(members.count > 1 ? "이 묶음 내보내기" : "이 사진 내보내기", systemImage: "square.and.arrow.up")
         }
         .disabled(members.isEmpty)
@@ -373,6 +387,7 @@ struct PhotoScreen: View {
         let members = controlMembers(photo)
         let isFavorite = members.first.map { editor.unsavedFavorites[$0.id] ?? $0.favorite } ?? false
         return Button {
+            guard !isTurning else { return }
             for member in members { editor.setFavorite(!isFavorite, for: member.id) }
         } label: {
             // 막대의 버튼은 VoiceOver에 선택 상태를 넘기지 않아, 사진 앱처럼 이름으로 지금 상태를 알린다.
@@ -384,7 +399,7 @@ struct PhotoScreen: View {
     private func trashButton(_ photo: Photo?) -> some View {
         let members = controlMembers(photo)
         return Button {
-            guard let photo else { return }
+            guard !isTurning, let photo else { return }
             if members.count > 1 {
                 for member in members { trashedBundles[member.id] = members.map(\.id) }
                 trashChoice = BundleTrashChoice(members: members, shown: photo)

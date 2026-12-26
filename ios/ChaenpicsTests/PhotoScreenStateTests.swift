@@ -133,7 +133,7 @@ struct PhotoScreenStateTests {
         try await waitUntil { screen.barElement("즐겨찾기")?.isEnabled == true }
         let photo = try await screen.find("사진, 2026.12.18 · 서울")
         #expect(!screen.exists("정보"))
-        #expect(photo.accessibilityHint?.isEmpty != false)
+        #expect(photo.accessibilityHint == "두 번 탭하면 정보를 열어요")
 
         try await screen.tap("정보 보기")
         try await screen.find("정보")
@@ -146,6 +146,10 @@ struct PhotoScreenStateTests {
         try await screen.find("정보")
         try await screen.tap("사진, 2026.12.18 · 서울")
         try await waitUntil { !screen.exists("정보") && screen.barElement("정보 보기") != nil }
+
+        // VoiceOver에서는 닫혔을 때 사진을 두 번 탭하면 열린다. 눈으로 보고 한 번 누르는 일은 그대로 없다.
+        try await screen.tap("사진, 2026.12.18 · 서울")
+        try await screen.find("정보")
     }
 
     @Test("정보가 열린 채 옆 사진으로 넘겼을 때, 열린 채로 넘긴 사진의 정보가 보여야 한다", .timeLimit(.minutes(1)))
@@ -157,6 +161,37 @@ struct PhotoScreenStateTests {
         #expect(screen.exists("정보"))
         #expect(!screen.exists(fileText("photo-01")))
         try await waitUntil { screen.barElement("정보 닫기") != nil }
+    }
+
+    @Test("장이 넘어가는 동안 아래 막대를 누르면 앞 사진에 적용되지 않고, 끝 알림이 없어도 멈추면 보이는 사진에 적용되어야 한다", .timeLimit(.minutes(1)))
+    func barWaitsWhileTurning() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let screen = try screen("photo-01", repository: repository, showsInfo: false)
+        try await waitUntil { screen.barElement("즐겨찾기")?.isEnabled == true }
+        let pager = try #require(screen.window.rootViewController?.pager)
+        let motion = try #require(pager.delegate as? any PagerMotion)
+        let shown = try #require(pager.viewControllers?.first)
+        let next = try #require(pager.dataSource?.pageViewController(pager, viewControllerAfter: shown))
+        let nextId = try #require(Mirror(reflecting: next).descendant("id") as? Photo.ID)
+        let favorites = Set(try await repository.allPhotos().filter(\.favorite).map(\.id))
+        let position = try #require(screen.elements.first { $0.accessibilityValue?.hasPrefix("10장 중") == true }?.accessibilityValue)
+
+        // 손을 뗀 직후처럼 다음 장이 미끄러져 들어오는 중이다. 끝났다는 알림은 끝까지 오지 않는다.
+        motion.isMoving = { _ in true }
+        pager.delegate?.pageViewController?(pager, willTransitionTo: [next])
+        pager.setViewControllers([next], direction: .forward, animated: false)
+        try await screen.tap("즐겨찾기")
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(Set(try await repository.allPhotos().filter(\.favorite).map(\.id)) == favorites)
+        // 막대는 꺼진 모양으로 바뀌지 않는다. 빠르게 넘길 때 깜빡여 보이지 않게 누르기만 막는다.
+        #expect(screen.barElement("즐겨찾기")?.isEnabled == true)
+
+        motion.isMoving = { _ in false }
+        try await waitUntil { screen.elements.contains { $0.accessibilityValue?.hasPrefix("10장 중") == true && $0.accessibilityValue != position } }
+        try await screen.tap("즐겨찾기")
+        try await waitUntil {
+            ((try? await repository.allPhotos().filter(\.favorite).map(\.id)).map(Set.init) ?? []) == favorites.union([nextId])
+        }
     }
 
     /// 정보 맨 위에 적힌 파일 이름과 용량.

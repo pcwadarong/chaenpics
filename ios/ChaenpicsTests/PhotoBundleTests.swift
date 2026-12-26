@@ -126,6 +126,28 @@ struct PhotoBundleTests {
         #expect(choice.target(.shownOnly) == BatchTarget(action: .trash, photos: [raw]))
     }
 
+    @Test("묶음에서 RAW를 고른 뒤 정보를 닫으면, 보이는 그림처럼 표지로 돌아가 이것만 지우기가 표지를 가리켜야 한다", .timeLimit(.minutes(1)))
+    func closingInfoShowsCover() async throws {
+        let library = try Self.bundledLibrary()
+        let repository = MockPhotoRepository(library: library)
+        let inbox = library.photos.filter { $0.folderId == "folder-inbox" }.map(\.id)
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
+        ), pushed: true)
+
+        try await screen.tap("RAW")
+        try await screen.find("IMG_4042.DNG · \(25_000_000.byteText)")
+        try await screen.tap("정보 닫기")
+        try await waitUntil { !screen.exists("정보") }
+        try await screen.tap("이 묶음 삭제")
+        try await screen.find("이것만 지우기 · HEIC")
+        try await screen.cancelDialog()
+
+        // 다시 열면 표지의 정보다.
+        try await screen.tap("정보 보기")
+        try await screen.find("IMG_4042.HEIC · \(library.photos.first { $0.id == "photo-06" }!.bytes.byteText)")
+    }
+
     @Test("사진 화면에서 묶음 전체 지우기를 고르면, 두 장의 장 수 확인을 거쳐 둘 다 휴지통으로 가야 한다", .timeLimit(.minutes(1)))
     func photoScreenTrashesWholeBundle() async throws {
         let library = try Self.bundledLibrary()
