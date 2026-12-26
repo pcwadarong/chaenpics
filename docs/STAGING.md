@@ -269,7 +269,7 @@ unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID
 
 ## 11. 예약 실행 켜기 ⚠️ 되돌릴 수 없음
 
-예약 실행(`api/src/index.ts`의 `scheduled`)은 하루 한 번, 한국 시각 새벽 4시에 돈다(`api/wrangler.jsonc`의 `env.staging.triggers`, cron은 UTC로 `0 19 * * *`). 한 번 돌 때 세 단계를 차례로 하고, 한 단계가 실패해도 나머지는 돈다.
+앱과 웹 로그인이 staging에서 된 뒤에 한다. 예약 실행(`api/src/index.ts`의 `scheduled`)은 하루 한 번, 한국 시각 새벽 4시에 돈다(`api/wrangler.jsonc`의 `env.staging.triggers`, cron은 UTC로 `0 19 * * *`). 한 번 돌 때 세 단계를 차례로 하고, 한 단계가 실패해도 나머지는 돈다.
 
 | 순서 | 하는 일 |
 | --- | --- |
@@ -281,7 +281,7 @@ unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_S3_ENDPOINT CLOUDFLARE_ACCOUNT_ID
 
 ### 켜는 순서
 
-**1. 손 확인.** 소유자가 staging에서 직접 만든 가짜 사진으로 한다(AGENTS.md 0-8). 하나라도 표와 다르면 멈추고 이슈 #18에 남긴다.
+**1. 손 확인.** 소유자가 staging에서 직접 만든 가짜 사진으로 한다(AGENTS.md 0-8). 하나라도 표와 다르면 멈추고 이슈 #18에 남긴다. 0일차 지금 비우기 전에 띄울 `wrangler tail`은 로그인이 필요하다. 10번에서 로그아웃한 상태라 `api/`에서 `npx wrangler login`을 하고 띄우고, 확인이 끝나면 10번대로 로그아웃한다.
 
 | 확인 | 하는 법 | 정상 |
 | --- | --- | --- |
@@ -316,14 +316,14 @@ npx wrangler tail --config wrangler.staging.local.jsonc --env staging
 
 **5. 알림을 종류별로 꺼 본다.** 설정 탭에서 한 종류를 끄고 다음 실행 로그와 폰을 본다. 끈 종류는 폰에 오지 않는다. 켜 둔 종류는 일주일 안에 두 번 오지 않고 로그의 `일주일 안에 보내서 쉼`에 나온다(#20).
 
-**6. 30일 뒤에 지워졌는지 본다.** 1번에서 올린 사진의 잠금이 풀린 다음 실행에서, "지금 비우기"를 한 사진이 실제로 지워져야 한다.
+**6. 30일 뒤에 지워졌는지 본다.** 1번에서 올린 사진의 잠금이 풀린 다음 실행에서, "지금 비우기"를 한 사진이 실제로 지워져야 한다. 아래 `d1 execute`도 로그인이 필요해서 `npx wrangler login`부터 다시 한다.
 
 ```bash
 npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env staging \
   --command "SELECT photo_id, deleted_at, requested_at, purged_at FROM purge_log"
 ```
 
-그 사진이 `purge_log`에 한 줄 있고, 앱과 웹의 휴지통에서 사라지고, 맥의 백업 디스크에는 그대로 있어야 한다.
+그 사진이 `purge_log`에 한 줄 있고, 앱과 웹의 휴지통에서 사라지고, 맥의 백업 디스크에는 그대로 있어야 한다. 확인이 끝나면 10번대로 로그아웃한다.
 
 ### 휴지통 비우기를 한 Worker에 두는 이유
 
