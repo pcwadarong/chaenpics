@@ -264,6 +264,21 @@ describe("R2로 보내기와 서버 답 처리", () => {
     expect(JSON.parse(recorded.body.toString()).folder_id).toBe("folder-new");
   });
 
+  it("썸네일러가 멈추면 그 사진은 다시 할 것으로 두고 새 사진을 시작하지 않는다", async () => {
+    const dir = path.join(base, "썸네일 멈춤");
+    const entries: PlanEntry[] = [];
+    for (let i = 0; i < 3; i++) entries.push({ kind: "photo", file: await plannedFile(dir, `t${i}.jpg`, await jpegBytes(`thumb-halt-${i}`), JPEG, []) });
+    const thumbs = fakeThumbnailer();
+    thumbs.halt = "ffmpeg가 없어졌어요";
+    const client = openClient(parseServer(`${apiServer.url}/api`) as Server, COOKIE);
+    const run = await runUpload({ comparison: compare(planOf(dir, entries), SNAPSHOT), client: () => client, renew: async () => null, thumbs, source: diskSource, readStream, retryDelayMs: () => 1, lanes: 1 });
+    expect(run.halt).toMatchObject({ reason: "fatal" });
+    expect(run.halt?.message).toContain("ffmpeg가 없어졌어요");
+    expect(thumbs.made).toHaveLength(1);
+    expect([...run.results.values()].every((r) => r.bucket === "left" && r.retry === true)).toBe(true);
+    expect(r2.requests).toEqual([]);
+  });
+
   it("서버가 Origin을 받지 않으면(웹 뷰어 주소가 아님) 바로 멈춘다", async () => {
     apiReply = (_request, route) => (route === "POST /api/uploads" ? { status: 403, body: { error: "origin_mismatch" } } : null);
     const { run } = await uploadOne("origin");

@@ -362,7 +362,15 @@ export async function runUpload(options: UploadOptions): Promise<UploadRun> {
           height: fields.height,
           source: { path: item.thumbFrom.path, size: item.thumbFrom.size, mtimeMs: item.thumbFrom.mtimeMs, sha256: item.thumbFrom.sha256, format: item.thumbFrom.format },
         });
-        if (!made.ok) return { bucket: "left", reason: `썸네일을 만들지 못했어요: ${made.reason}` };
+        if (!made.ok) {
+          // 썸네일러가 멈췄으면(ffmpeg가 없어짐, 시간 초과가 잇달음) 뒤의 사진도 모두 같은 까닭으로 실패한다. 새 일을 멈춘다.
+          const halted = thumbs.halted();
+          if (halted !== null) {
+            stopWith({ reason: "fatal", message: `썸네일을 더 만들 수 없어 멈췄어요: ${halted}` });
+            return { bucket: "left", reason: `썸네일을 만들지 못했어요: ${made.reason}${RETRY_HINT}`, retry: true };
+          }
+          return { bucket: "left", reason: `썸네일을 만들지 못했어요: ${made.reason}` };
+        }
         if (sm !== null) sends.push([sm, async () => bufferOf(made.sm)]);
         if (lg !== null) sends.push([lg, async () => bufferOf(made.lg)]);
       }

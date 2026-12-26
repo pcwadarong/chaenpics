@@ -19,8 +19,11 @@ const API = fileURLToPath(new URL("../../../api/", import.meta.url));
 const WRANGLER = path.join(API, "node_modules", ".bin", "wrangler");
 const run = promisify(execFile);
 
-/** api의 의존성(wrangler)이 깔려 있어야 돈다. CI는 리눅스에서 깔고 돌린다(.github/workflows/bulk-upload.yml). */
-export const canRunLocalApi = existsSync(WRANGLER) && process.platform !== "win32";
+/**
+ * api의 의존성(wrangler)이 깔린 맥에서만 돈다. 시드(api/seed/images.swift)가 목 사진을 macOS의 ImageIO와 AVFoundation으로
+ * 만들어 리눅스 CI에서는 멈춘다(`localServer.test.ts`와 같은 조건).
+ */
+export const canRunLocalApi = existsSync(WRANGLER) && process.platform === "darwin";
 
 /** 시험용 세션 비밀 값. 이 시험이 띄운 로컬 서버에만 넣는다. */
 const TEST_SECRET = "local-test-session-secret-for-bulk-upload-only";

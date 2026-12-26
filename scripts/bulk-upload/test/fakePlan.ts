@@ -96,22 +96,27 @@ export function planOf(root: string, entries: PlanEntry[]): Plan {
 }
 
 /** 썸네일 대신 내용(SHA-256)이 적힌 바이트를 주는 가짜. 서버에 올라간 썸네일이 어느 사진 것인지 시험이 읽어 본다. */
-export function fakeThumbnailer(): Thumbnailer & { made: string[]; fail: Set<string> } {
+/** `halt`에 까닭을 넣으면 진짜 썸네일러가 멈춘 것처럼 그 뒤의 `make`가 모두 실패한다. */
+export function fakeThumbnailer(): Thumbnailer & { made: string[]; fail: Set<string>; halt: string | null } {
   const made: string[] = [];
   const fail = new Set<string>();
-  return {
+  const thumbs = {
     made,
     fail,
+    halt: null as string | null,
     async make(job: ThumbJob): Promise<ThumbResult> {
       made.push(job.sha256);
+      if (thumbs.halt !== null) return { ok: false, sha256: job.sha256, reason: thumbs.halt };
       if (fail.has(job.sha256)) return { ok: false, sha256: job.sha256, reason: "가짜 실패" };
       const size = { width: 4, height: 3 };
       return { ok: true, sha256: job.sha256, sm: thumbBytes("sm", job), lg: thumbBytes("lg", job), smSize: size, lgSize: size, uniform: false };
     },
     async close() {},
+    halted: () => thumbs.halt,
     threadIds: () => [],
     pids: () => [],
   };
+  return thumbs;
 }
 
 /** 가짜 썸네일의 바이트. 어느 사진의 몇 번째 크기인지, 어느 파일로 만들었는지 적는다. */

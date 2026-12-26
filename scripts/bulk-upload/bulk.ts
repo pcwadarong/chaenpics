@@ -294,7 +294,17 @@ async function compareCommand(folder: string, reportDir: string, serverInput: st
     console.log("자세한 목록:");
     for (const file of [...files, ...planFiles]) console.log(`  ${file}`);
     if (!upload) return 0;
-    return await uploadAfterCompare({ server, prompt, comparison, root: chosen.root, reports: chosen.reports, client: () => client!, setClient: (next) => (client = next) });
+    return await uploadAfterCompare({
+      server,
+      prompt,
+      comparison,
+      root: chosen.root,
+      reports: chosen.reports,
+      client: () => client!,
+      setClient: (next) => (client = next),
+      // 올리기를 시작하면 "아무것도 올리지 않았어요"가 사실이 아니다. 올리기의 Ctrl+C(하던 사진까지 마치고 멈춤)로 넘긴다.
+      releaseInterrupt: () => process.off("SIGINT", onInterrupt),
+    });
   } finally {
     prompt.close();
     // 서버가 받은 값을 한 번이라도 붙여 넣었으면, 오류로 끝나도 알린다.
@@ -328,6 +338,8 @@ type UploadContext = {
   reports: string;
   client(): Client;
   setClient(client: Client): void;
+  /** 견주기 동안의 Ctrl+C(바로 끝냄)를 내려놓는다. */
+  releaseInterrupt(): void;
 };
 
 /**
@@ -351,11 +363,13 @@ async function uploadAfterCompare(ctx: UploadContext): Promise<number> {
   const onInterrupt = () => {
     if (stopRequested) {
       console.error("\n바로 멈췄어요. 보고서는 남기지 못했어요. 같은 명령을 다시 실행하면 서버와 견줘 남은 것만 올려요");
+      console.log(sessionNotice(server));
       process.exit(130);
     }
     stopRequested = true;
     console.error("\n지금 올리는 사진까지 마치고 멈춰요. 바로 멈추려면 Ctrl+C를 한 번 더 눌러 주세요");
   };
+  ctx.releaseInterrupt();
   process.on("SIGINT", onInterrupt);
   try {
     if (fresh.length > 0 && !(await exifReady(exif))) return 1;
