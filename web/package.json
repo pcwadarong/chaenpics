@@ -12,6 +12,7 @@
     "lint": "biome check .",
     "typecheck": "tsc",
     "test": "vitest run",
+    "pages:prod": "npm run build && node scripts/pages-prod.ts",
     "pages:dev": "../api/node_modules/.bin/wrangler pages dev --port 8788 --service API=chaenpics-api"
   },
   "devDependencies": {

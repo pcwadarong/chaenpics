@@ -18,6 +18,8 @@ ios/Chaenpics/Resources/FaceModel/*
 # 빌드 결과물
 build/
 dist/
+# web의 prod Pages에 올릴 폴더(web/scripts/pages-prod.ts가 만든다)
+.pages-prod/
 DerivedData/
 *.xcresult/
 xcuserdata/
