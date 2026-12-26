@@ -25,6 +25,11 @@ export type Photo = {
   height: number;
   duration_ms: number | null;
   kind: "photo" | "video" | "live" | "screenshot" | "screen_recording" | "film_scan";
+  /**
+   * 라이브 포토의 영상 키 `live/{영상의 sha256}.mov`. 라이브 포토가 아니거나 라이브를 끈 사진이면 `null`이다(api/src/photo.ts `toPhoto`).
+   * 서버는 늘 주지만 목데이터에는 라이브 포토에만 있어서 비어 있을 수 있다.
+   */
+  live_video_key?: string | null;
   /** RAW와 JPEG를 함께 찍은 묶음 번호. 같은 번호의 사진은 앱의 그리드에서 한 칸이다. 혼자인 사진이면 `null`. */
   bundle_id: string | null;
   favorite: boolean;
