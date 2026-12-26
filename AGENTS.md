@@ -67,6 +67,7 @@ api/        Cloudflare Worker (TypeScript, wrangler)
   seed/           로컬 목데이터
 web/        맥용 웹 뷰어 (Vite + TypeScript). Cloudflare Pages에 올리고 functions/가 /api를 Worker로 넘긴다(docs/STAGING.md 9번)
 docs/       PLAN.md, DESIGN.md
+scripts/bulk-upload/  컴퓨터의 사진 폴더를 올리는 Node 스크립트(소유자의 윈도우 PC에서 돌린다). 원본 폴더는 읽기만 한다
 ```
 
 ---
