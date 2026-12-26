@@ -19,9 +19,38 @@ export type { Tags };
  */
 export const READ_ARGS = ["-fast", "-api", "WindowsLongPath=1", "-api", "LargeFileSupport=1"] as const;
 
+/**
+ * 썸네일에 쓰는 값을 읽는 인자. `-b`는 그림 덩어리를 JSON 안에 base64로 내보내라는 뜻이고(표준 출력으로만), 파일에 쓰지 않는다.
+ * 원하는 태그만 적어 다른 값은 내보내지 않는다. `-fast`는 넣지 않는다. RAW의 미리보기가 파일 뒤쪽에 있을 수 있다.
+ */
+export const PARTS_ARGS = [
+  "-b", "-api", "WindowsLongPath=1", "-api", "LargeFileSupport=1",
+  "-Orientation#", "-ColorPrimaries#", "-ICC_Profile", "-JpgFromRaw", "-PreviewImage",
+] as const;
+
+/** 썸네일을 만들 때 사진 정보에서 꺼내는 것. 없는 값은 비어 있다. */
+export type ImageParts = {
+  /** EXIF 방향(1~8). RAW 안의 미리보기에 방향이 없을 때 쓴다. */
+  orientation?: number;
+  /** HEIF의 색 정보(nclx)에 적힌 색 영역 번호. 1은 sRGB, 12는 Display P3다. */
+  colorPrimaries?: number;
+  /** 파일에 든 ICC 색 프로필. */
+  iccProfile?: Buffer;
+  /** RAW 안의 큰 JPEG. */
+  jpgFromRaw?: Buffer;
+  /** RAW 안의 미리보기 JPEG. `jpgFromRaw`가 없을 때 쓴다. */
+  previewImage?: Buffer;
+};
+
+const binary = (value: unknown): Buffer | undefined =>
+  typeof value === "string" && value.startsWith("base64:") ? Buffer.from(value.slice("base64:".length), "base64") : undefined;
+const whole = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) ? value : undefined);
+
 export type ExifReader = {
   /** 파일의 태그. 못 읽으면(멈춤, 깨진 파일, exiftool 오류) 이유를 담은 `Error`로 거절한다. */
   read(file: string): Promise<Tags>;
+  /** 썸네일에 쓰는 방향, 색 프로필, RAW 안의 JPEG. 못 읽으면 `read`처럼 거절한다. */
+  parts(file: string): Promise<ImageParts>;
   /** exiftool이 뜨는지 본다(`-ver`). 훑기 전에 부른다. */
   version(): Promise<string>;
   /** 띄운 exiftool 프로세스를 모두 내린다. 여러 번 불러도 된다. */
@@ -71,6 +100,25 @@ export function openExifReader(options: ExifReaderOptions = {}): ExifReader {
       const tags = await exiftool.read(path.resolve(file));
       if (tags.Error !== undefined) throw new Error(String(tags.Error));
       return tags;
+    },
+    async parts(file) {
+      const unsafe = unsafePathReason(file);
+      if (unsafe !== null) throw new Error(unsafe);
+      // 같은 프로세스 묶음을 쓰고, 인자는 위의 고정 목록만 넘긴다. exiftool-vendored가 앞뒤에 `-json`과 경로를 붙인다.
+      const raw = (await exiftool.readRaw(path.resolve(file), { readArgs: [...PARTS_ARGS] })) as Record<string, unknown>;
+      if (raw.Error !== undefined) throw new Error(String(raw.Error));
+      const parts: ImageParts = {};
+      const orientation = whole(raw.Orientation);
+      if (orientation !== undefined && orientation >= 1 && orientation <= 8) parts.orientation = orientation;
+      const primaries = whole(raw.ColorPrimaries);
+      if (primaries !== undefined) parts.colorPrimaries = primaries;
+      const icc = binary(raw.ICC_Profile);
+      if (icc !== undefined) parts.iccProfile = icc;
+      const jpg = binary(raw.JpgFromRaw);
+      if (jpg !== undefined) parts.jpgFromRaw = jpg;
+      const preview = binary(raw.PreviewImage);
+      if (preview !== undefined) parts.previewImage = preview;
+      return parts;
     },
     version: () => exiftool.version(),
     close: () => exiftool.end(),

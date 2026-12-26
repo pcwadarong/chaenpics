@@ -6,6 +6,9 @@
  * 사진 정보를 읽는 exiftool은 쓰기도 할 수 있는 도구라 따로 본다.
  * 4. 실제 exiftool, ffprobe로 잠근 폴더를 읽어도 전후로 아무것도 바뀌지 않고, 원본 옆에 임시 파일이 생기지 않는다.
  * 5. exiftool이 받은 인자를 모두 기록해 읽기 인자뿐인지 보고, 쓰기 메서드를 부르는 코드가 없는지 본다.
+ * 썸네일은 메모리에서만 만든다. ffmpeg도 파일을 만들 수 있는 도구라 따로 본다.
+ * 6. 실제 sharp, heic-decode, exiftool, ffmpeg로 잠근 폴더의 썸네일을 만들어도 전후로 아무것도 바뀌지 않는다.
+ * 7. ffmpeg가 받은 인자를 기록해 `frameArgs`가 만든 것뿐인지 보고, 다른 프로그램을 띄우는 파일이 정해진 둘뿐인지 본다.
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -14,11 +17,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { openExifReader, READ_ARGS } from "../src/exiftool.ts";
+import { openExifReader, PARTS_ARGS, READ_ARGS } from "../src/exiftool.ts";
+import { frameArgs, openFrameReader } from "../src/ffmpeg.ts";
 import { ffprobe } from "../src/ffprobe.ts";
 import { describePlan } from "../src/metadata.ts";
 import { makePlan } from "../src/plan.ts";
 import { diskSource } from "../src/source.ts";
+import { openThumbnailer, thumbJobs } from "../src/thumbs.ts";
 import { heic, jpeg } from "./fakeSource.ts";
 
 /** 경로마다 종류, 크기, 고친 시각, 권한, 내용 해시. 읽은 시각(atime)은 읽기만 해도 바뀔 수 있어 빼고 본다. */
@@ -118,17 +123,73 @@ describe.skipIf(process.platform === "win32")("실제 디스크에서 원본을 
     // 원본 옆에 임시 파일(`*_exiftool_tmp`)이 생겼다면 목록이 달라진다.
     expect(await snapshot(root)).toEqual(before);
   }, 60_000);
+
+  it("실제 도구로 썸네일을 만들어도 원본과 폴더가 그대로다", async () => {
+    const before = await snapshot(root);
+    const exif = openExifReader();
+    const thumbs = openThumbnailer({ exif, concurrency: 2 });
+    try {
+      const plan = await describePlan(await makePlan(root, { path, source: diskSource }), { path, source: diskSource, exif, probe: ffprobe() });
+      const results = await Promise.all(thumbJobs(plan).map((job) => thumbs.make(job)));
+      // `-`로 시작하는 JPEG, HEIC, 회전한 MOV 셋 다 만들어진다(ffmpeg는 파이프로만 내보낸다).
+      expect(results.map((r) => (r.ok ? "ok" : r.reason))).toEqual(["ok", "ok", "ok"]);
+    } finally {
+      await thumbs.close();
+      await exif.close();
+    }
+    expect(await snapshot(root)).toEqual(before);
+  }, 60_000);
+});
+
+describe("ffmpeg에는 정해 둔 인자만 넘긴다", () => {
+  it("실제로 보낸 인자를 기록해 `frameArgs`와 같은지 본다", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "bulk-ffargs-"));
+    const log = path.join(dir, "args.json");
+    const fake = path.join(dir, "fake-ffmpeg.mjs");
+    // 받은 인자를 적고 실패로 끝나는 가짜 ffmpeg.
+    await writeFile(fake, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));\nprocess.exit(1);\n`);
+    const video = path.join(dir, "-y http:a.mov");
+    await copyFile(new URL("./fixtures/rot.mov", import.meta.url), video);
+    const frames = openFrameReader({ ffmpeg: [process.execPath, fake] });
+    try {
+      await expect(frames.frame(video)).rejects.toThrow("영상 첫 장을 꺼내지 못했어요");
+    } finally {
+      frames.close();
+    }
+    const args = JSON.parse(readFileSync(log, "utf8")) as string[];
+    // 시험 영상은 SDR이라 톤을 누르지 않는 인자다.
+    expect(args).toEqual(frameArgs(video, { transfer: null, primaries: null }));
+    expect(args.filter((arg) => arg.includes("-y http:a.mov"))).toEqual([`file:${video}`]);
+    await rm(dir, { recursive: true, force: true });
+  }, 30_000);
+
+  it("child_process로 다른 프로그램을 띄우는 파일은 ffprobe.ts, ffmpeg.ts뿐이다(exiftool은 exiftool-vendored가 띄운다)", () => {
+    const sourceDir = new URL("../src/", import.meta.url);
+    for (const name of readdirSync(sourceDir).filter((file) => file.endsWith(".ts"))) {
+      const code = readFileSync(new URL(name, sourceDir), "utf8");
+      const spawns = /["'](?:node:)?child_process["']|require\(/.test(code);
+      expect(spawns, name).toBe(name === "ffprobe.ts" || name === "ffmpeg.ts");
+    }
+    // ffmpeg는 `frameArgs`가 만든 인자로만 띄운다.
+    const ffmpeg = readFileSync(new URL("ffmpeg.ts", sourceDir), "utf8");
+    expect(ffmpeg.match(/\bspawn\(/g)).toHaveLength(1);
+    expect(ffmpeg).toContain("return run(frameArgs(file, await color(file)));");
+    expect(ffmpeg.match(/\brun\(/g)).toHaveLength(1);
+  });
 });
 
 describe("exiftool에는 읽는 인자만 넘긴다", () => {
   /** 파일 경로 말고 exiftool-vendored가 붙이는 인자. 이 목록을 넓히려면 그 인자가 쓰지 않는다는 걸 먼저 확인한다. */
-  const ALLOWED_ARGS = new Set(["-ver", "-json", "-all", "-use", "MWG", "-ignoreMinorErrors", "-charset", "filename=utf8", "struct=1", "keepUTCTime", ...READ_ARGS]);
+  const ALLOWED_ARGS = new Set([
+    "-ver", "-json", "-all", "-use", "MWG", "-ignoreMinorErrors", "-charset", "filename=utf8", "struct=1", "keepUTCTime", "imagehashprogress=1",
+    ...READ_ARGS, ...PARTS_ARGS,
+  ]);
   /**
    * exiftool-vendored가 붙이는 `-api Filter=…`. 깨진 UTF-8 값을 출력에서 고치는 펄 식이고, 읽기에서는 내보내는 값만 바꾼다
    * (exiftool 문서 "Filter"). 이 모양 그대로일 때만 받는다.
    */
   const isUtf8Filter = (arg: string, before: string | undefined) =>
-    before === "-api" && arg.startsWith("Filter=if (Image::ExifTool::IsUTF8(") && !/(open|unlink|rename|system|exec|`)/.test(arg);
+    before === "-api" && /^Filter=\s*(if \(Image::ExifTool::IsUTF8\(|.*IsUTF8)/s.test(arg) && !/(open|unlink|rename|system|exec|`)/.test(arg);
 
   it("실제로 보낸 인자를 모두 기록해 본다", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "bulk-exifargs-"));
@@ -140,6 +201,8 @@ describe("exiftool에는 읽는 인자만 넘긴다", () => {
     try {
       await exif.version();
       for (const file of files) await exif.read(file);
+      // 썸네일 재료 읽기(`-b`로 ICC 프로필, RAW 안의 JPEG를 표준 출력으로)도 같은 인자 검사를 받는다.
+      for (const file of files) await exif.parts(file);
       // 줄바꿈이 든 이름은 둘로 갈라져 쓰기 인자가 될 수 있어 exiftool에 보내지 않는다.
       await expect(exif.read(path.join(dir, "a.jpg\n-Comment=x"))).rejects.toThrow("줄바꿈");
     } finally {
@@ -147,10 +210,11 @@ describe("exiftool에는 읽는 인자만 넘긴다", () => {
     }
     const tasks = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]);
     const reads = tasks.filter((args) => args[0] !== "-ver" && !(args.length === 1 && args[0] === "-stay_open"));
-    expect(reads.length).toBeGreaterThanOrEqual(files.length);
-    const fileOf = (args: string[]) => args[args.indexOf("-all") + 1]!;
+    expect(reads.length).toBeGreaterThanOrEqual(files.length * 2);
+    expect(reads.filter((args) => args.includes("-b")).length).toBe(files.length);
+    const fileOf = (args: string[]) => args[args.indexOf(args.includes("-all") ? "-all" : "-json") + 1]!;
     for (const args of reads) {
-      // 파일 경로는 `-all` 뒤에 하나만 있고 절대 경로라 `-`로 시작하는 이름도 인자로 읽히지 않는다.
+      // 파일 경로는 `-all`(썸네일 재료는 `-json`) 뒤에 하나만 있고 절대 경로라 `-`로 시작하는 이름도 인자로 읽히지 않는다.
       const unknown = args.filter((arg, index) => !ALLOWED_ARGS.has(arg) && !/^-[A-Za-z*]+#$/.test(arg) && !isUtf8Filter(arg, args[index - 1]));
       expect(unknown).toEqual([fileOf(args)]);
       expect(path.isAbsolute(fileOf(args))).toBe(true);
@@ -164,26 +228,37 @@ describe("exiftool에는 읽는 인자만 넘긴다", () => {
     for (const name of readdirSync(sourceDir).filter((file) => file.endsWith(".ts"))) {
       // 주석의 설명은 빼고 코드만 본다.
       const code = readFileSync(new URL(name, sourceDir), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-      expect(code, name).not.toMatch(/\.(write|editTags|deleteAllTags|extractThumbnail|extractPreview|extractJpgFromRaw|extractBinaryTag|extractBinaryTagToBuffer|rewriteAllTags|readRaw|enqueueTask)\(/);
+      expect(code, name).not.toMatch(/\.(write|editTags|deleteAllTags|extractThumbnail|extractPreview|extractJpgFromRaw|extractBinaryTag|extractBinaryTagToBuffer|rewriteAllTags|enqueueTask)\(/);
+      // `readRaw`는 정해 둔 읽기 인자(`PARTS_ARGS`)로만, exiftool.ts에서만 부른다.
+      const raws = [...code.matchAll(/\.readRaw\((.*)$/gm)].map((match) => match[1]);
+      if (name === "exiftool.ts") expect(raws).toEqual([expect.stringContaining("readArgs: [...PARTS_ARGS]")]);
+      else expect(raws, name).toEqual([]);
       expect(code, name).not.toMatch(/overwrite_original|tagsFromFile|-delete_original|writeArgs/);
       if (name !== "exiftool.ts") expect(code, name).not.toMatch(/new ExifTool\(/);
     }
     // 정해 둔 읽기 인자에 값을 넣는 인자(`-TAG=`)가 없다. `-api 이름=값`은 설정이라 따로 본다.
-    for (const [index, arg] of READ_ARGS.entries()) {
-      if (READ_ARGS[index - 1] === "-api") expect(arg).toMatch(/^[A-Za-z]+=1$/);
-      else expect(arg.includes("="), arg).toBe(false);
+    for (const args of [READ_ARGS, PARTS_ARGS] as readonly (readonly string[])[]) {
+      for (const [index, arg] of args.entries()) {
+        if (args[index - 1] === "-api") expect(arg).toMatch(/^[A-Za-z]+=1$/);
+        else expect(arg.includes("="), arg).toBe(false);
+      }
     }
+    // 파일을 쓰는 인자(`-o`, `-w`, `-W`, `-tagsFromFile`, `-srcfile`)가 없다. `-b`는 표준 출력으로만 내보낸다.
+    expect([...READ_ARGS, ...PARTS_ARGS].filter((arg) => /^-(o|w|W|out|textOut|tagOut|tagsFromFile|srcfile)$/i.test(arg))).toEqual([]);
   });
 });
 
 describe("쓰기 API를 가져다 쓰지 않는다", () => {
+  /** 보고서 폴더에만 쓰는 파일. 아래에서 원본 안인지 먼저 확인하는지 따로 본다. */
+  const WRITERS = ["report.ts"];
   const sourceDir = new URL("../src/", import.meta.url);
   const files = [
     ...readdirSync(sourceDir)
-      .filter((name) => name.endsWith(".ts") && name !== "report.ts")
+      .filter((name) => name.endsWith(".ts") && !WRITERS.includes(name))
       .map((name) => new URL(name, sourceDir)),
     new URL("../bulk.ts", import.meta.url),
     new URL("../../../web/src/upload/format.ts", import.meta.url),
+    new URL("../../../web/src/upload/fit.ts", import.meta.url),
   ];
   /** 원본을 읽는 데 필요한 것만. 이 목록을 넓히려면 그 API가 쓰지 않는다는 걸 먼저 확인한다. */
   const ALLOWED_FS = new Set(["constants", "open", "readdir", "readlink", "realpath", "stat"]);
@@ -202,10 +277,15 @@ describe("쓰기 API를 가져다 쓰지 않는다", () => {
     for (const call of code.matchAll(/\bopen\(([^)]*)\)/g)) expect(call[1]).toContain("O_RDONLY");
   });
 
-  it("보고서만 파일을 쓰고, 원본 안이면 쓰기 전에 멈춘다", () => {
-    const report = readFileSync(new URL("../src/report.ts", import.meta.url), "utf8");
-    const guard = report.indexOf("await reportInsideRoot(p, plan.root, reportDir)");
+  it.each([
+    ["report.ts", "await reportInsideRoot(p, plan.root, reportDir)"],
+  ])("%s는 보고서 폴더가 원본 안이면 쓰기 전에 멈춘다", (name, guardCall) => {
+    const code = readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
+    const guard = code.indexOf(guardCall);
     expect(guard).toBeGreaterThan(0);
-    expect(guard).toBeLessThan(report.indexOf("await mkdir("));
+    expect(code.split("await mkdir(").length).toBe(2);
+    expect(guard).toBeLessThan(code.indexOf("await mkdir("));
+    // 덮어쓰지 않는다: 모든 writeFile이 wx로 연다.
+    for (const call of code.matchAll(/writeFile\(([^;]*)\);/g)) expect(call[1]).toContain('flag: "wx"');
   });
 });

@@ -29,6 +29,8 @@ function fakeExif(table: TagTable): ExifReader & { asked: string[] } {
       if (tags === "fail") throw new Error("멈췄어요");
       return tags as Tags;
     },
+    // 사진 정보 읽기는 썸네일 재료를 쓰지 않는다.
+    parts: async () => ({}),
     version: async () => "13.69",
     close: async () => {},
     pids: () => [],
