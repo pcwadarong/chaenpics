@@ -290,16 +290,17 @@ final class FolderUITests: AppUITestCase {
         // 칩 줄도 가로 스크롤 영역이라 가장 높은 것을 고른다.
         let grid = app.scrollViews.allElementsBoundByIndex.max { $0.frame.height < $1.frame.height } ?? app.scrollViews.firstMatch
         let center = CGPoint(x: app.frame.midX, y: app.frame.midY)
-        // 가볍게 벌리고 오므려도 한 단계 바뀐다. XCUITest의 1.25배는 인식기에 1.11배로 들어온다(예전 문턱 1.15배에서는 그대로였다).
+        // 가볍게 벌리고 오므려도 한 단계 바뀐다. 인식기는 손가락이 움직인 뒤에 시작해 그만큼을 배율에 넣지 않는다.
+        // 1.15배는 인식기에 1.016배로만 들어와(로그로 잰 값) 예전에는 바뀌지 않았고, 이제는 두 번째 손가락이 닿은 때부터 재서 바뀐다.
         func centerPhoto() -> XCUIElement? {
             photoButtons.allElementsBoundByIndex.filter(\.isHittable).min {
                 hypot($0.frame.midX - center.x, $0.frame.midY - center.y) < hypot($1.frame.midX - center.x, $1.frame.midY - center.y)
             }
         }
         func shownWidth() -> CGFloat { centerPhoto()?.frame.width ?? 0 }
-        grid.pinch(withScale: 1.25, velocity: 1)
+        grid.pinch(withScale: 1.15, velocity: 1)
         XCTAssertTrue(waitUntil(timeout: 3) { shownWidth() > threeWidth * 2.5 }, "가볍게 벌려도 한 줄에 한 장이 되지 않는다")
-        centerPhoto()?.pinch(withScale: 0.8, velocity: -1)
+        centerPhoto()?.pinch(withScale: 0.85, velocity: -1)
         XCTAssertTrue(waitUntil(timeout: 3) { abs(shownWidth() - threeWidth) < 1 }, "가볍게 오므려도 한 줄에 세 장으로 돌아오지 않는다")
         // 스크롤한 바로 뒤에 벌려도 바뀐다. XCUITest는 앱이 멈출 때까지 기다려서 미끄러지는 도중에 벌리지는 못한다.
         grid.swipeUp(velocity: .fast)
@@ -310,7 +311,9 @@ final class FolderUITests: AppUITestCase {
         centerPhoto()?.pinch(withScale: 0.8, velocity: -1)
         XCTAssertTrue(waitUntil(timeout: 3) { abs(shownWidth() - threeWidth) < 1 })
         for _ in 0..<3 { app.swipeDown() }
-        for scale in [3.0, 0.33, 0.3, 3.3] as [CGFloat] {
+        // XCUITest의 두 손가락은 7.8pt 사이에서 시작해, 앱이 닿은 때부터 재면 3배가 5.4배, 2.5배가 4.5배쯤이다(로그로 잰 값).
+        // 3 → 1 → 3 → 10 → 3을 지난다.
+        for scale in [3.0, 0.33, 0.3, 2.5] as [CGFloat] {
             let fingered = photoButtons.allElementsBoundByIndex.filter(\.isHittable).min {
                 hypot($0.frame.midX - center.x, $0.frame.midY - center.y) < hypot($1.frame.midX - center.x, $1.frame.midY - center.y)
             }?.label ?? ""
