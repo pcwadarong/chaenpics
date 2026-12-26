@@ -192,6 +192,15 @@ function sessionNotice(server: Server): string {
   ].join("\n");
 }
 
+/**
+ * 잠자기를 스크립트가 막으려면 자식 프로세스가 필요한데, 읽기 전용 시험은 ffprobe·ffmpeg 말고 자식 프로세스를 막는다.
+ * 그 검사를 풀지 않고 안내만 한다. 시스템 설정은 바꾸지 않는다.
+ */
+const SLEEP_NOTICE = [
+  "올리는 동안 PC가 잠들면 연결이 끊겨요. 오래 걸리면 전원 설정에서 잠자기를 잠시 '안 함'으로 두고, 끝나면 되돌려 주세요.",
+  "끊겨도 같은 명령을 다시 실행하면 서버와 견줘 남은 것만 올려요.",
+].join("\n");
+
 /** 시험만 표준 입력을 파이프로 받는다. 실제 실행에서는 터미널이 아니면 로그인 값을 받지 않는다(`src/prompt.ts`). */
 const PIPED_FOR_TESTS = process.env.CHAENPICS_BULK_PIPED_INPUT_FOR_TESTS === "1";
 
@@ -331,6 +340,7 @@ async function uploadAfterCompare(ctx: UploadContext): Promise<number> {
   const newFolders = comparison.folders.filter((f) => f.id === null).length;
   if (fresh.length > 0) {
     if (!(await confirmUpload(prompt, server, { photos: fresh.length, bytes: comparison.newBytes, newFolders }))) return 1;
+    console.log(SLEEP_NOTICE);
   } else {
     console.log("새로 올릴 사진이 없어요.");
   }
