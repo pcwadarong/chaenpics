@@ -166,7 +166,15 @@ struct PhotoScreenStateTests {
     @Test("장이 넘어가는 동안 아래 막대를 누르면 앞 사진에 적용되지 않고, 끝 알림이 없어도 멈추면 보이는 사진에 적용되어야 한다", .timeLimit(.minutes(1)))
     func barWaitsWhileTurning() async throws {
         let repository = MockPhotoRepository(library: library)
-        let screen = try screen("photo-01", repository: repository, showsInfo: false)
+        var exported: [[Photo.ID]] = []
+        let screen = try HostedScreen(
+            PhotoScreen(
+                photoId: "photo-01", photoIds: inbox, origin: "받은 편지함",
+                repository: repository, editor: PhotoEditor(repository: repository), showsInfo: false
+            )
+            .environment(\.exportPhotos) { exported.append($0.map(\.id)) },
+            pushed: true
+        )
         try await waitUntil { screen.barElement("즐겨찾기")?.isEnabled == true }
         let pager = try #require(screen.window.rootViewController?.pager)
         let motion = try #require(pager.delegate as? any PagerMotion)
@@ -176,15 +184,35 @@ struct PhotoScreenStateTests {
         let favorites = Set(try await repository.allPhotos().filter(\.favorite).map(\.id))
         let position = try #require(screen.elements.first { $0.accessibilityValue?.hasPrefix("10장 중") == true }?.accessibilityValue)
 
+        /// 넘어가는 동안 막대의 네 버튼을 모두 눌러도 아무 일이 없다. 막대는 꺼진 모양으로 바뀌지 않는다.
+        func pressAllIgnored() async throws {
+            for label in ["즐겨찾기", "이 사진 내보내기", "이 사진 삭제", "정보 보기"] {
+                #expect(screen.barElement(label)?.isEnabled == true, "\(label)")
+                try await screen.tap(label)
+            }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(Set(try await repository.allPhotos().filter(\.favorite).map(\.id)) == favorites)
+            #expect(exported.isEmpty)
+            #expect(!screen.exists("1장 휴지통으로 보내기"))
+            #expect(!screen.exists("정보"))
+        }
+
+        // 넘기다 손을 되돌렸다. 멈추면 다시 듣고, 그대로인 사진에 적용된다.
+        motion.isMoving = { _ in true }
+        pager.delegate?.pageViewController?(pager, willTransitionTo: [next])
+        try await pressAllIgnored()
+        motion.isMoving = { _ in false }
+        pager.delegate?.pageViewController?(pager, didFinishAnimating: true, previousViewControllers: [shown], transitionCompleted: false)
+        try await Task.sleep(for: .milliseconds(200))
+        try await screen.tap("이 사진 내보내기")
+        try await waitUntil { exported == [["photo-01"]] }
+        exported = []
+
         // 손을 뗀 직후처럼 다음 장이 미끄러져 들어오는 중이다. 끝났다는 알림은 끝까지 오지 않는다.
         motion.isMoving = { _ in true }
         pager.delegate?.pageViewController?(pager, willTransitionTo: [next])
         pager.setViewControllers([next], direction: .forward, animated: false)
-        try await screen.tap("즐겨찾기")
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(Set(try await repository.allPhotos().filter(\.favorite).map(\.id)) == favorites)
-        // 막대는 꺼진 모양으로 바뀌지 않는다. 빠르게 넘길 때 깜빡여 보이지 않게 누르기만 막는다.
-        #expect(screen.barElement("즐겨찾기")?.isEnabled == true)
+        try await pressAllIgnored()
 
         motion.isMoving = { _ in false }
         try await waitUntil { screen.elements.contains { $0.accessibilityValue?.hasPrefix("10장 중") == true && $0.accessibilityValue != position } }
@@ -192,6 +220,8 @@ struct PhotoScreenStateTests {
         try await waitUntil {
             ((try? await repository.allPhotos().filter(\.favorite).map(\.id)).map(Set.init) ?? []) == favorites.union([nextId])
         }
+        try await screen.tap("정보 보기")
+        try await screen.find(fileText(nextId))
     }
 
     /// 정보 맨 위에 적힌 파일 이름과 용량.

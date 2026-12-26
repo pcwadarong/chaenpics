@@ -148,6 +148,71 @@ struct PhotoBundleTests {
         try await screen.find("IMG_4042.HEIC · \(library.photos.first { $0.id == "photo-06" }!.bytes.byteText)")
     }
 
+    @Test("묶음에서 RAW를 고른 채 옆 사진으로 넘겨 정보를 닫고 돌아오면, 묶음은 표지로 돌아가 있어야 한다", .timeLimit(.minutes(1)))
+    func closingElsewhereResetsChoice() async throws {
+        let library = try Self.bundledLibrary()
+        let repository = MockPhotoRepository(library: library)
+        let inbox = library.photos.filter { $0.folderId == "folder-inbox" }.map(\.id)
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-06", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
+        ), pushed: true)
+
+        try await screen.tap("RAW")
+        try await screen.find("IMG_4042.DNG · \(25_000_000.byteText)")
+        let position = try #require(screen.elements.first { $0.accessibilityValue?.hasPrefix("10장 중") == true })
+        let value = position.accessibilityValue
+        position.accessibilityIncrement()
+        try await waitUntil { screen.elements.contains { $0.accessibilityValue?.hasPrefix("10장 중") == true && $0.accessibilityValue != value } }
+        try await screen.tap("정보 닫기")
+        try await waitUntil { !screen.exists("정보") }
+        try #require(screen.elements.first { $0.accessibilityValue?.hasPrefix("10장 중") == true }).accessibilityDecrement()
+        try await waitUntil { screen.elements.contains { $0.accessibilityValue == value } }
+
+        try await screen.tap("정보 보기")
+        try await screen.find("IMG_4042.HEIC · \(library.photos.first { $0.id == "photo-06" }!.bytes.byteText)")
+    }
+
+    @Test("RAW만 보이는 그리드에서 RAW를 눌러 들어오면 정보를 열지 않아도 이것만 지우기가 그 RAW이고, 넘겼다 오거나 정보를 열었다 닫으면 표지여야 한다", .timeLimit(.minutes(1)))
+    func enteredRawIsShownUntilLeft() async throws {
+        let library = try Self.bundledLibrary()
+        let repository = MockPhotoRepository(library: library)
+        // RAW만 보이는 그리드처럼 photo-06 자리에 RAW가 있다.
+        let inbox = library.photos.filter { $0.folderId == "folder-inbox" && $0.id != "photo-06-raw" }
+            .map { $0.id == "photo-06" ? "photo-06-raw" : $0.id }
+        let screen = try HostedScreen(PhotoScreen(
+            photoId: "photo-06-raw", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: false
+        ), pushed: true)
+        func trashChoice(_ expected: String) async throws {
+            try await screen.tap("이 묶음 삭제")
+            try await screen.find(expected)
+            try await screen.cancelDialog()
+            try await waitUntil { !screen.exists(expected) }
+        }
+        func turn(_ step: (NSObject) -> Void) async throws {
+            let page = try #require(screen.elements.first { $0.accessibilityValue?.hasPrefix("10장 중") == true })
+            let value = page.accessibilityValue
+            step(page)
+            try await waitUntil { screen.elements.contains { $0.accessibilityValue?.hasPrefix("10장 중") == true && $0.accessibilityValue != value } }
+        }
+
+        try await trashChoice("이것만 지우기 · RAW")
+        // 다른 사진으로 넘겼다 돌아오면 표지다.
+        try await turn { $0.accessibilityIncrement() }
+        try await turn { $0.accessibilityDecrement() }
+        try await trashChoice("이것만 지우기 · HEIC")
+
+        // 다시 RAW로 들어와 정보를 열면 그 RAW이고, 닫으면 표지다.
+        let again = try HostedScreen(PhotoScreen(
+            photoId: "photo-06-raw", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: false
+        ), pushed: true)
+        try await again.tap("정보 보기")
+        try await again.find("IMG_4042.DNG · \(25_000_000.byteText)")
+        try await again.tap("정보 닫기")
+        try await waitUntil { !again.exists("정보") }
+        try await again.tap("이 묶음 삭제")
+        try await again.find("이것만 지우기 · HEIC")
+    }
+
     @Test("사진 화면에서 묶음 전체 지우기를 고르면, 두 장의 장 수 확인을 거쳐 둘 다 휴지통으로 가야 한다", .timeLimit(.minutes(1)))
     func photoScreenTrashesWholeBundle() async throws {
         let library = try Self.bundledLibrary()
@@ -295,7 +360,8 @@ struct PhotoBundleTests {
         try await screen.tap("닫기")
 
         try await screen.find(shown)
-        #expect(!screen.exists("이 묶음 삭제"))
+        // 막대의 이름은 화면보다 한 박자 늦게 바뀐다.
+        try await waitUntil { !screen.exists("이 묶음 삭제") }
     }
 
     // MARK: 내보내기
