@@ -10,6 +10,9 @@
 import { Worker } from "node:worker_threads";
 import type { WorkerAnswer, WorkerReply, WorkerTask } from "./thumbRender.ts";
 
+/** 시간 초과로 끝낸 작업의 이유. 부른 쪽(`thumbs.ts`)이 이 값으로 시간 초과를 센다. */
+export const TIMED_OUT = "썸네일을 만들다 멈췄어요(시간 초과)";
+
 export type PoolOptions = {
   size: number;
   timeoutMs: number;
@@ -79,7 +82,7 @@ export class ThumbPool {
   #assign(slot: Slot, job: Job): void {
     slot.job = job;
     slot.served++;
-    slot.timer = setTimeout(() => void this.#retire(slot, "썸네일을 만들다 멈췄어요(시간 초과)"), this.#options.timeoutMs);
+    slot.timer = setTimeout(() => void this.#retire(slot, TIMED_OUT), this.#options.timeoutMs);
     slot.worker.postMessage({ id: job.id, task: job.task });
   }
 

@@ -14,7 +14,7 @@ import { type ExifReader, openExifReader } from "../src/exiftool.ts";
 import { frameArgs, needsToneMap } from "../src/ffmpeg.ts";
 import type { Plan } from "../src/plan.ts";
 import { keepsProfile, orient } from "../src/thumbRender.ts";
-import { heicColor, openThumbnailer, sameShape, type ThumbJob, thumbJobs, type Thumbnailer, thumbSizes } from "../src/thumbs.ts";
+import { heicColor, openThumbnailer, sameShape, type ThumbJob, thumbJobs, type Thumbnailer, type ThumbResult, thumbSizes } from "../src/thumbs.ts";
 import { centerPixel, corners, fakeCr2, ffmpegMake, jobFor, profileName, QUAD, quad, quadJpeg, size, storedPixel, withIrot, withPrimaries } from "./fakeMedia.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
@@ -41,6 +41,8 @@ describe("크기와 모양", () => {
     expect(heicColor({ iccProfile: icc, colorPrimaries: 9 })).toBe(icc);
     expect(heicColor({})).toBe(null);
     expect(heicColor({ colorPrimaries: 1 })).toBe(null);
+    expect(heicColor({ colorPrimaries: 5 })).toBe(null);
+    expect(heicColor({ colorPrimaries: 6 })).toBe(null);
     expect(heicColor({ colorPrimaries: 12 })).toBe("p3");
     expect(heicColor({ colorPrimaries: 9 })).toEqual({ problem: expect.stringContaining("9") });
   });
@@ -251,16 +253,21 @@ describe("실제 도구로 만든다", () => {
     expect(keepsProfile({ channels: 3 })).toBe(false);
   });
 
-  it("RAW: 내장 JPEG에 방향이 있으면 그것만, 없으면 RAW의 방향을 적용한다", async () => {
+  it("RAW: 내장 JPEG와 RAW의 방향 가운데 있는 것을 한 번, 둘이 다르면 만들지 않는다", async () => {
     const preview = (orientation?: number) => (orientation === undefined ? quad().jpeg() : quad().withMetadata({ orientation }).jpeg()).toBuffer();
     // 내장 JPEG에 방향이 없고 RAW가 6(시계 90도)
     const plain = await write("A.CR2", Promise.resolve(fakeCr2(await preview(), 6)));
     const a = await ok(await jobFor(plain, 32, 64));
     expect(await corners(a.lg)).toBe("bryg");
-    // 내장 JPEG가 3(180도), RAW가 6: 3만 적용한다. 둘 다 적용하면 세로가 된다.
-    const own = await write("B.CR2", Promise.resolve(fakeCr2(await preview(3), 6)));
-    const b = await ok(await jobFor(own, 64, 32));
-    expect(await corners(b.lg)).toBe("ybgr");
+    // 내장 JPEG만 3(180도)
+    const own = await write("B.CR2", Promise.resolve(fakeCr2(await preview(3), null)));
+    expect(await corners((await ok(await jobFor(own, 64, 32))).lg)).toBe("ybgr");
+    // 둘 다 3이면 한 번만 돌린다. 두 번 돌리면 제자리가 된다.
+    const same = await write("B3.CR2", Promise.resolve(fakeCr2(await preview(3), 3)));
+    expect(await corners((await ok(await jobFor(same, 64, 32))).lg)).toBe("ybgr");
+    // 내장 JPEG 3, RAW 1: 가로세로가 같아 모양 검사로는 못 잡으니 여기서 막는다.
+    const differ = await write("B1.CR2", Promise.resolve(fakeCr2(await preview(3), 1)));
+    expect(await make(await jobFor(differ, 64, 32))).toMatchObject({ ok: false, reason: expect.stringContaining("방향(1)과 안에 든 미리보기의 방향(3)이 달라") });
     // 방향이 하나도 없으면 그대로
     const none = await write("C.CR2", Promise.resolve(fakeCr2(await preview(), null)));
     expect(await corners((await ok(await jobFor(none, 64, 32))).lg)).toBe("rgby");
@@ -372,6 +379,7 @@ describe("스레드가 멈추거나 죽어도 그 파일만 실패하고, 답이
       concurrency: 2,
       timeoutMs: 1500,
       tasksPerWorker: 3,
+      maxTimeouts: 100,
       workerUrl: new URL("./fixtures/fake-worker.ts", import.meta.url),
     });
     try {
@@ -401,6 +409,42 @@ describe("스레드가 멈추거나 죽어도 그 파일만 실패하고, 답이
     }
     expect(thumbs.threadIds()).toEqual([]);
   }, 60_000);
+
+  it("시간 초과가 쌓이면 멈추고, 그 뒤의 파일은 만들지 않고 까닭을 준다", async () => {
+    const exif = openExifReader();
+    const thumbs = openThumbnailer({ exif, concurrency: 1, timeoutMs: 500, maxTimeouts: 2, workerUrl: new URL("./fixtures/fake-worker.ts", import.meta.url) });
+    try {
+      const names = ["stall-a.png", "ok-b.png", "stall-c.png", "ok-d.png"];
+      const files = await Promise.all(names.map((name, i) => colored(name, i)));
+      const results: ThumbResult[] = [];
+      for (const [i, f] of files.entries()) results.push(await thumbs.make(await jobFor(f.file, f.width, 20, createHash("sha256").update(names[i]!).digest("hex"))));
+      expect(results.map((r) => r.ok)).toEqual([false, true, false, false]);
+      expect(thumbs.halted()).toContain("다시 실행");
+      expect(results[3]).toMatchObject({ ok: false, reason: expect.stringContaining("시간 초과가 2번") });
+    } finally {
+      await thumbs.close();
+      await exif.close();
+    }
+  }, 30_000);
+
+  it("영상을 만들기 전에 ffmpeg 해시를 보고, 다르면 멈춘다", async () => {
+    const exif = openExifReader();
+    const fake = path.join(dir, "ffmpeg-fake");
+    await writeFile(fake, "not ffmpeg");
+    const thumbs = openThumbnailer({ exif, concurrency: 1, ffmpeg: fake });
+    try {
+      const file = path.join(dir, "hash.mp4");
+      ffmpegMake(["-f", "lavfi", "-i", "color=c=red:s=64x32:d=0.2", "-c:v", "libx264", "-pix_fmt", "yuv420p", file]);
+      expect(await thumbs.make(await jobFor(file, 64, 32))).toMatchObject({ ok: false });
+      expect(thumbs.halted()).not.toBe(null);
+      // 멈춘 뒤에는 사진도 만들지 않는다.
+      const photo = await colored("after.png", 1);
+      expect(await thumbs.make(await jobFor(photo.file, photo.width, 20))).toMatchObject({ ok: false, reason: thumbs.halted() });
+    } finally {
+      await thumbs.close();
+      await exif.close();
+    }
+  }, 30_000);
 
   it("멈춘 ffmpeg는 그 파일만 시간 초과로 끝내고 프로세스를 남기지 않는다", async () => {
     const exif = openExifReader();

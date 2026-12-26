@@ -12,7 +12,7 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { unsafePathReason } from "./exiftool.ts";
-import { argumentPath, ffprobePath } from "./ffprobe.ts";
+import { FILE_PROTOCOL_ONLY, ffprobePath, fileUrl } from "./ffprobe.ts";
 
 /**
  * ffmpeg-static 5.3.0이 설치 때 GitHub(eugeneware/ffmpeg-static 릴리스 b6.1.1)에서 받는 실행 파일의 SHA-256.
@@ -88,8 +88,8 @@ export function frameArgs(file: string, color: VideoColor, platform = process.pl
     : "";
   return [
     "-hide_banner", "-nostdin", "-nostats", "-loglevel", "error",
-    "-protocol_whitelist", "file", "-f", "mov",
-    "-i", `file:${argumentPath(file, platform)}`,
+    ...FILE_PROTOCOL_ONLY, "-f", "mov",
+    "-i", fileUrl(file, platform),
     // 표지 그림(attached_pic)이 아닌 첫 영상만. 회전 값은 ffmpeg가 적용한다(autorotate 기본값).
     "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1",
     "-vf", `${scale}${sdr},format=rgb24`,
@@ -129,7 +129,8 @@ export function openFrameReader(options: FrameReaderOptions = {}): FrameReader {
 
   const color = (file: string) =>
     new Promise<VideoColor>((resolve, reject) => {
-      const args = ["-v", "error", "-print_format", "json", "-show_entries", "stream=color_transfer,color_primaries", "-select_streams", "V:0", argumentPath(file)];
+      // ffmpeg(`frameArgs`)와 같이 파일 프로토콜과 MOV/MP4 읽기만 허락한다.
+      const args = ["-v", "error", "-print_format", "json", "-show_entries", "stream=color_transfer,color_primaries", "-select_streams", "V:0", ...FILE_PROTOCOL_ONLY, "-f", "mov", fileUrl(file)];
       const child = execFile(ffprobe, args, { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout) => {
         forget(child);
         if (error !== null) {

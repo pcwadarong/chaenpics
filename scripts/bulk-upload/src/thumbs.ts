@@ -20,7 +20,7 @@ import type { DetectedFormat } from "../../../web/src/upload/format.ts";
 import type { ExifReader, ImageParts } from "./exiftool.ts";
 import { ffmpegPath, ffmpegProblem, type FrameReader, openFrameReader } from "./ffmpeg.ts";
 import type { Outcome, Plan } from "./plan.ts";
-import { ThumbPool } from "./thumbPool.ts";
+import { ThumbPool, TIMED_OUT } from "./thumbPool.ts";
 import type { Orientation, Size, WorkerSource, WorkerTask } from "./thumbRender.ts";
 
 export type { Size };
@@ -102,6 +102,10 @@ export type ThumbnailerOptions = {
   frames?: FrameReader;
   tasksPerWorker?: number;
   workerUrl?: URL;
+  /** 시간 초과가 이만큼 쌓이면 멈춘다. 시험에서만 바꾼다. */
+  maxTimeouts?: number;
+  /** 해시를 확인할 ffmpeg. 시험에서만 바꾼다. */
+  ffmpeg?: string;
 };
 
 export type Thumbnailer = {
@@ -109,9 +113,17 @@ export type Thumbnailer = {
   make(job: ThumbJob): Promise<ThumbResult>;
   /** 스레드와 ffmpeg를 모두 내린다. */
   close(): Promise<void>;
+  /** 더 만들지 않고 멈춘 까닭. 멈췄으면 부른 쪽이 알리고 다시 실행하라고 한다. 멈춘 뒤의 `make`는 모두 이 까닭으로 실패한다. */
+  halted(): string | null;
   threadIds(): number[];
   pids(): number[];
 };
+
+/**
+ * 시간 초과가 이만큼 쌓이면 멈춘다. 스레드를 끝내도 sharp가 쓰던 libuv 스레드(기본 4개)는 끝나지 않는 계산을 계속 잡고 있어,
+ * 쌓이면 그 뒤의 파일이 모두 줄을 서다 시간 초과가 된다. 새로 실행하면 풀린다.
+ */
+export const MAX_TIMEOUTS = 3;
 
 export const defaultConcurrency = () => Math.max(1, Math.min(4, availableParallelism() - 1));
 
@@ -138,8 +150,18 @@ export function openThumbnailer(options: ThumbnailerOptions): Thumbnailer {
     else next();
   };
 
+  let halt: string | null = null;
+  let timeouts = 0;
+  // 영상을 처음 만날 때 한 번, 받은 ffmpeg가 고정해 둔 해시와 같은지 본다. 명령마다 입구에서 확인하는 것을 빠뜨려도 여기서 막는다.
+  let ffmpegChecked: Promise<string | null> | undefined;
+  const ffmpegReady = () =>
+    (ffmpegChecked ??= (async () => ffmpegProblem(options.ffmpeg ?? ffmpegPath()))().catch((error: unknown) =>
+      error instanceof Error ? error.message : String(error),
+    ));
+
   const make = async (job: ThumbJob): Promise<ThumbResult> => {
     const fail = (reason: string): ThumbResult => ({ ok: false, sha256: job.sha256, reason });
+    if (halt !== null) return fail(halt);
     const { source } = job;
     const unchanged = async () => {
       try {
@@ -150,6 +172,13 @@ export function openThumbnailer(options: ThumbnailerOptions): Thumbnailer {
       }
     };
     if (!(await unchanged())) return fail("계획을 만든 뒤 파일이 바뀌었거나 없어졌어요");
+    if (source.format.kind === "video") {
+      const problem = await ffmpegReady();
+      if (problem !== null) {
+        halt ??= problem;
+        return fail(problem);
+      }
+    }
     const sizes = thumbSizes(job.width, job.height);
     let task: WorkerTask;
     try {
@@ -160,7 +189,12 @@ export function openThumbnailer(options: ThumbnailerOptions): Thumbnailer {
       return fail(error instanceof Error ? error.message : String(error));
     }
     const answer = await pool.run(task);
-    if (!answer.ok) return fail(answer.reason);
+    if (!answer.ok) {
+      if (answer.reason === TIMED_OUT && ++timeouts >= (options.maxTimeouts ?? MAX_TIMEOUTS)) {
+        halt ??= `시간 초과가 ${timeouts}번 쌓여 멈췄어요. 끝나지 않는 계산이 남아 뒤의 파일도 모두 밀리니, 명령을 다시 실행해 주세요`;
+      }
+      return fail(answer.reason);
+    }
     // 내장 JPEG, 영상 첫 장은 원본을 따로 읽어 만들어서, 그사이 원본이 바뀌지 않았는지 한 번 더 본다.
     if (!(await unchanged())) return fail("썸네일을 만드는 동안 파일이 바뀌었어요");
     const expected = { width: job.width, height: job.height };
@@ -186,6 +220,7 @@ export function openThumbnailer(options: ThumbnailerOptions): Thumbnailer {
       if (options.frames === undefined) frames.close();
       await pool.close();
     },
+    halted: () => halt,
     threadIds: () => pool.threadIds(),
     pids: () => frames.pids(),
   };
@@ -216,7 +251,7 @@ async function prepare(job: ThumbJob, sizes: { sm: Size; lg: Size }, exif: ExifR
       const parts = await exif.parts(source.path);
       const preview = largest(parts.jpgFromRaw, parts.previewImage);
       if (preview === undefined) return "RAW 안에 미리보기 JPEG가 없어요";
-      return task({ kind: "bytes", bytes: preview }, { fallback: parts.orientation ?? 1 });
+      return task({ kind: "bytes", bytes: preview }, { raw: parts.orientation ?? null });
     }
     case "mov":
     case "mp4":
@@ -236,7 +271,8 @@ const largest = (...buffers: (Buffer | undefined)[]) =>
 export function heicColor(parts: ImageParts): Uint8Array | "p3" | null | { problem: string } {
   if (parts.iccProfile !== undefined) return parts.iccProfile;
   const primaries = parts.colorPrimaries;
-  if (primaries === undefined || primaries === 1 || primaries === 2) return null;
+  // 1(BT.709), 2(적지 않음), 5와 6(BT.601, 일부 안드로이드)은 sRGB와 같거나 거의 같은 SDR 색 영역이라 sRGB로 본다.
+  if (primaries === undefined || [1, 2, 5, 6].includes(primaries)) return null;
   if (primaries === 12) return "p3";
   return { problem: `이 HEIC의 색 영역(번호 ${primaries})은 썸네일로 바르게 옮길 수 없어요` };
 }

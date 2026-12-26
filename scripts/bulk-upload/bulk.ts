@@ -135,6 +135,11 @@ async function thumbsCheck(folder: string, reportDir: string, count: number): Pr
     const html = await writeThumbsCheck(hostPath, check, chosen.reports, stamp());
     console.log(`\n${summaryLine(check)}`);
     console.log(`이 파일을 열어 방향과 색을 봐 주세요:\n  ${html}`);
+    const halted = thumbs.halted();
+    if (halted !== null) {
+      console.error(`\n중간에 멈췄어요: ${halted}`);
+      return 1;
+    }
     return 0;
   } finally {
     // 오류로 끝나도 작업 스레드, ffmpeg, exiftool이 남지 않게 한다.

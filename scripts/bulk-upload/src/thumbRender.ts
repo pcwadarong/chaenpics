@@ -34,8 +34,11 @@ export type Orientation =
   | "auto"
   /** 이미 돌린 그림이다(HEIF는 libheif가, 영상은 ffmpeg가 돌린다). */
   | "none"
-  /** 그림 자신의 방향 값이 있으면 그것을, 없으면 이 값을 적용한다(RAW 안의 JPEG에 RAW의 방향). */
-  | { fallback: number };
+  /**
+   * RAW 안의 JPEG. 그림 자신의 방향과 RAW의 방향(`raw`, 없으면 `null`) 가운데 있는 것을 한 번 적용한다.
+   * 둘 다 있는데 다르면 어느 쪽이 맞는지 몰라 만들지 않는다. 180도나 거울로 어긋나면 모양 검사로 못 잡는다.
+   */
+  | { raw: number | null };
 
 export type WorkerTask = {
   source: WorkerSource;
@@ -156,8 +159,13 @@ async function opened(task: WorkerTask): Promise<{ image: Sharp; decoded: Size }
   const own = meta.orientation;
   const size = { width: meta.width, height: meta.pageHeight ?? meta.height };
   if (orientation === "none") return { image: sharp(bytes, options), decoded: size };
-  if (orientation === "auto" || own !== undefined) return { image: sharp(bytes, { ...options, autoOrient: true }), decoded: turned(size, own) };
-  return { image: orient(sharp(bytes, options), orientation.fallback), decoded: turned(size, orientation.fallback) };
+  if (orientation === "auto") return { image: sharp(bytes, { ...options, autoOrient: true }), decoded: turned(size, own) };
+  const { raw } = orientation;
+  if (own !== undefined && raw !== null && own !== raw) {
+    throw new Refusal(`RAW의 방향(${raw})과 안에 든 미리보기의 방향(${own})이 달라 어느 쪽이 맞는지 몰라요`);
+  }
+  const use = own ?? raw ?? 1;
+  return { image: orient(sharp(bytes, options), use), decoded: turned(size, use) };
 }
 
 /** ICC 프로필의 `cicp` 태그가 PQ(16)나 HLG(18)를 적었는지. 앱의 `CGColorSpaceUsesITUR_2100TF`에 맞춘다. */
