@@ -30,6 +30,8 @@ node_modules/
 
 # 실제 staging·prod 값을 채운 wrangler 설정(api/staging/config.ts가 만든다)
 wrangler.*.local.jsonc
+# prod 버킷에 걸 R2 CORS 규칙. staging 규칙에서 출처만 바꿔 만든다(npm run prod:config)
+r2-cors.*.local.json
 
 .DS_Store
 # staging 주소처럼 소유자가 로컬에서 채우는 빌드 값(docs/APPLE.md 3번)

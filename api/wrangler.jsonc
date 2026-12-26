@@ -44,7 +44,7 @@
   },
   // 만드는 순서는 docs/STAGING.md에 있다. 바인딩과 vars는 위에서 물려받지 않아서 여기에 다시 적는다.
   // 밑줄 두 개로 감싼 대문자 값은 실제 값이 아니다. 레포가 공개라 실제 DB id와 버킷 이름은 staging/config.ts가
-  // 환경 변수에서 받아 wrangler.staging.local.jsonc(커밋하지 않음)에 채운다. 이 파일 그대로는 wrangler의 버킷 이름 검사에 막혀 배포되지 않는다.
+  // 환경 변수에서 받아 wrangler.staging.local.jsonc, wrangler.prod.local.jsonc(커밋하지 않음)에 채운다. 이 파일 그대로는 wrangler의 버킷 이름 검사에 막혀 배포되지 않는다.
   "env": {
     "staging": {
       "name": "chaenpics-api-staging",
@@ -87,6 +87,43 @@
       "triggers": {
         "crons": ["0 19 * * *"]
       }
+    },
+    // 실제 사진이 들어갈 환경. 값을 채우는 방법은 staging과 같고(npm run prod:config), 버킷 이름에는 prod가 있고 staging이 없어야 한다.
+    // 이름마다 환경을 붙인다. 맨 위 이름(chaenpics-api)을 쓰면 --env를 빠뜨린 배포가 prod 이름으로 올라간다.
+    "prod": {
+      "name": "chaenpics-api-prod",
+      // 앱이 workers.dev 주소로 닿는다. 로그인 세션이 없는 요청은 모두 401로 거절한다(src/auth/session.ts).
+      "workers_dev": true,
+      "preview_urls": false,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "chaenpics-prod",
+          "database_id": "__CHAENPICS_PROD_D1_ID__"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "BUCKET",
+          "bucket_name": "__CHAENPICS_PROD_BUCKET__"
+        }
+      ],
+      // LOCAL_DEV는 넣지 않는다. 넣으면 localhost로 온 요청을 로그인 없이 받는다.
+      "vars": {
+        "R2_BUCKET": "__CHAENPICS_PROD_BUCKET__",
+        "APPLE_BUNDLE_ID": "com.pcwadarong.chaenpics",
+        // staging과 같은 Services ID에 prod 도메인과 돌아올 주소를 더한다(docs/APPLE.md 4번). WEB_ORIGIN은 prod Pages의 바뀌지 않는 주소다.
+        "APPLE_SERVICES_ID": "com.pcwadarong.chaenpics.web",
+        "WEB_ORIGIN": "https://chaenpics-web-prod.pages.dev",
+        // staging과 같은 APNs 키를 쓴다(docs/APPLE.md 7번). 보낼 곳(sandbox, production)은 기기마다 받은 값으로 정한다.
+        "APNS_KEY_ID": "2W2HAJ3XJR",
+        "APPLE_TEAM_ID": "R829AGX289"
+      },
+      // SESSION_SECRET과 BACKUP_TOKEN은 staging과 다른 값을 새로 만든다. 같으면 staging의 토큰이 prod에서 통한다.
+      "secrets": {
+        "required": ["R2_S3_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "SESSION_SECRET", "BACKUP_TOKEN"]
+      }
+      // 예약 실행은 두지 않는다. 휴지통 비우기를 prod에서 켜는 일은 따로 한다(test/safety.test.ts가 막는다).
     }
   }
 }
