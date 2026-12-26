@@ -12,7 +12,7 @@ import { fillStagingConfig } from "./fill.ts";
  *
  *   node staging/config.ts          환경 변수의 실제 값으로 wrangler.staging.local.jsonc를 만든다(커밋하지 않음)
  *   node staging/config.ts --check  가짜 값으로 채운 설정을 `wrangler deploy --dry-run`으로 검사하고 지운다.
- *                                   R2 CORS 규칙 파일(`r2-cors.json`)이 WEB_ORIGIN 하나와 GET·PUT만 허용하는지도 본다
+ *                                   R2 CORS 규칙 파일(`r2-cors.json`)이 WEB_ORIGIN 하나와 내려받기, 올리기만 허용하는지도 본다
  *
  * 받는 환경 변수:
  *   CHAENPICS_STAGING_D1_ID   `wrangler d1 create`가 준 database_id

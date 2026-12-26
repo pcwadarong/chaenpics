@@ -43,6 +43,10 @@ const SIMILAR_DELETE = /"DELETE FROM (similar_members|similar_groups)"/g;
 const DEVICES = "api/src/routes/devices.ts";
 const DEVICES_DELETE = /"DELETE FROM devices"/g;
 
+/** staging 버킷의 CORS 규칙과 그 검사. 규칙은 소유자가 직접 걸고, 이 파일들은 R2에 닿지 않는다. */
+const CORS_CHECK = "api/staging/cors.ts";
+const CORS_RULES = "api/staging/r2-cors.json";
+
 describe("R2의 파일을 지우는 코드", () => {
   it("레포를 훑었을 때, purgeTrash.ts 하나에만 있고 DB의 행을 지우는 SQL은 정해진 네 파일에만 있어야 한다", () => {
     expect(files).toEqual(expect.arrayContaining(["api/src/storage.ts", "api/seed/run.ts", "api/wrangler.jsonc"]));
@@ -98,12 +102,18 @@ describe("R2의 파일을 지우는 코드", () => {
     expect(Object.keys(purge).sort()).toEqual(["emptyTrash", "purgeTrash"]);
   });
 
-  it("R2에 쓰는 코드는 주소를 만드는 storage.ts와 로컬 시드뿐이고, 둘 다 덮어쓰기를 막아야 한다", () => {
+  it("R2에 쓰는 코드는 주소를 만드는 storage.ts와 로컬 시드뿐이고 둘 다 덮어쓰기를 막아야 하며, CORS 규칙에는 허용 메서드 한 줄만 있어야 한다", () => {
     expect(filesMatching(/\bput\b|multipart_?upload|(put|copy)_?object/i)).toEqual([
       "api/seed/images.ts",
       "api/src/env.ts",
       "api/src/storage.ts",
+      CORS_CHECK,
+      CORS_RULES,
     ]);
+    // CORS 파일은 R2에 쓰지 않고 브라우저에 허용할 메서드만 적는다. 다른 줄이 걸리면 쓰는 코드가 들어온 것이다.
+    const writeLines = /.*(\bput\b|multipart_?upload|(put|copy)_?object).*/gi;
+    expect(readFileSync(join(ROOT, CORS_CHECK), "utf8").match(writeLines)).toEqual(['export const ALLOWED_METHODS = ["GET", "PUT"];']);
+    expect(readFileSync(join(ROOT, CORS_RULES), "utf8").match(writeLines)).toEqual(['        "methods": ["GET", "PUT"],']);
     const seed = readFileSync(join(ROOT, "api/seed/images.ts"), "utf8");
     expect(seed.match(/\bput\b.*/g)).toEqual([expect.stringContaining('{ onlyIf: { etagDoesNotMatch: "*" } }')]);
     const env = readFileSync(join(ROOT, "api/src/env.ts"), "utf8");
