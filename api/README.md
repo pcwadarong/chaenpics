@@ -1068,20 +1068,22 @@ security add-generic-password -a "$USER" -s chaenpics-d1-database -w
 >
 > 그래서 `CHAENPICS_D1_DATABASE_ID`에 staging id를 넣어도 백업이 되고 prod 서버에 기록이 남는다. 처음 설정했을 때와 id를 바꿨을 때 `scripts/backup.sh --dry-run`의 `photos` 줄 수가 앱에 보이는 사진 수와 맞는지 본다.
 
-**읽기 전용인지 확인한다.** 만든 직후 한 번, 데이터를 바꾸지 않는 쓰기 문장을 보내 본다. 조건이 늘 거짓이라 넣는 줄이 없다.
+**읽기 전용인지 확인한다.** 만든 직후 한 번, 마이그레이션 기록의 한 줄에 같은 값을 다시 쓰는 문장을 보내 본다. 내용은 그대로다.
 
 ```bash
 printf 'Authorization: Bearer %s\n' "$CHAENPICS_D1_TOKEN" | curl --silent -H @- -H 'content-type: application/json' \
-  --data '{"sql":"INSERT INTO backup_runs SELECT * FROM backup_runs WHERE 0"}' \
+  --data '{"sql":"UPDATE d1_migrations SET name = name WHERE id = 1"}' \
   "https://api.cloudflare.com/client/v4/accounts/$CHAENPICS_D1_ACCOUNT_ID/d1/database/$CHAENPICS_D1_DATABASE_ID/raw"
 ```
 
 | 응답 | 뜻 |
 | --- | --- |
-| `"success": false`와 권한 오류 | 읽기 전용이다. 쓰면 된다 |
-| `"success": true` | 쓰기 권한이 있다. 멈추고 토큰을 지운 뒤 권한을 다시 고른다 |
+| `"success": false`, 코드 7500, "You do not have permission to perform this operation." | 읽기 전용이다. 쓰면 된다 |
+| `"success": true`이고 `changes`가 1 | 쓰기 권한이 있다. 멈추고 토큰을 지운 뒤 권한을 다시 고른다 |
 
-없는 표에 쓰는 문장(`... FROM 없는_표`)으로는 가리지 못한다. SQLite는 권한을 보기 전에 표부터 찾아서, 읽기 전용이어도 "no such table"이 올 수 있다.
+> 줄을 0개 쓰는 문장(`INSERT INTO ... SELECT ... WHERE 0` 같은 것)으로는 가리지 못한다. D1 Read만 가진 토큰에서도 `"success": true`, `changes` 0이 와서 맞는 토큰을 쓰기 토큰으로 잘못 판정한다(2026-12-26 staging에서 확인). 권한은 실제로 줄을 바꾸려 할 때 검사된다.
+>
+> 없는 표에 쓰는 문장(`... FROM 없는_표`)도 안 된다. SQLite는 권한을 보기 전에 표부터 찾아서, 읽기 전용이어도 "no such table"이 올 수 있다.
 
 #### D1 되살리기
 
