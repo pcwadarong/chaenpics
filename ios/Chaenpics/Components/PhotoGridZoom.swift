@@ -17,6 +17,30 @@ enum GridColumns {
     /// 칸이 작아 날짜 머리글과 LIVE, 길이 같은 표시를 빼는 단계.
     static func isCompact(_ columns: Int) -> Bool { columns >= 6 }
 
+    /// 벌리는 중에 보일 단계. `scale`은 벌리기를 시작한 때(두 번째 손가락이 닿은 때)부터의 배율이고 `start`는 그때의 단계다.
+    /// 손을 떼기 전에 바꿔서, 알아들은 것이 바로 보이고 이어서 벌리면 다음 단계로 간다(사진 앱과 같다).
+    /// 고르는 규칙은 놓을 때와 같다(`settled`). 첫 단계는 10%만 벌려도 가고, 그다음은 칸 크기의 비로 가장 가까운 단계다.
+    /// 그래서 30%쯤 오므리면 3에서 6으로 가고 10까지 넘어가지 않는다.
+    /// 시작한 단계 쪽으로 되돌아갈 때만 `hysteresis`(5%)를 더 가야 한다. 경계에서 손가락이 떨려 단계가 오가지 않게 한다.
+    static func live(from start: Int, current: Int, scale: CGFloat) -> Int {
+        let next = settled(from: start, scale: scale)
+        guard next != current else { return current }
+        let isReturning = (next - current).signum() == (start - current).signum()
+        guard isReturning else { return next }
+        // 지금 단계 쪽으로 5% 당긴 배율에서도 되돌아가면 되돌아간다.
+        let held = settled(from: start, scale: start < current ? scale / (1 + hysteresis) : scale * (1 + hysteresis))
+        return (held - current).signum() == (next - current).signum() ? held : current
+    }
+
+    /// 손을 뗐을 때 맞출 단계. 벌리는 중에 보이던 단계(`live`)를 지키고, 튕기듯 놓았으면(`reach`) 그 빠르기만큼 더 간다.
+    static func released(from start: Int, current: Int, scale: CGFloat, velocity: CGFloat) -> Int {
+        let flung = settled(from: start, scale: scale, velocity: velocity)
+        return flung != settled(from: start, scale: scale) ? flung : live(from: start, current: current, scale: scale)
+    }
+
+    /// 시작한 단계 쪽으로 되돌아갈 때 더 가야 하는 몫. 두 손가락을 대고 있을 때의 떨림(1, 2%)보다 크다.
+    static let hysteresis: CGFloat = 0.05
+
     /// 손가락 사이가 `scale`배가 된 채 놓았을 때 맞출 단계. `velocity`는 놓는 순간의 빠르기(초당 배율)다.
     /// 칸 크기의 비로 가장 가까운 단계를 고르고, 한 단계 문턱(`oneStep`)만 넘었어도 그쪽으로 한 단계는 옮긴다.
     /// 빠르게 놓으면 그 빠르기로 조금 더 간 것으로 보고 고른다(`reach`).
@@ -42,7 +66,7 @@ enum GridColumns {
         return extra * moved > 0 ? moved + extra : moved
     }
 
-    /// 천천히 놓을 때 이만큼(10%) 벌리거나 오므리면 한 단계는 옮긴다. 두 손가락을 대고 가만히 있을 때의 떨림(1, 2%)과
+    /// 이만큼(10%) 벌리거나 오므리면 한 단계는 옮긴다. 두 손가락을 대고 가만히 있을 때의 떨림(1, 2%)과
     /// 두 손가락으로 스크롤할 때 사이가 변하는 정도(5% 안팎, 어림)보다 크고, 손가락 끝을 살짝 벌리는 정도다.
     static let oneStep: CGFloat = 0.10
     /// 이만큼(6%) 넘게 움직여야 빠르기를 본다. 두 손가락 스크롤에서 사이가 변하는 정도보다 크다.

@@ -25,11 +25,11 @@ struct SelectGestureArea: UIViewRepresentable {
         let attach: (Area) -> Void
         /// 두 손가락 사이의 가운데. 이 뷰의 왼쪽 위가 원점이다.
         let began: (CGPoint) -> Void
-        /// 처음 손가락 사이를 1로 잰 배율.
-        let changed: (CGFloat) -> Void
-        /// 놓은 배율과 놓는 순간의 빠르기(초당 배율). 취소되면 1과 0이다.
-        /// 손가락 밑의 사진을 제자리에 두려면 스크롤을 얼마나 옮겨야 하는지 돌려준다.
-        let ended: (_ scale: CGFloat, _ velocity: CGFloat) -> Shift
+        /// 두 번째 손가락이 닿은 때의 손가락 사이를 1로 잰 배율. 벌리는 중에 단계를 바꿨으면
+        /// 손가락 밑의 사진을 제자리에 두려고 스크롤을 옮길 거리를 돌려준다.
+        let changed: (CGFloat) -> Shift
+        /// 놓은 배율과 놓는 순간의 빠르기(초당 배율). 취소되면 배율이 nil이다. 돌려주는 것은 `changed`와 같다.
+        let ended: (_ scale: CGFloat?, _ velocity: CGFloat) -> Shift
         /// 놓은 뒤 새 칸 크기로 돌아가는 중인지. 그동안은 꾹 누르기와 끌어 고르기를 받지 않는다.
         var isSettling: () -> Bool = { false }
     }
@@ -78,6 +78,11 @@ struct SelectGestureArea: UIViewRepresentable {
         var changed: (CGPoint, CGPoint) -> Void = { _, _ in }
         var ended: () -> Void = {}
         private var start = CGPoint.zero
+        /// 벌리기에 들어온 손가락과, 두 번째 손가락이 닿은 때의 손가락 사이. `catchUp`을 잰다.
+        private var pinchTouches: [UITouch] = []
+        private var touchDownDistance: CGFloat?
+        /// 인식기가 시작하기 전에 벌린 만큼. 인식기의 배율에 곱한다.
+        private var catchUp: CGFloat = 1
         private let haptic = UIImpactFeedbackGenerator(style: .light)
 
         init() {
@@ -173,6 +178,28 @@ struct SelectGestureArea: UIViewRepresentable {
             return bounds.contains(point) && convert(point, to: nil).x > Self.backSwipeWidth && pressed(point) != nil
         }
 
+        /// 두 번째 손가락이 닿은 때의 손가락 사이를 잰다. 앞서 뗀 손가락은 뺀다.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard recognizer === pinch else { return true }
+            pinchTouches.removeAll { [.ended, .cancelled].contains($0.phase) }
+            pinchTouches.append(touch)
+            if pinchTouches.count == 2 {
+                touchDownDistance = Self.distance(pinchTouches[0].location(in: self), pinchTouches[1].location(in: self))
+            }
+            return true
+        }
+
+        /// 인식기가 시작하기 전에 벌린 만큼의 배율. UIPinch의 배율은 손가락이 몇 pt 움직여 인식기가 시작한 때를 1로 재서,
+        /// 그대로 쓰면 그만큼이 문턱에서 빠진다. 시작한 때의 손가락 사이를 두 번째 손가락이 닿은 때와 견준다.
+        /// 잴 수 없거나 터무니없으면(손가락 하나를 뗐다 다시 댄 것 등) 1이다.
+        nonisolated static func catchUp(touchDown: CGFloat?, began: CGFloat?, recognizerScale: CGFloat) -> CGFloat {
+            guard let touchDown, let began, touchDown > 0, recognizerScale > 0 else { return 1 }
+            let value = began / touchDown / recognizerScale
+            return value.isFinite && (0.5...2.5).contains(value) ? value : 1
+        }
+
+        private static func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+
         /// 스크롤과 같이 시작해도 벌리기가 이기게 한다. 벌리기가 시작되면 스크롤을 멈춘다.
         func gestureRecognizer(
             _ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
@@ -181,10 +208,20 @@ struct SelectGestureArea: UIViewRepresentable {
         }
 
         @objc private func pinched() {
-            handlePinch(pinch.state, scale: pinch.scale, velocity: pinch.velocity, at: pinch.location(in: self))
+            if pinch.state == .began {
+                let began = pinch.numberOfTouches >= 2
+                    ? Self.distance(pinch.location(ofTouch: 0, in: self), pinch.location(ofTouch: 1, in: self)) : nil
+                catchUp = Self.catchUp(touchDown: touchDownDistance, began: began, recognizerScale: pinch.scale)
+            }
+            handlePinch(pinch.state, scale: pinch.scale * catchUp, velocity: pinch.velocity * catchUp, at: pinch.location(in: self))
+            if [.ended, .cancelled, .failed].contains(pinch.state) {
+                pinchTouches = []
+                touchDownDistance = nil
+                catchUp = 1
+            }
         }
 
-        /// 시험에서 손가락 없이 같은 길을 밟을 수 있게 상태를 받아 처리한다.
+        /// 시험에서 손가락 없이 같은 길을 밟을 수 있게 상태를 받아 처리한다. `scale`은 `catchUp`을 곱한 배율이다.
         func handlePinch(_ state: UIGestureRecognizer.State, scale: CGFloat, velocity: CGFloat = 0, at location: CGPoint) {
             guard let scroll = pinch.view as? UIScrollView else { return }
             // 벌리는 중에 칸 크기를 바꿀 수 없게 되어도(검색의 지도 보기) 스크롤은 되살린다.
@@ -197,9 +234,9 @@ struct SelectGestureArea: UIViewRepresentable {
                 scroll.setContentOffset(scroll.contentOffset, animated: false)
                 handlers.began(location)
             case .changed:
-                handlers.changed(scale)
+                shift(handlers.changed(scale))
             case .ended, .cancelled, .failed:
-                shift(state == .ended ? handlers.ended(scale, velocity) : handlers.ended(1, 0))
+                shift(handlers.ended(state == .ended ? scale : nil, velocity))
             default:
                 break
             }
