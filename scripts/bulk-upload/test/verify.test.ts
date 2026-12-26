@@ -205,6 +205,28 @@ describe("verify", () => {
     });
   });
 
+  it("짝 사진 없이 따로 있는 MOV도 다른 사진의 라이브 영상으로 서버에 있으면 있음으로 센다", async () => {
+    const alone = await plannedFile(root, "따로/IMG_9.MOV", Buffer.from("따로 있는 라이브 영상"), MOV, ["따로"]);
+    const aloneTrash = await plannedFile(root, "따로/IMG_8.MOV", Buffer.from("휴지통 사진의 영상"), MOV, ["따로"]);
+    const plan = planOf(root, [{ kind: "photo", file: alone }, { kind: "photo", file: aloneTrash }]);
+    plan.outcomes.push({ status: "duplicate", ...alone, path: path.join(root, "또/IMG_9.MOV"), segments: ["또", "IMG_9.MOV"], keptPath: alone.path });
+    const carrierPhoto = await plannedFile(root, "폰/IMG_9.HEIC", await jpegBytes("폰에서 올린 사진"), JPEG, ["폰"]);
+    const trashedPhoto = await plannedFile(root, "폰/IMG_8.HEIC", await jpegBytes("폰에서 지운 사진"), JPEG, ["폰"]);
+    const snapshot: Snapshot = {
+      inboxId: "folder-inbox",
+      folders: [{ id: "folder-inbox", parent_id: null, name: "받은 편지함" }],
+      photos: [photo(carrierPhoto, { folder_id: "folder-inbox", live_video_key: `live/${alone.sha256}.mov` })],
+      trash: [photo(trashedPhoto, { folder_id: "folder-inbox", live_video_key: `live/${aloneTrash.sha256}.mov`, deleted_at: "2026-12-20T00:00:00Z" })],
+    };
+    const result = verify(compare(plan, snapshot));
+    expect(Object.fromEntries(result.rows.map((row) => [path.relative(root, row.path).split(path.sep).join("/"), row.check]))).toEqual({
+      "따로/IMG_9.MOV": "live",
+      "따로/IMG_8.MOV": "trash",
+      "또/IMG_9.MOV": "copy",
+    });
+    expect(notOnServer(result)).toBe(1);
+  });
+
   it("사진의 크기가 서버와 다르면 그 사진에 붙은 영상도 라이브 영상으로 세지 않는다", async () => {
     const live = { photo: await file("크기/live.jpg", []), video: await file("크기/live.mov", [], MOV) };
     const plan = planOf(root, [{ kind: "live", ...live }]);

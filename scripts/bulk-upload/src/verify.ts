@@ -11,7 +11,7 @@
  * 라이브를 끈 사진은 목록에 영상 키가 없어(`api/src/photo.ts`의 `toPhoto`) 영상은 서버에 없음으로 센다. 30일 뒤 지워지기 때문이다.
  * 확인하지 못한 것(해시가 없는 파일, 크기가 다른 사진)은 모두 "서버에 없음" 쪽에 둔다.
  */
-import { type Comparison, liveVideoKey, type Matched } from "./compare.ts";
+import { type Comparison, liveVideoKey, type Matched, type ServerPhoto } from "./compare.ts";
 import { SKIPPED_DIRS } from "./plan.ts";
 import { reasonKey } from "./uploadReport.ts";
 
@@ -58,6 +58,17 @@ export function verify(c: Comparison): Verification {
   const active = new Map(c.snapshot.photos.map((photo) => [photo.sha256, photo]));
   const trashed = new Map(c.snapshot.trash.map((photo) => [photo.sha256, photo]));
   const byPath = new Map<string, Matched>(c.matched.map((m) => [m.outcome.path, m]));
+  /**
+   * 이 해시의 영상을 라이브 영상으로 붙인 사진. 서버는 영상 키를 내용 해시(`live/{sha256}.mov`)로 정하고 기록할 때
+   * R2의 크기와 md5를 확인하므로, 키가 같으면 같은 영상이다. 살아 있는 사진을 먼저 본다.
+   */
+  const liveCarrier = (sha256: string): { photo: ServerPhoto; trashed: boolean } | undefined => {
+    const key = liveVideoKey(sha256);
+    const found = c.snapshot.photos.find((p) => p.live_video_key === key);
+    if (found !== undefined) return { photo: found, trashed: false };
+    const gone = c.snapshot.trash.find((p) => p.live_video_key === key);
+    return gone === undefined ? undefined : { photo: gone, trashed: true };
+  };
 
   const rows: Checked[] = c.plan.outcomes.map((o): Checked => {
     const row = (check: Check, reason: string, photoId?: string): Checked => ({ path: o.path, check, reason, ...(photoId === undefined ? {} : { photoId }) });
@@ -65,7 +76,13 @@ export function verify(c: Comparison): Verification {
       case "upload": {
         const m = byPath.get(o.path)!;
         if (m.verdict === "trash") return row("trash", TRASH_REASON, m.serverPhoto!.id);
-        if (m.verdict === "new") return row("missing", "서버에 없어요");
+        if (m.verdict === "new") {
+          // 짝 사진 없이 따로 있는 영상이 폰에서 올린 사진의 라이브 영상으로 이미 있을 수 있다. 사진 줄에는 없고 영상 키로만 보인다.
+          const carrier = liveCarrier(o.sha256);
+          if (carrier?.trashed === false) return row("live", "다른 사진의 라이브 영상으로 서버에 있어요", carrier.photo.id);
+          if (carrier?.trashed === true) return row("trash", `이 영상이 붙은 사진이 ${TRASH_REASON}`, carrier.photo.id);
+          return row("missing", "서버에 없어요");
+        }
         const photo = m.serverPhoto!;
         // 같은 해시인데 크기가 다르면 같은 파일이라고 믿지 않는다.
         if (photo.bytes !== o.size) return row("missing", SIZE_DIFFERS, photo.id);
@@ -89,12 +106,10 @@ export function verify(c: Comparison): Verification {
         if (found !== undefined && found.bytes !== o.size) return row("missing", SIZE_DIFFERS, found.id);
         if (found !== undefined) return row("copy", `같은 사진이 서버에 있어요(${o.keptPath})`, found.id);
         // 라이브 영상의 사본은 사진 줄이 아니라 사진의 영상 키로만 서버에 있다.
-        const key = liveVideoKey(o.sha256);
-        const carrier = c.snapshot.photos.find((p) => p.live_video_key === key);
-        if (carrier !== undefined) return row("copy", `같은 라이브 영상이 사진에 붙어 서버에 있어요(${o.keptPath})`, carrier.id);
+        const carrier = liveCarrier(o.sha256);
+        if (carrier?.trashed === false) return row("copy", `같은 라이브 영상이 사진에 붙어 서버에 있어요(${o.keptPath})`, carrier.photo.id);
         if (trashed.has(o.sha256)) return row("trash", TRASH_REASON, trashed.get(o.sha256)!.id);
-        const trashedCarrier = c.snapshot.trash.find((p) => p.live_video_key === key);
-        if (trashedCarrier !== undefined) return row("trash", `사진이 ${TRASH_REASON}`, trashedCarrier.id);
+        if (carrier?.trashed === true) return row("trash", `사진이 ${TRASH_REASON}`, carrier.photo.id);
         return row("missing", `같은 사진(${o.keptPath})이 서버에 없어요`);
       }
       case "rejected":
