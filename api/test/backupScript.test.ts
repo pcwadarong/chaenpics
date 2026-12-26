@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const SCRIPT = join(import.meta.dirname, "../../scripts/backup.sh");
 const STORAGE = join(import.meta.dirname, "../src/storage.ts");
+const EXPORTER = join(import.meta.dirname, "../backup/exportD1.ts");
+const D1_TOKEN = "fake-d1-token-for-test";
+
+/** 사진보다 먼저 D1을 남긴다. 날짜가 붙은 파일 이름은 exportD1.ts가 정한다. */
+const exportD1 = (dest: string) => `node ${EXPORTER} --out-dir ${dest}/d1`;
 
 /** 받는 순서대로의 rclone 호출. 키가 내용 해시인 원본과 영상만 --immutable이고, 썸네일은 덮어쓴다. */
 const copies = (dest: string, extra: string[] = []) => [
@@ -38,6 +43,7 @@ beforeEach(() => {
   spawnSync("mkdir", ["-p", dest, bin]);
   fakeCommand(bin, "rclone", log);
   fakeCommand(bin, "curl", log);
+  fakeCommand(bin, "node", log);
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -49,6 +55,9 @@ function backup(args: string[] = [], env: Record<string, string> = {}) {
       CHAENPICS_BACKUP_SOURCE: "r2:test-bucket",
       CHAENPICS_BACKUP_DEST: dest,
       CHAENPICS_API_URL: "http://localhost:8787/",
+      CHAENPICS_D1_TOKEN: D1_TOKEN,
+      CHAENPICS_D1_ACCOUNT_ID: "fake-account",
+      CHAENPICS_D1_DATABASE_ID: "fake-database",
       ...env,
     },
   });
@@ -60,19 +69,34 @@ function backup(args: string[] = [], env: Record<string, string> = {}) {
 const RECORD = 'curl --fail-with-body --silent --show-error --max-time 30 -X POST -H content-type: application/json -H @- --data {} http://localhost:8787/backups';
 
 describe("백업 스크립트", () => {
-  it("복사가 성공하면, 그다음에 서버에 기록해야 한다", () => {
+  it("D1을 남기고 복사가 성공하면, 그다음에 서버에 기록해야 한다", () => {
     const { status, calls } = backup();
 
     expect(status).toBe(0);
-    expect(calls).toEqual([...copies(dest), RECORD]);
+    expect(calls).toEqual([exportD1(dest), ...copies(dest), RECORD]);
   });
 
   it("복사가 실패하면, 서버에 기록하지 않고 실패로 끝나야 한다", () => {
     const { status, calls, stderr } = backup([], { FAKE_RCLONE_EXIT: "3" });
 
     expect(status).toBe(1);
-    expect(calls).toEqual([copies(dest)[0]]);
-    expect(stderr).toContain("서버에 기록하지 않았어요");
+    expect(calls).toEqual([exportD1(dest), copies(dest)[0]]);
+    expect(stderr).toContain("복사가 끝나지 않아서 서버에 기록하지 않았어요");
+  });
+
+  it("D1을 남기지 못하면, 사진은 복사하되 서버에 기록하지 않고 실패로 끝나야 한다", () => {
+    const { status, calls, stderr } = backup([], { FAKE_NODE_EXIT: "1" });
+
+    expect(status).toBe(1);
+    expect(calls).toEqual([exportD1(dest), ...copies(dest)]);
+    expect(stderr).toContain("D1(사진 정보)을 남기지 못해서 서버에 기록하지 않았어요");
+    expect(stderr).toContain("사진 복사는 끝났어요");
+  });
+
+  it("D1 토큰은 인자로 넘기지 않아야 한다. 인자는 ps로 다른 프로세스가 볼 수 있다", () => {
+    const { calls } = backup();
+
+    expect(calls.join("\n")).not.toContain(D1_TOKEN);
   });
 
   it("백업 토큰이 있으면 인자가 아니라 표준 입력의 헤더로 넘겨야 한다", () => {
@@ -93,15 +117,19 @@ describe("백업 스크립트", () => {
     const { status, calls, stderr } = backup([], { FAKE_CURL_EXIT: "22" });
 
     expect(status).toBe(1);
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(5);
     expect(stderr).toContain("서버에 기록하지 못했어요");
   });
 
-  it("--dry-run이면, rclone에도 dry-run으로 넘기고 기록하지 않아야 한다. 서버 주소는 없어도 된다", () => {
+  it("--dry-run이면, D1과 rclone에도 dry-run으로 넘기고 기록하지 않아야 한다. 서버 주소는 없어도 된다", () => {
     const { status, calls } = backup(["--dry-run"], { CHAENPICS_API_URL: "" });
 
     expect(status).toBe(0);
-    expect(calls).toEqual(copies(dest, ["--dry-run"]));
+    expect(calls).toEqual([`node ${EXPORTER} --dry-run`, ...copies(dest, ["--dry-run"])]);
+  });
+
+  it("--dry-run에서 D1을 읽지 못하면, 실패로 끝나야 한다", () => {
+    expect(backup(["--dry-run"], { FAKE_NODE_EXIT: "1" }).status).toBe(1);
   });
 
   it("복사해 둘 폴더가 없으면(디스크가 빠짐), 복사도 기록도 하지 않아야 한다", () => {
@@ -115,6 +143,8 @@ describe("백업 스크립트", () => {
   it("환경 변수가 비었거나 모르는 인자를 받으면, 아무것도 부르지 않아야 한다", () => {
     expect(backup([], { CHAENPICS_BACKUP_SOURCE: "" })).toMatchObject({ status: 2, calls: [] });
     expect(backup([], { CHAENPICS_API_URL: "" })).toMatchObject({ status: 2, calls: [] });
+    expect(backup(["--dry-run"], { CHAENPICS_D1_TOKEN: "" })).toMatchObject({ status: 2, calls: [] });
+    expect(backup([], { CHAENPICS_D1_DATABASE_ID: "" })).toMatchObject({ status: 2, calls: [] });
     expect(backup(["--sync"])).toMatchObject({ status: 2, calls: [] });
   });
 
