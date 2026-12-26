@@ -21,6 +21,8 @@ const TAKEN_LABEL: Record<Meta["takenAtSource"], string> = {
   exif: "EXIF",
   quicktime: "QuickTime(시차 포함)",
   quicktime_utc: "QuickTime(UTC)",
+  quicktime_camera: "카메라 영상 QuickTime(UTC로 봄)",
+  quicktime_wall: "카메라 영상 QuickTime(파일 이름과 같아 현지 시각으로 봄)",
   takeout: "테이크아웃 JSON",
   file_name: "파일 이름",
   modified: "파일 수정 시각",
@@ -81,7 +83,9 @@ export function summarize(plan: Plan): string {
     );
   }
   lines.push(
-    `올릴 것        ${count(uploads.length)}개  ${size(uploads.reduce((sum, o) => sum + o.size, 0))}   (사진 ${count(photos)} · 영상 ${count(uploads.length - photos)})`,
+    // 라이브 영상도 같이 올라가니 크기에 넣는다. 개수는 사진에 붙어 한 장이라 넣지 않는다.
+    `올릴 것        ${count(uploads.length)}개  ${size([...uploads, ...liveVideos].reduce((sum, o) => sum + o.size, 0))}   (사진 ${count(photos)} · 영상 ${count(uploads.length - photos)}` +
+      (liveVideos.length > 0 ? `, 크기는 라이브 영상 ${count(liveVideos.length)}개 포함)` : ")"),
     `받은 편지함     ${count(uploads.filter((o) => o.folder.length === 0).length)}개`,
     `만들 폴더       ${count(plan.folders.length)}개   가장 깊은 곳 ${depth}단계`,
   );
@@ -122,6 +126,9 @@ function metadataLines(plan: Plan, metas: readonly Meta[]): string[] {
   if (bundles > 0) lines.push(`  RAW 묶음 ${count(bundles)}쌍은 RAW와 JPEG를 두 장으로 셈 (앱에서 한 칸으로 보임)`);
   lines.push("", `찍은 때   ${tally(TAKEN_LABEL, metas.map((m) => m.takenAtSource)) || "없음"}`);
   if (guessed > 0) lines.push(`   !! 파일 이름이나 수정 시각에서 정한 ${count(guessed)}장은 틀릴 수 있어요. 목록은 파일 CSV의 "찍은 때 출처" 칸, 앱의 날짜 바꾸기로 고쳐요`);
+  if (summary.cameraVideos.length > 0) {
+    lines.push(`   !! 카메라 영상, 시각이 몇 시간 틀릴 수 있어요 ${count(summary.cameraVideos.length)}개. 목록은 파일 CSV의 "찍은 때 출처" 칸이에요`);
+  }
   lines.push(`시차      ${tally(TZ_LABEL, metas.map((m) => m.tzSource)) || "없음"}`);
   const located = metas.filter((m) => m.locationSource !== null);
   lines.push(
@@ -135,6 +142,8 @@ function metadataLines(plan: Plan, metas: readonly Meta[]): string[] {
     ["라이브 짝이 분명하지 않음 (같은 표지가 여럿, 따로 올림)", summary.liveUnclear],
     ["이름만 같은 RAW (날짜나 기종이 달라 따로 올림)", summary.rawNameOnly],
     ["RAW 짝이 분명하지 않음 (같은 이름이 여럿, 따로 올림)", summary.rawUnclear],
+    ["RAW와 JPEG가 다른 사진 (JPEG가 잘렸거나 편집본, 따로 올림)", summary.rawEdited],
+    ["짝 파일을 못 읽어 함께 미룸 (못 올림에도 있음)", summary.pairBlocked],
   ];
   for (const [label, paths] of pairs) if (paths.length > 0) lines.push(`${label} ${count(paths.length)}개`);
   lines.push("");

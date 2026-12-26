@@ -10,6 +10,7 @@ const base: DateInputs = {
   exifOriginal: null,
   quicktimeLocal: null,
   quicktimeUtc: null,
+  appleDevice: false,
   takeoutSeconds: null,
   fileName: "IMG_0001.JPG",
   mtimeMs: Date.UTC(2025, 0, 2, 3, 4, 5, 678),
@@ -117,8 +118,8 @@ describe("찍은 때 고르는 순서", () => {
     ).toEqual({ takenAtOriginal: "2024-10-02T05:30:00Z", tzOffset: 540, takenAtSource: "quicktime", tzSource: "date" });
   });
 
-  it("영상: CreateDate는 UTC로 읽고 시차만 GPS나 PC에서", () => {
-    expect(taken({ isVideo: true, quicktimeUtc: "2024:10:02 05:30:00", pcZone: "UTC" })).toEqual({
+  it("영상: 애플 기기의 CreateDate는 UTC로 읽고 시차만 GPS나 PC에서", () => {
+    expect(taken({ isVideo: true, appleDevice: true, quicktimeUtc: "2024:10:02 05:30:00", pcZone: "UTC" })).toEqual({
       takenAtOriginal: "2024-10-02T05:30:00Z",
       tzOffset: 0,
       takenAtSource: "quicktime_utc",
@@ -131,8 +132,46 @@ describe("찍은 때 고르는 순서", () => {
     });
   });
 
-  it("영상: 사진의 EXIF 날짜는 보지 않고, 비워 둔 QuickTime 날짜는 건너뛴다", () => {
-    expect(taken({ isVideo: true, quicktimeUtc: "0000:00:00 00:00:00", exifOriginal: "2020:01:01 00:00:00" }).takenAtSource).toBe("modified");
+  it("영상: creationdate가 없으면 DateTimeOriginal(시차 포함)이 CreateDate보다 먼저", () => {
+    expect(taken({ isVideo: true, exifOriginal: "2024:10:02 14:30:00+09:00", quicktimeUtc: "2024:10:02 14:30:00" })).toEqual({
+      takenAtOriginal: "2024-10-02T05:30:00Z",
+      tzOffset: 540,
+      takenAtSource: "exif",
+      tzSource: "date",
+    });
+  });
+
+  it("영상: 애플 기기가 아닌 CreateDate는 UTC로 읽되 카메라 영상으로 따로 남긴다", () => {
+    expect(taken({ isVideo: true, quicktimeUtc: "2024:10:02 05:30:00", pcZone: "UTC" })).toMatchObject({
+      takenAtOriginal: "2024-10-02T05:30:00Z",
+      takenAtSource: "quicktime_camera",
+    });
+  });
+
+  it("영상: 파일 이름의 날짜, 시각이 CreateDate와 같으면 현지 시각으로 읽는다", () => {
+    const input = { isVideo: true, quicktimeUtc: "2024:10:02 14:30:00", pcZone: "Asia/Seoul" };
+    expect(taken({ ...input, fileName: "VID_20241002_143000.mp4" })).toEqual({
+      takenAtOriginal: "2024-10-02T05:30:00Z",
+      tzOffset: 540,
+      takenAtSource: "quicktime_wall",
+      tzSource: "pc",
+    });
+    // 이름이 1초라도 다르면 UTC로 읽는다.
+    expect(taken({ ...input, fileName: "VID_20241002_143001.mp4" })).toMatchObject({ takenAtOriginal: "2024-10-02T14:30:00Z", takenAtSource: "quicktime_camera" });
+  });
+
+  it("영상: 비워 둔 QuickTime 날짜와 1970, 1904년 시작점은 건너뛴다", () => {
+    expect(taken({ isVideo: true, quicktimeUtc: "0000:00:00 00:00:00" }).takenAtSource).toBe("modified");
+    expect(taken({ isVideo: true, quicktimeUtc: "1904:01:01 00:00:00" }).takenAtSource).toBe("modified");
+    expect(taken({ isVideo: true, quicktimeLocal: "1970:01:01 00:00:00Z", quicktimeUtc: "2024:10:02 05:30:00", appleDevice: true }).takenAtSource).toBe("quicktime_utc");
+  });
+
+  it("사진: 1970-01-01T00:00:00Z는 빈 값", () => {
+    expect(parseTagDate("1970:01:01 00:00:00Z")).toBeNull();
+    expect(parseTagDate("1970:01:01 00:00:00")).toBeNull();
+    expect(parseTagDate("1904:01:01 00:00:00")).toBeNull();
+    expect(parseTagDate("1970:01:01 00:00:01")).not.toBeNull();
+    expect(taken({ exifOriginal: "1970:01:01 00:00:00", fileName: "IMG_20241002_143000.jpg" }).takenAtSource).toBe("file_name");
   });
 
   it("파일에 날짜가 없으면 테이크아웃 JSON → 파일 이름 → 수정 시각", () => {

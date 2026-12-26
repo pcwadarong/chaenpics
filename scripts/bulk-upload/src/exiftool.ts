@@ -8,7 +8,7 @@
  */
 import { availableParallelism } from "node:os";
 import path from "node:path";
-import { ExifTool, type Tags } from "exiftool-vendored";
+import { DefaultExiftoolArgs, ExifTool, type Tags } from "exiftool-vendored";
 
 export type { Tags };
 
@@ -57,8 +57,10 @@ export function openExifReader(options: ExifReaderOptions = {}): ExifReader {
     // 방향 번호와 섞여 나와서 글자로 받는다(exiftool-vendored의 기본값 설명).
     numericTags: ["*Duration*", "GPSAltitude", "GPSLatitude", "GPSLongitude", "GPSPosition", "Orientation"],
     // 위치로 시간대를 찾는 것은 켜 둔다(`tz`, `tzSource`). 영상의 시각을 UTC로 보는 것은 QuickTime 규격대로 둔다.
+    // 홈 폴더의 `.ExifTool_config`를 읽지 않는다. 그 파일이 사용자 태그나 기본 인자를 더하면 읽는 값이 PC마다 달라진다.
+    // `-config`는 맨 앞 인자여야 해서 exiftool-vendored의 기본 인자 앞에 둔다.
     ...(options.exiftoolPath === undefined
-      ? {}
+      ? { exiftoolArgs: ["-config", "", ...DefaultExiftoolArgs] }
       : { exiftoolPath: options.exiftoolPath, exiftoolArgs: options.exiftoolArgs ?? [], ignoreShebang: false, checkPerl: false }),
   });
   return {

@@ -12,7 +12,7 @@ import path from "node:path";
 import { ExifTool } from "exiftool-vendored";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type ExifReader, openExifReader } from "../src/exiftool.ts";
-import { argumentPath, ffprobe } from "../src/ffprobe.ts";
+import { argumentPath, ffprobe, videoInfo } from "../src/ffprobe.ts";
 
 const fixture = (name: string) => new URL(`./fixtures/${name}`, import.meta.url);
 const alive = (pid: number) => {
@@ -128,6 +128,36 @@ describe.skipIf(process.platform === "win32")("멈추는 파일", () => {
   }, 30_000);
 });
 
+describe("홈 폴더의 exiftool 설정", () => {
+  // 설정 파일이 덧붙이는 태그. 읽히면 PC마다 exif_json과 읽는 값이 달라진다.
+  const CONFIG = `%Image::ExifTool::UserDefined = ('Image::ExifTool::Composite' => { ConfigLoaded => { Require => 'FileName', ValueConv => '"yes"' } });\n1;\n`;
+  let previous: string | undefined;
+  let home: string;
+  beforeAll(async () => {
+    home = await mkdtemp(path.join(tmpdir(), "bulk-exif-home-"));
+    await writeFile(path.join(home, ".ExifTool_config"), CONFIG);
+    previous = process.env.EXIFTOOL_HOME;
+    process.env.EXIFTOOL_HOME = home;
+  });
+  afterAll(async () => {
+    if (previous === undefined) Reflect.deleteProperty(process.env, "EXIFTOOL_HOME");
+    else process.env.EXIFTOOL_HOME = previous;
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it("읽지 않는다(그냥 띄운 exiftool은 읽어서 시험이 설정을 제대로 둔 것을 확인한다)", async () => {
+    const plain = new ExifTool();
+    const reader = openExifReader();
+    try {
+      expect((await plain.read(names.jpeg!)) as unknown as Record<string, unknown>).toHaveProperty("ConfigLoaded", "yes");
+      expect((await reader.read(names.jpeg!)) as unknown as Record<string, unknown>).not.toHaveProperty("ConfigLoaded");
+    } finally {
+      await plain.end();
+      await reader.close();
+    }
+  }, 30_000);
+});
+
 describe("ffprobe", () => {
   const probe = ffprobe();
 
@@ -143,6 +173,18 @@ describe("ffprobe", () => {
   it("영상이 아니면 이유와 함께 못 읽음", async () => {
     await expect(probe(names.broken!)).rejects.toThrow(/영상/);
   }, 30_000);
+
+  it("표지 그림(attached_pic) 스트림은 건너뛰고 실제 영상의 크기를 쓴다", () => {
+    const output = {
+      streams: [
+        { width: 600, height: 600, disposition: { attached_pic: 1 } },
+        { width: 1920, height: 1080, disposition: { attached_pic: 0 } },
+      ],
+      format: { duration: "1.5" },
+    };
+    expect(videoInfo(output)).toEqual({ width: 1920, height: 1080, durationMs: 1500 });
+    expect(videoInfo({ streams: [{ width: 600, height: 600, disposition: { attached_pic: 1 } }] })).toBeNull();
+  });
 
   it("윈도우에서 긴 경로만 \\\\?\\를 붙인다", () => {
     expect(argumentPath("C:\\사진\\a.mov", "win32")).toBe("C:\\사진\\a.mov");

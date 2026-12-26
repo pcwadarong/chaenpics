@@ -14,7 +14,7 @@ const p = path.win32;
 const mov = (tag: string) => new Uint8Array([0, 0, 0, 0x18, ...new TextEncoder().encode(`ftypqt  ${tag}`)]);
 const cr2 = (tag: string) => new Uint8Array([0x49, 0x49, 0x2a, 0x00, ...new TextEncoder().encode(tag)]);
 
-/** 파일 이름(마지막 칸) → 읽은 태그. `"fail"`이면 못 읽음. */
+/** 파일 이름(마지막 칸)이나 맨 위 폴더부터의 경로 → 읽은 태그. `"fail"`이면 못 읽음. */
 type TagTable = Record<string, Record<string, unknown> | "fail">;
 
 function fakeExif(table: TagTable): ExifReader & { asked: string[] } {
@@ -23,7 +23,8 @@ function fakeExif(table: TagTable): ExifReader & { asked: string[] } {
     asked,
     async read(file) {
       asked.push(file);
-      const tags = table[p.basename(file)];
+      // 폴더까지 적은 이름이 있으면 그것을 먼저 본다. 같은 이름의 파일 하나만 못 읽게 할 때 쓴다.
+      const tags = table[p.relative(ROOT, file)] ?? table[p.basename(file)];
       if (tags === undefined) return { ImageWidth: 40, ImageHeight: 30 } as Tags;
       if (tags === "fail") throw new Error("멈췄어요");
       return tags as Tags;
@@ -112,6 +113,23 @@ describe("한 장의 기록", () => {
     expect(uploadOf(plan, "b.jpg").meta!.fields.kind).toBe("screenshot");
   });
 
+  it("애플 기기가 아닌 영상의 CreateDate는 카메라 영상으로 따로 세고 목록을 남긴다", async () => {
+    const { plan } = await described(
+      { "MVI_0001.MOV": mov("c"), "IMG_0002.MOV": mov("i"), "VID_20241002_143000.MOV": mov("n") },
+      {
+        "MVI_0001.MOV": { CreateDate: "2024:10:02 14:30:00", Make: "Canon" },
+        "IMG_0002.MOV": { CreateDate: "2024:10:02 05:30:00", Make: "Apple" },
+        "VID_20241002_143000.MOV": { CreateDate: "2024:10:02 14:30:00" },
+      },
+    );
+    expect(uploadOf(plan, "MVI_0001.MOV").meta!.takenAtSource).toBe("quicktime_camera");
+    expect(uploadOf(plan, "IMG_0002.MOV").meta!.takenAtSource).toBe("quicktime_utc");
+    expect(uploadOf(plan, "VID_20241002_143000.MOV").meta).toMatchObject({ takenAtSource: "quicktime_wall", fields: { taken_at_original: "2024-10-02T05:30:00Z" } });
+    expect(plan.metadata!.cameraVideos).toEqual([p.join(ROOT, "MVI_0001.MOV")]);
+    expect(summarize(plan)).toContain("!! 카메라 영상, 시각이 몇 시간 틀릴 수 있어요 1개");
+    expect(filesCsv(plan)).toContain("카메라 영상 QuickTime(UTC로 봄)");
+  });
+
   it("테이크아웃 JSON은 파일에 날짜, 위치가 없을 때만 쓴다", async () => {
     const takeout = (title: string) =>
       new TextEncoder().encode(JSON.stringify({ title, photoTakenTime: { timestamp: "1700000000" }, geoData: { latitude: 35.1, longitude: 129 } }));
@@ -147,6 +165,9 @@ describe("라이브 포토", () => {
     if (video.status !== "live_video") throw new Error("라이브 영상이 아님");
     expect(photo.meta!.fields.live_video).toEqual({ sha256: video.sha256, bytes: video.size, md5: video.md5 });
     expect(summarize(plan)).toContain("합계: 훑은 항목 2개 = 올림 1 + 라이브 영상 1 + 같은 사진 0");
+    // 크기에는 함께 올라가는 영상도 넣는다.
+    expect(photo.size + video.size).toBeGreaterThan(photo.size);
+    expect(summarize(plan)).toContain(`올릴 것        1개  ${((photo.size + video.size) / 1024 ** 2).toFixed(1)}MB   (사진 1 · 영상 0, 크기는 라이브 영상 1개 포함)`);
     expect(filesCsv(plan)).toContain(`라이브 영상: ${p.join(ROOT, "여행\\IMG_1.MOV")}`);
   });
 
@@ -244,6 +265,50 @@ describe("못 읽은 파일", () => {
     expect(exif.asked.filter((file) => file.endsWith("a.jpg"))).toHaveLength(1);
   });
 
+  const PAIR_BLOCKED = "짝 파일을 못 읽어 함께 미뤘어요";
+  const shot = { ImageWidth: 6000, ImageHeight: 4000, DateTimeOriginal: "2024:10:02 14:30:00", Make: "Canon", Model: "EOS R6" };
+
+  it.each([
+    ["JPEG", "IMG_1.JPG", "IMG_1.CR2"],
+    ["CR2", "IMG_1.CR2", "IMG_1.JPG"],
+  ])("RAW 짝 후보의 %s를 못 읽으면 나머지도 짝 파일을 못 읽어 미룬다", async (_, failed, other) => {
+    const { plan } = await described({ "IMG_1.CR2": cr2("r"), "IMG_1.JPG": jpeg("j") }, { "IMG_1.JPG": shot, "IMG_1.CR2": shot, [failed]: "fail" });
+    expect(at(plan, failed)).toMatchObject({ status: "rejected", reason: "사진 정보를 읽지 못했어요: 멈췄어요" });
+    expect(at(plan, other)).toMatchObject({ status: "rejected", reason: PAIR_BLOCKED });
+    expect(plan.metadata!.pairBlocked).toEqual([p.join(ROOT, other)]);
+    expect(summarize(plan)).toContain("짝 파일을 못 읽어 함께 미룸 (못 올림에도 있음) 1개");
+  });
+
+  it.each([
+    ["HEIC", "IMG_1.HEIC", "IMG_1.MOV"],
+    ["MOV", "IMG_1.MOV", "IMG_1.HEIC"],
+  ])("라이브 짝 후보의 %s를 못 읽으면 나머지도 미룬다", async (_, failed, other) => {
+    const { plan } = await described({ "IMG_1.HEIC": heic("h"), "IMG_1.MOV": mov("m") }, { "IMG_1.HEIC": live("A"), "IMG_1.MOV": liveVideo("A"), [failed]: "fail" });
+    expect(at(plan, failed).status).toBe("rejected");
+    expect(at(plan, other)).toMatchObject({ status: "rejected", reason: PAIR_BLOCKED });
+  });
+
+  it("같은 내용의 사본이 다른 폴더에 있어도 함께 미루고, 그 사본과 짝인 다른 파일도 미룬다", async () => {
+    const { plan } = await described(
+      {
+        "가\\IMG_1.HEIC": heic("h"),
+        "나\\IMG_1.HEIC": heic("h"),
+        "나\\IMG_1.MOV": mov("bad"),
+        "다\\IMG_1.HEIC": heic("h"),
+        "다\\IMG_1.MOV": mov("m2"),
+        "다\\other.jpg": jpeg("o"),
+      },
+      { "IMG_1.HEIC": live("A"), "IMG_1.MOV": liveVideo("A"), "나\\IMG_1.MOV": "fail" },
+    );
+    // "가"의 HEIC는 혼자 있어도, 같은 내용이 "나"에서 못 읽은 MOV와 짝 후보라 함께 미룬다.
+    expect(at(plan, "가\\IMG_1.HEIC")).toMatchObject({ status: "rejected", reason: PAIR_BLOCKED });
+    expect(at(plan, "나\\IMG_1.MOV")).toMatchObject({ status: "rejected", reason: "사진 정보를 읽지 못했어요: 멈췄어요" });
+    // 그 HEIC와 "다"에서 짝인 MOV도 HEIC 없이 영상만 올라가지 않게 미룬다.
+    expect(at(plan, "다\\IMG_1.MOV")).toMatchObject({ status: "rejected", reason: PAIR_BLOCKED });
+    expect(at(plan, "다\\other.jpg").status).toBe("upload");
+    expect(plan.metadata!.pairBlocked).toHaveLength(4);
+  });
+
   it("ffprobe가 실패한 영상은 못 올림", async () => {
     const { plan } = await described({ "a.mov": mov("a") }, {}, async () => {
       throw new Error("영상 정보를 읽다 멈췄어요(시간 초과)");
@@ -279,6 +344,8 @@ describe("exif_json", () => {
       Long: "가".repeat(5000),
       Medium: "x".repeat(4000),
       errors: [],
+      zone: "Asia/Seoul",
+      zoneSource: "GPSLatitude/GPSLongitude",
     } as unknown as Tags;
     const json = exifJson(tags)!;
     expect(Buffer.byteLength(json, "utf8")).toBeLessThanOrEqual(MAX_EXIF_JSON_BYTES);

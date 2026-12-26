@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { BinaryField, ExifDate, ExifDateTime, ExifTime } from "exiftool-vendored";
 import type { ExifReader, Tags } from "./exiftool.ts";
 import type { Probe, VideoInfo } from "./ffprobe.ts";
-import { findPairs, type PairCandidate } from "./pairs.ts";
+import { findPairs, isPairAnchor, isPairPartner, type PairCandidate, stemKey } from "./pairs.ts";
 import type { PathApi } from "./paths.ts";
 import type { AppFolder, AppPath, Outcome, Plan, PlannedFile } from "./plan.ts";
 import type { Source } from "./source.ts";
@@ -63,6 +63,12 @@ export type MetadataSummary = {
   liveUnclear: string[];
   rawNameOnly: string[];
   rawUnclear: string[];
+  /** 날짜와 기종은 맞지만 JPEG가 잘렸거나 편집 프로그램을 거쳐 묶지 않은 RAW. */
+  rawEdited: string[];
+  /** 같은 이름의 짝 후보 가운데 못 읽은 파일이 있어 함께 미룬 파일(사본 포함). */
+  pairBlocked: string[];
+  /** 애플 기기가 아닌 영상의 CreateDate를 UTC로 읽은 것. 카메라가 현지 시각을 적었으면 시차만큼 틀린다. */
+  cameraVideos: string[];
 };
 
 export type MetadataOptions = {
@@ -85,6 +91,7 @@ export const MAX_EXIF_JSON_BYTES = 8 * 1024;
 const NOT_EXIF = new Set([
   "SourceFile", "Directory", "FileName", "FileSize", "FileModifyDate", "FileAccessDate", "FileCreateDate", "FileInodeChangeDate",
   "FilePermissions", "FileAttributes", "ExifToolVersion", "Error", "Warning", "errors", "warnings", "tz", "tzSource",
+  "zone", "zoneSource",
 ]);
 
 const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
@@ -101,15 +108,15 @@ export function exifJson(tags: Tags, limit = MAX_EXIF_JSON_BYTES): string | null
   }
   // 긴 값부터 빼다 보면 같은 길이에서 순서가 갈리니, 이름으로 한 번 더 정해 결과를 늘 같게 한다.
   const removal = [...entries].sort((a, b) => utf8Length(b[1]) - utf8Length(a[1]) || (a[0] < b[0] ? -1 : 1));
-  const kept = new Map(entries);
-  const render = () => `{${[...kept].map(([name, text]) => `${JSON.stringify(name)}:${text}`).join(",")}}`;
+  const dropped = new Set<string>();
+  const render = () => `{${entries.filter(([name]) => !dropped.has(name)).map(([name, text]) => `${JSON.stringify(name)}:${text}`).join(",")}}`;
   let json = render();
   for (const [name] of removal) {
     if (utf8Length(json) <= limit) break;
-    kept.delete(name);
+    dropped.add(name);
     json = render();
   }
-  return kept.size === 0 ? null : json;
+  return dropped.size === entries.length ? null : json;
 }
 
 const text = (value: unknown): string | null => {
@@ -195,6 +202,7 @@ function foldersAfter(folders: readonly AppFolder[], outcomes: readonly Outcome[
 const PICKED = [
   "ImageWidth", "ImageHeight", "ImageSize", "Orientation", "Rotation", "GPSLatitude", "GPSLongitude",
   "DateTimeOriginal", "CreationDate", "CreateDate", "tz", "tzSource", "ContentIdentifier", "Make", "Model", "UserComment",
+  "Software",
 ] as const;
 type Picked = { [K in (typeof PICKED)[number]]?: unknown } & { exifJson: string | null };
 
@@ -208,6 +216,8 @@ export function pick(tags: Tags): Picked {
   }
   return picked;
 }
+
+const PAIR_BLOCKED = "짝 파일을 못 읽어 함께 미뤘어요";
 
 type Read = { ok: true; tags: Picked } | { ok: false; reason: string };
 
@@ -238,6 +248,26 @@ export async function describePlan(plan: Plan, options: MetadataOptions): Promis
     return read?.ok === true ? read.tags : null;
   };
 
+  // 짝 후보(같은 폴더, 같은 이름의 사진과 영상이나 RAW)에 못 읽은 파일이 있으면 묶음 전체를 미룬다.
+  // 읽은 것만 올리면 짝이 없는 한 장으로 서버에 기록되고, 그 뒤에는 짝을 다시 붙일 수 없다.
+  // 같은 내용이 다른 폴더의 짝 후보에도 있으면 그쪽도 함께 미룬다. 내용(SHA-256)마다 한 번만 올라가기 때문이다.
+  const stemGroups = new Map<string, (typeof copies)[number][]>();
+  for (const copy of copies) {
+    const key = stemKey(copy.segments);
+    stemGroups.set(key, [...(stemGroups.get(key) ?? []), copy]);
+  }
+  const pairGroups = [...stemGroups.values()].filter((group) => group.some((c) => isPairAnchor(c.format)) && group.some((c) => isPairPartner(c.format)));
+  const blocked = new Set<string>();
+  for (const group of pairGroups) if (group.some((c) => reads.get(c.sha256)?.ok === false)) for (const c of group) blocked.add(c.sha256);
+  for (let grew = blocked.size > 0; grew; ) {
+    grew = false;
+    for (const group of pairGroups) {
+      if (!group.some((c) => blocked.has(c.sha256))) continue;
+      for (const c of group) if (!blocked.has(c.sha256)) (blocked.add(c.sha256), (grew = true));
+    }
+  }
+  const usable = (sha: string) => !blocked.has(sha) && reads.get(sha)?.ok === true;
+
   // 2. 테이크아웃 JSON. 계획에서 "정보 파일(.json)"로 건너뛴 것만 읽는다.
   const jsonFiles = plan.outcomes.filter((o) => o.status === "skipped" && o.item === "file" && /\.json$/i.test(o.path)).map((o) => o.path);
   const takeout = await indexTakeout(p, options.source, jsonFiles, homes.map((o) => o.path));
@@ -246,7 +276,8 @@ export async function describePlan(plan: Plan, options: MetadataOptions): Promis
   const candidates: PairCandidate[] = [];
   for (const copy of copies) {
     const tags = tagsOf(copy.sha256);
-    if (tags === null) continue;
+    if (tags === null || !usable(copy.sha256)) continue;
+    const size = photoSize(tags, copy.format);
     candidates.push({
       path: copy.path,
       segments: copy.segments,
@@ -256,6 +287,8 @@ export async function describePlan(plan: Plan, options: MetadataOptions): Promis
       originalDate: text(tags.DateTimeOriginal)?.slice(0, 19) ?? null,
       make: text(tags.Make),
       model: text(tags.Model),
+      aspect: size === null ? null : Math.max(size.width, size.height) / Math.min(size.width, size.height),
+      software: text(tags.Software),
     });
   }
   const pairs = findPairs(candidates);
@@ -266,7 +299,7 @@ export async function describePlan(plan: Plan, options: MetadataOptions): Promis
 
   // 4. 영상은 ffprobe로 크기와 길이. 라이브에 붙는 영상은 따로 기록하지 않아서 읽지 않는다.
   const probes = new Map<string, VideoInfo | string>();
-  const videoHomes = homes.filter((home) => home.format.kind === "video" && !photoOfVideo.has(home.sha256) && tagsOf(home.sha256) !== null);
+  const videoHomes = homes.filter((home) => home.format.kind === "video" && !photoOfVideo.has(home.sha256) && usable(home.sha256));
   await mapLimit(videoHomes, 2, async (home) => {
     try {
       probes.set(home.sha256, await options.probe(home.path));
@@ -297,6 +330,7 @@ export async function describePlan(plan: Plan, options: MetadataOptions): Promis
       exifOriginal: text(t.DateTimeOriginal),
       quicktimeLocal: text(t.CreationDate),
       quicktimeUtc: text(t.CreateDate),
+      appleDevice: /apple/i.test(text(t.Make) ?? ""),
       takeoutSeconds: fromTakeout?.takenSeconds ?? null,
       fileName: home.segments.at(-1)!,
       mtimeMs: home.mtimeMs,
@@ -346,7 +380,7 @@ export async function describePlan(plan: Plan, options: MetadataOptions): Promis
   const metas = new Map<string, Meta | string>();
   for (const home of homes) {
     const tags = tagsOf(home.sha256);
-    if (tags === null) continue;
+    if (tags === null || !usable(home.sha256)) continue;
     if (photoOfVideo.has(home.sha256) || pictureOfRaw.has(home.sha256)) continue;
     metas.set(home.sha256, describe(home, tags));
   }
@@ -396,6 +430,7 @@ export async function describePlan(plan: Plan, options: MetadataOptions): Promis
   const failureOf = (sha: string): string | null => {
     const read = reads.get(sha)!;
     if (!read.ok) return read.reason;
+    if (blocked.has(sha)) return PAIR_BLOCKED;
     const photo = photoOfVideo.get(sha);
     if (photo !== undefined) return typeof metas.get(photo) === "string" ? `짝 사진(${homeOf.get(photo)!.path})을 못 올려 함께 미뤘어요` : null;
     const meta = metas.get(sha);
@@ -435,6 +470,9 @@ export async function describePlan(plan: Plan, options: MetadataOptions): Promis
       liveUnclear: pairs.liveUnclear.filter((path) => standalone.has(path)),
       rawNameOnly: pairs.rawNameOnly.filter((path) => standalone.has(path)),
       rawUnclear: pairs.rawUnclear.filter((path) => standalone.has(path)),
+      rawEdited: pairs.rawEdited.filter((path) => standalone.has(path)),
+      pairBlocked: outcomes.filter((o) => o.status === "rejected" && o.reason.endsWith(PAIR_BLOCKED)).map((o) => o.path),
+      cameraVideos: outcomes.flatMap((o) => (o.status === "upload" && o.meta?.takenAtSource === "quicktime_camera" ? [o.path] : [])),
     },
   };
 }

@@ -5,6 +5,7 @@
  * 라이브(설계 2.5): 같은 폴더, 확장자만 다른 같은 이름, 사진과 영상의 `ContentIdentifier`가 같을 때.
  *   영상은 QuickTime(MOV)이어야 한다. 서버가 라이브 영상을 `video/quicktime`으로 내준다.
  * RAW(설계 2.6): 같은 폴더, 같은 이름, RAW 하나와 JPEG나 HEIC 하나, `DateTimeOriginal`이 초까지 같고 카메라 기종이 같을 때.
+ *   JPEG가 잘렸거나 편집 프로그램을 거쳤으면 다른 사진이라 묶지 않는다(`isEdited`).
  *
  * 같은 사진이 여러 폴더에 있으면 같은 짝이 여러 번 나온다. 사진 하나에 영상 하나, 영상 하나에 사진 하나만 붙이고,
  * 서로 다른 짝이 부딪히면 폴더 이름순 첫 것만 묶는다(`chooseHome`과 같은 순서).
@@ -24,6 +25,10 @@ export type PairCandidate = {
   originalDate: string | null;
   make: string | null;
   model: string | null;
+  /** 돌린 방향과 관계없는 긴 변 / 짧은 변. 모르면 `null`. */
+  aspect: number | null;
+  /** 파일을 마지막으로 쓴 프로그램. 카메라는 펌웨어 이름을 적는다. */
+  software: string | null;
 };
 
 export type Pairing = {
@@ -39,14 +44,37 @@ export type Pairing = {
   rawNameOnly: string[];
   /** 같은 이름의 RAW나 JPEG가 여럿이라 묶지 않은 RAW 경로. */
   rawUnclear: string[];
+  /** 날짜와 기종은 같지만 JPEG가 잘렸거나(가로세로비가 다름) 편집 프로그램을 거쳐 묶지 않은 RAW 경로. */
+  rawEdited: string[];
 };
 
-const isPicture = (c: PairCandidate) => c.format.format === "jpeg" || c.format.format === "heif";
-const stemKey = (c: PairCandidate) => {
-  const dir = c.segments.slice(0, -1).map((s) => s.normalize("NFC"));
-  const name = c.segments.at(-1)!.normalize("NFC").toLowerCase().replace(/\.[^.]*$/, "");
+/** 짝의 중심이 되는 사진. 라이브의 사진, RAW 묶음의 JPEG나 HEIC다. */
+export const isPairAnchor = (format: DetectedFormat) => format.format === "jpeg" || format.format === "heif";
+/** 짝의 상대가 될 수 있는 파일. 라이브 영상이나 RAW다. */
+export const isPairPartner = (format: DetectedFormat) => format.kind === "video" || format.format === "raw";
+const isPicture = (c: PairCandidate) => isPairAnchor(c.format);
+
+/** 같은 폴더, 확장자만 다른 같은 이름이면 같은 값. 대소문자와 자모 풀림은 같게 본다. */
+export function stemKey(segments: readonly string[]): string {
+  const dir = segments.slice(0, -1).map((s) => s.normalize("NFC"));
+  const name = segments.at(-1)!.normalize("NFC").toLowerCase().replace(/\.[^.]*$/, "");
   return JSON.stringify([...dir, name]);
-};
+}
+
+/** 가로세로비가 이만큼(3%) 넘게 다르면 JPEG를 잘라 낸 것으로 본다. 카메라의 JPEG와 RAW는 몇 픽셀만 다르다. */
+const ASPECT_TOLERANCE = 0.03;
+
+/**
+ * 편집 프로그램의 이름. 카메라는 Software에 펌웨어 이름(`Ver.1.00`, `ILCE-7M3 v2.00`, 아이폰은 `17.1`)을 적으니
+ * 이름이 분명한 프로그램만 본다. RAW와 JPEG의 Software가 같으면 같은 카메라가 적은 것이라 편집본이 아니다.
+ */
+const EDITOR =
+  /lightroom|photoshop|camera raw|capture one|darktable|rawtherapee|gimp|affinity|luminar|dxo|snapseed|acdsee|\bon1\b|pixelmator|google photos|microsoft photos|windows photo|picasa|paint\.net|silkypix|digital photo professional|imaging edge|nx studio|vsco|faststone|irfanview|photoscape|meitu|polarr/i;
+
+export function isEdited(raw: PairCandidate, picture: PairCandidate): boolean {
+  if (raw.aspect !== null && picture.aspect !== null && Math.abs(raw.aspect - picture.aspect) / Math.min(raw.aspect, picture.aspect) > ASPECT_TOLERANCE) return true;
+  return picture.software !== null && picture.software !== raw.software && EDITOR.test(picture.software);
+}
 
 type Instance = { anchor: PairCandidate; partner: PairCandidate };
 
@@ -71,9 +99,9 @@ function accept(instances: Instance[], into: Map<string, string>): string[] {
 
 export function findPairs(candidates: readonly PairCandidate[]): Pairing {
   const groups = new Map<string, PairCandidate[]>();
-  for (const candidate of candidates) groups.set(stemKey(candidate), [...(groups.get(stemKey(candidate)) ?? []), candidate]);
+  for (const candidate of candidates) groups.set(stemKey(candidate.segments), [...(groups.get(stemKey(candidate.segments)) ?? []), candidate]);
 
-  const result: Pairing = { live: new Map(), raw: new Map(), liveNameOnly: [], liveUnclear: [], rawNameOnly: [], rawUnclear: [] };
+  const result: Pairing = { live: new Map(), raw: new Map(), liveNameOnly: [], liveUnclear: [], rawNameOnly: [], rawUnclear: [], rawEdited: [] };
   const liveInstances: Instance[] = [];
   const rawInstances: Instance[] = [];
   for (const group of groups.values()) {
@@ -101,8 +129,9 @@ export function findPairs(candidates: readonly PairCandidate[]): Pairing {
     const [raw, picture] = [raws[0]!, pictures[0]!];
     const sameMoment = raw.originalDate !== null && raw.originalDate === picture.originalDate;
     const sameCamera = raw.model !== null && raw.model === picture.model && (raw.make === null || picture.make === null || raw.make === picture.make);
-    if (sameMoment && sameCamera) rawInstances.push({ anchor: picture, partner: raw });
-    else result.rawNameOnly.push(raw.path);
+    if (!sameMoment || !sameCamera) result.rawNameOnly.push(raw.path);
+    else if (isEdited(raw, picture)) result.rawEdited.push(raw.path);
+    else rawInstances.push({ anchor: picture, partner: raw });
   }
   result.liveUnclear.push(...accept(liveInstances, result.live));
   result.rawUnclear.push(...accept(rawInstances, result.raw));

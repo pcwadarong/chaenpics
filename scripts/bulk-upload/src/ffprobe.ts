@@ -36,12 +36,19 @@ export function argumentPath(file: string, platform = process.platform): string 
   return absolute.length >= WINDOWS_MAX_PATH ? path.win32.toNamespacedPath(absolute) : absolute;
 }
 
-type Stream = { width?: number; height?: number; tags?: { rotate?: string }; side_data_list?: { rotation?: number }[] };
+type Stream = {
+  width?: number;
+  height?: number;
+  tags?: { rotate?: string };
+  side_data_list?: { rotation?: number }[];
+  disposition?: { attached_pic?: number };
+};
 type Output = { streams?: Stream[]; format?: { duration?: string } };
 
 /** ffprobe의 JSON에서 필요한 값만. 버전마다 회전이 `tags.rotate`(시계 방향)나 `side_data_list`(반시계 방향)에 있다. */
 export function videoInfo(output: Output): VideoInfo | null {
-  const stream = output.streams?.[0];
+  // 표지 그림(attached_pic)도 영상 스트림으로 나온다. 영상보다 앞에 있으면 표지 크기를 쓰게 되니 건너뛴다.
+  const stream = output.streams?.find((s) => s.disposition?.attached_pic !== 1);
   if (stream?.width === undefined || stream.height === undefined || stream.width <= 0 || stream.height <= 0) return null;
   const rotation = stream.side_data_list?.find((data) => data.rotation !== undefined)?.rotation ?? Number(stream.tags?.rotate ?? 0);
   const sideways = Math.abs(Math.round(rotation)) % 180 === 90;
@@ -58,7 +65,7 @@ export function ffprobe(options: { timeoutMs?: number; executable?: string } = {
   return (file) => {
     const unsafe = unsafePathReason(file);
     if (unsafe !== null) return Promise.reject(new Error(unsafe));
-    const args = ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-select_streams", "v:0", argumentPath(file)];
+    const args = ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-select_streams", "v", argumentPath(file)];
     return new Promise((resolve, reject) => {
       // 셸을 거치지 않아서 이름의 공백, 따옴표, 한글이 그대로 한 인자로 간다. 윈도우에서는 Node가 UTF-16으로 넘긴다.
       execFile(executable, args, { timeout: options.timeoutMs ?? 30_000, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {

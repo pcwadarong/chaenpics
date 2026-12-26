@@ -28,6 +28,8 @@ const file = (relative: string, extra: Partial<PairCandidate> = {}): PairCandida
     originalDate: null,
     make: null,
     model: null,
+    aspect: null,
+    software: null,
     ...extra,
   };
 };
@@ -114,6 +116,28 @@ describe("RAW와 JPEG", () => {
     const pairs = findPairs([file("a/IMG_1.CR2", shot), file("a/IMG_1.DNG", shot), file("a/IMG_1.JPG", shot)]);
     expect(pairs.raw.size).toBe(0);
     expect(pairs.rawUnclear).toHaveLength(2);
+  });
+
+  it("가로세로비가 3% 넘게 다르면 잘라 낸 JPEG로 보고 묶지 않는다", () => {
+    const pairs = findPairs([
+      file("a/IMG_1.CR2", { ...shot, aspect: 1.5 }),
+      file("a/IMG_1.JPG", { ...shot, aspect: 1 }),
+      // 몇 픽셀 차이(6000x4000과 6000x3984)는 같은 사진이다.
+      file("b/IMG_2.CR2", { ...shot, aspect: 6000 / 4000 }),
+      file("b/IMG_2.JPG", { ...shot, aspect: 6000 / 3984 }),
+    ]);
+    expect([...pairs.raw]).toEqual([["b/IMG_2.JPG", "b/IMG_2.CR2"]]);
+    expect(pairs.rawEdited).toEqual(["D:\\사진\\a\\IMG_1.CR2"]);
+  });
+
+  it("JPEG의 Software가 편집 프로그램이면 묶지 않고, 카메라 펌웨어 이름은 편집본으로 보지 않는다", () => {
+    const edited = ["Adobe Photoshop Lightroom Classic 13.0 (Windows)", "Capture One 23 Windows", "darktable 4.6.0", "Snapseed 2.0"];
+    const firmware = ["Ver.1.00", "Firmware Version 1.0.2", "ILCE-7M3 v2.00", "17.1", "Canon EOS R6"];
+    const pairs = findPairs(
+      [...edited, ...firmware].flatMap((software, i) => [file(`a/IMG_${i}.CR2`, { ...shot, software: "Ver.1.00" }), file(`a/IMG_${i}.JPG`, { ...shot, software })]),
+    );
+    expect(pairs.rawEdited.map((path) => path.split("\\").pop())).toEqual(edited.map((_, i) => `IMG_${i}.CR2`));
+    expect(pairs.raw.size).toBe(firmware.length);
   });
 
   it("라이브와 RAW가 같은 사진에 함께 붙을 수 있다", () => {
