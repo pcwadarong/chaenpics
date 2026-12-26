@@ -60,8 +60,10 @@ struct TrashScreen: View {
             BatchSheet(form: form) { selection = nil }
         }
         .purgeAlert($purgeForm, purged: { selection = nil }, closed: reload)
-        // 지우는 동안 알림창이 없어, 화면을 떠나면 잠겨서 남은 사진의 이유를 보지 못한다. 쓸어서 뒤로 가기도 함께 막힌다.
+        // 지우는 동안 알림창이 없어, 화면을 떠나면 잠겨서 남은 사진의 이유를 보지 못한다.
+        // 뒤로 버튼을 숨겨도 맨 처음 화면의 `SwipeBackEnabler`가 쓸기를 허용해서 쓸기는 따로 막는다.
         .navigationBarBackButtonHidden(isPurging)
+        .background(SwipeBackBlocker(isBlocked: isPurging))
         // 이 화면에 있는 동안 되돌리기로 다시 들어온 사진은 새로 읽어야 보인다.
         .onChange(of: loader.savedEditCount) { reload() }
         .selectsPhotos($selection, in: cells)

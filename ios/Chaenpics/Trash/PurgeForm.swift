@@ -136,7 +136,7 @@ extension PurgeResult {
         return [
             message(purgedIds.count) { "사진 \($0)을 완전히 지웠어요" },
             message(count(.originalRemains)) {
-                "\($0)은 올린 지 30일이 안 돼 잠겨 있어요. 잠금이 풀리면 지워지고, 그 전엔 복구할 수 있어요"
+                "\($0)은 아직 남아 있어요. 올린 지 30일이 안 된 사진은 잠금이 풀린 뒤에 지워지고, 그 전엔 복구할 수 있어요"
             },
             message(notAttemptedCount) { "\($0)은 이번에 지우지 못했고 다음 차례에 이어서 지워져요" },
             message(count(.unconfirmed, .thumbsRemain, .recordFailed)) { "\($0)은 아직 지우는 중이라 복구할 수 없어요" },

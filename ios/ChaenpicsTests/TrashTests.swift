@@ -161,7 +161,7 @@ struct TrashContentsTests {
         )
         #expect(result.messages == [
             "사진 2장을 완전히 지웠어요",
-            "1장은 올린 지 30일이 안 돼 잠겨 있어요. 잠금이 풀리면 지워지고, 그 전엔 복구할 수 있어요",
+            "1장은 아직 남아 있어요. 올린 지 30일이 안 된 사진은 잠금이 풀린 뒤에 지워지고, 그 전엔 복구할 수 있어요",
             "1,200장은 이번에 지우지 못했고 다음 차례에 이어서 지워져요",
             "2장은 아직 지우는 중이라 복구할 수 없어요",
             "1장은 저장소에서 원본을 찾지 못해 사진 정보를 남겨 뒀어요",
@@ -562,9 +562,14 @@ struct TrashScreenTests {
         let base = MockPhotoRepository(library: try .load())
         try await base.trash(["photo-57", "photo-58"])
         let repository = ScriptedRepository(base: base, editStep: { _ in fails ? .waitThenFail : .wait })
-        let screen = try HostedScreen(PushedTrash(trash: TrashScreen(repository: repository, editor: PhotoEditor(repository: repository))))
+        let stack = TrashStack()
+        let screen = try HostedScreen(PushedTrash(stack: stack, trash: TrashScreen(repository: repository, editor: PhotoEditor(repository: repository))))
+        // 앱처럼 맨 처음 화면이 먼저 보여 SwipeBackEnabler가 쓸기를 맡은 뒤에 휴지통으로 들어간다.
+        try await waitUntil { swipeBack(in: screen) != nil }
+        stack.path = [0]
         try await screen.find("30일 남음")
-        #expect(screen.barElement("폴더") != nil)
+        try await waitUntil { screen.barElement("폴더") != nil }
+        #expect(swipeBack(in: screen) == true)
         try await screen.tap("선택")
         try await screen.tap("모두 선택")
         try await screen.tap("고른 사진 지금 비우기")
@@ -572,6 +577,7 @@ struct TrashScreenTests {
         await repository.editGate.waitForCalls(1)
 
         try await waitUntil { screen.barElement("폴더") == nil }
+        #expect(swipeBack(in: screen) == false)
         let cells = screen.elements.filter(\.isSelected)
         #expect(cells.count == 2 && cells.allSatisfy { !$0.isEnabled })
         for label in ["선택 취소", "모두 선택", "고른 사진 복구", "지우는 중"] {
@@ -581,6 +587,7 @@ struct TrashScreenTests {
         await repository.editGate.open(1)
         try await screen.find(fails ? "지금 비우기" : "모두 지웠어요")
         try await waitUntil { screen.barElement("폴더") != nil }
+        #expect(swipeBack(in: screen) == true)
         if fails {
             for label in ["선택 취소", "고른 사진 지금 비우기"] {
                 #expect(screen.element(label)?.isEnabled == true, "\(label)")
@@ -615,14 +622,29 @@ struct TrashScreenTests {
 
 /// 앞 화면에서 밀어 넣은 휴지통. 시스템 뒤로 버튼("폴더")이 생긴다.
 private struct PushedTrash: View {
+    @Bindable var stack: TrashStack
     let trash: TrashScreen
-    @State private var path = [0]
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $stack.path) {
             Text("폴더 홈")
                 .navigationTitle("폴더")
+                .background(SwipeBackEnabler())
                 .navigationDestination(for: Int.self) { _ in trash }
         }
     }
+}
+
+@MainActor @Observable
+private final class TrashStack {
+    var path: [Int] = []
+}
+
+/// 왼쪽 끝에서 쓸어 돌아가기를 지금 시작할 수 있는지. 앱의 맨 처음 화면처럼 `SwipeBackEnabler`가 쓸기를 맡고 있지 않으면 nil이다.
+@MainActor
+private func swipeBack(in screen: HostedScreen) -> Bool? {
+    let navigation = screen.window.descendants(UINavigationBar.self).lazy.compactMap { $0.delegate as? UINavigationController }.first
+    guard let gesture = navigation?.interactivePopGestureRecognizer,
+          let enabler = gesture.delegate as? SwipeBackEnabler.Controller else { return nil }
+    return enabler.gestureRecognizerShouldBegin(gesture)
 }
