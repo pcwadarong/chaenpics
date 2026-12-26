@@ -355,18 +355,19 @@ DB의 줄도 한 번 넣으면 고칠 수 없다. 표의 트리거가 두 번째
 
 모든 명령은 `api/`에서 0번의 `export`와 `npx wrangler login`을 한 창으로 친다. 6번처럼 `npm run staging:config`로 설정 파일을 먼저 다시 만든다.
 
-**1. 버킷 이름을 확인한다.** 셋이 모두 같은 이름이어야 하고 `staging`이 들어가야 한다. 다르면 여기서 멈춘다.
+아래 블록은 zsh 창에 그대로 붙여 넣는다. 확인하는 줄은 `exit`로 창을 닫지 않고, 조건이 맞을 때만 `&&` 뒤의 명령이 이어서 돈다. 맞지 않으면 `멈춘다:`를 찍고 다음 명령을 돌리지 않는다. 코드 블록 안에 `#` 설명을 두지 않는다. zsh는 설정(`interactive_comments`)이 꺼져 있으면 `#` 뒤도 명령의 인자로 넘긴다.
+
+**1. 버킷 이름을 확인한다.** 셸 변수, 배포할 Worker의 설정 파일(`wrangler.staging.local.jsonc`), 계정에 실제로 있는 버킷(`r2 bucket list`) 셋이 같은 이름이어야 한다. 이름은 비어 있지 않고 `staging`이 들어가고 `prod`가 없어야 한다.
 
 ```bash
 npm run staging:config
-echo "$CHAENPICS_STAGING_BUCKET"
-grep '"bucket_name"' wrangler.staging.local.jsonc   # 배포할 Worker가 묶일 버킷
-npx wrangler r2 bucket list                          # 계정에 실제로 있는 버킷
-[[ "$CHAENPICS_STAGING_BUCKET" == *staging* ]] && echo "이름 확인" || echo "멈춘다: staging이 없는 이름"
-npx wrangler r2 object get "$CHAENPICS_STAGING_BUCKET/meta/environment" --remote --pipe   # 처음이면 없다는 오류가 맞다
+bucket="$CHAENPICS_STAGING_BUCKET"
+[[ -n "$bucket" && "$bucket" == *staging* && "$bucket" != *prod* ]] && grep -qF "\"bucket_name\": \"$bucket\"" wrangler.staging.local.jsonc && echo "이름 확인: $bucket" || echo "멈춘다: 이름이 비었거나 staging이 없거나 prod가 있거나 설정 파일과 다르다"
+npx wrangler r2 bucket list
+npx wrangler r2 object get "$bucket/meta/environment" --remote --pipe
 ```
 
-마지막 줄에서 이미 값이 나오면 쓰지 않는다. 그 값이 `staging`이면 1번은 끝난 것이고 3번으로 간다. 다른 값이면 멈추고 이슈에 남긴다.
+`r2 bucket list`에 그 이름이 있어야 한다. 마지막 줄은 처음이면 없다는 오류가 맞다. 이미 값이 나오면 쓰지 않는다. 그 값이 `staging`이면 3번은 건너뛰고 4번으로 간다. 다른 값이면 멈추고 이슈에 남긴다.
 
 **2. 마이그레이션을 적용하고 DB에 한 줄 넣는다.** 마이그레이션 `0015_environment.sql`이 표를 만든다. 7번과 같은 명령이라 이미 적용한 것은 건너뛴다.
 
@@ -376,13 +377,14 @@ npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env 
   --command "INSERT INTO environment (id, name) VALUES (1, 'staging')"
 ```
 
-**3. 버킷에 파일을 쓴다.** ⚠️ 여기서부터 30일 동안 고칠 수 없다. 1번의 확인이 끝났을 때만 친다.
+**3. 버킷에 파일을 쓴다.** ⚠️ 여기서부터 30일 동안 고칠 수 없다. 1번의 확인이 끝났을 때만 친다. 창을 새로 열었을 수 있어서 쓰기 바로 앞에서 1번의 이름 확인을 다시 하고, 맞을 때만 `&&`로 이어서 쓴다.
 
 ```bash
+bucket="$CHAENPICS_STAGING_BUCKET"
 label=$(mktemp)
 printf 'staging\n' > "$label"
-npx wrangler r2 object put "$CHAENPICS_STAGING_BUCKET/meta/environment" --file "$label" --content-type text/plain --remote
-rm "$label"
+[[ -n "$bucket" && "$bucket" == *staging* && "$bucket" != *prod* ]] && grep -qF "\"bucket_name\": \"$bucket\"" wrangler.staging.local.jsonc && npx wrangler r2 object put "$bucket/meta/environment" --file "$label" --content-type text/plain --remote || echo "멈췄거나 쓰지 못했다. 위 출력을 본다"
+rm -f "$label"
 ```
 
 `--remote`를 빠뜨리면 로컬 R2에 쓰고 끝난다. 끝 줄바꿈은 비우기가 빼고 본다. 대소문자는 그대로 보니 `staging` 그대로 쓴다.
@@ -391,7 +393,7 @@ rm "$label"
 
 ```bash
 npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env staging --command "SELECT id, name FROM environment"
-npx wrangler r2 object get "$CHAENPICS_STAGING_BUCKET/meta/environment" --remote --pipe
+[[ -n "$CHAENPICS_STAGING_BUCKET" ]] && npx wrangler r2 object get "$CHAENPICS_STAGING_BUCKET/meta/environment" --remote --pipe || echo "멈춘다: CHAENPICS_STAGING_BUCKET이 비었다"
 ```
 
 | 확인 | 정상 |
@@ -410,24 +412,40 @@ npx wrangler r2 object get "$CHAENPICS_STAGING_BUCKET/meta/environment" --remote
 
 ### prod에 쓸 명령
 
-prod도 순서와 명령이 같고 값만 바꾼다. prod 문서를 쓸 때 아래를 가져다 쓴다. `<prod 버킷>`, `<prod 설정 파일>`, `<prod env>`는 prod를 만들 때 정한 값이다.
+prod도 순서와 명령이 같고 값만 바꾼다. prod 문서를 쓸 때 아래를 가져다 쓴다. 처음 세 줄의 `<prod 버킷>`, `<prod 설정 파일>`, `<prod env>`만 prod를 만들 때 정한 값으로 바꾸고 나머지는 그대로 둔다. prod 버킷 이름은 `prod`가 들어가고 `staging`이 없어야 한다. prod 버킷에 `staging`을 쓰면 staging DB와 짝이 맞아 이 확인이 막지 못하는 실수라, 이름 확인을 쓰기 바로 앞에서 다시 한다.
+
+1번, 이름 확인:
 
 ```bash
-# 1. 확인: 셋이 같은 버킷이고, staging이 들어가지 않아야 한다
-grep '"bucket_name"' <prod 설정 파일>
+bucket="<prod 버킷>"
+config="<prod 설정 파일>"
+envname="<prod env>"
+[[ -n "$bucket" && "$bucket" == *prod* && "$bucket" != *staging* && "$bucket" != *"<"* ]] && grep -qF "\"bucket_name\": \"$bucket\"" "$config" && echo "이름 확인: $bucket" || echo "멈춘다: 이름이 비었거나 prod가 없거나 staging이 있거나 설정 파일과 다르다"
 npx wrangler r2 bucket list
-npx wrangler r2 object get "<prod 버킷>/meta/environment" --remote --pipe
-# 2. DB
-npx wrangler d1 migrations apply DB --remote --config <prod 설정 파일> --env <prod env>
-npx wrangler d1 execute DB --remote --config <prod 설정 파일> --env <prod env> \
-  --command "INSERT INTO environment (id, name) VALUES (1, 'prod')"
-# 3. 버킷 ⚠️ 30일 동안 고칠 수 없다
-label=$(mktemp); printf 'prod\n' > "$label"
-npx wrangler r2 object put "<prod 버킷>/meta/environment" --file "$label" --content-type text/plain --remote
-rm "$label"
-# 4. 확인
-npx wrangler d1 execute DB --remote --config <prod 설정 파일> --env <prod env> --command "SELECT id, name FROM environment"
-npx wrangler r2 object get "<prod 버킷>/meta/environment" --remote --pipe
+npx wrangler r2 object get "$bucket/meta/environment" --remote --pipe
+```
+
+2번, DB:
+
+```bash
+npx wrangler d1 migrations apply DB --remote --config "$config" --env "$envname"
+npx wrangler d1 execute DB --remote --config "$config" --env "$envname" --command "INSERT INTO environment (id, name) VALUES (1, 'prod')"
+```
+
+3번, 버킷. ⚠️ 30일 동안 고칠 수 없다:
+
+```bash
+label=$(mktemp)
+printf 'prod\n' > "$label"
+[[ -n "$bucket" && "$bucket" == *prod* && "$bucket" != *staging* && "$bucket" != *"<"* ]] && grep -qF "\"bucket_name\": \"$bucket\"" "$config" && npx wrangler r2 object put "$bucket/meta/environment" --file "$label" --content-type text/plain --remote || echo "멈췄거나 쓰지 못했다. 위 출력을 본다"
+rm -f "$label"
+```
+
+4번, 확인:
+
+```bash
+npx wrangler d1 execute DB --remote --config "$config" --env "$envname" --command "SELECT id, name FROM environment"
+[[ -n "$bucket" ]] && npx wrangler r2 object get "$bucket/meta/environment" --remote --pipe || echo "멈춘다: bucket이 비었다"
 ```
 
 > **staging과 prod의 이름을 섞어 쓰지 않는다.** prod 버킷에 `staging`을 쓰면 30일 동안 prod 비우기가 멈춘다. 이름이 맞지 않는 쪽으로 틀리면 지우지 않고 멈추지만, 버킷과 DB에 둘 다 틀린 같은 이름을 쓰면 이 확인이 막지 못한다. 1번의 버킷 확인을 건너뛰지 않는다.
