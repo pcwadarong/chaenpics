@@ -156,7 +156,6 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         /// 사진이 화면을 채우면 왼쪽 끝에서 쓸어 돌아가기가 장을 넘기는 스크롤에 먹힌다. 끝에서 시작한 쓸기는 돌아가기가 먼저 받는다.
         /// 화면에 들어간 뒤에야 내비게이션을 알 수 있어 다시 그릴 때 한 번 건다.
         func yieldToEdgeSwipe(in controller: UIPageViewController) {
-            if navigationView == nil { navigationView = controller.navigationController?.view }
             guard !yieldsToEdgeSwipe, let pop = controller.navigationController?.interactivePopGestureRecognizer else { return }
             yieldsToEdgeSwipe = true
             for case let scroll as UIScrollView in controller.view.subviews {
@@ -166,8 +165,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             // 손가락이 닿기만 해도 스크롤은 `isTracking`이라 `isMoving`으로는 거를 수 없다. 장이 실제로 움직이는 중만 막는다.
-            let isPaging = recognizer.view?.subviews.contains { ($0 as? UIScrollView).map { $0.isDragging || $0.isDecelerating } ?? false }
-            guard isPaging == false else { return false }
+            guard let view = recognizer.view, !Self.isPaging(view) else { return false }
             let gestures = zoomGestures
             switch recognizer {
             case doubleTap: return pager.zoom?.canBegin == true
@@ -197,15 +195,12 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         func gestureRecognizer(
             _ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
         ) -> Bool {
-            // 창(UIWindow)에 달린 홈 화면 가기 같은 시스템 손가락은 기다리게 하지 않는다. 내비게이션 안의 것만 본다.
-            guard recognizer !== doubleTap, let view = recognizer.view, let otherView = other.view, otherView !== view,
-                  let navigationView, otherView.isDescendant(of: navigationView)
-            else { return false }
-            return view.isDescendant(of: otherView)
+            recognizer !== doubleTap && DismissGestures.makesWait(other, for: recognizer)
         }
 
-        /// 사진 화면을 담은 내비게이션. 화면에 들어간 뒤에 알 수 있다.
-        private weak var navigationView: UIView?
+        private static func isPaging(_ view: UIView) -> Bool {
+            view.subviews.contains { ($0 as? UIScrollView).map { $0.isDragging || $0.isDecelerating } ?? false }
+        }
 
         /// 사진 버튼은 첫 누름에서 끝나, 함께 받지 않으면 두 번 누르기가 두 번째 누름을 기다리지 못하고 실패한다.
         func gestureRecognizer(

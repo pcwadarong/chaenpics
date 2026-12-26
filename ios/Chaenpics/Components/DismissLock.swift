@@ -1,0 +1,89 @@
+import SwiftUI
+import UIKit
+
+/// iOS 확대 전환이 사진 화면에 단 닫는 손가락(아래로 끌어 닫기, 오므려 닫기)을 다루는 규칙.
+/// SwiftUI에는 이 손가락을 조건부로 끄는 공개 API가 없고, UIKit의 `interactiveDismissShouldBegin`은 SwiftUI 내비게이션에서 닿지 않는다.
+@MainActor
+enum DismissGestures {
+    /// `other`가 `recognizer`의 실패를 기다려야 하는지. 사진 화면의 손가락이 먼저 받게 할 때 쓴다.
+    /// 내비게이션 안에서 `recognizer`가 달린 뷰를 감싼 뷰의 인식기만 기다리게 한다. 창(UIWindow)의 홈 화면 가기 같은 시스템 손가락,
+    /// 같은 뷰나 안쪽 뷰의 인식기, 왼쪽 끝 돌아가기는 기다리게 하지 않는다.
+    static func makesWait(_ other: UIGestureRecognizer, for recognizer: UIGestureRecognizer) -> Bool {
+        guard !(other is UIScreenEdgePanGestureRecognizer),
+              let view = recognizer.view, let otherView = other.view, otherView !== view, view.isDescendant(of: otherView),
+              let navigationView = navigationView(of: view)
+        else { return false }
+        return otherView.isDescendant(of: navigationView)
+    }
+
+    /// `view`를 감싼 뷰에 달린 닫는 손가락. 내비게이션 안에서 UIKit이 단 인식기 중 왼쪽 끝 돌아가기와 스크롤의 것을 뺀 것이다.
+    /// SwiftUI가 단 인식기(버튼, 손짓)는 SwiftUI 묶음의 클래스라 이름을 보지 않고도 뺄 수 있다.
+    static func dismissRecognizers(around view: UIView) -> [UIGestureRecognizer] {
+        guard let navigationView = navigationView(of: view) else { return [] }
+        let uiKit = Bundle(for: UIGestureRecognizer.self)
+        var found: [UIGestureRecognizer] = []
+        var current = view.superview
+        while let ancestor = current, ancestor !== navigationView, ancestor.isDescendant(of: navigationView) {
+            if !(ancestor is UIScrollView) {
+                found += (ancestor.gestureRecognizers ?? []).filter {
+                    !($0 is UIScreenEdgePanGestureRecognizer) && Bundle(for: type(of: $0)) == uiKit
+                }
+            }
+            current = ancestor.superview
+        }
+        return found
+    }
+
+    private static func navigationView(of view: UIView) -> UIView? {
+        sequence(first: view as UIResponder, next: { $0.next }).lazy.compactMap { $0 as? UINavigationController }.first?.view
+    }
+}
+
+/// `isLocked`인 동안 사진 화면의 닫는 손가락을 끈다. 정보가 열렸거나 장이 넘어가는 동안처럼 사진 화면이 손가락을 써야 할 때다.
+///
+/// 사진 화면의 인식기가 먼저 받게 하는 것(`DismissGestures.makesWait`)만으로는 모자라다. 정보 칸 같은 스크롤은 iOS의 닫기가 실패하길
+/// 기다리는데, 닫기는 그 손가락을 뗄 때까지 기다림 상태로 남아 스크롤이 움직이지 않는다(시뮬레이터에서 확인). 그래서 미리 끈다.
+struct DismissLock: UIViewRepresentable {
+    let isLocked: Bool
+
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+
+    func updateUIView(_ view: Anchor, context: Context) { view.isLocked = isLocked }
+
+    static func dismantleUIView(_ view: Anchor, coordinator: ()) { view.unlock() }
+
+    final class Anchor: UIView {
+        var isLocked = false {
+            didSet { apply() }
+        }
+        /// 이 화면이 끈 인식기. 켤 때 이것만 켠다.
+        private let disabled = NSHashTable<UIGestureRecognizer>.weakObjects()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("스토리보드를 쓰지 않는다") }
+
+        /// 내비게이션에 들어간 뒤에야 감싼 뷰를 찾을 수 있다. 화면을 떠나면 켜 둔다.
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { unlock() } else { apply() }
+        }
+
+        func unlock() {
+            for recognizer in disabled.allObjects { recognizer.isEnabled = true }
+            disabled.removeAllObjects()
+        }
+
+        private func apply() {
+            guard isLocked, window != nil else { return unlock() }
+            for recognizer in DismissGestures.dismissRecognizers(around: self) where recognizer.isEnabled {
+                recognizer.isEnabled = false
+                disabled.add(recognizer)
+            }
+        }
+    }
+}

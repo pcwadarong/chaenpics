@@ -215,6 +215,19 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
         capture("dismiss-cancelled")
 
+        // 정보가 열린 채 정보 맨 위에서 아래로 끌면 정보만 닫히고 사진 화면은 남는다.
+        open("정보 보기")
+        let info = app.descendants(matching: .any)["사진 정보"].firstMatch
+        XCTAssertTrue(app.buttons["정보 닫기"].appears(within: 5))
+        XCTAssertTrue(info.appears(within: 5))
+        info.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).press(
+            forDuration: 0.05, thenDragTo: info.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)),
+            withVelocity: .slow, thenHoldForDuration: 0.2
+        )
+        XCTAssertTrue(app.buttons["정보 보기"].appears(within: 5), "정보 맨 위에서 아래로 끈 손가락에 사진 화면이 닫혔다")
+        XCTAssertTrue(info.disappears(within: 5))
+        page("10장 중 3번째")
+
         drag(from: 0.4, to: 0.8)
         XCTAssertTrue(app.buttons["정보 보기"].disappears(within: 5))
         XCTAssertTrue(cell.appears(within: 5))
