@@ -55,6 +55,8 @@ async function envWith(override: (real: R2Bucket) => Json, db: (real: D1Database
       ...db(env.DB),
     } as D1Database,
     BUCKET: {
+      // 환경 이름 파일(src/env.ts의 ENVIRONMENT_KEY)을 읽는다.
+      get: (key: string) => env.BUCKET.get(key),
       head: (key: string) => env.BUCKET.head(key),
       delete: (keys: string | string[]) => env.BUCKET.delete(keys),
       ...override(env.BUCKET),
@@ -244,13 +246,14 @@ describe("정기 실행", () => {
     const { env, counts } = await envCountingQueries();
 
     expect((await purgeTrash(env, at(NOW))).purged_photo_ids).toHaveLength(25);
-    // 끈 영상이 없으면 영상을 맡는 쿼리 하나만 더한다.
-    expect(counts).toEqual({ queries: 1 + 5 * 2 + 1, requests: 25 * 6 });
+    // 환경 이름 확인 1, 맡기 1, 묶음마다 2. 끈 영상이 없으면 영상을 맡는 쿼리 하나만 더한다.
+    // 요청 수는 R2의 head와 delete만 센다. 환경 이름 파일의 get은 세지 않는다.
+    expect(counts).toEqual({ queries: 1 + 1 + 5 * 2 + 1, requests: 25 * 6 });
     expect((await run()).purged_photo_ids).toHaveLength(5);
     expect(await count("photos")).toBe(60);
   });
 
-  it("모든 묶음에 정리할 수 없는 사진이 있어 한 장씩 다시 해도, D1 쿼리는 무료 플랜의 50개 안이어야 한다", async () => {
+  it("모든 묶음에 정리할 수 없는 사진이 있어 한 장씩 다시 해도, D1 쿼리 수는 README에 센 수와 같아야 한다", async () => {
     const ids = await insertTrashed("bulk", 25, LONG_AGO);
     await trash(ids);
     await sql("CREATE TABLE later (photo_id TEXT REFERENCES photos (id))");
@@ -259,7 +262,8 @@ describe("정기 실행", () => {
 
     const { failed } = await emptyTrash(env, await seenNow(ids), 25);
     expect(failed.map(({ reason }) => reason)).toEqual(Array(25).fill("record_failed"));
-    expect(counts.queries).toBe(42);
+    // 환경 이름 확인 1, "지금 비우기" 확인과 표시 2, 묶음마다 8(src/jobs/purgeTrash.ts의 PHOTOS_PER_RUN).
+    expect(counts.queries).toBe(1 + 2 + 5 * 8);
   });
 });
 

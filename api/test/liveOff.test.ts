@@ -71,6 +71,8 @@ async function envWith(override: (real: R2Bucket) => Json, db: (real: D1Database
       ...db(env.DB),
     } as D1Database,
     BUCKET: {
+      // 환경 이름 파일(src/env.ts의 ENVIRONMENT_KEY)을 읽는다.
+      get: (key: string) => env.BUCKET.get(key),
       head: (key: string) => env.BUCKET.head(key),
       delete: (keys: string | string[]) => env.BUCKET.delete(keys),
       ...override(env.BUCKET),
@@ -463,7 +465,7 @@ describe("끈 사진을 휴지통에 넣었을 때", () => {
 });
 
 describe("D1 쿼리 수", () => {
-  it("모든 묶음에서 한 장씩 다시 정리하고 끈 영상도 지울 때, 정기 실행이 무료 플랜의 50개 안이어야 한다", async () => {
+  it("모든 묶음에서 한 장씩 다시 정리하고 끈 영상도 지울 때, 정기 실행의 D1 쿼리 수는 README에 센 수와 같아야 한다", async () => {
     await sql(
       `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 25)
        INSERT INTO photos (id, folder_id, sha256, r2_key, thumb_sm_key, thumb_lg_key, mime, bytes, width, height, kind,
@@ -496,6 +498,7 @@ describe("D1 쿼리 수", () => {
 
     expect(result.failed.map(({ reason }) => reason)).toEqual(Array(25).fill("record_failed"));
     expect(result.live_videos!.erased_photo_ids.sort()).toEqual(live.sort());
-    expect(queries).toBe(1 + 5 * 8 + 3);
+    // 환경 이름 확인 1, 맡기 1, 묶음마다 8, 끈 영상 3(src/jobs/purgeTrash.ts의 PHOTOS_PER_RUN).
+    expect(queries).toBe(1 + 1 + 5 * 8 + 3);
   });
 });

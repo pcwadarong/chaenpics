@@ -1,4 +1,4 @@
-import type { Env } from "../env.ts";
+import { ENVIRONMENT_KEY, type Env } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { toUtcSeconds } from "../validate.ts";
 
@@ -6,6 +6,9 @@ import { toUtcSeconds } from "../validate.ts";
  * R2의 파일을 지우는 유일한 코드(AGENTS.md 0-2). 앱에 있는 사진이 유일한 사본일 수 있어서,
  * 확신할 수 없으면 지우지 않고 다음 실행으로 넘긴다. 실패해도 버킷 잠금은 건드리지 않는다.
  * 지우기 요청의 결과를 모르면 원본이 보여도 복구를 막아 두고 다음 실행이 이어서 지운다(소유자 결정 2026-12-20).
+ *
+ * 두 입구(`purgeTrash`, `emptyTrash`)는 무엇보다 먼저 버킷과 DB의 환경 이름을 견준다(`assertSameEnvironment`).
+ * 다른 환경의 버킷에 묶였으면 DB의 키로 그 환경의 진짜 원본을 지울 수 있어서, 확인하지 못하면 그 실행 전체를 멈춘다.
  *
  * 표시(`purge_run_id`) → 원본이 있는지 확인 → 지우기 시작 기록(`purge_erasing_at`) → 원본 → 썸네일과 라이브 포토의 영상
  * → 사진 정보 순서다.
@@ -17,10 +20,11 @@ import { toUtcSeconds } from "../validate.ts";
 const TRASH_SECONDS = 30 * 24 * 60 * 60;
 
 /**
- * 한 번에 처리하는 장 수. Worker 무료 플랜은 실행마다 D1 쿼리를 50개까지 받고 `batch` 한 번을 하나로 센다.
- * "지금 비우기" 확인과 표시에 2개, 묶음마다 최대 8개(시작 기록, 정리, 한 장씩 다시 정리 5, 실패 기록)라서
- * 모든 묶음에 정리할 수 없는 사진이 있어도 2 + 5 × 8 = 42개다.
- * 정기 실행은 "지금 비우기" 확인이 없고 끈 영상 지우기에 3개를 더해 1 + 5 × 8 + 3 = 44개다.
+ * 한 번에 처리하는 장 수. D1은 무료 플랜에서 실행마다 쿼리를 1,000개까지 받고 `batch` 한 번을 하나로 센다
+ * (https://developers.cloudflare.com/d1/platform/limits/, 2026-12-26 확인). 그 한도로는 여유가 커서 장 수를 정하는 것은 D1 쿼리가 아니다.
+ * 환경 이름 확인에 1개, "지금 비우기" 확인과 표시에 2개, 묶음마다 최대 8개(시작 기록, 정리, 한 장씩 다시 정리 5, 실패 기록)라서
+ * 모든 묶음에 정리할 수 없는 사진이 있어도 1 + 2 + 5 × 8 = 43개다.
+ * 정기 실행은 "지금 비우기" 확인이 없고 끈 영상 지우기에 3개를 더해 1 + 1 + 5 × 8 + 3 = 45개다.
  */
 const PHOTOS_PER_RUN = 25;
 
@@ -115,7 +119,17 @@ type PurgeOptions = {
   clock?: () => number;
 };
 
-export async function purgeTrash(env: Env, { photoIds, clock = Date.now }: PurgeOptions = {}): Promise<PurgeResult> {
+/** 정기 실행. 30일이 지난 휴지통 사진과 끈 지 30일이 넘은 라이브 포토의 영상을 지운다. `photoIds`는 테스트만 쓴다. */
+export async function purgeTrash(env: Env, options: PurgeOptions = {}): Promise<PurgeResult> {
+  await assertSameEnvironment(env);
+  return runPurge(env, options);
+}
+
+/**
+ * 맡기부터 정리까지. 환경 이름을 확인한 두 입구만 부른다. 맡기(`claimPhotos`, `claimVideos`)가 새 사진, 멈춘 실행의 사진,
+ * 결과를 모르던 사진을 모두 고르므로, 이어 하는 실행도 이 확인을 지난 뒤에만 지운다.
+ */
+async function runPurge(env: Env, { photoIds, clock = Date.now }: PurgeOptions): Promise<PurgeResult> {
   const startedAt = clock();
   const runId = crypto.randomUUID();
   const cutoff = Math.floor(startedAt / 1000) - TRASH_SECONDS;
@@ -265,6 +279,8 @@ export async function emptyTrash(
   photos: { id: string; deleted_at: string }[],
   confirmedCount: number | undefined,
 ) {
+  // 비우기 요청(`purge_requested_at`)을 남기기 전에 본다. 멈춘 실행은 사진의 어떤 칸도 바꾸지 않는다.
+  await assertSameEnvironment(env);
   const seen = JSON.stringify(photos);
   // 앱이 시각을 다시 적으면서 밀리초나 시간대 표기가 달라질 수 있어 초로 바꿔 비교한다.
   const sameTrash = "unixepoch(p.deleted_at) = unixepoch(s.value ->> 'deleted_at')";
@@ -296,7 +312,7 @@ export async function emptyTrash(
     throw new ApiError(409, "confirmation_required", { target_count: photos.length });
   }
 
-  const result = await purgeTrash(env, { photoIds: photos.map(({ id }) => id) });
+  const result = await runPurge(env, { photoIds: photos.map(({ id }) => id) });
   return {
     ...result,
     /** 요청은 남겼지만 이번 실행이 맡지 않은 장 수. 한 번에 처리하는 장 수를 넘었거나 다른 실행이 지우는 중이다. */
@@ -546,6 +562,70 @@ async function recordFailures(db: D1Database, runId: string, failed: Failure[]):
     )
     .bind(runId, JSON.stringify(rows))
     .run();
+}
+
+/** 비우기를 할 수 있는 환경 이름. 버킷 파일과 DB에 이 글자 그대로 적는다. 대소문자도 같아야 한다. */
+const ENVIRONMENTS = ["local", "staging", "prod"];
+
+/** 이 크기를 넘는 파일은 환경 이름이 아니다. 읽지 않고 모르는 값으로 본다. */
+const LABEL_MAX_BYTES = 64;
+
+/** 한쪽에서 읽은 환경 이름. 로그에는 정해 둔 이름만 찍고, 모르는 값은 글자를 찍지 않는다. */
+type Label = { name: string } | "missing" | "unreadable" | "unknown";
+
+/**
+ * 버킷의 `ENVIRONMENT_KEY` 파일과 DB의 `environment` 표에 적힌 이름이 정해 둔 이름이고 서로 같은지 본다.
+ * 없음, 읽기 실패, 모르는 값, 다름은 모두 로그에 어느 쪽인지 남기고 503 `environment_unverified`를 던진다.
+ * Worker 설정도 견준다. 로컬 설정(`LOCAL_DEV`)이면 local이어야 하고, 아니면 local이 아니어야 한다.
+ * 묶음(바인딩)은 배포할 때 정해지고 실행 중에 바뀌지 않아서 시작할 때 한 번 본다.
+ * 파일 끝의 줄바꿈과 앞뒤 공백은 뺀다. 손으로 만든 파일에 흔히 붙고, 빼도 다른 이름과 헷갈리지 않는다.
+ */
+async function assertSameEnvironment(env: Env): Promise<void> {
+  const [db, bucket] = await Promise.all([readDbLabel(env.DB), readBucketLabel(env.BUCKET as R2Bucket)]);
+  const worker = env.LOCAL_DEV === "1" ? "local" : "local이 아닌 환경";
+  if (typeof db === "object" && typeof bucket === "object" && db.name === bucket.name) {
+    if ((db.name === "local") === (env.LOCAL_DEV === "1")) return;
+  }
+  const show = (label: Label) =>
+    typeof label === "object" ? label.name : { missing: "없음", unreadable: "읽지 못함", unknown: "모르는 값" }[label];
+  console.error(`환경 이름이 맞지 않아 휴지통 비우기를 멈췄다: DB ${show(db)}, 버킷 ${show(bucket)}, Worker 설정 ${worker}`);
+  throw new ApiError(503, "environment_unverified");
+}
+
+async function readDbLabel(db: D1Database): Promise<Label> {
+  try {
+    const { results } = await db.prepare("SELECT name FROM environment").all<{ name: unknown }>();
+    if (results.length === 0) return "missing";
+    return toLabel(results.length === 1 ? results[0]!.name : undefined);
+  } catch (error) {
+    logMessage("DB의 환경 이름을 읽지 못했다", error);
+    return "unreadable";
+  }
+}
+
+async function readBucketLabel(bucket: R2Bucket): Promise<Label> {
+  try {
+    const file = await bucket.get(ENVIRONMENT_KEY);
+    if (file === null) return "missing";
+    if (file.size > LABEL_MAX_BYTES) {
+      await file.body.cancel();
+      return "unknown";
+    }
+    return toLabel(await file.text());
+  } catch (error) {
+    logMessage("버킷의 환경 이름을 읽지 못했다", error);
+    return "unreadable";
+  }
+}
+
+/** 에러 객체를 그대로 찍으면 붙어 있는 값(주소, 키)까지 남아서 메시지만 찍는다(`runSteps`와 같다). */
+function logMessage(what: string, error: unknown) {
+  console.error(`${what}: ${error instanceof Error ? error.message : "unknown"}`);
+}
+
+function toLabel(value: unknown): Label {
+  const name = typeof value === "string" ? value.trim() : undefined;
+  return name !== undefined && ENVIRONMENTS.includes(name) ? { name } : "unknown";
 }
 
 function logError(error: unknown): undefined {

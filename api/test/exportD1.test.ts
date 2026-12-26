@@ -301,4 +301,6 @@ function seedTrickyRows(db: DatabaseSync) {
   db.prepare("INSERT INTO tags (id, kind, name, status) VALUES ('tag-dog', 'pet', '강아지', 'fixed')").run();
   const embedding = new Uint8Array(new Float32Array([0, -1.5, 3.4028234663852886e38, Number.MIN_VALUE]).buffer);
   db.prepare("INSERT INTO faces (id, photo_id, tag_id, bbox, embedding) VALUES ('face-1', 'photo-1', 'tag-dog', '[0.1,0.2,0.3,0.4]', ?)").run(embedding);
+  // 한 번만 넣을 수 있는 표. 되살릴 때 줄을 넣은 뒤에 트리거를 만들어야 들어간다.
+  db.prepare("INSERT INTO environment (id, name) VALUES (1, 'staging')").run();
 }

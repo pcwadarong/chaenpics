@@ -96,7 +96,7 @@ export async function dueNotifications(db: D1Database, now: number): Promise<Not
 
 /**
  * 일주일 안에 보낸 종류. 정확히 7일이면 다시 보낸다. 예약 실행은 매번 같은 시각에 잡혀서, 7일 전에 보냈으면 오늘 보내야 한다.
- * 종류마다 따로 읽지 않고 한 번에 읽고, 받을 기기도 같은 batch로 읽는다. 정기 실행 한 번의 D1 쿼리 한도(무료 플랜 50개)에 휴지통 비우기가 이미 44개를 쓴다.
+ * 종류마다 따로 읽지 않고 한 번에 읽고, 받을 기기도 같은 batch로 읽는다. 정기 실행 한 번에 휴지통 비우기가 최대 45개를 쓴다(한도는 무료 플랜 1,000개, api/README.md "알림").
  */
 async function readSentAndDevices(db: D1Database, now: number): Promise<{ recent: Set<string>; devices: DeviceRow[] }> {
   const [sent, devices] = await db.batch<any>([

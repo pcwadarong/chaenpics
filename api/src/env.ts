@@ -39,6 +39,13 @@ export type PushEnv = {
 
 export type ReadableBucket = Pick<R2Bucket, "head" | "list">;
 
+/**
+ * 이 버킷이 어느 환경의 것인지 적은 글자 파일. 휴지통 비우기가 DB의 `environment`와 견준다(jobs/purgeTrash.ts).
+ * 로컬은 시드가, staging과 prod는 소유자가 손으로 넣는다(docs/STAGING.md 12번). Worker와 앱은 읽기만 한다.
+ * 시드(node가 바로 읽는다)도 쓰는 값이라 타입만 있는 이 파일에 둔다.
+ */
+export const ENVIRONMENT_KEY = "meta/environment";
+
 /** 로컬 시드(seed/)만 쓴다. `Env`에는 넣지 않아서 라우트는 파일을 쓸 수 없다. */
 export type SeedableBucket = Pick<R2Bucket, "list" | "put">;
 

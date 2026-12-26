@@ -72,6 +72,7 @@ else
 fi
 
 # 버킷의 맨 위 폴더. api/src/storage.ts가 키를 만드는 곳과 같아야 한다. 새 폴더가 생기면 여기에 더한다(test/backupScript.test.ts가 확인한다).
+# meta/environment(버킷의 환경 이름, api/src/env.ts의 ENVIRONMENT_KEY)는 사진이 아니고 환경마다 달라서 받지 않는다.
 content_hash_prefixes=(originals live)
 replaceable_prefixes=(thumbs)
 
