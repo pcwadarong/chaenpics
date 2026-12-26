@@ -4,11 +4,13 @@
  * 썸네일 확인(thumbs-check)은 폴더의 몇 장으로 썸네일을 만들어 보고서 폴더에 HTML 한 장으로 남긴다. 방향과 색을 눈으로 보는 용도다.
  * 견주기(compare)는 웹 로그인 쿠키를 화면에 보이지 않게 받아 서버의 폴더, 사진, 휴지통 목록과 계획을 맞춰 본다. 쿠키는 메모리에만 둔다.
  * 올리기(upload)는 견주기를 한 뒤 장 수를 직접 쳐야 새 사진만 올린다(`src/upload.ts`). 끊겨도 같은 명령을 다시 치면 남은 것만 한다.
+ * 확인(verify)은 견주기와 같이 읽기만 하고, 파일마다 서버에 있는지 나눠 "모두 N = ..."으로 보인다(`src/verify.ts`).
  *
  *   node bulk.ts plan "D:\사진"
  *   node bulk.ts thumbs-check "D:\사진" [--count 24]
  *   node bulk.ts compare "D:\사진" --server https://<웹 뷰어 주소>/api
  *   node bulk.ts upload "D:\사진" --server https://<웹 뷰어 주소>/api
+ *   node bulk.ts verify "D:\사진" --server https://<웹 뷰어 주소>/api
  *
  * 보고서는 `%LOCALAPPDATA%\chaenpics-bulk\보고서`(맥, 리눅스는 `~/.chaenpics-bulk/보고서`)에 남는다.
  * `--report-dir <폴더>`로 바꿀 수 있지만 고른 사진 폴더 안은 거절한다.
@@ -29,12 +31,14 @@ import { openThumbnailer, type Thumbnailer, thumbToolProblems } from "./src/thum
 import { type Progress, runUpload } from "./src/upload.ts";
 import { account, finalRows, finalSummary } from "./src/uploadReport.ts";
 import { runThumbsCheck, SAMPLE_COUNT, summaryLine, writeThumbsCheck } from "./src/thumbsCheck.ts";
+import { missingRows, notOnServer, verify, verifyRows, verifySummary } from "./src/verify.ts";
 
 const USAGE = [
   `쓰는 법: node bulk.ts plan "<사진 폴더>" [--report-dir "<보고서 폴더>"]`,
   `         node bulk.ts thumbs-check "<사진 폴더>" [--count ${SAMPLE_COUNT}] [--report-dir "<보고서 폴더>"]`,
   `         node bulk.ts compare "<사진 폴더>" --server https://<API 주소> [--report-dir "<보고서 폴더>"]`,
   `         node bulk.ts upload "<사진 폴더>" --server https://<API 주소> [--report-dir "<보고서 폴더>"]`,
+  `         node bulk.ts verify "<사진 폴더>" --server https://<API 주소> [--report-dir "<보고서 폴더>"]`,
 ].join("\n");
 
 function defaultReportDir(): string {
@@ -209,9 +213,10 @@ const PIPED_FOR_TESTS = process.env.CHAENPICS_BULK_PIPED_INPUT_FOR_TESTS === "1"
  * 서버 목록은 두 번 받는다. 처음은 훑기 전에 서버를 보여 주고 목록을 끝까지 받을 수 있는지 보려고,
  * 두 번째는 몇 시간 훑는 동안 바뀐 것을 반영하려고.
  * 훑은 결과는 두 번째 목록을 받기 전에 계획 보고서로 먼저 남긴다. 목록을 못 받아도 몇 시간의 훑기를 잃지 않게.
- * `upload`면 견준 뒤 장 수를 직접 쳐야 새 사진을 올린다(`uploadAfterCompare`).
+ * `upload`면 견준 뒤 장 수를 직접 쳐야 새 사진을 올린다(`uploadAfterCompare`). `verify`면 견준 결과로 파일마다 서버에 있는지 보고한다.
  */
-async function compareCommand(folder: string, reportDir: string, serverInput: string, upload = false): Promise<number> {
+async function compareCommand(folder: string, reportDir: string, serverInput: string, mode: "compare" | "upload" | "verify"): Promise<number> {
+  const upload = mode === "upload";
   const server = parseServer(serverInput);
   if ("error" in server) {
     console.error(server.error);
@@ -284,6 +289,7 @@ async function compareCommand(folder: string, reportDir: string, serverInput: st
       return 1;
     }
     const comparison = compare(scanned, snapshot);
+    if (mode === "verify") return await verifyReport(comparison, server, chosen, at, planFiles);
     const summary = summarizeComparison(comparison, serverLine(KIND_LABEL[server.kind], server.base, snapshot));
     const files = await writeReportFiles(hostPath, chosen.root, chosen.reports, [
       [`견주기-${at}.txt`, `${summary}\n`],
@@ -311,6 +317,29 @@ async function compareCommand(folder: string, reportDir: string, serverInput: st
     process.off("SIGINT", onInterrupt);
     if (loggedIn) console.log(sessionNotice(server));
   }
+}
+
+/** 견준 결과로 파일마다 서버에 있는지 나눠 보고한다. 서버에 없는 파일이 하나라도 있으면 1. */
+async function verifyReport(
+  comparison: Comparison,
+  server: Server,
+  chosen: { root: string; reports: string },
+  at: string,
+  planFiles: readonly string[],
+): Promise<number> {
+  const result = verify(comparison);
+  const unfollowed = comparison.plan.outcomes.filter((o) => o.status === "unfollowed").length;
+  const summary = verifySummary(result, serverLine(KIND_LABEL[server.kind], server.base, comparison.snapshot), unfollowed);
+  const [summaryFile, filesFile, missingFile] = await writeReportFiles(hostPath, chosen.root, chosen.reports, [
+    [`확인-${at}.txt`, `${summary}\n`],
+    [`확인-파일-${at}.csv`, csv(verifyRows(result))],
+    [`확인-서버에-없음-${at}.csv`, csv(missingRows(result))],
+  ]);
+  console.log(`\n${summary}\n`);
+  console.log(`서버에 없는 파일 목록: ${missingFile}`);
+  console.log("자세한 목록:");
+  for (const file of [summaryFile, filesFile, ...planFiles]) console.log(`  ${file}`);
+  return notOnServer(result) === 0 ? 0 : 1;
 }
 
 /** 시험만 다시 보내기 전 기다림을 줄인다. 실제 실행은 2초, 8초를 기다린다(`src/upload.ts`). */
@@ -461,13 +490,13 @@ async function main(args: string[]): Promise<number> {
     return 2;
   }
   if (command === "plan") return plan(folder, reportDir);
-  if (command === "compare" || command === "upload") {
+  if (command === "compare" || command === "upload" || command === "verify") {
     const server = option(rest, "--server", "");
     if (server === undefined || server === "") {
       console.error(USAGE);
       return 2;
     }
-    return compareCommand(folder, reportDir, server, command === "upload");
+    return compareCommand(folder, reportDir, server, command);
   }
   if (command === "thumbs-check") {
     const count = Number(option(rest, "--count", String(SAMPLE_COUNT)));
