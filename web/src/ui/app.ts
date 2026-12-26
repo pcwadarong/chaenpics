@@ -19,7 +19,17 @@ type View =
  * 받은 라이브러리로 그리는 화면 전체. 왼쪽은 폴더 나무, 오른쪽은 폴더 안이나 검색이다.
  * 어느 화면에 있는지는 메모리에만 둔다. 주소에는 아무것도 쓰지 않는다.
  */
-export function mountApp(root: HTMLElement, library: Library, loader: FileLoader, exportDeps: ExportDeps) {
+/**
+ * `onSignOut`이 있으면 왼쪽 위에 "로그아웃"을 둔다. 이 브라우저만 로그아웃한다(`SignOutResult`).
+ * 로컬 개발의 가짜 로그인에는 없다.
+ */
+export function mountApp(
+  root: HTMLElement,
+  library: Library,
+  loader: FileLoader,
+  exportDeps: ExportDeps,
+  onSignOut?: () => Promise<SignOutResult>,
+) {
   const index: SearchIndex = searchIndex(library);
   const expanded = new Set(library.folders.map((folder) => folder.id));
   const tree = h("ul", { class: "folder-tree", attrs: { "aria-label": "폴더" } });
@@ -44,6 +54,7 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
             {},
             button("검색", () => go(searchFrom(null)), "link-button"),
             button("전체 빼내기", () => exportPhotos({ kind: "all", seen: library.photos }, "전체", library.photos), "link-button"),
+            onSignOut && signOutButton(onSignOut),
           ),
         ),
         button("folders", () => go({ kind: "home" }), "tab-title"),
@@ -306,4 +317,24 @@ export function mountApp(root: HTMLElement, library: Library, loader: FileLoader
   function grid(photos: Photo[]) {
     return photoGrid(daySections(photos), loader, (photo) => openViewer(library, loader, photos, photo), screen.signal);
   }
+}
+
+/** `done`이면 페이지를 다시 불러오는 중, `canceled`면 묻는 창에서 그만둠, `failed`면 서버에 닿지 못해 쿠키가 그대로다. */
+export type SignOutResult = "done" | "canceled" | "failed";
+
+/** 누르면 끝날 때까지 다시 누를 수 없다. 그만뒀거나 서버에 닿지 못하면 그대로 머물고 다시 누를 수 있다. */
+function signOutButton(onSignOut: () => Promise<SignOutResult>) {
+  const element = button(
+    "로그아웃",
+    async () => {
+      element.disabled = true;
+      element.textContent = "로그아웃 중";
+      const result = await onSignOut();
+      if (result === "done") return;
+      element.disabled = false;
+      element.textContent = result === "failed" ? "로그아웃하지 못했어요. 다시 누르기" : "로그아웃";
+    },
+    "link-button",
+  );
+  return element;
 }

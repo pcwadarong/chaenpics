@@ -72,6 +72,7 @@ node seed/run.ts --persist-to <폴더>
 | 요청 | 하는 일 |
 | --- | --- |
 | `POST /auth/apple` | `{identity_token, nonce}`. Sign in with Apple의 토큰을 세션으로 바꾼다. 세션 없이 받는 유일한 라우트다(위 "로그인") |
+| `POST /auth/logout` | `{}`. 웹 세션이면 같은 속성의 빈 쿠키(`Max-Age=0`)로 이 브라우저의 쿠키를 비운다. 이 응답에는 갱신 쿠키를 붙이지 않는다. 앱 세션은 아무것도 하지 않고 200이다(앱은 Keychain에서 지운다) |
 | `GET /folders` | 폴더 전체. 나눠 준다 |
 | `GET /folders/inbox` | `{id}`. 새로 가져온 사진이 들어오는 폴더 |
 | `POST /folders` | `{name, parent_id}`. 맨 위 폴더는 `parent_id`가 `null`이다 |

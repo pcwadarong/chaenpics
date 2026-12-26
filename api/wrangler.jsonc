@@ -34,7 +34,7 @@
     "R2_SECRET_ACCESS_KEY": "local",
     // localhost로 온 요청을 로그인 없이 받는다. 이 설정에만 두고 staging과 prod에는 넣지 않는다.
     "LOCAL_DEV": "1",
-    // 아래 셋은 공개 값이다(docs/APPLE.md "값이 어디로 가나"). Services ID와 웹 주소는 웹을 올린 뒤 채운다(#21).
+    // 아래 셋은 공개 값이다(docs/APPLE.md "값이 어디로 가나"). 로컬은 Apple 로그인을 할 수 없어(localhost를 받지 않는다) 웹 값은 비워 둔다.
     "APPLE_BUNDLE_ID": "com.pcwadarong.chaenpics",
     "APPLE_SERVICES_ID": "",
     "WEB_ORIGIN": "",
@@ -67,8 +67,10 @@
       "vars": {
         "R2_BUCKET": "__CHAENPICS_STAGING_BUCKET__",
         "APPLE_BUNDLE_ID": "com.pcwadarong.chaenpics",
-        "APPLE_SERVICES_ID": "",
-        "WEB_ORIGIN": "",
+        // 웹 로그인(docs/APPLE.md 4번). 둘 다 공개 값이라 커밋한다. 대시보드에 넣으면 다음 배포가 이 값으로 되돌린다.
+        // Services ID는 웹이 받은 identity token의 aud, WEB_ORIGIN은 Pages의 바뀌지 않는 주소(끝에 / 없이)다.
+        "APPLE_SERVICES_ID": "com.pcwadarong.chaenpics.web",
+        "WEB_ORIGIN": "https://chaenpics-web-staging.pages.dev",
         // 푸시(docs/APPLE.md 6번). 둘 다 공개 값이라 커밋한다. 비밀인 APNS_PRIVATE_KEY(.p8)는 secret으로만 넣는다.
         // 셋 중 하나라도 비면 알림은 판정만 하고 보내지 않는다.
         "APNS_KEY_ID": "2W2HAJ3XJR",
