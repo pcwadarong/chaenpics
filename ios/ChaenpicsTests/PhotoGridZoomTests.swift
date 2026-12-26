@@ -1,0 +1,171 @@
+import SwiftUI
+import Testing
+import UIKit
+@testable import Chaenpics
+
+/// 두 손가락으로 칸 크기를 바꾸는 규칙. 손가락이 하는 일은 `PhotoGridScrollTests`와 UI 테스트에서 본다.
+struct GridColumnsTests {
+    @Test("저장된 칸 수가 단계가 아닐 때, 가장 가까운 단계로 읽어야 한다")
+    func nearestStep() {
+        #expect([0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 40].map(GridColumns.nearest) == [1, 1, 1, 3, 3, 6, 6, 6, 10, 10, 10])
+    }
+
+    @Test("손가락을 벌리거나 오므린 채 놓을 때, 칸 크기의 비가 가장 가까운 단계로 가야 한다")
+    func settlesToNearestStep() {
+        #expect(GridColumns.settled(from: 3, scale: 3) == 1)
+        #expect(GridColumns.settled(from: 3, scale: 0.3) == 10)
+        #expect(GridColumns.settled(from: 3, scale: 0.5) == 6)
+        #expect(GridColumns.settled(from: 10, scale: 3.4) == 3)
+        #expect(GridColumns.settled(from: 1, scale: 0.1) == 10)
+        // 끝 단계에서 더 가면 그대로다.
+        #expect(GridColumns.settled(from: 1, scale: 4) == 1)
+        #expect(GridColumns.settled(from: 10, scale: 0.2) == 10)
+    }
+
+    @Test("조금만 벌리거나 오므린 채 놓을 때, 그쪽으로 한 단계 가고 거의 움직이지 않았으면 그대로여야 한다")
+    func shortPinchMovesOneStep() {
+        #expect(GridColumns.settled(from: 3, scale: 1.2) == 1)
+        #expect(GridColumns.settled(from: 3, scale: 0.85) == 6)
+        #expect(GridColumns.settled(from: 6, scale: 0.85) == 10)
+        #expect(GridColumns.settled(from: 3, scale: 1.05) == 3)
+        #expect(GridColumns.settled(from: 3, scale: 0.95) == 3)
+        #expect(GridColumns.settled(from: 3, scale: .nan) == 3)
+    }
+
+    @Test("손가락을 따라 그림을 키울 때, 끝 단계를 조금만 넘어야 한다")
+    func clampsShownScale() {
+        #expect(abs(GridColumns.shownScale(10, from: 3) - 3.45) < 0.001)
+        #expect(abs(GridColumns.shownScale(0.01, from: 3) - 0.255) < 0.001)
+        #expect(GridColumns.shownScale(1.4, from: 3) == 1.4)
+    }
+
+    @Test("손짓 없이 한 단계씩 바꿀 때, 끝 단계 다음은 없어야 한다")
+    func neighbors() {
+        #expect(GridColumns.steps.map(GridColumns.larger) == [nil, 1, 3, 6])
+        #expect(GridColumns.steps.map(GridColumns.smaller) == [3, 6, 10, nil])
+    }
+
+    @Test("칸 크기에 맞는 썸네일을 고를 때, 한 줄에 한 장만 큰 썸네일이어야 한다", arguments: [CGFloat(375), 390, 430])
+    func thumbnailSize(width: CGFloat) {
+        let sizes = GridColumns.steps.map {
+            ThumbnailSize.fitting(cell: PhotoGrid.cellSize(gridWidth: width, columns: $0), displayScale: 3)
+        }
+        #expect(sizes == [.large, .small, .small, .small])
+    }
+}
+
+/// 손가락 밑의 사진을 단계를 바꾼 뒤 같은 자리에 두는 계산. 폭 390pt, 머리글 24pt(장소가 있으면 40pt)로 둔다.
+struct GridZoomAnchorTests {
+    private let sections: [PhotoGridSection]
+    private let headers = HeaderHeights(day: 24, dayAndPlaces: 40)
+
+    init() throws {
+        let photos = try MockLibrary.load().photos
+        try #require(photos.count >= 14)
+        let cells = photos.prefix(14).map { PhotoGridCell(photo: $0) }
+        sections = [
+            .init(id: "a", header: .init(day: "a", places: ""), cells: Array(cells[0..<4])),
+            .init(id: "b", header: .init(day: "b", places: "애월"), cells: Array(cells[4..<14])),
+        ]
+    }
+
+    private func tops(_ sections: [PhotoGridSection], _ columns: Int) -> SectionTops {
+        SectionTops(sections: sections, gridWidth: 390, columns: columns, headerHeights: headers)
+    }
+
+    @Test("세 칸에서 한 칸으로 바꿀 때, 손가락 밑의 사진의 같은 자리를 돌려줘야 한다")
+    func keepsCellAndUnit() throws {
+        let three = tops(sections, 3)
+        // b의 다섯째 칸(둘째 줄 가운데)의 왼쪽 위에서 1/4, 3/4 자리.
+        let cell = three.frame(ofCell: 4, inSection: 1)
+        let anchor = try #require(GridZoomAnchor(
+            at: CGPoint(x: cell.minX + cell.width / 4, y: cell.minY + cell.height * 3 / 4), in: sections, tops: three
+        ))
+        #expect(anchor.cellId == sections[1].cells[4].id)
+        #expect(abs(anchor.unit.x - 0.25) < 0.001 && abs(anchor.unit.y - 0.75) < 0.001)
+
+        let one = tops(sections, 1)
+        let point = try #require(anchor.point(in: sections, tops: one))
+        let frame = one.frame(ofCell: 4, inSection: 1)
+        #expect(abs(point.x - (frame.minX + frame.width / 4)) < 0.001)
+        #expect(abs(point.y - (frame.minY + frame.height * 3 / 4)) < 0.001)
+    }
+
+    @Test("머리글 없이 이은 작은 단계로 바꿀 때, 같은 사진을 이은 순서의 자리에서 찾아야 한다")
+    func findsCellInJoinedSections() throws {
+        let three = tops(sections, 3)
+        let cell = three.frame(ofCell: 0, inSection: 1)
+        let anchor = try #require(GridZoomAnchor(at: CGPoint(x: cell.midX, y: cell.midY), in: sections, tops: three))
+        let joined = sections.joined
+        #expect(joined.count == 1 && joined[0].header == nil && joined[0].cells.count == 14)
+
+        let ten = tops(joined, 10)
+        let point = try #require(anchor.point(in: joined, tops: ten))
+        // b의 첫 칸은 이은 순서로 다섯째 칸이라 첫 줄 다섯째 자리다.
+        #expect(ten.frame(ofCell: 4, inSection: 0).contains(point))
+    }
+
+    @Test("머리글, 줄 끝의 빈자리, 그리드 위아래에서 벌릴 때, 가장 가까운 칸을 기준으로 삼아야 한다")
+    func nearestCellOutsideCells() throws {
+        let three = tops(sections, 3)
+        // b의 머리글은 a의 두 줄(124 * 2 - 2) 아래 간격 2pt 뒤에서 시작한다.
+        let header = try #require(GridZoomAnchor(at: CGPoint(x: 10, y: three.top(of: 1) + 5), in: sections, tops: three))
+        #expect(header.cellId == sections[1].cells[0].id)
+        #expect(header.unit.y < 0)
+        // a의 둘째 줄은 한 칸뿐이라 오른쪽이 비어 있다.
+        let row = three.frame(ofCell: 3, inSection: 0)
+        let blank = try #require(GridZoomAnchor(at: CGPoint(x: 380, y: row.midY), in: sections, tops: three))
+        #expect(blank.cellId == sections[0].cells[3].id)
+        // 그리드 바깥의 점도 가장 가까운 칸으로 찾는다. 사진이 적은 폴더의 아래 빈자리에서 벌릴 수 있다.
+        let above = try #require(GridZoomAnchor(at: CGPoint(x: 10, y: -80), in: sections, tops: three))
+        #expect(above.cellId == sections[0].cells[0].id)
+        let last = try #require(sections.last?.cells.indices.last)
+        let lastFrame = three.frame(ofCell: last, inSection: sections.count - 1)
+        let below = try #require(GridZoomAnchor(at: CGPoint(x: lastFrame.midX, y: three.height + 300), in: sections, tops: three))
+        #expect(below.cellId == sections[sections.count - 1].cells[last].id)
+        #expect(below.unit.y > 1)
+    }
+
+    @Test("그리드에서 사진이 빠졌을 때, 바꾼 뒤의 자리는 없어야 한다")
+    func missingCell() throws {
+        let three = tops(sections, 3)
+        let anchor = try #require(GridZoomAnchor(at: CGPoint(x: 10, y: 30), in: sections, tops: three))
+        let rest = [PhotoGridSection(id: "b", header: nil, cells: sections[1].cells)]
+        #expect(anchor.point(in: rest, tops: tops(rest, 1)) == nil)
+    }
+}
+
+/// 손짓끼리 겹치지 않게 하는 규칙.
+struct GridGestureTests {
+    typealias Area = SelectGestureArea.Area
+
+    @Test("벌리는 중일 때, 꾹 누르기와 끌어 고르기가 시작되지 않아야 한다")
+    func pinchBlocksSelecting() {
+        #expect(!Area.mayBegin(.press, while: [.pinch]))
+        #expect(!Area.mayBegin(.pan, while: [.pinch]))
+        #expect(Area.mayBegin(.press, while: []))
+        #expect(Area.mayBegin(.pan, while: []))
+    }
+
+    @Test("꾹 누르거나 끌어 고르는 중일 때, 벌리기가 시작되지 않아야 한다")
+    func selectingBlocksPinch() {
+        #expect(!Area.mayBegin(.pinch, while: [.press]))
+        #expect(!Area.mayBegin(.pinch, while: [.pan]))
+        #expect(Area.mayBegin(.pinch, while: []))
+    }
+
+    @Test("놓은 뒤 새 칸 크기로 돌아가는 중일 때, 꾹 누르기와 끌어 고르기가 시작되지 않고 다시 벌릴 수는 있어야 한다")
+    func settlingBlocksSelecting() {
+        #expect(!Area.mayBegin(.press, while: [], settling: true))
+        #expect(!Area.mayBegin(.pan, while: [], settling: true))
+        #expect(Area.mayBegin(.pinch, while: [], settling: true))
+    }
+
+    @Test("벌리기를 시작할 때, 그리드와 그 아래 빈자리에서는 받고 그리드 위의 버튼 줄에서는 받지 않아야 한다")
+    func pinchStartsOnGridOrBelow() {
+        let grid = CGRect(x: 0, y: 0, width: 390, height: 124)
+        #expect(Area.pinchMayStart(at: CGPoint(x: 200, y: 60), in: grid))
+        #expect(Area.pinchMayStart(at: CGPoint(x: 200, y: 500), in: grid))
+        #expect(!Area.pinchMayStart(at: CGPoint(x: 200, y: -10), in: grid))
+    }
+}

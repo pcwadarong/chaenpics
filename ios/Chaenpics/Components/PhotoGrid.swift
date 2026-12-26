@@ -61,7 +61,7 @@ struct PhotoGridSection: Identifiable, Hashable {
     let cells: [PhotoGridCell]
 }
 
-/// 세 칸짜리 사진 그리드.
+/// 사진 그리드. 한 줄의 칸 수는 두 손가락으로 바꾸고(`GridColumns`), 모든 그리드가 같은 단계를 쓴다.
 struct PhotoGrid: View {
     struct Actions {
         let open: (Photo) -> Void
@@ -76,17 +76,44 @@ struct PhotoGrid: View {
     /// 고르는 화면이 아니면 nil이다. 값이 nil이 아니면 칸을 눌러 사진을 열거나 묶음을 펼치는 대신 고른다.
     /// 고르는 화면에서는 칸을 꾹 눌러 고르기를 시작한다.
     var selection: Binding<PhotoSelection?>?
+    /// 칸 크기를 바꿀 수 있는지. 아니면 세 칸으로 둔다. 지도 아래처럼 위의 내용과 함께 보는 그리드에 쓴다.
+    var isZoomable = true
 
     @State private var visibleSections = VisibleSections()
     @State private var builtRange: BuiltRange?
     @State private var gridWidth: CGFloat = 0
     @State private var headerHeights = HeaderHeights()
+    @State private var zoom = GridZoom()
+    @State private var joined = JoinedSections()
+    @AppStorage(GridColumns.storageKey) private var storedColumns = GridColumns.standard
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var columns: Int { isZoomable ? GridColumns.nearest(to: storedColumns) : GridColumns.standard }
+
+    /// 그 단계에서 놓는 날짜들. 작은 단계는 날짜 머리글 없이 한 덩어리로 잇는다.
+    private func laidOut(_ columns: Int) -> [PhotoGridSection] {
+        GridColumns.isCompact(columns) ? joined.joining(sections) : sections
+    }
 
     var body: some View {
-        let numbers = selection?.wrappedValue?.selected(in: sections.flatMap(\.cells)).numbers
-        let tops = SectionTops(sections: sections, gridWidth: gridWidth, headerHeights: headerHeights)
+        let columns = columns
+        let laid = laidOut(columns)
+        let numbers = selection?.wrappedValue?.selected(in: laid.flatMap(\.cells)).numbers
+        let tops = SectionTops(sections: laid, gridWidth: gridWidth, columns: columns, headerHeights: headerHeights)
         let built = builtRange.map { $0.resolved(in: tops) }
         let shown = built.map { tops.indices(overlapping: $0) } ?? 0..<0
+        let thumbnailSize = ThumbnailSize.fitting(cell: tops.cellSize, displayScale: displayScale)
+        // 작은 단계는 칸이 수백 개라, 512px 그림을 그대로 들면 메모리가 수백 MB가 된다. 칸 크기로 줄여 둔다.
+        let pixelSize = GridColumns.isCompact(columns)
+            ? CGSize(width: tops.cellSize.width * displayScale, height: tops.cellSize.height * displayScale) : nil
+        // 칸마다 새 클로저를 넘기면 그리드를 다시 그릴 때마다 칸을 모두 다시 그려서, 바꾸는 일은 변하지 않는 `zoom`에 둔다.
+        let resize = isZoomable
+            ? PhotoCellView.Resize(larger: GridColumns.larger(than: columns), smaller: GridColumns.smaller(than: columns))
+            : PhotoCellView.Resize()
+        let _ = (zoom.change = { next, cell in change(to: next, keeping: cell, from: columns) })
+        // 칸을 찾는 자리 계산이 지금 단계를 쓰게 한다. 관찰하지 않는 값이라 화면을 다시 그리지 않는다.
+        let _ = (visibleSections.columns = columns)
 
         // LazyVStack은 만들지 않은 날짜의 높이를 어림한다. 장 수가 크게 다른 날짜가 섞인 폴더를 끝까지 내리면 어림이 맞지 않아
         // 자리를 끝없이 다시 잡으며 메인 스레드가 멈췄다. 날짜의 높이는 칸 수와 머리글 높이로 계산하고,
@@ -96,19 +123,20 @@ struct PhotoGrid: View {
             VStack(spacing: 0) {
                 Color.clear.frame(height: tops.top(of: shown.lowerBound))
                 VStack(spacing: Theme.Spacing.photoGrid) {
-                    ForEach(sections[shown]) { section in
+                    ForEach(laid[shown]) { section in
                         VStack(spacing: Theme.Spacing.photoGrid) {
                             if let header = section.header {
                                 headerRow(header).frame(height: headerHeights.isMeasured ? headerHeights.height(of: header) : nil)
                             }
                             let cells = built.map { tops.cells(of: section, overlapping: $0) } ?? 0..<0
-                            PhotoRows(count: section.cells.count, first: cells.lowerBound) {
+                            PhotoRows(count: section.cells.count, first: cells.lowerBound, columns: columns) {
                                 ForEach(section.cells[cells]) { cell in
                                     PhotoCellView(
                                         cell: cell, repository: repository, actions: actions,
                                         selecting: numbers.map { numbers in
                                             .init(number: numbers[cell.id]) { selection?.wrappedValue?.toggle(cell) }
-                                        }
+                                        },
+                                        columns: columns, thumbnailSize: thumbnailSize, pixelSize: pixelSize, resize: resize, zoom: zoom
                                     )
                                 }
                             }
@@ -125,18 +153,30 @@ struct PhotoGrid: View {
                 Color.clear.frame(height: tops.height(below: shown))
             }
             .coordinateSpace(.named(Self.coordinateSpace))
+            // 손가락을 따라 그림만 키우고 줄인다. 칸을 다시 놓는 건 손을 뗄 때 한 번이다.
+            .modifier(ZoomEffect(zoom: zoom))
+            .clipped()
             .background(alignment: .top) {
                 SelectGestureArea(isPressEnabled: selection != nil, isDragEnabled: numbers != nil) { point in
-                    guard let selection, let cell = visibleSections.cell(at: point, in: sections) else { return nil }
+                    guard let selection, let cell = visibleSections.cell(at: point, in: laid) else { return nil }
                     return { selection.wrappedValue = .selecting(cell, in: selection.wrappedValue) }
                 } changed: { start, current in
-                    guard let first = visibleSections.cell(at: start, in: sections),
-                          let last = visibleSections.cell(at: current, in: sections)
+                    guard let first = visibleSections.cell(at: start, in: laid),
+                          let last = visibleSections.cell(at: current, in: laid)
                     else { return }
-                    selection?.wrappedValue?.drag(from: first.id, to: last.id, in: sections.flatMap(\.cells))
+                    selection?.wrappedValue?.drag(from: first.id, to: last.id, in: laid.flatMap(\.cells))
                 } ended: {
                     selection?.wrappedValue?.endDrag()
                 }
+                .zooming(isZoomable ? .init(
+                    attach: { [zoom] in zoom.area = $0 },
+                    // 그려 둔 여유가 한 단계 줄인 그림을 덮어서, 벌리기를 시작할 때 칸을 더 만들지 않는다.
+                    began: { zoom.begin(at: $0, anchor: GridZoomAnchor(at: $0, in: laid, tops: tops), gridHeight: tops.height, width: gridWidth) },
+                    changed: { zoom.follow(GridColumns.shownScale($0, from: columns)) },
+                    ended: { settle($0, from: columns) },
+                    // 놓은 크기에서 새 칸 크기로 줄어드는 동안은 그림과 칸 자리가 달라 고르는 손짓을 받지 않는다.
+                    isSettling: { zoom.suppressesTaps }
+                ) : nil)
                 headerSamples
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
@@ -149,7 +189,17 @@ struct PhotoGrid: View {
                 visibleSections.viewport = $0
                 builtRange = BuiltRange(keeping: builtRange, around: $0, in: visibleSections)
             }
-            .onChange(of: Arrangement(sections: sections, editCount: editCount)) { before, after in
+            .onChange(of: Arrangement(source: sections, sections: laid, editCount: editCount, columns: columns)) { before, after in
+                if before.columns != after.columns {
+                    // 이 그리드에서 바꿨으면 `settle`이 자리와 그릴 범위를 정했다. 같은 차례에 목록도 바뀌었으면 범위만 다시 잡는다.
+                    if zoom.takeSettled(after.columns) {
+                        if !before.hasSameSource(as: after) { resetBuiltRange(after.columns) }
+                    } else {
+                        // 다른 그리드나 지도 보기에서 바뀌었다. 보던 맨 위 칸이 그대로 맨 위에 오게 한다.
+                        keepTop(from: before, to: after)
+                    }
+                    return
+                }
                 // 묶음을 펼치거나 거르면 화면은 그대로라, 그릴 범위도 보던 날짜를 따라가지 않고 보이는 영역에서 다시 잡는다.
                 // 따라가면 범위만 밀려 화면 안에 칸이 하나도 남지 않는다.
                 guard before.editCount != after.editCount,
@@ -157,13 +207,101 @@ struct PhotoGrid: View {
                 else {
                     builtRange = BuiltRange(
                         around: visibleSections.viewport, sections: after.sections,
-                        tops: SectionTops(sections: after.sections, gridWidth: gridWidth, headerHeights: headerHeights)
+                        tops: SectionTops(sections: after.sections, gridWidth: gridWidth, columns: columns, headerHeights: headerHeights)
                     )
                     return
                 }
                 scroll.scrollTo(place.id, anchor: place.anchor)
             }
         }
+    }
+
+    /// 손을 뗀 배율로 단계를 정한다. 바뀌면 손가락 밑에 있던 사진이 놓은 크기 그대로 그 자리에 오게 새 배치를 놓고,
+    /// 새 칸 크기로 줄어들게 한다. 스크롤을 옮길 거리를 돌려준다.
+    private func settle(_ scale: CGFloat, from columns: Int) -> SelectGestureArea.Shift {
+        let next = GridColumns.settled(from: columns, scale: scale)
+        guard next != columns, let start = zoom.start, let anchor = start.anchor else {
+            zoom.release(animated: !reduceMotion)
+            resetBuiltRange(columns)
+            return .init()
+        }
+        return relayout(to: next, from: columns, anchor: anchor, fingerAt: start.point, shownScale: zoom.scale)
+    }
+
+    /// VoiceOver의 동작으로 바꿀 때. 그 칸의 가운데를 손가락 자리로 본다.
+    private func change(to next: Int, keeping cell: PhotoGridCell, from columns: Int) {
+        let laid = laidOut(columns)
+        let tops = SectionTops(sections: laid, gridWidth: gridWidth, columns: columns, headerHeights: headerHeights)
+        guard let section = laid.firstIndex(where: { $0.cells.contains { $0.id == cell.id } }),
+              let index = laid[section].cells.firstIndex(where: { $0.id == cell.id })
+        else { return }
+        let frame = tops.frame(ofCell: index, inSection: section)
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        guard let anchor = GridZoomAnchor(at: point, in: laid, tops: tops) else { return }
+        let shift = relayout(to: next, from: columns, anchor: anchor, fingerAt: point, shownScale: 1)
+        zoom.area?.shift(shift)
+        AccessibilityNotification.Announcement(GridColumns.spokenText(next)).post()
+    }
+
+    private func relayout(
+        to next: Int, from columns: Int, anchor: GridZoomAnchor, fingerAt finger: CGPoint, shownScale: CGFloat
+    ) -> SelectGestureArea.Shift {
+        let before = SectionTops(sections: laidOut(columns), gridWidth: gridWidth, columns: columns, headerHeights: headerHeights)
+        let laid = laidOut(next)
+        let tops = SectionTops(sections: laid, gridWidth: gridWidth, columns: next, headerHeights: headerHeights)
+        zoom.settledColumns = next
+        // 벌리는 동안 손가락 밑의 사진이 목록에서 빠졌으면 맞출 자리가 없다. 그래도 배율과 탭 막기는 풀어야,
+        // 확대된 그림과 배율이 빠진 칸 자리(고르기 손짓이 쓰는 자리)가 어긋난 채 남지 않는다.
+        guard let point = anchor.point(in: laid, tops: tops) else {
+            storedColumns = next
+            visibleSections.columns = next
+            zoom.release(animated: false)
+            resetBuiltRange(next)
+            return .init(offset: 0, heightChange: tops.height - before.height)
+        }
+        let offset = point.y - finger.y
+        var viewport = visibleSections.viewport
+        viewport.gridTop -= offset
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            storedColumns = next
+            visibleSections.columns = next
+            builtRange = BuiltRange(around: viewport, sections: laid, tops: tops)
+            zoom.land(
+                scale: shownScale * before.cellSize.width / max(1, tops.cellSize.width),
+                at: point, gridHeight: tops.height, width: gridWidth, offsetX: finger.x - point.x
+            )
+        }
+        zoom.release(animated: !reduceMotion)
+        return .init(offset: offset, heightChange: tops.height - before.height)
+    }
+
+    /// 이 그리드 밖에서 단계가 바뀌었을 때. 같은 스크롤 자리에 두면 줄 높이가 달라 전혀 다른 사진이 보인다.
+    private func keepTop(from before: Arrangement, to after: Arrangement) {
+        let old = SectionTops(sections: before.sections, gridWidth: gridWidth, columns: before.columns, headerHeights: headerHeights)
+        let tops = SectionTops(sections: after.sections, gridWidth: gridWidth, columns: after.columns, headerHeights: headerHeights)
+        let top = CGPoint(x: 1, y: max(0, -visibleSections.viewport.gridTop))
+        guard let anchor = GridZoomAnchor(at: top, in: before.sections, tops: old),
+              let point = anchor.point(in: after.sections, tops: tops)
+        else {
+            resetBuiltRange(after.columns)
+            return
+        }
+        // 칸 안의 자리는 칸 크기에 따라 달라서, 맨 위 칸의 위 끝을 맞춘다.
+        let offset = (point.y - anchor.unit.y * tops.cellSize.height) - (top.y - anchor.unit.y * old.cellSize.height)
+        var viewport = visibleSections.viewport
+        viewport.gridTop -= offset
+        builtRange = BuiltRange(around: viewport, sections: after.sections, tops: tops)
+        zoom.area?.shift(.init(offset: offset, heightChange: tops.height - old.height))
+    }
+
+    private func resetBuiltRange(_ columns: Int) {
+        let laid = laidOut(columns)
+        builtRange = BuiltRange(
+            around: visibleSections.viewport, sections: laid,
+            tops: SectionTops(sections: laid, gridWidth: gridWidth, columns: columns, headerHeights: headerHeights)
+        )
     }
 
     /// 그리지 않은 날짜의 높이를 셀 수 있게, 장소가 있는 머리글과 없는 머리글을 하나씩 보이지 않게 그려 높이를 잰다.
@@ -184,25 +322,35 @@ struct PhotoGrid: View {
     }
 
     private struct Arrangement: Equatable {
+        /// 단계와 상관없는 받은 목록. 단계가 바뀐 차례에 목록도 바뀌었는지 본다.
+        let source: [PhotoGridSection]
+        /// 그 단계에서 놓은 목록.
         let sections: [PhotoGridSection]
         let editCount: Int
+        let columns: Int
+
+        static func == (left: Arrangement, right: Arrangement) -> Bool {
+            left.columns == right.columns && left.hasSameSource(as: right) && Self.sameRows(left.sections, right.sections)
+        }
+
+        func hasSameSource(as other: Arrangement) -> Bool {
+            editCount == other.editCount && Self.sameRows(source, other.source)
+        }
 
         /// 줄의 자리를 정하는 값만 본다. 사진까지 비교하면 장 수만큼 오래 걸린다.
-        static func == (left: Arrangement, right: Arrangement) -> Bool {
-            left.editCount == right.editCount && left.sections.elementsEqual(right.sections) {
-                $0.id == $1.id && $0.header == $1.header && $0.cells.count == $1.cells.count
-            }
+        private static func sameRows(_ left: [PhotoGridSection], _ right: [PhotoGridSection]) -> Bool {
+            left.elementsEqual(right) { $0.id == $1.id && $0.header == $1.header && $0.cells.count == $1.cells.count }
         }
     }
 
     private nonisolated static let coordinateSpace = "photoGrid"
-    nonisolated static let columnCount = 3
-    /// 시안의 칸. 390pt 폭을 간격 2pt로 셋으로 나눈 너비에 높이 122pt다.
+    /// 시안의 칸. 390pt 폭을 간격 2pt로 셋으로 나눈 너비에 높이 122pt다. 다른 단계도 같은 모양이다.
     fileprivate nonisolated static let cellAspectRatio: CGFloat = (390 - 2 * 2) / 3 / 122
 
-    nonisolated static func cellHeight(gridWidth: CGFloat) -> CGFloat {
-        let gaps = CGFloat(columnCount - 1) * Theme.Spacing.photoGrid
-        return (gridWidth - gaps) / CGFloat(columnCount) / cellAspectRatio
+    nonisolated static func cellSize(gridWidth: CGFloat, columns: Int) -> CGSize {
+        let gaps = CGFloat(columns - 1) * Theme.Spacing.photoGrid
+        let width = max(0, gridWidth - gaps) / CGFloat(max(1, columns))
+        return CGSize(width: width, height: width / cellAspectRatio)
     }
 
     private func headerRow(_ header: PhotoGridSection.Header) -> some View {
@@ -227,32 +375,138 @@ struct PhotoGrid: View {
     }
 }
 
-/// 칸을 세 열로 놓는다. 줄마다 HStack으로 묶으면 사진 한 장이 빠질 때 다른 줄로 옮겨 간 칸이 썸네일을 다시 읽는다.
+/// 칸을 `columns`열로 놓는다. 줄마다 HStack으로 묶으면 사진 한 장이 빠질 때 다른 줄로 옮겨 간 칸이 썸네일을 다시 읽는다.
 /// 높이는 만든 칸이 아니라 날짜의 칸 수로 정한다. 받은 칸은 `first`번째 칸부터 차례로 놓는다.
 private struct PhotoRows: Layout {
     let count: Int
     let first: Int
+    let columns: Int
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.replacingUnspecifiedDimensions().width
-        let rowCount = (count + PhotoGrid.columnCount - 1) / PhotoGrid.columnCount
-        let rowStride = PhotoGrid.cellHeight(gridWidth: width) + Theme.Spacing.photoGrid
+        let rowCount = (count + columns - 1) / columns
+        let rowStride = PhotoGrid.cellSize(gridWidth: width, columns: columns).height + Theme.Spacing.photoGrid
         return CGSize(width: width, height: max(0, CGFloat(rowCount) * rowStride - Theme.Spacing.photoGrid))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let height = PhotoGrid.cellHeight(gridWidth: bounds.width)
-        let width = height * PhotoGrid.cellAspectRatio
+        let size = PhotoGrid.cellSize(gridWidth: bounds.width, columns: columns)
         for (offset, cell) in subviews.enumerated() {
-            let (row, column) = (first + offset).quotientAndRemainder(dividingBy: PhotoGrid.columnCount)
+            let (row, column) = (first + offset).quotientAndRemainder(dividingBy: columns)
             cell.place(
                 at: CGPoint(
-                    x: bounds.minX + CGFloat(column) * (width + Theme.Spacing.photoGrid),
-                    y: bounds.minY + CGFloat(row) * (height + Theme.Spacing.photoGrid)
+                    x: bounds.minX + CGFloat(column) * (size.width + Theme.Spacing.photoGrid),
+                    y: bounds.minY + CGFloat(row) * (size.height + Theme.Spacing.photoGrid)
                 ),
-                proposal: ProposedViewSize(width: width, height: height)
+                proposal: ProposedViewSize(size)
             )
         }
+    }
+}
+
+/// 벌리는 동안의 배율과 손가락 자리. 이 값을 읽는 건 `ZoomEffect`뿐이라 손가락이 움직일 때 칸은 다시 그리지 않는다.
+@MainActor @Observable
+private final class GridZoom {
+    struct Start {
+        /// 처음 두 손가락 사이의 가운데. 그리드 왼쪽 위가 원점이다.
+        let point: CGPoint
+        let anchor: GridZoomAnchor?
+    }
+
+    private(set) var scale: CGFloat = 1
+    private(set) var anchor = UnitPoint.center
+    private(set) var offsetX: CGFloat = 0
+    @ObservationIgnored private(set) var start: Start?
+    /// VoiceOver로 단계를 바꿀 때 스크롤을 옮기는 곳.
+    @ObservationIgnored weak var area: SelectGestureArea.Area?
+    /// VoiceOver 동작으로 칸(두 번째 값)을 기준으로 단계(첫 번째 값)를 바꾼다. 그리드를 그릴 때마다 지금 단계로 바꿔 둔다.
+    @ObservationIgnored var change: ((Int, PhotoGridCell) -> Void)?
+
+    /// 이 그리드가 손짓이나 VoiceOver로 바꾼 단계. 그리드 밖에서 바뀐 것과 가른다.
+    @ObservationIgnored var settledColumns: Int?
+
+    /// 이 그리드가 `columns`로 바꿨는지 보고 지운다.
+    func takeSettled(_ columns: Int) -> Bool {
+        defer { settledColumns = nil }
+        return settledColumns == columns
+    }
+
+    /// 손가락을 뗀 때. 손가락 하나가 늦게 떨어져 들어오는 탭을 잠시 받지 않는다.
+    @ObservationIgnored private var endedAt: ContinuousClock.Instant?
+    private static let tapPause: Duration = .milliseconds(400)
+
+    /// 벌리는 중이거나 방금 놓았는지.
+    var suppressesTaps: Bool {
+        start != nil || endedAt.map { ContinuousClock.now - $0 < Self.tapPause } == true
+    }
+
+    func begin(at point: CGPoint, anchor: GridZoomAnchor?, gridHeight: CGFloat, width: CGFloat) {
+        start = Start(point: point, anchor: anchor)
+        self.anchor = Self.unit(point, gridHeight: gridHeight, width: width)
+        scale = 1
+        offsetX = 0
+    }
+
+    func follow(_ scale: CGFloat) { self.scale = scale }
+
+    /// 새 배치에서 `point`가 손가락 밑에 오도록 놓는다.
+    func land(scale: CGFloat, at point: CGPoint, gridHeight: CGFloat, width: CGFloat, offsetX: CGFloat) {
+        self.scale = scale
+        anchor = Self.unit(point, gridHeight: gridHeight, width: width)
+        self.offsetX = offsetX
+    }
+
+    /// 새 칸 크기로 돌아간다. 움직임 줄이기를 켰으면 바로 바뀐다.
+    func release(animated: Bool) {
+        if start != nil { endedAt = .now }
+        start = nil
+        guard animated else {
+            scale = 1
+            offsetX = 0
+            return
+        }
+        // 새 배치가 화면에 한 번 그려진 뒤에 줄여야 놓은 크기에서 시작한다.
+        DispatchQueue.main.async {
+            withAnimation(.snappy(duration: 0.28)) {
+                self.scale = 1
+                self.offsetX = 0
+            }
+        }
+    }
+
+    private static func unit(_ point: CGPoint, gridHeight: CGFloat, width: CGFloat) -> UnitPoint {
+        UnitPoint(x: width > 0 ? point.x / width : 0.5, y: gridHeight > 0 ? point.y / gridHeight : 0)
+    }
+}
+
+/// 작은 단계에서 이은 칸. 2만 장을 잇는 데 몇 ms가 들어, 같은 `sections`면 다시 잇지 않는다.
+@MainActor
+private final class JoinedSections {
+    private var source: [PhotoGridSection] = []
+    private var joined: [PhotoGridSection] = []
+
+    func joining(_ sections: [PhotoGridSection]) -> [PhotoGridSection] {
+        if !Self.sharesStorage(source, sections) {
+            source = sections
+            joined = sections.joined
+        }
+        return joined
+    }
+
+    /// 같은 저장소면 내용도 같다. 여기서 `source`를 들고 있어서, 누가 내용을 바꾸면 복사가 일어나 저장소가 달라진다.
+    private static func sharesStorage(_ left: [PhotoGridSection], _ right: [PhotoGridSection]) -> Bool {
+        left.count == right.count
+            && left.withUnsafeBufferPointer { left in right.withUnsafeBufferPointer { left.baseAddress == $0.baseAddress } }
+    }
+}
+
+private struct ZoomEffect: ViewModifier {
+    let zoom: GridZoom
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(zoom.scale, anchor: zoom.anchor)
+            .offset(x: zoom.offsetX)
     }
 }
 
@@ -275,22 +529,42 @@ private struct PhotoCellView: View {
         let toggle: () -> Void
     }
 
+    /// 손짓 없이 칸 크기를 바꾸는 VoiceOver 동작의 단계. 끝 단계면 nil이다. 칸 크기를 바꿀 수 없는 그리드면 둘 다 nil이다.
+    struct Resize: Equatable {
+        var larger: Int?
+        var smaller: Int?
+    }
+
     let cell: PhotoGridCell
     let repository: any PhotoRepository
     let actions: PhotoGrid.Actions
     /// 고르는 중일 때만 있다.
     let selecting: Selecting?
+    let columns: Int
+    let thumbnailSize: ThumbnailSize
+    let pixelSize: CGSize?
+    let resize: Resize
+    /// 벌리는 중인지 보고, VoiceOver 동작으로 단계를 바꾼다. 그리드마다 하나라 칸을 다시 그리게 하지 않는다.
+    let zoom: GridZoom
+
+    /// 칸이 작아 LIVE, 길이, RAW, 즐겨찾기 표시를 빼는 단계. 묶음은 누르면 펼쳐져서 표시를 남긴다.
+    private var isCompact: Bool { GridColumns.isCompact(columns) }
+    /// 고른 순서 숫자까지 넣기엔 칸이 작은 단계. 고른 테두리만 남긴다.
+    private var showsSelectionNumber: Bool { columns < (GridColumns.steps.last ?? 10) }
 
     private static let badgeInset: CGFloat = 6
     /// 칸의 크기는 그대로라, 이보다 키우면 별과 "접기"가 한 칸에 같이 들어가지 않는다.
     private static let badgeTypeSizes = ...DynamicTypeSize.xxxLarge
 
     var body: some View {
-        ThumbnailView(photoId: cell.photo.id, repository: repository)
+        // 한 줄에 한 장이면 사진을 자르지 않고 칸 안에 맞춘다.
+        ThumbnailView(
+            photoId: cell.photo.id, repository: repository, size: thumbnailSize, pixelSize: pixelSize, fitsInside: columns == 1
+        )
             .aspectRatio(PhotoGrid.cellAspectRatio, contentMode: .fit)
             .overlay { if selecting?.number != nil { selectionRing } }
             .overlay(alignment: .topTrailing) {
-                if let number = selecting?.number {
+                if showsSelectionNumber, let number = selecting?.number {
                     SelectionBadge(number: number)
                         .dynamicTypeSize(Self.badgeTypeSizes)
                         .padding(Self.badgeInset)
@@ -307,8 +581,8 @@ private struct PhotoCellView: View {
             // 썸네일에 바로 달면 VoiceOver 영역이 잘리기 전 사진 크기로 잡혀 옆 칸과 겹친다.
             .overlay { touchArea }
             .overlay(alignment: .bottomTrailing) {
-                // 고르는 중에 접으면 안의 일부만 고른 묶음이 생긴다.
-                if selecting == nil, case .expanded(let id) = cell.stack {
+                // 고르는 중에 접으면 안의 일부만 고른 묶음이 생긴다. 작은 단계에서는 칸 전체를 덮어 VoiceOver 동작으로만 접는다.
+                if selecting == nil, !isCompact, case .expanded(let id) = cell.stack {
                     Button {
                         actions.toggleStack(id)
                     } label: {
@@ -330,6 +604,8 @@ private struct PhotoCellView: View {
 
     private var touchArea: some View {
         Button {
+            // 두 손가락 중 하나를 칸에서 뗀 것이 탭으로 들어와도 사진을 열거나 고르지 않는다.
+            guard !zoom.suppressesTaps else { return }
             if let selecting {
                 selecting.toggle()
             } else if case .collapsed(let id, _) = cell.stack {
@@ -343,6 +619,13 @@ private struct PhotoCellView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(cell.spokenSummary)
         .accessibilityAddTraits(selecting?.number == nil ? [] : .isSelected)
+        .accessibilityActions {
+            if selecting == nil, isCompact, case .expanded(let id) = cell.stack {
+                Button("묶음 접기") { actions.toggleStack(id) }
+            }
+            if let larger = resize.larger { Button("사진 크게 보기") { zoom.change?(larger, cell) } }
+            if let smaller = resize.smaller { Button("사진 작게 보기") { zoom.change?(smaller, cell) } }
+        }
     }
 
     private var selectionRing: some View {
@@ -352,18 +635,22 @@ private struct PhotoCellView: View {
             .allowsHitTesting(false)
     }
 
+    /// 작은 단계에서 빼는 표시는 VoiceOver와 사진 정보에 남는다.
+    @ViewBuilder
     private var badges: some View {
-        HStack(alignment: .bottom, spacing: 4) {
-            if cell.photo.favorite {
-                FavoriteBadge()
-            }
-            Spacer(minLength: 0)
-            switch cell.stack {
-            case .collapsed(_, let photos): stackBadge(photos.count)
-            // 접는 버튼이 오른쪽 아래를 쓴다. 동영상 길이는 VoiceOver와 사진 정보에 남는다.
-            case .expanded: EmptyView()
-            case nil:
-                if let text = cell.badgeText { MetaBadge(text: text) }
+        if columns < (GridColumns.steps.last ?? 10) {
+            HStack(alignment: .bottom, spacing: 4) {
+                if cell.photo.favorite, !isCompact {
+                    FavoriteBadge()
+                }
+                Spacer(minLength: 0)
+                switch cell.stack {
+                case .collapsed(_, let photos): stackBadge(photos.count)
+                // 접는 버튼이 오른쪽 아래를 쓴다. 동영상 길이는 VoiceOver와 사진 정보에 남는다.
+                case .expanded: EmptyView()
+                case nil:
+                    if !isCompact, let text = cell.badgeText { MetaBadge(text: text) }
+                }
             }
         }
     }

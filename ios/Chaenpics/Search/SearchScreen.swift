@@ -148,7 +148,9 @@ struct SearchScreen: View {
                         open: { leave(to: .photo($0.id, in: sections.flatMap(\.cells).map(\.id), from: "검색")) },
                         toggleStack: { _ in }
                     ),
-                    selection: $selection
+                    selection: $selection,
+                    // 지도 아래 그리드는 지도와 함께 보는 범위의 사진이라 칸 크기를 바꾸지 않는다. 한 장씩 키우면 지도가 밀려 나간다.
+                    isZoomable: mapGrid == nil
                 )
             }
         }

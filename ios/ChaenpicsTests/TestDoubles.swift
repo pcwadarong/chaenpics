@@ -64,6 +64,8 @@ struct ScriptedRepository: PhotoRepository {
     let trashReads = Counter()
     private let trashStep: @Sendable (_ read: Int) -> Step
     let thumbnailReads = Counter()
+    /// 큰 썸네일(1600px) 읽기 수.
+    let largeThumbnailReads = Counter()
     /// 그림을 돌려준 썸네일 읽기 수.
     let thumbnailsReturned = Counter()
     private let thumbnailStep: @Sendable (_ read: Int) -> Step
@@ -243,6 +245,7 @@ struct ScriptedRepository: PhotoRepository {
         try await edit { try await base.saveExportPreset(preset, replacing: replacing) }
     }
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage {
+        if size == .large { _ = await largeThumbnailReads.next() }
         let image = try await run(thumbnailStep(await thumbnailReads.next())) { try await base.thumbnail(for: photoId, size: size) }
         _ = await thumbnailsReturned.next()
         return image

@@ -15,7 +15,8 @@ struct PhotoGridScrollTests {
     /// 장소 이름은 "[날짜-순서]"다. `stack`의 사진은 한 칸으로 겹친 묶음이 되고, 순서가 `favoriteOrders`에 든 사진은 즐겨찾기다.
     private func folder(
         _ id: Folder.ID = "folder-inbox", days: [Int], keepingOthers: Bool = false,
-        stack: [Photo.ID] = [], favoriteOrders: Set<Int> = [], typeSize: DynamicTypeSize? = nil
+        stack: [Photo.ID] = [], favoriteOrders: Set<Int> = [], typeSize: DynamicTypeSize? = nil,
+        defaults: UserDefaults = Self.untouchedDefaults
     ) async throws -> (screen: HostedScreen, scroll: UIScrollView, editor: PhotoEditor, repository: MockPhotoRepository) {
         var library = stack.isEmpty ? library : try Self.library(stacking: stack)
         let template = try #require(library.photos.first { $0.id == "photo-01" })
@@ -39,12 +40,17 @@ struct PhotoGridScrollTests {
             editor: editor, open: { _ in }
         )
         // 그리드만 본다. 막대의 제목과 버튼은 칸 자리 계산에 끼지 않게 스택 없이 띄운다.
-        let screen = try typeSize.map { try HostedScreen(view.environment(\.dynamicTypeSize, $0)) } ?? HostedScreen(view)
+        // 칸 크기 단계는 앱의 설정을 읽지 않고 시험마다 정한 곳에 둔다. 그래야 세 칸으로 시작한다.
+        let stored = view.defaultAppStorage(defaults)
+        let screen = try typeSize.map { try HostedScreen(stored.environment(\.dynamicTypeSize, $0)) } ?? HostedScreen(stored)
         try await waitUntil { !self.shownCells(on: screen).isEmpty }
         try await waitUntil { screen.window.descendant(SelectGestureArea.Area.self)?.pan.view != nil }
         let area = try #require(screen.window.descendant(SelectGestureArea.Area.self))
         return (screen, try #require(area.pan.view as? UIScrollView), editor, repository)
     }
+
+    /// 아무 시험도 쓰지 않는 설정. 칸 크기 단계가 처음 값(세 칸)이다.
+    private static let untouchedDefaults = UserDefaults(suiteName: "PhotoGridScrollTests.untouched") ?? .standard
 
     /// 목데이터에 `photos`를 겹친 묶음 하나를 더한다. 묶음 정보는 `MockLibrary`에서 바꿀 수 없어 JSON으로 다시 읽는다.
     private static func library(stacking photos: [Photo.ID]) throws -> MockLibrary {
@@ -84,7 +90,7 @@ struct PhotoGridScrollTests {
             width: window.width, height: window.height - scroll.adjustedContentInset.top - scroll.adjustedContentInset.bottom - 120
         )
         #expect(cells.values.contains { $0.intersects(inside) }, "\(tag): 화면 안에 칸이 하나도 없다")
-        let stride = CGSize(width: (scroll.bounds.width - 4) / 3 + 2, height: PhotoGrid.cellHeight(gridWidth: scroll.bounds.width) + 2)
+        let stride = CGSize(width: (scroll.bounds.width - 4) / 3 + 2, height: PhotoGrid.cellSize(gridWidth: scroll.bounds.width, columns: 3).height + 2)
         for (day, count) in days.enumerated() {
             guard let anchor = (0..<count).first(where: { cells[Place(day: day, order: $0)] != nil }),
                   let anchorFrame = cells[Place(day: day, order: anchor)] else { continue }
@@ -278,6 +284,164 @@ struct PhotoGridScrollTests {
         case expand, filter
         var testDescription: String { self == .expand ? "펼치기" : "거르기" }
     }
+
+    @Test("두 손가락으로 벌리고 오므려 놓을 때, 단계가 바뀌고 손가락 밑에 있던 사진이 그 자리에 남아야 한다", .timeLimit(.minutes(1)))
+    func pinchKeepsPhotoUnderFingers() async throws {
+        let suite = "PhotoGridScrollTests.pinch.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // 열 칸에서도 손가락 밑의 사진을 위로 끌어올릴 만큼 길어야 스크롤 끝에 막히지 않는다.
+        let (screen, scroll, _, _) = try await folder(days: Self.mixedDays + Array(repeating: 7, count: 200), defaults: defaults)
+        try await move(scroll, to: 20_000)
+        let area = try #require(screen.window.descendant(SelectGestureArea.Area.self))
+
+        // 3 → 1 → 3 → 10 → 6 → 3. 칸 크기의 비로 가장 가까운 단계다.
+        for (scale, columns) in [(2.6, 1), (0.35, 3), (0.3, 10), (1.8, 6), (2.0, 3)] as [(CGFloat, Int)] {
+            let window = scroll.convert(scroll.bounds, to: nil)
+            // 화면 가운데에 가장 가까운 칸의 왼쪽 위에서 1/3, 2/3 자리를 두 손가락 사이로 둔다.
+            let middle = CGPoint(x: window.midX, y: window.midY)
+            let (place, frame) = try #require(shownCells(on: screen).min {
+                hypot($0.value.midX - middle.x, $0.value.midY - middle.y) < hypot($1.value.midX - middle.x, $1.value.midY - middle.y)
+            })
+            let finger = CGPoint(x: frame.minX + frame.width / 3, y: frame.minY + frame.height * 2 / 3)
+            let location = area.convert(finger, from: nil)
+            area.handlePinch(.began, scale: 1, at: location)
+            area.handlePinch(.changed, scale: scale, at: location)
+            area.handlePinch(.ended, scale: scale, at: location)
+            // 놓은 크기에서 새 칸 크기로 줄어드는 움직임이 끝날 때까지 기다린다.
+            let width = PhotoGrid.cellSize(gridWidth: scroll.bounds.width, columns: columns).width
+            try await waitUntil { shownCells(on: screen)[place].map { abs($0.width - width) < 0.5 } == true }
+            try await Task.sleep(for: .milliseconds(100))
+
+            #expect(defaults.integer(forKey: GridColumns.storageKey) == columns)
+            let after = try #require(shownCells(on: screen)[place], "\(columns)칸으로 바꾼 뒤 손가락 밑의 사진이 화면에 없다")
+            let landed = after.minY + after.height * 2 / 3
+            #expect(abs(landed - finger.y) < 2, "\(columns)칸: 사진의 같은 자리가 \(finger.y)에서 \(landed)로 옮겨 갔다")
+        }
+    }
+
+    @Test("고르는 중에 칸 크기를 바꿀 때, 고른 사진이 그대로고 휴지통을 비우는 중처럼 막힌 그리드는 벌리기를 받지 않아야 한다",
+          .timeLimit(.minutes(1)))
+    func pinchKeepsSelection() async throws {
+        let suite = "PhotoGridScrollTests.selecting.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cells = library.photos.prefix(12).map { PhotoGridCell(photo: $0) }
+        let box = SelectionBox()
+        box.selection = .selecting(cells[4], in: .selecting(cells[1], in: nil))
+        let before = box.selection
+        let isDisabled = DisabledBox()
+        let screen = try HostedScreen(
+            SelectingGrid(cells: CellsBox(cells), repository: MockPhotoRepository(library: library), box: box, isDisabled: isDisabled)
+                .defaultAppStorage(defaults)
+        )
+        try await waitUntil { screen.window.descendant(SelectGestureArea.Area.self)?.pinch.view != nil }
+        let area = try #require(screen.window.descendant(SelectGestureArea.Area.self))
+        #expect(area.pinch.isOn)
+
+        let location = CGPoint(x: area.bounds.midX, y: 60)
+        area.handlePinch(.began, scale: 1, at: location)
+        area.handlePinch(.changed, scale: 0.5, at: location)
+        area.handlePinch(.ended, scale: 0.5, at: location)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(defaults.integer(forKey: GridColumns.storageKey) == 6)
+        #expect(box.selection == before)
+
+        isDisabled.value = true
+        try await waitUntil { !area.pinch.isOn }
+        #expect(!area.press.isOn && !area.pan.isOn)
+    }
+
+    @Test("다른 화면에서 칸 크기 단계가 바뀌었을 때, 보던 맨 위 사진이 그 자리에 남아야 한다", .timeLimit(.minutes(1)))
+    func columnsChangedElsewhereKeepsTop() async throws {
+        let suite = "PhotoGridScrollTests.elsewhere.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (screen, scroll, _, _) = try await folder(days: Self.mixedDays + Array(repeating: 7, count: 200), defaults: defaults)
+        // 열 칸으로 줄여도 그 사진이 목록 끝에 막히지 않을 깊이.
+        try await move(scroll, to: 3_000)
+
+        for columns in [10, 1, 3] {
+            // 상태 막대 아래, 보이는 곳의 위 끝에 걸친 줄의 왼쪽 칸. 그리드가 기준으로 삼는 칸이다.
+            let visibleTop = scroll.convert(scroll.bounds, to: nil).minY + scroll.adjustedContentInset.top
+            let (place, frame) = try #require(shownCells(on: screen).filter { $0.value.maxY > visibleTop }.min {
+                ($0.value.minY, $0.value.minX) < ($1.value.minY, $1.value.minX)
+            })
+            defaults.set(columns, forKey: GridColumns.storageKey)
+            let width = PhotoGrid.cellSize(gridWidth: scroll.bounds.width, columns: columns).width
+            try await waitUntil { shownCells(on: screen)[place].map { abs($0.width - width) < 0.5 } == true }
+            // 스크롤은 새 배치가 들어간 뒤(늦으면 0.3초 뒤)에 옮긴다.
+            try await Task.sleep(for: .milliseconds(500))
+            let after = try #require(shownCells(on: screen)[place], "\(columns)칸으로 바뀐 뒤 보던 사진이 화면에 없다")
+            #expect(abs(after.minY - frame.minY) < 2, "\(columns)칸: 보던 사진이 \(frame.minY)에서 \(after.minY)로 옮겨 갔다")
+        }
+    }
+
+    @Test("큰 썸네일을 쓰는 칸을 화면 밖에 미리 그려 두었을 때, 보이는 칸만 큰 파일을 받아야 한다", .timeLimit(.minutes(1)))
+    func largeThumbnailsOnlyOnScreen() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: library))
+        let ids = library.photos.prefix(30).map(\.id)
+        let screen = try HostedScreen(
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(ids, id: \.self) { ThumbnailView(photoId: $0, repository: repository, size: .large).frame(height: 300) }
+                }
+            }
+        )
+        try await waitUntil { screen.window.descendant(UIScrollView.self) != nil }
+        let scroll = try #require(screen.window.descendant(UIScrollView.self))
+        // 칸이 머무는 0.35초를 넉넉히 기다린다.
+        try await Task.sleep(for: .seconds(1))
+        let visible = Int((scroll.bounds.height / 302).rounded(.up)) + 1
+        let first = await repository.largeThumbnailReads.count
+        #expect(first > 0, "보이는 칸이 큰 파일을 받지 않았다")
+        #expect(first <= visible, "보이는 \(visible)칸보다 많은 \(first)칸이 큰 파일을 받았다")
+
+        try await move(scroll, to: 302 * 20)
+        try await Task.sleep(for: .seconds(1))
+        let second = await repository.largeThumbnailReads.count
+        #expect(second > first, "내려서 보이게 된 칸이 큰 파일을 받지 않았다")
+        #expect(second <= first + visible * 2)
+    }
+
+    @Test("벌리는 동안 손가락 밑의 사진이 목록에서 빠졌을 때, 놓은 뒤 새 칸 크기로 돌아오고 칸을 누를 수 있어야 한다",
+          .timeLimit(.minutes(1)))
+    func pinchAfterAnchorRemoved() async throws {
+        let suite = "PhotoGridScrollTests.removed.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cells = CellsBox(library.photos.prefix(12).map { PhotoGridCell(photo: $0) })
+        let box = SelectionBox()
+        box.selection = .selecting(cells.value[1], in: nil)
+        let screen = try HostedScreen(
+            SelectingGrid(cells: cells, repository: MockPhotoRepository(library: library), box: box, isDisabled: DisabledBox())
+                .defaultAppStorage(defaults)
+        )
+        try await waitUntil { screen.window.descendant(SelectGestureArea.Area.self)?.pinch.view != nil }
+        let area = try #require(screen.window.descendant(SelectGestureArea.Area.self))
+
+        // 첫 칸 위에서 벌리기 시작한 뒤, 다시 읽은 목록에서 그 사진이 빠진다.
+        let location = CGPoint(x: 20, y: 60)
+        area.handlePinch(.began, scale: 1, at: location)
+        area.handlePinch(.changed, scale: 0.5, at: location)
+        cells.value.removeFirst()
+        try await Task.sleep(for: .milliseconds(100))
+        area.handlePinch(.ended, scale: 0.5, at: location)
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(defaults.integer(forKey: GridColumns.storageKey) == 6)
+
+        // 칸은 크기를 바꾸는 접근성 동작을 가진 요소다. 고르지 않은 칸을 누른다.
+        let element = try #require(screen.elements.last {
+            $0.accessibilityCustomActions?.contains { $0.name == "사진 크게 보기" } == true && !$0.isSelected
+        })
+        let width = PhotoGrid.cellSize(gridWidth: area.bounds.width, columns: 6).width
+        let shownWidth = element.accessibilityFrame.width
+        #expect(abs(shownWidth - width) < 0.5, "놓은 배율이 남아 칸이 \(shownWidth)pt다")
+        let before = box.selection
+        #expect(element.activate())
+        try await waitUntil { box.selection != before }
+    }
+
 }
 
 /// 그리드 폭 390pt에서 칸은 높이 122pt, 한 줄은 간격까지 124pt다. 머리글은 24pt, 장소가 있으면 40pt로 둔다.
@@ -293,7 +457,7 @@ struct SectionTopsTests {
             .init(id: "b", header: .init(day: "b", places: "애월"), cells: Array(repeating: .init(photo: photo), count: 7)),
             .init(id: "c", header: nil, cells: Array(repeating: .init(photo: photo), count: 2)),
         ]
-        tops = SectionTops(sections: sections, gridWidth: 390, headerHeights: .init(day: 24, dayAndPlaces: 40))
+        tops = SectionTops(sections: sections, gridWidth: 390, columns: 3, headerHeights: .init(day: 24, dayAndPlaces: 40))
     }
 
     @Test("날짜의 위 끝을 셀 때, 머리글과 줄과 날짜 사이 간격을 그린 높이대로 더해야 한다")
@@ -335,5 +499,46 @@ private extension HostedScreen {
         }
         Issue.record("\(place) 칸이 없다")
         throw CancellationError()
+    }
+}
+
+private extension UIGestureRecognizer {
+    /// 시험의 `NSObject.isEnabled`(접근성 요소)와 이름이 겹친다.
+    var isOn: Bool { value(forKey: "enabled") as? Bool ?? false }
+}
+
+@MainActor
+private final class SelectionBox {
+    var selection: PhotoSelection?
+}
+
+@MainActor @Observable
+private final class DisabledBox {
+    var value = false
+}
+
+/// 고르는 중인 그리드 하나. 고른 사진은 시험이 들고 있는 곳에 둔다.
+@MainActor @Observable
+private final class CellsBox {
+    var value: [PhotoGridCell]
+    init(_ value: [PhotoGridCell]) { self.value = value }
+}
+
+private struct SelectingGrid: View {
+    let cells: CellsBox
+    let repository: any PhotoRepository
+    let box: SelectionBox
+    let isDisabled: DisabledBox
+
+    var body: some View {
+        ScrollView {
+            PhotoGrid(
+                sections: [PhotoGridSection(id: "photos", header: nil, cells: cells.value)],
+                repository: repository, editCount: 0,
+                actions: .init(open: { _ in }, toggleStack: { _ in }),
+                selection: Binding(get: { box.selection }, set: { box.selection = $0 })
+            )
+        }
+        .disabled(isDisabled.value)
     }
 }

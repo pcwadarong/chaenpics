@@ -19,6 +19,8 @@ final class VisibleSections {
     /// 그리드 안에서 날짜 하나가 머리글까지 차지하는 자리.
     var frames: [PhotoGridSection.ID: CGRect] = [:]
     var viewport = Viewport()
+    /// 지금 그리드 한 줄의 칸 수.
+    var columns = GridColumns.standard
     /// 스크롤해서 나간 날짜의 마지막 자리. 돌아온 자리가 그대로면 `onGeometryChange`가 다시 불리지 않아 여기서 되살린다.
     private var scrolledOutFrames: [PhotoGridSection.ID: CGRect] = [:]
     private var shownIds: Set<PhotoGridSection.ID> = []
@@ -79,17 +81,17 @@ final class VisibleSections {
     func cell(at point: CGPoint, in sections: [PhotoGridSection]) -> PhotoGridCell? {
         for section in sections {
             guard shownIds.contains(section.id), let frame = frames[section.id], frame.contains(point) else { continue }
-            let y = point.y - firstRowTop(in: frame, rowCount: Self.rowCount(of: section))
+            let y = point.y - firstRowTop(in: frame, rowCount: rowCount(of: section))
             guard y >= 0 else { return nil }
-            let column = Int((point.x - frame.minX) / frame.width * CGFloat(PhotoGrid.columnCount))
-            let index = Int(y / rowStride(in: frame)) * PhotoGrid.columnCount + min(column, PhotoGrid.columnCount - 1)
+            let column = Int((point.x - frame.minX) / frame.width * CGFloat(columns))
+            let index = Int(y / rowStride(in: frame)) * columns + min(column, columns - 1)
             return section.cells.indices.contains(index) ? section.cells[index] : nil
         }
         return nil
     }
 
-    private static func rowCount(of section: PhotoGridSection) -> Int {
-        (section.cells.count + PhotoGrid.columnCount - 1) / PhotoGrid.columnCount
+    private func rowCount(of section: PhotoGridSection) -> Int {
+        (section.cells.count + columns - 1) / columns
     }
 
     /// 머리글의 높이는 글자 크기에 따라 달라 아래 끝에서부터 센다.
@@ -100,7 +102,7 @@ final class VisibleSections {
     private func top(of frame: CGRect) -> CGFloat { viewport.gridTop + frame.minY }
 
     private func rowStride(in frame: CGRect) -> CGFloat {
-        PhotoGrid.cellHeight(gridWidth: frame.width) + Theme.Spacing.photoGrid
+        PhotoGrid.cellSize(gridWidth: frame.width, columns: columns).height + Theme.Spacing.photoGrid
     }
 
     /// 온전히 보이는 맨 위의 줄.
@@ -130,7 +132,7 @@ final class VisibleSections {
         var slots: [PhotoGridSection.ID: Slot] = [:]
         var above = Above()
         for section in sections {
-            let rowCount = Self.rowCount(of: section)
+            let rowCount = rowCount(of: section)
             if frames[section.id] != nil { slots[section.id] = Slot(rowCount: rowCount, above: above) }
             above.rowCount += rowCount
             if let header = section.header {

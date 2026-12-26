@@ -8,18 +8,26 @@ struct SectionTops {
     /// 날짜마다 첫 줄의 위 끝.
     private var rowTops: [CGFloat] = []
     private var indices: [PhotoGridSection.ID: Int] = [:]
+    private var cellCounts: [Int] = []
+    /// 한 줄의 칸 수.
+    let columns: Int
+    let cellSize: CGSize
     private let rowStride: CGFloat
     private static let spacing = Theme.Spacing.photoGrid
 
-    init(sections: [PhotoGridSection], gridWidth: CGFloat, headerHeights: HeaderHeights) {
-        rowStride = PhotoGrid.cellHeight(gridWidth: gridWidth) + Self.spacing
+    init(sections: [PhotoGridSection], gridWidth: CGFloat, columns: Int, headerHeights: HeaderHeights) {
+        self.columns = max(1, columns)
+        cellSize = PhotoGrid.cellSize(gridWidth: gridWidth, columns: self.columns)
+        rowStride = cellSize.height + Self.spacing
+        cellCounts.reserveCapacity(sections.count)
         var y: CGFloat = 0
         for (index, section) in sections.enumerated() {
             indices[section.id] = index
             tops.append(y)
             if let header = section.header { y += headerHeights.height(of: header) + Self.spacing }
             rowTops.append(y)
-            let rowCount = Self.rowCount(of: section)
+            cellCounts.append(section.cells.count)
+            let rowCount = rowCount(of: section)
             // 칸이 없어도 날짜 사이의 간격은 남는다.
             y += rowCount > 0 ? CGFloat(rowCount) * rowStride : Self.spacing
         }
@@ -27,6 +35,9 @@ struct SectionTops {
     }
 
     func top(of index: Int) -> CGFloat { tops[index] }
+
+    /// 그리드 전체의 높이.
+    var height: CGFloat { max(0, tops[tops.count - 1] - Self.spacing) }
 
     func top(of id: PhotoGridSection.ID) -> CGFloat? { indices[id].map { tops[$0] } }
 
@@ -48,7 +59,7 @@ struct SectionTops {
     /// `section`에서 `range`에 걸치는 줄의 칸.
     func cells(of section: PhotoGridSection, overlapping range: ClosedRange<CGFloat>) -> Range<Int> {
         guard let index = indices[section.id], rowStride > 0 else { return 0..<0 }
-        let rowCount = Self.rowCount(of: section)
+        let rowCount = rowCount(of: section)
         // 범위나 자리가 무한대이거나 아주 커도 Int로 바꾸다 죽지 않게, 줄 수 안으로 먼저 줄인다.
         func row(_ y: CGFloat, _ rule: FloatingPointRoundingRule) -> Int {
             let row = ((y - rowTops[index]) / rowStride).rounded(rule)
@@ -56,12 +67,36 @@ struct SectionTops {
         }
         let firstRow = row(range.lowerBound, .down)
         let endRow = max(firstRow, row(range.upperBound, .up))
-        let first = firstRow * PhotoGrid.columnCount
-        return first..<max(first, min(section.cells.count, endRow * PhotoGrid.columnCount))
+        let first = firstRow * columns
+        return first..<max(first, min(section.cells.count, endRow * columns))
     }
 
-    private static func rowCount(of section: PhotoGridSection) -> Int {
-        (section.cells.count + PhotoGrid.columnCount - 1) / PhotoGrid.columnCount
+    /// `section`번째 날짜의 `cell`번째 칸이 그리드 안에서 놓이는 자리.
+    func frame(ofCell cell: Int, inSection section: Int) -> CGRect {
+        let (row, column) = cell.quotientAndRemainder(dividingBy: columns)
+        return CGRect(
+            origin: CGPoint(x: CGFloat(column) * (cellSize.width + Self.spacing), y: rowTops[section] + CGFloat(row) * rowStride),
+            size: cellSize
+        )
+    }
+
+    /// `point`에 있거나 가장 가까운 칸. 머리글이나 날짜 사이면 그 아래 날짜의 첫 칸, 줄 끝의 빈자리면 그 줄의 마지막 칸이다.
+    func nearestCell(to point: CGPoint, in sections: [PhotoGridSection]) -> (section: Int, cell: Int)? {
+        guard !sections.isEmpty, sections.count == cellCounts.count, rowStride > 0 else { return nil }
+        // 위 끝이 point보다 위인 마지막 날짜. 칸이 없는 날짜는 건너뛰고 아래로 간다.
+        let below = partition(sections.count) { tops[$0] > point.y }
+        let candidates = Array((max(0, below - 1)..<sections.count)) + Array((0..<max(0, below - 1)).reversed())
+        guard let section = candidates.first(where: { cellCounts[$0] > 0 }) else { return nil }
+        let count = cellCounts[section]
+        let rawRow = ((point.y - rowTops[section]) / rowStride).rounded(.down)
+        let row = rawRow.isNaN ? 0 : Int(min(CGFloat((count - 1) / columns), max(0, rawRow)))
+        let rawColumn = (point.x / (cellSize.width + Self.spacing)).rounded(.down)
+        let column = rawColumn.isNaN ? 0 : Int(min(CGFloat(columns - 1), max(0, rawColumn)))
+        return (section, min(count - 1, row * columns + column))
+    }
+
+    private func rowCount(of section: PhotoGridSection) -> Int {
+        (section.cells.count + columns - 1) / columns
     }
 
     /// `0..<count`에서 `isAfter`가 처음 참이 되는 자리. 앞쪽은 모두 거짓, 뒤쪽은 모두 참이어야 한다.
@@ -89,7 +124,7 @@ struct HeaderHeights: Equatable {
     }
 }
 
-/// 칸을 그려 둘 그리드 안의 높이 범위. 보이는 영역에서 위아래로 화면 하나씩 더 잡는다.
+/// 칸을 그려 둘 그리드 안의 높이 범위. 보이는 영역에서 위아래로 조금 더 잡는다.
 struct BuiltRange: Equatable {
     struct Anchor: Equatable {
         let id: PhotoGridSection.ID
@@ -105,31 +140,49 @@ struct BuiltRange: Equatable {
         shifted(by: anchor.flatMap { anchor in tops.top(of: anchor.id).map { $0 - anchor.top } } ?? 0)
     }
 
-    /// 보이는 영역이 범위의 끝에서 화면 반 개 안쪽으로 들어오면 범위를 다시 잡는다.
-    /// 스크롤할 때마다 바꾸면 그때마다 그리드를 다시 그린다.
+    /// 보이는 영역 위아래로 화면 `margin`개만큼 그려 둔다(`GridColumns.buildMargin`). 남은 여유가 `margin - step`보다 줄면
+    /// 그쪽으로 `step`만큼 늘리고 반대쪽의 `margin` 밖은 놓는다. 보이는 영역이 범위를 벗어났으면 그곳까지는 바로 늘린다.
+    /// 스크롤할 때마다 바꾸면 그때마다 그리드를 다시 그리고, 한 번에 많이 늘리면 칸을 한꺼번에 만들며 끊긴다.
+    /// 한 줄에 열 장이면 화면 하나에 칸이 200개가 넘어 조금씩 늘린다.
     @MainActor
     init(keeping current: BuiltRange?, around viewport: VisibleSections.Viewport, in visible: VisibleSections) {
         let top = -viewport.gridTop
         let bottom = top + viewport.height
-        if let current {
-            let shift = current.anchor.flatMap { anchor in visible.shownFrame(of: anchor.id).map { $0.minY - anchor.top } } ?? 0
-            let range = current.shifted(by: shift)
-            if range.lowerBound <= top - viewport.height / 2, range.upperBound >= bottom + viewport.height / 2 {
-                self = current
-                if anchor == nil { anchor = visible.shownSection(near: top).map { Anchor(id: $0.id, top: $0.frame.minY) } }
-                return
-            }
+        let (margin, step) = GridColumns.buildMargin(visible.columns).scaled(by: viewport.height)
+        let near = visible.shownSection(near: top).map { Anchor(id: $0.id, top: $0.frame.minY) }
+        guard let current else {
+            range = (top - margin)...(bottom + margin)
+            anchor = near
+            return
         }
-        range = (top - viewport.height)...(bottom + viewport.height)
-        anchor = visible.shownSection(near: top).map { Anchor(id: $0.id, top: $0.frame.minY) }
+        let shift = current.anchor.flatMap { anchor in visible.shownFrame(of: anchor.id).map { $0.minY - anchor.top } } ?? 0
+        let shifted = current.shifted(by: shift)
+        let keepsAbove = shifted.lowerBound <= top - (margin - step)
+        let keepsBelow = shifted.upperBound >= bottom + (margin - step)
+        if keepsAbove, keepsBelow {
+            self = current
+            if anchor == nil { anchor = near }
+            return
+        }
+        let lower = keepsAbove
+            ? max(shifted.lowerBound, top - margin)
+            : max(top - margin, min(shifted.lowerBound, top) - step)
+        let upper = keepsBelow
+            ? min(shifted.upperBound, bottom + margin)
+            : min(bottom + margin, max(shifted.upperBound, bottom) + step)
+        range = lower...max(lower, upper)
+        anchor = near
     }
 
     /// 보이는 영역에서 새로 잡는다. 기준 날짜는 보이는 영역 맨 위의 날짜다.
     /// 날짜들이 방금 바뀌어 적어 둔 자리(`VisibleSections.frames`)는 아직 예전 것이라, 바뀐 `sections`로 계산한 위 끝을 쓴다.
     /// 기준 날짜가 없으면 스크롤하기 전에 온 편집에서 범위가 보던 날짜를 따라가지 못해 화면이 빈다.
+    /// 칸이 많은 작은 단계는 보이는 곳 근처만 잡고, 나머지는 스크롤하며 조금씩 늘린다.
     init(around viewport: VisibleSections.Viewport, sections: [PhotoGridSection], tops: SectionTops) {
         let top = -viewport.gridTop
-        range = (top - viewport.height)...(top + 2 * viewport.height)
+        let (margin, step) = GridColumns.buildMargin(tops.columns).scaled(by: viewport.height)
+        let extra = GridColumns.isCompact(tops.columns) ? step : margin
+        range = (top - extra)...(top + viewport.height + extra)
         anchor = tops.indices(overlapping: top...(top + viewport.height)).first.map {
             Anchor(id: sections[$0].id, top: tops.top(of: $0))
         }

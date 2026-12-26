@@ -280,6 +280,28 @@ final class FolderUITests: AppUITestCase {
         swipeBlank(from: 0.75, to: 0.35)
         XCTAssertTrue(waitUntil(timeout: 5) { !firstRow[0].exists || firstRow[0].frame.minY < top - 100 }, "빈칸을 쓸어도 스크롤되지 않는다")
         app.swipeDown()
+        // 두 손가락으로 벌리면 한 줄에 한 장, 오므리면 열 장이 되고 다시 세 장으로 돌아온다.
+        // 손가락 밑의 사진이 화면에 남고, 칸이 눌리거나 골라지지 않는다.
+        // 벌릴 때는 그리드가 든 스크롤 영역을 잡는다. 작은 칸을 잡으면 칸 크기만큼밖에 벌리지 못한다.
+        // 오므릴 때는 가운데 칸을 잡는다. 화면 높이의 영역을 잡고 오므리면 손가락 하나가 위아래 막대에서 시작해 스크롤만 된다.
+        let threeWidth = firstRow[0].frame.width
+        // 칩 줄도 가로 스크롤 영역이라 가장 높은 것을 고른다.
+        let grid = app.scrollViews.allElementsBoundByIndex.max { $0.frame.height < $1.frame.height } ?? app.scrollViews.firstMatch
+        let center = CGPoint(x: app.frame.midX, y: app.frame.midY)
+        for scale in [3.0, 0.33, 0.3, 3.3] as [CGFloat] {
+            let fingered = photoButtons.allElementsBoundByIndex.filter(\.isHittable).min {
+                hypot($0.frame.midX - center.x, $0.frame.midY - center.y) < hypot($1.frame.midX - center.x, $1.frame.midY - center.y)
+            }?.label ?? ""
+            let photo = app.buttons[fingered].firstMatch
+            (scale > 1 ? grid : photo).pinch(withScale: scale, velocity: scale > 1 ? 1 : -1)
+            XCTAssertTrue(waitUntil(timeout: 3) { photo.isHittable }, "\(scale)배 뒤 손가락 밑의 사진(\(fingered))이 사라졌다")
+            XCTAssertFalse(app.buttons["선택 취소"].exists, "벌리다 고르기가 시작됐다")
+            XCTAssertTrue(app.buttons["선택"].exists, "벌리다 사진이 열렸다")
+            if scale == 3.0 { XCTAssertGreaterThan(firstRow[0].frame.width, threeWidth * 2.5); capture("grid-zoom-1") }
+            if scale == 0.3 { XCTAssertLessThan(firstRow[0].frame.width, threeWidth / 2.5); capture("grid-zoom-10") }
+        }
+        for _ in 0..<3 { app.swipeDown() }
+        XCTAssertEqual(firstRow[0].frame.width, threeWidth, accuracy: 1)
         // 칸에서 시작해도 손가락이 움직이면 스크롤이라 고르기가 시작되지 않는다. 가만히 꾹 누르면 그 칸을 고른 채 시작한다.
         firstRow[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
             forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.8)),
