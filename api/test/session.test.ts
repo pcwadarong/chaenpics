@@ -1,7 +1,16 @@
 import { Hono } from "hono";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AppleKeys } from "../src/auth/apple.ts";
-import { issueSession, needsRenewal, readSession, sameSecret, SESSION_COOKIE, SESSION_HEADER, SESSION_SECONDS, requireSession } from "../src/auth/session.ts";
+import {
+  issueSession,
+  needsRenewal,
+  readSession,
+  requireSession,
+  SESSION_COOKIE,
+  SESSION_HEADER,
+  SESSION_SECONDS,
+  sameSecret,
+} from "../src/auth/session.ts";
 import type { AppEnv, Env } from "../src/env.ts";
 import { ApiError } from "../src/errors.ts";
 import { auth } from "../src/routes/auth.ts";
@@ -264,6 +273,51 @@ describe("웹 쓰기 요청의 Origin", () => {
 
   it("앱 세션의 쓰기는 Origin 없이 받아야 한다", async () => {
     expect((await call("/folders", { method: "POST", headers: bearer(await issueSession(SECRET, "app", Date.now())) })).status).toBe(201);
+  });
+});
+
+describe("웹 로그아웃 POST /auth/logout", () => {
+  const logout = (headers: Record<string, string>) => call("/auth/logout", { method: "POST", headers });
+
+  it("이 브라우저의 쿠키를 같은 속성으로 비우고 바로 만료시켜야 한다", async () => {
+    const web = cookie(await issueSession(SECRET, "web", Date.now()));
+    const response = await logout({ ...web, origin: WEB });
+    expect([response.status, response.body]).toEqual([200, { signed_out: true }]);
+    expect(response.headers.get("set-cookie")).toBe(`${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict`);
+  });
+
+  it("갱신할 때가 된 세션이어도 새 쿠키를 붙이지 않아야 한다", async () => {
+    // 비운 쿠키 뒤에 새 쿠키가 오면 브라우저는 뒤의 것을 남겨 로그아웃이 되지 않는다.
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    const web = cookie(await issueSession(SECRET, "web", NOW));
+    vi.setSystemTime(NOW + 20 * DAY);
+    expect((await call("/folders", { headers: web })).headers.get("set-cookie")).not.toBeNull();
+    const response = await logout({ ...web, origin: WEB });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).toBe(`${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict`);
+  });
+
+  it("Origin이 웹 뷰어와 다르거나 세션이 없으면 비우지 않아야 한다", async () => {
+    const web = cookie(await issueSession(SECRET, "web", Date.now()));
+    for (const [headers, status] of [
+      [{ ...web, origin: "https://evil.example.test" }, 403],
+      [web, 403],
+      [{ origin: WEB }, 401],
+    ] as const) {
+      const response = await logout(headers);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("set-cookie")).toBeNull();
+    }
+  });
+
+  it("앱 세션에는 쿠키도 새 토큰도 주지 않아야 한다", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    const app = bearer(await issueSession(SECRET, "app", NOW));
+    vi.setSystemTime(NOW + 200 * DAY);
+    const response = await logout(app);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(response.headers.get(SESSION_HEADER)).toBeNull();
   });
 });
 

@@ -25,8 +25,15 @@ function readFilledStaging() {
   }
 }
 
-/** 로그인에 쓰는 공개 값. Services ID와 웹 주소는 웹을 올린 뒤 채운다. */
-const AUTH_VARS = { APPLE_BUNDLE_ID: "com.pcwadarong.chaenpics", APPLE_SERVICES_ID: "", WEB_ORIGIN: "" };
+/** 로컬의 로그인 값. Apple은 localhost를 받지 않아 웹 로그인 값은 비워 둔다. */
+const LOCAL_AUTH_VARS = { APPLE_BUNDLE_ID: "com.pcwadarong.chaenpics", APPLE_SERVICES_ID: "", WEB_ORIGIN: "" };
+
+/** staging의 로그인 공개 값(docs/APPLE.md 4번, docs/STAGING.md 9번). 대시보드가 아니라 여기에 커밋해야 배포가 지우지 않는다. */
+const STAGING_AUTH_VARS = {
+  APPLE_BUNDLE_ID: "com.pcwadarong.chaenpics",
+  APPLE_SERVICES_ID: "com.pcwadarong.chaenpics.web",
+  WEB_ORIGIN: "https://chaenpics-web-staging.pages.dev",
+};
 
 /** 로컬은 푸시를 보내지 않으니 비워 둔다. */
 const LOCAL_PUSH_VARS = { APNS_KEY_ID: "", APPLE_TEAM_ID: "" };
@@ -41,7 +48,7 @@ describe("커밋한 wrangler 설정", () => {
     expect(local.d1_databases).toEqual([expect.objectContaining({ binding: "DB", database_id: "local" })]);
     expect(local.r2_buckets).toEqual([expect.objectContaining({ binding: "BUCKET", bucket_name: "chaenpics-local" })]);
     expect(local.triggers.crons ?? []).toEqual([]);
-    expect(local.vars).toMatchObject({ LOCAL_DEV: "1", ...AUTH_VARS, ...LOCAL_PUSH_VARS });
+    expect(local.vars).toMatchObject({ LOCAL_DEV: "1", ...LOCAL_AUTH_VARS, ...LOCAL_PUSH_VARS });
     expect(local.vars).not.toHaveProperty("APNS_PRIVATE_KEY");
   });
 
@@ -49,7 +56,7 @@ describe("커밋한 wrangler 설정", () => {
     const staging = experimental_readRawConfig({ config: CONFIG }).rawConfig.env?.staging;
     expect(staging?.d1_databases?.[0]?.database_id).toBe(PLACEHOLDERS.d1Id);
     expect(staging?.r2_buckets?.[0]?.bucket_name).toBe(PLACEHOLDERS.bucket);
-    expect(staging?.vars).toEqual({ R2_BUCKET: PLACEHOLDERS.bucket, ...AUTH_VARS, ...PUSH_VARS });
+    expect(staging?.vars).toEqual({ R2_BUCKET: PLACEHOLDERS.bucket, ...STAGING_AUTH_VARS, ...PUSH_VARS });
   });
 
   it("값을 채운 staging은 로컬과 같은 바인딩 이름을 쓰고, 키는 secret으로만 받고, 예약 실행은 꺼져 있어야 한다", () => {
@@ -58,7 +65,7 @@ describe("커밋한 wrangler 설정", () => {
     expect(staging.d1_databases).toEqual([expect.objectContaining({ binding: "DB", database_id: values.d1Id })]);
     expect(staging.r2_buckets).toEqual([expect.objectContaining({ binding: "BUCKET", bucket_name: values.bucket })]);
     // localhost를 로그인 없이 받는 LOCAL_DEV는 로컬에만 있어야 한다.
-    expect(staging.vars).toEqual({ R2_BUCKET: values.bucket, ...AUTH_VARS, ...PUSH_VARS });
+    expect(staging.vars).toEqual({ R2_BUCKET: values.bucket, ...STAGING_AUTH_VARS, ...PUSH_VARS });
     // 서명 키와 계정 id가 든 R2 주소, 세션 서명 키, 백업 토큰은 secret으로만 넣는다.
     expect(staging.secrets?.required).toEqual(["R2_S3_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "SESSION_SECRET", "BACKUP_TOKEN"]);
     expect(staging.triggers.crons ?? []).toEqual([]);
@@ -67,6 +74,22 @@ describe("커밋한 wrangler 설정", () => {
   it("계정 id나 실제 D1 id처럼 생긴 값이 없어야 한다", () => {
     expect(source).not.toMatch(/account_id/);
     expect(source).not.toMatch(/[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
+  });
+
+  it("Worker 주소와 메일 주소가 없어야 한다", () => {
+    // workers.dev 서브도메인은 계정을 가리켜서 레포에 두지 않는다(docs/STAGING.md). 웹 주소(*.pages.dev)는 공개 값이다.
+    expect(source).not.toMatch(/\.workers\.dev/);
+    expect(source).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
+  });
+
+  it("staging의 WEB_ORIGIN은 Pages의 바뀌지 않는 https 출처 그대로여야 한다", () => {
+    // 브라우저가 보내는 Origin과 글자까지 같아야 한다. 끝의 /, 경로, 배포마다 바뀌는 <해시>. 주소면 웹의 쓰기가 모두 403이다.
+    const origin = new URL(STAGING_AUTH_VARS.WEB_ORIGIN);
+    expect(origin.origin).toBe(STAGING_AUTH_VARS.WEB_ORIGIN);
+    expect(origin.protocol).toBe("https:");
+    expect(origin.hostname).toBe("chaenpics-web-staging.pages.dev");
+    // Services ID는 앱 번들 id와 달라야 웹 토큰과 앱 토큰을 aud로 가를 수 있다.
+    expect(STAGING_AUTH_VARS.APPLE_SERVICES_ID).not.toBe(STAGING_AUTH_VARS.APPLE_BUNDLE_ID);
   });
 });
 

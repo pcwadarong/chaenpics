@@ -101,6 +101,12 @@ export const needsRenewal = (session: Session, now: number) => session.exp * 100
 export const sessionCookie = (token: string) =>
   `${SESSION_COOKIE}=${token}; Max-Age=${SESSION_SECONDS.web}; Path=/; HttpOnly; Secure; SameSite=Strict`;
 
+/** 웹 로그아웃. 쿠키는 JS가 지울 수 없어서 서버가 같은 이름과 속성으로 비우고 바로 만료시킨다. */
+export const clearedSessionCookie = `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict`;
+
+/** 웹 로그아웃 경로. 이 응답에는 갱신한 쿠키를 붙이지 않는다. 붙이면 비운 쿠키 뒤에 새 쿠키가 와서 로그인이 남는다. */
+export const SIGN_OUT_PATH = "/auth/logout";
+
 /** 앱은 응답 본문이나 헤더로, 웹은 JS가 읽을 수 없는 쿠키로 받는다. */
 export function deliverSession(c: Context<AppEnv>, client: Client, token: string) {
   if (client === "app") c.header(SESSION_HEADER, token);
@@ -145,5 +151,6 @@ export const requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("client", session.client);
 
   await next();
-  if (needsRenewal(session, now)) deliverSession(c, session.client, await issueSession(c.env.SESSION_SECRET, session.client, now));
+  const signingOut = method === "POST" && path === SIGN_OUT_PATH;
+  if (!signingOut && needsRenewal(session, now)) deliverSession(c, session.client, await issueSession(c.env.SESSION_SECRET, session.client, now));
 };

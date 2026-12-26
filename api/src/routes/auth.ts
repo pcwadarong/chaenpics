@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { type AppleKeys, verifyIdentityToken } from "../auth/apple.ts";
-import { deliverSession, issueSession, requireWebOrigin } from "../auth/session.ts";
+import { clearedSessionCookie, deliverSession, issueSession, requireWebOrigin } from "../auth/session.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { parseBody } from "../validate.ts";
@@ -28,4 +28,12 @@ export const auth = (keys: AppleKeys) =>
     if (verdict.client === "app") return c.json({ client: "app", session_token: token });
     deliverSession(c, "web", token);
     return c.json({ client: "web" });
+  })
+  /**
+   * 웹 로그아웃. 이 브라우저의 쿠키만 비운다. 서명 토큰이라 서버에서 끊을 것이 없다(docs/APPLE.md "정한 것").
+   * 세션이 있어야 닿고(session.ts), 웹 세션이면 쓰기 요청처럼 `Origin`도 맞아야 한다. 앱은 Keychain에서 지우므로 부르지 않는다.
+   */
+  .post("/logout", (c) => {
+    if (c.get("client") === "web") c.header("Set-Cookie", clearedSessionCookie, { append: true });
+    return c.json({ signed_out: true });
   });
