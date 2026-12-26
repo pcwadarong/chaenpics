@@ -59,7 +59,7 @@
 
 한 번에 다 하지 않아도 된다. 멈췄으면 다음에 아래 "이어서 하기" 블록을 친 뒤 표의 "다음" 번호로 간다. **이미 끝낸 단계(특히 2번 D1, 3번 버킷)를 다시 치지 않는다.** 다시 치면 같은 이름이 있다는 오류가 나거나, 새 이름으로 하나를 더 만들게 된다.
 
-**이어서 하기.** 0번을 친 뒤 같은 창에서 친다. 값은 비밀번호 관리자의 "chaenpics prod"에서 복사해 따옴표 안에 붙여 넣는다. 아직 만들지 않은 값의 줄은 건너뛴다.
+**이어서 하기.** 0번을 친 뒤 같은 창에서 친다. 값은 비밀번호 관리자의 "chaenpics prod"에서 복사해 따옴표 안에 붙여 넣는다. 아직 만들지 않은 값의 줄은 건너뛴다. 2번 D1 전에 멈췄으면 `export` 두 줄과 `prod_d1_ok` 줄을 모두 건너뛴다(치면 `멈춘다:`가 나온다).
 
 ```bash
 npx wrangler login
@@ -86,7 +86,11 @@ echo "버킷: $CHAENPICS_PROD_BUCKET"
 | 11~13. 웹, CORS, Apple | 화면, 규칙, Apple 설정 | 다음 번호 | 각 절의 "무르려면" |
 | 14. 폰의 앱 | prod 앱. staging 앱은 덮여 사라진다 | 15번 | `ChaenpicsStaging`으로 다시 깐다 |
 | 15. 로그아웃 | 빠뜨리면 맥에 계정 전체 권한(지우기 포함)이 **남아 위험하다** | 16번 | |
+| 16번 1~3. 사진 없는 확인 | 바뀐 것 없음 | 16번 4 | |
 | 16-4. 진짜 사진 ⚠️ | 30일 동안 지울 수 없다. 사본은 R2와 폰 둘 | 16번 5 | 무르지 않는다 |
+| 16번 5. 지우기 거절 | 바뀐 것 없음 | 16번 6 | |
+| 16번 6. 첫 백업과 되살리기 | 윈도우 외장 디스크의 사본 | 17번 | |
+| 17번. Workers Paid 켜고 다시 배포 | 유료 플랜(월 $5) | 18번 | 17번 "끄는 때와 끄기" |
 
 | 순서를 바꿔 치면 | 일어나는 일 |
 | --- | --- |
@@ -273,7 +277,7 @@ git status --short
 | `wrangler.prod.local.jsonc을 만들었어요`, `r2-cors.prod.local.json을 만들었어요`와 CORS 규칙 | 정상. 두 파일은 `api/`에 생기고 커밋하지 않는다 |
 | `git status`에 아무것도 없음 | 정상. 두 파일이 보이면 멈추고 `.gitignore`를 본다 |
 | `prod 버킷 이름에는 prod가 들어가야 해요` 등 | 버킷 이름 규칙(`api/staging/fill.ts`). 3번의 이름을 본다 |
-| `멈춘다: CHAENPICS_PROD_D1_ID가 ...` | `npx wrangler d1 list`에서 `chaenpics-prod` 줄의 id를 보고 2번의 `export`를 고친다. staging의 id를 넣었으면 여기서 멈춘다 |
+| `멈춘다: CHAENPICS_PROD_D1_ID가 ...` | `npx wrangler d1 list`에서 `chaenpics-prod` 줄의 id를 보고 2번의 `export`(이어서 하기로 들어온 창이면 그 블록의 `export`)를 고친다. staging의 id를 넣었으면 여기서 멈춘다 |
 
 이 아래 wrangler 명령에는 모두 `--config wrangler.prod.local.jsonc --env prod`를 붙인다. 빠뜨리면 로컬 설정을 읽어서 prod에 닿지 않는다(맨 위 설정의 DB id가 `local`이라 원격에 닿을 곳이 없다).
 
