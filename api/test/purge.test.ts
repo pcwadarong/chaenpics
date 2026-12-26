@@ -253,7 +253,7 @@ describe("정기 실행", () => {
     expect(await count("photos")).toBe(60);
   });
 
-  it("모든 묶음에 정리할 수 없는 사진이 있어 한 장씩 다시 해도, D1 쿼리는 무료 플랜의 50개 안이어야 한다", async () => {
+  it("모든 묶음에 정리할 수 없는 사진이 있어 한 장씩 다시 해도, D1 쿼리 수는 README에 센 수와 같아야 한다", async () => {
     const ids = await insertTrashed("bulk", 25, LONG_AGO);
     await trash(ids);
     await sql("CREATE TABLE later (photo_id TEXT REFERENCES photos (id))");

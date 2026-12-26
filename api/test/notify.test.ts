@@ -400,7 +400,7 @@ function countingDb(real: D1Database) {
 
 describe("D1 쿼리 수", () => {
   it("두 알림을 모두 보내는 날에도, 알림이 쓰는 쿼리는 4개여야 한다", async () => {
-    // 정기 실행의 휴지통 비우기가 최대 44개, eraseDayMemos가 1개라 알림은 5개까지 쓸 수 있다(README "알림").
+    // 정기 실행 한 번에 휴지통 비우기 최대 45개, eraseDayMemos 1개와 함께 50개다. 늘면 README "알림"의 수를 고친다.
     await sql("INSERT INTO notification_sends (id, kind, sent_at, photo_count) VALUES ('old', 'blog_waiting', '2026-11-01T00:00:00Z', 1)");
     const { db: counted, queries } = countingDb(await db());
     const sender = fakeSender();
