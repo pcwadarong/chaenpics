@@ -1,13 +1,11 @@
 /**
  * 브라우저가 실제로 열어 보고 썸네일 두 장을 만든다. 열지 못하면 올리지 않는다(Q15).
- * 크기 규칙은 앱과 같다: 긴 변 512px, 1600px(docs/PLAN.md "업로드 흐름", `ThumbnailSize.maxEdge`), JPEG(api가 `.jpg` 키로 받는다).
+ * 크기 규칙은 앱과 같다(`fit.ts`). 컴퓨터 올리기 스크립트도 같은 파일을 쓴다.
  */
+import { fitInside, JPEG_QUALITY, THUMB_EDGES, type ThumbName } from "./fit.ts";
 
-export const THUMB_EDGES = { thumb_sm: 512, thumb_lg: 1600 } as const;
-export type ThumbName = keyof typeof THUMB_EDGES;
+export { fitInside, THUMB_EDGES, type ThumbName };
 
-/** 앱의 내보내기 JPEG(`ImageCopy.jpegQuality`)와 같은 값. */
-const JPEG_QUALITY = 0.85;
 /** 썸네일은 JPEG라 투명한 곳을 채울 색. 그리드 바탕과 같은 흰색으로 둔다. */
 const MATTE = "#ffffff";
 /** 영상이 첫 화면을 내주기를 기다리는 시간. 넘으면 브라우저가 못 여는 영상으로 본다. */
@@ -25,14 +23,6 @@ export class UndecodableError extends Error {
     super(kind === "photo" ? "이 브라우저가 열지 못하는 사진이에요" : "이 브라우저가 재생하지 못하는 영상이에요");
     this.name = "UndecodableError";
   }
-}
-
-/** 긴 변을 `maxEdge`에 맞춘 크기. 원래 더 작으면 키우지 않는다. */
-export function fitInside(width: number, height: number, maxEdge: number): { width: number; height: number } {
-  const longest = Math.max(width, height);
-  if (longest <= maxEdge) return { width, height };
-  const scale = maxEdge / longest;
-  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
 export async function prepareMedia(file: Blob, kind: "photo" | "video"): Promise<Prepared> {
