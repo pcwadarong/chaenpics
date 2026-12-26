@@ -1,0 +1,13 @@
+// Cloudflare Pages 설정. prod 웹 뷰어(`chaenpics-web-prod`)를 올린다. 순서는 web/README "prod에 올리기".
+// `wrangler pages deploy`는 실행한 폴더의 wrangler.jsonc만 읽어서 이 파일을 직접 쓰지 못한다.
+// `npm run pages:prod`가 이 파일을 .pages-prod/wrangler.jsonc로 옮기고, 그 폴더에서 올린다.
+// name과 services 말고는 wrangler.jsonc(staging)와 같아야 한다(scripts/pagesConfig.ts가 검사한다).
+// 계정 id, Worker 주소, 비밀 값은 여기에 두지 않는다. 아래 이름과 Pages 주소(*.pages.dev)는 공개 값이다.
+{
+  "$schema": "../api/node_modules/wrangler/config-schema.json",
+  "name": "chaenpics-web-prod",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-12-01",
+  // 이름은 api/wrangler.jsonc의 env.prod.name과 같아야 한다. 다르면 /api가 모두 502 api_unavailable이다.
+  "services": [{ "binding": "API", "service": "chaenpics-api-prod" }]
+}

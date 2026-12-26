@@ -1,4 +1,5 @@
 // Cloudflare Pages 설정. staging 웹 뷰어(`chaenpics-web-staging`)를 올린다. 순서는 docs/STAGING.md "9. 웹 올리기".
+// `wrangler pages deploy`가 web/에서 읽는 기본 파일이다. prod는 wrangler.prod.jsonc(web/README "prod에 올리기").
 // 계정 id, Worker 주소, 비밀 값은 여기에 두지 않는다. 아래 이름과 Pages 주소(*.pages.dev)는 공개 값이다.
 {
   "$schema": "../api/node_modules/wrangler/config-schema.json",

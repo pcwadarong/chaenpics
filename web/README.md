@@ -1,6 +1,6 @@
 # 웹 뷰어
 
-맥에서 사진을 보는 웹페이지. 로컬에서 돌고, staging은 Cloudflare Pages에 올린다(docs/STAGING.md 9번). 배포한 웹은 Apple로 로그인해야 볼 수 있다(아래 "로그인"). 폴더 나무, 폴더 안의 사진, 검색, 사진 보기와 메모 복사, 끌어다 놓아 받은 편지함에 올리기, 고른 사진을 휴지통으로 보내기, ZIP 내보내기와 전체 빼내기가 된다. 계획은 이슈 #21에 있다.
+맥에서 사진을 보는 웹페이지. 로컬에서 돌고, staging과 prod는 Cloudflare Pages에 올린다(docs/STAGING.md 9번, 아래 "prod에 올리기"). 배포한 웹은 Apple로 로그인해야 볼 수 있다(아래 "로그인"). 폴더 나무, 폴더 안의 사진, 검색, 사진 보기와 메모 복사, 끌어다 놓아 받은 편지함에 올리기, 고른 사진을 휴지통으로 보내기, ZIP 내보내기와 전체 빼내기가 된다. 계획은 이슈 #21에 있다.
 
 Node 22.19 이상이 필요하다.
 
@@ -39,6 +39,48 @@ Pages에서는 개발 서버 대신 Pages Functions가 같은 일을 한다. `fu
 | 바인딩이 없음 | 502 `{"error":"api_unavailable"}` | Pages의 500 화면 대신 api와 같은 모양의 오류로 원인을 보이게 한다 |
 
 `functions/` 안의 파일은 모두 주소가 되므로 로직과 테스트는 `src/edge/`에 둔다.
+
+## prod에 올리기
+
+prod Pages 프로젝트 `chaenpics-web-prod`는 `/api`를 Worker `chaenpics-api-prod`로 넘긴다. staging은 지금처럼 `web/`에서 올린다(docs/STAGING.md 9번의 명령이 그대로 된다).
+
+| 환경 | 설정 파일 | `wrangler pages deploy`가 도는 폴더 | 올리는 명령 |
+| --- | --- | --- | --- |
+| staging | `wrangler.jsonc` | `web/` | `npm run deploy:staging` |
+| prod | `wrangler.prod.jsonc` | `web/.pages-prod/`(`npm run pages:prod`가 만든다, 커밋하지 않음) | `npm run deploy:prod` |
+
+```bash
+cd web
+npm ci --registry https://registry.npmjs.org
+npm test
+
+# 처음 한 번만. 이름이 겹친다고 하면 멈추고 wrangler.prod.jsonc의 name과 검사를 같이 바꾼다
+../api/node_modules/.bin/wrangler pages project create chaenpics-web-prod --production-branch main
+
+npm run deploy:prod    # .pages-prod를 지우고 → 빌드, 가짜 로그인 검사 → 설정 검사 → .pages-prod 만들기 → 그 폴더 설정을 다시 보고 올린다
+```
+
+`deploy:*`는 `scripts/pages-deploy.ts`로 `wrangler pages deploy --branch main`을 그 환경의 폴더에서 부른다. 다른 인자는 받지 않는다. 올리기 직전에 그 폴더의 `wrangler.jsonc`가 이 환경의 이름과 Worker인지 다시 보고, 틀리면 올리지 않는다. 검사만 보려면 빌드 뒤에 `node scripts/pages-deploy.ts prod --dry-run`이다.
+
+처음 prod를 올린 뒤 Apple Services ID의 Domains에 `chaenpics-web-prod.pages.dev`, Return URLs에 `https://chaenpics-web-prod.pages.dev/login`을 더한다. staging 줄은 지우지 않는다([docs/APPLE.md](../docs/APPLE.md) 4번).
+
+폴더를 따로 만드는 이유는 `wrangler pages deploy`가 다른 설정 파일을 받지 않아서다. 4.176.0에서 `--config`는 숨긴 옵션이고 넣으면 "Pages does not support custom paths"로 멈춘다. 설정 파일과 `functions/`는 명령을 친 폴더에서만 찾는다. 그래서 `.pages-prod`에 prod 설정, `dist`, `functions`, Functions가 부르는 `src`(테스트 제외), `package.json`을 모아 둔다.
+
+> **`.pages-prod/package.json`을 지우지 않는다.** wrangler는 가장 가까운 `package.json`의 폴더 아래에 Functions를 묶는다. 이 파일이 없으면 `web/`이 그 폴더가 되어, 2026-12-26 `wrangler pages dev`가 이름은 `chaenpics-web-prod`인데 바인딩은 `web/wrangler.jsonc`의 `chaenpics-api-staging`으로 떴다. 파일을 둔 뒤에는 `chaenpics-api-prod`로 떴다.
+
+> **wrangler를 손으로 칠 때 `--project-name`을 붙이지 않는다.** 바꾸는 것은 올릴 프로젝트 이름뿐이고 바인딩은 그 폴더의 설정을 따른다. `web/`에서 `--project-name chaenpics-web-prod`를 붙이면 prod 화면이 staging Worker에 붙는다. `deploy:*`가 인자를 받지 않는 이유다.
+
+두 설정이 엇갈리지 않았는지는 원격에 닿지 않는 검사가 본다.
+
+| 언제 | 무엇을 |
+| --- | --- |
+| `npm test`(PR마다 CI) | `scripts/pagesConfig.ts`. 이름은 `chaenpics-web-<환경>`, 바인딩은 `API` 하나가 `chaenpics-api-<환경>`을 가리킨다. name과 services 말고는 두 파일이 같다 |
+| `npm run pages:prod` | 맨 먼저 지난번 `.pages-prod`를 지운다. 위 검사를 다시 하고, 만든 `.pages-prod/wrangler.jsonc`를 읽어 prod인지 한 번 더 본다. 하나라도 틀리면 폴더가 없거나 덜 만든 채라 올라가지 않는다 |
+| `npm run deploy:*` | 올리기 직전에 그 폴더의 `wrangler.jsonc`, `dist`, prod면 `.pages-prod/package.json`을 본다 |
+
+올린 뒤에는 `curl -s -w ' %{http_code}\n' https://<prod 웹 주소>/api/folders`가 `{"error":"unauthorized"} 401`이어야 한다. 이 답은 staging Worker도 똑같이 주므로, 붙은 Worker는 대시보드 → Workers & Pages → `chaenpics-web-prod`의 설정에서 바인딩 `API`가 `chaenpics-api-prod`인지로 본다(메뉴 이름은 열어 보지 못했다).
+
+환경마다 다른 값은 설정 파일의 두 이름뿐이다. 빌드 결과(`dist`)는 같다. Apple Services ID는 두 환경이 하나를 쓰고(`src/auth/appleId.ts`) 돌아올 주소는 지금 페이지의 출처를 쓴다. 보안 헤더(`public/_headers`)도 같다. R2 서명된 주소는 `https://<계정 id>.r2.cloudflarestorage.com/<버킷>/...` 꼴이라(`api/src/storage.ts`) `connect-src`의 `*.r2.cloudflarestorage.com`이 prod 버킷도 덮는다.
 
 로컬에서 Functions까지 확인하려면 로컬 api를 띄운 채로 `npm run build && npm run pages:dev`를 하고 `http://localhost:8788`을 연다. 서비스 바인딩이 같은 맥의 `wrangler dev`(이름 `chaenpics-api`)에 붙는다. 이때 썸네일과 원본은 열리지 않는다. 로컬 api가 주는 `/cdn-cgi/local/r2/` 주소를 Functions가 넘기지 않아서다. 화면은 `npm run dev`로 보고, 이 명령은 프록시만 확인할 때 쓴다.
 
