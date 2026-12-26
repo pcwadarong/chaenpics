@@ -71,6 +71,8 @@ async function envWith(override: (real: R2Bucket) => Json, db: (real: D1Database
       ...db(env.DB),
     } as D1Database,
     BUCKET: {
+      // 환경 이름 파일(src/env.ts의 ENVIRONMENT_KEY)을 읽는다.
+      get: (key: string) => env.BUCKET.get(key),
       head: (key: string) => env.BUCKET.head(key),
       delete: (keys: string | string[]) => env.BUCKET.delete(keys),
       ...override(env.BUCKET),
@@ -496,6 +498,7 @@ describe("D1 쿼리 수", () => {
 
     expect(result.failed.map(({ reason }) => reason)).toEqual(Array(25).fill("record_failed"));
     expect(result.live_videos!.erased_photo_ids.sort()).toEqual(live.sort());
-    expect(queries).toBe(1 + 5 * 8 + 3);
+    // 환경 이름 확인 1, 맡기 1, 묶음마다 8, 끈 영상 3(src/jobs/purgeTrash.ts의 PHOTOS_PER_RUN).
+    expect(queries).toBe(1 + 1 + 5 * 8 + 3);
   });
 });

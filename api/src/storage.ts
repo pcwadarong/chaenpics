@@ -15,6 +15,8 @@ const DOWNLOAD_URL_SECONDS = 5 * 60;
  * 버킷의 맨 위 폴더는 originals/, live/, thumbs/ 셋이다. 맥의 백업(scripts/backup.sh)이 폴더마다 따로 받으니,
  * 새 폴더를 만들면 거기에도 더한다. test/backupScript.test.ts가 이 파일의 키와 스크립트의 목록을 맞춰 본다.
  * 썸네일의 키는 원본의 해시라, 같은 원본을 다시 올리면 바이트가 다른 썸네일이 같은 키에 들어갈 수 있다.
+ * 이 밖에 환경 이름 파일(env.ts의 `ENVIRONMENT_KEY`) 하나가 있다. 사진이 아니라 백업은 받지 않는다.
+ * 올릴 주소는 아래처럼 내용 해시로 만든 키에만 서명하므로 그 파일에는 서명된 주소가 생기지 않는다.
  */
 export type StorageKeys = { original: string; thumb_sm: string; thumb_lg: string };
 

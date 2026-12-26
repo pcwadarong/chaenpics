@@ -1,8 +1,8 @@
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { getPlatformProxy } from "wrangler";
-import type { SeedableBucket } from "../src/env.ts";
-import { makeMockImages } from "./images.ts";
+import { ENVIRONMENT_KEY, type SeedableBucket } from "../src/env.ts";
+import { addIfAbsent, makeMockImages } from "./images.ts";
 import { assertSeedable, seedDatabase } from "./library.ts";
 
 const API = join(import.meta.dirname, "..");
@@ -26,6 +26,10 @@ try {
   await seedDatabase(env.DB, images.patches);
   console.log("목데이터를 로컬 DB에 넣었다.");
   console.log(`단색 이미지와 동영상 ${uploaded}개를 로컬 R2에 넣었다.`);
+  // 휴지통 비우기가 견주는 환경 이름(src/jobs/purgeTrash.ts). 이미 있으면 두 쪽 다 그대로 둔다.
+  await env.DB.prepare("INSERT INTO environment (id, name) SELECT 1, 'local' WHERE NOT EXISTS (SELECT 1 FROM environment)").run();
+  await addIfAbsent(env.BUCKET, ENVIRONMENT_KEY, "local\n");
+  console.log("환경 이름 local을 로컬 DB와 R2에 적었다(이미 있으면 그대로 뒀다).");
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;

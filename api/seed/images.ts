@@ -127,11 +127,13 @@ export async function makeMockImages(db: D1Database): Promise<MockImages> {
     patches,
     upload: async (bucket) => {
       let added = 0;
-      for (const { key, bytes } of files) {
-        // 같은 키가 이미 있으면 덮어쓰지 않고 null을 준다(AGENTS.md 0-9).
-        if ((await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" } })) !== null) added += 1;
-      }
+      for (const { key, bytes } of files) if (await addIfAbsent(bucket, key, bytes)) added += 1;
       return added;
     },
   };
+}
+
+/** 같은 키가 이미 있으면 덮어쓰지 않고 false다(AGENTS.md 0-9). 시드가 R2에 쓰는 곳은 여기 하나다. */
+export async function addIfAbsent(bucket: SeedableBucket, key: string, bytes: Buffer | string): Promise<boolean> {
+  return (await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: "*" } })) !== null;
 }
