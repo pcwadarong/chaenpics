@@ -101,6 +101,7 @@ struct PurgeAlert: Equatable {
     static let purgeTitle = "완전히 지우기"
     static let confirmAgainTitle = "다시 확인"
     static let irreversibleNote = "원본까지 지워져 되돌릴 수 없어요"
+    static let waitNote = "24시간 뒤에 원본까지 지워져요. 그 전에 복구하면 취소돼요"
 }
 
 extension PurgeForm {
@@ -113,7 +114,7 @@ extension PurgeForm {
                 step: .failure, title: isStoppedByServer ? PurgeAlert.stoppedTitle : PurgeAlert.failureTitle, message: errorMessage
             ) }
         guard isConfirming, hasPhotos else { return nil }
-        return PurgeAlert(step: .confirm, title: target.question, message: PurgeAlert.irreversibleNote)
+        return PurgeAlert(step: .confirm, title: target.question, message: target.note(at: .now))
     }
 
     /// 실패한 뒤 남은 사진으로 다시 물을 수 있는지.
@@ -122,6 +123,11 @@ extension PurgeForm {
 
 extension PurgeTarget {
     var question: String { "사진 \(photos.count.photoCountText)을 완전히 지울까요?" }
+
+    /// 확인 알림창의 둘째 줄. 고른 사진이 모두 24시간을 기다린 사진이면 바로 지워지고, 하나라도 아니면 그 사진은 24시간 뒤에 지워진다.
+    func note(at now: Date) -> String {
+        photos.allSatisfy { $0.purgeAfter.map { $0 <= now } == true } ? PurgeAlert.irreversibleNote : PurgeAlert.waitNote
+    }
 
     func changedMessage(from confirmed: PurgeTarget) -> String {
         guard !photos.isEmpty else { return "고른 사진이 모두 휴지통에서 나갔거나 이미 지워졌어요" }
@@ -134,8 +140,9 @@ extension PurgeTarget {
 extension PurgeResult {
     /// 한 장도 지우지 못했거나 일부만 지웠으면 다 끝난 것처럼 말하지 않는다.
     var title: String {
-        if purgedIds.isEmpty { return "아직 지우지 못했어요" }
-        return failed.isEmpty && notAttemptedCount == 0 ? "모두 지웠어요" : "일부만 지웠어요"
+        let isRestEmpty = failed.isEmpty && notAttemptedCount == 0
+        if purgedIds.isEmpty { return waitingCount > 0 && isRestEmpty ? "24시간 뒤에 지워요" : "아직 지우지 못했어요" }
+        return isRestEmpty && waitingCount == 0 ? "모두 지웠어요" : "일부만 지웠어요"
     }
 
     /// 지운 장 수와, 남은 사진은 왜 남았는지.
@@ -146,6 +153,7 @@ extension PurgeResult {
         }
         return [
             message(purgedIds.count) { "사진 \($0)을 완전히 지웠어요" },
+            message(waitingCount) { "사진 \($0)은 24시간 뒤에 완전히 지워져요. 그 전에 복구하면 취소돼요" },
             message(count(.originalRemains)) {
                 "\($0)은 아직 남아 있어요. 올린 지 30일이 안 된 사진은 잠금이 풀린 뒤에 지워지고, 그 전엔 복구할 수 있어요"
             },

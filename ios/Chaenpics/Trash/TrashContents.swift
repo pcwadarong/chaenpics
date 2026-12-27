@@ -51,7 +51,9 @@ extension TrashedPhoto {
         /// 30일이 지났고 서버가 아직 지우지 않았다.
         case overdue
         case originalMissing
-        /// "지금 비우기"를 눌렀는데 남아 있다.
+        /// "지금 비우기"를 눌렀고 아직 24시간이 지나지 않았다. 남은 시간(올림)이다.
+        case purgeWaiting(hours: Int)
+        /// "지금 비우기"를 누른 지 24시간이 지났는데 남아 있다.
         case purgeRequested
         case purging
     }
@@ -59,6 +61,9 @@ extension TrashedPhoto {
     func status(at now: Date) -> Status {
         if isPurging { return .purging }
         if purgeError == .originalMissing { return .originalMissing }
+        if let purgeAfter, purgeAfter > now {
+            return .purgeWaiting(hours: max(1, Int((purgeAfter.timeIntervalSince(now) / 3600).rounded(.up))))
+        }
         if purgeRequestedAt != nil { return .purgeRequested }
         let day: TimeInterval = 24 * 60 * 60
         let daysLeft = Int((30 - now.timeIntervalSince(deletedAt) / day).rounded(.up))
@@ -68,13 +73,15 @@ extension TrashedPhoto {
 
 private extension TrashedPhoto.Status {
     /// 오래 남은 사진부터, 그냥 두면 되는 사진은 아래에 둔다.
-    var order: Int {
+    var order: Double {
         switch self {
-        case .daysLeft(let days): -days
+        case .daysLeft(let days): Double(-days)
         case .overdue: 1
         case .originalMissing: 2
-        case .purgeRequested: 3
-        case .purging: 4
+        // 곧 지워질 사진이 위에 온다. 남은 시간은 24를 넘지 않는다.
+        case .purgeWaiting(let hours): 3 + Double(min(hours, 24)) / 100
+        case .purgeRequested: 4
+        case .purging: 5
         }
     }
 
@@ -83,6 +90,7 @@ private extension TrashedPhoto.Status {
         case .daysLeft(let days): "\(days)일 남음"
         case .overdue: "30일이 지남"
         case .originalMissing: "원본을 찾지 못함"
+        case .purgeWaiting(let hours): "\(hours)시간 뒤 완전히 지워짐"
         case .purgeRequested: "비우기를 기다리는 중"
         case .purging: "완전히 지우는 중"
         }
@@ -93,7 +101,7 @@ private extension TrashedPhoto.Status {
         case .daysLeft: ""
         case .overdue: "곧 완전히 지워져요"
         case .originalMissing: "복구해도 사진 정보만 돌아와요"
-        case .purgeRequested: "복구하면 취소돼요"
+        case .purgeWaiting, .purgeRequested: "복구하면 취소돼요"
         case .purging: "복구할 수 없어요"
         }
     }

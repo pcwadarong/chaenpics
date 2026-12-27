@@ -67,7 +67,8 @@ extension HTTPLibrary {
             // 같은 때 버린 사진이면 비우기 상태를 지킨다. 다시 버렸으면 새로 버린 사진이다.
             guard let was, was.deletedAt == deletedAt else { return TrashedPhoto(photo: photo, deletedAt: deletedAt) }
             return TrashedPhoto(
-                photo: photo, deletedAt: deletedAt, purgeRequestedAt: was.purgeRequestedAt, isPurging: was.isPurging,
+                photo: photo, deletedAt: deletedAt, purgeRequestedAt: was.purgeRequestedAt, purgeAfter: was.purgeAfter,
+                isPurging: was.isPurging,
                 purgeError: was.purgeError
             )
         }

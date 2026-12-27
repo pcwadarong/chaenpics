@@ -4,8 +4,10 @@ import Foundation
 struct TrashedPhoto: Identifiable, Hashable, Sendable {
     let photo: Photo
     let deletedAt: Date
-    /// "지금 비우기"를 누른 시각. 값이 있는데 사진이 남아 있으면 서버가 다음에 다시 지운다.
+    /// "지금 비우기"를 누른 시각. 요청만 남고, `purgeAfter`가 지난 뒤 다시 보낸 요청이 지운다.
     var purgeRequestedAt: Date?
+    /// 이 시각이 지나야 지워진다. 서버가 요청한 때부터 24시간 뒤로 정해서 준다. 요청하지 않았으면 nil이다.
+    var purgeAfter: Date?
     /// 지우는 중이라 복구할 수 없다.
     var isPurging = false
     /// 마지막으로 비웠을 때 다 지우지 못한 이유.
@@ -14,7 +16,7 @@ struct TrashedPhoto: Identifiable, Hashable, Sendable {
     var id: Photo.ID { photo.id }
 }
 
-/// "지금 비우기"를 한 번 실행한 결과. 세 값을 더하면 요청한 장 수다.
+/// "지금 비우기"를 한 번 실행한 결과. 네 값을 더하면 요청한 장 수다.
 struct PurgeResult: Hashable, Sendable {
     enum Reason: String, Hashable, Sendable {
         /// 원본이 남아 있다. 올린 지 30일이 안 돼 잠긴 사진이면 잠금이 풀린 뒤 지워진다. 복구할 수 있다.
@@ -31,4 +33,6 @@ struct PurgeResult: Hashable, Sendable {
     var failed: [Photo.ID: Reason] = [:]
     /// 요청은 남았지만 이번에 시도하지 않은 장 수. 서버는 한 번에 25장까지 지운다.
     var notAttemptedCount = 0
+    /// 요청한 지 24시간이 지나지 않아 지우지 않은 장 수. 그 전에 복구하면 취소된다.
+    var waitingCount = 0
 }

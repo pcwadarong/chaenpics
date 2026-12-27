@@ -741,7 +741,7 @@ struct CleanupModelTests {
 
     @Test("없는 사진이나 묶음을 보냈을 때 거절하고, 사진을 완전히 지우면 그 기록도 없애며 인물 탭의 숨김과 섞이지 않아야 한다")
     func mockStoresDismissals() async throws {
-        let repository = MockPhotoRepository(library: library, now: { today })
+        let repository = MockPhotoRepository(library: library, purgeWait: 0, now: { today })
         await #expect(throws: PhotoRepositoryError.photoNotFound("none")) {
             try await repository.setDismissed(true, .init(kind: .screenshot, targetId: "none"))
         }

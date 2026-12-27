@@ -341,7 +341,7 @@ struct TrashItem: Decodable {
     let trashedPhoto: TrashedPhoto
 
     private enum CodingKeys: String, CodingKey {
-        case purgeRequestedAt, purging, purgeError
+        case purgeRequestedAt, purgeAfter, purging, purgeError
     }
 
     init(from decoder: any Decoder) throws {
@@ -353,6 +353,7 @@ struct TrashItem: Decodable {
         trashedPhoto = TrashedPhoto(
             photo: photo, deletedAt: deletedAt,
             purgeRequestedAt: try container.decodeIfPresent(Date.self, forKey: .purgeRequestedAt),
+            purgeAfter: try container.decodeIfPresent(Date.self, forKey: .purgeAfter),
             isPurging: try container.decode(Bool.self, forKey: .purging),
             // 앱이 모르는 이유면 이유 없이 비우기를 기다리는 사진으로 보인다. 지우는 중이면 `isPurging`이 따로 막는다.
             purgeError: try container.decodeIfPresent(String.self, forKey: .purgeError).flatMap(PurgeResult.Reason.init)

@@ -39,7 +39,7 @@ private struct Stored: Equatable {
 struct MockPeopleRepositoryTests {
     private let repository: MockPhotoRepository
 
-    init() throws { repository = MockPhotoRepository(library: try .load(), now: { unlockedDay }) }
+    init() throws { repository = MockPhotoRepository(library: try .load(), purgeWait: 0, now: { unlockedDay }) }
 
     @Test("이름을 바꿨을 때, 그 사람의 이름만 바뀌고 사진과 다른 사람은 그대로여야 한다")
     func renamesOnlyOne() async throws {
@@ -208,7 +208,7 @@ struct MergePersonTests {
         // 휴지통에 있는 사진도 옮기지 않으면, 복구했을 때 사람이 없는 사진이 된다.
         let index = try #require(library.photos.firstIndex { $0.id == "photo-60" })
         library.photos[index].deletedAt = .now
-        repository = MockPhotoRepository(library: library, now: { unlockedDay })
+        repository = MockPhotoRepository(library: library, purgeWait: 0, now: { unlockedDay })
     }
 
     private func merge(
@@ -360,7 +360,7 @@ struct MergePersonTests {
 struct PeopleModelTests {
     private let base: MockPhotoRepository
 
-    init() throws { base = MockPhotoRepository(library: try .load()) }
+    init() throws { base = MockPhotoRepository(library: try .load(), purgeWait: 0) }
 
     private func loaded(_ repository: any PhotoRepository) async throws -> (PeopleModel, People) {
         let (model, _, people) = try await loadedWithEditor(repository)
@@ -494,7 +494,7 @@ struct UnsavedPersonTagTests {
         var library = try MockLibrary.load()
         library.tags.append(Tag(id: "tag-dad", kind: .person, name: "아빠", status: .fixed))
         library.photoTags.append(PhotoTag(photoId: "photo-30", tagId: "tag-dad"))
-        base = MockPhotoRepository(library: library, now: { unlockedDay })
+        base = MockPhotoRepository(library: library, purgeWait: 0, now: { unlockedDay })
         jimin = try #require(library.tags.first { $0.id == "tag-jimin" })
     }
 
@@ -839,7 +839,7 @@ struct PeopleScreenTests {
 
     @Test("모르는 얼굴에 이름을 붙였을 때, 장 수를 확인한 뒤에 사람이 생기고 되돌리면 없어져야 한다", .timeLimit(.minutes(1)))
     func namesFace() async throws {
-        let repository = MockPhotoRepository(library: try .load())
+        let repository = MockPhotoRepository(library: try .load(), purgeWait: 0)
         let screen = try screen(repository)
         try await screen.find("사람 2 · 반려동물 1 · 모르는 얼굴 3")
         for label in ["기존 인물", "새 인물", "숨기기", "엄마, 7장", "지민, 2장", "콩이, 14장", "반려동물 추가"] {
@@ -865,7 +865,7 @@ struct PeopleScreenTests {
 
     @Test("이름을 바꾸고 숨겼을 때, 그 사람만 바뀌고 숨긴 인물에서 다시 보이게 할 수 있어야 한다", .timeLimit(.minutes(1)))
     func renamesAndHides() async throws {
-        let repository = MockPhotoRepository(library: try .load())
+        let repository = MockPhotoRepository(library: try .load(), purgeWait: 0)
         let screen = try screen(repository)
         try await screen.tap("지민, 2장")
         try await screen.tap("이름 · 숨기기")
@@ -889,7 +889,7 @@ struct PeopleScreenTests {
 
     @Test("이름을 이미 있는 이름으로 바꿨을 때, 누구인지 보여주고 물은 뒤에 합치고 남은 사람의 사진을 열어야 한다", .timeLimit(.minutes(1)))
     func mergesFromRename() async throws {
-        let repository = MockPhotoRepository(library: try .load())
+        let repository = MockPhotoRepository(library: try .load(), purgeWait: 0)
         let before = try await Stored(repository)
         let screen = try screen(repository)
         try await screen.tap("지민, 2장")
@@ -916,7 +916,7 @@ struct PeopleScreenTests {
 
     @Test("저장하지 못한 태그가 있는 사람을 합칠 때, 시트에 이유가 나오고 태그를 저장한 뒤의 장 수를 다시 확인받아야 한다", .timeLimit(.minutes(1)))
     func confirmsCountAfterSavingTags() async throws {
-        let base = MockPhotoRepository(library: try .load())
+        let base = MockPhotoRepository(library: try .load(), purgeWait: 0)
         let repository = ScriptedRepository(base: base, editStep: { $0 <= 2 ? .fail : .normal })
         let editor = PhotoEditor(repository: repository)
         editor.setTag("tag-jimin", isOn: true, for: "photo-01")
@@ -940,7 +940,7 @@ struct PeopleScreenTests {
 
     @Test("모르는 얼굴을 숨겼을 때, 그 얼굴만 숨고 다음 얼굴이 나와야 한다", .timeLimit(.minutes(1)))
     func hidesFace() async throws {
-        let repository = MockPhotoRepository(library: try .load())
+        let repository = MockPhotoRepository(library: try .load(), purgeWait: 0)
         let screen = try screen(repository)
         try await screen.find("사진 4장")
         try await screen.tap("숨기기")

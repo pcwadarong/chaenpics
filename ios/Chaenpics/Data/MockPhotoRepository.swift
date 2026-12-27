@@ -105,12 +105,21 @@ actor MockPhotoRepository: PhotoRepository {
     private var erasedVideoIds: Set<Photo.ID> = []
     private let originals = MockOriginals()
     private let now: @Sendable () -> Date
+    /// "지금 비우기"를 요청한 뒤 지우기까지 기다리는 시간. 서버처럼 24시간이고, 정확히 그 시간이면 아직이다. 0이면 기다리지 않는다.
+    private let purgeWait: TimeInterval
     /// 사진을 비워도 남은 사진의 색이 바뀌지 않게 처음 순서로 정해 둔다.
     private let colorIndexes: [Photo.ID: Int]
 
-    init(library: MockLibrary, trouble: Trouble = Trouble(), now: @escaping @Sendable () -> Date = { .now }) {
+    /// 서버의 `PURGE_WAIT_SECONDS`(api/src/photo.ts)와 같다.
+    static let serverPurgeWait: TimeInterval = 24 * 60 * 60
+
+    init(
+        library: MockLibrary, trouble: Trouble = Trouble(), purgeWait: TimeInterval = serverPurgeWait,
+        now: @escaping @Sendable () -> Date = { .now }
+    ) {
         self.library = library
         self.trouble = trouble
+        self.purgeWait = purgeWait
         self.now = now
         colorIndexes = Dictionary(uniqueKeysWithValues: library.photos.enumerated().map { ($1.id, $0) })
     }
@@ -363,6 +372,7 @@ actor MockPhotoRepository: PhotoRepository {
                 let state = purgeStates[photo.id]
                 return TrashedPhoto(
                     photo: photo, deletedAt: deletedAt, purgeRequestedAt: state?.requestedAt,
+                    purgeAfter: state.map { $0.requestedAt.addingTimeInterval(purgeWait) },
                     isPurging: trouble.purgingPhotoIds.contains(photo.id), purgeError: state?.error
                 )
             }
@@ -388,13 +398,17 @@ actor MockPhotoRepository: PhotoRepository {
         }
 
         let now = now()
+        for id in ids where purgeStates[id] == nil { purgeStates[id] = PurgeState(requestedAt: now) }
+        // 요청한 지 24시간이 지난 사진만 지운다. 방금 요청한 사진은 요청만 남는다.
+        let due = ids.filter { id in
+            purgeWait <= 0 || purgeStates[id].map { now.timeIntervalSince($0.requestedAt) > purgeWait } == true
+        }
         // 전에 지우지 못한 사진은 뒤로 보낸다. 잠긴 사진이 많아도 나머지가 밀리지 않는다.
-        let claimed = ids.filter { !trouble.purgingPhotoIds.contains($0) }
+        let claimed = due.filter { !trouble.purgingPhotoIds.contains($0) }
             .sorted { (purgeStates[$0]?.error == nil ? 0 : 1, $0) < (purgeStates[$1]?.error == nil ? 0 : 1, $1) }
             .prefix(Self.photosPerPurge)
-        for id in ids where purgeStates[id] == nil { purgeStates[id] = PurgeState(requestedAt: now) }
 
-        var result = PurgeResult(notAttemptedCount: ids.count - claimed.count)
+        var result = PurgeResult(notAttemptedCount: due.count - claimed.count, waitingCount: ids.count - due.count)
         for id in claimed {
             if let photo = photosById[id], now.timeIntervalSince(photo.importedAt) < Self.lockDuration {
                 purgeStates[id]?.error = .originalRemains

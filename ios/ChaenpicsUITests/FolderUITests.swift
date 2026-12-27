@@ -479,6 +479,38 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["여행, 폴더 3 · 27장"].appears(within: 5))
     }
 
+    /// 지금 비우기를 확인했을 때, 바로 지우지 않고 24시간 뒤에 지운다고 알리며 휴지통에 남은 시간이 보이고 복구할 수 있어야 한다
+    func testPurgeWaitsADay() {
+        app.launch()
+        openInbox()
+        XCTAssertTrue(photoButtons.firstMatch.appears(within: 5))
+        open("선택")
+        photoButtons.firstMatch.tap()
+        open("고른 사진 삭제")
+        open("1장 휴지통으로 보내기")
+        back(to: "폴더")
+        let trash = app.buttons["휴지통, 버린 사진을 30일 동안 보관해요"]
+        scrollTo(trash)
+        trash.tap()
+        assertText("30일 남음")
+        photoButtons.firstMatch.tap()
+        open("고른 사진 지금 비우기")
+        assertText("사진 1장을 완전히 지울까요?")
+        assertText("24시간 뒤에 원본까지 지워져요. 그 전에 복구하면 취소돼요")
+        capture("trash-purge-wait-alert")
+        open("완전히 지우기")
+        assertText("24시간 뒤에 지워요")
+        assertText("사진 1장은 24시간 뒤에 완전히 지워져요. 그 전에 복구하면 취소돼요")
+        capture("trash-purge-wait-result")
+        open("확인")
+        assertText("24시간 뒤 완전히 지워짐")
+        capture("trash-purge-waiting")
+        photoButtons.firstMatch.tap()
+        open("고른 사진 복구")
+        open("1장 복구하기")
+        assertText("휴지통이 비어 있어요")
+    }
+
     /// 글자 크기를 가장 크게 했을 때도, 폴더를 만들고 들어가 사진을 거르고 묶음을 펼칠 수 있어야 한다
     func testLargestTextSize() {
         app.launchArguments = Self.largestText

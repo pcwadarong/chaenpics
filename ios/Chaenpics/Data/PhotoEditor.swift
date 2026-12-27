@@ -525,6 +525,35 @@ extension PhotoEditor {
         }
     }
 
+    /// "지금 비우기"를 요청한 지 24시간이 지난 사진을 지워 달라고 다시 보낸다. 앱을 열 때와 휴지통을 열 때 부른다.
+    /// 서버는 처음 보낸 요청으로는 지우지 않고, 예약 실행이 없는 환경에서는 이 요청이 지우는 유일한 길이다(docs/PLAN.md "휴지통과 영구 삭제").
+    /// 장 수는 요청할 때 이미 확인받았다. 지금 읽은 휴지통에서 기한이 지난 사진만 보내서, 그사이 복구한 사진은 빠진다.
+    /// 서버는 한 번에 25장까지 지워서 지운 것이 있는 동안 이어서 보낸다. 실패하면 조용히 멈추고 다음에 앱을 열 때 다시 한다.
+    /// `read`는 방금 읽은 휴지통이다. 넘기면 첫 차례에 다시 읽지 않는다. 요청을 한 번이라도 보냈으면 true라서, 부른 쪽이 휴지통을 다시 읽는다.
+    @discardableResult
+    func finishDuePurges(at now: Date = .now, in read: [TrashedPhoto]? = nil) async -> Bool {
+        var read = read
+        var isSent = false
+        for _ in 0..<Self.duePurgeRounds {
+            let known = read
+            read = nil
+            guard let trashed = if let known { known } else { try? await repository.trashedPhotos() } else { return isSent }
+            // 잠겨서 남은 사진(`originalRemains`)도 다시 보낸다. 잠금이 풀린 뒤 지울 길이 이것뿐이다.
+            // 원본을 찾지 못한 사진은 다시 보내도 같아서 뺀다.
+            let due = trashed.filter { !$0.isPurging && $0.purgeError != .originalMissing && $0.purgeAfter.map { $0 <= now } == true }
+            guard !due.isEmpty else { return isSent }
+            let target = PurgeTarget(photos: due)
+            isSent = true
+            guard let result = try? await repository.purgePhotos(target.deletedAtById, confirmedCount: due.count) else { return isSent }
+            forgetChanges(of: result.purgedIds)
+            guard !result.purgedIds.isEmpty, result.notAttemptedCount > 0 else { return isSent }
+        }
+        return isSent
+    }
+
+    /// 앱을 한 번 열 때 이어서 보내는 횟수. 25장씩 200장이다. 남은 것은 다음에 연다.
+    private static let duePurgeRounds = 8
+
     /// 휴지통에서 없어진 사진은 완전히 지웠거나 다른 곳에서 복구한 것이다. 복구한 사진의 기록까지 잊지 않게 보관함에도 없는지 본다.
     private func forgetPurged(_ confirmed: PurgeTarget, notIn trashed: [TrashedPhoto]) async {
         let goneIds = Set(confirmed.photos.map(\.id)).subtracting(trashed.map(\.id))

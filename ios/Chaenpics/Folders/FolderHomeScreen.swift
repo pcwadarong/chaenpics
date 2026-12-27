@@ -70,7 +70,10 @@ struct FolderHomeScreen: View {
         // 앱을 열 때마다 사진 앱의 새 사진을 센다. 가져오기는 사용자가 누를 때만 한다.
         .onChange(of: scenePhase, initial: true) {
             switch scenePhase {
-            case .active: Task { await importModel?.load() }
+            case .active:
+                Task { await importModel?.load() }
+                // 비우기를 요청한 지 24시간이 지난 사진은 앱을 열 때 지워 달라고 다시 보낸다(PhotoEditor.finishDuePurges).
+                Task { await editor.finishDuePurges() }
             // 앱이 앞에 있는 동안 넘긴 알림은 iOS가 띄우지 않고 버린다. 그래서 떠날 때 방금 센 새 사진으로 확인한다.
             case .background: if let importModel { PhoneNotifier.live.checkInBackground(importModel) }
             default: break
