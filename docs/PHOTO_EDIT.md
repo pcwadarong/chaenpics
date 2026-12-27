@@ -1,6 +1,6 @@
 # 사진 편집 설계
 
-Dec 27, 2026 · 조각 1(서버에 저장, 마이그레이션 0016), 2a(앱의 목록과 크게 보기에 돌리기, 자르기 입히기), 2b(확대, 위젯, 라이브 포토 재생에 입히기), 3(편집 화면의 돌리기, 반전, 각도, 자르기), 4(색 보정), 6(새 사진으로 저장, 사진), 7(웹에 그리기)까지 만들었고 나머지는 설계예요.
+Dec 27, 2026 · 조각 1(서버에 저장, 마이그레이션 0016), 2a(앱의 목록과 크게 보기에 돌리기, 자르기 입히기), 2b(확대, 위젯, 라이브 포토 재생에 입히기), 3(편집 화면의 돌리기, 반전, 각도, 자르기), 4(색 보정), 5(내보내기와 공유에 편집 입히기, HDR 지키기), 6(새 사진으로 저장, 사진), 7(웹에 그리기)까지 만들었고 나머지는 설계예요.
 
 원본 파일은 그대로 두고, 편집 내용(돌리기, 자르기, 색 보정, 영상 길이)을 D1의 `photos.edit_json` 한 칸에 적어요. 앱과 웹이 이 문서에 적은 식으로 같은 그림을 그려서, 색 보정까지 두 곳에서 같게 보여요. "원래대로"는 그 칸을 비우고, "새 사진으로 저장"을 고를 때만 새 파일이 생겨요.
 
@@ -202,7 +202,7 @@ iOS 사진 앱은 각도를 바꾸면 그림을 키우지 않고 자르기 틀�
 | --- | --- | --- |
 | 앱 내보내기, 압축 | 편집을 입혀 JPG로 | 블로그에 올릴 모습이라서요 |
 | 앱 내보내기, 원본 화질 | 시트의 새 줄 "편집한 사진: 편집한 모습 / 원본 파일", 기본은 편집한 모습 | 편집한 모습은 원본 해상도로 다시 그린 새 파일(원본이 HEIC면 HEIC, 아니면 JPG 품질 0.95)이라 바이트가 원본과 달라요. 원본 파일을 고르면 지금처럼 원본 바이트 그대로예요 |
-| 앱 공유, 복사(곧 만들 기능) | 편집한 모습 | 화면에 보이는 것을 그대로 넘겨요 |
+| 앱 공유, 복사(곧 만들 기능) | 편집한 모습 | 화면에 보이는 것을 그대로 넘겨요. 공유는 내보내기 시트의 공유로만 나가서 위 두 줄을 그대로 따라요. 복사는 같은 그리기 함수(`EditedImageFile.write`)를 써요 |
 | 웹 내보내기(원본 ZIP) | 원본 파일 그대로 | 웹은 원본 ZIP만 만들어요(`web/src/export/exportPanel.ts`). 편집한 사진(`edit_json`이 있는 사진, 모르는 버전 포함)이 있으면 시트에 "편집한 사진 n장은 원본으로 담겨요."를 적고, 전체 빼내기면 "편집 내용은 사진 정보 JSON에 남아요."를 붙여요 |
 | 웹 전체 빼내기 | 원본 + 정보 JSON에 `edit`(정규화한 `edit_json` 글자 그대로, 없으면 `null`)와 `edited_from_id` | 앱을 안 쓰게 돼도 편집 내용이 남고, 이 문서의 식으로 다시 그릴 수 있어요. 글자를 객체로 풀지 않아 웹이 모르는 버전도 바뀌지 않고 남아요 |
 | 맥 백업, `verify-backup.ts` | 바뀌는 것 없음 | 원본과 라이브 영상만 견주는데 둘 다 그대로예요. 편집은 D1 SQL에 들어가요 |
@@ -211,11 +211,14 @@ iOS 사진 앱은 각도를 바꾸면 그림을 키우지 않고 자르기 틀�
 | 비슷한 사진, 흐림, 얼굴 찾기 | 원본 썸네일로 계산 | 다시 계산할 수 있는 값이 편집할 때마다 흔들리지 않게 해요. 장부(`Analysis`)도 그대로예요 |
 | 얼굴 위치 | `bbox`는 원본 공간 그대로 | 편집한 그림 위에 얼굴 칸을 그려야 하면 1-4의 식으로 옮겨요. 잘려 나간 얼굴도 인물 탭에는 남아요 |
 | 사진 위치 정보 | 그대로 | 편집 적용 내보내기에도 지금의 위치 빼기, 날짜 쓰기 규칙을 같이 거쳐요 |
-| 라이브 포토 | 원본 화질 편집 내보내기는 사진만 | 영상까지 다시 만드는 길이 무거워서 빼고 결과에 알려요. "원본 파일"이면 지금처럼 두 파일 |
+| 라이브 포토 | 편집 내보내기(압축, 원본 화질의 편집한 모습)는 사진만 | 영상까지 다시 만드는 길이 무거워서 빼고 "편집한 라이브 포토라 사진만 넣었어요"로 알려요. "원본 파일"이면 지금처럼 두 파일 |
 | RAW+JPEG | 편집은 표지(JPEG)에만 | 메모처럼 표지 한 곳에 둬요. 사진 화면에서 RAW를 보는 동안 편집 버튼이 꺼져요 |
-| HDR(게인맵) 사진 | 목록과 크게 보기는 지금처럼 SDR 썸네일 | 편집 적용 내보내기는 4-4 |
+| HDR(게인맵) 사진 | 목록과 크게 보기는 지금처럼 SDR 썸네일 | 편집 적용 내보내기와 새 사진으로 저장은 4-4 |
+| 앱이 모르는 편집(`v:2` 등) | 편집 전 모습 | 화면에도 원본으로 보여서 그대로 내보내고 "새 버전 앱에서 고친 사진이라 편집 전 모습으로 넣었어요"로 알려요 |
 
 > 함정: 원본 화질 내보내기의 "받은 사본의 SHA-256 맞춰 보기"는 원본을 받은 직후에 해요(`PhotoExporter`). 편집을 입힌 파일은 해시가 달라서 그 뒤에 견주면 모두 실패로 보여요.
+
+> 함정: 편집한 모습을 그리지 못한 사진은 원본으로 바꿔 넣지 않고 그 장만 "편집한 모습을 만들지 못했어요"로 실패에 적어요. 조용히 원본을 넣으면 사용자는 편집한 모습을 받았다고 믿어요.
 
 > 함정: `exportD1.ts`는 백업 파일 맨 앞에 그때의 `CREATE TABLE`을 그대로 써요. 0016 전의 백업을 빈 DB에 되살리면 `edit_json`이 없는 옛 표가 생기고, 새 서버는 `LIST_COLUMNS`에서 "no such column"으로 목록을 못 읽어요. 되살린 뒤 `wrangler d1 migrations apply`로 0016을 더해요(백업에 `d1_migrations`가 들어 있어 0016만 돌아요). 조각 1에서 `api/README.md` "D1 되살리기"에 이 한 줄을 더해요.
 
@@ -327,7 +330,19 @@ WebGL 길과 브라우저의 색 공간 바꾸기는 Node에서 돌릴 수 없�
 | --- | --- | --- |
 | sRGB 밖의 색 | 넓은 색으로 찍은 사진에 색 보정을 하면 아주 진한 빨강, 초록이 조금 덜 진해져요. 돌리기와 자르기만 했으면 색은 그대로예요(표를 입히지 않음) | 앱과 웹이 같게 보이는 대신 받아들여요 |
 | 주변을 보는 하이라이트·그림자 | 애플 사진 앱만큼 하늘의 무늬를 살리지 못해요 | 같음 |
-| HDR 게인맵과 색 보정 | 편집 적용 내보내기에서 색 보정이 있으면 게인맵이 맞지 않아 빼고, 지금 있는 "빠진 HDR 밝기" 알림으로 알려요. 돌리기와 자르기만 했으면 게인맵에도 같은 기하를 입혀 남겨요(Core Image `expandToHDR`로 읽고 HDR 게인맵 옵션으로 씀) | 목록과 보기는 지금도 SDR 썸네일이라 달라지지 않아요 |
+| HDR 게인맵과 색 보정 | 편집 적용 내보내기에서 색 보정이 있으면 게인맵이 맞지 않아 빼고, 지금 있는 "빠진 HDR 밝기" 알림으로 알려요. 돌리기와 자르기만 했으면 게인맵에도 같은 기하를 입혀 남겨요(아래 조각 5 표) | 목록과 보기는 지금도 SDR 썸네일이라 달라지지 않아요 |
+
+조각 5에서 HDR을 이렇게 지켰어요(`EditedImageFile.write`, 내보내기와 새 사진으로 저장이 같이 써요).
+
+| 정한 것 | 값 | 왜 |
+| --- | --- | --- |
+| 쓰는 길 | SDR 원본과 애플 게인맵을 각각 `CIImage`로 읽고(`.auxiliaryHDRGainMap`), 같은 `PhotoEdit.applied`로 돌리고 자른 뒤 `CIImageRepresentationOption.hdrGainMapImage`로 함께 써요. 제조사 칸은 HDR 밝기 값(33, 48)만 다시 넣어요 | 문서에 처음 적은 `expandToHDR`로 HDR 그림을 만들어 `.hdrImage`로 쓰는 길은 iOS 26.5 시뮬레이터에서 편집 없이 써도 다시 읽으면 밝기 여유가 1.0(보통 밝기)으로 나왔고, 16비트 원본 해상도 그림을 하나 더 들어야 해서 버렸어요 |
+| 남기는 때 | 원본 화질(원본 해상도)이고 색 보정이 없고 원본에 애플 게인맵이 있을 때 | 압축은 지금처럼 보통 밝기 JPG예요. ISO 게인맵만 있는 사진은 아래 "옮기지 못함"으로 가요 |
+| 확인 | 다시 열어 크기, 게인맵, 밝기 값이 그대로인지 봐요. 아니면 지우고 게인맵 없이 다시 그려 "HDR 밝기 정보를 옮기지 못해 보통 밝기로 보여요" | 깨진 HDR 파일을 내보내지 않아요 |
+| 색 보정 | 게인맵 없이 그리고 "색을 보정해서 HDR 밝기 정보가 빠졌어요. 보통 밝기로 보여요" | 색을 바꾼 그림에 원래 밝기 지도를 얹으면 밝은 자리가 어긋나요 |
+| 위치 빼기, 날짜 쓰기 | 그린 파일에 지금의 `ImageCopy.rewrite`를 그대로 거쳐요. 다시 쓰다 실패하면 게인맵 없이 다시 그려 한 번 더 해요 | 위치를 못 빼서 HDR 파일을 내보내는 길은 없어요. 게인맵을 버렸으면 지금의 "빠진 HDR 밝기" 알림이 나가요 |
+
+시험용 HDR 그림은 직접 만든 무늬예요(회색 64×48에 왼쪽 위 4분의 1만 밝은 게인맵). 돌리고 자른 뒤 밝은 자리가 맞는 쪽으로 옮겨 갔는지 봐요(`ExportEditTests.hdrFollowsGeometry`). 실기기 화면에서 HDR로 빛나는지는 보지 않았어요.
 
 이 중 R2에 올리는 길로 바꿔야 풀리는 것은 없어요. 올리는 길도 앱이 그린 그림을 올리는 것이라 같은 한계를 가져요.
 
@@ -375,7 +390,7 @@ R2에는 새 파일만 쓰고, 키는 그 파일의 해시(`originals/{새 sha25
 | --- | --- | --- |
 | 바탕 사진 | 편집 화면이 들어올 때의 id 하나. 저장 직전에 그 id로 다시 읽어(`photosToExport`) 폴더, 날짜, 장소, 태그를 지금 값으로 옮겨요 | 넘긴 사진이나 옛 값을 쓰지 않아요. 휴지통에 들어갔으면 "휴지통에 들어간 사진이라 새 사진으로 저장하지 않았어요"로 멈춰요 |
 | 그리기 | 원본을 받아 해시를 맞춰 본 뒤 `PhotoEdit.applied(to:pixels:)`로 원본 해상도 그대로 그려요(`EditCopyMaker`) | 줄이지 않아요. 4,800만 화소면 풀린 원본과 그린 그림이 각각 약 192MB(8비트 RGBA)이고, Core Image의 중간 버퍼와 인코더 몫까지 더해 최고 0.5~0.9GB로 추정해요. 실기기에서 재지 않았어요. 확대의 4096px 상한은 화면용이라 쓰지 않아요 |
-| 파일 | 원본이 HEIC면 HEIC, 아니면 JPG, 품질 0.95(3절 원본 화질 내보내기와 같음). 이름은 형식이 같으면 바탕 사진 이름 그대로("IMG_4021.JPG"), 바뀌면 새 확장자("Screenshot.JPEG"). EXIF, GPS, TIFF, IPTC를 옮기고 방향은 1, EXIF 크기는 그린 크기 | 제조사 칸(HDR 밝기 값)은 그린 그림과 맞지 않아 빼요. HDR 게인맵도 옮기지 않아 새 사진은 보통 밝기예요(4-4, 조각 5에서 같이 다뤄요) |
+| 파일 | 원본이 HEIC면 HEIC, 아니면 JPG, 품질 0.95(3절 원본 화질 내보내기와 같음). 이름은 형식이 같으면 바탕 사진 이름 그대로("IMG_4021.JPG"), 바뀌면 새 확장자("Screenshot.JPEG"). EXIF, GPS, TIFF, IPTC를 옮기고 방향은 1, EXIF 크기는 그린 크기 | 제조사 칸은 빼요. 조각 5부터 돌리기와 자르기만 했으면 게인맵과 HDR 밝기 값(33, 48)을 옮겨 새 사진도 HDR이에요(4-4). 색 보정이 있으면 저장 알림에 "색을 보정해서 HDR 밝기는 빠졌어요"를 붙여요 |
 | 큐 | 업로드 큐의 같은 `queue.json`에 사진 앱의 사진(`items`)과 따로 `copies`로 둬요. 저장 파일 판을 4로 올렸어요 | `items`에 섞으면 기록된 사진을 근거로 하는 "사진 앱에서 지우기"와 새 사진 세기가 이 사진을 사진 앱의 사진으로 봐요. 판을 올리지 않으면 옛 빌드가 `copies`를 모른 채 저장하고, 다음에 열 때 그린 파일을 가리키는 곳이 없는 폴더로 보고 지워요 |
 | 순서 | 한 번의 `run`에서 남은 사본을 사진 앱의 사진보다 먼저 올려요 | 사용자가 방금 누른 것이라서예요. 도는 중에 넣은 사본도 다음 장 차례에 끼어들어요 |
 | 끊김 | 사진 앱의 사진과 같아요. 뒤에서 끊기면 그 단계에 두고 다음에, 앞에서 끊기면 "새 사진을 올리지 못했어요"와 "다시 시도". 파일은 `POST /photos`가 끝날 때까지 지우지 않아요 | 사진 앱에서 다시 꺼내는 길이 없어서, 파일이 없어졌으면 "새 사진 파일을 찾지 못해 저장하지 않았어요. 다시 편집해 주세요"로 끝내요. 큐에 넣기 전 그리다 앱이 꺼지면 아무것도 생기지 않고, 남은 그리던 파일(`tmp/edit-copies`)은 다음에 켤 때 지워요. 켤 때마다 새 폴더에 그려서 그리는 중인 파일은 건드리지 않아요 |
@@ -468,7 +483,7 @@ R2에는 새 파일만 쓰고, 키는 그 파일의 해시(`originals/{새 sha25
 | 2b | iOS: 확대(자른 영역 기준), 위젯, 라이브 포토 재생. 2a에서는 편집한 라이브 포토를 길게 누르면 편집 전 영상이 재생돼요. 영상에도 같은 기하를 입히고(2절 "라이브 포토 재생"), 어려우면 편집한 사진에서는 재생하지 않아요 | 2a | 단위: 위젯 파일 이름에 해시, 원래대로 하면 다시 그림, 확대 기준이 편집 뒤 크기, 편집한 라이브 포토가 편집 전 영상을 재생하지 않음 |
 | 3 | iOS: 편집 화면, 돌리기·반전·각도·자르기, 저장·원래대로·되돌리기·409 | 2a | 단위: 1-4 버튼 규칙 표, 들어올 때의 id로만 저장, 409 처리와 새 `change_id`, 답 없음 재시도. 화면 시험 하나: 넘긴 뒤 편집해도 보이는 사진에 저장 |
 | 4 | iOS: 색 보정 여섯 개, 4-1 식과 LUT(4-1-1), 고정값 파일의 색·표·입힌 결과·P3 묶음 | 3 | 단위: 4-3 표의 iOS 줄 모두 허용 오차 안, 색 값이 모두 0이면 표를 입히지 않음. `inputCubeData` 형식과 `extrapolate`를 SDK 헤더로 확인해 PR에 적어요 |
-| 5 | iOS: 내보내기·공유·복사에 편집 입히기, HDR 처리 | 4 | 단위: 원본 화질의 두 선택(기본 편집한 모습), 해시 확인이 편집 전, 색 보정이 있으면 HDR 빠짐 알림 |
+| 5 (완료) | iOS: 내보내기·공유에 편집 입히기, HDR 처리. 복사는 다음 일로 `EditedImageFile.write`를 같이 써요 | 4 | 단위: 원본 화질의 두 선택(기본 편집한 모습), 해시 확인이 편집 전, 색 보정이 있으면 HDR 빠짐 알림 |
 | 6 (완료) | iOS: 새 사진으로 저장(사진) | 3, 1 | 단위: 큐에 넣은 뒤 끊겨도 이어 올림, 201의 답을 잃고 다시 보내 200을 받아도 `edit_save_id`가 같으면 태그를 옮김, 다르면 아무것도 쓰지 않고 휴지통 여부로 알림, 바탕 사진은 안 바뀜 |
 | 7 | web: 4-2 그리기(WebGL2와 자바스크립트 길), 그리드·폴더 카드·보기에 적용, 전체 빼내기 JSON, 내보내기 문구 | 1, 4(고정값 파일) | web 시험: 4-3 표의 web 줄 모두 허용 오차 안, 모르는 버전은 원본, JSON에 `edit`. 소유자의 맥 브라우저에서 WebGL과 자바스크립트 길, P3 그림이 2 안인지 확인해 PR에 적어요 |
 | 8 | iOS: 동영상 길이와 화면 자르기, 새 동영상으로 저장 | 3, 6 | 단위: `trim` 범위, `AVAssetExportSession`의 `timeRange`와 자르기 |
@@ -504,4 +519,4 @@ R2에는 새 파일만 쓰고, 키는 그 파일의 해시(`originals/{새 sha25
  R2 원본 ── 읽기만 ── 백업·verify·중복 판별·분석은 지금 그대로, purgeTrash.ts 그대로
 ```
 
-참고한 애플 문서: [CIColorCubeWithColorSpace](https://developer.apple.com/documentation/coreimage/cifilter-swift.class/colorcubewithcolorspace()), [expandToHDR](https://developer.apple.com/documentation/coreimage/ciimageoption/4210206-expandtohdr), [HDR 이미지 지원](https://developer.apple.com/documentation/uikit/supporting-hdr-images-in-your-app), [Use HDR for dynamic image experiences (WWDC24)](https://developer.apple.com/videos/play/wwdc2024/10177/), [AVAssetExportSession](https://developer.apple.com/documentation/avfoundation/avassetexportsession), [setCropRectangle(_:at:)](https://developer.apple.com/documentation/avfoundation/avmutablevideocompositionlayerinstruction/1387402-setcroprectangle). 애플 필터의 식은 [Core Image Filter Reference(보관판)](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Reference/CoreImageFilterReference/index.html)에도 정확히 나와 있지 않아 쓰지 않았어요. `CIColorCubeWithColorSpace`의 데이터 형식과 `extrapolate`는 조각 4에서 SDK 헤더로, 보간 방식은 시험으로 확인했어요(4-1-1, 4-3). 게인맵 쓰기 옵션의 Swift 이름은 조각 5에서 확인해요. 웹은 [WebGL2 3D 텍스처](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext/texImage3D)와 [createImageBitmap의 colorSpaceConversion](https://developer.mozilla.org/en-US/docs/Web/API/Window/createImageBitmap)을 써요.
+참고한 애플 문서: [CIColorCubeWithColorSpace](https://developer.apple.com/documentation/coreimage/cifilter-swift.class/colorcubewithcolorspace()), [expandToHDR](https://developer.apple.com/documentation/coreimage/ciimageoption/4210206-expandtohdr), [HDR 이미지 지원](https://developer.apple.com/documentation/uikit/supporting-hdr-images-in-your-app), [Use HDR for dynamic image experiences (WWDC24)](https://developer.apple.com/videos/play/wwdc2024/10177/), [AVAssetExportSession](https://developer.apple.com/documentation/avfoundation/avassetexportsession), [setCropRectangle(_:at:)](https://developer.apple.com/documentation/avfoundation/avmutablevideocompositionlayerinstruction/1387402-setcroprectangle). 애플 필터의 식은 [Core Image Filter Reference(보관판)](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Reference/CoreImageFilterReference/index.html)에도 정확히 나와 있지 않아 쓰지 않았어요. `CIColorCubeWithColorSpace`의 데이터 형식과 `extrapolate`는 조각 4에서 SDK 헤더로, 보간 방식은 시험으로 확인했어요(4-1-1, 4-3). 게인맵 쓰기 옵션은 조각 5에서 `CIImageRepresentationOption.hdrGainMapImage`(iOS 18)로 확인했어요. 웹은 [WebGL2 3D 텍스처](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext/texImage3D)와 [createImageBitmap의 colorSpaceConversion](https://developer.mozilla.org/en-US/docs/Web/API/Window/createImageBitmap)을 써요.

@@ -118,8 +118,10 @@ final class EditCopies {
         case .prepared, .recorded:
             return Notice(id: id, message: "새 사진으로 저장하는 중이에요", action: .close, expires: true)
         case .saved:
-            let message = copy.tagsDropped ? "새 사진으로 저장했어요. 없어진 태그는 빼고 옮겼어요" : "새 사진으로 저장했어요"
-            return Notice(id: id, message: message, action: .close, expires: true)
+            var parts = ["새 사진으로 저장했어요"]
+            if copy.tagsDropped { parts.append("없어진 태그는 빼고 옮겼어요") }
+            if let lost = copy.hdr?.lostMessage { parts.append(lost) }
+            return Notice(id: id, message: parts.joined(separator: ". "), action: .close, expires: true)
         case .existing(_, let inTrash):
             return Notice(id: id, message: inTrash ? "휴지통에 같은 사진이 있어요" : "이미 같은 사진이 있어요", action: .close, expires: false)
         case .failed:
@@ -143,6 +145,17 @@ final class EditCopies {
         Task {
             try? await backend.retry(notice.id.copyId)
             await watch()
+        }
+    }
+}
+
+extension EditedImageFile.HDR {
+    /// 새 사진에 HDR 밝기가 빠졌다는 글. 빠지지 않았으면 nil이다.
+    var lostMessage: String? {
+        switch self {
+        case .none, .kept: nil
+        case .droppedByColor: "색을 보정해서 HDR 밝기는 빠졌어요"
+        case .notWritten: "HDR 밝기는 옮기지 못했어요"
         }
     }
 }

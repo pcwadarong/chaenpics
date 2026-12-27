@@ -48,6 +48,7 @@ struct ExportSheet: View {
                     form.draft.isCompressed = true
                 }
             }
+            if !form.draft.isCompressed, form.hasEditedPhotos { editedPhotos }
             if form.draft.isCompressed { edge }
             if form.draft.isCompressed, form.hasVideos { video }
             if form.draft.isCompressed, form.hasLivePhotos { caption(ExportText.livePhotosAsStills) }
@@ -84,6 +85,18 @@ struct ExportSheet: View {
                 .keyboardType(.numberPad)
                 .focused($isEdgeFocused)
                 .onAppear { if form.draft.customEdgeText.isEmpty { isEdgeFocused = true } }
+        }
+    }
+
+    /// 원본 화질에서 편집한 사진을 편집한 모습으로 넣을지, 받은 원본 그대로 넣을지. 압축은 늘 편집한 모습이다.
+    @ViewBuilder
+    private var editedPhotos: some View {
+        caption("편집한 사진").padding(.top, 4)
+        SegmentPicker(options: ExportSettings.EditedPhotos.allCases, selection: $form.draft.editedPhotos) {
+            switch $0 {
+            case .edited: "편집한 모습"
+            case .originalFile: "원본 파일"
+            }
         }
     }
 

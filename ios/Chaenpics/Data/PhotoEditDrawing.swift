@@ -45,7 +45,8 @@ extension PhotoEdit {
         return context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: space)
     }
 
-    private static let context = CIContext(options: [.cacheIntermediates: false])
+    /// 그린 뒤 중간 결과를 들고 있지 않는다. 편집한 그림 파일(`EditedImageFile`)도 이것으로 쓴다.
+    static let context = CIContext(options: [.cacheIntermediates: false])
 
     /// `UIImage`의 방향을 적용한 그림.
     static func upright(_ image: UIImage) -> CIImage? {

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// 내보내기 시트에서 고르는 값. 처음 값은 시안에서 골라져 있는 값이다.
@@ -37,6 +38,14 @@ struct ExportSettings: Hashable, Sendable, Codable {
         }
     }
 
+    /// 원본 화질에서 편집한 사진을 무엇으로 넣을지(docs/PHOTO_EDIT.md 3절). 압축은 늘 편집한 모습이다.
+    enum EditedPhotos: String, Hashable, Sendable, CaseIterable, Codable {
+        /// 원본 해상도로 다시 그린 새 파일. 바이트가 원본과 다르다.
+        case edited
+        /// 받은 원본 그대로.
+        case originalFile
+    }
+
     static let maxEdges = [2048, 1600, 1080]
 
     var quality = Quality.compressed(maxEdge: maxEdges[0])
@@ -47,11 +56,13 @@ struct ExportSettings: Hashable, Sendable, Codable {
     var writesChangedDates = true
     var removesLocation = false
     var naming = Naming.takenAt
+    /// 프리셋에 이 값이 없던 때의 기본값도 편집한 모습이다.
+    var editedPhotos = EditedPhotos.edited
 }
 
 extension ExportSettings {
     private enum CodingKeys: String, CodingKey {
-        case quality, video, packaging, writesChangedDates, removesLocation, naming
+        case quality, video, packaging, writesChangedDates, removesLocation, naming, editedPhotos
     }
 
     /// 폰에 둔 프리셋(`ExportPresetStore`)을 읽는다. 영상 화질이 없던 프리셋은 1080p로 읽는다.
@@ -64,6 +75,7 @@ extension ExportSettings {
         writesChangedDates = try container.decode(Bool.self, forKey: .writesChangedDates)
         removesLocation = try container.decode(Bool.self, forKey: .removesLocation)
         naming = try container.decode(Naming.self, forKey: .naming)
+        editedPhotos = try container.decodeIfPresent(EditedPhotos.self, forKey: .editedPhotos) ?? .edited
     }
 }
 
@@ -90,6 +102,12 @@ extension ExportSettings {
         quality == .original ? photos.bundleGroups.flatMap(\.self) : photos.withoutBundledRaws
     }
 
+    /// 이 사진에 입혀 넣을 편집. 편집이 없거나 원본 파일 그대로 넣으면 nil이다.
+    func editToApply(to photo: Photo) -> PhotoEdit? {
+        guard let edit = photo.exportedEdit else { return nil }
+        return quality == .original && editedPhotos == .originalFile ? nil : edit
+    }
+
     /// 사본에 쓸 찍은 시각. 쓰지 않을 사진이면 nil이다.
     func dateToWrite(to photo: Photo) -> ShotTime? {
         writesChangedDates && photo.takenAtOverride != nil ? ShotTime(of: photo) : nil
@@ -100,16 +118,20 @@ extension ExportSettings {
             switch treatment(of: photo) {
             case .keep:
                 size.bytes += photo.bytes
-                // 정보만 바꿔도 파일 크기가 조금 달라진다.
-                size.isEstimate = size.isEstimate || removesLocation || dateToWrite(to: photo) != nil
-                // 라이브 포토의 짧은 영상도 함께 넣는다. 목록에는 영상의 크기가 없어서 어림한다.
-                if photo.hasLiveVideo {
+                // 정보만 바꿔도 파일 크기가 조금 달라진다. 편집을 입히면 다시 그린 새 파일이다.
+                let isEdited = editToApply(to: photo) != nil
+                size.isEstimate = size.isEstimate || removesLocation || dateToWrite(to: photo) != nil || isEdited
+                // 라이브 포토의 짧은 영상도 함께 넣는다. 편집한 모습이면 사진만 넣는다. 목록에는 영상의 크기가 없어서 어림한다.
+                if photo.hasLiveVideo, !isEdited {
                     size.bytes += Self.liveVideoBytes
                     size.isEstimate = true
                 }
             case .compress(let maxEdge):
-                let scale = min(1, Double(maxEdge) / Double(max(photo.width, photo.height, 1)))
-                size.bytes += Int(Double(photo.width * photo.height) * scale * scale * Self.compressedBytesPerPixel)
+                // 자른 사진은 자른 크기에서 줄인다.
+                let full = CGSize(width: photo.width, height: photo.height)
+                let pixels = editToApply(to: photo)?.croppedSize(of: full) ?? full
+                let scale = min(1, Double(maxEdge) / Double(max(pixels.width, pixels.height, 1)))
+                size.bytes += Int(Double(pixels.width * pixels.height) * scale * scale * Self.compressedBytesPerPixel)
                 size.isEstimate = true
             case .compressVideo(let video):
                 // 줄인 결과가 원본보다 크면 원본을 넣는다.
@@ -185,4 +207,11 @@ struct ShotTime: Hashable, Sendable {
 
 extension Photo {
     var isVideoFile: Bool { mime.hasPrefix("video/") }
+
+    /// 내보낼 때 입힐 수 있는 편집. 화면에 편집한 모습으로 그리는 사진만이고, 동영상(조각 8)과 RAW(편집은 표지에만)는 없다.
+    /// 앱이 모르는 편집은 화면처럼 원본 모습으로 넣는다(docs/PHOTO_EDIT.md 1-6).
+    var exportedEdit: PhotoEdit? {
+        guard !isVideoFile, !isRaw, case .edited(let edit) = edit, edit.changesPicture else { return nil }
+        return edit
+    }
 }
