@@ -217,6 +217,11 @@ struct AppleHDR {
         if values.isEmpty { return nil }
     }
 
+    /// ImageIO로 새 그림을 쓸 때 넣는 제조사 칸. 이 두 값만 든다(편집한 그림 파일, `EditedImageFile`).
+    var makerAppleDictionary: [String: Double] {
+        Dictionary(uniqueKeysWithValues: values.map { ("\($0.tag)", Double($0.numerator) / Self.denominator) })
+    }
+
     /// ImageIO가 쓴 EXIF에 이 두 값을 더한다. ImageIO로 두 값을 쓰면 ISO 같은 다른 정보가 빠진다.
     /// 앞의 바이트는 그대로 두고 촬영 정보 표만 뒤에 새로 적어, 다른 값의 자리가 바뀌지 않는다.
     func added(to exif: [UInt8]) -> [UInt8]? {

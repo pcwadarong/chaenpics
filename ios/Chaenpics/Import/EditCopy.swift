@@ -25,6 +25,8 @@ struct EditCopy: Identifiable, Hashable, Sendable, Codable {
     var tagBatches: [TagBatch]
     /// 없어진 태그를 빼고 옮겼거나, 서버가 태그 옮기기를 거절했다.
     var tagsDropped = false
+    /// 바탕 사진의 HDR 게인맵을 어떻게 했는지. 빠졌으면 저장했다는 알림에 붙여 알린다. 이 칸이 없던 큐는 nil로 읽는다.
+    var hdr: EditedImageFile.HDR?
     var state: State
 
     struct TagBatch: Hashable, Sendable, Codable {
