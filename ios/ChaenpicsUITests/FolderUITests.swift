@@ -487,7 +487,7 @@ final class FolderUITests: AppUITestCase {
         open("선택")
         photoButtons.firstMatch.tap()
         open("고른 사진 삭제")
-        open("1장 휴지통으로 보내기")
+        open("사진 1장 삭제")
         back(to: "폴더")
         let trash = app.buttons["휴지통, 버린 사진을 30일 동안 보관해요"]
         scrollTo(trash)
