@@ -4,11 +4,16 @@ import SwiftUI
 ///
 /// 상자의 귀퉁이와 변을 끌면 사진은 그대로 두고 상자만 바뀌고, 사진을 끌거나 두 손가락으로 벌리면 상자는 그대로 두고 사진이 움직인다.
 /// 손을 떼면 자른 곳이 화면 가운데에 꽉 차게 부드럽게 맞춰진다. 움직임 줄이기를 켰으면 바로 맞춰진다.
+///
+/// 자르기 도구가 아니면(`isCropping`이 거짓) 틀과 손잡이를 숨기고 자른 곳만 보인다. 사진의 자리는 같아 도구를 오가도 사진이 뛰지 않는다.
 struct CropCanvas: View {
     let image: UIImage
     let session: PhotoEditSession
     /// 이 각도로 그린다. 90도 돌리기가 270도에서 0도로 돌아갈 때 거꾸로 돌지 않게 화면이 이어 센 값이다(`PhotoEditScreen.rotation`).
     let rotation: Double
+    var isCropping = true
+    /// 입힐 색 보정. 0이 아닌 값만 있다.
+    var color: [String: Int] = [:]
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 끄는 동안 고정한 자리. 없으면 자른 곳에 맞춘 자리다.
@@ -23,7 +28,7 @@ struct CropCanvas: View {
     @State private var isZooming = false
 
     /// 상자 둘레의 여백. 귀퉁이를 잡을 자리이고, 사진 앱처럼 사진이 화면 끝에 붙지 않게 한다.
-    private static let margin: CGFloat = 28
+    static let margin: CGFloat = 28
     private static let handleSize = Theme.Spacing.minTouchTarget
     private static let cornerLength: CGFloat = 22
     private static let cornerWidth: CGFloat = 3
@@ -45,35 +50,37 @@ struct CropCanvas: View {
             ZStack(alignment: .topLeading) {
                 photo(in: frameRect, scale: placement.scale)
                 dimming(outside: box, size: geometry.size)
-                outline(box)
-                // 손으로 끄는 틀을 화면 낭독에서도 찾을 수 있게, 자른 크기를 읽어 준다.
-                Rectangle()
-                    .fill(.clear)
-                    .frame(width: box.width, height: box.height)
-                    .accessibilityElement()
-                    .accessibilityLabel("자르는 틀")
-                    .accessibilityValue(cropText)
-                    .offset(x: box.minX, y: box.minY)
-                    .allowsHitTesting(false)
-                ForEach(CropHandle.all, id: \.self) { handle in
-                    handleArea(handle, in: box, placement: placement)
+                if isCropping {
+                    outline(box)
+                    // 손으로 끄는 틀을 화면 낭독에서도 찾을 수 있게, 자른 크기를 읽어 준다.
+                    Rectangle()
+                        .fill(.clear)
+                        .frame(width: box.width, height: box.height)
+                        .accessibilityElement()
+                        .accessibilityLabel("자르는 틀")
+                        .accessibilityValue(cropText)
+                        .offset(x: box.minX, y: box.minY)
+                        .allowsHitTesting(false)
+                    ForEach(CropHandle.all, id: \.self) { handle in
+                        handleArea(handle, in: box, placement: placement)
+                    }
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .contentShape(.rect)
             .gesture(pan(placement: placement, box: box))
             .simultaneousGesture(zoom(placement: placement, box: box))
+            .allowsHitTesting(isCropping)
         }
         .clipped()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("자르기")
+        .accessibilityLabel(isCropping ? "자르기" : "편집한 사진")
     }
 
     /// 돌리고 뒤집고 기울여 키운 사진을 틀 크기로 잘라 보인다. 반전은 맨 바깥에 두어 누를 때 뒤집히는 움직임으로 보인다.
     private func photo(in frameRect: CGRect, scale: CGFloat) -> some View {
         let edit = session.edit
-        return Image(uiImage: image)
-            .resizable()
+        return ColorPhotoView(image: image, color: color)
             .frame(width: imageSize.width * scale, height: imageSize.height * scale)
             .rotationEffect(.degrees(rotation))
             .scaleEffect(edit.flip ? CGSize(width: -1, height: 1) : CGSize(width: 1, height: 1))
@@ -87,13 +94,13 @@ struct CropCanvas: View {
             .accessibilityHidden(true)
     }
 
-    /// 상자 밖은 어둡게. 끄는 동안은 덜 어둡게 해서 잘려 나갈 곳도 보인다.
+    /// 상자 밖은 어둡게. 끄는 동안은 덜 어둡게 해서 잘려 나갈 곳도 보인다. 자르기 도구가 아니면 가려서 자른 곳만 보인다.
     private func dimming(outside box: CGRect, size: CGSize) -> some View {
         Path { path in
             path.addRect(CGRect(origin: .zero, size: size))
             path.addRect(box)
         }
-        .fill(Color.black.opacity(isAdjusting ? 0.45 : 0.7), style: FillStyle(eoFill: true))
+        .fill(Color.black.opacity(isCropping ? (isAdjusting ? 0.45 : 0.7) : 1), style: FillStyle(eoFill: true))
         .allowsHitTesting(false)
     }
 

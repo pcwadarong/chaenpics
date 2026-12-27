@@ -61,6 +61,13 @@ final class PhotoEditSession {
 
     func flip() { edit.flipHorizontally() }
 
+    func colorValue(_ item: PhotoColor.Item) -> Int { edit.color[item.rawValue] ?? 0 }
+
+    /// 색 값을 바꾼다. 0이면 키를 빼서 "바꾼 것이 있는지"와 그리는 쪽이 0을 따로 보지 않게 한다.
+    func setColor(_ item: PhotoColor.Item, _ value: Int) {
+        edit.color[item.rawValue] = value == 0 ? nil : min(max(value, -100), 100)
+    }
+
     /// 비율을 고르면 그 비율로 들어가는 가장 큰 틀로 바꾼다. `frame`은 돌린 뒤의 사진 크기다.
     func choose(_ ratio: CropRatio, frame: CGSize) {
         self.ratio = ratio

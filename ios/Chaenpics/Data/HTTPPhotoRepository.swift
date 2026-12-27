@@ -137,7 +137,7 @@ struct HTTPPhotoRepository: PhotoRepository {
 
     /// 그린 그림은 폰에 두고 다시 그리지 않는다. 이름에 편집 글자의 해시가 들어가 편집이 바뀌면 새로 그린다.
     func editedThumbnail(for photoId: Photo.ID, editJson: String?, size: ThumbnailSize) async throws -> UIImage {
-        guard let editJson, case .edited(let edit) = PhotoEdit.read(editJson), edit.changesGeometry else {
+        guard let editJson, case .edited(let edit) = PhotoEdit.read(editJson), edit.changesPicture else {
             return try await thumbnail(for: photoId, size: size)
         }
         let url = files.url(ofEdited: photoId, editJson: editJson, size.file)

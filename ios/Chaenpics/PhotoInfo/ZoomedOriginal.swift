@@ -96,7 +96,7 @@ final class ZoomedOriginal {
 
     /// 사진의 편집을 입혀 읽는다. 편집이 없거나 앱이 모르는 편집이면 지금처럼 원본을 그대로 읽는다.
     nonisolated static func decode(_ url: URL, photo: Photo) -> UIImage? {
-        guard case .edited(let edit) = photo.edit, edit.changesGeometry else { return decode(url, maxPixels: maxPixels(of: photo)) }
+        guard case .edited(let edit) = photo.edit, edit.changesPicture else { return decode(url, maxPixels: maxPixels(of: photo)) }
         return autoreleasepool { decode(url, edit: edit) }
     }
 
@@ -110,7 +110,7 @@ final class ZoomedOriginal {
         guard let decoded = thumbnail(of: source, maxPixels: edge) else { return nil }
         let image = CIImage(cgImage: decoded)
         let pixels = edit.outputPixels(of: oriented, maxEdge: CGFloat(maxEdge))
-        return PhotoEdit.render(edit.applied(to: image, pixels: pixels), colorSpace: decoded.colorSpace).map { UIImage(cgImage: $0) }
+        return PhotoEdit.render(edit.applied(to: image, pixels: pixels), colorSpace: edit.outputColorSpace(decoded.colorSpace)).map { UIImage(cgImage: $0) }
     }
 
     /// 원본을 풀 긴 변. 편집한 그림의 한 픽셀이 푼 그림의 한 픽셀쯤 되게 하고, 원본보다 크거나 `maxDecodedPixels`를 넘지 않는다.

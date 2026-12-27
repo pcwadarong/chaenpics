@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// 사진 한 장의 돌리기, 반전, 각도, 자르기. 아이폰 사진 앱의 편집 화면처럼 검은 바탕 전체 화면에 위로 취소와 완료, 아래로 도구를 둔다.
-/// 시안이 없어 사진 앱의 배치를 따른다(docs/PHOTO_EDIT.md 6절). 색 보정(조각 4)이 들어오면 도구 위에 자르기 | 조정 세그먼트를 둔다.
+/// 사진 한 장의 돌리기, 반전, 각도, 자르기와 색 보정. 아이폰 사진 앱의 편집 화면처럼 검은 바탕 전체 화면에 위로 취소와 완료,
+/// 아래로 도구와 "자르기 | 조정" 세그먼트를 둔다. 시안이 없어 사진 앱의 배치를 따른다(docs/PHOTO_EDIT.md 6절).
+/// 도구를 오가도 값은 세션 하나에 남는다.
 ///
 /// 저장은 완료를 눌렀을 때 한 번이다. "원래대로"는 화면 안에서만 원본으로 돌리고, 완료를 눌러야 저장된다.
 struct PhotoEditScreen: View {
@@ -15,6 +16,14 @@ struct PhotoEditScreen: View {
     /// 사진을 그리는 각도. 저장하는 값(`turns`, `angle`)과 달리 이어 세어, 270도에서 한 번 더 돌려도 360도로 돈다.
     @State private var rotation: Double
     @State private var asksDiscard = false
+    @State private var tool = Tool.crop
+    @State private var colorItem = PhotoColor.Item.brightness
+    /// 조정 도구에서 사진을 누르고 있는 동안 편집 전 사진을 보인다.
+    @State private var showsOriginal = false
+
+    enum Tool: Hashable {
+        case crop, adjust
+    }
 
     init(session: PhotoEditSession, repository: any PhotoRepository) {
         self.repository = repository
@@ -61,7 +70,25 @@ struct PhotoEditScreen: View {
     @ViewBuilder
     private var canvas: some View {
         if let image {
-            CropCanvas(image: image, session: session, rotation: rotation)
+            ZStack {
+                CropCanvas(image: image, session: session, rotation: rotation, isCropping: tool == .crop, color: session.edit.color)
+                    .opacity(showsOriginal ? 0 : 1)
+                if showsOriginal {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(CropCanvas.margin)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(.rect)
+            // 사진 앱처럼 누르는 동안만 원본을 보인다. 자르기 도구에서는 손가락이 틀과 사진을 움직여서 쓰지 않는다.
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in if !showsOriginal { showsOriginal = true } }
+                    .onEnded { _ in showsOriginal = false },
+                including: tool == .adjust ? .all : .subviews
+            )
         } else if isLoadFailed {
             VStack(spacing: 12) {
                 Text("사진을 불러오지 못했어요")
@@ -112,8 +139,29 @@ struct PhotoEditScreen: View {
     }
 
     private var tools: some View {
+        VStack(spacing: 12) {
+            Group {
+                switch tool {
+                case .crop: cropTools
+                case .adjust: ColorTools(session: session, selected: $colorItem)
+                }
+            }
+            .disabled(image == nil)
+            Picker("도구", selection: $tool.animation(reduceMotion ? nil : .easeInOut(duration: 0.2))) {
+                Text("자르기").tag(Tool.crop)
+                Text("조정").tag(Tool.adjust)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, Theme.Spacing.screenMargin)
+            .onChange(of: tool) { showsOriginal = false }
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+    }
+
+    private var cropTools: some View {
         VStack(spacing: 8) {
-            AngleRuler(angle: session.edit.angle) { angle in
+            EditRuler(value: session.edit.angle, scale: .angle, text: PhotoEdit.angleText(session.edit.angle), label: "기울기") { angle in
                 session.edit.angle = angle
                 rotation = Self.rotation(of: session.edit, near: rotation)
             }
@@ -142,10 +190,7 @@ struct PhotoEditScreen: View {
             .buttonStyle(.plain)
             .foregroundStyle(.white)
             .padding(.horizontal, Theme.Spacing.screenMargin)
-            .disabled(image == nil)
         }
-        .padding(.top, 8)
-        .padding(.bottom, 8)
     }
 
     private var ratioMenu: some View {

@@ -3,7 +3,7 @@ import CoreImage
 import UIKit
 
 // 편집을 입혀 그리는 하나뿐인 길(docs/PHOTO_EDIT.md 2절). 목록과 크게 보기의 썸네일, 확대한 원본, 위젯,
-// 라이브 포토 영상이 모두 `applied(to:pixels:)`로 그린다. 색 보정(조각 4)도 이 함수에 더한다.
+// 라이브 포토 영상이 모두 `applied(to:pixels:)`로 그린다. 색 보정도 이 함수가 기하 뒤에 입힌다(1-4의 ⑤).
 
 extension PhotoEdit {
     /// 나올 그림의 픽셀 크기. `size`(방향을 적용한 그림)를 1-4대로 자른 크기이고, 긴 변이 `maxEdge`를 넘으면 비율을 지켜 줄인다.
@@ -14,7 +14,8 @@ extension PhotoEdit {
         return CGSize(width: max(1, (output.width * scale).rounded()), height: max(1, (output.height * scale).rounded()))
     }
 
-    /// 방향을 적용한 그림에 돌리기, 반전, 각도, 자르기를 입혀 `pixels` 크기로 맞춘다. 나온 그림의 원점은 (0, 0)이다.
+    /// 방향을 적용한 그림에 돌리기, 반전, 각도, 자르기를 입혀 `pixels` 크기로 맞추고, 색 보정이 있으면 표를 입힌다.
+    /// 나온 그림의 원점은 (0, 0)이다. 색 값이 모두 0이면 표를 입히지 않는다.
     /// 반올림한 `pixels`에 맞추느라 1픽셀이 안 되게 늘거나 줄 수 있다. 비율은 그대로 보인다.
     ///
     /// Core Image는 y가 위로 간다. 화면 좌표(y가 아래)의 `transform(for:)`를 위아래로 뒤집어 감싸서,
@@ -29,7 +30,13 @@ extension PhotoEdit {
         let fit = CGAffineTransform(scaleX: pixels.width / output.width, y: pixels.height / output.height)
         let geometry = fromCoreImage.concatenating(transform(for: size)).concatenating(toCoreImage).concatenating(fit)
         // 가장자리를 바깥으로 늘여 둔다. 그대로 두면 틀 끝의 픽셀이 투명과 섞여 테두리가 생긴다.
-        return source.clampedToExtent().transformed(by: geometry).cropped(to: CGRect(origin: .zero, size: pixels))
+        let placed = source.clampedToExtent().transformed(by: geometry).cropped(to: CGRect(origin: .zero, size: pixels))
+        return changesColor ? PhotoColor.applied(color, to: placed) : placed
+    }
+
+    /// 그린 그림을 쓸 색 공간. 색 보정을 했으면 표의 색 공간(sRGB)이고, 아니면 원본의 색 공간(Display P3 등)을 그대로 둔다(4-4).
+    func outputColorSpace(_ source: CGColorSpace?) -> CGColorSpace? {
+        changesColor ? PhotoColor.sRGB : source
     }
 
     /// GPU로 그려 비트맵으로 받는다. 그린 뒤 중간 결과를 들고 있지 않는다.

@@ -184,6 +184,7 @@ struct MockPhotoRepositoryTests {
     }
 
     /// 편집한 사진은 돌리고 자른 것이 보이게 왼쪽 위 4분의 1을 어둡게 그려서 단색이 아니다(`PhotoEditRenderTests`).
+    /// 색 보정을 보는 무늬 사진(`colorChartId`)도 단색이 아니다.
     @Test("썸네일을 읽었을 때, 60장 모두 원본 비율이고 편집하지 않은 사진은 단색 이미지여야 한다")
     func thumbnailsAreSolidColor() async throws {
         for photo in try MockLibrary.load().photos {
@@ -193,7 +194,7 @@ struct MockPhotoRepositoryTests {
             #expect(max(image.width, image.height) == 512)
             // 짧은 변을 픽셀로 반올림한 만큼만 어긋날 수 있다.
             #expect(abs(ratio / (Double(photo.width) / Double(photo.height)) - 1) < 0.01)
-            #expect(try isSolid(image) == (photo.editJson == nil), "\(photo.id)")
+            #expect(try isSolid(image) == (photo.editJson == nil && photo.id != MockPhotoRepository.colorChartId), "\(photo.id)")
         }
     }
 
