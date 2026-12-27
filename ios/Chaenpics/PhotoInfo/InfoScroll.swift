@@ -5,7 +5,7 @@ import UIKit
 /// SwiftUI는 스크롤 위치를 iOS 18부터 읽게 하고 맨 위에서 더 끄는 손가락을 따로 주지 않아, 그 아래의 `UIScrollView`를 찾아 직접 본다.
 ///
 /// - 스크롤은 맨 위(정보의 기본 높이)보다 내려가지 않는다. 그보다 더 끌어 내린 거리는 `pulled`로 알려, 화면이 사진을 키우며 정보를 손가락을
-///   따라 내린다. 맨 위에서 튀어 오르면 사진 위로 빈 바탕이 보여 막는다.
+///   따라 내린다. 맨 위에서 튀어 오르면 사진 위로 빈 바탕이 보여 막는다. 정보가 짧으면 위로도 움직이지 않는다.
 /// - 손을 떼면 `released`로 스크롤한 거리, 더 내린 거리, 놓을 때의 빠르기를 알린다. 무엇을 할지는 `InfoPanel.release`가 정한다.
 @MainActor
 final class InfoScroll {
@@ -37,7 +37,8 @@ final class InfoScroll {
 
     private func contentOffsetChanged(_ scrollView: UIScrollView) {
         let offset = Self.offset(scrollView)
-        if offset < 0 { return scrollView.contentOffset = Self.top(of: scrollView) }
+        // 정보가 짧아 더 올라갈 것이 없으면 위로 끌어도 그대로 둔다. 끌기 자체는 받아야 내려서 닫을 수 있다.
+        if offset < 0 || (offset > 0 && !Self.canScroll(scrollView)) { return scrollView.contentOffset = Self.top(of: scrollView) }
         if !scrollView.isTracking { restingOffset = offset }
     }
 
@@ -64,6 +65,11 @@ final class InfoScroll {
 
     private static func offset(_ scrollView: UIScrollView) -> CGFloat {
         scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+    }
+
+    private static func canScroll(_ scrollView: UIScrollView) -> Bool {
+        let inset = scrollView.adjustedContentInset
+        return scrollView.contentSize.height + inset.top + inset.bottom > scrollView.bounds.height
     }
 
     private static func top(of scrollView: UIScrollView) -> CGPoint {

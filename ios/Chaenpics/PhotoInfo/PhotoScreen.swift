@@ -158,8 +158,9 @@ struct PhotoScreen: View {
                 }
             }
             .scrollDisabled(!panel.isOpen)
-            // 정보가 짧으면 더 올라갈 것이 없어 그대로 둔다.
-            .scrollBounceBehavior(.basedOnSize)
+            // 정보가 짧아도(읽는 중, 읽기 실패 포함) 위아래로 끌 수 있어야 내려서 닫힌다. 크기에 따라 끄면 스크롤이 끌기를 시작하지 않는다.
+            // 짧을 때 위로 튀는 것은 `InfoScroll`이 막아 그대로 둔다.
+            .scrollBounceBehavior(.always)
             .scrollIndicators(panel.isOpen ? .automatic : .hidden)
             .modifier(NoTopEdgeEffect())
             .accessibilityIdentifier("사진 화면")
