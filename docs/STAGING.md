@@ -333,6 +333,8 @@ npx wrangler tail --config wrangler.staging.local.jsonc --env staging
 
 지움이 1장 이상이면 멈추고 끈다(아래 "끄기"). 30일이 안 된 사진이 지워졌다는 뜻이다. 로그를 다 봤으면 10번대로 로그아웃한다.
 
+**지나간 실행은 대시보드에서 본다.** staging Worker는 로그를 Workers Logs에 7일 남긴다(`api/wrangler.jsonc`의 `observability`). 새벽에 tail을 띄워 두지 못했으면 대시보드 → Workers & Pages → `chaenpics-api-staging` → Observability에서 그 시각의 `scheduled` 실행을 연다. 위 표의 줄과 실행 결과(`ok`, `exception`)가 같이 보인다. 브라우저의 대시보드 로그인만 쓰고 `wrangler login`은 하지 않아서 맥에 계정 권한이 남지 않는다. 7일이 지나면 지워지니 이상한 줄은 그 안에 이슈 #18에 옮겨 둔다.
+
 **5. 알림을 종류별로 꺼 본다.** 설정 탭에서 한 종류를 끄고 다음 실행 로그와 폰을 본다. 끈 종류는 폰에 오지 않는다. 켜 둔 종류는 일주일 안에 두 번 오지 않고 로그의 `일주일 안에 보내서 쉼`에 나온다(#20).
 
 **6. 30일 뒤에 지워졌는지 본다.** 1번에서 올린 사진의 잠금이 풀린 다음 실행에서, "지금 비우기"를 한 사진이 실제로 지워져야 한다. 아래 `d1 execute`도 로그인이 필요해서 `npx wrangler login`부터 다시 한다.
@@ -436,7 +438,7 @@ npx wrangler d1 execute DB --remote --config wrangler.staging.local.jsonc --env 
 
 **5. 다시 배포한다.** 8번의 "다시 배포할 때" 블록을 친다. 마이그레이션(2번)을 배포보다 먼저 해야 한다. 표 없이 배포하면 비우기가 "DB 읽지 못함"으로 멈춘다(지우지는 않는다).
 
-**6. 다음 예약 실행 로그를 본다.** 11번의 4처럼 `wrangler tail`을 띄운다.
+**6. 다음 예약 실행 로그를 본다.** 11번의 4처럼 `wrangler tail`을 띄우거나, 지나간 실행이면 11번 4 끝의 대시보드에서 본다.
 
 | 로그 | 뜻 |
 | --- | --- |

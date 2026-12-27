@@ -68,7 +68,7 @@ export type Rejection = "malformed" | "signature" | "issuer" | "audience" | "exp
 export type Verdict = { client: Client } | { rejected: Rejection };
 
 /**
- * 거절한 이유를 Worker 로그에 코드값 하나로 남긴다. 응답은 모두 같은 `login_rejected`라서 `wrangler tail`로만 가를 수 있다(docs/APPLE.md 8번).
+ * 거절한 이유를 Worker 로그에 코드값 하나로 남긴다. 응답은 모두 같은 `login_rejected`라서 `wrangler tail`이나 대시보드의 Workers Logs로만 가를 수 있다(docs/APPLE.md 8번).
  * 토큰 원문, sub, email은 받지도 않는다.
  */
 export function logRejection(reason: Rejection) {
@@ -108,7 +108,7 @@ export async function verifyIdentityToken(
   if (typeof sub !== "string" || sub === "") return { rejected: "subject" };
   if (!env.OWNER_APPLE_SUB) {
     // 소유자가 자기 sub를 처음 아는 유일한 길이다(docs/APPLE.md 8번). 위 검사를 모두 넘은 토큰만 남겨서 지어낸 sub는 찍히지 않는다.
-    // 토큰 원문과 email은 남기지 않는다.
+    // 토큰 원문과 email은 남기지 않는다. staging과 prod는 이 줄이 Workers Logs에 7일 남는다(wrangler.jsonc의 observability).
     console.log(`허용할 Apple 계정이 아직 없어 거절한 로그인의 sub: ${sub}`);
     return { rejected: "subject" };
   }
