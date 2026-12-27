@@ -458,7 +458,12 @@ final class PhotoScreenUITests: AppUITestCase {
         Thread.sleep(forTimeInterval: 0.6)
         capture("edit-rotated")
 
+        // 바꾼 것이 있으면 이 사진에 적용할지 새 사진으로 저장할지 묻는다(조각 6).
         done.tap()
+        let apply = app.buttons["이 사진에 적용"]
+        XCTAssertTrue(apply.appears(within: 5))
+        capture("edit-save-choice")
+        apply.tap()
         XCTAssertTrue(done.disappears(within: 5))
         assertText("사진을 편집했어요")
         page("10장 중 3번째")
@@ -489,6 +494,7 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertTrue(done.appears(within: 5))
         app.buttons["90도 돌리기"].tap()
         done.tap()
+        open("이 사진에 적용")
 
         let saveAnyway = app.buttons["그래도 저장"]
         XCTAssertTrue(saveAnyway.appears(within: 5))
@@ -548,6 +554,7 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertEqual(ruler.value as? String, saturation)
 
         done.tap()
+        open("이 사진에 적용")
         XCTAssertTrue(done.disappears(within: 5))
         assertText("사진을 편집했어요")
         page("10장 중 6번째")

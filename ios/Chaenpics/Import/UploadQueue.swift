@@ -29,16 +29,21 @@ actor UploadQueue {
     /// 1판은 받아들이되, 꺼내 둔 사진은 영상 없이 만든 값이라 버리고 사진 앱에서 다시 꺼낸다(`migrated(fromVersion1:)`).
     /// 3판: RAW와 함께 찍은 사진을 두 장으로 올린다(`PreparedUpload.raw`, `UploadItem.bundleId`).
     /// 2판의 꺼낸 사진 중 짝 파일을 빼 둔 것은 RAW 없이 만든 값이라 다시 꺼낸다(`migrated(fromVersion2:)`).
-    static let storeVersion = 3
+    /// 4판: "새 사진으로 저장"의 사본(`copies`)을 더했다. 3판은 사본이 없는 큐로 받아들인다.
+    /// 판을 올려야 옛 빌드가 이 파일을 깨진 것으로 보고 멈춘다. 그대로 두면 옛 빌드가 사본을 모르는 채 다시 저장하고,
+    /// 다음에 열 때 어느 사진도 가리키지 않는 폴더로 보고 그린 파일을 지운다.
+    static let storeVersion = 4
 
     /// 서버가 파일이 다르다고 답하면 사진 앱에서 다시 꺼내 올린다. 이 횟수만큼 다르면 그만 시도한다.
     static let maxMismatches = 3
 
     private let directory: URL
     private let library: any PhotoLibrarySource
-    private let server: any UploadServer
+    let server: any UploadServer
     private let onChange: @Sendable ([UploadItem]) -> Void
     private var loaded: [UploadItem]?
+    /// "새 사진으로 저장"의 사본. `loaded`와 같은 파일에 저장한다(`UploadQueue+EditCopies.swift`).
+    private(set) var copies: [EditCopy] = []
     /// 이번에 연 뒤로 받아 둔 받은 편지함 id.
     private var inboxId: Folder.ID?
     /// actor는 기다리는 동안 다른 호출을 받는다. 두 `run`이 같은 사진을 함께 올리지 않게 막는다.
@@ -142,16 +147,20 @@ actor UploadQueue {
     }
 
     var items: [UploadItem] { loaded ?? [] }
+    /// 연 뒤의 사진. 열기 전이면 nil이다.
+    var loadedItems: [UploadItem]? { loaded }
     var summary: UploadSummary { UploadSummary(items) }
 
     private var storeURL: URL { directory.appending(path: "queue.json") }
-    private var filesURL: URL { directory.appending(path: "files", directoryHint: .isDirectory) }
+    var filesURL: URL { directory.appending(path: "files", directoryHint: .isDirectory) }
 
     // MARK: 열기와 저장
 
     private struct Store: Codable {
         let version: Int
         let items: [UploadItem]
+        /// 3판까지는 없다.
+        var copies: [EditCopy]? = nil
     }
 
     /// 저장 파일을 읽는다. 없으면 빈 큐다. 어느 사진도 가리키지 않는 꺼낸 파일(꺼내다 앱이 꺼진 것)은 지운다.
@@ -164,7 +173,10 @@ actor UploadQueue {
             else { throw QueueError.storeDamaged }
             switch store.version {
             case Self.storeVersion:
+                copies = store.copies ?? []
                 loaded = store.items
+            case 3:
+                try save(store.items)
             case 1:
                 // 바로 지금 판으로 남긴다. 아래에서 버린 사본 폴더가 지워진다.
                 try save(Self.migrated(fromVersion2: Self.migrated(fromVersion1: store.items)))
@@ -176,16 +188,23 @@ actor UploadQueue {
         } else {
             loaded = []
         }
-        let used = Set(items.compactMap { $0.prepared?.folder })
+        // 사본은 끝난 것도 넣는다. 끝나면 폴더를 이미 지웠고, 남아 있다면 지우다 실패한 것이라 다음에 치워도 늦지 않다.
+        let used = Set(items.compactMap { $0.prepared?.folder } + copies.map(\.folder))
         for folder in (try? FileManager.default.contentsOfDirectory(atPath: filesURL.path)) ?? [] where !used.contains(folder) {
             try? FileManager.default.removeItem(at: filesURL.appending(path: folder))
         }
     }
 
     private func save(_ items: [UploadItem]) throws {
-        let data = try JSONEncoder().encode(Store(version: Self.storeVersion, items: items))
+        try save(items, copies: copies)
+    }
+
+    /// 사진과 사본을 한 파일에 같이 쓴다. 쓰지 못하면 들고 있는 값도 바꾸지 않는다.
+    func save(_ items: [UploadItem], copies: [EditCopy]) throws {
+        let data = try JSONEncoder().encode(Store(version: Self.storeVersion, items: items, copies: copies))
         try data.write(to: storeURL, options: .atomic)
         loaded = items
+        self.copies = copies
         onChange(items)
     }
 
@@ -318,9 +337,16 @@ actor UploadQueue {
         defer { isRunning = false }
         var known = known
         var deferred: Set<UploadItem.ID> = []
+        var deferredCopies: Set<EditCopy.ID> = []
         let reader = LibraryReader(source: library, directory: filesURL)
-        while let item = items.first(where: { $0.isPending && !deferred.contains($0.id) }) {
+        while true {
             try Task.checkCancellation()
+            // 사본은 사용자가 방금 저장을 누른 것이라 남은 사진 앱의 사진보다 먼저 올린다. 사진마다 다시 보아 도는 중에 넣은 것도 끼어든다.
+            if let copy = copies.first(where: { $0.isPending && !deferredCopies.contains($0.id) }) {
+                if try await send(copy, isInBackground: isInBackground) == .deferred { deferredCopies.insert(copy.id) }
+                continue
+            }
+            guard let item = items.first(where: { $0.isPending && !deferred.contains($0.id) }) else { break }
             current = item.id
             defer { current = nil }
             let outcome: Outcome
@@ -334,11 +360,11 @@ actor UploadQueue {
             }
             if outcome == .deferred { deferred.insert(item.id) }
         }
-        if !deferred.isEmpty { throw QueueError.deferredToForeground }
+        if !deferred.isEmpty || !deferredCopies.isEmpty { throw QueueError.deferredToForeground }
     }
 
     /// 한 장을 한 단계 진행한 결과. `deferred`는 상태를 바꾸지 않고 다음 run으로 넘긴 것이다.
-    private enum Outcome { case done, deferred }
+    enum Outcome { case done, deferred }
 
     private func prepare(
         _ item: UploadItem, reader: LibraryReader, known: KnownOriginals, isInBackground: @Sendable () async -> Bool
@@ -481,7 +507,7 @@ actor UploadQueue {
     /// - 서명된 주소가 만료돼 403이면 주소를 다시 받아 남은 파일만 올린다.
     /// - `POST /photos`가 409 `upload_incomplete`면(기록 중에 같은 영상이 비워짐) `POST /uploads`부터 다시 해 없는 파일을 올린다.
     /// 묶음이면 기록된 사진의 번호가 보낸 번호와 같아야 성공이다. 이미 기록된 사진은 서버가 번호를 바꾸지 않고 200으로 답한다.
-    private func upload(
+    func upload(
         _ photo: NewPhoto, original: URL, thumbSmall: URL, thumbLarge: URL, liveVideo: URL?
     ) async throws -> (photo: RecordedPhoto, wasDuplicate: Bool) {
         var wasDuplicate = false

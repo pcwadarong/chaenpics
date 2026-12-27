@@ -41,11 +41,21 @@ struct RootView: View {
     /// 떠 있는 사진 화면마다 아래 막대까지의 안전 영역 아래 여백. 비어 있지 않으면 사진 앱처럼 탭 막대를 숨긴다.
     /// 화면이 나타나고 사라지는 순서가 엇갈려도 맞게 화면마다 따로 센다.
     @State private var photoScreens: [UUID: CGFloat] = [:]
+    /// "새 사진으로 저장"을 올리고 결과를 알린다. 올릴 곳이 없는 빌드에서는 nil이다.
+    @State private var copies: EditCopies?
 
     init(repository: any PhotoRepository) {
         self.repository = repository
         _editor = State(initialValue: PhotoEditor(repository: repository))
-        _server = State(initialValue: (repository as? any ServerConnection).map { ServerStatusModel(connection: $0) })
+        let server = (repository as? any ServerConnection).map { ServerStatusModel(connection: $0) }
+        _server = State(initialValue: server)
+        // 새 사진이 기록되면 목록을 다시 받아 떠 있는 화면이 모두 다시 읽게 한다.
+        _copies = State(initialValue: EditCopies.live(repository: repository) {
+            Task {
+                _ = try? await (repository as? HTTPPhotoRepository)?.library.refresh()
+                server?.didResend()
+            }
+        })
         _photoLinks = State(initialValue: PhotoLinkOpener(repository: repository))
     }
 
@@ -76,6 +86,7 @@ struct RootView: View {
                 VStack(spacing: 0) {
                     if !isSelectingPhotos {
                         photoLinkNotice
+                        if let copies { EditCopyNotices(copies: copies) }
                         if let server { ServerNotices(model: server) }
                         if photoScreens.isEmpty { AppTabBar(selection: $selection, homeIndicator: homeIndicator) }
                     }
@@ -108,6 +119,7 @@ struct RootView: View {
         }
         .environment(\.serverReloads, server?.reloads ?? 0)
         .environment(\.isSelectingPhotos, $isSelectingPhotos)
+        .environment(copies)
         .environment(\.photoScreenPresence) { id, bottomInset in photoScreens[id] = bottomInset }
         .exportsPhotos(from: repository)
         .background(Theme.Colors.paper)

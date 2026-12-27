@@ -113,7 +113,8 @@ struct NewPhoto: Hashable, Sendable, Codable {
     let tzOffset: Int
     let lat: Double?
     let lng: Double?
-    let sourceAssetId: String
+    /// 사진 앱의 id. "새 사진으로 저장"이 만든 사진은 사진 앱에 없어 nil이고, 그래서 사진 앱에서 지우기 대상이 되지 않는다.
+    let sourceAssetId: String?
     /// 라이브 포토의 영상. 서버는 `kind`가 `live`이면 이것이 꼭 있어야 기록한다(api/README "라이브 포토").
     var liveVideo: StoredFile? = nil
     /// RAW와 JPEG의 묶음 번호. 둘이 같은 값을 보낸다. 혼자인 사진은 nil이고 서버에 보내지 않는다.
@@ -125,6 +126,13 @@ struct NewPhoto: Hashable, Sendable, Codable {
     var filmStock: String? = nil
     var rollNo: String? = nil
     var takenAtOverride: Date? = nil
+    /// 아래는 "새 사진으로 저장"이 바탕 사진에서 옮겨 적는 값이다(docs/PHOTO_EDIT.md 5절). 사진 앱에서 꺼낸 사진은 모두 nil이다.
+    var locationOverride: Coordinate? = nil
+    var placeName: String? = nil
+    var placeDetail: String? = nil
+    var editedFromId: Photo.ID? = nil
+    /// 이 저장 한 번의 UUID. 받은 사진의 값이 이것과 같을 때만 이 저장으로 만든 사진이다.
+    var editSaveId: String? = nil
 
     /// 서버가 R2에 있는 파일과 견주는 값.
     struct StoredFile: Hashable, Sendable, Codable {

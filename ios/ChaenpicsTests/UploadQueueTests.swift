@@ -39,9 +39,10 @@ actor FakeUploadServer: UploadServer {
     private var unreachableUploads = 0
     private var unreachableRecords = 0
 
-    func storePhoto(sha256: String, deletedAt: Date? = nil, bundleId: String? = nil) {
+    func storePhoto(sha256: String, deletedAt: Date? = nil, bundleId: String? = nil, editSaveId: String? = nil) {
         var body = placeholder(sha256)
         body.bundleId = bundleId
+        body.editSaveId = editSaveId
         photos[sha256] = Stored(id: "existing-\(sha256.prefix(6))", folderId: "folder-trip", md5: "", deletedAt: deletedAt, body: body)
     }
 
@@ -159,7 +160,10 @@ actor FakeUploadServer: UploadServer {
             }
             try checkVideo(key: existing.body.liveVideo?.sha256)
             // 서버는 이미 기록된 사진의 묶음 번호를 바꾸지 않고 처음 번호를 준다(api/src/routes/photos.ts).
-            return RecordedPhoto(id: existing.id, sha256: photo.sha256, deletedAt: existing.deletedAt, bundleId: existing.body.bundleId)
+            return RecordedPhoto(
+                id: existing.id, sha256: photo.sha256, deletedAt: existing.deletedAt, bundleId: existing.body.bundleId,
+                editSaveId: existing.body.editSaveId
+            )
         }
         if let bundleId = photo.bundleId, rejectsBundles
             || photos.values.contains(where: { $0.body.bundleId == bundleId && $0.body.sourceAssetId != photo.sourceAssetId }) {
@@ -179,8 +183,45 @@ actor FakeUploadServer: UploadServer {
             objects["live_video/\(video.sha256)"] = nil
             throw APIError.server(status: 409, code: "upload_incomplete")
         }
-        return RecordedPhoto(id: id, sha256: photo.sha256, deletedAt: nil, bundleId: photo.bundleId)
+        if losesRecordReply {
+            losesRecordReply = false
+            throw APIError.unreachable(.networkConnectionLost)
+        }
+        return RecordedPhoto(id: id, sha256: photo.sha256, deletedAt: nil, bundleId: photo.bundleId, editSaveId: photo.editSaveId)
     }
+
+    /// 다음 새 기록은 서버에 들어가지만 답이 끊긴다(201을 잃음).
+    func loseNextRecordReply() { losesRecordReply = true }
+    private var losesRecordReply = false
+
+    /// 사진마다 붙은 태그. 서버처럼 이미 붙은 태그는 건너뛴다.
+    private(set) var tagsByPhoto: [String: Set<String>] = [:]
+    private(set) var tagRequests: [(photoId: String, tagIds: [String], changeId: String)] = []
+    /// 서버에 없는 태그. 섞이면 404 `tag_not_found`다.
+    private var missingTagIds: Set<String> = []
+    private var failingTagRequests = 0
+    private var tagFailure: any Error = APIError.unreachable(.networkConnectionLost)
+
+    func removeTags(_ ids: Set<String>) { missingTagIds.formUnion(ids) }
+    /// 다음 `count`번의 태그 요청을 `error`로 실패시킨다. 서버에는 아무것도 붙지 않는다.
+    func failTagRequests(_ count: Int, with error: any Error = APIError.unreachable(.networkConnectionLost)) {
+        failingTagRequests = count
+        tagFailure = error
+    }
+
+    func addTags(_ tagIds: [Chaenpics.Tag.ID], to photoId: Photo.ID, changeId: PhotoChange.ID) throws {
+        tagRequests.append((photoId, tagIds, changeId))
+        if failingTagRequests > 0 {
+            failingTagRequests -= 1
+            throw tagFailure
+        }
+        let missing = tagIds.filter(missingTagIds.contains)
+        if !missing.isEmpty { throw PhotoRepositoryError.tagNotFound(missing) }
+        tagsByPhoto[photoId, default: []].formUnion(tagIds)
+    }
+
+    /// 기록된 사진의 줄.
+    func stored(sha256: String) -> Stored? { photos[sha256] }
 
     /// 서버에서 사진 하나를 휴지통에 넣는다.
     func trash(sha256: String) { photos[sha256]?.deletedAt = .now }
