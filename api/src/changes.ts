@@ -111,22 +111,45 @@ export const allChangeable = (ids: string) => `NOT EXISTS (
   WHERE NOT ${isDay("m.value")} AND (q.id IS NULL OR q.purge_run_id IS NOT NULL))`;
 
 /**
- * 비슷한 사진 묶음에서 지울 때 남길 사진(`keep`)이 휴지통 밖에 있고, 지울 사진(`ids`)이 모두 `besideKept`인지.
- * `keep`이 NULL이면 묶음에서 온 요청이 아니므로 늘 참이다. 쓰기와 같은 트랜잭션에서 봐야 그 사이에 남길 사진이 휴지통으로 가거나
- * 묶음을 다시 계산해도 막힌다.
+ * 비슷한 사진 묶음에서 지울 때 묶음마다 지킬 것. `keep`이 남길 사진이고, null이면 사용자가 남길 사진까지 골라 묶음 전체를 지운다.
+ * `group`이 null이면 `keep`이 든 묶음이다(한 묶음만 보내던 `keep_photo_id`).
  */
-const keepsPhoto = (ids: string, keep: string) => `(${keep} IS NULL OR (
-  EXISTS (SELECT 1 FROM photos k WHERE k.id = ${keep} AND k.deleted_at IS NULL)
-  AND NOT EXISTS (SELECT 1 FROM json_each(${ids}) m WHERE NOT EXISTS (${besideKept(keep, "m.value")}))))`;
+export type KeptGroup = { group: string | null; keep: string | null; ids: string[] };
+
+/**
+ * 묶음마다 남길 사진이 휴지통 밖에 있고, 그 묶음의 지울 사진이 모두 `besideKept`이고, 요청의 어느 사진도 남길 사진의 짝이 아닌지.
+ * `groups`가 빈 목록이면 묶음에서 온 요청이 아니므로 늘 참이다. 쓰기와 같은 트랜잭션에서 봐야 그 사이에 남길 사진이 휴지통으로 가거나
+ * 묶음을 다시 계산해도 막힌다. 한 묶음의 남길 사진의 짝이 다른 묶음의 지울 사진이면, 짝만 지워져 남길 칸이 갈라진다.
+ */
+const keepsPhoto = (ids: string, groups: string) => `(
+  NOT EXISTS (SELECT 1 FROM json_each(${groups}) g WHERE g.value ->> 'keep' IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM photos k WHERE k.id = g.value ->> 'keep' AND k.deleted_at IS NULL))
+  AND NOT EXISTS (SELECT 1 FROM json_each(${groups}) g, json_each(g.value, '$.ids') m
+    WHERE NOT EXISTS (${besideKept("g.value ->> 'group'", "g.value ->> 'keep'", "m.value")}))
+  AND NOT EXISTS (${keptPairs(ids, groups)}))`;
+
+/**
+ * 지울 사진 중 어느 묶음의 남길 사진과 `bundle_id`가 같은 사진.
+ * 남길 사진의 짝 목록을 한 번 만들어 견준다. 묶음과 지울 사진을 곱으로 견주면 묶음 1,000개에 5,000장이면 500만 번이다.
+ */
+const keptPairs = (ids: string, groups: string) => `
+  SELECT x.id FROM json_each(${ids}) m JOIN photos x ON x.id = m.value
+  WHERE x.bundle_id IN (SELECT k.bundle_id FROM json_each(${groups}) g JOIN photos k ON k.id = g.value ->> 'keep'
+    WHERE k.bundle_id IS NOT NULL)`;
 
 /**
  * 남길 사진과 함께 지울 수 있는 사진: 같은 묶음의 구성원, 또는 그 구성원과 `bundle_id`가 같은 사진(RAW와 JPEG 짝).
  * 묶음에는 짝 중 표지 한 장만 들어가서, 짝을 받지 않으면 지운 칸의 RAW가 홀로 남는다.
  * 남길 사진의 짝은 구성원이어도 받지 않는다. 남길 칸이 갈라진다.
+ * 남길 사진이 없으면(`keep`이 null) `group`의 구성원과 그 짝이다.
+ * `a`는 두 경우를 나눠 찾는다. 한 조건(CASE)으로 쓰면 색인을 못 써서 지울 사진마다 구성원 전체를 훑는다.
  */
-const besideKept = (keep: string, photo: string) => `
+const besideKept = (group: string, keep: string, photo: string) => `
   SELECT 1 FROM photos x, similar_members a JOIN similar_members b ON b.group_id = a.group_id JOIN photos y ON y.id = b.photo_id
-  WHERE x.id = ${photo} AND a.photo_id = ${keep}
+  WHERE x.id = ${photo}
+    AND a.rowid IN (
+      SELECT rowid FROM similar_members WHERE ${keep} IS NULL AND group_id = ${group}
+      UNION ALL SELECT rowid FROM similar_members WHERE photo_id = ${keep} AND (${group} IS NULL OR group_id = ${group}))
     AND (b.photo_id = x.id OR y.bundle_id = x.bundle_id)
     AND NOT EXISTS (SELECT 1 FROM photos k WHERE k.id = ${keep} AND k.bundle_id = x.bundle_id)`;
 
@@ -204,7 +227,7 @@ type RunOptions = {
   request: ChangeRequest | undefined;
   required?: RequiredRow | undefined;
   linked?: Linked | undefined;
-  /** 묶음에서 지울 때 남길 사진. `statements`의 첫 문장도 `keepsPhoto`를 조건으로 가져야 한다. */
+  /** 묶음에서 지울 때 묶음마다 지킬 것(`KeptGroup`)의 JSON. `statements`의 첫 문장도 `keepsPhoto`를 조건으로 가져야 한다. */
   keep?: string | undefined;
   /** 요청을 남기는 문장에 함께 거는 조건. `statements`의 첫 문장도 같은 조건을 가져야 한다. */
   guard?: Guard | undefined;
@@ -236,21 +259,24 @@ async function runChange(
     db
       .prepare(`SELECT value AS id FROM json_each(?) WHERE NOT ${isDay("value")} AND value NOT IN (SELECT id FROM photos)`)
       .bind(JSON.stringify(ids)),
-    // 남길 사진이 없으면 id가 남길 사진, 휴지통에 있으면 trashed가 1, 같은 묶음이 아닌 사진이면 그 사진의 id다.
+    // 남길 사진이 없으면 missing, 휴지통에 있으면 trashed, 같은 묶음이 아니거나 남길 사진의 짝인 지울 사진이면 apart다.
     db
       .prepare(
-        `SELECT ?2 AS id, 'missing' AS problem WHERE ?2 IS NOT NULL AND ?2 NOT IN (SELECT id FROM photos)
-         UNION ALL SELECT id, 'trashed' FROM photos WHERE id = ?2 AND deleted_at IS NOT NULL
-         UNION ALL SELECT value, 'apart' FROM json_each(?1) WHERE ?2 IS NOT NULL AND NOT EXISTS (${besideKept("?2", "value")})`,
+        `SELECT g.value ->> 'keep' AS id, 'missing' AS problem FROM json_each(?2) g
+           WHERE g.value ->> 'keep' IS NOT NULL AND g.value ->> 'keep' NOT IN (SELECT id FROM photos)
+         UNION ALL SELECT p.id, 'trashed' FROM json_each(?2) g JOIN photos p ON p.id = g.value ->> 'keep' WHERE p.deleted_at IS NOT NULL
+         UNION ALL SELECT m.value, 'apart' FROM json_each(?2) g, json_each(g.value, '$.ids') m
+           WHERE NOT EXISTS (${besideKept("g.value ->> 'group'", "g.value ->> 'keep'", "m.value")})
+         UNION SELECT id, 'apart' FROM (${keptPairs("?1", "?2")})`,
       )
-      .bind(JSON.stringify(ids), keep ?? null),
+      .bind(JSON.stringify(ids), keep ?? "[]"),
     ...first,
     ...(request === undefined
       ? []
       : [
           db
             .prepare(recordRequest(required, guard, linked?.guard ?? "TRUE"))
-            .bind(changeId, request.fingerprint, JSON.stringify(ids), now, required?.id ?? null, keep ?? null, guard?.data ?? null),
+            .bind(changeId, request.fingerprint, JSON.stringify(ids), now, required?.id ?? null, keep ?? "[]", guard?.data ?? null),
         ]),
     ...statements(changeId, now),
     ...(linked?.last(changeId) ?? []),
@@ -283,10 +309,13 @@ export async function changePhotos(
   targets: Target[],
   confirmedCount: number | undefined,
   request?: ChangeRequest,
-  keep?: string,
+  kept?: string | KeptGroup[],
   check?: Guard,
 ) {
   const ids = targets.map(({ id }) => id);
+  // 한 묶음만 보내던 요청은 그 사진이 든 묶음에서 모두를 지운다.
+  const groups = typeof kept === "string" ? [{ group: null, keep: kept, ids }] : (kept ?? []);
+  const keep = JSON.stringify(groups);
   await findPhotos(db, ids, "id");
   const allOf = ALL_OF[action];
   // 조건을 받을 자리가 하나라 둘을 함께 걸 수 없다. 조용히 하나를 버리지 않게 막는다.
@@ -300,7 +329,7 @@ export async function changePhotos(
          FROM json_each(?4) t JOIN photos p ON p.id = t.value ->> 'id'
          WHERE ${ONLY_IF[action]} AND ${allChangeable("?5")} AND ${keepsPhoto("?5", "?6")} AND ${guardOn(guard, "?7")}`,
       )
-      .bind(changeId, action, now, JSON.stringify(targets), JSON.stringify(ids), keep ?? null, guard?.data ?? null),
+      .bind(changeId, action, now, JSON.stringify(targets), JSON.stringify(ids), keep, guard?.data ?? null),
     db.prepare(touchFolders("after_json")).bind(changeId, now),
     db.prepare(writeValues("after_json")).bind(changeId),
   ]);
