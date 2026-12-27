@@ -184,7 +184,7 @@ struct ZoomedOriginalTests {
         original.release()
         original.load(photo)
         try await waitUntil { await calls.count == 3 }
-        #expect(original.image(of: photo.id) == nil)
+        #expect(original.image(of: photo.id, editJson: nil) == nil)
     }
 
     @Test("받는 동안 원래 크기로 돌아왔다가 그 뒤에 실패가 와도, 다시 키우기 시작하면 한 번 더 받아야 한다")
