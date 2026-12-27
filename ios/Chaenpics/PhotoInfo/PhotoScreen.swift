@@ -44,6 +44,8 @@ struct PhotoScreen: View {
     @State private var trashChoice: BundleTrashChoice?
     @State private var liveVideoForm: BatchForm?
     @State private var borrowedPlace: PlaceBorrowTarget?
+    /// 편집 화면. 들어갈 때의 사진 한 장을 들고, 장이 넘어가도 따라가지 않는다.
+    @State private var editSession: PhotoEditSession?
     /// 지우려던 묶음의 사진마다 그 묶음의 사진 전부. 다시 읽은 목록에는 휴지통에 간 사진이 없어, 남은 사진을 여기서 찾는다.
     @State private var trashedBundles: [Photo.ID: [Photo.ID]] = [:]
 
@@ -252,6 +254,7 @@ struct PhotoScreen: View {
         // 다른 사진의 정보는 맨 위부터 보여준다. 묶음에서 JPEG와 RAW를 바꿔도 같다.
         .onChange(of: shownId) { infoScroll.scrollToTop() }
         .onAppear(perform: followPage)
+        .fullScreenCover(item: $editSession) { PhotoEditScreen(session: $0, repository: repository) }
         .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor, reload: reload) }
         .sheet(item: $editedLink) { LinkSheet(target: $0, editor: editor, reload: reload) }
     }
@@ -410,7 +413,7 @@ struct PhotoScreen: View {
         try await editor.shiftTime(of: confirmed, byMinutes: minutes)
     }
 
-    /// 사진 앱처럼 내보내기, 즐겨찾기, 정보, 삭제를 아래 막대에 고르게 둔다. 위 막대에는 시스템 뒤로 버튼만 남는다.
+    /// 사진 앱처럼 내보내기, 즐겨찾기, 정보, 편집, 삭제를 아래 막대에 고르게 둔다. 위 막대에는 시스템 뒤로 버튼만 남는다.
     @ToolbarContentBuilder
     private var controls: some ToolbarContent {
         ToolbarItemGroup(placement: .bottomBar) {
@@ -429,6 +432,8 @@ struct PhotoScreen: View {
                     // 막대의 버튼은 VoiceOver에 선택 상태를 넘기지 않아, 즐겨찾기처럼 이름으로 지금 상태를 알린다.
                     HeaderIcon(panel.isOpen ? "정보 닫기" : "정보 보기", systemImage: panel.isOpen ? "info.circle.fill" : "info.circle")
                 }
+                Spacer()
+                editButton(photo)
                 Spacer()
                 trashButton(photo)
             }
@@ -478,6 +483,17 @@ struct PhotoScreen: View {
             HeaderIcon(isFavorite ? "즐겨찾기 해제" : "즐겨찾기", systemImage: isFavorite ? "star.fill" : "star")
         }
         .disabled(members.isEmpty)
+    }
+
+    /// 사진 앱처럼 정보와 삭제 사이에 둔다. 보이는 파일 한 장을 편집하고, RAW를 보는 동안과 동영상은 누를 수 없다.
+    private func editButton(_ photo: Photo?) -> some View {
+        Button {
+            guard let (photo, _) = pressedMembers(), photo.canEdit else { return }
+            editSession = PhotoEditSession(photo: photo, editor: editor)
+        } label: {
+            HeaderIcon("편집", systemImage: "slider.horizontal.3")
+        }
+        .disabled(!(photo?.canEdit ?? false))
     }
 
     private func trashButton(_ photo: Photo?) -> some View {

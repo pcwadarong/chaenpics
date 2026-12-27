@@ -427,6 +427,54 @@ final class PhotoScreenUITests: AppUITestCase {
     }
 
     /// 화면 가운데 세로줄에서 위아래로 끈다. 자리는 화면 높이의 비율이다.
+    /// 끝난 기준(docs/PHOTO_EDIT.md 7절 조각 3): 넘긴 뒤 편집해도 보이는 사진에 저장한다. 편집 화면은 들어올 때의 사진만 고치고,
+    /// 저장한 뒤에는 되돌리기 알림이 뜨고 정보에 편집한 내용이 보이며, 앞 사진은 그대로다
+    func testEditSavesToShownPhotoAfterSwipe() {
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째").swipeLeft()
+        page("10장 중 3번째")
+
+        open("편집")
+        let done = app.buttons["완료"]
+        XCTAssertTrue(done.appears(within: 5))
+        XCTAssertFalse(app.buttons["원래대로"].exists)
+        capture("edit-first")
+
+        // 오른쪽 변을 안쪽으로 끌어 자른다. 이 목데이터 사진은 가로라 틀의 오른쪽 변이 캔버스 끝에서 여백(28pt)만큼 안에 있다.
+        let box = app.otherElements["자르는 틀"].firstMatch
+        XCTAssertTrue(box.appears(within: 5))
+        XCTAssertEqual(box.value as? String, "가로 100%, 세로 100%")
+        let canvas = app.otherElements["자르기"].firstMatch
+        let edge = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: canvas.frame.width - 28, dy: 0))
+        edge.press(forDuration: 0.1, thenDragTo: edge.withOffset(CGVector(dx: -100, dy: 0)))
+        XCTAssertTrue(app.buttons["원래대로"].appears(within: 5))
+        capture("edit-cropping")
+
+        app.buttons["90도 돌리기"].tap()
+        // 돌아가는 움직임(0.35초)이 끝난 모습을 남긴다.
+        Thread.sleep(forTimeInterval: 0.6)
+        capture("edit-rotated")
+
+        done.tap()
+        XCTAssertTrue(done.disappears(within: 5))
+        assertText("사진을 편집했어요")
+        page("10장 중 3번째")
+        capture("photo-after-edit")
+
+        open("정보 보기")
+        assertText(Self.inboxFiles[2])
+        assertText("90° 돌림, 자름")
+
+        // 앞 사진은 편집되지 않았다.
+        page("10장 중 3번째").swipeRight()
+        page("10장 중 2번째")
+        assertText(Self.inboxFiles[1])
+        XCTAssertFalse(app.staticTexts["90° 돌림, 자름"].exists)
+    }
+
     private func drag(from: CGFloat, to: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
