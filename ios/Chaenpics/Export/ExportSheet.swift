@@ -3,6 +3,8 @@ import SwiftUI
 /// 고른 사진의 화질과 저장 방식을 정해 파일로 만들고 공유하는 시트.
 struct ExportSheet: View {
     @Bindable var form: ExportForm
+    /// 사진을 클립보드에 넣었다. 시트는 스스로 닫히고, 띄운 쪽이 알림을 보인다.
+    var onCopied: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -12,7 +14,7 @@ struct ExportSheet: View {
     var body: some View {
         SheetScaffold(title: form.title, subtitle: form.subtitle) {
             switch form.phase {
-            case .choosing, .making: settings.disabled(!form.isChoosing)
+            case .choosing, .making, .copying: settings.disabled(!form.isChoosing)
             case .made(let report), .sharing(let report): ExportReportView(report: report)
             }
         }
@@ -32,6 +34,11 @@ struct ExportSheet: View {
             }
         }
         .loads(form.choices)
+        .onChange(of: form.didCopy) { _, didCopy in
+            guard didCopy else { return }
+            onCopied()
+            dismiss()
+        }
         .onChange(of: scenePhase) { _, phase in form.activity.set(isActive: phase != .background) }
     }
 
@@ -39,6 +46,7 @@ struct ExportSheet: View {
 
     @ViewBuilder
     private var settings: some View {
+        if form.copyTarget != nil { copyRow }
         section("화질") {
             AdaptiveStack(spacing: 6) {
                 OptionCard(title: "원본", detail: "받은 그대로, 백업용", isSelected: !form.draft.isCompressed) {
@@ -69,6 +77,21 @@ struct ExportSheet: View {
         }
         options
         presets
+    }
+
+    /// 아이폰 사진 앱 공유 시트의 "사진 복사"처럼, 설정을 고르지 않고 바로 끝나는 일이라 설정보다 위에 둔다.
+    private var copyRow: some View {
+        Button(action: form.copyPhoto) {
+            OptionRow(title: "사진 복사") {
+                if case .copying = form.phase {
+                    ProgressView().tint(Theme.Colors.ink)
+                } else {
+                    Image(systemName: "doc.on.doc").font(Theme.Fonts.body).accessibilityHidden(true)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .card()
     }
 
     @ViewBuilder
@@ -242,6 +265,9 @@ struct ExportSheet: View {
                     wideButton("영상 \(form.waitingVideoCount.countText)개 줄이기", .primary, action: form.continueToVideos)
                 }
                 wideButton("설정 다시 고르기", .normal, action: form.chooseAgain)
+            case .copying:
+                barText(ExportText.copying)
+                wideButton("취소", .normal, action: form.cancel)
             case .sharing:
                 barText(form.waitingVideoCount > 0 ? "공유하는 중 · 다음은 영상 \(form.waitingVideoCount.countText)개" : "공유하는 중")
             }
@@ -352,13 +378,15 @@ extension EnvironmentValues {
 
 extension View {
     /// 안의 모든 화면에서 `exportPhotos`로 내보내기 시트를 열 수 있게 한다.
-    func exportsPhotos(from repository: any PhotoRepository) -> some View {
-        modifier(ExportPresenting(repository: repository))
+    /// 시트에서 사진을 복사하면 시트가 닫힌 뒤 `onCopied`를 부른다.
+    func exportsPhotos(from repository: any PhotoRepository, onCopied: @escaping () -> Void = {}) -> some View {
+        modifier(ExportPresenting(repository: repository, onCopied: onCopied))
     }
 }
 
 private struct ExportPresenting: ViewModifier {
     let repository: any PhotoRepository
+    let onCopied: () -> Void
     @State private var form: ExportForm?
 
     func body(content: Content) -> some View {
@@ -368,7 +396,7 @@ private struct ExportPresenting: ViewModifier {
                 form = ExportForm(photos: photos, repository: repository)
             }
             .sheet(item: $form) { form in
-                ExportSheet(form: form).onDisappear { form.close() }
+                ExportSheet(form: form, onCopied: onCopied).onDisappear { form.close() }
             }
     }
 }

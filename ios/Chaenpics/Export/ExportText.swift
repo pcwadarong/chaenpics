@@ -43,6 +43,12 @@ enum ExportText {
     static let outOfSpace = "저장 공간이 모자라서 멈추고, 만들던 파일은 모두 지웠어요"
     static let failed = "내보내지 못했어요. 다시 시도해 주세요"
     static let shareFailed = "공유하지 못했어요. 다시 시도해 주세요"
+    static let copying = "원본을 받아 복사하는 중"
+    static let copied = "사진을 복사했어요"
+    static let copyUnavailable = "원본을 받지 못해 복사하지 않았어요"
+    static let copyDamaged = "받은 파일이 저장한 원본과 달라 복사하지 않았어요"
+    static let copyNotMade = "사진을 만들지 못해 복사하지 않았어요"
+    static let copyOutOfSpace = "저장 공간이 모자라 복사하지 않았어요"
 }
 
 extension ExportSize {

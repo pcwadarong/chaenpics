@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// 설정을 고르고, 파일을 만들고, 공유하는 순서.
 /// 설정은 파일이 없을 때만 바꿀 수 있다. 만든 파일을 지워야 설정으로 돌아가서, 예전 설정으로 만든 파일이 공유되지 않는다.
@@ -21,6 +22,8 @@ final class ExportForm: Identifiable {
         case made(ExportReport)
         /// 공유 시트가 파일을 읽고 있을 수 있어 지우지 않는다.
         case sharing(ExportReport)
+        /// 사진 한 장을 클립보드에 넣으려고 원본을 받아 그리는 중.
+        case copying
     }
 
     /// 시트를 열 때 읽는 값.
@@ -56,12 +59,16 @@ final class ExportForm: Identifiable {
     private let repository: any PhotoRepository
     private let workspace: URL
     private let compressVideo: VideoCompression.Compress
+    private let pasteboard: UIPasteboard
+    /// 클립보드에 넣었다. 시트가 보고 닫힌 뒤 알림을 띄운다.
+    private(set) var didCopy = false
 
     init(
         photos: [Photo], repository: any PhotoRepository, workspace: URL = ExportWorkspace.url,
-        compressVideo: @escaping VideoCompression.Compress = VideoCompressor.compress
+        compressVideo: @escaping VideoCompression.Compress = VideoCompressor.compress, pasteboard: UIPasteboard = .general
     ) {
         self.photos = photos
+        self.pasteboard = pasteboard
         self.compressVideo = compressVideo
         self.repository = repository
         self.workspace = workspace
@@ -142,7 +149,53 @@ final class ExportForm: Identifiable {
         stoppedVideo = nil
     }
 
+    // MARK: 사진 복사
+
+    /// 복사할 사진. 시트를 연 순간 고른 사진으로 정해져, 그 뒤 사진 화면을 넘겨도 바뀌지 않는다.
+    var copyTarget: Photo? { PhotoClipboard.target(of: photos) }
+
+    /// 원본을 받아 화면에 보이는 모습으로 그린 뒤 클립보드에 넣는다. 원본을 받지 못하면 썸네일로 대신하지 않고 알린다.
+    func copyPhoto() {
+        guard isChoosing, let target = copyTarget else { return }
+        errorMessage = nil
+        phase = .copying
+        let (repository, workspace) = (repository, workspace)
+        making = Task {
+            do {
+                // 날짜와 편집은 지금 값으로 그린다. 그 사이 휴지통으로 갔으면 복사하지 않는다.
+                guard let latest = try await repository.photosToExport([target.id]).first(where: { $0.id == target.id }) else {
+                    throw PhotoClipboard.Failure.gone
+                }
+                let jpeg = try await PhotoClipboard.make(latest, originals: repository, in: workspace)
+                // 취소나 시트 닫기가 그리기와 엇갈려도 클립보드는 건드리지 않는다.
+                guard !Task.isCancelled, !isClosed else { return }
+                PhotoClipboard.put(jpeg, on: pasteboard)
+                phase = .choosing
+                didCopy = true
+            } catch {
+                guard !Task.isCancelled else { return }
+                phase = .choosing
+                errorMessage = Self.copyMessage(for: error)
+            }
+        }
+    }
+
+    private static func copyMessage(for error: any Error) -> String {
+        if error.isOutOfSpace { return ExportText.copyOutOfSpace }
+        switch error as? PhotoClipboard.Failure {
+        case .gone: return ExportText.notFound
+        case .originalDamaged: return ExportText.copyDamaged
+        case .notMade: return ExportText.copyNotMade
+        case .originalUnavailable, nil: return ExportText.copyUnavailable
+        }
+    }
+
     func cancel() {
+        if case .copying = phase {
+            making?.cancel()
+            phase = .choosing
+            return
+        }
         guard case .making = phase else { return }
         making?.cancel()
         if stage?.isVideos == true, !isClosed {
