@@ -93,3 +93,24 @@ extension EnvironmentValues {
     /// 단위 테스트가 띄운 화면에서 기다리지 않게 줄인다.
     @Entry var noticeLifetime: Duration = NoticeLifetime.success
 }
+
+/// 편집기 밖에서 바꾼 것을 잠깐 알리는 알림. 5초 뒤 사라지고 아래로 쓸면 바로 치운다.
+/// VoiceOver와 스위치 제어를 켰으면 남고 닫기를 둔다. 실패 알림에는 쓰지 않는다.
+struct TimedNotice<ID: Hashable>: View {
+    let id: ID
+    let message: String
+    let buttonTitle: String
+    let action: () -> Void
+    let dismiss: () -> Void
+
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+
+    var body: some View {
+        SaveNotice(
+            message: message, buttonTitle: buttonTitle, action: action,
+            close: voiceOver || switchControl ? dismiss : nil
+        )
+        .expires(id: id, isPaused: false, dismiss: dismiss)
+    }
+}

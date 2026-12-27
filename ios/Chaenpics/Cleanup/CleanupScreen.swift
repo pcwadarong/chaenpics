@@ -52,9 +52,10 @@ struct CleanupScreen: View {
                     .id(message)
                 }
                 if let dismissal = model.dismissal {
-                    SaveNotice(
-                        message: "\(dismissal.count.countText)개를 다시 추천 안 하기로 했어요", buttonTitle: "되돌리기",
-                        action: model.undoDismissal, close: model.closeDismissal
+                    // 알림이 사라져도 "다시 추천 안 하기로 한 항목"에서 되돌릴 수 있어 잠깐만 띄운다.
+                    TimedNotice(
+                        id: dismissal, message: "\(dismissal.count.countText)개를 다시 추천 안 하기로 했어요",
+                        buttonTitle: "되돌리기", action: model.undoDismissal, dismiss: { model.expireDismissal(dismissal) }
                     )
                     .id(dismissal)
                 }

@@ -1188,6 +1188,21 @@ struct CleanupBackgroundSaveTests {
         #expect(screen.model.dismissal == nil)
         for id in saved { #expect(screen.model.items(.screenshot).contains { $0.id == id }) }
     }
+
+    @Test("다시 추천 안 함 알림의 시간이 다 됐을 때, 그사이 뜬 새 알림은 닫지 않아야 한다")
+    func expiringOldDismissalKeepsNewer() async throws {
+        let screen = await open(MockPhotoRepository(library: library))
+        let ids = Array(screen.model.items(.screenshot).prefix(2)).map(\.id)
+        await screen.model.setDismissed(true, [ids[0]])
+        let first = try #require(screen.model.dismissal)
+        await screen.model.setDismissed(true, [ids[1]])
+        let second = try #require(screen.model.dismissal)
+
+        screen.model.expireDismissal(first)
+        #expect(screen.model.dismissal == second)
+        screen.model.expireDismissal(second)
+        #expect(screen.model.dismissal == nil)
+    }
 }
 
 extension CleanupSelection {

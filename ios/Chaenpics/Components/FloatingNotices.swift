@@ -3,7 +3,7 @@ import SwiftUI
 extension View {
     /// 화면 위에 떠 있는 알림 묶음. 화면은 알림 뒤와 옆까지 그대로 보이고 눌린다.
     /// 탭 화면이면 떠 있는 탭 막대 위에, 사진 화면이 떠 있으면 그 아래 막대 위에 놓인다(`noticeBottomInset`).
-    /// 사진을 고르는 동안에는 화면 아래의 선택 바를 가리지 않게 화면 밑에 자리를 잡는다.
+    /// 사진을 고르는 동안에는 화면 아래의 선택 바 위에 놓인다(`SelectionBarHeightKey`).
     func floatingNotices<Notices: View>(@ViewBuilder _ notices: () -> Notices) -> some View {
         modifier(FloatingNotices(notices: notices()))
     }
@@ -14,14 +14,13 @@ private struct FloatingNotices<Notices: View>: ViewModifier {
     @Environment(\.noticeBottomInset) private var bottomInset
     @Environment(\.isSelectingPhotos) private var isSelecting
 
-    // 두 자리 모두 늘 붙여 둔다. 고르기를 켜고 끌 때 화면을 if로 갈라 그리면 내비게이션 스택이 새로 만들어진다.
+    @State private var selectionBarHeight: CGFloat = 0
+
     func body(content: Content) -> some View {
         content
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if isSelecting.wrappedValue { stack }
-            }
+            .onPreferenceChange(SelectionBarHeightKey.self) { selectionBarHeight = $0 }
             .overlay(alignment: .bottom) {
-                if !isSelecting.wrappedValue { stack.padding(.bottom, bottomInset + 4) }
+                stack.padding(.bottom, (isSelecting.wrappedValue ? selectionBarHeight : bottomInset) + 4)
             }
     }
 

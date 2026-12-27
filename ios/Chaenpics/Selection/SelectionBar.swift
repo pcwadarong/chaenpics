@@ -107,6 +107,9 @@ extension View {
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.Colors.ink, ignoresSafeAreaEdges: .bottom)
+            .background {
+                GeometryReader { Color.clear.preference(key: SelectionBarHeightKey.self, value: $0.size.height) }
+            }
     }
 
     /// 고르는 화면에 단다. 안 보이게 된 사진을 고른 것에서 빼고, 고르는 동안 하단 탭을 숨긴다.
@@ -129,4 +132,11 @@ private struct PhotoSelecting: ViewModifier {
             .onAppear { isSelectingPhotos.wrappedValue = selection != nil }
             .onDisappear { isSelectingPhotos.wrappedValue = false }
     }
+}
+
+/// 화면 아래 선택 바의 높이. 떠 있는 알림이 이만큼 올라가 바를 가리지 않는다(`floatingNotices`).
+/// 안전 영역으로는 탭 안의 NavigationStack 너머 화면에 전달되지 않아 높이를 위로 올려 보낸다.
+struct SelectionBarHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

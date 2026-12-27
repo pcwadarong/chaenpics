@@ -87,7 +87,10 @@ final class CleanupModel: MoveDestinations {
         Task { await setDismissed(false, dismissal) }
     }
 
-    func closeDismissal() { dismissal = nil }
+    /// 알림 시간이 다 됐을 때. 그사이 새 알림이 떴으면 그건 두고 그 알림 몫만 닫는다.
+    func expireDismissal(_ ids: [CleanupItem.ID]) {
+        if dismissal == ids { dismissal = nil }
+    }
 
     /// 한 번에 보내는 요청 수. 서버가 하나씩 받아 수백 개면 차례로 보내기엔 길고, 한꺼번에 보내면 Worker에 몰린다.
     static let maxConcurrentSaves = 4

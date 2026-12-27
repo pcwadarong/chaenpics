@@ -7,18 +7,24 @@ struct SaveNotices: View {
     @State private var listed: UndoFailure?
 
     var body: some View {
+        // 시트는 묶음 바깥에 한 번만 붙인다. ForEach나 Group에 붙이면 알림마다 같은 시트가 생긴다.
+        VStack(spacing: 0) { notices }
+            .sheet(item: $listed, onDismiss: {
+                // 시트에서 다시 시도해 되돌렸으면 실패 알림도 치운다.
+                for failure in editor.undoFailures where failure.form.didUndo { editor.dismissUndoFailure(failure.id) }
+            }) { failure in
+                UndoSheet(
+                    title: failure.prompt.title, detail: failure.prompt.detail, count: failure.prompt.count, form: failure.form,
+                    fileName: failure.prompt.fileName, store: failure.prompt.undo
+                )
+            }
+    }
+
+    @ViewBuilder
+    private var notices: some View {
         // 되돌리기 알림은 고르기를 시작하거나 새 알림이 오면 가려진다. 그 결과는 여기서 닫을 때까지 남긴다.
         ForEach(editor.undoFailures) { failure in
             undoFailure(failure)
-        }
-        .sheet(item: $listed, onDismiss: {
-            // 시트에서 다시 시도해 되돌렸으면 실패 알림도 치운다.
-            for failure in editor.undoFailures where failure.form.didUndo { editor.dismissUndoFailure(failure.id) }
-        }) { failure in
-            UndoSheet(
-                title: failure.prompt.title, detail: failure.prompt.detail, count: failure.prompt.count, form: failure.form,
-                fileName: failure.prompt.fileName, store: failure.prompt.undo
-            )
         }
         // 저장이 실패하기 전에 사진 정보를 떠났을 수 있어 어느 화면에서든 보이게 한다.
         if !editor.failedFavoriteIds.isEmpty {
