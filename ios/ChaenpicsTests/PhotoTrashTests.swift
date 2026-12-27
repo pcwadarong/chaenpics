@@ -237,4 +237,40 @@ struct PhotoTrashScreenTests {
         // photo-03이 앞에 돌아와 photo-05는 다섯 번째다.
         try await waitForPosition("10장 중 5번째", on: screen)
     }
+
+    @Test("지운 사진이 사라지고 다음 사진이 들어오는 동안 편집을 눌러도 지운 사진의 편집 화면이 열리지 않고, 들어온 뒤에는 그 사진의 편집 화면이 열려야 한다",
+          .timeLimit(.minutes(1)))
+    func editWaitsForNextPhoto() async throws {
+        let base = MockPhotoRepository(library: library)
+        let repository = ScriptedRepository(base: base)
+        let screen = try screen("photo-02", repository: repository, editor: PhotoEditor(repository: repository))
+        try await waitForPosition("10장 중 2번째", on: screen)
+
+        try await screen.tap("이 사진 삭제")
+        // 지우기를 확인한 바로 뒤, 장이 사라지기 시작한 순간에 편집을 누른다. 지운 photo-02의 편집 화면이 열리면 안 된다.
+        // 막대가 꺼진 모양으로 바뀌기 전이라 버튼은 아직 눌린다.
+        var pressedWhileVanishing: Bool?
+        try await screen.tap("사진 1장 삭제") {
+            pressedWhileVanishing = screen.element("편집")?.activate()
+        }
+        try await waitUntil { pressedWhileVanishing != nil }
+        #expect(pressedWhileVanishing == true)
+        // 다음 사진이 밀려 들어오는 동안에도 누른다. 다 들어온 뒤에 눌린 것은 보이는 photo-03의 편집 화면을 연다.
+        let until = ContinuousClock.now + .milliseconds(700)
+        while ContinuousClock.now < until, await repository.largeThumbnailIds.ids.isEmpty {
+            if let edit = screen.element("편집"), edit.isEnabled { _ = edit.activate() }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await !repository.largeThumbnailIds.ids.contains("photo-02"))
+
+        try await waitForPosition("9장 중 2번째", on: screen)
+        if await repository.largeThumbnailIds.ids.isEmpty { try await screen.tap("편집") }
+        for _ in 0..<300 where await repository.largeThumbnailIds.ids.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await repository.largeThumbnailIds.ids == ["photo-03"])
+        // 띄운 편집 화면을 닫아 다른 테스트에 남기지 않는다.
+        try await screen.tap("취소")
+        try await waitUntil { !screen.exists("취소") }
+    }
 }

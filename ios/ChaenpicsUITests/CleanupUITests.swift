@@ -82,7 +82,7 @@ final class CleanupUITests: AppUITestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { kept.isSelected })
         XCTAssertTrue(summary.label.hasPrefix("5장 선택"), summary.label)
         open("고른 사진 삭제")
-        let whole = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '이 묶음에 남는 사진이 없어요'")).firstMatch
+        let whole = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '이 묶음에는 남는 사진이 없어요'")).firstMatch
         XCTAssertTrue(whole.appears(within: 5))
         capture("cleanup-similar-whole-group")
         tapOutsideDialog()
@@ -91,7 +91,7 @@ final class CleanupUITests: AppUITestCase {
         check(kept)
         XCTAssertTrue(waitUntil(timeout: 3) { !kept.isSelected })
         open("고른 사진 삭제")
-        let partial = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '1장을 남겨요'")).firstMatch
+        let partial = app.staticTexts.matching(NSPredicate(format: "label == '사진 4장을 휴지통으로 보내요. 30일 동안 되돌릴 수 있어요.'")).firstMatch
         XCTAssertTrue(partial.appears(within: 5))
         confirmTrash()
         // 남길 사진만 남은 묶음은 더 정리할 것이 없어 목록에서 빠진다.

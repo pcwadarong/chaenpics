@@ -38,8 +38,10 @@ final class HostedScreen {
         throw CancellationError()
     }
 
-    /// 나타날 때까지 기다려 누른다.
-    func tap(_ label: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    /// 나타날 때까지 기다려 누른다. 확인 메뉴의 버튼이면 `then`을 버튼 동작 바로 뒤, 화면이 다시 그려지기 전에 부른다.
+    func tap(
+        _ label: String, then: (@MainActor () -> Void)? = nil, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
         var element = try await find(label, sourceLocation: sourceLocation)
         // 막대가 있는 화면은 접근성 정보가 한 박자 늦게 바뀐다. 막 켜진 버튼을 기다린다.
         for _ in 0..<100 where !element.isEnabled {
@@ -47,11 +49,13 @@ final class HostedScreen {
             element = self.element(label) ?? element
         }
         #expect(element.isEnabled, "\(label)을 누를 수 없다", sourceLocation: sourceLocation)
-        #expect(element.activate() || press(element), "\(label)이 눌리지 않는다", sourceLocation: sourceLocation)
+        // #expect 안에서 누르면 매크로가 식을 나눠 다시 불러 두 번 눌릴 수 있어, 먼저 누르고 결과만 본다.
+        let isPressed = if let then { press(element, then: then) } else { element.activate() || press(element) }
+        #expect(isPressed, "\(label)이 눌리지 않는다", sourceLocation: sourceLocation)
     }
 
     /// iOS 세그먼트의 칸과 확인 메뉴(`confirmationDialog`)의 버튼은 `accessibilityActivate`에 답하지 않아 손가락이 하는 일을 직접 한다.
-    private func press(_ element: NSObject) -> Bool {
+    private func press(_ element: NSObject, then: (@MainActor () -> Void)? = nil) -> Bool {
         let control = sequence(first: element as? UIView, next: { $0?.superview }).lazy.compactMap { $0 as? UISegmentedControl }.first
         if let control, let index = (0..<control.numberOfSegments).first(where: { control.titleForSegment(at: $0) == element.accessibilityLabel }) {
             control.selectedSegmentIndex = index
@@ -67,7 +71,10 @@ final class HostedScreen {
               let handler = action.value(forKey: "handler") else { return false }
         typealias Handler = @convention(block) (UIAlertAction) -> Void
         let call = unsafeBitCast(handler as AnyObject, to: Handler.self)
-        alert.dismiss(animated: false) { call(action) }
+        alert.dismiss(animated: false) {
+            call(action)
+            then?()
+        }
         return true
     }
 

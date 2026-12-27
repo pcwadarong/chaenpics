@@ -507,7 +507,7 @@ struct SelectionScreenTests {
         try await screen.find("1장 선택 · 2.8MB")
 
         try await screen.tap("고른 사진 삭제")
-        try await screen.find("고른 사진 1장을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요")
+        try await screen.find("사진 1장을 휴지통으로 보내요. 30일 동안 되돌릴 수 있어요.")
         try await screen.cancelDialog()
         #expect(editor.batchChanges.isEmpty)
         #expect(!screen.exists("휴지통으로 보내기"))

@@ -29,6 +29,13 @@ actor Gate {
     }
 }
 
+/// 부른 순서대로 사진 id를 적어 둔다.
+actor IdLog {
+    private(set) var ids: [String] = []
+
+    func append(_ id: String) { ids.append(id) }
+}
+
 actor Counter {
     private(set) var count = 0
 
@@ -66,6 +73,9 @@ struct ScriptedRepository: PhotoRepository {
     let thumbnailReads = Counter()
     /// 큰 썸네일(1600px) 읽기 수.
     let largeThumbnailReads = Counter()
+    /// `editedThumbnail`을 거치지 않고 큰 썸네일을 읽은 사진. 사진 화면은 `editedThumbnail`로 읽어, 편집 화면이 연 사진만 남는다.
+    let largeThumbnailIds = IdLog()
+    @TaskLocal private static var readsEdited = false
     /// 그림을 돌려준 썸네일 읽기 수.
     let thumbnailsReturned = Counter()
     private let thumbnailStep: @Sendable (_ read: Int) -> Step
@@ -248,9 +258,20 @@ struct ScriptedRepository: PhotoRepository {
         try await edit { try await base.saveExportPreset(preset, replacing: replacing) }
     }
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage {
-        if size == .large { _ = await largeThumbnailReads.next() }
+        if size == .large {
+            _ = await largeThumbnailReads.next()
+            if !Self.readsEdited { await largeThumbnailIds.append(photoId) }
+        }
         let image = try await run(thumbnailStep(await thumbnailReads.next())) { try await base.thumbnail(for: photoId, size: size) }
         _ = await thumbnailsReturned.next()
+        return image
+    }
+
+    /// 기본 구현(`PhotoRepository.editedThumbnail`)과 같고, 그 안의 썸네일 읽기를 편집 화면의 것과 가른다.
+    func editedThumbnail(for photoId: Photo.ID, editJson: String?, size: ThumbnailSize) async throws -> UIImage {
+        let original = try await Self.$readsEdited.withValue(true) { try await thumbnail(for: photoId, size: size) }
+        guard case .edited(let edit) = PhotoEdit.read(editJson), edit.changesGeometry else { return original }
+        guard let image = edit.rendered(original) else { throw PhotoEditRenderFailed() }
         return image
     }
 }
