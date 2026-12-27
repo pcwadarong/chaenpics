@@ -52,41 +52,9 @@ struct GridColumnsTests {
         #expect(GridColumns.settled(from: 3, scale: 0.38) == 10)
     }
 
-    @Test("빠르게 벌리거나 오므린 채 놓을 때, 짧게 움직였어도 한 단계는 가고 크게 움직였으면 한 단계 더 갈 수 있어야 한다")
-    func flickReachesFurther() {
-        // 7%만 벌렸어도 튕기면(초당 2배) 한 단계 간다. 천천히면 그대로다.
-        #expect(GridColumns.settled(from: 3, scale: 1.07, velocity: 2) == 1)
-        #expect(GridColumns.settled(from: 3, scale: 1.07, velocity: 0.1) == 3)
-        #expect(GridColumns.settled(from: 3, scale: 0.93, velocity: -2) == 6)
-        // 인식기에 1.107배, 초당 0.22배로 들어온 가벼운 벌리기(화면 시험)는 빠르기 없이 한 단계 간다.
-        #expect(GridColumns.settled(from: 3, scale: 1.107, velocity: 0.22) == 1)
-        // 1.5배는 천천히면 6, 빠르면 3이다.
-        #expect(GridColumns.settled(from: 10, scale: 1.5) == 6)
-        #expect(GridColumns.settled(from: 10, scale: 1.5, velocity: 4) == 3)
-        // 아무리 빨라도 한 단계를 더 넘지 않는다.
-        #expect(GridColumns.settled(from: 10, scale: 1.12, velocity: 100) == 6)
-        #expect(GridColumns.settled(from: 1, scale: 0.88, velocity: -100) == 3)
-    }
-
-    @Test("두 손가락으로 빠르게 스크롤하다 사이가 조금 변한 채 놓을 때, 단계가 그대로여야 한다", arguments: [
-        (CGFloat(1.05), CGFloat(0.25)), (1.04, 0.30), (1.05, 0.20), (1.08, 0),
-        (1 / 1.05, -0.25), (1 / 1.04, -0.30), (1 / 1.05, -0.20), (1 / 1.08, 0),
-        // 움직임은 작은데 손을 떼며 빠르기가 튄 경우.
-        (1.05, 5), (1 / 1.05, -5),
-    ] as [(CGFloat, CGFloat)])
-    func twoFingerScrollKeepsStep(scale: CGFloat, velocity: CGFloat) {
-        #expect(GridColumns.settled(from: 3, scale: scale, velocity: velocity) == 3)
-    }
-
-    @Test("거의 움직이지 않았거나 되돌아오며 놓을 때, 빠르기 때문에 단계가 바뀌거나 뒤집히지 않아야 한다")
-    func velocityNeverFlipsOrStartsAChange() {
-        // 떨림(2%) 중에 빠르기가 튀어도 그대로다.
-        #expect(GridColumns.settled(from: 3, scale: 1.02, velocity: 5) == 3)
-        #expect(GridColumns.settled(from: 3, scale: 0.98, velocity: -5) == 3)
-        // 벌린 뒤 손을 떼며 살짝 되돌아와도 벌린 쪽으로 간다. 반대쪽으로 가지 않는다.
-        #expect(GridColumns.settled(from: 3, scale: 1.3, velocity: -3) == 1)
-        #expect(GridColumns.settled(from: 3, scale: 0.8, velocity: 3) == 6)
-        #expect(GridColumns.settled(from: 3, scale: 1.2, velocity: .nan) == 1)
+    @Test("두 손가락을 함께 움직이다 사이가 조금 변했을 때, 단계가 그대로여야 한다", arguments: [CGFloat(1.05), 1.08, 1 / 1.05, 1 / 1.08] as [CGFloat])
+    func fingersMovingTogetherKeepStep(scale: CGFloat) {
+        #expect(GridColumns.live(from: 3, current: 3, scale: scale) == 3)
     }
 
     /// 시작한 단계에서 손가락 배율을 차례로 밟아 가며 보이는 단계.
@@ -128,18 +96,6 @@ struct GridColumnsTests {
         #expect(liveSteps(from: 3, through: [0.9, 1.0, 1.2]) == [6, 3, 1])
         // 6 → 10의 경계(3/√60≈0.387)에서도 같다.
         #expect(liveSteps(from: 3, through: [0.9, 0.38, 0.39, 0.395, 0.38]) == [6, 10, 10, 10, 10])
-    }
-
-    @Test("손을 뗄 때, 벌리는 중에 보이던 단계를 지키고 튕겼으면 그만큼 더 가야 한다")
-    func releaseKeepsLiveStep() {
-        // 경계 근처에서 되돌아온 채 놓아도 보이던 6이다.
-        #expect(GridColumns.released(from: 3, current: 6, scale: 0.93, velocity: 0) == 6)
-        // 10% 안쪽이어도 튕기면 한 단계 간다.
-        #expect(GridColumns.released(from: 3, current: 3, scale: 1.07, velocity: 2) == 1)
-        #expect(GridColumns.released(from: 3, current: 3, scale: 1.07, velocity: 0.1) == 3)
-        // 이미 바꾼 뒤 튕기면 한 단계 더 간다.
-        #expect(GridColumns.released(from: 10, current: 6, scale: 1.5, velocity: 4) == 3)
-        #expect(GridColumns.released(from: 10, current: 6, scale: 1.5, velocity: 0) == 6)
     }
 
     @Test("손가락을 따라 그림을 키울 때, 끝 단계를 조금만 넘어야 한다")
@@ -296,22 +252,84 @@ struct GridGestureTests {
         #expect(!Area.pinchMayStart(at: CGPoint(x: 200, y: -10), in: grid))
     }
 
-    @Test("인식기가 시작하기 전에 벌린 만큼을 배율에 더해야 한다")
-    func catchUpCountsMovementBeforeRecognized() {
-        // 손가락 사이가 100pt로 닿아 113pt에서 인식기가 시작했다(배율 1). 그때부터 1.107배면 손가락은 1.25배 벌렸다.
-        let catchUp = Area.catchUp(touchDown: 100, began: 113, recognizerScale: 1)
-        #expect(abs(1.107 * catchUp - 1.25) < 0.01)
-        #expect(Area.catchUp(touchDown: 100, began: 90, recognizerScale: 1) == 0.9)
-        // 잴 수 없거나 터무니없으면 인식기 배율을 그대로 쓴다.
-        #expect(Area.catchUp(touchDown: nil, began: 113, recognizerScale: 1) == 1)
-        #expect(Area.catchUp(touchDown: 0, began: 113, recognizerScale: 1) == 1)
-        #expect(Area.catchUp(touchDown: 100, began: 300, recognizerScale: 1) == 1)
-        #expect(Area.catchUp(touchDown: 7.8, began: 16, recognizerScale: 1) > 2)
-    }
-
     @MainActor @Test("두 손가락을 댈 때, 벌리기가 꾹 누르기의 실패를 기다리지 않아야 한다")
     func pinchDoesNotWaitForPress() {
         let area = Area()
         #expect(!area.gestureRecognizer(area.press, shouldBeRequiredToFailBy: area.pinch))
+    }
+}
+
+/// 벌리기 인식기가 손가락을 세는 규칙. 손가락이 하나씩 닿는 실제 손짓은 `GridPinchUITests`가 본다.
+struct PinchFingersTests {
+    @Test("한 손가락으로 스크롤하다 둘째 손가락이 닿을 때, 닿은 때의 사이를 1로 재고 움직이면 시작해야 한다")
+    func secondFingerStartsPinch() {
+        var fingers = PinchFingers<Int>()
+        fingers.down(1, at: CGPoint(x: 100, y: 400))
+        fingers.move(1, to: CGPoint(x: 100, y: 370))
+        let early = fingers.start()
+        #expect(!early)
+        fingers.down(2, at: CGPoint(x: 200, y: 370))
+        #expect(fingers.scale == 1)
+        fingers.move(2, to: CGPoint(x: 210, y: 370))
+        let started = fingers.start()
+        #expect(started)
+        #expect(fingers.isPinching)
+        #expect(abs(fingers.scale - 1.1) < 0.000_1)
+        let restarted = fingers.start()
+        #expect(!restarted)
+    }
+
+    @Test("손가락 하나를 뗄 때, 벌리기가 끝나고 뗀 때의 배율이 남고 다시 시작하지 않아야 한다")
+    func liftingOneFingerEnds() {
+        var fingers = PinchFingers<Int>()
+        fingers.down(1, at: .zero)
+        fingers.down(2, at: CGPoint(x: 100, y: 0))
+        fingers.move(2, to: CGPoint(x: 130, y: 0))
+        let started = fingers.start()
+        #expect(started)
+        fingers.up(2)
+        #expect(!fingers.isPinching)
+        #expect(abs(fingers.scale - 1.3) < 0.000_1)
+        // 남은 손가락이 움직여도, 다른 손가락을 다시 대도 다시 시작하지 않는다.
+        fingers.move(1, to: CGPoint(x: 0, y: -60))
+        fingers.down(3, at: CGPoint(x: 50, y: 0))
+        fingers.move(3, to: CGPoint(x: 80, y: 0))
+        let restarted = fingers.start()
+        #expect(!restarted)
+        #expect(abs(fingers.scale - 1.3) < 0.000_1)
+    }
+
+    @Test("둘째 손가락이 움직이기 전에 떨어질 때, 벌리기로 치지 않고 다음 손가락이 닿은 때부터 다시 재야 한다")
+    func tapBeforeMovingDoesNotCount() {
+        var fingers = PinchFingers<Int>()
+        fingers.down(1, at: .zero)
+        fingers.down(2, at: CGPoint(x: 100, y: 0))
+        fingers.up(2)
+        #expect(fingers.startDistance == nil)
+        fingers.down(3, at: CGPoint(x: 50, y: 0))
+        fingers.move(3, to: CGPoint(x: 100, y: 0))
+        let started = fingers.start()
+        #expect(started)
+        #expect(abs(fingers.scale - 2) < 0.000_1)
+    }
+
+    @Test("셋째 손가락이 닿을 때, 받지 않고 두 손가락으로만 재야 한다")
+    func ignoresThirdFinger() {
+        var fingers = PinchFingers<Int>()
+        fingers.down(1, at: .zero)
+        fingers.down(2, at: CGPoint(x: 100, y: 0))
+        let accepted = fingers.down(3, at: CGPoint(x: 300, y: 0))
+        #expect(!accepted)
+        fingers.move(3, to: CGPoint(x: 900, y: 0))
+        #expect(fingers.scale == 1)
+    }
+
+    @Test("두 손가락이 한 점에 닿았을 때, 배율이 1에 머물러야 한다")
+    func overlappingFingersKeepScale() {
+        var fingers = PinchFingers<Int>()
+        fingers.down(1, at: .zero)
+        fingers.down(2, at: .zero)
+        fingers.move(2, to: CGPoint(x: 50, y: 0))
+        #expect(fingers.scale == 1)
     }
 }

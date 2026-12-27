@@ -178,7 +178,7 @@ struct PhotoGrid: View {
                         )
                     },
                     changed: { step($0) },
-                    ended: { settle($0, velocity: $1) },
+                    ended: { settle($0) },
                     // 놓은 크기에서 새 칸 크기로 줄어드는 동안은 그림과 칸 자리가 달라 고르는 손짓을 받지 않는다.
                     isSettling: { zoom.suppressesTaps }
                 ) : nil)
@@ -241,16 +241,16 @@ struct PhotoGrid: View {
         return shift
     }
 
-    /// 손을 뗐을 때. 벌리는 중에 보이던 단계를 지키고 튕기듯 놓았으면 한 번 더 고른다(`GridColumns.released`).
+    /// 손을 뗐을 때. 벌리는 중에 보이던 단계를 지킨다(`GridColumns.live`).
     /// 바뀌지 않으면 지금 단계의 칸 크기로 돌아간다. 취소되면(`scale`이 nil) 벌리는 중에 바꾼 단계는 그대로 둔다.
-    private func settle(_ scale: CGFloat?, velocity: CGFloat) -> SelectGestureArea.Shift {
+    private func settle(_ scale: CGFloat?) -> SelectGestureArea.Shift {
         // 벌리는 중에 손가락 밑 사진이 목록에서 빠지면 `step`이 먼저 풀어 둔다. 그때도 늦게 뗀 손가락이 사진을 열지 않게 뗀 때를 찍는다.
         zoom.lifted()
         guard let columns = zoom.columns, let first = zoom.startColumns else {
             zoom.release(animated: !reduceMotion)
             return .init()
         }
-        let next = scale.map { GridColumns.released(from: first, current: columns, scale: $0, velocity: velocity) } ?? columns
+        let next = scale.map { GridColumns.live(from: first, current: columns, scale: $0) } ?? columns
         guard next != columns, let start = zoom.start, let anchor = start.anchor else {
             zoom.release(animated: !reduceMotion)
             resetBuiltRange(columns)
