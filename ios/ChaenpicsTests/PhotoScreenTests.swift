@@ -109,6 +109,37 @@ struct PhotoLibraryTests {
 
 @MainActor
 struct PhotoScreenReadTests {
+    @Test("정보를 읽는 중이라 정보가 짧을 때도, 바깥 스크롤을 위아래로 끌 수 있고 위로는 움직이지 않아야 한다", .timeLimit(.minutes(1)))
+    func shortInfoStillDrags() async throws {
+        // 폴더 목록 읽기가 끝나지 않아 정보는 읽는 중으로 남는다.
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load()), step: { _ in .wait })
+        let screen = PhotoScreen(
+            photoId: "photo-01", photoIds: ["photo-01", "photo-02"], origin: "받은 편지함",
+            repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
+        )
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: screen)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await waitUntil { window.rootViewController?.pager != nil }
+        let pager = try #require(window.rootViewController?.pager)
+        let scroll = try #require(
+            sequence(first: pager.view as UIView, next: { $0.superview }).lazy.compactMap { $0 as? UIScrollView }.first
+        )
+        try await waitUntil { scroll.window != nil && scroll.bounds.height > 0 }
+        await repository.gate.waitForCalls(1)
+        window.layoutIfNeeded()
+        let inset = scroll.adjustedContentInset
+        #expect(scroll.contentSize.height + inset.top + inset.bottom <= scroll.bounds.height, "정보가 짧지 않아 이 경우를 보지 못한다")
+
+        // 크기에 따라 튀기를 끄면 짧은 스크롤은 끌기를 시작하지 않아, 내려서 닫을 수 없다.
+        #expect(scroll.isScrollEnabled)
+        #expect(scroll.alwaysBounceVertical)
+        scroll.contentOffset.y = 40 - inset.top
+        #expect(scroll.contentOffset.y == -inset.top)
+    }
+
     @Test("여러 장을 넘겼을 때, 사진 목록은 들어올 때 한 번만 읽어야 한다", .timeLimit(.minutes(1)))
     func readsOnceWhilePaging() async throws {
         let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load()))

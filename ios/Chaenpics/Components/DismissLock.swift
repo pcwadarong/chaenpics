@@ -7,9 +7,11 @@ import UIKit
 enum DismissGestures {
     /// `other`가 `recognizer`의 실패를 기다려야 하는지. 사진 화면의 손가락이 먼저 받게 할 때 쓴다.
     /// 내비게이션 안에서 `recognizer`가 달린 뷰를 감싼 뷰의 인식기만 기다리게 한다. 창(UIWindow)의 홈 화면 가기 같은 시스템 손가락,
-    /// 같은 뷰나 안쪽 뷰의 인식기, 왼쪽 끝 돌아가기는 기다리게 하지 않는다.
+    /// 같은 뷰나 안쪽 뷰의 인식기, 왼쪽 끝 돌아가기, 감싼 스크롤 뷰의 인식기는 기다리게 하지 않는다.
+    /// 감싼 스크롤은 정보가 열린 동안 사진과 정보를 함께 움직인다. 사진 칸의 오므리기는 한 손가락이면 손을 뗄 때까지 끝나지 않아,
+    /// 그것을 기다리면 사진 위에서 시작한 스크롤이 움직이지 않는다.
     static func makesWait(_ other: UIGestureRecognizer, for recognizer: UIGestureRecognizer) -> Bool {
-        guard !(other is UIScreenEdgePanGestureRecognizer),
+        guard !(other is UIScreenEdgePanGestureRecognizer), !(other.view is UIScrollView),
               let view = recognizer.view, let otherView = other.view, otherView !== view, view.isDescendant(of: otherView),
               let navigationView = navigationView(of: view)
         else { return false }

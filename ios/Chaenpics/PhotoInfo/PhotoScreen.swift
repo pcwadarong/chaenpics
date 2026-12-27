@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 사진 한 장을 크게 보고 정보를 읽는다. 들어온 화면에 보이던 순서대로 좌우로 넘긴다.
 /// 사진 앱처럼 들어오면 사진만 보이고, 위로 쓸거나 막대의 i를 누르면 사진이 위로 작아지며 정보가 올라온다(소유자 결정, 2026-12-26).
+/// 정보가 열리면 사진과 정보가 한 스크롤로 함께 올라가고, 빠르게 내리면 닫히고 천천히 내리면 스크롤된다(소유자 결정, 2026-12-27).
 struct PhotoScreen: View {
     /// 들어온 순간의 목록. 날짜나 즐겨찾기를 바꿔도 보던 사진의 앞뒤가 바뀌지 않게 그대로 둔다.
     let photoIds: [Photo.ID]
@@ -20,8 +21,8 @@ struct PhotoScreen: View {
     @Environment(\.photoZoomNamespace) private var zoomNamespace
     @State private var photoId: Photo.ID
     @State private var panel: InfoPanel
-    /// 정보를 맨 위에서 더 끌어 내린 거리. 손을 뗄 때 충분히 내렸으면 정보를 닫는다.
-    @State private var infoPull: CGFloat = 0
+    /// 정보가 열린 동안 사진과 정보를 함께 움직이는 바깥 스크롤.
+    @State private var infoScroll = InfoScroll()
     @State private var loader: Loader<PhotoLibrary>
     @State private var thumbnails: LargeThumbnails
     @State private var liveVideos: LiveVideos
@@ -56,8 +57,6 @@ struct PhotoScreen: View {
 
     /// 정보가 열렸을 때의 사진 높이. 시안의 사진 높이 210pt에서 상태 막대 47pt를 뺀 높이다.
     private static let photoHeight: CGFloat = 210 - 47
-    /// 정보를 맨 위에서 이만큼 더 끌어 내렸다 놓으면 닫는다.
-    private static let closingPull: CGFloat = 60
 
     /// `showsInfo`면 정보가 열린 채로 시작한다. 메모 모아보기처럼 정보를 보러 들어오는 길에서 쓴다.
     init(
@@ -111,44 +110,70 @@ struct PhotoScreen: View {
             // 끝을 넘겨 끌 때도 사진이 사진만인 자리보다 커지거나 열린 자리보다 작아지지 않게 둔다.
             let photoHeight = wholeHeight - (wholeHeight - openHeight) * min(max(progress, 0), 1)
 
-            VStack(spacing: 0) {
-                PhotoPager(
-                    photoIds: pageIds,
-                    photoId: $photoId,
-                    thumbnails: thumbnails,
-                    liveVideos: liveVideos,
-                    original: zoomedOriginal,
-                    fill: progress,
-                    photo: { loader.value?.info(of: $0)?.photo },
-                    bundle: { loader.value?.bundleMembers(of: $0) ?? [] },
-                    // 사진 앱처럼 정보가 열렸을 때 사진을 누르면 닫힌다. 사진만 볼 때 손가락으로 누르는 일은 아직 없다.
-                    tap: .init(
-                        touch: panel.isOpen ? { move { $0.close() } } : nil,
-                        voiceOver: { move { $0.toggle() } },
-                        hint: panel.isOpen ? "두 번 탭하면 정보를 닫아요" : "두 번 탭하면 정보를 열어요"
-                    ),
-                    isTurning: $isTurning,
-                    verticalDrag: (
-                        changed: { panel.drag(lift: $0, over: wholeHeight - openHeight) },
-                        ended: { velocity in move { $0.endDrag(velocity: velocity) } }
-                    ),
-                    canDismiss: PhotoZoomTransition.isActive(namespace: zoomNamespace, reduceMotion: reduceMotion)
-                )
-                .overlay(alignment: .bottom) {
-                    // 사진만 볼 때는 사진이 아래 막대 바로 위까지 차서 경계선 없이 이어진다.
-                    if panel.showsInfo { Theme.Colors.rule.frame(height: Theme.Shape.outline) }
+            // 정보가 열린 동안만 스크롤된다. 사진만 볼 때는 위아래 끌기를 사진 칸(`Pager`)이 받아 정보를 올리거나 iOS의 닫기에 넘긴다.
+            ScrollView {
+                VStack(spacing: 0) {
+                    PhotoPager(
+                        photoIds: pageIds,
+                        photoId: $photoId,
+                        thumbnails: thumbnails,
+                        liveVideos: liveVideos,
+                        original: zoomedOriginal,
+                        fill: progress,
+                        photo: { loader.value?.info(of: $0)?.photo },
+                        bundle: { loader.value?.bundleMembers(of: $0) ?? [] },
+                        // 사진 앱처럼 정보가 열렸을 때 사진을 누르면 닫힌다. 사진만 볼 때 손가락으로 누르는 일은 아직 없다.
+                        tap: .init(
+                            touch: panel.isOpen ? { closeInfo() } : nil,
+                            voiceOver: { toggleInfo() },
+                            hint: panel.isOpen ? "두 번 탭하면 정보를 닫아요" : "두 번 탭하면 정보를 열어요"
+                        ),
+                        isTurning: $isTurning,
+                        // 정보가 열린 동안의 위아래 끌기는 바깥 스크롤이 받는다.
+                        verticalDrag: panel.isOpen ? nil : (
+                            changed: { panel.drag(lift: $0, over: wholeHeight - openHeight) },
+                            ended: { velocity in move { $0.endDrag(velocity: velocity) } }
+                        ),
+                        canDismiss: PhotoZoomTransition.isActive(namespace: zoomNamespace, reduceMotion: reduceMotion)
+                    )
+                    .overlay(alignment: .bottom) {
+                        // 사진만 볼 때는 사진이 아래 막대 바로 위까지 차서 경계선 없이 이어진다.
+                        if panel.showsInfo { Theme.Colors.rule.frame(height: Theme.Shape.outline) }
+                    }
+                    .frame(height: photoHeight)
+                    if panel.showsInfo { info }
                 }
-                .frame(height: photoHeight)
-                if panel.showsInfo { info }
+                .offset(y: -panel.shift)
+                // 스크롤 안에서도 사진이 상태 막대 뒤까지 찬다. 스크롤이 위 안전 영역만큼 내용을 내리지 않게 한다.
+                .ignoresSafeArea(edges: .top)
+                .background {
+                    InfoScrollAnchor(
+                        scroll: infoScroll,
+                        pulled: { panel.drag(lift: -$0, over: wholeHeight - openHeight) },
+                        released: { scrolled, pulled, velocity in
+                            release(InfoPanel.release(pulled: pulled, over: wholeHeight - openHeight, velocity: velocity))
+                        }
+                    )
+                    .accessibilityHidden(true)
+                }
             }
+            .scrollDisabled(!panel.isOpen)
+            // 정보가 짧아도(읽는 중, 읽기 실패 포함) 위아래로 끌 수 있어야 내려서 닫힌다. 크기에 따라 끄면 스크롤이 끌기를 시작하지 않는다.
+            // 짧을 때 위로 튀는 것은 `InfoScroll`이 막아 그대로 둔다.
+            .scrollBounceBehavior(.always)
+            .scrollIndicators(panel.isOpen ? .automatic : .hidden)
+            .modifier(NoTopEdgeEffect())
+            .accessibilityIdentifier("사진 화면")
             .ignoresSafeArea(edges: .top)
+            // 시트에서 키보드가 올라와도 정보의 기본 높이가 바뀌지 않게 한다.
+            .ignoresSafeArea(.keyboard)
             // 사진 앱처럼 이 화면에서는 탭 막대를 숨기고 아래 막대를 쓴다. 되돌리기 알림은 아래 막대 위에 뜨게 그 높이를 알린다.
             .onAppear { photoScreenPresence(presenceId, geometry.safeAreaInsets.bottom) }
             .onChange(of: geometry.safeAreaInsets.bottom) { photoScreenPresence(presenceId, geometry.safeAreaInsets.bottom) }
             .onDisappear { photoScreenPresence(presenceId, nil) }
         }
         .background(Theme.Colors.paper)
-        // 정보가 열린 동안은 아래로 끌어도 정보만 닫고(`PullToClose`), 장이 넘어가는 동안은 아직 앞 사진의 칸으로 돌아가게 되어
+        // 정보가 열린 동안은 아래로 끌어도 정보만 닫거나 스크롤하고, 장이 넘어가는 동안은 아직 앞 사진의 칸으로 돌아가게 되어
         // iOS의 닫는 손가락을 끈다. 뒤로 버튼과 왼쪽 끝 돌아가기는 그대로다.
         .background { DismissLock(isLocked: panel.showsInfo || isTurning).accessibilityHidden(true) }
         .photoZoomDestination(photoId)
@@ -224,6 +249,8 @@ struct PhotoScreen: View {
         .onChange(of: pageIds) { followPage() }
         // 끌다 말거나 열었다 닫아도 정보에서 고른 것만 비운다. 들어올 때 누른 사진은 그대로다.
         .onChange(of: panel.showsInfo) { _, shows in if !shows { shownMembers = [:] } }
+        // 다른 사진의 정보는 맨 위부터 보여준다. 묶음에서 JPEG와 RAW를 바꿔도 같다.
+        .onChange(of: shownId) { infoScroll.scrollToTop() }
         .onAppear(perform: followPage)
         .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor, reload: reload) }
         .sheet(item: $editedLink) { LinkSheet(target: $0, editor: editor, reload: reload) }
@@ -236,8 +263,32 @@ struct PhotoScreen: View {
         withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0)) { change(&panel) }
     }
 
+    private func toggleInfo() {
+        if panel.isOpen { closeInfo() } else { move { $0.toggle() } }
+    }
+
+    /// 정보를 닫는다. 정보를 더 올려 봤으면 스크롤을 맨 위로 되돌리되 그만큼 위로 옮겨 그려, 보이던 자리에서 닫히기 시작한다.
+    /// 옮겨 그린 자리가 한 번 그려진 뒤에 닫아야 그 자리에서 움직인다. 같은 차례에 바꾸면 맨 위에서 닫히는 것처럼 튄다.
+    private func closeInfo() {
+        let scrolled = infoScroll.offset
+        guard scrolled > 0 else { return move { $0.close() } }
+        infoScroll.scrollToTop()
+        panel.keepPlace(scrolledBack: scrolled)
+        DispatchQueue.main.async { move { $0.close() } }
+    }
+
+    /// 정보가 열린 채 끌던 손을 뗐다.
+    private func release(_ release: InfoPanel.Release) {
+        switch release {
+        case .close: closeInfo()
+        case .open: move { $0.settle(.open) }
+        // 기본 높이 아래로 내렸다가 다시 올라와 스크롤로 끝났다.
+        case .scroll: if panel.dragProgress != nil { panel.settle(.scroll) }
+        }
+    }
+
     private var info: some View {
-        ScrollView {
+        VStack {
             LoadableContent(loader: loader, failureMessage: "사진 정보를 불러오지 못했어요") { library in
                 let photoId = shownId
                 if members.count > 1 { memberPicker }
@@ -278,11 +329,11 @@ struct PhotoScreen: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("사진 정보")
         // 넘어가는 동안 보이는 정보는 앞 사진의 것이다. 모양은 두고 누르기만 막아 빠르게 넘길 때 깜빡이지 않는다.
         .allowsHitTesting(!isTurning)
-        .modifier(PullToClose(pull: $infoPull, threshold: Self.closingPull) { move { $0.close() } })
-        // 다른 사진의 정보는 맨 위부터 보여준다. 묶음에서 JPEG와 RAW를 바꿔도 같다.
+        // 다른 사진의 정보는 새로 만든다(펼친 EXIF 같은 상태를 잇지 않는다).
         .id(shownId)
     }
 
@@ -373,7 +424,7 @@ struct PhotoScreen: View {
                 // 장이 넘어가는 동안은 앞 사진의 정보가 열려 다른 버튼처럼 듣지 않는다.
                 Button {
                     guard !isTurning else { return }
-                    move { $0.toggle() }
+                    toggleInfo()
                 } label: {
                     // 막대의 버튼은 VoiceOver에 선택 상태를 넘기지 않아, 즐겨찾기처럼 이름으로 지금 상태를 알린다.
                     HeaderIcon(panel.isOpen ? "정보 닫기" : "정보 보기", systemImage: panel.isOpen ? "info.circle.fill" : "info.circle")
@@ -458,23 +509,11 @@ private struct PhotoBarBackground: ViewModifier {
     }
 }
 
-/// 정보를 맨 위에서 더 끌어 내렸다 놓으면 닫는다. 스크롤 위치를 읽는 방법이 iOS 18부터 있어, 그 아래는 사진을 쓸어 내리거나 i로 닫는다.
-private struct PullToClose: ViewModifier {
-    @Binding var pull: CGFloat
-    let threshold: CGFloat
-    let close: () -> Void
-
+/// iOS 26은 위 막대 아래로 스크롤된 내용을 흐리게 덮는다. 사진은 늘 막대 뒤까지 차 있어 사진 위쪽이 어둡게 보여, 스크롤로 바꾸기 전처럼 덮지 않는다.
+private struct NoTopEdgeEffect: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            content
-                .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                    -(geometry.contentOffset.y + geometry.contentInsets.top)
-                } action: { _, pulled in
-                    pull = pulled
-                }
-                .onScrollPhaseChange { old, new in
-                    if old == .interacting, new != .interacting, pull >= threshold { close() }
-                }
+        if #available(iOS 26, *) {
+            content.scrollEdgeEffectHidden(true, for: .top)
         } else {
             content
         }
