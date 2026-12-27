@@ -8,7 +8,7 @@ enum PhotoColor {
     /// 칸 수(4-1-1). 칸 (i, j, k)의 입력은 (i/32, j/32, k/32)다.
     static let dimension = 33
 
-    /// 항목. 순서는 편집 화면의 아이콘 줄 순서다. 저장 키(`rawValue`)는 1-2 표의 이름이다.
+    /// 항목. 순서는 1-2 표의 순서이고 편집 화면의 아이콘 줄과 정규화한 글자도 이 순서다. 저장 키(`rawValue`)는 1-2 표의 이름이다.
     enum Item: String, CaseIterable, Sendable {
         case brightness, contrast, saturation, highlights, shadows, warmth
 

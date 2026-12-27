@@ -44,7 +44,8 @@ struct PhotoEdit: Equatable, Sendable {
         case unreadable
     }
 
-    static let colorKeys = ["brightness", "contrast", "saturation", "highlights", "shadows", "warmth"]
+    /// 1-2 표의 순서다. 정규화한 글자의 `color` 안도 이 순서로 쓴다.
+    static let colorKeys = PhotoColor.Item.allCases.map(\.rawValue)
 
     /// 돌리기, 반전, 각도, 자르기 중 하나라도 있는지.
     var changesGeometry: Bool { turns != 0 || flip || angle != 0 || crop != .whole }
