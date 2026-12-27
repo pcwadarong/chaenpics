@@ -370,7 +370,7 @@ describe("끈 영상 지우기", () => {
     await makeLive(["photo-01"]);
     await liveOff(["photo-01"]);
     await offSince("photo-01");
-    await sql(`UPDATE photos SET deleted_at = '${LONG_AGO}' WHERE id = 'photo-02'`);
+    await sql(`UPDATE photos SET deleted_at = '${LONG_AGO}', purge_requested_at = '${LONG_AGO}' WHERE id = 'photo-02'`);
     const result = await emptyTrash(await server.env(), [{ id: "photo-02", deleted_at: LONG_AGO }], 1);
 
     expect(result).not.toHaveProperty("live_videos");

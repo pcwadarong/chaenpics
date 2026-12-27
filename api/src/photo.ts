@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ApiError } from "./errors.ts";
 import { readPage, type List } from "./page.ts";
-import { utcTime } from "./validate.ts";
+import { toUtcSeconds, utcTime } from "./validate.ts";
 
 const coordinate = z.strictObject({
   lat: z.number().min(-90).max(90),
@@ -155,11 +155,25 @@ export function toColumns(values: Record<string, unknown>): Record<string, strin
   );
 }
 
+/**
+ * "지금 비우기"를 확인한 뒤 실제로 지우기까지 기다리는 시간. 정확히 이 시간이면 아직 지우지 않는다.
+ * 세션 토큰을 훔친 사람이 휴지통에 넣고 바로 비워도, 소유자가 알림을 보고 되살릴 시간이 남는다(docs/PLAN.md "휴지통과 영구 삭제").
+ * 지우는 코드(jobs/purgeTrash.ts)는 정해진 두 작업만 내보내야 해서(test/safety.test.ts) 값은 여기에 둔다.
+ */
+export const PURGE_WAIT_SECONDS = 24 * 60 * 60;
+
+/** 이 시각이 지난 뒤의 비우기 요청이 실제로 지운다. 앱은 기다리는 시간을 따로 알지 않고 이 값만 본다. */
+export function purgeAfter(requestedAt: string | null): string | null {
+  const requested = requestedAt === null ? Number.NaN : Date.parse(requestedAt);
+  return Number.isNaN(requested) ? null : toUtcSeconds(requested + PURGE_WAIT_SECONDS * 1000);
+}
+
 /** 휴지통 화면에 필요한 상태까지 더한다. */
 export function toTrashedPhoto(row: PhotoRow) {
   return {
     ...toPhoto(row),
     purge_requested_at: row.purge_requested_at,
+    purge_after: purgeAfter(row.purge_requested_at),
     purge_error: row.purge_error,
     purging: row.purge_run_id !== null,
   };

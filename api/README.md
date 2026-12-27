@@ -98,7 +98,7 @@ node seed/run.ts --persist-to <폴더>
 | `PATCH /photos` | `{photos: [{id, set}], confirmed_count}`. 사진마다 다른 값을 줄 수 있다 |
 | `POST /photos/trash` | `{photo_ids, confirmed_count}`. 비슷한 사진 묶음 하나에서 지울 때는 `keep_photo_id`(남길 사진)를, 여러 묶음이면 `kept_groups`를 더한다 |
 | `POST /photos/restore` | `{photo_ids, confirmed_count}` |
-| `POST /photos/purge` | `{photos: [{id, deleted_at}], confirmed_count}`. "지금 비우기". 되돌릴 수 없다 |
+| `POST /photos/purge` | `{photos: [{id, deleted_at}], confirmed_count}`. "지금 비우기". 처음 보내면 요청만 남기고, 24시간 뒤 다시 보내면 지운다. 지운 뒤에는 되돌릴 수 없다 |
 | `POST /photos/live-off` | `{photo_ids, confirmed_count}`. 라이브 포토의 영상을 끈다. 30일 동안은 다시 켤 수 있다(아래 "영상 끄기") |
 | `POST /photos/live-on` | `{photo_ids, confirmed_count}`. 끈 영상을 다시 켠다 |
 | `POST /photos/blur` | `{photos: [{id, blur_score}]}`. 폰이 잰 선명도를 쓴다(아래 "흐림 점수") |
@@ -793,7 +793,7 @@ R2의 파일을 지우는 코드는 `src/jobs/purgeTrash.ts` 하나다. 정기 �
 | 정기 실행 | `휴지통 비우기 실패: environment_unverified`로 그 단계만 실패한다. 알림과 하루 메모 글 지우기는 돈다 |
 | `POST /photos/purge` | 503 `{"error": "environment_unverified"}`. 장 수 확인보다 먼저 본다 |
 
-앱은 이 코드를 따로 알지 못한다. 모르는 코드라 `APIError.server`가 되고, 비우기 시트는 "응답을 받지 못해 비우기가 시작됐는지 알 수 없어요. 사진을 다시 확인해 주세요"를 보이며 휴지통을 다시 읽는다. 사진은 그대로라 안전하지만 글이 정확하지 않다. 알림(APNs)은 백업과 블로그 대기만 보내고 비우기 실패를 알리는 길이 없어서, 멈춘 것은 로그로만 알 수 있다.
+앱은 이 코드를 따로 알지 못한다. 모르는 코드라 `APIError.server`가 되고, 비우기 시트는 "응답을 받지 못해 비우기가 시작됐는지 알 수 없어요. 사진을 다시 확인해 주세요"를 보이며 휴지통을 다시 읽는다. 사진은 그대로라 안전하지만 글이 정확하지 않다. 알림(APNs)은 백업, 블로그 대기, 비우기 요청만 보내고 비우기 실패를 알리는 길이 없어서, 멈춘 것은 로그로만 알 수 있다.
 
 확인은 실행을 시작할 때 한 번 한다. 바인딩은 배포할 때 정해지고 실행 중에 바뀌지 않는다. 이어 하는 실행(1시간이 지난 멈춘 실행의 사진, 지우기 결과를 모르던 사진, 끈 영상)도 모두 맡기(`claimPhotos`, `claimVideos`)에서 골라지고, 맡기는 확인을 지난 뒤에만 돈다.
 
@@ -803,7 +803,22 @@ R2의 파일을 지우는 코드는 `src/jobs/purgeTrash.ts` 하나다. 정기 �
 
 버린 지 30일이 **넘은** 사진만 지운다. 정확히 30일(2,592,000초)이면 아직 지우지 않고, 1초라도 넘으면 지운다. 시각은 UTC 초로 바꿔 비교하므로 밀리초나 시간대 표기가 달라도 결과가 같다. `2026`이나 `12:00`처럼 날짜와 시각이 다 있지 않은 값이면 지우지 않는다.
 
-"지금 비우기"를 확인한 사진은 30일을 기다리지 않는다. 요청은 `purge_requested_at`에 남고, 복구하면 취소된다.
+"지금 비우기"를 확인한 사진은 30일을 기다리지 않는 대신, 확인한 지 24시간이 **넘어야** 지운다(`src/photo.ts`의 `PURGE_WAIT_SECONDS`). 정확히 24시간이면 아직이다. 요청은 `purge_requested_at`에 남고, 복구하면 취소된다. 다시 버리고 다시 요청하면 24시간을 처음부터 기다린다.
+
+24시간을 두는 이유는 세션 토큰이 새는 경우다. 토큰 하나로 휴지통에 넣기와 비우기를 이어서 부를 수 있고, 올린 지 30일이 넘은 사진은 버킷 잠금도 막지 못한다. 기다리는 동안 소유자가 알림을 보고 휴지통에서 되살릴 수 있다.
+
+| 요청 | 하는 일 |
+| --- | --- |
+| 처음 보낸 `POST /photos/purge` | `purge_requested_at`을 남기고 등록된 모든 기기에 알린다. 아무것도 지우지 않는다 |
+| 24시간 안에 다시 보낸 요청 | 요청 시각을 그대로 두고 알리지 않는다. 지우지 않는다 |
+| 24시간이 지나 다시 보낸 요청 | 지운다. 앱이 열릴 때와 휴지통을 열 때 기한이 지난 사진으로 보낸다(`PhotoEditor.finishDuePurges`) |
+| 정기 실행 | 요청한 지 24시간이 지난 사진도 함께 지운다. staging에만 켜져 있다 |
+
+prod에는 정기 실행이 없어서 앱이 다시 보내는 요청이 지우는 유일한 길이다(소유자 결정 2026-12-27). 앱을 열지 않으면 요청한 사진은 휴지통에 남는다.
+
+요청 알림(`src/jobs/notify.ts`의 `notifyPurgeRequested`)은 제목이 `24시간 뒤 사진 n장을 완전히 지워요`, 내용이 `내가 한 게 아니면 휴지통에서 되살려 주세요`다. n은 이번에 요청을 새로 남긴 장 수다. 알림 설정(`notify_backup`, `notify_blog_waiting`)을 보지 않고 등록된 모든 기기에 보내며, 일주일에 한 번 규칙도 쓰지 않는다. 보낸 것은 `notification_sends`에 `purge_requested`로 남는다. 요청은 이미 남긴 뒤라 알림이 실패하거나 5초 안에 끝나지 않아도 응답은 200이고 `notified_device_count`가 0이다.
+
+> **알림만으로 막지 못하는 경우가 있다.** 앱 세션 토큰을 훔친 사람은 비우기를 요청하기 전에 기기 등록을 지울 수 있다(`POST /devices/:id/remove`는 앱 세션만 받는다). 그러면 알림이 오지 않는다. 웹 세션은 기기를 지울 수 없다. 푸시 키가 비었거나 등록된 기기가 없어도 오지 않는다. 그래도 24시간 안에 휴지통을 열면 `n시간 뒤 완전히 지워짐`으로 보인다. 훔친 토큰을 끊으려면 `SESSION_SECRET`을 바꾼다.
 
 ### 지우는 순서
 
@@ -869,7 +884,7 @@ R2 바인딩은 오류를 `Error("delete: <설명> (<코드>)")` 모양으로 �
 | --- | --- | --- |
 | R2 요청 | 150번, 모두 라이브 포토면 175번. 정기 실행은 끈 영상 5개에 15번을 더해 190번 | 1,000번(내부 서비스 하위 요청) |
 | D1 쿼리, 모두 지워질 때 | 12개(환경 이름 확인 1개 포함). 정기 실행은 끈 영상을 맡는 1개를 더하고, 지울 영상이 있으면 3개를 더한다 | 1,000개 |
-| D1 쿼리, 모든 묶음에서 한 장씩 다시 정리할 때 | "지금 비우기" 43개, 정기 실행 45개(끈 영상 3개 포함) | 1,000개 |
+| D1 쿼리, 모든 묶음에서 한 장씩 다시 정리할 때 | "지금 비우기" 45개(요청 알림 2개 포함), 정기 실행 45개(끈 영상 3개 포함) | 1,000개 |
 
 한도는 Cloudflare 문서에서 2026-12-26에 확인했다. D1은 "Queries per Worker invocation"이 무료 1,000개, 유료 기본 10,000개이고 `batch` 한 번을 쿼리 하나로 센다([D1 Limits](https://developers.cloudflare.com/d1/platform/limits/)). R2와 D1 같은 내부 서비스로 가는 하위 요청도 무료 1,000개다([Workers Limits](https://developers.cloudflare.com/workers/platform/limits/#subrequests)). 50개는 외부 주소로 보내는 fetch(APNs 등)의 한도다. 예전 문서는 D1 쿼리를 50개로 적었고 그 수에 맞춰 장 수를 정했지만, 지금은 D1 쿼리가 장 수를 정하지 않는다. 쿼리 수를 세는 시험(`test/purge.test.ts`, `test/liveOff.test.ts`, `test/notify.test.ts`)은 그대로 두어 수가 조용히 늘지 않게 한다. 오래 시도하지 않은 사진부터 맡아서, 잠긴 사진이 많아도 나머지가 밀리지 않는다.
 
@@ -914,7 +929,8 @@ R2 바인딩은 오류를 `Error("delete: <설명> (<코드>)")` 모양으로 �
 
 | 값 | 뜻 |
 | --- | --- |
-| `purge_requested_at` | "지금 비우기"를 누른 시각. 값이 있는데 사진이 남아 있으면 다음 실행이 다시 시도한다 |
+| `purge_requested_at` | "지금 비우기"를 누른 시각 |
+| `purge_after` | `purge_requested_at`에서 24시간 뒤. 이 시각이 지난 뒤 보낸 요청이 지운다. 요청하지 않았으면 `null`이다. 앱은 기다리는 시간을 따로 알지 않고 이 값을 본다 |
 | `purging` | `true`면 지우는 중이라 복구할 수 없다 |
 | `purge_error` | 마지막 실행이 다 지우지 못한 이유. 아래 `reason`과 같다 |
 
@@ -933,9 +949,20 @@ R2 바인딩은 오류를 `Error("delete: <설명> (<코드>)")` 모양으로 �
 {
   "purged_photo_ids": ["..."],
   "failed": [{ "photo_id": "...", "reason": "original_remains" }],
+  "requested_count": 0,
+  "waiting_count": 0,
+  "notified_device_count": 0,
   "not_attempted_count": 0
 }
 ```
+
+| 값 | 뜻 |
+| --- | --- |
+| `requested_count` | 이번에 요청을 새로 남긴 장 수. 0이면 알리지 않았다 |
+| `waiting_count` | 요청한 지 24시간이 지나지 않아 지우지 않은 장 수. 방금 요청한 사진도 여기에 든다 |
+| `notified_device_count` | 요청 알림을 받은 기기 수 |
+
+`purged_photo_ids`, `failed`, `waiting_count`, `not_attempted_count`를 더하면 보낸 장 수다.
 
 | `reason` | 뜻 | 복구 |
 | --- | --- | --- |
@@ -945,7 +972,7 @@ R2 바인딩은 오류를 `Error("delete: <설명> (<코드>)")` 모양으로 �
 | `thumbs_remain` | 원본은 지웠고 썸네일이나 라이브 포토의 영상이 남았다 | 할 수 없음 |
 | `record_failed` | 파일은 다 지웠고 사진 정보가 남았다 | 할 수 없음 |
 
-`not_attempted_count`는 요청을 남겼지만 이번에 시도하지 않은 장 수다. 25장을 넘었거나 다른 실행이 지우는 중이면 생긴다. 그대로 두면 정기 실행이 지우고, 바로 이어서 지우려면 `GET /photos/trash`를 다시 읽어 남은 사진으로 또 보낸다. 응답을 받지 못했어도 요청은 남았을 수 있으니 목록을 다시 읽는다.
+`not_attempted_count`는 24시간이 지났는데 이번에 시도하지 않은 장 수다. 25장을 넘었거나 다른 실행이 지우는 중이면 생긴다. 그대로 두면 정기 실행(staging)이나 앱의 다음 요청이 지우고, 바로 이어서 지우려면 `GET /photos/trash`를 다시 읽어 남은 사진으로 또 보낸다. 응답을 받지 못했어도 요청은 남았을 수 있으니 목록을 다시 읽는다.
 
 | 거절 | 언제 |
 | --- | --- |
