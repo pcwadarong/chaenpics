@@ -34,8 +34,12 @@ struct CleanupItem: Identifiable, Hashable, Sendable {
     /// "이동"으로 옮기는 사진. 남길 사진까지 묶음 전체에 짝도 함께다. 짝만 남으면 그리드의 한 칸이 폴더마다 갈라진다.
     var movablePhotos: [Photo] { photos + pairedPhotos }
 
+    /// 남길 사진을 뺀 칸을 모두 골랐을 때의 삭제(`CleanupSelection.trashTarget`).
     var trashTarget: BatchTarget {
-        BatchTarget(action: .trash, photos: removablePhotos, keptPhotoId: keptPhoto?.id)
+        let cellIds = Set(defaultCellIds)
+        return BatchTarget(
+            action: .trash, photos: removablePhotos(picking: cellIds), keptGroups: keptGroup(picking: cellIds).map { [$0] } ?? []
+        )
     }
 }
 

@@ -247,14 +247,16 @@ final class PhotoEditor {
 extension PhotoEditor {
     /// 묶음에서 남기려던 사진이 아직 휴지통 밖에 있는지 본다. 남길 사진이 없는 대상이면 읽지 않는다.
     func checkKeptPhoto(of confirmed: BatchTarget) async throws {
-        guard confirmed.keptPhotoId != nil else { return }
+        guard !confirmed.keptPhotoIds.isEmpty else { return }
         try requireKeptPhoto(of: confirmed, in: try await repository.allPhotos())
     }
 
     private func requireKeptPhoto(of confirmed: BatchTarget, in photos: [Photo]) throws {
-        guard let keptId = confirmed.keptPhotoId, !photos.contains(where: { $0.id == keptId }) else { return }
+        let shownIds = Set(photos.map(\.id))
+        let goneIds = Set(confirmed.keptPhotoIds.filter { !shownIds.contains($0) })
+        guard !goneIds.isEmpty else { return }
         // 화면의 묶음에서도 빼서, 남은 사진 중에 남길 한 장을 다시 정하게 한다.
-        savedEdits.append(.trashed([keptId]))
+        savedEdits.append(.trashed(goneIds))
         throw KeptPhotoGoneError()
     }
 
@@ -332,12 +334,18 @@ extension PhotoEditor {
             let change: TrashChange
             do {
                 change = try await repository.trashPhotos(
-                    photoIds, keeping: target.keptPhotoId, confirmedCount: photoIds.count, changeId: changeId
+                    photoIds, keeping: target.keptGroups, confirmedCount: photoIds.count, changeId: changeId
                 )
-            } catch PhotoRepositoryError.keptPhotoTrashed, PhotoRepositoryError.photoNotFound(target.keptPhotoId ?? "") {
+            } catch let error as PhotoRepositoryError {
                 // 서버가 쓰는 순간에 본 남길 사진이 휴지통에 있거나 없다. 아무것도 버리지 않았다.
                 // 화면의 묶음에서도 빼서, 남은 사진 중에 남길 한 장을 다시 정하게 한다(`requireKeptPhoto`와 같다).
-                if let keptId = target.keptPhotoId { savedEdits.append(.trashed([keptId])) }
+                let goneIds: [Photo.ID] = switch error {
+                case .keptPhotoTrashed(let ids): ids.isEmpty ? target.keptPhotoIds : ids
+                case .photoNotFound(let id) where target.keptPhotoIds.contains(id): [id]
+                default: []
+                }
+                guard !goneIds.isEmpty else { throw error }
+                savedEdits.append(.trashed(Set(goneIds)))
                 throw KeptPhotoGoneError(isRefused: true)
             }
             savedEdits.append(.trashed(Set(change.photos.filter { $0.deletedAt != nil }.map(\.id))))

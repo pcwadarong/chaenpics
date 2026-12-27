@@ -167,10 +167,10 @@ struct ScriptedRepository: PhotoRepository {
         try await edit { try await base.editPhotos(edits, confirmedCount: confirmedCount, changeId: changeId) }
     }
     func trashPhotos(
-        _ photoIds: Set<Photo.ID>, keeping keptPhotoId: Photo.ID?, confirmedCount: Int?, changeId: PhotoChange.ID
+        _ photoIds: Set<Photo.ID>, keeping keptGroups: [KeptGroup], confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TrashChange {
         try await edit {
-            try await base.trashPhotos(photoIds, keeping: keptPhotoId, confirmedCount: confirmedCount, changeId: changeId)
+            try await base.trashPhotos(photoIds, keeping: keptGroups, confirmedCount: confirmedCount, changeId: changeId)
         }
     }
     func trashedPhotos() async throws -> [TrashedPhoto] {

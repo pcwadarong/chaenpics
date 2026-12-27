@@ -1,0 +1,259 @@
+import SwiftUI
+
+/// 정리할 사진을 크게 보여주는 그리드. 칸의 네모를 누르면 고르고, 사진을 누르면 크게 본다.
+/// 한 장짜리 분류는 한 줄에 두 칸이고, 비슷한 사진은 묶음마다 머리글과 두 칸짜리 그리드를 둔다.
+/// 꾹 눌러 고르고 옆으로 끌어 여러 칸을 고르는 손짓은 폴더 그리드와 같은 `SelectGestureArea`다.
+struct CleanupGrid: View {
+    let items: [CleanupItem]
+    @Binding var selection: CleanupSelection
+    let repository: any PhotoRepository
+    /// 여러 분류가 섞인 목록(다시 추천 안 함)에서 칸마다 분류를 적는다.
+    var showsKind = false
+    let open: (Photo, CleanupItem) -> Void
+
+    @State private var frames: [CleanupCell: CGRect] = [:]
+
+    private static let space = "cleanupGrid"
+    private static let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 2)
+
+    var body: some View {
+        let cells = items.flatMap(\.cellsInOrder)
+
+        LazyVStack(alignment: .leading, spacing: 20) {
+            if items.contains(where: { $0.keptPhoto != nil }) {
+                ForEach(items) { item in
+                    if item.keptPhoto != nil { group(item) } else { grid([item]) }
+                }
+            } else {
+                grid(items)
+            }
+        }
+        .coordinateSpace(.named(Self.space))
+        .background {
+            SelectGestureArea(isPressEnabled: true, isDragEnabled: !selection.isEmpty) { point in
+                guard let cell = cell(at: point) else { return nil }
+                return { if !selection.contains(cell.photoId, of: cell.item) { selection.toggle(cell.photoId, of: cell.item) } }
+            } changed: { start, current in
+                guard let first = cell(at: start), let last = cell(at: current) else { return }
+                selection.drag(from: first, to: last, in: cells)
+            } ended: {
+                selection.endDrag()
+            }
+        }
+    }
+
+    private func cell(at point: CGPoint) -> CleanupCell? { frames.first { $0.value.contains(point) }?.key }
+
+    private func grid(_ items: [CleanupItem]) -> some View {
+        LazyVGrid(columns: Self.columns, spacing: 12) {
+            ForEach(items.flatMap(\.cellsInOrder), id: \.self) { cell in
+                CleanupGridCell(
+                    item: cell.item, photo: photo(of: cell), repository: repository, showsKind: showsKind,
+                    isPicked: selection.contains(cell.photoId, of: cell.item),
+                    toggle: { selection.toggle(cell.photoId, of: cell.item) },
+                    open: { open(photo(of: cell), cell.item) }
+                )
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frames[cell] = $0 }
+                .onDisappear { frames[cell] = nil }
+            }
+        }
+    }
+
+    /// 비슷한 사진 묶음 하나. 머리글의 버튼으로 남길 사진을 뺀 칸을 한 번에 고르거나 뺀다.
+    private func group(_ item: CleanupItem) -> some View {
+        let isAll = selection.picksAll(of: item)
+        let count = item.photos.count.photoCountText
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(item.dayText) · \(count) · 1장 남기고 \(item.bytes.byteText)")
+                    .font(Theme.Fonts.meta())
+                    .foregroundStyle(Theme.Colors.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                TextButton(isAll ? "빼기" : "남길 사진 빼고 고르기") { selection.toggleAll(of: item) }
+                    .accessibilityLabel(isAll ? "이 묶음 고르기 해제" : "이 묶음에서 남길 사진 빼고 고르기, \(count)")
+            }
+            .accessibilityElement(children: .contain)
+            grid([item])
+        }
+    }
+
+    private func photo(of cell: CleanupCell) -> Photo {
+        cell.item.cells.first { $0.id == cell.photoId } ?? cell.item.photos[0]
+    }
+}
+
+/// 사진 한 칸. 사진 전체가 보이게 맞추고, 아래에 용량, 날짜, 영상 길이를 적는다.
+private struct CleanupGridCell: View {
+    let item: CleanupItem
+    let photo: Photo
+    let repository: any PhotoRepository
+    let showsKind: Bool
+    let isPicked: Bool
+    let toggle: () -> Void
+    let open: () -> Void
+
+    /// 칸의 크기는 그대로라 표시도 그만큼만 커진다.
+    private static let badgeTypeSizes = ...DynamicTypeSize.xxxLarge
+
+    var body: some View {
+        let isKept = item.isKept(photo)
+
+        VStack(alignment: .leading, spacing: 4) {
+            Button(action: open) {
+                ThumbnailView(photoId: photo.id, editJson: photo.editJson, repository: repository, size: .large, fitsInside: true)
+                    .aspectRatio(1, contentMode: .fit)
+                    .background(Theme.Colors.white)
+                    .photoZoomSource(photo.id)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .overlay { if isPicked { selectionRing } }
+            .overlay(alignment: .topLeading) {
+                if isKept {
+                    Text("남김")
+                        .font(Theme.Fonts.caption.weight(.bold))
+                        .foregroundStyle(Theme.Colors.ink)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Theme.Colors.accent)
+                        .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
+                        .padding(6)
+                        .dynamicTypeSize(Self.badgeTypeSizes)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if let badge = badgeText {
+                    MetaBadge(text: badge).padding(6).dynamicTypeSize(Self.badgeTypeSizes).allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                Button(action: toggle) {
+                    CheckBox(isOn: isPicked)
+                        .padding(6)
+                        .frame(width: Theme.Spacing.minTouchTarget, height: Theme.Spacing.minTouchTarget, alignment: .topTrailing)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .dynamicTypeSize(Self.badgeTypeSizes)
+            }
+            Text(metaText)
+                .font(Theme.Fonts.meta(.small))
+                .foregroundStyle(Theme.Colors.pencil)
+                .lineLimit(1)
+                .shrinksToMinimum(from: .small)
+        }
+        // VoiceOver에서는 칸 하나가 한 요소다. 두 번 누르면 고르고, 동작으로 크게 본다. 고르는 것이 이 화면의 주된 일이다.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenLabel(isKept: isKept))
+        .accessibilityAddTraits(isPicked ? [.isSelected, .isButton] : .isButton)
+        .accessibilityHint(isPicked ? "고르기 해제" : "고르기")
+        .accessibilityAction(.default, toggle)
+        .accessibilityAction(named: "크게 보기", open)
+    }
+
+    private var selectionRing: some View {
+        Rectangle()
+            .strokeBorder(Theme.Colors.accent, lineWidth: 3)
+            .overlay { Rectangle().inset(by: 3).strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
+            .allowsHitTesting(false)
+    }
+
+    private var isPaired: Bool { item.isRawPair || item.hasPairedPhoto(photo) }
+
+    /// 그리드의 칸처럼 RAW와 JPEG 묶음이면 "RAW"를 붙인다. 비슷한 사진 묶음에서는 짝이 함께 지워지거나 남는다는 표시다.
+    private var badgeText: String? {
+        let parts = [photo.duration?.clockText, isPaired ? "RAW" : nil].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// 한 장짜리 항목은 짝까지 더한 용량, 묶음의 칸은 그 사진(과 함께 가는 짝)의 용량이다.
+    private var bytes: Int {
+        guard item.keptPhoto != nil else { return item.bytes }
+        return (item.photos + item.pairedPhotos)
+            .filter { $0.id == photo.id || (photo.bundleId != nil && $0.bundleId == photo.bundleId) }
+            .reduce(0) { $0 + $1.bytes }
+    }
+
+    private var metaText: String {
+        [showsKind ? item.id.kind.title : nil, bytes.byteText, DayText.dotted(photo.localDay(of: photo.takenAt))]
+            .compactMap(\.self).joined(separator: " · ")
+    }
+
+    private func spokenLabel(isKept: Bool) -> String {
+        [
+            showsKind ? item.id.kind.title : nil, photo.spokenSummary, photo.duration?.spokenText,
+            isPaired ? "RAW와 JPEG" : nil, isKept ? "남길 사진" : nil, bytes.byteText,
+        ].compactMap(\.self).joined(separator: ", ")
+    }
+}
+
+/// 글자만 있는 작은 버튼. 보이는 것은 글자뿐이어도 누르는 자리는 44pt다.
+struct TextButton: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(Theme.Fonts.label)
+                .foregroundStyle(Theme.Colors.ink)
+                .frame(minWidth: Theme.Spacing.minTouchTarget, minHeight: Theme.Spacing.minTouchTarget)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 칸 오른쪽 위의 네모. 고르면 메인 색 바탕에 체크가 들어간다.
+private struct CheckBox: View {
+    let isOn: Bool
+
+    @ScaledMetric(relativeTo: .caption) private var size = 24
+
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: size * 0.55, weight: .bold))
+            .foregroundStyle(Theme.Colors.ink)
+            .opacity(isOn ? 1 : 0)
+            .frame(width: size, height: size)
+            .background(isOn ? Theme.Colors.accent : Theme.Colors.white.opacity(0.85))
+            .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
+    }
+}
+
+/// 고른 것이 있을 때 아래에 놓는 막대. 폴더의 선택 막대와 같은 모양이다.
+struct CleanupSelectionBar<Buttons: View>: View {
+    /// 막대 위쪽 줄. "5장 선택 · 18.4MB"
+    let summary: String
+    let clear: () -> Void
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(summary)
+                    .font(Theme.Fonts.meta())
+                    .foregroundStyle(Theme.Colors.white)
+                Spacer(minLength: 0)
+                Button("고르기 해제", action: clear)
+                    .buttonStyle(OutlineButtonStyle(
+                        height: 32, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+                    ))
+                    .padding(.vertical, (32 - Theme.Spacing.minTouchTarget) / 2)
+            }
+            HStack(spacing: 6) { buttons }
+        }
+        .selectionBarStyle()
+    }
+}
+
+extension CleanupItem {
+    var dayText: String { photos.first.map { DayText.dotted($0.localDay(of: $0.takenAt)) } ?? "" }
+}

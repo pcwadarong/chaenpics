@@ -5,8 +5,14 @@ import Observation
 @MainActor @Observable
 final class CleanupModel: MoveDestinations {
     let loader: Loader<CleanupContents>
-    /// 저장하는 중인 항목.
+    /// 다시 추천 안 함이나 되돌리기를 저장하는 중인 항목. 목록에서 빼 둔다.
     private(set) var savingIds: Set<CleanupItem.ID> = []
+    /// 휴지통으로 보내는 중인 사진. 목록에서 빼 둔다.
+    private(set) var trashingIds: Set<Photo.ID> = []
+    /// 저장하지 못한 마지막 삭제. 아래 알림으로 알리고 다시 보낼 수 있다.
+    private var failedTrash: BatchForm?
+    /// 마지막으로 다시 추천 안 함으로 한 항목. 아래 알림에서 한 번에 되돌린다.
+    private(set) var dismissal: [CleanupItem.ID]?
     /// 저장하지 못한 선택. 다시 추천 안 하려던 것은 true, 되돌리려던 것은 false다. 화면에는 저장된 값만 보여준다.
     private var failedChoices: [CleanupItem.ID: Bool] = [:]
     /// 남기기를 저장하는 중인 임시 태그.
@@ -41,24 +47,124 @@ final class CleanupModel: MoveDestinations {
         )
     }
 
-    /// 저장이 끝난 뒤에만 목록에서 빼거나 다시 넣는다.
-    func setDismissed(_ isDismissed: Bool, _ id: CleanupItem.ID) async {
-        guard savingIds.insert(id).inserted else { return }
-        failedChoices[id] = nil
-        defer { savingIds.remove(id) }
-        let ids = isDismissed ? [id] : loader.value?.dismissalIds(restoring: id) ?? [id]
-        do {
-            for target in ids { try await repository.setDismissed(isDismissed, target) }
-            loader.update { contents in
-                for target in ids { contents.setDismissed(target, at: isDismissed ? now() : nil) }
+    /// 다시 추천 안 함으로 하거나(true) 되돌린다. 누른 항목은 바로 목록에서 빼고 저장은 뒤에서 한다.
+    /// 서버가 한 번에 하나씩 받아서 앱이 묶어 보낸다(`maxConcurrentSaves`개씩). 저장하지 못한 것만 목록에 다시 나오고 아래 알림으로 알린다.
+    /// 되돌리기 알림은 이번에 저장한 것 모두를 한 번에 되돌린다.
+    func setDismissed(_ isDismissed: Bool, _ ids: [CleanupItem.ID]) async {
+        let ids = ids.filter { savingIds.insert($0).inserted }
+        guard !ids.isEmpty else { return }
+        for id in ids { failedChoices[id] = nil }
+        if isDismissed { dismissal = nil }
+        defer { savingIds.subtract(ids) }
+        let targets = Dictionary(uniqueKeysWithValues: ids.map { id in
+            (id, isDismissed ? [id] : loader.value?.dismissalIds(restoring: id) ?? [id])
+        })
+        let results = await Self.forEach(ids, limit: Self.maxConcurrentSaves) { [repository] id in
+            // 짝마다 남은 기록을 차례로 지운다. 항목의 id가 맨 뒤라 중간에 실패해도 다시 저장할 수 있다.
+            for target in targets[id] ?? [id] { try await repository.setDismissed(isDismissed, target) }
+        }
+        let saved = ids.filter { results[$0] == nil }
+        loader.update { contents in
+            for id in saved {
+                for target in targets[id] ?? [id] { contents.setDismissed(target, at: isDismissed ? now() : nil) }
             }
+        }
+        for id in ids where results[id] != nil { failedChoices[id] = isDismissed }
+        if isDismissed, !saved.isEmpty { dismissal = saved }
+        if results.values.contains(where: { $0 is PhotoRepositoryError }) {
+            // 저장소가 거절했으면 화면의 항목이 이미 없어진 것이다.
+            await loader.load()
+        } else if !saved.isEmpty {
             // 읽는 중이었으면 그 읽기가 버려져서, 다른 곳에서 바뀐 사진을 놓친다.
             reload()
-        } catch {
-            failedChoices[id] = isDismissed
-            // 저장소가 거절했으면 화면의 항목이 이미 없어진 것이다.
-            if error is PhotoRepositoryError { await loader.load() }
         }
+    }
+
+    /// 마지막으로 다시 추천 안 함으로 한 것을 모두 되돌린다.
+    func undoDismissal() {
+        guard let dismissal else { return }
+        self.dismissal = nil
+        Task { await setDismissed(false, dismissal) }
+    }
+
+    func closeDismissal() { dismissal = nil }
+
+    /// 한 번에 보내는 요청 수. 서버가 하나씩 받아 수백 개면 차례로 보내기엔 길고, 한꺼번에 보내면 Worker에 몰린다.
+    static let maxConcurrentSaves = 4
+
+    /// 실패한 것의 에러. 성공한 것은 들어 있지 않다.
+    private nonisolated static func forEach<ID: Hashable & Sendable>(
+        _ ids: [ID], limit: Int, _ work: @escaping @Sendable (ID) async throws -> Void
+    ) async -> [ID: any Error] {
+        await withTaskGroup(of: (ID, (any Error)?).self) { group in
+            var failures: [ID: any Error] = [:]
+            var next = ids.makeIterator()
+            func add() -> Bool {
+                guard let id = next.next() else { return false }
+                group.addTask {
+                    do { try await work(id); return (id, nil) } catch { return (id, error) }
+                }
+                return true
+            }
+            for _ in 0..<limit where !add() { break }
+            while let (id, error) = await group.next() {
+                if let error { failures[id] = error }
+                _ = add()
+            }
+            return failures
+        }
+    }
+
+    // MARK: 휴지통으로 보내기
+
+    /// 확인한 삭제를 뒤에서 저장한다. 그동안 그 사진은 목록에서 빠져, 바로 다음 것을 고를 수 있다.
+    /// 저장하지 못하면 사진이 다시 나오고 아래 알림으로 알린다. 되돌리기는 다른 한꺼번에 바꾸기처럼 `BatchUndoNotice`가 한다.
+    func trash(_ form: BatchForm) {
+        let ids = form.target.changingIds
+        trashingIds.formUnion(ids)
+        if failedTrash === form { failedTrash = nil }
+        Task {
+            let isSaved = await form.save()
+            // 저장한 것을 보이는 값에 넣은 뒤에 숨긴 것을 푼다. 거꾸로 하면 지운 사진이 잠깐 다시 보인다.
+            loader.applySavedEdits()
+            trashingIds.subtract(ids)
+            if !isSaved { failedTrash = form }
+            if form.isUncertain || !isSaved { reload() }
+        }
+    }
+
+    var trashFailureMessage: String? { failedTrash?.errorMessage }
+
+    /// 같은 변경 id로 다시 보낸다. 대상이 달라져 멈춘 것은 다시 보내지 않고 다시 고르게 한다(`BatchForm.isConfirming`).
+    var canRetryTrash: Bool { failedTrash.map { $0.isConfirming && $0.hasPhotosToChange && $0.isReady } ?? false }
+
+    func retryTrash() {
+        guard canRetryTrash, let failedTrash else { return }
+        trash(failedTrash)
+    }
+
+    func closeTrashFailure() { failedTrash = nil }
+
+    /// 저장 중이라 숨긴 것을 뺀 항목. 화면, 고르기, 지울 대상 계산이 모두 이 값을 쓴다.
+    /// 비슷한 사진 묶음은 저장 중인 구성원과 짝만 빼고, 지울 칸이 남지 않으면 묶음도 뺀다.
+    func items(_ kind: CleanupKind) -> [CleanupItem] {
+        (loader.value?.items(kind) ?? []).compactMap(shown)
+    }
+
+    var dismissedItems: [CleanupItem] {
+        (loader.value?.dismissedItems ?? []).compactMap { savingIds.contains($0.id) ? nil : $0 }
+    }
+
+    private func shown(_ item: CleanupItem) -> CleanupItem? {
+        guard !savingIds.contains(item.id) else { return nil }
+        guard item.photos.contains(where: { trashingIds.contains($0.id) }) else { return item }
+        guard item.keptPhoto != nil else { return nil }
+        let photos = item.photos.filter { !trashingIds.contains($0.id) }
+        let paired = item.pairedPhotos.filter { !trashingIds.contains($0.id) }
+        // 남길 사진까지 지우는 중이면 묶음 전체가 가는 중이다.
+        guard let kept = photos.first, kept == item.keptPhoto else { return nil }
+        let rest = CleanupItem(id: item.id, photos: photos, keptPhoto: kept, pairedPhotos: paired)
+        return rest.defaultCellIds.isEmpty ? nil : rest
     }
 
     /// 다시 읽어 보니 이미 저장됐거나 없어진 항목은 빠진다.
@@ -81,7 +187,11 @@ final class CleanupModel: MoveDestinations {
     }
 
     func retry() {
-        for (id, isDismissed) in pendingChoices { Task { await setDismissed(isDismissed, id) } }
+        let choices = pendingChoices
+        for isDismissed in [true, false] {
+            let ids = choices.filter { $0.value == isDismissed }.map(\.key)
+            if !ids.isEmpty { Task { await setDismissed(isDismissed, ids) } }
+        }
         let tags = loader.value?.temporaryTags.map(\.tag) ?? []
         for tag in tags where pendingKeepIds.contains(tag.id) { Task { await keep(tag) } }
     }
