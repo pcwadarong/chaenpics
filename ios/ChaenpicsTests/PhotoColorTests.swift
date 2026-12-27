@@ -161,6 +161,58 @@ struct PhotoColorTests {
         }
     }
 
+    /// 편집 화면 미리보기는 Display P3로 그린다. 색 값이 0이면 P3 사진의 sRGB 밖 색(P3 빨강)이 그대로 남고,
+    /// 색을 주면 저장한 그림(sRGB)을 P3로 옮긴 값과 8비트 2 안에서 같다.
+    @Test func previewKeepsDisplayP3AndMatchesSaved() throws {
+        // 화면(P3)이 읽는 값으로 견주려고 상수와 따로 둔다.
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        #expect(ColorPhotoView.colorSpace.name == CGColorSpace.displayP3)
+        // P3 빨강(sRGB 밖)과 두 색 공간에서 값이 다른 P3 주황. sRGB로 그리면 주황의 바이트가 달라진다.
+        let bytes = Data([255, 0, 0, 255, 200, 100, 50, 255])
+        let provider = try #require(CGDataProvider(data: bytes as CFData))
+        let cgImage = try #require(CGImage(
+            width: 2, height: 1, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 8, space: p3,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider, decode: nil,
+            shouldInterpolate: false, intent: .defaultIntent
+        ))
+        let image = UIImage(cgImage: cgImage, scale: 1, orientation: .up)
+        let source = try #require(PhotoEdit.upright(image))
+        let context = CIContext(options: [.cacheIntermediates: false])
+
+        func p3Pixels(_ draw: (CIRenderDestination) throws -> Void) rethrows -> [[UInt8]] {
+            var out = [UInt8](repeating: 0, count: 8)
+            try out.withUnsafeMutableBytes { buffer in
+                let destination = CIRenderDestination(
+                    bitmapData: buffer.baseAddress!, width: 2, height: 1, bytesPerRow: 8, format: .RGBA8
+                )
+                destination.colorSpace = p3
+                try draw(destination)
+            }
+            return [Array(out[0..<3]), Array(out[4..<7])]
+        }
+        func preview(_ color: [String: Int]) throws -> [[UInt8]] {
+            try p3Pixels { destination in
+                let task = try #require(ColorPhotoView.draw(source, color: color, to: destination, context: context))
+                _ = try task.waitUntilCompleted()
+            }
+        }
+
+        let plain = try preview([:])
+        #expect(plain == [[255, 0, 0], [200, 100, 50]], "색 0 미리보기 \(plain)")
+
+        let color = ["warmth": 40, "contrast": 25]
+        let saved = try #require(colorEdit(color).rendered(image)?.cgImage)
+        #expect(saved.colorSpace?.name == CGColorSpace.sRGB)
+        let savedInP3 = try p3Pixels { destination in
+            destination.isFlipped = true
+            _ = try context.startTask(toRender: CIImage(cgImage: saved), to: destination).waitUntilCompleted()
+        }
+        let edited = try preview(color)
+        for index in 0..<2 {
+            #expect(within(edited[index], savedInP3[index], 2), "미리보기 \(edited[index]) ≠ 저장본 \(savedInP3[index])")
+        }
+    }
+
     /// 값이 모두 0이면 표를 입히지 않아 지금 그림과 완전히 같다(쓰는 쪽은 원본 썸네일을 그대로 쓴다).
     @Test func zeroColorDrawsNothing() throws {
         guard case .edited(let read) = PhotoEdit.read(#"{"v":1,"color":{"brightness":0,"warmth":0}}"#) else {

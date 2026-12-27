@@ -10,9 +10,24 @@ import SwiftUI
 ///
 /// 그리는 버퍼는 사진의 픽셀 크기로 두고 화면 크기에는 Core Animation이 맞춘다. 자르기 틀을 움직여 사진의
 /// 화면 크기가 바뀌어도 다시 그리지 않는다.
+///
+/// 버퍼와 레이어는 Display P3다. sRGB로 두면 색 값이 0이어도 P3 사진의 sRGB 밖 색이 잘려 저장한 그림(원본 색 공간을
+/// 지킨다)과 달라진다. 색을 준 그림은 표가 sRGB 0~1로 잘라 둔 값이라 P3 안에 그대로 들어가 저장한 sRGB 그림과 같다.
 struct ColorPhotoView: UIViewRepresentable {
     let image: UIImage
     let color: [String: Int]
+
+    nonisolated static let colorSpace = CGColorSpace(name: CGColorSpace.displayP3)!
+
+    /// `source`에 색을 입혀 `destination`에 그린다. 화면과 시험이 같이 쓴다.
+    @discardableResult
+    nonisolated static func draw(_ source: CIImage, color: [String: Int], to destination: CIRenderDestination, context: CIContext) -> CIRenderTask? {
+        let output = color.values.contains { $0 != 0 } ? PhotoColor.applied(color, to: source) : source
+        destination.colorSpace = colorSpace
+        // Metal 버퍼는 위가 원점이고 Core Image는 아래가 원점이다.
+        destination.isFlipped = true
+        return try? context.startTask(toRender: output.cropped(to: source.extent), to: destination)
+    }
 
     func makeCoordinator() -> Renderer { Renderer() }
 
@@ -28,7 +43,7 @@ struct ColorPhotoView: UIViewRepresentable {
         view.isOpaque = false
         view.backgroundColor = .clear
         view.layer.contentsGravity = .resize
-        (view.layer as? CAMetalLayer)?.colorspace = PhotoColor.sRGB
+        (view.layer as? CAMetalLayer)?.colorspace = Self.colorSpace
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
         return view
@@ -66,15 +81,11 @@ struct ColorPhotoView: UIViewRepresentable {
 
         func draw(in view: MTKView) {
             guard let source, let context, let drawable = view.currentDrawable, let buffer = queue?.makeCommandBuffer() else { return }
-            let output = color.values.contains { $0 != 0 } ? PhotoColor.applied(color, to: source) : source
             let size = view.drawableSize
             let destination = CIRenderDestination(
                 width: Int(size.width), height: Int(size.height), pixelFormat: view.colorPixelFormat, commandBuffer: buffer
             ) { drawable.texture }
-            destination.colorSpace = PhotoColor.sRGB
-            // Metal 버퍼는 위가 원점이고 Core Image는 아래가 원점이다.
-            destination.isFlipped = true
-            _ = try? context.startTask(toRender: output.cropped(to: source.extent), to: destination)
+            ColorPhotoView.draw(source, color: color, to: destination, context: context)
             buffer.present(drawable)
             buffer.commit()
         }
