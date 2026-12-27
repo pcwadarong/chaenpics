@@ -7,6 +7,7 @@ import UIKit
 private struct Fixtures: Decodable {
     struct Normalized: Decodable {
         let name: String
+        let input: JSONValue
         let output: String?
     }
 
@@ -115,6 +116,19 @@ struct PhotoEditReadingTests {
         }
         for broken in ["", "{", "null", "\"v\"", #"{"v":"1"}"#, #"{"v":1.5}"#, #"{"v":1,"flip":1}"#, #"{"v":1,"crop":{"x":0,"y":0,"w":1}}"#] {
             #expect(PhotoEdit.read(broken) == .unreadable, "\(broken)")
+        }
+    }
+
+    /// 앱이 보내는 글자는 서버가 정규화한 글자와 바이트까지 같다. 다르면 다음 저장의 `if_edit_json`이 맞지 않아 409가 난다.
+    @Test func normalizesLikeTheServer() throws {
+        for fixture in try Fixtures.load().normalize {
+            guard case .edited(let edit) = PhotoEdit.read(fixture.input.text) else {
+                // 서버가 받지 않는 입력(범위 밖)은 invalid 쪽에서 본다. v만 있는 것은 원본이다.
+                if fixture.output == nil, PhotoEdit.read(fixture.input.text) == .original { continue }
+                Issue.record("\(fixture.name): 풀리지 않음 \(fixture.input.text)")
+                continue
+            }
+            #expect(edit.normalizedJSON == fixture.output, "\(fixture.name)")
         }
     }
 

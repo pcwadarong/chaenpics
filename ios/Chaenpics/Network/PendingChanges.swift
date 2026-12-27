@@ -810,6 +810,12 @@ extension PendingChange {
         case "place_name":
             if value is NSNull { return photo.placeName == nil }
             return value as? String == photo.placeName
+        case "edit_json":
+            // 보낸 글자는 앱이 정규화한 것이라 서버의 글자와 같아야 하지만, 푼 값으로 견줘 표기 차이에 막히지 않게 한다.
+            if value is NSNull { return photo.editJson == nil }
+            guard let json = value as? String, case .edited(let sent) = PhotoEdit.read(json),
+                  case .edited(let stored) = PhotoEdit.read(photo.editJson) else { return false }
+            return sent.normalizedJSON == stored.normalizedJSON
         case "location_override":
             if value is NSNull { return photo.locationOverride == nil }
             guard let location = value as? [String: Any], let lat = location["lat"] as? Double, let lng = location["lng"] as? Double

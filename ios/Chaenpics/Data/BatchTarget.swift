@@ -121,8 +121,14 @@ struct KeptPhotoGoneError: Error {
 
 /// 고른 사진을 한꺼번에 바꾼 기록 하나. `id`로 한 번에 되돌린다.
 struct BatchChange: Identifiable, Hashable, Sendable {
+    enum Action: Hashable, Sendable {
+        case batch(BatchTarget.Action)
+        /// 편집 화면에서 저장한 편집 한 장. `reverted`면 원래대로 되돌린 것이다.
+        case edit(reverted: Bool)
+    }
+
     let id: PhotoChange.ID
-    let action: BatchTarget.Action
+    let action: Action
     /// 실제로 바뀐 장 수.
     let count: Int
     /// 되돌리지 못하게 막은 사진을 알릴 때 쓴다. 휴지통으로 간 사진은 화면의 목록에 없다.
@@ -133,8 +139,12 @@ struct BatchChange: Identifiable, Hashable, Sendable {
 extension BatchChange {
     private var target: String { "사진 \(count.photoCountText)을" }
 
+    /// 원래대로 되돌린 편집인지. 편집은 늘 한 장이라 글에 장 수를 적지 않는다.
+    private var isRevertedEdit: Bool { action == .edit(reverted: true) }
+
     var summary: String {
-        switch action {
+        guard case .batch(let action) = action else { return isRevertedEdit ? "사진을 원래대로 되돌렸어요" : "사진을 편집했어요" }
+        return switch action {
         case .favorite(true): "\(target) 즐겨찾기에 넣었어요"
         case .favorite(false): "\(target) 즐겨찾기에서 뺐어요"
         case .move(let folder): "\(target) \(folder.name) 폴더로 옮겼어요"
@@ -150,7 +160,8 @@ extension BatchChange {
     }
 
     var undoTitle: String {
-        switch action {
+        guard case .batch(let action) = action else { return "편집 되돌리기" }
+        return switch action {
         case .favorite: "즐겨찾기 되돌리기"
         case .move: "옮기기 되돌리기"
         case .tags: "태그 되돌리기"
@@ -165,6 +176,7 @@ extension BatchChange {
     }
 
     var undoDetail: String {
+        guard case .batch(let action) = action else { return isRevertedEdit ? "원래대로 하기 전의 편집으로 되돌려요" : "편집하기 전 모습으로 되돌려요" }
         let target = count == 1 ? target : "\(target) 모두"
         return switch action {
         case .favorite(true): "\(target) 즐겨찾기에서 다시 빼요"
@@ -181,7 +193,8 @@ extension BatchChange {
     }
 
     var laterChange: String {
-        switch action {
+        guard case .batch(let action) = action else { return "또 편집한" }
+        return switch action {
         case .favorite: "즐겨찾기를 또 바꾼"
         case .move: "다른 폴더로 또 옮긴"
         case .tags: "같은 태그를 또 바꾼"

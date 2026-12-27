@@ -141,6 +141,39 @@ extension Photo {
         guard case .edited(let edit) = edit else { return false }
         return edit.changesGeometry
     }
+
+    /// 편집 화면에 들어갈 수 있는지. 동영상은 조각 8, RAW는 표지(JPEG)에만 편집을 둔다(docs/PHOTO_EDIT.md 3절).
+    /// 앱이 모르는 편집은 덮으면 그 편집을 지우게 되어 막는다(1-6).
+    var canEdit: Bool {
+        guard kind != .video, kind != .screenRecording, !isRaw else { return false }
+        return edit != .unreadable
+    }
+
+    /// 정보에 보일 편집 내용. 편집이 없으면 nil이다.
+    var editSummary: String? {
+        switch edit {
+        case .original: return nil
+        case .unreadable: return "새 버전 앱에서 고친 사진이에요"
+        case .edited(let edit):
+            var parts: [String] = []
+            if edit.turns != 0 { parts.append("\(edit.turns * 90)° 돌림") }
+            if edit.flip { parts.append("좌우 반전") }
+            if edit.angle != 0 { parts.append("기울기 \(PhotoEdit.angleText(edit.angle))") }
+            if edit.crop != .whole { parts.append("자름") }
+            if !edit.color.isEmpty { parts.append("색 보정") }
+            if edit.trim != nil { parts.append("길이") }
+            return parts.isEmpty ? nil : parts.joined(separator: ", ")
+        }
+    }
+}
+
+extension PhotoEdit {
+    /// 각도를 0.1도까지. 0은 "0°", 음수는 "-2.5°"다.
+    static func angleText(_ angle: Double) -> String {
+        let tenths = Int((abs(angle) * 10).rounded())
+        let sign = angle < 0 && tenths != 0 ? "-" : ""
+        return tenths % 10 == 0 ? "\(sign)\(tenths / 10)°" : "\(sign)\(tenths / 10).\(tenths % 10)°"
+    }
 }
 
 // MARK: - 기하 (docs/PHOTO_EDIT.md 1-4)
@@ -223,5 +256,99 @@ extension PhotoEdit {
             context.cgContext.concatenate(transform)
             image.draw(in: CGRect(origin: .zero, size: size))
         }
+    }
+}
+
+// MARK: - 글자로 쓰기 (docs/PHOTO_EDIT.md 1-3)
+
+extension PhotoEdit {
+    /// 서버가 저장하는 정규화한 글자. 모두 기본값이면 nil(원본 그대로)이다.
+    /// 서버(`api/src/edit.ts`)와 같은 단계로 쓴다. 보내기 전에 이 글자로 맞춰 두면 바꾼 것이 있는지와
+    /// "보내지 못한 변경"이 이미 들어갔는지를 서버의 글자와 그대로 견줄 수 있다.
+    var normalizedJSON: String? {
+        let normal = normalized
+        var entries: [(String, String)] = []
+        if normal.turns != 0 { entries.append(("turns", "\(normal.turns)")) }
+        if normal.flip { entries.append(("flip", "true")) }
+        let angle = Self.units(normal.angle, Self.angleUnit)
+        if angle != 0 { entries.append(("angle", Self.decimal(angle, digits: 1))) }
+        if normal.crop != .whole {
+            let crop = Self.cropUnits(normal.crop)
+            entries.append(("crop", Self.object([
+                ("x", Self.decimal(crop.x, digits: 4)), ("y", Self.decimal(crop.y, digits: 4)),
+                ("w", Self.decimal(crop.w, digits: 4)), ("h", Self.decimal(crop.h, digits: 4)),
+            ])))
+        }
+        let colors = Self.colorKeys.compactMap { key in normal.color[key].flatMap { $0 == 0 ? nil : (key, "\($0)") } }
+        if !colors.isEmpty { entries.append(("color", Self.object(colors))) }
+        if let trim = normal.trim {
+            entries.append(("trim", Self.object([("start_ms", "\(trim.startMs)"), ("end_ms", "\(trim.endMs)")])))
+        }
+        return entries.isEmpty ? nil : Self.object([("v", "\(Self.version)")] + entries)
+    }
+
+    /// 정규화한 값. 각도는 0.1도, 자르기는 0.0001 단위로 맞추고 자르기 합이 1을 넘지 않게 한다.
+    /// 화면은 이 값으로 "바꾼 것이 있는지"를 본다. 0.04도처럼 저장하면 0이 되는 값을 바꾼 것으로 세지 않는다.
+    var normalized: PhotoEdit {
+        var edit = self
+        edit.angle = Double(Self.units(angle, Self.angleUnit)) * Self.angleUnit
+        let crop = Self.cropUnits(crop)
+        edit.crop = Crop(
+            x: Double(crop.x) / Self.cropScale, y: Double(crop.y) / Self.cropScale,
+            w: Double(crop.w) / Self.cropScale, h: Double(crop.h) / Self.cropScale
+        )
+        edit.color = color.filter { $0.value != 0 }
+        return edit
+    }
+
+    private static let angleUnit = 0.1
+    private static let cropScale = 10_000.0
+
+    /// 단위의 몇 배인지 정수로. `abs(x) / 단위`는 부동소수 나눗셈 한 번이다(서버의 `toUnits`와 같은 식).
+    /// .5는 0에서 멀어지게 올리고, Int라 -0이 남지 않는다.
+    private static func units(_ value: Double, _ unit: Double) -> Int {
+        let units = Int((abs(value) / unit + 0.5).rounded(.down))
+        return value < 0 ? -units : units
+    }
+
+    /// 자르기를 0.0001 단위 정수로. 합이 10000을 넘으면 너비와 높이를 줄인다(1-3의 4단계).
+    /// 화면은 최소 크기를 두어 너비와 높이가 0이 되지 않는다. 0이 되면 1로 남겨 서버가 400으로 막지 않게 한다.
+    private static func cropUnits(_ crop: Crop) -> (x: Int, y: Int, w: Int, h: Int) {
+        let unit = 1 / cropScale
+        let x = units(crop.x, unit), y = units(crop.y, unit)
+        let w = max(1, min(units(crop.w, unit), 10_000 - x)), h = max(1, min(units(crop.h, unit), 10_000 - y))
+        return (min(x, 9_999), min(y, 9_999), w, h)
+    }
+
+    /// 정수에서 바로 글자로 쓴다. 부동소수를 글자로 바꾸면 `0.30000000000000004`처럼 나올 수 있다. 예: 800, 4자리 → `0.08`
+    private static func decimal(_ units: Int, digits: Int) -> String {
+        let scale = Int(pow(10, Double(digits)))
+        let whole = abs(units) / scale
+        var fraction = String(abs(units) % scale)
+        fraction = String(repeating: "0", count: digits - fraction.count) + fraction
+        while fraction.hasSuffix("0") { fraction.removeLast() }
+        return "\(units < 0 ? "-" : "")\(whole)\(fraction.isEmpty ? "" : ".\(fraction)")"
+    }
+
+    private static func object(_ entries: [(String, String)]) -> String {
+        "{" + entries.map { "\"\($0.0)\":\($0.1)" }.joined(separator: ",") + "}"
+    }
+}
+
+// MARK: - 편집 화면의 버튼 (docs/PHOTO_EDIT.md 1-4의 마지막 표)
+
+extension PhotoEdit {
+    /// 지금 보이는 그림을 좌우로 뒤집는다. 반전이 돌리기보다 먼저 입혀져서 돌린 횟수와 각도도 거꾸로 적는다.
+    mutating func flipHorizontally() {
+        flip.toggle()
+        turns = (4 - turns) % 4
+        angle = -angle
+        crop.x = 1 - crop.x - crop.w
+    }
+
+    /// 지금 보이는 그림을 화면 시계 방향으로 90도 돌린다. 자르기도 같이 돈다.
+    mutating func turnClockwise() {
+        turns = (turns + 1) % 4
+        crop = Crop(x: 1 - crop.y - crop.h, y: crop.x, w: crop.h, h: crop.w)
     }
 }

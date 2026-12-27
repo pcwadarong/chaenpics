@@ -12,6 +12,8 @@ extension HTTPPhotoRepository {
     func editPhotos(
         _ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> PhotoChange {
+        // 편집은 본 값(`if_edit_json`)과 함께 `saveEdit`으로만 보낸다. 빠뜨리면 서버가 400으로 거절한다.
+        if edits.values.contains(where: { $0.editJson != nil }) { throw PhotoRepositoryError.invalidRequest }
         let items = edits.sorted { $0.key < $1.key }.map { EditBody.Item(id: $0.key, set: SetValues(edits: $0.value)) }
         let reply = try await sender.send(
             .patch, "/photos", changeId: changeId, photoIds: Set(edits.keys), as: PhotosReply.self,
@@ -21,6 +23,21 @@ extension HTTPPhotoRepository {
         }
         // 보낸 id를 채워 넣지 않는다. 아무것도 바꾸지 않았으면 서버에 그 기록이 없고, 새 id로 다시 보냈으면
         // 보낸 id는 서버에서 다른 내용의 변경을 가리킨다. 어느 쪽이든 그 id로 되돌리면 안 된다.
+        return PhotoChange(id: reply.changeId, photos: reply.photos, isUndone: reply.undone == true)
+    }
+
+    /// 편집 한 장. `if_edit_json`을 함께 보내 서버가 쓰는 순간에 본 값과 견주게 한다(docs/PHOTO_EDIT.md 1-5).
+    /// 답을 못 받으면 `editPhotos`처럼 같은 `change_id`와 본문으로 다시 보내, 앞의 시도가 저장됐어도 자기 편집 때문에 409를 받지 않는다.
+    func saveEdit(_ editJson: String?, of photoId: Photo.ID, seen: String?, changeId: PhotoChange.ID) async throws -> PhotoChange {
+        let item = EditBody.Item(
+            id: photoId, set: SetValues(edits: PhotoEdits(editJson: editJson.map { .set($0) } ?? .clear)), seenEditJson: .some(seen)
+        )
+        let reply = try await sender.send(
+            .patch, "/photos", changeId: changeId, photoIds: [photoId], as: PhotosReply.self,
+            patch: { LibraryPatch(photos: $0.photos) }
+        ) {
+            try APIClient.encoder.encode(EditBody(changeId: $0, photos: [item], confirmedCount: nil))
+        }
         return PhotoChange(id: reply.changeId, photos: reply.photos, isUndone: reply.undone == true)
     }
 
@@ -143,6 +160,19 @@ private struct EditBody: Encodable {
     struct Item: Encodable {
         let id: Photo.ID
         let set: SetValues
+        /// 편집을 바꿀 때만 넣는다. 편집 화면을 열 때 편집이 없었으면 `null`로 넣어야 서버가 받는다.
+        var seenEditJson: String?? = nil
+
+        private enum CodingKeys: String, CodingKey {
+            case id, set, ifEditJson
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(id, forKey: .id)
+            try container.encode(set, forKey: .set)
+            if let seenEditJson { try container.encode(seenEditJson, forKey: .ifEditJson) }
+        }
     }
 
     let changeId: PhotoChange.ID
@@ -155,7 +185,7 @@ private struct SetValues: Encodable {
     let edits: PhotoEdits
 
     private enum CodingKeys: String, CodingKey {
-        case folderId, favorite, takenAtOverride, locationOverride, placeDetail, placeName
+        case folderId, favorite, takenAtOverride, locationOverride, placeDetail, placeName, editJson
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -180,6 +210,11 @@ private struct SetValues: Encodable {
         switch edits.placeName {
         case .set(let name): try container.encode(name, forKey: .placeName)
         case .clear: try container.encodeNil(forKey: .placeName)
+        case nil: break
+        }
+        switch edits.editJson {
+        case .set(let json): try container.encode(json, forKey: .editJson)
+        case .clear: try container.encodeNil(forKey: .editJson)
         case nil: break
         }
     }

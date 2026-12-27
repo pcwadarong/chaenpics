@@ -15,6 +15,9 @@ struct PhotoEdits: Hashable, Sendable {
     var locationOverride: Override<Coordinate>?
     var placeDetail: Override<String>?
     var placeName: Override<String>?
+    /// 편집(`edit_json`). 서버가 정규화한 글자다(docs/PHOTO_EDIT.md 1-3). 보낼 때는 `PhotoRepository.saveEdit`만 쓴다.
+    /// 편집 화면을 열 때 본 값(`if_edit_json`)을 함께 보내야 해서 `editPhotos`로는 보내지 않는다.
+    var editJson: Override<String>?
     /// 라이브를 끄고 켠 결과. 서버의 `set`에는 없어 `editPhotos`로 보내지 않고, 받은 응답을 화면에 맞출 때만 쓴다.
     var liveVideo: Photo.LiveVideo?
 }
@@ -73,6 +76,11 @@ extension Photo {
         case .clear: placeName = nil
         case nil: break
         }
+        switch edits.editJson {
+        case .set(let json): editJson = json
+        case .clear: editJson = nil
+        case nil: break
+        }
         if let liveVideo = edits.liveVideo {
             kind = liveVideo.kind
             liveVideoKey = liveVideo.key
@@ -89,6 +97,7 @@ extension Photo {
             locationOverride: edits.locationOverride.map { _ in locationOverride.map { .set($0) } ?? .clear },
             placeDetail: edits.placeDetail.map { _ in placeDetail.map { .set($0) } ?? .clear },
             placeName: edits.placeName.map { _ in placeName.map { .set($0) } ?? .clear },
+            editJson: edits.editJson.map { _ in editJson.map { .set($0) } ?? .clear },
             liveVideo: edits.liveVideo.map { _ in liveVideo }
         )
     }

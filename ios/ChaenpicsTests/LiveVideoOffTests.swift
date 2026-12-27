@@ -318,6 +318,9 @@ private actor CountingLiveRepository: PhotoRepository {
     func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> PhotoChange {
         try await base.editPhotos(edits, confirmedCount: confirmedCount, changeId: changeId)
     }
+    func saveEdit(_ editJson: String?, of photoId: Photo.ID, seen: String?, changeId: PhotoChange.ID) async throws -> PhotoChange {
+        try await base.saveEdit(editJson, of: photoId, seen: seen, changeId: changeId)
+    }
     func trashPhotos(_ photoIds: Set<Photo.ID>, keeping keptGroups: [KeptGroup], confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
         try await base.trashPhotos(photoIds, keeping: keptGroups, confirmedCount: confirmedCount, changeId: changeId)
     }

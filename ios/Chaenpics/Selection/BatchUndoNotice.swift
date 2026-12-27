@@ -9,7 +9,7 @@ struct BatchUndoNotice: View {
         VStack(spacing: 0) {
             if let change = editor.batchChanges.last, !isHidden {
                 UndoNotice(
-                    editor: editor, id: change.id, kind: .batch(change.action), message: change.summary,
+                    editor: editor, id: change.id, kind: change.noticeKind, message: change.summary,
                     prompt: change.undoPrompt(in: editor)
                 ) { editor.expireBatchChange(change.id) }
                 // 이어서 바꿨을 때도 새로 나타난 것으로 보고 읽어 주고, 처음부터 다시 센다.
@@ -20,6 +20,13 @@ struct BatchUndoNotice: View {
 }
 
 extension BatchChange {
+    var noticeKind: NoticeLifetime.Kind {
+        switch action {
+        case .batch(let action): .batch(action)
+        case .edit: .edit
+        }
+    }
+
     /// 되돌리기 확인 창에 보일 것과 되돌리는 일.
     @MainActor
     func undoPrompt(in editor: PhotoEditor) -> UndoPrompt {

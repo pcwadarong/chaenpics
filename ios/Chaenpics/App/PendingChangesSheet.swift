@@ -126,6 +126,11 @@ final class PendingChangesForm {
             "서버가 지금은 받지 않아요. 잠시 뒤에 다시 보내 주세요"
         case let error where error.isUnreachable:
             "서버에 닿지 못했어요. 연결을 확인하고 다시 보내 주세요"
+        // 다른 곳에서 고친 편집을 저절로 덮지 않는다(docs/PHOTO_EDIT.md 5절). 서버가 거절해 파일은 이미 지워졌다.
+        case PhotoRepositoryError.editConflict:
+            "다른 곳에서 이 사진을 고쳐서 보내지 않았어요. 필요하면 사진을 열어 다시 편집해 주세요"
+        case PhotoRepositoryError.editNotSupported:
+            "서버를 새 버전으로 올려야 편집을 저장할 수 있어요. 목록에서 뺐어요"
         case is PhotoRepositoryError, APIError.server, APIError.invalidResponse:
             "서버가 이 변경을 받지 않아 목록에서 뺐어요. 바뀐 것은 없어요. 필요하면 화면에서 다시 바꿔 주세요"
         default:
@@ -339,6 +344,7 @@ extension PendingChange {
         case "folder_id": return "폴더 옮기기"
         case "taken_at_override": return "찍은 날짜 바꾸기"
         case "place_detail": return "장소 이름 바꾸기"
+        case "edit_json": return "사진 편집"
         default: return "사진 정보 바꾸기"
         }
     }

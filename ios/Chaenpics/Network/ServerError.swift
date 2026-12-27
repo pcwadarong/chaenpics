@@ -12,6 +12,20 @@ struct ServerError: Decodable, Equatable {
     var memoId: String?
     var linkId: String?
     var changeId: String?
+    /// 409 `edit_conflict`의 사진마다 지금 편집.
+    var photos: [EditNow]?
+    /// 400 `invalid_body`에서 어느 값이 틀렸는지.
+    var issues: [Issue]?
+
+    struct EditNow: Decodable, Equatable {
+        let id: String
+        var editJson: String?
+    }
+
+    struct Issue: Decodable, Equatable {
+        var path: String?
+        var message: String?
+    }
 
     init(error: String) { self.error = error }
 
@@ -51,7 +65,10 @@ struct ServerError: Decodable, Equatable {
         case "link_not_found": linkId.map { .linkNotFound($0) }
         case "link_url_invalid": .linkURLInvalid
         case "change_id_reused": .changeIdReused
-        case "invalid_body": .invalidRequest
+        // 옛 서버는 편집 칸을 모르는 키라고 거절한다(zod `strictObject`). 앱이 잘못 보낸 것이 아니라 서버를 새로 올려야 한다.
+        case "invalid_body": mentionsEdit ? .editNotSupported : .invalidRequest
+        case "edit_conflict": photos?.first.map { .editConflict($0.id, current: $0.editJson) }
+        case "edit_invalid": .editInvalid
         case "confirmation_required": targetCount.map { .confirmationRequired(targetCount: $0) }
         case "change_not_found": changeId.map { .changeNotFound($0) }
         case "already_undone": .alreadyUndone
@@ -67,6 +84,15 @@ struct ServerError: Decodable, Equatable {
         // 상태 값(지금은 503)이 아니라 코드로 알아본다.
         case "environment_unverified": .environmentUnverified
         default: nil
+        }
+    }
+}
+
+extension ServerError {
+    /// 거절한 까닭에 편집 칸(`edit_json`, `if_edit_json`)이 들어 있는지. 옛 서버의 글은 `Unrecognized key: "if_edit_json"`처럼 온다.
+    fileprivate var mentionsEdit: Bool {
+        (issues ?? []).contains { issue in
+            [issue.path, issue.message].contains { $0?.contains("edit_json") == true }
         }
     }
 }
