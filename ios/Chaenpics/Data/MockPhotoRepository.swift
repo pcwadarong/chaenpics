@@ -94,6 +94,8 @@ actor MockPhotoRepository: PhotoRepository {
     private var finishedRequests: [PhotoChange.ID: FinishedRequest] = [:]
     /// "비우기"를 눌렀는데 아직 남아 있는 사진.
     private var purgeStates: [Photo.ID: PurgeState] = [:]
+    /// 지우는 중이라는 표시를 남긴 시각. 서버의 `purge_attempted_at`처럼 1시간이 지나면 다음 비우기가 이어받는다.
+    private var purgeAttemptedAt: [Photo.ID: Date]
     private var dismissedCleanupAt: [DismissedCleanupItem.ID: Date] = [:]
     private var tagDeletions: [PhotoChange.ID: TagDeletion] = [:]
     /// 사용자가 묶음을 바꾼 요청. 사진의 기록(`changes`)과 따로 두고 같은 `undoChange`로 되돌린다.
@@ -121,12 +123,16 @@ actor MockPhotoRepository: PhotoRepository {
         self.trouble = trouble
         self.purgeWait = purgeWait
         self.now = now
+        let startedAt = now()
+        purgeAttemptedAt = Dictionary(uniqueKeysWithValues: trouble.purgingPhotoIds.map { ($0, startedAt) })
         colorIndexes = Dictionary(uniqueKeysWithValues: library.photos.enumerated().map { ($1.id, $0) })
     }
 
     /// 바꾼 뒤에 휴지통을 비우기 시작한 상황을 흉내 낸다.
     func startPurging(_ photoIds: Set<Photo.ID>) {
         trouble.purgingPhotoIds.formUnion(photoIds)
+        let startedAt = now()
+        for id in photoIds { purgeAttemptedAt[id] = startedAt }
     }
 
     /// 끈 라이브의 영상을 휴지통 비우기가 지운 상황을 흉내 낸다. 서버처럼 끈 시각도 보이지 않게 된다.
@@ -381,7 +387,7 @@ actor MockPhotoRepository: PhotoRepository {
 
     /// 앱 안의 목데이터 목록에서만 뺀다. 파일을 지우는 일은 서버의 `purgeTrash`만 한다.
     func purgePhotos(_ deletedAtById: [Photo.ID: Date], confirmedCount: Int) async throws -> PurgeResult {
-        guard !deletedAtById.isEmpty else { throw PhotoRepositoryError.invalidRequest }
+        guard (1...Self.maxPhotosPerRequest).contains(deletedAtById.count) else { throw PhotoRepositoryError.invalidRequest }
         try await waitForEdit()
         if trouble.failedPurgeCount > 0 {
             trouble.failedPurgeCount -= 1
@@ -404,12 +410,15 @@ actor MockPhotoRepository: PhotoRepository {
             purgeWait <= 0 || purgeStates[id].map { now.timeIntervalSince($0.requestedAt) > purgeWait } == true
         }
         // 전에 지우지 못한 사진은 뒤로 보낸다. 잠긴 사진이 많아도 나머지가 밀리지 않는다.
-        let claimed = due.filter { !trouble.purgingPhotoIds.contains($0) }
+        // 지우는 중인 사진은 거절하지 않고 건너뛴다. 표시한 지 1시간이 넘었으면 멈춘 실행으로 보고 이어받는다.
+        let claimed = due.filter { id in purgeAttemptedAt[id].map { now.timeIntervalSince($0) > Self.takeoverWait } ?? true }
             .sorted { (purgeStates[$0]?.error == nil ? 0 : 1, $0) < (purgeStates[$1]?.error == nil ? 0 : 1, $1) }
             .prefix(Self.photosPerPurge)
 
         var result = PurgeResult(notAttemptedCount: due.count - claimed.count, waitingCount: ids.count - due.count)
         for id in claimed {
+            trouble.purgingPhotoIds.remove(id)
+            purgeAttemptedAt[id] = nil
             if let photo = photosById[id], now.timeIntervalSince(photo.importedAt) < Self.lockDuration {
                 purgeStates[id]?.error = .originalRemains
                 result.failed[id] = .originalRemains
@@ -432,6 +441,10 @@ actor MockPhotoRepository: PhotoRepository {
     }
 
     private static let photosPerPurge = 25
+    /// 서버의 `MAX_PHOTOS`(api/src/validate.ts)와 같다. 넘으면 서버처럼 요청 전체를 거절한다.
+    private static let maxPhotosPerRequest = 5_000
+    /// 서버의 `TAKEOVER_SECONDS`(api/src/jobs/purgeTrash.ts)와 같다.
+    private static let takeoverWait: TimeInterval = 60 * 60
     /// 버킷 잠금. 목데이터에는 올린 시각이 따로 없어 가져온 시각부터 센다.
     private static let lockDuration: TimeInterval = 30 * 24 * 60 * 60
 

@@ -266,6 +266,40 @@ struct PurgeWaitTests {
         await editor.finishDuePurges(at: clock.now)
         #expect(try await repository.trashedIds == ["photo-57"])
     }
+
+    @Test("지우다 멈춰 표시가 남은 사진이 있을 때, 기한이 지났으면 다시 요청해서 1시간 뒤에는 서버가 이어받아 지워야 한다")
+    func resendsStalledPurge() async throws {
+        let editor = PhotoEditor(repository: repository)
+        try await repository.trash(ids)
+        _ = try await purge()
+        clock.advance(day + 1)
+        await repository.startPurging(["photo-55"])
+
+        await editor.finishDuePurges(at: clock.now)
+        #expect(try await repository.trashedIds == ["photo-55"])
+
+        clock.advance(60 * 60 + 1)
+        await editor.finishDuePurges(at: clock.now)
+        #expect(try await repository.trashedIds.isEmpty)
+    }
+
+    @Test("기한이 지난 사진이 한 요청에 받는 5,000장을 넘을 때, 나눠 보내고 앞 묶음이 모두 잠겨 있어도 뒤 묶음을 지워야 한다")
+    func splitsLargeDuePurge() async throws {
+        var library = try MockLibrary.load()
+        let lockedPhoto = try #require(library.photos.first { $0.id == "photo-01" })
+        let deletedAt = today.timeIntervalSinceReferenceDate
+        let lockedIds = (0..<5_000).map { "locked-\($0)" }
+        library.photos.insert(contentsOf: try lockedIds.map { try lockedPhoto.changing(id: $0, ["deletedAt": deletedAt]) }, at: 0)
+        let repository = MockPhotoRepository(library: library, now: { [clock] in clock.now })
+        try await repository.trash(["photo-55"])
+        for requested in [Set(lockedIds), ["photo-55"]] {
+            _ = try await repository.purgePhotos(try await repository.target(requested).deletedAtById, confirmedCount: requested.count)
+        }
+        clock.advance(day + 1)
+
+        await PhotoEditor(repository: repository).finishDuePurges(at: clock.now)
+        #expect(try await repository.trashedIds == Set(lockedIds))
+    }
 }
 
 @MainActor

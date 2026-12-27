@@ -534,25 +534,39 @@ extension PhotoEditor {
     func finishDuePurges(at now: Date = .now, in read: [TrashedPhoto]? = nil) async -> Bool {
         var read = read
         var isSent = false
+        /// 이번에 보냈고 더 보내도 줄지 않는 사진. 다음 차례에는 그 뒤의 사진을 보낸다.
+        var settledIds: Set<Photo.ID> = []
         for _ in 0..<Self.duePurgeRounds {
             let known = read
             read = nil
             guard let trashed = if let known { known } else { try? await repository.trashedPhotos() } else { return isSent }
             // 잠겨서 남은 사진(`originalRemains`)도 다시 보낸다. 잠금이 풀린 뒤 지울 길이 이것뿐이다.
+            // 지우다 멈춰 표시가 남은 사진(`isPurging`)도 보낸다. 서버는 거절하지 않고 건너뛰다가, 표시한 지 1시간이 넘으면 이어받아 지운다.
             // 원본을 찾지 못한 사진은 다시 보내도 같아서 뺀다.
-            let due = trashed.filter { !$0.isPurging && $0.purgeError != .originalMissing && $0.purgeAfter.map { $0 <= now } == true }
-            guard !due.isEmpty else { return isSent }
-            let target = PurgeTarget(photos: due)
+            let due = trashed.filter {
+                $0.purgeError != .originalMissing && $0.purgeAfter.map { $0 <= now } == true && !settledIds.contains($0.id)
+            }
+            let batch = Array(due.prefix(Self.duePurgeBatch))
+            guard !batch.isEmpty else { return isSent }
             isSent = true
-            guard let result = try? await repository.purgePhotos(target.deletedAtById, confirmedCount: due.count) else { return isSent }
+            guard let result = try? await repository.purgePhotos(PurgeTarget(photos: batch).deletedAtById, confirmedCount: batch.count)
+            else { return isSent }
             forgetChanges(of: result.purgedIds)
-            guard !result.purgedIds.isEmpty, result.notAttemptedCount > 0 else { return isSent }
+            // 지운 것이 있고 맡지 않은 것이 남았으면 같은 사진으로 이어서 보낸다.
+            if !result.purgedIds.isEmpty, result.notAttemptedCount > 0 { continue }
+            // 이 묶음은 더 줄지 않는다. 잠겼거나 지우는 중인 사진이 앞을 채워도 뒤의 사진이 밀리지 않게 넘어간다.
+            guard due.count > batch.count else { return isSent }
+            settledIds.formUnion(batch.map(\.id))
         }
         return isSent
     }
 
     /// 앱을 한 번 열 때 이어서 보내는 횟수. 25장씩 200장이다. 남은 것은 다음에 연다.
     private static let duePurgeRounds = 8
+
+    /// 한 요청에 보내는 장 수. 서버의 `MAX_PHOTOS`(api/src/validate.ts)와 같고, 넘으면 서버가 요청 전체를 400으로 거절한다.
+    /// 더 작게 자르지 않는 것은, 서버가 받은 사진 안에서 실패한 지 오래된 것부터 맡아 고르게 돌리기 때문이다.
+    private static let duePurgeBatch = 5_000
 
     /// 휴지통에서 없어진 사진은 완전히 지웠거나 다른 곳에서 복구한 것이다. 복구한 사진의 기록까지 잊지 않게 보관함에도 없는지 본다.
     private func forgetPurged(_ confirmed: PurgeTarget, notIn trashed: [TrashedPhoto]) async {
