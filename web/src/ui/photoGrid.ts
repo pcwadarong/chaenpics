@@ -1,4 +1,5 @@
 import type { Photo } from "../api/types.ts";
+import { drawnEdit, shownDurationMs } from "../edit/photoEdit.ts";
 import { FileLoadError, type FileLoader } from "../files/fileLoader.ts";
 import { clockText } from "../library/format.ts";
 import { type DaySection, localDay } from "../library/library.ts";
@@ -32,7 +33,7 @@ export function fileProblemText(error: unknown): string {
 export type Picking = { isOn: () => boolean; toggle: (photo: Photo) => void };
 
 /**
- * 날짜 머리글로 나눈 사진 그리드. 썸네일은 칸이 화면 가까이 왔을 때 받는다.
+ * 날짜 머리글로 나눈 사진 그리드. 썸네일은 칸이 화면 가까이 왔을 때 받고, 편집한 사진은 그때 편집한 모습으로 그린다.
  * 사진이 수천 장이어도 보이는 칸만 받는다. 화면을 바꿀 때 `signal`을 끊으면 지켜보던 칸을 놓는다.
  */
 export function photoGrid(
@@ -42,40 +43,78 @@ export function photoGrid(
   signal: AbortSignal,
   picking?: Picking,
 ): HTMLElement {
+  const photoById = new Map(sections.flatMap((section) => section.photos.map((photo) => [photo.id, photo] as const)));
+  /** 편집한 모습을 기다리는 칸. 그리기 전에 화면에서 멀어지면 끊어 줄에서 빠진다(docs/PHOTO_EDIT.md 4-2). */
+  const drawing = new Map<Element, AbortController>();
+  const showProblem = (cell: HTMLElement, error: unknown) => {
+    cell.classList.add("is-missing");
+    cell.append(h("span", { class: "cell-problem", text: fileProblemText(error) }));
+  };
   const observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        observer.unobserve(entry.target);
         const cell = entry.target as HTMLElement;
-        const photoId = cell.dataset.photoId;
+        const photo = photoById.get(cell.dataset.photoId ?? "");
         const image = cell.querySelector("img");
-        if (photoId === undefined || image === null) continue;
-        loader.load(photoId, "thumb_sm").then(
+        if (photo === undefined || image === null) continue;
+        if (drawnEdit(photo.edit_json) === null) {
+          // 편집이 없는 칸은 전과 같은 길이다. 한 번 받으면 더 지켜보지 않는다.
+          if (!entry.isIntersecting) continue;
+          observer.unobserve(cell);
+          loader.load(photo.id, "thumb_sm").then(
+            (url) => {
+              image.src = url;
+            },
+            (error: unknown) => showProblem(cell, error),
+          );
+          continue;
+        }
+        if (!entry.isIntersecting) {
+          drawing.get(cell)?.abort();
+          drawing.delete(cell);
+          continue;
+        }
+        if (drawing.has(cell)) continue;
+        const controller = new AbortController();
+        drawing.set(cell, controller);
+        loader.picture(photo, "thumb_sm", controller.signal).then(
           (url) => {
+            drawing.delete(cell);
+            observer.unobserve(cell);
             image.src = url;
           },
           (error: unknown) => {
-            cell.classList.add("is-missing");
-            cell.append(h("span", { class: "cell-problem", text: fileProblemText(error) }));
+            // 화면에서 멀어져 끊은 것이면 다시 가까워질 때 그린다.
+            if (controller.signal.aborted) return;
+            drawing.delete(cell);
+            observer.unobserve(cell);
+            showProblem(cell, error);
           },
         );
       }
     },
     { rootMargin: "600px 0px" },
   );
-  signal.addEventListener("abort", () => observer.disconnect(), { once: true });
+  signal.addEventListener(
+    "abort",
+    () => {
+      observer.disconnect();
+      for (const controller of drawing.values()) controller.abort();
+    },
+    { once: true },
+  );
 
   const root = h("div", { class: "day-sections" });
   for (const section of sections) {
     const grid = h("div", { class: "photo-grid" });
     for (const photo of section.photos) {
+      const duration = shownDurationMs(photo);
       const cell = h(
         "button",
         { class: "photo-cell", attrs: { type: "button", "aria-label": spokenSummary(photo), "data-photo-id": photo.id } },
         h("img", { attrs: { alt: "", decoding: "async" } }),
         photo.favorite && h("span", { class: "badge badge-favorite", text: "★", attrs: { "aria-hidden": "true" } }),
-        photo.duration_ms !== null && h("span", { class: "badge badge-duration", text: clockText(photo.duration_ms) }),
+        duration !== null && h("span", { class: "badge badge-duration", text: clockText(duration) }),
       );
       cell.addEventListener("click", () => {
         if (picking?.isOn()) picking.toggle(photo);

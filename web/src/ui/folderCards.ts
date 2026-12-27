@@ -13,18 +13,24 @@ export function homeFolderCards(
   onOpen: (folderId: string) => void,
   signal: AbortSignal,
 ): HTMLElement {
+  const coverById = new Map(cards.flatMap((card) => card.covers.map((photo) => [photo.id, photo] as const)));
   const observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
         observer.unobserve(entry.target);
         for (const image of entry.target.querySelectorAll<HTMLImageElement>("img[data-photo-id]")) {
-          loader.load(image.dataset.photoId ?? "", "thumb_sm").then(
+          const photo = coverById.get(image.dataset.photoId ?? "");
+          if (photo === undefined) continue;
+          // 편집이 없으면 `load`와 같은 길이고, 편집한 사진은 편집한 모습으로 그린다. 표지는 서너 장이라 칸마다 끊지 않는다.
+          loader.picture(photo, "thumb_sm", signal).then(
             (url) => {
               image.src = url;
             },
             // 받지 못한 칸은 빈 바탕으로 둔다. 사진 칸처럼 글을 적기에는 작고, 카드를 열면 그리드가 이유를 적는다.
-            () => image.remove(),
+            () => {
+              if (!signal.aborted) image.remove();
+            },
           );
         }
       }

@@ -24,6 +24,8 @@ export type ExportRequest = {
   bytes: number;
   /** 가장 큰 한 장. 사파리 묶음 한도보다 크면 크롬을 권한다. */
   largest: number;
+  /** 그중 편집한 사진 수. 웹은 편집을 입히지 않고 원본을 담는다(docs/PHOTO_EDIT.md 3절). */
+  editedCount: number;
 };
 
 export type ExportDeps = {
@@ -160,9 +162,13 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
           h(
             "ul",
             { class: "export-notes" },
-            ...exportNotes({ isAll, liveCount: request.liveCount, largest: request.largest, toFile: picker !== null }).map((note) =>
-              h("li", { class: note.warning ? "export-warning" : "", text: note.text }),
-            ),
+            ...exportNotes({
+              isAll,
+              liveCount: request.liveCount,
+              editedCount: request.editedCount,
+              largest: request.largest,
+              toFile: picker !== null,
+            }).map((note) => h("li", { class: note.warning ? "export-warning" : "", text: note.text })),
           ),
           state.note !== undefined && h("p", { class: "meta export-problem", text: state.note, attrs: { role: "alert" } }),
           h(
@@ -298,11 +304,13 @@ export function failureText(error: unknown, aborted: boolean, toFile: boolean, d
 export function exportNotes({
   isAll,
   liveCount,
+  editedCount,
   largest,
   toFile,
 }: {
   isAll: boolean;
   liveCount: number;
+  editedCount: number;
   largest: number;
   toFile: boolean;
 }): { text: string; warning: boolean }[] {
@@ -317,6 +325,12 @@ export function exportNotes({
     },
   ];
   if (liveCount > 0) notes.push({ text: "원본 용량에 라이브 영상은 들지 않아요.", warning: false });
+  if (editedCount > 0) {
+    notes.push({
+      text: `편집한 사진 ${countText(editedCount)}장은 원본으로 담겨요.${isAll ? " 편집 내용은 사진 정보 JSON에 남아요." : ""}`,
+      warning: false,
+    });
+  }
   if (!toFile) {
     notes.push({
       text: `이 브라우저는 파일에 바로 쓸 수 없어 ${byteText(PART_LIMIT)}씩 나눠 받아요. 묶음마다 받기를 눌러 주세요.${isAll ? " 전체 빼내기는 크롬이 편해요." : ""}`,

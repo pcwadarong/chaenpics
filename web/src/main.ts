@@ -4,6 +4,7 @@ import { ApiError, type Client, createClient, SnapshotUnstableError } from "./ap
 import { FOLDERS, HIDDEN_PEOPLE, LINKS, MEMOS, PHOTO_TAGS, PHOTOS, TAGS } from "./api/types.ts";
 import { rememberExpired, signOut, takeExpired, watchUnauthorized } from "./auth/login.ts";
 import { mountLoginScreen } from "./auth/loginScreen.ts";
+import { createEditRenderer } from "./edit/renderer.ts";
 import type { ExportDeps } from "./export/exportPanel.ts";
 import { createFileLoader, type FileLoader } from "./files/fileLoader.ts";
 import { buildLibrary, type LibraryLists } from "./library/library.ts";
@@ -15,6 +16,8 @@ import { isIosDevice } from "./upload/device.ts";
 import { mountUploader } from "./upload/uploadPanel.ts";
 
 const app = document.querySelector<HTMLElement>("#app");
+/** 편집한 모습을 그리는 곳은 하나다. WebGL2 문맥 하나를 돌려 쓴다(docs/PHOTO_EDIT.md 4-2). */
+const { draw: drawEdit } = createEditRenderer();
 if (app === null) throw new Error("index.html에 #app이 없어요");
 
 // 가짜 로그인은 개발 빌드에만 넣는다. 배포 빌드에서는 이 분기가 통째로 빠지고 scripts/check-dist.ts가 확인한다.
@@ -22,7 +25,7 @@ if (import.meta.env.DEV) {
   const { devSession } = await import("./auth/devLogin.ts");
   document.body.append(h("p", { class: "dev-badge", text: devSession.label }));
   const client = createClient({ headers: devSession.headers });
-  const files = createFileLoader({ headers: devSession.headers });
+  const files = createFileLoader({ headers: devSession.headers, drawEdit });
   const exportDeps: ExportDeps = { readLists: () => readLists(client), headers: devSession.headers };
   load(client, files, exportDeps);
   mountUploaderUnlessIos(client, () => load(client, files, exportDeps));
@@ -66,7 +69,7 @@ function startSignedInOrLogin(root: HTMLElement) {
   };
   const send = watchUnauthorized(plainFetch, expire);
   const client = createClient({ fetch: send });
-  const files = createFileLoader({ fetch: send });
+  const files = createFileLoader({ fetch: send, drawEdit });
   const exportDeps: ExportDeps = { readLists: () => readLists(client), headers: () => ({}), fetch: send };
 
   const session: Session = {

@@ -381,7 +381,8 @@ export function mountApp(
     const bytes = photos.reduce((sum, photo) => sum + photo.bytes, 0);
     const largest = photos.reduce((most, photo) => Math.max(most, photo.bytes), 0);
     const liveCount = photos.filter((photo) => photo.live_video_key != null).length;
-    openExport({ scope, title, count: photos.length, liveCount, bytes, largest }, exportDeps);
+    const editedCount = photos.filter((photo) => photo.edit_json != null).length;
+    openExport({ scope, title, count: photos.length, liveCount, bytes, largest, editedCount }, exportDeps);
   }
 
   function grid(photos: Photo[]) {

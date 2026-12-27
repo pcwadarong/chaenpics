@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createFileLoader, FileLoadError } from "./fileLoader.ts";
+import type { PhotoEdit } from "../edit/photoEdit.ts";
+import { createFileLoader, FileLoadError, type FileLoaderOptions } from "./fileLoader.ts";
 
 const SIGNED = "http://localhost:5173/cdn-cgi/local/r2/s3/bucket/thumbs/sm/x.jpg?X-Amz-Signature=secret";
 
@@ -25,7 +26,7 @@ function fakeFetch(replies: Reply[]) {
   return { fetch: fetch as typeof globalThis.fetch, requests };
 }
 
-function loader(replies: Reply[], options: { capacity?: number; concurrency?: number } = {}) {
+function loader(replies: Reply[], options: Partial<Pick<FileLoaderOptions, "capacity" | "concurrency" | "drawEdit">> = {}) {
   const server = fakeFetch(replies);
   const revoked: string[] = [];
   let made = 0;
@@ -116,5 +117,124 @@ describe("파일 받기", () => {
     await all;
 
     expect(most).toBe(2);
+  });
+});
+
+describe("편집한 모습(docs/PHOTO_EDIT.md 4-2)", () => {
+  const turned = '{"v":1,"turns":1}';
+
+  /** 그린 결과는 받은 원본의 글과 편집을 이어 붙인 것이라, 어느 사진의 어느 편집인지 보인다. 끝낼 때를 시험이 정한다. */
+  function painter() {
+    const calls: { edit: PhotoEdit; wanted: () => boolean; finish: () => void; fail: (error: unknown) => void }[] = [];
+    const drawEdit = (source: Blob, edit: PhotoEdit, wanted: () => boolean) =>
+      new Promise<Blob>((resolve, reject) => {
+        calls.push({
+          edit,
+          wanted,
+          finish: () => void source.text().then((text) => resolve(new Blob([`${text}+turns${edit.turns}`]))),
+          fail: reject,
+        });
+      });
+    return { drawEdit, calls };
+  }
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("편집이 없거나, 모르는 버전이거나, 길이만 바꾼 사진은 그리지 않고 load와 같은 주소를 준다", async () => {
+    const { drawEdit, calls } = painter();
+    const { files, requests } = loader([{ status: 200 }, { status: 200 }, { status: 200 }], { drawEdit });
+
+    await expect(files.picture({ id: "a", edit_json: null }, "thumb_sm")).resolves.toBe("blob:test/1");
+    await expect(files.picture({ id: "b", edit_json: '{"v":2,"turns":1}' }, "thumb_sm")).resolves.toBe("blob:test/2");
+    await expect(files.picture({ id: "c", edit_json: '{"v":1,"trim":{"start_ms":0,"end_ms":2000}}' }, "thumb_sm")).resolves.toBe(
+      "blob:test/3",
+    );
+    await expect(files.load("a", "thumb_sm")).resolves.toBe("blob:test/1");
+    expect(calls).toEqual([]);
+    expect(requests).toHaveLength(3);
+  });
+
+  it("원본을 한 번 받아 그리고, 같은 편집은 다시 그리지 않으며 편집이 바뀌면 새로 그린다", async () => {
+    const { drawEdit, calls } = painter();
+    const { files, requests } = loader([{ status: 200, body: "A" }], { drawEdit });
+
+    const first = files.picture({ id: "a", edit_json: turned }, "thumb_sm");
+    const again = files.picture({ id: "a", edit_json: turned }, "thumb_sm");
+    await settle();
+    expect(calls).toHaveLength(1);
+    calls[0]?.finish();
+    await expect(first).resolves.toBe("blob:test/2");
+    await expect(again).resolves.toBe("blob:test/2");
+    await expect(files.picture({ id: "a", edit_json: turned }, "thumb_sm")).resolves.toBe("blob:test/2");
+
+    const changed = files.picture({ id: "a", edit_json: '{"v":1,"turns":2}' }, "thumb_sm");
+    await settle();
+    expect(calls.map((call) => call.edit.turns)).toEqual([1, 2]);
+    calls[1]?.finish();
+    await expect(changed).resolves.toBe("blob:test/3");
+    // 원본은 처음 한 번만 받았다.
+    expect(requests).toHaveLength(1);
+  });
+
+  it("그리지 못하면 원본의 주소를 준다", async () => {
+    const { drawEdit, calls } = painter();
+    const { files } = loader([{ status: 200 }], { drawEdit });
+
+    const shown = files.picture({ id: "a", edit_json: turned }, "thumb_sm");
+    await settle();
+    calls[0]?.fail(new Error("WebGL도 자바스크립트도 실패"));
+    await expect(shown).resolves.toBe("blob:test/1");
+  });
+
+  it("원본을 받지 못하면 그리지 않고 이유를 그대로 준다", async () => {
+    const { drawEdit, calls } = painter();
+    const { files } = loader([{ status: 404, type: "application/xml" }], { drawEdit });
+
+    await expect(files.picture({ id: "a", edit_json: turned }, "thumb_sm")).rejects.toMatchObject({ problem: "file_missing" });
+    expect(calls).toEqual([]);
+  });
+
+  it("기다리는 쪽이 모두 그만두면 차례가 와도 그리지 않고, 하나라도 남아 있으면 그린다", async () => {
+    const { drawEdit, calls } = painter();
+    const { files } = loader([{ status: 200 }], { drawEdit });
+    const left = new AbortController();
+    const stays = new AbortController();
+
+    const gone = files.picture({ id: "a", edit_json: turned }, "thumb_sm", left.signal);
+    const kept = files.picture({ id: "a", edit_json: turned }, "thumb_sm", stays.signal);
+    await settle();
+    left.abort();
+    await expect(gone).rejects.toMatchObject({ name: "AbortError" });
+    expect(calls[0]?.wanted()).toBe(true);
+    stays.abort();
+    expect(calls[0]?.wanted()).toBe(false);
+    await expect(kept).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("다른 사진의 그림을 주지 않는다: 늦게 끝난 그림은 그 사진의 키에만 남는다", async () => {
+    const { drawEdit, calls } = painter();
+    const drawn = new Map<string, Blob>();
+    const tracking = createFileLoader({
+      fetch: fakeFetch([
+        { status: 200, body: "A" },
+        { status: 200, body: "B" },
+      ]).fetch,
+      createObjectURL: (blob) => {
+        const url = `blob:t/${drawn.size + 1}`;
+        drawn.set(url, blob);
+        return url;
+      },
+      drawEdit,
+    });
+
+    const a = tracking.picture({ id: "a", edit_json: turned }, "thumb_lg");
+    const b = tracking.picture({ id: "b", edit_json: turned }, "thumb_lg");
+    await settle();
+    await settle();
+    // B가 먼저 끝나고 A가 늦게 끝나도 각자의 그림이다.
+    calls[1]?.finish();
+    calls[0]?.finish();
+    await expect(drawn.get(await b)?.text()).resolves.toBe("B+turns1");
+    await expect(drawn.get(await a)?.text()).resolves.toBe("A+turns1");
   });
 });

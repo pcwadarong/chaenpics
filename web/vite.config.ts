@@ -15,8 +15,13 @@ export default defineConfig({
       "/cdn-cgi/local/r2/": { target: LOCAL_API },
     },
     // 글꼴은 앱과 같은 파일을 쓴다. 레포에 두 벌 두지 않으려고 그 폴더만 더 읽게 한다.
+    // 사진 편집 고정값은 브라우저 확인 화면(src/testing/photoEditCheck.html)이 읽는다(docs/PHOTO_EDIT.md 4-3).
     fs: {
-      allow: [fileURLToPath(new URL(".", import.meta.url)), fileURLToPath(new URL("../ios/Chaenpics/Resources/Fonts", import.meta.url))],
+      allow: [
+        fileURLToPath(new URL(".", import.meta.url)),
+        fileURLToPath(new URL("../ios/Chaenpics/Resources/Fonts", import.meta.url)),
+        fileURLToPath(new URL("../docs/fixtures", import.meta.url)),
+      ],
     },
   },
   test: { environment: "node" },

@@ -8,6 +8,8 @@
  * - 서명된 주소는 부를 때마다 달라서 브라우저 캐시로는 다시 찾을 수 없다. 그래서 사진 id와 파일 종류로 최근 것만 기억한다.
  */
 import { API_BASE } from "../api/client.ts";
+import type { Photo } from "../api/types.ts";
+import { drawnEdit, type PhotoEdit } from "../edit/photoEdit.ts";
 
 export type FileKind = "thumb_sm" | "thumb_lg";
 
@@ -36,7 +38,27 @@ export type FileLoaderOptions = {
   concurrency?: number;
   createObjectURL?: (blob: Blob) => string;
   revokeObjectURL?: (url: string) => void;
+  /**
+   * 편집한 모습을 그린다(`edit/renderer.ts`). 없으면 편집한 사진도 원본으로 보인다.
+   * `wanted`가 차례가 왔을 때 거짓이면 그리지 않고 `AbortError`로 끝낸다.
+   */
+  drawEdit?: (source: Blob, edit: PhotoEdit, wanted: () => boolean) => Promise<Blob>;
 };
+
+type Entry = { url: string; blob: Blob };
+
+const isAbort = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
+
+/** `signal`이 끊기면 기다리지 않고 `AbortError`로 끝낸다. 하던 일은 그대로 마쳐 기억해 둔다. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return work;
+  if (signal.aborted) return Promise.reject(new DOMException("그만뒀어요", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new DOMException("그만뒀어요", "AbortError"));
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
 
 export function createFileLoader({
   fetch: send = globalThis.fetch.bind(globalThis),
@@ -45,10 +67,16 @@ export function createFileLoader({
   concurrency = 6,
   createObjectURL = (blob) => URL.createObjectURL(blob),
   revokeObjectURL = (url) => URL.revokeObjectURL(url),
+  drawEdit,
 }: FileLoaderOptions = {}) {
-  /** 키는 `사진 id/종류`. Map은 넣은 순서를 지켜서 맨 앞이 가장 오래 안 쓴 것이다. */
-  const cache = new Map<string, string>();
-  const pending = new Map<string, Promise<string>>();
+  /**
+   * 키는 `사진 id/종류`, 편집한 모습은 `사진 id/종류/edit_json`. Map은 넣은 순서를 지켜서 맨 앞이 가장 오래 안 쓴 것이다.
+   * 편집한 모습은 `edit_json` 글자가 키에 들어가서, 서버 값이 바뀌면 옛 그림을 쓰지 않는다.
+   */
+  const cache = new Map<string, Entry>();
+  const pending = new Map<string, Promise<Entry>>();
+  /** 그리는 중인 편집한 모습과 그 그림을 기다리는 쪽들. 기다리는 쪽이 모두 그만두면 차례가 와도 그리지 않는다. */
+  const drawing = new Map<string, { work: Promise<string>; wanters: Set<AbortSignal | null> }>();
   const queue: (() => void)[] = [];
   let running = 0;
 
@@ -82,40 +110,81 @@ export function createFileLoader({
     }
   }
 
-  function remember(key: string, url: string) {
-    cache.set(key, url);
+  function remember(key: string, blob: Blob): Entry {
+    const entry = { url: createObjectURL(blob), blob };
+    cache.set(key, entry);
     while (cache.size > capacity) {
       const [oldest] = cache;
       if (oldest === undefined) break;
       cache.delete(oldest[0]);
       // 이미 화면에 그려진 그림은 주소를 풀어도 남는다. 다시 보이면 새로 받는다.
-      revokeObjectURL(oldest[1]);
+      revokeObjectURL(oldest[1].url);
     }
+    return entry;
   }
 
-  /** 받은 파일의 `blob:` 주소. 같은 파일을 여러 곳에서 동시에 불러도 한 번만 받는다. */
-  function load(photoId: string, kind: FileKind): Promise<string> {
-    const key = `${photoId}/${kind}`;
+  /** 기억해 둔 것을 꺼내며 가장 최근에 쓴 것으로 옮긴다. */
+  function recall(key: string): Entry | undefined {
     const cached = cache.get(key);
     if (cached !== undefined) {
       cache.delete(key);
       cache.set(key, cached);
-      return Promise.resolve(cached);
     }
+    return cached;
+  }
+
+  function loadEntry(photoId: string, kind: FileKind): Promise<Entry> {
+    const key = `${photoId}/${kind}`;
+    const cached = recall(key);
+    if (cached !== undefined) return Promise.resolve(cached);
     const inFlight = pending.get(key);
     if (inFlight !== undefined) return inFlight;
     const loading = withSlot(() => download(photoId, kind))
-      .then((blob) => {
-        const url = createObjectURL(blob);
-        remember(key, url);
-        return url;
-      })
+      .then((blob) => remember(key, blob))
       .finally(() => pending.delete(key));
     pending.set(key, loading);
     return loading;
   }
 
-  return { load };
+  /** 받은 파일의 `blob:` 주소. 같은 파일을 여러 곳에서 동시에 불러도 한 번만 받는다. */
+  function load(photoId: string, kind: FileKind): Promise<string> {
+    return loadEntry(photoId, kind).then((entry) => entry.url);
+  }
+
+  /**
+   * 사진이 보일 모습의 `blob:` 주소. 그릴 편집이 없으면(편집 없음, 모르는 편집, 길이만 바꿈) `load`와 똑같은 길이다.
+   * 편집이 있으면 원본 썸네일을 받아 그린다. 그리지 못하면 원본의 주소를 준다(1-6, 4-2).
+   * `signal`이 끊기면 `AbortError`로 끝나고, 기다리는 쪽이 모두 끊겼으면 아직 그리지 않은 그림은 그리지 않는다.
+   */
+  function picture(photo: Pick<Photo, "id" | "edit_json">, kind: FileKind, signal?: AbortSignal): Promise<string> {
+    const edit = drawEdit === undefined ? null : drawnEdit(photo.edit_json);
+    if (drawEdit === undefined || edit === null) return load(photo.id, kind);
+    const key = `${photo.id}/${kind}/${photo.edit_json}`;
+    const cached = recall(key);
+    if (cached !== undefined) return Promise.resolve(cached.url);
+    let job = drawing.get(key);
+    if (job === undefined) {
+      const wanters = new Set<AbortSignal | null>();
+      const wanted = () => [...wanters].some((wanter) => wanter === null || !wanter.aborted);
+      const work = loadEntry(photo.id, kind)
+        .then(async (original) => {
+          try {
+            return remember(key, await drawEdit(original.blob, edit, wanted)).url;
+          } catch (error) {
+            if (isAbort(error)) throw error;
+            console.warn("편집한 모습을 그리지 못해 원본을 보여요", error);
+            return original.url;
+          }
+        })
+        .finally(() => drawing.delete(key));
+      job = { work, wanters };
+      drawing.set(key, job);
+    }
+    job.wanters.add(signal ?? null);
+    return untilAborted(job.work, signal);
+  }
+
+  return { load, picture };
 }
 
 export type FileLoader = ReturnType<typeof createFileLoader>;
