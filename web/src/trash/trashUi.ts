@@ -1,4 +1,5 @@
 import { button, closeButton, h } from "../ui/dom.ts";
+import { trackDialog } from "../ui/history.ts";
 import type { ConfirmTexts, Failure, Outcome } from "./trash.ts";
 
 /** 확인 시트가 지금 어디에 있는지. 실패하면 시트는 열린 채로 이유를 보이고, 고른 사진도 그대로다. */
@@ -101,6 +102,8 @@ export function openConfirmSheet<T>({ texts, tone, run, onDone, onCancel, reload
   draw();
   document.body.append(dialog);
   dialog.showModal();
+  // 뒤로가기는 취소와 같다. 보내는 중이면 Esc처럼 막혀 열린 채로 있고, 다시 보내지도 않는다.
+  trackDialog(dialog);
   confirm.focus();
 }
 

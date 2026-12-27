@@ -1,3 +1,5 @@
+import { trackDialog } from "./history.ts";
+
 /**
  * 좁은 창에서 폴더 목록을 여는 서랍. 넓은 창에서는 아무것도 하지 않는다.
  * `close(then)`의 `then`은 서랍이 다 닫히고 초점이 제자리로 간 뒤에 부른다. 바로 다른 창을 열 때 쓴다.
@@ -63,6 +65,8 @@ export function drawer({ dialog, sidebar, home, opener, narrow, signal, focused 
       if (!narrow.matches || dialog.open) return;
       dialog.append(sidebar);
       dialog.showModal();
+      // 뒤로가기를 누르면 서랍만 닫힌다.
+      trackDialog(dialog);
       opener.setAttribute("aria-expanded", "true");
       // 보던 폴더가 있으면 그 줄에, 없으면 맨 위 "folders"에 초점을 둔다.
       inSidebar()?.focus();

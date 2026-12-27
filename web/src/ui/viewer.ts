@@ -41,19 +41,34 @@ export function showPage(body: Pick<HTMLElement, "replaceChildren" | "scrollTop"
 /** 라벨이 없으면 주소의 사이트 이름. */
 const linkLabel = (link: PhotoLink) => link.label ?? (URL.canParse(link.url) ? new URL(link.url).hostname : link.url);
 
+/** 보기가 앱에 알리는 것. 히스토리는 앱이 맡는다(ui/history.ts). */
+export type ViewerEvents = {
+  /** ←, →나 앞뒤 단추로 넘겼다. 히스토리를 쌓지 않고 주소만 바꾼다. */
+  onMove: (photo: Photo) => void;
+  /** 닫기 단추나 Esc로 닫았다. 뒤로가기와 같은 결과가 되게 앱이 히스토리를 옮긴다. */
+  onClose: () => void;
+};
+
+export type Viewer = {
+  /** 같은 목록의 다른 사진을 보인다. 목록에 없으면 `false`. */
+  show: (photoId: string) => boolean;
+  /** 앱이 닫는다(뒤로가기). `onClose`는 부르지 않는다. */
+  dismiss: () => void;
+};
+
 /**
  * 사진 보기. 큰 썸네일과 정보(찍은 날, 태그, 메모, 링크, 필름, 폴더 경로). 읽기만 한다.
  * `photos`는 그리드에 보이던 순서라 ←, →로 앞뒤 사진을 본다.
  */
-export function openViewer(library: Library, loader: FileLoader, photos: readonly Photo[], start: Photo) {
+export function openViewer(library: Library, loader: FileLoader, photos: readonly Photo[], start: Photo, events: ViewerEvents): Viewer {
   let index = Math.max(
     0,
     photos.findIndex((photo) => photo.id === start.id),
   );
   const body = h("div", { class: "viewer-body" });
   const close = closeButton(() => dialog.close());
-  const previous = iconButton("previous", "앞 사진", () => show(index - 1));
-  const next = iconButton("next", "다음 사진", () => show(index + 1));
+  const previous = iconButton("previous", "앞 사진", () => move(index - 1));
+  const next = iconButton("next", "다음 사진", () => move(index + 1));
   const position = h("span", { class: "meta" });
   const dialog = h(
     "dialog",
@@ -65,16 +80,26 @@ export function openViewer(library: Library, loader: FileLoader, photos: readonl
   /** 지금 장의 그림을 기다리는 것. 장을 넘기거나 닫으면 끊어, 아직 그리지 않은 편집한 모습은 그리지 않는다. */
   let shown = new AbortController();
 
+  let dismissed = false;
+
   // 닫을 때 쓰던 값을 버려 다음에 다시 열면 처음부터 그린다.
   dialog.addEventListener("close", () => {
     shown.abort();
     dialog.remove();
+    if (!dismissed) events.onClose();
   });
   dialog.addEventListener("keydown", (event) => {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
-    if (event.key === "ArrowLeft") show(index - 1);
-    if (event.key === "ArrowRight") show(index + 1);
+    if (event.key === "ArrowLeft") move(index - 1);
+    if (event.key === "ArrowRight") move(index + 1);
   });
+
+  function move(nextIndex: number) {
+    const photo = photos[nextIndex];
+    if (photo === undefined || nextIndex === index) return;
+    show(nextIndex);
+    events.onMove(photo);
+  }
 
   function show(nextIndex: number) {
     const photo = photos[nextIndex];
@@ -107,6 +132,19 @@ export function openViewer(library: Library, loader: FileLoader, photos: readonl
   document.body.append(dialog);
   show(index);
   dialog.showModal();
+
+  return {
+    show(photoId) {
+      const found = photos.findIndex((photo) => photo.id === photoId);
+      if (found === -1) return false;
+      if (found !== index) show(found);
+      return true;
+    },
+    dismiss() {
+      dismissed = true;
+      dialog.close();
+    },
+  };
 }
 
 function info(library: Library, photo: Photo): HTMLElement {
