@@ -3,8 +3,6 @@ import SwiftUI
 /// 고른 사진의 장 수를 보여주고 확인받는 시트.
 struct BatchSheet: View {
     let form: BatchForm
-    /// 정하면 확인을 누르는 순간 시트를 닫고 저장을 넘긴다. 저장을 기다리지 않는 화면(정리)이 쓴다.
-    var savesLater: ((BatchForm) -> Void)?
     let saved: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -23,12 +21,6 @@ struct BatchSheet: View {
                 if let errorMessage = form.errorMessage { ErrorText(errorMessage) }
                 if form.isConfirming {
                     Button {
-                        if let savesLater {
-                            savesLater(form)
-                            saved()
-                            dismiss()
-                            return
-                        }
                         Task {
                             guard await form.save() else { return }
                             saved()

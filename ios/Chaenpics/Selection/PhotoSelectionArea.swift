@@ -19,7 +19,7 @@ struct PhotoSelectionArea<Content: View>: View {
     @State private var moveForm: MoveForm?
     @State private var openTagForm: BatchTagForm?
     @State private var dateForm: BatchDateForm?
-    @State private var isSavingOnePhoto = false
+    @State private var isSavingWithoutSheet = false
 
     var body: some View {
         let selected = selection?.selected(in: cells)
@@ -28,7 +28,7 @@ struct PhotoSelectionArea<Content: View>: View {
             content
             if let selected {
                 SelectionBar(
-                    selected: selected, isDisabled: isSavingOnePhoto, start: start,
+                    selected: selected, isDisabled: isSavingWithoutSheet, start: start,
                     move: {
                         moveForm = MoveForm(
                             photos: $0, model: destinations, editor: editor, home: HomeLocationStore.live.home?.coordinate
@@ -63,17 +63,23 @@ struct PhotoSelectionArea<Content: View>: View {
         .selectsPhotos($selection, in: cells)
     }
 
-    /// 한 장의 즐겨찾기는 확인할 장 수가 없어 바로 저장하고, 저장하지 못했을 때만 시트로 알린다.
+    /// 한 장의 즐겨찾기는 확인할 장 수가 없고, 삭제는 막대의 확인 창에서 장 수를 확인했다.
+    /// 둘은 시트 없이 바로 저장하고, 저장하지 못했을 때만 시트로 이유와 다시 시도를 보여준다.
     private func start(_ target: BatchTarget) {
         let form = BatchForm(target: target, editor: editor)
-        guard case .favorite = target.action, target.photos.count == 1 else {
+        let isConfirmed = switch target.action {
+        case .trash: true
+        case .favorite: target.photos.count == 1
+        default: false
+        }
+        guard isConfirmed else {
             batchForm = form
             return
         }
-        isSavingOnePhoto = true
+        isSavingWithoutSheet = true
         Task {
             if await form.save() { selection = nil } else { batchForm = form }
-            isSavingOnePhoto = false
+            isSavingWithoutSheet = false
         }
     }
 }

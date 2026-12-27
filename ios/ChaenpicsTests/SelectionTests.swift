@@ -495,6 +495,50 @@ struct SelectionScreenTests {
         #expect(editor.batchChanges.map(\.count) == [1])
     }
 
+    @Test("고른 사진을 지울 때, 작은 확인 창에서 장 수를 확인하고 바깥을 누르면 아무것도 지우지 않아야 한다", .timeLimit(.minutes(1)))
+    func trashConfirmsInBubble() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let editor = PhotoEditor(repository: repository)
+        let screen = try folder("folder-inbox", repository, editor: editor)
+        try await screen.find(Self.photo)
+        try await screen.tap("선택")
+        try await screen.find("선택 취소")
+        try await screen.tap(Self.photo)
+        try await screen.find("1장 선택 · 2.8MB")
+
+        try await screen.tap("고른 사진 삭제")
+        try await screen.find("고른 사진 1장을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요")
+        try await screen.cancelDialog()
+        #expect(editor.batchChanges.isEmpty)
+        #expect(!screen.exists("휴지통으로 보내기"))
+
+        try await screen.tap("고른 사진 삭제")
+        try await screen.tap("사진 1장 삭제")
+        // 되돌리기 알림은 앱 맨 위(`RootView`)에 떠서 이 화면에는 없다. 지운 칸과 남은 변경 기록으로 본다.
+        try await waitUntil { !screen.exists(Self.photo) }
+        try await screen.find("선택")
+        #expect(editor.batchChanges.map(\.count) == [1])
+    }
+
+    @Test("확인 창에서 지운 뒤 저장하지 못했을 때, 고른 사진이 남고 시트에서 이유를 보고 다시 보낼 수 있어야 한다", .timeLimit(.minutes(1)))
+    func trashFailureOpensSheet() async throws {
+        let repository = MockPhotoRepository(library: library, trouble: .init(failedEditCount: 1))
+        let editor = PhotoEditor(repository: repository)
+        let screen = try folder("folder-inbox", repository, editor: editor)
+        try await screen.find(Self.photo)
+        try await screen.tap("선택")
+        try await screen.find("선택 취소")
+        try await screen.tap(Self.photo)
+        try await screen.find("1장 선택 · 2.8MB")
+        try await screen.tap("고른 사진 삭제")
+        try await screen.tap("사진 1장 삭제")
+        try await screen.find("휴지통으로 보내지 못했어요. 다시 시도해 주세요")
+        #expect(screen.exists("1장 선택 · 2.8MB") && editor.batchChanges.isEmpty)
+        try await screen.tap("1장 휴지통으로 보내기")
+        try await waitUntil { !screen.exists(Self.photo) }
+        #expect(editor.batchChanges.map(\.count) == [1])
+    }
+
     /// 날짜마다 `days`의 장 수만큼 든 받은 편지함을 띄운다. 장소 이름은 "0번"부터 놓인 순서다.
     private func longInbox(
         days: [Int], favorites: Set<Int> = []

@@ -846,7 +846,7 @@ struct CleanupScreenTests {
         try await screen.tap("고른 사진 삭제")
         try await waitUntil { labels.contains { $0.hasPrefix("비슷한 사진 5장 중 4장을 휴지통으로 보내고 1장을 남겨요.") } }
         #expect(labels.contains { $0.hasPrefix("비슷한 사진 5장 중 4장을 휴지통으로 보내고 1장을 남겨요.") }, "\(labels)")
-        try await screen.tap("4장 휴지통으로 보내기")
+        try await screen.tap("사진 4장 삭제")
         try await screen.find("사진 4장을 휴지통으로 보냈어요")
         try await screen.find("지금은 정리할 것이 없어요")
         #expect(screen.exists("되돌리기"))

@@ -4,6 +4,7 @@ import SwiftUI
 struct SelectionBar: View {
     let selected: SelectedCells
     var isDisabled = false
+    /// 삭제는 막대의 확인 창에서 장 수를 확인한 뒤에 부른다.
     let start: (BatchTarget) -> Void
     /// 옮길 폴더는 시트에서 고르기 때문에 아직 할 일이 정해지지 않았다.
     let move: ([Photo]) -> Void
@@ -14,6 +15,7 @@ struct SelectionBar: View {
     var isSavingSimilar = false
 
     @Environment(\.exportPhotos) private var exportPhotos
+    @State private var trashTarget: BatchTarget?
 
     private static let spacing: CGFloat = 6
     private static let dateButtonHeight: CGFloat = 32
@@ -62,9 +64,10 @@ struct SelectionBar: View {
                 button("내보내기", spokenTitle: "고른 사진 내보내기") { exportPhotos(selected.photos) }
                     .disabled(isEmpty || isDisabled)
                 button("삭제", spokenTitle: "고른 사진 삭제", prominence: .destructive) {
-                    start(BatchTarget(action: .trash, photos: selected.photos))
+                    trashTarget = BatchTarget(action: .trash, photos: selected.photos)
                 }
                 .disabled(isEmpty || isDisabled)
+                .trashConfirmation($trashTarget, confirm: start)
             }
         }
         .selectionBarStyle()

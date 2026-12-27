@@ -304,6 +304,8 @@ final class PhotoScreenUITests: AppUITestCase {
         // 다음 사진이 들어오고 되돌리기 알림이 뜬다.
         XCTAssertTrue(page("9장 중 2번째").label.hasPrefix("라이브 포토"))
         assertText("사진 1장을 휴지통으로 보냈어요")
+        let notice = app.staticTexts["사진 1장을 휴지통으로 보냈어요"].firstMatch
+        XCTAssertLessThan(notice.frame.maxY, trash.frame.minY, "알림이 사진 화면의 아래 막대 위에 뜨지 않았다")
         capture("trash-next")
 
         trash.tap()
