@@ -503,6 +503,60 @@ final class PhotoScreenUITests: AppUITestCase {
         assertText("90° 돌림")
     }
 
+    /// 끝난 기준(docs/PHOTO_EDIT.md 7절 조각 4): 조정 탭에서 항목을 골라 눈금자로 밀면 사진의 색이 바뀌고, 자르기와 오가도
+    /// 값이 남으며, 완료하면 정보에 색 보정이 적힌다. 받은 편지함의 6번째 사진은 색이 보이는 무늬 그림이다(`colorChartId`).
+    func testColorAdjustKeepsValuesAndSaves() {
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        for position in 2..<6 {
+            page("10장 중 \(position)번째").swipeLeft()
+        }
+        page("10장 중 6번째")
+
+        open("편집")
+        let done = app.buttons["완료"]
+        XCTAssertTrue(done.appears(within: 5))
+        capture("color-before")
+
+        app.buttons["조정"].tap()
+        let ruler = app.descendants(matching: .any)["눈금자"].firstMatch
+        XCTAssertTrue(ruler.appears(within: 5))
+        XCTAssertEqual(ruler.value as? String, "밝기 0")
+        capture("color-adjust-tab")
+
+        // 눈금자를 왼쪽으로 밀면 값이 오른다. 값 1이 3pt라 150pt는 50 안팎이다.
+        app.buttons["채도"].tap()
+        let middle = ruler.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.press(forDuration: 0.1, thenDragTo: middle.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        let saturation = ruler.value as? String
+        XCTAssertNotEqual(saturation, "채도 0")
+        XCTAssertTrue(app.buttons["원래대로"].appears(within: 5))
+
+        app.buttons["따뜻함"].tap()
+        middle.press(forDuration: 0.1, thenDragTo: middle.withOffset(CGVector(dx: -120, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertNotEqual(ruler.value as? String, "따뜻함 0")
+        Thread.sleep(forTimeInterval: 0.3)
+        capture("color-after")
+
+        // 자르기로 갔다 와도 값이 남는다. 자르기 탭의 사진에도 색이 입혀져 있다.
+        app.buttons["자르기"].tap()
+        XCTAssertTrue(app.otherElements["자르는 틀"].firstMatch.appears(within: 5))
+        capture("color-crop-tab")
+        app.buttons["조정"].tap()
+        app.buttons["채도"].tap()
+        XCTAssertEqual(ruler.value as? String, saturation)
+
+        done.tap()
+        XCTAssertTrue(done.disappears(within: 5))
+        assertText("사진을 편집했어요")
+        page("10장 중 6번째")
+        Thread.sleep(forTimeInterval: 0.5)
+        capture("color-photo-after-save")
+        open("정보 보기")
+        assertText("색 보정")
+    }
+
     private func drag(from: CGFloat, to: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))

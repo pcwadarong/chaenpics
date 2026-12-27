@@ -97,6 +97,7 @@ struct EditRuler: View {
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue(text)
+        .accessibilityIdentifier("눈금자")
         .accessibilityHint("위아래로 쓸어 바꿔요")
         .accessibilityAdjustableAction { direction in
             let step = scale.accessibilityStep

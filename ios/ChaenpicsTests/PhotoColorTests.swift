@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import Foundation
 import Testing
@@ -265,5 +266,55 @@ struct PhotoEditColorSessionTests {
         let saved = try await base.photo(id: "photo-02")
         #expect(saved.editJson == #"{"v":1,"color":{"warmth":30}}"#)
         #expect(saved.editSummary == "색 보정")
+    }
+}
+
+/// 색만 바꾼 사진도 확대, 위젯, 라이브 포토 영상이 같은 함수(`applied(to:pixels:)`)로 색을 입힌다.
+@Suite(.timeLimit(.minutes(1)))
+struct ColorEverywhereTests {
+    private static let darker = #"{"v":1,"color":{"brightness":-60}}"#
+
+    private func photo(editJson: String?) -> Photo {
+        var photo = Photo.exported("photo", width: 400, height: 300)
+        photo.editJson = editJson
+        return photo
+    }
+
+    private func writeGray() throws -> URL {
+        let image = try srgbImage(width: 400, height: 300, pixels: Array(repeating: [200, 200, 200], count: 400 * 300))
+        let url = URL.temporaryDirectory.appending(path: "color-zoom-\(UUID().uuidString).jpg")
+        try #require(image.jpegData(compressionQuality: 1)).write(to: url)
+        return url
+    }
+
+    @Test func zoomedOriginalGetsColor() throws {
+        let url = try writeGray()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let edited = try #require(ZoomedOriginal.decode(url, photo: photo(editJson: Self.darker))?.cgImage)
+        let original = try #require(ZoomedOriginal.decode(url, photo: photo(editJson: nil))?.cgImage)
+        #expect(edited.width == 400 && edited.height == 300)
+        // 200/255에 밝기 -60은 식으로 0.732, 8비트로 187이다.
+        let expected = PhotoColor.apply(["brightness": -60], to: SIMD3(repeating: 200.0 / 255))
+        let gray = UInt8((expected.x * 255).rounded())
+        #expect(gray == 187)
+        #expect(within(srgbPixels(of: edited)[0], [gray, gray, gray], 2))
+        #expect(within(srgbPixels(of: original)[0], [200, 200, 200], 2))
+    }
+
+    @Test func widgetNameFollowsColor() {
+        #expect(WidgetSupplier.thumbnailName(of: photo(editJson: Self.darker)) != WidgetSupplier.thumbnailName(of: "photo"))
+        #expect(WidgetSupplier.thumbnailName(of: photo(editJson: #"{"v":1,"color":{"contrast":0}}"#)) == WidgetSupplier.thumbnailName(of: "photo"))
+    }
+
+    /// 색만 바꾼 라이브 포토도 편집 전 영상을 틀지 않는다. 영상이 없으면 틀지 않고 사진으로 돌아간다.
+    @MainActor @Test func colorOnlyLivePhotoNeverPlaysOriginal() async throws {
+        var ended = 0
+        let coordinator = LiveVideoPlayer.Coordinator { ended += 1 }
+        let player = AVPlayer()
+        coordinator.start(player, url: URL.temporaryDirectory.appending(path: "missing-\(UUID().uuidString).mov"), editJson: Self.darker)
+        #expect(player.currentItem == nil)
+        for _ in 0..<200 where ended == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(ended == 1 && player.currentItem == nil)
+        coordinator.stop()
     }
 }
