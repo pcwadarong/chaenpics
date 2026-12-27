@@ -172,7 +172,7 @@ private struct CleanupGridCell: View {
 
     /// 그리드의 칸처럼 RAW와 JPEG 묶음이면 "RAW"를 붙인다. 비슷한 사진 묶음에서는 짝이 함께 지워지거나 남는다는 표시다.
     private var badgeText: String? {
-        let parts = [photo.duration?.clockText, isPaired ? "RAW" : nil].compactMap(\.self)
+        let parts = [photo.shownDuration?.clockText, isPaired ? "RAW" : nil].compactMap(\.self)
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -191,7 +191,7 @@ private struct CleanupGridCell: View {
 
     private func spokenLabel(isKept: Bool) -> String {
         [
-            showsKind ? item.id.kind.title : nil, photo.spokenSummary, photo.duration?.spokenText,
+            showsKind ? item.id.kind.title : nil, photo.spokenSummary, photo.shownDuration?.spokenText,
             isPaired ? "RAW와 JPEG" : nil, isKept ? "남길 사진" : nil, bytes.byteText,
         ].compactMap(\.self).joined(separator: ", ")
     }

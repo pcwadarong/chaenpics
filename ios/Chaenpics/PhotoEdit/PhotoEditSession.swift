@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Observation
 
 /// 편집 화면 하나에서 고치는 값과 저장. 사진은 들어올 때 받은 한 장이고, 그 id로만 저장한다.
@@ -20,6 +21,21 @@ final class PhotoEditSession {
     var edit: PhotoEdit
     var ratio = CropRatio.free
     private(set) var state = State.editing
+
+    /// 동영상의 길이 고르기. 원본을 받아 파일 길이를 안 뒤에 생긴다(`startTrim`). 서버에 길이가 없는 동영상은 nil이라 자를 수 없다.
+    /// 처음 넣을 때는 편집에 쓰지 않는다. 저장된 자르기가 파일보다 길어 줄여 보인 것만으로 "바꾼 것"이 되지 않게 한다.
+    var trim: VideoTrim? {
+        didSet {
+            guard let trim, oldValue != nil else { return }
+            edit.trim = trim.trim
+        }
+    }
+    /// "새 동영상으로 저장"을 만드는 동안의 진행(0~1). 받거나 확인하는 동안은 `.some(nil)`, 만들지 않을 때는 nil이다.
+    private(set) var copyProgress: Double??
+    private var copyTask: Task<Bool, Never>?
+    /// 새 동영상 만들기를 멈춘 까닭. 앱을 벗어나 멈췄으면 돌아왔을 때 알린다.
+    enum CopyStop { case tapped, leftApp }
+    private var copyStop: CopyStop?
 
     /// 서버에 보낼 본 값(`if_edit_json`). 409 뒤 "그래도 저장"을 고르면 서버의 지금 값으로 바뀐다.
     private var seen: String?
@@ -52,6 +68,12 @@ final class PhotoEditSession {
     func revert() {
         edit = PhotoEdit()
         ratio = .free
+        if let limit = trim?.limitMs { trim?.set(start: 0, end: limit) }
+    }
+
+    /// 받은 원본의 길이로 길이 고르기를 시작한다. 서버 길이와 파일 길이 중 짧은 쪽까지다(`VideoTrim`).
+    func startTrim(fileMs: Int) {
+        trim = VideoTrim(fileMs: fileMs, serverMs: photo.durationMs, saved: initial.trim)
     }
 
     func turn() {
@@ -111,24 +133,58 @@ final class PhotoEditSession {
 
     /// "새 사진으로 저장". 들어올 때의 사진 id로만 만들고, 이 사진의 편집(`edit_json`)은 바꾸지 않는다.
     /// 큐에 넣었으면 true다. 올라간 결과는 화면 아래 알림이 따로 알린다(`EditCopyNotices`).
-    func saveAsNew(with copies: EditCopies) async -> Bool {
+    /// 동영상은 `localOriginal`(화면이 받아 둔 원본)로 만들고, 만드는 동안 `copyProgress`가 진행을 보인다. `cancelCopy()`로 멈춘다.
+    func saveAsNew(with copies: EditCopies, localOriginal: URL? = nil) async -> Bool {
         guard state != .saving else { return false }
         state = .saving
-        do {
-            try await copies.save(edit, of: photo.id)
-            state = .editing
-            return true
-        } catch {
-            state = .failed(Self.copyMessage(for: error))
-            return false
+        let isVideo = photo.editsAsVideo
+        if isVideo { copyProgress = .some(nil) }
+        copyStop = nil
+        let task = Task { @MainActor [edit, photo] in
+            do {
+                try await copies.save(edit, of: photo.id, localOriginal: localOriginal) { progress in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.copyProgress != nil else { return }
+                        self.copyProgress = .some(progress)
+                    }
+                }
+                self.state = .editing
+                return true
+            } catch {
+                // 멈추면 받기가 CancellationError 말고 URLError(.cancelled)로 끝날 수도 있어 까닭으로 가른다.
+                switch self.copyStop {
+                case .leftApp?: self.state = .failed(Self.stoppedByLeavingApp)
+                case .tapped?: self.state = .editing
+                case nil: self.state = error is CancellationError ? .editing : .failed(Self.copyMessage(for: error, isVideo: isVideo))
+                }
+                return false
+            }
         }
+        copyTask = task
+        let saved = await task.value
+        copyTask = nil
+        copyProgress = nil
+        return saved
     }
 
-    static func copyMessage(for error: any Error) -> String {
-        switch error {
-        case EditCopyError.baseGone: "휴지통에 들어간 사진이라 새 사진으로 저장하지 않았어요"
-        case EditCopyError.originalDamaged: "받은 원본이 사진 정보와 달라 새 사진으로 저장하지 않았어요"
-        default: ConfirmedSave.reason(for: error) ?? "새 사진을 만들지 못했어요. 다시 시도해 주세요"
+    /// 만들던 새 동영상을 멈춘다. 만든 파일은 지우고 큐에 넣지 않는다. 편집 화면은 고친 값 그대로 남는다.
+    /// 사진은 멈추지 않는다. 몇 초면 끝나고, 앱을 벗어나도 이어 만들던 PR 210의 동작을 지킨다.
+    func cancelCopy(_ reason: CopyStop = .tapped) {
+        guard photo.editsAsVideo, let copyTask else { return }
+        copyStop = reason
+        copyTask.cancel()
+    }
+
+    static let stoppedByLeavingApp = "앱을 벗어나서 새 동영상 만들기를 멈췄어요. 다시 저장해 주세요"
+
+    static func copyMessage(for error: any Error, isVideo: Bool = false) -> String {
+        let thing = isVideo ? "동영상" : "사진"
+        return switch error {
+        case EditCopyError.baseGone: "휴지통에 들어간 \(thing)이라 새 \(thing)으로 저장하지 않았어요"
+        case EditCopyError.originalDamaged: "받은 원본이 \(thing) 정보와 달라 새 \(thing)으로 저장하지 않았어요"
+        case VideoEditCopyError.notEnoughSpace(let missing):
+            "저장 공간이 모자라요. 새 동영상을 만들려면 \(missing.byteText)가 더 필요해요"
+        default: ConfirmedSave.reason(for: error) ?? "새 \(thing)을 만들지 못했어요. 다시 시도해 주세요"
         }
     }
 
@@ -140,6 +196,7 @@ final class PhotoEditSession {
         case PhotoRepositoryError.editNotSupported: serverTooOld
         case PhotoRepositoryError.photoPurging: "완전히 지우는 중인 사진이라 편집할 수 없어요"
         case PhotoRepositoryError.photoNotFound: "이미 완전히 지운 사진이라 저장하지 않았어요"
+        case PhotoRepositoryError.trimOutOfRange: "서버에 적힌 동영상 길이보다 길게 골라 저장하지 않았어요. 끝을 조금 당겨 주세요"
         default: "편집을 저장하지 못했어요. 다시 시도해 주세요"
         }
     }

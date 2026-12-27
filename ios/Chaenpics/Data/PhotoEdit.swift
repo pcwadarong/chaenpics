@@ -147,12 +147,16 @@ extension Photo {
         return edit.changesPicture
     }
 
-    /// 편집 화면에 들어갈 수 있는지. 동영상은 조각 8, RAW는 표지(JPEG)에만 편집을 둔다(docs/PHOTO_EDIT.md 3절).
+    /// 편집 화면에 들어갈 수 있는지. RAW는 표지(JPEG)에만 편집을 둔다(docs/PHOTO_EDIT.md 3절).
+    /// 동영상과 화면 녹화는 길이와 화면 자르기를 고친다(조각 8). 라이브 포토의 짧은 영상은 따로 고치지 않고 사진 편집을 따른다.
     /// 앱이 모르는 편집은 덮으면 그 편집을 지우게 되어 막는다(1-6).
     var canEdit: Bool {
-        guard kind != .video, kind != .screenRecording, !isRaw else { return false }
+        guard !isRaw else { return false }
         return edit != .unreadable
     }
+
+    /// 동영상 편집(길이와 화면 자르기)을 하는지. 서버가 DB의 `kind`로 나누는 것과 같다(1-2).
+    var editsAsVideo: Bool { kind == .video || kind == .screenRecording }
 
     /// 정보에 보일 편집 내용. 편집이 없으면 nil이다.
     var editSummary: String? {
@@ -166,7 +170,7 @@ extension Photo {
             if edit.angle != 0 { parts.append("기울기 \(PhotoEdit.angleText(edit.angle))") }
             if edit.crop != .whole { parts.append("자름") }
             if !edit.color.isEmpty { parts.append("색 보정") }
-            if edit.trim != nil { parts.append("길이") }
+            if let trim = edit.trim { parts.append("길이 \(Duration.milliseconds(trim.lengthMs).clockText)") }
             return parts.isEmpty ? nil : parts.joined(separator: ", ")
         }
     }

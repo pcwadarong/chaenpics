@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 사진 한 장의 돌리기, 반전, 각도, 자르기와 색 보정. 아이폰 사진 앱의 편집 화면처럼 검은 바탕 전체 화면에 위로 취소와 완료,
 /// 아래로 도구와 "자르기 | 조정" 세그먼트를 둔다. 시안이 없어 사진 앱의 배치를 따른다(docs/PHOTO_EDIT.md 6절).
+/// 동영상은 "동영상 | 자르기"이고, 동영상 도구에서 필름 줄의 양 끝을 끌어 길이를 고른다. 각도와 색은 동영상에 없다.
 /// 도구를 오가도 값은 세션 하나에 남는다.
 ///
 /// 저장은 완료를 눌렀을 때 한 번이다. "원래대로"는 화면 안에서만 원본으로 돌리고, 완료를 눌러야 저장된다.
@@ -22,8 +23,14 @@ struct PhotoEditScreen: View {
     @State private var showsOriginal = false
 
     enum Tool: Hashable {
-        case crop, adjust
+        case crop, adjust, video
     }
+
+    /// 동영상이면 받은 원본 파일과 재생기. 받기 전에는 nil이다.
+    @State private var video: (url: URL, player: VideoEditPlayer)?
+    /// 받은 원본을 둘 폴더. 화면을 닫으면 지운다. 앱이 그사이 꺼지면 다음에 켤 때 `EditCopies.removeLeftovers`가 지운다.
+    @State private var videoFolder = EditCopies.workDirectory.appending(path: "preview-\(UUID().uuidString)", directoryHint: .isDirectory)
+    @Environment(\.scenePhase) private var scenePhase
 
     /// 완료를 누르면 이 사진에 적용할지 새 사진으로 저장할지 묻는다. 아이폰 사진 앱이 동영상의 완료에서 묻는 것과 같다.
     @State private var asksSaveKind = false
@@ -34,7 +41,12 @@ struct PhotoEditScreen: View {
         self.repository = repository
         _session = State(initialValue: session)
         _rotation = State(initialValue: Self.rotation(of: session.edit, near: 0))
+        _tool = State(initialValue: session.photo.editsAsVideo ? .video : .crop)
     }
+
+    private var isVideo: Bool { session.photo.editsAsVideo }
+    /// 사진과 동영상에서 확인 창과 알림에 쓰는 이름.
+    private var thing: String { isVideo ? "동영상" : "사진" }
 
     var body: some View {
         NavigationStack {
@@ -65,16 +77,62 @@ struct PhotoEditScreen: View {
                 if case .failed(let message) = session.state { Text(message) }
             }
         }
+        .overlay { if let progress = session.copyProgress { copyProgress(progress) } }
         // 사진이 돋보이게 어두운 화면으로 둔다. 시스템 버튼, 알림창, 확인 메뉴도 어두운 모양이 된다.
         .preferredColorScheme(.dark)
         .tint(.white)
         .task { await loadImage() }
+        // 뒤로 가면 GPU를 쓸 수 없어 내보내기가 어차피 멈춘다. 반쪽 파일을 남기지 않게 먼저 멈춘다.
+        .onChange(of: scenePhase) { if $1 == .background { session.cancelCopy(.leftApp) } }
+        .onDisappear {
+            session.cancelCopy()
+            video?.player.stop()
+            try? FileManager.default.removeItem(at: videoFolder)
+        }
         .accessibilityIdentifier("편집 화면")
+    }
+
+    /// "새 동영상으로 저장"을 만드는 동안 화면을 덮는다. 받거나 확인하는 동안(`nil`)은 진행 막대 없이 돈다.
+    private func copyProgress(_ progress: Double?) -> some View {
+        ZStack {
+            Color.black.opacity(0.7).ignoresSafeArea()
+            VStack(spacing: 16) {
+                Text("새 동영상을 만드는 중이에요")
+                    .font(Theme.Fonts.body)
+                    .foregroundStyle(.white)
+                if let progress {
+                    ProgressView(value: progress)
+                        .tint(Theme.Colors.accent)
+                        .frame(width: 200)
+                        .accessibilityValue("\(Int((progress * 100).rounded()))%")
+                } else {
+                    ProgressView().tint(.white)
+                }
+                Button("취소") { session.cancelCopy() }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
     private var canvas: some View {
-        if let image {
+        if tool == .video, let video {
+            VideoEditView(player: video.player.player)
+                .padding(CropCanvas.margin)
+                .accessibilityLabel("편집한 동영상")
+                .task(id: Self.VideoGeometry(session.edit)) {
+                    // 자르기 도구에서 바꾼 돌리기, 반전, 자르기를 재생에 입힌다. 만들지 못하면 편집 전 화면을 틀지 않는다.
+                    do { try await video.player.show(session.edit) } catch { isLoadFailed = true }
+                }
+        } else if tool == .video, !isLoadFailed {
+            VStack(spacing: 12) {
+                ProgressView().tint(.white)
+                Text("동영상을 받는 중이에요")
+                    .font(Theme.Fonts.label)
+                    .foregroundStyle(.white)
+            }
+        } else if let image {
             ZStack {
                 CropCanvas(image: image, session: session, rotation: rotation, isCropping: tool == .crop, color: session.edit.color)
                     .opacity(showsOriginal ? 0 : 1)
@@ -139,12 +197,13 @@ struct PhotoEditScreen: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.Colors.accent)
-                .disabled(image == nil)
+                .disabled(image == nil || (isVideo && video == nil))
                 .confirmationDialog("저장", isPresented: $asksSaveKind, titleVisibility: .hidden) {
-                    Button("이 사진에 적용") { apply() }
-                    Button("새 사진으로 저장") {
+                    Button("이 \(thing)에 적용") { apply() }
+                    Button("새 \(thing)으로 저장") {
                         guard let copies else { return }
-                        Task { if await session.saveAsNew(with: copies) { dismiss() } }
+                        video?.player.pause()
+                        Task { if await session.saveAsNew(with: copies, localOriginal: video?.url) { dismiss() } }
                     }
                     Button("취소", role: .cancel) {}
                 }
@@ -162,28 +221,57 @@ struct PhotoEditScreen: View {
                 switch tool {
                 case .crop: cropTools
                 case .adjust: ColorTools(session: session, selected: $colorItem)
+                case .video: trimTools
                 }
             }
             .disabled(image == nil)
             Picker("도구", selection: $tool.animation(reduceMotion ? nil : .easeInOut(duration: 0.2))) {
-                Text("자르기").tag(Tool.crop)
-                Text("조정").tag(Tool.adjust)
+                if isVideo {
+                    Text("동영상").tag(Tool.video)
+                    Text("자르기").tag(Tool.crop)
+                } else {
+                    Text("자르기").tag(Tool.crop)
+                    Text("조정").tag(Tool.adjust)
+                }
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, Theme.Spacing.screenMargin)
-            .onChange(of: tool) { showsOriginal = false }
+            .onChange(of: tool) {
+                showsOriginal = false
+                video?.player.pause()
+            }
         }
         .padding(.top, 8)
         .padding(.bottom, 8)
     }
 
+    /// 동영상 길이. 서버에 길이가 없거나 1초보다 짧은 영상은 자를 수 없어 필름 줄 대신 짧은 글만 보인다.
+    @ViewBuilder
+    private var trimTools: some View {
+        if let video, session.trim != nil {
+            TrimStrip(trim: Binding(get: { session.trim! }, set: { session.trim = $0 }), player: video.player)
+                .padding(.horizontal, Theme.Spacing.screenMargin)
+                .padding(.top, 8)
+        } else if video != nil {
+            Text("이 동영상은 길이를 자를 수 없어요")
+                .font(Theme.Fonts.label)
+                .foregroundStyle(.white)
+                .frame(minHeight: TrimStrip.height + 24)
+        } else {
+            Color.clear.frame(height: TrimStrip.height + 24)
+        }
+    }
+
     private var cropTools: some View {
         VStack(spacing: 8) {
-            EditRuler(value: session.edit.angle, scale: .angle, text: PhotoEdit.angleText(session.edit.angle), label: "기울기") { angle in
-                session.edit.angle = angle
-                rotation = Self.rotation(of: session.edit, near: rotation)
+            // 동영상에는 각도가 없다(docs/PHOTO_EDIT.md 1-2).
+            if !isVideo {
+                EditRuler(value: session.edit.angle, scale: .angle, text: PhotoEdit.angleText(session.edit.angle), label: "기울기") { angle in
+                    session.edit.angle = angle
+                    rotation = Self.rotation(of: session.edit, near: rotation)
+                }
+                .padding(.horizontal, Theme.Spacing.screenMargin)
             }
-            .padding(.horizontal, Theme.Spacing.screenMargin)
             HStack(spacing: 8) {
                 Button {
                     change { session.turn() }
@@ -248,9 +336,29 @@ struct PhotoEditScreen: View {
         isLoadFailed = false
         do {
             image = try await repository.thumbnail(for: session.photo.id, size: .large)
+            if isVideo, video == nil { try await loadVideo() }
         } catch {
             isLoadFailed = true
         }
+    }
+
+    /// 원본 동영상을 받아 재생기를 만든다. 재생과 필름 줄, "새 동영상으로 저장"이 이 파일 하나를 쓴다. 받은 원본은 읽기만 한다.
+    private func loadVideo() async throws {
+        try FileManager.default.createDirectory(at: videoFolder, withIntermediateDirectories: true)
+        let ext = (session.photo.fileName as NSString).pathExtension
+        let url = videoFolder.appending(path: "original.\(ext.isEmpty ? "mov" : ext)")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try await repository.copyOriginal(of: session.photo, to: url)
+        }
+        let player = try await VideoEditPlayer(url: url)
+        if session.trim == nil { session.startTrim(fileMs: player.fileMs) }
+        video = (url, player)
+    }
+
+    /// 재생에 입히는 값. 길이만 바꿔서는 재생기를 다시 만들지 않는다.
+    private struct VideoGeometry: Equatable {
+        let edit: PhotoEdit
+        init(_ edit: PhotoEdit) { self.edit = VideoEditPlayer.geometry(of: edit) }
     }
 
     /// 409로 받은 서버의 지금 편집. 편집이 없던 사진이면 `current`가 nil이라 한 번 감싼다.

@@ -14,7 +14,8 @@ actor MockOriginals {
         if let data = files[photo.id] { return data }
         let data = photo.isVideoFile
             ? try await Self.video(
-                of: photo, colors: [color, color], size: (photo.width, photo.height), type: photo.mime == "video/mp4" ? .mp4 : .mov
+                of: photo, colors: Self.shades(of: color, seconds: Self.seconds(of: photo)), size: (photo.width, photo.height),
+                type: photo.mime == "video/mp4" ? .mp4 : .mov, marksTime: true
             )
             : try autoreleasepool { try Self.image(of: photo, color: color) }
         // 기다리는 동안 먼저 만든 것이 있으면 그 파일의 해시가 이미 나갔다.
@@ -71,9 +72,20 @@ actor MockOriginals {
         return data as Data
     }
 
-    /// 1초에 한 장씩 `colors`의 색을 칠한다.
+    /// 동영상의 길이(초). 목데이터의 길이를 따르되 30초에서 자른다. 그래서 긴 목 동영상은 서버 길이(`duration_ms`)와 파일 길이가 달라,
+    /// 길이 자르기가 둘 중 짧은 쪽을 쓰는지 화면에서도 보인다(`VideoTrim`).
+    static func seconds(of photo: Photo) -> Int {
+        min(max(1, (photo.durationMs ?? 1_000) / 1_000), 30)
+    }
+
+    /// 1초마다 밝기가 바뀌는 색. 길이를 자를 때 끄는 순간의 화면이 달라 보인다.
+    private static func shades(of color: UIColor, seconds: Int) -> [UIColor] {
+        (0..<seconds).map { color.scaled(by: 0.6 + 0.6 * CGFloat($0 % 6) / 5) }
+    }
+
+    /// 1초에 한 장씩 `colors`의 색을 칠한다. `marksTime`이면 흰 막대가 왼쪽에서 오른쪽으로 지나가 몇 초인지 보인다.
     private static func video(
-        of photo: Photo, colors: [UIColor], size: (width: Int, height: Int), type: AVFileType
+        of photo: Photo, colors: [UIColor], size: (width: Int, height: Int), type: AVFileType, marksTime: Bool = false
     ) async throws -> Data {
         let url = URL.temporaryDirectory.appending(path: "mock-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -92,20 +104,22 @@ actor MockOriginals {
         writer.add(input)
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: .zero)
-        // 길이까지 맞추지는 않는다. 동영상은 1초짜리 한 색 화면이다.
         for (second, color) in colors.enumerated() {
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
-            guard let pool = adaptor.pixelBufferPool, let frame = frame(from: pool, color: color, marksEdit: photo.editJson != nil),
+            let bar = marksTime ? CGFloat(second) / CGFloat(max(1, colors.count - 1)) : nil
+            guard let pool = adaptor.pixelBufferPool, let frame = frame(from: pool, color: color, marksEdit: photo.editJson != nil, bar: bar),
                   adaptor.append(frame, withPresentationTime: CMTime(value: CMTimeValue(second), timescale: 1))
             else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         }
         input.markAsFinished()
+        // 마지막 장도 1초를 채워 길이가 장 수와 같게 한다.
+        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(colors.count), timescale: 1))
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         return try Data(contentsOf: url)
     }
 
-    private static func frame(from pool: CVPixelBufferPool, color: UIColor, marksEdit: Bool) -> CVPixelBuffer? {
+    private static func frame(from pool: CVPixelBufferPool, color: UIColor, marksEdit: Bool, bar: CGFloat? = nil) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
         guard let buffer else { return nil }
@@ -120,6 +134,11 @@ actor MockOriginals {
         context?.setFillColor(color.cgColor)
         context?.fill(CGRect(x: 0, y: 0, width: width, height: height))
         if marksEdit, let context { markEdited(context, width: width, height: height) }
+        if let bar, let context {
+            let barWidth = CGFloat(width) / 12
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(CGRect(x: (CGFloat(width) - barWidth) * bar, y: 0, width: barWidth, height: CGFloat(height)))
+        }
         return buffer
     }
 

@@ -648,6 +648,55 @@ final class PhotoScreenUITests: AppUITestCase {
         assertText("색 보정")
     }
 
+    /// 끝난 기준(docs/PHOTO_EDIT.md 7절 조각 8): 동영상 편집에서 필름 줄의 앞 손잡이를 끌어 길이를 줄이고 "이 동영상에 적용"을 고르면,
+    /// 사진 화면의 길이 표시와 정보가 자른 길이다. 받은 편지함의 동영상은 서버 길이가 12분 34초인데 목 파일은 30초라,
+    /// 둘 중 짧은 쪽(파일)까지만 고르는 길도 함께 지난다.
+    func testVideoTrimAppliesShorterLength() {
+        app.launch()
+        openInbox()
+        let video = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '동영상, '")).firstMatch
+        XCTAssertTrue(video.appears(within: 5))
+        video.tap()
+
+        open("편집")
+        let start = app.descendants(matching: .any).matching(identifier: "길이 시작").firstMatch
+        XCTAssertTrue(start.appears(within: 30), "원본을 받아 필름 줄이 나온다")
+        XCTAssertFalse(app.buttons["원래대로"].exists)
+        XCTAssertFalse(app.buttons["조정"].exists, "동영상에는 색 보정이 없다")
+        Thread.sleep(forTimeInterval: 0.5)
+        capture("video-trim-before")
+
+        let handle = start.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        handle.press(forDuration: 0.1, thenDragTo: handle.withOffset(CGVector(dx: 110, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(app.buttons["원래대로"].appears(within: 5))
+        Thread.sleep(forTimeInterval: 0.5)
+        capture("video-trim-dragged")
+
+        // 자르기 탭에는 각도 눈금자가 없다.
+        app.buttons["자르기"].tap()
+        XCTAssertTrue(app.buttons["90도 돌리기"].appears(within: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["눈금자"].exists)
+        app.buttons["동영상"].tap()
+
+        let done = app.buttons["완료"]
+        done.tap()
+        let apply = app.buttons["이 동영상에 적용"]
+        XCTAssertTrue(apply.appears(within: 5))
+        XCTAssertTrue(app.buttons["새 동영상으로 저장"].exists)
+        capture("video-save-choice")
+        apply.tap()
+        XCTAssertTrue(done.disappears(within: 10))
+        assertText("사진을 편집했어요")
+        Thread.sleep(forTimeInterval: 0.5)
+        capture("video-after-trim")
+
+        open("정보 보기")
+        let summary = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '길이 0:'")).firstMatch
+        XCTAssertTrue(summary.appears(within: 5), "정보에 자른 길이가 적힌다")
+        XCTAssertNotEqual(summary.label, "길이 0:30")
+        capture("video-info-after-trim")
+    }
+
     private func drag(from: CGFloat, to: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
