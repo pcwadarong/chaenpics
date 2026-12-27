@@ -77,4 +77,62 @@ struct InfoPanelTests {
         panel.endDrag(velocity: 0)
         #expect(!panel.isOpen)
     }
+
+    @Test("정보가 열린 채 놓을 때, 빠르게 내렸으면 얼마나 올려 봤든 닫고 천천히 내렸으면 스크롤로 둬야 한다", arguments: [
+        // 정보 안에서 스크롤만 했다(기본 높이 아래로는 내리지 않았다).
+        (pulled: 0.0, velocity: -InfoPanel.closingFlickSpeed, release: InfoPanel.Release.close),
+        (pulled: 0.0, velocity: -3_000.0, release: .close),
+        (pulled: 0.0, velocity: -999.0, release: .scroll),
+        (pulled: 0.0, velocity: -400.0, release: .scroll),
+        (pulled: 0.0, velocity: 0.0, release: .scroll),
+        (pulled: 0.0, velocity: 2_000.0, release: .scroll),
+        // 기본 높이 아래로 내렸다. 사진만인 자리로 끌 때처럼 반을 넘었거나 튕겼는지로 정한다.
+        (pulled: 50.0, velocity: 0.0, release: .open),
+        (pulled: 199.0, velocity: 0.0, release: .open),
+        (pulled: 201.0, velocity: 0.0, release: .close),
+        (pulled: 50.0, velocity: -InfoPanel.flickSpeed, release: .close),
+        (pulled: 300.0, velocity: InfoPanel.flickSpeed, release: .open),
+        (pulled: 5.0, velocity: -1_500.0, release: .close),
+    ])
+    func releasesOpenScroll(pulled: CGFloat, velocity: CGFloat, release: InfoPanel.Release) {
+        #expect(InfoPanel.release(pulled: pulled, over: 400, velocity: velocity) == release)
+    }
+
+    @Test("거리를 모를 때, 천천히 내렸으면 스크롤로 두고 빠르게 내렸으면 닫아야 한다")
+    func releasesWithoutDistance() {
+        #expect(InfoPanel.release(pulled: 50, over: 0, velocity: 0) == .scroll)
+        #expect(InfoPanel.release(pulled: 50, over: 0, velocity: -2_000) == .close)
+    }
+
+    @Test("기본 높이 아래로 내렸다가 놓을 때, 내린 만큼 사진이 커졌다가 닫히거나 기본 높이로 돌아와야 한다")
+    func pullsBelowOpen() {
+        var panel = InfoPanel(isOpen: true)
+        panel.drag(lift: -100, over: 400)
+        #expect(panel.progress == 0.75)
+        // 다시 올라오면 기본 높이에 멈추고 그 위는 스크롤이 받는다.
+        panel.drag(lift: 0, over: 400)
+        #expect(panel.progress == 1)
+        panel.settle(.scroll)
+        #expect(panel.isOpen)
+        #expect(panel.dragProgress == nil)
+
+        panel.drag(lift: -300, over: 400)
+        panel.settle(InfoPanel.release(pulled: 300, over: 400, velocity: 0))
+        #expect(!panel.isOpen)
+        #expect(panel.progress == 0)
+    }
+
+    @Test("더 올려 본 채 닫을 때, 스크롤을 되돌린 만큼 위로 옮겨 그렸다가 닫히면 0으로 돌아와야 한다")
+    func keepsPlaceWhileClosing() {
+        var panel = InfoPanel(isOpen: true)
+        #expect(panel.shift == 0)
+        panel.keepPlace(scrolledBack: 640)
+        #expect(panel.shift == 640)
+        #expect(panel.isOpen)
+        panel.close()
+        #expect(panel.shift == 0)
+        #expect(!panel.isOpen)
+        panel.keepPlace(scrolledBack: -10)
+        #expect(panel.shift == 0)
+    }
 }
