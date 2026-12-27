@@ -1,4 +1,5 @@
 import { button, h } from "./dom.ts";
+import { trackDialog } from "./history.ts";
 
 /**
  * 올리기나 내보내기가 도는 중에 로그아웃을 누르면 앱 안에서 한 번 묻는다. 휴지통 확인과 같은 작은 창이다.
@@ -49,5 +50,7 @@ export function confirmSignOut(): Promise<boolean> {
     });
     document.body.append(dialog);
     dialog.showModal();
+    // 뒤로가기도 그만두기다.
+    trackDialog(dialog);
   });
 }

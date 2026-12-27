@@ -6,6 +6,7 @@
 import { byteText, countText, photoCountText } from "../library/format.ts";
 import type { LibraryLists } from "../library/library.ts";
 import { button, closeButton, h, present } from "../ui/dom.ts";
+import { trackDialog } from "../ui/history.ts";
 import { guardLeaving } from "../ui/leaving.ts";
 import { type Delivery, fileDestination, PART_LIMIT, partsDestination, pickZipFile, savePicker } from "./destinations.ts";
 import { type ExportResult, exportZip, FolderGoneError, type Progress, type Scope } from "./exporter.ts";
@@ -73,6 +74,8 @@ export function openExport(request: ExportRequest, deps: ExportDeps) {
   document.body.append(dialog);
   draw();
   dialog.showModal();
+  // 뒤로가기는 Esc와 같다. 만드는 동안은 막혀 있어 "그만두기"로만 멈춘다.
+  trackDialog(dialog);
 
   async function start() {
     let destination: ReturnType<typeof fileDestination>;
