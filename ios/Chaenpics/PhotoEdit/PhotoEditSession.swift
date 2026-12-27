@@ -109,6 +109,29 @@ final class PhotoEditSession {
         return false
     }
 
+    /// "새 사진으로 저장". 들어올 때의 사진 id로만 만들고, 이 사진의 편집(`edit_json`)은 바꾸지 않는다.
+    /// 큐에 넣었으면 true다. 올라간 결과는 화면 아래 알림이 따로 알린다(`EditCopyNotices`).
+    func saveAsNew(with copies: EditCopies) async -> Bool {
+        guard state != .saving else { return false }
+        state = .saving
+        do {
+            try await copies.save(edit, of: photo.id)
+            state = .editing
+            return true
+        } catch {
+            state = .failed(Self.copyMessage(for: error))
+            return false
+        }
+    }
+
+    static func copyMessage(for error: any Error) -> String {
+        switch error {
+        case EditCopyError.baseGone: "휴지통에 들어간 사진이라 새 사진으로 저장하지 않았어요"
+        case EditCopyError.originalDamaged: "받은 원본이 사진 정보와 달라 새 사진으로 저장하지 않았어요"
+        default: ConfirmedSave.reason(for: error) ?? "새 사진을 만들지 못했어요. 다시 시도해 주세요"
+        }
+    }
+
     static let serverTooOld = "서버를 새 버전으로 올려야 편집을 저장할 수 있어요. 고친 내용은 그대로 있어요"
 
     static func message(for error: any Error) -> String {

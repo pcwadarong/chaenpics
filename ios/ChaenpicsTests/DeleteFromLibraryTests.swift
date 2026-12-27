@@ -35,12 +35,12 @@ struct DeleteFromLibraryTests {
         let stored = await server.photos.values
         return LibraryDeletionTarget.Server(
             photos: stored.filter { $0.deletedAt == nil }.map { serverPhoto($0.body) },
-            trashedAssetIds: Set(stored.filter { $0.deletedAt != nil }.map(\.body.sourceAssetId))
+            trashedAssetIds: Set(stored.filter { $0.deletedAt != nil }.compactMap(\.body.sourceAssetId))
         )
     }
 
     private func serverPhoto(_ body: NewPhoto) -> Photo {
-        serverPhoto(sha256: body.sha256, assetId: body.sourceAssetId, kind: body.kind, liveVideoSha256: body.liveVideo?.sha256)
+        serverPhoto(sha256: body.sha256, assetId: body.sourceAssetId ?? body.sha256, kind: body.kind, liveVideoSha256: body.liveVideo?.sha256)
     }
 
     private func serverPhoto(sha256: String, assetId: String, kind: Photo.Kind = .photo, liveVideoSha256: String? = nil) -> Photo {

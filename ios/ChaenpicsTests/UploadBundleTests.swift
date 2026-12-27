@@ -218,7 +218,7 @@ struct UploadBundleTests {
             }
             return LibraryDeletionTarget(
                 ids: ["pair"], items: items, library: [asset("pair")],
-                server: .init(photos: photos, trashedAssetIds: Set(stored.filter { $0.deletedAt != nil }.map(\.body.sourceAssetId)))
+                server: .init(photos: photos, trashedAssetIds: Set(stored.filter { $0.deletedAt != nil }.compactMap(\.body.sourceAssetId)))
             )
         }
 

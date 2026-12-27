@@ -8,6 +8,9 @@ protocol UploadServer: Sendable {
     /// 서명된 요청을 받은 그대로 보낸다. 응답의 상태 코드를 돌려준다.
     func put(_ signed: SignedPut, file: URL) async throws -> Int
     func record(_ photo: NewPhoto, in folderId: Folder.ID) async throws -> RecordedPhoto
+    /// "새 사진으로 저장"한 사진에 바탕 사진의 태그를 붙인다(`PATCH /photo-tags`). 이미 붙은 태그는 서버가 건너뛴다.
+    /// 없어진 태그가 섞이면 `PhotoRepositoryError.tagNotFound`로 그 태그들을 알린다.
+    func addTags(_ tagIds: [Tag.ID], to photoId: Photo.ID, changeId: PhotoChange.ID) async throws
 }
 
 /// `POST /uploads`의 답.
@@ -34,6 +37,8 @@ struct RecordedPhoto: Sendable, Equatable, Decodable {
     let deletedAt: Date?
     /// 서버에 남은 묶음 번호. 이미 기록된 사진이면 보낸 번호가 아니라 처음 기록할 때의 번호다.
     var bundleId: String? = nil
+    /// 그 사진을 처음 기록할 때 받은 "새 사진으로 저장"의 UUID. 이미 있던 사진이면 보낸 값이 아니라 그 사진의 값이다.
+    var editSaveId: String? = nil
 }
 
 /// 로컬 서버(`api/`)와 R2. JSON은 `APIClient`로, R2로 가는 PUT은 로그인 헤더 없이 따로 보낸다.
@@ -99,6 +104,15 @@ struct HTTPUploadServer: UploadServer {
     func record(_ photo: NewPhoto, in folderId: Folder.ID) async throws -> RecordedPhoto {
         try await client.send(.post, "/photos", body: PhotoRecordBody(photo: photo, folderId: folderId))
     }
+
+    func addTags(_ tagIds: [Tag.ID], to photoId: Photo.ID, changeId: PhotoChange.ID) async throws {
+        // 한 장이라 장 수 확인(`confirmed_count`)을 보내지 않는다. 받는 답은 쓰지 않고, 화면은 저장한 뒤 목록을 다시 받는다.
+        struct Body: Encodable { let changeId: String; let photoIds: [Photo.ID]; let addTagIds: [Tag.ID] }
+        struct Reply: Decodable {}
+        _ = try await client.send(
+            .patch, "/photo-tags", body: Body(changeId: changeId, photoIds: [photoId], addTagIds: tagIds), as: Reply.self
+        )
+    }
 }
 
 /// `POST /photos`의 본문. 서버는 값이 없는 칸도 null로 와야 받는다. 저절로 만든 `Encodable`은 nil인 칸을 빼서 직접 쓴다.
@@ -110,7 +124,7 @@ struct PhotoRecordBody: Encodable {
     private enum Key: String, CodingKey {
         case sha256, md5, fileName, folderId, mime, bytes, width, height, durationMs, kind, favorite, filmStock, rollNo
         case takenAtOriginal, takenAtOverride, tzOffset, lat, lng, locationOverride, placeName, source, sourceAssetId, exifJson
-        case liveVideo, bundleId
+        case liveVideo, bundleId, placeDetail, editedFromId, editSaveId
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -134,8 +148,8 @@ struct PhotoRecordBody: Encodable {
         try container.encode(photo.tzOffset, forKey: .tzOffset)
         try container.encode(photo.lat, forKey: .lat)
         try container.encode(photo.lng, forKey: .lng)
-        try container.encode(none, forKey: .locationOverride)
-        try container.encode(none, forKey: .placeName)
+        try container.encode(photo.locationOverride, forKey: .locationOverride)
+        try container.encode(photo.placeName, forKey: .placeName)
         try container.encode(photo.source ?? .photoLibrary, forKey: .source)
         try container.encode(photo.sourceAssetId, forKey: .sourceAssetId)
         // EXIF 원문은 아직 꺼내지 않는다. 원본 파일 안에 그대로 있다.
@@ -143,5 +157,9 @@ struct PhotoRecordBody: Encodable {
         // 서버는 라이브 포토가 아니면 이 키가 없어야 받는다(null도 거절).
         try container.encodeIfPresent(photo.liveVideo, forKey: .liveVideo)
         try container.encodeIfPresent(photo.bundleId, forKey: .bundleId)
+        // 셋은 옛 서버가 모르는 칸이라 값이 있을 때만 보낸다. 사진 앱에서 올리는 사진은 지금과 같은 본문이다.
+        try container.encodeIfPresent(photo.placeDetail, forKey: .placeDetail)
+        try container.encodeIfPresent(photo.editedFromId, forKey: .editedFromId)
+        try container.encodeIfPresent(photo.editSaveId, forKey: .editSaveId)
     }
 }

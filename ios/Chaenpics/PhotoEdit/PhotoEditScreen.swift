@@ -25,6 +25,11 @@ struct PhotoEditScreen: View {
         case crop, adjust
     }
 
+    /// 완료를 누르면 이 사진에 적용할지 새 사진으로 저장할지 묻는다. 아이폰 사진 앱이 동영상의 완료에서 묻는 것과 같다.
+    @State private var asksSaveKind = false
+    /// 올릴 곳이 없는 빌드와 화면 시험에서는 nil이라 묻지 않고 이 사진에 적용한다.
+    @Environment(EditCopies.self) private var copies: EditCopies?
+
     init(session: PhotoEditSession, repository: any PhotoRepository) {
         self.repository = repository
         _session = State(initialValue: session)
@@ -127,15 +132,28 @@ struct PhotoEditScreen: View {
                 ProgressView().tint(.white)
             } else {
                 Button {
-                    Task { if await session.save() { dismiss() } }
+                    // 원래대로 돌린 것은 원본과 같은 바이트가 되어 새 사진이 생기지 않으니 묻지 않는다.
+                    if session.hasChanges, session.isEdited, copies != nil { asksSaveKind = true } else { apply() }
                 } label: {
                     Text("완료").foregroundStyle(Theme.Colors.ink)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.Colors.accent)
                 .disabled(image == nil)
+                .confirmationDialog("저장", isPresented: $asksSaveKind, titleVisibility: .hidden) {
+                    Button("이 사진에 적용") { apply() }
+                    Button("새 사진으로 저장") {
+                        guard let copies else { return }
+                        Task { if await session.saveAsNew(with: copies) { dismiss() } }
+                    }
+                    Button("취소", role: .cancel) {}
+                }
             }
         }
+    }
+
+    private func apply() {
+        Task { if await session.save() { dismiss() } }
     }
 
     private var tools: some View {
