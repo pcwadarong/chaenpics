@@ -156,7 +156,7 @@ export function toColumns(values: Record<string, unknown>): Record<string, strin
 }
 
 /**
- * "지금 비우기"를 확인한 뒤 실제로 지우기까지 기다리는 시간. 정확히 이 시간이면 아직 지우지 않는다.
+ * "비우기"를 확인한 뒤 실제로 지우기까지 기다리는 시간. 정확히 이 시간이면 아직 지우지 않는다.
  * 세션 토큰을 훔친 사람이 휴지통에 넣고 바로 비워도, 소유자가 알림을 보고 되살릴 시간이 남는다(docs/PLAN.md "휴지통과 영구 삭제").
  * 지우는 코드(jobs/purgeTrash.ts)는 정해진 두 작업만 내보내야 해서(test/safety.test.ts) 값은 여기에 둔다.
  */

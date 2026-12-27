@@ -83,7 +83,7 @@ const seenNow = (ids: string[]) =>
   Promise.all(ids.map(async (id) => ({ id, deleted_at: ((await row(id))?.deleted_at as string) ?? LONG_AGO })));
 const empty = async (ids: string[], confirmed_count?: number) =>
   server.request("POST", "/photos/purge", { photos: await seenNow(ids), confirmed_count });
-/** "지금 비우기"를 요청한 지 24시간이 지난 것으로 만든다. 라우트는 서버의 지금 시각을 써서 요청 시각을 옮긴다. */
+/** "비우기"를 요청한 지 24시간이 지난 것으로 만든다. 라우트는 서버의 지금 시각을 써서 요청 시각을 옮긴다. */
 const WAITED = "2026-12-01T00:00:00Z";
 const waited = (ids: string[]) =>
   sql(`UPDATE photos SET purge_requested_at = '${WAITED}' WHERE id IN (${ids.map((id) => `'${id}'`).join(", ")})`);
@@ -278,7 +278,7 @@ describe("정기 실행", () => {
 
     const { failed } = await emptyTrash(env, await seenNow(ids), 25);
     expect(failed.map(({ reason }) => reason)).toEqual(Array(25).fill("record_failed"));
-    // 환경 이름 확인 1, "지금 비우기" 확인과 표시 2, 묶음마다 8(src/jobs/purgeTrash.ts의 PHOTOS_PER_RUN).
+    // 환경 이름 확인 1, "비우기" 확인과 표시 2, 묶음마다 8(src/jobs/purgeTrash.ts의 PHOTOS_PER_RUN).
     expect(counts.queries).toBe(1 + 2 + 5 * 8);
   });
 });

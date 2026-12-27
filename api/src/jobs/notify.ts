@@ -12,7 +12,7 @@ const BLOG_FOLDER_NAME = "블로그 대기";
 /** 예약 실행이 규칙을 보고 보내는 알림. 설정 탭에서 종류마다 끌 수 있다. */
 export type NotificationKind = "blog_waiting" | "backup_due";
 
-/** "지금 비우기" 요청을 받은 때 바로 보내는 알림. 보안 알림이라 끌 수 없고 등록된 모든 기기에 간다(소유자 결정 2026-12-27). */
+/** "비우기" 요청을 받은 때 바로 보내는 알림. 보안 알림이라 끌 수 없고 등록된 모든 기기에 간다(소유자 결정 2026-12-27). */
 export type PurgeRequestedKind = "purge_requested";
 
 /** `photo_count`는 사진을 세는 알림에만 있다. 백업 알림은 비어 있다. */
@@ -185,7 +185,7 @@ export async function notify(db: D1Database, { now, sender }: { now: number; sen
 }
 
 /**
- * "지금 비우기" 요청을 새로 받았다고 등록된 모든 기기에 알린다. 알림 설정(`notify_*`)은 보지 않는다.
+ * "비우기" 요청을 새로 받았다고 등록된 모든 기기에 알린다. 알림 설정(`notify_*`)은 보지 않는다.
  * 훔친 세션으로 비우기를 요청해도 소유자가 24시간 안에 알고 되살릴 수 있게 하려는 것이라, 끌 수 있으면 뜻이 없다.
  * 일주일에 한 번만 보내는 규칙도 쓰지 않는다. 요청마다 보낸다. 보낸 것은 `notification_sends`에 남기고 받은 기기 수를 준다.
  * 앱 세션을 훔친 사람은 먼저 기기 등록을 없앨 수 있어서(`routes/devices.ts`) 이 알림만으로 막을 수 없다(docs/PLAN.md "휴지통과 영구 삭제").

@@ -92,7 +92,7 @@ async function countingEnv({
   return { env: counted, deletes };
 }
 
-/** 두 길. 정기 실행은 30일이 지난 사진을, "지금 비우기"는 고른 사진을 지운다. 둘 다 photo-40을 지우려 한다. */
+/** 두 길. 정기 실행은 30일이 지난 사진을, "비우기"는 고른 사진을 지운다. 둘 다 photo-40을 지우려 한다. */
 const PATHS = {
   정기실행: (env: Env) => purgeTrash(env, { clock: () => NOW }),
   지금비우기: async (env: Env) => emptyTrash(env, [{ id: "photo-40", deleted_at: LONG_AGO }], 1),

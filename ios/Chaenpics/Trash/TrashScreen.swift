@@ -114,7 +114,7 @@ private struct TrashSelectionBar: View {
                 SelectionBarButton(title: "복구", spokenTitle: "고른 사진 복구", prominence: .accentOnInk, action: restore)
                     .disabled(isEmpty)
                 SelectionBarButton(
-                    title: isPurging ? "지우는 중" : "지금 비우기", spokenTitle: isPurging ? nil : "고른 사진 지금 비우기",
+                    title: isPurging ? "지우는 중" : "비우기", spokenTitle: isPurging ? nil : "고른 사진 비우기",
                     prominence: .destructive, action: purge
                 )
                 .disabled(isEmpty)

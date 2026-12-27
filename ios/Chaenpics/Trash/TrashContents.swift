@@ -51,9 +51,9 @@ extension TrashedPhoto {
         /// 30일이 지났고 서버가 아직 지우지 않았다.
         case overdue
         case originalMissing
-        /// "지금 비우기"를 눌렀고 아직 24시간이 지나지 않았다. 남은 시간(올림)이다.
+        /// "비우기"를 눌렀고 아직 24시간이 지나지 않았다. 남은 시간(올림)이다.
         case purgeWaiting(hours: Int)
-        /// "지금 비우기"를 누른 지 24시간이 지났는데 남아 있다.
+        /// "비우기"를 누른 지 24시간이 지났는데 남아 있다.
         case purgeRequested
         case purging
     }

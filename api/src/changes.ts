@@ -160,7 +160,7 @@ const nextValue = (source: Source, photo: string, column: (typeof COLUMNS)[numbe
   `CASE WHEN json_type(c.${source}, '$.${column}') IS NULL THEN ${photo}.${column}
     ELSE json_extract(c.${source}, '$.${column}') END`;
 
-/** 휴지통에서 나오면 "지금 비우기" 요청도 취소한다. 다시 버렸을 때 30일을 새로 센다. */
+/** 휴지통에서 나오면 "비우기" 요청도 취소한다. 다시 버렸을 때 30일을 새로 센다. */
 const writeValues = (source: Source) => `
   UPDATE photos SET ${COLUMNS.map((column) => `${column} = ${nextValue(source, "photos", column)}`).join(", ")},
     purge_requested_at = CASE WHEN (${nextValue(source, "photos", "deleted_at")}) IS NOT NULL THEN purge_requested_at END,

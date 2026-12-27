@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// "지금 비우기"를 확인한 사진. 확인한 순간의 값이라, 그 뒤에 휴지통에 들어온 사진은 들어 있지 않다.
+/// "비우기"를 확인한 사진. 확인한 순간의 값이라, 그 뒤에 휴지통에 들어온 사진은 들어 있지 않다.
 struct PurgeTarget: Hashable, Sendable {
     let photos: [TrashedPhoto]
 
@@ -95,7 +95,7 @@ struct PurgeAlert: Equatable {
     let title: String
     let message: String
 
-    static let failureTitle = "지금 비우기"
+    static let failureTitle = "비우기"
     static let stoppedTitle = "비우지 않았어요"
     static let stoppedMessage = "서버 설정을 확인해야 해요. 사진은 그대로 있어요"
     static let purgeTitle = "완전히 지우기"

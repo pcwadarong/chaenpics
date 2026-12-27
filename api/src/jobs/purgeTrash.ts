@@ -24,9 +24,9 @@ const TRASH_SECONDS = 30 * 24 * 60 * 60;
 /**
  * 한 번에 처리하는 장 수. D1은 무료 플랜에서 실행마다 쿼리를 1,000개까지 받고 `batch` 한 번을 하나로 센다
  * (https://developers.cloudflare.com/d1/platform/limits/, 2026-12-26 확인). 그 한도로는 여유가 커서 장 수를 정하는 것은 D1 쿼리가 아니다.
- * 환경 이름 확인에 1개, "지금 비우기" 확인과 표시에 2개, 요청 알림에 2개(기기 읽기, 보낸 기록), 묶음마다 최대 8개(시작 기록, 정리,
+ * 환경 이름 확인에 1개, "비우기" 확인과 표시에 2개, 요청 알림에 2개(기기 읽기, 보낸 기록), 묶음마다 최대 8개(시작 기록, 정리,
  * 한 장씩 다시 정리 5, 실패 기록)라서 모든 묶음에 정리할 수 없는 사진이 있어도 1 + 2 + 2 + 5 × 8 = 45개다.
- * 정기 실행은 "지금 비우기" 확인이 없고 끈 영상 지우기에 3개를 더해 1 + 1 + 5 × 8 + 3 = 45개다.
+ * 정기 실행은 "비우기" 확인이 없고 끈 영상 지우기에 3개를 더해 1 + 1 + 5 × 8 + 3 = 45개다.
  */
 const PHOTOS_PER_RUN = 25;
 
@@ -45,11 +45,11 @@ const RUN_SECONDS = 5 * 60;
  */
 const TAKEOVER_SECONDS = 60 * 60;
 
-/** `cutoff`(지금보다 30일 전)에 더하면 "지금 비우기"를 기다리는 시간만큼 전이 된다. 바인딩 하나로 두 기한을 본다. */
+/** `cutoff`(지금보다 30일 전)에 더하면 "비우기"를 기다리는 시간만큼 전이 된다. 바인딩 하나로 두 기한을 본다. */
 const REQUEST_CUTOFF_OFFSET = TRASH_SECONDS - PURGE_WAIT_SECONDS;
 
 /**
- * 휴지통에 있고, 30일이 지났거나 사용자가 "지금 비우기"를 확인한 지 24시간(`PURGE_WAIT_SECONDS`)이 지났다.
+ * 휴지통에 있고, 30일이 지났거나 사용자가 "비우기"를 확인한 지 24시간(`PURGE_WAIT_SECONDS`)이 지났다.
  * 정확히 30일, 정확히 24시간인 사진은 아직 지우지 않는다.
  * 모양을 먼저 보는 이유는 `unixepoch()`가 "2026"이나 "12:00"도 아주 오래된 시각으로 읽기 때문이다.
  * 숫자인지는 `unixepoch()`가 본다(아니면 null). D1은 GLOB 패턴을 50바이트까지만 받는다.
@@ -117,7 +117,7 @@ const VIDEO_RELEASED: VideoReason[] = ["video_remains", "video_missing"];
 
 type VideoResult = { erased_photo_ids: string[]; failed: { photo_id: string; reason: VideoReason }[] };
 
-/** `live_videos`는 정기 실행에만 있다. "지금 비우기"는 고른 휴지통 사진만 지운다. */
+/** `live_videos`는 정기 실행에만 있다. "비우기"는 고른 휴지통 사진만 지운다. */
 type PurgeResult = { purged_photo_ids: string[]; failed: Failure[]; live_videos?: VideoResult };
 
 type PurgeOptions = {
@@ -285,7 +285,7 @@ type EmptyOptions = {
 };
 
 /**
- * "지금 비우기". 30일을 기다리지 않는다는 요청을 남기고, 요청한 지 24시간(`PURGE_WAIT_SECONDS`)이 지난 사진만 지운다.
+ * "비우기". 30일을 기다리지 않는다는 요청을 남기고, 요청한 지 24시간(`PURGE_WAIT_SECONDS`)이 지난 사진만 지운다.
  * 처음 보낸 요청은 아무것도 지우지 않는다. 24시간 뒤 앱이 같은 사진으로 다시 보내면 그때 지운다.
  * prod에는 예약 실행이 없어 다시 보내는 요청이 지우는 유일한 길이다(소유자 결정 2026-12-27).
  * 요청을 새로 남긴 사진이 있으면 등록된 모든 기기에 알린다. 훔친 세션으로 비워도 소유자가 24시간 안에 되살릴 수 있게 하려는 것이다.

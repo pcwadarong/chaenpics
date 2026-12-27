@@ -213,7 +213,7 @@ struct TrashContentsTests {
     }
 }
 
-/// 목 저장소가 서버처럼 "지금 비우기"를 요청한 지 24시간이 넘어야 지우는지, 앱이 그 뒤에 다시 요청하는지.
+/// 목 저장소가 서버처럼 "비우기"를 요청한 지 24시간이 넘어야 지우는지, 앱이 그 뒤에 다시 요청하는지.
 @MainActor
 struct PurgeWaitTests {
     private let clock = Clock(today)
@@ -448,7 +448,7 @@ struct PurgeFormTests {
         let form = PurgeForm(target: try await base.target(["photo-55"]), editor: PhotoEditor(repository: base))
         try await base.restore(["photo-55"])
         #expect(await form.purge() == false)
-        #expect(form.alert == PurgeAlert(step: .failure, title: "지금 비우기", message: "고른 사진이 모두 휴지통에서 나갔거나 이미 지워졌어요"))
+        #expect(form.alert == PurgeAlert(step: .failure, title: "비우기", message: "고른 사진이 모두 휴지통에서 나갔거나 이미 지워졌어요"))
         #expect(!form.canConfirmAgain)
     }
 
@@ -517,7 +517,7 @@ struct PurgeFormTests {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .fail : .normal })
         let form = PurgeForm(target: try await base.target(unlocked), editor: PhotoEditor(repository: repository))
         #expect(await form.purge() == false)
-        #expect(form.alert?.title == "지금 비우기")
+        #expect(form.alert?.title == "비우기")
         #expect(form.alert?.message == "응답을 받지 못해 비우기가 시작됐는지 알 수 없어요. 사진을 다시 확인해 주세요")
     }
 
@@ -621,15 +621,15 @@ struct TrashScreenTests {
         try await screen.find("선택 취소")
         try await screen.find("0장 선택")
         #expect(screen.element("고른 사진 복구")?.isEnabled == false)
-        #expect(screen.element("고른 사진 지금 비우기")?.isEnabled == false)
+        #expect(screen.element("고른 사진 비우기")?.isEnabled == false)
         try await screen.tap("모두 선택")
         #expect(screen.barElement("선택 취소") != nil)
-        for label in ["모두 선택", "고른 사진 복구", "고른 사진 지금 비우기"] {
+        for label in ["모두 선택", "고른 사진 복구", "고른 사진 비우기"] {
             let frame = try await screen.find(label).accessibilityFrame
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }
 
-        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("고른 사진 비우기")
         try await screen.find("사진 2장을 완전히 지울까요?")
         try await screen.find(PurgeAlert.waitNote)
         // 버튼을 누르기 전에도, 취소한 뒤에도 아무것도 보내지 않는다.
@@ -638,9 +638,9 @@ struct TrashScreenTests {
         try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
         #expect(await repository.editCalls.count == 0)
         #expect(try await base.trashedIds.count == 3)
-        #expect(screen.exists("고른 사진 지금 비우기"))
+        #expect(screen.exists("고른 사진 비우기"))
 
-        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("고른 사진 비우기")
         try await screen.tap("완전히 지우기")
         try await screen.find("사진 2장을 완전히 지웠어요")
         #expect(await repository.editCalls.count == 1)
@@ -659,7 +659,7 @@ struct TrashScreenTests {
         try await screen.find("30일 남음")
         try await screen.tap("선택")
         try await screen.tap("모두 선택")
-        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("고른 사진 비우기")
         try await screen.find("사진 2장을 완전히 지울까요?")
         try await base.restore(["photo-57"])
 
@@ -692,7 +692,7 @@ struct TrashScreenTests {
         try await screen.tap("선택")
         try await screen.tap("모두 선택")
         #expect(gestures(on: screen) == [true, true])
-        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("고른 사진 비우기")
         try await screen.tap("완전히 지우기")
         await repository.editGate.waitForCalls(1)
 
@@ -707,11 +707,11 @@ struct TrashScreenTests {
         }
 
         await repository.editGate.open(1)
-        try await screen.find(fails ? "지금 비우기" : "모두 지웠어요")
+        try await screen.find(fails ? "비우기" : "모두 지웠어요")
         try await waitUntil { screen.barElement("폴더") != nil }
         #expect(swipeBack(in: screen) == true)
         if fails {
-            for label in ["선택 취소", "고른 사진 지금 비우기"] {
+            for label in ["선택 취소", "고른 사진 비우기"] {
                 #expect(screen.element(label)?.isEnabled == true, "\(label)")
             }
             let lockedCells = screen.elements.filter { $0.isSelected && !$0.isEnabled }
@@ -742,7 +742,7 @@ struct TrashScreenTests {
         try await screen.tap("선택")
         try await screen.find("선택 취소")
         try await screen.tap("모두 선택")
-        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("고른 사진 비우기")
         try await screen.tap("완전히 지우기")
         try await screen.tap("확인")
         let notice = "휴지통을 다시 불러오지 못해서, 이미 복구했거나 지운 사진이 보일 수 있어요"

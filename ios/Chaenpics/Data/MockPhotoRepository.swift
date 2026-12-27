@@ -10,7 +10,7 @@ actor MockPhotoRepository: PhotoRepository {
         var readsBeforeFailure = 0
         var failedReadCount = 0
         var failedEditCount = 0
-        /// 지금 비우기만 닿지 못하게 한다. 휴지통으로 보내는 것은 `failedEditCount`와 함께 세어 따로 둔다.
+        /// 비우기만 닿지 못하게 한다. 휴지통으로 보내는 것은 `failedEditCount`와 함께 세어 따로 둔다.
         var failedPurgeCount = 0
         var failedLargeThumbnailCount = 0
         var largeThumbnailDelay = Duration.zero
@@ -92,7 +92,7 @@ actor MockPhotoRepository: PhotoRepository {
     private var trouble: Trouble
     private var changes: [PhotoChange.ID: ChangeRecord] = [:]
     private var finishedRequests: [PhotoChange.ID: FinishedRequest] = [:]
-    /// "지금 비우기"를 눌렀는데 아직 남아 있는 사진.
+    /// "비우기"를 눌렀는데 아직 남아 있는 사진.
     private var purgeStates: [Photo.ID: PurgeState] = [:]
     private var dismissedCleanupAt: [DismissedCleanupItem.ID: Date] = [:]
     private var tagDeletions: [PhotoChange.ID: TagDeletion] = [:]
@@ -105,7 +105,7 @@ actor MockPhotoRepository: PhotoRepository {
     private var erasedVideoIds: Set<Photo.ID> = []
     private let originals = MockOriginals()
     private let now: @Sendable () -> Date
-    /// "지금 비우기"를 요청한 뒤 지우기까지 기다리는 시간. 서버처럼 24시간이고, 정확히 그 시간이면 아직이다. 0이면 기다리지 않는다.
+    /// "비우기"를 요청한 뒤 지우기까지 기다리는 시간. 서버처럼 24시간이고, 정확히 그 시간이면 아직이다. 0이면 기다리지 않는다.
     private let purgeWait: TimeInterval
     /// 사진을 비워도 남은 사진의 색이 바뀌지 않게 처음 순서로 정해 둔다.
     private let colorIndexes: [Photo.ID: Int]

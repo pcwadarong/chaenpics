@@ -366,7 +366,7 @@ describe("끈 영상 지우기", () => {
     expect(await row("photo-01")).toMatchObject({ live_video_key: VIDEO, purge_run_id: null, purge_erasing_at: null });
   });
 
-  it("지금 비우기는 끈 영상을 지우지 않고, 응답에 영상 결과가 없어야 한다", async () => {
+  it("비우기는 끈 영상을 지우지 않고, 응답에 영상 결과가 없어야 한다", async () => {
     await makeLive(["photo-01"]);
     await liveOff(["photo-01"]);
     await offSince("photo-01");
