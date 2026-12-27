@@ -61,8 +61,9 @@ enum EditCopyMaker {
         return .heic
     }
 
-    /// 원본 해상도로 그린다. 화질을 낮추지 않는다. 4,800만 화소 원본이면 풀린 원본과 그린 그림이 각각 약 192MB(8비트 RGBA, 추정)라
-    /// 한 번에 400MB쯤 쓴다. iPhone 16 Pro(8GB)에서 앱이 쓸 수 있는 양 안이다. 확대처럼 4096px로 줄이지 않는 이유는, 새 사진이
+    /// 원본 해상도로 그린다. 화질을 낮추지 않는다. 4,800만 화소 원본이면 풀린 원본과 그린 그림이 각각 약 192MB(8비트 RGBA)이고,
+    /// Core Image의 중간 버퍼(16비트면 약 384MB)와 인코더 몫까지 더해 최고 0.5~0.9GB로 추정한다. 실기기에서 재지 않았다.
+    /// iPhone 16 Pro(8GB)에서 앱이 쓸 수 있는 양 안으로 본다. 확대처럼 4096px로 줄이지 않는 이유는, 새 사진이
     /// 바탕 사진을 대신할 원본이 될 수 있어서다. HDR 게인맵은 옮기지 않아 새 사진은 보통 밝기다(조각 5에서 내보내기와 같이 다룬다).
     static func render(_ source: URL, edit: PhotoEdit, to output: URL, type: UTType) throws -> CGSize {
         guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
