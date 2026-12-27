@@ -129,6 +129,11 @@ final class PeopleModel {
         try await setHidden(isHidden, .hiddenFace, face.faceIds)
     }
 
+    /// 숨긴 인물의 "이름 없는 얼굴"에서 고른 얼굴만 다시 보이게 한다. 묶음과 상관없이 얼굴마다 고른다.
+    func show(faces faceIds: Set<Face.ID>) async throws {
+        try await setHidden(false, .hiddenFace, faceIds)
+    }
+
     private func setHidden(_ isHidden: Bool, _ kind: DismissedSuggestion.Kind, _ ids: Set<String>) async throws {
         do {
             try await repository.setHidden(isHidden, kind: kind, targetIds: ids)

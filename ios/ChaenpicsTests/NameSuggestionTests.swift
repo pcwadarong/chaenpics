@@ -190,7 +190,7 @@ struct NameSuggestionTests {
         let mom = try #require(people.suggestion(for: face)?.tag)
 
         let form = NamingForm(subject: .face(face))
-        form.acceptSuggestion(mom)
+        form.chooseExisting(mom)
         #expect(form.step == .confirming(.existing("tag-mom")) && form.name == "엄마")
         // 장 수를 확인하기 전에는 아무것도 바뀌지 않는다.
         #expect(Set(try await repository.photoTags()) == tagsBefore)
