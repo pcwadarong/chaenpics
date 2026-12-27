@@ -9,7 +9,7 @@ struct RemoteOriginalStreamTests {
     private static let file = Data((0..<10_000).map { UInt8($0 % 251) })
 
     /// 서버는 서명된 주소로 넘기고, R2는 Range만큼 준다. `expired`에 든 번째 R2 요청은 만료(403 XML)로 답한다.
-    private static func server(expired: Set<Int> = [], missing: Bool = false) -> (host: String, r2Calls: Counter) {
+    private static func server(expired: Set<Int> = [], missing: Bool = false, ignoresRange: Bool = false) -> (host: String, r2Calls: Counter) {
         let r2Calls = Counter()
         let host = FakeServer.start { request in
             let url = request.url!
@@ -19,6 +19,11 @@ struct RemoteOriginalStreamTests {
                     if missing { return .bytes(404, headers: ["Content-Type": "application/xml"], Data("<Error><Code>NoSuchKey</Code></Error>".utf8)) }
                     if expired.contains(call) {
                         return .bytes(403, headers: ["Content-Type": "application/xml"], Data("<Error><Code>ExpiredRequest</Code></Error>".utf8))
+                    }
+                    if ignoresRange {
+                        // Range를 무시하고 처음부터 다 주는 저장소. 본문은 빈 조각을 섞어 1,000바이트씩 온다.
+                        let chunks = stride(from: 0, to: file.count, by: 1_000).flatMap { [Data(), file.subdata(in: $0..<min($0 + 1_000, file.count))] }
+                        return .chunks(200, headers: ["Content-Type": "application/octet-stream", "Content-Length": "\(file.count)"], chunks)
                     }
                     return ranged(request)
                 }
@@ -97,6 +102,25 @@ struct RemoteOriginalStreamTests {
             #expect(!String(describing: error).contains("Signature"))
             #expect(!String(describing: error).contains("r2."))
         }
+    }
+
+    @Test("Range를 무시하고 처음부터 여러 조각으로 주면, 처음부터 읽을 때는 고른 만큼만 받아야 한다")
+    func wholeFileFromStart() async throws {
+        let (host, _) = Self.server(ignoresRange: true)
+        let stream = RemoteOriginalStream(client: makeClient(host: host), path: "/photos/p1/original")
+
+        #expect(try await Self.read(stream, 0..<2_500) == Self.file.subdata(in: 0..<2_500))
+        #expect(try await stream.length() == 10_000)
+    }
+
+    @Test("Range를 무시하고 처음부터 주면, 뒤쪽을 읽을 때는 앞부분을 버리며 받지 않고 바로 실패해야 한다")
+    func wholeFileForLaterRange() async throws {
+        let (host, r2Calls) = Self.server(ignoresRange: true)
+        let stream = RemoteOriginalStream(client: makeClient(host: host), path: "/photos/p1/original")
+
+        await #expect(throws: APIError.invalidResponse(status: 200)) { try await Self.read(stream, 5_000..<5_100) }
+        // 같은 답을 되풀이해 받지 않는다.
+        #expect(await r2Calls.count == 1)
     }
 
     @Test("R2에 파일이 없으면 다시 받지 않고 없다고 알려야 한다")
@@ -328,6 +352,27 @@ struct PhotoVideosTests {
         videos.beginScrub()
         videos.release()
         #expect(!videos.isScrubbing)
+    }
+
+    @Test("막대를 끄는 중에 틀지 못하게 되면 장 잠금을 풀고, 놓아도 다시 틀지 않아야 한다")
+    func scrubFailureUnlocks() async throws {
+        let photo = Self.video("v1")
+        let videos = videos([photo.id: FileStream(try Self.fixture("rotated.mov"))])
+        videos.toggle(photo)
+        try await waitUntil { videos.phase == .ready }
+        videos.beginScrub()
+        #expect(videos.isScrubbing)
+
+        // 받다가 끊긴 것처럼 재생기에 실패를 알린다. 막대가 화면에서 빠져 손을 뗐다는 알림은 오지 않는다.
+        let item = try #require(videos.player?.player.currentItem)
+        NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: item)
+        try await waitUntil { videos.phase == .failed }
+        #expect(!videos.isScrubbing)
+
+        // 늦게 손을 뗀 알림이 와도 틀지 않는다.
+        videos.endScrub()
+        #expect(!videos.isPlaying(photo))
+        #expect(videos.phase == .failed)
     }
 
     @Test("편집이 바뀌면 옛 편집의 재생기를 쓰지 않아야 한다")

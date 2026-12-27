@@ -24,7 +24,9 @@ final class PhotoVideos {
     private(set) var startMs = 0
     private(set) var endMs = 0
     /// 진행 막대를 끄는 중이다. 그동안 장을 넘기거나 정보를 올리지 않는다.
-    private(set) var isScrubbing = false
+    /// 끄는 중에 틀지 못하게 되면 막대가 화면에서 빠지며 손을 뗐다는 알림이 오지 않을 수 있어, `.ready`일 때만 끄는 중으로 본다.
+    var isScrubbing: Bool { scrubbing && phase == .ready }
+    private var scrubbing = false
     /// 막대를 잡기 전에 재생 중이었는지. 놓으면 이어 튼다.
     private var wasPlaying = false
     /// 가운데 버튼과 진행 막대를 보이는지. 재생하는 동안 잠시 뒤 숨고, 누르면 다시 나온다.
@@ -90,7 +92,7 @@ final class PhotoVideos {
         editJson = nil
         stage = nil
         resumeMs = nil
-        isScrubbing = false
+        scrubbing = false
         wasPlaying = false
         showsControls = true
         Self.deactivateAudio()
@@ -99,7 +101,7 @@ final class PhotoVideos {
     /// 진행 막대를 잡았다. 재생 중이면 멈췄다가 놓을 때 이어 튼다.
     func beginScrub() {
         guard phase == .ready, let player else { return }
-        isScrubbing = true
+        scrubbing = true
         wasPlaying = player.isPlaying
         // 끄는 동안은 멈춰 그 자리를 보인다. 놓으면 이어 튼다.
         if wasPlaying { player.pause() }
@@ -113,9 +115,9 @@ final class PhotoVideos {
     }
 
     func endScrub() {
-        guard isScrubbing else { return }
-        isScrubbing = false
-        if wasPlaying, let player { player.play(from: startMs, to: endMs) }
+        guard scrubbing else { return }
+        scrubbing = false
+        if wasPlaying, phase == .ready, let player { player.play(from: startMs, to: endMs) }
         wasPlaying = false
         touch()
     }

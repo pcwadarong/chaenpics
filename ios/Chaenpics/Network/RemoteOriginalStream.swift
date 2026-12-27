@@ -53,17 +53,13 @@ actor RemoteOriginalStream: OriginalStream {
             let response = try await client.ranged(url, offset..<range.upperBound)
             switch response.status {
             case 206, 200:
+                // 서버가 Range를 무시하고 처음부터 주면(200), 뒤쪽을 읽을 때는 앞부분을 다 받아 버려야 한다. 1시간 영상이면 GB 단위라
+                // 받지 않고 실패로 본다. `response`를 놓으면 본문 스트림이 사라지며 받기도 끊긴다(`RangeReceiver`).
+                if response.status == 200, offset > 0 { throw APIError.invalidResponse(status: 200) }
                 if let total = response.total { self.total = total }
-                // 서버가 Range를 무시하고 처음부터 주면(200) 앞부분을 버린다.
-                var skip = response.status == 200 ? offset : 0
-                for try await var data in response.body {
-                    if skip > 0 {
-                        let dropped = min(Int64(data.count), skip)
-                        data = data.dropFirst(Int(dropped))
-                        skip -= dropped
-                    }
+                for try await data in response.body {
+                    if data.isEmpty { continue }
                     let wanted = Int(min(Int64(data.count), range.upperBound - offset))
-                    guard wanted > 0 else { break }
                     continuation.yield(wanted == data.count ? data : data.prefix(wanted))
                     offset += Int64(wanted)
                     if offset >= range.upperBound { break }
