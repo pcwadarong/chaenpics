@@ -844,9 +844,8 @@ struct CleanupScreenTests {
         #expect(cells.map(\.isSelected) == cells.map { $0.accessibilityLabel?.contains(", 남길 사진,") == false })
         #expect(!kept.isSelected)
         try await screen.tap("고른 사진 삭제")
-        try await waitUntil { labels.contains { $0.hasPrefix("비슷한 사진 5장 중 4장을 휴지통으로 보내고 1장을 남겨요.") } }
-        #expect(labels.contains { $0.hasPrefix("비슷한 사진 5장 중 4장을 휴지통으로 보내고 1장을 남겨요.") }, "\(labels)")
-        try await screen.tap("4장 휴지통으로 보내기")
+        try await screen.find("사진 4장을 휴지통으로 보내요. 30일 동안 되돌릴 수 있어요.")
+        try await screen.tap("사진 4장 삭제")
         try await screen.find("사진 4장을 휴지통으로 보냈어요")
         try await screen.find("지금은 정리할 것이 없어요")
         #expect(screen.exists("되돌리기"))
@@ -917,6 +916,8 @@ struct CleanupSelectionTests {
         #expect(selection.picksAll(of: items))
         #expect(target.detail == "비슷한 사진 묶음 2개에서 6장을 휴지통으로 보내요. 나머지 묶음 2개는 남길 사진을 남겨요. "
             + "30일이 지나면 원본까지 완전히 지워져요")
+        // 삭제 버튼의 확인 창은 글이 잘리지 않게 짧다. 남길 사진이 모두 남으면 한 장을 지울 때와 같다.
+        #expect(target.trashMessage == "사진 \(target.changingPhotos.count)장을 휴지통으로 보내요. 30일 동안 되돌릴 수 있어요.")
     }
 
     @Test("남길 사진까지 직접 골랐을 때, 그 묶음은 남길 사진 없이 모두 지우고 시트에 그렇게 적어야 한다")
@@ -930,11 +931,13 @@ struct CleanupSelectionTests {
         #expect(Set(target.photos.map(\.id)) == stackIds.union(["photo-37"]))
         #expect(target.keptGroups.map(\.keptPhotoId) == [nil, "photo-36"])
         #expect(target.detail.contains("남길 사진까지 고른 묶음 1개는 남는 사진 없이 모두 지워요"))
+        #expect(target.trashMessage == "사진 \(target.changingPhotos.count)장을 휴지통으로 보내요. 묶음 1개에는 남는 사진이 없어요.")
 
         let one = try #require(CleanupSelection.picking(["photo-46"], of: items[0]).trashTarget(in: [items[0]]))
         #expect(one.detail == "비슷한 사진 5장을 남길 사진까지 모두 휴지통으로 보내요. 이 묶음에 남는 사진이 없어요. "
             + "30일이 지나면 원본까지 완전히 지워져요")
         #expect(one.usesKeptGroups)
+        #expect(one.trashMessage == "사진 \(one.changingPhotos.count)장을 휴지통으로 보내요. 이 묶음에는 남는 사진이 없어요.")
     }
 
     @Test("묶음에서 몇 장만 골랐을 때, 고른 사진만 지우고 묶음 전체 고르기를 두 번 누르면 남길 사진까지 모두 빠져야 한다")

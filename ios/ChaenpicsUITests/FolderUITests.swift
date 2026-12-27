@@ -389,7 +389,7 @@ final class FolderUITests: AppUITestCase {
 
         open("고른 사진 삭제")
         let count = picked + 4
-        let confirm = app.buttons["\(count)장 휴지통으로 보내기"]
+        let confirm = app.buttons["사진 \(count)장 삭제"]
         XCTAssertTrue(confirm.appears(within: 5))
         capture("trash-confirm")
         confirm.tap()
@@ -448,7 +448,7 @@ final class FolderUITests: AppUITestCase {
         open("선택")
         stack.tap()
         open("고른 사진 삭제")
-        open("5장 휴지통으로 보내기")
+        open("사진 5장 삭제")
         for folder in ["2026.10 제주", "여행", "폴더"] { back(to: folder) }
         XCTAssertTrue(app.buttons["여행, 폴더 3 · 22장"].appears(within: 5))
         let trash = app.buttons["휴지통, 버린 사진을 30일 동안 보관해요"]
@@ -519,14 +519,14 @@ final class FolderUITests: AppUITestCase {
         XCTAssertGreaterThanOrEqual(unstack.frame.height, 44)
         XCTAssertTrue(unstack.isEnabled)
 
-        // 반 높이 확인 시트에서 글이 넘쳐도 확인 버튼은 시트 바닥에 보여야 한다.
+        // 글자가 커져 확인 창의 글이 길어져도 지우기 버튼은 화면 안에서 눌려야 하고, 바깥을 누르면 닫힌다.
         open("고른 사진 삭제")
-        let confirm = app.buttons["5장 휴지통으로 보내기"]
+        let confirm = app.buttons["사진 5장 삭제"]
         XCTAssertTrue(confirm.appears(within: 5))
         capture("largest-trash-confirm")
         XCTAssertTrue(confirm.isHittable)
         XCTAssertTrue(screen.contains(confirm.frame))
-        open("닫기")
+        tapOutsideDialog()
         XCTAssertTrue(confirm.disappears(within: 5))
         open("선택 취소")
     }

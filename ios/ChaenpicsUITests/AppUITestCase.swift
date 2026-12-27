@@ -33,6 +33,12 @@ class AppUITestCase: XCTestCase {
     }
 
     /// 정리 탭의 분류 카드. 한 줄로 옆으로 넘기는 줄이라 화면 밖의 카드는 그 줄을 왼쪽으로 쓸어 꺼낸다.
+    /// 버튼에서 나온 작은 확인 창을 바깥을 눌러 닫는다. 취소 버튼이 없는 창이다.
+    func tapOutsideDialog() {
+        let outside = app.otherElements["PopoverDismissRegion"].firstMatch
+        if outside.exists { outside.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() }
+    }
+
     func openCleanupKind(_ label: String) {
         let card = app.buttons[label].firstMatch
         XCTAssertTrue(card.appears(within: 5), label)

@@ -94,7 +94,7 @@ private struct CleanupHome: View {
 
     @State private var kind = CleanupKind.largeVideo
     @State private var selection = CleanupSelection()
-    @State private var trashForm: BatchForm?
+    @State private var trashTarget: BatchTarget?
     @State private var moveForm: MoveForm?
 
     var body: some View {
@@ -114,10 +114,6 @@ private struct CleanupHome: View {
             .background(SwipeBackEnabler())
             .screenBackground()
             if !selection.isEmpty { bar(items) }
-        }
-        .sheet(item: $trashForm) { form in
-            // 확인하면 바로 닫고 저장은 뒤에서 한다. 그동안 그 칸은 목록에서 빠진다(`CleanupModel.trash`).
-            BatchSheet(form: form, savesLater: model.trash) { selection.clear() }
         }
         .sheet(item: $moveForm) { form in
             MoveSheet(form: form) { selection.clear() }
@@ -201,9 +197,14 @@ private struct CleanupHome: View {
                 )
             }
             SelectionBarButton(title: "삭제", spokenTitle: "고른 사진 삭제", prominence: .destructive) {
-                trashForm = selection.trashTarget(in: items).map { BatchForm(target: $0, editor: editor) }
+                trashTarget = selection.trashTarget(in: items)
             }
             .disabled(isTooMany)
+            // 확인하면 저장은 뒤에서 한다. 그동안 그 칸은 목록에서 빠지고, 실패는 알림이 맡는다(`CleanupModel.trash`).
+            .trashConfirmation($trashTarget) { target in
+                model.trash(BatchForm(target: target, editor: editor))
+                selection.clear()
+            }
         }
     }
 

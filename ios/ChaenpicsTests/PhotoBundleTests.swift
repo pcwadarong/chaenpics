@@ -7,10 +7,10 @@ import Testing
 /// 목데이터는 고치지 않고, 받은 편지함의 photo-06에 RAW 한 장을 붙여 쓴다.
 @MainActor
 struct PhotoBundleTests {
-    private static let bundleId = "bundle-06"
+    static let bundleId = "bundle-06"
 
     /// photo-06(HEIC)에 같은 묶음의 RAW를 더한 목데이터.
-    private static func bundledLibrary() throws -> MockLibrary {
+    static func bundledLibrary() throws -> MockLibrary {
         var library = try MockLibrary.load()
         let index = try #require(library.photos.firstIndex { $0.id == "photo-06" })
         library.photos[index].bundleId = bundleId
@@ -102,28 +102,13 @@ struct PhotoBundleTests {
         }
 
         try await screen.tap("이 묶음 삭제")
-        try await screen.find("묶음 전체 지우기 · 2장")
-        try await screen.tap("이것만 지우기 · RAW")
-        try await screen.tap("1장 휴지통으로 보내기")
+        try await screen.find("사진 2장 삭제")
+        try await screen.tap("RAW 1장만 삭제")
 
         try await waitUntil { (try? await repository.trashedPhotos().map(\.photo.id)) == ["photo-06-raw"] }
         let remaining = try await repository.allPhotos().map(\.id)
         #expect(remaining.contains("photo-06"), "RAW만 지워도 JPEG는 남는다")
         #expect(!remaining.contains("photo-06-raw"))
-    }
-
-    @Test("묶음 지우기에서 고른 것이 장 수 확인에 그대로 넘어가야 한다. 전체는 묶음의 사진 전부, 이것만은 보고 있는 한 장이다")
-    func bundleTrashChoiceTargets() throws {
-        let library = try Self.bundledLibrary()
-        let members = library.photos.filter { $0.bundleId == Self.bundleId }
-        #expect(members.map(\.id) == ["photo-06", "photo-06-raw"])
-        let raw = try #require(members.last)
-        let choice = BundleTrashChoice(members: members, shown: raw)
-
-        #expect(choice.title(.all) == "묶음 전체 지우기 · 2장")
-        #expect(choice.title(.shownOnly) == "이것만 지우기 · RAW")
-        #expect(choice.target(.all) == BatchTarget(action: .trash, photos: members))
-        #expect(choice.target(.shownOnly) == BatchTarget(action: .trash, photos: [raw]))
     }
 
     @Test("묶음에서 RAW를 고른 뒤 정보를 닫으면, 보이는 그림처럼 표지로 돌아가 이것만 지우기가 표지를 가리켜야 한다", .timeLimit(.minutes(1)))
@@ -140,7 +125,7 @@ struct PhotoBundleTests {
         try await screen.tap("정보 닫기")
         try await waitUntil { !screen.exists("정보") }
         try await screen.tap("이 묶음 삭제")
-        try await screen.find("이것만 지우기 · HEIC")
+        try await screen.find("HEIC 1장만 삭제")
         try await screen.cancelDialog()
 
         // 다시 열면 표지의 정보다.
@@ -206,10 +191,10 @@ struct PhotoBundleTests {
             repository: repository, editor: PhotoEditor(repository: repository), showsInfo: false
         ), pushed: true)
 
-        try await expectTrashChoice("이것만 지우기 · RAW", on: screen)
+        try await expectTrashChoice("RAW 1장만 삭제", on: screen)
         try await turn(screen) { $0.accessibilityIncrement() }
         try await turn(screen) { $0.accessibilityDecrement() }
-        try await expectTrashChoice("이것만 지우기 · RAW", on: screen)
+        try await expectTrashChoice("RAW 1장만 삭제", on: screen)
 
         // 정보를 열면 같은 RAW이고, 정보에서 HEIC를 골라도 닫으면 다시 RAW다.
         try await screen.tap("정보 보기")
@@ -218,7 +203,7 @@ struct PhotoBundleTests {
         try await screen.find(Self.heicText)
         try await screen.tap("정보 닫기")
         try await waitUntil { !screen.exists("정보") }
-        try await expectTrashChoice("이것만 지우기 · RAW", on: screen)
+        try await expectTrashChoice("RAW 1장만 삭제", on: screen)
         try await screen.tap("정보 보기")
         try await screen.find(Self.rawText)
     }
@@ -237,7 +222,7 @@ struct PhotoBundleTests {
         try await turn(screen) { $0.accessibilityIncrement() }
         try await turn(screen) { $0.accessibilityDecrement() }
         try await screen.find(Self.rawText)
-        try await expectTrashChoice("이것만 지우기 · RAW", on: screen)
+        try await expectTrashChoice("RAW 1장만 삭제", on: screen)
     }
 
     @Test("HEIC로 들어와 이것만 지운 뒤 되돌리면, 다시 지울 때도 HEIC를 가리켜야 한다", .timeLimit(.minutes(1)))
@@ -251,22 +236,21 @@ struct PhotoBundleTests {
         ), pushed: true)
 
         try await screen.tap("이 묶음 삭제")
-        try await screen.tap("이것만 지우기 · HEIC")
-        try await screen.tap("1장 휴지통으로 보내기")
+        try await screen.tap("HEIC 1장만 삭제")
         try await waitUntil { (try? await repository.trashedPhotos().map(\.photo.id)) == ["photo-06"] }
-        // 남은 RAW가 장을 잇는다. 누른 HEIC가 없으니 RAW를 가리킨다. 장 수 확인 시트가 내려가야 다음 메뉴가 뜬다.
+        // 남은 RAW가 장을 잇는다. 누른 HEIC가 없으니 RAW를 가리킨다. 확인 창이 내려가야 다음 창이 뜬다.
         try await waitUntil { screen.barElement("이 사진 삭제") != nil }
         try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
 
         let change = try #require(editor.batchChanges.last)
         try await editor.undo(change)
         try await waitUntil { screen.barElement("이 묶음 삭제") != nil }
-        try await expectTrashChoice("이것만 지우기 · HEIC", on: screen)
+        try await expectTrashChoice("HEIC 1장만 삭제", on: screen)
         try await screen.tap("정보 보기")
         try await screen.find(Self.heicText)
     }
 
-    @Test("사진 화면에서 묶음 전체 지우기를 고르면, 두 장의 장 수 확인을 거쳐 둘 다 휴지통으로 가야 한다", .timeLimit(.minutes(1)))
+    @Test("사진 화면에서 묶음을 지울 때, 확인 창의 버튼에 2장이 보이고 누르면 둘 다 휴지통으로 가야 한다", .timeLimit(.minutes(1)))
     func photoScreenTrashesWholeBundle() async throws {
         let library = try Self.bundledLibrary()
         let repository = MockPhotoRepository(library: library)
@@ -276,12 +260,11 @@ struct PhotoBundleTests {
         ), pushed: true)
 
         try await screen.tap("이 묶음 삭제")
-        try await screen.tap("묶음 전체 지우기 · 2장")
-        try await screen.tap("2장 휴지통으로 보내기")
+        try await screen.tap("사진 2장 삭제")
         try await waitUntil { Set((try? await repository.trashedPhotos().map(\.photo.id)) ?? []) == ["photo-06", "photo-06-raw"] }
     }
 
-    @Test("묶음 지우기 메뉴를 취소하거나 바깥을 누르면, 장 수 확인도 열리지 않고 아무것도 지워지지 않아야 한다", .timeLimit(.minutes(1)))
+    @Test("묶음 지우기 창을 바깥을 눌러 닫으면, 아무것도 지워지지 않고 다시 누르면 다시 열려야 한다", .timeLimit(.minutes(1)))
     func cancellingBundleTrashKeepsPhotos() async throws {
         let library = try Self.bundledLibrary()
         let repository = MockPhotoRepository(library: library)
@@ -291,16 +274,15 @@ struct PhotoBundleTests {
         ), pushed: true)
 
         try await screen.tap("이 묶음 삭제")
-        try await screen.find("묶음 전체 지우기 · 2장")
+        try await screen.find("사진 2장 삭제")
         try await screen.cancelDialog()
-        try await waitUntil { !screen.exists("묶음 전체 지우기 · 2장") }
+        try await waitUntil { !screen.exists("사진 2장 삭제") }
         try await Task.sleep(for: .milliseconds(300))
-        #expect(!screen.elements.contains { $0.accessibilityLabel?.hasSuffix("휴지통으로 보내기") == true })
         #expect(try await repository.trashedPhotos().isEmpty)
         #expect(try await repository.allPhotos().map(\.id).contains("photo-06-raw"))
-        // 닫은 뒤에도 다시 누르면 메뉴가 열린다.
+        // 닫은 뒤에도 다시 누르면 창이 열린다.
         try await screen.tap("이 묶음 삭제")
-        try await screen.find("묶음 전체 지우기 · 2장")
+        try await screen.find("사진 2장 삭제")
     }
 
     @Test("RAW만 보이는 그리드에서 RAW를 누르면 그 RAW를 보여야 하고, 태그는 묶음 전체에 붙어야 한다", .timeLimit(.minutes(1)))
@@ -395,24 +377,25 @@ struct PhotoBundleTests {
         try await waitUntil { (try? await Self.changedDateIds(in: repository))?.isEmpty == true }
     }
 
-    @Test("묶음을 지우고 답을 받지 못한 채 시트를 닫으면, 다시 읽어 지운 사진은 사라지고 남은 RAW는 보여야 한다", .timeLimit(.minutes(1)), arguments: [
-        ("묶음 전체 지우기 · 2장", "2장 휴지통으로 보내기", "사진을 찾을 수 없어요"),
-        ("이것만 지우기 · HEIC", "1장 휴지통으로 보내기", "IMG_4042.DNG · \(25_000_000.byteText)"),
+    @Test("묶음을 지우고 답을 받지 못하면, 다시 읽어 지운 사진은 사라지고 남은 RAW나 다음 사진이 보여야 한다", .timeLimit(.minutes(1)), arguments: [
+        ("사진 2장 삭제", "photo-07"),
+        ("HEIC 1장만 삭제", "photo-06-raw"),
     ])
-    func reloadsAfterUncertainTrash(choice: String, confirm: String, shown: String) async throws {
-        let base = MockPhotoRepository(library: try Self.bundledLibrary())
+    func reloadsAfterUncertainTrash(choice: String, shownId: Photo.ID) async throws {
+        let library = try Self.bundledLibrary()
+        let base = MockPhotoRepository(library: library)
         let repository = ScriptedRepository(base: base, editStep: { _ in .succeedThenFail })
         let screen = try HostedScreen(PhotoScreen(
-            photoId: "photo-06", photoIds: ["photo-06"], origin: "받은 편지함", repository: repository, editor: PhotoEditor(repository: repository), showsInfo: true
+            photoId: "photo-06", photoIds: Self.inbox(library, raw: false), origin: "받은 편지함", repository: repository,
+            editor: PhotoEditor(repository: repository), showsInfo: true
         ), pushed: true)
 
         try await screen.tap("이 묶음 삭제")
         try await screen.tap(choice)
-        try await screen.tap(confirm)
-        try await screen.find("휴지통으로 보내지 못했어요. 다시 시도해 주세요")
-        try await screen.tap("닫기")
-
-        try await screen.find(shown)
+        let shown = try #require(library.photos.first { $0.id == shownId })
+        try await screen.find("\(shown.fileName) · \(shown.bytes.byteText)")
+        // 다시 읽어 보니 휴지통에 갔으니 보낸 것과 같다. 실패를 알리지 않는다.
+        #expect(!screen.exists("삭제하지 못했어요"))
         // 막대의 이름은 화면보다 한 박자 늦게 바뀐다.
         try await waitUntil { !screen.exists("이 묶음 삭제") }
     }

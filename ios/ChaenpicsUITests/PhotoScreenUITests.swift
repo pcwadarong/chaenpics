@@ -281,6 +281,90 @@ final class PhotoScreenUITests: AppUITestCase {
         capture("info-flicked-closed")
     }
 
+    /// 삭제를 누르면 버튼 위에 작은 확인 창이 뜨고, 확인하면 다음 사진으로 넘어가며 알림이 아래 막대 위에 뜬다.
+    /// 연달아 두 장을 지운 뒤 하나를 되돌려도 보던 사진은 그대로이고, 목록으로 돌아가면 보던 사진의 칸이 있어야 한다
+    func testDeleteTwiceThenUndo() {
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째")
+
+        let trash = app.buttons["이 사진 삭제"]
+        trash.tap()
+        let confirm = app.buttons["사진 1장 삭제"]
+        XCTAssertTrue(confirm.appears(within: 5))
+        assertText("사진 1장을 휴지통으로 보내요. 30일 동안 되돌릴 수 있어요.")
+        capture("trash-confirm")
+        // 시트가 아니라 삭제 버튼 곁의 작은 창이다. 화면 폭을 다 쓰지 않고 아래쪽 버튼 가까이에 있다.
+        XCTAssertLessThan(confirm.frame.width, app.frame.width * 0.9, "확인 창이 화면 폭을 다 쓰는 시트로 떴다")
+        XCTAssertGreaterThan(confirm.frame.minY, app.frame.height / 2, "확인 창이 화면 아래쪽 버튼 곁에 붙지 않았다")
+        confirm.tap()
+        for frame in 0..<4 { capture("trash-vanishing-\(frame)") }
+
+        // 다음 사진이 들어오고 되돌리기 알림이 뜬다.
+        XCTAssertTrue(page("9장 중 2번째").label.hasPrefix("라이브 포토"))
+        assertText("사진 1장을 휴지통으로 보냈어요")
+        let notice = app.staticTexts["사진 1장을 휴지통으로 보냈어요"].firstMatch
+        XCTAssertLessThan(notice.frame.maxY, trash.frame.minY, "알림이 사진 화면의 아래 막대 위에 뜨지 않았다")
+        capture("trash-next")
+
+        trash.tap()
+        XCTAssertTrue(confirm.appears(within: 5))
+        confirm.tap()
+        let shown = page("8장 중 2번째")
+        XCTAssertTrue(shown.label.hasPrefix("동영상"))
+        capture("trash-twice")
+
+        // 마지막에 지운 라이브 포토를 되돌린다. 보던 동영상은 그대로이고 앞에 한 장이 돌아와 세 번째가 된다.
+        app.buttons["되돌리기"].firstMatch.tap()
+        let restore = app.buttons["휴지통에서 꺼내기"]
+        if restore.appears(within: 2) {
+            restore.tap()
+        } else {
+            let undo = app.buttons.matching(identifier: "되돌리기").allElementsBoundByIndex.last
+            XCTAssertNotNil(undo)
+            undo?.tap()
+        }
+        XCTAssertTrue(page("9장 중 3번째").label.hasPrefix("동영상"))
+        capture("trash-undone")
+
+        // 아래로 내려 목록으로 돌아간다. 처음 지운 칸은 없고, 보던 동영상과 되돌린 사진의 칸은 있다.
+        drag(from: 0.4, to: 0.8)
+        XCTAssertTrue(app.buttons["이 사진 삭제"].disappears(within: 5))
+        XCTAssertTrue(app.buttons["사진, 2026.12.18 · 서울"].disappears(within: 5))
+        XCTAssertEqual(photoButtons.count, 9)
+        capture("trash-back-to-grid")
+    }
+
+    /// 짧게 튕겨 올려도 정보가 열리고, i로 닫은 직후 다시 끌어 올리면 화면이 닫히지 않고 정보가 열려야 한다.
+    /// 움직이는 중에 잡는 순간은 XCUITest가 명령 사이에 쉬는 시간 때문에 맞출 수 없어, 그 자리와 빠르기는 `PhotoTrashTests`가 본다
+    func testInfoFlickAndRegrab() {
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        let whole = page("10장 중 2번째").frame.height
+
+        // 빠르게 튕겨 올리면 짧게 끌어도 열린다.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(
+            forDuration: 0.01, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+            withVelocity: 2_000, thenHoldForDuration: 0
+        )
+        assertText("정보")
+        XCTAssertTrue(app.buttons["정보 닫기"].appears(within: 5))
+        capture("info-flicked-open")
+
+        // i로 닫은 바로 뒤에 위로 끌면 다시 열린다.
+        app.buttons["정보 닫기"].tap()
+        drag(from: 0.75, to: 0.25)
+        XCTAssertTrue(app.buttons["정보 닫기"].appears(within: 5))
+        XCTAssertLessThan(page("10장 중 2번째").frame.height, whole / 2)
+        capture("info-caught")
+
+        app.buttons["정보 닫기"].tap()
+        XCTAssertTrue(app.staticTexts["정보"].disappears(within: 5))
+        XCTAssertGreaterThan(page("10장 중 2번째").frame.height, whole * 0.9)
+    }
+
     /// 사진만 보이고 원래 크기일 때 오므리면 목록으로 돌아가야 한다. 뒤로 버튼과 왼쪽 끝에서 쓸기로도 그대로 돌아간다
     func testPinchClosesPhoto() {
         app.launch()
