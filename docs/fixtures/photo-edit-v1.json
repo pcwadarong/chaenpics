@@ -1,0 +1,73 @@
+{
+  "about": "사진 편집 버전 1의 고정값(docs/PHOTO_EDIT.md 4-3). api, iOS, web 시험이 같이 읽는다. normalize의 output이 null이면 저장하는 값이 NULL(원본 그대로)이다. invalid는 서버가 400 edit_invalid로 거절하는 값이다.",
+  "normalize": [
+    {
+      "name": "문서 1-2의 예시는 이미 정규화한 글자다",
+      "input": { "v": 1, "turns": 1, "flip": true, "angle": -2.5, "crop": { "x": 0.08, "y": 0.05, "w": 0.84, "h": 0.9 }, "color": { "brightness": 10, "saturation": -20, "shadows": 25 } },
+      "output": "{\"v\":1,\"turns\":1,\"flip\":true,\"angle\":-2.5,\"crop\":{\"x\":0.08,\"y\":0.05,\"w\":0.84,\"h\":0.9},\"color\":{\"brightness\":10,\"saturation\":-20,\"shadows\":25}}"
+    },
+    {
+      "name": "키 순서는 표의 순서다",
+      "input": { "color": { "warmth": 5, "shadows": 25, "brightness": 10 }, "trim": { "end_ms": 9000, "start_ms": 1000 }, "crop": { "h": 0.5, "w": 0.5, "y": 0.25, "x": 0.25 }, "flip": true, "turns": 2, "v": 1 },
+      "output": "{\"v\":1,\"turns\":2,\"flip\":true,\"crop\":{\"x\":0.25,\"y\":0.25,\"w\":0.5,\"h\":0.5},\"color\":{\"brightness\":10,\"shadows\":25,\"warmth\":5},\"trim\":{\"start_ms\":1000,\"end_ms\":9000}}"
+    },
+    { "name": "v만 남으면 NULL", "input": { "v": 1 }, "output": null },
+    { "name": "기본값인 키는 뺀다", "input": { "v": 1, "turns": 0, "flip": false, "angle": 0 }, "output": null },
+    { "name": "전체 자르기는 뺀다", "input": { "v": 1, "crop": { "x": 0, "y": 0, "w": 1, "h": 1 } }, "output": null },
+    { "name": "색이 모두 0이면 color째 뺀다", "input": { "v": 1, "color": { "brightness": 0, "contrast": 0 } }, "output": null },
+    { "name": "color 안에서도 0은 뺀다", "input": { "v": 1, "color": { "brightness": 0, "saturation": -20 } }, "output": "{\"v\":1,\"color\":{\"saturation\":-20}}" },
+    { "name": "angle 2.50은 2.5", "input": { "v": 1, "angle": 2.50 }, "output": "{\"v\":1,\"angle\":2.5}" },
+    { "name": ".5는 0에서 멀어지게: angle -2.25는 -2.3", "input": { "v": 1, "angle": -2.25 }, "output": "{\"v\":1,\"angle\":-2.3}" },
+    { "name": "angle 0.05는 0.1", "input": { "v": 1, "angle": 0.05 }, "output": "{\"v\":1,\"angle\":0.1}" },
+    { "name": "-0은 0이라 키를 뺀다", "input": { "v": 1, "angle": -0.04 }, "output": null },
+    { "name": "angle 끝값 45와 -45는 받는다", "input": { "v": 1, "angle": -45 }, "output": "{\"v\":1,\"angle\":-45}" },
+    {
+      "name": "crop.x 0.33335는 나눗셈이 3333.4999…라 0.3333",
+      "input": { "v": 1, "crop": { "x": 0.33335, "y": 0, "w": 0.5, "h": 1 } },
+      "output": "{\"v\":1,\"crop\":{\"x\":0.3333,\"y\":0,\"w\":0.5,\"h\":1}}"
+    },
+    {
+      "name": "crop 0.08000은 0.08",
+      "input": { "v": 1, "crop": { "x": 0.08000, "y": 0.1, "w": 0.9, "h": 0.9 } },
+      "output": "{\"v\":1,\"crop\":{\"x\":0.08,\"y\":0.1,\"w\":0.9,\"h\":0.9}}"
+    },
+    {
+      "name": "자르기 합 맞추기: 1235 + 8766이 10000을 넘어 w는 8765",
+      "input": { "v": 1, "crop": { "x": 0.12345, "y": 0, "w": 0.87655, "h": 1 } },
+      "output": "{\"v\":1,\"crop\":{\"x\":0.1235,\"y\":0,\"w\":0.8765,\"h\":1}}"
+    },
+    {
+      "name": "합의 여유 0.000001 안이면 받는다",
+      "input": { "v": 1, "crop": { "x": 0.5, "y": 0.5, "w": 0.5000005, "h": 0.5 } },
+      "output": "{\"v\":1,\"crop\":{\"x\":0.5,\"y\":0.5,\"w\":0.5,\"h\":0.5}}"
+    },
+    {
+      "name": "더하기의 반올림: 0.000049999999999999996의 나눗셈은 0.49999999999999994, 0.5를 더하면 1",
+      "input": { "v": 1, "crop": { "x": 0.000049999999999999996, "y": 0, "w": 0.5, "h": 1 } },
+      "output": "{\"v\":1,\"crop\":{\"x\":0.0001,\"y\":0,\"w\":0.5,\"h\":1}}"
+    },
+    { "name": "길이는 정수 그대로", "input": { "v": 1, "trim": { "start_ms": 0, "end_ms": 1000 } }, "output": "{\"v\":1,\"trim\":{\"start_ms\":0,\"end_ms\":1000}}" }
+  ],
+  "invalid": [
+    { "name": "v가 2", "input": { "v": 2, "turns": 1 } },
+    { "name": "v가 없음", "input": { "turns": 1 } },
+    { "name": "모르는 키", "input": { "v": 1, "blur": 3 } },
+    { "name": "color의 모르는 키", "input": { "v": 1, "color": { "vibrance": 3 } } },
+    { "name": "crop의 모르는 키", "input": { "v": 1, "crop": { "x": 0, "y": 0, "w": 1, "h": 1, "r": 0 } } },
+    { "name": "turns 4", "input": { "v": 1, "turns": 4 } },
+    { "name": "turns 1.5", "input": { "v": 1, "turns": 1.5 } },
+    { "name": "flip이 글자", "input": { "v": 1, "flip": "true" } },
+    { "name": "angle 45.04 (범위는 반올림 전에 본다)", "input": { "v": 1, "angle": 45.04 } },
+    { "name": "angle -46", "input": { "v": 1, "angle": -46 } },
+    { "name": "crop 너비 0", "input": { "v": 1, "crop": { "x": 0, "y": 0, "w": 0, "h": 1 } } },
+    { "name": "crop x 음수", "input": { "v": 1, "crop": { "x": -0.1, "y": 0, "w": 0.5, "h": 1 } } },
+    { "name": "crop 합이 1 + 0.000001을 넘음", "input": { "v": 1, "crop": { "x": 0.5, "y": 0, "w": 0.5001, "h": 1 } } },
+    { "name": "crop 너비가 반올림으로 0", "input": { "v": 1, "crop": { "x": 0, "y": 0, "w": 0.00004, "h": 1 } } },
+    { "name": "color 101", "input": { "v": 1, "color": { "brightness": 101 } } },
+    { "name": "color 1.5", "input": { "v": 1, "color": { "contrast": 1.5 } } },
+    { "name": "trim 1,000ms보다 짧음", "input": { "v": 1, "trim": { "start_ms": 0, "end_ms": 999 } } },
+    { "name": "trim 시작이 음수", "input": { "v": 1, "trim": { "start_ms": -1, "end_ms": 5000 } } },
+    { "name": "trim 끝이 시작보다 앞", "input": { "v": 1, "trim": { "start_ms": 5000, "end_ms": 1000 } } },
+    { "name": "객체가 아님", "input": [1] }
+  ]
+}
