@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { changeOnce, changePhotos } from "../changes.ts";
+import { assertEditFits, editsMatch, explainEditBlocked, normalizeEdit, type Edit, type EditCheck } from "../edit.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { emptyTrash } from "../jobs/purgeTrash.ts";
@@ -45,10 +46,17 @@ const editBody = z.strictObject({
   change_id: changeId,
   photos: z
     .array(
-      z.strictObject({
-        id: z.string(),
-        set: photoEdits.refine((edits) => Object.keys(edits).length > 0, "바꿀 값이 없다"),
-      }),
+      z
+        .strictObject({
+          id: z.string(),
+          set: photoEdits.refine((edits) => Object.keys(edits).length > 0, "바꿀 값이 없다"),
+          /** 편집 화면을 열 때 본 `edit_json`. 없었으면 null이다. 지금 값이 이것과 다르면 409 `edit_conflict`다(PHOTO_EDIT.md 1-5). */
+          if_edit_json: z.string().nullable().optional(),
+        })
+        .refine(
+          ({ set, if_edit_json }) => (set.edit_json === undefined) === (if_edit_json === undefined),
+          "편집을 바꿀 때는 if_edit_json을 함께 보내고, 아니면 보내지 않는다",
+        ),
     )
     .min(1)
     .max(MAX_PHOTOS)
@@ -255,15 +263,43 @@ export const photos = new Hono<AppEnv>()
     await assertBundleMatches(c.env.DB, bundle);
     throw new ApiError(409, "live_video_purging");
   })
+  /**
+   * 사진의 값을 바꾼다. 편집(`edit_json`)은 정규화해서 저장하고, 같은 정규화를 거친 `if_edit_json`이 지금 값과 같을 때만 쓴다.
+   * 그 조건은 `if_edit_json`이 있는 사진에만 건다. 장소 채우기처럼 편집을 바꾸지 않는 요청은 걸리지 않는다.
+   */
   .patch("/", async (c) => {
-    const body = await parseBody(c.req.raw, editBody);
+    const parsed = await parseBody(c.req.raw, editBody);
+    const edits = new Map<string, Edit>();
+    // 정규화한 글자로 바꿔 둔다. 같은 편집을 다른 글자로 다시 보내도 같은 요청(`fingerprint`)이다.
+    const body = {
+      ...parsed,
+      photos: parsed.photos.map(({ id, set, if_edit_json }) => {
+        if (set.edit_json === undefined) return { id, set };
+        const edit = set.edit_json === null ? { json: null, photoOnly: false, trim: undefined } : normalizeEdit(set.edit_json, id);
+        edits.set(id, edit);
+        const seen = if_edit_json === null || if_edit_json === undefined ? null : normalizeEdit(if_edit_json, id).json;
+        return { id, set: { ...set, edit_json: edit.json }, if_edit_json: seen };
+      }),
+    };
+    const checks: EditCheck[] = body.photos.flatMap(({ id, if_edit_json }) =>
+      if_edit_json === undefined ? [] : [{ id, if_edit_json, trim_end_ms: edits.get(id)!.trim?.end_ms ?? null }],
+    );
     const targets = body.photos.map(({ id, set }) => ({ id, after: toColumns(set) }));
     const result = await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: targets.map(({ id }) => id) }, async (request) => {
       await assertFoldersExist(
         c.env.DB,
         body.photos.flatMap(({ set }) => set.folder_id ?? []),
       );
-      return changePhotos(c.env.DB, "edit", targets, body.confirmed_count, request);
+      if (checks.length === 0) return changePhotos(c.env.DB, "edit", targets, body.confirmed_count, request);
+      // 종류는 바뀌지 않는 값이라 쓰기 전에 읽어도 된다.
+      for (const photo of await findPhotos(c.env.DB, [...edits.keys()], "id, kind")) {
+        assertEditFits(edits.get(photo.id)!, { id: photo.id, kind: photo.kind ?? null });
+      }
+      const guard = { data: JSON.stringify(checks), sql: editsMatch };
+      const changed = await changePhotos(c.env.DB, "edit", targets, body.confirmed_count, request, undefined, guard);
+      // 편집은 같은 값이어도 늘 기록한다. 바뀐 사진이 없으면 조건에 막힌 것이다.
+      if (changed.changed_count === 0) await explainEditBlocked(c.env.DB, checks);
+      return changed;
     });
     return c.json(result);
   })

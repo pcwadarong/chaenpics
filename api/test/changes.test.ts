@@ -43,7 +43,8 @@ describe("PATCH /photos", () => {
     const { status, body } = await edit([{ id: "photo-01", set }]);
 
     expect(status).toBe(200);
-    const { exif_json, ...listed } = before;
+    // 목록과 변경 응답에는 EXIF 원문과 "새 사진으로 저장"의 id가 없다.
+    const { exif_json, edit_save_id: _, ...listed } = before;
     expect(exif_json).not.toBeNull();
     expect(body.photos).toStrictEqual([{ ...listed, ...set }]);
     expect(await photo("photo-01")).toStrictEqual({ ...before, ...set });

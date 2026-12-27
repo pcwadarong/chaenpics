@@ -18,6 +18,8 @@ export const photoEdits = z.strictObject({
   location_override: coordinate.nullable().optional(),
   place_name: z.string().min(1).nullable().optional(),
   place_detail: z.string().min(1).nullable().optional(),
+  /** 편집(docs/PHOTO_EDIT.md 1-2). JSON 글자로 받아 `edit.ts`가 검사하고 정규화한다. null이면 원래대로다. */
+  edit_json: z.string().nullable().optional(),
 });
 
 /** 사진 한 행이 D1의 한 행 제한(2,000,000바이트)에 걸리지 않게 한다. */
@@ -69,6 +71,18 @@ export const newPhoto = fileIdentity
      * 같은 번호의 사진은 출처가 같아야 한다(`routes/photos.ts`). 출처를 가르려면 사진 앱 id가 있어야 한다.
      */
     bundle_id: z.string().min(1).max(200).nullable().optional(),
+    /**
+     * 아래 셋은 생략할 수 있다. 필수로 두면 서버를 먼저 배포했을 때 지금 폰에 깔린 앱이 올리는 사진이 모두 400이다.
+     * 같은 해시의 사진이 이미 있으면 그 사진의 값을 바꾸지 않는다. 묶음 번호처럼 새로 기록할 때만 정한다.
+     */
+    place_detail: z.string().min(1).nullable().optional(),
+    /** "새 사진으로 저장"의 바탕 사진. 정보 화면에만 쓴다. 바탕 사진은 나중에 지워질 수 있어서 있는지 보지 않는다. */
+    edited_from_id: z.string().min(1).max(200).nullable().optional(),
+    /**
+     * "새 사진으로 저장" 한 번에 앱이 만든 UUID. 응답의 값이 앱이 보낸 값과 같을 때만 이 저장으로 만든 사진이다(PHOTO_EDIT.md 5절).
+     * 앱이 글자 그대로 견주므로 대소문자를 바꾸지 않는다.
+     */
+    edit_save_id: z.uuid().nullable().optional(),
   })
   .refine(({ lat, lng }) => (lat === null) === (lng === null), "lat과 lng는 함께 있거나 함께 없어야 한다")
   .refine(
@@ -98,7 +112,8 @@ export type PhotoRow = {
 };
 
 /**
- * 목록과 변경 응답에 넣는 컬럼. `exif_json`만 없다. 한 장에 몇 KB라 사진 정보의 대부분을 차지하는데 사진 정보 화면에서만 쓴다.
+ * 목록과 변경 응답에 넣는 컬럼. `exif_json`이 없다. 한 장에 몇 KB라 사진 정보의 대부분을 차지하는데 사진 정보 화면에서만 쓴다.
+ * `edit_save_id`도 없다. 다시 보낸 `POST /photos`를 가리는 값이라 그 응답(모든 컬럼)에만 있으면 된다.
  * 컬럼을 더하면 여기에도 넣는다. 빠뜨리면 목록을 목데이터와 비교하는 테스트가 실패한다.
  */
 export const LIST_COLUMNS = [
@@ -106,7 +121,7 @@ export const LIST_COLUMNS = [
   ...["duration_ms", "kind", "favorite", "film_stock", "roll_no", "taken_at_original", "taken_at_override", "tz_offset"],
   ...["lat", "lng", "location_override", "place_name", "place_detail", "source", "source_asset_id", "file_name", "imported_at"],
   ...["live_video_key", "live_video_off_at", "bundle_id", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
-  "blur_score",
+  ...["blur_score", "edit_json", "edited_from_id"],
 ].join(", ");
 
 /** 사진 목록 한 장. 목록마다 조건만 다르다. */
