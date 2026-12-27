@@ -243,7 +243,7 @@ npx wrangler logout
 - 앱과 웹은 로그인을 요청할 때 scope(이름, 이메일)를 비워 둔다. 그러면 identity token에 email이 아예 들어 있지 않다
 - 서명, `iss`, `aud`, `exp`, `nonce`를 모두 통과한 토큰에서만 `sub`를 남긴다. 아무 `sub`나 넣어 지어낸 토큰은 서명에서 걸려 로그에 섞이지 않는다
 - `OWNER_APPLE_SUB`를 넣은 뒤에는 다른 계정이 거절돼도 `sub`를 남기지 않는다. 모르는 사람의 id가 로그에 쌓이지 않게 하려는 것이다
-- Worker의 로그 저장(`observability`)은 켜 두지 않았다. 그래서 로그는 `wrangler tail`을 띄워 둔 동안에만 보이고 나중에 찾아볼 수 없다. tail을 먼저 켜고 그 상태에서 로그인을 누른다
+- staging과 prod Worker는 로그를 대시보드(Workers Logs)에 7일 남긴다(`api/wrangler.jsonc`의 `observability`). 이 `sub` 줄도 7일 동안 남았다가 지워진다. 그래도 tail을 먼저 켜고 그 상태에서 로그인을 누른다. 누른 때의 줄만 바로 보여서 다른 로그인과 섞였는지 가리기 쉽다
 
 ```bash
 cd api
@@ -259,7 +259,7 @@ unset OWNER_APPLE_SUB
 npx wrangler logout
 ```
 
-로그인이 거절될 때마다 Worker 로그에 `로그인 거절: <이유>` 한 줄이 남는다. 앱의 "이 Apple 계정은 들어올 수 없어요"는 이 모든 이유에 똑같이 뜨므로, 이유는 tail로만 가를 수 있다. 이 줄에는 이유의 코드값만 있고 토큰 원문, `sub`, email은 없다.
+로그인이 거절될 때마다 Worker 로그에 `로그인 거절: <이유>` 한 줄이 남는다. 앱의 "이 Apple 계정은 들어올 수 없어요"는 이 모든 이유에 똑같이 뜨므로, 이유는 tail이나 대시보드의 Workers Logs로만 가를 수 있다. 이 줄에는 이유의 코드값만 있고 토큰 원문, `sub`, email은 없다.
 
 | 로그의 이유 | 뜻 | 볼 곳 |
 | --- | --- | --- |

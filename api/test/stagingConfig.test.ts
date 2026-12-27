@@ -46,6 +46,18 @@ const LOCAL_PUSH_VARS = { APNS_KEY_ID: "", APPLE_TEAM_ID: "" };
 /** staging의 푸시 공개 값(Key ID, Team ID). 키(`APNS_PRIVATE_KEY`)는 vars에 두지 않고 secret으로만 넣는다. */
 const PUSH_VARS = { APNS_KEY_ID: "2W2HAJ3XJR", APPLE_TEAM_ID: "R829AGX289" };
 
+/**
+ * staging과 prod의 Workers Logs. 대시보드에 둔 상태(로그만 켬, traces와 issues 끔)와 같아야 하고, 쿼리는 지운다.
+ * staging:config, prod:config가 만드는 파일은 wrangler.jsonc를 그대로 옮기므로 채운 설정에서 본다.
+ */
+const OBSERVABILITY = {
+  enabled: true,
+  logs: { enabled: true, invocation_logs: true },
+  traces: { enabled: false },
+  issues: { enabled: false },
+  redact_query_string: true,
+};
+
 describe("커밋한 wrangler 설정", () => {
   it("기본 환경은 그대로 로컬에만 닿아야 한다", () => {
     const local = read(CONFIG);
@@ -55,6 +67,8 @@ describe("커밋한 wrangler 설정", () => {
     expect(local.triggers.crons ?? []).toEqual([]);
     expect(local.vars).toMatchObject({ LOCAL_DEV: "1", ...LOCAL_AUTH_VARS, ...LOCAL_PUSH_VARS });
     expect(local.vars).not.toHaveProperty("APNS_PRIVATE_KEY");
+    // 맨 위에 두면 staging과 prod가 물려받아 두 환경의 설정이 한 곳에서 바뀐다. 환경마다 적는다.
+    expect(experimental_readRawConfig({ config: CONFIG }).rawConfig.observability).toBeUndefined();
   });
 
   it("staging은 실제 id와 버킷 이름 대신 자리 표시자만 가져야 한다", () => {
@@ -75,6 +89,7 @@ describe("커밋한 wrangler 설정", () => {
     expect(staging.secrets?.required).toEqual(["R2_S3_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "SESSION_SECRET", "BACKUP_TOKEN"]);
     // 한국 시각 새벽 4시. 주기와 환경은 test/safety.test.ts가 더 넓게 본다.
     expect(staging.triggers.crons).toEqual(["0 19 * * *"]);
+    expect(staging.observability).toEqual(OBSERVABILITY);
   });
 
   it("계정 id나 실제 D1 id처럼 생긴 값이 없어야 한다", () => {
@@ -127,6 +142,7 @@ describe("커밋한 wrangler 설정의 prod", () => {
     expect(prod.secrets?.required).toEqual(["R2_S3_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "SESSION_SECRET", "BACKUP_TOKEN"]);
     // 휴지통 비우기를 prod에서 켜는 일은 따로 한다. test/safety.test.ts도 본다.
     expect(prod.triggers.crons ?? []).toEqual([]);
+    expect(prod.observability).toEqual(OBSERVABILITY);
   });
 
   it("prod의 WEB_ORIGIN은 prod Pages의 https 출처 그대로여야 한다", () => {

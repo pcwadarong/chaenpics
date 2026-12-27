@@ -506,7 +506,7 @@ cd ../api
 npx wrangler tail --config wrangler.prod.local.jsonc --env prod
 ```
 
-이 창을 띄운 채 폰의 prod 앱에서 Apple로 로그인을 누른다. 로그에 `sub` 줄과 `로그인 거절: subject`가 보인다. `sub`가 하나뿐인지 보고 Ctrl+C로 tail을 끈다. 여러 개면 넣지 않고 다시 한다.
+이 창을 띄운 채 폰의 prod 앱에서 Apple로 로그인을 누른다. 로그에 `sub` 줄과 `로그인 거절: subject`가 보인다. `sub`가 하나뿐인지 보고 Ctrl+C로 tail을 끈다. 여러 개면 넣지 않고 다시 한다. prod Worker도 로그를 대시보드(Workers & Pages → `chaenpics-api-prod` → Observability)에 7일 남겨서, tail을 놓친 줄은 거기서 찾는다.
 
 ```bash
 read -rs OWNER_APPLE_SUB && printf '%s' "$OWNER_APPLE_SUB" | npx wrangler secret put OWNER_APPLE_SUB --config wrangler.prod.local.jsonc --env prod
@@ -676,7 +676,7 @@ prod Worker에는 예약 실행이 없다(`api/wrangler.jsonc`의 `env.prod`에 
 | prod 환경 이름(9번)과 첫 백업, 되살려 보기(16번 6) | 이 문서. 환경 이름은 2026-12-26에 적었고, 백업은 아직 |
 | `env.prod.triggers`를 더하고 `safety.test.ts`가 prod를 받게 고치는 PR을 소유자가 확인하고 머지 | 그 PR |
 
-머지한 뒤 17번 "켜는 때" 2처럼 새 창이면 0번을 다시 붙여 넣고 `prod_config`부터 다시 배포하고, 트리거 줄에 `schedule: 0 19 * * *`가 보이는지, 다음 새벽 4시(한국 시각) 첫 실행 로그를 STAGING.md 11번 4의 표처럼 본다.
+머지한 뒤 17번 "켜는 때" 2처럼 새 창이면 0번을 다시 붙여 넣고 `prod_config`부터 다시 배포하고, 트리거 줄에 `schedule: 0 19 * * *`가 보이는지, 다음 새벽 4시(한국 시각) 첫 실행 로그를 STAGING.md 11번 4의 표처럼 본다. 지나간 실행은 같은 곳의 대시보드 안내대로 `chaenpics-api-prod`에서 7일 안에 본다.
 
 ## 다 했는지 보기
 
