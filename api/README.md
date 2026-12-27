@@ -96,7 +96,7 @@ node seed/run.ts --persist-to <폴더>
 | `GET /people/hidden` | 인물 탭에서 숨긴 사람과 얼굴. 나눠 준다 |
 | `GET /cleanup/dismissed` | 정리 화면에서 다시 추천 안 하기로 한 것. 휴지통 사진의 것도 준다. 나눠 준다 |
 | `PATCH /photos` | `{photos: [{id, set}], confirmed_count}`. 사진마다 다른 값을 줄 수 있다 |
-| `POST /photos/trash` | `{photo_ids, confirmed_count}`. 비슷한 사진 묶음에서 지울 때는 `keep_photo_id`(남길 사진)를 더한다 |
+| `POST /photos/trash` | `{photo_ids, confirmed_count}`. 비슷한 사진 묶음 하나에서 지울 때는 `keep_photo_id`(남길 사진)를, 여러 묶음이면 `kept_groups`를 더한다 |
 | `POST /photos/restore` | `{photo_ids, confirmed_count}` |
 | `POST /photos/purge` | `{photos: [{id, deleted_at}], confirmed_count}`. "지금 비우기". 되돌릴 수 없다 |
 | `POST /photos/live-off` | `{photo_ids, confirmed_count}`. 라이브 포토의 영상을 끈다. 30일 동안은 다시 켤 수 있다(아래 "영상 끄기") |
@@ -183,6 +183,13 @@ node seed/run.ts --persist-to <폴더>
 | 남길 사진이 없다 | 404 `photo_not_found`, `photo_ids: [남길 사진]` | 목록을 다시 받는다 |
 | 남길 사진이 휴지통에 있다 | 409 `kept_photo_trashed`, `photo_ids: [남길 사진]` | 나머지도 지우지 않았다고 알리고, 남은 사진 중에 남길 한 장을 다시 정하게 한다 |
 | 남길 사진과 같은 묶음의 구성원도 구성원의 짝도 아닌 사진이 있다, 또는 남길 사진의 짝이 있다 | 409 `not_in_group`, 그 사진의 `photo_ids` | 묶음을 다시 받는다 |
+
+묶음 여러 개를 한 요청으로 지울 때는 `keep_photo_id` 대신 `kept_groups: [{group_id, keep_photo_id, photo_ids}]`로 묶음마다 보낸다. 요청 하나, 기록 하나라 한 번에 되돌린다. 묶음마다 위의 확인을 그 묶음(`group_id`)의 남길 사진으로 하고, 하나라도 어기면 다른 묶음까지 아무것도 넣지 않는다.
+
+- 사용자가 남길 사진까지 골라 묶음 전체를 지우면 `keep_photo_id: null`로 적는다. 그 묶음의 구성원과 짝인지만 본다. 키를 빼면 앱이 남길 사진을 빠뜨린 것인지 몰라 400이다.
+- 묶음마다 적은 `photo_ids`를 모으면 위의 `photo_ids`와 같아야 하고, 한 사진이 두 묶음에 있거나 같은 `group_id`가 두 번 나오면 400이다.
+- 어느 묶음의 남길 사진이 지울 목록에 있으면 400, 남길 사진의 RAW 짝이 다른 묶음의 지울 사진에 있으면 409 `not_in_group`이다. 짝만 지워지면 남길 칸이 갈라진다.
+- `keep_photo_id`와 `kept_groups`를 같이 보내면 400이다. `kept_groups`를 모르는 예전 서버는 모르는 키라 400 `invalid_body`로 거절하고 아무것도 넣지 않는다.
 
 확인하는 사이 다른 기기에서 남길 사진을 휴지통에 넣었거나 폰이 묶음을 다시 계산했어도, 쓰는 순간에 다시 보므로 남길 사진 없이 묶음 전체가 휴지통에 가거나 묶음 밖의 사진이 섞여 들어가지 않는다. 거절한 요청은 기록하지 않아서 고친 뒤 같은 `change_id`로 다시 보내도 된다.
 

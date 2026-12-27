@@ -70,10 +70,40 @@ const trashBody = z.strictObject({
   confirmed_count: z.int().optional(),
 });
 
-/** 비슷한 사진 묶음에서 지울 때는 남길 사진을 함께 보낸다. 그 사진이 지울 목록에 있으면 앱의 버그다. */
+/**
+ * 비슷한 사진 묶음 여러 개에서 한 번에 지울 때 묶음 하나. 남길 사진이 null이면 사용자가 남길 사진까지 골라 묶음 전체를 지운다.
+ * 빠뜨린 것과 구별되게 null을 적어야 하고, 적지 않으면 거절한다.
+ */
+const keptGroup = z.strictObject({
+  group_id: z.string().min(1),
+  keep_photo_id: z.string().min(1).nullable(),
+  photo_ids: z.array(z.string()).min(1),
+});
+
+/**
+ * 비슷한 사진 묶음에서 지울 때는 남길 사진을 함께 보낸다. 그 사진이 지울 목록에 있으면 앱의 버그다.
+ * 묶음 하나면 `keep_photo_id`, 둘 이상이면 `kept_groups`로 묶음마다 보낸다. 둘을 같이 보내면 어느 쪽을 지킬지 몰라 거절한다.
+ * `kept_groups`의 사진을 모두 모으면 `photo_ids`와 같아야 하고, 한 사진이 두 묶음에 들어 있으면 거절한다.
+ */
 const trashKeepingBody = trashBody
-  .extend({ keep_photo_id: z.string().optional() })
-  .refine(({ photo_ids, keep_photo_id }) => keep_photo_id === undefined || !photo_ids.includes(keep_photo_id), "남길 사진이 지울 목록에 있다");
+  .extend({ keep_photo_id: z.string().optional(), kept_groups: z.array(keptGroup).min(1).optional() })
+  .refine(({ keep_photo_id, kept_groups }) => keep_photo_id === undefined || kept_groups === undefined, "남길 사진을 두 가지로 보냈다")
+  .refine(({ photo_ids, keep_photo_id }) => keep_photo_id === undefined || !photo_ids.includes(keep_photo_id), "남길 사진이 지울 목록에 있다")
+  .refine(
+    ({ photo_ids, kept_groups }) => {
+      if (kept_groups === undefined) return true;
+      const grouped = kept_groups.flatMap(({ photo_ids }) => photo_ids);
+      const keeps = kept_groups.flatMap(({ keep_photo_id }) => keep_photo_id ?? []);
+      return (
+        unique(grouped) &&
+        grouped.length === photo_ids.length &&
+        grouped.every((id) => photo_ids.includes(id)) &&
+        unique(kept_groups.map(({ group_id }) => group_id)) &&
+        keeps.every((id) => !photo_ids.includes(id))
+      );
+    },
+    "묶음마다 보낸 사진이 지울 목록과 다르거나, 한 사진이 두 묶음에 있거나, 남길 사진이 지울 목록에 있다",
+  );
 
 /**
  * 폰이 잰 선명도(0013_photo_blur.sql). 0 이상이고 클수록 선명하다. 어디부터 흐린지는 앱이 정해서 서버는 크기를 묻지 않는다.
@@ -309,7 +339,11 @@ export const photos = new Hono<AppEnv>()
     const targets = body.photo_ids.map((id) => ({ id, after: { deleted_at } }));
     return c.json(
       await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: body.photo_ids }, (request) =>
-        changePhotos(c.env.DB, "trash", targets, body.confirmed_count, request, body.keep_photo_id),
+        changePhotos(
+          c.env.DB, "trash", targets, body.confirmed_count, request,
+          body.kept_groups?.map(({ group_id, keep_photo_id, photo_ids }) => ({ group: group_id, keep: keep_photo_id, ids: photo_ids }))
+            ?? body.keep_photo_id,
+        ),
       ),
     );
   })
