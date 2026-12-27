@@ -571,20 +571,36 @@ struct PhotoScreen: View {
             }
             savingTrashIds.subtract(ids)
             // 다시 읽어 보니 휴지통에 갔으면 보낸 것과 같다.
-            guard ids.contains(where: { loader.value?.info(of: $0) != nil }) else {
-                if leavesAfterTrash, vanishingId == request.pageId { dismiss() }
-                return
+            let isSent = !ids.contains(where: { loader.value?.info(of: $0) != nil })
+            if !isSent {
+                if vanishingId == request.pageId {
+                    vanishingId = nil
+                    leavesAfterTrash = false
+                }
+                if let landed = landedAfterTrash, landed.from == request.pageId, landed.to == photoId {
+                    photoId = request.pageId
+                }
+                // 응답을 받지 못했어도 다시 읽어 남아 있으면 보내지 못한 것이다. 다시 읽기도 실패했을 때만 모른다고 알린다.
+                // 앞의 실패를 아직 보고 있으면 덮지 않는다.
+                if trashError == nil {
+                    trashError = form.isUncertain && loader.isReloadFailed
+                        ? PhotoTrashRequest.uncertainMessage : form.errorMessage ?? PhotoTrashRequest.failureMessage
+                }
             }
-            if vanishingId == request.pageId {
-                vanishingId = nil
-                leavesAfterTrash = false
-            }
-            if let landed = landedAfterTrash, landed.from == request.pageId, landed.to == photoId {
-                photoId = request.pageId
-            }
-            // 응답을 받지 못했어도 다시 읽어 남아 있으면 보내지 못한 것이다. 다시 읽기도 실패했을 때만 모른다고 알린다.
-            trashError = form.isUncertain && loader.isReloadFailed
-                ? PhotoTrashRequest.uncertainMessage : form.errorMessage ?? PhotoTrashRequest.failureMessage
+            // 이 삭제의 결과만으로 나가지 않는다. 다른 삭제가 걸려 있거나 실패로 돌아온 장이 있으면 남는다.
+            leaveIfTrashEmptied()
+        }
+    }
+
+    /// 마지막 장이 사라진 채 기다리는 중이면, 걸린 삭제가 모두 끝나고 정말 남은 장이 없을 때만 들어온 화면으로 돌아간다.
+    /// 앞의 삭제가 실패해 장이 돌아왔으면 사라진 장을 놓아 그 장이 들어오게 한다. 저장이 끝날 때마다, 장이 다 사라졌을 때 부른다.
+    private func leaveIfTrashEmptied() {
+        guard leavesAfterTrash, let parked = vanishingId else { return }
+        if pageIds.contains(where: { $0 != parked }) {
+            vanishingId = nil
+            leavesAfterTrash = false
+        } else if savingTrashIds.isEmpty {
+            dismiss()
         }
     }
 
@@ -596,7 +612,8 @@ struct PhotoScreen: View {
             guard vanishingId == pageId else { return }
             let isLast = !pageIds.contains { $0 != pageId }
             guard !isLast else {
-                if savingTrashIds.isEmpty { dismiss() } else { leavesAfterTrash = true }
+                leavesAfterTrash = true
+                leaveIfTrashEmptied()
                 return
             }
             vanishingId = nil

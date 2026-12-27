@@ -48,13 +48,14 @@ struct PhotoTrashRequest: Identifiable, Equatable {
 
 /// 사진 화면에서 장이 사라졌을 때 다음에 볼 장. 들어온 목록의 순서를 따른다.
 enum PageAfterRemoval {
-    /// `current`가 `before`에서 `after`로 바뀌며 사라졌다. 뒤에 남은 첫 장, 없으면 앞에 남은 마지막 장, 남은 장이 없으면 nil이다.
+    /// `current`가 `before`에서 `after`로 바뀌며 사라졌다. 뒤에 남은 첫 장, 없으면 앞에 남은 마지막 장이다.
+    /// 앞에 있던 장이 모두 빠지고 새로 돌아온 장만 있으면(앞의 삭제가 실패해 돌아옴) 그 첫 장, `after`가 비었을 때만 nil이다.
     /// `current`가 남아 있으면 그대로다.
     static func next<ID: Hashable>(from current: ID, before: [ID], after: [ID]) -> ID? {
         if after.contains(current) { return current }
         let remaining = Set(after)
         guard let index = before.firstIndex(of: current) else { return after.first }
         if let later = before[(index + 1)...].first(where: remaining.contains) { return later }
-        return before[..<index].last(where: remaining.contains)
+        return before[..<index].last(where: remaining.contains) ?? after.first
     }
 }

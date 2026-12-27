@@ -54,6 +54,9 @@ struct ScriptedRepository: PhotoRepository {
         case succeedThenFail
         /// 서버가 답하고 아무것도 하지 않았다(503 `environment_unverified`). 읽기에서는 `fail`과 같다.
         case refuseUnverified
+        /// 바꾸기에서만 쓴다. 문이 열릴 때까지 기다린 뒤 거절하거나(`waitThenRefuse`), 저장하고 응답을 받지 못한다.
+        /// 읽기에서는 `waitThenFail`과 같다.
+        case waitThenRefuse, waitThenSucceedThenFail
     }
 
     let base: MockPhotoRepository
@@ -107,7 +110,7 @@ struct ScriptedRepository: PhotoRepository {
             // 진짜 요청처럼, 기다리는 동안 취소되면 값을 주지 않는다.
             try Task.checkCancellation()
         case .fail, .succeedThenFail, .refuseUnverified: throw URLError(.notConnectedToInternet)
-        case .waitThenFail:
+        case .waitThenFail, .waitThenRefuse, .waitThenSucceedThenFail:
             _ = await gate.enter()
             throw URLError(.timedOut)
         }
@@ -233,6 +236,13 @@ struct ScriptedRepository: PhotoRepository {
             throw URLError(.timedOut)
         case .refuseUnverified: throw PhotoRepositoryError.environmentUnverified
         case .succeedThenFail:
+            _ = try await change()
+            throw URLError(.timedOut)
+        case .waitThenRefuse:
+            _ = await editGate.enter()
+            throw PhotoRepositoryError.environmentUnverified
+        case .waitThenSucceedThenFail:
+            _ = await editGate.enter()
             _ = try await change()
             throw URLError(.timedOut)
         }

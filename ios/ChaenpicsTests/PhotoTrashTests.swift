@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Chaenpics
 
@@ -19,6 +20,11 @@ struct PhotoTrashTests {
     ])
     func nextPage(current: String, after: [String], next: String?) {
         #expect(PageAfterRemoval.next(from: current, before: pages, after: after) == next)
+    }
+
+    @Test("앞의 삭제가 실패해 장이 돌아오고 보던 장은 사라졌을 때, 돌아온 장이어야 한다")
+    func returnedPageAfterLastVanished() {
+        #expect(PageAfterRemoval.next(from: "b", before: ["b"], after: ["a"]) == "a")
     }
 
     @Test("되돌려 앞 장이 돌아와도, 보던 장이 남아 있으면 그대로여야 한다")
@@ -272,5 +278,97 @@ struct PhotoTrashScreenTests {
         // 띄운 편집 화면을 닫아 다른 테스트에 남기지 않는다.
         try await screen.tap("취소")
         try await waitUntil { !screen.exists("취소") }
+    }
+}
+
+/// 두 장을 이어 지워 저장이 겹칠 때. 뒤에 지운 장이 마지막이라 사라진 채 기다리는 동안, 두 저장이 어떤 순서와 결과로 끝나든
+/// 모두 끝나고 정말 남은 장이 없을 때만 목록으로 돌아가고, 하나라도 돌아오면 그 장이 보이고 버튼이 들어야 한다.
+@MainActor
+struct OverlappingTrashTests {
+    nonisolated enum Outcome: String, CaseIterable, CustomTestStringConvertible, Sendable {
+        case sent, refused, unknownButSent, unknownAndKept
+        var testDescription: String { rawValue }
+
+        var step: ScriptedRepository.Step {
+            switch self {
+            case .sent: .wait
+            case .refused: .waitThenRefuse
+            case .unknownButSent: .waitThenSucceedThenFail
+            case .unknownAndKept: .waitThenFail
+            }
+        }
+
+        /// 다시 읽어 보니 휴지통에 있으면 보낸 것과 같다.
+        var isSent: Bool { self == .sent || self == .unknownButSent }
+    }
+
+    /// 목록에서 사진을 연 것처럼 내비게이션 스택에 밀어 넣는다. 사진 화면이 닫히면 "목록"이 보인다.
+    private struct Pushed: View {
+        let screen: PhotoScreen
+        @State private var path = ["photo"]
+
+        var body: some View {
+            NavigationStack(path: $path) {
+                Text("목록").navigationDestination(for: String.self) { _ in screen }
+            }
+        }
+    }
+
+    nonisolated private static let cases: [(Bool, Outcome, Outcome)] = [true, false].flatMap { firstFinishesFirst in
+        Outcome.allCases.flatMap { first in
+            [Outcome.sent, .refused, .unknownAndKept].map { (firstFinishesFirst, first, $0) }
+        }
+    }
+
+    @Test("두 장을 이어 지워 저장이 겹칠 때, 모두 끝나고 남은 장이 없을 때만 나가고 돌아온 장은 보이며 알려야 한다",
+          .timeLimit(.minutes(1)), arguments: cases)
+    func overlapping(firstFinishesFirst: Bool, first: Outcome, second: Outcome) async throws {
+        let base = MockPhotoRepository(library: try MockLibrary.load())
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? first.step : second.step })
+        let editor = PhotoEditor(repository: repository)
+        let screen = try HostedScreen(Pushed(screen: PhotoScreen(
+            photoId: "photo-01", photoIds: ["photo-01", "photo-02"], origin: "받은 편지함",
+            repository: repository, editor: editor, showsInfo: false
+        )))
+        func positions() -> [String] { screen.elements.compactMap(\.accessibilityValue).filter { $0.contains("장 중") } }
+        try await waitUntil { positions() == ["2장 중 1번째"] }
+
+        // photo-01을 지우면 photo-02가 들어온다. 저장은 문이 열릴 때까지 걸려 있다.
+        try await screen.tap("이 사진 삭제")
+        try await screen.tap("사진 1장 삭제")
+        try await waitUntil { positions() == ["1장 중 1번째"] }
+        try await Task.sleep(for: .milliseconds(600))
+        // photo-02가 마지막 장이라 사라진 채 두 저장을 기다린다.
+        try await screen.tap("이 사진 삭제")
+        try await screen.tap("사진 1장 삭제")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!screen.exists("목록"))
+
+        let order = firstFinishesFirst ? [1, 2] : [2, 1]
+        await repository.editGate.open(order[0])
+        try await Task.sleep(for: .milliseconds(300))
+        // 하나만 끝났을 때는 다른 하나를 기다려야 해서 나가지 않는다.
+        #expect(!screen.exists("목록"))
+        await repository.editGate.open(order[1])
+
+        let kept = [("photo-01", first), ("photo-02", second)].filter { !$0.1.isSent }.map(\.0)
+        if kept.isEmpty {
+            try await screen.find("목록")
+            #expect(!screen.exists("삭제하지 못했어요"))
+        } else {
+            // 돌아온 장이 보이고, 실패는 알림으로 남는다.
+            try await screen.find("삭제하지 못했어요")
+            try await waitUntil { positions().contains { $0.hasPrefix("\(kept.count)장 중 ") } }
+            try await screen.tap("닫기")
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(!screen.exists("목록"))
+            #expect(positions().allSatisfy { $0.hasPrefix("\(kept.count)장 중 ") }, "\(positions())")
+            // 화면이 멈추지 않아 다시 지울 수 있다.
+            try await screen.tap("이 사진 삭제")
+            try await screen.find("사진 1장 삭제")
+            try await screen.cancelDialog()
+        }
+        let trashed = Set((try? await repository.trashedPhotos().map(\.photo.id)) ?? [])
+        #expect(trashed == Set(["photo-01", "photo-02"]).subtracting(kept))
     }
 }
