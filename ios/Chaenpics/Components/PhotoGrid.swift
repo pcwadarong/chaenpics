@@ -638,7 +638,8 @@ private struct PhotoCellView: View {
     var body: some View {
         // 한 줄에 한 장이면 사진을 자르지 않고 칸 안에 맞춘다.
         ThumbnailView(
-            photoId: cell.photo.id, repository: repository, size: thumbnailSize, pixelSize: pixelSize, fitsInside: columns == 1
+            photoId: cell.photo.id, editJson: cell.photo.editJson, repository: repository, size: thumbnailSize, pixelSize: pixelSize,
+            fitsInside: columns == 1
         )
             .aspectRatio(PhotoGrid.cellAspectRatio, contentMode: .fit)
             .photoZoomSource(cell.photo.id)

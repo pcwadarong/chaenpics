@@ -69,6 +69,8 @@ struct FolderCard: Identifiable, Hashable, Sendable {
     let photoCount: Int
     /// 최대 3장. 폴더에 정해 둔 대표 사진이 먼저, 나머지는 최근에 찍은 순서다.
     let coverPhotoIds: [Photo.ID]
+    /// 대표 사진 중 편집한 사진의 `editJson`. 표지에도 편집한 모습을 보인다.
+    let coverEdits: [Photo.ID: String]
 
     var id: Folder.ID { folder.id }
 
@@ -77,7 +79,7 @@ struct FolderCard: Identifiable, Hashable, Sendable {
         self.subfolderCount = subfolderCount
         self.updatedAt = updatedAt
         photoCount = photos.count
-        coverPhotoIds = photos
+        let covers = photos
             .sorted { left, right in
                 let leftIsCover = left.id == folder.coverPhotoId
                 let rightIsCover = right.id == folder.coverPhotoId
@@ -86,6 +88,7 @@ struct FolderCard: Identifiable, Hashable, Sendable {
                 return (left.takenAt, left.id) > (right.takenAt, right.id)
             }
             .prefix(Self.coverCount)
-            .map(\.id)
+        coverPhotoIds = covers.map(\.id)
+        coverEdits = Dictionary(covers.compactMap { photo in photo.editJson.map { (photo.id, $0) } }) { first, _ in first }
     }
 }

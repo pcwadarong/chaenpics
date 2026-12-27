@@ -163,7 +163,11 @@ targets:
   ChaenpicsTests:
     type: bundle.unit-test
     platform: iOS
-    sources: ChaenpicsTests
+    # 사진 편집 고정값은 api, web 시험과 같은 파일 하나를 읽는다(docs/PHOTO_EDIT.md 4-3).
+    sources:
+      - ChaenpicsTests
+      - path: ../docs/fixtures/photo-edit-v1.json
+        buildPhase: resources
     dependencies:
       - target: Chaenpics
     settings:

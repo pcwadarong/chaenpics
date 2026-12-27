@@ -3,6 +3,8 @@ import SwiftUI
 /// 칸을 가득 채우는 썸네일. 크기는 쓰는 쪽에서 정한다.
 struct ThumbnailView: View {
     let photoId: Photo.ID
+    /// 사진의 `editJson`. 돌리기와 자르기를 입혀 보인다(docs/PHOTO_EDIT.md 2절). 얼굴 칸은 nil이다.
+    let editJson: String?
     let repository: any PhotoRepository
     /// 큰 썸네일이면 작은 것을 먼저 보여 주고, 칸이 잠시 머문 뒤에 큰 것으로 바꾼다.
     var size: ThumbnailSize = .small
@@ -13,9 +15,31 @@ struct ThumbnailView: View {
     /// 넘기면 사진 전체 대신 이 얼굴 둘레를 잘라 보여준다(`FaceCrop`).
     var face: FaceBox? = nil
 
+    /// 편집을 받아 사진 칸에 쓴다. 편집이 있는 칸은 꼭 넘겨야 해서 기본값을 두지 않는다.
+    init(
+        photoId: Photo.ID, editJson: String?, repository: any PhotoRepository, size: ThumbnailSize = .small,
+        pixelSize: CGSize? = nil, fitsInside: Bool = false
+    ) {
+        self.photoId = photoId
+        self.editJson = editJson
+        self.repository = repository
+        self.size = size
+        self.pixelSize = pixelSize
+        self.fitsInside = fitsInside
+    }
+
+    /// 얼굴 칸. 얼굴 `bbox`가 원본 공간이라 편집 없이 원본으로 그린다(docs/PHOTO_EDIT.md 2절).
+    init(photoId: Photo.ID, repository: any PhotoRepository, face: FaceBox?) {
+        self.photoId = photoId
+        editJson = nil
+        self.repository = repository
+        self.face = face
+    }
+
     /// 받은 그림과 그 사진. 칸이 다른 사진으로 바뀌었는데 앞 사진의 그림을 남기지 않게 같이 둔다.
-    /// `shrunkTo`는 줄여 둔 칸 크기다. 칸이 커지면 다시 읽는다.
-    @State private var shown: (photoId: Photo.ID, size: ThumbnailSize, image: UIImage, shrunkTo: CGSize?)?
+    /// `shrunkTo`는 줄여 둔 칸 크기다. 칸이 커지면 다시 읽는다. `editJson`은 그 그림에 입힌 편집이다.
+    /// 편집이 바뀌면 새 그림을 그리는 동안 앞의 그림을 그대로 둔다.
+    @State private var shown: (photoId: Photo.ID, editJson: String?, size: ThumbnailSize, image: UIImage, shrunkTo: CGSize?)?
     @Environment(\.serverReloads) private var reloads
     /// 스크롤 뷰의 보이는 곳과 겹치는지. 그리드는 위아래에 칸을 미리 그려 두는데, 그 칸까지 큰 파일을 받지 않는다.
     @State private var isOnScreen = false
@@ -54,24 +78,27 @@ struct ThumbnailView: View {
                 guard size == .large, let visible = proxy.bounds(of: .scrollView) else { return true }
                 return visible.intersects(CGRect(origin: .zero, size: proxy.size))
             } action: { isOnScreen = $0 }
-            .task(id: Read(photoId: photoId, size: wanted, pixelSize: pixelSize, reloads: reloads)) {
+            .task(id: Read(photoId: photoId, editJson: editJson, size: wanted, pixelSize: pixelSize, reloads: reloads)) {
                 // 받은 파일은 바뀌지 않아 다시 받지 않는다. 큰 것을 받아 둔 칸은 작게 보여도 그대로 쓴다.
-                if shown?.photoId != photoId || shown?.shrunkTo.map({ !Self.covers($0, pixelSize) }) == true {
+                let isCurrent = shown?.photoId == photoId && shown?.editJson == editJson
+                if !isCurrent || shown?.shrunkTo.map({ !Self.covers($0, pixelSize) }) == true {
                     // 한 장을 못 읽어도 나머지 화면은 쓸 수 있게 회색 칸으로 남긴다.
-                    guard let image = try? await repository.thumbnail(for: photoId, size: .small) else { return }
+                    guard let image = try? await repository.editedThumbnail(for: photoId, editJson: editJson, size: .small)
+                    else { return }
                     var shrunk: UIImage?
                     if let pixelSize { shrunk = await Self.shrink(image, toCover: pixelSize) }
                     // 칸이 다른 사진으로 바뀌어 취소된 읽기가 늦게 끝나면, 새 사진의 결과를 덮지 않는다.
                     guard !Task.isCancelled else { return }
-                    shown = (photoId, .small, shrunk ?? image, shrunk == nil ? nil : pixelSize)
+                    shown = (photoId, editJson, .small, shrunk ?? image, shrunk == nil ? nil : pixelSize)
                 }
                 guard wanted == .large, shown?.size != .large else { return }
                 try? await Task.sleep(for: Self.largeDelay)
                 // 큰 것을 못 받으면 작은 것을 그대로 둔다.
-                guard !Task.isCancelled, let image = try? await repository.thumbnail(for: photoId, size: .large),
+                guard !Task.isCancelled,
+                      let image = try? await repository.editedThumbnail(for: photoId, editJson: editJson, size: .large),
                       !Task.isCancelled
                 else { return }
-                shown = (photoId, .large, image, nil)
+                shown = (photoId, editJson, .large, image, nil)
             }
             .accessibilityHidden(true)
     }
@@ -101,6 +128,7 @@ struct ThumbnailView: View {
 
     private struct Read: Equatable {
         let photoId: Photo.ID
+        let editJson: String?
         let size: ThumbnailSize
         let pixelSize: CGSize?
         let reloads: Int

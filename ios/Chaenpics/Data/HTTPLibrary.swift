@@ -254,6 +254,7 @@ actor HTTPLibrarySync {
             // 화면에 주기 전에 디스크에 둔다. 쓰기는 받기가 끝난 뒤에 보내므로, 디스크에서 이 값과 쓰기의 답이 엇갈리지 않는다.
             if await cache?.save(library) == true {
                 files?.removeAll(except: Set(library.photos.map(\.id) + library.trashed.map(\.id)))
+                files?.removeEdited(keeping: library.photos + library.trashed.map(\.photo))
             }
             return (library, true)
         } catch is ListChanged {

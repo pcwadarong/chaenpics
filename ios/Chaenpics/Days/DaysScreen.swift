@@ -192,7 +192,7 @@ private struct DayCalendar: View {
         } label: {
             ZStack {
                 if let cover = day.cover {
-                    ThumbnailView(photoId: cover.id, repository: repository)
+                    ThumbnailView(photoId: cover.id, editJson: cover.editJson, repository: repository)
                 } else {
                     Theme.Colors.white
                         .overlay { Rectangle().strokeBorder(Theme.Colors.softEdge, lineWidth: Theme.Shape.softEdge) }
@@ -305,7 +305,7 @@ private struct DayPanel: View {
                 Button {
                     open(photo)
                 } label: {
-                    ThumbnailView(photoId: photo.id, repository: repository)
+                    ThumbnailView(photoId: photo.id, editJson: photo.editJson, repository: repository)
                         .frame(height: Theme.Spacing.minTouchTarget)
                         .contentShape(.rect)
                 }

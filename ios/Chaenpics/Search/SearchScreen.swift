@@ -326,7 +326,7 @@ private struct MemoHitCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             if let photo = hit.entry.photo {
-                ThumbnailView(photoId: photo.id, repository: repository)
+                ThumbnailView(photoId: photo.id, editJson: photo.editJson, repository: repository)
                     .frame(width: Self.thumbnailEdge, height: Self.thumbnailEdge)
             }
             VStack(alignment: .leading, spacing: 4) {

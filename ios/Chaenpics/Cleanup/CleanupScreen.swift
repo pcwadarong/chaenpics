@@ -335,7 +335,7 @@ private struct CleanupRow<Actions: View>: View {
 
     private func thumbnail(_ photo: Photo) -> some View {
         Button { open(photo) } label: {
-            ThumbnailView(photoId: photo.id, repository: repository)
+            ThumbnailView(photoId: photo.id, editJson: photo.editJson, repository: repository)
                 .frame(width: thumbnailWidth)
                 .overlay(alignment: .bottomLeading) {
                     if let badge = badgeText(photo) { MetaBadge(text: badge).padding(4) }

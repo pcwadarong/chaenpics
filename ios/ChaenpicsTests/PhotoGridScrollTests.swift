@@ -419,7 +419,7 @@ struct PhotoGridScrollTests {
         let screen = try HostedScreen(
             ScrollView {
                 VStack(spacing: 2) {
-                    ForEach(ids, id: \.self) { ThumbnailView(photoId: $0, repository: repository, size: .large).frame(height: 300) }
+                    ForEach(ids, id: \.self) { ThumbnailView(photoId: $0, editJson: nil, repository: repository, size: .large).frame(height: 300) }
                 }
             }
         )
