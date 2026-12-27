@@ -59,24 +59,32 @@ struct CleanupGrid: View {
         }
     }
 
-    /// 비슷한 사진 묶음 하나. 머리글의 버튼으로 남길 사진을 뺀 칸을 한 번에 고르거나 뺀다.
+    /// 비슷한 사진 묶음 하나. 머리글은 날짜와 장 수만 두고, 남길 사진을 뺀 칸을 한 번에 고르는 버튼을 옆에 둔다.
+    /// 무엇이 남는지는 칸의 "남김" 표시가 말한다.
     private func group(_ item: CleanupItem) -> some View {
         let isAll = selection.picksAll(of: item)
-        let count = item.photos.count.photoCountText
+        let pickable = item.defaultCellIds.count.photoCountText
 
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(item.dayText) · \(count) · 1장 남기고 \(item.bytes.byteText)")
+            HStack(alignment: .center, spacing: 8) {
+                Text("\(item.dayText) · \(item.photos.count.photoCountText)")
                     .font(Theme.Fonts.meta())
                     .foregroundStyle(Theme.Colors.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                TextButton(isAll ? "빼기" : "남길 사진 빼고 고르기") { selection.toggleAll(of: item) }
-                    .accessibilityLabel(isAll ? "이 묶음 고르기 해제" : "이 묶음에서 남길 사진 빼고 고르기, \(count)")
+                Button { selection.toggleAll(of: item) } label: {
+                    Text(isAll ? "고르기 해제" : "\(pickable) 고르기")
+                }
+                .buttonStyle(OutlineButtonStyle(height: Self.groupButtonHeight, typeface: .body(Theme.Fonts.label)))
+                // 터치 영역은 44pt로 두고 간격은 보이는 크기로 맞춘다.
+                .padding(.vertical, (Self.groupButtonHeight - Theme.Spacing.minTouchTarget) / 2)
+                .accessibilityLabel(isAll ? "이 묶음 고르기 해제" : "이 묶음에서 남길 사진 빼고 \(pickable) 고르기")
             }
             .accessibilityElement(children: .contain)
             grid([item])
         }
     }
+
+    private static let groupButtonHeight: CGFloat = 32
 
     private func photo(of cell: CleanupCell) -> Photo {
         cell.item.cells.first { $0.id == cell.photoId } ?? cell.item.photos[0]

@@ -69,7 +69,7 @@ final class CleanupUITests: AppUITestCase {
         XCTAssertTrue(kept.exists)
         capture("cleanup-similar")
 
-        open("이 묶음에서 남길 사진 빼고 고르기, 5장")
+        open("이 묶음에서 남길 사진 빼고 4장 고르기")
         // 화면 아래의 칸은 그리지 않아 장 수는 막대로 보고, 보이는 칸은 남길 사진만 빼고 골랐는지 본다.
         XCTAssertTrue(waitUntil(timeout: 3) { self.summary.exists && self.summary.label.hasPrefix("4장 선택") }, summary.label)
         let shown = photoButtons.allElementsBoundByIndex.filter(\.isHittable)

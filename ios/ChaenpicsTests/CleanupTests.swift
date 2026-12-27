@@ -834,7 +834,7 @@ struct CleanupScreenTests {
         try await screen.tap("비슷한 사진, 연사·재저장 1묶음, 12.6MB")
         let kept = try await cell("사진, 2026.10.03 · 서귀포, 남길 사진", in: screen)
         #expect(try #require(screen.element("비슷한 사진, 연사·재저장 1묶음, 12.6MB")).isSelected)
-        try await screen.tap("이 묶음에서 남길 사진 빼고 고르기, 5장")
+        try await screen.tap("이 묶음에서 남길 사진 빼고 4장 고르기")
         var labels: [String] { screen.elements.compactMap(\.accessibilityLabel) }
         // 창 아래의 칸은 그리지 않아 장 수는 막대로 보고, 보이는 칸은 남길 사진만 빼고 골랐는지 본다.
         try await waitUntil { labels.contains { $0.hasPrefix("4장 선택 · ") } }
