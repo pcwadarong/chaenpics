@@ -28,8 +28,23 @@ final class EditCopies {
         self.onSaved = onSaved
     }
 
+    /// 그리는 동안 파일을 두는 곳. 큐에 넣으면 큐 폴더로 옮겨 간다. 켤 때마다 새 폴더라,
+    /// 지난번에 그리다 앱이 꺼져 남은 파일을 지금 그리는 것과 가려 지울 수 있다(`removeLeftovers`).
+    nonisolated static let workRoot = URL.temporaryDirectory.appending(path: "edit-copies", directoryHint: .isDirectory)
+    nonisolated static let workDirectory = workRoot.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+
+    /// 지난번까지 그리다 남은 폴더를 지운다. 48MP면 한 장에 수십 MB라 iOS가 tmp를 비울 때까지 두지 않는다.
+    /// 이번에 켠 뒤의 폴더는 그리는 중일 수 있어 남기고, 큐에 넣은 파일은 큐 폴더에 있어 여기 없다. 여러 번 불러도 같다.
+    nonisolated static func removeLeftovers(in root: URL = workRoot, keeping current: URL = workDirectory) {
+        let kept = current.lastPathComponent
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] where name != kept {
+            try? FileManager.default.removeItem(at: root.appending(path: name))
+        }
+    }
+
     /// 서버 빌드는 업로드 큐로, 목데이터 빌드는 흉내 낸 큐로 올린다. 올릴 곳이 없으면 nil이라 편집 화면이 고르기를 보이지 않는다.
     static func live(repository: any PhotoRepository, onSaved: @escaping @MainActor () -> Void) -> EditCopies? {
+        Task.detached(priority: .utility) { removeLeftovers() }
         if let center = UploadCenter.shared {
             return EditCopies(repository: repository, backend: QueueCopies(center: center), onSaved: onSaved)
         }
@@ -48,7 +63,7 @@ final class EditCopies {
         let tagIds = try await repository.photoTags().filter { $0.photoId == basePhotoId }.map(\.tagId).sorted()
         let made = try await EditCopyMaker.make(
             base: base, edit: edit, tagIds: tagIds, saveId: UUID().uuidString.lowercased(), originals: repository,
-            in: URL.temporaryDirectory.appending(path: "edit-copies", directoryHint: .isDirectory)
+            in: Self.workDirectory
         )
         do {
             try await backend.add(made.copy, from: made.folder)

@@ -355,6 +355,23 @@ struct EditCopyMakerTests {
         #expect(copy.photo.mime == "image/jpeg" && copy.photo.fileName == "Screenshot.JPEG")
     }
 
+    /// 그리다 앱이 꺼져 남은 폴더는 켤 때 지우고, 이번에 켠 뒤 그리는 폴더는 남긴다.
+    @Test func leftoversFromEarlierLaunchesAreRemoved() throws {
+        let root = work.appending(path: "edit-copies", directoryHint: .isDirectory)
+        let current = root.appending(path: "this-launch", directoryHint: .isDirectory)
+        for folder in [current.appending(path: "drawing"), root.appending(path: "last-launch/half-drawn"), root.appending(path: "older-build-save")] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([1]).write(to: folder.appending(path: "base"))
+        }
+
+        EditCopies.removeLeftovers(in: root, keeping: current)
+        EditCopies.removeLeftovers(in: root, keeping: current)
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["this-launch"])
+        #expect(FileManager.default.fileExists(atPath: current.appending(path: "drawing/base").path), "그리는 중인 파일은 그대로다")
+        #expect(EditCopies.workDirectory.deletingLastPathComponent().standardizedFileURL == EditCopies.workRoot.standardizedFileURL)
+    }
+
     @Test func damagedOriginalMakesNothing() async throws {
         let data = try turnedJPEG()
         let base = base(data)
