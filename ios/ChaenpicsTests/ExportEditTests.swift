@@ -315,14 +315,16 @@ struct ExportEditTests {
         #expect(draft.exampleName(of: png) == "a.png")
     }
 
-    @Test("편집한 사진 줄은 그림을 바꾸는 편집이 있는 사진(동영상, RAW 빼고)이 있을 때만 보여야 한다") @MainActor
+    @Test("편집한 사진 줄은 모습을 바꾸는 편집이 있는 사진이나 동영상(RAW 빼고)이 있을 때만 보여야 한다") @MainActor
     func editedRowShows() {
         func form(_ photos: [Photo]) -> ExportForm { ExportForm(photos: photos, repository: MockPhotoRepository(library: try! .load())) }
         let edited = photo("a", Data(), edit: Self.turned)
         var video = Photo.exported("v", fileExtension: "mov", mime: "video/quicktime", kind: .video)
         video.editJson = Self.turned
         #expect(form([edited]).hasEditedPhotos)
-        #expect(!form([photo("b", Data(), edit: nil), video, photo("c", Data(), edit: #"{"v":2}"#)]).hasEditedPhotos)
+        // 돌린 동영상도 원본 화질에서 편집한 모습과 원본 파일을 고른다.
+        #expect(form([video]).hasEditedPhotos)
+        #expect(!form([photo("b", Data(), edit: nil), photo("c", Data(), edit: #"{"v":2}"#)]).hasEditedPhotos)
     }
 
     @Test("편집한 사진의 예상 용량은 '약'이 붙고, 압축이면 자른 크기로 어림해야 한다")
