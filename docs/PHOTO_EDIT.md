@@ -1,6 +1,6 @@
 # 사진 편집 설계
 
-Dec 27, 2026 · 조각 1(서버에 저장, 마이그레이션 0016), 2a(앱의 목록과 크게 보기에 돌리기, 자르기 입히기), 2b(확대, 위젯, 라이브 포토 재생에 입히기), 3(편집 화면의 돌리기, 반전, 각도, 자르기), 4(색 보정), 5(내보내기와 공유에 편집 입히기, HDR 지키기), 6(새 사진으로 저장, 사진), 7(웹에 그리기)까지 만들었고 나머지는 설계예요.
+Dec 27, 2026 · 조각 1(서버에 저장, 마이그레이션 0016), 2a(앱의 목록과 크게 보기에 돌리기, 자르기 입히기), 2b(확대, 위젯, 라이브 포토 재생에 입히기), 3(편집 화면의 돌리기, 반전, 각도, 자르기), 4(색 보정), 5(내보내기와 공유에 편집 입히기, HDR 지키기), 6(새 사진으로 저장, 사진), 7(웹에 그리기), 8(동영상 길이와 화면 자르기, 새 동영상으로 저장)까지 만들었고 나머지는 설계예요.
 
 원본 파일은 그대로 두고, 편집 내용(돌리기, 자르기, 색 보정, 영상 길이)을 D1의 `photos.edit_json` 한 칸에 적어요. 앱과 웹이 이 문서에 적은 식으로 같은 그림을 그려서, 색 보정까지 두 곳에서 같게 보여요. "원래대로"는 그 칸을 비우고, "새 사진으로 저장"을 고를 때만 새 파일이 생겨요.
 
@@ -148,6 +148,7 @@ iOS 사진 앱은 각도를 바꾸면 그림을 키우지 않고 자르기 틀�
   - 사진 문장에만 걸면 요청 줄은 남고 사진은 그대로라 `changed_count: 0`인 200이 나가고, 앱은 저장된 줄 알아요.
 - 막혔으면 `assertVideosKept`처럼 다시 읽어 409 `edit_conflict`(지금 값을 같이 줘요)를 내요. `trim`이 영상보다 길어 막혔으면 409 `trim_out_of_range`(영상 길이를 같이 줘요)예요. 다시 읽은 값이 그 사이에 맞게 돌아왔어도 409예요. 바뀐 것 없는 200을 주면 앱은 저장된 줄 알아요.
 - `changeOnce`는 같은 `change_id`의 기록(`findReplay`)을 먼저 봐서, 답을 못 받아 다시 보낸 요청은 자기 편집 때문에 409를 받지 않아요.
+- 앱은 `trim.end_ms`를 서버의 `duration_ms`와 받은 파일의 실제 길이 중 **짧은 쪽**까지만 고르게 해요(`VideoTrim`). 사진 앱이 알려 준 길이와 파일의 길이는 몇십 ms 다를 수 있어서, 파일 끝까지 끌어도 409 `trim_out_of_range`가 나지 않아요. 끝까지 고르고 시작이 0이면 `trim`을 빼고 보내요. 서버에 길이가 없거나(서버가 모든 `trim`을 409로 막아요) 1초보다 짧은 동영상은 자를 수 없어요. 그래도 409가 오면 "끝을 조금 당겨 주세요"로 알리고 편집 화면에 남아요.
 - 409 뒤 사용자가 "그래도 저장"을 고르면 **새 `change_id`**와 새로 읽은 값을 `if_edit_json`으로 보내요.
 - `photo_changes`에 action `edit`, before/after에 `edit_json`이 남고, 화면 아래 되돌리기 알림이 나와요. "원래대로"(`edit_json: null`)도 되돌릴 수 있어요.
 - 이 조건은 `if_edit_json`이 있는 사진에만 걸어요. 폴더, 날짜, 장소 채우기처럼 `edit_json`을 바꾸지 않는 PATCH에는 걸리지 않아요. 장소 채우기는 한 장씩 자주 보내서, 여기서 막히면 티가 안 나게 멈춰요.
@@ -184,7 +185,9 @@ iOS 사진 앱은 각도를 바꾸면 그림을 키우지 않고 자르기 틀�
 | 위젯 | 1600px 썸네일 | 편집을 입힌 뒤 가운데를 정사각형으로 잘라요. 편집을 입혀 그리는 사진의 파일 이름(`WidgetSupplier.thumbnailName(of:)`)은 `{사진 id 해시}-{edit_json 해시}.jpg`이고, 편집이 없거나 앱이 모르는 편집이면 전처럼 사진 id 해시만이에요. 이름이 편집을 따라 바뀌어야 편집하거나 원래대로 한 뒤 앱을 열고 닫을 때 다시 그려요 |
 | 얼굴 타일 | 원본 썸네일 | `ThumbnailView(face:)`만 편집 없이 원본으로 그려요. 얼굴 `bbox`가 원본 공간이라서예요 |
 | 라이브 포토 재생 | 받은 짧은 영상 | `AVVideoComposition`의 Core Image 처리로 같은 식을 입혀요(`PhotoEdit.videoComposition(for:)`). 영상의 화면 크기는 편집한 사진과 같은 비율이에요. `videoComposition`을 만드는 동안에는 사진을 그대로 두고, 만들지 못하면 편집 전 영상을 틀지 않고 사진으로 돌아가요. 재생 중에 편집이 바뀌어도 사진으로 돌아가요 |
-| 동영상 재생 | 원본 | `trim`으로 시작과 끝, 돌리기와 자르기는 `AVVideoComposition`으로 |
+| 동영상 재생 | 원본 | 앱에는 아직 동영상을 트는 화면이 없어요(사진 화면은 썸네일만 키워요). 편집 화면이 `trim` 범위만 틀고, 돌리기와 자르기는 라이브 포토와 같은 `PhotoEdit.videoComposition(for:)`로 입혀요(`VideoEditPlayer`) |
+| 동영상의 목록과 크게 보기 | 512px, 1600px 썸네일(첫 장면) | 사진과 같은 `editedThumbnail`로 돌리기와 자르기만 입혀요. 동영상에는 각도와 색이 없어요. 썸네일은 영상의 첫 장면이고, 길이를 잘라도 자른 시작의 장면으로 다시 뽑지 않아요(그림 재료가 썸네일뿐이라 R2에 새 그림을 올려야 해서예요) |
+| 길이 표시 | `duration_ms`와 `trim` | 칸과 사진 화면의 길이, VoiceOver, 정리 화면의 칸은 자른 길이예요(`Photo.shownDuration`). 정리 화면의 "큰 동영상"(1분 넘음)과 내보내기 크기 어림은 원본 파일이 기준이라 원본 길이예요 |
 | 웹(그리드 `photoGrid.ts`, 폴더 카드 `folderCards.ts`, 보기 `viewer.ts`) | 512px 썸네일(그리드, 카드), 1600px 썸네일(보기) | 4-2처럼 그려 `blob:` 주소로 `<img>`에 넣어요(`fileLoader.picture`) |
 
 - 정리 화면의 흐림과 비슷한 사진은 편집한 모습을 보여 주지만 점수와 묶음은 원본으로 계산한 값이에요(3절).
@@ -212,6 +215,7 @@ iOS 사진 앱은 각도를 바꾸면 그림을 키우지 않고 자르기 틀�
 | 얼굴 위치 | `bbox`는 원본 공간 그대로 | 편집한 그림 위에 얼굴 칸을 그려야 하면 1-4의 식으로 옮겨요. 잘려 나간 얼굴도 인물 탭에는 남아요 |
 | 사진 위치 정보 | 그대로 | 편집 적용 내보내기에도 지금의 위치 빼기, 날짜 쓰기 규칙을 같이 거쳐요 |
 | 라이브 포토 | 편집 내보내기(압축, 원본 화질의 편집한 모습)는 사진만 | 영상까지 다시 만드는 길이 무거워서 빼고 "편집한 라이브 포토라 사진만 넣었어요"로 알려요. "원본 파일"이면 지금처럼 두 파일 |
+| 편집한 동영상 내보내기 | 아직 원본 그대로 | 조각 8은 "이 동영상에 적용"과 "새 동영상으로 저장"까지예요. 내보내기 시트에 편집을 입히는 길은 사진(조각 5)이 들어간 뒤 같은 시트에 붙여요. 그때 "새 동영상으로 저장"의 `VideoEditCopyMaker.export`를 그대로 써요 |
 | RAW+JPEG | 편집은 표지(JPEG)에만 | 메모처럼 표지 한 곳에 둬요. 사진 화면에서 RAW를 보는 동안 편집 버튼이 꺼져요 |
 | HDR(게인맵) 사진 | 목록과 크게 보기는 지금처럼 SDR 썸네일 | 편집 적용 내보내기와 새 사진으로 저장은 4-4 |
 | 앱이 모르는 편집(`v:2` 등) | 편집 전 모습 | 화면에도 원본으로 보여서 그대로 내보내고 "새 버전 앱에서 고친 사진이라 편집 전 모습으로 넣었어요"로 알려요 |
@@ -370,7 +374,7 @@ WebGL 길과 브라우저의 색 공간 바꾸기는 Node에서 돌릴 수 없�
 | 편집 화면이 다른 사진에 저장 | 편집 화면은 들어올 때의 사진 id를 들고 그 id로만 저장해요. 떠 있는 동안 사진 화면의 장이 바뀌어도 따라가지 않아요. 단위 시험과 화면 시험 하나로 처음부터 확인해요 |
 | 휴지통 비우기 중인 사진 | 서버가 막아요(`allChangeable`). 앱은 이유를 알리고 다시 시도하라고 하지 않아요 |
 | 서버가 옛 버전이라 `edit_json`을 모름 | 400 `invalid_body`의 `issues`에 `edit_json`이 있으면 아무것도 바뀌지 않은 것이에요. "서버를 새 버전으로 올려야 편집을 저장할 수 있어요"를 알리고 편집 화면은 고친 값을 그대로 들고 있어요 |
-| 들어갈 수 없는 사진 | 동영상(조각 8), RAW를 보는 동안(편집은 표지 JPEG에만), 앱이 모르는 편집(1-6, 덮으면 그 편집이 지워져요), 정보를 읽기 전, 장이 넘어가는 중에는 "편집"을 누를 수 없어요 |
+| 들어갈 수 없는 사진 | RAW를 보는 동안(편집은 표지 JPEG에만), 앱이 모르는 편집(1-6, 덮으면 그 편집이 지워져요), 정보를 읽기 전, 장이 넘어가는 중에는 "편집"을 누를 수 없어요. 동영상과 화면 녹화는 동영상 편집(6절 "동영상")이 열려요. 라이브 포토의 짧은 영상은 따로 고치지 않고 사진의 편집을 따라요 |
 
 ### "새 사진으로 저장"
 
@@ -415,6 +419,32 @@ R2에는 새 파일만 쓰고, 키는 그 파일의 해시(`originals/{새 sha25
 | `kind` | 사진은 `photo`, 동영상은 `video`(라이브 포토는 사진만 저장) | |
 
 바탕 사진을 나중에 지워도 새 사진은 남아요. `edited_from_id`가 가리키는 사진이 없으면 정보 화면에서 그 줄을 빼요.
+
+### "새 동영상으로 저장"(조각 8)
+
+사진과 같은 큐 사본 길(`EditCopy`, 업로드 큐의 `copies`, `edit_save_id`, 태그 옮기기, 알림)을 써요. 새 길은 만들지 않았고, 새 파일을 만드는 곳만 `VideoEditCopyMaker`로 나눴어요.
+
+```
+편집 화면이 받아 둔 원본 ─복제(APFS라 공간을 더 쓰지 않음)─▶ 해시 확인 ─▶ AVAssetExportSession(timeRange, videoComposition) ─▶ 샘플·길이 확인 ─▶ 큐에 넣기
+                                                                                         │ 진행 0~100%와 취소
+                                                                    실패·취소·앱이 뒤로 감 ─▶ 폴더째 지움, 큐에 넣지 않음
+```
+
+| 정한 것 | 값 | 왜 |
+| --- | --- | --- |
+| 길이만 자름 | 다시 압축하지 않고 옮겨요(`AVAssetExportPresetPassthrough`) | 화면, 소리, HDR(돌비 비전 포함)이 원본 바이트 그대로예요. 화질이 떨어지지 않고 빨라요 |
+| 돌리기, 반전, 자르기 | HEVC로 다시 압축해요(`AVAssetExportPresetHEVCHighestQuality`). 소리는 AAC로 다시 압축돼요 | 화면을 다시 그려야 해서 옮길 수 없어요. 프리셋 이름의 HEVC는 HDR을 담을 수 있는 코덱이에요 |
+| 파일 | MOV, 이름은 바탕 이름의 확장자만 바꿔요("IMG_4021.MOV") | QuickTime 정보 칸(찍은 날, 위치)과 HDR 표시를 그대로 담아요 |
+| 찍은 날, 위치, 기종 | 원본의 정보를 그대로 옮겨요(`session.metadata = nil`). 파일의 만든 시각(`mvhd`)은 원본 값으로 다시 적어요 | SDK 헤더(`AVAssetExportSession.h`): `metadata`가 nil이면 원본의 정보를 옮겨 적어요. 내보내면 만든 시각이 지금이 되어 `VideoCopy`처럼 되돌려요 |
+| 방향 | 길이만 자르면 원본의 방향 값(`preferredTransform`)이 그대로예요. 다시 그리면 방향을 적용해 똑바로 그려요 | 시험으로 확인했어요 |
+| 새 동영상의 `duration_ms`, 크기 | 만든 파일에서 재요 | 새 동영상을 다시 자를 때 서버 길이와 파일 길이가 맞아요 |
+| 남은 공간 | 시작 전에 원본(받을 때) + 자른 몫(다시 압축하면 두 배로 어림) + 100MB가 있는지 봐요. 모자라면 "저장 공간이 모자라요. 새 동영상을 만들려면 1.2GB가 더 필요해요"로 멈춰요 | `volumeAvailableCapacityForImportantUsage`. 다시 압축한 크기는 헤더에 정확히 미리 알 길이 없어 넉넉하게 봐요 |
+| 메모리 | 받기, 해시(1MB씩), 내보내기 모두 파일에서 파일로 흘려요 | 몇 GB짜리 동영상도 통째로 올리지 않아요 |
+| 진행과 취소 | 편집 화면을 덮는 "새 동영상을 만드는 중이에요"에 진행 막대와 취소. 받고 확인하는 동안은 막대 없이 돌아요 | iOS 18부터 `states(updateInterval:)`, 17은 `progress`. `export(to:as:)`는 Task 취소를 받아 멈춰요 |
+| 앱이 뒤로 가거나 꺼짐 | 뒤로 가면 먼저 멈추고 폴더째 지워요. 꺼지면 다음에 켤 때 `tmp/edit-copies`의 지난 폴더를 지워요 | 다 만든 뒤 샘플이 빠짐없이 들어갔는지(`MovieFile.hasAllSamples`), 화면 트랙과 (원본에 있으면) 소리 트랙, 길이(0.25초 안)를 확인한 파일만 큐에 넣어요. 반쪽 파일이 저장된 것처럼 들어가지 않아요 |
+| 올리기 | 사진 앱의 동영상과 같은 `upload`예요. 서명된 주소로 R2에 파일째 한 번에 올려요(`URLSession` 파일 업로드) | 앱과 서버에 따로 정한 크기 한도와 나눠 올리기는 없어요. R2의 한 번 올리기 한도(5GiB, Cloudflare 문서)도 원본 동영상과 같아요 |
+
+> 확인하지 못한 것: HEVC로 다시 압축할 때 HLG와 돌비 비전이 남는지는 SDK 헤더에 적혀 있지 않고, 시뮬레이터 시험은 SDR 무늬 영상이라 보지 못했어요. 그래서 다시 그릴 때는 `perFrameHDRDisplayMetadataPolicy`를 `generate`로 두어(헤더: 그린 화면의 색 공간과 기기가 되면 HDR 정보를 다시 만들어 붙여요) 자르기 전 화면의 밝기 값이 남지 않게 했어요. 실기기의 돌비 비전 영상으로 한 번 확인해야 해요. 길이만 자르면 다시 압축하지 않아 HDR이 그대로예요.
 
 ---
 
@@ -470,7 +500,32 @@ R2에는 새 파일만 쓰고, 키는 그 파일의 해시(`originals/{새 sha25
 - 표 만들기는 값이 바뀔 때마다 한 번이고, 시뮬레이터(iPhone 17, 디버그 빌드)에서 7.5~7.8ms(10번)였어요. 밝기, 따뜻함, 대비는 채널마다 따로라 33개씩만 계산하고, 칸마다 하이라이트, 그림자, 채도만 해요. 최근 표 8개는 들고 있어 같은 값으로 돌아오면 다시 만들지 않아요.
 - 저장 중에는 완료 자리에 진행 표시가 돌고 다른 버튼은 눌리지 않아요. 409면 "다른 곳에서 이 사진을 고쳤어요" 알림에 "그래도 저장"과 "계속 편집"을 두고, 저장하지 못하면 이유를 알리고 편집 화면에 남아요(5절).
 - 저장한 사진은 그리드와 사진 화면에 따로 표시를 붙이지 않아요(날짜 수정과 같아요). 정보의 파일 칸 "크기" 아래에 "편집" 줄을 두고 "90° 돌림, 좌우 반전, 기울기 -2.5°, 자름"처럼 바꾼 것을 적어요. 앱이 모르는 편집이면 "새 버전 앱에서 고친 사진이에요"예요.
-- 동영상 "길이"는 아직 없어요. 조각 8에서 더해요.
+**동영상**(조각 8)
+
+아이폰 사진 앱의 동영상 편집처럼 맨 아래 세그먼트가 "동영상 | 자르기"예요. 각도와 색 보정은 동영상에 없어서(1-2) 각도 눈금자와 "조정"이 보이지 않아요. 자르기 탭(90도 돌리기, 좌우 반전, 비율)은 사진 것을 그대로 써요.
+
+```
+┌───────────────────────────────┐
+│ 취소        원래대로       완료 │
+│                               │
+│        (편집한 모습으로 재생)     │   돌리기, 반전, 자르기를 입힌 화면
+│                               │
+│              0:09             │   고른 길이(바꾸면 mint)
+│  ▶  ▐◀▓▓▓▓▓▓│▓▓▓▓▓▓▶▌░░░░░    │   필름 줄. mint 손잡이 사이가 남는 부분, 밖은 어둡게
+│      [ 동영상 | 자르기 ]        │
+└───────────────────────────────┘
+```
+
+| 할 일 | 하는 일 |
+| --- | --- |
+| 들어가기 | 원본을 받아(`copyOriginal`) 재생기와 필름 줄을 만들어요. 받는 동안 "동영상을 받는 중이에요". 받은 파일은 화면을 닫으면 지워요 |
+| 길이 고르기 | 양 끝 손잡이(그림 16pt, 잡는 자리 44pt)를 끌어요. 끄는 동안 그 순간의 화면을 위에 보여요(끝 손잡이는 끝 바로 앞의 화면). 손잡이는 1초보다 가까워지지 않고 끝은 서버 길이와 파일 길이 중 짧은 쪽까지예요(1-5). VoiceOver는 위아래로 쓸어 1초씩 옮겨요 |
+| 재생 | ▶는 고른 범위만 틀어요. 범위 밖이거나 끝이면 앞 손잡이부터예요. 손잡이 사이를 끌면 재생 위치를 옮겨요 |
+| 완료 | 사진과 같은 확인 창에 "이 동영상에 적용"과 "새 동영상으로 저장"(5절 "새 동영상으로 저장") |
+
+- 필름 줄의 작은 그림 10장과 재생 화면은 같은 `videoComposition`으로 그려, 자르기 탭에서 돌리고 오면 함께 돌아가 있어요. 길이만 바꿔서는 다시 만들지 않아요.
+- 자르기 탭의 사진은 동영상의 큰 썸네일(첫 장면)이에요.
+- 정보의 "편집" 줄은 "90° 돌림, 자름, 길이 0:09"처럼 자른 길이까지 적어요.
 
 ---
 
@@ -486,7 +541,7 @@ R2에는 새 파일만 쓰고, 키는 그 파일의 해시(`originals/{새 sha25
 | 5 (완료) | iOS: 내보내기·공유에 편집 입히기, HDR 처리. 복사는 다음 일로 `EditedImageFile.write`를 같이 써요 | 4 | 단위: 원본 화질의 두 선택(기본 편집한 모습), 해시 확인이 편집 전, 색 보정이 있으면 HDR 빠짐 알림 |
 | 6 (완료) | iOS: 새 사진으로 저장(사진) | 3, 1 | 단위: 큐에 넣은 뒤 끊겨도 이어 올림, 201의 답을 잃고 다시 보내 200을 받아도 `edit_save_id`가 같으면 태그를 옮김, 다르면 아무것도 쓰지 않고 휴지통 여부로 알림, 바탕 사진은 안 바뀜 |
 | 7 | web: 4-2 그리기(WebGL2와 자바스크립트 길), 그리드·폴더 카드·보기에 적용, 전체 빼내기 JSON, 내보내기 문구 | 1, 4(고정값 파일) | web 시험: 4-3 표의 web 줄 모두 허용 오차 안, 모르는 버전은 원본, JSON에 `edit`. 소유자의 맥 브라우저에서 WebGL과 자바스크립트 길, P3 그림이 2 안인지 확인해 PR에 적어요 |
-| 8 | iOS: 동영상 길이와 화면 자르기, 새 동영상으로 저장 | 3, 6 | 단위: `trim` 범위, `AVAssetExportSession`의 `timeRange`와 자르기 |
+| 8 (완료) | iOS: 동영상 길이와 화면 자르기, 새 동영상으로 저장 | 3, 6 | 단위: `trim` 범위, `AVAssetExportSession`의 `timeRange`와 자르기 |
 
 **배포 순서**: 1을 먼저 배포해요(staging에서 확인한 뒤 prod). 옛 앱은 새 칸을 보내지 않고, 받은 목록의 모르는 칸은 합성 `Codable`이 무시해서 그대로 돌아요. 옛 웹도 실행 중 스키마 검사가 없어 모르는 칸을 무시해요. 옛 앱과 옛 웹은 편집한 사진을 원본 모습으로 보이고 원본으로 내보내요. 혼자 쓰는 앱이라 새 앱과 새 웹을 바로 올리면 되는 차이예요. 3을 넣기 전에는 편집을 만들 곳이 없어서, 1과 2만 배포한 동안 보이는 것은 바뀌지 않아요.
 
@@ -519,4 +574,4 @@ R2에는 새 파일만 쓰고, 키는 그 파일의 해시(`originals/{새 sha25
  R2 원본 ── 읽기만 ── 백업·verify·중복 판별·분석은 지금 그대로, purgeTrash.ts 그대로
 ```
 
-참고한 애플 문서: [CIColorCubeWithColorSpace](https://developer.apple.com/documentation/coreimage/cifilter-swift.class/colorcubewithcolorspace()), [expandToHDR](https://developer.apple.com/documentation/coreimage/ciimageoption/4210206-expandtohdr), [HDR 이미지 지원](https://developer.apple.com/documentation/uikit/supporting-hdr-images-in-your-app), [Use HDR for dynamic image experiences (WWDC24)](https://developer.apple.com/videos/play/wwdc2024/10177/), [AVAssetExportSession](https://developer.apple.com/documentation/avfoundation/avassetexportsession), [setCropRectangle(_:at:)](https://developer.apple.com/documentation/avfoundation/avmutablevideocompositionlayerinstruction/1387402-setcroprectangle). 애플 필터의 식은 [Core Image Filter Reference(보관판)](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Reference/CoreImageFilterReference/index.html)에도 정확히 나와 있지 않아 쓰지 않았어요. `CIColorCubeWithColorSpace`의 데이터 형식과 `extrapolate`는 조각 4에서 SDK 헤더로, 보간 방식은 시험으로 확인했어요(4-1-1, 4-3). 게인맵 쓰기 옵션은 조각 5에서 `CIImageRepresentationOption.hdrGainMapImage`(iOS 18)로 확인했어요. 웹은 [WebGL2 3D 텍스처](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext/texImage3D)와 [createImageBitmap의 colorSpaceConversion](https://developer.mozilla.org/en-US/docs/Web/API/Window/createImageBitmap)을 써요.
+참고한 애플 문서: [CIColorCubeWithColorSpace](https://developer.apple.com/documentation/coreimage/cifilter-swift.class/colorcubewithcolorspace()), [expandToHDR](https://developer.apple.com/documentation/coreimage/ciimageoption/4210206-expandtohdr), [HDR 이미지 지원](https://developer.apple.com/documentation/uikit/supporting-hdr-images-in-your-app), [Use HDR for dynamic image experiences (WWDC24)](https://developer.apple.com/videos/play/wwdc2024/10177/), [AVAssetExportSession](https://developer.apple.com/documentation/avfoundation/avassetexportsession), [setCropRectangle(_:at:)](https://developer.apple.com/documentation/avfoundation/avmutablevideocompositionlayerinstruction/1387402-setcroprectangle). 애플 필터의 식은 [Core Image Filter Reference(보관판)](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Reference/CoreImageFilterReference/index.html)에도 정확히 나와 있지 않아 쓰지 않았어요. `CIColorCubeWithColorSpace`의 데이터 형식과 `extrapolate`는 조각 4에서 SDK 헤더로, 보간 방식은 시험으로 확인했어요(4-1-1, 4-3). 게인맵 쓰기 옵션은 조각 5에서 `CIImageRepresentationOption.hdrGainMapImage`(iOS 18)로 확인했어요. 동영상의 내보내기 정보(`metadata`)와 HDR 정보 정책(`perFrameHDRDisplayMetadataPolicy`)은 조각 8에서 SDK 헤더(`AVAssetExportSession.h`, `AVVideoComposition.h`, iOS 26.5)로 확인했어요. 웹은 [WebGL2 3D 텍스처](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext/texImage3D)와 [createImageBitmap의 colorSpaceConversion](https://developer.mozilla.org/en-US/docs/Web/API/Window/createImageBitmap)을 써요.
