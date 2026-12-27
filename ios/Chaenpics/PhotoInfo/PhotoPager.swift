@@ -224,7 +224,7 @@ struct PhotoPager: View {
     private func spokenLabel(of id: Photo.ID) -> String {
         guard let photo = photo(id) else { return "사진" }
         let bundleText = bundle(id).count > 1 ? ["RAW와 JPEG"] : photo.isRaw ? ["RAW"] : []
-        return (bundleText + [photo.spokenSummary] + (photo.duration.map { [$0.spokenText] } ?? [])).joined(separator: ", ")
+        return (bundleText + [photo.spokenSummary] + (photo.shownDuration.map { [$0.spokenText] } ?? [])).joined(separator: ", ")
     }
 
     private func spokenPosition(of id: Photo.ID) -> String {

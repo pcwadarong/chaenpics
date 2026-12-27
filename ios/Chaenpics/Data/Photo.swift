@@ -175,9 +175,9 @@ extension Photo {
         [DayText.dotted(localDay(of: takenAt)), placeName].compactMap(\.self).joined(separator: " · ")
     }
 
-    /// 사진 칸과 큰 사진의 오른쪽 아래에 얹는 글. 동영상은 길이, 길게 눌러 재생할 영상이 있는 라이브 포토는 LIVE.
+    /// 사진 칸과 큰 사진의 오른쪽 아래에 얹는 글. 동영상은 길이(자른 동영상은 자른 길이), 길게 눌러 재생할 영상이 있는 라이브 포토는 LIVE.
     var badgeText: String? {
-        if let duration { return duration.clockText }
+        if let shownDuration { return shownDuration.clockText }
         return hasLiveVideo ? "LIVE" : nil
     }
 

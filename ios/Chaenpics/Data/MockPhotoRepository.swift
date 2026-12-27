@@ -238,8 +238,13 @@ actor MockPhotoRepository: PhotoRepository {
             library.photos[try index(of: photoId)].editJson = #"{"v":1,"flip":true}"#
         }
         if finishedRequests[changeId] == nil {
-            let current = library.photos[try index(of: photoId)].editJson
-            if current != seen { throw PhotoRepositoryError.editConflict(photoId, current: current) }
+            let photo = library.photos[try index(of: photoId)]
+            if photo.editJson != seen { throw PhotoRepositoryError.editConflict(photoId, current: photo.editJson) }
+            // 서버처럼 DB의 길이로 본다(docs/PHOTO_EDIT.md 1-5).
+            if case .edited(let edit) = PhotoEdit.read(normalized), let trim = edit.trim,
+               photo.durationMs.map({ trim.endMs > $0 }) ?? true {
+                throw PhotoRepositoryError.trimOutOfRange(photoId, durationMs: photo.durationMs)
+            }
         }
         let edits = [photoId: PhotoEdits(editJson: normalized.map { .set($0) } ?? .clear)]
         return try writeEdits(edits, confirmedCount: nil, changeId: changeId)

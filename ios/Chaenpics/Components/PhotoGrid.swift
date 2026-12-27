@@ -788,7 +788,7 @@ private extension PhotoGridCell {
         var parts = [photo.spokenSummary]
         if case .collapsed(_, let photos) = stack { parts.insert("묶음 \(photos.count.photoCountText)", at: 0) }
         if !bundled.isEmpty { parts.insert("RAW와 JPEG", at: 0) } else if photo.isRaw { parts.insert("RAW", at: 0) }
-        if let duration = photo.duration { parts.append(duration.spokenText) }
+        if let duration = photo.shownDuration { parts.append(duration.spokenText) }
         if photo.favorite { parts.append("즐겨찾기") }
         return parts.joined(separator: ", ")
     }

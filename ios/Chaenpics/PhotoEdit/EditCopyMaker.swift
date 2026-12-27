@@ -60,8 +60,10 @@ enum EditCopyMaker {
 
     /// 새 사진의 기록 값. 폴더, 찍은 시각(바꾼 값 포함), 시차, 위치, 장소 이름, 필름 정보는 바탕 사진과 같고,
     /// 메모, 링크, 즐겨찾기는 옮기지 않는다. 사진 앱의 사진이 아니라 `source_asset_id`가 비고, 라이브 포토도 사진 한 장이다.
+    /// 동영상(`VideoEditCopyMaker`)은 만든 파일의 길이와 바탕의 종류(동영상, 화면 녹화)를 넘긴다.
     static func newPhoto(
-        base: Photo, saveId: String, type: UTType, digests: FileDigest.Digests, bytes: Int, width: Int, height: Int
+        base: Photo, saveId: String, type: UTType, digests: FileDigest.Digests, bytes: Int, width: Int, height: Int,
+        durationMs: Int? = nil, kind: Photo.Kind = .photo
     ) -> NewPhoto {
         let baseExt = (base.fileName as NSString).pathExtension
         let stem = (base.fileName as NSString).deletingPathExtension
@@ -76,7 +78,7 @@ enum EditCopyMaker {
         }
         var photo = NewPhoto(
             sha256: digests.sha256, md5: digests.md5, fileName: fileName, mime: type.preferredMIMEType ?? "image/jpeg",
-            bytes: bytes, width: width, height: height, durationMs: nil, kind: .photo,
+            bytes: bytes, width: width, height: height, durationMs: durationMs, kind: kind,
             takenAtOriginal: base.takenAtOriginal, tzOffset: base.tzOffset, lat: base.lat, lng: base.lng, sourceAssetId: nil
         )
         photo.folderId = base.folderId

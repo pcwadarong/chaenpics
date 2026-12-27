@@ -20,6 +20,8 @@ struct ServerError: Decodable, Equatable {
     struct EditNow: Decodable, Equatable {
         let id: String
         var editJson: String?
+        /// 409 `trim_out_of_range`면 서버의 영상 길이.
+        var durationMs: Int?
     }
 
     struct Issue: Decodable, Equatable {
@@ -69,6 +71,7 @@ struct ServerError: Decodable, Equatable {
         case "invalid_body": mentionsEdit ? .editNotSupported : .invalidRequest
         case "edit_conflict": photos?.first.map { .editConflict($0.id, current: $0.editJson) }
         case "edit_invalid": .editInvalid
+        case "trim_out_of_range": photos?.first.map { .trimOutOfRange($0.id, durationMs: $0.durationMs) }
         case "confirmation_required": targetCount.map { .confirmationRequired(targetCount: $0) }
         case "change_not_found": changeId.map { .changeNotFound($0) }
         case "already_undone": .alreadyUndone

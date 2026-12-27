@@ -249,6 +249,9 @@ enum PhotoRepositoryError: Error, Equatable {
     case editNotSupported
     /// 서버가 편집 값을 받지 않았다(400 `edit_invalid`). 화면이 보내지 않아야 하는 값이다.
     case editInvalid
+    /// 동영상의 자른 끝이 서버의 길이(`duration_ms`)보다 길다(409 `trim_out_of_range`). 아무것도 바꾸지 않았다.
+    /// 편집 화면은 서버 길이와 파일 길이 중 짧은 쪽까지만 고르게 해서 보통은 나지 않는다(`VideoTrim`).
+    case trimOutOfRange(Photo.ID, durationMs: Int?)
     /// 서버가 버킷과 DB의 환경 이름이 맞는지 확인하지 못해 아무것도 지우지 않고 멈췄다(503 `environment_unverified`).
     /// 서버가 답했으니 응답을 못 받은 것과 다르다. 앱이 고칠 수 있는 일이 아니라 서버 설정을 봐야 한다.
     case environmentUnverified
