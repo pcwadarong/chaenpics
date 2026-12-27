@@ -76,10 +76,10 @@ final class PhotoEditSession {
         return await send()
     }
 
-    /// 409 뒤 사용자가 덮어쓰기를 골랐다. 서버의 지금 값을 본 값으로, 새 변경 id로 보낸다.
+    /// 409 뒤 사용자가 덮어쓰기를 골랐다. 서버의 지금 값(`current`)을 본 값으로, 새 변경 id로 보낸다.
     /// 앞의 id를 쓰면 서버가 다른 본문이라며 거절하고, 덮인 편집은 변경 기록에 남아 되돌릴 수 있다.
-    func saveAnyway() async -> Bool {
-        guard case .conflict(let current) = state else { return false }
+    /// 상태를 다시 읽지 않는다. 알림이 닫히며 상태가 먼저 편집 중으로 돌아가기 때문이다.
+    func saveAnyway(over current: String?) async -> Bool {
         seen = current
         return await send()
     }

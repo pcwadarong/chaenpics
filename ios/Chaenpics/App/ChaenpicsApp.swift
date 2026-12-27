@@ -86,6 +86,7 @@ struct ChaenpicsApp: App {
             failedPurgeCount: count("MOCK_FAILED_PURGES"),
             failedLargeThumbnailCount: count("MOCK_FAILED_LARGE_THUMBNAILS"),
             largeThumbnailDelay: seconds("MOCK_LARGE_THUMBNAIL_DELAY"),
+            conflictingEditCount: count("MOCK_EDIT_CONFLICTS"),
             purgingPhotoIds: ids("MOCK_PURGING_PHOTOS"),
             missingOriginalIds: ids("MOCK_MISSING_ORIGINALS")
         )

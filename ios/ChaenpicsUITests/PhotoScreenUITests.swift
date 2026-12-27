@@ -475,6 +475,34 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertFalse(app.staticTexts["90° 돌림, 자름"].exists)
     }
 
+    /// 저장 직전에 다른 기기가 먼저 고쳤으면 덮을지 묻고, 알림의 "그래도 저장"을 누르면 정말 저장되어 화면이 닫혀야 한다.
+    /// 알림이 닫히며 상태가 먼저 돌아가는 길이라 세션을 직접 부르는 시험으로는 잡히지 않는다
+    func testSaveAnywayFromConflictAlertSaves() {
+        app.launchEnvironment["MOCK_EDIT_CONFLICTS"] = "1"
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째")
+
+        open("편집")
+        let done = app.buttons["완료"]
+        XCTAssertTrue(done.appears(within: 5))
+        app.buttons["90도 돌리기"].tap()
+        done.tap()
+
+        let saveAnyway = app.buttons["그래도 저장"]
+        XCTAssertTrue(saveAnyway.appears(within: 5))
+        capture("edit-conflict")
+        saveAnyway.tap()
+        XCTAssertTrue(done.disappears(within: 5), "그래도 저장 뒤 편집 화면이 남아 있다")
+        assertText("사진을 편집했어요")
+
+        // 다른 기기의 반전을 덮고 이 화면의 돌리기만 남았다.
+        open("정보 보기")
+        assertText(Self.inboxFiles[1])
+        assertText("90° 돌림")
+    }
+
     private func drag(from: CGFloat, to: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))

@@ -35,12 +35,14 @@ struct PhotoEditScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar { header }
+            // 알림이 닫히면 상태가 먼저 편집 중으로 돌아가, 서버 값은 띄울 때 받아 둔다(`presenting`).
             .alert(
-                "다른 곳에서 이 사진을 고쳤어요", isPresented: isShowing { if case .conflict = $0 { true } else { false } }
-            ) {
-                Button("그래도 저장") { Task { if await session.saveAnyway() { dismiss() } } }
+                "다른 곳에서 이 사진을 고쳤어요", isPresented: isShowing { if case .conflict = $0 { true } else { false } },
+                presenting: conflict
+            ) { conflict in
+                Button("그래도 저장") { Task { if await session.saveAnyway(over: conflict.current) { dismiss() } } }
                 Button("계속 편집", role: .cancel) { session.dismissMessage() }
-            } message: {
+            } message: { _ in
                 Text("저장하면 다른 곳에서 고친 편집을 덮어요. 덮인 편집은 저장한 뒤 되돌릴 수 있어요")
             }
             .alert("저장하지 못했어요", isPresented: isShowing { if case .failed = $0 { true } else { false } }) {
@@ -120,12 +122,17 @@ struct PhotoEditScreen: View {
                 Button {
                     change { session.turn() }
                 } label: {
+                    // 잡는 자리는 44pt로 넓히되 그림은 왼쪽 여백(20pt)에 맞춘다.
                     Label("90도 돌리기", systemImage: "rotate.right")
+                        .frame(minWidth: Theme.Spacing.minTouchTarget, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
+                        .contentShape(.rect)
                 }
                 Button {
                     change { session.flip() }
                 } label: {
                     Label("좌우 반전", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                        .frame(minWidth: Theme.Spacing.minTouchTarget, minHeight: Theme.Spacing.minTouchTarget)
+                        .contentShape(.rect)
                 }
                 Spacer(minLength: 0)
                 ratioMenu
@@ -134,7 +141,7 @@ struct PhotoEditScreen: View {
             .font(.title3)
             .buttonStyle(.plain)
             .foregroundStyle(.white)
-            .padding(.horizontal, Theme.Spacing.screenMargin - 10)
+            .padding(.horizontal, Theme.Spacing.screenMargin)
             .disabled(image == nil)
         }
         .padding(.top, 8)
@@ -153,8 +160,7 @@ struct PhotoEditScreen: View {
                 Image(systemName: "aspectratio")
                 Text(session.ratio.title).font(Theme.Fonts.label)
             }
-            .frame(minWidth: Theme.Spacing.minTouchTarget, minHeight: Theme.Spacing.minTouchTarget)
-            .padding(.horizontal, 10)
+            .frame(minWidth: Theme.Spacing.minTouchTarget, minHeight: Theme.Spacing.minTouchTarget, alignment: .trailing)
             .contentShape(.rect)
         }
         .accessibilityLabel("자르기 비율")
@@ -182,6 +188,15 @@ struct PhotoEditScreen: View {
         } catch {
             isLoadFailed = true
         }
+    }
+
+    /// 409로 받은 서버의 지금 편집. 편집이 없던 사진이면 `current`가 nil이라 한 번 감싼다.
+    private struct Conflict {
+        let current: String?
+    }
+
+    private var conflict: Conflict? {
+        if case .conflict(let current) = session.state { Conflict(current: current) } else { nil }
     }
 
     private func isShowing(_ matches: @escaping (PhotoEditSession.State) -> Bool) -> Binding<Bool> {

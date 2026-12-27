@@ -14,6 +14,8 @@ actor MockPhotoRepository: PhotoRepository {
         var failedPurgeCount = 0
         var failedLargeThumbnailCount = 0
         var largeThumbnailDelay = Duration.zero
+        /// 편집을 저장하기 직전에 다른 기기가 그 사진을 먼저 고친 것처럼 만들 횟수. 저장은 409가 된다.
+        var conflictingEditCount = 0
         /// 서버가 완전히 지우는 중이라고 답할 사진.
         var purgingPhotoIds: Set<Photo.ID> = []
         /// 원본을 받지 못하는 사진.
@@ -231,6 +233,10 @@ actor MockPhotoRepository: PhotoRepository {
         case .unreadable: throw PhotoRepositoryError.editInvalid
         }
         try await waitForEdit()
+        if finishedRequests[changeId] == nil, trouble.conflictingEditCount > 0 {
+            trouble.conflictingEditCount -= 1
+            library.photos[try index(of: photoId)].editJson = #"{"v":1,"flip":true}"#
+        }
         if finishedRequests[changeId] == nil {
             let current = library.photos[try index(of: photoId)].editJson
             if current != seen { throw PhotoRepositoryError.editConflict(photoId, current: current) }

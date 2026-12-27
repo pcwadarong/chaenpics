@@ -199,7 +199,9 @@ struct PhotoEditSessionTests {
         #expect(session.edit.turns == 1)
         #expect(try await photo("photo-02", in: base).editJson == other)
 
-        #expect(await session.saveAnyway())
+        // 화면처럼 알림이 먼저 닫혀 상태가 편집 중으로 돌아간 뒤에 누른다.
+        session.dismissMessage()
+        #expect(await session.saveAnyway(over: other))
         #expect(try await photo("photo-02", in: base).editJson == #"{"v":1,"turns":1}"#)
         // 409로 실패한 것은 기록이 없고, 덮어쓴 것만 되돌리기 알림에 남는다.
         #expect(editor.batchChanges.count == 1)
