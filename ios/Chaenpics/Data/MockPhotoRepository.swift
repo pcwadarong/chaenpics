@@ -1210,6 +1210,7 @@ actor MockPhotoRepository: PhotoRepository {
                 // `fill(_:)`은 덮어쓰기(.copy)라 반투명 색이 바탕과 섞이지 않는다.
                 context.fill(CGRect(x: 0, y: 0, width: pixelSize.width / 2, height: pixelSize.height / 2), blendMode: .normal)
             }
+            MockText.draw(on: photoId, in: pixelSize)
         }
     }
 

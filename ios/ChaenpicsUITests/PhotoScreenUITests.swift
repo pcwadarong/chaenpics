@@ -697,6 +697,75 @@ final class PhotoScreenUITests: AppUITestCase {
         capture("video-info-after-trim")
     }
 
+    /// 글자가 있는 사진에서 글자를 꾹 누르면 고르고 복사할 수 있고, 사진 화면의 다른 손짓(넘기기, 두 번 눌러 키우기,
+    /// 위로 올려 정보, 아래로 내려 목록)은 글자 위에서 시작해도 그대로여야 한다
+    func testLiveTextKeepsGestures() {
+        app.launch()
+        openInbox()
+        photoButtons.element(boundBy: 9).tap()
+        let photo = page("10장 중 10번째")
+        // 받은 편지함의 마지막 사진(목데이터 photo-09)은 가로 사진 위쪽에 네 줄의 글자가 있다.
+        // 첫 줄 왼쪽의 "카페". 오른쪽의 "10:00 - 22:00"은 시간이라 누르면 캘린더 메뉴가 나온다.
+        let firstLine = textPoint(in: photo, imageAspect: 4032.0 / 3024, x: 0.3, y: 0.17)
+        Thread.sleep(forTimeInterval: 2)
+        capture("live-text-ready")
+
+        firstLine.press(forDuration: 1.2)
+        XCTAssertTrue(app.descendants(matching: .any)["복사하기"].firstMatch.appears(within: 5))
+        capture("live-text-selected")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+
+        // 글자 위에서 시작한 손짓도 사진 화면이 받는다.
+        firstLine.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.3)))
+        page("10장 중 9번째")
+        page("10장 중 9번째").swipeLeft()
+        let last = page("10장 중 10번째")
+        let line = textPoint(in: last, imageAspect: 4032.0 / 3024, y: 0.17)
+        line.doubleTap()
+        XCTAssertTrue(app.buttons["확대한 사진"].appears(within: 5))
+        capture("live-text-zoomed")
+        app.buttons["확대한 사진"].doubleTap()
+        XCTAssertTrue(app.buttons["확대한 사진"].disappears(within: 5))
+        // 마지막 줄(링크)에서 위로 튕긴다.
+        textPoint(in: last, imageAspect: 4032.0 / 3024, y: 0.43).press(
+            forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)),
+            withVelocity: .fast, thenHoldForDuration: 0
+        )
+        assertText("정보")
+        capture("live-text-info")
+        drag(from: 0.18, to: 0.7)
+        XCTAssertTrue(app.staticTexts["정보"].disappears(within: 5))
+        textPoint(in: page("10장 중 10번째"), imageAspect: 4032.0 / 3024, y: 0.17)
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        XCTAssertTrue(photoButtons.element(boundBy: 9).appears(within: 5))
+
+        // 돌리고 자른 사진(7번째)도 편집한 그림에서 읽어 글자 자리가 그림과 맞는다.
+        photoButtons.element(boundBy: 6).tap()
+        page("10장 중 7번째")
+        Thread.sleep(forTimeInterval: 2)
+        capture("live-text-edited")
+        // 글자 위에서 옆으로 쓸어도 장이 넘어간다.
+        let edited = page("10장 중 7번째")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: edited.frame.width * 0.75, dy: edited.frame.midY))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.45)))
+        // 라이브 포토(3번째)는 글자가 없는 곳을 길게 누르면 그대로 재생한다.
+        page("10장 중 8번째")
+        back(to: "받은 편지함")
+        photoButtons.element(boundBy: 2).tap()
+        let live = page("10장 중 3번째")
+        Thread.sleep(forTimeInterval: 2)
+        capture("live-text-live-photo")
+        live.press(forDuration: 1)
+    }
+
+    /// 화면 폭에 맞춘 사진에서 왼쪽에서 `x`, 위에서 `y`만큼 들어온 점(사진 크기의 비율).
+    private func textPoint(in page: XCUIElement, imageAspect: CGFloat, x: CGFloat = 0.5, y: CGFloat) -> XCUICoordinate {
+        let height = page.frame.width / imageAspect
+        let top = page.frame.midY - height / 2
+        return app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: page.frame.minX + page.frame.width * x, dy: top + height * y))
+    }
+
     private func drag(from: CGFloat, to: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))

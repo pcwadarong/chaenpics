@@ -1,4 +1,5 @@
 import SwiftUI
+import VisionKit
 
 /// 좌우로 넘기는 큰 사진. 한 장이 화면 폭을 채운다.
 struct PhotoPager: View {
@@ -28,6 +29,8 @@ struct PhotoPager: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 보이는 장의 확대와 하던 손가락 동작. 옆 장은 늘 원래 크기다.
     @State private var tracking = ZoomTracking()
+    /// 보이는 장의 글자. 장이 멈춘 뒤 그 한 장만 읽는다.
+    @State private var liveText = LiveTextReader<ImageAnalysis>.device()
 
     private var zoom: PhotoZoom { tracking.zoom }
 
@@ -55,6 +58,8 @@ struct PhotoPager: View {
                 .accessibilityHidden(id != photoId)
         }
         .onAppear { thumbnails.show(photoId, in: photoIds, edit: editJson(of:)) }
+        // 넘기거나 그림이 바뀌면 앞의 읽기는 취소된다.
+        .task(id: liveTextKey) { await liveText.read(liveTextKey, image: shownImage(photoId)) }
         // 사진 정보를 늦게 읽었거나 편집이 바뀌면 편집한 그림으로 다시 읽는다. 넘기는 동안 보이는 옆 장도 같다.
         .onChange(of: nearbyEdits) { thumbnails.show(photoId, in: photoIds, edit: editJson(of:)) }
         .onChange(of: photoId) {
@@ -119,6 +124,18 @@ struct PhotoPager: View {
         return [index, index + 1, index - 1].filter(photoIds.indices.contains).map { editJson(of: photoIds[$0]) }
     }
 
+    /// 화면에 그리는 그림. 편집을 입혔고, 키워서 원본을 받았으면 원본이다.
+    private func shownImage(_ id: Photo.ID) -> UIImage? {
+        loadedImage(id).map { original.image(of: id, editJson: editJson(of: id)) ?? $0 }
+    }
+
+    private var liveTextKey: LiveTextReader<ImageAnalysis>.Key? {
+        LiveTextReader<ImageAnalysis>.key(
+            photo: photo(photoId), image: shownImage(photoId), isTurning: isTurning?.wrappedValue ?? false,
+            isSupported: LiveTextReader<ImageAnalysis>.isSupported
+        )
+    }
+
     private func loadedImage(_ id: Photo.ID) -> UIImage? {
         guard case .loaded(let image) = thumbnails.images[id] else { return nil }
         return image
@@ -179,7 +196,7 @@ struct PhotoPager: View {
                 Color.clear
                     .overlay {
                         // 원본은 썸네일과 가로세로 비율이 같아 바꿔 그려도 자리가 그대로다.
-                        FittedImage(image: original.image(of: id, editJson: editJson(of: id)) ?? image, fill: fill)
+                        FittedImage(image: shownImage(id) ?? image, fill: fill)
                             .allowsHitTesting(false)
                     }
                     .overlay {
@@ -205,6 +222,14 @@ struct PhotoPager: View {
             .accessibilityHint(tap?.hint ?? "")
             .accessibilityAction { tap?.voiceOver() }
             .modifier(pageTurning(id))
+            .overlay {
+                if id == photoId, let analysis = liveText.analysis(for: liveTextKey), let shown = shownImage(id) {
+                    LiveTextOverlay(
+                        analysis: analysis, imageSize: shown.size, fill: fill, zoom: zoom,
+                        isActive: fill == 0 && !liveVideos.isPlaying(id), hasBadge: badgeText(of: id) != nil
+                    )
+                }
+            }
         }
     }
 
