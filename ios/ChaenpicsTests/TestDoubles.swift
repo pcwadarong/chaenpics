@@ -166,6 +166,9 @@ struct ScriptedRepository: PhotoRepository {
     ) async throws -> PhotoChange {
         try await edit { try await base.editPhotos(edits, confirmedCount: confirmedCount, changeId: changeId) }
     }
+    func saveEdit(_ editJson: String?, of photoId: Photo.ID, seen: String?, changeId: PhotoChange.ID) async throws -> PhotoChange {
+        try await edit { try await base.saveEdit(editJson, of: photoId, seen: seen, changeId: changeId) }
+    }
     func trashPhotos(
         _ photoIds: Set<Photo.ID>, keeping keptGroups: [KeptGroup], confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TrashChange {

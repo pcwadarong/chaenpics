@@ -283,6 +283,8 @@ struct PhotoInfoView: View {
         VStack(alignment: .leading, spacing: 8) {
             detail("출처", photo.source.label)
             detail("크기", "\(photo.width) × \(photo.height)")
+            // 원본 파일은 그대로라 크기는 원본의 것이다. 편집한 것은 이 줄로 알린다(docs/PHOTO_EDIT.md 6절).
+            if let edited = photo.editSummary { detail("편집", edited) }
             detail("위치", photo.locationText ?? "없음")
             if let exif = photo.exifJson, !exif.isEmpty {
                 Button {

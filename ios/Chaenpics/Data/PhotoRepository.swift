@@ -35,6 +35,10 @@ protocol PhotoRepository: OriginalFiles {
     /// 지우는 중인 사진이 섞여 있으면 `photoPurging`을, 옮길 폴더가 없으면 `folderNotFound`를 던진다.
     /// `changeId`는 보내는 쪽이 정하고, 응답을 받지 못했을 때 다시 보내는 방법은 `editMemo`와 같다.
     func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> PhotoChange
+    /// 사진 한 장의 편집(`edit_json`)을 바꾼다. `editJson`이 nil이면 원래대로다.
+    /// `seen`은 편집 화면을 열 때 본 값이다. 서버의 지금 값과 다르면 아무것도 바꾸지 않고 `editConflict`다(docs/PHOTO_EDIT.md 1-5).
+    /// 같은 값이어도 늘 기록하고, 되돌리기는 답의 `id`로 한다.
+    func saveEdit(_ editJson: String?, of photoId: Photo.ID, seen: String?, changeId: PhotoChange.ID) async throws -> PhotoChange
     /// 휴지통으로 보낸다. 원본 파일은 그대로 있다. 이미 휴지통에 있는 사진은 건너뛰어 버린 시각을 지킨다.
     /// 장 수 확인과 `photoPurging`, `changeId`는 `editPhotos`와 같다.
     /// 비슷한 사진 묶음에서 지울 때는 묶음마다 남길 한 장을 `keeping`으로 함께 보낸다. 서버가 쓰는 순간에 그 사진이 휴지통 밖에 있고
@@ -238,6 +242,13 @@ enum PhotoRepositoryError: Error, Equatable {
     /// 다시 보낸 이름 붙이기나 합치기가 저장됐는데, 그 사람이 그사이 다른 사람에게 합쳐져 보여줄 사람이 없다.
     /// 저장하지 않았다고 알리면 틀린다. 인물 탭을 다시 읽는다.
     case savedButPersonMerged
+    /// 편집 화면을 연 뒤에 다른 곳에서 이 사진의 편집을 바꿨다(409 `edit_conflict`). 아무것도 바꾸지 않았다.
+    /// `current`는 서버의 지금 값이다. 다시 보내려면 이 값을 본 값으로 새 변경 id에 담는다.
+    case editConflict(Photo.ID, current: String?)
+    /// 서버가 아직 편집을 모른다(옛 서버가 `edit_json`, `if_edit_json`을 모르는 키라고 400으로 막음). 아무것도 바꾸지 않았다.
+    case editNotSupported
+    /// 서버가 편집 값을 받지 않았다(400 `edit_invalid`). 화면이 보내지 않아야 하는 값이다.
+    case editInvalid
     /// 서버가 버킷과 DB의 환경 이름이 맞는지 확인하지 못해 아무것도 지우지 않고 멈췄다(503 `environment_unverified`).
     /// 서버가 답했으니 응답을 못 받은 것과 다르다. 앱이 고칠 수 있는 일이 아니라 서버 설정을 봐야 한다.
     case environmentUnverified

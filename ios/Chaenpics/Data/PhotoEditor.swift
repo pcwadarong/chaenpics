@@ -36,6 +36,11 @@ enum SavedEdit: Sendable {
         .photo(photo.id, photo.currentValues(of: PhotoEdits(locationOverride: .clear, placeDetail: .clear, placeName: .clear)))
     }
 
+    /// 서버가 정규화해 돌려준 편집을 화면에 맞출 때 쓴다. 보낸 글자가 아니라 받은 글자라야 캐시 이름이 서버와 같다.
+    static func currentEdit(of photo: Photo) -> SavedEdit {
+        .photo(photo.id, PhotoEdits(editJson: photo.editJson.map { .set($0) } ?? .clear))
+    }
+
     static func currentLiveVideo(of photo: Photo) -> SavedEdit {
         .photo(photo.id, PhotoEdits(liveVideo: photo.liveVideo))
     }
@@ -141,6 +146,24 @@ final class PhotoEditor {
             Dictionary(uniqueKeysWithValues: photoIds.map { ($0, edits) }), confirmedCount: confirmedCount
         )
         savedEdits += photoIds.map { .photo($0, edits) }
+    }
+
+    /// 편집 화면이 고친 편집을 저장한다. 사진은 화면이 들어올 때 받은 id 하나이고, `seen`은 그때 본 편집이다.
+    /// 저장하면 탭 아래 되돌리기 알림에 남는다. 409면 서버의 지금 값을 모든 화면에 알리고 그대로 던진다.
+    /// 답을 못 받아 다시 누를 때는 같은 `changeId`로 부른다. 앞의 시도가 저장됐으면 서버가 그 결과를 다시 준다.
+    func saveEdit(_ editJson: String?, of photo: Photo, seen: String?, changeId: PhotoChange.ID) async throws {
+        let change: PhotoChange
+        do {
+            change = try await repository.saveEdit(editJson, of: photo.id, seen: seen, changeId: changeId)
+        } catch PhotoRepositoryError.editConflict(let photoId, let current) {
+            savedEdits.append(.photo(photoId, PhotoEdits(editJson: current.map { .set($0) } ?? .clear)))
+            throw PhotoRepositoryError.editConflict(photoId, current: current)
+        }
+        savedEdits += change.photos.map(SavedEdit.currentEdit)
+        guard let id = change.id, !change.isUndone else { return }
+        batchChanges.append(BatchChange(
+            id: id, action: .edit(reverted: editJson == nil), count: 1, fileNames: [photo.id: photo.fileName]
+        ))
     }
 
     /// 롤의 사진 전부를 `day`로 옮긴다. 시각은 사진마다 그대로 둔다.
@@ -381,7 +404,7 @@ extension PhotoEditor {
         }
         guard let id = saved.id, !saved.isUndone else { return }
         batchChanges.append(BatchChange(
-            id: id, action: target.action, count: saved.count,
+            id: id, action: .batch(target.action), count: saved.count,
             fileNames: Dictionary(uniqueKeysWithValues: target.changingPhotos.map { ($0.id, $0.fileName) })
         ))
         // 사진 정보에도 남긴다. 거기에 앞서 바꾼 롤 날짜만 보이면, 이미 더 바뀐 사진이라 되돌리기가 늘 거절된다.
@@ -432,11 +455,15 @@ extension PhotoEditor {
             throw PhotoRepositoryError.liveVideoErased(erasedIds)
         } catch PhotoRepositoryError.alreadyUndone {
             // 되돌린 뒤에 응답만 받지 못한 경우다.
-            let all = change.action == .restore
+            let all = change.action == .batch(.restore)
                 ? try await repository.trashedPhotos().map(\.photo) : try await repository.allPhotos()
             photos = all.filter { change.fileNames[$0.id] != nil }
         }
-        switch change.action {
+        guard case .batch(let action) = change.action else {
+            savedEdits += photos.map(SavedEdit.currentEdit)
+            return forget(change.id)
+        }
+        switch action {
         case .favorite: savedEdits += photos.map(SavedEdit.currentFavorite)
         case .move: savedEdits += photos.map(SavedEdit.currentFolder)
         case .tags(let adding, let removing):

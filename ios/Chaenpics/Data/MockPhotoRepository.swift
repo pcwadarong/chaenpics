@@ -215,7 +215,31 @@ actor MockPhotoRepository: PhotoRepository {
     }
 
     func editPhotos(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> PhotoChange {
+        // 서버처럼 편집은 본 값과 함께 `saveEdit`으로만 받는다.
+        if edits.values.contains(where: { $0.editJson != nil }) { throw PhotoRepositoryError.invalidRequest }
         try await waitForEdit()
+        return try writeEdits(edits, confirmedCount: confirmedCount, changeId: changeId)
+    }
+
+    /// 서버처럼 정규화해서 저장하고, 본 값이 지금 값과 다르면 아무것도 바꾸지 않는다(docs/PHOTO_EDIT.md 1-5).
+    /// 같은 `change_id`로 다시 오면 본 값을 보지 않고 저장한 결과를 준다. 자기 편집 때문에 409를 받지 않는다.
+    func saveEdit(_ editJson: String?, of photoId: Photo.ID, seen: String?, changeId: PhotoChange.ID) async throws -> PhotoChange {
+        let normalized: String?
+        switch PhotoEdit.read(editJson) {
+        case .original: normalized = nil
+        case .edited(let edit): normalized = edit.normalizedJSON
+        case .unreadable: throw PhotoRepositoryError.editInvalid
+        }
+        try await waitForEdit()
+        if finishedRequests[changeId] == nil {
+            let current = library.photos[try index(of: photoId)].editJson
+            if current != seen { throw PhotoRepositoryError.editConflict(photoId, current: current) }
+        }
+        let edits = [photoId: PhotoEdits(editJson: normalized.map { .set($0) } ?? .clear)]
+        return try writeEdits(edits, confirmedCount: nil, changeId: changeId)
+    }
+
+    private func writeEdits(_ edits: [Photo.ID: PhotoEdits], confirmedCount: Int?, changeId: PhotoChange.ID) throws -> PhotoChange {
         let request = PhotoRequest.edit(edits, confirmedCount: confirmedCount)
         let photoIds = Set(edits.keys)
         if try finishedRequest(changeId, content: request) != nil {
