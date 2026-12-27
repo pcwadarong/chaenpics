@@ -33,6 +33,9 @@ final class PhotoEditSession {
     /// "새 동영상으로 저장"을 만드는 동안의 진행(0~1). 받거나 확인하는 동안은 `.some(nil)`, 만들지 않을 때는 nil이다.
     private(set) var copyProgress: Double??
     private var copyTask: Task<Bool, Never>?
+    /// 새 동영상 만들기를 멈춘 까닭. 앱을 벗어나 멈췄으면 돌아왔을 때 알린다.
+    enum CopyStop { case tapped, leftApp }
+    private var copyStop: CopyStop?
 
     /// 서버에 보낼 본 값(`if_edit_json`). 409 뒤 "그래도 저장"을 고르면 서버의 지금 값으로 바뀐다.
     private var seen: String?
@@ -136,6 +139,7 @@ final class PhotoEditSession {
         state = .saving
         let isVideo = photo.editsAsVideo
         if isVideo { copyProgress = .some(nil) }
+        copyStop = nil
         let task = Task { @MainActor [edit, photo] in
             do {
                 try await copies.save(edit, of: photo.id, localOriginal: localOriginal) { progress in
@@ -146,11 +150,13 @@ final class PhotoEditSession {
                 }
                 self.state = .editing
                 return true
-            } catch is CancellationError {
-                self.state = .editing
-                return false
             } catch {
-                self.state = .failed(Self.copyMessage(for: error, isVideo: isVideo))
+                // 멈추면 받기가 CancellationError 말고 URLError(.cancelled)로 끝날 수도 있어 까닭으로 가른다.
+                switch self.copyStop {
+                case .leftApp?: self.state = .failed(Self.stoppedByLeavingApp)
+                case .tapped?: self.state = .editing
+                case nil: self.state = error is CancellationError ? .editing : .failed(Self.copyMessage(for: error, isVideo: isVideo))
+                }
                 return false
             }
         }
@@ -162,9 +168,14 @@ final class PhotoEditSession {
     }
 
     /// 만들던 새 동영상을 멈춘다. 만든 파일은 지우고 큐에 넣지 않는다. 편집 화면은 고친 값 그대로 남는다.
-    func cancelCopy() {
-        copyTask?.cancel()
+    /// 사진은 멈추지 않는다. 몇 초면 끝나고, 앱을 벗어나도 이어 만들던 PR 210의 동작을 지킨다.
+    func cancelCopy(_ reason: CopyStop = .tapped) {
+        guard photo.editsAsVideo, let copyTask else { return }
+        copyStop = reason
+        copyTask.cancel()
     }
+
+    static let stoppedByLeavingApp = "앱을 벗어나서 새 동영상 만들기를 멈췄어요. 다시 저장해 주세요"
 
     static func copyMessage(for error: any Error, isVideo: Bool = false) -> String {
         let thing = isVideo ? "동영상" : "사진"

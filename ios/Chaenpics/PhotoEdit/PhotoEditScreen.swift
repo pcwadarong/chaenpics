@@ -83,7 +83,7 @@ struct PhotoEditScreen: View {
         .tint(.white)
         .task { await loadImage() }
         // 뒤로 가면 GPU를 쓸 수 없어 내보내기가 어차피 멈춘다. 반쪽 파일을 남기지 않게 먼저 멈춘다.
-        .onChange(of: scenePhase) { if $1 == .background { session.cancelCopy() } }
+        .onChange(of: scenePhase) { if $1 == .background { session.cancelCopy(.leftApp) } }
         .onDisappear {
             session.cancelCopy()
             video?.player.stop()

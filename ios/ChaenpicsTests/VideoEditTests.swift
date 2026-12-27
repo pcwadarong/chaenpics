@@ -136,6 +136,66 @@ struct VideoEditSessionTests {
         }
         #expect(PhotoEditSession.message(for: PhotoRepositoryError.trimOutOfRange("photo-27", durationMs: 15_000)).contains("길게"))
     }
+
+    /// 사진의 "새 사진으로 저장"은 앱을 벗어나도 멈추지 않고 큐에 들어간다(PR 210 그대로).
+    @Test func photoCopyKeepsGoingWhenTheAppLeaves() async throws {
+        let backend = KeptCopies()
+        let copies = EditCopies(repository: repository, backend: backend)
+        let session = try #require(PhotoEditSession(photo: try await repository.photo(id: "photo-02"), editor: PhotoEditor(repository: repository)))
+        session.turn()
+        let saving = Task { await session.saveAsNew(with: copies) }
+        while session.state != .saving { await Task.yield() }
+        session.cancelCopy(.leftApp)
+        #expect(await saving.value)
+        #expect(session.state == .editing)
+        #expect(await backend.added.map(\.basePhotoId) == ["photo-02"])
+    }
+
+    /// 동영상은 앱을 벗어나면 멈추고, 돌아왔을 때 알린다. 큐에는 아무것도 없고 고른 편집은 남는다.
+    @Test func videoCopyStopsAndSaysSoWhenTheAppLeaves() async throws {
+        let backend = KeptCopies()
+        let copies = EditCopies(repository: repository, backend: backend)
+        let session = try #require(PhotoEditSession(photo: try await repository.photo(id: "photo-27"), editor: PhotoEditor(repository: repository)))
+        session.startTrim(fileMs: 15_000)
+        session.trim?.moveStart(to: 2_000)
+        let saving = Task { await session.saveAsNew(with: copies) }
+        while session.copyProgress == nil { await Task.yield() }
+        session.cancelCopy(.leftApp)
+        #expect(await saving.value == false)
+        #expect(session.state == .failed(PhotoEditSession.stoppedByLeavingApp))
+        #expect(session.copyProgress == nil)
+        #expect(await backend.added.isEmpty)
+        #expect(session.edit.trim == PhotoEdit.Trim(startMs: 2_000, endMs: 15_000), "다시 누를 수 있게 편집은 그대로다")
+    }
+
+    /// 사용자가 누른 취소는 알림 없이 편집 화면으로 돌아간다.
+    @Test func tappedCancelReturnsQuietly() async throws {
+        let backend = KeptCopies()
+        let copies = EditCopies(repository: repository, backend: backend)
+        let session = try #require(PhotoEditSession(photo: try await repository.photo(id: "photo-27"), editor: PhotoEditor(repository: repository)))
+        session.startTrim(fileMs: 15_000)
+        session.trim?.moveStart(to: 2_000)
+        let saving = Task { await session.saveAsNew(with: copies) }
+        while session.copyProgress == nil { await Task.yield() }
+        session.cancelCopy()
+        #expect(await saving.value == false)
+        #expect(session.state == .editing)
+        #expect(await backend.added.isEmpty)
+    }
+}
+
+/// 사본을 받아 두기만 하는 큐.
+private actor KeptCopies: EditCopies.Backend {
+    private(set) var added: [EditCopy] = []
+
+    func add(_ copy: EditCopy, from folder: URL) throws {
+        try? FileManager.default.removeItem(at: folder)
+        added.append(copy)
+    }
+
+    func copies() -> [EditCopy] { added }
+    func retry(_ id: EditCopy.ID) {}
+    func remove(_ id: EditCopy.ID) {}
 }
 
 // MARK: - 새 동영상 만들기
