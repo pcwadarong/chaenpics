@@ -128,22 +128,28 @@ const keepsPhoto = (ids: string, groups: string) => `(
     WHERE NOT EXISTS (${besideKept("g.value ->> 'group'", "g.value ->> 'keep'", "m.value")}))
   AND NOT EXISTS (${keptPairs(ids, groups)}))`;
 
-/** 지울 사진 중 어느 묶음의 남길 사진과 `bundle_id`가 같은 사진. */
+/**
+ * 지울 사진 중 어느 묶음의 남길 사진과 `bundle_id`가 같은 사진.
+ * 남길 사진의 짝 목록을 한 번 만들어 견준다. 묶음과 지울 사진을 곱으로 견주면 묶음 1,000개에 5,000장이면 500만 번이다.
+ */
 const keptPairs = (ids: string, groups: string) => `
-  SELECT m.value AS id FROM json_each(${groups}) g JOIN photos k ON k.id = g.value ->> 'keep',
-    json_each(${ids}) m JOIN photos x ON x.id = m.value
-  WHERE k.bundle_id = x.bundle_id`;
+  SELECT x.id FROM json_each(${ids}) m JOIN photos x ON x.id = m.value
+  WHERE x.bundle_id IN (SELECT k.bundle_id FROM json_each(${groups}) g JOIN photos k ON k.id = g.value ->> 'keep'
+    WHERE k.bundle_id IS NOT NULL)`;
 
 /**
  * 남길 사진과 함께 지울 수 있는 사진: 같은 묶음의 구성원, 또는 그 구성원과 `bundle_id`가 같은 사진(RAW와 JPEG 짝).
  * 묶음에는 짝 중 표지 한 장만 들어가서, 짝을 받지 않으면 지운 칸의 RAW가 홀로 남는다.
  * 남길 사진의 짝은 구성원이어도 받지 않는다. 남길 칸이 갈라진다.
  * 남길 사진이 없으면(`keep`이 null) `group`의 구성원과 그 짝이다.
+ * `a`는 두 경우를 나눠 찾는다. 한 조건(CASE)으로 쓰면 색인을 못 써서 지울 사진마다 구성원 전체를 훑는다.
  */
 const besideKept = (group: string, keep: string, photo: string) => `
   SELECT 1 FROM photos x, similar_members a JOIN similar_members b ON b.group_id = a.group_id JOIN photos y ON y.id = b.photo_id
   WHERE x.id = ${photo}
-    AND (CASE WHEN ${keep} IS NULL THEN a.group_id = ${group} ELSE a.photo_id = ${keep} AND (${group} IS NULL OR a.group_id = ${group}) END)
+    AND a.rowid IN (
+      SELECT rowid FROM similar_members WHERE ${keep} IS NULL AND group_id = ${group}
+      UNION ALL SELECT rowid FROM similar_members WHERE photo_id = ${keep} AND (${group} IS NULL OR group_id = ${group}))
     AND (b.photo_id = x.id OR y.bundle_id = x.bundle_id)
     AND NOT EXISTS (SELECT 1 FROM photos k WHERE k.id = ${keep} AND k.bundle_id = x.bundle_id)`;
 
