@@ -77,6 +77,11 @@ final class BatchForm: Identifiable {
                 target = BatchTarget(action: target.action, photos: [])
                 return .liveVideoErased
             }
+            if case PhotoRepositoryError.invalidRequest = error, target.usesKeptGroups {
+                // 여러 묶음을 한 요청으로 받는 서버가 아직 배포되지 않았다. 다시 보내도 같다.
+                target = BatchTarget(action: target.action, photos: [])
+                return "서버가 아직 여러 묶음을 한 번에 지우지 못해서 아무것도 지우지 않았어요. 묶음을 하나씩 골라 지워 주세요"
+            }
             if case PhotoRepositoryError.notInGroup = error {
                 target = BatchTarget(action: target.action, photos: [])
                 return "그사이에 묶음이 달라져서 아무것도 지우지 않았어요. 닫고 묶음을 다시 확인해 주세요"
@@ -164,12 +169,8 @@ extension BatchTarget {
         case .shift(let minutes):
             return "\(target)을 \(minutes.signedTimeText) 밀어요. 사진 사이의 간격과 순서는 그대로예요"
         case .trash:
-            guard keptPhotoId != nil else { return "\(target)을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요" }
-            // 비슷한 사진은 그리드의 칸으로 센다. 칸에 함께 보관한 RAW와 JPEG 짝은 따로 알린다.
-            let cells = changingPhotos.bundleGroups.count
-            let paired = count > cells ? " 함께 찍은 RAW와 JPEG 짝 \((count - cells).photoCountText)도 같이 보내요." : ""
-            return "비슷한 사진 \((cells + 1).photoCountText) 중 \(cells.photoCountText)을 휴지통으로 보내고 1장을 남겨요."
-                + "\(paired) 30일이 지나면 원본까지 완전히 지워져요"
+            guard !keptGroups.isEmpty else { return "\(target)을 휴지통으로 보내요. 30일이 지나면 원본까지 완전히 지워져요" }
+            return trashDetail(count: count)
         case .restore:
             return "\(target)을 원래 있던 폴더로 되돌려요"
         case .liveVideo(let isOn):
@@ -183,6 +184,28 @@ extension BatchTarget {
             let scope = count < photos.count ? "\(target) 중 위치 없는 \(count.photoCountText)" : target
             return "\(scope)에 같은 날 \(place.clock)에 찍은 사진의 장소(\(place.title))를 넣어요. 파일의 위치 정보는 그대로예요"
         }
+    }
+
+    /// 비슷한 사진 묶음에서 지울 때. 사진은 그리드의 칸으로 세고, 칸에 함께 보관한 RAW와 JPEG 짝은 따로 알린다.
+    /// 남길 사진까지 고른 묶음은 남는 사진이 없다는 것을 따로 적는다. 체크 하나로 묶음이 통째로 사라지기 때문이다.
+    private func trashDetail(count: Int) -> String {
+        let cells = changingPhotos.bundleGroups.count
+        let paired = count > cells ? " 함께 찍은 RAW와 JPEG 짝 \((count - cells).photoCountText)도 같이 보내요." : ""
+        let whole = keptGroups.filter { $0.keptPhotoId == nil }
+        let keeping = keptGroups.count - whole.count
+        let shown = keptGroups.reduce(0) { $0 + $1.shownCount }
+        let lead: String
+        if keptGroups.count == 1 {
+            lead = whole.isEmpty
+                ? "비슷한 사진 \(shown.photoCountText) 중 \(cells.photoCountText)을 휴지통으로 보내고 \((shown - cells).photoCountText)을 남겨요."
+                : "비슷한 사진 \(shown.photoCountText)을 남길 사진까지 모두 휴지통으로 보내요. 이 묶음에 남는 사진이 없어요."
+        } else {
+            let wholeText = whole.isEmpty ? ""
+                : " 남길 사진까지 고른 묶음 \(whole.count.countText)개는 남는 사진 없이 모두 지워요."
+            let keepText = keeping == 0 ? "" : " 나머지 묶음 \(keeping.countText)개는 남길 사진을 남겨요."
+            lead = "비슷한 사진 묶음 \(keptGroups.count.countText)개에서 \(cells.photoCountText)을 휴지통으로 보내요.\(wholeText)\(keepText)"
+        }
+        return "\(lead)\(paired) 30일이 지나면 원본까지 완전히 지워져요"
     }
 
     var confirmTitle: String {

@@ -30,6 +30,22 @@ class AppUITestCase: XCTestCase {
         button.tap()
     }
 
+    /// 정리 탭의 분류 카드. 한 줄로 옆으로 넘기는 줄이라 화면 밖의 카드는 그 줄을 왼쪽으로 쓸어 꺼낸다.
+    func openCleanupKind(_ label: String) {
+        let card = app.buttons[label].firstMatch
+        XCTAssertTrue(card.appears(within: 5), label)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for _ in 0..<3 where !app.frame.contains(card.frame) {
+            let y = card.frame.midY
+            // 오른쪽 밖이면 왼쪽으로, 왼쪽 밖이면 오른쪽으로 쓴다.
+            let (from, to) = card.frame.minX > app.frame.midX ? (0.8, 0.2) : (0.2, 0.8)
+            origin.withOffset(CGVector(dx: app.frame.width * from, dy: y))
+                .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: app.frame.width * to, dy: y)))
+        }
+        XCTAssertTrue(app.frame.contains(card.frame), label)
+        card.tap()
+    }
+
     func openInbox() { open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요") }
 
     /// 시스템 뒤로 버튼. VoiceOver 이름이 앞 화면의 제목이라, 그 이름으로 어디로 돌아가는지도 함께 본다.

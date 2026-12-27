@@ -31,35 +31,38 @@ extension HTTPPhotoRepository {
 
     /// 남길 사진은 바꾸지 않으므로 이 변경의 사진(`PendingChange.photoIds`)에 넣지 않는다.
     func trashPhotos(
-        _ photoIds: Set<Photo.ID>, keeping keptPhotoId: Photo.ID?, confirmedCount: Int?, changeId: PhotoChange.ID
+        _ photoIds: Set<Photo.ID>, keeping keptGroups: [KeptGroup], confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TrashChange {
-        // 서버도 400으로 거절하지만, 남길 사진을 버리는 요청은 디스크에 남기지도 않는다.
-        if let keptPhotoId, photoIds.contains(keptPhotoId) { throw PhotoRepositoryError.invalidRequest }
-        return try await sendPhotoIds("/photos/trash", photoIds, keeping: keptPhotoId, confirmedCount: confirmedCount, changeId: changeId)
+        // 서버도 400으로 거절하지만, 남길 사진을 버리거나 묶음과 지울 사진이 어긋난 요청은 디스크에 남기지도 않는다.
+        let grouped = keptGroups.flatMap(\.photoIds)
+        guard keptGroups.allSatisfy({ $0.keptPhotoId.map { !photoIds.contains($0) } ?? true }),
+              keptGroups.isEmpty || (grouped.count == photoIds.count && Set(grouped) == photoIds)
+        else { throw PhotoRepositoryError.invalidRequest }
+        return try await sendPhotoIds("/photos/trash", photoIds, keeping: keptGroups, confirmedCount: confirmedCount, changeId: changeId)
     }
 
     func restorePhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange {
-        try await sendPhotoIds("/photos/restore", photoIds, keeping: nil, confirmedCount: confirmedCount, changeId: changeId)
+        try await sendPhotoIds("/photos/restore", photoIds, keeping: [], confirmedCount: confirmedCount, changeId: changeId)
     }
 
     func setLiveVideo(
         _ isOn: Bool, of photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TrashChange {
         try await sendPhotoIds(
-            isOn ? "/photos/live-on" : "/photos/live-off", photoIds, keeping: nil, confirmedCount: confirmedCount, changeId: changeId
+            isOn ? "/photos/live-on" : "/photos/live-off", photoIds, keeping: [], confirmedCount: confirmedCount, changeId: changeId
         )
     }
 
     /// 사진 id만 보내는 변경(휴지통, 복구, 라이브 끄기와 켜기). 답의 모양도 같다.
     private func sendPhotoIds(
-        _ path: String, _ photoIds: Set<Photo.ID>, keeping keptPhotoId: Photo.ID?, confirmedCount: Int?, changeId: PhotoChange.ID
+        _ path: String, _ photoIds: Set<Photo.ID>, keeping keptGroups: [KeptGroup], confirmedCount: Int?, changeId: PhotoChange.ID
     ) async throws -> TrashChange {
         let sorted = photoIds.sorted()
         let reply = try await sender.send(
             .post, path, changeId: changeId, photoIds: photoIds, as: PhotosReply.self, patch: { LibraryPatch(photos: $0.photos) }
         ) {
             try APIClient.encoder.encode(
-                TrashBody(changeId: $0, photoIds: sorted, confirmedCount: confirmedCount, keepPhotoId: keptPhotoId)
+                TrashBody(changeId: $0, photoIds: sorted, confirmedCount: confirmedCount, keeping: keptGroups)
             )
         }
         return TrashChange(
@@ -183,11 +186,36 @@ private struct SetValues: Encodable {
 }
 
 /// `keep_photo_id`는 비슷한 사진 묶음에서 지울 때만 넣는다. 없으면 묶음이 아닌 요청이다.
+/// 남길 사진을 지키는 묶음이 하나면 예전 서버도 아는 `keep_photo_id`로, 둘 이상이거나 남길 사진까지 지우는 묶음이 있으면
+/// `kept_groups`로 보낸다. 예전 서버는 모르는 `kept_groups`를 400으로 거절해 아무것도 지우지 않는다.
 private struct TrashBody: Encodable {
     let changeId: PhotoChange.ID
     let photoIds: [Photo.ID]
     let confirmedCount: Int?
-    let keepPhotoId: Photo.ID?
+    let keeping: [KeptGroup]
+
+    private enum CodingKeys: String, CodingKey { case changeId, photoIds, confirmedCount, keepPhotoId, keptGroups }
+    private enum GroupKeys: String, CodingKey { case groupId, keepPhotoId, photoIds }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(changeId, forKey: .changeId)
+        try container.encode(photoIds, forKey: .photoIds)
+        try container.encodeIfPresent(confirmedCount, forKey: .confirmedCount)
+        let target = BatchTarget(action: .trash, photos: [], keptGroups: keeping)
+        if !keeping.isEmpty, !target.usesKeptGroups, let keptPhotoId = keeping[0].keptPhotoId {
+            try container.encode(keptPhotoId, forKey: .keepPhotoId)
+        } else if !keeping.isEmpty {
+            var groups = container.nestedUnkeyedContainer(forKey: .keptGroups)
+            for group in keeping {
+                var row = groups.nestedContainer(keyedBy: GroupKeys.self)
+                try row.encode(group.groupId, forKey: .groupId)
+                // 남길 사진까지 지우는 묶음은 null을 적는다. 빼면 서버가 빠뜨린 것으로 보고 거절한다.
+                try row.encode(group.keptPhotoId, forKey: .keepPhotoId)
+                try row.encode(group.photoIds.sorted(), forKey: .photoIds)
+            }
+        }
+    }
 }
 
 private struct PurgeBody: Encodable {

@@ -328,7 +328,10 @@ struct HTTPAttachmentWriteTests {
         let photos = try await repository.allPhotos().filter { ["photo-45", "photo-47", "photo-48", "photo-49"].contains($0.id) }
         let editor = PhotoEditor(repository: repository)
         server.on("POST", "/photos/trash", .drop(.networkConnectionLost), .json(409, refusal))
-        let form = BatchForm(target: BatchTarget(action: .trash, photos: photos, keptPhotoId: "photo-46"), editor: editor)
+        let form = BatchForm(target: BatchTarget(
+            action: .trash, photos: photos,
+            keptGroups: [KeptGroup(groupId: "group-1", keptPhotoId: "photo-46", photoIds: photos.map(\.id))]
+        ), editor: editor)
 
         #expect(await form.save() == false)
 
@@ -340,6 +343,42 @@ struct HTTPAttachmentWriteTests {
         #expect(pendingFiles(host).isEmpty)
     }
 
+    /// 묶음 둘 이상이나 남길 사진까지 고른 묶음은 `kept_groups`로 보내고, 남길 사진이 없는 묶음은 null을 적는다.
+    /// 옛 서버는 모르는 칸이라 400 invalid_body로 거절한다. 아무것도 지우지 않은 것이라 다시 보낼 것도 남기지 않는다.
+    @MainActor @Test func severalGroupsGoAsKeptGroupsAndOldServerRefusalDeletesNothing() async throws {
+        let server = try AttachmentServer()
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let ids = ["photo-45", "photo-47", "photo-36", "photo-37"]
+        let photos = try await repository.allPhotos().filter { ids.contains($0.id) }
+        try #require(photos.count == ids.count)
+        let editor = PhotoEditor(repository: repository)
+        server.on("POST", "/photos/trash", .json(400, #"{"error":"invalid_body"}"#))
+        let form = BatchForm(target: BatchTarget(
+            action: .trash, photos: photos,
+            keptGroups: [
+                KeptGroup(groupId: "group-1", keptPhotoId: "photo-46", photoIds: ["photo-47", "photo-45"]),
+                KeptGroup(groupId: "group-2", keptPhotoId: nil, photoIds: ["photo-36", "photo-37"]),
+            ]
+        ), editor: editor)
+
+        #expect(await form.save() == false)
+
+        #expect(form.errorMessage == "서버가 아직 여러 묶음을 한 번에 지우지 못해서 아무것도 지우지 않았어요. 묶음을 하나씩 골라 지워 주세요")
+        #expect(!form.isUncertain && !form.hasPhotosToChange)
+        let sent = body(try #require(server.writeLog.last))
+        #expect(sent["keep_photo_id"] == nil)
+        let groups = try #require(sent["kept_groups"] as? [[String: Any]])
+        #expect(groups.count == 2)
+        #expect(groups[0]["group_id"] as? String == "group-1")
+        #expect(groups[0]["keep_photo_id"] as? String == "photo-46")
+        #expect(groups[0]["photo_ids"] as? [String] == ["photo-45", "photo-47"])
+        #expect(groups[1]["group_id"] as? String == "group-2")
+        #expect(groups[1]["keep_photo_id"] is NSNull)
+        #expect(groups[1]["photo_ids"] as? [String] == ["photo-36", "photo-37"])
+        #expect(pendingFiles(host).isEmpty)
+    }
+
     /// 남길 사진을 지울 목록에 넣은 요청은 보내지도, 디스크에 남기지도 않는다.
     @Test func keptPhotoAmongTrashedIsNeverSent() async throws {
         let server = try AttachmentServer()
@@ -347,7 +386,7 @@ struct HTTPAttachmentWriteTests {
         let repository = makeRepository(host: host)
 
         await #expect(throws: PhotoRepositoryError.invalidRequest) {
-            try await repository.trashPhotos(["photo-46", "photo-47"], keeping: "photo-46", confirmedCount: 2, changeId: PhotoChange.newId())
+            try await repository.trashPhotos(["photo-46", "photo-47"], keeping: [.init(groupId: "group-1", keptPhotoId: "photo-46", photoIds: ["photo-46", "photo-47"])], confirmedCount: 2, changeId: PhotoChange.newId())
         }
         #expect(server.writeLog.isEmpty && pendingFiles(host).isEmpty)
     }

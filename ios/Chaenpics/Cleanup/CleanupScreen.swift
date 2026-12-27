@@ -43,6 +43,21 @@ struct CleanupScreen: View {
                     SaveNotice(message: message, buttonTitle: "다시 저장", action: model.retry, close: model.dismissFailures)
                         .id(message)
                 }
+                if let message = model.trashFailureMessage {
+                    SaveNotice(
+                        message: message, buttonTitle: model.canRetryTrash ? "다시 보내기" : "확인",
+                        action: model.canRetryTrash ? model.retryTrash : model.closeTrashFailure,
+                        close: model.closeTrashFailure
+                    )
+                    .id(message)
+                }
+                if let dismissal = model.dismissal {
+                    SaveNotice(
+                        message: "\(dismissal.count.countText)개를 다시 추천 안 하기로 했어요", buttonTitle: "되돌리기",
+                        action: model.undoDismissal, close: model.closeDismissal
+                    )
+                    .id(dismissal)
+                }
                 BatchUndoNotice(editor: editor)
                 // 여기서 연 사진 화면에서도 비슷한 사진 묶음을 바꾼다.
                 SimilarNotices(editor: editor)
@@ -78,78 +93,117 @@ private struct CleanupHome: View {
     let open: (CleanupRoute) -> Void
 
     @State private var kind = CleanupKind.largeVideo
+    @State private var selection = CleanupSelection()
     @State private var trashForm: BatchForm?
     @State private var moveForm: MoveForm?
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                TabHeader(tab: .cleanup, amount: model.loader.value?.totalBytes.savingText)
-                LoadableView(loader: model.loader, failureMessage: "정리할 사진을 불러오지 못했어요", content: loaded)
+        let items = model.items(kind)
+
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    TabHeader(tab: .cleanup, amount: model.loader.value?.totalBytes.savingText)
+                    LoadableView(loader: model.loader, failureMessage: "정리할 사진을 불러오지 못했어요") { contents in
+                        loaded(contents, items: items)
+                    }
+                }
+                .padding(.horizontal, Theme.Spacing.screenMargin)
+                .padding(.bottom, Theme.Spacing.screenMargin)
             }
-            .padding(.horizontal, Theme.Spacing.screenMargin)
-            .padding(.bottom, Theme.Spacing.screenMargin)
+            .background(SwipeBackEnabler())
+            .screenBackground()
+            if !selection.isEmpty { bar(items) }
         }
-        .background(SwipeBackEnabler())
-        .screenBackground()
         .sheet(item: $trashForm) { form in
-            BatchSheet(form: form) {}
-                .onDisappear { if form.isUncertain { model.reload() } }
+            // 확인하면 바로 닫고 저장은 뒤에서 한다. 그동안 그 칸은 목록에서 빠진다(`CleanupModel.trash`).
+            BatchSheet(form: form, savesLater: model.trash) { selection.clear() }
         }
         .sheet(item: $moveForm) { form in
-            MoveSheet(form: form) {}
+            MoveSheet(form: form) { selection.clear() }
                 .onDisappear { if form.isUncertain { model.reload() } }
         }
+        // 고른 것은 보이는 분류에만 둔다. 다른 분류에 남겨 두면 막대의 장 수에 보이지 않는 사진이 섞인다.
+        .onChange(of: kind) { selection.clear() }
+        // 저장 중이라 빠졌거나 다시 읽어 없어진 칸, 남길 사진이 바뀐 묶음은 고른 것에서 뺀다.
+        .onChange(of: items) { selection.limit(to: items) }
+        .selectsCleanupItems(selection)
     }
 
-    private func loaded(_ contents: CleanupContents) -> some View {
-        let items = contents.items(kind)
+    private func loaded(_ contents: CleanupContents, items: [CleanupItem]) -> some View {
+        let isAllPicked = selection.picksAll(of: items)
 
         return VStack(alignment: .leading, spacing: 0) {
             Text("정리하면 아낄 수 있는 용량이에요")
                 .font(Theme.Fonts.body)
                 .foregroundStyle(Theme.Colors.ink)
-            LazyVGrid(
-                columns: Array(
-                    repeating: GridItem(.flexible(), spacing: 6), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2
-                ),
-                spacing: 6
-            ) {
-                ForEach(CleanupKind.allCases, id: \.self) { card($0, items: contents.items($0)) }
+            // 한 줄로 옆으로 넘겨 사진이 더 위에서 보이게 한다.
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(CleanupKind.allCases, id: \.self) { card($0, items: model.items($0)) }
+                }
+                .padding(.horizontal, Theme.Spacing.screenMargin)
             }
-            .padding(.top, 16)
-            HStack(alignment: .firstTextBaseline) {
+            .scrollIndicators(.hidden)
+            .padding(.horizontal, -Theme.Spacing.screenMargin)
+            .padding(.top, 12)
+            HStack(alignment: .center) {
                 Text("\(kind.title) · \(items.count.countText)\(kind.unit)")
                     .font(Theme.Fonts.label.weight(.bold))
                     .foregroundStyle(Theme.Colors.ink)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                Text("큰 순서")
-                    .font(Theme.Fonts.meta(.small))
-                    .foregroundStyle(Theme.Colors.pencil)
+                if !items.isEmpty {
+                    TextButton(isAllPicked ? "고르기 해제" : "모두 고르기") {
+                        if isAllPicked { selection.clear() } else { selection.selectAll(items) }
+                    }
+                    .accessibilityHint(kind == .similarGroup ? "묶음마다 남길 사진은 빼고 골라요" : "")
+                }
             }
-            .padding(.top, 20)
-            .padding(.bottom, 8)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
             if items.isEmpty {
                 Text("지금은 정리할 것이 없어요")
                     .font(Theme.Fonts.body)
                     .foregroundStyle(Theme.Colors.pencil)
             }
-            LazyVStack(spacing: 6) {
-                ForEach(items) { item in
-                    CleanupRow(item: item, repository: repository, open: { openPhoto($0, of: item, in: items) }) {
-                        actions(item)
-                    }
-                }
+            CleanupGrid(items: items, selection: $selection, repository: repository) { photo, item in
+                openPhoto(photo, of: item, in: items)
             }
             if !contents.temporaryTags.isEmpty {
                 link("지울지 물을 임시 태그 \(contents.temporaryTags.count.countText)개", to: .temporaryTags)
                     .padding(.top, 12)
             }
-            if !contents.dismissedItems.isEmpty {
-                link("다시 추천 안 하기로 한 항목 \(contents.dismissedItems.count.countText)개", to: .dismissed)
+            if !model.dismissedItems.isEmpty {
+                link("다시 추천 안 하기로 한 항목 \(model.dismissedItems.count.countText)개", to: .dismissed)
             }
+        }
+    }
+
+    private func bar(_ items: [CleanupItem]) -> some View {
+        let removable = selection.removablePhotos(in: items)
+        let isTooMany = removable.count > CleanupSelection.maxTrashCount
+        let summary = "\(removable.count.photoCountText) 선택 · \(removable.reduce(0) { $0 + $1.bytes }.byteText)"
+
+        return CleanupSelectionBar(
+            summary: isTooMany ? "\(summary) · 한 번에 \(CleanupSelection.maxTrashCount.countText)장까지" : summary,
+            clear: { selection.clear() }
+        ) {
+            SelectionBarButton(title: "다시 추천 안 함", spokenTitle: "고른 것 다시 추천 안 함") {
+                let ids = selection.itemIds(in: items)
+                selection.clear()
+                Task { await model.setDismissed(true, ids) }
+            }
+            SelectionBarButton(title: "이동", spokenTitle: "고른 사진 이동", prominence: .accentOnInk) {
+                moveForm = MoveForm(
+                    photos: selection.movablePhotos(in: items), model: model, editor: editor,
+                    home: HomeLocationStore.live.home?.coordinate
+                )
+            }
+            SelectionBarButton(title: "삭제", spokenTitle: "고른 사진 삭제", prominence: .destructive) {
+                trashForm = selection.trashTarget(in: items).map { BatchForm(target: $0, editor: editor) }
+            }
+            .disabled(isTooMany)
         }
     }
 
@@ -166,7 +220,7 @@ private struct CleanupHome: View {
 
         return Button { kind = cardKind } label: {
             VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(cardKind.title).font(Theme.Fonts.cardTitle)
                     Spacer(minLength: 0)
                     Text(bytes).font(Theme.Fonts.meta())
@@ -175,39 +229,15 @@ private struct CleanupHome: View {
             }
             .foregroundStyle(Theme.Colors.ink)
             .lineLimit(1)
-            .shrinksToMinimum(from: .regular)
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
+            .frame(minWidth: 136, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
             .card(fill: isSelected ? Theme.Colors.accent : Theme.Colors.white)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(cardKind.title), \(description), \(bytes)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    @ViewBuilder
-    private func actions(_ item: CleanupItem) -> some View {
-        let isSaving = model.savingIds.contains(item.id)
-
-        CleanupRowButton(title: isSaving ? "저장하는 중" : "다시 추천 안 함", item: item) {
-            Task { await model.setDismissed(true, item.id) }
-        }
-        .disabled(isSaving)
-        CleanupRowButton(title: "이동", item: item) {
-            moveForm = MoveForm(
-                photos: item.movablePhotos, model: model, editor: editor, home: HomeLocationStore.live.home?.coordinate
-            )
-        }
-        .disabled(isSaving)
-        CleanupRowButton(
-            title: item.photos.count == 1 ? "삭제" : "\(item.removablePhotos.count.photoCountText) 삭제", item: item,
-            color: Theme.Colors.red
-        ) {
-            trashForm = BatchForm(target: item.trashTarget, editor: editor)
-        }
-        .disabled(isSaving)
     }
 
     private func link(_ title: String, to route: CleanupRoute) -> some View {
@@ -229,16 +259,19 @@ private struct CleanupHome: View {
     }
 }
 
-/// 다시 추천 안 하기로 한 것을 모아 보고 되돌린다.
+/// 다시 추천 안 하기로 한 것을 모아 보고, 골라서 한 번에 되돌린다.
 private struct DismissedCleanupScreen: View {
     let model: CleanupModel
     let repository: any PhotoRepository
     let open: (CleanupRoute) -> Void
 
+    @State private var selection = CleanupSelection()
+
     private static let title = "다시 추천 안 함"
 
     var body: some View {
-        let items = model.loader.value?.dismissedItems ?? []
+        let items = model.dismissedItems
+        let isAllPicked = selection.picksAll(of: items)
 
         SubScreen(title: Self.title, meta: "\(items.count.countText)개") {
             EmptyView()
@@ -247,157 +280,55 @@ private struct DismissedCleanupScreen: View {
                 if items.isEmpty {
                     MessageText("다시 추천 안 하기로 한 항목이 없어요")
                 } else {
-                    LazyVStack(spacing: 6) {
-                        ForEach(items) { item in
-                            CleanupRow(item: item, repository: repository, showsKind: true, open: { photo in
-                                open(.photo(photo.id, in: item.photos.map(\.id), from: Self.title))
-                            }) {
-                                let isSaving = model.savingIds.contains(item.id)
-                                CleanupRowButton(title: isSaving ? "저장하는 중" : "다시 추천하기", item: item) {
-                                    Task { await model.setDismissed(false, item.id) }
-                                }
-                                .disabled(isSaving)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Spacer(minLength: 0)
+                            TextButton(isAllPicked ? "고르기 해제" : "모두 고르기") {
+                                if isAllPicked { selection.clear() } else { selection.selectAll(items) }
                             }
+                        }
+                        CleanupGrid(items: items, selection: $selection, repository: repository, showsKind: true) { photo, item in
+                            open(.photo(photo.id, in: item.photos.map(\.id), from: Self.title))
                         }
                     }
                     .padding(.horizontal, Theme.Spacing.screenMargin)
+                    .padding(.bottom, Theme.Spacing.screenMargin)
                 }
             }
         }
-    }
-}
-
-/// 사진과 날짜, 용량, 할 일. 묶음이면 남길 사진과 지울 사진을 모두 보여준다.
-private struct CleanupRow<Actions: View>: View {
-    let item: CleanupItem
-    let repository: any PhotoRepository
-    /// 여러 분류가 섞인 목록에서 어느 분류인지 적는다.
-    var showsKind = false
-    let open: (Photo) -> Void
-    @ViewBuilder let actions: Actions
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    private let thumbnailWidth: CGFloat = 76
-
-    var body: some View {
-        let isGroup = item.keptPhoto != nil
-        let layout = isGroup || dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-
-        layout {
-            if isGroup {
-                ScrollView(.horizontal) {
-                    HStack(spacing: Theme.Spacing.photoGrid) { ForEach(item.photos) { thumbnail($0) } }
-                }
-                .scrollIndicators(.hidden)
-                .frame(height: thumbnailWidth)
-            } else if let photo = item.photos.first {
-                thumbnail(photo)
-                    .frame(height: dynamicTypeSize.isAccessibilitySize ? thumbnailWidth : nil)
-            }
-            VStack(spacing: 0) {
-                details
-                Theme.Colors.divider.frame(height: Theme.Shape.divider)
-                buttons
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .card()
-    }
-
-    private var details: some View {
-        AdaptiveStack(spacing: 8) {
-            Text(([showsKind ? item.id.kind.title : nil, item.dayText]).compactMap(\.self).joined(separator: " · "))
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(item.keptPhoto == nil ? item.bytes.byteText : "1장 남기고 \(item.bytes.byteText)")
-        }
-        .font(Theme.Fonts.meta())
-        .foregroundStyle(Theme.Colors.ink)
-        .padding(.horizontal, 10)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-    }
-
-    private var buttons: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        return layout { actions }
-    }
-
-    /// 그리드의 칸처럼 RAW와 JPEG 묶음이면 "RAW"를 붙인다. 비슷한 사진 묶음에서는 짝이 함께 지워지거나 남는다는 표시다.
-    private func badgeText(_ photo: Photo) -> String? {
-        let parts = [photo.duration?.clockText, isPaired(photo) ? "RAW" : nil].compactMap(\.self)
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private func isPaired(_ photo: Photo) -> Bool { item.isRawPair || item.hasPairedPhoto(photo) }
-
-    private func thumbnail(_ photo: Photo) -> some View {
-        Button { open(photo) } label: {
-            ThumbnailView(photoId: photo.id, editJson: photo.editJson, repository: repository)
-                .frame(width: thumbnailWidth)
-                .overlay(alignment: .bottomLeading) {
-                    if let badge = badgeText(photo) { MetaBadge(text: badge).padding(4) }
-                }
-                .overlay(alignment: .topLeading) {
-                    if item.isKept(photo) {
-                        Text("남김")
-                            .font(Theme.Fonts.caption.weight(.bold))
-                            .foregroundStyle(Theme.Colors.ink)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Theme.Colors.accent)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !selection.isEmpty {
+                let ids = selection.itemIds(in: items)
+                CleanupSelectionBar(summary: "\(ids.count.countText)개 선택", clear: { selection.clear() }) {
+                    SelectionBarButton(title: "다시 추천하기", spokenTitle: "고른 것 다시 추천하기", prominence: .accentOnInk) {
+                        selection.clear()
+                        Task { await model.setDismissed(false, ids) }
                     }
                 }
-                .contentShape(.rect)
+            }
         }
-        .buttonStyle(.plain)
-        // 칸의 크기가 그대로라 표시도 그만큼만 커진다.
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .accessibilityLabel([
-            photo.spokenSummary, photo.duration?.spokenText, item.hasPairedPhoto(photo) ? "RAW와 JPEG" : nil,
-            item.isKept(photo) ? "남길 사진" : nil,
-        ].compactMap(\.self).joined(separator: ", "))
-        .accessibilityHint("크게 보기")
+        .onChange(of: items) { selection.limit(to: items) }
+        .selectsCleanupItems(selection)
     }
 }
 
-/// 줄 아래쪽에 같은 폭으로 놓는 버튼. 옆 버튼과는 얇은 선으로 나눈다.
-private struct CleanupRowButton: View {
-    let title: String
-    let item: CleanupItem
-    var color = Theme.Colors.ink
-    let action: () -> Void
-
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(Theme.Fonts.caption)
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .shrinksToMinimum(from: .footnote)
-                .padding(.horizontal, 4)
-                .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
-                .buttonCellFill()
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.4)
-        .overlay(alignment: .trailing) { Theme.Colors.divider.frame(width: Theme.Shape.divider) }
-        .accessibilityLabel("\(title), \(item.spokenSummary)")
+private extension View {
+    /// 고르는 동안 하단 탭을 숨겨 그 자리에 막대를 둔다. 다른 화면으로 가면 탭을 다시 보인다.
+    func selectsCleanupItems(_ selection: CleanupSelection) -> some View {
+        modifier(CleanupSelecting(isSelecting: !selection.isEmpty))
     }
 }
 
-private extension CleanupItem {
-    var dayText: String { photos.first.map { DayText.dotted($0.localDay(of: $0.takenAt)) } ?? "" }
+private struct CleanupSelecting: ViewModifier {
+    let isSelecting: Bool
 
-    var spokenSummary: String {
-        let photo = photos.first?.spokenSummary ?? ""
-        if isRawPair { return "RAW와 JPEG, \(photo)" }
-        return keptPhoto == nil ? photo : "묶음 \(photos.count.photoCountText), \(photo)"
+    @Environment(\.isSelectingPhotos) private var isSelectingPhotos
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isSelecting) { isSelectingPhotos.wrappedValue = isSelecting }
+            .onAppear { isSelectingPhotos.wrappedValue = isSelecting }
+            .onDisappear { isSelectingPhotos.wrappedValue = false }
     }
 }
 

@@ -217,7 +217,7 @@ struct CleanupContentsTests {
         let item = try #require(items.first)
         #expect(items.count == 1 && item.id.targetId == "photo-57")
         #expect(item.photos.map(\.id) == ["photo-57", "photo-57-raw"] && item.isRawPair)
-        #expect(Set(item.trashTarget.photos.map(\.id)) == pairIds && item.trashTarget.keptPhotoId == nil)
+        #expect(Set(item.trashTarget.photos.map(\.id)) == pairIds && item.trashTarget.keptGroups.isEmpty)
         #expect(item.bytes == 2_870_509 + 25_000_000)
         #expect(contents.totalBytes == before + 25_000_000)
     }
@@ -283,7 +283,7 @@ struct CleanupContentsTests {
         #expect(item.keptPhoto?.id == "photo-46" && item.photos.first?.id == "photo-46")
         #expect(Set(item.removablePhotos.map(\.id)) == stackIds.subtracting(["photo-46"]))
         #expect(item.bytes == library.photos.filter { stackIds.contains($0.id) && $0.id != "photo-46" }.reduce(0) { $0 + $1.bytes })
-        #expect(item.trashTarget.keptPhotoId == "photo-46")
+        #expect(item.trashTarget.keptPhotoIds == ["photo-46"])
     }
 
     @Test("추천해 둔 사진이 휴지통으로 갔을 때, 해상도, 촬영 정보, 비슷한 정도의 순서로 다시 정하고 한 장만 남으면 나오지 않아야 한다")
@@ -326,7 +326,7 @@ struct CleanupContentsTests {
         #expect(item.pairedPhotos.map(\.id) == ["photo-47-raw"] && item.hasPairedPhoto(removed))
         #expect(Set(item.removablePhotos.map(\.id)) == stackIds.subtracting(["photo-46"]).union(["photo-47-raw"]))
         #expect(item.removablePhotos.count == 5 && item.trashTarget.changingIds.count == 5)
-        #expect(item.trashTarget.keptPhotoId == "photo-46")
+        #expect(item.trashTarget.keptPhotoIds == ["photo-46"])
         #expect(item.bytes == beforeBytes + 25_000_000)
         #expect(contents.totalBytes == before.totalBytes + 25_000_000)
     }
@@ -500,7 +500,7 @@ struct CleanupModelTests {
         let item = try #require(try screen.contents.dismissedItems.first)
         #expect(try screen.contents.dismissedItems.count == 1 && item.id.targetId == "photo-57")
 
-        await screen.model.setDismissed(false, item.id)
+        await screen.model.setDismissed(false, [item.id])
         #expect(try await repository.dismissedCleanupItems().isEmpty)
         #expect(try screen.contents.dismissedItems.isEmpty && screen.contents.ids(.blurry).contains("photo-57"))
         #expect(screen.model.failureMessage == nil)
@@ -640,8 +640,8 @@ struct CleanupModelTests {
         let repository = MockPhotoRepository(library: library)
         let first = await open(repository)
         let before = try first.contents
-        await first.model.setDismissed(true, video)
-        await first.model.setDismissed(true, group)
+        await first.model.setDismissed(true, [video])
+        await first.model.setDismissed(true, [group])
         #expect(try first.contents.items(.largeVideo).isEmpty)
 
         let second = await open(repository)
@@ -650,8 +650,8 @@ struct CleanupModelTests {
         #expect(try second.contents.totalBytes == first.contents.totalBytes)
         #expect(try await repository.trashedIds.isEmpty)
 
-        await second.model.setDismissed(false, video)
-        await second.model.setDismissed(false, group)
+        await second.model.setDismissed(false, [video])
+        await second.model.setDismissed(false, [group])
         let third = await open(repository)
         #expect(try third.contents.dismissedItems.isEmpty && third.contents.totalBytes == before.totalBytes)
         #expect(try third.contents.group == before.group)
@@ -662,7 +662,7 @@ struct CleanupModelTests {
         let base = MockPhotoRepository(library: library)
         let screen = await open(ScriptedRepository(base: base, editStep: { $0 == 1 || $0 == 3 ? .fail : .normal }))
         let before = try screen.contents.totalBytes
-        await screen.model.setDismissed(true, video)
+        await screen.model.setDismissed(true, [video])
         #expect(try screen.contents.ids(.largeVideo) == ["photo-04"] && screen.contents.dismissedItems.isEmpty)
         #expect(try screen.contents.totalBytes == before)
         #expect(screen.model.failureMessage == "다시 추천 안 함 1개를 저장하지 못했어요")
@@ -672,7 +672,7 @@ struct CleanupModelTests {
         try await waitUntil { (try? screen.contents.dismissedItems.count) == 1 }
         #expect(screen.model.failureMessage == nil)
 
-        await screen.model.setDismissed(false, video)
+        await screen.model.setDismissed(false, [video])
         #expect(try screen.contents.dismissedItems.map(\.id) == [video] && screen.contents.items(.largeVideo).isEmpty)
         #expect(screen.model.failureMessage == "다시 추천하기 1개를 저장하지 못했어요")
     }
@@ -682,7 +682,7 @@ struct CleanupModelTests {
         let screen = await open(ScriptedRepository(
             base: MockPhotoRepository(library: library), editStep: { $0 == 1 ? .succeedThenFail : .normal }
         ))
-        await screen.model.setDismissed(true, video)
+        await screen.model.setDismissed(true, [video])
         #expect(screen.model.failureMessage != nil)
         await screen.model.loader.load()
         #expect(try screen.contents.items(.largeVideo).isEmpty && screen.model.failureMessage == nil)
@@ -696,7 +696,7 @@ struct CleanupModelTests {
         try await base.trash(stackIds.subtracting(["photo-46"]))
         let reading = Task { await screen.model.loader.load() }
         await repository.gate.waitForCalls(1)
-        await screen.model.setDismissed(true, video)
+        await screen.model.setDismissed(true, [video])
         await repository.gate.open(1)
         await reading.value
         try await waitUntil { (try? screen.contents.group) == nil }
@@ -705,15 +705,15 @@ struct CleanupModelTests {
         #expect(try screen.contents.dismissedItems.map(\.id) == [video])
     }
 
-    @Test("저장하는 중에는 목록에서 빼지 않고, 또 눌러도 한 번만 보내야 한다", .timeLimit(.minutes(1)))
-    func dismissalWaitsForAnswer() async throws {
+    @Test("저장하는 중에는 보이는 목록에서만 빼 두고, 또 눌러도 한 번만 보내야 한다", .timeLimit(.minutes(1)))
+    func dismissalHidesWhileSaving() async throws {
         let repository = ScriptedRepository(base: MockPhotoRepository(library: library), editStep: { _ in .wait })
         let screen = await open(repository)
-        let saving = Task { await screen.model.setDismissed(true, video) }
+        let saving = Task { await screen.model.setDismissed(true, [video]) }
         await repository.editGate.waitForCalls(1)
         #expect(screen.model.savingIds == [video])
-        #expect(try screen.contents.ids(.largeVideo) == ["photo-04"])
-        await screen.model.setDismissed(true, video)
+        #expect(try screen.contents.ids(.largeVideo) == ["photo-04"] && screen.model.items(.largeVideo).isEmpty)
+        await screen.model.setDismissed(true, [video])
         await repository.editGate.open(1)
         await saving.value
         #expect(await repository.editCalls.count == 1)
@@ -726,14 +726,14 @@ struct CleanupModelTests {
         let blurry = CleanupItem.ID(kind: .blurry, targetId: "photo-49")
         let first = await open(repository)
         let before = try first.contents
-        await first.model.setDismissed(true, blurry)
+        await first.model.setDismissed(true, [blurry])
 
         let second = await open(repository)
         #expect(try !second.contents.ids(.blurry).contains("photo-49"))
         #expect(try second.contents.group == before.group)
         #expect(try second.contents.dismissedItems.map(\.id) == [blurry])
 
-        await second.model.setDismissed(false, blurry)
+        await second.model.setDismissed(false, [blurry])
         let third = await open(repository)
         #expect(try third.contents.ids(.blurry) == before.ids(.blurry) && third.contents.dismissedItems.isEmpty)
         #expect(try await repository.trashedIds.isEmpty)
@@ -767,16 +767,41 @@ struct CleanupScreenTests {
         try HostedScreen(CleanupScreen(repository: repository, editor: PhotoEditor(repository: repository)))
     }
 
-    @Test("흐린 사진에 RAW와 JPEG 묶음이 있을 때, 한 줄로 보이고 삭제 버튼이 두 장을 세어야 한다", .timeLimit(.minutes(1)))
-    func showsRawPairAsOneRow() async throws {
+    /// 정리 칸은 용량까지 읽어서 앞부분으로 찾는다.
+    private func cell(_ prefix: String, in screen: HostedScreen) async throws -> NSObject {
+        try await waitUntil { screen.elements.contains { $0.accessibilityLabel?.hasPrefix(prefix) == true } }
+        return try #require(screen.elements.first { $0.accessibilityLabel?.hasPrefix(prefix) == true })
+    }
+
+    /// VoiceOver에서 칸을 두 번 누르면 고른다.
+    private func pick(_ prefix: String, in screen: HostedScreen) async throws {
+        #expect(try await cell(prefix, in: screen).activate())
+    }
+
+    /// 칸의 "크게 보기" 동작으로 사진을 연다.
+    private func openLarge(_ prefix: String, in screen: HostedScreen) async throws {
+        let action = try #require(try await cell(prefix, in: screen).accessibilityCustomActions?.first { $0.name == "크게 보기" })
+        #expect(action.actionHandler?(action) == true)
+    }
+
+    private func photoCells(_ screen: HostedScreen) -> [NSObject] {
+        screen.elements.filter { $0.accessibilityLabel?.contains(", 2026.") == true || $0.accessibilityLabel?.hasPrefix("사진, 2026.") == true }
+    }
+
+    @Test("흐린 사진에 RAW와 JPEG 묶음이 있을 때, 한 칸으로 보이고 고르면 두 장을 세어야 한다", .timeLimit(.minutes(1)))
+    func showsRawPairAsOneCell() async throws {
         var library = try MockLibrary.load()
         try library.pairRaw(with: "photo-57")
         let screen = try screen(MockPhotoRepository(library: library))
         var labels: [String] { screen.elements.compactMap(\.accessibilityLabel) }
         try await waitUntil { labels.contains { $0.hasPrefix("흐린 사진, 흔들림·초점 나감 4장, ") } }
         try await screen.tap(try #require(labels.first { $0.hasPrefix("흐린 사진, ") }))
-        try await waitUntil { labels.contains { $0.hasPrefix("2장 삭제, RAW와 JPEG, ") } }
-        #expect(labels.count { $0.hasPrefix("삭제, ") } == 3, "나머지 흐린 사진은 한 장씩이다")
+        try await waitUntil { labels.contains { $0.contains(", RAW와 JPEG, ") } }
+        #expect(photoCells(screen).count == 4, "\(labels)")
+        #expect(labels.count { $0.contains(", RAW와 JPEG, ") } == 1)
+
+        try await pick(try #require(labels.first { $0.contains(", RAW와 JPEG, ") }), in: screen)
+        try await waitUntil { labels.contains { $0.hasPrefix("2장 선택 · ") } }
     }
 
     @Test("다시 추천 안 함을 저장하지 못했다가 다시 저장했을 때, 실패한 동안은 남아 있고 그 뒤에 모아 보는 화면에서 되돌릴 수 있어야 한다",
@@ -784,30 +809,43 @@ struct CleanupScreenTests {
     func dismissesAndRestores() async throws {
         let screen = try screen(MockPhotoRepository(library: .load(), trouble: .init(failedEditCount: 1)))
         let title = "동영상, 2026.12.16 · 여의도"
-        let dismiss = try await screen.find("다시 추천 안 함, \(title)")
-        for label in ["다시 추천 안 함, \(title)", "이동, \(title)", "삭제, \(title)"] {
-            #expect(try #require(screen.element(label)).accessibilityFrame.height >= 44, "\(label)")
+        try await pick(title, in: screen)
+        for label in ["고른 것 다시 추천 안 함", "고른 사진 이동", "고른 사진 삭제", "고르기 해제"] {
+            #expect(try await screen.find(label).accessibilityFrame.height >= 44, "\(label)")
         }
-        #expect(dismiss.isEnabled)
-        try await screen.tap("다시 추천 안 함, \(title)")
+        try await screen.tap("고른 것 다시 추천 안 함")
         try await screen.find("다시 추천 안 함 1개를 저장하지 못했어요")
-        #expect(screen.exists("삭제, \(title)") && !screen.exists("다시 추천 안 하기로 한 항목 1개"))
+        _ = try await cell(title, in: screen)
+        #expect(!screen.exists("다시 추천 안 하기로 한 항목 1개"))
+        #expect(!screen.exists("고른 사진 삭제"), "저장하지 못해 돌아온 칸은 고른 것에 남지 않는다")
 
         try await screen.tap("다시 저장")
         try await screen.tap("다시 추천 안 하기로 한 항목 1개")
-        try await screen.tap("다시 추천하기, \(title)")
+        try await pick("큰 동영상, \(title)", in: screen)
+        try await screen.tap("고른 것 다시 추천하기")
         try await screen.find("다시 추천 안 하기로 한 항목이 없어요")
         try await screen.back(to: "정리")
-        try await screen.find("삭제, \(title)")
+        _ = try await cell(title, in: screen)
     }
 
-    @Test("비슷한 사진을 골라 지웠을 때, 남길 사진을 알리고 장 수를 확인받은 뒤 되돌리기가 나와야 한다", .timeLimit(.minutes(1)))
+    @Test("비슷한 사진을 묶음째 골라 지웠을 때, 남길 사진은 빼고 장 수를 확인받은 뒤 되돌리기가 나와야 한다", .timeLimit(.minutes(1)))
     func trashesSimilarPhotos() async throws {
         let screen = try screen(MockPhotoRepository(library: .load()))
         try await screen.tap("비슷한 사진, 연사·재저장 1묶음, 12.6MB")
-        try await screen.find("사진, 2026.10.03 · 서귀포, 남길 사진")
+        let kept = try await cell("사진, 2026.10.03 · 서귀포, 남길 사진", in: screen)
         #expect(try #require(screen.element("비슷한 사진, 연사·재저장 1묶음, 12.6MB")).isSelected)
-        try await screen.tap("4장 삭제, 묶음 5장, 사진, 2026.10.03 · 서귀포")
+        try await screen.tap("이 묶음에서 남길 사진 빼고 4장 고르기")
+        var labels: [String] { screen.elements.compactMap(\.accessibilityLabel) }
+        // 창 아래의 칸은 그리지 않아 장 수는 막대로 보고, 보이는 칸은 남길 사진만 빼고 골랐는지 본다.
+        try await waitUntil { labels.contains { $0.hasPrefix("4장 선택 · ") } }
+        #expect(labels.contains { $0.hasPrefix("4장 선택 · ") }, "\(labels)")
+        let cells = photoCells(screen)
+        #expect(cells.count >= 2)
+        #expect(cells.map(\.isSelected) == cells.map { $0.accessibilityLabel?.contains(", 남길 사진,") == false })
+        #expect(!kept.isSelected)
+        try await screen.tap("고른 사진 삭제")
+        try await waitUntil { labels.contains { $0.hasPrefix("비슷한 사진 5장 중 4장을 휴지통으로 보내고 1장을 남겨요.") } }
+        #expect(labels.contains { $0.hasPrefix("비슷한 사진 5장 중 4장을 휴지통으로 보내고 1장을 남겨요.") }, "\(labels)")
         try await screen.tap("4장 휴지통으로 보내기")
         try await screen.find("사진 4장을 휴지통으로 보냈어요")
         try await screen.find("지금은 정리할 것이 없어요")
@@ -822,11 +860,11 @@ struct CleanupScreenTests {
         let repository = MockPhotoRepository(library: library)
         let editor = PhotoEditor(repository: repository)
         let screen = try HostedScreen(CleanupScreen(repository: repository, editor: editor))
-        try await screen.tap("동영상, 2026.12.16 · 여의도, 12분 34초")
+        try await openLarge("동영상, 2026.12.16 · 여의도, 12분 34초", in: screen)
         try await screen.tap("정보 보기")
         try await screen.find("지민")
         // 화면이 넘어가는 중에는 손가락으로 누를 수 없다. 앞 화면이 사라진 뒤에 누른다.
-        try await waitUntil { !screen.exists("큰 순서") }
+        try await waitUntil { !screen.exists("정리하면 아낄 수 있는 용량이에요") }
         try await screen.tap("지민")
         try await screen.find("가운데 지민, 3장")
         // 이름 바꾸기와 합치기는 되돌리기 알림이 있는 인물 탭에서만 한다.
@@ -844,5 +882,318 @@ struct CleanupScreenTests {
         #expect(!screen.exists("지민"))
         try await screen.back(to: "정리")
         try await screen.find("정리하면 아낄 수 있는 용량이에요")
+    }
+}
+
+private let secondGroupMembers = [
+    SimilarMember(groupId: "group-2", photoId: "photo-36", distance: 0, keep: true),
+    SimilarMember(groupId: "group-2", photoId: "photo-37", distance: 0.1, keep: false),
+    SimilarMember(groupId: "group-2", photoId: "photo-39", distance: 0.2, keep: false),
+]
+
+/// 그리드에서 고른 것과 실제로 지울 사진. 고른 것과 지워지는 것이 다르면 안 된다.
+struct CleanupSelectionTests {
+    private var library: MockLibrary
+
+    init() throws { library = try .load() }
+
+    private var twoGroups: [CleanupItem] {
+        library.contents(members: library.similarMembers + secondGroupMembers).items(.similarGroup)
+            .sorted { $0.id.targetId < $1.id.targetId }
+    }
+
+    @Test("비슷한 사진 묶음 둘에서 모두 고르기를 했을 때, 묶음마다 남길 사진만 빼고 남길 사진을 묶음별로 지켜야 한다")
+    func selectAllKeepsEachGroupsKeptPhoto() throws {
+        let items = twoGroups
+        var selection = CleanupSelection()
+        selection.selectAll(items)
+
+        let target = try #require(selection.trashTarget(in: items))
+        #expect(Set(target.photos.map(\.id)) == ["photo-45", "photo-47", "photo-48", "photo-49", "photo-37", "photo-39"])
+        #expect(target.keptGroups.map(\.groupId) == ["group-1", "group-2"])
+        #expect(target.keptGroups.map(\.keptPhotoId) == ["photo-46", "photo-36"])
+        #expect(Set(target.keptGroups[0].photoIds) == ["photo-45", "photo-47", "photo-48", "photo-49"])
+        #expect(target.usesKeptGroups)
+        #expect(selection.picksAll(of: items))
+        #expect(target.detail == "비슷한 사진 묶음 2개에서 6장을 휴지통으로 보내요. 나머지 묶음 2개는 남길 사진을 남겨요. "
+            + "30일이 지나면 원본까지 완전히 지워져요")
+    }
+
+    @Test("남길 사진까지 직접 골랐을 때, 그 묶음은 남길 사진 없이 모두 지우고 시트에 그렇게 적어야 한다")
+    func pickingKeptPhotoDeletesWholeGroup() throws {
+        let items = twoGroups
+        var selection = CleanupSelection()
+        selection.toggle("photo-46", of: items[0])
+        selection.toggle("photo-37", of: items[1])
+
+        let target = try #require(selection.trashTarget(in: items))
+        #expect(Set(target.photos.map(\.id)) == stackIds.union(["photo-37"]))
+        #expect(target.keptGroups.map(\.keptPhotoId) == [nil, "photo-36"])
+        #expect(target.detail.contains("남길 사진까지 고른 묶음 1개는 남는 사진 없이 모두 지워요"))
+
+        let one = try #require(CleanupSelection.picking(["photo-46"], of: items[0]).trashTarget(in: [items[0]]))
+        #expect(one.detail == "비슷한 사진 5장을 남길 사진까지 모두 휴지통으로 보내요. 이 묶음에 남는 사진이 없어요. "
+            + "30일이 지나면 원본까지 완전히 지워져요")
+        #expect(one.usesKeptGroups)
+    }
+
+    @Test("묶음에서 몇 장만 골랐을 때, 고른 사진만 지우고 묶음 전체 고르기를 두 번 누르면 남길 사진까지 모두 빠져야 한다")
+    func picksPartOfGroup() throws {
+        let item = try #require(library.contents().group)
+        var selection = CleanupSelection()
+        selection.toggle("photo-47", of: item)
+        let target = try #require(selection.trashTarget(in: [item]))
+        #expect(target.photos.map(\.id) == ["photo-47"] && target.keptPhotoIds == ["photo-46"] && !target.usesKeptGroups)
+        #expect(target.detail == "비슷한 사진 5장 중 1장을 휴지통으로 보내고 4장을 남겨요. 30일이 지나면 원본까지 완전히 지워져요")
+
+        selection.toggle("photo-46", of: item)
+        selection.toggleAll(of: item)
+        #expect(selection.picksAll(of: item))
+        selection.toggleAll(of: item)
+        #expect(selection.isEmpty && selection.trashTarget(in: [item]) == nil)
+    }
+
+    @Test("구성원의 RAW 짝은 고른 구성원과 함께 가고, 짝인 두 구성원은 함께 체크되어야 한다")
+    func pairsFollowPickedMember() throws {
+        var library = library
+        try library.pairRaw(with: "photo-47")
+        try library.replace("photo-48", ["bundleId": "bundle-48"])
+        try library.replace("photo-49", ["bundleId": "bundle-48"])
+        let item = try #require(library.contents().group)
+        var selection = CleanupSelection()
+        selection.toggle("photo-47", of: item)
+        selection.toggle("photo-48", of: item)
+
+        #expect(selection.contains("photo-49", of: item))
+        let target = try #require(selection.trashTarget(in: [item]))
+        #expect(Set(target.photos.map(\.id)) == ["photo-47", "photo-47-raw", "photo-48", "photo-49"])
+        selection.toggle("photo-49", of: item)
+        #expect(!selection.contains("photo-48", of: item))
+        #expect(selection.trashTarget(in: [item])?.photos.map(\.id).sorted() == ["photo-47", "photo-47-raw"])
+    }
+
+    @Test("한 장짜리 RAW와 JPEG 항목을 고르면, 한 칸이지만 두 장을 함께 지워야 한다")
+    func rawPairIsOneCell() throws {
+        var library = library
+        try library.pairRaw(with: "photo-57")
+        let item = try #require(library.contents().items(.blurry).first { $0.id.targetId == "photo-57" })
+        #expect(item.cells.count == 1)
+        var selection = CleanupSelection()
+        selection.toggle(item.cells[0].id, of: item)
+        let target = try #require(selection.trashTarget(in: [item]))
+        #expect(Set(target.photos.map(\.id)) == pairIds && target.keptGroups.isEmpty)
+    }
+
+    @Test("다시 읽어 칸이 없어지거나 남길 사진이 바뀌면, 그 고른 것을 버려 다른 사진이 지워지지 않아야 한다")
+    func limitDropsStalePicks() throws {
+        let before = try #require(library.contents().group)
+        var selection = CleanupSelection()
+        selection.toggle("photo-45", of: before)
+        selection.toggle("photo-47", of: before)
+
+        // 남길 사진이 photo-45로 바뀌었다. 고른 photo-45가 남길 사진이 되어 묶음 전체가 지워지면 안 된다.
+        let members = library.similarMembers.map {
+            SimilarMember(groupId: $0.groupId, photoId: $0.photoId, distance: $0.distance, keep: $0.photoId == "photo-45")
+        }
+        let after = try #require(library.contents(members: members).group)
+        #expect(after.keptPhoto?.id == "photo-45")
+        #expect(selection.trashTarget(in: [after]) == nil)
+        selection.limit(to: [after])
+        #expect(selection.isEmpty)
+
+        let screenshots = library.contents().items(.screenshot)
+        selection.selectAll(screenshots)
+        selection.limit(to: Array(screenshots.dropFirst()))
+        #expect(selection.itemIds(in: screenshots) == Array(screenshots.dropFirst()).map(\.id))
+    }
+
+    @Test("옆으로 끌었을 때, 시작한 칸부터 지금 칸까지 고르고 되돌아오면 지나간 칸이 처음대로여야 한다")
+    func dragsRange() {
+        let items = library.contents().items(.screenshot)
+        let cells = items.flatMap(\.cellsInOrder)
+        var selection = CleanupSelection()
+        selection.drag(from: cells[0], to: cells[3], in: cells)
+        #expect(selection.itemIds(in: items) == Array(items.prefix(4)).map(\.id))
+        selection.drag(from: cells[0], to: cells[1], in: cells)
+        #expect(selection.itemIds(in: items) == Array(items.prefix(2)).map(\.id))
+        selection.endDrag()
+        selection.drag(from: cells[1], to: cells[2], in: cells)
+        #expect(selection.itemIds(in: items) == [items[0].id])
+    }
+
+    @Test("묶음에서 한 장만 골라도, 다시 추천 안 함과 이동은 묶음 전체여야 한다")
+    func dismissAndMoveUseWholeGroup() throws {
+        let item = try #require(library.contents().group)
+        var selection = CleanupSelection()
+        selection.toggle("photo-47", of: item)
+        #expect(selection.itemIds(in: [item]) == [group])
+        #expect(Set(selection.movablePhotos(in: [item]).map(\.id)) == stackIds)
+    }
+}
+
+/// 확인하면 바로 목록에서 빠지고 뒤에서 저장한다. 실패하면 다시 나온다.
+@MainActor
+struct CleanupBackgroundSaveTests {
+    @MainActor
+    private struct Screen {
+        let model: CleanupModel
+        let editor: PhotoEditor
+    }
+
+    private var library: MockLibrary
+
+    init() throws {
+        library = try .load()
+        library.similarMembers += secondGroupMembers
+    }
+
+    private func open(_ repository: any PhotoRepository) async -> Screen {
+        let editor = PhotoEditor(repository: repository)
+        let model = CleanupModel(repository: repository, editor: editor, now: { today })
+        await model.loader.load()
+        return Screen(model: model, editor: editor)
+    }
+
+    @MainActor
+    private func trashAll(_ kind: CleanupKind, on screen: Screen) throws -> BatchForm {
+        var selection = CleanupSelection()
+        selection.selectAll(screen.model.items(kind))
+        let form = BatchForm(target: try #require(selection.trashTarget(in: screen.model.items(kind))), editor: screen.editor)
+        screen.model.trash(form)
+        return form
+    }
+
+    @Test("두 묶음을 한 번에 지웠을 때, 저장하는 동안 목록에서 빠지고 남길 사진만 남으며 한 번에 되돌려야 한다", .timeLimit(.minutes(1)))
+    func trashesTwoGroupsInBackgroundAndUndoesOnce() async throws {
+        let base = MockPhotoRepository(library: library)
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .wait : .normal })
+        let screen = await open(repository)
+        _ = try trashAll(.similarGroup, on: screen)
+
+        await repository.editGate.waitForCalls(1)
+        #expect(screen.model.items(.similarGroup).isEmpty)
+        await repository.editGate.open(1)
+        try await waitUntil { screen.model.trashingIds.isEmpty }
+
+        let sent: Set<Photo.ID> = ["photo-45", "photo-47", "photo-48", "photo-49", "photo-37", "photo-39"]
+        #expect(try await base.trashedIds == sent)
+        #expect(screen.editor.batchChanges.count == 1 && screen.editor.batchChanges.last?.count == 6)
+        #expect(screen.model.items(.similarGroup).isEmpty && screen.model.trashFailureMessage == nil)
+
+        try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
+        screen.model.loader.applySavedEdits()
+        #expect(try await base.trashedIds.isEmpty)
+        #expect(screen.model.items(.similarGroup).count == 2)
+    }
+
+    @Test("저장하지 못했을 때, 칸이 다시 나오고 알리며 다시 보내면 같은 사진만 지워야 한다", .timeLimit(.minutes(1)))
+    func failedTrashComesBack() async throws {
+        let base = MockPhotoRepository(library: library)
+        let screen = await open(ScriptedRepository(base: base, editStep: { $0 == 1 ? .fail : .normal }))
+        let shown = screen.model.items(.screenshot)
+        _ = try trashAll(.screenshot, on: screen)
+
+        try await waitUntil { screen.model.trashFailureMessage != nil }
+        #expect(screen.model.items(.screenshot) == shown && screen.model.canRetryTrash)
+        #expect(try await base.trashedIds.isEmpty)
+
+        screen.model.retryTrash()
+        try await waitUntil { screen.model.trashingIds.isEmpty && screen.model.trashFailureMessage == nil }
+        #expect(try await base.trashedIds == Set(shown.flatMap(\.photos).map(\.id)))
+        #expect(screen.model.items(.screenshot).isEmpty)
+    }
+
+    @Test("확인한 뒤 저장하기 전에 다른 곳에서 한 장을 지웠을 때, 아무것도 지우지 않고 알리며 다시 보내지 않아야 한다", .timeLimit(.minutes(1)))
+    func changedTargetIsNotSent() async throws {
+        let base = MockPhotoRepository(library: library)
+        let screen = await open(base)
+        var selection = CleanupSelection()
+        let items = screen.model.items(.screenshot)
+        selection.selectAll(items)
+        let form = BatchForm(target: try #require(selection.trashTarget(in: items)), editor: screen.editor)
+        try await base.trash(["photo-11"])
+
+        screen.model.trash(form)
+        try await waitUntil { screen.model.trashFailureMessage != nil }
+        #expect(try await base.trashedIds == ["photo-11"])
+        #expect(!screen.model.canRetryTrash)
+    }
+
+    @Test("확인한 뒤 다른 곳에서 한 묶음의 남길 사진을 지웠을 때, 다른 묶음까지 아무것도 지우지 않아야 한다", .timeLimit(.minutes(1)))
+    func keptPhotoGoneStopsAllGroups() async throws {
+        let base = MockPhotoRepository(library: library)
+        let screen = await open(base)
+        var selection = CleanupSelection()
+        let items = screen.model.items(.similarGroup)
+        selection.selectAll(items)
+        let form = BatchForm(target: try #require(selection.trashTarget(in: items)), editor: screen.editor)
+        try await base.trash(["photo-36"])
+
+        screen.model.trash(form)
+        try await waitUntil { screen.model.trashFailureMessage != nil }
+        #expect(try await base.trashedIds == ["photo-36"])
+        #expect(screen.model.trashFailureMessage?.contains("남기려던 사진") == true)
+    }
+
+    @Test("한 묶음을 저장하는 동안 다른 것을 골라 지워도, 앞의 것은 고를 수 없고 둘 다 따로 되돌려야 한다", .timeLimit(.minutes(1)))
+    func picksNextWhileSaving() async throws {
+        let base = MockPhotoRepository(library: library)
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .wait : .normal })
+        let screen = await open(repository)
+        let first = try #require(screen.model.items(.screenshot).first)
+        let firstForm = BatchForm(
+            target: try #require(CleanupSelection.picking([first.cells[0].id], of: first).trashTarget(in: [first])),
+            editor: screen.editor
+        )
+        screen.model.trash(firstForm)
+        await repository.editGate.waitForCalls(1)
+
+        let rest = screen.model.items(.screenshot)
+        #expect(!rest.contains { $0.id == first.id })
+        let second = rest[0]
+        let secondForm = BatchForm(
+            target: try #require(CleanupSelection.picking([second.cells[0].id], of: second).trashTarget(in: [second])),
+            editor: screen.editor
+        )
+        screen.model.trash(secondForm)
+        try await waitUntil { (try? await base.trashedIds)?.contains(second.photos[0].id) == true }
+        await repository.editGate.open(1)
+        try await waitUntil { screen.model.trashingIds.isEmpty }
+
+        #expect(try await base.trashedIds == Set((first.photos + second.photos).map(\.id)))
+        // 되돌리기 알림은 나중에 끝난 저장을 맨 뒤에 둔다. 먼저 고른 것이 나중에 끝났다.
+        #expect(screen.editor.batchChanges.count == 2)
+        try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
+        #expect(try await base.trashedIds == Set(second.photos.map(\.id)))
+        try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
+        #expect(try await base.trashedIds.isEmpty)
+    }
+
+    @Test("여러 항목을 다시 추천 안 함으로 할 때 일부만 저장되면, 저장한 것만 빠지고 되돌리기는 그것을 모두 되돌려야 한다", .timeLimit(.minutes(1)))
+    func batchDismissalHandlesPartialFailure() async throws {
+        let base = MockPhotoRepository(library: library)
+        let screen = await open(ScriptedRepository(base: base, editStep: { $0 == 2 ? .fail : .normal }))
+        let ids = Array(screen.model.items(.screenshot).prefix(3)).map(\.id)
+
+        await screen.model.setDismissed(true, ids)
+        let saved = try #require(screen.model.dismissal)
+        #expect(saved.count == 2 && Set(saved).isSubset(of: ids))
+        let failed = try #require(Set(ids).subtracting(saved).first)
+        #expect(screen.model.items(.screenshot).contains { $0.id == failed })
+        #expect(screen.model.failureMessage == "다시 추천 안 함 1개를 저장하지 못했어요")
+        #expect(Set(try await base.dismissedCleanupItems().map(\.id)) == Set(saved))
+
+        screen.model.undoDismissal()
+        try await waitUntil { (try? await base.dismissedCleanupItems().isEmpty) == true && screen.model.savingIds.isEmpty }
+        #expect(screen.model.dismissal == nil)
+        for id in saved { #expect(screen.model.items(.screenshot).contains { $0.id == id }) }
+    }
+}
+
+extension CleanupSelection {
+    static func picking(_ cells: [Photo.ID], of item: CleanupItem) -> CleanupSelection {
+        var selection = CleanupSelection()
+        for cell in cells { selection.toggle(cell, of: item) }
+        return selection
     }
 }

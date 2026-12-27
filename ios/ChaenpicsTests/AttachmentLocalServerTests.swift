@@ -94,10 +94,10 @@ struct AttachmentLocalServerTests {
     func groupTrashKeepsOne() async throws {
         let repository = try repository()
         await #expect(throws: PhotoRepositoryError.notInGroup(["photo-02"])) {
-            try await repository.trashPhotos(["photo-02", "photo-47"], keeping: "photo-46", confirmedCount: 2, changeId: PhotoChange.newId())
+            try await repository.trashPhotos(["photo-02", "photo-47"], keeping: [.init(groupId: "group-1", keptPhotoId: "photo-46", photoIds: ["photo-02", "photo-47"])], confirmedCount: 2, changeId: PhotoChange.newId())
         }
         #expect(try await repository.photo(id: "photo-47").deletedAt == nil)
-        let trashed = try await repository.trashPhotos(["photo-47"], keeping: "photo-46", confirmedCount: nil, changeId: PhotoChange.newId())
+        let trashed = try await repository.trashPhotos(["photo-47"], keeping: [.init(groupId: "group-1", keptPhotoId: "photo-46", photoIds: ["photo-47"])], confirmedCount: nil, changeId: PhotoChange.newId())
         #expect(trashed.changedCount == 1)
         _ = try await repository.undoChange(id: try #require(trashed.id), confirmedCount: nil)
         #expect(try await repository.photo(id: "photo-47").deletedAt == nil)

@@ -24,8 +24,15 @@ struct BatchTarget: Hashable, Sendable {
     let photos: [Photo]
     /// 사진마다 붙어 있는 태그. 태그를 바꿀 때만 채운다.
     var tagIds: [Photo.ID: Set<Tag.ID>] = [:]
-    /// 비슷한 사진 묶음에서 남기는 한 장. 나머지를 보내는 사이에 이 사진도 없어졌으면 묶음 전체가 사라지므로 보내지 않는다.
-    var keptPhotoId: Photo.ID?
+    /// 비슷한 사진 묶음에서 지울 때 묶음마다 남기는 사진. 나머지를 보내는 사이에 남길 사진이 없어졌으면 묶음 전체가 사라지므로 보내지 않는다.
+    /// 비어 있으면 묶음에서 지우는 것이 아니다.
+    var keptGroups: [KeptGroup] = []
+
+    /// 지키는 남길 사진. 남길 사진까지 고른 묶음은 없다.
+    var keptPhotoIds: [Photo.ID] { keptGroups.compactMap(\.keptPhotoId) }
+
+    /// 예전 서버도 아는 `keep_photo_id` 하나로 보낼 수 없어 `kept_groups`로 보내는지. 묶음이 둘 이상이거나 남길 사진까지 지우는 묶음이 있다.
+    var usesKeptGroups: Bool { keptGroups.count > 1 || keptGroups.contains { $0.keptPhotoId == nil } }
 
     /// 실제로 바뀌는 사진. 이미 그 상태인 사진까지 보내면 기록에 남아, 그 사진을 나중에 바꿨을 때 전체를 되돌리지 못한다.
     var changingPhotos: [Photo] {
@@ -79,9 +86,20 @@ struct BatchTarget: Hashable, Sendable {
             action: action, photos: photos.compactMap { latest[$0.id] },
             tagIds: Dictionary(grouping: photoTags.filter { latest[$0.photoId] != nil }, by: \.photoId)
                 .mapValues { Set($0.map(\.tagId)) },
-            keptPhotoId: keptPhotoId
+            keptGroups: keptGroups
         )
     }
+}
+
+/// 비슷한 사진 묶음 하나에서 지울 사진과 남길 사진. 서버는 쓰는 순간에 남길 사진이 휴지통 밖인지, 지울 사진이 이 묶음의 구성원이나 짝인지 본다.
+struct KeptGroup: Hashable, Sendable {
+    let groupId: SimilarGroup.ID
+    /// nil이면 사용자가 남길 사진까지 골라 묶음 전체를 지운다. 남길 사진을 빠뜨린 것과 서버가 구별한다(api/README "묶음에서 남길 사진").
+    let keptPhotoId: Photo.ID?
+    /// 이 묶음에서 지울 사진. 구성원과 함께 가는 RAW 짝도 들어간다.
+    let photoIds: [Photo.ID]
+    /// 이 묶음의 사진 수. RAW와 JPEG 짝은 그리드처럼 한 장으로 센다. 확인 시트의 글에만 쓴다.
+    var shownCount = 0
 }
 
 extension [Photo] {
