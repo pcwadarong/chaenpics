@@ -119,7 +119,7 @@ private struct PinView: View {
     var body: some View {
         let edge = Self.edge(for: pin.count)
 
-        ThumbnailView(photoId: pin.coverId, repository: repository)
+        ThumbnailView(photoId: pin.coverId, editJson: pin.coverEditJson, repository: repository)
             .frame(width: edge, height: edge)
             .border(Theme.Colors.ink, width: 2)
             .overlay(alignment: .topTrailing) {

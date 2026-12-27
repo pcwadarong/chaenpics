@@ -50,9 +50,11 @@ struct PhotoPager: View {
                 // 옆 장은 화면 밖에 있다. VoiceOver에서는 아래의 조절 동작으로 넘긴다.
                 .accessibilityHidden(id != photoId)
         }
-        .onAppear { thumbnails.show(photoId, in: photoIds) }
+        .onAppear { thumbnails.show(photoId, in: photoIds, edit: editJson(of:)) }
+        // 사진 정보를 늦게 읽었거나 편집이 바뀌면 편집한 그림으로 다시 읽는다. 넘기는 동안 보이는 옆 장도 같다.
+        .onChange(of: nearbyEdits) { thumbnails.show(photoId, in: photoIds, edit: editJson(of:)) }
         .onChange(of: photoId) {
-            thumbnails.show(photoId, in: photoIds)
+            thumbnails.show(photoId, in: photoIds, edit: editJson(of:))
             liveVideos.release()
             // 다른 사진은 원래 크기에서 시작한다.
             tracking.reset()
@@ -105,6 +107,14 @@ struct PhotoPager: View {
         )
     }
 
+    private func editJson(of id: Photo.ID) -> String? { photo(id)?.editJson }
+
+    /// 보이는 장과 앞뒤 장의 편집. `LargeThumbnails`가 들고 있는 장과 같다.
+    private var nearbyEdits: [String?] {
+        guard let index = photoIds.firstIndex(of: photoId) else { return [] }
+        return [index, index + 1, index - 1].filter(photoIds.indices.contains).map { editJson(of: photoIds[$0]) }
+    }
+
     private func loadedImage(_ id: Photo.ID) -> UIImage? {
         guard case .loaded(let image) = thumbnails.images[id] else { return nil }
         return image
@@ -120,7 +130,8 @@ struct PhotoPager: View {
         guard let settled = step.settled else { return }
         animate { tracking.settle(to: settled) }
         guard settled.isZoomed else { return }
-        guard let photo = photo(photoId), original.image(of: photoId) == nil else { return }
+        // 확대한 원본에 편집을 입히는 일은 조각 2b다. 그 전에는 편집한 사진에서 원본을 받지 않는다(편집 전 모습이 보인다).
+        guard let photo = photo(photoId), !photo.drawsEdit, original.image(of: photoId) == nil else { return }
         let fitted = PhotoZoom.fitted(image.size, in: container)
         let originalEdge = CGFloat(min(max(photo.width, photo.height), ZoomedOriginal.maxEdge))
         let needsSharper = PhotoZoom.needsSharper(

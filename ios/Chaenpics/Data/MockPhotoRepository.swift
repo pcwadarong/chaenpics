@@ -1166,8 +1166,16 @@ actor MockPhotoRepository: PhotoRepository {
         return UIGraphicsImageRenderer(size: pixelSize, format: format).image { context in
             color.setFill()
             context.fill(CGRect(origin: .zero, size: pixelSize))
+            // 한 색이면 돌리고 자른 것이 보이지 않아, 편집한 사진은 원본의 왼쪽 위 4분의 1을 어둡게 그린다.
+            if photo.editJson != nil {
+                Self.editMarker.setFill()
+                // `fill(_:)`은 덮어쓰기(.copy)라 반투명 색이 바탕과 섞이지 않는다.
+                context.fill(CGRect(x: 0, y: 0, width: pixelSize.width / 2, height: pixelSize.height / 2), blendMode: .normal)
+            }
         }
     }
+
+    private static let editMarker = UIColor(white: 0.1, alpha: 0.35)
 
     private func index(of id: Photo.ID) throws -> Int {
         guard let index = library.photos.firstIndex(where: { $0.id == id }) else {

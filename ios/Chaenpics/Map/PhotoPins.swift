@@ -78,6 +78,8 @@ struct PhotoPin: Identifiable, Sendable {
     let photoIds: [Photo.ID]
     /// 가장 최근에 찍은 사진.
     let coverId: Photo.ID
+    /// 대표 사진의 편집. 핀에도 편집한 모습을 보인다.
+    let coverEditJson: String?
     /// 든 사진에 가장 많이 쓰인 이름. 긴 이름(`placeDetail`)이 있으면 그것을, 없으면 짧은 이름을 쓴다.
     let name: String?
     /// 든 사진이 모두 들어오는 범위.
@@ -91,7 +93,9 @@ struct PhotoPin: Identifiable, Sendable {
         let y = members.map(\.point.y).reduce(0, +) / Double(members.count)
         coordinate = MKMapPoint(x: x, y: y).coordinate
         photoIds = members.map(\.photo.id)
-        coverId = members.map(\.photo).max { ($0.takenAt, $1.id) < ($1.takenAt, $0.id) }?.id ?? ""
+        let cover = members.map(\.photo).max { ($0.takenAt, $1.id) < ($1.takenAt, $0.id) }
+        coverId = cover?.id ?? ""
+        coverEditJson = cover?.editJson
         let names = Dictionary(grouping: members.compactMap { $0.photo.placeDetail ?? $0.photo.placeName }) { $0 }
         // 같은 수면 가나다순으로 앞인 이름이라 지도를 다시 그려도 바뀌지 않는다.
         name = names.max { ($0.value.count, $1.key) < ($1.value.count, $0.key) }?.key

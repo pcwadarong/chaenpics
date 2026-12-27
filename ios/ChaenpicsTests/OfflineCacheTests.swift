@@ -560,7 +560,7 @@ struct ThumbnailViewTests {
 
         var body: some View {
             VStack {
-                ThumbnailView(photoId: "photo-01", repository: repository).frame(width: 40, height: 40)
+                ThumbnailView(photoId: "photo-01", editJson: nil, repository: repository).frame(width: 40, height: 40)
                 Button("다시 연결") { reloads += 1 }
             }
             .environment(\.serverReloads, reloads)

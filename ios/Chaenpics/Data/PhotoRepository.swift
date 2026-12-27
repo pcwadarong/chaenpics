@@ -134,8 +134,25 @@ protocol PhotoRepository: OriginalFiles {
     /// 이름은 `Folder.normalizedName(_:)`으로 맞춰 저장하고 비교한다. 비었으면 `presetNameEmpty`를 던진다.
     /// 같은 이름이 있으면 `replacing`이 참일 때만 바꾸고, 아니면 `presetNameTaken`을 던진다. 저장한 프리셋을 돌려준다.
     func saveExportPreset(_ preset: ExportPreset, replacing: Bool) async throws -> ExportPreset
+    /// 원본 썸네일. 분석, 위젯, 중복 판별처럼 편집 전 그림이 필요한 곳이 쓴다(docs/PHOTO_EDIT.md 3절).
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
+    /// 화면에 보일 썸네일. `editJson`(사진의 `editJson` 그대로)의 돌리기와 자르기를 원본 썸네일에 입힌다.
+    /// 편집이 없거나, 기하가 없거나, 앱이 모르는 편집이면 원본 썸네일을 그대로 준다.
+    func editedThumbnail(for photoId: Photo.ID, editJson: String?, size: ThumbnailSize) async throws -> UIImage
 }
+
+extension PhotoRepository {
+    /// 폰에 두지 않고 볼 때마다 그린다. 목데이터 저장소와 테스트가 쓴다.
+    func editedThumbnail(for photoId: Photo.ID, editJson: String?, size: ThumbnailSize) async throws -> UIImage {
+        let original = try await thumbnail(for: photoId, size: size)
+        guard case .edited(let edit) = PhotoEdit.read(editJson), edit.changesGeometry else { return original }
+        guard let image = edit.rendered(original) else { throw PhotoEditRenderFailed() }
+        return image
+    }
+}
+
+/// 편집을 입혀 그리지 못했다. 원본을 대신 보이면 편집한 사진이 조용히 원본으로 보여 실패로 알린다.
+struct PhotoEditRenderFailed: Error {}
 
 extension PhotoRepository {
     /// 다시 보낼 일이 없는 변경. 저장하기 전에 지금 값을 다시 읽어 맞춰 보거나, 같은 값을 또 써도 되는 것이다.

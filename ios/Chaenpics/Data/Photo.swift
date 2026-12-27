@@ -66,6 +66,11 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     /// 폰이 잰 선명도(`SharpnessAnalyzer`). 클수록 선명하다. 아직 재지 않았으면 nil이다.
     /// 사진 정보가 아니라 사진에서 계산한 값이라 되돌리지 않는다. 서버의 `revision`을 바꾸지 않아서 다음에 목록을 받을 때 맞춰진다.
     var blurScore: Double? = nil
+    /// 서버가 정규화한 편집 글자(docs/PHOTO_EDIT.md 1-3). 편집이 없으면 nil이다. 풀지 않고 그대로 들고 있다가
+    /// 그릴 때 `edit`로 풀고, 저장할 때 그대로 되돌려 보낸다. 모르는 버전이어도 목록과 캐시 읽기가 실패하지 않는다.
+    var editJson: String? = nil
+    /// "새 사진으로 저장"으로 만든 사진이면 바탕 사진의 id. 정보 화면에만 쓴다.
+    var editedFromId: Photo.ID? = nil
 }
 
 /// 사진 한 장의 선명도(`POST /photos/blur`의 한 줄).

@@ -314,7 +314,7 @@ private struct FolderCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FolderMosaic(photoIds: card.coverPhotoIds, repository: repository)
+            FolderMosaic(photoIds: card.coverPhotoIds, edits: card.coverEdits, repository: repository)
                 .frame(height: 68)
             VStack(alignment: .leading, spacing: 1) {
                 Text(card.folder.name)
@@ -339,6 +339,7 @@ private struct FolderCardView: View {
 /// 대표 사진 모자이크. 첫 장이 왼쪽 3분의 2를 차지하고, 사진이 모자라면 있는 장으로 칸을 채운다.
 private struct FolderMosaic: View {
     let photoIds: [Photo.ID]
+    let edits: [Photo.ID: String]
     let repository: any PhotoRepository
 
     var body: some View {
@@ -347,11 +348,11 @@ private struct FolderMosaic: View {
 
             HStack(spacing: gap) {
                 if let first = photoIds.first {
-                    ThumbnailView(photoId: first, repository: repository)
+                    ThumbnailView(photoId: first, editJson: edits[first], repository: repository)
                     if photoIds.count > 1 {
                         VStack(spacing: gap) {
                             ForEach(photoIds.dropFirst(), id: \.self) {
-                                ThumbnailView(photoId: $0, repository: repository)
+                                ThumbnailView(photoId: $0, editJson: edits[$0], repository: repository)
                             }
                         }
                         .frame(width: (geometry.size.width - gap * 2) / 3)

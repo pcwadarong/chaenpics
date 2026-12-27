@@ -12,7 +12,8 @@ import Foundation
 actor LibraryCache {
     /// 줄의 모양이 바뀌면 올린다. 다른 값이 적힌 파일은 지우고 서버에서 다시 받는다.
     /// 2: 태그, 사진의 태그, 메모, 링크, 다시 추천 안 함의 줄에 순번 대신 항목의 키를 둔다(`RowKey`). 쓰기의 답으로 그 줄만 고친다.
-    static let schemaVersion = 2
+    /// 3: 사진 줄에 `edit_json`, `edited_from_id`를 둔다. 전에 받은 줄에는 없어서, 다시 받기 전까지 편집한 사진이 원본으로 보인다.
+    static let schemaVersion = 3
 
     nonisolated let directory: URL
     private var database: SQLiteDatabase?

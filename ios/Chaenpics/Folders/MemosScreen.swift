@@ -48,7 +48,7 @@ struct MemosScreen: View {
     private func row(_ entry: MemoEntry) -> some View {
         HStack(alignment: .top, spacing: 0) {
             if let photo = entry.photo {
-                ThumbnailView(photoId: photo.id, repository: repository)
+                ThumbnailView(photoId: photo.id, editJson: photo.editJson, repository: repository)
                     .frame(width: 88)
                     .frame(minHeight: 88)
             }

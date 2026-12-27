@@ -135,6 +135,22 @@ struct HTTPPhotoRepository: PhotoRepository {
         return image
     }
 
+    /// 그린 그림은 폰에 두고 다시 그리지 않는다. 이름에 편집 글자의 해시가 들어가 편집이 바뀌면 새로 그린다.
+    func editedThumbnail(for photoId: Photo.ID, editJson: String?, size: ThumbnailSize) async throws -> UIImage {
+        guard let editJson, case .edited(let edit) = PhotoEdit.read(editJson), edit.changesGeometry else {
+            return try await thumbnail(for: photoId, size: size)
+        }
+        let url = files.url(ofEdited: photoId, editJson: editJson, size.file)
+        if let image = UIImage(contentsOfFile: url.path(percentEncoded: false)) { return image }
+        let original = try await thumbnail(for: photoId, size: size)
+        guard let image = edit.rendered(original), let data = image.jpegData(compressionQuality: 0.9) else {
+            throw PhotoEditRenderFailed()
+        }
+        // 못 써도 그린 그림은 보인다. 다음에 다시 그린다.
+        try? files.saveEdited(data, of: photoId, editJson: editJson, size.file)
+        return image
+    }
+
     /// 원본은 크고 내보내기가 끝나면 지우는 사본이라 캐시에 두지 않고 `url`에 바로 받는다.
     func copyOriginal(of photo: Photo, to url: URL) async throws {
         try await client.download("\(Self.photoPath(photo.id))/original", to: url)
