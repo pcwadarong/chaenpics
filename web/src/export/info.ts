@@ -1,7 +1,7 @@
 /**
  * 전체 빼내기에 함께 넣는 JSON. 이 앱을 안 쓰게 돼도 정리한 것이 남게 한다(docs/PLAN.md "전체 데이터 빼내기").
  *
- * - 사진마다 원본 옆에 `<파일 이름>.json`: 날짜 수정, 태그, 메모, 링크, 롤 정보, 위치, 라이브 영상의 경로.
+ * - 사진마다 원본 옆에 `<파일 이름>.json`: 날짜 수정, 태그, 메모, 링크, 롤 정보, 위치, 라이브 영상의 경로, 편집(`edit`).
  * - 맨 위에 `chaenpics.json`: 몇 장을 담고 몇 장을 왜 뺐는지, 라이브 영상을 몇 개 담고 왜 뺐는지, 폴더 나무, 하루 메모.
  *
  * 키는 서버의 이름을 그대로 쓴다. 다시 가져오는 코드가 생기면 api/README.md와 바로 맞춰 볼 수 있다.
@@ -51,6 +51,10 @@ export function photoInfo(library: Library, photo: Photo, video: IncludedVideo |
     source: photo.source,
     imported_at: photo.imported_at,
     live_video: video === null ? null : { path: video.path, sha256: video.sha256, bytes: video.bytes },
+    // 편집은 원본에 입히지 않고 담는다. 서버가 정규화한 글자 그대로라, 앱을 안 쓰게 돼도 docs/PHOTO_EDIT.md의 식으로 다시 그릴 수 있다.
+    // 웹이 모르는 버전이어도 그대로 남긴다. 0016 전의 서버라 값이 없으면 null이다.
+    edit: photo.edit_json ?? null,
+    edited_from_id: photo.edited_from_id ?? null,
   };
 }
 

@@ -200,6 +200,29 @@ describe("전체 빼내기", () => {
       taken_at_override: "2026-01-02T03:04:00Z",
     });
   });
+
+  it("편집한 사진은 원본 바이트 그대로 담고 편집은 JSON의 edit에 서버 글자 그대로 적는다(docs/PHOTO_EDIT.md 3절)", async () => {
+    const editJson = '{"v":1,"turns":1,"color":{"warmth":40}}';
+    // 웹이 모르는 버전도 고치지 않고 남긴다.
+    const unknown = '{"v":2,"curve":[0,1]}';
+    const value = lists((each) => {
+      const [first, second, third] = each.photos;
+      if (first !== undefined) first.edit_json = editJson;
+      if (second !== undefined) Object.assign(second, { edit_json: unknown, edited_from_id: first?.id ?? null });
+      if (third !== undefined) delete third.edit_json;
+    });
+    const [first, second, third] = value.photos as [Photo, Photo, Photo];
+    const { files } = await run({ kind: "all", seen: value.photos }, { lists: value });
+    const list = json(byName(files).get(MANIFEST_NAME));
+    const infoOf = (photo: Photo) => {
+      const entry = list.photos.find((each: { id: string }) => each.id === photo.id);
+      expect(byName(files).get(entry.path)?.bytes).toEqual(contentOf(photo.id));
+      return json(byName(files).get(entry.info_path));
+    };
+    expect(infoOf(first)).toMatchObject({ edit: editJson, edited_from_id: null });
+    expect(infoOf(second)).toMatchObject({ edit: unknown, edited_from_id: first.id });
+    expect(infoOf(third)).toMatchObject({ edit: null, edited_from_id: null });
+  });
 });
 
 describe("맞지 않는 원본", () => {

@@ -62,8 +62,8 @@ describe("라이브 영상을 세는 문구", () => {
 });
 
 describe("내보내기 창의 안내", () => {
-  const texts = (isAll: boolean, liveCount = 0) =>
-    exportNotes({ isAll, liveCount, largest: 0, toFile: true })
+  const texts = (isAll: boolean, liveCount = 0, editedCount = 0) =>
+    exportNotes({ isAll, liveCount, editedCount, largest: 0, toFile: true })
       .map(({ text }) => text)
       .join(" ");
 
@@ -79,5 +79,12 @@ describe("내보내기 창의 안내", () => {
   it("라이브 영상이 있을 때만 용량에 영상이 들지 않는다고 알린다", () => {
     expect(texts(false, 2)).toContain("원본 용량에 라이브 영상은 들지 않아요");
     expect(texts(false, 0)).not.toContain("라이브");
+  });
+
+  it("편집한 사진이 있으면 원본으로 담긴다고 알린다(docs/PHOTO_EDIT.md 3절)", () => {
+    expect(texts(false, 0, 3)).toContain("편집한 사진 3장은 원본으로 담겨요.");
+    expect(texts(false, 0, 3)).not.toContain("JSON");
+    expect(texts(true, 0, 1200)).toContain("편집한 사진 1,200장은 원본으로 담겨요. 편집 내용은 사진 정보 JSON에 남아요.");
+    expect(texts(true, 0, 0)).not.toContain("편집");
   });
 });
