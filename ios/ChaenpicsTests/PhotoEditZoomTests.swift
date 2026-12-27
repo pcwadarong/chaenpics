@@ -94,9 +94,13 @@ struct ZoomedEditTests {
         // 1200만 화소 원본을 반만 남기면 원본 크기 그대로 풀어 또렷하다.
         guard case .edited(let half) = PhotoEdit.read(quarter) else { throw CancellationError() }
         #expect(ZoomedOriginal.decodedEdge(of: CGSize(width: 4032, height: 3024), edit: half) == 4032)
-        // 각도를 주면 그림을 키우니 덜 푼다.
+        // 각도를 주면 그림을 s배 키워 보이는 원본이 1/s로 줄어, 같은 출력에 s배 더 풀되 상한 안이다.
+        // 10도, 4:3이면 s = cos 10° + sin 10° × 4/3 = 1.21634.
         guard case .edited(let tilted) = PhotoEdit.read(#"{"v":1,"angle":10}"#) else { throw CancellationError() }
-        #expect(ZoomedOriginal.decodedEdge(of: large, edit: tilted) < ZoomedOriginal.maxEdge)
+        // 1200만 화소: 4032 × 1.21634 = 4905이 필요하지만 원본보다 크게 풀지 않아 4032.
+        #expect(ZoomedOriginal.decodedEdge(of: CGSize(width: 4032, height: 3024), edit: tilted) == 4032)
+        // 4,800만 화소: 4096 × 1.21634 = 4983이 필요하지만 넓이 상한(8064 × √(4096² / (8064 × 6048)) = 4729)에서 멈춘다.
+        #expect(ZoomedOriginal.decodedEdge(of: large, edit: tilted) == 4729)
     }
 
     /// 원본에 편집을 입혀 읽는다. 크기는 편집 뒤 크기, 어두운 곳은 돌린 자리다. EXIF 방향이 있는 원본도 같다.

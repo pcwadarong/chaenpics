@@ -114,12 +114,12 @@ final class ZoomedOriginal {
     }
 
     /// 원본을 풀 긴 변. 편집한 그림의 한 픽셀이 푼 그림의 한 픽셀쯤 되게 하고, 원본보다 크거나 `maxDecodedPixels`를 넘지 않는다.
-    /// 각도를 주면 그림을 `s`배 키우니 그만큼 덜 풀어도 된다.
+    /// 각도를 주면 그림을 `s`배 키워 틀에 보이는 원본이 `1/s`로 줄어든다. 같은 출력 픽셀을 채우려면 `s`배 더 풀어야 한다.
     nonisolated static func decodedEdge(of oriented: CGSize, edit: PhotoEdit) -> Int {
         let longest = max(oriented.width, oriented.height)
         let output = edit.croppedSize(of: oriented)
         let shrink = min(1, CGFloat(maxEdge) / max(output.width, output.height))
-        let needed = (longest * shrink / edit.angleScale(in: edit.turnedSize(of: oriented))).rounded(.up)
+        let needed = (longest * shrink * edit.angleScale(in: edit.turnedSize(of: oriented))).rounded(.up)
         let budget = (longest * (CGFloat(maxDecodedPixels) / (oriented.width * oriented.height)).squareRoot()).rounded(.down)
         return max(1, Int(min(needed, longest, budget)))
     }
