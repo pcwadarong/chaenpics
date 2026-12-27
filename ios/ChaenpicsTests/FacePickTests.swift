@@ -65,7 +65,7 @@ struct FacePickTests {
         let rest = face.faceIds.subtracting(picked)
 
         let form = NamingForm(subject: .face(subset))
-        form.acceptSuggestion(mom)
+        form.chooseExisting(mom)
         let save = { (count: Int) in
             await form.save(.existing(mom.id)) {
                 try await model.save(form.subject, as: $0, confirmedCount: count, changeId: $1, rest: rest, declinesRest: true)
@@ -76,7 +76,7 @@ struct FacePickTests {
         #expect(rejections.all.isEmpty && model.loader.value?.suggestion(for: face)?.id == "tag-mom")
 
         let retry = NamingForm(subject: .face(subset))
-        retry.acceptSuggestion(mom)
+        retry.chooseExisting(mom)
         #expect(await retry.save(.existing(mom.id)) {
             try await model.save(retry.subject, as: $0, confirmedCount: subset.photoIds.count, changeId: $1, rest: rest, declinesRest: true)
         })
@@ -185,5 +185,48 @@ struct FacePickTests {
         // 뺀 얼굴이 바로 다음 카드로 오고, 엄마를 다시 묻지 않는다.
         try await screen.find("사진 1장")
         #expect(!screen.exists("엄마예요?"))
+    }
+
+    @Test("기존 인물 목록은 닮은 사람이 맨 앞, 나머지는 인물 탭 순서, 숨긴 사람은 맨 뒤여야 하고 반려동물은 없어야 한다")
+    func namingCandidatesOrder() throws {
+        var library = try library()
+        library.tags.append(Chaenpics.Tag(id: "tag-dad", kind: .person, name: "아빠", status: .fixed))
+        let people = People(
+            photos: library.photos, folders: library.folders, tags: library.tags, photoTags: library.photoTags,
+            faces: library.faces, dismissed: [DismissedSuggestion(kind: .hiddenPerson, targetId: "tag-dad", dismissedAt: .distantPast)]
+        )
+        #expect(people.namingCandidates().map(\.id) == ["tag-mom", "tag-jimin", "tag-dad"])
+        #expect(people.namingCandidates(first: "tag-jimin").map(\.id) == ["tag-jimin", "tag-mom", "tag-dad"])
+    }
+
+    @Test("기존 인물 시트를 연 사이 카드의 묶음이 바뀌고 다시 읽혀도, 연 때 고른 얼굴에만 이름이 붙고 뺀 얼굴은 아니라고 적지 않아야 한다", .timeLimit(.minutes(1)))
+    func existingPersonKeepsPickedFaces() async throws {
+        let repository = MockPhotoRepository(library: try library())
+        let suite = suiteName()
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let rejections = NameSuggestionRejections(suiteName: suite)
+        let model = PeopleModel(repository: repository, editor: PhotoEditor(repository: repository), rejections: rejections)
+        await model.loader.load()
+        let face = try #require(model.loader.value?.unknownFaces.first { $0.faceIds.contains("u1") })
+        let picked: Set<Face.ID> = ["u1", "u2"]
+        let screen = try HostedScreen(ExistingPersonSheet(
+            face: face.only(picked), rest: face.faceIds.subtracting(picked), suggestedId: "tag-mom", model: model,
+            repository: repository
+        ))
+        try await screen.tap("엄마")
+        try await screen.find("이 얼굴이 나온 사진 2장을 엄마에게 더해요")
+        try await screen.tap("기존 인물로 돌아가기")
+
+        // 그사이 다른 기기에서 뺀 얼굴 u3에 지민 이름이 붙고 인물 탭을 다시 읽어, 카드에는 다른 묶음이 보인다.
+        _ = try await repository.nameFaces(["u3"], as: .existing("tag-jimin"), confirmedCount: 1, changeId: "elsewhere")
+        await model.loader.load()
+        #expect(model.loader.value?.unknownFaces.first { $0.faceIds.contains("u1") }?.faceIds == ["u1", "u1b", "u2"])
+
+        try await screen.tap("엄마")
+        try await screen.tap("2장에 이름 붙이기")
+        try await waitUntil { (try? await repository.faces())?.contains { $0.id == "u1" && $0.tagId != nil } == true }
+        let faces = Dictionary(uniqueKeysWithValues: try await repository.faces().map { ($0.id, $0.tagId) })
+        #expect(faces == ["mom": "tag-mom", "u1": "tag-mom", "u2": "tag-mom", "u1b": nil, "u3": "tag-jimin", "x": nil])
+        #expect(rejections.all.isEmpty)
     }
 }

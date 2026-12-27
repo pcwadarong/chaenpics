@@ -8,8 +8,13 @@ struct NamingSheet: View {
     var didMerge: (Tag.ID) -> Void = { _ in }
 
     /// 얼굴 묶음에서 뺀 얼굴. 물은 사람에 "맞아요"를 눌렀으면 그 사람으로 저장할 때만 뺀 얼굴을 아니라고 적는다.
+    /// "기존 인물" 목록에서 골랐거나 새 이름을 적었으면 누구인지 답하지 않은 것이라 적지 않는다.
     private let rest: Set<Face.ID>
     private let suggestedId: Tag.ID?
+    /// "기존 인물" 목록에서 넘어왔으면 목록으로 돌아가는 길.
+    private let back: BackButton.Stop?
+    /// 고른 사람 없이 이름을 적는 데서 시작했다.
+    private let startsWithName: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var form: NamingForm
@@ -17,22 +22,23 @@ struct NamingSheet: View {
     @State private var hideError: String?
     @FocusState private var isNameFocused: Bool
 
+    /// - `suggested`: 카드가 물은 닮은 사람에 "맞아요"를 눌렀다.
+    /// - `existing`: "기존 인물" 목록에서 골랐다.
+    /// 둘 다 이름을 다시 묻지 않고 장 수 확인부터 연다. 둘 다 없는 얼굴은 "새 인물"이라 이름을 적는 데서 시작한다.
     init(
-        subject: NamingSubject, name: String = "", suggested: Tag? = nil, rest: Set<Face.ID> = [], model: PeopleModel,
-        repository: any PhotoRepository, didMerge: @escaping (Tag.ID) -> Void = { _ in }
+        subject: NamingSubject, name: String = "", suggested: Tag? = nil, existing: Tag? = nil, rest: Set<Face.ID> = [],
+        back: BackButton.Stop? = nil, model: PeopleModel, repository: any PhotoRepository,
+        didMerge: @escaping (Tag.ID) -> Void = { _ in }
     ) {
         self.model = model
         self.repository = repository
         self.didMerge = didMerge
         self.rest = rest
+        self.back = back
         suggestedId = suggested?.id
+        startsWithName = suggested == nil && existing == nil
         let form = NamingForm(subject: subject, name: name)
-        // 얼굴의 이름은 카드에서 이미 적고 저장을 눌렀거나, 물은 사람에 "맞아요"를 눌렀다.
-        if let suggested {
-            form.acceptSuggestion(suggested)
-        } else if case .face = subject {
-            _ = form.submit(among: model.loader.value?.tags ?? [])
-        }
+        if let chosen = suggested ?? existing { form.chooseExisting(chosen) }
         _form = State(initialValue: form)
     }
 
@@ -41,7 +47,7 @@ struct NamingSheet: View {
 
     private var title: String {
         switch form.subject {
-        case .face: "이름 붙이기"
+        case .face: startsWithName ? "새 인물" : "이름 붙이기"
         case .person: "이름 바꾸기"
         case .newPet: "반려동물 추가"
         }
@@ -57,7 +63,7 @@ struct NamingSheet: View {
     }
 
     var body: some View {
-        SheetScaffold(title: title, isCloseDisabled: form.saving.isSaving || isHiding) {
+        SheetScaffold(title: title, isCloseDisabled: form.saving.isSaving || isHiding, back: back) {
             if case .face(let face) = form.subject { FaceStrip(face: face, repository: repository) }
             switch form.step {
             case .editing: editing
@@ -191,6 +197,60 @@ struct NamingSheet: View {
                 height: Theme.Spacing.minTouchTarget, prominence: prominence,
                 typeface: .body(prominence == .selected ? Theme.Fonts.label.weight(.bold) : Theme.Fonts.label)
             ))
+    }
+}
+
+/// "이 얼굴 누구예요?"의 "기존 인물". 이름 붙은 사람 중 하나를 고르면 이름을 다시 묻지 않고 장 수 확인으로 넘어간다.
+///
+/// 얼굴은 시트를 열 때 고른 것으로 정해 둔다. 그사이 카드의 얼굴이 바뀌거나 인물 탭을 다시 읽어도 고르지 않은 얼굴이나
+/// 다른 묶음에는 이름이 붙지 않는다. 그 얼굴에 서버에서 이름이 붙었으면 저장할 때 서버가 거절한다(`facesChanged`).
+struct ExistingPersonSheet: View {
+    /// 고른 얼굴만 남긴 묶음.
+    let face: UnknownFace
+    /// 묶음에서 뺀 얼굴. 이름이 붙은 뒤 카드에 바로 다음으로 보인다.
+    let rest: Set<Face.ID>
+    /// 카드가 물은 닮은 사람. 목록 맨 앞에 둔다.
+    let suggestedId: Tag.ID?
+    let model: PeopleModel
+    let repository: any PhotoRepository
+
+    @State private var chosen: Tag?
+
+    var body: some View {
+        if let chosen {
+            NamingSheet(
+                subject: .face(face), existing: chosen, rest: rest, back: .init(name: "기존 인물") { self.chosen = nil },
+                model: model, repository: repository
+            )
+            // 다른 사람을 고르면 확인할 이름과 저장 상태를 새로 시작한다.
+            .id(chosen.id)
+        } else {
+            SheetScaffold(title: "기존 인물") {
+                FaceStrip(face: face, repository: repository)
+                let candidates = model.loader.value?.namingCandidates(first: suggestedId) ?? []
+                if candidates.isEmpty {
+                    Text("아직 이름을 붙인 사람이 없어요")
+                        .font(Theme.Fonts.body)
+                        .foregroundStyle(Theme.Colors.pencil)
+                }
+                ForEach(candidates) { person in
+                    let isHidden = model.loader.value?.isHidden(person.id) ?? false
+                    Button { chosen = person.tag } label: {
+                        PersonRow(
+                            name: person.tag.name, photoCount: person.photoCount, photoId: person.facePhotoId,
+                            face: person.faceBox, repository: repository
+                        ) {
+                            if isHidden { MetaBadge(text: "숨김") }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    // 인물 탭의 타일("엄마, 7장")과 다르게 이름과 장 수를 나눠 읽는다.
+                    .accessibilityLabel(person.tag.name)
+                    .accessibilityValue(person.photoCount.photoCountText + (isHidden ? ", 숨김" : ""))
+                }
+            }
+        }
     }
 }
 

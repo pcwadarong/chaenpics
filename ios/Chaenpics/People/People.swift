@@ -124,6 +124,13 @@ struct People: Sendable, PhotoEditable {
     var pets: [Person] { everyone.filter { $0.tag.kind == .pet && !isHidden($0.id) } }
     var hiddenPeople: [Person] { everyone.filter { isHidden($0.id) } }
 
+    /// "기존 인물"에서 이름 없는 얼굴을 넣을 수 있는 사람. `first`(카드가 물은 닮은 사람)가 맨 앞, 나머지는 인물 탭과 같은 순서이고
+    /// 숨긴 사람은 맨 뒤다. 숨긴 사람의 얼굴이 또 나왔을 때도 그 사람에게 넣을 수 있어야 해서다. 반려동물은 얼굴이 없어 넣지 않는다.
+    func namingCandidates(first: Tag.ID? = nil) -> [Person] {
+        let shown = persons
+        return shown.filter { $0.id == first } + shown.filter { $0.id != first } + hiddenPeople.filter { $0.tag.kind == .person }
+    }
+
     func isHidden(_ id: Tag.ID) -> Bool { hiddenPersonIds.contains(id) }
     /// 숨긴 사람도 준다.
     func person(_ id: Tag.ID) -> Person? { everyone.first { $0.id == id } }
