@@ -112,6 +112,13 @@ final class PhotoEditor {
     /// 묶음을 바꾸는 중. 그동안 다른 묶음 바꾸기 버튼을 막는다. 앞의 답이 오기 전에 같은 묶음을 또 바꾸면 순서가 꼬인다.
     private(set) var isSavingSimilar = false
 
+    /// 알림에서 되돌리는 중인 변경. 되돌리는 동안 고르기를 시작하거나 새 알림이 와서 알림이 가려져도 끝까지 돌고,
+    /// 다시 나타난 알림은 이걸 보고 "되돌리는 중"으로 남는다.
+    fileprivate(set) var undoingIds: Set<PhotoChange.ID> = []
+    /// 알림에서 되돌리지 못한 것. 알림은 가려지거나 바뀔 수 있어 결과를 여기 두고, 닫을 때까지 `SaveNotices`가 보여준다.
+    /// 그래서 되돌리기 알림이 말없이 사라졌다면 되돌린 것이다.
+    fileprivate(set) var undoFailures: [UndoFailure] = []
+
     private let repository: any PhotoRepository
     private var favoriteSaves: [Photo.ID: Task<Void, Never>] = [:]
     private var tagSaves: [Photo.ID: Task<Void, Never>] = [:]
@@ -447,6 +454,11 @@ extension PhotoEditor {
     /// 되돌리기 알림을 닫으면 앞의 것도 함께 잊는다. 하나만 지우면 지난 알림이 다시 나온다.
     func dismissBatchChanges() { batchChanges = [] }
 
+    /// 알림이 저절로 사라질 때. 그사이 새로 바꾼 것이 있으면 그 알림은 남긴다. 앞의 것은 닫을 때처럼 함께 잊는다.
+    func expireBatchChange(_ id: PhotoChange.ID) {
+        if batchChanges.last?.id == id { dismissBatchChanges() }
+    }
+
     /// 전에 저장하지 못한 별을 다시 저장하면, 방금 고른 값이 예전 값으로 돌아간다.
     private func forgetFailedFavorites(of photoIds: Set<Photo.ID>) {
         for photoId in failedFavoriteIds.intersection(photoIds) { unsavedFavorites[photoId] = nil }
@@ -565,11 +577,40 @@ extension PhotoEditor {
     /// 되돌리기 알림을 닫으면 앞의 것도 함께 잊는다. 하나만 지우면 지난 알림이 다시 나온다.
     func dismissTagDeletions() { tagDeletions = [] }
 
+    /// `expireBatchChange`와 같다.
+    func expireTagDeletion(_ id: PhotoChange.ID) {
+        if tagDeletions.last?.id == id { dismissTagDeletions() }
+    }
+
     func keep(_ change: PersonChange) { personChanges.append(change) }
     func forget(_ change: PersonChange) { personChanges.removeAll { $0.id == change.id } }
 
     /// 되돌리기 알림을 닫으면 앞의 것도 함께 잊는다. 하나만 지우면 지난 알림이 다시 나온다.
     func dismissPersonChanges() { personChanges = [] }
+
+    /// `expireBatchChange`와 같다.
+    func expirePersonChange(_ id: PhotoChange.ID) {
+        if personChanges.last?.id == id { dismissPersonChanges() }
+    }
+
+    // MARK: 알림에서 되돌리기
+
+
+    /// 되돌렸으면 true. 실패는 `undoFailures`에 남긴다. 같은 변경을 되돌리는 중이면 다시 보내지 않는다.
+    @discardableResult
+    func runUndo(_ id: PhotoChange.ID, prompt: UndoPrompt) async -> Bool {
+        guard !undoingIds.contains(id) else { return false }
+        undoingIds.insert(id)
+        defer { undoingIds.remove(id) }
+        let form = UndoForm(laterChange: prompt.laterChange)
+        let didUndo = await form.undo(with: prompt.undo, fileName: prompt.fileName)
+        // 다시 시도하는 동안에도 앞의 실패 알림은 "되돌리는 중"으로 남고, 끝나면 결과로 바뀐다.
+        undoFailures.removeAll { $0.id == id }
+        if !didUndo { undoFailures.append(UndoFailure(id: id, prompt: prompt, form: form)) }
+        return didUndo
+    }
+
+    func dismissUndoFailure(_ id: PhotoChange.ID) { undoFailures.removeAll { $0.id == id } }
 
     private func sendTags(of photoId: Photo.ID) {
         failedTagPhotoIds.remove(photoId)
@@ -801,6 +842,11 @@ extension PhotoEditor {
 
     /// 되돌리기 알림을 닫으면 앞의 것도 함께 잊는다. 하나만 지우면 지난 알림이 다시 나온다.
     func dismissSimilarChanges() { similarChanges = [] }
+
+    /// `expireBatchChange`와 같다.
+    func expireSimilarChange(_ id: PhotoChange.ID) {
+        if similarChanges.last?.id == id { dismissSimilarChanges() }
+    }
 
     private func rereadSimilar() async {
         guard let (groups, members) = try? await SnapshotRead.together({ [repository] in

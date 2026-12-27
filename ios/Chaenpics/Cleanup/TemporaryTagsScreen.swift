@@ -125,30 +125,23 @@ private struct TagDeletionSheet: View {
     }
 }
 
-/// 임시 태그를 지운 뒤 정리 탭 아래에 나오는 되돌리기 알림과 확인 시트.
+/// 임시 태그를 지운 뒤 정리 탭 아래에 잠깐 나오는 되돌리기 알림.
 struct TagDeletionUndoNotice: View {
     let editor: PhotoEditor
     /// 되돌리지 못하게 막은 사진을 알릴 때 쓴다.
     let fileName: (Photo.ID) -> String?
 
-    @State private var undone: TagDeletion?
-
     var body: some View {
         VStack(spacing: 0) {
             if let deletion = editor.tagDeletions.last {
-                SaveNotice(
-                    message: deletion.summary, buttonTitle: "되돌리기",
-                    action: { undone = deletion }, close: editor.dismissTagDeletions
-                )
+                UndoNotice(
+                    editor: editor, id: deletion.id, kind: .tagDeletion, message: deletion.summary,
+                    prompt: UndoPrompt(
+                        title: deletion.undoTitle, detail: deletion.undoDetail, count: deletion.photoIds.count,
+                        laterChange: TagDeletion.laterChange, fileName: fileName
+                    ) { try await editor.undo(deletion) }
+                ) { editor.expireTagDeletion(deletion.id) }
                 .id(deletion.id)
-            }
-        }
-        .sheet(item: $undone) { deletion in
-            UndoSheet(
-                title: deletion.undoTitle, detail: deletion.undoDetail, count: deletion.photoIds.count,
-                laterChange: TagDeletion.laterChange, fileName: fileName
-            ) {
-                try await editor.undo(deletion)
             }
         }
     }

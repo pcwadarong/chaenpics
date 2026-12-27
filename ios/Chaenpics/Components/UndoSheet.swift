@@ -23,6 +23,19 @@ struct UndoSheet: View {
         _form = State(initialValue: UndoForm(laterChange: laterChange))
     }
 
+    /// 알림의 확인 창에서 되돌리다 막혔을 때 그 결과(`form.errorMessage`)를 이어서 보여준다.
+    init(
+        title: String, detail: String, count: Int, form: UndoForm,
+        fileName: @escaping (Photo.ID) -> String?, store: @escaping () async throws -> Void
+    ) {
+        self.title = title
+        self.detail = detail
+        self.count = count
+        self.fileName = fileName
+        self.store = store
+        _form = State(initialValue: form)
+    }
+
     var body: some View {
         SheetScaffold(title: title, isCloseDisabled: form.isSaving, height: .half) {
             Text(detail)
@@ -36,7 +49,7 @@ struct UndoSheet: View {
                 Button {
                     Task { if await form.undo(with: store, fileName: fileName) { dismiss() } }
                 } label: {
-                    Text(form.isSaving ? "되돌리는 중" : count < 2 ? "되돌리기" : "\(count.photoCountText) 모두 되돌리기").frame(maxWidth: .infinity)
+                    Text(form.isSaving ? "되돌리는 중" : UndoPrompt.buttonTitle(count: count, fallback: "되돌리기")).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
                 .disabled(!form.canUndo)
