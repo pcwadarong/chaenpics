@@ -14,14 +14,47 @@ struct Person: Identifiable, Hashable, Sendable {
 
 /// 아직 이름이 없는, 같은 사람으로 묶인 얼굴들.
 struct UnknownFace: Identifiable, Hashable, Sendable {
+    /// 묶음의 얼굴 하나.
+    struct Member: Identifiable, Hashable, Sendable {
+        let id: Face.ID
+        let photoId: Photo.ID
+        let box: FaceBox?
+    }
+
     let faceIds: Set<Face.ID>
     /// 최근에 찍은 순서다.
     let photoIds: [Photo.ID]
     /// 사진마다 이 얼굴의 위치. 위치를 모르는 사진은 없고, 그 사진은 전체를 보여준다.
     var boxes: [Photo.ID: FaceBox] = [:]
+    /// 얼굴마다 하나. `photoIds` 순서이고 한 사진 안에서는 id 순서다. 한 사진에 이 묶음의 얼굴이 둘일 수 있다.
+    var members: [Member] = []
 
     /// 묶음은 저장하지 않아서 id가 없다.
     var id: Face.ID { faceIds.min() ?? "" }
+
+    /// `members`는 사진 순서, 한 사진 안에서는 id 순서여야 한다.
+    init(members: [Member]) {
+        self.members = members
+        faceIds = Set(members.map(\.id))
+        var seen = Set<Photo.ID>()
+        photoIds = members.map(\.photoId).filter { seen.insert($0).inserted }
+        // 한 사진에 같은 사람의 얼굴이 둘 이상이면 위치를 아는 얼굴 중 id가 앞선 것이라, 다시 읽어도 같은 얼굴이 나온다.
+        for member in members where boxes[member.photoId] == nil {
+            if let box = member.box { boxes[member.photoId] = box }
+        }
+    }
+
+    init(faceIds: Set<Face.ID>, photoIds: [Photo.ID], boxes: [Photo.ID: FaceBox] = [:]) {
+        self.faceIds = faceIds
+        self.photoIds = photoIds
+        self.boxes = boxes
+    }
+
+    /// 고른 얼굴만 남긴 묶음. 사진은 고른 얼굴이 나온 것만 남아, 이름을 붙일 장 수와 서버에 보낼 얼굴이 고른 것과 같다.
+    /// 뺀 얼굴만 나온 사진은 빠지고, 고른 얼굴과 뺀 얼굴이 함께 나온 사진은 남는다.
+    func only(_ picked: Set<Face.ID>) -> UnknownFace {
+        UnknownFace(members: members.filter { picked.contains($0.id) })
+    }
 }
 
 /// 인물 탭에서만 보이는 것을 바꾼 것. 사진에 붙은 태그와 이름은 다른 탭도 읽어서 `SavedEdit`으로 알린다.
@@ -30,8 +63,10 @@ enum PeopleEdit: Sendable {
     case faces(Set<Face.ID>, Tag.ID?)
     case removed(Tag.ID)
     case hidden(DismissedSuggestion.Kind, Set<String>, Bool)
-    /// 이 얼굴들에 그 사람을 제안했더니 "아니에요"라고 했다.
-    case rejectedSuggestion(Set<Face.ID>, Tag.ID)
+    /// 이 얼굴들에 그 사람을 제안했더니 "아니에요"라고 했다. false면 그 기록을 거둔다(뺀 얼굴의 이름 붙이기를 되돌림).
+    case rejectedSuggestion(Set<Face.ID>, Tag.ID, Bool)
+    /// 몇 개만 골라 이름을 붙이고 남은 얼굴. 기다리지 않고 이어서 이름을 적게 카드에 바로 다음으로 보여준다.
+    case showFirst(Set<Face.ID>)
 }
 
 /// 인물 탭에 보여줄 값.
@@ -50,6 +85,8 @@ struct People: Sendable, PhotoEditable {
     /// 처음 읽은 뒤 얼굴이 빠진 사람(이름 붙이기나 합치기를 되돌림). `nearbyPeople`에는 빠진 얼굴과 잰 거리가 남아 있어,
     /// 그 얼굴 때문에 닮았다고 볼 수 있다. 다시 읽을 때까지 묻지 않는다.
     private var changedSinceLoad: Set<Tag.ID> = []
+    /// 이 얼굴이 든 묶음을 맨 앞에 둔다(`PeopleEdit.showFirst`). 다시 읽으면 사진이 많은 순으로 돌아간다.
+    private var shownFirst: Set<Face.ID> = []
     /// 숨긴 사람까지. 사진이 많은 사람부터다.
     private var everyone: [Person] = []
 
@@ -141,8 +178,14 @@ struct People: Sendable, PhotoEditable {
             hiddenPersonIds = isHidden ? hiddenPersonIds.union(ids) : hiddenPersonIds.subtracting(ids)
         case .hidden(.hiddenFace, let ids, let isHidden):
             hiddenFaceIds = isHidden ? hiddenFaceIds.union(ids) : hiddenFaceIds.subtracting(ids)
-        case .rejectedSuggestion(let faceIds, let tagId):
+        case .rejectedSuggestion(let faceIds, let tagId, true):
             for faceId in faceIds { rejectedSuggestions[faceId, default: []].insert(tagId) }
+        case .showFirst(let faceIds): shownFirst = faceIds
+        case .rejectedSuggestion(let faceIds, let tagId, false):
+            for faceId in faceIds {
+                rejectedSuggestions[faceId]?.remove(tagId)
+                if rejectedSuggestions[faceId]?.isEmpty == true { rejectedSuggestions[faceId] = nil }
+            }
         }
     }
 
@@ -177,7 +220,11 @@ struct People: Sendable, PhotoEditable {
 
         // 휴지통에 있는 사진의 얼굴은 확인할 장 수에 들어가지 않게 뺀다.
         let unnamed = faces.filter { $0.tagId == nil && order[$0.photoId] != nil }
-        unknownFaces = grouped(unnamed.filter { !hiddenFaceIds.contains($0.id) }, order: order)
+        let unknown = grouped(unnamed.filter { !hiddenFaceIds.contains($0.id) }, order: order)
+        // 남은 얼굴이 묶음 둘로 나뉘어 있으면 그 둘이 사진이 많은 순으로 앞에 온다.
+        let shownFirst = shownFirst
+        let isFirst = { (face: UnknownFace) in !face.faceIds.isDisjoint(with: shownFirst) }
+        unknownFaces = unknown.filter(isFirst) + unknown.filter { !isFirst($0) }
         hiddenFaces = grouped(unnamed.filter { hiddenFaceIds.contains($0.id) }, order: order)
     }
 
@@ -206,11 +253,9 @@ struct People: Sendable, PhotoEditable {
         }
         return byCluster.values
             .map { (faces: [Face]) -> UnknownFace in
-                UnknownFace(
-                    faceIds: Set(faces.map(\.id)),
-                    photoIds: Set(faces.map(\.photoId)).sorted { order[$0]! < order[$1]! },
-                    boxes: Self.boxes(of: faces)
-                )
+                UnknownFace(members: faces
+                    .sorted { (order[$0.photoId]!, $0.id) < (order[$1.photoId]!, $1.id) }
+                    .map { UnknownFace.Member(id: $0.id, photoId: $0.photoId, box: $0.bbox) })
             }
             .sorted { ($1.photoIds.count, $0.id) < ($0.photoIds.count, $1.id) }
     }

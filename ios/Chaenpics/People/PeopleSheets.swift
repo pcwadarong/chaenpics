@@ -7,6 +7,10 @@ struct NamingSheet: View {
     /// 합친 뒤에 남은 사람을 알린다.
     var didMerge: (Tag.ID) -> Void = { _ in }
 
+    /// 얼굴 묶음에서 뺀 얼굴. 물은 사람에 "맞아요"를 눌렀으면 그 사람으로 저장할 때만 뺀 얼굴을 아니라고 적는다.
+    private let rest: Set<Face.ID>
+    private let suggestedId: Tag.ID?
+
     @Environment(\.dismiss) private var dismiss
     @State private var form: NamingForm
     @State private var isHiding = false
@@ -14,12 +18,14 @@ struct NamingSheet: View {
     @FocusState private var isNameFocused: Bool
 
     init(
-        subject: NamingSubject, name: String = "", suggested: Tag? = nil, model: PeopleModel, repository: any PhotoRepository,
-        didMerge: @escaping (Tag.ID) -> Void = { _ in }
+        subject: NamingSubject, name: String = "", suggested: Tag? = nil, rest: Set<Face.ID> = [], model: PeopleModel,
+        repository: any PhotoRepository, didMerge: @escaping (Tag.ID) -> Void = { _ in }
     ) {
         self.model = model
         self.repository = repository
         self.didMerge = didMerge
+        self.rest = rest
+        suggestedId = suggested?.id
         let form = NamingForm(subject: subject, name: name)
         // 얼굴의 이름은 카드에서 이미 적고 저장을 눌렀거나, 물은 사람에 "맞아요"를 눌렀다.
         if let suggested {
@@ -141,9 +147,12 @@ struct NamingSheet: View {
     private func save(_ name: PersonName) {
         // 누른 순간에 보이던 장 수를 보낸다.
         let confirmedCount = count.all
+        let declinesRest = suggestedId.map { name == .existing($0) } ?? false
         Task {
             let isSaved = await form.save(name) {
-                try await model.save(form.subject, as: $0, confirmedCount: confirmedCount, changeId: $1)
+                try await model.save(
+                    form.subject, as: $0, confirmedCount: confirmedCount, changeId: $1, rest: rest, declinesRest: declinesRest
+                )
             }
             guard isSaved else { return }
             dismiss()

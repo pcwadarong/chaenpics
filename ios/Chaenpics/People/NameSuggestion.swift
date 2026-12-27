@@ -108,9 +108,21 @@ struct NameSuggestionRejections: Sendable {
         (defaults.dictionary(forKey: Self.key) as? [String: [String]] ?? [:]).mapValues(Set.init)
     }
 
-    func insert(_ tagId: Tag.ID, for faceIds: Set<Face.ID>) {
+    /// 새로 적은 얼굴을 준다. 이미 그 사람을 아니라고 했던 얼굴은 빠진다.
+    @discardableResult
+    func insert(_ tagId: Tag.ID, for faceIds: Set<Face.ID>) -> Set<Face.ID> {
         var all = all
-        for faceId in faceIds { all[faceId, default: []].insert(tagId) }
+        let added = faceIds.filter { all[$0, default: []].insert(tagId).inserted }
+        save(all)
+        return added
+    }
+
+    func remove(_ tagId: Tag.ID, for faceIds: Set<Face.ID>) {
+        var all = all
+        for faceId in faceIds {
+            all[faceId]?.remove(tagId)
+            if all[faceId]?.isEmpty == true { all[faceId] = nil }
+        }
         save(all)
     }
 
