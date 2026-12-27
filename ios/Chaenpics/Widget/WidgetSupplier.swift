@@ -81,9 +81,16 @@ struct WidgetSupplier: Sendable {
         SHA256.hash(data: Data(photoId.utf8)).map { String(format: "%02x", $0) }.joined() + ".jpg"
     }
 
+    /// 편집을 입혀 그리는 사진은 `{사진 id 해시}-{edit_json 해시}.jpg`다. 이름이 편집을 따라 바뀌어야 편집하거나 원래대로 한 뒤
+    /// 이미 있는 옛 그림을 쓰지 않고 다시 그린다. 편집이 없거나 앱이 모르는 편집이면(원본으로 보인다) 지금처럼 사진 id만 쓴다.
+    static func thumbnailName(of photo: Photo) -> String {
+        guard photo.drawsEdit, let editJson = photo.editJson else { return thumbnailName(of: photo.id) }
+        return PhotoFileCache.editedFileName(of: photo.id, editJson: editJson)
+    }
+
     /// 이미 있으면 다시 그리지 않고 쓴 시각만 새로 한다. 상한을 넘거나 받지 못하면 nil이다.
     private func thumbnail(of photo: Photo, usedBytes: inout Int) async -> String? {
-        let name = Self.thumbnailName(of: photo.id)
+        let name = Self.thumbnailName(of: photo)
         let url = store.thumbnailURL(name)
         let fileManager = FileManager.default
         if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
@@ -94,7 +101,8 @@ struct WidgetSupplier: Sendable {
         }
         guard fetchesNewThumbnails else { return nil }
         // 1600px 썸네일을 줄인다. 512px는 3:2 사진의 짧은 변이 341px이라 정사각형으로 자르면 흐려진다.
-        guard let image = try? await repository.thumbnail(for: photo.id, size: .large),
+        // 편집한 사진은 편집을 입힌 뒤 가운데를 자른다(docs/PHOTO_EDIT.md 2절 "위젯").
+        guard let image = try? await repository.editedThumbnail(for: photo.id, editJson: photo.editJson, size: .large),
               let data = Self.squareJPEG(image),
               usedBytes + data.count <= byteLimit,
               (try? data.write(to: url, options: .atomic)) != nil

@@ -130,10 +130,9 @@ struct PhotoPager: View {
         guard let settled = step.settled else { return }
         animate { tracking.settle(to: settled) }
         guard settled.isZoomed else { return }
-        // 확대한 원본에 편집을 입히는 일은 조각 2b다. 그 전에는 편집한 사진에서 원본을 받지 않는다(편집 전 모습이 보인다).
-        guard let photo = photo(photoId), !photo.drawsEdit, original.image(of: photoId) == nil else { return }
+        guard let photo = photo(photoId), original.image(of: photoId, editJson: photo.editJson) == nil else { return }
         let fitted = PhotoZoom.fitted(image.size, in: container)
-        let originalEdge = CGFloat(min(max(photo.width, photo.height), ZoomedOriginal.maxEdge))
+        let originalEdge = CGFloat(ZoomedOriginal.shownEdge(of: photo))
         let needsSharper = PhotoZoom.needsSharper(
             scale: settled.scale, fittedEdge: max(fitted.width, fitted.height), displayScale: displayScale,
             imageEdge: max(image.size.width, image.size.height) * image.scale, originalEdge: originalEdge
@@ -176,12 +175,12 @@ struct PhotoPager: View {
                 Color.clear
                     .overlay {
                         // 원본은 썸네일과 가로세로 비율이 같아 바꿔 그려도 자리가 그대로다.
-                        FittedImage(image: original.image(of: id) ?? image, fill: fill)
+                        FittedImage(image: original.image(of: id, editJson: editJson(of: id)) ?? image, fill: fill)
                             .allowsHitTesting(false)
                     }
                     .overlay {
                         if liveVideos.isPlaying(id), case .loaded(let url) = liveVideos.video {
-                            LiveVideoPlayer(url: url, fills: fill >= 0.5) { liveVideos.finished(id) }
+                            LiveVideoPlayer(url: url, editJson: editJson(of: id), fills: fill >= 0.5) { liveVideos.finished(id) }
                         }
                     }
                     .scaleEffect(pageZoom.scale)

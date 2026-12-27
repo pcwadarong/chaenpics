@@ -47,6 +47,7 @@ actor MockOriginals {
         else { throw CocoaError(.fileWriteUnknown) }
         context.setFillColor(color.cgColor)
         context.fill(CGRect(x: 0, y: 0, width: photo.width, height: photo.height))
+        if photo.editJson != nil { markEdited(context, width: photo.width, height: photo.height) }
 
         let time = shotTime(of: photo)
         var properties: [CFString: Any] = [
@@ -94,7 +95,7 @@ actor MockOriginals {
         // 길이까지 맞추지는 않는다. 동영상은 1초짜리 한 색 화면이다.
         for (second, color) in colors.enumerated() {
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
-            guard let pool = adaptor.pixelBufferPool, let frame = frame(from: pool, color: color),
+            guard let pool = adaptor.pixelBufferPool, let frame = frame(from: pool, color: color, marksEdit: photo.editJson != nil),
                   adaptor.append(frame, withPresentationTime: CMTime(value: CMTimeValue(second), timescale: 1))
             else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         }
@@ -104,7 +105,7 @@ actor MockOriginals {
         return try Data(contentsOf: url)
     }
 
-    private static func frame(from pool: CVPixelBufferPool, color: UIColor) -> CVPixelBuffer? {
+    private static func frame(from pool: CVPixelBufferPool, color: UIColor, marksEdit: Bool) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
         guard let buffer else { return nil }
@@ -118,7 +119,15 @@ actor MockOriginals {
         )
         context?.setFillColor(color.cgColor)
         context?.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        if marksEdit, let context { markEdited(context, width: width, height: height) }
         return buffer
+    }
+
+    /// 썸네일(`MockPhotoRepository`)처럼 편집한 사진은 왼쪽 위 4분의 1을 어둡게 그린다. 한 색이면 확대한 원본과
+    /// 라이브 포토 영상에서 돌리고 자른 것이 보이지 않는다. `CGContext`는 y가 위라 위쪽 절반이 `height / 2`부터다.
+    private static func markEdited(_ context: CGContext, width: Int, height: Int) {
+        context.setFillColor(UIColor(white: 0.1, alpha: 0.35).cgColor)
+        context.fill(CGRect(x: 0, y: CGFloat(height) / 2, width: CGFloat(width) / 2, height: CGFloat(height) / 2))
     }
 
     private static func item(_ identifier: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {

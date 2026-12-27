@@ -138,7 +138,7 @@ protocol PhotoRepository: OriginalFiles {
     /// 이름은 `Folder.normalizedName(_:)`으로 맞춰 저장하고 비교한다. 비었으면 `presetNameEmpty`를 던진다.
     /// 같은 이름이 있으면 `replacing`이 참일 때만 바꾸고, 아니면 `presetNameTaken`을 던진다. 저장한 프리셋을 돌려준다.
     func saveExportPreset(_ preset: ExportPreset, replacing: Bool) async throws -> ExportPreset
-    /// 원본 썸네일. 분석, 위젯, 중복 판별처럼 편집 전 그림이 필요한 곳이 쓴다(docs/PHOTO_EDIT.md 3절).
+    /// 원본 썸네일. 분석, 중복 판별처럼 편집 전 그림이 필요한 곳이 쓴다(docs/PHOTO_EDIT.md 3절).
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
     /// 화면에 보일 썸네일. `editJson`(사진의 `editJson` 그대로)의 돌리기와 자르기를 원본 썸네일에 입힌다.
     /// 편집이 없거나, 기하가 없거나, 앱이 모르는 편집이면 원본 썸네일을 그대로 준다.

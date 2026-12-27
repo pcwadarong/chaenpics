@@ -239,22 +239,13 @@ extension PhotoEdit {
 extension PhotoEdit {
     /// 방향을 적용한 썸네일에 돌리기, 반전, 각도, 자르기를 입힌다. 색은 아직 입히지 않는다(조각 4).
     /// 기하가 없으면 그리지 않고 nil이다. 쓰는 쪽은 원본 썸네일을 그대로 쓴다.
+    /// 그리는 식은 `applied(to:pixels:)` 하나다(PhotoEditDrawing.swift).
     func rendered(_ image: UIImage) -> UIImage? {
-        guard changesGeometry else { return nil }
-        let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        guard changesGeometry, let source = Self.upright(image) else { return nil }
+        let size = source.extent.size
         guard size.width > 0, size.height > 0 else { return nil }
-        let output = croppedSize(of: size)
-        let pixels = CGSize(width: max(1, output.width.rounded()), height: max(1, output.height.rounded()))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let transform = transform(for: size)
-        return UIGraphicsImageRenderer(size: pixels, format: format).image { context in
-            context.cgContext.interpolationQuality = .high
-            // 반올림한 크기에 맞춰 조금 늘인다. 1픽셀이 안 되는 차이라 비율은 그대로 보인다.
-            context.cgContext.scaleBy(x: pixels.width / output.width, y: pixels.height / output.height)
-            context.cgContext.concatenate(transform)
-            image.draw(in: CGRect(origin: .zero, size: size))
+        return Self.render(applied(to: source, pixels: outputPixels(of: size)), colorSpace: image.cgImage?.colorSpace).map {
+            UIImage(cgImage: $0)
         }
     }
 }
