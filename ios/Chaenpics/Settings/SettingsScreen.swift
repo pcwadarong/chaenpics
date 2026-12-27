@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 설정 탭. 알림, 집 위치, 비슷한 사진 기준이 있다. 시안이 없어 `docs/DESIGN.md`의 토큰과 공용 컴포넌트로 만들었다.
+/// 설정 탭. 알림, 집 위치, 비슷한 사진 기준, 웹 바로가기가 있다. 시안이 없어 `docs/DESIGN.md`의 토큰과 공용 컴포넌트로 만들었다.
 /// 설명 글은 없으면 잘못 고르거나 놀랄 것만 한 줄로 둔다.
 struct SettingsScreen: View {
     let notifier: PhoneNotifier
@@ -43,6 +43,12 @@ struct SettingsScreen: View {
                         .padding(.top, 32)
                     SegmentPicker(options: SimilarSettings.Level.allCases, selection: $similarLevel, title: \.title)
                     caption("직접 묶거나 푼 건 두고, 다음에 앱을 열 때 다시 묶어요")
+                    if let webURL = WebViewer.current {
+                        sectionTitle("웹")
+                            .padding(.top, 32)
+                        WebLinkSection(url: webURL)
+                        caption("컴퓨터에서 열려면 주소를 복사하거나 공유해요")
+                    }
                     if signOut != nil {
                         sectionTitle("계정")
                             .padding(.top, 32)
