@@ -178,7 +178,9 @@ export function mountApp(
     viewer = null;
     const photo = library.photoById.get(photoId);
     if (photo === undefined) {
-      nav.replace({ view, photo: null });
+      // 이 사진 칸을 목록으로 바꿔 적으면 같은 목록 칸이 둘 남아 뒤로가기 한 번이 아무 일도 안 한다.
+      // 사진은 늘 그 목록에서 열었으므로 앞 칸(목록)으로 돌아간다. 앞 칸이 없으면 목록으로 바꾼다.
+      nav.back({ view, photo: null });
       showUndoNotice(MISSING_PHOTO, null);
       return;
     }
@@ -324,8 +326,9 @@ export function mountApp(
     // 거르기는 같은 화면의 바뀜이라 히스토리를 쌓지 않는다. 칩을 여러 번 눌러도 뒤로가기 한 번이면 앞 화면이다.
     const setFilter = (filter: PhotoFilter) => {
       view = { ...current, filter };
-      nav.replace({ view, photo: null });
+      // 고르기 칸을 먼저 걷어 내야 새 거르기가 화면 칸에 적힌다.
       unpick();
+      nav.replace({ view, photo: null });
       draw();
     };
     const filtered = current.filter.favoritesOnly || current.filter.tagIds.size > 0;
@@ -613,8 +616,16 @@ const MISSING_PHOTO = "이 사진이 없어요. 휴지통으로 갔거나 지운
 /** 서랍을 쓰는 폭. app.css의 `@media (max-width: 899px)`와 같아야 한다. */
 const NARROW = "(max-width: 899px)";
 
-/** 지금 그려 둔 화면의 수명. `mountApp`을 다시 부르면 끊는다. */
+/** 지금 그려 둔 화면의 수명. `mountApp`을 다시 부르거나 `unmountApp`으로 끊는다. */
 let mounted = new AbortController();
+
+/**
+ * 목록을 다시 받기 전에 지금 화면을 놓는다. 받다 실패해 오류 화면이 떠도 지난 화면의 히스토리가
+ * 뒤로가기를 받아 떨어진 화면에 그리거나 지난 라이브러리의 사진 보기를 열지 않게 한다.
+ */
+export function unmountApp() {
+  mounted.abort();
+}
 
 /** 휴지통 보내기와 되돌리기가 쓰는 것. `reload`는 목록을 처음부터 다시 받는다. */
 export type TrashDeps = { client: Client; reload: () => void };

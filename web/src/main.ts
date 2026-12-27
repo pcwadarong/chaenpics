@@ -8,7 +8,7 @@ import { createEditRenderer } from "./edit/renderer.ts";
 import type { ExportDeps } from "./export/exportPanel.ts";
 import { createFileLoader, type FileLoader } from "./files/fileLoader.ts";
 import { buildLibrary, type LibraryLists } from "./library/library.ts";
-import { mountApp, type SignOutResult } from "./ui/app.ts";
+import { mountApp, type SignOutResult, unmountApp } from "./ui/app.ts";
 import { confirmSignOut } from "./ui/confirmSignOut.ts";
 import { button, h } from "./ui/dom.ts";
 import { isBusy, reloadOnPurpose } from "./ui/leaving.ts";
@@ -120,6 +120,7 @@ async function readLists(client: Client): Promise<LibraryLists> {
 /** 목록을 모두 받은 뒤에 그린다. */
 async function load(client: Client, files: FileLoader, exportDeps: ExportDeps, session?: Session) {
   if (app === null) return;
+  unmountApp();
   app.replaceChildren(
     h("div", { class: "page-state" }, h("p", { class: "status", text: "사진 정보를 불러오는 중이에요", attrs: { role: "status" } })),
   );

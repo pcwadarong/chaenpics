@@ -59,13 +59,23 @@ const SETTLE_MS = 1000;
  */
 export const WRITE_MS = 350;
 
+/**
+ * 사파리의 한도(30초에 100번)보다 조금 아래로 잡은 예산. push와 replace를 함께 센다.
+ * 모아 적는 replace(넘기기, 검색어, 스크롤)는 `REPLACE_BUDGET`을 넘으면 창이 빌 때까지 미뤄, 화면을 옮기는 push의 몫을 남긴다.
+ */
+const WINDOW_MS = 30_000;
+const REPLACE_BUDGET = 80;
+
+/** 히스토리 칸에 놓인 창. `waiting`은 앞의 이동을 기다려 아직 칸을 넣지 않음, `none`은 브라우저가 칸 넣기를 거절해 칸 없이 열림. */
+type LayerEntry = { n: number | null; state: "waiting" | "placed" | "none"; close: () => boolean };
+
 export function createNav(deps: NavDeps): Nav & { start: () => void } {
   const { history } = deps;
   /** 브라우저가 있는(또는 기다리는 이동이 끝나면 있을) 칸. */
   let at: Entry;
   /** 지금 그린 화면의 칸. */
   let base: Entry;
-  const layers: { n: number | null; close: () => boolean }[] = [];
+  const layers: LayerEntry[] = [];
   /** 우리가 부른 `history.go`를 기다리는 중이면 그 결과를 어떻게 다룰지. 그동안 들어온 일은 줄을 세운다. */
   let pending: { ignore: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
   const queue: (() => void)[] = [];
@@ -75,31 +85,63 @@ export function createNav(deps: NavDeps): Nav & { start: () => void } {
   const places = new Map<number, SavedPlace>();
   let lastWrite = Number.NEGATIVE_INFINITY;
   let trailing: ReturnType<typeof setTimeout> | null = null;
+  /** 최근 30초 안에 히스토리에 적은 시각. */
+  const stamps: number[] = [];
 
   const entryOf = (n: number, baseN: number, place: SavedPlace, scroll = 0): Entry => ({ chaenpics: 1, n, base: baseN, place, scroll });
   const placeOf = (entry: Entry) => loadPlace(entry.place) ?? deps.fresh();
-  const topLayer = () => layers.findLast((layer) => layer.n !== null);
+  const topLayer = () => layers.findLast((layer) => layer.state === "placed");
 
-  /** 브라우저가 거절해도(잦은 호출) 화면은 그대로 둔다. 메모리의 `places`가 남아 있다. */
-  function write(kind: "push" | "replace", url?: string, flush?: Entry) {
-    if (trailing !== null) clearTimeout(trailing);
-    trailing = null;
-    lastWrite = Date.now();
+  function used(now: number) {
+    while (stamps.length > 0 && (stamps[0] ?? 0) <= now - WINDOW_MS) stamps.shift();
+    return stamps.length;
+  }
+
+  /**
+   * `entry`를 히스토리에 적는다. 브라우저가 거절하면(사파리의 호출 한도) `false`다.
+   * 부르는 쪽은 성공한 뒤에만 칸 번호(`at`, `base`, 창의 `n`)를 옮긴다. 거절된 칸을 있다고 믿으면 닫기가 한 칸 더 뒤로 간다.
+   */
+  function write(kind: "push" | "replace", entry: Entry, url?: string): boolean {
+    stamps.push(Date.now());
     try {
-      // 모아 두던 것이 있으면 새 칸을 넣기 전에 지금 칸에 적는다.
-      if (flush !== undefined) history.replaceState(flush, "", placeUrl(placeOf(flush)));
-      if (kind === "push") history.pushState(at, "", url);
-      else history.replaceState(at, "", url);
+      if (kind === "push") history.pushState(entry, "", url);
+      else history.replaceState(entry, "", url);
+      return true;
     } catch (error) {
       console.error(error);
+      return false;
     }
   }
 
-  function writeSoon(url: string) {
+  function cancelTrailing() {
+    if (trailing !== null) clearTimeout(trailing);
+    trailing = null;
+  }
+
+  /** 모아 두던 것을 지금 칸에 적는다. 거절되면 조금 뒤에 다시 적는다. 메모리의 `places`는 이미 맞다. */
+  function flush() {
+    if (trailing !== null) clearTimeout(trailing);
+    trailing = null;
+    lastWrite = Date.now();
+    if (!write("replace", at, placeUrl(placeOf(at)))) trailing = setTimeout(flush, WRITE_MS * 4);
+  }
+
+  function writeSoon() {
     if (trailing !== null) return;
-    const wait = lastWrite + WRITE_MS - Date.now();
-    if (wait <= 0) return write("replace", url);
-    trailing = setTimeout(() => write("replace", placeUrl(placeOf(at))), wait);
+    const now = Date.now();
+    const crowded = used(now) >= REPLACE_BUDGET ? (stamps[0] ?? now) + WINDOW_MS - now : 0;
+    const wait = Math.max(lastWrite + WRITE_MS - now, crowded);
+    if (wait <= 0) return flush();
+    trailing = setTimeout(flush, wait);
+  }
+
+  /** 화면 칸에 돌아왔는데 그 칸의 state가 메모리와 다르면(창 칸 위에서 바꾼 거르기 등) 고쳐 적는다. */
+  function reconcile() {
+    const known = places.get(at.base);
+    if (known === undefined || at.n !== at.base || JSON.stringify(known) === JSON.stringify(at.place)) return;
+    at = { ...at, place: known };
+    if (used(Date.now()) < REPLACE_BUDGET) flush();
+    else writeSoon();
   }
 
   function run(job: () => void) {
@@ -128,13 +170,15 @@ export function createNav(deps: NavDeps): Nav & { start: () => void } {
     });
   }
 
+  /** 떠나기 전에 보던 자리와 모아 두던 것을 지금 칸에 적는다. 예산이 모자라면 메모리에만 둔다. */
   function saveScroll() {
     const scroll = deps.scrollY();
     if (scroll !== null) {
       scrolls.set(base.n, scroll);
       at = { ...at, scroll };
     }
-    write("replace", placeUrl(placeOf(at)));
+    if (used(Date.now()) < REPLACE_BUDGET) flush();
+    else cancelTrailing();
   }
 
   function closeLayers() {
@@ -147,7 +191,7 @@ export function createNav(deps: NavDeps): Nav & { start: () => void } {
     if (saved === null || place === null || placeUrl(place) !== deps.pathname()) {
       const fresh = deps.fresh();
       at = base = entryOf(0, 0, savePlace(fresh));
-      write("replace", placeUrl(fresh));
+      write("replace", at, placeUrl(fresh));
       places.set(0, at.place);
       deps.render(fresh, 0);
     } else {
@@ -170,7 +214,7 @@ export function createNav(deps: NavDeps): Nav & { start: () => void } {
           if (pending !== null || scroll === null || scroll === at.scroll) return;
           scrolls.set(base.n, scroll);
           at = { ...at, scroll };
-          writeSoon(placeUrl(placeOf(at)));
+          writeSoon();
         }, SCROLL_SAVE_MS);
       },
       { signal: deps.signal, passive: true },
@@ -188,7 +232,7 @@ export function createNav(deps: NavDeps): Nav & { start: () => void } {
       clearTimeout(scrolled);
       if (pending !== null) clearTimeout(pending.timer);
       // 목록을 다시 받아 그리기 전에, 모아 두던 것(검색어, 넘긴 사진)을 적는다. 보던 자리는 스크롤할 때 적어 두었다.
-      if (trailing !== null && pending === null) write("replace", placeUrl(placeOf(at)));
+      if (trailing !== null && pending === null) flush();
       if (trailing !== null) clearTimeout(trailing);
     });
   }
@@ -203,16 +247,23 @@ export function createNav(deps: NavDeps): Nav & { start: () => void } {
       clearTimeout(timer);
       pending = null;
       if (entry !== null) at = entry;
-      if (ignore || entry === null) return drain();
+      if (ignore || entry === null) {
+        if (entry !== null) reconcile();
+        return drain();
+      }
     }
     if (entry === null) return drain();
-    // 뒤로 온 만큼 창을 닫는다. 닫을 수 없는 창(보내는 중)이면 그 창의 칸으로 되돌아간다.
-    for (let top = topLayer(); top?.n != null && top.n > entry.n; top = topLayer()) {
+    // 뒤로 온 만큼 창을 닫는다. 칸 없이 연 창은 어느 이동에서든 닫는다.
+    // 닫을 수 없는 창(보내는 중)이면 그 창의 칸(칸이 없으면 떠나온 칸)으로 되돌아간다.
+    const from = at.n;
+    for (let top = layers.at(-1); top !== undefined; top = layers.at(-1)) {
+      const above = top.state === "none" || (top.state === "placed" && top.n !== null && top.n > entry.n);
+      if (!above) break;
       layers.pop();
       if (!top.close()) {
         layers.push(top);
         at = entry;
-        travel(top.n - entry.n, true);
+        travel((top.n ?? from) - entry.n, true);
         return;
       }
     }
@@ -222,10 +273,7 @@ export function createNav(deps: NavDeps): Nav & { start: () => void } {
       if (leaving !== null) scrolls.set(base.n, leaving);
       const known = places.get(entry.base);
       base = entryOf(entry.base, entry.base, known ?? entry.place, entry.scroll);
-      if (known !== undefined && entry.n === entry.base && JSON.stringify(known) !== JSON.stringify(entry.place)) {
-        at = { ...at, place: known };
-        write("replace", placeUrl(placeOf(at)));
-      }
+      reconcile();
       deps.render(placeOf(base), scrolls.get(entry.base) ?? entry.scroll);
     }
     // 앞으로가기로 이미 닫힌 창의 칸에 왔다. 창은 다시 열지 않고(저장이 다시 일어나면 안 된다) 그 칸을 지나친다.
@@ -241,10 +289,17 @@ export function createNav(deps: NavDeps): Nav & { start: () => void } {
       sync();
       run(() => {
         saveScroll();
-        at = base = entryOf(base.n + 1, base.n + 1, savePlace(place));
-        for (const n of places.keys()) if (n >= base.n) places.delete(n);
+        const url = placeUrl(place);
+        const next = entryOf(base.n + 1, base.n + 1, savePlace(place));
+        if (write("push", next, url)) {
+          at = base = next;
+          for (const n of places.keys()) if (n >= base.n) places.delete(n);
+        } else {
+          // 칸을 넣지 못했다. 지금 칸을 새 화면으로 바꿔 칸 번호가 브라우저와 어긋나지 않게 한다(뒤로가기는 앞의 앞 화면으로 간다).
+          at = base = { ...base, place: next.place, scroll: 0 };
+          write("replace", at, url);
+        }
         places.set(base.n, base.place);
-        write("push", placeUrl(place));
         deps.render(place, 0);
       });
     },
@@ -254,7 +309,7 @@ export function createNav(deps: NavDeps): Nav & { start: () => void } {
         base = { ...base, place: saved };
         at = { ...at, place: saved };
         places.set(base.n, saved);
-        writeSoon(placeUrl(place));
+        writeSoon();
       });
     },
     back(fallback) {
@@ -267,19 +322,24 @@ export function createNav(deps: NavDeps): Nav & { start: () => void } {
         }
         at = base = { ...base, place: savePlace(fallback), scroll: 0 };
         places.set(base.n, base.place);
-        write("replace", placeUrl(fallback));
+        cancelTrailing();
+        write("replace", at, placeUrl(fallback));
         deps.render(fallback, 0);
       });
     },
     layer(close) {
-      const layer: { n: number | null; close: () => boolean } = { n: null, close };
+      const layer: LayerEntry = { n: null, state: "waiting", close };
       layers.push(layer);
       run(() => {
         if (!layers.includes(layer)) return;
-        const below = at;
-        layer.n = at.n + 1;
-        at = { ...at, n: layer.n };
-        write("push", undefined, trailing === null ? undefined : below);
+        // 모아 두던 것은 새 칸을 넣기 전에 지금 칸에 적는다.
+        if (trailing !== null) flush();
+        const next = { ...at, n: at.n + 1 };
+        if (write("push", next)) {
+          layer.n = next.n;
+          layer.state = "placed";
+          at = next;
+        } else layer.state = "none";
       });
       return {
         done() {

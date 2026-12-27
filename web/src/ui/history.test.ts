@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { NO_FILTER } from "../folders/folderDetail.ts";
 import { createNav, type HistoryLike, WRITE_MS } from "./history.ts";
 import { type Place, placeUrl, type View } from "./route.ts";
@@ -10,6 +10,9 @@ import { type Place, placeUrl, type View } from "./route.ts";
 class FakeHistory extends EventTarget implements HistoryLike {
   entries: { state: unknown; url: string }[] = [];
   index = 0;
+  /** 사파리처럼 너무 잦은 호출을 거절한다. */
+  refuse: "none" | "push" | "all" = "none";
+  goCalls: number[] = [];
   constructor(url: string, state: unknown = null) {
     super();
     this.entries = [{ state, url }];
@@ -21,13 +24,16 @@ class FakeHistory extends EventTarget implements HistoryLike {
     return this.entries[this.index]?.url ?? "";
   }
   pushState(state: unknown, _: string, url = this.url) {
+    if (this.refuse !== "none") throw new DOMException("too many calls", "SecurityError");
     this.entries.splice(this.index + 1, Infinity, { state: structuredClone(state), url });
     this.index += 1;
   }
   replaceState(state: unknown, _: string, url = this.url) {
+    if (this.refuse === "all") throw new DOMException("too many calls", "SecurityError");
     this.entries[this.index] = { state: structuredClone(state), url };
   }
   go(delta: number) {
+    this.goCalls.push(delta);
     setTimeout(() => this.press(delta), 0);
   }
   press(delta: number) {
@@ -335,5 +341,78 @@ describe("새로고침", () => {
     const { history, last } = setup("/nowhere", null, home);
     expect(history.url).toBe("/");
     expect(last()?.url).toBe("/");
+  });
+});
+
+describe("브라우저가 히스토리 쓰기를 거절할 때(사파리의 호출 한도)", () => {
+  it("화면 칸을 넣지 못했으면 닫기가 사이트 밖으로 나가지 않는다", async () => {
+    const { history, nav, last } = setup("/folders/jeju", null, at("jeju"));
+    history.refuse = "push";
+    nav.push(photo("jeju", "p1"));
+    expect(last()?.url).toBe("/photos/p1");
+    history.refuse = "none";
+    nav.back(at("jeju"));
+    await settle();
+    expect(history.goCalls).toEqual([]);
+    expect(history.urls()).toEqual(["/folders/jeju"]);
+    expect(last()?.url).toBe("/folders/jeju");
+  });
+
+  it("창 칸을 넣지 못했으면 창을 닫아도 밑의 화면에서 한 칸 더 뒤로 가지 않는다", async () => {
+    const { history, nav } = setup("/");
+    nav.push(at("trip"));
+    history.refuse = "push";
+    const sheet = fakeDialog(nav);
+    history.refuse = "none";
+    sheet.closeByUi();
+    await settle();
+    expect(history.goCalls).toEqual([]);
+    expect(history.urls()).toEqual(["/", "/folders/trip"]);
+  });
+
+  it("창 칸 없이 연 창도 뒤로가기로 닫힌다", () => {
+    const { history, nav, last } = setup("/");
+    nav.push(at("trip"));
+    history.refuse = "push";
+    const sheet = fakeDialog(nav);
+    history.refuse = "none";
+    history.press(-1);
+    expect(sheet.dialog.open).toBe(false);
+    expect(last()?.url).toBe("/");
+  });
+});
+
+describe("쓰기 예산", () => {
+  it("30초 안에 많이 적었으면 같은 화면의 바뀜은 미루고, 미룬 것은 창이 비면 적는다", () => {
+    vi.useFakeTimers();
+    try {
+      const { history, nav } = setup("/");
+      // 화면을 옮길 때마다 지난 칸의 자리 적기와 새 칸 넣기로 두 번 적는다.
+      for (let i = 0; i < 45; i++) nav.push(at(`f${i}`));
+      nav.replace({ view: { kind: "folder", folderId: "f44", filter: { favoritesOnly: true, tagIds: new Set() } }, photo: null });
+      expect(history.state).toMatchObject({ place: { view: { favoritesOnly: false } } });
+      // 화면을 옮기는 push는 미루지 않는다.
+      nav.push(at("next"));
+      expect(history.url).toBe("/folders/next");
+      vi.advanceTimersByTime(31_000);
+      history.press(-1);
+      expect(history.state).toMatchObject({ place: { view: { favoritesOnly: true } } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("창 칸 위에서 바꾼 것", () => {
+  it("고르는 중에 거르기를 바꾸고 고르기를 풀어도 화면 칸의 state에 새 거르기가 남는다", async () => {
+    const { history, nav } = setup("/");
+    nav.push(at("trip"));
+    const picking = fakeDialog(nav);
+    nav.replace({ view: { kind: "folder", folderId: "trip", filter: { favoritesOnly: true, tagIds: new Set() } }, photo: null });
+    picking.closeByUi();
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, WRITE_MS + 20));
+    expect(history.index).toBe(1);
+    expect(history.state).toMatchObject({ place: { view: { favoritesOnly: true } } });
   });
 });
