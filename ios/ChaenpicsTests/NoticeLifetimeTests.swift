@@ -75,7 +75,7 @@ struct NoticeLifetimeTests {
         ]
         let leaving: [NoticeLifetime.Kind] = [
             .batch(.trash), .batch(.restore), .batch(.move(to: folder)), .batch(.favorite(true)), .batch(.tags(adding: [], removing: [])),
-            .batch(.shift(minutes: 30)), .batch(.liveVideo(false)), .similar,
+            .batch(.shift(minutes: 30)), .batch(.liveVideo(false)), .similar, .edit,
         ]
         #expect(staying.allSatisfy(NoticeLifetime.staysUntilClosed))
         #expect(!leaving.contains(where: NoticeLifetime.staysUntilClosed))

@@ -245,9 +245,25 @@ struct PhotoEditSessionTests {
         #expect(change.action == .edit(reverted: true))
         #expect(change.summary == "사진을 원래대로 되돌렸어요")
 
-        try await editor.undo(change)
+        // 캡슐 알림의 되돌리기와 같은 길로 돌린다. 원래대로 버튼이 있어 알림은 5초 뒤 사라지는 종류다.
+        #expect(change.noticeKind == .edit && !NoticeLifetime.staysUntilClosed(change.noticeKind))
+        #expect(await editor.runUndo(change.id, prompt: change.undoPrompt(in: editor)))
         #expect(try await photo("photo-07", in: base).editJson == before)
-        #expect(editor.batchChanges.isEmpty)
+        #expect(editor.batchChanges.isEmpty && editor.undoFailures.isEmpty)
+    }
+
+    /// 편집을 되돌리지 못하면 알림이 사라져도 실패는 닫을 때까지 남는다.
+    @Test func failedUndoOfAnEditStays() async throws {
+        let repository = ScriptedRepository(base: base, undoStep: { _ in .fail })
+        let editor = PhotoEditor(repository: repository)
+        let session = try #require(PhotoEditSession(photo: try await photo("photo-02", in: base), editor: editor))
+        session.turn()
+        #expect(await session.save())
+        let change = try #require(editor.batchChanges.last)
+
+        #expect(await !editor.runUndo(change.id, prompt: change.undoPrompt(in: editor)))
+        #expect(editor.undoFailures.map(\.id) == [change.id])
+        #expect(try await photo("photo-02", in: base).editJson == #"{"v":1,"turns":1}"#)
     }
 
     @Test func unreadableEditCannotBeOpened() throws {
