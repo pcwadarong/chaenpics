@@ -1,7 +1,8 @@
 import AVFoundation
 import SwiftUI
 
-/// 편집 화면의 동영상 하나. 받은 원본 파일을 재생하고, 손잡이를 끄는 동안 그 순간의 화면을 보이고, 필름 줄의 작은 그림을 만든다.
+/// 동영상 하나를 편집한 모습으로 재생한다. 편집 화면은 받은 원본 파일을 틀고 필름 줄의 작은 그림도 만들고,
+/// 사진 화면은 조각으로 받는 원본(`StreamedVideo`)을 줄인 길이만 튼다(`PhotoVideos`).
 /// 원본 파일은 읽기만 한다. 돌리기, 반전, 자르기는 재생과 작은 그림에 같은 `videoComposition`으로 입힌다(docs/PHOTO_EDIT.md 2절).
 @MainActor @Observable
 final class VideoEditPlayer {
@@ -12,6 +13,12 @@ final class VideoEditPlayer {
     /// 방향을 적용한 화면 크기. 사진의 `width`, `height`와 같은 공간이다.
     let orientedSize: CGSize
     private(set) var isPlaying = false
+    /// 재생을 눌렀지만 받은 것이 모자라 기다리는 중이다.
+    private(set) var isWaiting = false
+    /// 첫 화면을 그릴 수 있다. 그 전에는 썸네일을 그대로 둔다.
+    private(set) var isReady = false
+    /// 파일을 읽거나 틀지 못했다. 다시 하려면 재생기를 새로 만든다.
+    private(set) var hasFailed = false
     /// 지금 보이는 순간. 재생하는 동안과 손잡이를 끄는 동안 바뀐다.
     private(set) var currentMs = 0
     /// 필름 줄의 작은 그림. 편집이 바뀌면 다시 만든다.
@@ -23,12 +30,18 @@ final class VideoEditPlayer {
     private var endMs = 0
     private var timeObserver: Any?
     private var endObserver: (any NSObjectProtocol)?
+    private var failObserver: (any NSObjectProtocol)?
+    private var statusObservation: NSKeyValueObservation?
+    private var waitingObservation: NSKeyValueObservation?
     /// 끄는 동안 찾기가 겹치면 마지막 것만 남겨 뒤따라 찾는다. 매번 새로 찾으면 앞 찾기가 취소돼 화면이 멈춰 보인다.
     private var seeking = false
     private var pendingMs: Int?
 
-    init(url: URL) async throws {
-        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+    convenience init(url: URL) async throws {
+        try await self.init(asset: AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]))
+    }
+
+    init(asset: AVURLAsset) async throws {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CocoaError(.fileReadCorruptFile) }
         let (duration, (natural, preferred)) = try await (asset.load(.duration), track.load(.naturalSize, .preferredTransform))
         let turned = CGRect(origin: .zero, size: natural).applying(preferred).size
@@ -43,21 +56,30 @@ final class VideoEditPlayer {
                 self.currentMs = min(VideoTrim.milliseconds(time), self.endMs)
             }
         }
+        waitingObservation = player.observe(\.timeControlStatus) { [weak self] player, _ in
+            let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            Task { @MainActor in self?.isWaiting = waiting }
+        }
     }
 
     /// 화면을 닫을 때 부른다. 재생을 멈추고 지켜보던 것을 놓는다.
     func stop() {
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        for observer in [endObserver, failObserver].compactMap(\.self) { NotificationCenter.default.removeObserver(observer) }
         timeObserver = nil
         endObserver = nil
+        failObserver = nil
+        statusObservation = nil
+        waitingObservation = nil
+        isPlaying = false
+        isWaiting = false
         player.replaceCurrentItem(with: nil)
     }
 
     /// 편집의 돌리기, 반전, 자르기를 재생에 입힌다. 길이와 색은 보지 않는다. 바뀐 것이 없으면 아무것도 하지 않는다.
-    /// 만들지 못하면 편집 전 화면을 보이지 않고 던진다.
-    func show(_ edit: PhotoEdit) async throws {
+    /// 만들지 못하면 편집 전 화면을 보이지 않고 던진다. 필름 줄이 없는 사진 화면은 `makesFrames`를 끈다.
+    func show(_ edit: PhotoEdit, makesFrames: Bool = true) async throws {
         let geometry = Self.geometry(of: edit)
         guard geometry != self.geometry else { return }
         self.geometry = geometry
@@ -70,12 +92,38 @@ final class VideoEditPlayer {
         item.forwardPlaybackEndTime = CMTime(value: CMTimeValue(endMs), timescale: 1_000)
         pause()
         player.replaceCurrentItem(with: item)
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        watch(item)
+        seek(to: currentMs)
+        if makesFrames { await makeFrames() }
+    }
+
+    /// 끝까지 갔는지, 틀지 못했는지, 첫 화면을 그릴 수 있는지 본다.
+    private func watch(_ item: AVPlayerItem) {
+        for observer in [endObserver, failObserver].compactMap(\.self) { NotificationCenter.default.removeObserver(observer) }
+        isReady = false
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) {
             [weak self] _ in MainActor.assumeIsolated { self?.isPlaying = false }
         }
-        seek(to: currentMs)
-        await makeFrames()
+        // 받다가 끊기면 재생 중에도 실패로 끝난다.
+        failObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.fail() } }
+        statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            let status = item.status
+            Task { @MainActor in
+                guard let self, self.player.currentItem === item else { return }
+                switch status {
+                case .readyToPlay: self.isReady = true
+                case .failed: self.fail()
+                default: break
+                }
+            }
+        }
+    }
+
+    private func fail() {
+        hasFailed = true
+        pause()
     }
 
     /// 재생하지 않고 그 순간의 화면을 보인다. 손잡이를 끄는 동안 부른다.
@@ -101,10 +149,13 @@ final class VideoEditPlayer {
     }
 
     /// 고른 범위만 재생한다. 범위 밖이거나 끝에 있으면 앞 손잡이부터 다시 튼다.
-    func play(_ range: VideoTrim) {
-        endMs = range.endMs
-        player.currentItem?.forwardPlaybackEndTime = CMTime(value: CMTimeValue(range.endMs), timescale: 1_000)
-        let from = currentMs < range.startMs || currentMs >= range.endMs - 50 ? range.startMs : currentMs
+    func play(_ range: VideoTrim) { play(from: range.startMs, to: range.endMs) }
+
+    /// `startMs`부터 `endMs`까지만 재생한다. 지금 자리가 범위 밖이거나 끝이면 `startMs`부터 다시 튼다.
+    func play(from startMs: Int, to endMs: Int) {
+        self.endMs = endMs
+        player.currentItem?.forwardPlaybackEndTime = CMTime(value: CMTimeValue(endMs), timescale: 1_000)
+        let from = currentMs < startMs || currentMs >= endMs - 50 ? startMs : currentMs
         currentMs = from
         isPlaying = true
         player.seek(to: CMTime(value: CMTimeValue(from), timescale: 1_000), toleranceBefore: .zero, toleranceAfter: .zero) {
@@ -154,15 +205,16 @@ final class VideoEditPlayer {
     }
 }
 
-/// 편집 화면의 동영상 화면. 컨트롤 없이 그림만 보인다.
+/// 동영상 화면. 컨트롤 없이 그림만 보인다. 편집 화면은 검은 바탕에, 사진 화면은 썸네일 위에 투명한 바탕으로 둔다.
 struct VideoEditView: UIViewRepresentable {
     let player: AVPlayer
+    var background: UIColor = .black
 
     func makeUIView(context: Context) -> PlayerView {
         let view = PlayerView()
         view.playerLayer.player = player
         view.playerLayer.videoGravity = .resizeAspect
-        view.backgroundColor = .black
+        view.backgroundColor = background
         view.accessibilityIgnoresInvertColors = true
         return view
     }

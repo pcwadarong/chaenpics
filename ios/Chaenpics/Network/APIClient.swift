@@ -135,6 +135,43 @@ struct APIClient: Sendable {
         throw APIError.fileLinkRefused
     }
 
+    /// 서버가 넘겨 주는 서명된 R2 주소를 따라가지 않고 받는다. 동영상을 조각으로 받을 때 같은 주소를 몇 분 동안 다시 쓴다.
+    /// 주소는 열쇠라 부르는 쪽도 로그와 오류에 담지 않는다.
+    func signedLink(_ path: String) async throws -> URL {
+        var request = URLRequest(url: baseURL.appending(path: path))
+        try await login.authorize(&request)
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request, delegate: StayOnRedirect.shared)
+        } catch let error as URLError {
+            if error.code == .cancelled { throw CancellationError() }
+            throw APIError.unreachable(error.code)
+        }
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse(status: 0) }
+        login.received(http, for: request)
+        guard (300..<400).contains(http.statusCode) else { throw ServerError.decode(status: http.statusCode, data: data) }
+        guard let location = http.value(forHTTPHeaderField: "Location"), let url = URL(string: location, relativeTo: baseURL)
+        else { throw APIError.invalidResponse(status: http.statusCode) }
+        return url.absoluteURL
+    }
+
+    /// 서명된 주소에서 `range`만 받는다. 로그인 헤더는 붙이지 않는다(R2가 거절한다).
+    /// 답의 머리를 받으면 돌아오고, 본문은 `RangedResponse.body`로 조각마다 흘려 준다. 다 쌓아 두지 않아 몇 GB 영상도 메모리를 쓰지 않는다.
+    func ranged(_ url: URL, _ range: Range<Int64>) async throws -> RangedResponse {
+        var request = URLRequest(url: url)
+        request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
+        let receiver = RangeReceiver()
+        let task = session.dataTask(with: request)
+        task.delegate = receiver
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                receiver.start(task, head: continuation)
+            }
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
     static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -150,6 +187,92 @@ struct APIClient: Sendable {
         encoder.outputFormatting = .sortedKeys
         return encoder
     }()
+}
+
+/// 서명된 주소를 따라가지 않고 서버의 302를 그대로 받는다(`signedLink`).
+private final class StayOnRedirect: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = StayOnRedirect()
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? { nil }
+}
+
+/// R2가 준 조각 받기의 답. 본문은 다 받기 전부터 흘러온다.
+struct RangedResponse: Sendable {
+    let status: Int
+    /// 파일 전체의 바이트 수. 조각이면 `Content-Range: bytes 0-99/1645`의 1645, 처음부터 다 주면(200) 본문 길이다. 모르면 nil이다.
+    let total: Int64?
+    /// R2의 오류(403 만료, 404 없음)는 XML로 온다. 우리 서버의 오류는 JSON이다.
+    let isXML: Bool
+    let body: AsyncThrowingStream<Data, any Error>
+
+    /// `Content-Range`의 전체 크기를 읽는다. "bytes 0-99/1645" → 1645. 전체를 모르면("/*") nil이다.
+    static func total(fromContentRange text: String?) -> Int64? {
+        guard let text, let slash = text.lastIndex(of: "/") else { return nil }
+        return Int64(text[text.index(after: slash)...])
+    }
+}
+
+/// 조각 받기 하나의 머리와 본문을 넘긴다. 머리는 한 번만 넘기고, 본문은 도착하는 대로 흘린다.
+/// 받는 쪽이 그만 읽으면(스트림이 끝나면) 받기를 멈춘다.
+private final class RangeReceiver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var head: CheckedContinuation<RangedResponse, any Error>?
+    private var body: AsyncThrowingStream<Data, any Error>.Continuation?
+
+    func start(_ task: URLSessionDataTask, head: CheckedContinuation<RangedResponse, any Error>) {
+        lock.withLock { self.head = head }
+        task.resume()
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse
+    ) async -> URLSession.ResponseDisposition {
+        guard let http = response as? HTTPURLResponse else {
+            finish(throwing: APIError.invalidResponse(status: 0))
+            return .cancel
+        }
+        let (stream, continuation) = AsyncThrowingStream<Data, any Error>.makeStream()
+        continuation.onTermination = { [weak dataTask] termination in
+            if case .cancelled = termination { dataTask?.cancel() }
+        }
+        let head = lock.withLock {
+            body = continuation
+            defer { self.head = nil }
+            return self.head
+        }
+        head?.resume(returning: RangedResponse(
+            status: http.statusCode,
+            total: RangedResponse.total(fromContentRange: http.value(forHTTPHeaderField: "Content-Range"))
+                ?? (http.statusCode == 200 && http.expectedContentLength > 0 ? http.expectedContentLength : nil),
+            isXML: http.value(forHTTPHeaderField: "Content-Type")?.contains("xml") == true,
+            body: stream
+        ))
+        return .allow
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        _ = lock.withLock { body }?.yield(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        finish(throwing: error.map { error in
+            guard let error = error as? URLError else { return error }
+            return error.code == .cancelled ? CancellationError() : APIError.unreachable(error.code)
+        })
+    }
+
+    /// 머리를 받기 전이면 머리를 기다리는 쪽에, 아니면 본문에 끝을 알린다. 주소는 담지 않는다.
+    private func finish(throwing error: (any Error)?) {
+        let (head, body) = lock.withLock {
+            defer { self.head = nil; self.body = nil }
+            return (self.head, self.body)
+        }
+        if let head { head.resume(throwing: error ?? APIError.invalidResponse(status: 0)) }
+        if let error { body?.finish(throwing: error) } else { body?.finish() }
+    }
 }
 
 /// 요청마다 넣은 로그인 헤더가 R2로 넘어갈 때 따라가지 않게 한다. R2는 서명된 주소에 `Authorization`이 함께 오면 거절한다.

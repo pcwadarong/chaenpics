@@ -143,6 +143,17 @@ protocol PhotoRepository: OriginalFiles {
     /// 화면에 보일 썸네일. `editJson`(사진의 `editJson` 그대로)의 돌리기, 자르기, 색 보정을 원본 썸네일에 입힌다.
     /// 편집이 없거나, 그림을 바꾸지 않거나, 앱이 모르는 편집이면 원본 썸네일을 그대로 준다.
     func editedThumbnail(for photoId: Photo.ID, editJson: String?, size: ThumbnailSize) async throws -> UIImage
+    /// 동영상 원본을 다 받기 전에 틀 수 있게 필요한 부분만 읽는 통로. 원본은 읽기만 한다.
+    func originalStream(of photo: Photo) -> any OriginalStream
+}
+
+extension PhotoRepository {
+    /// 조각으로 받을 수 없으면 원본을 먼저 다 받아 둔다. 목데이터 저장소와 테스트가 쓴다.
+    func originalStream(of photo: Photo) -> any OriginalStream {
+        CopiedOriginalStream(fileExtension: (photo.fileName as NSString).pathExtension) { url in
+            try await copyOriginal(of: photo, to: url)
+        }
+    }
 }
 
 extension PhotoRepository {

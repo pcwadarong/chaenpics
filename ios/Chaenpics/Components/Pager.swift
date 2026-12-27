@@ -13,6 +13,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
     var isTurning: Binding<Bool>?
     /// 두 손가락으로 벌리기, 두 번 누르기, 커진 뒤 한 손가락으로 옮기기. nil이면 받지 않는다.
     var zoom: PagerZoom?
+    /// 장 위의 다른 손가락(동영상의 진행 막대)이 잡고 있다. 그동안 장을 넘기지 않고 위아래 끌기와 확대도 시작하지 않는다.
+    var holdsPage = false
     /// 보던 장이 목록에서 빠져 바깥에서 다른 장을 고르면, 그 장을 옆에서 밀어 넣는다(지운 뒤 다음 사진). false면 바로 바꾼다.
     var slidesInAfterRemoval = false
     @ViewBuilder let page: (ID) -> Page
@@ -194,7 +196,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             // 손가락이 닿기만 해도 스크롤은 `isTracking`이라 `isMoving`으로는 거를 수 없다. 장이 실제로 움직이는 중만 막는다.
-            guard let view = recognizer.view, !Self.isPaging(view) else { return false }
+            guard let view = recognizer.view, !Self.isPaging(view), !pager.holdsPage else { return false }
             let gestures = zoomGestures
             switch recognizer {
             case doubleTap: return pager.zoom?.canBegin == true
@@ -298,7 +300,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
 
         /// 커져 있거나 벌리는 중에는 장이 넘어가지 않게 스크롤을 끈다. 끄면 하던 스크롤도 멈춘다.
         func lockForZoom(_ view: UIView) {
-            let turnsPage = zoomGestures.turnsPage
+            let turnsPage = zoomGestures.turnsPage && !pager.holdsPage
             for case let scroll as UIScrollView in view.subviews where scroll.isScrollEnabled != turnsPage {
                 scroll.isScrollEnabled = turnsPage
             }
