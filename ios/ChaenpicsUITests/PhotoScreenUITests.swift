@@ -76,7 +76,7 @@ final class PhotoScreenUITests: AppUITestCase {
 
         // 라이브를 끄면 장 수를 확인받은 뒤 보통 사진이 되고, 탭 아래에 되돌리기 알림이 나온다.
         let liveOff = app.buttons["라이브 끄기"]
-        scrollTo(liveOff, in: app.scrollViews["사진 정보"])
+        scrollTo(liveOff, in: app.scrollViews["사진 화면"])
         capture("live-on")
         liveOff.tap()
         open("1장 라이브 끄기")
@@ -95,7 +95,7 @@ final class PhotoScreenUITests: AppUITestCase {
         open("사진, 2026.12.14")
         open("정보 보기")
         let borrow = app.buttons["이 장소 쓰기"]
-        scrollTo(borrow, in: app.scrollViews["사진 정보"])
+        scrollTo(borrow, in: app.scrollViews["사진 화면"])
         capture("place-suggestion")
         borrow.tap()
         XCTAssertTrue(app.buttons["1장 이 장소 넣기"].appears(within: 5))
@@ -215,13 +215,13 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
         capture("dismiss-cancelled")
 
-        // 정보가 열린 채 정보 맨 위에서 아래로 끌면 정보만 닫히고 사진 화면은 남는다.
+        // 정보가 열린 채 정보 위에서 기본 높이 아래로 끌어 내리면 정보만 닫히고 사진 화면은 남는다.
         open("정보 보기")
         let info = app.descendants(matching: .any)["사진 정보"].firstMatch
         XCTAssertTrue(app.buttons["정보 닫기"].appears(within: 5))
         XCTAssertTrue(info.appears(within: 5))
-        info.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).press(
-            forDuration: 0.05, thenDragTo: info.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)),
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(
+            forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)),
             withVelocity: .slow, thenHoldForDuration: 0.2
         )
         XCTAssertTrue(app.buttons["정보 보기"].appears(within: 5), "정보 맨 위에서 아래로 끈 손가락에 사진 화면이 닫혔다")
@@ -237,6 +237,48 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["즐겨찾기"].appears(within: 5))
         page("10장 중 2번째").swipeLeft()
         XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
+    }
+
+    /// 정보를 올린 데서 한 번 더 올리면 사진과 정보가 함께 올라가야 한다. 천천히 내리면 스크롤만 되돌아가 정보가 남고,
+    /// 빠르게 내리면 얼마나 올려 봤든 정보가 닫혀 사진만 남으며, 그 한 번으로 목록까지 돌아가지 않는다
+    func testInfoScrollsWithPhoto() {
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        let whole = page("10장 중 2번째").frame.height
+        drag(from: 0.75, to: 0.25)
+        assertText("정보")
+        let photo = page("10장 중 2번째")
+        let openTop = photo.frame.minY
+        XCTAssertLessThan(photo.frame.height, whole / 2)
+        capture("info-default")
+        // 정보를 화면보다 길게 한다.
+        open("EXIF 원문")
+
+        // 정보 위에서 한 번 더 올리면 사진도 함께 올라간다.
+        slowDrag(from: 0.8, to: 0.45)
+        XCTAssertLessThan(photo.frame.minY, openTop - 100, "정보만 스크롤되고 사진은 그대로였다")
+        let scrolledTop = photo.frame.minY
+        capture("info-scrolled")
+
+        // 천천히 조금 내리면 그만큼 되돌아가고 정보는 그대로 열려 있다.
+        slowDrag(from: 0.45, to: 0.55)
+        XCTAssertTrue(app.buttons["정보 닫기"].exists)
+        XCTAssertGreaterThan(photo.frame.minY, scrolledTop + 30)
+        XCTAssertLessThan(photo.frame.minY, openTop)
+        capture("info-scrolled-back")
+
+        // 빠르게 내리면 정보가 닫혀 사진만 남고 사진 화면은 그대로다.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).press(
+            forDuration: 0.01, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)),
+            withVelocity: 3_000, thenHoldForDuration: 0
+        )
+        XCTAssertTrue(app.buttons["정보 보기"].appears(within: 5))
+        XCTAssertTrue(app.staticTexts["정보"].disappears(within: 5))
+        XCTAssertGreaterThan(page("10장 중 2번째").frame.height, whole * 0.9)
+        // 목록의 칸은 사진 화면 뒤에도 남아 있어, 사진 화면의 버튼이 남는지로 본다.
+        XCTAssertFalse(app.buttons["정보 보기"].disappears(within: 1), "정보를 닫는 손가락에 목록으로 돌아갔다")
+        capture("info-flicked-closed")
     }
 
     /// 사진만 보이고 원래 크기일 때 오므리면 목록으로 돌아가야 한다. 뒤로 버튼과 왼쪽 끝에서 쓸기로도 그대로 돌아간다
@@ -307,7 +349,7 @@ final class PhotoScreenUITests: AppUITestCase {
         open("정보 보기")
         assertText("정보")
         capture("largest-photo")
-        let info = app.scrollViews["사진 정보"]
+        let info = app.scrollViews["사진 화면"]
 
         showWhole(app.buttons["날짜 바꾸기"], in: info)
         app.buttons["날짜 바꾸기"].tap()
@@ -388,6 +430,14 @@ final class PhotoScreenUITests: AppUITestCase {
     private func drag(from: CGFloat, to: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)))
+    }
+
+    /// 천천히 끌고 멈췄다 놓아, 놓을 때 미끄러지거나 튕기지 않는다.
+    private func slowDrag(from: CGFloat, to: CGFloat) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from)).press(
+            forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)),
+            withVelocity: .slow, thenHoldForDuration: 0.3
+        )
     }
 
     /// 잘린 데 없이 다 보일 때까지 조금씩 올린다.
