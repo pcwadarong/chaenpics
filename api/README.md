@@ -126,7 +126,7 @@ node seed/run.ts --persist-to <폴더>
 | `POST /people/:id/merge` | `{change_id, into, confirmed_count}`. 두 사람을 합친다 |
 | `POST /changes/:id/undo` | `{confirmed_count}`. 위의 변경을 `change_id`로 되돌린다. `POST /faces`, `POST /similar-groups`, `POST /tags`, `POST /temporary-tags/keep`, `POST /people`, `PATCH /people/:id`, `POST /people/hidden`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove`는 빼고. 한 장이면 `{}`를 보낸다. 완전히 지운 것은 되돌릴 수 없다 |
 | `POST /uploads` | `{sha256, file_name}`. 올릴 주소를 준다. 라이브 포토는 `live_video_sha256`를 더한다 |
-| `POST /photos` | 업로드가 끝난 사진을 기록한다. 라이브 포토는 `live_video: {sha256, bytes, md5}`를, 함께 찍은 RAW와 JPEG는 `bundle_id`를 더한다 |
+| `POST /photos` | 업로드가 끝난 사진을 기록한다. 라이브 포토는 `live_video: {sha256, bytes, md5}`를, 함께 찍은 RAW와 JPEG는 `bundle_id`를 더한다. "새 사진으로 저장"은 `edited_from_id`, `edit_save_id`, `place_detail`을 더한다(모두 생략할 수 있다, 아래 "새 사진으로 저장") |
 | `POST /backups` | `{}`. 맥의 백업이 끝났다고 남긴다. 201과 `{backup_run: {id, finished_at}}`을 준다(아래 "백업") |
 | `POST /devices/:id` | `{apns_token, apns_env, notify_backup, notify_blog_waiting}`. 서버 푸시를 받을 기기를 등록하거나 고친다. 앱 세션으로만 받는다(아래 "기기") |
 | `POST /devices/:id/remove` | `{}`. 로그아웃할 때 이 기기를 없앤다. 없는 id도 200이다 |
@@ -135,9 +135,25 @@ node seed/run.ts --persist-to <폴더>
 
 없애는 요청이 `DELETE`가 아니라 `POST .../remove`인 이유는, 파일을 지우는 코드가 새로 생겼는지를 `delete`라는 낱말로 찾기 때문이다(`test/safety.test.ts`).
 
-`set`으로 바꿀 수 있는 값은 `folder_id`, `favorite`, `film_stock`, `roll_no`, `taken_at_override`, `location_override`, `place_name`, `place_detail`이다.
+`set`으로 바꿀 수 있는 값은 `folder_id`, `favorite`, `film_stock`, `roll_no`, `taken_at_override`, `location_override`, `place_name`, `place_detail`, `edit_json`이다.
 
-장소 이름은 두 칸이다. `place_name`은 날짜 옆에 붙는 짧은 이름(`애월`)이고, `place_detail`은 지도에 쓰는 긴 이름(`애월읍 · 제주`, 읍·면·동과 시·도)이다. 서버는 형식을 확인하지 않고, 둘 중 하나만 보내면 다른 하나는 그대로다. `POST /photos`는 `place_detail`을 받지 않아서 새로 올린 사진은 비어 있고, 앱이 좌표로 이름을 찾은 뒤 `PATCH /photos`로 채운다(#19).
+장소 이름은 두 칸이다. `place_name`은 날짜 옆에 붙는 짧은 이름(`애월`)이고, `place_detail`은 지도에 쓰는 긴 이름(`애월읍 · 제주`, 읍·면·동과 시·도)이다. 서버는 형식을 확인하지 않고, 둘 중 하나만 보내면 다른 하나는 그대로다. 사진 앱에서 가져온 사진은 `place_detail` 없이 기록하고, 앱이 좌표로 이름을 찾은 뒤 `PATCH /photos`로 채운다(#19). `POST /photos`는 "새 사진으로 저장"이 바탕 사진의 이름을 옮길 수 있게 `place_detail`을 받지만 보내지 않아도 된다.
+
+### 편집
+
+`edit_json`은 사진 편집을 담은 JSON 글자이고 null이면 원래대로다. 모양과 정규화 규칙은 `docs/PHOTO_EDIT.md` 1-2, 1-3, 예시는 `docs/fixtures/photo-edit-v1.json`이다. 서버가 정규화한 글자로 저장하고 목록과 응답에도 글자 그대로 준다(`location_override`처럼 객체로 풀지 않는다).
+
+```json
+{"change_id":"…","photos":[{"id":"p1","set":{"edit_json":"{\"v\":1,\"turns\":1}"},"if_edit_json":null}]}
+```
+
+- `set`에 `edit_json`이 있으면 그 사진 칸에 `if_edit_json`(편집 화면을 열 때 본 값, 없었으면 null)을 꼭 보내고, 없으면 보내지 않는다. 어기면 400 `invalid_body`다.
+- `if_edit_json`도 같은 정규화를 거쳐 견준다. 같은 편집이면 글자가 달라도 같다.
+- 지금 값이 `if_edit_json`과 다르면 아무것도 바꾸지 않고 409 `edit_conflict`와 `photos: [{id, edit_json}]`(지금 값)를 준다. 비교는 쓰는 트랜잭션 안에서 해서, 두 기기가 같은 값을 보고 저장하면 뒤에 온 쪽이 409다. 그래도 저장하려면 새 `change_id`와 새로 읽은 값으로 보낸다. 답을 못 받아 같은 `change_id`로 다시 보낸 요청은 자기 편집 때문에 409가 되지 않고 200 replay다.
+- 사진인지 동영상인지는 DB의 `kind`로 나눈다(`video`, `screen_recording`이 동영상). 사진의 `trim`, 동영상의 `angle`과 `color`, 범위 밖이나 모르는 키, `v`가 1이 아닌 값은 400 `edit_invalid`와 `photo_ids`, `issues`다.
+- `trim.end_ms`가 영상 길이(`duration_ms`)보다 길거나 길이를 모르면 409 `trim_out_of_range`와 `photos: [{id, duration_ms}]`다. 이것도 쓰는 트랜잭션 안에서 본다.
+- 조건은 `if_edit_json`이 있는 사진에만 건다. 편집이 있는 사진에 장소 이름, 폴더 같은 값만 보내면 그대로 바뀐다. 여러 장 중 한 장이라도 막히면 아무 사진도 바뀌지 않는다.
+- 변경 기록에 `edit_json`의 전과 후가 남아 다른 값처럼 되돌린다. 그 뒤에 다시 고쳤으면 `changed_later`다.
 
 되돌리기를 포함해 두 장 이상이면 사용자가 확인한 장 수를 `confirmed_count`로 보낸다. 없거나 실제 장 수와 다르면 아무것도 바꾸지 않고 409와 `target_count`를 준다.
 
@@ -720,6 +736,15 @@ RAW와 JPEG를 함께 찍은 사진은 두 파일을 각각 보통 사진 한 �
 
 이미 기록된 사진(같은 `sha256`)을 다시 보내면 번호를 바꾸지 않고 기록된 사진을 준다. 번호는 새로 기록할 때만 정하고, `PATCH /photos`로도 바꾸지 않는다.
 
+### 새 사진으로 저장
+
+편집한 모습을 원본 해상도로 그린 파일을 새 사진으로 올릴 때는 `POST /photos`에 `edited_from_id`(바탕 사진 id)와 `edit_save_id`(이 저장 한 번에 앱이 만든 UUID)를 더한다. 셋 다(`place_detail` 포함) 생략할 수 있어서, 이 칸을 모르는 앱의 요청도 그대로 201이다.
+
+- 같은 해시의 사진이 이미 있으면 그 사진의 값을 바꾸지 않고 그대로 준다(200). 묶음 번호와 같다.
+- 응답에는 `edit_save_id`가 있다. 보낸 값과 같을 때만 이 저장으로 만든 사진이다. 201의 답을 잃고 다시 보내 200을 받았어도 같으면 이 저장의 사진이고, 다르거나 비어 있으면 전부터 있던 다른 사진이다(`docs/PHOTO_EDIT.md` 5절). 상태 코드로 가르지 않는다.
+- `edit_save_id`는 보낸 글자 그대로 저장한다(대소문자를 바꾸지 않는다). 목록에는 나가지 않고 `POST /photos`, `GET /photos/:id`, `POST /uploads`의 `exists`처럼 사진 한 장의 모든 칸을 주는 응답에만 있다.
+- `edited_from_id`는 그 사진이 있는지 보지 않는다. 바탕 사진은 나중에 지워질 수 있다.
+
 ### 폰의 원본을 지우기 전에 지킬 것 (#15)
 
 - `POST /uploads`의 `exists`만 믿고 폰의 원본을 지우지 않는다. `POST /photos`까지 성공한 사진만 지운다.
@@ -1161,6 +1186,8 @@ npx wrangler d1 execute DB --local --persist-to /tmp/chaenpics-restore --file "$
 npx wrangler d1 execute DB --local --persist-to /tmp/chaenpics-restore --command "SELECT count(*) FROM photos"
 npx wrangler dev --local --persist-to /tmp/chaenpics-restore   # 앱의 Local 빌드나 웹으로 폴더와 태그를 본다
 ```
+
+> **0016(사진 편집) 전의 백업을 되살렸으면 `npx wrangler d1 migrations apply DB --local --persist-to /tmp/chaenpics-restore`를 한 번 더 돌린다.** 백업은 그때의 `CREATE TABLE`을 그대로 써서 `edit_json`이 없는 옛 표가 생기고, 새 서버는 목록을 "no such column"으로 읽지 못한다. 백업에 `d1_migrations`가 들어 있어 그 뒤의 마이그레이션만 돈다(`docs/PHOTO_EDIT.md` 3절).
 
 > **백업 파일에는 `environment` 표의 줄도 들어 있다.** 다른 환경의 D1에 되살리면 원래 환경의 이름이 따라간다. 예를 들어 prod 백업을 staging D1에 넣으면 DB는 `prod`, 버킷은 `staging`이라 비우기가 멈춘다. 지우지 않는 쪽으로 멈추니 안전하지만, 되살린 환경에서 비우기를 쓰려면 그 줄을 없애고 그 환경의 이름을 다시 넣는다(`docs/STAGING.md` 12번).
 

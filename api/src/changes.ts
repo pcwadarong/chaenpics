@@ -16,6 +16,7 @@ const COLUMNS = [
   "place_detail",
   "deleted_at",
   "live_video_off_at",
+  "edit_json",
 ] as const;
 
 type Action = "edit" | "trash" | "restore" | "live_off" | "live_on";
@@ -34,7 +35,13 @@ const ONLY_IF: Record<Action, string> = {
 };
 
 /**
- * 쓰는 트랜잭션에서 모든 대상에 거는 조건. 하나라도 어기면 아무것도 쓰지 않고 요청도 남기지 않는다. `ids`는 사진 id의 JSON 배열이다.
+ * 쓰는 트랜잭션에서 모든 대상에 거는 조건. 하나라도 어기면 아무것도 쓰지 않고 요청도 남기지 않는다.
+ * `sql`은 `data`(JSON)를 받을 자리를 받아 조건을 만든다. 사진마다 다른 값을 견줄 때(편집의 `if_edit_json`) `data`에 담는다.
+ */
+export type Guard = { data: string; sql: (data: string) => string };
+
+/**
+ * 동작마다 늘 거는 조건. `ids`는 사진 id의 JSON 배열이다.
  * 다시 켜기: 영상을 이미 지운 사진이 섞이면 거절한다. 확인을 쓰기 밖에서 하면 그 사이에 영상이 지워졌을 때 바뀐 것 없는 200이 된다.
  */
 const ALL_OF: Partial<Record<Action, (ids: string) => string>> = {
@@ -54,6 +61,9 @@ const currentValues = (keys: string) => `(
  */
 const DAY = "day:";
 export const isDay = (id: string) => `${id} GLOB '${DAY}*'`;
+
+/** 조건이 없으면 늘 참이다. 받을 자리는 늘 써야 한다. 쓰지 않는 자리에 값을 넘기면 D1이 문장을 거절한다. */
+const guardOn = (guard: Guard | undefined, slot: string) => (guard === undefined ? `${slot} IS NULL` : guard.sql(slot));
 
 /** 바꿀 대상. 앱이 보낸 사진 id가 `day:`로 시작해도 날짜로 읽지 않도록 둘을 나눠 받는다. */
 type AttachedTarget = { photoIds: string[] } | { day: string };
@@ -165,10 +175,11 @@ const REQUEST = "'request:' || ?1";
  * 쓰기보다 먼저 실행해야 하고 `ON CONFLICT`를 붙이면 안 된다.
  * 거절할 요청은 남기지 않는다. 앱이 같은 id로 고쳐서 다시 보낼 수 있다.
  */
-const recordRequest = (required: RequiredRow | undefined, guard: string) => `
+const recordRequest = (required: RequiredRow | undefined, guard: Guard | undefined, linkedGuard: string) => `
   INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
   SELECT ${REQUEST}, '', 'request', '{}', json_object('fingerprint', ?2, 'photo_id', ?3 ->> '$[0]'), ?4
-  WHERE EXISTS (SELECT 1 FROM photo_changes WHERE change_id = ${REQUEST}) OR (${allChangeable("?3")} AND ${guard}
+  WHERE EXISTS (SELECT 1 FROM photo_changes WHERE change_id = ${REQUEST}) OR (${allChangeable("?3")} AND ${linkedGuard}
+    AND ${guardOn(guard, "?7")}
     AND ${keepsPhoto("?3", "?6")}
     AND ${required === undefined ? "?5 IS NULL" : `EXISTS (SELECT 1 FROM ${required.table} WHERE id = ?5)`})`;
 
@@ -195,8 +206,8 @@ type RunOptions = {
   linked?: Linked | undefined;
   /** 묶음에서 지울 때 남길 사진. `statements`의 첫 문장도 `keepsPhoto`를 조건으로 가져야 한다. */
   keep?: string | undefined;
-  /** 요청을 남기는 문장에 함께 거는 조건(`ALL_OF`). `statements`의 첫 문장도 같은 조건을 가져야 한다. */
-  guard?: ((ids: string) => string) | undefined;
+  /** 요청을 남기는 문장에 함께 거는 조건. `statements`의 첫 문장도 같은 조건을 가져야 한다. */
+  guard?: Guard | undefined;
 };
 
 /**
@@ -238,8 +249,8 @@ async function runChange(
       ? []
       : [
           db
-            .prepare(recordRequest(required, `${linked?.guard ?? "TRUE"} AND ${guard?.("?3") ?? "TRUE"}`))
-            .bind(changeId, request.fingerprint, JSON.stringify(ids), now, required?.id ?? null, keep ?? null),
+            .prepare(recordRequest(required, guard, linked?.guard ?? "TRUE"))
+            .bind(changeId, request.fingerprint, JSON.stringify(ids), now, required?.id ?? null, keep ?? null, guard?.data ?? null),
         ]),
     ...statements(changeId, now),
     ...(linked?.last(changeId) ?? []),
@@ -273,19 +284,23 @@ export async function changePhotos(
   confirmedCount: number | undefined,
   request?: ChangeRequest,
   keep?: string,
+  check?: Guard,
 ) {
   const ids = targets.map(({ id }) => id);
   await findPhotos(db, ids, "id");
-  const guard = ALL_OF[action];
+  const allOf = ALL_OF[action];
+  // 조건을 받을 자리가 하나라 둘을 함께 걸 수 없다. 조용히 하나를 버리지 않게 막는다.
+  if (check !== undefined && allOf !== undefined) throw new Error(`${action}에는 따로 조건을 걸 수 없다`);
+  const guard = check ?? (allOf === undefined ? undefined : { data: JSON.stringify(ids), sql: allOf });
   const change = await runChange(db, ids, { confirmedCount, request, keep, guard }, (changeId, now) => [
     db
       .prepare(
         `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
          SELECT ?1, p.id, ?2, ${currentValues("t.value ->> 'after'")}, t.value ->> 'after', ?3
          FROM json_each(?4) t JOIN photos p ON p.id = t.value ->> 'id'
-         WHERE ${ONLY_IF[action]} AND ${allChangeable("?5")} AND ${keepsPhoto("?5", "?6")} AND ${guard?.("?5") ?? "TRUE"}`,
+         WHERE ${ONLY_IF[action]} AND ${allChangeable("?5")} AND ${keepsPhoto("?5", "?6")} AND ${guardOn(guard, "?7")}`,
       )
-      .bind(changeId, action, now, JSON.stringify(targets), JSON.stringify(ids), keep ?? null),
+      .bind(changeId, action, now, JSON.stringify(targets), JSON.stringify(ids), keep ?? null, guard?.data ?? null),
     db.prepare(touchFolders("after_json")).bind(changeId, now),
     db.prepare(writeValues("after_json")).bind(changeId),
   ]);

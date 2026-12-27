@@ -118,7 +118,16 @@ describe("POST /uploads", () => {
     const body = { sha256: existing.sha256, file_name: "다른 이름.heic" };
     expect((await server.request("POST", "/uploads", body)).body).toStrictEqual({
       status: "exists",
-      photo: { live_video_key: null, live_video_off_at: null, bundle_id: null, blur_score: null, ...existing },
+      photo: {
+        live_video_key: null,
+        live_video_off_at: null,
+        bundle_id: null,
+        blur_score: null,
+        edit_json: null,
+        edited_from_id: null,
+        edit_save_id: null,
+        ...existing,
+      },
     });
 
     await server.request("POST", "/photos/trash", { photo_ids: [existing.id] });
@@ -153,14 +162,22 @@ describe("POST /photos", () => {
       live_video_key: null,
       live_video_off_at: null,
       bundle_id: null,
-      // 긴 장소 이름은 올릴 때 받지 않고, 앱이 좌표로 찾아 PATCH /photos로 채운다.
+      // 긴 장소 이름은 보내지 않아도 된다. 앱이 좌표로 찾아 PATCH /photos로 채운다.
       place_detail: null,
       // 선명도는 앱이 올린 뒤에 재서 POST /photos/blur로 보낸다.
       blur_score: null,
+      // 편집은 PATCH /photos로만 쓴다. 아래 둘은 "새 사진으로 저장"일 때만 앱이 보낸다.
+      edit_json: null,
+      edited_from_id: null,
+      edit_save_id: null,
       imported_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
       deleted_at: null,
     });
-    expect((await server.request("GET", "/folders/folder-inbox/photos")).body.items).toContainEqual({ ...body, exif_json: undefined });
+    expect((await server.request("GET", "/folders/folder-inbox/photos")).body.items).toContainEqual({
+      ...body,
+      exif_json: undefined,
+      edit_save_id: undefined,
+    });
   });
 
   it("같은 사진을 두 번 기록했을 때, 새로 만들지 않고 처음 사진을 주어야 한다", async () => {
@@ -469,5 +486,57 @@ describe("라이브 포토", () => {
     const { status, body: photo } = await record();
     expect([status, photo.live_video_key, photo.deleted_at]).toEqual([200, videoKey, null]);
     expect((await issueLive()).body).toEqual({ status: "exists", photo });
+  });
+});
+
+describe("POST /photos 새 사진으로 저장", () => {
+  const record = (overrides: Json = {}) => server.request("POST", "/photos", { ...newPhoto, ...overrides });
+  const SAVE = "6F1C2B9E-3A4D-4E5F-8A7B-9C0D1E2F3A4B";
+  const saved = { place_detail: "애월읍 · 제주", edited_from_id: "photo-01", edit_save_id: SAVE };
+
+  it("바탕 사진과 저장 id를 보냈을 때, 보낸 글자 그대로 기록하고 목록에는 바탕 사진만 나와야 한다", async () => {
+    await uploadAll();
+    const { status, body } = await record(saved);
+
+    expect(status).toBe(201);
+    expect([body.place_detail, body.edited_from_id, body.edit_save_id, body.edit_json]).toEqual(["애월읍 · 제주", "photo-01", SAVE, null]);
+    const listed = (await server.request("GET", "/folders/folder-inbox/photos")).body.items.find(({ id }: Json) => id === body.id);
+    expect([listed.edited_from_id, "edit_save_id" in listed]).toEqual(["photo-01", false]);
+  });
+
+  it("같은 해시를 다른 저장 id로 다시 보냈을 때, 있던 사진의 값을 바꾸지 않고 200으로 줘야 한다", async () => {
+    await uploadAll();
+    const first = await record(saved);
+    const other = await record({ place_detail: "한림읍 · 제주", edited_from_id: "photo-02", edit_save_id: crypto.randomUUID() });
+
+    expect(first.status).toBe(201);
+    expect(other).toStrictEqual({ status: 200, body: first.body });
+  });
+
+  it("저장 id 없이 먼저 기록된 사진에 저장 id를 보냈을 때, 비어 있는 그대로 200이어야 한다", async () => {
+    await uploadAll();
+    const first = await record();
+    const again = await record(saved);
+
+    expect(again).toStrictEqual({ status: 200, body: first.body });
+    expect(again.body.edit_save_id).toBeNull();
+  });
+
+  it("답을 잃고 같은 저장 id로 다시 보냈을 때, 200이고 그 저장 id여야 한다", async () => {
+    await uploadAll();
+    const first = await record(saved);
+    const again = await record(saved);
+
+    expect([first.status, again.status, again.body.edit_save_id]).toEqual([201, 200, SAVE]);
+  });
+
+  it.each([
+    ["UUID가 아닌 저장 id", { edit_save_id: "save-1" }],
+    ["빈 바탕 사진 id", { edited_from_id: "" }],
+    ["빈 긴 장소 이름", { place_detail: "" }],
+    ["편집", { edit_json: '{"v":1,"turns":1}' }],
+  ])("%s를 보냈을 때, 400이어야 한다", async (_, overrides) => {
+    await uploadAll();
+    expect((await record(overrides)).status).toBe(400);
   });
 });
