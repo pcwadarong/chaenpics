@@ -74,6 +74,8 @@ targets:
         ChaenpicsRepository: $(CHAENPICS_REPOSITORY)
         ChaenpicsAPIBaseURL: $(CHAENPICS_API_BASE_URL)
         ChaenpicsAPNsEnvironment: $(CHAENPICS_APNS_ENVIRONMENT)
+        # 설정 탭의 "웹에서 보기"가 고르는 웹 환경(WebViewer). 비어 있으면 줄을 숨긴다.
+        ChaenpicsWebEnvironment: $(CHAENPICS_WEB_ENVIRONMENT)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pcwadarong.chaenpics
@@ -103,9 +105,11 @@ targets:
           INFOPLIST_FILE: $(DERIVED_FILE_DIR)/Local-Info.plist
         Staging:
           CHAENPICS_REPOSITORY: http
+          CHAENPICS_WEB_ENVIRONMENT: staging
           # 주소는 여기 적지 않는다. 타깃 설정이 xcconfig보다 앞서서, 적으면 로컬 파일로 바꿀 수 없다.
         Prod:
           CHAENPICS_REPOSITORY: http
+          CHAENPICS_WEB_ENVIRONMENT: prod
     # staging, prod 주소. 자리 표시자를 커밋하고, 실제 주소는 커밋하지 않는 Config/Staging.local.xcconfig, Config/Prod.local.xcconfig로 덮는다.
     # Staging은 그대로 두면 앱은 뜨지만 로그인에서 "서버에 닿지 못했어요"가 나온다.
     # Prod는 자리 표시자, staging 주소, https가 아닌 주소면 빌드가 멈춘다(scripts/check-local-only.sh).
