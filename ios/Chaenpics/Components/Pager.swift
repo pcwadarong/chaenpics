@@ -13,6 +13,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
     var isTurning: Binding<Bool>?
     /// 두 손가락으로 벌리기, 두 번 누르기, 커진 뒤 한 손가락으로 옮기기. nil이면 받지 않는다.
     var zoom: PagerZoom?
+    /// 보던 장이 목록에서 빠져 바깥에서 다른 장을 고르면, 그 장을 옆에서 밀어 넣는다(지운 뒤 다음 사진). false면 바로 바꾼다.
+    var slidesInAfterRemoval = false
     @ViewBuilder let page: (ID) -> Page
 
     /// 위아래로 끄는 손가락을 받는 곳. 거리와 속도는 위로가 +다.
@@ -43,6 +45,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         coordinator.yieldToEdgeSwipe(in: controller)
         coordinator.cancelZoomIfBlocked()
         coordinator.lockForZoom(controller.view)
+        coordinator.shownIds = ids
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(pager: self) }
@@ -72,22 +75,48 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         /// 다시 그리기만 해도 예전 장을 끼워 넣는다. 이 값과 비교해 바깥에서 고른 때만 가려낸다.
         private var settledId: ID
         private var settling: Task<Void, Never>?
+        /// 앞서 그린 목록. 보던 장이 빠졌을 때 다음 장이 그 뒤였는지 앞이었는지 본다.
+        var shownIds: [ID]
         /// 손가락으로 넘기는 상태를 단위 테스트에서 만들 수 없어 바꿔 끼운다.
         var isMoving: @MainActor (UIPageViewController) -> Bool = Coordinator.isScrolling
 
         init(pager: Pager) {
             self.pager = pager
             settledId = pager.selection
+            shownIds = pager.ids
         }
 
         /// 바깥에서 다른 장을 골랐으면 보여준다.
         func showSelectionIfChanged(in controller: UIPageViewController) {
-            guard pager.selection != settledId else { return }
+            guard pager.selection != settledId, !isSliding else { return }
             // 넘어가는 중에 장을 바꿔 끼우면 화면과 값이 어긋난 채 멈출 수 있다.
             guard !isMoving(controller) else { return settleAfterMoving(controller) }
+            let removed = settledId
             settledId = pager.selection
-            controller.setViewControllers([makePage(settledId)], direction: .forward, animated: false)
+            let page = makePage(settledId)
+            guard pager.slidesInAfterRemoval, !pager.ids.contains(removed),
+                  let from = shownIds.firstIndex(of: removed), let to = shownIds.firstIndex(of: settledId)
+            else { return controller.setViewControllers([page], direction: .forward, animated: false) }
+            // 사진 앱처럼 지운 자리에 다음 사진이 옆에서 들어온다. 뒤 사진은 오른쪽에서, 마지막 장을 지워 앞 사진으로 가면 왼쪽에서 온다.
+            let direction: UIPageViewController.NavigationDirection = to > from ? .forward : .reverse
+            isSliding = true
+            setTurning(true)
+            controller.setViewControllers([page], direction: direction, animated: true) { [weak self, weak controller] _ in
+                // 밀어 넣은 뒤에는 옆 장을 예전 목록으로 들고 있어, 같은 장을 움직이지 않고 다시 끼워 옆 장을 새로 받게 한다.
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isSliding = false
+                    if let controller, self.settledId == page.id {
+                        controller.setViewControllers([page], direction: direction, animated: false)
+                    }
+                    self.setTurning(false)
+                    if let controller { self.showSelectionIfChanged(in: controller) }
+                }
+            }
         }
+
+        /// 지운 뒤 다음 장을 밀어 넣는 중. 그동안 바깥에서 고른 장은 끝난 뒤에 보여준다.
+        private var isSliding = false
 
         /// 넘기기가 끝난 뒤 보이는 장과 `selection`을 맞춘다. 넘기는 동안 바깥에서 고른 장이 있으면 그 장을 보여준다.
         private func settle(_ controller: UIPageViewController) {

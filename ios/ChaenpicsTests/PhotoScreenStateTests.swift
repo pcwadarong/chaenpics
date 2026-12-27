@@ -193,7 +193,7 @@ struct PhotoScreenStateTests {
             try await Task.sleep(for: .milliseconds(200))
             #expect(Set(try await repository.allPhotos().filter(\.favorite).map(\.id)) == favorites)
             #expect(exported.isEmpty)
-            #expect(!screen.exists("1장 휴지통으로 보내기"))
+            #expect(!screen.exists("사진 1장 삭제"))
             #expect(!screen.exists("정보"))
         }
 

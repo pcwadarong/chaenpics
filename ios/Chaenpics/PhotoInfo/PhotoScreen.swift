@@ -40,8 +40,17 @@ struct PhotoScreen: View {
     private let enteredId: Photo.ID
     /// 장이 넘어가는 동안 true다. 그동안 `photoId`는 아직 앞 장이라, 막대와 정보가 보이는 사진이 아닌 앞 사진을 고친다.
     @State private var isTurning = false
-    @State private var trashForm: BatchForm?
-    @State private var trashChoice: BundleTrashChoice?
+    /// 삭제 버튼에 붙은 확인 창이 묻는 것. 연 순간 보이던 사진으로 정해 두어, 넘어가는 중이나 저장하는 중에 다시 눌러도 다른 사진을 지우지 않는다.
+    @State private var trashRequest: PhotoTrashRequest?
+    /// 휴지통으로 보내는 중인 사진. 저장을 기다리지 않고 장에서 뺐다가, 실패하면 제자리에 다시 넣는다.
+    @State private var savingTrashIds: Set<Photo.ID> = []
+    /// 가운데로 줄며 사라지는 중인 장. 다 사라질 때까지는 목록에 남긴다.
+    @State private var vanishingId: Photo.ID?
+    /// 마지막 장이 다 사라졌는데 아직 저장 중이다. 저장되면 들어온 화면으로 돌아가고, 실패하면 그 장이 돌아온다.
+    @State private var leavesAfterTrash = false
+    /// 지운 장에서 저절로 옮겨 간 장. 저장에 실패해 지운 장이 돌아오면, 그사이 넘기지 않았을 때만 그 장으로 되돌아간다.
+    @State private var landedAfterTrash: (from: Photo.ID, to: Photo.ID)?
+    @State private var trashError: String?
     @State private var liveVideoForm: BatchForm?
     @State private var borrowedPlace: PlaceBorrowTarget?
     /// 편집 화면. 들어갈 때의 사진 한 장을 들고, 장이 넘어가도 따라가지 않는다.
@@ -87,6 +96,13 @@ struct PhotoScreen: View {
             guard let bundle = trashedBundles[id], library.info(of: id) == nil else { return id }
             return bundle.first { library.info(of: $0) != nil } ?? id
         })
+        .filter { id in
+            // 사라지는 중인 장은 저장이 먼저 끝나도 다 사라질 때까지 남긴다.
+            if id == vanishingId { return true }
+            // 휴지통에 갔거나 보내는 중인 사진만 남은 장은 뺀다.
+            let members = library.bundleMembers(of: id)
+            return !members.isEmpty && !members.allSatisfy { savingTrashIds.contains($0.id) }
+        }
     }
 
     /// 지금 장의 묶음에서 휴지통 밖에 있는 사진. 묶음이 아니면 한 장이다.
@@ -134,10 +150,13 @@ struct PhotoScreen: View {
                         // 정보가 열린 동안의 위아래 끌기는 바깥 스크롤이 받는다.
                         verticalDrag: panel.isOpen ? nil : (
                             changed: { panel.drag(lift: $0, over: wholeHeight - openHeight) },
-                            ended: { velocity in move { $0.endDrag(velocity: velocity) } }
+                            ended: { velocity in releaseDrag(velocity: velocity, over: wholeHeight - openHeight) }
                         ),
-                        canDismiss: PhotoZoomTransition.isActive(namespace: zoomNamespace, reduceMotion: reduceMotion)
+                        canDismiss: PhotoZoomTransition.isActive(namespace: zoomNamespace, reduceMotion: reduceMotion),
+                        vanishing: vanishingId
                     )
+                    // 사라지는 동안은 넘기거나 누르지 않는다. 그 장은 이미 지운 사진이다.
+                    .allowsHitTesting(vanishingId == nil)
                     .overlay(alignment: .bottom) {
                         // 사진만 볼 때는 사진이 아래 막대 바로 위까지 차서 경계선 없이 이어진다.
                         if panel.showsInfo { Theme.Colors.rule.frame(height: Theme.Shape.outline) }
@@ -153,7 +172,8 @@ struct PhotoScreen: View {
                         scroll: infoScroll,
                         pulled: { panel.drag(lift: -$0, over: wholeHeight - openHeight) },
                         released: { scrolled, pulled, velocity in
-                            release(InfoPanel.release(pulled: pulled, over: wholeHeight - openHeight, velocity: velocity))
+                            let distance = wholeHeight - openHeight
+                            release(InfoPanel.release(pulled: pulled, over: distance, velocity: velocity), velocity: velocity, over: distance)
                         }
                     )
                     .accessibilityHidden(true)
@@ -175,6 +195,12 @@ struct PhotoScreen: View {
             .onDisappear { photoScreenPresence(presenceId, nil) }
         }
         .background(Theme.Colors.paper)
+        // 손을 떼거나 i를 누른 뒤 정보가 움직이는 동안 그릴 때마다 자리를 센다(`InfoSpring`).
+        .background {
+            if panel.isMoving {
+                FrameTicker { panel.tick(at: $0) }.accessibilityHidden(true)
+            }
+        }
         // 정보가 열린 동안은 아래로 끌어도 정보만 닫거나 스크롤하고, 장이 넘어가는 동안은 아직 앞 사진의 칸으로 돌아가게 되어
         // iOS의 닫는 손가락을 끈다. 뒤로 버튼과 왼쪽 끝 돌아가기는 그대로다.
         .background { DismissLock(isLocked: panel.showsInfo || isTurning).accessibilityHidden(true) }
@@ -221,10 +247,6 @@ struct PhotoScreen: View {
             }
         }
         .sheet(item: $taggedPhoto) { TagSheet(photoId: $0.id, alsoFor: bundle(of: $0).map(\.id), loader: loader, editor: editor) }
-        .sheet(item: $trashForm) { form in
-            BatchSheet(form: form) { leaveIfEmptied(by: form.target) }
-                .onDisappear { if form.isUncertain { reload() } }
-        }
         .sheet(item: $liveVideoForm) { form in
             BatchSheet(form: form) {}
                 .onDisappear { if form.isUncertain { reload() } }
@@ -232,23 +254,16 @@ struct PhotoScreen: View {
         .sheet(item: $borrowedPlace) { target in
             PlaceBorrowSheet(target: target, editor: editor, reload: reload)
         }
-        // 고르기만 하는 자리라 시트 대신 iOS 메뉴로 묻는다. 고른 뒤의 장 수 확인과 되돌리기는 다른 삭제와 같은 `trashForm`이다.
         .dialogs { anchor in
-            anchor.confirmationDialog(
-                BundleTrashChoice.title, isPresented: Binding(get: { trashChoice != nil }, set: { if !$0 { trashChoice = nil } }),
-                titleVisibility: .visible, presenting: trashChoice
-            ) { choice in
-                ForEach(BundleTrashChoice.Option.allCases, id: \.self) { option in
-                    Button(choice.title(option), role: .destructive) {
-                        trashForm = BatchForm(target: choice.target(option), editor: editor)
-                    }
-                }
-            } message: { _ in
-                Text(BundleTrashChoice.message)
-            }
+            anchor.alert(
+                "삭제하지 못했어요", isPresented: Binding(get: { trashError != nil }, set: { if !$0 { trashError = nil } }),
+                presenting: trashError
+            ) { _ in
+                Button("닫기", role: .cancel) {}
+            } message: { Text($0) }
         }
-        // 묶음의 표지를 휴지통에 보내면 장의 id가 남은 사진으로 바뀐다. 보던 자리를 그 사진으로 옮긴다.
-        .onChange(of: pageIds) { followPage() }
+        // 보던 장이 빠지면 다음 장으로 간다. 묶음의 표지만 휴지통에 갔으면 남은 사진이 그 자리를 잇는다.
+        .onChange(of: pageIds) { before, after in followRemoval(before: before, after: after) }
         // 끌다 말거나 열었다 닫아도 정보에서 고른 것만 비운다. 들어올 때 누른 사진은 그대로다.
         .onChange(of: panel.showsInfo) { _, shows in if !shows { shownMembers = [:] } }
         // 다른 사진의 정보는 맨 위부터 보여준다. 묶음에서 JPEG와 RAW를 바꿔도 같다.
@@ -261,30 +276,39 @@ struct PhotoScreen: View {
 
     private func reload() { Task { await loader.load() } }
 
-    /// 정보를 열고 닫는다. 움직임 줄이기를 켰으면 미끄러지지 않고 바로 바뀐다.
-    private func move(_ change: (inout InfoPanel) -> Void) {
-        withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0)) { change(&panel) }
+    /// 정보를 열고 닫는다. 놓은 빠르기(pt/초, 위로가 +)를 이어받아 멈추고, 움직이는 중에 다시 잡을 수 있다.
+    /// 움직임 줄이기를 켰으면 미끄러지지 않고 바로 바뀐다.
+    private func move(open: Bool, velocity: CGFloat = 0, over distance: CGFloat = 1) {
+        if reduceMotion { return panel.jump(open: open) }
+        panel.move(open: open, velocity: velocity, over: distance, at: Date.timeIntervalSinceReferenceDate)
     }
 
     private func toggleInfo() {
-        if panel.isOpen { closeInfo() } else { move { $0.toggle() } }
+        if panel.isOpen { closeInfo() } else { move(open: true) }
+    }
+
+    /// 사진만 보이던 데서 끌던 손을 뗐다.
+    private func releaseDrag(velocity: CGFloat, over distance: CGFloat) {
+        guard let progress = panel.dragProgress else { return }
+        move(open: InfoPanel.opens(at: progress, velocity: velocity), velocity: velocity, over: distance)
     }
 
     /// 정보를 닫는다. 정보를 더 올려 봤으면 스크롤을 맨 위로 되돌리되 그만큼 위로 옮겨 그려, 보이던 자리에서 닫히기 시작한다.
-    /// 옮겨 그린 자리가 한 번 그려진 뒤에 닫아야 그 자리에서 움직인다. 같은 차례에 바꾸면 맨 위에서 닫히는 것처럼 튄다.
-    private func closeInfo() {
+    /// 옮겨 그린 거리는 닫히는 만큼 함께 줄어든다(`InfoPanel.shift`).
+    private func closeInfo(velocity: CGFloat = 0, over distance: CGFloat = 1) {
         let scrolled = infoScroll.offset
-        guard scrolled > 0 else { return move { $0.close() } }
-        infoScroll.scrollToTop()
-        panel.keepPlace(scrolledBack: scrolled)
-        DispatchQueue.main.async { move { $0.close() } }
+        if scrolled > 0 {
+            infoScroll.scrollToTop()
+            panel.keepPlace(scrolledBack: scrolled)
+        }
+        move(open: false, velocity: velocity, over: distance)
     }
 
     /// 정보가 열린 채 끌던 손을 뗐다.
-    private func release(_ release: InfoPanel.Release) {
+    private func release(_ release: InfoPanel.Release, velocity: CGFloat, over distance: CGFloat) {
         switch release {
-        case .close: closeInfo()
-        case .open: move { $0.settle(.open) }
+        case .close: closeInfo(velocity: velocity, over: distance)
+        case .open: move(open: true, velocity: velocity, over: distance)
         // 기본 높이 아래로 내렸다가 다시 올라와 스크롤로 끝났다.
         case .scroll: if panel.dragProgress != nil { panel.settle(.scroll) }
         }
@@ -347,6 +371,19 @@ struct PhotoScreen: View {
         photoId = next
     }
 
+    /// 보던 장이 목록에서 빠졌다. 묶음의 남은 사진이 잇지 못하면 들어온 순서에서 다음 장, 마지막이었으면 앞 장으로 간다.
+    /// 남은 장이 없으면 들어온 화면으로 돌아간다. 보내는 중이면 실패해 돌아올 수 있어 저장이 끝날 때까지 기다린다.
+    private func followRemoval(before: [Photo.ID], after: [Photo.ID]) {
+        guard !after.contains(photoId) else { return }
+        if let successor = pageIds([photoId]).first, after.contains(successor) { return photoId = successor }
+        guard let next = PageAfterRemoval.next(from: photoId, before: before, after: after) else {
+            if savingTrashIds.isEmpty, loader.value != nil { dismiss() }
+            return
+        }
+        landedAfterTrash = (photoId, next)
+        photoId = next
+    }
+
     /// 지금 장의 묶음. 날짜와 태그는 묶음 전체에 쓴다. 묶음이 아니거나 아직 읽지 않았으면 그 사진 한 장이다.
     private func bundle(of photo: Photo) -> [Photo] {
         let members = loader.value?.bundleMembers(of: photo.id) ?? []
@@ -364,12 +401,6 @@ struct PhotoScreen: View {
         return PhotoInfo(
             photo: info.photo, folderPath: info.folderPath, tags: info.tags, memos: owner.memos, links: owner.links, roll: info.roll
         )
-    }
-
-    /// 이 장에 남은 사진을 모두 휴지통에 보냈으면 들어온 화면으로 돌아간다. 하나만 보냈으면 남은 사진을 보여준다.
-    private func leaveIfEmptied(by target: BatchTarget) {
-        let trashed = Set(target.photos.map(\.id))
-        if members.allSatisfy({ trashed.contains($0.id) }) { dismiss() }
     }
 
     /// 비슷한 사진 묶음에서 찾는 사진. RAW와 함께 찍은 사진은 표지만 묶음에 든다(`SimilarLibrary.candidates`).
@@ -452,7 +483,7 @@ struct PhotoScreen: View {
     /// 누른 순간의 대상. 막대의 버튼은 앞서 그린 때의 동작을 들고 있기도 해서, 그린 때의 값을 쓰면 잇달아 누를 때 같은 값을 다시 쓴다.
     /// 장이 넘어가는 동안은 앞 사진이라 nil이다.
     private func pressedMembers() -> (shown: Photo, members: [Photo])? {
-        guard !isTurning, let photo = loader.value?.info(of: shownId)?.photo else { return nil }
+        guard !isTurning, vanishingId == nil, let photo = loader.value?.info(of: shownId)?.photo else { return nil }
         return (photo, controlMembers(photo))
     }
 
@@ -496,20 +527,80 @@ struct PhotoScreen: View {
         .disabled(!(photo?.canEdit ?? false))
     }
 
+    /// 사진 앱처럼 버튼에서 작은 확인 창이 나온다(WWDC25 "Build a SwiftUI app with the new design"). 바깥을 누르면 닫힌다.
     private func trashButton(_ photo: Photo?) -> some View {
         let members = controlMembers(photo)
         return Button {
             guard let (photo, members) = pressedMembers() else { return }
-            if members.count > 1 {
-                for member in members { trashedBundles[member.id] = members.map(\.id) }
-                trashChoice = BundleTrashChoice(members: members, shown: photo)
-            } else {
-                trashForm = BatchForm(target: BatchTarget(action: .trash, photos: [photo]), editor: editor)
-            }
+            trashRequest = PhotoTrashRequest(pageId: photoId, members: members, shown: photo)
         } label: {
             HeaderIcon(members.count > 1 ? "이 묶음 삭제" : "이 사진 삭제", systemImage: "trash")
         }
         .disabled(members.isEmpty)
+        .confirmationDialog(
+            "삭제", isPresented: Binding(get: { trashRequest != nil }, set: { if !$0 { trashRequest = nil } }),
+            titleVisibility: .hidden, presenting: trashRequest
+        ) { request in
+            ForEach(request.options, id: \.self) { option in
+                Button(request.title(option), role: .destructive) { trash(request, option) }
+            }
+        } message: { request in
+            Text(request.message)
+        }
+    }
+
+    /// 확인한 사진을 휴지통으로 보낸다. 저장을 기다리지 않고 장이 가운데로 줄며 사라지고 다음 사진이 들어온다.
+    /// 저장에 실패하면 그 사진이 제자리에 돌아오고 알린다. 보냈는지 모르면 다시 읽어 맞춘다. 되돌리기는 아래 막대 위 알림이 맡는다.
+    private func trash(_ request: PhotoTrashRequest, _ option: PhotoTrashRequest.Option) {
+        let target = request.target(option)
+        let ids = Set(target.photos.map(\.id))
+        // 다시 읽은 목록에는 휴지통에 간 사진이 없어, 남은 사진이 장을 이을 수 있게 묶음을 적어 둔다.
+        if request.isBundle { for member in request.members { trashedBundles[member.id] = request.members.map(\.id) } }
+        let emptiesPage = request.members.allSatisfy { ids.contains($0.id) }
+        savingTrashIds.formUnion(ids)
+        if emptiesPage { vanish(request.pageId) }
+        let form = BatchForm(target: target, editor: editor)
+        Task {
+            let saved = await form.save()
+            if saved {
+                // 바뀐 사진을 목록에 먼저 반영해야, 보내는 중 표시를 지울 때 지운 사진이 한 번 다시 보이지 않는다.
+                loader.applySavedEdits()
+            } else if form.isUncertain || form.target != target {
+                // 보냈는지 모르거나 그사이 사진이 달라졌다. 다시 읽을 때까지 장을 빼 둔 채 실제 상태를 따른다.
+                await loader.load()
+            }
+            savingTrashIds.subtract(ids)
+            // 다시 읽어 보니 휴지통에 갔으면 보낸 것과 같다.
+            guard ids.contains(where: { loader.value?.info(of: $0) != nil }) else {
+                if leavesAfterTrash, vanishingId == request.pageId { dismiss() }
+                return
+            }
+            if vanishingId == request.pageId {
+                vanishingId = nil
+                leavesAfterTrash = false
+            }
+            if let landed = landedAfterTrash, landed.from == request.pageId, landed.to == photoId {
+                photoId = request.pageId
+            }
+            // 응답을 받지 못했어도 다시 읽어 남아 있으면 보내지 못한 것이다. 다시 읽기도 실패했을 때만 모른다고 알린다.
+            trashError = form.isUncertain && loader.isReloadFailed
+                ? PhotoTrashRequest.uncertainMessage : form.errorMessage ?? PhotoTrashRequest.failureMessage
+        }
+    }
+
+    /// 장이 가운데로 줄며 사라진 뒤 목록에서 빼, 다음 장이 들어오게 한다. 남는 장이 없으면 저장이 끝날 때까지 사라진 채 기다린다.
+    private func vanish(_ pageId: Photo.ID) {
+        vanishingId = pageId
+        Task {
+            try? await Task.sleep(for: .seconds(PhotoPager.vanishDuration(reduceMotion: reduceMotion)))
+            guard vanishingId == pageId else { return }
+            let isLast = !pageIds.contains { $0 != pageId }
+            guard !isLast else {
+                if savingTrashIds.isEmpty { dismiss() } else { leavesAfterTrash = true }
+                return
+            }
+            vanishingId = nil
+        }
     }
 }
 

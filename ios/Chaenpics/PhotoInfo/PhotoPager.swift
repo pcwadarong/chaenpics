@@ -21,6 +21,8 @@ struct PhotoPager: View {
     var verticalDrag: (changed: (CGFloat) -> Void, ended: (CGFloat) -> Void)?
     /// 사진만 보이고 원래 크기일 때 아래로 끌거나 오므려 화면을 닫을 수 있는지(iOS의 확대 전환으로 들어왔을 때).
     var canDismiss = false
+    /// 휴지통으로 보내 사라지는 중인 장. 가운데로 줄며 흐려진다. 움직임 줄이기를 켰으면 줄지 않고 흐려지기만 한다.
+    var vanishing: Photo.ID?
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -44,9 +46,11 @@ struct PhotoPager: View {
                 .init(canBegin: { !liveVideos.ignoresTap(on: photoId) }, changed: drag.changed, ended: drag.ended)
             },
             isTurning: isTurning,
-            zoom: zoomGestures
+            zoom: zoomGestures,
+            slidesInAfterRemoval: !reduceMotion
         ) { id in
             page(id)
+                .modifier(Vanishing(isVanishing: vanishing == id, reduceMotion: reduceMotion))
                 // 옆 장은 화면 밖에 있다. VoiceOver에서는 아래의 조절 동작으로 넘긴다.
                 .accessibilityHidden(id != photoId)
         }
@@ -231,6 +235,34 @@ struct PhotoPager: View {
     private func move(by offset: Int) {
         guard let index = photoIds.firstIndex(of: photoId), photoIds.indices.contains(index + offset) else { return }
         photoId = photoIds[index + offset]
+    }
+}
+
+/// 휴지통으로 보낸 장이 가운데로 줄며 흐려진다. 장은 따로 그려지는 화면(`Pager.PageController`)이라
+/// 바깥의 `withAnimation`이 닿지 않아, 값이 바뀔 때 여기서 움직인다.
+private struct Vanishing: ViewModifier {
+    let isVanishing: Bool
+    let reduceMotion: Bool
+
+    /// 사라지는 데 걸리는 시간. 화면은 이만큼 기다린 뒤 다음 장으로 넘긴다.
+    static let duration: TimeInterval = 0.22
+    static let reducedDuration: TimeInterval = 0.15
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isVanishing && !reduceMotion ? 0.6 : 1)
+            .opacity(isVanishing ? 0 : 1)
+            .animation(
+                isVanishing ? .easeIn(duration: reduceMotion ? Self.reducedDuration : Self.duration) : nil,
+                value: isVanishing
+            )
+    }
+}
+
+extension PhotoPager {
+    /// 사라지는 움직임이 끝나는 데 걸리는 시간.
+    static func vanishDuration(reduceMotion: Bool) -> TimeInterval {
+        reduceMotion ? Vanishing.reducedDuration : Vanishing.duration
     }
 }
 
