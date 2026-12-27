@@ -72,7 +72,7 @@ enum EditCopyMaker {
               !image.extent.isEmpty
         else { throw EditCopyError.notRendered }
         let pixels = edit.outputPixels(of: image.extent.size)
-        let drawn = autoreleasepool { PhotoEdit.render(edit.applied(to: image, pixels: pixels), colorSpace: image.colorSpace) }
+        let drawn = autoreleasepool { PhotoEdit.render(edit.applied(to: image, pixels: pixels), colorSpace: edit.outputColorSpace(image.colorSpace)) }
         guard let drawn, let destination = CGImageDestinationCreateWithURL(output as CFURL, type.identifier as CFString, 1, nil)
         else { throw EditCopyError.notRendered }
         CGImageDestinationAddImage(destination, drawn, metadata(properties, pixels: pixels) as CFDictionary)

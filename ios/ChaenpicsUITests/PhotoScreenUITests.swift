@@ -554,6 +554,7 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertEqual(ruler.value as? String, saturation)
 
         done.tap()
+        open("이 사진에 적용")
         XCTAssertTrue(done.disappears(within: 5))
         assertText("사진을 편집했어요")
         page("10장 중 6번째")

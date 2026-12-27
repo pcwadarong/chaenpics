@@ -372,6 +372,23 @@ struct EditCopyMakerTests {
         #expect(EditCopies.workDirectory.deletingLastPathComponent().standardizedFileURL == EditCopies.workRoot.standardizedFileURL)
     }
 
+    /// 색 보정은 표의 색 공간(sRGB)으로 그린다. 원본의 Display P3로 적으면 색이 틀어진다(PHOTO_EDIT.md 4-4).
+    @Test(arguments: [false, true])
+    func colorEditIsWrittenInSRGB(changesColor: Bool) async throws {
+        let data = imageData(.jpeg, width: 120, height: 80, hasLocation: false)
+        let base = base(data)
+        var edit = PhotoEdit()
+        if changesColor { edit.color[PhotoColor.Item.saturation.rawValue] = 50 } else { edit.turns = 1 }
+        let (folder, copy) = try await EditCopyMaker.make(
+            base: base, edit: edit, tagIds: [], saveId: UUID().uuidString.lowercased(),
+            originals: TestOriginals(data: [base.id: data]), in: work
+        )
+        let source = try #require(CGImageSourceCreateWithURL(folder.appending(path: copy.original) as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let expected = changesColor ? CGColorSpace.sRGB : CGColorSpace.displayP3
+        #expect(image.colorSpace?.name == expected)
+    }
+
     @Test func damagedOriginalMakesNothing() async throws {
         let data = try turnedJPEG()
         let base = base(data)
