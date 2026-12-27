@@ -425,6 +425,8 @@ struct FacePicks: View {
     var showAll: () -> Void = {}
     /// 무엇을 고르는지. VoiceOver 힌트에 쓴다("이름을 붙일 얼굴에서 빼요").
     var purpose = "이름을 붙일 얼굴"
+    /// 고르지 않은 얼굴을 흐릴지. 숨긴 인물 격자는 처음에 아무것도 고르지 않아, 흐리면 누군지 알아보기 어려워 끈다.
+    var dimsUnpicked = true
 
     var body: some View {
         if let limit {
@@ -464,7 +466,7 @@ struct FacePicks: View {
             if isPicked { picked.remove(member.id) } else { picked.insert(member.id) }
         } label: {
             ThumbnailView(photoId: member.photoId, repository: repository, face: member.box)
-                .overlay { if !isPicked { Theme.Colors.white.opacity(0.6) } }
+                .overlay { if !isPicked && dimsUnpicked { Theme.Colors.white.opacity(0.6) } }
                 .overlay(alignment: .topTrailing) { PickMark(isPicked: isPicked).padding(4) }
                 .clipped()
                 .contentShape(.rect)

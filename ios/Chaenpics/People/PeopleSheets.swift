@@ -307,7 +307,7 @@ struct HiddenPeopleSheet: View {
                 }
                     .disabled(shown.isEmpty)
             }
-            FacePicks(members: members, picked: $picked, repository: repository, purpose: "다시 보일 얼굴")
+            FacePicks(members: members, picked: $picked, repository: repository, purpose: "다시 보일 얼굴", dimsUnpicked: false)
         }
         .padding(.top, 8)
     }
