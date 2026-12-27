@@ -697,6 +697,63 @@ final class PhotoScreenUITests: AppUITestCase {
         capture("video-info-after-trim")
     }
 
+    /// 동영상 장에서 가운데 버튼으로 틀고 멈춘다. 진행 막대를 끄는 동안은 장이 넘어가지 않고,
+    /// 옆 장으로 넘겼다 돌아오면 앞 영상은 놓여 처음 모습(재생 버튼만)이어야 한다
+    func testVideoPlayPauseSwipe() {
+        app.launch()
+        openInbox()
+        let video = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '동영상, '")).firstMatch
+        XCTAssertTrue(video.appears(within: 5))
+        video.tap()
+        var position = ""
+        XCTAssertTrue(waitUntil(timeout: 8) {
+            let pages = app.buttons.matching(NSPredicate(format: "value BEGINSWITH '10장 중'")).allElementsBoundByIndex
+            position = pages.first { abs($0.frame.minX) < 0.5 }?.value as? String ?? ""
+            return !position.isEmpty
+        })
+
+        let play = app.buttons["동영상 재생"]
+        let bar = app.sliders["동영상 진행 막대"]
+        XCTAssertTrue(play.appears(within: 5))
+        XCTAssertEqual(play.label, "재생")
+        XCTAssertFalse(bar.exists, "누르기 전에는 받지 않고 막대도 없다")
+        capture("video-before-play")
+
+        play.tap()
+        // 틀면 3초 뒤 컨트롤이 숨으니 나오자마자 본다.
+        XCTAssertTrue(waitUntil(timeout: 30) { play.exists && play.label == "일시 정지" && bar.exists })
+        capture("video-playing")
+        let before = bar.value as? String ?? ""
+
+        // 막대를 오른쪽으로 끄는 동안 장이 넘어가지 않는다.
+        let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
+        start.press(forDuration: 0.2, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        page(position)
+        XCTAssertTrue(waitUntil(timeout: 3) { !bar.exists || (bar.value as? String ?? "") != before }, "끈 자리로 옮겨진다")
+
+        // 숨었으면 영상을 눌러 컨트롤을 다시 띄우고 멈춘다.
+        if !(play.exists && bar.exists) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap() }
+        XCTAssertTrue(play.appears(within: 3))
+        if play.label == "일시 정지" { play.tap() }
+        XCTAssertTrue(waitUntil(timeout: 3) { play.label == "재생" })
+        Thread.sleep(forTimeInterval: 0.3)
+        capture("video-paused")
+
+        // 옆 장으로 넘겼다 돌아오면 앞 영상은 놓였다.
+        let index = Int(position.split(separator: " ").last?.filter(\.isNumber) ?? "") ?? 1
+        let neighbor = index < 10 ? index + 1 : index - 1
+        let shown = page(position)
+        if index < 10 { shown.swipeLeft() } else { shown.swipeRight() }
+        page("10장 중 \(neighbor)번째")
+        XCTAssertFalse(bar.exists, "넘긴 장에는 앞 영상의 막대가 없다")
+        capture("video-swiped")
+        if index < 10 { page("10장 중 \(neighbor)번째").swipeRight() } else { page("10장 중 \(neighbor)번째").swipeLeft() }
+        page(position)
+        XCTAssertTrue(play.appears(within: 5))
+        XCTAssertEqual(play.label, "재생")
+        XCTAssertFalse(bar.exists, "돌아오면 처음부터 다시 누른다")
+    }
+
     /// 글자가 있는 사진에서 글자를 꾹 누르면 고르고 복사할 수 있고, 사진 화면의 다른 손짓(넘기기, 두 번 눌러 키우기,
     /// 위로 올려 정보, 아래로 내려 목록)은 글자 위에서 시작해도 그대로여야 한다
     func testLiveTextKeepsGestures() {

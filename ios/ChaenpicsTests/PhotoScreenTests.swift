@@ -329,7 +329,7 @@ struct PhotoPagerAccessibilityTests {
         let pager = PhotoPager(
             photoIds: photoIds,
             photoId: Binding { shownId } set: { shownId = $0 },
-            thumbnails: thumbnails, liveVideos: LiveVideos { _, _ in }, original: ZoomedOriginal { _ in throw CancellationError() }, fill: 0, photo: { _ in nil }
+            thumbnails: thumbnails, liveVideos: LiveVideos { _, _ in }, videos: .unavailable, original: ZoomedOriginal { _ in throw CancellationError() }, fill: 0, photo: { _ in nil }
         )
         let screen = try HostedScreen(pager)
         if !isLoading {

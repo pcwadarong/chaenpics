@@ -156,6 +156,11 @@ struct HTTPPhotoRepository: PhotoRepository {
         try await client.download("\(Self.photoPath(photo.id))/original", to: url)
     }
 
+    /// 서명된 주소로 필요한 부분만 받는다. 주소가 만료되면 서버에서 다시 받아 잇는다(`RemoteOriginalStream`).
+    func originalStream(of photo: Photo) -> any OriginalStream {
+        RemoteOriginalStream(client: client, path: "\(Self.photoPath(photo.id))/original")
+    }
+
     func copyLiveVideo(of photo: Photo, to url: URL) async throws {
         try await client.download("\(Self.photoPath(photo.id))/live_video", to: url)
     }

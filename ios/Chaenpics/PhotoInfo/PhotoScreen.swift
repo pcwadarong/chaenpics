@@ -26,6 +26,9 @@ struct PhotoScreen: View {
     @State private var loader: Loader<PhotoLibrary>
     @State private var thumbnails: LargeThumbnails
     @State private var liveVideos: LiveVideos
+    /// 동영상 장에서 재생을 누르면 트는 원본. 보이는 장 하나의 것만 든다.
+    @State private var videos: PhotoVideos
+    @Environment(\.scenePhase) private var scenePhase
     @State private var zoomedOriginal: ZoomedOriginal
     @State private var datedPhoto: Photo?
     @State private var datedRoll: DatedRoll?
@@ -86,6 +89,7 @@ struct PhotoScreen: View {
         _loader = State(initialValue: PhotoLibrary.loader(repository: repository, editor: editor))
         _thumbnails = State(initialValue: LargeThumbnails(repository: repository))
         _liveVideos = State(initialValue: LiveVideos(repository: repository))
+        _videos = State(initialValue: PhotoVideos(repository: repository))
         _zoomedOriginal = State(initialValue: ZoomedOriginal(repository: repository))
     }
 
@@ -138,6 +142,7 @@ struct PhotoScreen: View {
                         photoId: $photoId,
                         thumbnails: thumbnails,
                         liveVideos: liveVideos,
+                        videos: videos,
                         original: zoomedOriginal,
                         fill: progress,
                         photo: { loader.value?.info(of: $0)?.photo },
@@ -205,7 +210,8 @@ struct PhotoScreen: View {
         }
         // 정보가 열린 동안은 아래로 끌어도 정보만 닫거나 스크롤하고, 장이 넘어가는 동안은 아직 앞 사진의 칸으로 돌아가게 되어
         // iOS의 닫는 손가락을 끈다. 뒤로 버튼과 왼쪽 끝 돌아가기는 그대로다.
-        .background { DismissLock(isLocked: panel.showsInfo || isTurning).accessibilityHidden(true) }
+        // 동영상의 진행 막대를 끄는 손가락으로도 닫히지 않는다.
+        .background { DismissLock(isLocked: panel.showsInfo || isTurning || videos.isScrubbing).accessibilityHidden(true) }
         .photoZoomDestination(photoId)
         // 사진이 막대 뒤까지 차고, 버튼만 사진 위에 뜬다. 제목은 보이지 않게 두고 다음 화면의 뒤로 버튼과 길게 눌러 고르는 목록에만 쓴다.
         .navigationTitle("사진")
@@ -271,6 +277,16 @@ struct PhotoScreen: View {
         // 다른 사진의 정보는 맨 위부터 보여준다. 묶음에서 JPEG와 RAW를 바꿔도 같다.
         .onChange(of: shownId) { infoScroll.scrollToTop() }
         .onAppear(perform: followPage)
+        // 편집 화면을 열거나 지우는 중이면 놓고, 삭제를 묻는 동안은 멈춘다. 앱이 뒤로 가면 놓고, 잠깐 가려지면 멈춘다.
+        .onChange(of: editSession != nil || vanishingId != nil) { _, leaves in if leaves { videos.release() } }
+        .onChange(of: trashRequest != nil) { _, asks in if asks { videos.pause() } }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background: videos.release()
+            case .inactive: videos.pause()
+            default: break
+            }
+        }
         .fullScreenCover(item: $editSession) { PhotoEditScreen(session: $0, repository: repository) }
         .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor, reload: reload) }
         .sheet(item: $editedLink) { LinkSheet(target: $0, editor: editor, reload: reload) }
@@ -497,6 +513,7 @@ struct PhotoScreen: View {
         let members = controlMembers(photo)
         return Button {
             guard let pressed = pressedMembers() else { return }
+            videos.pause()
             exportPhotos(pressed.members)
         } label: {
             HeaderIcon(members.count > 1 ? "이 묶음 내보내기" : "이 사진 내보내기", systemImage: "square.and.arrow.up")

@@ -306,3 +306,15 @@ extension MoveForm {
     func move() async -> Bool { await startMoving()?.value ?? false }
     func moveToRecommended() async -> Bool { await startMovingToRecommended()?.value ?? false }
 }
+
+extension PhotoVideos {
+    /// 동영상을 틀지 않는 화면 시험에서 쓴다. 누르면 받지 못해 실패한다.
+    @MainActor static var unavailable: PhotoVideos {
+        PhotoVideos { _ in
+            StreamedVideo(
+                stream: CopiedOriginalStream(fileExtension: "mov") { _ in throw URLError(.notConnectedToInternet) },
+                fileExtension: "mov", mime: "video/quicktime"
+            )
+        }
+    }
+}

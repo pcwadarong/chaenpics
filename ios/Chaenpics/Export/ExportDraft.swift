@@ -75,6 +75,8 @@ struct ExportDraft: Hashable, Sendable {
         case (true, false): "jpg"
         // 줄인 영상은 MP4다. 줄이다 실패하거나 커져서 원본 화질로 넣으면 원래 확장자가 된다.
         case (true, true) where video != .original: "mp4"
+        // 편집한 동영상은 "새 동영상으로 저장"처럼 MOV로 다시 쓴다. 압축이면 늘 편집한 모습이다.
+        case (_, true) where photo.exportedEdit != nil && (isCompressed || editedPhotos == .edited): "mov"
         // 편집한 모습은 원본이 HEIC면 HEIC, 아니면 JPG로 다시 그린다.
         case (false, false) where editedPhotos == .edited && photo.exportedEdit != nil:
             EditedImageFile.fileExtension(of: EditedImageFile.type(of: photo))

@@ -208,10 +208,11 @@ struct ShotTime: Hashable, Sendable {
 extension Photo {
     var isVideoFile: Bool { mime.hasPrefix("video/") }
 
-    /// 내보낼 때 입힐 수 있는 편집. 화면에 편집한 모습으로 그리는 사진만이고, 동영상(조각 8)과 RAW(편집은 표지에만)는 없다.
+    /// 내보낼 때 입힐 수 있는 편집. 사진은 그림이 바뀌는 편집, 동영상은 줄인 길이나 돌리기, 반전, 자르기다. RAW(편집은 표지에만)는 없다.
     /// 앱이 모르는 편집은 화면처럼 원본 모습으로 넣는다(docs/PHOTO_EDIT.md 1-6).
     var exportedEdit: PhotoEdit? {
-        guard !isVideoFile, !isRaw, case .edited(let edit) = edit, edit.changesPicture else { return nil }
-        return edit
+        guard !isRaw, case .edited(let edit) = edit else { return nil }
+        if isVideoFile { return edit.trim != nil || VideoEditPlayer.geometry(of: edit).changesGeometry ? edit : nil }
+        return edit.changesPicture ? edit : nil
     }
 }

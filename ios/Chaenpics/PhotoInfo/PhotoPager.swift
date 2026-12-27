@@ -7,6 +7,8 @@ struct PhotoPager: View {
     @Binding var photoId: Photo.ID
     let thumbnails: LargeThumbnails
     let liveVideos: LiveVideos
+    /// 동영상 장에서 재생을 누르면 트는 원본.
+    let videos: PhotoVideos
     /// 크게 키웠을 때 받는 원본 그림.
     let original: ZoomedOriginal
     /// 0이면 사진 전체를 보여주고, 1이면 자리를 가득 채우고 넘치는 부분을 자른다. 그 사이는 크기를 이어서 바꾼다.
@@ -46,10 +48,12 @@ struct PhotoPager: View {
         Pager(
             ids: photoIds, selection: $photoId,
             verticalDrag: verticalDrag.map { drag in
-                .init(canBegin: { !liveVideos.ignoresTap(on: photoId) }, changed: drag.changed, ended: drag.ended)
+                .init(canBegin: { !liveVideos.ignoresTap(on: photoId) && !videos.isScrubbing }, changed: drag.changed, ended: drag.ended)
             },
             isTurning: isTurning,
             zoom: zoomGestures,
+            // 진행 막대를 끄는 동안은 장이 넘어가거나 정보가 올라오지 않는다.
+            holdsPage: videos.isScrubbing,
             slidesInAfterRemoval: !reduceMotion
         ) { id in
             page(id)
@@ -65,6 +69,8 @@ struct PhotoPager: View {
         .onChange(of: photoId) {
             thumbnails.show(photoId, in: photoIds, edit: editJson(of:))
             liveVideos.release()
+            // 앞 장의 영상과 소리가 남지 않게 놓는다.
+            videos.release()
             // 다른 사진은 원래 크기에서 시작한다.
             tracking.reset()
             original.release()
@@ -73,10 +79,15 @@ struct PhotoPager: View {
         .onChange(of: fill > 0) { _, isLifted in
             // 벌리거나 끌던 손가락은 Pager가 취소하고, 그 사이에 온 움직임은 `tracking`이 무시한다.
             if isLifted, tracking != ZoomTracking() { animate { tracking.reset() } }
+            // 정보를 올리면 영상을 멈추고 놓는다.
+            if isLifted { videos.release() }
         }
+        // 옆으로 넘기기 시작하면 바로 멈춘다. 장이 다 넘어가면 놓는다.
+        .onChange(of: isTurning?.wrappedValue ?? false) { _, turning in if turning { videos.pause() } }
         .onDisappear {
             thumbnails.releaseAll()
             liveVideos.release()
+            videos.release()
             original.release()
         }
     }
@@ -189,6 +200,8 @@ struct PhotoPager: View {
             .background(Theme.Colors.line)
         case .loaded(let image):
             Button {
+                // 트는 동영상을 누르면 사진 앱처럼 컨트롤을 숨기거나 보인다. 정보가 열려 있으면 그대로 정보를 닫는다.
+                if fill == 0, let photo = photo(id), videos.isActive(photo) { return videos.toggleControls() }
                 // 길게 눌러 재생한 손을 떼도 버튼이 눌린다. 그 누름은 정보를 닫지 않는다.
                 if !liveVideos.ignoresTap(on: id) { tap?.touch?() }
             } label: {
@@ -198,6 +211,14 @@ struct PhotoPager: View {
                         // 원본은 썸네일과 가로세로 비율이 같아 바꿔 그려도 자리가 그대로다.
                         FittedImage(image: shownImage(id) ?? image, fill: fill)
                             .allowsHitTesting(false)
+                    }
+                    .overlay {
+                        // 첫 화면을 그릴 수 있을 때까지는 썸네일이 보인다. 편집을 입힌 화면이라 썸네일과 비율이 같다.
+                        if let photo = photo(id), videos.isActive(photo), let player = videos.player, player.isReady {
+                            VideoEditView(player: player.player, background: .clear)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .overlay {
                         if liveVideos.isPlaying(id), case .loaded(let url) = liveVideos.video {
@@ -223,6 +244,12 @@ struct PhotoPager: View {
             .accessibilityAction { tap?.voiceOver() }
             .modifier(pageTurning(id))
             .overlay {
+                // 사진만 볼 때만 둔다. 옆 장에도 재생 버튼이 보여 넘기는 동안 사진 앱처럼 보인다.
+                if fill == 0, let photo = photo(id), photo.isVideoFile {
+                    VideoControls(photo: photo, videos: videos)
+                }
+            }
+            .overlay {
                 if id == photoId, let analysis = liveText.analysis(for: liveTextKey), let shown = shownImage(id) {
                     LiveTextOverlay(
                         analysis: analysis, imageSize: shown.size, fill: fill, zoom: zoom,
@@ -236,6 +263,8 @@ struct PhotoPager: View {
     /// 동영상은 길이, 라이브 포토는 LIVE. 영상을 받지 못했으면 그렇게 알리고, 다시 누르면 또 받는다.
     private func badgeText(of id: Photo.ID) -> String? {
         guard let photo = photo(id) else { return nil }
+        // 트는 동안은 아래 막대가 길이를 보인다.
+        if videos.isActive(photo) { return nil }
         if photo.hasLiveVideo && liveVideos.failed(id) { return "영상을 불러오지 못했어요" }
         let hasRaw = photo.isRaw || bundle(id).contains(where: \.isRaw)
         let parts = [photo.badgeText, hasRaw ? "RAW" : nil].compactMap(\.self)

@@ -228,9 +228,12 @@ struct PhotoExporter: Sendable {
         let date = settings.dateToWrite(to: photo)
         var notices: [ExportResult.Notice] = []
         if let edit = settings.editToApply(to: photo) {
+            if photo.isVideoFile {
+                return try await makeEditedVideoCopy(of: photo, original, edit: edit, date: date, settings: settings, in: work)
+            }
             return try await makeEditedCopy(of: photo, original, edit: edit, date: date, settings: settings, in: work)
         }
-        if photo.edit == .unreadable, !photo.isVideoFile, !photo.isRaw,
+        if photo.edit == .unreadable, !photo.isRaw,
            settings.quality != .original || settings.editedPhotos == .edited {
             notices.append(.editNotReadable)
         }
@@ -296,6 +299,38 @@ struct PhotoExporter: Sendable {
         case .none, .kept: break
         case .droppedByColor: notices.append(.hdrDroppedByColor)
         case .notWritten: notices.append(.hdrNotWritten)
+        }
+        return try await withInfo(of: photo, edited, date: date, settings: settings, notices: notices, in: work)
+    }
+
+    /// 편집을 입힌 동영상(docs/PHOTO_EDIT.md 3절). "새 동영상으로 저장"과 같은 `VideoEditCopyMaker.export`로 줄인 길이와 돌리기, 반전, 자르기를 입힌다.
+    /// 길이만 줄였으면 다시 압축하지 않고 옮긴다. 그 뒤는 원본 동영상과 같은 길이다. 압축이면 다시 줄이고, 위치 빼기와 날짜 쓰기를 거친다.
+    /// 만들지 못하면 이 동영상만 빼고, 원본으로 바꿔 넣지 않는다.
+    private func makeEditedVideoCopy(
+        of photo: Photo, _ original: URL, edit: PhotoEdit, date: ShotTime?, settings: ExportSettings, in work: URL
+    ) async throws -> (url: URL, notices: [ExportResult.Notice]) {
+        let edited = work.appending(path: "edited.mov")
+        // 다시 압축하면 하드웨어 인코더를 써서, 줄이기처럼 앱이 앞에 있을 때만 만든다.
+        let made = try await runVideo(photo, cleaning: edited) { [videos] in
+            _ = try await VideoEditCopyMaker.export(original, edit: edit, serverMs: photo.durationMs, to: edited) {
+                if let value = $0 { videos.progress(photo.id, value) }
+            }
+        }
+        switch made {
+        case .done: break
+        // 원본 화질로 넣기를 골라도 편집 전 모습으로 바꿔 넣지 않는다.
+        case .failed, .keptByChoice: throw CopyFailure(reason: .editNotApplied)
+        }
+        // 만든 뒤에는 받은 원본을 쓰지 않는다. 빈 공간이 원본만큼 덜 든다.
+        try? FileManager.default.removeItem(at: original)
+        var notices: [ExportResult.Notice] = []
+        if case .compressVideo(let video) = settings.treatment(of: photo) {
+            switch try await compressVideo(photo, edited, video: video, date: date, settings: settings, in: work) {
+            case .made(let copy): return (copy, [])
+            case .larger: notices.append(.videoLargerWhenCompressed)
+            case .failed: notices.append(.videoNotCompressed)
+            case .keptByChoice: break
+            }
         }
         return try await withInfo(of: photo, edited, date: date, settings: settings, notices: notices, in: work)
     }
@@ -372,27 +407,46 @@ struct PhotoExporter: Sendable {
         _ photo: Photo, _ original: URL, video: ExportSettings.Video, date: ShotTime?, settings: ExportSettings, in work: URL
     ) async throws -> VideoOutcome {
         let copy = work.appending(path: "compressed.mp4")
+        let run = try await runVideo(photo, cleaning: copy) { [videos] in
+            try await videos.compress(original, copy, video, date, settings.removesLocation) { videos.progress(photo.id, $0) }
+        }
+        switch run {
+        case .done:
+            let size = try copy.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max
+            guard size < photo.bytes else {
+                try? FileManager.default.removeItem(at: copy)
+                return .larger
+            }
+            return .made(copy)
+        case .failed:
+            if let free = freeSpace(workspace), free < photo.bytes { throw CocoaError(.fileWriteOutOfSpace) }
+            return .failed
+        case .keptByChoice: return .keptByChoice
+        }
+    }
+
+    private enum VideoRun {
+        case done
+        case failed(any Error)
+        /// 연달아 끊겨 다시 하지 않기로 골랐다.
+        case keptByChoice
+    }
+
+    /// 영상을 다시 쓰는 일을 앱이 앞에 있을 때만 돌린다. 뒤로 가서 끊기면 처음부터 다시 하고, 연달아 끊기면 다시 할지 묻는다.
+    /// 취소와 저장 공간 부족은 던진다. `output`은 실패할 때마다 지운다. 다음 시도와 다른 사본이 그만큼 공간을 쓴다.
+    private func runVideo(
+        _ photo: Photo, cleaning output: URL, _ work: @escaping @Sendable () async throws -> Void
+    ) async throws -> VideoRun {
         var interruptions = 0
         while true {
             do {
-                try await videos.whileActive { [videos] in
-                    try await videos.compress(original, copy, video, date, settings.removesLocation) { videos.progress(photo.id, $0) }
-                }
-                let size = try copy.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max
-                guard size < photo.bytes else {
-                    try? FileManager.default.removeItem(at: copy)
-                    return .larger
-                }
-                return .made(copy)
+                try await videos.whileActive(work)
+                return .done
             } catch {
-                // 멈춘 영상의 반쯤 쓴 파일은 바로 지운다. 다음 시도와 원본 화질의 사본이 그만큼 공간을 쓴다.
-                try? FileManager.default.removeItem(at: copy)
+                try? FileManager.default.removeItem(at: output)
                 try Task.checkCancellation()
                 if error.isOutOfSpace { throw error }
-                guard error is VideoInterrupted else {
-                    if let free = freeSpace(workspace), free < photo.bytes { throw CocoaError(.fileWriteOutOfSpace) }
-                    return .failed
-                }
+                guard error is VideoInterrupted else { return .failed(error) }
                 interruptions += 1
                 if interruptions < VideoCompression.retriesBeforeAsking {
                     await videos.restarting(photo)

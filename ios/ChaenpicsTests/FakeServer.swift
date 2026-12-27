@@ -8,6 +8,10 @@ final class FakeServer: URLProtocol, @unchecked Sendable {
         /// JSON에 응답 헤더를 더한다. 세션을 새로 주는 `X-Session-Token` 같은 것.
         case jsonWithHeaders(Int, String, headers: [String: String])
         case file(Int, contentType: String, Data)
+        /// 머리를 직접 정한 답. R2의 조각 받기(206, `Content-Range`)를 흉내 낸다.
+        case bytes(Int, headers: [String: String], Data)
+        /// 본문을 여러 번에 나눠 보낸다. 큰 파일이 조각으로 도착하는 것을 흉내 낸다.
+        case chunks(Int, headers: [String: String], [Data])
         /// 서버가 서명된 R2 주소로 넘기는 302.
         case redirect(to: URL)
         /// 테스트가 정한 때까지 기다렸다가 답한다.
@@ -56,6 +60,13 @@ final class FakeServer: URLProtocol, @unchecked Sendable {
             respond(status, headers.merging(["Content-Type": "application/json"]) { $1 }, Data(text.utf8))
         case .file(let status, let contentType, let data):
             respond(status, ["Content-Type": contentType], data)
+        case .bytes(let status, let headers, let data):
+            respond(status, headers, data)
+        case .chunks(let status, let headers, let chunks):
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            for chunk in chunks { client?.urlProtocol(self, didLoad: chunk) }
+            client?.urlProtocolDidFinishLoading(self)
         case .redirect(let url):
             let response = HTTPURLResponse(
                 url: request.url!, statusCode: 302, httpVersion: nil, headerFields: ["Location": url.absoluteString]
