@@ -33,6 +33,9 @@ final class PeopleModel {
     private let repository: any PhotoRepository
     private let editor: PhotoEditor
     private let rejections: NameSuggestionRejections
+    /// "맞아요"에서 뺀 얼굴을 그 사람이 아니라고 적은 기록. 그 이름 붙이기를 되돌리면 함께 거둔다.
+    /// 되돌리기는 앱을 다시 켜면 사라져서 이 기록도 메모리에만 둔다.
+    private var declinedByChange: [PhotoChange.ID: (tagId: Tag.ID, faceIds: Set<Face.ID>)] = [:]
 
     init(repository: any PhotoRepository, editor: PhotoEditor, rejections: NameSuggestionRejections = .standard) {
         self.repository = repository
@@ -60,14 +63,29 @@ final class PeopleModel {
 
     /// `confirmedCount`는 사용자가 확인한 장 수다. 이름만 바꾸거나 반려동물을 더할 때는 사진이 바뀌지 않아 쓰지 않는다.
     /// 응답을 받지 못했으면 같은 `changeId`로 다시 부른다.
-    func save(_ subject: NamingSubject, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID) async throws {
+    /// - `rest`: 얼굴 묶음에서 고르지 않고 뺀 얼굴. 이름이 붙은 뒤 카드에 바로 다음으로 보여준다.
+    /// - `declinesRest`: 물은 사람에 "맞아요"를 누르며 뺐다. 그 사람이 아니라고 답한 것이라 이름이 붙은 뒤에만 `rest`를
+    ///   "아니에요"처럼 적는다. 이름을 직접 적어 저장할 때 뺀 얼굴은 누구인지 답하지 않았으니 적지 않는다.
+    func save(
+        _ subject: NamingSubject, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID,
+        rest: Set<Face.ID> = [], declinesRest: Bool = false
+    ) async throws {
         do {
             switch (subject, name) {
             case (.face(let face), _):
                 try await saveTagsFirst()
-                finish(try await repository.nameFaces(
+                let change = try await repository.nameFaces(
                     face.faceIds, as: name, confirmedCount: confirmedCount, changeId: changeId
-                ))
+                )
+                finish(change)
+                let rest = rest.subtracting(face.faceIds)
+                guard !rest.isEmpty else { break }
+                if declinesRest, case .existing = name, declinedByChange[change.id] == nil {
+                    let added = rejections.insert(change.tag.id, for: rest)
+                    declinedByChange[change.id] = (change.tag.id, added)
+                    loader.update { $0.apply(.rejectedSuggestion(rest, change.tag.id, true)) }
+                }
+                loader.update { $0.apply(.showFirst(rest)) }
             case (.person(let person), .new(let name)):
                 record([.newTag(try await repository.renamePerson(id: person.id, name: name))])
             case (.person(let person), .existing(let otherId)):
@@ -100,7 +118,7 @@ final class PeopleModel {
     /// "엄마예요?"에 "아니에요"를 눌렀다. 이 묶음에는 그 사람을 다시 묻지 않는다. 사진과 이름은 바뀌지 않는다.
     func rejectSuggestion(_ tagId: Tag.ID, for face: UnknownFace) {
         rejections.insert(tagId, for: face.faceIds)
-        loader.update { $0.apply(.rejectedSuggestion(face.faceIds, tagId)) }
+        loader.update { $0.apply(.rejectedSuggestion(face.faceIds, tagId, true)) }
     }
 
     func setHidden(_ isHidden: Bool, person id: Tag.ID) async throws {
@@ -161,6 +179,11 @@ final class PeopleModel {
             if let merged = change.merged { $0.apply(.hidden(.hiddenPerson, [merged.id], change.wasMergedHidden)) }
         }
         editor.forget(change)
+        // 뺀 얼굴은 이 이름 붙이기에서 아니라고 답한 것이라, 되돌리면 다시 물을 수 있게 거둔다. 그 전부터 아니라고 했던 얼굴은 남긴다.
+        if let declined = declinedByChange.removeValue(forKey: change.id) {
+            rejections.remove(declined.tagId, for: declined.faceIds)
+            loader.update { $0.apply(.rejectedSuggestion(declined.faceIds, declined.tagId, false)) }
+        }
         // 되돌리기는 끝났다. 이름이 남았는지 읽지 못해도 실패로 알리지 않고, 다음에 읽을 때 맞춘다.
         if let tags = try? await repository.tags(), !tags.contains(where: { $0.id == change.tag.id }) {
             loader.update { $0.apply(.removed(change.tag.id)) }
