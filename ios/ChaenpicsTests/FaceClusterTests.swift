@@ -94,6 +94,25 @@ extension UnknownFaceGroupTests {
     }
 }
 
+extension UnknownFaceGroupTests {
+    @Test("숨긴 묶음이 여럿일 때, 사진이 많은 묶음에서 시작해 가까운 묶음끼리 이어지고 나중에 숨긴 것은 뒤에 와야 한다")
+    func hiddenClustersChainNearest() throws {
+        func face(_ id: String, _ photoId: String, _ degrees: Double) -> Face {
+            Face(id: id, photoId: photoId, tagId: nil, embedding: [cos(degrees * .pi / 180), sin(degrees * .pi / 180)])
+        }
+        // 사진이 많은 a에서 시작하면 b(180°)보다 c(70°)가 가깝고, c 다음은 d(250°)보다 b가 가깝다.
+        let faces = [
+            face("a1", "photo-01", 0), face("a2", "photo-02", 2), face("b", "photo-03", 180), face("c", "photo-04", 70),
+            face("d", "photo-05", 250), face("e", "photo-06", 1),
+        ]
+        let dismissed = ["a1", "a2", "b", "c", "d"].map { DismissedSuggestion(kind: .hiddenFace, targetId: $0, dismissedAt: .distantPast) }
+        var people = try people(faces, dismissed: dismissed)
+        #expect(people.hiddenFaces.map(\.faceIds) == [["a1", "a2"], ["c"], ["b"], ["d"]])
+        people.apply(.hidden(.hiddenFace, ["e"], true))
+        #expect(people.hiddenFaces.map(\.faceIds) == [["a1", "a2"], ["c"], ["b"], ["d"], ["e"]])
+    }
+}
+
 struct FaceClustererTests {
     private func face(_ id: String, _ embedding: [Double]?) -> Face {
         Face(id: id, photoId: "photo-\(id)", tagId: nil, embedding: embedding)
@@ -103,6 +122,17 @@ struct FaceClustererTests {
 
     /// 첫 축에서 `degrees`만큼 돌린 2차원 벡터.
     private func angle(_ degrees: Double) -> [Double] { [cos(degrees * .pi / 180), sin(degrees * .pi / 180)] }
+
+    @Test("묶음을 이을 때, 마지막에 둔 묶음과 가장 가까운 것이 다음에 오고 벡터가 없는 묶음은 맨 뒤여야 한다")
+    func nearestChain() {
+        let clusters = [
+            [face("a", angle(0)), face("a2", angle(4))], [face("b", angle(150))], [face("none", nil)], [face("c", angle(10))],
+            [face("d", angle(160))], [face("other", [1, 0, 0])],
+        ]
+        // a → c(10°) → b(150°) → d(160°). 길이가 다른 벡터는 견줄 것이 없어 남은 것 중 처음 것으로 이어지고, 벡터가 없는 것은 맨 뒤다.
+        #expect(FaceClusterer.nearestChain(clusters) == [0, 3, 1, 4, 5, 2])
+        #expect(FaceClusterer.nearestChain([]).isEmpty)
+    }
 
     @Test("거리가 기준값과 같을 때 묶고, 조금이라도 넘으면 묶지 않아야 한다")
     func boundary() {

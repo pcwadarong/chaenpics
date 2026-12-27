@@ -229,4 +229,28 @@ struct FacePickTests {
         #expect(faces == ["mom": "tag-mom", "u1": "tag-mom", "u2": "tag-mom", "u1b": nil, "u3": "tag-jimin", "x": nil])
         #expect(rejections.all.isEmpty)
     }
+
+    @Test("숨긴 인물의 이름 없는 얼굴은 아무것도 고르지 않고 시작해, 고른 얼굴만 다시 보여야 한다", .timeLimit(.minutes(1)))
+    func hiddenFacesShowPickedOnly() async throws {
+        let repository = MockPhotoRepository(library: try library())
+        let hidden: Set<Face.ID> = ["u1", "u1b", "u2", "u3", "x"]
+        try await repository.setHidden(true, kind: .hiddenFace, targetIds: hidden)
+        let model = PeopleModel(repository: repository, editor: PhotoEditor(repository: repository), rejections: .init(suiteName: suiteName()))
+        await model.loader.load()
+        // 엄마와 닮은 묶음(사진 3장)이 먼저, 그다음 x다.
+        let hiddenFaces = try #require(model.loader.value?.hiddenFaces)
+        let members = hiddenFaces.flatMap { $0.members }
+        #expect(members.count == 5 && members.last?.id == "x")
+
+        let screen = try HostedScreen(HiddenPeopleSheet(model: model, repository: repository))
+        try await screen.find("이름 없는 얼굴")
+        #expect(try await !screen.find("고른 얼굴 다시 보이기").isEnabled)
+        #expect((1...5).allSatisfy { screen.element("얼굴 \($0)")?.accessibilityValue == "뺌" })
+        try await screen.tap("얼굴 5")
+        try await screen.tap("고른 얼굴 다시 보이기")
+        try await waitUntil { screen.element("얼굴 5") == nil }
+        #expect(Set(try await repository.dismissedSuggestions().map(\.targetId)) == hidden.subtracting(["x"]))
+        #expect(model.loader.value?.unknownFaces.map(\.faceIds) == [["x"]])
+        #expect(try await !screen.find("고른 얼굴 다시 보이기").isEnabled)
+    }
 }

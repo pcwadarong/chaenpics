@@ -35,6 +35,36 @@ enum FaceClusterer {
         return clusters.sorted { $0[0].id < $1[0].id }
     }
 
+    /// 가까운 묶음끼리 이어지게 늘어놓은 순서(`clusters`의 번호). 첫 묶음에서 시작해, 남은 것 중 마지막에 둔 묶음과 가장 가까운 묶음을 다음에 둔다.
+    /// 묶음 사이의 거리는 얼굴 벡터 평균끼리의 코사인 거리다. 같은 사람이 기준값 때문에 여러 묶음으로 나뉘어도 나란히 놓인다.
+    /// 벡터가 없는 묶음은 견줄 수 없어 맨 뒤에 처음 순서로 둔다. 시간은 묶음 수의 제곱이라 숨긴 묶음처럼 적은 것에만 쓴다.
+    static func nearestChain(_ clusters: [[Face]]) -> [Int] {
+        let centers = clusters.map(center)
+        var remaining = clusters.indices.filter { centers[$0] != nil }
+        var order: [Int] = []
+        while !remaining.isEmpty {
+            var next = 0
+            if let last = order.last, let from = centers[last] {
+                var nearest = Double.infinity
+                for (position, index) in remaining.enumerated() {
+                    // 길이가 다른 벡터(다른 모델)는 견주지 않는다. 같은 길이가 남지 않으면 남은 것 중 처음 것에서 다시 잇는다.
+                    guard let to = centers[index], to.count == from.count else { continue }
+                    let distance = 1 - zip(from, to).reduce(0) { $0 + $1.0 * $1.1 }
+                    if distance < nearest { (nearest, next) = (distance, position) }
+                }
+            }
+            order.append(remaining.remove(at: next))
+        }
+        return order + clusters.indices.filter { centers[$0] == nil }
+    }
+
+    /// 묶음의 얼굴 벡터를 길이 1로 줄여 더한 뒤 다시 길이 1로 줄인 것.
+    private static func center(_ faces: [Face]) -> [Double]? {
+        let units = faces.compactMap { $0.embedding.flatMap(unitVector) }
+        guard let first = units.first, units.allSatisfy({ $0.count == first.count }) else { return nil }
+        return unitVector(units.dropFirst().reduce(first) { zip($0, $1).map(+) })
+    }
+
     /// 길이 1로 줄인 벡터. 코사인 거리가 `1 - 내적`이 된다.
     static func unitVector(_ vector: [Double]) -> [Double]? {
         let norm = vector.reduce(0) { $0 + $1 * $1 }.squareRoot()

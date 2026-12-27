@@ -79,6 +79,8 @@ struct People: Sendable, PhotoEditable {
     private var hiddenFaceIds: Set<Face.ID>
     /// 이름 없는 얼굴마다 처음 읽을 때 묶인 묶음의 번호(`clusterNumbers`).
     private let clusterNumbers: [Face.ID: Int]
+    /// 처음 읽을 때 숨겨 있던 묶음의 번호마다, 가까운 묶음끼리 이어지게 늘어놓은 자리(`FaceClusterer.nearestChain`).
+    private let hiddenClusterRanks: [Int: Int]
     /// 이름 없는 얼굴마다 닮은 사람과의 거리(`NameSuggester.nearby`). 처음 읽을 때 한 번만 잰다.
     private let nearbyPeople: [Face.ID: [Tag.ID: Double]]
     private var rejectedSuggestions: [Face.ID: Set<Tag.ID>]
@@ -108,7 +110,7 @@ struct People: Sendable, PhotoEditable {
         self.faces = faces
         hiddenPersonIds = Set(dismissed.filter { $0.kind == .hiddenPerson }.map(\.targetId))
         hiddenFaceIds = Set(dismissed.filter { $0.kind == .hiddenFace }.map(\.targetId))
-        clusterNumbers = Self.clusterNumbers(faces, shown: Set(photos.map(\.id)), hidden: hiddenFaceIds)
+        (clusterNumbers, hiddenClusterRanks) = Self.clusterNumbers(faces, shown: Set(photos.map(\.id)), hidden: hiddenFaceIds)
         self.rejectedSuggestions = rejectedSuggestions
         // 숨긴 얼굴과 휴지통에 있는 사진의 얼굴은 인물 탭에 보이지 않아 묻지 않는다.
         let shown = Set(photos.map(\.id))
@@ -232,7 +234,13 @@ struct People: Sendable, PhotoEditable {
         let shownFirst = shownFirst
         let isFirst = { (face: UnknownFace) in !face.faceIds.isDisjoint(with: shownFirst) }
         unknownFaces = unknown.filter(isFirst) + unknown.filter { !isFirst($0) }
+        // 숨긴 것은 가까운 묶음끼리 이어 둔다. 기준값 때문에 여러 묶음으로 나뉜 같은 사람이 "이름 없는 얼굴" 격자에서 나란히 보인다.
+        // 처음 읽은 뒤에 숨긴 묶음은 자리가 없어 다시 읽을 때까지 뒤에 사진이 많은 순으로 둔다.
+        let ranks = hiddenClusterRanks
+        let clusterNumbers = clusterNumbers
+        let rank = { (face: UnknownFace) in clusterNumbers[face.id].flatMap { ranks[$0] } ?? Int.max }
         hiddenFaces = grouped(unnamed.filter { hiddenFaceIds.contains($0.id) }, order: order)
+            .enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     }
 
     /// 벡터가 가까운 얼굴끼리 묶는다(`FaceClusterer`). 벡터가 없거나(`nil`) 빈(`[]`) 얼굴은 누구와 같은지 모르니 묶지 않는다.
@@ -242,15 +250,24 @@ struct People: Sendable, PhotoEditable {
     /// 그 뒤 이름 붙이기, 숨기기, 휴지통으로 바뀐 것은 메인 액터에서 그 묶음을 나누거나 얼굴을 빼기만 한다(`grouped`).
     /// 묶음에서 얼굴을 빼도 남은 얼굴끼리는 여전히 기준값 안이라 틀리게 묶이지 않는다.
     /// 처음에 없던 얼굴(이름을 되돌린 얼굴, 휴지통에서 꺼낸 사진의 얼굴)은 다시 읽을 때까지 혼자 보인다.
-    private static func clusterNumbers(_ faces: [Face], shown: Set<Photo.ID>, hidden: Set<Face.ID>) -> [Face.ID: Int] {
+    ///
+    /// 숨긴 묶음은 사진이 많은 묶음에서 시작해 가까운 것끼리 이어지는 자리도 함께 준다. 숨긴 묶음은 적어서 묶음 수의 제곱이어도 괜찮다.
+    private static func clusterNumbers(
+        _ faces: [Face], shown: Set<Photo.ID>, hidden: Set<Face.ID>
+    ) -> (numbers: [Face.ID: Int], hiddenRanks: [Int: Int]) {
         let unnamed = faces.filter { $0.tagId == nil && shown.contains($0.photoId) }
-        let clusters = FaceClusterer.clusters(unnamed.filter { !hidden.contains($0.id) })
-            + FaceClusterer.clusters(unnamed.filter { hidden.contains($0.id) })
+        let visible = FaceClusterer.clusters(unnamed.filter { !hidden.contains($0.id) })
+        let hiddenClusters = FaceClusterer.clusters(unnamed.filter { hidden.contains($0.id) })
+            .map { cluster in (cluster: cluster, photoCount: Set(cluster.map(\.photoId)).count) }
+            .sorted { ($1.photoCount, $0.cluster[0].id) < ($0.photoCount, $1.cluster[0].id) }
+            .map(\.cluster)
         var numbers: [Face.ID: Int] = [:]
-        for (number, cluster) in clusters.enumerated() {
+        for (number, cluster) in (visible + hiddenClusters).enumerated() {
             for face in cluster { numbers[face.id] = number }
         }
-        return numbers
+        var ranks: [Int: Int] = [:]
+        for (rank, index) in FaceClusterer.nearestChain(hiddenClusters).enumerated() { ranks[visible.count + index] = rank }
+        return (numbers, ranks)
     }
 
     private func grouped(_ faces: [Face], order: [Photo.ID: Int]) -> [UnknownFace] {

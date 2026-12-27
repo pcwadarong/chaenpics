@@ -200,9 +200,9 @@ private struct PeopleHome: View {
                 ForEach(people.pets, content: tile)
                 addPetButton
             }
-            let hiddenCount = people.hiddenPeople.count + people.hiddenFaces.count
-            if hiddenCount > 0 {
-                Button("숨긴 인물 \(hiddenCount.countText)") { sheet = .hidden }
+            // 같은 사람이 여러 묶음으로 나뉘어 숨겨져 있을 수 있어 몇 명인지는 적지 않는다.
+            if !people.hiddenPeople.isEmpty || !people.hiddenFaces.isEmpty {
+                Button("숨긴 인물") { sheet = .hidden }
                     .buttonStyle(OutlineButtonStyle(height: 36, typeface: .body(Theme.Fonts.label)))
                     .padding(.top, 20)
             }

@@ -881,7 +881,7 @@ struct PeopleScreenTests {
         try await screen.back(to: "인물")
         try await screen.find("사람 1 · 반려동물 1 · 모르는 얼굴 3")
         #expect(screen.exists("엄마, 7장") && !screen.exists("지민이, 2장"))
-        try await screen.tap("숨긴 인물 1")
+        try await screen.tap("숨긴 인물")
         try await screen.tap("지민이 다시 보이기")
         try await screen.find("숨긴 인물이 없어요")
         #expect(try await repository.photoTags().filter { $0.tagId == "tag-jimin" }.count == 2)

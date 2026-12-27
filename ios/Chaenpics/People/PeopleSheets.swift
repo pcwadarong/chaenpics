@@ -255,30 +255,33 @@ struct ExistingPersonSheet: View {
 }
 
 /// 숨긴 사람과 얼굴을 다시 보이게 한다.
+///
+/// 이름 붙은 사람은 한 줄씩, 이름 없는 얼굴은 묶음과 상관없이 "이름 없는 얼굴" 한 칸의 격자에 모은다.
+/// 같은 사람이 기준값 때문에 여러 묶음으로 나뉘어 숨겨져 있으면 묶음마다 한 줄은 같은 사람이 여러 번 보여서다.
+/// 가까운 묶음끼리 이어 두고(`People.hiddenFaces`), 고른 얼굴만 꺼낸다. 처음엔 아무것도 고르지 않는다.
 struct HiddenPeopleSheet: View {
     let model: PeopleModel
     let repository: any PhotoRepository
 
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @State private var picked: Set<Face.ID> = []
 
     var body: some View {
         SheetScaffold(title: "숨긴 인물", isCloseDisabled: isSaving) {
             if let errorMessage { ErrorText(errorMessage) }
             if let people = model.loader.value {
                 ForEach(people.hiddenPeople) { person in
-                    row(person.tag.name, count: person.photoCount, photoId: person.facePhotoId, face: person.faceBox) {
-                        try await model.setHidden(false, person: person.id)
-                    }
-                }
-                ForEach(people.hiddenFaces) { face in
-                    row(
-                        "이름 없는 얼굴", count: face.photoIds.count, photoId: face.photoIds.first,
-                        face: face.photoIds.first.flatMap { face.boxes[$0] }
+                    PersonRow(
+                        name: person.tag.name, photoCount: person.photoCount, photoId: person.facePhotoId,
+                        face: person.faceBox, repository: repository
                     ) {
-                        try await model.setHidden(false, face: face)
+                        showButton(accessibilityLabel: "\(person.tag.name) 다시 보이기") {
+                            try await model.setHidden(false, person: person.id)
+                        }
                     }
                 }
+                if !people.hiddenFaces.isEmpty { unnamed(people.hiddenFaces.flatMap(\.members)) }
                 if people.hiddenPeople.isEmpty, people.hiddenFaces.isEmpty {
                     Text("숨긴 인물이 없어요")
                         .font(Theme.Fonts.body)
@@ -288,22 +291,39 @@ struct HiddenPeopleSheet: View {
         }
     }
 
-    private func row(
-        _ name: String, count: Int, photoId: Photo.ID?, face: FaceBox?, show: @escaping () async throws -> Void
-    ) -> some View {
-        PersonRow(name: name, photoCount: count, photoId: photoId, face: face, repository: repository) {
-            Button("다시 보이기") {
-                isSaving = true
-                errorMessage = nil
-                Task {
-                    do { try await show() } catch { errorMessage = "다시 보이게 하지 못했어요. 다시 시도해 주세요" }
-                    isSaving = false
+    private func unnamed(_ members: [UnknownFace.Member]) -> some View {
+        // 다시 보이게 했거나 그사이 이름이 붙어 격자에서 빠진 얼굴은 고른 것에서도 뺀다.
+        let shown = picked.intersection(members.map(\.id))
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("이름 없는 얼굴")
+                    .font(Theme.Fonts.label.weight(.bold))
+                    .foregroundStyle(Theme.Colors.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                showButton(accessibilityLabel: "고른 얼굴 다시 보이기") {
+                    try await model.show(faces: shown)
+                    picked.subtract(shown)
                 }
+                    .disabled(shown.isEmpty)
             }
-            .buttonStyle(OutlineButtonStyle(height: 36, typeface: .body(Theme.Fonts.label)))
-            .accessibilityLabel("\(name) 다시 보이기")
-            .disabled(isSaving)
+            FacePicks(members: members, picked: $picked, repository: repository, purpose: "다시 보일 얼굴")
         }
+        .padding(.top, 8)
+    }
+
+    private func showButton(accessibilityLabel: String, show: @escaping () async throws -> Void) -> some View {
+        Button("다시 보이기") {
+            isSaving = true
+            errorMessage = nil
+            Task {
+                do { try await show() } catch { errorMessage = "다시 보이게 하지 못했어요. 다시 시도해 주세요" }
+                isSaving = false
+            }
+        }
+        .buttonStyle(OutlineButtonStyle(height: 36, typeface: .body(Theme.Fonts.label)))
+        .accessibilityLabel(accessibilityLabel)
+        .disabled(isSaving)
     }
 }
 
