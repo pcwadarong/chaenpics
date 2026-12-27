@@ -1,5 +1,5 @@
 import type { Photo } from "../api/types.ts";
-import { drawnEdit } from "../edit/photoEdit.ts";
+import { drawnEdit, shownDurationMs } from "../edit/photoEdit.ts";
 import { FileLoadError, type FileLoader } from "../files/fileLoader.ts";
 import { clockText } from "../library/format.ts";
 import { type DaySection, localDay } from "../library/library.ts";
@@ -108,12 +108,13 @@ export function photoGrid(
   for (const section of sections) {
     const grid = h("div", { class: "photo-grid" });
     for (const photo of section.photos) {
+      const duration = shownDurationMs(photo);
       const cell = h(
         "button",
         { class: "photo-cell", attrs: { type: "button", "aria-label": spokenSummary(photo), "data-photo-id": photo.id } },
         h("img", { attrs: { alt: "", decoding: "async" } }),
         photo.favorite && h("span", { class: "badge badge-favorite", text: "★", attrs: { "aria-hidden": "true" } }),
-        photo.duration_ms !== null && h("span", { class: "badge badge-duration", text: clockText(photo.duration_ms) }),
+        duration !== null && h("span", { class: "badge badge-duration", text: clockText(duration) }),
       );
       cell.addEventListener("click", () => {
         if (picking?.isOn()) picking.toggle(photo);

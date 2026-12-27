@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { applyColor, buildLut, LUT_SIZE, sampleLut, toByte } from "./color.ts";
-import { angleScale, type ColorValues, corners, drawnEdit, type PhotoEdit, readEdit, turnedSize } from "./photoEdit.ts";
+import { angleScale, type ColorValues, corners, drawnEdit, type PhotoEdit, readEdit, shownDurationMs, turnedSize } from "./photoEdit.ts";
 import { renderPixels } from "./pixels.ts";
 
 type Rgb = [number, number, number];
@@ -53,6 +53,19 @@ describe("편집 글자 읽기(1-6)", () => {
     expect(drawnEdit('{"v":1,"color":{"brightness":0}}')).toBeNull();
     expect(drawnEdit('{"v":1,"color":{"saturation":-20}}')).not.toBeNull();
     expect(drawnEdit('{"v":1,"angle":0.1}')).not.toBeNull();
+  });
+});
+
+describe("길이 표시", () => {
+  test("길이를 줄인 동영상은 줄인 길이, 편집이 없거나 읽을 수 없으면 원본 길이다", () => {
+    const video = { duration_ms: 754_000 };
+    expect(shownDurationMs({ ...video, edit_json: '{"v":1,"trim":{"start_ms":4000,"end_ms":64000}}' })).toBe(60_000);
+    expect(shownDurationMs({ ...video, edit_json: '{"v":1,"turns":1}' })).toBe(754_000);
+    expect(shownDurationMs({ ...video, edit_json: null })).toBe(754_000);
+    expect(shownDurationMs(video)).toBe(754_000);
+    expect(shownDurationMs({ ...video, edit_json: '{"v":2,"trim":{"start_ms":0,"end_ms":5000}}' })).toBe(754_000);
+    expect(shownDurationMs({ ...video, edit_json: '{"v":1,"trim":{"start_ms":0,"end_ms":500}}' })).toBe(754_000);
+    expect(shownDurationMs({ duration_ms: null, edit_json: null })).toBeNull();
   });
 });
 

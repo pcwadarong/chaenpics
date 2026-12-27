@@ -1,4 +1,5 @@
 import type { Memo, Photo, PhotoLink } from "../api/types.ts";
+import { shownDurationMs } from "../edit/photoEdit.ts";
 import type { FileLoader } from "../files/fileLoader.ts";
 import { byteText, clockText, dotted } from "../library/format.ts";
 import { chipOrder, folderPath, type Library, localDay, localTimeText } from "../library/library.ts";
@@ -116,6 +117,7 @@ function info(library: Library, photo: Photo): HTMLElement {
   const memos = library.memosByPhoto.get(photo.id) ?? [];
   const links = library.linksByPhoto.get(photo.id) ?? [];
   const path = folderPath(library, photo.folder_id).map((folder) => folder.name);
+  const duration = shownDurationMs(photo);
   const film = [photo.film_stock, photo.roll_no === null ? null : `롤 ${photo.roll_no}`].filter((part) => part !== null).join(" · ");
 
   return h(
@@ -134,7 +136,7 @@ function info(library: Library, photo: Photo): HTMLElement {
       h("span", { class: "info-date", text: localTimeText(photo) }),
       photo.taken_at_override !== null &&
         h("span", { class: "meta", text: `파일 날짜 ${dotted(localDay(photo, photo.taken_at_original))}` }),
-      photo.duration_ms !== null && h("span", { class: "meta", text: `길이 ${clockText(photo.duration_ms)}` }),
+      duration !== null && h("span", { class: "meta", text: `길이 ${clockText(duration)}` }),
     ),
     tags.length > 0 &&
       h(

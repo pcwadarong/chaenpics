@@ -18,6 +18,8 @@ export type PhotoEdit = {
   angle: number;
   crop: Crop;
   color: ColorValues;
+  /** 동영상의 남길 구간(ms). 웹은 재생하지 않고 길이 표시에만 쓴다. */
+  trim?: { startMs: number; endMs: number };
 };
 
 /** 편집이 없음, 그릴 줄 아는 편집, 모르는 버전이거나 풀리지 않는 값(그 사진만 원본으로 보인다, 1-6). */
@@ -80,6 +82,7 @@ export function readEdit(json: string | null | undefined): EditReading {
       return { kind: "unreadable" };
     }
     if (trim.start_ms < 0 || trim.end_ms - trim.start_ms < 1000) return { kind: "unreadable" };
+    edit.trim = { startMs: trim.start_ms, endMs: trim.end_ms };
   }
   return { kind: "edited", edit };
 }
@@ -107,6 +110,17 @@ export function drawnEdit(json: string | null | undefined): PhotoEdit | null {
   const reading = readEdit(json);
   if (reading.kind !== "edited") return null;
   return changesGeometry(reading.edit) || changesColor(reading.edit) ? reading.edit : null;
+}
+
+/**
+ * 그리드 배지와 보기의 "길이"에 보일 길이. 길이를 줄인 동영상은 줄인 길이이고, 편집이 없거나 읽을 수 없으면 원본 길이다.
+ * 앱도 같은 규칙이다(docs/PHOTO_EDIT.md 조각 8).
+ */
+export function shownDurationMs(photo: { duration_ms: number | null; edit_json?: string | null }): number | null {
+  if (photo.duration_ms === null) return null;
+  const reading = readEdit(photo.edit_json);
+  if (reading.kind !== "edited" || reading.edit.trim === undefined) return photo.duration_ms;
+  return reading.edit.trim.endMs - reading.edit.trim.startMs;
 }
 
 // MARK: 기하 (1-4)
