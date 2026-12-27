@@ -47,6 +47,13 @@ export type Photo = {
   source: "photo_library" | "film_scan";
   file_name: string;
   imported_at: string;
+  /**
+   * 편집 내용. 서버가 정규화한 글자 그대로다(docs/PHOTO_EDIT.md 1-3). 편집이 없으면 `null`.
+   * 서버는 늘 주지만 0016 전의 서버와 목데이터에는 없을 수 있다.
+   */
+  edit_json?: string | null;
+  /** "새 사진으로 저장"으로 만든 사진이면 바탕 사진의 id. */
+  edited_from_id?: string | null;
 };
 
 export type Tag = {

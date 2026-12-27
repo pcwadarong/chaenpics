@@ -61,8 +61,14 @@ export function openViewer(library: Library, loader: FileLoader, photos: readonl
     body,
   );
 
+  /** 지금 장의 그림을 기다리는 것. 장을 넘기거나 닫으면 끊어, 아직 그리지 않은 편집한 모습은 그리지 않는다. */
+  let shown = new AbortController();
+
   // 닫을 때 쓰던 값을 버려 다음에 다시 열면 처음부터 그린다.
-  dialog.addEventListener("close", () => dialog.remove());
+  dialog.addEventListener("close", () => {
+    shown.abort();
+    dialog.remove();
+  });
   dialog.addEventListener("keydown", (event) => {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
     if (event.key === "ArrowLeft") show(index - 1);
@@ -73,6 +79,8 @@ export function openViewer(library: Library, loader: FileLoader, photos: readonl
     const photo = photos[nextIndex];
     if (photo === undefined) return;
     index = nextIndex;
+    shown.abort();
+    shown = new AbortController();
     previous.disabled = index === 0;
     next.disabled = index === photos.length - 1;
     position.textContent = `${index + 1} / ${photos.length}`;
@@ -82,12 +90,15 @@ export function openViewer(library: Library, loader: FileLoader, photos: readonl
   function picture(photo: Photo) {
     const image = h("img", { attrs: { alt: spokenSummary(photo) } });
     const frame = h("div", { class: "viewer-picture" }, image);
-    const shownId = photo.id;
-    loader.load(photo.id, "thumb_lg").then(
+    // 늦게 끝난 그림이 넘긴 뒤의 장에 들어가지 않게, 이 장의 신호가 끊겼으면 버린다. 그림은 이 장의 `image`에만 넣는다.
+    const signal = shown.signal;
+    loader.picture(photo, "thumb_lg", signal).then(
       (url) => {
-        if (photos[index]?.id === shownId) image.src = url;
+        if (!signal.aborted) image.src = url;
       },
-      (error: unknown) => frame.replaceChildren(h("p", { class: "status", text: fileProblemText(error) })),
+      (error: unknown) => {
+        if (!signal.aborted) frame.replaceChildren(h("p", { class: "status", text: fileProblemText(error) }));
+      },
     );
     return frame;
   }
