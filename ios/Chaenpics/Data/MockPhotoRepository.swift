@@ -1196,6 +1196,7 @@ actor MockPhotoRepository: PhotoRepository {
         return UIGraphicsImageRenderer(size: pixelSize, format: format).image { context in
             color.setFill()
             context.fill(CGRect(origin: .zero, size: pixelSize))
+            if photoId == Self.colorChartId { Self.drawColorChart(in: pixelSize) }
             // 한 색이면 돌리고 자른 것이 보이지 않아, 편집한 사진은 원본의 왼쪽 위 4분의 1을 어둡게 그린다.
             if photo.editJson != nil {
                 Self.editMarker.setFill()
@@ -1206,6 +1207,31 @@ actor MockPhotoRepository: PhotoRepository {
     }
 
     private static let editMarker = UIColor(white: 0.1, alpha: 0.35)
+
+    /// 색 보정이 보이게 무늬를 그리는 목데이터 사진(받은 편지함의 6번째). 한 색이면 밝기와 채도를 바꿔도 차이를 알아보기 어렵다.
+    static let colorChartId = "photo-06"
+
+    /// 위 절반은 진한 색 일곱 줄, 아래 절반은 검정에서 흰색까지 여덟 칸이다.
+    private static func drawColorChart(in size: CGSize) {
+        let hues: [UIColor] = [
+            UIColor(red: 0.85, green: 0.15, blue: 0.15, alpha: 1), UIColor(red: 0.95, green: 0.55, blue: 0.1, alpha: 1),
+            UIColor(red: 0.95, green: 0.85, blue: 0.2, alpha: 1), UIColor(red: 0.2, green: 0.7, blue: 0.3, alpha: 1),
+            UIColor(red: 0.2, green: 0.75, blue: 0.8, alpha: 1), UIColor(red: 0.2, green: 0.3, blue: 0.85, alpha: 1),
+            UIColor(red: 0.8, green: 0.25, blue: 0.7, alpha: 1),
+        ]
+        let half = size.height / 2
+        for (index, hue) in hues.enumerated() {
+            hue.setFill()
+            let width = size.width / CGFloat(hues.count)
+            UIRectFill(CGRect(x: CGFloat(index) * width, y: 0, width: width.rounded(.up), height: half))
+        }
+        let steps = 8
+        for step in 0..<steps {
+            UIColor(white: CGFloat(step) / CGFloat(steps - 1), alpha: 1).setFill()
+            let width = size.width / CGFloat(steps)
+            UIRectFill(CGRect(x: CGFloat(step) * width, y: half, width: width.rounded(.up), height: size.height - half))
+        }
+    }
 
     private func index(of id: Photo.ID) throws -> Int {
         guard let index = library.photos.firstIndex(where: { $0.id == id }) else {

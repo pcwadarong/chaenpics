@@ -17,7 +17,7 @@ struct PhotoEdit: Equatable, Sendable {
     /// 도. 화면 시계 방향이 +다(-45~45).
     var angle: Double = 0
     var crop = Crop.whole
-    /// 0이 아닌 색 값만 있다. 그리는 일은 조각 4에서 더한다.
+    /// 0이 아닌 색 값만 있다. 키는 `PhotoColor.Item`의 `rawValue`다.
     var color: [String: Int] = [:]
     var trim: Trim?
 
@@ -46,8 +46,12 @@ struct PhotoEdit: Equatable, Sendable {
 
     static let colorKeys = ["brightness", "contrast", "saturation", "highlights", "shadows", "warmth"]
 
-    /// 돌리기, 반전, 각도, 자르기 중 하나라도 있는지. 없으면 원본 썸네일을 그대로 쓴다.
+    /// 돌리기, 반전, 각도, 자르기 중 하나라도 있는지.
     var changesGeometry: Bool { turns != 0 || flip || angle != 0 || crop != .whole }
+    /// 색 보정이 있는지. 값이 모두 0이면 표를 입히지 않아 그림이 원본과 똑같다.
+    var changesColor: Bool { color.values.contains { $0 != 0 } }
+    /// 그림이 바뀌는지. 아니면(길이만 바꾼 편집 등) 원본 썸네일을 그대로 쓴다.
+    var changesPicture: Bool { changesGeometry || changesColor }
 }
 
 // MARK: - 풀기
@@ -136,10 +140,10 @@ extension Photo {
     /// 화면에 그릴 편집. 편집이 없으면 `original`이다.
     var edit: PhotoEdit.Reading { PhotoEdit.read(editJson) }
 
-    /// 편집을 입혀 그리는지. 편집이 없거나, 앱이 모르는 편집이거나, 기하가 없는 편집이면 원본 그림 그대로다.
+    /// 편집을 입혀 그리는지. 편집이 없거나, 앱이 모르는 편집이거나, 그림을 바꾸지 않는 편집이면 원본 그림 그대로다.
     var drawsEdit: Bool {
         guard case .edited(let edit) = edit else { return false }
-        return edit.changesGeometry
+        return edit.changesPicture
     }
 
     /// 편집 화면에 들어갈 수 있는지. 동영상은 조각 8, RAW는 표지(JPEG)에만 편집을 둔다(docs/PHOTO_EDIT.md 3절).
@@ -237,14 +241,14 @@ extension PhotoEdit {
 // MARK: - 그리기
 
 extension PhotoEdit {
-    /// 방향을 적용한 썸네일에 돌리기, 반전, 각도, 자르기를 입힌다. 색은 아직 입히지 않는다(조각 4).
-    /// 기하가 없으면 그리지 않고 nil이다. 쓰는 쪽은 원본 썸네일을 그대로 쓴다.
+    /// 방향을 적용한 썸네일에 돌리기, 반전, 각도, 자르기와 색 보정을 입힌다(1-4의 ①~⑤).
+    /// 그림이 바뀌지 않는 편집이면 그리지 않고 nil이다. 쓰는 쪽은 원본 썸네일을 그대로 쓴다.
     /// 그리는 식은 `applied(to:pixels:)` 하나다(PhotoEditDrawing.swift).
     func rendered(_ image: UIImage) -> UIImage? {
-        guard changesGeometry, let source = Self.upright(image) else { return nil }
+        guard changesPicture, let source = Self.upright(image) else { return nil }
         let size = source.extent.size
         guard size.width > 0, size.height > 0 else { return nil }
-        return Self.render(applied(to: source, pixels: outputPixels(of: size)), colorSpace: image.cgImage?.colorSpace).map {
+        return Self.render(applied(to: source, pixels: outputPixels(of: size)), colorSpace: outputColorSpace(image.cgImage?.colorSpace)).map {
             UIImage(cgImage: $0)
         }
     }

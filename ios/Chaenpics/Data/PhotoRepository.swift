@@ -140,8 +140,8 @@ protocol PhotoRepository: OriginalFiles {
     func saveExportPreset(_ preset: ExportPreset, replacing: Bool) async throws -> ExportPreset
     /// 원본 썸네일. 분석, 중복 판별처럼 편집 전 그림이 필요한 곳이 쓴다(docs/PHOTO_EDIT.md 3절).
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage
-    /// 화면에 보일 썸네일. `editJson`(사진의 `editJson` 그대로)의 돌리기와 자르기를 원본 썸네일에 입힌다.
-    /// 편집이 없거나, 기하가 없거나, 앱이 모르는 편집이면 원본 썸네일을 그대로 준다.
+    /// 화면에 보일 썸네일. `editJson`(사진의 `editJson` 그대로)의 돌리기, 자르기, 색 보정을 원본 썸네일에 입힌다.
+    /// 편집이 없거나, 그림을 바꾸지 않거나, 앱이 모르는 편집이면 원본 썸네일을 그대로 준다.
     func editedThumbnail(for photoId: Photo.ID, editJson: String?, size: ThumbnailSize) async throws -> UIImage
 }
 
@@ -149,7 +149,7 @@ extension PhotoRepository {
     /// 폰에 두지 않고 볼 때마다 그린다. 목데이터 저장소와 테스트가 쓴다.
     func editedThumbnail(for photoId: Photo.ID, editJson: String?, size: ThumbnailSize) async throws -> UIImage {
         let original = try await thumbnail(for: photoId, size: size)
-        guard case .edited(let edit) = PhotoEdit.read(editJson), edit.changesGeometry else { return original }
+        guard case .edited(let edit) = PhotoEdit.read(editJson), edit.changesPicture else { return original }
         guard let image = edit.rendered(original) else { throw PhotoEditRenderFailed() }
         return image
     }

@@ -55,7 +55,7 @@ struct LiveVideoPlayer: UIViewRepresentable {
         /// 편집이 없거나 앱이 모르는 편집이면(사진도 원본으로 보인다) 영상을 그대로 바로 튼다.
         func start(_ player: AVPlayer, url: URL, editJson: String?) {
             self.editJson = editJson
-            guard case .edited(let edit) = PhotoEdit.read(editJson), edit.changesGeometry else {
+            guard case .edited(let edit) = PhotoEdit.read(editJson), edit.changesPicture else {
                 play(AVPlayerItem(url: url), on: player)
                 return
             }

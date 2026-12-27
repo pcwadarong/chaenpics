@@ -139,11 +139,11 @@ struct CropGeometryTests {
     }
 
     @Test func rulerSnapsToZeroAndTenths() {
-        #expect(AngleRuler.snapped(0.6) == 0)
-        #expect(AngleRuler.snapped(-0.79) == 0)
-        #expect(AngleRuler.snapped(2.46) == 2.5)
-        #expect(AngleRuler.snapped(60) == 45)
-        #expect(AngleRuler.snapped(-60) == -45)
+        #expect(EditRuler.Scale.angle.snapped(0.6) == 0)
+        #expect(EditRuler.Scale.angle.snapped(-0.79) == 0)
+        #expect(EditRuler.Scale.angle.snapped(2.46) == 2.5)
+        #expect(EditRuler.Scale.angle.snapped(60) == 45)
+        #expect(EditRuler.Scale.angle.snapped(-60) == -45)
     }
 }
 
