@@ -49,6 +49,14 @@ actor MockOriginals {
         context.setFillColor(color.cgColor)
         context.fill(CGRect(x: 0, y: 0, width: photo.width, height: photo.height))
         if photo.editJson != nil { markEdited(context, width: photo.width, height: photo.height) }
+        if MockText.lines[photo.id] != nil {
+            // UIKit 글자는 위에서 아래로 그려 뒤집어 둔다.
+            context.translateBy(x: 0, y: CGFloat(photo.height))
+            context.scaleBy(x: 1, y: -1)
+            UIGraphicsPushContext(context)
+            MockText.draw(on: photo.id, in: CGSize(width: photo.width, height: photo.height))
+            UIGraphicsPopContext()
+        }
 
         let time = shotTime(of: photo)
         var properties: [CFString: Any] = [
@@ -187,5 +195,36 @@ private extension UIColor {
         var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
         getRed(&red, green: &green, blue: &blue, alpha: &alpha)
         return UIColor(red: min(red * factor, 1), green: min(green * factor, 1), blue: min(blue * factor, 1), alpha: alpha)
+    }
+}
+
+/// 사진 화면에서 글자 고르기를 띄워 볼 목데이터 사진의 글자(한글과 영어, 전화번호, 링크). 실제 사진 대신 단색 위에 그린다.
+/// 받은 편지함의 3번은 라이브 포토, 7번은 돌리고 자른 사진, 9번은 편집하지 않은 사진이다.
+enum MockText {
+    static let lines: [Photo.ID: [String]] = [
+        "photo-03": ["제주 애월 해안도로", "Aewol Coastal Road"],
+        "photo-07": ["영수증 합계 12,000원", "Thank you"],
+        "photo-09": ["카페 영업시간 10:00 - 22:00", "Open daily", "Tel 02-123-4567", "www.example.com"],
+    ]
+
+    /// 지금 그리는 곳(UIKit)의 가운데 위쪽에 흰 바탕 검은 글자로 그린다. 크기는 그림 폭에 맞춰 키운다.
+    static func draw(on photoId: Photo.ID, in size: CGSize) {
+        guard let lines = lines[photoId] else { return }
+        let font = UIFont.systemFont(ofSize: size.width / 22, weight: .semibold)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
+        let lineHeight = font.lineHeight * 1.3
+        let width = lines.map { ($0 as NSString).size(withAttributes: attributes).width }.max() ?? 0
+        let box = CGRect(
+            x: (size.width - width) / 2 - font.pointSize, y: size.height * 0.1,
+            width: width + font.pointSize * 2, height: lineHeight * CGFloat(lines.count) + font.pointSize
+        )
+        UIColor.white.setFill()
+        UIRectFill(box)
+        for (index, line) in lines.enumerated() {
+            (line as NSString).draw(
+                at: CGPoint(x: box.minX + font.pointSize, y: box.minY + font.pointSize / 2 + lineHeight * CGFloat(index)),
+                withAttributes: attributes
+            )
+        }
     }
 }
