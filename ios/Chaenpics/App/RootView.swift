@@ -43,6 +43,8 @@ struct RootView: View {
     @State private var photoScreens: [UUID: CGFloat] = [:]
     /// "새 사진으로 저장"을 올리고 결과를 알린다. 올릴 곳이 없는 빌드에서는 nil이다.
     @State private var copies: EditCopies?
+    /// 내보내기 시트에서 사진을 복사했다는 잠깐 알림. 다시 복사하면 새 값이라 처음부터 센다.
+    @State private var photoCopied: UUID?
 
     init(repository: any PhotoRepository) {
         self.repository = repository
@@ -86,6 +88,7 @@ struct RootView: View {
                 VStack(spacing: 0) {
                     if !isSelectingPhotos {
                         photoLinkNotice
+                        photoCopiedNotice
                         if let copies { EditCopyNotices(copies: copies) }
                         if let server { ServerNotices(model: server) }
                         if photoScreens.isEmpty { AppTabBar(selection: $selection, homeIndicator: homeIndicator) }
@@ -96,7 +99,10 @@ struct RootView: View {
                 .padding(.bottom, photoBarLift)
             }
             // 위젯으로 연 사진의 알림은 고르는 중에도 보인다. 탭 막대 자리에 얹으면 화면의 선택 바를 가려 아래에 쌓는다.
-            if isSelectingPhotos { photoLinkNotice }
+            if isSelectingPhotos {
+                photoLinkNotice
+                photoCopiedNotice
+            }
         }
         .onOpenURL { photoLinks.open($0) }
         // 폴더 탭이 그 사진을 열기 전에 다른 탭과 떠 있는 시트를 치운다.
@@ -121,7 +127,7 @@ struct RootView: View {
         .environment(\.isSelectingPhotos, $isSelectingPhotos)
         .environment(copies)
         .environment(\.photoScreenPresence) { id, bottomInset in photoScreens[id] = bottomInset }
-        .exportsPhotos(from: repository)
+        .exportsPhotos(from: repository) { photoCopied = UUID() }
         .background(Theme.Colors.paper)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { homeIndicator = $0 }
         // 키보드가 올라올 때 탭 막대가 그 위로 따라 올라오지 않게 한다.
@@ -135,6 +141,14 @@ struct RootView: View {
     private var photoLinkNotice: some View {
         if let notice = photoLinks.notice, !notice.showsOverSheets {
             SaveNotice(message: notice.message, buttonTitle: "확인") { photoLinks.closeNotice() }
+        }
+    }
+
+    @ViewBuilder
+    private var photoCopiedNotice: some View {
+        if let id = photoCopied {
+            let close = { if photoCopied == id { photoCopied = nil } }
+            TimedNotice(id: id, message: ExportText.copied, buttonTitle: "확인", action: close, dismiss: close)
         }
     }
 
