@@ -51,6 +51,8 @@ struct PhotoScreen: View {
     /// 지운 장에서 저절로 옮겨 간 장. 저장에 실패해 지운 장이 돌아오면, 그사이 넘기지 않았을 때만 그 장으로 되돌아간다.
     @State private var landedAfterTrash: (from: Photo.ID, to: Photo.ID)?
     @State private var trashError: String?
+    /// 알림이 떠 있는 동안 들어온 실패. 떠 있는 알림의 글은 바뀌지 않을 수 있어, 닫은 뒤 차례로 띄운다.
+    @State private var waitingTrashErrors: [String] = []
     @State private var liveVideoForm: BatchForm?
     @State private var borrowedPlace: PlaceBorrowTarget?
     /// 편집 화면. 들어갈 때의 사진 한 장을 들고, 장이 넘어가도 따라가지 않는다.
@@ -256,7 +258,7 @@ struct PhotoScreen: View {
         }
         .dialogs { anchor in
             anchor.alert(
-                "삭제하지 못했어요", isPresented: Binding(get: { trashError != nil }, set: { if !$0 { trashError = nil } }),
+                "삭제하지 못했어요", isPresented: Binding(get: { trashError != nil }, set: { if !$0 { closeTrashError() } }),
                 presenting: trashError
             ) { _ in
                 Button("닫기", role: .cancel) {}
@@ -581,14 +583,25 @@ struct PhotoScreen: View {
                     photoId = request.pageId
                 }
                 // 응답을 받지 못했어도 다시 읽어 남아 있으면 보내지 못한 것이다. 다시 읽기도 실패했을 때만 모른다고 알린다.
-                // 앞의 실패를 아직 보고 있으면 덮지 않는다.
-                if trashError == nil {
-                    trashError = form.isUncertain && loader.isReloadFailed
-                        ? PhotoTrashRequest.uncertainMessage : form.errorMessage ?? PhotoTrashRequest.failureMessage
-                }
+                let message = form.isUncertain && loader.isReloadFailed
+                    ? PhotoTrashRequest.uncertainMessage : form.errorMessage ?? PhotoTrashRequest.failureMessage
+                // 앞의 실패를 아직 보고 있으면 덮지 않고, 닫은 뒤에 이어서 띄운다.
+                if trashError == nil { trashError = message } else { waitingTrashErrors.append(message) }
             }
             // 이 삭제의 결과만으로 나가지 않는다. 다른 삭제가 걸려 있거나 실패로 돌아온 장이 있으면 남는다.
             leaveIfTrashEmptied()
+        }
+    }
+
+    /// 삭제 실패 알림을 닫는다. 그사이 다른 삭제도 실패했으면 닫히는 움직임이 끝난 뒤 그 알림을 띄운다.
+    private func closeTrashError() {
+        trashError = nil
+        guard !waitingTrashErrors.isEmpty else { return }
+        Task {
+            // 닫히는 중에 다시 띄우면 iOS가 새 알림을 띄우지 않는다.
+            try? await Task.sleep(for: .milliseconds(400))
+            guard trashError == nil, !waitingTrashErrors.isEmpty else { return }
+            trashError = waitingTrashErrors.removeFirst()
         }
     }
 

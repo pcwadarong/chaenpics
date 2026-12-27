@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 import Testing
 @testable import Chaenpics
 
@@ -370,5 +371,43 @@ struct OverlappingTrashTests {
         }
         let trashed = Set((try? await repository.trashedPhotos().map(\.photo.id)) ?? [])
         #expect(trashed == Set(["photo-01", "photo-02"]).subtracting(kept))
+    }
+
+    @Test("두 장을 이어 지워 둘 다 실패하고 첫 알림을 닫기 전에 둘째가 실패했을 때, 첫 알림을 닫으면 둘째 알림이 이어서 떠야 한다",
+          .timeLimit(.minutes(1)))
+    func secondFailureWaitsForFirstAlert() async throws {
+        let base = MockPhotoRepository(library: try MockLibrary.load())
+        let repository = ScriptedRepository(base: base, editStep: { _ in .waitThenRefuse })
+        let editor = PhotoEditor(repository: repository)
+        let screen = try HostedScreen(Pushed(screen: PhotoScreen(
+            photoId: "photo-01", photoIds: ["photo-01", "photo-02", "photo-03"], origin: "받은 편지함",
+            repository: repository, editor: editor, showsInfo: false
+        )))
+        func positions() -> [String] { screen.elements.compactMap(\.accessibilityValue).filter { $0.contains("장 중") } }
+        try await waitUntil { positions() == ["3장 중 1번째"] }
+        try await screen.tap("이 사진 삭제")
+        try await screen.tap("사진 1장 삭제")
+        try await waitUntil { positions() == ["2장 중 1번째"] }
+        try await Task.sleep(for: .milliseconds(600))
+        try await screen.tap("이 사진 삭제")
+        try await screen.tap("사진 1장 삭제")
+        try await waitUntil { positions() == ["1장 중 1번째"] }
+
+        await repository.editGate.open(1)
+        try await screen.find("삭제하지 못했어요")
+        await repository.editGate.open(2)
+        // 둘째 실패가 들어올 때까지 첫 알림을 닫지 않는다. 둘째 사진도 돌아와 세 장이다.
+        try await waitUntil { positions().contains { $0.hasPrefix("3장 중 ") } }
+        let first = HostedScreen.presented(from: screen.window.rootViewController)
+        try await screen.tap("닫기")
+        // 말없이 돌아오지 않고, 첫 알림이 닫힌 뒤 둘째 알림이 이어서 뜬다.
+        try await waitUntil {
+            let alert = HostedScreen.presented(from: screen.window.rootViewController)
+            return alert is UIAlertController && alert !== first
+        }
+        try await screen.tap("닫기")
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(!(HostedScreen.presented(from: screen.window.rootViewController) is UIAlertController))
+        #expect(await (try? repository.trashedPhotos())?.isEmpty == true)
     }
 }

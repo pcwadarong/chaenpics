@@ -95,7 +95,7 @@ final class HostedScreen {
         throw CancellationError()
     }
 
-    private static func presented(from controller: UIViewController?) -> UIViewController? {
+    static func presented(from controller: UIViewController?) -> UIViewController? {
         guard let next = controller?.presentedViewController else { return controller }
         return presented(from: next)
     }
