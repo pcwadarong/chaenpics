@@ -113,15 +113,25 @@ extension UploadQueue {
                     }
                 }
             } catch {
-                // 답을 못 받았으면 남겨 두고 다음 run에 같은 변경 id로 이어 한다. 앞에 있어도 미룬다.
-                // 실패로 남기면 사진은 이미 기록됐는데 "다시 시도"가 뜬다.
-                if Self.failure(error) == .unreachable { return .deferred }
-                // 새 사진이 그사이 휴지통 비우기에 들어갔거나 서버가 거절했다. 사진은 기록됐으니 태그만 빼고 끝낸다.
+                // 답을 못 받았거나 서버가 잠깐 아프면(5xx, 429) 남겨 두고 다음 run에 같은 변경 id로 이어 한다. 앞에 있어도 미룬다.
+                // 실패로 남기면 사진은 이미 기록됐는데 "다시 시도"가 뜨고, 빼고 끝내면 남은 태그를 잃고 "없어진 태그"로 잘못 알린다.
+                // 미룬 사본은 이번 run에서 다시 잡지 않으니 쉬지 않고 다시 보내지 않는다.
+                if Self.isTransient(error) { return .deferred }
+                // 새 사진이 그사이 휴지통 비우기에 들어갔거나 서버가 거절했다(4xx). 사진은 기록됐으니 태그만 빼고 끝낸다.
                 try updateCopy(copy.id) { $0.tagBatches = []; $0.tagsDropped = true }
             }
         }
         try updateCopy(copy.id) { $0.state = .saved(photoId: photoId) }
         return .done
+    }
+
+    /// 다시 보내면 될 수 있는 실패. 답이 없었거나, 서버가 잠깐 못 받았다(5xx, 429). 4xx 거절은 다시 보내도 같다.
+    static func isTransient(_ error: any Error) -> Bool {
+        switch error {
+        case APIError.unreachable: true
+        case let APIError.server(status, _), let APIError.invalidResponse(status): status == 429 || (500...599).contains(status)
+        default: false
+        }
     }
 
     private func updateCopy(_ id: EditCopy.ID, _ change: (inout EditCopy) -> Void) throws {

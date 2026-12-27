@@ -194,6 +194,46 @@ struct EditCopyQueueTests {
         #expect(EditCopies.notice(for: finished).message == "새 사진으로 저장했어요. 없어진 태그는 빼고 옮겼어요")
     }
 
+    /// 서버가 잠깐 아픈 것(5xx, 429)은 태그가 없어진 것이 아니다. 빼지 않고 다음 run에 같은 변경 id로 붙인다.
+    @Test(arguments: [
+        APIError.server(status: 500, code: "internal"), APIError.invalidResponse(status: 503), APIError.server(status: 429, code: "rate_limited"),
+    ])
+    @MainActor
+    func serverHiccupKeepsTagsForTheNextRun(error: APIError) async throws {
+        let server = FakeUploadServer()
+        let queue = try await queue(server)
+        let (folder, copy) = try copy()
+        try await queue.addCopy(copy, from: folder)
+        await server.failTagRequests(1, with: error)
+
+        await #expect(throws: UploadQueue.QueueError.deferredToForeground) { try await queue.run(known: KnownOriginals()) }
+        let photoId = try #require(await server.stored(sha256: copy.photo.sha256)?.id)
+        #expect(await state(queue, copy.id) == .recorded(photoId: photoId))
+        #expect(await server.tagRequests.count == 1, "미룬 사본은 같은 run에서 다시 보내지 않는다")
+
+        try await queue.run(known: KnownOriginals())
+        let requests = await server.tagRequests
+        #expect(requests.map(\.changeId) == [copy.tagBatches[0].changeId, copy.tagBatches[0].changeId])
+        #expect(await server.tagsByPhoto[photoId] == ["tag-a", "tag-b"])
+        let finished = try #require(await queue.copies.first)
+        #expect(finished.state == .saved(photoId: photoId) && !finished.tagsDropped)
+        #expect(EditCopies.notice(for: finished).message == "새 사진으로 저장했어요")
+    }
+
+    /// 4xx 거절은 다시 보내도 같아서 태그만 빼고 저장을 끝낸다.
+    @Test func rejectionDropsTheTagsAndFinishes() async throws {
+        let server = FakeUploadServer()
+        let queue = try await queue(server)
+        let (folder, copy) = try copy()
+        try await queue.addCopy(copy, from: folder)
+        await server.failTagRequests(1, with: APIError.server(status: 409, code: "photo_purging"))
+        try await queue.run(known: KnownOriginals())
+        let finished = try #require(await queue.copies.first)
+        if case .saved = finished.state {} else { Issue.record("사진은 기록됐으니 저장을 끝낸다") }
+        #expect(finished.tagsDropped && finished.tagBatches.isEmpty)
+        #expect(await server.tagRequests.count == 1)
+    }
+
     @Test func lostFilesAskToEditAgain() async throws {
         let server = FakeUploadServer()
         let queue = try await queue(server)

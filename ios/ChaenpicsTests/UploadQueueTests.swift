@@ -199,16 +199,21 @@ actor FakeUploadServer: UploadServer {
     private(set) var tagRequests: [(photoId: String, tagIds: [String], changeId: String)] = []
     /// 서버에 없는 태그. 섞이면 404 `tag_not_found`다.
     private var missingTagIds: Set<String> = []
-    private var unreachableTagRequests = 0
+    private var failingTagRequests = 0
+    private var tagFailure: any Error = APIError.unreachable(.networkConnectionLost)
 
     func removeTags(_ ids: Set<String>) { missingTagIds.formUnion(ids) }
-    func failTagRequests(_ count: Int) { unreachableTagRequests = count }
+    /// 다음 `count`번의 태그 요청을 `error`로 실패시킨다. 서버에는 아무것도 붙지 않는다.
+    func failTagRequests(_ count: Int, with error: any Error = APIError.unreachable(.networkConnectionLost)) {
+        failingTagRequests = count
+        tagFailure = error
+    }
 
     func addTags(_ tagIds: [Chaenpics.Tag.ID], to photoId: Photo.ID, changeId: PhotoChange.ID) throws {
         tagRequests.append((photoId, tagIds, changeId))
-        if unreachableTagRequests > 0 {
-            unreachableTagRequests -= 1
-            throw APIError.unreachable(.networkConnectionLost)
+        if failingTagRequests > 0 {
+            failingTagRequests -= 1
+            throw tagFailure
         }
         let missing = tagIds.filter(missingTagIds.contains)
         if !missing.isEmpty { throw PhotoRepositoryError.tagNotFound(missing) }
