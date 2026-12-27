@@ -1,32 +1,31 @@
 import SwiftUI
 
-/// 고른 사진을 한꺼번에 바꾼 뒤 탭 아래에 나오는 되돌리기 알림과 확인 시트. 사진을 한꺼번에 바꾸는 탭마다 둔다.
+/// 고른 사진을 한꺼번에 바꾼 뒤 탭 아래에 잠깐 나오는 되돌리기 알림. 사진을 한꺼번에 바꾸는 탭마다 둔다.
 struct BatchUndoNotice: View {
     let editor: PhotoEditor
     var isHidden = false
 
-    @State private var undoneBatch: BatchChange?
-
     var body: some View {
         VStack(spacing: 0) {
             if let change = editor.batchChanges.last, !isHidden {
-                SaveNotice(
-                    message: change.summary,
-                    buttonTitle: "되돌리기",
-                    action: { undoneBatch = change },
-                    close: editor.dismissBatchChanges
-                )
-                // 이어서 바꿨을 때도 새로 나타난 것으로 보고 읽어 준다.
+                UndoNotice(
+                    editor: editor, id: change.id, kind: .batch(change.action), message: change.summary,
+                    prompt: change.undoPrompt(in: editor)
+                ) { editor.expireBatchChange(change.id) }
+                // 이어서 바꿨을 때도 새로 나타난 것으로 보고 읽어 주고, 처음부터 다시 센다.
                 .id(change.id)
             }
         }
-        .sheet(item: $undoneBatch) { change in
-            UndoSheet(
-                title: change.undoTitle, detail: change.undoDetail, count: change.count,
-                laterChange: change.laterChange, fileName: { change.fileNames[$0] }
-            ) {
-                try await editor.undo(change)
-            }
-        }
+    }
+}
+
+extension BatchChange {
+    /// 되돌리기 확인 창에 보일 것과 되돌리는 일.
+    @MainActor
+    func undoPrompt(in editor: PhotoEditor) -> UndoPrompt {
+        UndoPrompt(
+            title: undoTitle, detail: undoDetail, count: count,
+            laterChange: laterChange, fileName: { fileNames[$0] }
+        ) { try await editor.undo(self) }
     }
 }

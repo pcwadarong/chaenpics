@@ -13,6 +13,8 @@ class AppUITestCase: XCTestCase {
         app.launchEnvironment["CHAENPICS_ANALYSIS_OFF"] = "1"
         // 사진 칸 크기는 앱에 남는 설정이라, 앞선 실행이 남긴 단계 대신 세 칸으로 시작한다.
         app.launchEnvironment["CHAENPICS_GRID_COLUMNS"] = "3"
+        // 되돌리기 알림은 5초 뒤 저절로 사라진다. 화면 테스트는 그보다 느리게 누를 수 있어 늘린다. 사라지는 때는 단위 테스트가 본다.
+        app.launchEnvironment["CHAENPICS_NOTICE_SECONDS"] = "60"
     }
 
     /// 그리드의 칸.

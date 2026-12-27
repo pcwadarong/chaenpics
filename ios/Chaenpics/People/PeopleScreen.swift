@@ -15,7 +15,6 @@ struct PeopleScreen: View {
     @State private var path: [PeopleRoute] = []
     @State private var mergeCount = 0
     @State private var model: PeopleModel
-    @State private var undoneChange: PersonChange?
 
     init(repository: any PhotoRepository, editor: PhotoEditor, rejections: NameSuggestionRejections = .standard) {
         self.repository = repository
@@ -38,30 +37,25 @@ struct PeopleScreen: View {
             .barTint()
             // 사진 칸과 사진 화면이 같은 이름표를 써서, 사진 화면이 칸에서 커져 나오고 보던 사진의 칸으로 돌아간다.
             .photoZoomNamespace()
-            // 탭 막대에 가리지 않게 알림이 떠 있을 때만 그 높이만큼 올린다.
-            VStack(spacing: 0) {
+            // 화면 위에 떠서 뒤의 사진이 보이고 눌린다. 탭 막대나 사진 화면의 아래 막대 위에 놓인다.
+            .floatingNotices {
                 SaveNotices(editor: editor)
                 // 사진 화면의 삭제는 어느 탭에서나 열린다. 휴지통으로 보낸 뒤 되돌리기가 이 탭에도 있어야 한다.
                 BatchUndoNotice(editor: editor)
                 // 사진 화면에서 대표를 바꾸거나 묶음에서 뺀 것도 되돌릴 수 있게 둔다.
                 SimilarNotices(editor: editor)
                 if let change = editor.personChanges.last {
-                    SaveNotice(
-                        message: summary(of: change), buttonTitle: "되돌리기",
-                        action: { undoneChange = change }, close: editor.dismissPersonChanges
-                    )
-                    // 이어서 바꿨을 때도 새로 나타난 것으로 보고 읽어 준다.
+                    UndoNotice(
+                        editor: editor, id: change.id, kind: .person, message: summary(of: change),
+                        prompt: UndoPrompt(
+                            title: change.merged == nil ? "이름 붙이기 되돌리기" : "합치기 되돌리기",
+                            detail: undoDetail(of: change), count: change.photoIds.count, laterChange: "태그를 바꾼",
+                            fileName: { model.loader.value?.fileName(of: $0) }
+                        ) { try await model.undo(change) }
+                    ) { editor.expirePersonChange(change.id) }
+                    // 이어서 바꿨을 때도 새로 나타난 것으로 보고 읽어 주고, 처음부터 다시 센다.
                     .id(change.id)
                 }
-            }
-            .clearsTabBar()
-        }
-        .sheet(item: $undoneChange) { change in
-            UndoSheet(
-                title: change.merged == nil ? "이름 붙이기 되돌리기" : "합치기 되돌리기", detail: undoDetail(of: change),
-                count: change.photoIds.count, laterChange: "태그를 바꾼", fileName: { model.loader.value?.fileName(of: $0) }
-            ) {
-                try await model.undo(change)
             }
         }
         .environment(\.openConnections) { path.append(.tag($0)) }

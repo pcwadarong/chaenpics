@@ -36,8 +36,8 @@ struct CleanupScreen: View {
             .barTint()
             // 사진 칸과 사진 화면이 같은 이름표를 써서, 사진 화면이 칸에서 커져 나오고 보던 사진의 칸으로 돌아간다.
             .photoZoomNamespace()
-            // 탭 막대에 가리지 않게 알림이 떠 있을 때만 그 높이만큼 올린다.
-            VStack(spacing: 0) {
+            // 화면 위에 떠서 뒤의 사진이 보이고 눌린다. 탭 막대나 사진 화면의 아래 막대 위에 놓인다.
+            .floatingNotices {
                 SaveNotices(editor: editor)
                 if let message = model.failureMessage {
                     SaveNotice(message: message, buttonTitle: "다시 저장", action: model.retry, close: model.dismissFailures)
@@ -63,7 +63,6 @@ struct CleanupScreen: View {
                 SimilarNotices(editor: editor)
                 TagDeletionUndoNotice(editor: editor) { model.loader.value?.fileName(of: $0) }
             }
-            .clearsTabBar()
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
     }

@@ -910,7 +910,8 @@ struct PeopleScreenTests {
         try await screen.tap("되돌리기")
         try await screen.find("사진 2장을 엄마에게 합치기 전으로 돌려요. 지민 이름도 다시 생겨요")
         try await screen.tap("2장 모두 되돌리기")
-        try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
+        // 확인 창은 누르자마자 닫히고 되돌리기는 그 뒤에 끝난다. 끝나면 알림이 사라진다.
+        try await waitUntil { !screen.exists("지민 → 엄마 · 합쳤어요") }
         #expect(try await Stored(repository) == before)
     }
 

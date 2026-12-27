@@ -398,8 +398,12 @@ final class FolderUITests: AppUITestCase {
         XCTAssertFalse(stack.exists)
         capture("trashed")
 
+        // 되돌리기는 장 수가 든 작은 확인 창으로 묻는다.
         open("되돌리기")
-        open("\(count)장 모두 되돌리기")
+        let undo = app.buttons["\(count)장 모두 되돌리기"]
+        XCTAssertTrue(undo.appears(within: 5))
+        capture("undo-confirm")
+        undo.tap()
         XCTAssertTrue(stack.appears(within: 5))
         XCTAssertEqual(photoButtons.count, 7)
         XCTAssertTrue(app.buttons["되돌리기"].disappears(within: 5))

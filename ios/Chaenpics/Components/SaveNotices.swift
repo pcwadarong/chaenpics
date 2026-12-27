@@ -1,10 +1,25 @@
 import SwiftUI
 
-/// 사진의 즐겨찾기와 태그를 저장하지 못했을 때 탭 아래에 나오는 알림.
+/// 사진의 즐겨찾기와 태그를 저장하지 못했거나 알림에서 되돌리지 못했을 때 탭 아래에 나오는 알림. 닫을 때까지 남는다.
 struct SaveNotices: View {
     let editor: PhotoEditor
+    /// 막은 사진의 이름을 보여주는 시트.
+    @State private var listed: UndoFailure?
 
     var body: some View {
+        // 되돌리기 알림은 고르기를 시작하거나 새 알림이 오면 가려진다. 그 결과는 여기서 닫을 때까지 남긴다.
+        ForEach(editor.undoFailures) { failure in
+            undoFailure(failure)
+        }
+        .sheet(item: $listed, onDismiss: {
+            // 시트에서 다시 시도해 되돌렸으면 실패 알림도 치운다.
+            for failure in editor.undoFailures where failure.form.didUndo { editor.dismissUndoFailure(failure.id) }
+        }) { failure in
+            UndoSheet(
+                title: failure.prompt.title, detail: failure.prompt.detail, count: failure.prompt.count, form: failure.form,
+                fileName: failure.prompt.fileName, store: failure.prompt.undo
+            )
+        }
         // 저장이 실패하기 전에 사진 정보를 떠났을 수 있어 어느 화면에서든 보이게 한다.
         if !editor.failedFavoriteIds.isEmpty {
             SaveNotice(
@@ -54,6 +69,23 @@ struct SaveNotices: View {
                 buttonTitle: "닫기",
                 action: editor.dismissMissingTagNotice
             )
+        }
+    }
+
+    @ViewBuilder
+    private func undoFailure(_ failure: UndoFailure) -> some View {
+        let close = { editor.dismissUndoFailure(failure.id) }
+        if failure.form.listsPhotos {
+            SaveNotice(message: failure.message, buttonTitle: "보기", action: { listed = failure }, close: close)
+        } else if failure.form.canUndo {
+            let isUndoing = editor.undoingIds.contains(failure.id)
+            SaveNotice(
+                message: failure.message, buttonTitle: isUndoing ? "되돌리는 중" : "다시 시도",
+                action: { Task { await editor.runUndo(failure.id, prompt: failure.prompt) } }, close: close
+            )
+            .disabled(isUndoing)
+        } else {
+            SaveNotice(message: failure.message, buttonTitle: "닫기", action: close)
         }
     }
 }

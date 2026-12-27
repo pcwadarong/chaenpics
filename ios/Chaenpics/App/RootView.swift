@@ -63,6 +63,7 @@ struct RootView: View {
                         // 그동안은 화면이 탭 막대 위에서 끝나 끝 여백을 뺀다.
                         .contentMargins(.bottom, tabsWithNotice.contains(tab) ? 0 : bottomBarHeight, for: .scrollContent)
                         .environment(\.tabBarHeight, bottomBarHeight)
+                        .environment(\.noticeBottomInset, bottomBarHeight + photoBarLift)
                         .onPreferenceChange(TabBarClearanceKey.self) { isShowing in
                             if isShowing { tabsWithNotice.insert(tab) } else { tabsWithNotice.remove(tab) }
                         }
@@ -81,7 +82,7 @@ struct RootView: View {
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 }
                 // 사진 화면의 아래 막대를 가리지 않게 그 위에 띄운다. 잰 높이에는 넣지 않아 화면의 끝 여백이 두 번 생기지 않는다.
-                .padding(.bottom, max((photoScreens.values.max() ?? 0) - homeIndicator, 0))
+                .padding(.bottom, photoBarLift)
             }
             // 위젯으로 연 사진의 알림은 고르는 중에도 보인다. 탭 막대 자리에 얹으면 화면의 선택 바를 가려 아래에 쌓는다.
             if isSelectingPhotos { photoLinkNotice }
@@ -102,7 +103,7 @@ struct RootView: View {
             }
         }
         .task(id: photoLinks.notice) {
-            guard photoLinks.notice != nil, (try? await Task.sleep(for: .seconds(5))) != nil else { return }
+            guard photoLinks.notice != nil, (try? await Task.sleep(for: NoticeLifetime.success)) != nil else { return }
             photoLinks.closeNotice()
         }
         .environment(\.serverReloads, server?.reloads ?? 0)
@@ -114,6 +115,9 @@ struct RootView: View {
         // 키보드가 올라올 때 탭 막대가 그 위로 따라 올라오지 않게 한다.
         .ignoresSafeArea(.keyboard)
     }
+
+    /// 사진 화면이 떠 있으면 그 아래 막대의 높이. 탭 막대 묶음과 떠 있는 알림을 그 위에 놓는다.
+    private var photoBarLift: CGFloat { max((photoScreens.values.max() ?? 0) - homeIndicator, 0) }
 
     @ViewBuilder
     private var photoLinkNotice: some View {
