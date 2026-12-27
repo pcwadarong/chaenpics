@@ -36,6 +36,14 @@ struct ExportResult: Sendable {
         case liveVideoUnavailable
         /// 라이브 포토의 짧은 영상에서 위치를 모두 뺐는지 확인하지 못해 사진만 넣었다.
         case liveVideoLocationNotRemovable
+        /// 편집한 라이브 포토를 편집한 모습으로 넣어 사진만 넣었다. 영상까지 다시 만드는 길은 무거워 두지 않는다.
+        case liveVideoLeftOutForEdit
+        /// 색 보정이 있어 HDR 게인맵을 빼고 편집한 모습을 넣었다.
+        case hdrDroppedByColor
+        /// HDR 게인맵을 쓰지 못해 빼고 편집한 모습을 넣었다.
+        case hdrNotWritten
+        /// 앱이 모르는 편집이라 화면처럼 편집 전 모습으로 넣었다.
+        case editNotReadable
     }
 
     /// 넣지 못하고 뺀 사진.
@@ -50,6 +58,8 @@ struct ExportResult: Sendable {
             case notCompressible
             /// 영상을 줄이다 취소해서 만들지 않았다.
             case cancelled
+            /// 편집한 모습을 그리지 못했다. 원본으로 바꿔 넣지 않는다.
+            case editNotApplied
         }
 
         let photoId: Photo.ID
@@ -217,6 +227,13 @@ struct PhotoExporter: Sendable {
 
         let date = settings.dateToWrite(to: photo)
         var notices: [ExportResult.Notice] = []
+        if let edit = settings.editToApply(to: photo) {
+            return try await makeEditedCopy(of: photo, original, edit: edit, date: date, settings: settings, in: work)
+        }
+        if photo.edit == .unreadable, !photo.isVideoFile, !photo.isRaw,
+           settings.quality != .original || settings.editedPhotos == .edited {
+            notices.append(.editNotReadable)
+        }
         switch settings.treatment(of: photo) {
         case .compress(let maxEdge):
             let jpeg = work.appending(path: "copy.jpg")
@@ -239,24 +256,74 @@ struct PhotoExporter: Sendable {
         case .keep: break
         }
 
+        return try await withInfo(of: photo, original, date: date, settings: settings, notices: notices, in: work)
+    }
+
+    /// 편집을 입혀 그린 사본(docs/PHOTO_EDIT.md 3절). 받은 원본의 해시는 이미 맞춰 봤다. 그린 파일도 원본과 같은
+    /// 위치 빼기와 날짜 쓰기를 거친다. 그리지 못하면 이 사진만 빼고, 원본으로 바꿔 넣지 않는다.
+    private func makeEditedCopy(
+        of photo: Photo, _ original: URL, edit: PhotoEdit, date: ShotTime?, settings: ExportSettings, in work: URL
+    ) async throws -> (url: URL, notices: [ExportResult.Notice]) {
+        let maxEdge: Int? = if case .compress(let maxEdge) = settings.treatment(of: photo) { maxEdge } else { nil }
+        // 압축은 블로그에 올릴 JPG다. 원본 화질은 원본이 HEIC면 HEIC, 아니면 JPG다.
+        let type = maxEdge == nil ? EditedImageFile.type(of: photo) : .jpeg
+        let edited = work.appending(path: "edited.\(EditedImageFile.fileExtension(of: type))")
+        func draw(keepsHDR: Bool) async throws -> EditedImageFile.Written {
+            try await orFail(.editNotApplied, needing: photo) {
+                try EditedImageFile.write(
+                    original, edit: edit, to: edited, type: type,
+                    quality: maxEdge == nil ? EditedImageFile.quality : ImageCopy.jpegQuality, maxEdge: maxEdge, keepsHDR: keepsHDR
+                )
+            }
+        }
+        var written = try await draw(keepsHDR: maxEdge == nil)
+        var notices: [ExportResult.Notice] = written.imageCount > 1 ? [.onlyFirstImage] : []
+        if written.hdr == .kept, settings.removesLocation || date != nil {
+            do {
+                return try await withInfo(
+                    of: photo, edited, date: date, settings: settings, notices: notices, keepsBaseWhenDateFails: false, in: work
+                )
+            } catch is CopyFailure {
+                // 게인맵이 든 그린 파일의 정보를 바꾸거나 끝까지 확인하지 못했다(Core Image가 쓴 JPEG의 ISO 게인맵).
+                // 위치가 남을 수 있는 파일을 내보내지 않고, 게인맵을 빼고 다시 그려 같은 규칙을 거친다.
+                written = try await draw(keepsHDR: false)
+                notices.append(settings.removesLocation ? .hdrBrightnessLost : .hdrNotWritten)
+            }
+        }
+        // 그린 뒤에는 받은 원본을 쓰지 않는다. 빈 공간이 원본만큼 덜 든다.
+        try? FileManager.default.removeItem(at: original)
+        switch written.hdr {
+        case .none, .kept: break
+        case .droppedByColor: notices.append(.hdrDroppedByColor)
+        case .notWritten: notices.append(.hdrNotWritten)
+        }
+        return try await withInfo(of: photo, edited, date: date, settings: settings, notices: notices, in: work)
+    }
+
+    /// 위치를 빼고 바꾼 날짜를 쓴 사본. 둘 다 할 일이 없으면 `base`를 그대로 준다.
+    /// 날짜만 쓰다 실패하면 `base`를 넣고 알린다. `keepsBaseWhenDateFails`가 거짓이면 대신 `CopyFailure`를 던진다.
+    private func withInfo(
+        of photo: Photo, _ base: URL, date: ShotTime?, settings: ExportSettings, notices: [ExportResult.Notice],
+        keepsBaseWhenDateFails: Bool = true, in work: URL
+    ) async throws -> (url: URL, notices: [ExportResult.Notice]) {
         // 위치 빼기를 켜면 위치가 없어 보여도 늘 사본을 만든다. 없다고 잘못 판단하면 좌표가 그대로 나간다.
         let removesLocation = settings.removesLocation
-        guard removesLocation || date != nil else { return (original, notices) }
-        let copy = work.appending(path: "copy.\(original.pathExtension)")
+        guard removesLocation || date != nil else { return (base, notices) }
+        let copy = work.appending(path: "copy.\(base.pathExtension)")
         do {
             let keepsHDR = try await orFail(.locationNotRemovable, needing: photo) {
                 if photo.isVideoFile {
-                    try await VideoCopy.rewrite(original, to: copy, date: date, removesLocation: removesLocation)
+                    try await VideoCopy.rewrite(base, to: copy, date: date, removesLocation: removesLocation)
                     return true
                 } else {
                     return try autoreleasepool {
-                        try ImageCopy.rewrite(original, to: copy, date: date, removesLocation: removesLocation)
+                        try ImageCopy.rewrite(base, to: copy, date: date, removesLocation: removesLocation)
                     }
                 }
             }
             return (copy, notices + (keepsHDR ? [] : [.hdrBrightnessLost]))
-        } catch is CopyFailure where !removesLocation {
-            return (original, notices + [.dateNotWritten])
+        } catch is CopyFailure where !removesLocation && keepsBaseWhenDateFails {
+            return (base, notices + [.dateNotWritten])
         }
     }
 
@@ -268,6 +335,8 @@ struct PhotoExporter: Sendable {
         // 키가 없거나 읽을 수 없는 라이브 포토는 화면처럼 사진으로 본다. 무엇을 받을지 몰라 받지 않고, 알릴 것도 없다.
         guard photo.hasLiveVideo, let expected = photo.liveVideoSha256, settings.treatment(of: photo) == .keep
         else { return (nil, []) }
+        // 편집한 모습의 사진 옆에 편집 전 영상을 붙이지 않는다(docs/PHOTO_EDIT.md 3절).
+        guard settings.editToApply(to: photo) == nil else { return (nil, [.liveVideoLeftOutForEdit]) }
         let original = work.appending(path: "live.mov")
         do {
             try await originals.copyLiveVideo(of: photo, to: original)

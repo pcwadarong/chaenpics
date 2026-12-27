@@ -9,6 +9,10 @@ extension ExportResult.Notice {
         case .hdrBrightnessLost: "위치를 빼면서 HDR 밝기 정보도 빠졌어요. 보통 밝기로 보여요"
         case .liveVideoUnavailable: "라이브 포토의 짧은 영상을 받지 못해 사진만 넣었어요"
         case .liveVideoLocationNotRemovable: "짧은 영상의 위치를 모두 뺐는지 확인할 수 없어 사진만 넣었어요"
+        case .liveVideoLeftOutForEdit: "편집한 라이브 포토라 사진만 넣었어요"
+        case .hdrDroppedByColor: "색을 보정해서 HDR 밝기 정보가 빠졌어요. 보통 밝기로 보여요"
+        case .hdrNotWritten: "HDR 밝기 정보를 옮기지 못해 보통 밝기로 보여요"
+        case .editNotReadable: "새 버전 앱에서 고친 사진이라 편집 전 모습으로 넣었어요"
         }
     }
 }
@@ -21,6 +25,7 @@ extension ExportResult.Failure.Reason {
         case .locationNotRemovable: "위치를 모두 뺐는지 확인할 수 없어요"
         case .notCompressible: "열 수 없는 사진이라 줄이지 못했어요"
         case .cancelled: "취소해서 줄이지 않았어요"
+        case .editNotApplied: "편집한 모습을 만들지 못했어요"
         }
     }
 }

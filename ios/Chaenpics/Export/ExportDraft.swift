@@ -18,6 +18,8 @@ struct ExportDraft: Hashable, Sendable {
     var writesChangedDates: Bool
     var removesLocation: Bool
     var naming: ExportSettings.Naming
+    /// 원본 화질에서만 쓴다. 압축으로 바꿨다 돌아와도 고른 값이 남는다.
+    var editedPhotos: ExportSettings.EditedPhotos
 
     init(_ settings: ExportSettings = ExportSettings()) {
         switch settings.quality {
@@ -39,6 +41,7 @@ struct ExportDraft: Hashable, Sendable {
         writesChangedDates = settings.writesChangedDates
         removesLocation = settings.removesLocation
         naming = settings.naming
+        editedPhotos = settings.editedPhotos
     }
 
     /// 직접 적은 긴 변의 픽셀 수를 읽을 수 없으면 nil이다.
@@ -60,7 +63,9 @@ struct ExportDraft: Hashable, Sendable {
         }
         return ExportSettings(
             quality: quality, video: video, packaging: isZip ? .zip(keepsFolders: keepsFolders) : .each,
-            writesChangedDates: writesChangedDates, removesLocation: removesLocation, naming: naming
+            writesChangedDates: writesChangedDates, removesLocation: removesLocation, naming: naming,
+            // 압축은 늘 편집한 모습이라, 고른 값을 남기면 같은 설정이 프리셋과 달라 보인다.
+            editedPhotos: isCompressed ? .edited : editedPhotos
         )
     }
 
@@ -70,6 +75,9 @@ struct ExportDraft: Hashable, Sendable {
         case (true, false): "jpg"
         // 줄인 영상은 MP4다. 줄이다 실패하거나 커져서 원본 화질로 넣으면 원래 확장자가 된다.
         case (true, true) where video != .original: "mp4"
+        // 편집한 모습은 원본이 HEIC면 HEIC, 아니면 JPG로 다시 그린다.
+        case (false, false) where editedPhotos == .edited && photo.exportedEdit != nil:
+            EditedImageFile.fileExtension(of: EditedImageFile.type(of: photo))
         default: (photo.r2Key as NSString).pathExtension.lowercased()
         }
         switch naming {

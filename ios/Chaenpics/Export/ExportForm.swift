@@ -367,6 +367,9 @@ extension ExportForm {
     /// 고른 사진에 동영상이 있어 영상 화질 줄을 보여 줄지.
     var hasVideos: Bool { photos.contains(where: \.isVideoFile) }
 
+    /// 고른 사진에 편집한 사진이 있어, 원본 화질에서 "편집한 사진" 줄을 보여 줄지.
+    var hasEditedPhotos: Bool { photos.contains { $0.exportedEdit != nil } }
+
     /// 고른 사진에 라이브 포토가 있어, 압축하면 사진만 넣는다고 미리 알릴지.
     var hasLivePhotos: Bool { photos.contains(where: \.hasLiveVideo) }
     /// 압축하면 빠지는 RAW가 있다. 표지와 함께 고른 묶음의 RAW다.
