@@ -1,6 +1,6 @@
 # 사진 편집 설계
 
-Dec 27, 2026 · 조각 1(서버에 저장, 마이그레이션 0016), 2a(앱의 목록과 크게 보기에 돌리기, 자르기 입히기), 2b(확대, 위젯, 라이브 포토 재생에 입히기), 3(편집 화면의 돌리기, 반전, 각도, 자르기)까지 만들었고 나머지는 설계예요.
+Dec 27, 2026 · 조각 1(서버에 저장, 마이그레이션 0016), 2a(앱의 목록과 크게 보기에 돌리기, 자르기 입히기), 2b(확대, 위젯, 라이브 포토 재생에 입히기), 3(편집 화면의 돌리기, 반전, 각도, 자르기), 4(색 보정)까지 만들었고 나머지는 설계예요.
 
 원본 파일은 그대로 두고, 편집 내용(돌리기, 자르기, 색 보정, 영상 길이)을 D1의 `photos.edit_json` 한 칸에 적어요. 앱과 웹이 이 문서에 적은 식으로 같은 그림을 그려서, 색 보정까지 두 곳에서 같게 보여요. "원래대로"는 그 칸을 비우고, "새 사진으로 저장"을 고를 때만 새 파일이 생겨요.
 
@@ -172,7 +172,7 @@ iOS 사진 앱은 각도를 바꾸면 그림을 키우지 않고 자르기 틀�
 
 **앱과 웹이 원본 썸네일에 같은 식(1-4, 4절)을 입혀 그려요. R2에 편집한 그림을 올리지 않아요.** 그래서 R2에 새 키가 생기지 않고 `purgeTrash.ts`도 고치지 않아요.
 
-앱에서 편집을 입히는 함수는 `PhotoEdit.applied(to:pixels:)`(`ios/Chaenpics/Data/PhotoEditDrawing.swift`) 하나예요. 아래 표의 썸네일, 확대, 위젯, 라이브 포토 재생이 모두 이 함수로 그리고, 색 보정(조각 4)도 여기에 더해요. Core Image 좌표(y가 위)는 화면 좌표의 식(1-4)을 위아래로 뒤집어 감싸서, 각도 부호를 따로 바꾸는 자리가 없어요.
+앱에서 편집을 입히는 함수는 `PhotoEdit.applied(to:pixels:)`(`ios/Chaenpics/Data/PhotoEditDrawing.swift`) 하나예요. 아래 표의 썸네일, 확대, 위젯, 라이브 포토 재생이 모두 이 함수로 그리고, 색 보정도 이 함수가 기하 뒤에 입혀요(값이 모두 0이면 표를 입히지 않아요). 색을 입힌 그림은 sRGB로 쓰고, 색 보정이 없으면 원본의 색 공간을 그대로 둬요(`outputColorSpace`). Core Image 좌표(y가 위)는 화면 좌표의 식(1-4)을 위아래로 뒤집어 감싸서, 각도 부호를 따로 바꾸는 자리가 없어요.
 
 편집은 **그리는 쪽에서** 입혀요. 저장소의 `thumbnail(for:)`는 분석(`AnalysisImageSource`)과 위젯(`WidgetSupplier`)도 불러서, 거기서 입히면 분석이 편집한 그림으로 돌아요.
 
@@ -228,7 +228,7 @@ iOS 사진 앱은 각도를 바꾸면 그림을 키우지 않고 자르기 틀�
 애플 필터(`CIColorControls`, `CIHighlightShadowAdjust`, `CITemperatureAndTint`)는 식이 공개돼 있지 않고, 하이라이트와 그림자는 주변 픽셀까지 봐요. 그래서 웹이 같은 값을 낼 수 없어요. 대신 **픽셀 하나의 색만 보는 식**을 여기 적고, 앱과 웹이 그 식으로 같은 3D LUT(입력 색 → 출력 색 표)를 만들어 입혀요.
 
 - 색 공간: **sRGB, 감마를 적용한 값 0~1**. 넓은 색(Display P3)의 썸네일은 먼저 sRGB로 바꿔요. sRGB 밖의 색은 0~1로 잘려요(4-4).
-- 표: 33×33×33칸(아래 4-1-1). 앱은 `CIColorCubeWithColorSpace`(색 공간 sRGB), 웹은 WebGL2 3D 텍스처(선형 보간)로 입혀요. 둘 다 칸 사이는 삼선형 보간이에요(앱은 추정, 조각 4의 시험으로 확인).
+- 표: 33×33×33칸(아래 4-1-1). 앱은 `CIColorCubeWithColorSpace`(색 공간 sRGB), 웹은 WebGL2 3D 텍스처(선형 보간)로 입혀요. 둘 다 칸 사이는 삼선형 보간이에요(앱은 고정값의 "입힌 결과" 묶음으로 확인했어요. 삼선형으로 계산한 기대값과 8비트로 2 안이에요).
 - 식을 바꾸면 같은 값이 다르게 보이니 `v`를 올려요.
 
 색 식(버전 1). 순서대로 하고, `clamp`는 0~1로 자르기, `Y(c) = 0.2126r + 0.7152g + 0.0722b`예요. 값 `brightness` 등은 100으로 나눈 -1~1이에요.
@@ -260,7 +260,7 @@ iOS 사진 앱은 각도를 바꾸면 그림을 키우지 않고 자르기 틀�
 | 칸의 입력 색 | 칸 (i, j, k)의 입력은 `(r, g, b) = (i/32, j/32, k/32)`, i, j, k는 0~32 |
 | 칸의 값 | 위 색 식의 출력 (r, g, b)와 a = 1 |
 | 데이터 순서 | r이 가장 빨리 바뀌고 그다음 g, b. 칸 (i, j, k)는 `((k × 33 + j) × 33 + i) × 4`번째 값부터 r, g, b, a. `CIColorCube`가 요구하는 순서예요 |
-| 앱 값 형식 | 32비트 float RGBA(`inputCubeData`의 문서 형식). `extrapolate`를 꺼서 0~1 밖의 색은 끝 칸으로 잘려요 |
+| 앱 값 형식 | 32비트 float RGBA. SDK 헤더(`CIFilterBuiltins.h`, iOS 26.5)의 `CIColorCubeWithColorSpace.cubeData`는 "floating-point premultiplied RGBA, 열은 red, 줄은 green, 판은 blue"예요. a가 1이라 미리 곱해도 값이 같아요. `extrapolate`는 "참이면 0~1 밖의 RGB를 표 밖으로 늘여 읽는다"이고 기본값은 헤더에 없어 거짓으로 직접 넣어요. 그래서 0~1 밖의 색(sRGB 밖의 P3 색)은 끝 칸으로 잘려요 |
 | 웹 값 형식 | `RGBA16F` 3D 텍스처, 감마 값을 그대로(`SRGB8_ALPHA8`처럼 브라우저가 선형으로 푸는 형식은 쓰지 않아요). 너비 = r, 높이 = g, 깊이 = b. `LINEAR` 보간, `CLAMP_TO_EDGE` |
 | 웹에서 읽는 자리 | 셰이더는 색 c(0~1)를 `(c × 32 + 0.5) / 33`으로 바꿔 찾아요. `c`로 바로 찾으면 0과 1 근처가 반 칸씩 어긋나요 |
 | 8비트로 | 마지막에 `floor(c × 255 + 0.5)`(반올림, .5는 위로). WebGL 그리기 버퍼에 쓸 때는 GPU가 가장 가까운 값으로 바꿔요(규격). 자바스크립트 길과 앱도 이 식이에요 |
@@ -296,7 +296,9 @@ WebGL2가 없거나 문맥을 잃으면, 같은 식을 자바스크립트로 해
 | 색 식 | 4-1 예시처럼 입력 색, 편집 → 식의 출력 | iOS, web | 0.0005 |
 | 표 | 편집 몇 가지에 대해 LUT의 정해진 칸 값 | iOS, web | 0.001(웹 텍스처의 반정밀도 때문. 앱은 32비트라 더 작아요) |
 | 입힌 결과 | 작은 그림(칸 사이 색 포함)에 표를 입힌 픽셀 | iOS(`CIColorCubeWithColorSpace`), web(자바스크립트 길) | 8비트로 2 |
-| P3 그림 | Display P3 ICC가 붙은 작은 JPEG 하나와, sRGB로 바꾼 뒤 기대하는 8비트 픽셀 | iOS, web(브라우저 확인) | 8비트로 2 |
+| P3 그림 | Display P3 ICC가 붙은 작은 JPEG 하나와, sRGB로 바꾼 뒤 기대하는 8비트 픽셀, 그 위에 표를 입힌 픽셀 | iOS, web(브라우저 확인) | 8비트로 2 |
+
+색 묶음(`color`, `lut`, `applied`, `p3`)의 값은 앱 코드가 아니라 `docs/fixtures/make_color_fixtures.py`가 이 문서의 식을 파이썬 표준 라이브러리로 다시 써서 계산해요. 앱 코드로 뽑으면 앱이 틀려도 고정값이 같이 틀려서예요. P3 그림은 값을 그대로 둔 채 `sips --embedProfile`로 Display P3 ICC만 달고, 기대값은 원색 좌표로 만든 P3 → sRGB 행렬로 계산해요. 식을 바꾸면 이 스크립트를 다시 돌려요.
 
 WebGL 길과 브라우저의 색 공간 바꾸기는 Node에서 돌릴 수 없어서, 조각 7에서 소유자가 맥에서 쓰는 브라우저로 같은 그림과 P3 그림을 그려 자바스크립트 길, 고정값과 2 안인지 한 번 확인하고 그 결과를 PR에 적어요.
 
@@ -391,10 +393,28 @@ R2에는 새 파일만 쓰고, 키는 그 파일의 해시(`originals/{새 sha25
 
 - 전체 화면(`fullScreenCover`)에 검은 바탕, iOS 기본 `Button`, `Menu`, `Picker`, `confirmationDialog`, `alert`를 써요. "완료"는 mint 확인 버튼이에요.
 - 자르기 틀은 네 귀퉁이와 네 변을 끌어요(잡는 자리 44pt). 사진은 한 손가락으로 끌고 두 손가락으로 벌려 키워요. 틀이 사진 밖으로 나가지 않게 막고, 손을 떼면 자른 곳이 가운데에 꽉 차게 부드럽게 맞춰져요. 움직임 줄이기를 켰으면 바로 맞춰져요.
-- 아래 도구는 지금 자르기 하나라 세그먼트를 두지 않아요. 색 보정(조각 4)을 넣을 때 "자르기 | 조정" 세그먼트를 도구 위에 더해요. 빈 탭을 미리 두지 않아요.
+- 맨 아래에 "자르기 | 조정" 세그먼트(iOS 기본 `Picker`)를 둬요. 사진 앱도 도구 이름이 화면 맨 아래에 있어요. 도구를 오가도 고친 값은 그대로 남고, 사진의 자리와 크기도 그대로라 뛰지 않아요.
+
+**조정**(색 보정, 조각 4)
+
+```
+│   ┊┊┊┊┊┊┊┊┃┊┊┊┊┊┊┊┊  채도 40  │   고른 항목의 눈금자. -100~100, 0에서 걸리고 진동
+│   ○   ○   ○   ○   ○  (40)    │   밝기, 대비, 채도, 하이라이트, 그림자, 따뜻함(고른 것은 숫자)
+│      [ 자르기 | 조정 ]         │
+```
+
+| 할 일 | 하는 일 |
+| --- | --- |
+| 항목 고르기 | 아이콘을 눌러요. 둘레의 mint 호가 값(12시에서 +는 시계 방향, -는 반대)이고, 고른 항목에 값이 있으면 아이콘 대신 숫자가 보여요 |
+| 값 바꾸기 | 각도와 같은 눈금자예요. 값 1이 3pt라 100까지 300pt이고, 0 양옆 2 안은 0에 붙으며 가볍게 진동해요. 두 번 누르면 0이에요. VoiceOver는 위아래로 쓸어 5씩 바꿔요 |
+| 원본 보기 | 사진을 누르고 있는 동안 편집 전 사진(돌리기, 자르기, 색 모두 없이)을 보여요. 사진 앱처럼 누르는 동안만이에요. 자르기 도구에서는 손가락이 틀과 사진을 움직여서 쓰지 않아요 |
+
+- 조정 도구에서는 자르기 틀과 손잡이를 숨기고 자른 곳만 보여요.
+- 미리보기는 `MTKView`에 GPU로 바로 그려요(`ColorPhotoView`). 같은 `PhotoColor.applied`라 저장한 뒤의 모습과 같아요. 그린 그림을 비트맵으로 받아 오면 1600×1200 한 장에 시뮬레이터에서 75~86ms가 걸려 눈금자를 따라오지 못해서, 받아 오지 않고 화면 버퍼에 바로 그려요. 그리는 버퍼는 썸네일의 픽셀 크기로 두고 화면 크기는 Core Animation이 맞춰, 틀을 움직여도 다시 그리지 않아요.
+- 표 만들기는 값이 바뀔 때마다 한 번이고, 시뮬레이터(iPhone 17, 디버그 빌드)에서 7.5~7.8ms(10번)였어요. 밝기, 따뜻함, 대비는 채널마다 따로라 33개씩만 계산하고, 칸마다 하이라이트, 그림자, 채도만 해요. 최근 표 8개는 들고 있어 같은 값으로 돌아오면 다시 만들지 않아요.
 - 저장 중에는 완료 자리에 진행 표시가 돌고 다른 버튼은 눌리지 않아요. 409면 "다른 곳에서 이 사진을 고쳤어요" 알림에 "그래도 저장"과 "계속 편집"을 두고, 저장하지 못하면 이유를 알리고 편집 화면에 남아요(5절).
 - 저장한 사진은 그리드와 사진 화면에 따로 표시를 붙이지 않아요(날짜 수정과 같아요). 정보의 파일 칸 "크기" 아래에 "편집" 줄을 두고 "90° 돌림, 좌우 반전, 기울기 -2.5°, 자름"처럼 바꾼 것을 적어요. 앱이 모르는 편집이면 "새 버전 앱에서 고친 사진이에요"예요.
-- 길게 눌러 원본 보기와 동영상 "길이"는 아직 없어요. 동영상은 조각 8에서 더해요.
+- 동영상 "길이"는 아직 없어요. 조각 8에서 더해요.
 
 ---
 
@@ -443,4 +463,4 @@ R2에는 새 파일만 쓰고, 키는 그 파일의 해시(`originals/{새 sha25
  R2 원본 ── 읽기만 ── 백업·verify·중복 판별·분석은 지금 그대로, purgeTrash.ts 그대로
 ```
 
-참고한 애플 문서: [CIColorCubeWithColorSpace](https://developer.apple.com/documentation/coreimage/cifilter-swift.class/colorcubewithcolorspace()), [expandToHDR](https://developer.apple.com/documentation/coreimage/ciimageoption/4210206-expandtohdr), [HDR 이미지 지원](https://developer.apple.com/documentation/uikit/supporting-hdr-images-in-your-app), [Use HDR for dynamic image experiences (WWDC24)](https://developer.apple.com/videos/play/wwdc2024/10177/), [AVAssetExportSession](https://developer.apple.com/documentation/avfoundation/avassetexportsession), [setCropRectangle(_:at:)](https://developer.apple.com/documentation/avfoundation/avmutablevideocompositionlayerinstruction/1387402-setcroprectangle). 애플 필터의 식은 [Core Image Filter Reference(보관판)](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Reference/CoreImageFilterReference/index.html)에도 정확히 나와 있지 않아 쓰지 않았어요. 게인맵 쓰기 옵션의 Swift 이름, `CIColorCubeWithColorSpace`의 보간 방식은 조각 4, 5에서 SDK 헤더와 시험으로 다시 확인해요. 웹은 [WebGL2 3D 텍스처](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext/texImage3D)와 [createImageBitmap의 colorSpaceConversion](https://developer.mozilla.org/en-US/docs/Web/API/Window/createImageBitmap)을 써요.
+참고한 애플 문서: [CIColorCubeWithColorSpace](https://developer.apple.com/documentation/coreimage/cifilter-swift.class/colorcubewithcolorspace()), [expandToHDR](https://developer.apple.com/documentation/coreimage/ciimageoption/4210206-expandtohdr), [HDR 이미지 지원](https://developer.apple.com/documentation/uikit/supporting-hdr-images-in-your-app), [Use HDR for dynamic image experiences (WWDC24)](https://developer.apple.com/videos/play/wwdc2024/10177/), [AVAssetExportSession](https://developer.apple.com/documentation/avfoundation/avassetexportsession), [setCropRectangle(_:at:)](https://developer.apple.com/documentation/avfoundation/avmutablevideocompositionlayerinstruction/1387402-setcroprectangle). 애플 필터의 식은 [Core Image Filter Reference(보관판)](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Reference/CoreImageFilterReference/index.html)에도 정확히 나와 있지 않아 쓰지 않았어요. `CIColorCubeWithColorSpace`의 데이터 형식과 `extrapolate`는 조각 4에서 SDK 헤더로, 보간 방식은 시험으로 확인했어요(4-1-1, 4-3). 게인맵 쓰기 옵션의 Swift 이름은 조각 5에서 확인해요. 웹은 [WebGL2 3D 텍스처](https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext/texImage3D)와 [createImageBitmap의 colorSpaceConversion](https://developer.mozilla.org/en-US/docs/Web/API/Window/createImageBitmap)을 써요.
