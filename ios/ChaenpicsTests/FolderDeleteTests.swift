@@ -54,7 +54,7 @@ struct FolderDeleteTests {
     func deleteNoteOnlyForLookedUpFolders() async throws {
         let repository = MockPhotoRepository(library: try .load())
         #expect(try await Self.folder("folder-blog", in: repository).deleteNote == "지우면 정리 탭과 알림이 이 폴더를 찾지 못해요")
-        #expect(try await Self.folder("folder-travel", in: repository).deleteNote?.hasPrefix("지우면 여행 폴더를") == true)
+        #expect(try await Self.folder("folder-travel", in: repository).deleteNote?.hasPrefix("지우면 여행 목록과") == true)
         #expect(try await Self.folder("folder-archive", in: repository).deleteNote?.hasPrefix("지우면 캡처를") == true)
         #expect(try await Self.folder("folder-keep", in: repository).deleteNote == nil)
     }

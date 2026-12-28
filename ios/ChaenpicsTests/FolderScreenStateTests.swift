@@ -26,7 +26,7 @@ struct FolderScreenStateTests {
         let screen = try HostedScreen(RootView(repository: MockPhotoRepository(library: library)))
         try await screen.find("폴더 7 · 사진 60장 · 1.6GB")
         try await expectTouchable([
-            "검색", "가져오기", Self.inbox, "메모, 3장 · 하루 1개", "즐겨찾기, 7장", "폴더 정렬", "새 폴더",
+            "검색", "가져오기", Self.inbox, "여행, 1개", "메모, 3장 · 하루 1개", "즐겨찾기, 7장", "폴더 정렬", "새 폴더",
             "여행, 폴더 3 · 27장", "간직, 6장", "블로그 대기, 9장", "아카이브, 8장", "휴지통, 버린 사진을 30일 동안 보관해요", "날짜별", "정리", "인물",
         ], in: screen)
     }
@@ -65,14 +65,14 @@ struct FolderScreenStateTests {
         let inbox = try screen("folder-inbox")
         try await inbox.find("동영상, 2026.12.16 · 여의도, 12분 34초")
         #expect(inbox.barElement("더 보기") == nil)
-        // 바로 든 사진 없이 하위 폴더에만 있으면 안내 문장을 두지 않는다. 칩은 하위 폴더까지 거르니 남기고, 누르면 하위 폴더의 사진이 나온다.
+        // 여행 폴더는 하위 폴더를 연도 목록으로 보인다. 바로 든 사진이 없으면 안내 문장도 칩도 사진 칸도 없다.
         let travel = try screen("folder-travel")
         try await travel.find("여행, 27장")
+        try await travel.find("2026")
+        try await expectTouchable(["2026.10 제주, 10.01–10.04, 27장"], in: travel)
         #expect(!travel.exists("사진 27장은 모두 하위 폴더에 있어요"))
-        let isCell: (NSObject) -> Bool = { ($0.accessibilityLabel ?? "").hasPrefix("사진, ") }
-        #expect(!travel.elements.contains(where: isCell))
-        try await travel.tap("콩이")
-        try await waitUntil { travel.elements.contains(where: isCell) }
+        #expect(!travel.exists("콩이"))
+        #expect(!travel.elements.contains { ($0.accessibilityLabel ?? "").hasPrefix("사진, ") })
         // 거를 태그도 즐겨찾기도 없는 폴더에는 칩 줄이 없다.
         let archive = try screen("folder-archive")
         try await archive.find("아카이브, 8장")
