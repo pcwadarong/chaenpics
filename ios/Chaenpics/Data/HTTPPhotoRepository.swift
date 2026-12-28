@@ -221,7 +221,8 @@ struct HTTPPhotoRepository: PhotoRepository {
 
     /// 파일만 받아 둔다. 다른 곳이 같은 파일을 받는 중이면 그것을 기다리고, 이 작업이 취소돼도 그쪽의 받기는 이어진다.
     func prefetchThumbnail(for photoId: Photo.ID, size: ThumbnailSize) async {
-        guard let hash = await contentHash(of: photoId) else { return }
+        // 해시를 찾는 동안 칸이 지나갔으면 보내지 않는다. 빠르게 넘기면 여기서 멈추는 것이 대부분이다.
+        guard let hash = await contentHash(of: photoId), !Task.isCancelled else { return }
         _ = try? await savedFile(of: photoId, sha256: hash, size.file)
     }
 
@@ -251,6 +252,8 @@ struct HTTPPhotoRepository: PhotoRepository {
             // 앞서 같이 받던 쪽이 막 끝냈으면 다시 받지 않는다.
             guard !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return }
             try files.prepare(file)
+            // 기다리던 쪽이 모두 떠나 멈춘 받기는 보내기 전에 끝낸다.
+            try Task.checkCancellation()
             try await client.download("\(Self.photoPath(photoId))/\(file.rawValue)", to: url)
         }
         return url

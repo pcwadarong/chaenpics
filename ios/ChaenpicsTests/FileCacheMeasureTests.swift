@@ -54,6 +54,10 @@ struct FileCacheMeasureTests {
         FakeServer.requests(host).filter { !$0.url!.host()!.hasPrefix("r2.") && $0.url!.path().hasSuffix(suffix) }.count
     }
 
+    private static func ms(_ duration: Duration) -> Int64 {
+        duration.components.seconds * 1000 + duration.components.attoseconds / 1_000_000_000_000_000
+    }
+
     private static func waitUntil(_ condition: () -> Bool) async throws {
         for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
     }
@@ -126,5 +130,109 @@ struct FileCacheMeasureTests {
         Self.saveShot(screen.window, "grid-after-fast-scroll")
         let fast = Self.count(host, "/thumb_sm") - first - slow
         print("MEASURE grid: 처음 화면 \(first)번, 천천히 열 화면 내렸다 올라오기 \(slow)번, 한 번에 스무 화면 \(fast)번")
+    }
+
+    /// 1만 6천 장 목록을 받는 동안과 받은 직후 0.5초, 다른 쪽이 목록 actor에 물었을 때 가장 오래 기다린 시간.
+    @Test func listWaitDuringCleanup() async throws {
+        var seed = try SeedServer()
+        seed.library.photos = try Self.photos(16_000)
+        let server = seed
+        let host = FakeServer.start { request in
+            request.url!.path() == "/photos" ? page(server.library.photos, request: request, revision: "r1", size: 2000) : server.reply(request, revision: "r1")
+        }
+        let root = URL.temporaryDirectory.appending(path: "FileCacheMeasure-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let files = PhotoFileCache(kept: root.appending(path: "kept"), purgeable: root.appending(path: "purgeable"))
+        try files.prepare(.thumbSm)
+        let library = HTTPLibrarySync(
+            client: makeClient(host: host), cache: LibraryCache(directory: root.appending(path: "cache")), files: files, outsideWrites: { 0 }
+        )
+        let clock = ContinuousClock()
+        let sync = Task { _ = try await library.refresh() }
+        let started = clock.now
+        var longest = Duration.zero
+        var finished: ContinuousClock.Instant?
+        while finished.map({ clock.now - $0 < .milliseconds(500) }) ?? (clock.now - started < .seconds(60)) {
+            let start = clock.now
+            _ = await library.lastReceived()
+            longest = max(longest, clock.now - start)
+            if finished == nil, await library.lastReceived() != nil { finished = clock.now }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        try await sync.value
+        let total = (finished ?? clock.now) - started
+        try? FileManager.default.removeItem(at: root)
+        print("MEASURE list: 1만 6천 장 받기 중 목록 actor 가장 긴 기다림 \(Self.ms(longest))ms, 받기 \(Self.ms(total))ms")
+    }
+
+    /// 한 번에 `slots`개만 답하는 R2. 폰이 한 서버에 여는 연결 수가 정해져 있는 것을 흉내 낸다.
+    private actor Slots {
+        private var free: Int
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private(set) var served: [String] = []
+        init(_ count: Int) { free = count }
+        func take() async {
+            if free > 0 { free -= 1; return }
+            await withCheckedContinuation { waiting.append($0) }
+        }
+        func give(_ id: String) {
+            served.append(id)
+            if waiting.isEmpty { free += 1 } else { waiting.removeFirst().resume() }
+        }
+    }
+
+    /// 한 줄에 열 칸인 그리드에서 받아 두지 않은 곳으로 건너뛰고(날짜 막대를 끈 것처럼) 보이는 칸이 다 찰 때까지.
+    /// R2는 한 번에 여섯 개를 0.03초씩 답한다.
+    @Test func tenColumnsJump() async throws {
+        let slots = Slots(6)
+        let host = FakeServer.start { request in
+            guard request.url!.host()!.hasPrefix("r2.") else {
+                return .redirect(to: URL(string: "http://r2.\(request.url!.host()!)/bucket/\(request.url!.path())")!)
+            }
+            let id = request.url!.pathComponents.dropLast().last ?? ""
+            return .later {
+                await slots.take()
+                try? await Task.sleep(for: .milliseconds(30))
+                await slots.give(id)
+                return .file(200, contentType: "image/jpeg", Self.jpeg(Int(id.split(separator: "-").last ?? "") ?? 0))
+            }
+        }
+        let photos = try Self.photos(4000)
+        let defaults = try #require(UserDefaults(suiteName: "FileCacheMeasure-\(UUID().uuidString)"))
+        defaults.set(10, forKey: GridColumns.storageKey)
+        let screen = try HostedScreen(
+            ScrollView { PhotoGrid(photos: photos, repository: makeRepository(host: host), editCount: 0) { _ in } }
+                .defaultAppStorage(defaults)
+        )
+        var scroll: UIScrollView?
+        try await Self.waitUntil {
+            scroll = screen.window.descendant(UIScrollView.self)
+            return scroll.map { $0.contentSize.height > $0.bounds.height * 40 } ?? false
+        }
+        let view = try #require(scroll)
+        // 처음 화면이 다 오기를 기다린다.
+        var count = -1
+        while await slots.served.count != count {
+            count = await slots.served.count
+            try await Task.sleep(for: .milliseconds(300))
+        }
+
+        let height = view.bounds.height - view.adjustedContentInset.top - view.adjustedContentInset.bottom
+        let stride = (view.bounds.width - 9 * Theme.Spacing.photoGrid) / 10 + Theme.Spacing.photoGrid
+        let clock = ContinuousClock()
+        let jumped = clock.now
+        view.contentOffset.y = height * 12 - view.adjustedContentInset.top
+        let top = height * 12
+        let rows = Int((top / stride).rounded(.down))..<Int(((top + height) / stride).rounded(.up))
+        let visible = Set(photos[(rows.lowerBound * 10)..<min(photos.count, rows.upperBound * 10)].map(\.id))
+        var served: [String] = []
+        for _ in 0..<1000 {
+            served = Array(await slots.served.dropFirst(count))
+            if Set(served).isSuperset(of: visible) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let elapsed = clock.now - jumped
+        let lastVisible = served.lastIndex { visible.contains($0) } ?? 0
+        let before = served[...lastVisible].filter { !visible.contains($0) }.count
+        print("MEASURE ten: 건너뛴 곳의 보이는 \(visible.count)칸이 다 오기까지 \(Self.ms(elapsed))ms, 그 사이 먼저 온 화면 밖 그림 \(before)장")
     }
 }

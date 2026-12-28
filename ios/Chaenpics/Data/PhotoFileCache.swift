@@ -109,8 +109,8 @@ struct PhotoFileCache: Sendable {
 
     /// 편집을 입힌 썸네일 중 `photos`의 지금 편집과 원본에 맞지 않는 것을 지운다. 목록에서 빠진 사진, 편집이 바뀌었거나 원래대로 한 사진의 파일이다.
     /// 해시를 넣기 전의 이름이어도 지금 편집에 맞으면 남긴다. 처음 볼 때 새 이름으로 옮긴다(`existingEdited`).
-    /// `removeAll(except:)`처럼 끝까지 받은 목록(휴지통 포함)으로만 부른다.
-    func removeEdited(keeping photos: [Photo]) {
+    /// `removeAll(except:)`처럼 끝까지 받은 목록(휴지통 포함)으로만 부른다. `savedBefore`보다 늦게 쓴 파일은 남긴다.
+    func removeEdited(keeping photos: [Photo], savedBefore cutoff: Date = .distantFuture) {
         let keep = Set(photos.flatMap { photo in
             photo.editJson.map { [
                 Self.editedFileName(of: photo.id, sha256: photo.sha256, editJson: $0),
@@ -121,7 +121,7 @@ struct PhotoFileCache: Sendable {
             let folder = editedFolder(of: file)
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) else { continue }
             for name in names where !keep.contains(name) {
-                try? FileManager.default.removeItem(at: folder.appending(path: name))
+                Self.remove(folder.appending(path: name), savedBefore: cutoff)
             }
         }
     }
@@ -129,13 +129,22 @@ struct PhotoFileCache: Sendable {
     /// `photoIds`에 없는 사진의 작은 썸네일을 지운다. 끝까지 받은 목록(휴지통 포함)으로만 부른다.
     /// 받다 만 목록으로 부르면 아직 받지 못한 사진의 썸네일까지 지워 서버가 꺼졌을 때 빈 칸이 된다.
     /// 이름의 앞(사진 id의 해시)만 본다. 해시를 넣기 전의 이름도 같은 규칙으로 남긴다.
-    func removeAll(except photoIds: Set<Photo.ID>) {
+    /// `savedBefore`는 목록을 받아 지우기 시작한 때다. 지우는 동안 새로 받은 파일은 그보다 늦게 쓰여 남는다.
+    func removeAll(except photoIds: Set<Photo.ID>, savedBefore cutoff: Date = .distantFuture) {
         let keep = Set(photoIds.map(Self.idName))
         let folder = folder(of: .thumbSm)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) else { return }
         for name in names where !keep.contains(String(name.prefix(Self.idNameLength))) {
-            try? FileManager.default.removeItem(at: folder.appending(path: name))
+            Self.remove(folder.appending(path: name), savedBefore: cutoff)
         }
+    }
+
+    private static func remove(_ url: URL, savedBefore cutoff: Date) {
+        if cutoff != .distantFuture {
+            guard let saved = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  saved < cutoff else { return }
+        }
+        try? FileManager.default.removeItem(at: url)
     }
 
     /// 큰 썸네일(편집을 입힌 것 포함)이 `limit`를 넘으면 마지막으로 본 때가 오래된 것부터 지워 그 아래로 맞춘다.

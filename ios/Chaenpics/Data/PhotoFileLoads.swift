@@ -77,6 +77,8 @@ actor SharedDownloads {
     private var running: [URL: Entry] = [:]
 
     func run(_ destination: URL, _ work: @escaping @Sendable () async throws -> Void) async throws {
+        // 이미 멈춘 쪽이 새 받기를 열면 떠나기 전에 요청이 나간다.
+        try Task.checkCancellation()
         let (id, task) = join(destination, work)
         try await withTaskCancellationHandler {
             try await task.value

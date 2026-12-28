@@ -218,6 +218,65 @@ struct FileCachePolicyTests {
         #expect(!exists(legacyGone) && !exists(newGone))
     }
 
+    /// 지우기는 목록을 받은 뒤 actor 밖에서 돈다. 그사이 받은 파일은 목록에 없는 사진이어도 남긴다.
+    @Test func cleanupKeepsFilesSavedAfterItStarted() throws {
+        let files = Self.files()
+        try files.prepare(.thumbSm)
+        try files.saveEdited(Data("x".utf8), of: "gone", sha256: "dd", editJson: "{}", .thumbLg)
+        try files.saveEdited(Data("x".utf8), of: "arrived", sha256: "ee", editJson: "{}", .thumbLg)
+        let old = [files.url(of: "gone", sha256: "dd", .thumbSm), files.url(ofEdited: "gone", sha256: "dd", editJson: "{}", .thumbLg)]
+        let fresh = [files.url(of: "arrived", sha256: "ee", .thumbSm), files.url(ofEdited: "arrived", sha256: "ee", editJson: "{}", .thumbLg)]
+        let started = Date.now
+        for url in old + fresh { try Data("x".utf8).write(to: url) }
+        for (urls, date) in [(old, started.addingTimeInterval(-60)), (fresh, started.addingTimeInterval(1))] {
+            for url in urls { try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path(percentEncoded: false)) }
+        }
+
+        files.removeAll(except: [], savedBefore: started)
+        files.removeEdited(keeping: [], savedBefore: started)
+
+        let exists = { (url: URL) in FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
+        #expect(!old.contains(where: exists))
+        #expect(fresh.allSatisfy(exists))
+    }
+
+    /// 전체 받기는 정리를 기다리지 않고, 정리는 그 뒤에 목록에 없는 사진의 파일만 지운다.
+    @Test func syncCleansUpAfterReturning() async throws {
+        let server = try WriteServer()
+        let host = FakeServer.start(server.handle)
+        let files = Self.files()
+        try files.prepare(.thumbSm)
+        let listed = try #require(server.photos.first)
+        let keep = files.url(of: listed.id, sha256: listed.sha256, .thumbSm)
+        let stray = files.url(of: "gone", sha256: "dd", .thumbSm)
+        for url in [keep, stray] {
+            try Data("x".utf8).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-60)], ofItemAtPath: url.path(percentEncoded: false))
+        }
+        let cache = LibraryCache(directory: URL.temporaryDirectory.appending(path: "FileCachePolicy-\(UUID().uuidString)", directoryHint: .isDirectory))
+        let library = HTTPLibrarySync(client: makeClient(host: host), cache: cache, files: files, outsideWrites: { 0 })
+
+        _ = try await library.refresh()
+
+        let exists = { (url: URL) in FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
+        for _ in 0..<200 where exists(stray) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!exists(stray) && exists(keep))
+    }
+
+    /// 빠르게 지나가 이미 취소된 미리 받기는 요청을 보내지 않는다.
+    @Test func cancelledPrefetchSendsNoRequest() async throws {
+        let host = Self.server(Paint())
+        let repository = makeRepository(host: host, files: Self.files())
+        let prefetch = Task {
+            while !Task.isCancelled { await Task.yield() }
+            await repository.prefetchThumbnail(for: "photo-01", size: .small)
+        }
+        prefetch.cancel()
+        await prefetch.value
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(Self.requests(host, "/thumb_sm") == 0)
+    }
+
     // MARK: 확대한 원본
 
     /// 같은 사진을 다시 확대하면 원본을 다시 받지 않는다.
@@ -378,6 +437,21 @@ struct SharedDownloadTests {
         #expect(gate.cancelled.value == 1)
         #expect(await downloads.count == 0)
     }
+
+    /// 이미 취소된 쪽은 새 받기를 열지 않는다. 열면 떠나기 전에 요청이 나간다.
+    @Test func cancelledReaderDoesNotStartADownload() async throws {
+        let downloads = SharedDownloads()
+        let gate = Gate()
+        let reader = Task {
+            while !Task.isCancelled { await Task.yield() }
+            try await downloads.run(URL(filePath: "/tmp/shared-\(UUID().uuidString)"), work(gate, for: .milliseconds(100)))
+        }
+        reader.cancel()
+        _ = await reader.result
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(gate.runs.value == 0)
+        #expect(await downloads.count == 0)
+    }
 }
 
 /// 사진 화면은 앞뒤 두 장을 미리 받고, 넘겨서 벗어난 사진의 미리 받기는 취소한다.
@@ -426,6 +500,33 @@ struct ThumbnailPrefetchTests {
         }
     }
 
+    /// 한꺼번에 네 장까지만 받고, 하나가 끝나면 다음 가까운 사진을 받는다. 보이는 칸의 받기가 뒤로 밀리지 않게 한다.
+    private actor Order {
+        var ids: [Photo.ID] = []
+        func add(_ id: Photo.ID) { ids.append(id) }
+    }
+
+    @Test func prefetchesNearestFirstAFewAtATime() async throws {
+        let recorder = Recorder()
+        let prefetch = ThumbnailPrefetch()
+        let ids = (0..<10).map { "n\($0)" }
+
+        prefetch.update(ids) { await recorder.prefetch($0) }
+        #expect(prefetch.prefetching == Set(ids.prefix(ThumbnailPrefetch.concurrency)))
+
+        prefetch.update(Array(ids.dropFirst(2))) { _ in }
+        #expect(prefetch.prefetching == ["n2", "n3", "n4", "n5"])
+        prefetch.cancelAll()
+
+        // 끝나는 대로 다음 것을 받아 범위를 다 받는다.
+        let order = Order()
+        let quick = ThumbnailPrefetch()
+        quick.update(ids) { await order.add($0) }
+        for _ in 0..<200 where await order.ids.count < ids.count || !quick.prefetching.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(Set(await order.ids) == Set(ids))
+        #expect(quick.prefetching.isEmpty)
+    }
+
     @Test func cancelsPrefetchesThatLeaveTheWindow() async throws {
         let recorder = Recorder()
         let prefetch = ThumbnailPrefetch()
@@ -455,8 +556,12 @@ struct ThumbnailPrefetchTests {
 
         let ids = ThumbnailPrefetch.photoIds(around: viewport, in: sections, tops: tops)
 
-        let rows = Set(ids.compactMap { Int($0.dropFirst()) }.map { $0 / 3 })
+        let rows = ids.compactMap { Int($0.dropFirst()) }.map { $0 / 3 }
         let first = try #require(rows.min()), last = try #require(rows.max())
         #expect((9...10).contains(first) && (39...40).contains(last))
+        // 보이는 줄(20~29)은 칸이 직접 받으므로 빼고, 보이는 영역에 붙은 줄부터 둔다.
+        #expect(!rows.contains { (21...28).contains($0) })
+        #expect(rows.prefix(12).allSatisfy { (17...32).contains($0) })
+        #expect(rows.suffix(3).allSatisfy { (last - 3...last).contains($0) })
     }
 }
