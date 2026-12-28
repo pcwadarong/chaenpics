@@ -94,7 +94,8 @@ final class BatchSender {
             .reduce(into: sending) { $0.formUnion($1.ids) }
     }
 
-    /// 로그아웃하거나 로그인이 끊겨 이 편집기를 버릴 때(`RootView`). 줄에 남은 것은 보내지 않고 알림도 지운다.
+    /// 로그아웃하거나 로그인이 끊겨 이 편집기를 버릴 때(`LoginGate`의 `SessionEnding`). 줄에 남은 것은 보내지 않고 알림도 지운다.
+    /// 화면이 덮일 때는 부르지 않는다. 다시 로그인하면 새 화면이 새 편집기와 새 줄을 만든다.
     /// 알림의 폼이 편집기를 붙잡고 편집기가 이 줄을 붙잡아, 지우지 않으면 옛 편집기가 풀리지 않는다.
     /// 지금 보내는 하나는 이미 서버로 갔을 수 있어 끊지 않는다. 다시 들어오면 새 화면이 서버 값을 읽어, 보내지 않은 사진은 제자리에 보인다.
     func stop() {
@@ -186,6 +187,7 @@ extension BatchSender.Sending {
         return switch form.errorMessage {
         case ConfirmedSave.pendingMessage: "앞서 보내지 못한 변경이 남아 있어 보내지 않았어요"
         case ConfirmedSave.outdatedMessage: "그사이 서버의 값이 바뀌어 보내지 않았어요. 새로 불러온 뒤 다시 해 주세요"
+        case ConfirmedSave.quietlyOutdatedMessage: "그사이 서버의 값이 바뀌어 보내지 않았어요. 바뀐 값을 확인한 뒤 다시 해 주세요"
         case let message: message ?? ""
         }
     }

@@ -31,6 +31,8 @@ struct OwnWritesTests {
         power.isDown = true
         let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
         #expect(try await restarted.allPhotos().first { $0.id == "photo-02" }?.favorite == true)
+        // 켜자마자 디스크의 값을 보이고 뒤에서 맞추는 받기가 닿지 못하고 끝난 뒤에 서버가 돌아온다.
+        await restarted.library.untilSavedSynced()
         power.isDown = false
         _ = try await restarted.allPhotos()
         return (restarted, server)
@@ -119,6 +121,7 @@ struct OwnWritesTests {
         power.isDown = true
         let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
         _ = try await restarted.allPhotos()
+        await restarted.library.untilSavedSynced()
         power.isDown = false
         _ = try await restarted.allPhotos()
 

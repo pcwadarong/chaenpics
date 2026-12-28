@@ -217,11 +217,11 @@ struct ScriptedRepository: PhotoRepository {
     ) async throws -> TagChange {
         try await edit { try await base.editTags(choices, of: photoIds, confirmedCount: confirmedCount, changeId: changeId) }
     }
-    func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> {
-        try await self.edit { try await base.editMemo(edit, changeId: changeId) }
+    func editMemo(_ edit: AttachmentEdit<Memo>, unchangedFrom seen: Memo?, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> {
+        try await self.edit { try await base.editMemo(edit, unchangedFrom: seen, changeId: changeId) }
     }
-    func editLink(_ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink> {
-        try await self.edit { try await base.editLink(edit, changeId: changeId) }
+    func editLink(_ edit: AttachmentEdit<PhotoLink>, unchangedFrom seen: PhotoLink?, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink> {
+        try await self.edit { try await base.editLink(edit, unchangedFrom: seen, changeId: changeId) }
     }
     private func edit<Change>(_ change: () async throws -> Change) async throws -> Change {
         try await run(editStep(await editCalls.next()), change)

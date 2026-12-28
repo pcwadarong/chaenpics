@@ -68,13 +68,14 @@ struct BatchTarget: Hashable, Sendable {
     }
 
     /// 다시 읽은 대상이 확인한 것과 같은지. 그 사이에 다른 폴더로 옮겨진 사진까지 옮기면, 되돌려도 사용자가 본 폴더로 가지 않는다.
+    /// 지우기도 폴더를 본다. 다른 기기가 다른 폴더로 옮긴 사진을 옛 폴더 화면에서 고른 채 지우지 않는다.
     func isSame(as confirmed: BatchTarget) -> Bool {
         guard photos.count == confirmed.photos.count, changingIds == confirmed.changingIds else { return false }
         return switch action {
-        case .move: photos.values(of: \.folderId) == confirmed.photos.values(of: \.folderId)
+        case .move, .trash: photos.values(of: \.folderId) == confirmed.photos.values(of: \.folderId)
         case .tags: photos.allSatisfy { tagChoices(changing: $0) == confirmed.tagChoices(changing: $0) }
         case .day, .shift: photos.values(of: \.takenAt) == confirmed.photos.values(of: \.takenAt)
-        case .favorite, .trash, .restore, .liveVideo, .place: true
+        case .favorite, .restore, .liveVideo, .place: true
         }
     }
 

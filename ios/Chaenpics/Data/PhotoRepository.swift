@@ -89,9 +89,14 @@ protocol PhotoRepository: OriginalFiles {
     /// 사진이나 하루의 메모 하나를 더하거나 고치거나 없앤다. 사진이 없는 날에도 쓸 수 있다.
     /// `changeId`는 보내는 쪽이 소문자 UUID로 정한다. 응답을 받지 못했으면 같은 id와 같은 내용으로 다시 보낸다.
     /// 이미 저장됐으면 또 바꾸지 않고 지금 값을 준다. 저장소의 에러를 받았으면 저장되지 않은 것이다.
-    func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo>
+    /// `unchangedFrom`은 고치는 쪽이 본 메모다. 주면 보내기 직전에 받아 둔 메모와 견줘, 다르면 보내지 않고 `AttachmentChangedElsewhere`를 던진다.
+    func editMemo(
+        _ edit: AttachmentEdit<Memo>, unchangedFrom seen: Memo?, changeId: PhotoChange.ID
+    ) async throws -> AttachmentChange<Memo>
     /// 링크 하나를 더하거나 고치거나 없앤다. 하루에는 링크를 달 수 없어 `invalidRequest`다. 다시 보내는 방법은 `editMemo`와 같다.
-    func editLink(_ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink>
+    func editLink(
+        _ edit: AttachmentEdit<PhotoLink>, unchangedFrom seen: PhotoLink?, changeId: PhotoChange.ID
+    ) async throws -> AttachmentChange<PhotoLink>
     /// 사람이나 반려동물의 이름만 바꾼다. 같은 종류에서 다른 사람이 쓰는 이름이면 바꾸지 않고 그 태그를 담아 `tagNameTaken`을 던진다.
     func renamePerson(id: Tag.ID, name: String) async throws -> Tag
     /// 사진이 없는 반려동물을 더한다. 같은 이름은 `renamePerson`과 같다.
@@ -309,5 +314,16 @@ final class SnapshotRead: Sendable {
 
     static func together<Value: Sendable>(_ read: @Sendable () async throws -> Value) async throws -> Value {
         try await $current.withValue(SnapshotRead()) { try await read() }
+    }
+}
+
+extension PhotoRepository {
+    /// 견주지 않고 보낸다. 더하기, 지우기와 앞서 고른 변경을 다시 보낼 때다.
+    func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> {
+        try await editMemo(edit, unchangedFrom: nil, changeId: changeId)
+    }
+
+    func editLink(_ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink> {
+        try await editLink(edit, unchangedFrom: nil, changeId: changeId)
     }
 }

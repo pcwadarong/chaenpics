@@ -25,6 +25,8 @@ final class ConfirmedSave {
     static let pendingMessage = "앞서 보내지 못한 변경이 남아 있어 보내지 않았어요. 닫고 아래 '보기'에서 그 변경을 다시 보내거나 버린 뒤 다시 해 주세요"
     /// 새로 읽기 전에는 다시 시도해도 같다(`HTTPLibrarySync.acknowledgeReread`).
     static let outdatedMessage = "그사이 서버의 값이 바뀌어 보내지 않았어요. 닫고 아래 '새로 불러오기'를 누른 뒤 다시 해 주세요"
+    /// 켠 직후 받아 둔 목록을 보던 쓰기다. 화면은 알림 없이 이미 새로 읽어 누를 버튼이 없다.
+    static let quietlyOutdatedMessage = "그사이 서버의 값이 바뀌어 보내지 않았어요. 닫고 바뀐 값을 확인한 뒤 다시 해 주세요"
     static let unreachableMessage = "서버에 닿지 못해 저장하지 못했어요. 연결을 확인하고 다시 시도해 주세요"
 
     /// 다시 시도하기 전에 할 일이 있는 실패면 그것을 말한다. 아니면 nil이라 화면마다 정한 글을 쓴다.
@@ -32,7 +34,7 @@ final class ConfirmedSave {
         switch error {
         case PhotoRepositoryError.pendingChangeNotSent, is PendingChangesUnreadable, is PendingChangesServerUnconfirmed,
              is PendingChangesServerMarkerBroken: pendingMessage
-        case is LibraryOutdated: outdatedMessage
+        case let outdated as LibraryOutdated: outdated.rereadsQuietly ? quietlyOutdatedMessage : outdatedMessage
         case let error where error.isUnreachable: unreachableMessage
         default: nil
         }

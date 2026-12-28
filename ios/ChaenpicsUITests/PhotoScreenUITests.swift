@@ -592,6 +592,30 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertFalse(app.staticTexts["90° 돌림, 자름"].exists)
     }
 
+    /// 사진 편집 화면(전체 화면)을 열고 닫은 뒤에도 옮기기가 서버로 가야 한다. 전에는 편집 화면이 덮을 때 탭 화면의
+    /// `onDisappear`가 뒤에서 보내는 줄(`BatchSender`)을 멈춰, 그 뒤의 옮기기가 알림 없이 버려질 수 있었다
+    func testMoveAfterClosingPhotoEdit() {
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째")
+        open("편집")
+        XCTAssertTrue(app.buttons["완료"].appears(within: 5))
+        open("취소")
+        XCTAssertTrue(app.buttons["완료"].disappears(within: 5))
+        back(to: "받은 편지함")
+
+        open("선택")
+        open("사진, 2026.12.18 · 서울")
+        open("고른 사진 이동")
+        open("간직, 6장")
+        capture("move-after-edit-sheet")
+        open("간직으로 1장 옮기기")
+        assertText("사진 1장을 간직 폴더로 옮겼어요")
+        XCTAssertTrue(app.buttons["사진, 2026.12.18 · 서울"].disappears(within: 5))
+        capture("move-after-edit-done")
+    }
+
     /// 저장 직전에 다른 기기가 먼저 고쳤으면 덮을지 묻고, 알림의 "그래도 저장"을 누르면 정말 저장되어 화면이 닫혀야 한다.
     /// 알림이 닫히며 상태가 먼저 돌아가는 길이라 세션을 직접 부르는 시험으로는 잡히지 않는다
     func testSaveAnywayFromConflictAlertSaves() {

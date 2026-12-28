@@ -935,8 +935,11 @@ actor MockPhotoRepository: PhotoRepository {
         return name
     }
 
-    func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> {
-        try await editAttachment(
+    func editMemo(
+        _ edit: AttachmentEdit<Memo>, unchangedFrom seen: Memo?, changeId: PhotoChange.ID
+    ) async throws -> AttachmentChange<Memo> {
+        try checkUnchanged(edit, from: seen, in: library.memos)
+        return try await editAttachment(
             edit, changeId: changeId, in: \.memos, notFound: PhotoRepositoryError.memoNotFound,
             values: { Values(memos: $0) },
             make: { id, owner, body in
@@ -953,8 +956,11 @@ actor MockPhotoRepository: PhotoRepository {
         )
     }
 
-    func editLink(_ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink> {
-        try await editAttachment(
+    func editLink(
+        _ edit: AttachmentEdit<PhotoLink>, unchangedFrom seen: PhotoLink?, changeId: PhotoChange.ID
+    ) async throws -> AttachmentChange<PhotoLink> {
+        try checkUnchanged(edit, from: seen, in: library.links)
+        return try await editAttachment(
             edit, changeId: changeId, in: \.links, notFound: PhotoRepositoryError.linkNotFound,
             values: { Values(links: $0) },
             make: { id, owner, content in
@@ -967,6 +973,11 @@ actor MockPhotoRepository: PhotoRepository {
                 return PhotoLink(id: id, photoId: photoId, url: url, label: content.label, app: content.app)
             }
         )
+    }
+
+    private func checkUnchanged<Item: PhotoAttachment>(_ edit: AttachmentEdit<Item>, from seen: Item?, in items: [Item]) throws {
+        guard case .update(let id, _) = edit, let seen, let now = items.first(where: { $0.id == id }), now != seen else { return }
+        throw AttachmentChangedElsewhere()
     }
 
     private func editAttachment<Item: PhotoAttachment>(

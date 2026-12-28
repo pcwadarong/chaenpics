@@ -49,17 +49,22 @@ struct HTTPPhotoRepository: PhotoRepository {
     }
 
     func folders() async throws -> [Folder] { try await library.current().folders }
-    /// 서버에 닿지 못하면 전에 받아 둔 id를 준다. 받은 편지함은 지우거나 바꾸는 라우트가 없어 id가 바뀌지 않는다.
+    /// 받아 둔 id가 있으면 그것을 주고 서버에는 뒤에서 묻는다. 켤 때 첫 화면이 이 답을 기다리지 않게 한다.
+    /// 받은 편지함은 지우거나 바꾸는 라우트가 없어 id가 바뀌지 않고, 다른 서버에 붙으면 `LibraryCache.claim`이 지운다.
+    /// 같은 주소의 서버를 처음부터 다시 만든 경우(로컬 DB 초기화)만 다음에 켤 때 맞는다.
     func inboxFolderId() async throws -> Folder.ID {
-        struct Inbox: Decodable { let id: Folder.ID }
-        do {
-            let id = try await client.send(.get, "/folders/inbox", as: Inbox.self).id
-            await cache?.saveInboxFolderId(id)
-            return id
-        } catch APIError.unreachable(let code) {
-            guard let id = await cache?.inboxFolderId() else { throw APIError.unreachable(code) }
+        if let cache, let id = await cache.inboxFolderId() {
+            Task { [client] in _ = try? await Self.askInboxFolderId(client: client, cache: cache) }
             return id
         }
+        return try await Self.askInboxFolderId(client: client, cache: cache)
+    }
+
+    private static func askInboxFolderId(client: APIClient, cache: LibraryCache?) async throws -> Folder.ID {
+        struct Inbox: Decodable { let id: Folder.ID }
+        let id = try await client.send(.get, "/folders/inbox", as: Inbox.self).id
+        await cache?.saveInboxFolderId(id)
+        return id
     }
 
     func allPhotos() async throws -> [Photo] { try await library.current().photos }
@@ -305,8 +310,9 @@ private extension Photo {
 
 extension HTTPPhotoRepository: ServerConnection {
     func state() async -> ServerState {
-        let (isShowingSaved, isRefused, mustReread) = await library.connection()
+        let (isShowingSaved, isRefused, mustReread, rereadsQuietly) = await library.connection()
         var state = ServerState(isShowingSaved: isShowingSaved, isRefused: isRefused, mustReread: mustReread)
+        state.rereadsQuietly = rereadsQuietly
         state.backgroundSyncs = await library.backgroundSyncs
         do {
             state.unsent = try await sender.unsent()
@@ -323,6 +329,7 @@ extension HTTPPhotoRepository: ServerConnection {
     func reconnect() async throws { try await library.refresh() }
     func setActive(_ active: Bool) async { await library.setActive(active) }
     func acknowledgeReread() async { await library.acknowledgeReread() }
+    func endSession() async { await library.endSession() }
     func dropApplied() async throws { try await sender.dropApplied() }
     func resend(_ changeId: PhotoChange.ID) async throws { try await sender.resend(changeId) }
     func discard(_ changeId: PhotoChange.ID) async throws -> DiscardedChange? { try await sender.discard(changeId) }

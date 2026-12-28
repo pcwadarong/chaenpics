@@ -243,9 +243,11 @@ actor ChangeSender {
     /// 409 `change_id_reused`면 전체를 다시 받아 무엇이 저장됐는지 맞춘 뒤 새 id로 한 번 더 보낸다.
     /// 그래서 답의 `change_id`가 보낸 id와 다를 수 있다. 받는 쪽은 보낸 id가 아니라 답의 id로 되돌린다.
     /// `patch`는 답에서 받아 둔 목록에 넣을 값이다. 줄 안에서 넣어야 앞 쓰기의 답이 뒤 쓰기의 답을 덮지 않는다.
+    /// `unchanged`는 처음 보내기 직전에 받아 둔 목록으로 본다(`HTTPLibrarySync.whileWriting`). 거짓이면 보내지 않고 남기지도 않는다.
     func send<Response: Decodable & Sendable>(
         _ method: APIClient.Method, _ path: String, changeId: PhotoChange.ID, photoIds: Set<Photo.ID>,
-        as _: Response.Type, patch: @escaping @Sendable (Response) -> LibraryPatch,
+        as _: Response.Type, unchanged: (@Sendable (HTTPLibrary) -> Bool)? = nil,
+        patch: @escaping @Sendable (Response) -> LibraryPatch,
         body: @escaping @Sendable (PhotoChange.ID) throws -> Data
     ) async throws -> Response {
         guard PendingChangeStore.isValid(changeId) else { throw PhotoRepositoryError.invalidRequest }
@@ -255,13 +257,15 @@ actor ChangeSender {
             let response: Response
             do {
                 response = try await self.save(
-                    method, path, changeId: changeId.lowercased(), photoIds: photoIds, isPlaceFill: isPlaceFill, body: body
+                    method, path, changeId: changeId.lowercased(), photoIds: photoIds, isPlaceFill: isPlaceFill,
+                    unchanged: unchanged, body: body
                 )
             } catch PhotoRepositoryError.changeIdReused {
                 // 같은 id로 다른 내용이 먼저 저장됐다. 화면이 그 값을 보게 다시 받은 뒤에 이번 내용을 새 id로 보낸다.
                 try await library.refresh()
                 response = try await self.save(
-                    method, path, changeId: PhotoChange.newId(), photoIds: photoIds, isPlaceFill: isPlaceFill, body: body
+                    method, path, changeId: PhotoChange.newId(), photoIds: photoIds, isPlaceFill: isPlaceFill,
+                    unchanged: unchanged, body: body
                 )
             }
             await library.apply(patch(response))
@@ -271,7 +275,7 @@ actor ChangeSender {
 
     private func save<Response: Decodable & Sendable>(
         _ method: APIClient.Method, _ path: String, changeId: PhotoChange.ID, photoIds: Set<Photo.ID>, isPlaceFill: Bool,
-        body: @Sendable (PhotoChange.ID) throws -> Data
+        unchanged: (@Sendable (HTTPLibrary) -> Bool)?, body: @Sendable (PhotoChange.ID) throws -> Data
     ) async throws -> Response {
         func pending(_ id: PhotoChange.ID) throws -> PendingChange {
             PendingChange(
@@ -285,7 +289,13 @@ actor ChangeSender {
         delivering = change.changeId
         defer { delivering = nil }
         try store.save(change)
-        let (status, data) = try await deliver(change)
+        let status: Int, data: Data
+        do {
+            (status, data) = try await deliver(change, unchanged: unchanged)
+        } catch let error as AttachmentChangedElsewhere {
+            try? store.remove(change.changeId)
+            throw error
+        }
         if (200..<300).contains(status) { photoIdsOfSent[change.changeId] = photoIds }
         return try APIClient.decode(status: status, data: data)
     }
@@ -501,8 +511,10 @@ actor ChangeSender {
     /// 서버가 답하면 4xx여도 파일을 지운다. 4xx는 바꾸지 않았다는 뜻이고 다시 보내도 같다.
     /// 401, 429는 서버가 내용을 보지도 않은 것이라 남기고 던진다.
     /// `keepingReused`면 `change_id_reused`일 때 파일을 남긴다. 받는 쪽이 새 id의 파일을 남긴 뒤 지운다(`resendNow`).
-    private func deliver(_ change: PendingChange, keepingReused: Bool = false) async throws -> (status: Int, data: Data) {
-        let answer = try await retrying { [client] in
+    private func deliver(
+        _ change: PendingChange, keepingReused: Bool = false, unchanged: (@Sendable (HTTPLibrary) -> Bool)? = nil
+    ) async throws -> (status: Int, data: Data) {
+        let answer = try await retrying(unchanged: unchanged) { [client] in
             try await client.exchange(change.method, change.path, body: change.body, timeout: Self.writeTimeout)
         }
         if Self.keptStatuses.contains(answer.status) { throw ServerError.decode(status: answer.status, data: answer.data) }
@@ -526,17 +538,24 @@ actor ChangeSender {
     /// 서버에 닿지 못했거나 5xx면 쉬었다가 같은 요청을 다시 보낸다. 끝까지 모르면 마지막 오류를 던진다.
     /// 전체 받기와 겹치지 않게 막는 것은 요청 하나를 보내는 동안뿐이다. 쉬는 동안에는 화면이 목록을 받을 수 있다.
     /// 4xx와 5xx 뒤에는 다음 읽기가 목록을 다시 받는다. 거절은 받아 둔 값이 서버와 달라서일 때가 많고, 5xx는 저장됐는지 모른다.
+    /// `unchanged`는 첫 시도에만 본다. 다시 보낼 때는 앞의 시도가 저장됐을 수 있어 받아 둔 값이 이 쓰기의 결과일 수 있다.
     private func retrying(
+        unchanged: (@Sendable (HTTPLibrary) -> Bool)? = nil,
         _ exchange: @escaping @Sendable () async throws -> (status: Int, data: Data)
     ) async throws -> (status: Int, data: Data, retried: Bool) {
         var lastError: any Error = APIError.unreachable(.unknown)
         for attempt in 0...retryDelays.count {
             if attempt > 0 { try? await Task.sleep(for: retryDelays[attempt - 1]) }
             do {
-                let (status, data) = try await counted { try await library.whileWriting(exchange) }
+                let check = attempt == 0 ? unchanged : nil
+                let (status, data) = try await counted { try await library.whileWriting(unchanged: check, exchange) }
                 if status >= 400 { await library.needsFetch() }
                 guard status >= 500 else { return (status, data, attempt > 0) }
                 lastError = ServerError.decode(status: status, data: data)
+            } catch let error as AttachmentChangedElsewhere {
+                // 보내지 않았다.
+                sentCount -= 1
+                throw error
             } catch {
                 // 닿지 못함, HTTP가 아닌 답, 끊김. 모두 서버가 저장했는지 모른다.
                 lastError = error

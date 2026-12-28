@@ -5,10 +5,13 @@ protocol Login: Sendable {
     func authorize(_ request: inout URLRequest) async throws
     /// 서버의 답을 본다. `request`는 `authorize`를 지난 요청이다. 세션을 바꾸거나 끊는 데 쓴다.
     func received(_ response: HTTPURLResponse, for request: URLRequest)
+    /// 서버에 묻지 않아도 로그인이 풀린 것을 안다. 그때는 폰에 받아 둔 목록을 먼저 보이지 않는다(`HTTPLibrarySync`).
+    var isKnownExpired: Bool { get }
 }
 
 extension Login {
     func received(_ response: HTTPURLResponse, for request: URLRequest) {}
+    var isKnownExpired: Bool { false }
 }
 
 /// 서버에 닿지 못했거나, 서버의 답을 `PhotoRepositoryError`로 옮기지 못했다.
@@ -36,6 +39,9 @@ struct APIClient: Sendable {
     let baseURL: URL
     private let login: any Login
     private let session: URLSession
+
+    /// 로그아웃했거나 토큰의 만료가 지났다(`Login.isKnownExpired`).
+    var isLoginExpired: Bool { login.isKnownExpired }
 
     /// `configuration`은 테스트가 가짜 응답을 끼울 때만 바꾼다.
     init(baseURL: URL, login: any Login, configuration: URLSessionConfiguration = .ephemeral) {

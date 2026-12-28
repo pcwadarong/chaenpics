@@ -10,6 +10,8 @@ protocol ServerConnection: Sendable {
     func setActive(_ active: Bool) async
     /// 화면을 모두 새로 읽게 했으니 막아 둔 쓰기를 연다(`HTTPLibrarySync.acknowledgeReread`).
     func acknowledgeReread() async
+    /// 로그아웃하거나 로그인이 풀려 화면을 버렸다. 받아 둔 목록을 메모리에서 버린다(`HTTPLibrarySync.endSession`).
+    func endSession() async
     func dropApplied() async throws
     func resend(_ changeId: PhotoChange.ID) async throws
     func discard(_ changeId: PhotoChange.ID) async throws -> DiscardedChange?
@@ -25,6 +27,8 @@ struct ServerState: Equatable, Sendable {
     var isRefused = false
     /// 폰에 받아 둔 값을 본 사이 서버의 값이 바뀌어, 화면을 새로 읽기 전에는 쓰기를 보내지 않는다.
     var mustReread = false
+    /// 켠 뒤 폰에 받아 둔 목록을 먼저 보였는데 서버의 값이 달랐다. 알리지 않고 바로 화면을 모두 다시 읽는다.
+    var rereadsQuietly = false
     var unsent: [PendingChange] = []
     /// 읽지 못한 변경 파일. 이것이 있으면 어떤 쓰기도 보내지 않는다.
     var unreadableFile: String?
@@ -55,14 +59,22 @@ final class ServerStatusModel {
     }
 
     func refresh() async {
-        let next = await connection.state()
+        var next = await connection.state()
+        // 켠 직후라 사용자가 옛 값을 보고 한 일이 거의 없다. 알림 없이 "새로 불러오기"를 누른 것처럼 한다.
+        // 그사이 보낸 쓰기는 `confirmCurrent`가 이미 막았다.
+        let rereadsQuietly = next.mustReread && next.rereadsQuietly
+        if rereadsQuietly {
+            await connection.acknowledgeReread()
+            next.mustReread = false
+            next.rereadsQuietly = false
+        }
         // 앱으로 돌아올 때 같은 다른 읽기가 서버에 닿으면 "다시 연결" 없이 알림이 사라진다.
         // 이때도 화면을 다시 읽게 해야 닿지 못하는 동안 비워 둔 썸네일 칸이 채워진다. 다시 연결은 스스로 늘린다.
         let recovered = state.isShowingSaved && !next.isShowingSaved && !isReconnecting
         // 뒤에서 받은 값은 화면이 다시 읽어야 보인다. 받아 둔 값을 읽을 뿐이라 서버에 다시 묻지 않는다.
         let synced = next.backgroundSyncs != state.backgroundSyncs
         state = next
-        if recovered || synced { reloads += 1 }
+        if recovered || synced || rereadsQuietly { reloads += 1 }
     }
 
     /// 화면이 떠 있는 동안 상태가 바뀔 때마다 다시 묻는다.

@@ -17,6 +17,9 @@ protocol PhotoAttachment: Identifiable, Hashable, Sendable where ID == String {
     func isMade(from content: Content) -> Bool
 }
 
+/// 고치려던 메모나 링크를 시트를 연 뒤 다른 곳에서 고쳤다. 아무것도 보내지 않았다.
+struct AttachmentChangedElsewhere: Error, Equatable {}
+
 enum AttachmentEdit<Item: PhotoAttachment>: Hashable, Sendable {
     case add(AttachmentOwner, Item.Content)
     case update(Item.ID, Item.Content)

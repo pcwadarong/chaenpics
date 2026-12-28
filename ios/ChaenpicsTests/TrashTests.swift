@@ -365,8 +365,9 @@ struct RestoreTests {
         }
         for loader in loaders { await loader.load() }
         let counts = loaders.map { $0.value?.photoCount ?? 0 }
-        let photos = library.photos.filter { $0.id == "photo-55" }
+        var photos = library.photos.filter { $0.id == "photo-55" }
         for action in [BatchTarget.Action.move(to: archive), .trash, .restore] {
+            if action == .trash { photos = [try await base.photo(id: "photo-55")] }
             #expect(await BatchForm(target: BatchTarget(action: action, photos: photos), editor: editor).save())
         }
 

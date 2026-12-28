@@ -150,7 +150,7 @@ struct AttachmentFormTests {
     }
 
     private func store(_ editor: PhotoEditor, _ owner: AttachmentOwner) -> AttachmentForm<MemoDraft>.Store {
-        { try await editor.saveMemo($0, of: owner, changeId: $1) }
+        { try await editor.saveMemo($0, of: owner, unchangedFrom: $1, changeId: $2) }
     }
 
     private func bodies(of owner: AttachmentOwner) async throws -> [String] {
@@ -255,7 +255,7 @@ struct AttachmentFormTests {
         let editor = PhotoEditor(repository: repository)
         let before = library.links.filter { $0.photoId == "photo-40" }
         let form = AttachmentForm<LinkDraft>(nil, of: .photo("photo-40"), among: before)
-        let store: AttachmentForm<LinkDraft>.Store = { try await editor.saveLink($0, of: .photo("photo-40"), changeId: $1) }
+        let store: AttachmentForm<LinkDraft>.Store = { try await editor.saveLink($0, of: .photo("photo-40"), unchangedFrom: $1, changeId: $2) }
         form.draft.address = "https://blog.example/1"
         #expect(await !form.save(with: store))
         form.draft.address = "https://blog.example/제주"
@@ -297,7 +297,7 @@ struct AttachmentFormTests {
 
         let link = AttachmentForm<LinkDraft>(nil, of: .photo("photo-01"), among: [])
         link.draft.address = "blog.example"
-        #expect(await !link.save(with: { try await editor.saveLink($0, of: .photo("photo-01"), changeId: $1) }))
+        #expect(await !link.save(with: { try await editor.saveLink($0, of: .photo("photo-01"), unchangedFrom: $1, changeId: $2) }))
         #expect(link.errorMessage?.hasPrefix("http://나 https://로 시작하는 주소만") == true)
         #expect(await repository.editCalls.count == 0)
     }
@@ -368,7 +368,7 @@ struct AttachmentFormTests {
         let links = library.links.filter { $0.photoId == "photo-21" }
         let original = try #require(links.first { $0.id == "link-3" })
         let link = AttachmentForm<LinkDraft>(original, of: .photo("photo-21"), among: links)
-        let linkStore: AttachmentForm<LinkDraft>.Store = { try await linkEditor.saveLink($0, of: .photo("photo-21"), changeId: $1) }
+        let linkStore: AttachmentForm<LinkDraft>.Store = { try await linkEditor.saveLink($0, of: .photo("photo-21"), unchangedFrom: $1, changeId: $2) }
         #expect(await !link.remove(with: linkStore))
         #expect(await !link.save(with: linkStore))
         await expectSavesAsNew(link, with: linkStore)
@@ -408,7 +408,7 @@ struct AttachmentFormTests {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
         let editor = PhotoEditor(repository: repository)
         let form = AttachmentForm<LinkDraft>(nil, of: .photo("photo-01"), among: [])
-        let store: AttachmentForm<LinkDraft>.Store = { try await editor.saveLink($0, of: .photo("photo-01"), changeId: $1) }
+        let store: AttachmentForm<LinkDraft>.Store = { try await editor.saveLink($0, of: .photo("photo-01"), unchangedFrom: $1, changeId: $2) }
         form.draft.address = "https://mine.example/1"
         #expect(await !form.save(with: store))
         let other = LinkContent(address: "https://other.example/keep", label: nil, app: nil)
@@ -427,7 +427,7 @@ struct AttachmentFormTests {
         form.draft.address = ""
         form.draft.label = "새 라벨"
         #expect(form.hasUnsavedText)
-        #expect(await !form.save(with: { _, _ in
+        #expect(await !form.save(with: { _, _, _ in
             Issue.record("주소가 없는 링크를 보냈다")
             return []
         }))

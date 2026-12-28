@@ -57,12 +57,17 @@ struct HTTPLibrary: Sendable, Equatable {
 /// - 사용자가 당겨서 새로 고쳤다(`refresh`).
 /// 이 앱이 보내는 쓰기와 받기는 겹치지 않는다(api/README "목록끼리 시점 맞추기"의 "자기 변경과 전체 받기를 겹치지 않게").
 /// 받는 중에 쓰면 서버가 409 `list_changed`를 주고, 장마다 쓰기가 끼면 받기가 끝나지 않는다.
+/// 그래서 받는 중에 쓰기가 오면 그 받기를 버리고 쓰기를 먼저 보낸 뒤 다시 받는다(`whileWriting`). 버린 받기의 값은 넣지 않는다.
 ///
-/// 끝까지 받은 목록은 디스크(`LibraryCache`)에도 둔다. 서버에 닿지 못하면 받아 둔 값을 준다(메모리에 없으면 디스크).
+/// 끝까지 받은 목록은 디스크(`LibraryCache`)에도 둔다. 켠 뒤 처음 읽기는 디스크의 값을 바로 주고 서버와 맞추는 일은 뒤에서 한다.
+/// 서버에 닿지 못하면 받아 둔 값을 준다(메모리에 없으면 디스크).
 /// 디스크의 값은 언제 받은 것인지 모른다. 그 값을 본 화면에서 쓰기 전에 서버의 `revision`과 맞는지 확인한다(`confirmCurrent`).
 actor HTTPLibrarySync {
     /// 받는 동안 목록이 바뀌면 처음부터 다시 받는 횟수. 넘으면 전에 받은 것을 그대로 쓰고 다음 읽기에서 다시 한다.
     static let maxAttempts = 3
+    /// 쓰기가 받기를 잇달아 버리는 횟수. 넘으면 다음 쓰기는 그 받기가 끝나기를 기다린다.
+    /// 장소 이름 채우기처럼 쓰기가 이어지면 받기를 버리기만 해서 화면이 끝내 새 값을 받지 못한다.
+    static let maxAbandons = 2
 
     private let client: APIClient
     private let cache: LibraryCache?
@@ -112,14 +117,34 @@ actor HTTPLibrarySync {
     }
     /// 디스크에서 꺼내기는 한 번만 한다. 같이 들어온 읽기는 그 결과를 기다린다.
     private var restoring: Task<HTTPLibrary?, Never>?
-    /// `isFresh`가 false면 다시 받다가 횟수를 넘겨 전에 받은 것을 준 것이다.
-    private var loading: Task<(library: HTTPLibrary, isFresh: Bool), any Error>?
+    /// 지금 받는 것. 받기마다 순번을 달아, 쓰기가 버린 받기(`whileWriting`)가 늦게 끝나도 그 값을 넣지 않는다.
+    private var loading: Loading?
+    private var loadCount = 0
+    /// 서버에서 받는 중인 받기의 순번. 받은 값을 넣기 시작하면 nil이라 쓰기가 더는 버리지 않는다.
+    private var fetchingGeneration: Int?
+    /// 쓰기가 받기를 잇달아 버린 수. 받기가 끝나면 0이다.
+    private var abandonedInARow = 0
+    /// 디스크에 쓰고 읽는 일의 줄. 부른 순서대로 한다.
+    /// 쓰기는 받은 목록을 디스크에 두는 동안 기다리지 않아서, 받은 목록의 저장과 쓰기의 답이 디스크에서 뒤바뀌지 않게 한다.
+    private var diskQueue: Task<Void, Never>?
+    /// 켠 뒤 디스크의 값을 먼저 보였는지. `syncing`이면 그 값을 보이며 뒤에서 서버와 맞추는 중이다.
+    private var savedFirst = SavedFirst.notTried
+    /// 디스크의 값을 먼저 보인 뒤 처음 받은 값이 달라 쓰기를 막았다. 아래 알림 없이 화면을 모두 다시 읽게 한다(`ServerStatusModel.refresh`).
+    private var rereadsQuietly = false
+    /// 디스크의 값을 먼저 보인 뒤 서버와 맞추는 받기.
+    private var savedSync: Task<Void, Never>?
+    /// 디스크의 값을 먼저 보여도 되는지. 로그인이 풀린 것을 이미 알면 서버의 답을 기다린다.
+    private let showsSavedFirst: @Sendable () -> Bool
     /// `SnapshotRead` 한 번에 준 값. 같은 한 번의 다음 읽기에도 이 값을 준다.
     private var pinned: [ObjectIdentifier: (read: WeakRead, library: HTTPLibrary)] = [:]
     /// 보내는 중인 쓰기 수. 0이 될 때까지 새 받기를 시작하지 않는다.
     private var writing = 0
     private var waitingForWrites: [CheckedContinuation<Void, Never>] = []
     #if DEBUG
+    /// 켠 뒤 디스크의 값을 먼저 보이고 시작한 받기가 끝날 때까지 기다린다. 시험에서 쓴다.
+    func untilSavedSynced() async { await savedSync?.value }
+    /// 쓰기가 버린 받기 수. 시험에서 쓴다.
+    private(set) var abandonedLoads = 0
     /// 받는 중인 것을 같이 기다리러 들어온 읽기 수. 테스트가 합류를 지연 시간 없이 기다릴 때 본다.
     private(set) var joined = 0
     #endif
@@ -127,9 +152,11 @@ actor HTTPLibrarySync {
     init(
         client: APIClient, syncInterval: Duration = .seconds(30 * 60), quietDelay: Duration = .seconds(120),
         cache: LibraryCache? = nil, files: PhotoFileCache? = nil,
-        outsideWrites: @escaping @Sendable () -> Int = { OutsideWrites.count }, outsideWriteGap: Duration = .seconds(30)
+        outsideWrites: @escaping @Sendable () -> Int = { OutsideWrites.count }, outsideWriteGap: Duration = .seconds(30),
+        showsSavedFirst: (@Sendable () -> Bool)? = nil
     ) {
         self.client = client
+        self.showsSavedFirst = showsSavedFirst ?? { [client] in !client.isLoginExpired }
         self.outsideWrites = outsideWrites
         self.outsideWriteGap = outsideWriteGap
         self.syncInterval = syncInterval
@@ -164,6 +191,7 @@ actor HTTPLibrarySync {
                 return received.visible
             }
         }
+        if let saved = await savedBeforeSync() { return saved }
         // 서버에서 새로 받지 못하고 받아 둔 값을 주면, 그 값이 메모리의 것이어도 언제 받은 것인지 모른다.
         // 디스크의 값처럼 쓰기 앞에서 서버와 맞는지 확인한다.
         var isFallback = false
@@ -171,7 +199,8 @@ actor HTTPLibrarySync {
             isFallback = try await !join().isFresh
         } catch {
             if error is CancellationError || Task.isCancelled { throw error }
-            await restoreFromDisk()
+            // 로그인이 풀렸으면 디스크의 옛 목록을 꺼내지 않는다. 곧 로그인 화면으로 간다.
+            if !error.isLoginRefused { await restoreFromDisk() }
             guard received != nil else { throw error }
             isFallback = true
         }
@@ -180,16 +209,88 @@ actor HTTPLibrarySync {
         return received.visible
     }
 
+    /// 켠 뒤 처음 읽기면 디스크의 값을 바로 주고, 서버와 맞추는 받기를 뒤에서 시작한다. 맞추는 동안 들어온 읽기도 디스크의 값을 받는다.
+    /// 디스크에 없거나, 로그인이 풀린 것을 이미 알거나, 맞추는 받기가 끝났으면 nil이다. 그때는 지금처럼 서버에서 받는다.
+    /// 디스크의 값을 본 화면의 쓰기는 `confirmCurrent`가 그 받기를 기다려 서버와 같은지 본다.
+    private func savedBeforeSync() async -> HTTPLibrary? {
+        if savedFirst == .notTried {
+            guard received == nil, cache != nil, showsSavedFirst() else {
+                savedFirst = .done
+                return nil
+            }
+            await restoreFromDisk()
+            // 기다리는 사이 같이 들어온 다른 읽기가 먼저 정했을 수 있다.
+            if savedFirst == .notTried {
+                guard let received, received.isFromDisk else {
+                    savedFirst = .done
+                    return nil
+                }
+                savedFirst = .syncing
+                unconfirmedRevision = received.library.revision
+                let shown = received.library
+                savedSync = Task { await self.syncAfterShowingSaved(shown) }
+            }
+        }
+        guard savedFirst == .syncing, let received, received.isFromDisk else { return nil }
+        return received.visible
+    }
+
+    /// 디스크의 값을 먼저 보인 뒤 서버와 맞춘다. 받은 값이 다르면 떠 있는 화면이 받아 둔 값을 다시 읽는다.
+    /// 서버에 닿지 못하면 지금처럼 아래 알림이 받아 둔 목록을 보인다고 알리고, 다음 읽기가 다시 닿아 본다.
+    private func syncAfterShowingSaved(_ shown: HTTPLibrary) async {
+        let fetched = try? await join()
+        // 그사이 로그아웃했으면(`endSession`) 다음 로그인이 다시 한다.
+        guard savedFirst == .syncing else { return }
+        savedFirst = .done
+        if let fetched, fetched.library != shown { backgroundSyncs += 1 }
+        ServerConnectionNotice.post()
+    }
+
     /// 이번에 켠 뒤로 한 번도 받지 못했을 때만 꺼낸다. 디스크의 값을 서버의 값으로 여기지 않게 표시해 둔다.
     private func restoreFromDisk() async {
-        guard received == nil, let cache else { return }
-        let task = restoring ?? Task { await cache.load() }
+        guard received == nil, cache != nil else { return }
+        let task = restoring ?? Task { await self.onDisk { await $0.load() } ?? nil }
         restoring = task
         guard let library = await task.value, received == nil else { return }
         received = (library, library.visible, .now, true, true)
-        ownWrites = await cache.ownWrites()
+        ownWrites = await onDisk { await $0.ownWrites() } ?? nil
         // 닿지 못했다고 알릴 때는 아직 보일 목록이 없었다. 이제 받아 둔 목록을 보인다고 다시 알린다.
         ServerConnectionNotice.post()
+    }
+
+    /// 로그아웃하거나 로그인이 풀려 화면을 버렸다. 받아 둔 목록을 메모리에서 버려, 다음 로그인 앞에 옛 목록이 남지 않게 한다.
+    /// 디스크는 그대로다. 다시 로그인하면 켤 때처럼 디스크의 값을 먼저 보이고 서버와 맞춘다.
+    func endSession() {
+        loading?.task.cancel()
+        loading = nil
+        fetchingGeneration = nil
+        abandonedInARow = 0
+        outsideSync?.cancel()
+        outsideSync = nil
+        received = nil
+        restoring = nil
+        pinned = [:]
+        ownWrites = nil
+        unconfirmedRevision = nil
+        mustFetch = false
+        savedFirst = .notTried
+        savedSync = nil
+        rereadsQuietly = false
+        mustReread = false
+        isOffline = false
+        isRefused = false
+    }
+
+    /// 디스크의 일을 줄 끝에 넣고 끝나기를 기다린다. 디스크를 두지 않으면 nil이다.
+    private func onDisk<Value: Sendable>(_ work: @escaping @Sendable (LibraryCache) async -> Value) async -> Value? {
+        guard let cache else { return nil }
+        let previous = diskQueue
+        let task = Task {
+            await previous?.value
+            return await work(cache)
+        }
+        diskQueue = Task { _ = await task.value }
+        return await task.value
     }
 
     /// 쓰기를 보내기 전에 부른다. 화면이 디스크의 값을 봤으면 서버에서 다시 받아 `revision`이 같을 때만 통과한다.
@@ -198,22 +299,31 @@ actor HTTPLibrarySync {
     /// 같은 `revision`이면 그 사이에 바뀐 것은 새로 올린 사진, 폴더, 태그와, 서버가 `revision`에 넣지 않은 값뿐이다(api/README "목록끼리 시점 맞추기").
     /// 그래서 화면이 본 사진의 `blur_score`처럼 서버와 다를 수 있는 값이 있다. 흐린 사진 목록이 예전 점수로 골랐어도 쓰기는 사진 id로 보내고
     /// 장 수를 확인받으니, 고른 사진 말고 다른 사진이 바뀌지는 않는다.
+    /// 켠 뒤 디스크의 값을 보이며 맞추는 중이면 그 받기를 같이 기다린다.
+    /// 조용히 다시 읽는 중(`rereadsQuietly`)이면 `mustReread`로 막지 않는다. 화면은 알림 없이 곧 다시 읽고,
+    /// 옛 값을 본 채 열린 메모, 링크 시트는 보내기 직전에 그 대상의 값을 견줘 막는다(`whileWriting`의 `unchanged`). 여러 장 쓰기는 `PhotoEditor.check`가 견준다.
     func confirmCurrent() async throws {
-        if mustReread { throw LibraryOutdated() }
+        if mustReread, !rereadsQuietly { throw LibraryOutdated() }
         guard unconfirmedRevision != nil else { return }
         // 새로 받으면 받기가 견주고 `mustReread`를 정한다(`loadKeepingPrevious`).
-        _ = try await reload()
+        // 막을지는 기다린 받기의 결과로 정한다. `mustReread`는 조용히 다시 읽기로 그사이 풀렸을 수 있다(`rereadsQuietly`).
+        let fetched = try await join()
+        guard fetched.isFresh else { throw ListChanged() }
         unconfirmedRevision = nil
-        if mustReread { throw LibraryOutdated() }
+        if fetched.isOutdated { throw LibraryOutdated(rereadsQuietly: fetched.rereadsQuietly) }
+        if mustReread, !rereadsQuietly { throw LibraryOutdated() }
     }
 
-    /// 화면 아래 알림(`ServerNotices`)이 보일 상태.
-    func connection() -> (isShowingSaved: Bool, isRefused: Bool, mustReread: Bool) {
-        (isOffline && received != nil, isRefused, mustReread)
+    /// 화면 아래 알림(`ServerNotices`)이 보일 상태. `rereadsQuietly`면 `mustReread`를 알리지 않고 바로 다시 읽는다.
+    func connection() -> (isShowingSaved: Bool, isRefused: Bool, mustReread: Bool, rereadsQuietly: Bool) {
+        (isOffline && received != nil, isRefused, mustReread, mustReread && rereadsQuietly)
     }
 
     /// 사용자가 모든 화면을 새로 읽게 했다. 이 뒤로 화면이 보이는 값은 서버에서 새로 받은 것이라 쓰기를 다시 연다.
-    func acknowledgeReread() { mustReread = false }
+    func acknowledgeReread() {
+        mustReread = false
+        rereadsQuietly = false
+    }
 
     /// 받아 둔 그대로의 값. 서버에 묻지 않는다. 쓰기를 보내기 전에 메모가 어느 사진의 것인지 찾을 때만 쓴다.
     /// `current()`로 찾으면 쓴 뒤라 다시 받으러 가고, 서버가 꺼져 있으면 디스크의 값을 줘서 쓰기가 확인을 한 번 더 거친다.
@@ -226,10 +336,12 @@ actor HTTPLibrarySync {
         let patch = patch.touchingFolders(in: current.library, at: .now)
         let library = current.library.applying(patch)
         received = (library, library.visible, current.at, current.isWritten, current.isFromDisk)
-        await cache?.apply(
-            patch, trashed: library.trashed, faces: library.faces, hidden: library.hidden,
-            similarGroups: library.similarGroups, similarMembers: library.similarMembers
-        )
+        _ = await onDisk {
+            await $0.apply(
+                patch, trashed: library.trashed, faces: library.faces, hidden: library.hidden,
+                similarGroups: library.similarGroups, similarMembers: library.similarMembers
+            )
+        }
     }
 
     /// 받은 그대로의 값. 지금 받고 있으면 그 결과를 같이 기다린다.
@@ -240,43 +352,81 @@ actor HTTPLibrarySync {
     /// 서버의 지금 값. `refresh`와 달리 다시 받다가 횟수를 넘기면 전에 받은 것을 주지 않고 `ListChanged`를 던진다.
     /// 남은 변경이 서버에 들어갔는지 볼 때 쓴다. 옛 값을 보고 들어갔다고 여기면 들어가지 않은 변경의 기록을 지운다.
     func reload() async throws -> HTTPLibrary {
-        let (library, isFresh) = try await join()
-        guard isFresh else { throw ListChanged() }
-        return library
+        let fetched = try await join()
+        guard fetched.isFresh else { throw ListChanged() }
+        return fetched.library
     }
 
-    private func join() async throws -> (library: HTTPLibrary, isFresh: Bool) {
-        if loading == nil {
-            // 쓰는 중이면 끝난 뒤에 받는다. 기다리는 사이에 다른 읽기가 받기를 시작했으면 그것을 같이 기다린다.
-            while writing > 0 { await withCheckedContinuation { waitingForWrites.append($0) } }
+    /// 받는 중이면 그것을 같이 기다리고, 아니면 받기를 시작한다. 쓰기가 그 받기를 버리면 쓰기가 끝난 뒤 다시 받는다.
+    private func join() async throws -> Fetched {
+        while true {
+            if loading == nil, writing > 0 {
+                // 쓰는 중이면 끝난 뒤에 받는다. 마지막 쓰기가 끝날 때 받기를 시작해 둔다(`whileWriting`).
+                await withCheckedContinuation { waitingForWrites.append($0) }
+                continue
+            }
+            #if DEBUG
+            if loading != nil { joined += 1 }
+            #endif
+            let current = loading ?? startLoad()
+            do {
+                let fetched = try await current.task.value
+                if loading?.generation == current.generation { loading = nil }
+                return fetched
+            } catch is LoadAbandoned {
+                continue
+            } catch {
+                if loading?.generation == current.generation { loading = nil }
+                throw error
+            }
         }
-        #if DEBUG
-        if loading != nil { joined += 1 }
-        #endif
-        let task = loading ?? Task { try await self.loadKeepingPrevious() }
-        loading = task
-        defer { if loading == task { loading = nil } }
-        return try await task.value
     }
 
-    /// 쓰기 하나를 보내는 동안 새 받기를 막는다. 받는 중이면 그 받기가 끝난 뒤에 보낸다.
+    private func startLoad() -> Loading {
+        loadCount += 1
+        let generation = loadCount
+        let started = Loading(task: Task { try await self.loadKeepingPrevious(generation: generation) }, generation: generation)
+        loading = started
+        fetchingGeneration = generation
+        return started
+    }
+
+    /// 쓰기 하나를 보내는 동안 새 받기를 막는다. 받는 중이면 그 받기를 버리고 먼저 보낸다. 버린 받기는 기다리던 읽기가 쓰기 뒤에 다시 한다.
+    /// 쓰기가 받기를 `maxAbandons`번 잇달아 버렸으면 이번에는 그 받기가 끝나기를 기다린다. 받은 값을 넣는 중이어도 기다리지 않는다(`diskQueue`).
     /// 답을 받으면 다시 받지 않는다. 보내는 쪽이 답으로 받아 둔 목록을 고친다(`apply`). 답이 다 담지 못하면 `needsFetch`를 부른다.
     /// 답을 못 받으면 다음 읽기가 다시 받는다. 응답을 못 받은 쓰기도 저장됐을 수 있다.
-    func whileWriting<Value: Sendable>(_ write: @Sendable () async throws -> Value) async throws -> Value {
-        while let task = loading {
-            _ = await task.result
-            if loading == task { loading = nil }
+    /// `unchanged`는 받기를 버리거나 기다린 뒤, 쓰기를 세기 전에 받아 둔 목록으로 본다. 그 사이에 기다림이 없고, 쓰는 동안에는
+    /// 받은 값을 넣지 않아 본 목록 그대로 보낸다. 거짓이면 보내지 않고 `AttachmentChangedElsewhere`를 던진다.
+    func whileWriting<Value: Sendable>(
+        unchanged: (@Sendable (HTTPLibrary) -> Bool)? = nil, _ write: @Sendable () async throws -> Value
+    ) async throws -> Value {
+        while let current = loading, fetchingGeneration == current.generation {
+            guard abandonedInARow >= Self.maxAbandons else {
+                abandonedInARow += 1
+                #if DEBUG
+                abandonedLoads += 1
+                #endif
+                loading = nil
+                fetchingGeneration = nil
+                current.task.cancel()
+                break
+            }
+            _ = await current.task.result
+            if loading?.generation == current.generation { loading = nil }
         }
+        if let unchanged, let library = received?.library, !unchanged(library) { throw AttachmentChangedElsewhere() }
         writing += 1
         defer {
             writing -= 1
+            received?.isWritten = true
+            lastWriteAt = .now
             if writing == 0 {
                 let waiting = waitingForWrites
                 waitingForWrites = []
+                // 기다리던 읽기가 깨어나기 전에 다음 쓰기가 끼면 읽기가 또 기다린다. 받기를 여기서 시작해 두면 그 쓰기가 버리거나 기다린다.
+                if !waiting.isEmpty, loading == nil { _ = startLoad() }
                 for continuation in waiting { continuation.resume() }
             }
-            received?.isWritten = true
-            lastWriteAt = .now
         }
         do {
             return try await write()
@@ -307,7 +457,7 @@ actor HTTPLibrarySync {
     private func record(_ ownWrites: OwnWrites) async {
         guard ownWrites != self.ownWrites else { return }
         self.ownWrites = ownWrites
-        await cache?.saveOwnWrites(ownWrites)
+        _ = await onDisk { await $0.saveOwnWrites(ownWrites) }
     }
 
     /// 받은 지 `outsideWriteGap`이 지나면 올린 사진을 받으러 간다. 그사이 화면이 읽지 않아도 새 사진이 보이게 한다.
@@ -355,50 +505,71 @@ actor HTTPLibrarySync {
         }
     }
 
-    private func loadKeepingPrevious() async throws -> (library: HTTPLibrary, isFresh: Bool) {
+    private func loadKeepingPrevious(generation: Int) async throws -> Fetched {
         // 받기 전에 센다. 받는 동안 올린 사진은 이번 목록에 없을 수 있다.
         let outsideWritesNow = outsideWrites()
+        let library: HTTPLibrary
         do {
-            let library = try await Self.load(from: client)
-            let shown = received?.library
-            received = (library, library.visible, .now, false, false)
-            // 받는 동안에는 쓰지 않으므로(`whileWriting`), 받기 전에 끝난 쓰기는 모두 이 값에 들어 있다.
-            mustFetch = false
-            outsideWritesSeen = outsideWritesNow
-            isOffline = false
-            isRefused = false
-            // 서버에서 받았으니 디스크의 값이 맞는지 여기서 안다. 쓰기 앞에서 다시 받지 않는다(`confirmCurrent`).
-            // 달랐으면 사용자가 화면을 모두 새로 읽게 할 때까지(`acknowledgeReread`) 쓰기를 막는다.
-            // 이 앱의 쓰기만 끼었으면 `revision`이 달라도 화면이 보인 값은 서버와 같다. 쓰기 뒤에는 다시 받지 않아 `revision`이 늘 뒤처진다.
-            if let revision = unconfirmedRevision {
-                unconfirmedRevision = nil
-                let isOwnOnly = ownWrites.map { shown?.showsSame(as: library, ownWrites: $0) == true } ?? false
-                if library.revision != revision, !isOwnOnly { mustReread = true }
-            }
-            // 화면에 주기 전에 디스크에 둔다. 쓰기는 받기가 끝난 뒤에 보내므로, 디스크에서 이 값과 쓰기의 답이 엇갈리지 않는다.
-            if await cache?.save(library) == true, let files {
-                // 이름 계산(사진마다 sha256)과 지우기가 1만 장이면 1초쯤 걸려 actor 밖에서 한다. 그사이 받은 파일은 남긴다.
-                let started = Date.now, photos = library.photos + library.trashed.map(\.photo)
-                Task.detached(priority: .utility) {
-                    files.removeAll(except: Set(photos.map(\.id)), savedBefore: started)
-                    files.removeEdited(keeping: photos, savedBefore: started)
-                }
-            }
-            // 받은 목록에 앞의 쓰기가 모두 들어 있다. 디스크의 목록이 옛것이어도 비운 기록이 옳은 쪽이다:
-            // 목록은 위에서 바꿨고, 못 바꿨으면 파일이 없어 적지 않는다.
-            ownWrites = nil
-            await record(OwnWrites())
-            return (library, true)
-        } catch is ListChanged {
-            guard let received else { throw ListChanged() }
-            return (received.library, false)
+            library = try await Self.load(from: client)
         } catch {
+            // 쓰기가 버린 받기다. 닿지 못한 것이 아니라 끊은 것이라 알리지 않는다.
+            guard loading?.generation == generation else { throw LoadAbandoned() }
+            fetchingGeneration = nil
+            abandonedInARow = 0
+            if error is ListChanged {
+                guard let received else { throw ListChanged() }
+                return Fetched(library: received.library, isFresh: false, isOutdated: false, rereadsQuietly: false)
+            }
             if !(error is CancellationError || Task.isCancelled) {
                 isOffline = true
                 isRefused = !error.isUnreachable
             }
             throw error
         }
+        // 받는 동안 쓰기가 이 받기를 버렸으면 넣지 않는다. 그 쓰기의 앞인지 뒤인지 모르는 값이다.
+        guard loading?.generation == generation else { throw LoadAbandoned() }
+        // 여기서부터 디스크에 두기 전까지 기다리지 않고 넣는다. 그 사이에 쓰기가 끼지 않는다.
+        fetchingGeneration = nil
+        abandonedInARow = 0
+        let shown = received?.library
+        received = (library, library.visible, .now, false, false)
+        // 받는 동안에는 쓰지 않으므로(`whileWriting`), 받기 전에 끝난 쓰기는 모두 이 값에 들어 있다.
+        mustFetch = false
+        outsideWritesSeen = outsideWritesNow
+        isOffline = false
+        isRefused = false
+        // 서버에서 받았으니 디스크의 값이 맞는지 여기서 안다. 쓰기 앞에서 다시 받지 않는다(`confirmCurrent`).
+        // 달랐으면 사용자가 화면을 모두 새로 읽게 할 때까지(`acknowledgeReread`) 쓰기를 막는다.
+        // 켠 뒤 디스크의 값을 먼저 보인 받기면 알림 없이 바로 다시 읽게 한다(`rereadsQuietly`).
+        // 이 앱의 쓰기만 끼었으면 `revision`이 달라도 화면이 보인 값은 서버와 같다. 쓰기 뒤에는 다시 받지 않아 `revision`이 늘 뒤처진다.
+        var isOutdated = false
+        if let revision = unconfirmedRevision {
+            unconfirmedRevision = nil
+            let isOwnOnly = ownWrites.map { shown?.showsSame(as: library, ownWrites: $0) == true } ?? false
+            if library.revision != revision, !isOwnOnly {
+                isOutdated = true
+                rereadsQuietly = savedFirst == .syncing
+                mustReread = true
+            }
+        }
+        // 받은 목록에 앞의 쓰기가 모두 들어 있다. 디스크의 목록이 옛것이어도 비운 기록이 옳은 쪽이다:
+        // 목록은 아래에서 바꾸고, 못 바꾸면 파일이 없어 적지 않는다.
+        ownWrites = OwnWrites()
+        // 쓰기는 이 뒤로 기다리지 않는다. 그 답은 디스크의 줄에서 이 저장 뒤에 들어간다(`onDisk`).
+        let isSaved = await onDisk { cache in
+            let isSaved = await cache.save(library)
+            await cache.saveOwnWrites(OwnWrites())
+            return isSaved
+        }
+        if isSaved == true, let files {
+            // 이름 계산(사진마다 sha256)과 지우기가 1만 장이면 1초쯤 걸려 actor 밖에서 한다. 그사이 받은 파일은 남긴다.
+            let started = Date.now, photos = library.photos + library.trashed.map(\.photo)
+            Task.detached(priority: .utility) {
+                files.removeAll(except: Set(photos.map(\.id)), savedBefore: started)
+                files.removeEdited(keeping: photos, savedBefore: started)
+            }
+        }
+        return Fetched(library: library, isFresh: true, isOutdated: isOutdated, rereadsQuietly: isOutdated && rereadsQuietly)
     }
 
     /// 가리키는 목록을 먼저, 폴더를 마지막에 받는다(api/README "목록끼리 시점 맞추기").
@@ -454,8 +625,39 @@ enum ServerConnectionNotice {
     static func post() { NotificationCenter.default.post(name: name, object: nil) }
 }
 
+/// 받기 하나. `isFresh`가 false면 다시 받다가 횟수를 넘겨 전에 받은 것을 준 것이다.
+/// `isOutdated`면 디스크나 옛 값을 보인 뒤 처음 받은 값이 그 값과 달랐다. 그 값을 본 쓰기를 막는다.
+private struct Fetched: Sendable {
+    let library: HTTPLibrary
+    let isFresh: Bool
+    let isOutdated: Bool
+    /// 다른 값을 받았고, 화면이 알림 없이 다시 읽는다.
+    let rereadsQuietly: Bool
+}
+
+private struct Loading {
+    let task: Task<Fetched, any Error>
+    let generation: Int
+}
+
+/// 쓰기가 버린 받기. 기다리던 읽기는 쓰기가 끝난 뒤 다시 받는다.
+private struct LoadAbandoned: Error {}
+
+extension Error {
+    /// 서버가 로그인을 받지 않았다(401). 로그아웃한 채 보내려 해도 같은 오류다(`SessionLogin.authorize`).
+    var isLoginRefused: Bool {
+        guard case APIError.server(status: 401, _)? = self as? APIError else { return false }
+        return true
+    }
+}
+
+private enum SavedFirst { case notTried, syncing, done }
+
 /// 디스크에서 꺼낸 값을 본 화면의 쓰기를 보내지 않았다. 서버의 값이 그 뒤에 바뀌었다. 화면을 모두 새로 읽은 뒤(`acknowledgeReread`)에 다시 고른다.
-struct LibraryOutdated: Error, Equatable {}
+/// `rereadsQuietly`면 화면이 알림 없이 이미 다시 읽어, 사용자가 누를 "새로 불러오기"가 없다.
+struct LibraryOutdated: Error, Equatable {
+    var rereadsQuietly = false
+}
 
 /// 끝난 `SnapshotRead`를 붙잡아 두지 않는다.
 private struct WeakRead {

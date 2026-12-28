@@ -494,7 +494,8 @@ struct HTTPAddFacesTests {
         // `revision`만 바뀌면 이 앱의 쓰기와 구별하지 못해 막지 않는다(`HTTPLibrary.showsSame`). 값을 바꾼다.
         server.change { $0.photos[0].favorite.toggle() }
 
-        await #expect(throws: LibraryOutdated()) {
+        // 꺼진 채 켠 뒤 처음 닿은 받기라 조용히 다시 읽을 수도 있다. 어느 쪽이든 보내지 않는다.
+        await #expect(throws: LibraryOutdated.self) {
             try await restarted.addFaces([DetectedFace(id: "face-photo-01-0", photoId: "photo-01", bbox: box)], changeId: PhotoChange.newId())
         }
         #expect(server.writeLog.isEmpty)

@@ -337,9 +337,9 @@ private actor CountingLiveRepository: PhotoRepository {
     }
     func deleteTags(_ confirmed: [TagUse], changeId: PhotoChange.ID) async throws -> TagDeletion { try await base.deleteTags(confirmed, changeId: changeId) }
     func keepTags(_ tagIds: Set<Chaenpics.Tag.ID>) async throws -> [Chaenpics.Tag] { try await base.keepTags(tagIds) }
-    func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> { try await base.editMemo(edit, changeId: changeId) }
-    func editLink(_ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink> {
-        try await base.editLink(edit, changeId: changeId)
+    func editMemo(_ edit: AttachmentEdit<Memo>, unchangedFrom seen: Memo?, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> { try await base.editMemo(edit, unchangedFrom: seen, changeId: changeId) }
+    func editLink(_ edit: AttachmentEdit<PhotoLink>, unchangedFrom seen: PhotoLink?, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink> {
+        try await base.editLink(edit, unchangedFrom: seen, changeId: changeId)
     }
     func renamePerson(id: Chaenpics.Tag.ID, name: String) async throws -> Chaenpics.Tag { try await base.renamePerson(id: id, name: name) }
     func createPet(name: String) async throws -> Chaenpics.Tag { try await base.createPet(name: name) }

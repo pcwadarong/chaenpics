@@ -88,7 +88,9 @@ extension HTTPPhotoRepository {
         return reply.tags
     }
 
-    func editMemo(_ edit: AttachmentEdit<Memo>, changeId: PhotoChange.ID) async throws -> AttachmentChange<Memo> {
+    func editMemo(
+        _ edit: AttachmentEdit<Memo>, unchangedFrom seen: Memo?, changeId: PhotoChange.ID
+    ) async throws -> AttachmentChange<Memo> {
         let request: AttachmentRequest
         switch edit {
         case .add(let owner, let body):
@@ -98,14 +100,18 @@ extension HTTPPhotoRepository {
         case .remove(let id):
             request = AttachmentRequest(.post, "/memos/\(id)/remove", owner: await owner(ofMemo: id), body: NoValues())
         }
-        let reply = try await send(request, changeId: changeId, fallbackKey: edit.itemId) { reply, owners in
+        let reply = try await send(
+            request, changeId: changeId, fallbackKey: edit.itemId, unchanged: edit.unchanged(from: seen, in: \.memos)
+        ) { reply, owners in
             LibraryPatch(memoOwners: owners.union((reply.memos ?? []).map(\.owner)), memos: reply.memos ?? [])
         }
         return AttachmentChange(id: reply.changeId, items: reply.memos ?? [], isUndone: reply.undone == true)
     }
 
     /// 서버가 주소를 다듬어 저장하므로 화면은 답의 `url`을 쓴다. 하루에는 링크를 달 수 없다.
-    func editLink(_ edit: AttachmentEdit<PhotoLink>, changeId: PhotoChange.ID) async throws -> AttachmentChange<PhotoLink> {
+    func editLink(
+        _ edit: AttachmentEdit<PhotoLink>, unchangedFrom seen: PhotoLink?, changeId: PhotoChange.ID
+    ) async throws -> AttachmentChange<PhotoLink> {
         let request: AttachmentRequest
         switch edit {
         case .add(.photo(let photoId), let content):
@@ -119,7 +125,9 @@ extension HTTPPhotoRepository {
         case .remove(let id):
             request = AttachmentRequest(.post, "/links/\(id)/remove", owner: await owner(ofLink: id), body: NoValues())
         }
-        let reply = try await send(request, changeId: changeId, fallbackKey: edit.itemId) { reply, owners in
+        let reply = try await send(
+            request, changeId: changeId, fallbackKey: edit.itemId, unchanged: edit.unchanged(from: seen, in: \.links)
+        ) { reply, owners in
             let photoIds = owners.compactMap { if case .photo(let id) = $0 { id } else { nil } }
             return LibraryPatch(linksOf: Set(photoIds).union((reply.links ?? []).map(\.photoId)), links: reply.links ?? [])
         }
@@ -151,13 +159,14 @@ extension HTTPPhotoRepository {
     /// 주인을 모르는 메모나 링크는 그 id로 줄을 세운다. 같은 메모의 다음 변경과는 순서가 지켜진다.
     private func send(
         _ request: AttachmentRequest, changeId: PhotoChange.ID, fallbackKey: String?,
+        unchanged: (@Sendable (HTTPLibrary) -> Bool)?,
         patch: @escaping @Sendable (AttachedReply, Set<AttachmentOwner>) -> LibraryPatch
     ) async throws -> AttachedReply {
         let owners: Set<AttachmentOwner> = request.owner.map { [$0] } ?? []
         let keys: Set<String> = request.owner.map { [$0.key] } ?? Set([fallbackKey].compactMap(\.self))
         let content = request.body
         return try await sender.send(
-            request.method, request.path, changeId: changeId, photoIds: keys, as: AttachedReply.self,
+            request.method, request.path, changeId: changeId, photoIds: keys, as: AttachedReply.self, unchanged: unchanged,
             patch: { patch($0, owners) }
         ) { try APIClient.encoder.encode(ChangeBody(changeId: $0, content: content)) }
     }
@@ -169,6 +178,12 @@ private extension AttachmentEdit {
         case .add: nil
         case .update(let id, _), .remove(let id): id
         }
+    }
+
+    /// 고치기에서 본 값을 받았으면, 받아 둔 목록의 그것이 본 값과 같은지. 목록에 없으면 서버가 없다고 답하게 둔다.
+    func unchanged(from seen: Item?, in list: KeyPath<HTTPLibrary, [Item]> & Sendable) -> (@Sendable (HTTPLibrary) -> Bool)? {
+        guard case .update(let id, _) = self, let seen else { return nil }
+        return { library in library[keyPath: list].first { $0.id == id }.map { $0 == seen } ?? true }
     }
 }
 
