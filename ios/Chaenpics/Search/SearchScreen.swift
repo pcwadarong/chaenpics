@@ -54,7 +54,8 @@ struct SearchScreen: View {
         // 입력이 바뀔 때마다 들고 있는 값에서 바로 계산한다. 따로 도는 검색이 없어 옛 결과가 새 결과를 덮을 수 없다.
         let result = model.loader.value?.result(for: query)
         let mapGrid = view == .map ? result.map { SearchMapGrid(result: $0, shown: shownPins, version: mapVersion) } : nil
-        let sections = mapGrid?.sections ?? result?.sections ?? []
+        let sections = (mapGrid?.sections ?? result?.sections ?? [])
+            .hiding(editor.batchSender.hiddenIds(shownEditCount: model.loader.appliedEditCount))
 
         PhotoSelectionArea(
             selection: $selection, cells: sections.flatMap(\.cells), destinations: model, editor: editor,

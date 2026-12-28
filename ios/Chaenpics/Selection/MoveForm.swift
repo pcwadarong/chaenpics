@@ -51,15 +51,15 @@ final class MoveForm: Identifiable {
     var photos: [Photo] { picker.photos }
     /// 고른 폴더로 옮기는 일. 고른 폴더가 없으면 nil이다.
     var batch: BatchForm? { picker.batch }
-    var isMoving: Bool { picker.isSaving }
 
     var destination: Folder? {
         guard case .move(let folder) = batch?.target.action else { return nil }
         return folder
     }
 
-    var isSaving: Bool { isMoving || newFolder.isSaving || recommendedFolder.isSaving }
-    var isUncertain: Bool { picker.isUncertain }
+    var isSaving: Bool { newFolder.isSaving || recommendedFolder.isSaving }
+    /// 옮기기는 시트 밖(`BatchSender`)에서 보내서 시트 안에서는 늘 false다. 정리 화면이 시트를 닫을 때 아직 본다.
+    var isUncertain: Bool { false }
     /// 폴더를 고르거나 만들 수 있는지.
     var canPick: Bool { picker.canPick && !isSaving }
     /// 지금 폴더를 고르면 옮길 사진이 없어 false다.
@@ -122,26 +122,21 @@ final class MoveForm: Identifiable {
         expandedIds.formUnion(tree?.path(to: folder).dropLast().map(\.id) ?? [])
     }
 
-    /// 누른 순간에 잠그고 옮기기를 시작한다. 옮겼으면 true, 옮길 수 없는 때면 nil이다.
-    func startMoving() -> Task<Bool, Never>? {
-        let before = photos
-        guard canMove, let moving = picker.startSaving() else { return nil }
-        return Task {
-            let isDone = await moving.value
-            if photos != before { recommendation = recommend(for: photos) }
-            return isDone
-        }
+    /// 누른 순간에 잠그고 옮기기를 뒤로 넘긴다(`BatchSender`). 시트는 답을 기다리지 않고 닫는다. 넘겼으면 true.
+    func send() -> Bool {
+        guard canMove else { return false }
+        return picker.send()
     }
 
+    /// 이미 있는 폴더면 바로 넘기고, 아직 없는 여행 폴더면 만든 뒤에 넘긴다. 만드는 동안만 시트에서 기다린다.
     func startMovingToRecommended() -> Task<Bool, Never>? {
-        // 칸을 연 채 두면 옮기기 막대가 숨어 실패 문구가 보이지 않는다.
         if canPick { stopAddingFolder() }
         switch recommendation?.destination {
         case .existing(let folder):
             pick(folder)
-            // 다른 폴더로 옮기는 중이면 고른 폴더가 그대로다.
-            guard destination?.id == folder.id else { return nil }
-            return startMoving()
+            // 앞에서 이미 넘겼으면 고른 폴더가 그대로다.
+            guard destination?.id == folder.id, send() else { return nil }
+            return Task { true }
         case .new(let name, let parent):
             return startCreatingAndMoving(name: name, in: parent)
         case nil:
@@ -149,8 +144,7 @@ final class MoveForm: Identifiable {
         }
     }
 
-    /// 추천한 여행 폴더를 만들고 바로 옮긴다. 만들기만 되고 옮기기가 실패하면 폴더는 남고,
-    /// 추천이 그 폴더를 가리키게 바뀌어 다시 누르면 옮기기만 한다.
+    /// 추천한 여행 폴더를 만들고 바로 옮긴다. 만들지 못하면 시트에 남아 이유를 보인다.
     private func startCreatingAndMoving(name: String, in parent: Folder) -> Task<Bool, Never>? {
         guard canPick else { return nil }
         recommendedFolder.name = name
@@ -169,8 +163,7 @@ final class MoveForm: Identifiable {
         return Task {
             guard await creating.value else { return false }
             recommendation = recommend(for: photos)
-            guard let moving = startMoving() else { return false }
-            return await moving.value
+            return send()
         }
     }
 }
@@ -226,9 +219,7 @@ extension MoveForm {
 
     /// 추천 버튼의 글. "3장 여기로 옮기기", "3장 새 폴더로 옮기기"
     var recommendedButtonTitle: String {
-        if recommendedFolder.isSaving || (isMoving && destination != nil && destination?.id == recommendation?.folder?.id) {
-            return "옮기는 중"
-        }
+        if recommendedFolder.isSaving { return "만드는 중" }
         guard recommendation?.folder != nil else { return "\(photos.count.photoCountText) 새 폴더로 옮기기" }
         return "\((recommendedTarget?.changingPhotos.count ?? 0).photoCountText) 여기로 옮기기"
     }
@@ -239,16 +230,12 @@ extension MoveForm {
         return destination?.id == folder.id ? canMove : canPick
     }
 
-    /// 추천 폴더에는 바로 위에 버튼이 있어, 알릴 것이 생겼을 때만 아래에도 보여준다.
-    /// 이름 칸이 열린 동안은 숨기지만, 실패 문구는 이 막대에만 나오니 오류가 있으면 남긴다.
-    /// 옮길 사진이 없으면(지금 폴더를 골랐거나 모두 이미 그 폴더에 있음) 고르지 않았을 때처럼 막대를 두지 않는다.
+    /// 추천 폴더에는 바로 위에 버튼이 있어, 다른 폴더를 골랐을 때만 아래에도 보여준다.
+    /// 이름 칸이 열린 동안과 옮길 사진이 없을 때(지금 폴더를 골랐거나 모두 이미 그 폴더에 있음)는 두지 않는다.
     var showsMoveBar: Bool {
-        guard let batch, !showsNewFolder || batch.errorMessage != nil else { return false }
-        guard batch.hasPhotosToChange || batch.errorMessage != nil else { return false }
-        return destination?.id != recommendation?.folder?.id || batch.errorMessage != nil || !batch.isConfirming
+        guard let batch, !showsNewFolder, batch.hasPhotosToChange else { return false }
+        return destination?.id != recommendation?.folder?.id
     }
-
-    var errorMessage: String? { picker.errorMessage(uncertain: "이미 옮겨졌을 수 있어 다른 폴더는 고를 수 없어요") }
 
     /// 아래 버튼 앞에 붙는 폴더. "블로그 대기로", "간직으로". 버튼 글은 "블로그 대기로 2장 옮기기"가 된다.
     var destinationLead: String? { destination.map { $0.name + $0.name.directionParticle } }

@@ -53,6 +53,14 @@ final class BatchPicker {
         }
     }
 
+    /// 확인한 값을 뒤에서 보내도록 넘기고 잠근다. 시트는 기다리지 않고 닫는다(`BatchSender`). 넘겼으면 true.
+    func send() -> Bool {
+        guard canSave, let batch else { return false }
+        isSaved = true
+        editor.batchSender.send(batch)
+        return true
+    }
+
     /// 앞에서 응답을 잃은 밀기가 이미 저장됐을 수 있다. 고른 시간을 남기면 다시 확인했을 때 같은 만큼 또 밀린다.
     /// 나머지는 같은 값을 다시 넣어도 결과가 같아 남겨 둔다.
     private func clearShift(_ changed: BatchForm) {

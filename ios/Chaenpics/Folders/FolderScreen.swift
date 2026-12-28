@@ -38,7 +38,8 @@ struct FolderScreen: View {
         // 들어올 때 받은 폴더는 그 뒤에 바뀐 이름과 보관 여부를 모른다.
         let current = model.loader.value?.folder ?? folder
         let filter = filter.limited(to: model.loader.value?.tags ?? [])
-        let grid = model.loader.value?.grid(filter: filter, expandedStackIds: expandedStackIds)
+        let shown = model.loader.value?.hiding(editor.batchSender.hiddenIds(shownEditCount: model.loader.appliedEditCount))
+        let grid = shown?.grid(filter: filter, expandedStackIds: expandedStackIds)
 
         PhotoSelectionArea(
             selection: $selection, cells: grid?.cells ?? [], destinations: model, editor: editor,
@@ -50,7 +51,7 @@ struct FolderScreen: View {
             groupsSimilar: true,
             reload: model.loader.load
         ) {
-            screen(current, grid: grid, filter: filter)
+            screen(current, shown: shown, grid: grid, filter: filter)
         }
         .sheet(isPresented: $isCreatingFolder) {
             NewFolderSheet { try await model.createSubfolder(name: $0) }
@@ -60,7 +61,7 @@ struct FolderScreen: View {
         }
     }
 
-    private func screen(_ current: Folder, grid: FolderDetail.Grid?, filter: PhotoFilter) -> some View {
+    private func screen(_ current: Folder, shown: FolderDetail?, grid: FolderDetail.Grid?, filter: PhotoFilter) -> some View {
         // 장 수는 홈에서 누른 카드, 하위 폴더 카드와 같이 하위 폴더까지 센다. 그리드에 바로 든 사진만 나와도
         // 카드의 숫자를 더하면 맞아서, 같은 장 수를 다른 뜻으로 두 번 적지 않는다.
         let menu = FolderMenuItems(
@@ -69,7 +70,7 @@ struct FolderScreen: View {
         )
         return SubScreen(
             title: current.name,
-            meta: model.loader.value?.photoCount.photoCountText,
+            meta: shown?.photoCount.photoCountText,
             titleStyle: .large
         ) {
             if selection == nil {
@@ -84,7 +85,7 @@ struct FolderScreen: View {
             LoadableView(loader: model.loader, failureMessage: "폴더를 불러오지 못했어요") { detail in
                 VStack(alignment: .leading, spacing: 0) {
                     if !detail.subfolders.isEmpty { subfolderRow(detail.subfolders) }
-                    if let grid { photos(detail, grid: grid, filter: filter) }
+                    if let shown, let grid { photos(shown, grid: grid, filter: filter) }
                 }
             }
         }

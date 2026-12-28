@@ -61,6 +61,17 @@ struct PhotoGridSection: Identifiable, Hashable {
     let cells: [PhotoGridCell]
 }
 
+extension [PhotoGridSection] {
+    /// 보내는 중인 사진의 칸을 뺀다(`BatchSender`). 칸이 모두 빠진 날은 머리글도 뺀다.
+    func hiding(_ photoIds: Set<Photo.ID>) -> [PhotoGridSection] {
+        guard !photoIds.isEmpty else { return self }
+        return compactMap { section in
+            let cells = section.cells.filter { !photoIds.contains($0.photo.id) }
+            return cells.isEmpty ? nil : PhotoGridSection(id: section.id, header: section.header, cells: cells)
+        }
+    }
+}
+
 /// 사진 그리드. 한 줄의 칸 수는 두 손가락으로 바꾸고(`GridColumns`), 모든 그리드가 같은 단계를 쓴다.
 struct PhotoGrid: View {
     struct Actions {

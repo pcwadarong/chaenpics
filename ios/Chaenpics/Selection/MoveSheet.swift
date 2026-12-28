@@ -39,9 +39,9 @@ struct MoveSheet: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if form.showsMoveBar, let batch = form.batch {
                 BatchBar(
-                    batch: batch, errorMessage: form.errorMessage, isSaving: form.isMoving, canSave: form.canMove,
-                    savingTitle: "옮기는 중", lead: form.destinationLead, detailOnlyForExceptions: true
-                ) { finish(form.startMoving()) }
+                    batch: batch, errorMessage: nil, isSaving: false, canSave: form.canMove,
+                    lead: form.destinationLead, detailOnlyForExceptions: true
+                ) { if form.send() { finish() } }
             }
         }
     }
@@ -90,7 +90,8 @@ struct MoveSheet: View {
                     .padding(.bottom, 8)
             }
             Button {
-                finish(form.startMovingToRecommended())
+                let moving = form.startMovingToRecommended()
+                Task { if await moving?.value == true { finish() } }
             } label: {
                 Text(form.recommendedButtonTitle).frame(maxWidth: .infinity)
             }
@@ -109,11 +110,8 @@ struct MoveSheet: View {
         )
     }
 
-    private func finish(_ moving: Task<Bool, Never>?) {
-        Task {
-            guard await moving?.value == true else { return }
-            moved()
-            dismiss()
-        }
+    private func finish() {
+        moved()
+        dismiss()
     }
 }

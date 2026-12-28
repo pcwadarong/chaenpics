@@ -273,6 +273,46 @@ struct PhotoScreenStateTests {
         try await waitUntil { sheet() == nil }
         try await screen.find("폴더 연사")
     }
+
+    /// 폴더 줄에서 새 폴더 "연사"를 만들고 옮기기를 누른다. 시트는 답을 기다리지 않고 닫힌다.
+    private func moveIntoNewFolder(_ repository: ScriptedRepository) async throws -> (HostedScreen, PhotoEditor) {
+        let editor = PhotoEditor(repository: repository)
+        let screen = try screen("photo-01", repository: repository, editor: editor)
+        let sheet = { screen.window.rootViewController?.presentedViewController }
+        try await screen.tap("폴더 받은 편지함")
+        try await screen.tap("새 폴더")
+        try await waitUntil { sheet()?.view.descendant(UITextField.self) != nil }
+        try #require(sheet()?.view.descendant(UITextField.self)).insertText("연사")
+        try await screen.tap("만들기")
+        try await screen.tap("연사로 1장 옮기기")
+        try await waitUntil { sheet() == nil }
+        return (screen, editor)
+    }
+
+    @Test("폴더 줄에서 옮기고 답이 늦게 올 때, 시트는 바로 닫히고 폴더 줄은 서버가 답한 뒤에 새 폴더 이름으로 바뀌어야 한다", .timeLimit(.minutes(1)))
+    func moveWaitsForServer() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: library), editStep: { _ in .wait })
+        let (screen, editor) = try await moveIntoNewFolder(repository)
+        await repository.editGate.waitForCalls(1)
+        try await screen.find("폴더 받은 편지함")
+        #expect(!screen.exists("폴더 연사"), "서버에 들어가기 전에는 옮긴 것처럼 보이지 않는다")
+        await repository.editGate.open(1)
+        try await screen.find("폴더 연사")
+        #expect(editor.batchChanges.map(\.count) == [1])
+    }
+
+    @Test("폴더 줄에서 옮기다 실패했을 때, 폴더 줄은 원래대로 남고 알림에 다시 시도가 있어야 한다", .timeLimit(.minutes(1)))
+    func moveFailureKeepsFolder() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: library), editStep: { $0 == 1 ? .refuseUnverified : .normal })
+        let (screen, editor) = try await moveIntoNewFolder(repository)
+        try await waitUntil { !editor.batchSender.failures.isEmpty }
+        try await screen.find("폴더 받은 편지함")
+        #expect(!screen.exists("폴더 연사"))
+        let failure = try #require(editor.batchSender.failures.first)
+        #expect(failure.failureMessage == "사진 1장을 옮기지 못했어요" && editor.batchSender.canRetry(failure))
+        editor.batchSender.retry(failure)
+        try await screen.find("폴더 연사")
+    }
 }
 
 @MainActor

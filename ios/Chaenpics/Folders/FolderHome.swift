@@ -66,13 +66,20 @@ struct FolderCard: Identifiable, Hashable, Sendable {
     let subfolderCount: Int
     /// 하위 폴더까지 합쳐 가장 최근에 바뀐 시각.
     let updatedAt: Date
-    let photoCount: Int
+    private(set) var photoCount: Int
     /// 최대 3장. 폴더에 정해 둔 대표 사진이 먼저, 나머지는 최근에 찍은 순서다.
     let coverPhotoIds: [Photo.ID]
     /// 대표 사진 중 편집한 사진의 `editJson`. 표지에도 편집한 모습을 보인다.
     let coverEdits: [Photo.ID: String]
 
     var id: Folder.ID { folder.id }
+
+    /// 뒤에서 보내는 동안 숨긴 사진(`BatchSender`)을 장 수에서 뺀다. 폴더 안 화면의 제목 옆 수와 맞춘다.
+    func hiding(_ count: Int) -> FolderCard {
+        var card = self
+        card.photoCount -= count
+        return card
+    }
 
     init(folder: Folder, subfolderCount: Int, updatedAt: Date, photos: [Photo]) {
         self.folder = folder

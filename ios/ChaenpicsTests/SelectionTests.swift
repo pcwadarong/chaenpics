@@ -517,11 +517,37 @@ struct SelectionScreenTests {
         // 되돌리기 알림은 앱 맨 위(`RootView`)에 떠서 이 화면에는 없다. 지운 칸과 남은 변경 기록으로 본다.
         try await waitUntil { !screen.exists(Self.photo) }
         try await screen.find("선택")
+        await editor.batchSender.untilIdle()
         #expect(editor.batchChanges.map(\.count) == [1])
     }
 
-    @Test("확인 창에서 지운 뒤 저장하지 못했을 때, 고른 사진이 남고 시트에서 이유를 보고 다시 보낼 수 있어야 한다", .timeLimit(.minutes(1)))
-    func trashFailureOpensSheet() async throws {
+    @Test("확인 창에서 지운 뒤 서버의 답을 기다리는 동안, 고르기가 끝나고 사진이 빠져 다시 고를 수 있어야 한다", .timeLimit(.minutes(1)))
+    func trashDoesNotWait() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: library), editStep: { _ in .wait })
+        let editor = PhotoEditor(repository: repository)
+        let screen = try folder("folder-inbox", repository, editor: editor)
+        try await screen.find(Self.photo)
+        try await screen.tap("선택")
+        try await screen.find("선택 취소")
+        try await screen.tap(Self.photo)
+        try await screen.tap("고른 사진 삭제")
+        try await screen.tap("사진 1장 삭제")
+        try await waitUntil { !screen.exists(Self.photo) }
+        await repository.editGate.waitForCalls(1)
+        // 답은 아직이다. 고르기가 끝나 다른 사진을 다시 고를 수 있고, 되돌리기는 서버에 들어간 뒤에만 생긴다.
+        try await screen.find("선택")
+        #expect(editor.batchChanges.isEmpty && editor.batchSender.waiting.count == 1)
+        try await screen.tap("선택")
+        try await screen.find("선택 취소")
+
+        await repository.editGate.open(1)
+        await editor.batchSender.untilIdle()
+        #expect(editor.batchChanges.map(\.count) == [1])
+        #expect(!screen.exists(Self.photo))
+    }
+
+    @Test("확인 창에서 지운 뒤 저장하지 못했을 때, 시트 없이 사진이 제자리로 돌아오고 알림의 다시 시도로 보내야 한다", .timeLimit(.minutes(1)))
+    func trashFailureReturnsPhoto() async throws {
         let repository = MockPhotoRepository(library: library, trouble: .init(failedEditCount: 1))
         let editor = PhotoEditor(repository: repository)
         let screen = try folder("folder-inbox", repository, editor: editor)
@@ -529,14 +555,20 @@ struct SelectionScreenTests {
         try await screen.tap("선택")
         try await screen.find("선택 취소")
         try await screen.tap(Self.photo)
-        try await screen.find("1장 선택 · 2.8MB")
         try await screen.tap("고른 사진 삭제")
         try await screen.tap("사진 1장 삭제")
-        try await screen.find("휴지통으로 보내지 못했어요. 다시 시도해 주세요")
-        #expect(screen.exists("1장 선택 · 2.8MB") && editor.batchChanges.isEmpty)
-        try await screen.tap("1장 휴지통으로 보내기")
+        // 확인 창의 버튼은 창이 닫힌 뒤에 불려서, 누른 직후에는 아직 보내기 전일 수 있다.
+        try await waitUntil { !editor.batchSender.failures.isEmpty }
+        try await screen.find(Self.photo)
+        #expect(!screen.exists("1장 휴지통으로 보내기"), "빈 반 높이 시트를 띄우지 않는다")
+        let failure = try #require(editor.batchSender.failures.first)
+        // 목데이터의 실패는 연결 끊김이라 보냈는지 모른다. 다시 물어 보니 휴지통에 없어 안 들어간 것으로 정하고 제자리에 돌아왔다.
+        #expect(failure.failureMessage == "사진 1장을 삭제하지 못했어요" && editor.batchChanges.isEmpty)
+
+        editor.batchSender.retry(failure)
+        await editor.batchSender.untilIdle()
         try await waitUntil { !screen.exists(Self.photo) }
-        #expect(editor.batchChanges.map(\.count) == [1])
+        #expect(editor.batchChanges.map(\.count) == [1] && editor.batchSender.failures.isEmpty)
     }
 
     /// 날짜마다 `days`의 장 수만큼 든 받은 편지함을 띄운다. 장소 이름은 "0번"부터 놓인 순서다.

@@ -124,6 +124,9 @@ final class PhotoEditor {
     /// 그래서 되돌리기 알림이 말없이 사라졌다면 되돌린 것이다.
     fileprivate(set) var undoFailures: [UndoFailure] = []
 
+    /// 확인을 마친 옮기기와 삭제를 뒤에서 차례로 보낸다. 화면을 떠나도 끝까지 보내야 해서 편집기가 들고 있다.
+    @ObservationIgnored private(set) lazy var batchSender = BatchSender(editor: self)
+
     private let repository: any PhotoRepository
     private var favoriteSaves: [Photo.ID: Task<Void, Never>] = [:]
     private var tagSaves: [Photo.ID: Task<Void, Never>] = [:]
@@ -345,6 +348,16 @@ extension PhotoEditor {
             showTags(confirmed.tagChoices.keys, of: target.photos.map(\.id), in: photoTags)
             throw BatchTargetChangedError(target: target)
         }
+    }
+
+    /// 답을 받지 못한 옮기기나 삭제 뒤에, 그 사진의 지금 값을 서버에 물어 모든 화면에 맞춘다.
+    /// 휴지통에 간 사진은 답에 없다(`currentPhotos`). 묻지 못하면 화면은 그대로이고 nil이다.
+    func reread(_ target: BatchTarget) async -> [Photo]? {
+        let ids = Set(target.photos.map(\.id))
+        guard let photos = try? await repository.currentPhotos(ids) else { return nil }
+        savedEdits.append(.trashed(ids.subtracting(photos.map(\.id))))
+        savedEdits += photos.map(SavedEdit.currentFolder)
+        return photos
     }
 
     /// 고른 사진을 기록 하나로 바꾼다. `check`를 지난 대상을 넘기고, 응답을 받지 못했으면 같은 `changeId`로 다시 부른다.

@@ -32,12 +32,12 @@ struct FolderDetail: Sendable, PhotoEditable, SimilarEditable {
     /// 날짜 머리글 없이 사진을 이어 붙이는지. 여행은 며칠 안에 몰려 있어 하루마다 끊으면 줄마다 빈칸이 남는다.
     let joinsDays: Bool
     /// 바로 아래 폴더.
-    let subfolders: [FolderCard]
+    private(set) var subfolders: [FolderCard]
     /// 하위 폴더 안의 폴더까지. 폴더 홈의 카드와 같은 수다.
     /// 하위 폴더의 사진까지.
-    let photoCount: Int
+    private(set) var photoCount: Int
     /// 하위 폴더의 사진까지. 최근 날짜가 먼저, 같은 날 안에서는 최근에 찍은 사진이 먼저다.
-    let items: [Item]
+    private(set) var items: [Item]
     /// `items`에 붙은 태그. 사람과 반려동물이 먼저, 같은 종류 안에서는 많이 붙은 태그가 먼저다.
     let tags: [Tag]
     /// 즐겨찾기 칩으로 거를 사진이 있는지. 하위 폴더의 사진까지 본다.
@@ -183,6 +183,18 @@ extension FolderDetail {
     }
 
     var directPhotoCount: Int { items.count(where: \.isDirect) }
+
+    /// 옮기거나 지우려고 보내는 중인 사진을 뺀 값(`BatchSender`). 그리드와 제목 옆 장 수에서 같이 빠진다.
+    func hiding(_ photoIds: Set<Photo.ID>) -> FolderDetail {
+        guard !photoIds.isEmpty else { return self }
+        var shown = self
+        shown.items = items.filter { !photoIds.contains($0.photo.id) }
+        shown.photoCount -= items.count - shown.items.count
+        shown.subfolders = subfolders.map { card in
+            card.hiding(tree.allPhotos(in: card.folder).count { photoIds.contains($0.id) })
+        }
+        return shown
+    }
 
     /// 사진을 날짜별 칸으로 나눈다(여행이면 한 칸으로 잇는다). 평소에는 이 폴더에 바로 든 사진만, 칩을 고르면 하위 폴더까지 찾는다.
     func grid(
