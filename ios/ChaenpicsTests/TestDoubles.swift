@@ -137,6 +137,9 @@ struct ScriptedRepository: PhotoRepository {
     func renameFolder(_ id: Folder.ID, to name: String) async throws -> Folder {
         try await edit { try await base.renameFolder(id, to: name) }
     }
+    func setFolderBlogUrl(_ id: Folder.ID, to url: String?, changeId: PhotoChange.ID) async throws -> FolderBlogChange {
+        try await edit { try await base.setFolderBlogUrl(id, to: url, changeId: changeId) }
+    }
     /// 사진 바꾸기처럼 `editStep`을 따른다.
     func deleteFolder(
         _ id: Folder.ID, mode: FolderDeleteMode, confirmed: FolderCounts, changeId: PhotoChange.ID

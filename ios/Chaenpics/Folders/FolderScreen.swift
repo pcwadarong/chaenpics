@@ -17,6 +17,8 @@ struct FolderScreen: View {
     @State private var creatingIn: Folder?
     /// 이름을 바꾸는 폴더. 이 폴더("더 보기")이거나 꾹 누른 하위 폴더다.
     @State private var renaming: Folder?
+    /// 블로그 글 시트를 띄운 폴더. 이 폴더("더 보기")이거나 꾹 누른 여행이다.
+    @State private var linkingBlog: Folder?
     @State private var scrollDate = GridScrollDate()
     /// 고르는 중이 아니면 nil이다.
     @State private var selection: PhotoSelection?
@@ -62,6 +64,7 @@ struct FolderScreen: View {
             NewFolderSheet { _ = try await model.createFolder(name: $0, parentId: parent.id) }
         }
         .renamesFolder($renaming, in: repository) { try await model.renameFolder($0, to: $1) }
+        .editsFolderBlog($linkingBlog) { folder, url in Task { await model.loader.linkBlog(folder, to: url) } }
     }
 
     private func screen(_ current: Folder, shown: FolderDetail?, grid: FolderDetail.Grid?, filter: PhotoFilter) -> some View {
@@ -73,7 +76,8 @@ struct FolderScreen: View {
             folder: current,
             createSubfolder: isOrdinary ? { isCreatingFolder = true } : nil,
             rename: isOrdinary ? { renaming = current } : nil,
-            delete: isOrdinary ? { delete(current) } : nil
+            delete: isOrdinary ? { delete(current) } : nil,
+            blog: blogMenu(for: current)
         )
         return SubScreen(
             title: current.name,
@@ -91,6 +95,11 @@ struct FolderScreen: View {
         } content: {
             LoadableView(loader: model.loader, failureMessage: "폴더를 불러오지 못했어요") { detail in
                 VStack(alignment: .leading, spacing: 0) {
+                    if let link = current.blogLink {
+                        FolderBlogLinkRow(link: link)
+                            .padding(.horizontal, Theme.Spacing.screenMargin)
+                            .padding(.top, -10)
+                    }
                     if detail.isTripList {
                         if let shown, let grid { trips(shown, grid: grid) }
                     } else {
@@ -115,7 +124,7 @@ struct FolderScreen: View {
                     .accessibilityLabel("\(card.folder.name), \(card.meta)")
                     .folderMenu(FolderMenuItems(
                         folder: card.folder, createSubfolder: { creatingIn = card.folder }, rename: { renaming = card.folder },
-                        delete: { delete(card.folder) }
+                        delete: { delete(card.folder) }, blog: blogMenu(for: card.folder)
                     ))
                     // 아주 큰 글자에서는 이름이 잘리지 않게 거의 한 화면 폭을 쓴다.
                     .containerRelativeFrame(.horizontal, count: 5, span: dynamicTypeSize.isAccessibilitySize ? 4 : 2, spacing: 12)
@@ -127,6 +136,15 @@ struct FolderScreen: View {
         .scrollIndicators(.hidden)
         .scrollTargetBehavior(.viewAligned)
         .padding(.bottom, 12)
+    }
+
+    /// 다 읽기 전에는 여행 폴더인지 몰라 붙이기를 감춘다. 빼기는 주소가 남은 폴더면 어디서나 된다.
+    private func blogMenu(for folder: Folder) -> FolderBlogMenu {
+        FolderBlogMenu(
+            folder: folder, isTrip: model.tree?.isTrip(folder) == true,
+            edit: { linkingBlog = folder },
+            unlink: { Task { await model.loader.linkBlog(folder, to: nil) } }
+        )
     }
 
     /// 시트는 폴더 탭이 띄운다(`deletesFolders`). 지우고 나면 이 화면은 폴더 탭이 닫는다.
@@ -144,7 +162,8 @@ struct FolderScreen: View {
         } else {
             TripList(years: detail.trips, parents: parents + [folder], repository: repository) { trip in
                 FolderMenuItems(
-                    folder: trip, createSubfolder: { creatingIn = trip }, rename: { renaming = trip }, delete: { delete(trip) }
+                    folder: trip, createSubfolder: { creatingIn = trip }, rename: { renaming = trip }, delete: { delete(trip) },
+                    blog: blogMenu(for: trip)
                 )
             }
             if !grid.sections.isEmpty {

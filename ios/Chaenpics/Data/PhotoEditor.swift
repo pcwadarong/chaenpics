@@ -131,6 +131,8 @@ final class PhotoEditor {
     @ObservationIgnored private(set) lazy var batchSender = BatchSender(editor: self)
     /// 폴더 지우기를 고르고 뒤에서 보낸다. 화면을 떠나도 끝까지 보내야 해서 편집기가 들고 있다.
     @ObservationIgnored private(set) lazy var folderDeleter = FolderDeleter(repository: repository)
+    /// 여행 폴더의 블로그 글 주소를 보내고 되돌린다.
+    @ObservationIgnored private(set) lazy var folderBlogLinker = FolderBlogLinker(repository: repository)
 
     private let repository: any PhotoRepository
     private var favoriteSaves: [Photo.ID: Task<Void, Never>] = [:]

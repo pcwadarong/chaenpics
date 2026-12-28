@@ -48,6 +48,7 @@ private struct TripRow: View {
     var body: some View {
         let period = trip.period?.text(in: year)
         let count = trip.card.photoCount.photoCountText
+        let hasBlog = trip.card.folder.blogLink != nil
 
         HStack(spacing: 12) {
             Group {
@@ -60,10 +61,18 @@ private struct TripRow: View {
             .frame(width: coverSize, height: coverSize)
             .clipped()
             VStack(alignment: .leading, spacing: 3) {
-                Text(trip.card.folder.name)
-                    .font(Theme.Fonts.body.weight(.medium))
-                    .foregroundStyle(Theme.Colors.ink)
-                    .lineLimit(2)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(trip.card.folder.name)
+                        .font(Theme.Fonts.body.weight(.medium))
+                        .foregroundStyle(Theme.Colors.ink)
+                        .lineLimit(2)
+                    // 글이 있는 여행. 제목 아래 줄과 같은 그림이다(`FolderBlogLinkRow`).
+                    if hasBlog {
+                        Image(systemName: "doc.text")
+                            .font(Theme.Fonts.label)
+                            .foregroundStyle(Theme.Colors.pencil)
+                    }
+                }
                 Text([period, count].compactMap(\.self).joined(separator: " · "))
                     .font(Theme.Fonts.meta(.small))
                     .foregroundStyle(Theme.Colors.pencil)
@@ -74,7 +83,7 @@ private struct TripRow: View {
         .padding(8)
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([trip.card.folder.name, period, count].compactMap(\.self).joined(separator: ", "))
+        .accessibilityLabel([trip.card.folder.name, period, count, hasBlog ? "블로그 글 있음" : nil].compactMap(\.self).joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
     }
 }

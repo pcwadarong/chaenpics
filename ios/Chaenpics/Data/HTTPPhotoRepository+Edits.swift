@@ -202,6 +202,49 @@ extension HTTPPhotoRepository {
     }
 }
 
+extension HTTPPhotoRepository {
+    /// 같은 `change_id`로 다시 보내면 서버가 처음 답을 줘서, 답을 못 받으면 그대로 다시 보낸다.
+    /// 답에는 폴더가 통째로 오지 않아 받아 둔 목록에 넣을 것이 없다. 다음 읽기가 `/sync`로 맞춘다(서버가 `folder_blog` 기록으로 폴더를 다시 준다).
+    func setFolderBlogUrl(_ id: Folder.ID, to url: String?, changeId: PhotoChange.ID) async throws -> FolderBlogChange {
+        let answer: (status: Int, data: Data, retried: Bool)
+        do {
+            answer = try await sender.sendRetrying(
+                .patch, "/folders/\(id)/blog_url", body: try APIClient.encoder.encode(FolderBlogBody(changeId: changeId, url: url)),
+                undoing: nil, patch: { _, _ in LibraryPatch() }
+            )
+        } catch {
+            // 답을 잃었으면 저장됐을 수 있다. 받아 둔 목록을 서버의 값으로 보지 않게 다음 읽기가 다시 받는다.
+            await library.needsFetch()
+            throw error
+        }
+        await library.needsFetch()
+        let reply: FolderBlogReply = try APIClient.decode(status: answer.status, data: answer.data)
+        return FolderBlogChange(id: reply.changeId, folderId: reply.folderId, blogUrl: reply.blogUrl)
+    }
+}
+
+/// 빼기는 `url: null`을 꼭 담아 보낸다. 만든 인코더는 nil인 칸을 빼고 보낸다.
+private struct FolderBlogBody: Encodable {
+    let changeId: PhotoChange.ID
+    let url: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case changeId, url
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(changeId, forKey: .changeId)
+        try container.encode(url, forKey: .url)
+    }
+}
+
+private struct FolderBlogReply: Decodable {
+    let changeId: PhotoChange.ID
+    let folderId: Folder.ID
+    let blogUrl: String?
+}
+
 private struct FolderDeleteBody: Encodable {
     let changeId: PhotoChange.ID
     let confirmedPhotoCount: Int

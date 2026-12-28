@@ -43,7 +43,7 @@ struct HTTPLibrary: Sendable, Equatable {
             guard let cover = folder.coverPhotoId, !photoIds.contains(cover) else { return folder }
             return Folder(
                 id: folder.id, parentId: folder.parentId, name: folder.name, sortOrder: folder.sortOrder,
-                coverPhotoId: nil, offlinePinned: folder.offlinePinned, updatedAt: folder.updatedAt
+                coverPhotoId: nil, offlinePinned: folder.offlinePinned, updatedAt: folder.updatedAt, blogUrl: folder.blogUrl
             )
         }
         return visible
