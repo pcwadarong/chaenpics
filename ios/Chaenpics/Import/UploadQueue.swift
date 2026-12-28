@@ -557,11 +557,12 @@ actor UploadQueue {
     }
 
     /// 고른 폴더에 기록한다. 고른 폴더를 그사이 지웠으면 받은 편지함에 넣는다. 실패로 남기면 다시 시도해도 같은 폴더라 계속 실패한다.
+    /// 서버의 404는 `folder_ids`를 함께 줘서 `PhotoRepositoryError.folderNotFound`로 온다(`ServerError`). 옛 서버처럼 값 없이 오면 `APIError.server`다.
     private func record(_ photo: NewPhoto) async throws -> RecordedPhoto {
         guard let folderId = photo.folderId else { return try await server.record(photo, in: try await inboxFolderId()) }
         do {
             return try await server.record(photo, in: folderId)
-        } catch APIError.server(status: 404, code: "folder_not_found") {
+        } catch PhotoRepositoryError.folderNotFound, APIError.server(status: 404, code: "folder_not_found") {
             return try await server.record(photo, in: try await inboxFolderId())
         }
     }
