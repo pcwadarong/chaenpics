@@ -177,6 +177,7 @@ describe("POST /photos", () => {
       ...body,
       exif_json: undefined,
       edit_save_id: undefined,
+      trash_folder_id: null,
     });
   });
 

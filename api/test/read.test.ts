@@ -17,8 +17,11 @@ const servedPhotos = library.photos!.map(
       ...photo,
     }) as Json,
 );
-/** 목록에는 EXIF 원문과 "새 사진으로 저장"의 id가 없고, 사진 한 장을 읽을 때만 있다. */
-const listedPhotos = servedPhotos.map(({ exif_json: _, edit_save_id: __, ...photo }) => photo);
+/**
+ * 목록에는 EXIF 원문과 "새 사진으로 저장"의 id가 없고, 사진 한 장을 읽을 때만 있다.
+ * 휴지통의 폴더 칸(`trash_folder_id`)은 목록에만 있다. 목데이터에는 폴더째 버린 사진이 없어 모두 null이다.
+ */
+const listedPhotos = servedPhotos.map(({ exif_json: _, edit_save_id: __, ...photo }) => ({ ...photo, trash_folder_id: null }) as Json);
 const byId = (rows: Json[]) => rows.toSorted((a, b) => a.id.localeCompare(b.id));
 
 describe("시드", () => {

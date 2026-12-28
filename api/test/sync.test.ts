@@ -25,7 +25,17 @@ const sorted = (list: Json[]) => list.map((row) => JSON.stringify(row)).sort();
 const normalize = (state: State) => Object.fromEntries(Object.entries(state).map(([name, list]) => [name, sorted(list)]));
 
 type State = Record<
-  "photos" | "photo_tags" | "memos" | "links" | "faces" | "similar_groups" | "similar_members" | "tags" | "folders" | "dismissed",
+  | "photos"
+  | "photo_tags"
+  | "memos"
+  | "links"
+  | "faces"
+  | "similar_groups"
+  | "similar_members"
+  | "tags"
+  | "folders"
+  | "trashed_folders"
+  | "dismissed",
   Json[]
 >;
 
@@ -42,6 +52,7 @@ async function fullState(): Promise<State> {
     similar_members: await rows("/similar-members"),
     tags: await rows("/tags"),
     folders: await rows("/folders"),
+    trashed_folders: (await request("GET", "/folders/trash")).body.items,
     dismissed: [...(await rows("/people/hidden")), ...(await rows("/cleanup/dismissed"))],
   };
 }
@@ -76,6 +87,7 @@ function apply(state: State, body: Json): State {
   }
   if (body.tags !== null) next.tags = body.tags;
   if (body.folders !== null) next.folders = body.folders;
+  if (body.trashed_folders !== null) next.trashed_folders = body.trashed_folders;
   if (body.dismissed_suggestions !== null) next.dismissed = body.dismissed_suggestions;
   return next;
 }
@@ -120,6 +132,7 @@ const APP_LISTS = [
   "/photos",
   "/photos/trash",
   "/folders",
+  "/folders/trash",
 ];
 const recorded: Json[] = [];
 const caughtInTest: Record<string, number> = {};
@@ -129,7 +142,8 @@ async function appLists(): Promise<Record<string, Json>> {
   for (const path of APP_LISTS) {
     const { status, body } = await request("GET", path);
     expect(status).toBe(200);
-    lists[path] = { ...body, items: await rows(path), next_cursor: null };
+    // 휴지통의 폴더 칸은 한 장으로 다 준다(`next_cursor`가 없다).
+    lists[path] = { ...body, items: "next_cursor" in body ? await rows(path) : body.items, next_cursor: null };
   }
   return lists;
 }
@@ -242,6 +256,7 @@ describe("GET /sync 토큰", () => {
       similar: null,
       tags: null,
       folders: null,
+      trashed_folders: null,
       dismissed_suggestions: null,
     });
   });
@@ -299,6 +314,34 @@ describe("변경마다 /sync가 잡는다", () => {
     const payload = { change_id: changeId(), confirmed_photo_count: 4, confirmed_folder_count: 2 };
     await expectCaught(async () => (removed = await ok("POST", "/folders/folder-jeju/remove", payload)));
     await expectCaught(() => undo(removed.change_id, 4));
+  });
+
+  it("안의 것까지 휴지통으로와 되돌리기", async () => {
+    let trashed: Json = {};
+    const payload = { change_id: changeId(), confirmed_photo_count: 27, confirmed_folder_count: 3 };
+    const body = await expectCaught(async () => (trashed = await ok("POST", "/folders/folder-jeju/trash", payload)));
+    expect(body.trashed_folders.map(({ id }: Json) => id)).toEqual(["folder-jeju"]);
+    expect(body.photos.filter(({ trash_folder_id }: Json) => trash_folder_id === "folder-jeju")).toHaveLength(27);
+    await expectCaught(() => undo(trashed.change_id, 27));
+  });
+
+  it("휴지통의 폴더 칸 복구와 되돌리기, 사진 하나 꺼내기", async () => {
+    await ok("POST", "/folders/folder-jeju/trash", { change_id: changeId(), confirmed_photo_count: 27, confirmed_folder_count: 3 });
+    // 칸의 사진 하나를 꺼내면 칸의 사진 수가 줄어 칸을 다시 준다.
+    const single = (await rows("/photos/trash"))[0]!.id;
+    const out = await expectCaught(() => ok("POST", "/photos/restore", { photo_ids: [single] }));
+    expect(out.trashed_folders[0].photo_count).toBe(26);
+    let restored: Json = {};
+    const payload = { change_id: changeId(), confirmed_photo_count: 26, confirmed_folder_count: 3 };
+    await expectCaught(async () => (restored = await ok("POST", "/folders/folder-jeju/restore", payload)));
+    await expectCaught(() => undo(restored.change_id, 26));
+  });
+
+  it("사진이 남지 않은 폴더 칸 빼기", async () => {
+    const { id } = await ok("POST", "/folders", { name: "빈 폴더", parent_id: null });
+    await ok("POST", "/folders/" + id + "/trash", { change_id: changeId(), confirmed_photo_count: 0, confirmed_folder_count: 1 });
+    const body = await expectCaught(() => ok("POST", `/folders/${id}/trash/clear`, {}));
+    expect(body.trashed_folders).toEqual([]);
   });
 
   it("새로 올린 사진", () => expectCaught(() => upload("새 사진 하나")));
@@ -572,6 +615,9 @@ const WRITE_ROUTES: Record<string, string> = {
   "folders.ts POST /": "folders의 rowid",
   "folders.ts PATCH /:id": "photo_changes(사진 없는 folder_rename 줄)",
   "folders.ts POST /:id/remove": "person_changes(folder_remove)와 photo_changes",
+  "folders.ts POST /:id/trash": "person_changes(folder_trash)와 photo_changes",
+  "folders.ts POST /:id/restore": "person_changes(folder_restore)와 photo_changes",
+  "folders.ts POST /:id/trash/clear": "person_changes(folder_trash_clear)",
   "photos.ts POST /": "photos의 rowid",
   "photos.ts PATCH /": "photo_changes",
   "photos.ts POST /trash": "photo_changes",

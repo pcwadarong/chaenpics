@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { undoChange } from "../src/changes.ts";
-import { folders as folderRoutes } from "../src/routes/folders.ts";
+import { callFolders, counting, interrupting } from "./dbSpy.ts";
 import { useServer, type Json } from "./server.ts";
 
 const server = useServer();
@@ -236,52 +236,19 @@ describe("폴더만 지우기를 되돌릴 때", () => {
   });
 });
 
-/** `marker`가 든 읽기를 처음 마친 직후에 `then`을 한 번 실행하는 DB. 계획을 읽은 뒤 쓰기 전에 다른 기기가 끼어든 것과 같다. */
-function interrupting(db: D1Database, marker: string, then: () => Promise<unknown>) {
-  let done = false;
-  return new Proxy(db, {
-    get(target, key) {
-      if (key !== "prepare") return Reflect.get(target, key);
-      return (query: string) => {
-        const statement = target.prepare(query);
-        if (!query.includes(marker)) return statement;
-        const bound = (inner: D1PreparedStatement): D1PreparedStatement =>
-          new Proxy(inner, {
-            get(stmt, name) {
-              if (name === "bind") return (...values: unknown[]) => bound(stmt.bind(...values));
-              if (name === "all") {
-                return async () => {
-                  const result = await stmt.all();
-                  if (!done) {
-                    done = true;
-                    await then();
-                  }
-                  return result;
-                };
-              }
-              return Reflect.get(stmt, name);
-            },
-          });
-        return bound(statement);
-      };
-    },
-  });
-}
+/** 올라갈 자리의 이름과 맨 뒤 순서를 읽는 계획의 문장. 이 뒤에 끼어들면 계획과 쓰기 사이다. */
+const SIBLINGS_READ = "SELECT name FROM folders WHERE parent_id IS";
+
+/** 라우트를 감싼 DB로 직접 부른다. */
+const removeWith = (db: D1Database, id: string, photos: number, folders: number) =>
+  callFolders(db, `/${id}/remove`, { change_id: crypto.randomUUID(), confirmed_photo_count: photos, confirmed_folder_count: folders });
 
 describe("이름을 정한 뒤 쓰기 전에 같은 이름이 생길 때", () => {
   it("폴더만 지우기는, 다시 계획해 다음 번호를 붙여야 한다", async () => {
     const { DB } = await server.env();
-    const db = interrupting(DB, "SELECT name, sort_order FROM folders", () => create("1일차", "folder-travel"));
+    const db = interrupting(DB, SIBLINGS_READ, () => create("1일차", "folder-travel"));
 
-    const response = await folderRoutes.request(
-      "/folder-jeju/remove",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ change_id: crypto.randomUUID(), confirmed_photo_count: 4, confirmed_folder_count: 2 }),
-      },
-      { DB: db },
-    );
+    const response = await removeWith(db, "folder-jeju", 4, 2);
 
     expect(response.status).toBe(200);
     expect(await folderRow("folder-jeju-day1")).toMatchObject({ parent_id: "folder-travel", name: "1일차 (2)" });
@@ -299,42 +266,94 @@ describe("이름을 정한 뒤 쓰기 전에 같은 이름이 생길 때", () =>
   });
 });
 
-/** D1이 읽고 쓴 행. 라우트를 그 DB로 직접 불러 배치마다 `meta`를 더한다. */
-function counting(db: D1Database) {
-  const total = { rows_read: 0, rows_written: 0 };
-  const add = (results: D1Result[]) => {
-    for (const { meta } of results) {
-      total.rows_read += meta.rows_read;
-      total.rows_written += meta.rows_written;
-    }
-    return results;
-  };
-  const wrapped = new Proxy(db, {
-    get(target, key) {
-      if (key === "batch") return async (statements: D1PreparedStatement[]) => add(await target.batch(statements));
-      if (key === "prepare") {
-        return (query: string) => {
-          const statement = target.prepare(query);
-          return new Proxy(statement, {
-            get(inner, name) {
-              if (name === "bind") return (...values: unknown[]) => statement.bind(...values);
-              if (name === "all" || name === "first" || name === "run") {
-                return async (...args: unknown[]) => {
-                  const result = await (inner as any)[name](...args);
-                  if (name !== "first") add([result]);
-                  return result;
-                };
-              }
-              return Reflect.get(inner, name);
-            },
-          });
-        };
-      }
-      return Reflect.get(target, key);
-    },
+describe("계획을 읽은 뒤 쓰기 전에 다른 기기가 끼어들 때", () => {
+  it("지울 폴더에 사진이 올라오면, 아무것도 바꾸지 않고 새 수를 주어야 한다", async () => {
+    const { DB } = await server.env();
+    const before = [await folderRows(), await photoFolders()];
+    const db = interrupting(DB, SIBLINGS_READ, () => addPhotos(1, "late", "folder-jeju"));
+
+    const response = await removeWith(db, "folder-jeju", 4, 2);
+
+    expect(response).toEqual({ status: 409, body: { error: "confirmation_required", photo_count: 5, folder_count: 2 } });
+    expect(await folderRows()).toEqual(before[0]);
+    expect(await photosIn("folder-jeju")).toHaveLength(5);
   });
-  return { db: wrapped, total };
-}
+
+  it("지울 폴더로 사진을 옮겨 오면, 아무것도 바꾸지 않고 새 수를 주어야 한다", async () => {
+    const { DB } = await server.env();
+    const [moved] = await photosIn("folder-archive");
+    const db = interrupting(DB, SIBLINGS_READ, () =>
+      request("PATCH", "/photos", { photos: [{ id: moved, set: { folder_id: "folder-jeju" } }] }),
+    );
+
+    const response = await removeWith(db, "folder-jeju", 4, 2);
+
+    expect(response).toMatchObject({ status: 409, body: { photo_count: 5, folder_count: 2 } });
+    expect((await folderRow("folder-jeju")).deleted_at).toBeNull();
+    expect((await photoFolders())[moved!]).toBe("folder-jeju");
+  });
+
+  it("올라갈 자리에 새 폴더가 생기면, 다시 계획해 올라간 폴더를 그 뒤에 두어야 한다", async () => {
+    const { DB } = await server.env();
+    let made = "";
+    const db = interrupting(DB, SIBLINGS_READ, async () => (made = await create("새 폴더", "folder-travel")));
+
+    expect((await removeWith(db, "folder-jeju", 4, 2)).status).toBe(200);
+
+    const orders = (await folderRows())
+      .filter(({ parent_id, deleted_at }) => parent_id === "folder-travel" && deleted_at === null)
+      .map(({ id, sort_order }) => [id, sort_order as number] as const);
+    const order = Object.fromEntries(orders);
+    expect(new Set(orders.map(([, n]) => n)).size).toBe(orders.length);
+    expect(order["folder-jeju-day1"]).toBeGreaterThan(order[made]!);
+    expect(order["folder-jeju-day2"]).toBeGreaterThan(order["folder-jeju-day1"]!);
+  });
+
+  it("사진이 갈 위 폴더가 지워지면, 지운 폴더로 옮기지 않아야 한다", async () => {
+    const { DB } = await server.env();
+    // 여행을 휴지통으로 보내면 제주도 함께 지워져 계획이 다시 서지 않는다.
+    const db = interrupting(DB, SIBLINGS_READ, () =>
+      request("POST", "/folders/folder-travel/trash", {
+        change_id: crypto.randomUUID(),
+        confirmed_photo_count: 27,
+        confirmed_folder_count: 4,
+      }),
+    );
+
+    const response = await removeWith(db, "folder-jeju", 4, 2);
+
+    expect(response.status).toBe(404);
+    expect(await photosIn("folder-travel")).toEqual([]);
+    expect(await folderRow("folder-jeju-day1")).toMatchObject({ parent_id: "folder-jeju" });
+  });
+});
+
+describe("사진 자리가 걸린 되돌리기", () => {
+  it("맨 위 폴더를 지우고 되돌릴 때, 받은 편지함으로 간 사진과 맨 위로 간 하위 폴더가 제자리로 와야 한다", async () => {
+    const child = await create("스캔", "folder-archive");
+    const before = [await folderRows(), await photoFolders()];
+    const removed = await remove("folder-archive", 8, 1);
+    expect(await folderRow(child)).toMatchObject({ parent_id: null });
+
+    expect((await undo(removed.body.change_id, 8)).status).toBe(200);
+
+    expect([await folderRows(), await photoFolders()]).toEqual(before);
+  });
+
+  it("올라간 사진 하나를 휴지통에 보낸 뒤 되돌릴 때, 그 사진은 휴지통에 남은 채 원래 폴더를 가리켜야 한다", async () => {
+    const [trashed, ...rest] = await photosIn("folder-jeju");
+    const removed = await remove("folder-jeju", 4, 2);
+    await request("POST", "/photos/trash", { photo_ids: [trashed] });
+
+    expect((await undo(removed.body.change_id, 4)).status).toBe(200);
+
+    expect(await photosIn("folder-jeju")).toEqual(rest);
+    expect((await photoFolders())[trashed!]).toBe("folder-jeju");
+    // 휴지통에서 꺼내면 되살아난 원래 폴더로 간다.
+    await request("POST", "/photos/restore", { photo_ids: [trashed] });
+    expect(await photosIn("folder-jeju")).toEqual([trashed, ...rest].sort());
+  });
+});
 
 describe("1,000장을 넘는 폴더", () => {
   it("1,200장일 때, 지우고 되돌릴 수 있고 되돌린 답에는 사진을 넣지 않아야 한다", async () => {
@@ -357,16 +376,8 @@ describe("1,000장을 넘는 폴더", () => {
     const { DB } = await server.env();
 
     const removing = counting(DB);
-    const response = await folderRoutes.request(
-      `/${id}/remove`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ change_id: crypto.randomUUID(), confirmed_photo_count: 1_000, confirmed_folder_count: 0 }),
-      },
-      { DB: removing.db },
-    );
-    const { change_id } = (await response.json()) as { change_id: string };
+    const response = await removeWith(removing.db, id, 1_000, 0);
+    const { change_id } = response.body;
     const undoing = counting(DB);
     await undoChange(undoing.db, change_id, 1_000);
 

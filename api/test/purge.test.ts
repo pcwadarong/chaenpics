@@ -1150,7 +1150,16 @@ describe("GET /photos/trash", () => {
     await trash(["photo-02"], "2026-12-10T00:00:00Z");
     await sql("UPDATE photos SET purge_requested_at = '2026-12-11T00:00:00Z', purge_error = 'original_remains' WHERE id = 'photo-01'");
     const { body } = await server.request("GET", "/photos/trash");
-    const state = { exif_json: undefined, edit_save_id: undefined, purge_requested_at: null, purge_after: null, purge_error: null, purging: false };
+    // 한 장 읽기에는 없고 목록에만 있는 칸까지 맞춘다.
+    const state = {
+      exif_json: undefined,
+      edit_save_id: undefined,
+      trash_folder_id: null,
+      purge_requested_at: null,
+      purge_after: null,
+      purge_error: null,
+      purging: false,
+    };
 
     expect(body.items).toEqual([
       { ...(await server.request("GET", "/photos/photo-02")).body, ...state },

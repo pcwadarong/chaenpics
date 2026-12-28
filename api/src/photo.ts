@@ -112,16 +112,38 @@ export type PhotoRow = {
 };
 
 /**
+ * 휴지통의 사진 `p`가 폴더 묶음(`trashChangeId`, migrations/0017의 `trash_change_id`)의 폴더 칸에 드는지.
+ * 사진의 폴더가 그 묶음이고, 그 묶음의 변경이 이 사진을 휴지통에 넣었다. 묶음보다 먼저 버린 사진은 기록이 없어 낱장으로 남는다.
+ * 시각이 같은지로 가리지 않는다. 같은 초에 따로 버린 사진이 섞인다. `photo_changes`의 기본 키라 사진마다 한 번 찾는다.
+ */
+export const IN_TRASHED_FOLDER = (trashChangeId: string, p = "p") => `${p}.deleted_at IS NOT NULL
+  AND ${p}.folder_id IN (SELECT id FROM folders WHERE trash_change_id = ${trashChangeId})
+  AND EXISTS (SELECT 1 FROM photo_changes x WHERE x.change_id = ${trashChangeId} AND x.photo_id = ${p}.id AND x.undone_at IS NULL)`;
+
+/**
+ * 휴지통 사진이 든 폴더 칸의 맨 위 폴더 id(`GET /folders/trash`의 `id`). 폴더 칸에 들지 않거나 휴지통 밖이면 null이다.
+ * 앱과 웹이 휴지통을 폴더 칸과 낱장으로 나눌 때 같은 답을 쓰게 서버가 정한다. 옛 앱은 모르는 칸이라 무시한다.
+ * 맨 위 폴더는 묶음의 기록(`folder_trash`)의 `after_json`에 있어서 사진마다 폴더, 기록, 사진의 기록을 한 번씩 찾는다.
+ * 휴지통 밖의 사진은 찾지 않는다.
+ */
+const TRASH_FOLDER_ID = `CASE WHEN photos.deleted_at IS NOT NULL THEN (
+    SELECT c.after_json ->> '$.folder_id' FROM folders f JOIN person_changes c ON c.change_id = f.trash_change_id
+    WHERE f.id = photos.folder_id AND EXISTS (
+      SELECT 1 FROM photo_changes x WHERE x.change_id = f.trash_change_id AND x.photo_id = photos.id AND x.undone_at IS NULL)) END
+  AS trash_folder_id`;
+
+/**
  * 목록과 변경 응답에 넣는 컬럼. `exif_json`이 없다. 한 장에 몇 KB라 사진 정보의 대부분을 차지하는데 사진 정보 화면에서만 쓴다.
  * `edit_save_id`도 없다. 다시 보낸 `POST /photos`를 가리는 값이라 그 응답(모든 컬럼)에만 있으면 된다.
  * 컬럼을 더하면 여기에도 넣는다. 빠뜨리면 목록을 목데이터와 비교하는 테스트가 실패한다.
+ * `photos`를 별칭 없이 읽는 문장에만 쓴다(`trash_folder_id`가 `photos.`로 가리킨다).
  */
 export const LIST_COLUMNS = [
   ...["id", "folder_id", "sha256", "r2_key", "thumb_sm_key", "thumb_lg_key", "mime", "bytes", "width", "height"],
   ...["duration_ms", "kind", "favorite", "film_stock", "roll_no", "taken_at_original", "taken_at_override", "tz_offset"],
   ...["lat", "lng", "location_override", "place_name", "place_detail", "source", "source_asset_id", "file_name", "imported_at"],
   ...["live_video_key", "live_video_off_at", "bundle_id", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
-  ...["blur_score", "edit_json", "edited_from_id"],
+  ...["blur_score", "edit_json", "edited_from_id", TRASH_FOLDER_ID],
 ].join(", ");
 
 /** 사진 목록 한 장. 목록마다 조건만 다르다. */

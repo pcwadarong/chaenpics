@@ -8,7 +8,7 @@ import { LIST_COLUMNS, LIVE_FOLDER, toPhoto, type PhotoRow } from "../photo.ts";
 import { bindUsed } from "../similar.ts";
 import { toUtcSeconds, utcTime } from "../validate.ts";
 import { CLEANUP_LISTED } from "./cleanup.ts";
-import { FOLDER_RENAME, toFolder, type FolderRow } from "./folders.ts";
+import { FOLDER_RENAME, toFolder, TRASHED_FOLDERS, type FolderRow } from "./folders.ts";
 import { HAS_EMBEDDING, HIDDEN_LISTED, toListedFace } from "./people.ts";
 
 /**
@@ -18,7 +18,7 @@ import { HAS_EMBEDDING, HIDDEN_LISTED, toListedFace } from "./people.ts";
  * - `purge_log`: 완전히 지운 사진
  * - `photos`, `tags`, `folders`의 rowid: 기록 없이 더해지는 새 사진, 새 태그와 반려동물, 새 폴더
  * - 폴더 이름 바꾸기는 `photo_changes`에 사진 없는 줄(`folder_rename`)로 남는다
- * - 폴더 지우기는 `person_changes`에 폴더 기록(`folderChanges.ts`)으로 남는다
+ * - 폴더 지우기, 휴지통으로 보내기와 복구, 폴더 칸 빼기는 `person_changes`에 폴더 기록(`folderChanges.ts`)으로 남는다
  * 기록과 `purge_log`는 줄을 지우지 않아 rowid가 늘기만 한다. 되돌리기는 줄을 더하지 않고 `undone_at`만 채워서 따로 읽는다(`UNDO_LAG_SECONDS`).
  */
 
@@ -114,12 +114,16 @@ const purged = "EXISTS (SELECT 1 FROM purge_log WHERE rowid > ?4)";
 /** 이름을 바꾸면 rowid가 그대로라 `grown("folders")`가 모른다. 사진 없는 기록이라 `photoChanged`에도 걸리지 않는다. */
 const folderRenamed = `EXISTS (SELECT 1 FROM photo_changes WHERE rowid > ?1 AND photo_id = '' AND action = '${FOLDER_RENAME}')`;
 /**
- * 폴더를 지우거나 그 지우기를 되돌렸는지. 빈 폴더를 지우면 사진의 기록이 없고 줄도 그대로라 다른 조건이 모른다.
- * 다른 기기에서 지운 폴더가 목록에서 빠지려면 이것이 폴더를 다시 주게 해야 한다.
+ * 폴더를 지우거나 휴지통으로 보내거나 복구했는지, 그것을 되돌렸는지, 폴더 칸을 뺐는지. 빈 폴더를 지우면 사진의 기록이 없고 줄도 그대로라
+ * 다른 조건이 모른다. 다른 기기에서 지운 폴더가 목록에서 빠지려면 이것이 폴더를 다시 주게 해야 한다.
  */
 const folderLogged = `(EXISTS (SELECT 1 FROM person_changes WHERE rowid > ?3 AND action IN ${FOLDER_ACTIONS})
   OR EXISTS (SELECT 1 FROM person_changes WHERE undone_at >= ?2 AND action IN ${FOLDER_ACTIONS}))`;
-/** 폴더를 통째로 다시 줄 때. 폴더의 `updated_at`, 이름, 지운 시각이 바뀌는 길을 모두 본다(`FLAGS`). */
+/**
+ * 폴더와 휴지통의 폴더 칸을 통째로 다시 줄 때. 폴더의 `updated_at`, 이름, 지운 시각이 바뀌는 길을 모두 본다(`FLAGS`).
+ * 폴더 칸의 사진 수는 사진의 기록(꺼내기, 되돌리기)과 완전히 지우기로 바뀌어서 같은 조건이다.
+ * 버린 지 30일이 지나 칸이 빠지는 것은 기록 없이 일어나서 여기 걸리지 않는다. 앱이 칸의 `deleted_at`으로 30일을 센다.
+ */
 const foldersChanged = `${photoChanged} OR ${purged} OR EXISTS (SELECT 1 FROM photos WHERE rowid > ?5) OR ${grown("folders")} OR ${folderRenamed}
   OR ${folderLogged}`;
 
@@ -202,6 +206,7 @@ const UNCHANGED = {
   similar: null,
   tags: null,
   folders: null,
+  trashed_folders: null,
   dismissed_suggestions: null,
 };
 
@@ -275,10 +280,11 @@ export async function readSync(db: D1Database, since: string | undefined, before
       WHERE group_id IN (SELECT id FROM group_ids) OR photo_id IN (SELECT id FROM member_keys) ORDER BY rowid`),
     read(whole("tags", `${personChanged} OR ${grown("tags")}`)),
     read(whole("folders", foldersChanged, LIVE_FOLDER)),
+    read(`WITH go AS (SELECT 1 WHERE ${foldersChanged}) SELECT t.* FROM go CROSS JOIN (${TRASHED_FOLDERS}) t ORDER BY t.deleted_at DESC, t.id`),
     read(whole("dismissed_suggestions", `${personChanged} OR ${purged}`, `${HIDDEN_LISTED} OR ${CLEANUP_LISTED}`)),
   ]);
   rows_read += sumRows(results);
-  const [now, flagRow, touchedRows, dayRows, photoRows, photoTags, memos, links, faceRows, personKeys, groupRows, memberRows, tags, folders, dismissed] =
+  const [now, flagRow, touchedRows, dayRows, photoRows, photoTags, memos, links, faceRows, personKeys, groupRows, memberRows, tags, folders, trashed, dismissed] =
     results.map((result) => result.results);
   const next = tokenOf(now![0]!);
   const flags = flagRow![0] as unknown as Flags;
@@ -316,6 +322,8 @@ export async function readSync(db: D1Database, since: string | undefined, before
             },
       tags: flags.tags_changed ? tags : null,
       folders: flags.folders_changed ? (folders as FolderRow[]).map(toFolder) : null,
+      /** 휴지통의 폴더 칸(`GET /folders/trash`). 폴더와 같이 바뀌어서 같이 준다. */
+      trashed_folders: flags.folders_changed ? trashed : null,
       dismissed_suggestions: flags.dismissed_changed ? dismissed : null,
     },
     rows_read,
