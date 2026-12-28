@@ -15,10 +15,16 @@ enum NameSuggester {
     /// 둘 다 기준 안이면서 0.1도 차이 나지 않으면 가족처럼 서로 닮은 사람이라 어느 쪽인지 믿기 어렵다. 실험실은 아직 이 값을 재지 않았다.
     static let minGap = 0.1
 
+    /// 이름 붙은 사람의 화면에서 "닮은 얼굴"로 보여줄 거리(`recommendations`). 묶기보다 느슨하다.
+    /// 사람이 한 장씩 눈으로 보고 골라 넣는 화면이라, 기준값에 조금 못 미쳐 놓친 같은 사람도 보여 준다. 이 거리까지는 미리 고르지 않는다.
+    /// `nearby`가 재는 거리(`maxDistance + minGap`)와 같아서 따로 더 재지 않는다.
+    static var looseDistance: Double { maxDistance + minGap }
+
     /// 이름 없는 얼굴마다, 그 얼굴과 `maxDistance + minGap` 안에 있는 사람과 그 사람의 가장 가까운 얼굴까지의 거리.
     ///
     /// 벡터가 없거나 비었거나 길이가 0인 얼굴은 비교하지 않는다. 길이가 다른 벡터(다른 모델)끼리도 비교하지 않는다.
-    /// 시간은 이름 없는 얼굴 수 × 이름 붙은 얼굴 수라, 메인 액터 밖에서 한 번만 부른다(`People`을 만들 때).
+    /// 시간은 이름 없는 얼굴 수 × 이름 붙은 얼굴 수라 메인 액터 밖에서 부른다. 인물 탭을 읽을 때 한 번 전체를 재고,
+    /// 그 뒤에는 바뀐 얼굴과 사람만 다시 잰다(`NearbyWork`).
     static func nearby(unknown: [Face], named: [Face]) -> [Face.ID: [Tag.ID: Double]] {
         let limit = maxDistance + minGap
         let namedUnits = named.compactMap { face -> (tagId: Tag.ID, unit: [Double])? in
@@ -73,6 +79,23 @@ enum NameSuggester {
               best.distance <= maxDistance else { return nil }
         let isClear = distances.allSatisfy { $0.tagId == best.tagId || $0.distance - best.distance >= minGap }
         return isClear ? best.tagId : nil
+    }
+
+    /// 이 사람에게 넣을지 보여줄 얼굴과 그 사람의 가장 가까운 얼굴까지의 거리. `faceIds`의 순서를 지킨다.
+    ///
+    /// `looseDistance` 안이고 이 사람을 아니라고 하지 않은 얼굴만 준다. `isPrechecked`는 기준값(`maxDistance`) 안이면서
+    /// 다른 사람이 `minGap`보다 가깝지 않은 얼굴이다. 묶음이 아니라 얼굴마다 정해, 섞인 묶음에서도 먼 얼굴은 고르지 않은 채로 둔다.
+    /// 아니라고 한 사람과 물을 수 없는 사람도 다른 사람으로 센다. `suggestion`과 같다.
+    static func recommended(
+        _ tagId: Tag.ID, among faceIds: [Face.ID], nearby: [Face.ID: [Tag.ID: Double]], rejected: [Face.ID: Set<Tag.ID>],
+        exists: (Tag.ID) -> Bool
+    ) -> [(id: Face.ID, distance: Double, isPrechecked: Bool)] {
+        faceIds.compactMap { faceId in
+            guard rejected[faceId]?.contains(tagId) != true, let distances = nearby[faceId],
+                  let distance = distances[tagId], distance <= looseDistance else { return nil }
+            let isClear = distances.allSatisfy { other, value in other == tagId || !exists(other) || value - distance >= minGap }
+            return (faceId, distance, distance <= maxDistance && isClear)
+        }
     }
 
     /// 행 하나가 `rows`의 한 벡터, 열 하나가 `columns`의 한 벡터인 내적 표(행 우선).
@@ -144,4 +167,48 @@ extension String {
         guard let code = unicodeScalars.last?.value, (0xAC00...0xD7A3).contains(code) else { return self + "인가요?" }
         return self + ((code - 0xAC00) % 28 == 0 ? "예요?" : "이에요?")
     }
+}
+
+/// 이름을 붙이거나 합치거나 되돌린 뒤, 닮은 사람과의 거리(`NameSuggester.nearby`) 중 바뀐 것만 다시 재는 일.
+///
+/// 바뀐 순간 메인 액터에서 그때의 얼굴로 만들고(`People.takeNearbyWork`), 메인 액터 밖에서 재서 거리 표 전체를 새로 만든 뒤(`measure`),
+/// 만든 순서대로 붙인다(`People.apply(_:)`). 표가 얼굴 수만큼 커서 고쳐 만드는 것도 메인 액터 밖에서 한다.
+/// 같은 얼굴이나 사람이 또 바뀌면 다음 일이 그때의 얼굴로 다시 재서, 순서대로 붙이면 마지막 얼굴과 맞는다.
+struct NearbyWork: Sendable {
+    /// 어느 읽기에서 나온 일인지. 그사이 인물 탭을 다시 읽었으면 붙이지 않는다.
+    let loadId: UUID
+    let revision: Int
+    /// 지금 이름 없는 얼굴(숨긴 얼굴 포함, 휴지통 사진 빼고)과 이름 붙은 얼굴.
+    let unknown: [Face]
+    let named: [Face]
+    /// 이름이 없어진 얼굴. 이름 붙은 얼굴 전체와 새로 잰다.
+    let unnamed: Set<Face.ID>
+    /// 얼굴이 빠진 사람. 빠진 얼굴로 잰 거리가 가장 가까운 것일 수 있어 그 사람의 남은 얼굴로 다시 잰다. 남은 얼굴이 없으면 거리가 없어진다.
+    let shrunk: Set<Tag.ID>
+    /// 이름이 붙은 얼굴. 그 사람과 더 가까워질 수만 있어 이 얼굴과의 거리만 재서 가까운 쪽을 남긴다.
+    let added: Set<Face.ID>
+
+    /// `nearby`는 바로 앞 일까지 붙인 표다.
+    func measure(onto nearby: [Face.ID: [Tag.ID: Double]]) -> NearbyResult {
+        let unknownIds = Set(unknown.map(\.id))
+        let rows = NameSuggester.nearby(unknown: unknown.filter { unnamed.contains($0.id) }, named: named)
+        let columns = NameSuggester.nearby(unknown: unknown, named: named.filter { shrunk.contains($0.tagId ?? "") })
+        let closer = NameSuggester.nearby(unknown: unknown, named: named.filter { added.contains($0.id) })
+
+        let dropped = shrunk
+        var nearby = dropped.isEmpty ? nearby : nearby.mapValues { $0.filter { !dropped.contains($0.key) } }
+        // 이름이 붙어 잴 것이 없어진 얼굴.
+        for faceId in added.subtracting(unknownIds) { nearby[faceId] = nil }
+        for (faceId, distances) in columns { nearby[faceId, default: [:]].merge(distances, uniquingKeysWith: min) }
+        for (faceId, distances) in closer { nearby[faceId, default: [:]].merge(distances, uniquingKeysWith: min) }
+        for faceId in unnamed.intersection(unknownIds) { nearby[faceId] = rows[faceId] }
+        return NearbyResult(loadId: loadId, revision: revision, nearby: nearby.filter { !$0.value.isEmpty })
+    }
+}
+
+/// `NearbyWork`로 다시 잰 거리 표.
+struct NearbyResult: Sendable {
+    let loadId: UUID
+    let revision: Int
+    let nearby: [Face.ID: [Tag.ID: Double]]
 }

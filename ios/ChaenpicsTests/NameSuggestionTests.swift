@@ -127,9 +127,9 @@ struct NameSuggestionTests {
         #expect(suggestedName(hiddenPerson) == nil)
         var hiddenFace = try people(faces, dismissed: [.init(kind: .hiddenFace, targetId: "u", dismissedAt: .distantPast)])
         #expect(hiddenFace.unknownFaces.isEmpty)
-        // 숨긴 얼굴은 처음에 재지 않아서, 다시 보이게 해도 다시 읽을 때까지 묻지 않는다.
+        // 숨긴 얼굴도 재 두어서, 다시 보이게 하면 다시 읽지 않아도 묻는다.
         hiddenFace.apply(.hidden(.hiddenFace, ["u"], false))
-        #expect(suggestedName(hiddenFace) == nil)
+        #expect(suggestedName(hiddenFace) == "엄마")
     }
 
     @Test("아니에요를 눌렀을 때, 그 묶음에 같은 사람을 다시 묻지 않고 다시 읽어도 그래야 한다")
@@ -159,7 +159,7 @@ struct NameSuggestionTests {
         #expect(again.faceIds == face.faceIds && reopened.loader.value?.suggestion(for: again) == nil)
     }
 
-    @Test("읽은 뒤 이름 붙이기를 되돌려 얼굴이 빠진 사람이 있을 때, 다시 읽을 때까지 그 사람을 묻지 않고 견줄 때는 세야 한다")
+    @Test("이름 붙이기를 되돌려 얼굴이 빠진 사람이 있을 때, 다시 잴 때까지 묻지 않고 다시 재면 남은 얼굴로 견줘야 한다")
     func skipsPersonWhoLostFaces() throws {
         // 엄마의 얼굴 x가 u와 거의 같다. 지민은 u와 58도(0.470)로 기준 안이지만 엄마보다 훨씬 멀다.
         var people = try people([
@@ -171,6 +171,11 @@ struct NameSuggestionTests {
         people.apply(.faces(["x"], nil))
         let u = try #require(people.unknownFaces.first { $0.faceIds == ["u"] })
         #expect(people.suggestion(for: u) == nil)
+        // 다시 재면 엄마의 남은 얼굴(100도)은 u와 멀고, 지민만 기준 안이라 지민을 묻는다.
+        let workTaken = people.takeNearbyWork()
+        let work = try #require(workTaken)
+        people.apply(work.measure(onto: try #require(people.nearby(for: work))))
+        #expect(people.suggestion(for: u)?.tag.name == "지민")
     }
 
     @Test("아니에요를 누른 사람이 가장 가까울 때, 그다음 사람이 기준 안이어도 비슷하면 묻지 않아야 한다")

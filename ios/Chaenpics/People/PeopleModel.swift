@@ -36,6 +36,10 @@ final class PeopleModel {
     /// "맞아요"에서 뺀 얼굴을 그 사람이 아니라고 적은 기록. 그 이름 붙이기를 되돌리면 함께 거둔다.
     /// 되돌리기는 앱을 다시 켜면 사라져서 이 기록도 메모리에만 둔다.
     private var declinedByChange: [PhotoChange.ID: (tagId: Tag.ID, faceIds: Set<Face.ID>)] = [:]
+    /// 바뀐 얼굴을 다시 재는 일(`NearbyWork`)의 마지막. 다음 일은 이것을 기다려 만든 순서대로 붙인다.
+    private var lastRemeasure: Task<Void, Never>?
+    /// 다시 재는 중인 일의 수. 닮은 얼굴 시트가 넣은 뒤 새 추천을 기다리는 동안 비었다고 말하지 않게 한다.
+    private(set) var remeasuringCount = 0
 
     init(repository: any PhotoRepository, editor: PhotoEditor, rejections: NameSuggestionRejections = .standard) {
         self.repository = repository
@@ -117,8 +121,13 @@ final class PeopleModel {
 
     /// "엄마예요?"에 "아니에요"를 눌렀다. 이 묶음에는 그 사람을 다시 묻지 않는다. 사진과 이름은 바뀌지 않는다.
     func rejectSuggestion(_ tagId: Tag.ID, for face: UnknownFace) {
-        rejections.insert(tagId, for: face.faceIds)
-        loader.update { $0.apply(.rejectedSuggestion(face.faceIds, tagId, true)) }
+        rejectSuggestion(tagId, for: face.faceIds)
+    }
+
+    /// 닮은 얼굴 시트에서 고른 얼굴에 "아니에요"를 눌렀다. 이 얼굴들은 그 사람에게 다시 추천하지도 묻지도 않는다.
+    func rejectSuggestion(_ tagId: Tag.ID, for faceIds: Set<Face.ID>) {
+        rejections.insert(tagId, for: faceIds)
+        loader.update { $0.apply(.rejectedSuggestion(faceIds, tagId, true)) }
     }
 
     func setHidden(_ isHidden: Bool, person id: Tag.ID) async throws {
@@ -159,7 +168,26 @@ final class PeopleModel {
             $0.apply(.faces(change.faceIds, change.tag.id))
             if let merged = change.merged { $0.apply(.removed(merged.id)) }
         }
+        remeasure()
         editor.keep(change)
+    }
+
+    /// 이름이 바뀐 얼굴과 사람만 메인 액터 밖에서 다시 재서, 묻는 사람과 닮은 얼굴 추천이 바로 늘거나 준다.
+    /// 일은 바뀐 바로 뒤의 얼굴로 만들고, 재는 것과 표를 고쳐 만드는 것은 앞의 일이 끝난 뒤에 메인 액터 밖에서 한다.
+    func remeasure() {
+        var work: NearbyWork?
+        loader.update { work = $0.takeNearbyWork() }
+        guard let work else { return }
+        let previous = lastRemeasure
+        remeasuringCount += 1
+        lastRemeasure = Task {
+            await previous?.value
+            defer { remeasuringCount -= 1 }
+            // 그사이 다시 읽었으면 새 읽기가 전체를 쟀다.
+            guard let nearby = loader.value?.nearby(for: work) else { return }
+            let result = await Task.detached(priority: .userInitiated) { work.measure(onto: nearby) }.value
+            loader.update { $0.apply(result) }
+        }
     }
 
     /// 얼굴에 붙이며 만든 이름은, 그 뒤에 다른 사진에도 붙였으면 남고 아니면 함께 없어진다.
@@ -183,6 +211,7 @@ final class PeopleModel {
             $0.apply(.faces(change.faceIds, change.merged?.id))
             if let merged = change.merged { $0.apply(.hidden(.hiddenPerson, [merged.id], change.wasMergedHidden)) }
         }
+        remeasure()
         editor.forget(change)
         // 뺀 얼굴은 이 이름 붙이기에서 아니라고 답한 것이라, 되돌리면 다시 물을 수 있게 거둔다. 그 전부터 아니라고 했던 얼굴은 남긴다.
         if let declined = declinedByChange.removeValue(forKey: change.id) {

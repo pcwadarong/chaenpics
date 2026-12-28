@@ -485,19 +485,21 @@ struct FacePicks: View {
 }
 
 /// 고른 얼굴은 민트 바탕의 체크, 뺀 얼굴은 빈 흰 칸. 색만으로 가르지 않는다.
+/// 묶음의 얼굴을 일부만 골랐으면(`isPartial`) 민트 바탕의 가로줄이다. iOS의 일부 선택 표시와 같다.
 /// 얼굴은 칸 높이의 80%쯤을 채우고 양옆에만 칸 폭의 20%쯤이 남는다. 그 틈의 맨 구석에 들어가는 크기라 얼굴 테두리와 눈, 입을 덮지 않는다.
-private struct PickMark: View {
+struct PickMark: View {
     let isPicked: Bool
+    var isPartial = false
 
     @ScaledMetric(relativeTo: .caption) private var size = 12
 
     var body: some View {
-        Image(systemName: "checkmark")
+        Image(systemName: isPartial ? "minus" : "checkmark")
             .font(.system(size: size * 0.55, weight: .bold))
             .foregroundStyle(Theme.Colors.ink)
-            .opacity(isPicked ? 1 : 0)
+            .opacity(isPicked || isPartial ? 1 : 0)
             .frame(width: size, height: size)
-            .background(isPicked ? Theme.Colors.accent : Theme.Colors.white)
+            .background(isPicked || isPartial ? Theme.Colors.accent : Theme.Colors.white)
             .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
             .accessibilityHidden(true)
     }
