@@ -68,7 +68,7 @@ struct ExportSheet: View {
                     form.draft.isZip = false
                 }
                 OptionCard(
-                    title: "ZIP 하나로", detail: form.draft.keepsFolders ? "폴더 구조 그대로 묶기" : "폴더 없이 한데 묶기",
+                    title: "ZIP 하나로", detail: "파일 하나로",
                     isSelected: form.draft.isZip
                 ) {
                     form.draft.isZip = true

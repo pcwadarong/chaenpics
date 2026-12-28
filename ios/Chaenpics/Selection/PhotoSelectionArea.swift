@@ -53,7 +53,7 @@ struct PhotoSelectionArea<Content: View>: View {
                 .onDisappear { if form.isUncertain { Task { await reload() } } }
         }
         .sheet(item: $openTagForm) { form in
-            BatchTagSheet(form: form) { selection = nil }
+            BatchTagSheet(form: form, createTag: editor.createTag) { selection = nil }
                 .onDisappear { if form.picker.isUncertain { Task { await reload() } } }
         }
         .sheet(item: $dateForm) { form in

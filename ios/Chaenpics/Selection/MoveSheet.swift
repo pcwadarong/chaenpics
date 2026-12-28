@@ -46,6 +46,8 @@ struct MoveSheet: View {
         }
     }
 
+    static let maxFieldDepth = 4
+
     private var divider: some View { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
 
     /// 새 폴더가 놓일 줄의 이름과 같은 자리에서 시작한다.
@@ -57,7 +59,8 @@ struct MoveSheet: View {
             placeHint: form.newFolderParent.map { "\($0.name) 안에 만들어요" } ?? "맨 위에 만들어요",
             close: form.stopAddingFolder
         )
-        .padding(.leading, CGFloat(depth) * 20 + Theme.Spacing.minTouchTarget)
+        // 깊은 폴더에서 칸이 좁아지지 않게 네 단까지만 들인다.
+        .padding(.leading, CGFloat(min(depth, Self.maxFieldDepth)) * 20 + Theme.Spacing.minTouchTarget)
         .padding(.trailing, 12)
         .padding(.vertical, 8)
     }

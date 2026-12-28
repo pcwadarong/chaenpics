@@ -58,10 +58,18 @@ struct PhotoScreen: View {
     @State private var waitingTrashErrors: [String] = []
     @State private var liveVideoForm: BatchForm?
     @State private var borrowedPlace: PlaceBorrowTarget?
+    /// 정보의 폴더 줄에서 옮길 사진. 묶음은 함께 옮긴다.
+    @State private var movingPhotos: MovingPhotos?
     /// 편집 화면. 들어갈 때의 사진 한 장을 들고, 장이 넘어가도 따라가지 않는다.
     @State private var editSession: PhotoEditSession?
     /// 지우려던 묶음의 사진마다 그 묶음의 사진 전부. 다시 읽은 목록에는 휴지통에 간 사진이 없어, 남은 사진을 여기서 찾는다.
     @State private var trashedBundles: [Photo.ID: [Photo.ID]] = [:]
+
+    private struct MovingPhotos: Identifiable {
+        let photos: [Photo]
+
+        var id: Photo.ID { photos[0].id }
+    }
 
     /// 롤 날짜를 바꾸러 들어온 사진과 그 롤.
     private struct DatedRoll: Identifiable {
@@ -218,12 +226,19 @@ struct PhotoScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .modifier(PhotoBarBackground())
         .toolbar {
-            ToolbarItem(placement: .principal) { Text(verbatim: "").accessibilityHidden(true) }
+            // 사진 앱처럼 가운데에 찍은 날과 시각을 둔다. 읽기 전과 정보가 열린 동안은 비워 둔다.
+            // 정보가 열리면 작아진 사진이 막대 뒤에 오고, 찍은 날은 정보의 첫 칸이 보여 준다.
+            ToolbarItem(placement: .principal) { takenTitle(panel.showsInfo ? nil : loader.value?.info(of: shownId)?.photo) }
             controls
         }
         .toolbar(.visible, for: .bottomBar)
         // 정보는 닫히면 사라지고, 넘기면 새로 만들어진다. 그래도 읽기와 별은 이어져야 해서 화면에 단다.
         .loads(loader)
+        .sheet(item: $movingPhotos) { moving in
+            PhotoMoveSheet(photos: moving.photos, repository: repository, editor: editor) {
+                Task { await loader.load() }
+            }
+        }
         .sheet(item: $datedPhoto) { photo in
             // 묶음은 한 장처럼 다뤄 날짜를 함께 바꾼다. 한쪽만 바뀌면 그리드에서 두 칸으로 갈라진다.
             let photos = bundle(of: photo)
@@ -366,7 +381,8 @@ struct PhotoScreen: View {
                             let places = library.placeSuggestions(for: photoId)
                             guard !places.isEmpty else { return }
                             borrowedPlace = PlaceBorrowTarget(photos: bundle(of: info.photo), places: places)
-                        }
+                        },
+                        moveFolder: { movingPhotos = MovingPhotos(photos: bundle(of: info.photo)) }
                     )
                 } else {
                     MessageText("사진을 찾을 수 없어요")
@@ -460,6 +476,27 @@ struct PhotoScreen: View {
 
     private func shiftTime(byMinutes minutes: Int, confirmed: TimeShiftTarget) async throws {
         try await editor.shiftTime(of: confirmed, byMinutes: minutes)
+    }
+
+    /// 찍은 곳 기준의 날짜와 시각 두 줄. "2026.12.18 금", "12:10"
+    /// 세로로 꽉 찬 사진은 이 자리까지 올라와서, 뒤로 버튼과 같은 유리 알약 위에 둬 어떤 사진에서도 읽히게 한다.
+    @ViewBuilder
+    private func takenTitle(_ photo: Photo?) -> some View {
+        if let photo {
+            let clock = photo.localClock
+            VStack(spacing: 0) {
+                Text(DayText.withWeekday(clock.gmtDay))
+                    .foregroundStyle(.primary)
+                Text(clock.gmtClock)
+                    .foregroundStyle(.secondary)
+            }
+            .font(Theme.Fonts.meta(.small))
+            .lineLimit(1)
+            .modifier(TitleGlass())
+            .accessibilityElement(children: .combine)
+        } else {
+            Text(verbatim: "").accessibilityHidden(true)
+        }
     }
 
     /// 사진 앱처럼 내보내기, 즐겨찾기, 정보, 편집, 삭제를 아래 막대에 고르게 둔다. 위 막대에는 시스템 뒤로 버튼만 남는다.
@@ -647,6 +684,20 @@ struct PhotoScreen: View {
                 return
             }
             vanishingId = nil
+        }
+    }
+}
+
+/// 위 막대 가운데 날짜의 바탕. iOS 26은 막대의 버튼처럼 유리 알약에 두고, 그 아래는 막대 바탕이 있어 그대로 둔다.
+private struct TitleGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content
+                .padding(.horizontal, 14)
+                .padding(.vertical, 5)
+                .glassEffect(.regular, in: .capsule)
+        } else {
+            content
         }
     }
 }

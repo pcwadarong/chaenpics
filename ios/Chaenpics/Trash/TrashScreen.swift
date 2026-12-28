@@ -29,9 +29,12 @@ struct TrashScreen: View {
         let isPurging = purgeForm?.isSaving == true
 
         VStack(spacing: 0) {
+            // 비었으면 "휴지통이 비어 있어요"가 장 수를 말하고, 고를 것이 없어 선택 버튼도 두지 않는다.
             SubScreen(title: "휴지통", meta: trash?.meta) {
-                SelectToggle(selection: $selection)
-                    .disabled(isPurging || selection == nil && trash?.photos.isEmpty != false)
+                if selection != nil || trash?.photos.isEmpty != true {
+                    SelectToggle(selection: $selection)
+                        .disabled(isPurging || selection == nil && trash == nil)
+                }
             } content: {
                 LoadableView(loader: loader, failureMessage: "휴지통을 불러오지 못했어요", content: content)
                     .disabled(isPurging)
@@ -126,7 +129,7 @@ private struct TrashSelectionBar: View {
 }
 
 private extension TrashContents {
-    var meta: String {
-        photos.isEmpty ? photos.count.photoCountText : "\(photos.count.photoCountText) · \(totalBytes.byteText)"
+    var meta: String? {
+        photos.isEmpty ? nil : "\(photos.count.photoCountText) · \(totalBytes.byteText)"
     }
 }

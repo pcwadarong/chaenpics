@@ -20,6 +20,8 @@ struct PhotoInfoView: View {
     var placeSuggestions: [BorrowedPlace] = []
     /// 장소를 고르고 확인받는 시트를 연다. 여기서는 저장하지 않는다.
     var borrowPlace: () -> Void = {}
+    /// 폴더 줄을 누르면 옮기기 시트를 연다.
+    var moveFolder: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openConnections) private var openConnections
@@ -264,16 +266,29 @@ struct PhotoInfoView: View {
         }
     }
 
+    /// 폴더는 이름표를 붙여 다른 줄처럼 읽히게 하고, 누르면 옮긴다.
     private var filmAndFolder: some View {
-        AdaptiveStack(spacing: 12) {
-            if let film = photo.filmText { Text(film) }
-            Spacer(minLength: 0)
-            Text(info.folderPath.joined(separator: " / "))
-                .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
-                .accessibilityLabel("폴더 \(info.folderPath.joined(separator: ", "))")
+        VStack(alignment: .leading, spacing: 0) {
+            if let film = photo.filmText { detail("필름", film).padding(.bottom, 8) }
+            Button(action: moveFolder) {
+                AdaptiveStack(spacing: dynamicTypeSize.isAccessibilitySize ? 2 : 12) {
+                    Text("폴더")
+                        .foregroundStyle(Theme.Colors.pencil)
+                    Text(info.folderPath.joined(separator: " / "))
+                        .foregroundStyle(Theme.Colors.ink)
+                        .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
+                        .frame(maxWidth: .infinity, alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
+                }
+                .font(Theme.Fonts.meta(.small))
+                .frame(minHeight: Theme.Spacing.minTouchTarget)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("폴더 \(info.folderPath.joined(separator: ", "))")
+            .accessibilityHint("다른 폴더로 옮겨요")
+            // 글자 위아래로 넓힌 터치 영역만큼 아래 줄과 벌어지지 않게 한다.
+            .padding(.vertical, -10)
         }
-        .font(Theme.Fonts.meta(.small))
-        .foregroundStyle(Theme.Colors.pencil)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 10)
         .overlay(alignment: .top) { Theme.Colors.rule.frame(height: Theme.Shape.outline) }

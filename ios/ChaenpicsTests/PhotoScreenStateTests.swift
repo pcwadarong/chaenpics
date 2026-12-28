@@ -31,7 +31,7 @@ struct PhotoScreenStateTests {
 
         let order = [
             "정보", "찍은 날, 2026.10.02", "날짜 바꾸기", "엄마", "메모", "링크", "링크 추가",
-            "Portra 400 · 롤 07", "출처, 필름 스캔", "크기, 3637 × 2433", "위치, 애월", "EXIF 원문, 없음",
+            "필름, Portra 400 · 롤 07", "폴더 여행, 2026.10 제주, 1일차", "출처, 필름 스캔", "크기, 3637 × 2433", "위치, 애월", "EXIF 원문, 없음",
         ]
         var previousY = -CGFloat.infinity
         for label in order {
@@ -39,12 +39,14 @@ struct PhotoScreenStateTests {
             #expect(frame.midY > previousY, "\(label)")
             previousY = frame.midY
         }
-        for label in ["roll07_14.jpg · 4.8MB", "파일 날짜 2026.11.20", "폴더 여행, 2026.10 제주, 1일차"] {
+        for label in ["roll07_14.jpg · 4.8MB", "파일 날짜 2026.11.20"] {
             #expect(screen.exists(label), "\(label)")
         }
         // 막대의 버튼은 크기를 시스템이 정한다.
         try await waitUntil { screen.barElement("이 사진 내보내기") != nil }
-        for label in ["날짜 바꾸기", "롤 7장 전부 바꾸기", "태그 추가", "링크 추가", "제주 글 2편 링크 고치기"] {
+        for label in [
+            "날짜 바꾸기", "롤 7장 전부 바꾸기", "태그 추가", "링크 추가", "제주 글 2편 링크 고치기", "폴더 여행, 2026.10 제주, 1일차",
+        ] {
             let frame = try await screen.find(label).accessibilityFrame
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }
@@ -256,6 +258,20 @@ struct PhotoScreenStateTests {
         #expect(screen.element("EXIF 원문")?.accessibilityValue == "펼쳐짐")
         try await screen.tap("EXIF 원문")
         try await waitUntil { !showsText() }
+    }
+
+    @Test("폴더 줄에서 새 폴더를 만들어 옮겼을 때, 폴더 줄에 새 폴더 이름이 나와야 한다", .timeLimit(.minutes(1)))
+    func movesIntoNewFolder() async throws {
+        let screen = try screen("photo-01", repository: MockPhotoRepository(library: library))
+        let sheet = { screen.window.rootViewController?.presentedViewController }
+        try await screen.tap("폴더 받은 편지함")
+        try await screen.tap("새 폴더")
+        try await waitUntil { sheet()?.view.descendant(UITextField.self) != nil }
+        try #require(sheet()?.view.descendant(UITextField.self)).insertText("연사")
+        try await screen.tap("만들기")
+        try await screen.tap("연사로 1장 옮기기")
+        try await waitUntil { sheet() == nil }
+        try await screen.find("폴더 연사")
     }
 }
 
