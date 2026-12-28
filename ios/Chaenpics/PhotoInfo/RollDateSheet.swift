@@ -34,7 +34,7 @@ struct RollDateSheet: View {
     /// 앞 단계의 버튼보다 훨씬 위에 놓인다. 두 번 이어 눌러도 확인까지 눌리지 않는다.
     @ViewBuilder
     private var confirmation: some View {
-        Text("롤 \(form.roll.rollNo)의 사진 \(countText)을 모두 \(form.dayText)로 바꿔요. 시각은 사진마다 그대로예요")
+        Text("롤 \(form.roll.rollNo)의 사진 \(countText)을 모두 \(form.dayText.withDirection) 바꿔요. 시각은 사진마다 그대로예요")
             .font(Theme.Fonts.body)
             .foregroundStyle(Theme.Colors.ink)
         if let notice = form.mergedDaysNotice {
