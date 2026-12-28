@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 /// 서버에서 끝까지 받은 목록(`HTTPLibrary`)을 폰에 남긴다. 서버에 닿지 못할 때 이 값으로 폴더와 사진을 보여준다.
 ///
@@ -24,6 +25,11 @@ actor LibraryCache {
     private var database: SQLiteDatabase?
     /// 디스크에 있는 목록. 목록마다 이것과 비교해 달라진 것만 다시 쓴다. 디스크와 같은지 모르면 nil이고, 그때는 모두 쓴다.
     private var saved: HTTPLibrary?
+    /// 버전 3 파일을 옮기다 디스크가 모자라거나 읽고 쓰지 못해 멈췄다. 파일은 버전 3 그대로 멀쩡하다.
+    /// 이번 실행은 캐시 없이 가고 파일에 아무것도 쓰지 않는다. 다음에 켤 때 다시 옮긴다.
+    private var isMoveDeferred = false
+    /// 파일을 지운 횟수(`removeAll`). 늘었으면 디스크의 벡터도 없다. 디스크에 있다고 알던 벡터를 다시 받게 한다.
+    private(set) var fileResets = 0
 
     init(directory: URL) {
         self.directory = directory
@@ -69,6 +75,8 @@ actor LibraryCache {
             )
             saved = library
             return library
+        } catch is MoveDeferred {
+            return nil
         } catch {
             removeAll()
             return nil
@@ -92,6 +100,8 @@ actor LibraryCache {
         }
         do {
             try write(library, over: saved, syncPoint: syncPoint)
+        } catch is MoveDeferred {
+            return false
         } catch {
             removeAll()
             do {
@@ -338,6 +348,8 @@ actor LibraryCache {
     func removeAll() {
         database = nil
         saved = nil
+        isMoveDeferred = false
+        fileResets += 1
         for suffix in ["", "-journal", "-wal", "-shm"] {
             try? FileManager.default.removeItem(at: directory.appending(path: "library.sqlite\(suffix)"))
         }
@@ -382,10 +394,15 @@ actor LibraryCache {
     }
 
     /// 열지 못하거나, 모양이 다르거나, 표를 만들다 꺼진 파일은 지우고 새로 만든다. 서버에서 다시 받으면 된다.
+    /// 버전 3을 옮기다 파일 탓이 아닌 오류로 멈췄으면 지우지 않고 `MoveDeferred`를 던진다. 이번 실행은 다시 옮기지 않는다.
     private func open() throws -> SQLiteDatabase {
         if let database { return database }
+        if isMoveDeferred { throw MoveDeferred() }
         do {
             database = try openFile()
+        } catch is MoveDeferred {
+            isMoveDeferred = true
+            throw MoveDeferred()
         } catch {
             removeAll()
             database = try openFile()
@@ -414,8 +431,13 @@ actor LibraryCache {
             }
             return database
         case 3:
-            // 한 트랜잭션으로 옮긴다. 실패하면 3인 채로 남고, 부르는 쪽(`open`)이 파일을 지워 서버에서 다시 받는다.
-            try database.transaction { try Self.moveVectors(in: database) }
+            // 한 트랜잭션으로 옮긴다. 실패하면 3인 채로 남는다. 줄을 풀지 못했거나 파일이 깨졌으면 부르는 쪽(`open`)이 지워 서버에서 다시 받는다.
+            // 디스크가 모자라거나 읽고 쓰지 못한 것이면 멀쩡한 파일이라 두고, 다음에 켤 때 다시 옮긴다. 디스크가 모자랄 때 지우면 서버에 닿지 못하는 동안 빈 화면이다.
+            do {
+                try database.transaction { try Self.moveVectors(in: database) }
+            } catch where !Self.isBroken(by: error) {
+                throw MoveDeferred()
+            }
             // 벡터 줄이 4KB 페이지에 하나씩 들어가 파일이 줄지 않는다. 한 번 다시 짠다. 못 해도 파일은 그대로 쓸 수 있다.
             try? database.execute("PRAGMA page_size = \(Self.pageSize); VACUUM")
             return database
@@ -445,6 +467,16 @@ actor LibraryCache {
         try database.run("INSERT INTO embeddings (id, vector) VALUES (?, ?)", vectorRows)
         try database.execute("PRAGMA user_version = \(schemaVersion)")
     }
+
+    /// 옮기기가 실패한 까닭이 파일에 있는지. 줄을 풀지 못했거나(`moveVectors`가 던진 -1, 풀기 오류), 얼굴 id가 겹쳤거나, 파일이 깨졌으면 그렇다.
+    /// 디스크 모자람(`SQLITE_FULL`), 읽기·쓰기 오류(`SQLITE_IOERR`), 잠김, 읽기 전용은 파일 탓이 아니라 다시 하면 된다.
+    static func isBroken(by error: any Error) -> Bool {
+        guard let failure = error as? SQLiteDatabase.Failure else { return true }
+        return failure.code == -1 || [SQLITE_CORRUPT, SQLITE_NOTADB, SQLITE_FORMAT, SQLITE_CONSTRAINT, SQLITE_MISMATCH].contains(failure.code & 0xFF)
+    }
+
+    /// 버전 3을 옮기지 못했고 파일은 그대로 둔다(`isMoveDeferred`).
+    private struct MoveDeferred: Error {}
 
     /// SQLite 페이지 크기. 벡터 한 줄이 2KB 남짓이라 기본 4KB 페이지에는 하나씩만 들어가 절반이 빈다. 16KB면 일곱 줄이 들어간다.
     private static let pageSize = 16_384

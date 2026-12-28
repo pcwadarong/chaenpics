@@ -342,9 +342,19 @@ actor HTTPLibrarySync {
         forgetVectorsInMemory()
     }
 
-    /// 로그아웃했다. 디스크의 얼굴 벡터도 지운다. 얼굴 정보라 남기지 않는다. 목록은 그대로 두어, 다시 로그인하면 벡터만 다시 받는다.
-    func signOut() async {
-        forgetVectorsInMemory()
+    /// 사용자가 로그아웃했다. 디스크의 얼굴 벡터도 지운다. 얼굴 정보라 남기지 않는다. 목록은 그대로 두어, 다시 로그인하면 벡터만 다시 받는다.
+    /// `work`(기기 등록 해제, 네트워크)보다 먼저 지워, 그사이 앱이 꺼져도 남지 않게 한다. 끝난 뒤 한 번 더 지운다.
+    /// 받던 것을 버려도 기다리던 읽기가 다시 받는다(`join`). 기다리는 동안 그 받기가 벡터를 다시 쓸 수 있다. 부른 쪽은 이 뒤에 바로 토큰을 지운다.
+    /// 화면을 버릴 때의 `endSession`과 어느 쪽이 먼저일지 몰라 여기서도 받던 것을 버린다.
+    /// 401로 로그인이 풀린 것은 사용자가 로그아웃한 것이 아니라 부르지 않는다. 그때는 벡터를 남긴다.
+    func signOut(around work: @Sendable () async -> Void = {}) async {
+        await forgetVectors()
+        await work()
+        await forgetVectors()
+    }
+
+    private func forgetVectors() async {
+        endSession()
         _ = await onDisk { await $0.removeFaceVectors() }
     }
 
@@ -723,14 +733,20 @@ actor HTTPLibrarySync {
         // 쓰기는 이 뒤로 기다리지 않는다. 그 답은 디스크의 줄에서 이 저장 뒤에 들어간다(`onDisk`).
         // 목록과 토큰은 한 트랜잭션에 들어간다(`LibraryCache.save`). 중간에 꺼져도 옛 목록에 새 토큰이 붙지 않는다.
         let inline = inlineVectors
-        let isSaved = await onDisk { cache in
+        let sessionBefore = session
+        let disk = await onDisk { cache in
+            let resets = await cache.fileResets
             let isSaved = await cache.save(library, syncPoint: sync)
             await cache.saveOwnWrites(OwnWrites())
             // 옛 서버는 목록에 벡터를 넣어 준다. 목록을 둔 뒤에 두어야 목록에 있는 얼굴의 것으로 남는다.
             await cache.saveFaceVectors(inline)
-            return isSaved
+            return (isSaved: isSaved, isReset: await cache.fileResets != resets)
         }
-        startVectorFill()
+        let isSaved = disk?.isSaved
+        // 저장하다 파일을 새로 만들었으면 디스크의 벡터가 없다. 있다고 알던 것을 버려 다시 받는다.
+        if disk?.isReset == true { storedVectorIds = [] }
+        // 저장을 기다리는 사이 로그아웃했으면 벡터를 받지 않는다. 지운 벡터를 다시 쓰지 않는다.
+        if session == sessionBefore { startVectorFill() }
         if isSaved == true, filesChanged, let files {
             // 이름 계산(사진마다 sha256)과 지우기가 1만 장이면 1초쯤 걸려 actor 밖에서 한다. 그사이 받은 파일은 남긴다.
             // 바뀐 것 받기는 지운 사진이나 편집한 사진이 있을 때만 한다. 5분마다 1만 장을 훑지 않는다.

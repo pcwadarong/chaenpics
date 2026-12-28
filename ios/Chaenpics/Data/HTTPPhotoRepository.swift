@@ -335,8 +335,8 @@ extension HTTPPhotoRepository: ServerConnection {
     func setActive(_ active: Bool) async { await library.setActive(active) }
     func acknowledgeReread() async { await library.acknowledgeReread() }
     func endSession() async { await library.endSession() }
-    /// 로그아웃할 때 폰에 받아 둔 얼굴 벡터를 지운다.
-    func forgetFaceVectors() async { await library.signOut() }
+    /// 로그아웃할 때 폰에 받아 둔 얼굴 벡터를 `work`의 앞뒤로 지운다(`HTTPLibrarySync.signOut`).
+    func forgetFaceVectors(around work: @Sendable () async -> Void = {}) async { await library.signOut(around: work) }
     func dropApplied() async throws { try await sender.dropApplied() }
     func resend(_ changeId: PhotoChange.ID) async throws { try await sender.resend(changeId) }
     func discard(_ changeId: PhotoChange.ID) async throws -> DiscardedChange? { try await sender.discard(changeId) }
