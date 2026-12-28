@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// 설정 탭. 알림, 집 위치, 비슷한 사진 기준, 웹 바로가기가 있다. 시안이 없어 `docs/DESIGN.md`의 토큰과 공용 컴포넌트로 만들었다.
-/// 설명 글은 없으면 잘못 고르거나 놀랄 것만 한 줄로 둔다.
+/// 설명 줄은 두지 않는다(소유자 결정, 2026-12-28). 놀랄 수 있는 것은 VoiceOver 힌트로만 알린다.
 struct SettingsScreen: View {
     let notifier: PhoneNotifier
     let homes: HomeLocationStore
@@ -23,42 +23,36 @@ struct SettingsScreen: View {
     /// 로그인해야 쓰는 빌드에서만 있다(`LoginGate`).
     @Environment(\.signOut) private var signOut
 
-    static let phoneKinds = AppNotification.Kind.allCases.filter { !$0.isServerPush }
-    static let serverKinds = AppNotification.Kind.allCases.filter(\.isServerPush)
+    /// 이 빌드의 웹 뷰어. 목데이터와 Local 빌드에는 없다. 시험에서 바꾼다.
+    var webURL = WebViewer.current
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 TabHeader(tab: .settings)
-                VStack(alignment: .leading, spacing: 0) {
+                // 묶음 사이는 모두 같은 간격이다. 묶음 안은 머리글과 흰 카드이고 설명 줄은 두지 않는다.
+                VStack(alignment: .leading, spacing: Self.sectionGap) {
                     permission
-                    group("폰에서 보내는 알림", kinds: Self.phoneKinds)
-                    caption("같은 알림은 일주일에 한 번만 와요")
-                    group("서버에서 보내는 알림", kinds: Self.serverKinds)
-                        .padding(.top, 24)
-                    caption("아직 준비 중이라 오지 않아요")
-                    sectionTitle("집과 자주 가는 곳")
-                        .padding(.top, 32)
-                    placesSection
-                    sectionTitle("비슷한 사진")
-                        .padding(.top, 32)
-                    SegmentPicker(options: SimilarSettings.Level.allCases, selection: $similarLevel, title: \.title)
-                    caption("직접 묶거나 푼 건 두고, 다음에 앱을 열 때 다시 묶어요")
-                    if let webURL = WebViewer.current {
-                        sectionTitle("웹")
-                            .padding(.top, 32)
-                        WebLinkSection(url: webURL)
-                        caption("컴퓨터에서 열려면 주소를 복사하거나 공유해요")
+                    notifications
+                    VStack(alignment: .leading, spacing: 0) {
+                        sectionTitle("집과 자주 가는 곳")
+                        placesSection
                     }
-                    if signOut != nil {
-                        sectionTitle("계정")
-                            .padding(.top, 32)
-                        wideButton("로그아웃") { confirmsSignOut = true }
+                    VStack(alignment: .leading, spacing: 0) {
+                        // 화면에는 설명 줄을 두지 않는다(소유자 결정, 2026-12-28). 바로 다시 묶지 않는다는 것은 VoiceOver로만 알린다.
+                        // iOS 세그먼트는 칸마다 접근성 요소를 따로 만들어 힌트를 받지 않아, 바로 앞에 읽히는 머리글에 둔다.
+                        sectionTitle("비슷한 사진")
+                            .accessibilityHint("직접 묶거나 푼 건 두고, 다음에 앱을 열 때 다시 묶어요")
+                        SegmentPicker(options: SimilarSettings.Level.allCases, selection: $similarLevel, title: \.title)
+                    }
+                    if webURL != nil || signOut != nil {
+                        webAndAccount
                     }
                     #if DEBUG
-                    sectionTitle("개발용")
-                        .padding(.top, 32)
-                    wideButton("기준값 실험실") { showsThresholdLab = true }
+                    VStack(alignment: .leading, spacing: 0) {
+                        sectionTitle("개발용")
+                        wideButton("기준값 실험실") { showsThresholdLab = true }
+                    }
                     #endif
                 }
                 .padding(.top, 16)
@@ -82,7 +76,7 @@ struct SettingsScreen: View {
             ThresholdLabScreen()
         }
         #endif
-        // 지우는 것이 아니라 red를 쓰지 않는다. 다시 로그인하면 그대로 돌아온다.
+        // 사진을 지우지는 않지만 다른 줄과 갈리게 red로 둔다(소유자 결정, 2026-12-28). 다시 로그인하면 그대로 돌아온다.
         .dialogs { anchor in
             anchor.confirmationDialog("로그아웃할까요?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
                 Button("이 폰에서 로그아웃") { signOut?() }
@@ -101,10 +95,8 @@ struct SettingsScreen: View {
         switch access {
         case nil:
             ProgressView().frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
-                .padding(.bottom, 24)
         case .notDetermined:
             wideButton("알림 허용", prominence: .primary) { access = await notifier.center.requestAccess() }
-                .padding(.bottom, 24)
         case .denied:
             VStack(alignment: .leading, spacing: 8) {
                 Text("알림이 꺼져 있어요")
@@ -114,56 +106,52 @@ struct SettingsScreen: View {
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
                 }
             }
-            .padding(.bottom, 24)
         case .allowed:
             EmptyView()
         }
     }
 
     /// 집과 자주 가는 곳을 한 상자에 둔다. 정한 줄을 누르면 바꾸기와 지우기가 나온다.
-    /// 자주 가는 곳은 집을 정해야 쓰여서, 집이 없으면 그것부터 알린다.
     private var placesSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(spacing: 0) {
-                if let home {
-                    placeRow("집", detail: home.name) {
-                        placeEdit = PlaceEdit(target: .home, form: HomeLocationForm(home: home))
-                    } remove: {
-                        homes.clear()
-                        self.home = nil
-                    }
-                } else {
-                    Button { placeEdit = PlaceEdit(target: .home, form: HomeLocationForm(home: nil)) } label: {
-                        OptionRow(title: "집") { Text("정하기").font(Theme.Fonts.body).foregroundStyle(Theme.Colors.pencil) }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("집 위치 정하기")
+        VStack(spacing: 0) {
+            if let home {
+                placeRow("집", detail: home.name) {
+                    placeEdit = PlaceEdit(target: .home, form: HomeLocationForm(home: home))
+                } remove: {
+                    homes.clear()
+                    self.home = nil
                 }
-                ForEach(places) { place in
-                    divider
-                    placeRow(place.title, detail: place.label.isEmpty ? nil : place.location.name) {
-                        placeEdit = PlaceEdit(
-                            target: .place(place.id), form: HomeLocationForm(home: place.location, label: place.label)
-                        )
-                    } remove: {
-                        places = homes.remove(place.id)
-                    }
-                }
-                divider
-                Button { placeEdit = PlaceEdit(target: .place(nil), form: HomeLocationForm(home: nil, label: "")) } label: {
-                    Text("+ 자주 가는 곳")
-                        .font(Theme.Fonts.body)
-                        .foregroundStyle(Theme.Colors.ink)
-                        .padding(.horizontal, 14)
-                        .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
-                        .contentShape(.rect)
+            } else {
+                Button { placeEdit = PlaceEdit(target: .home, form: HomeLocationForm(home: nil)) } label: {
+                    OptionRow(title: "집") { Text("정하기").font(Theme.Fonts.body).foregroundStyle(Theme.Colors.pencil) }
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("자주 가는 곳 더하기")
+                .accessibilityLabel("집 위치 정하기")
+                .accessibilityHint("집을 정하면 집과 자주 가는 곳에서 먼 사진에 여행 폴더를 추천해요")
             }
-            .card()
-            caption(home == nil ? "집을 정하면 집과 자주 가는 곳에서 먼 사진에 여행 폴더를 추천해요" : "이 폰에만 저장해요")
+            ForEach(places) { place in
+                divider
+                placeRow(place.title, detail: place.label.isEmpty ? nil : place.location.name) {
+                    placeEdit = PlaceEdit(
+                        target: .place(place.id), form: HomeLocationForm(home: place.location, label: place.label)
+                    )
+                } remove: {
+                    places = homes.remove(place.id)
+                }
+            }
+            divider
+            Button { placeEdit = PlaceEdit(target: .place(nil), form: HomeLocationForm(home: nil, label: "")) } label: {
+                Text("+ 자주 가는 곳")
+                    .font(Theme.Fonts.body)
+                    .foregroundStyle(Theme.Colors.ink)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("자주 가는 곳 더하기")
         }
+        .card()
     }
 
     /// 이름과 장소. 누르면 바꾸기와 지우기 메뉴가 열린다.
@@ -199,17 +187,49 @@ struct SettingsScreen: View {
 
     private var divider: some View { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
 
-    private func group(_ title: String, kinds: [AppNotification.Kind]) -> some View {
+    /// 폰이 보내는 것과 서버가 보내는 것을 나누지 않고 한 카드에 둔다. 어느 쪽이든 끄는 곳은 여기 하나다.
+    /// 모든 종류가 일주일에 한 번까지만 온다(폰은 `NotificationLimiter`, 서버는 `api/src/jobs/notify.ts`의 `RESEND_AFTER_MS`).
+    private var notifications: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionTitle(title)
+            sectionTitle("알림")
             VStack(spacing: 0) {
-                ForEach(Array(kinds.enumerated()), id: \.element) { index, kind in
-                    if index > 0 { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
-                    OnOffRow(title: kind.title, isOn: binding(kind))
+                ForEach(Array(AppNotification.Kind.allCases.enumerated()), id: \.element) { index, kind in
+                    if index > 0 { divider }
+                    OnOffRow(title: kind.title, isOn: binding(kind), note: "주 1회")
                 }
             }
             .card()
         }
+    }
+
+    /// 머리글 없이 한 카드에 둔다. 줄 하나로 무엇인지 읽힌다.
+    private var webAndAccount: some View {
+        VStack(spacing: 0) {
+            if let webURL {
+                Link(destination: webURL) {
+                    OptionRow(title: "웹으로 보기") {
+                        Image(systemName: "arrow.up.right")
+                            .font(Theme.Fonts.caption)
+                            .foregroundStyle(Theme.Colors.pencil)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            if signOut != nil {
+                if webURL != nil { divider }
+                Button { confirmsSignOut = true } label: {
+                    Text("로그아웃")
+                        .font(Theme.Fonts.body)
+                        .foregroundStyle(Theme.Colors.red)
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .card()
     }
 
     private func binding(_ kind: AppNotification.Kind) -> Binding<Bool> {
@@ -225,20 +245,14 @@ struct SettingsScreen: View {
         }
     }
 
+    private static let sectionGap: CGFloat = 32
+
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
             .font(Theme.Fonts.label.weight(.bold))
             .foregroundStyle(Theme.Colors.ink)
             .accessibilityAddTraits(.isHeader)
             .padding(.bottom, 8)
-    }
-
-    private func caption(_ text: String) -> some View {
-        Text(text)
-            .font(Theme.Fonts.caption)
-            .foregroundStyle(Theme.Colors.pencil)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 8)
     }
 
     private func wideButton(
