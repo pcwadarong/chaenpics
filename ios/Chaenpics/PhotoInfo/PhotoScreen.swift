@@ -109,6 +109,8 @@ struct PhotoScreen: View {
 
     private func pageIds(_ photoIds: [Photo.ID]) -> [Photo.ID] {
         guard let library = loader.value else { return photoIds }
+        // 줄을 돌아 만드는 값이라 장마다 다시 만들지 않는다.
+        let trashing = trashingIds
         return library.pageIds(photoIds.map { id in
             guard let bundle = trashedBundles[id], library.info(of: id) == nil else { return id }
             return bundle.first { library.info(of: $0) != nil } ?? id
@@ -118,7 +120,7 @@ struct PhotoScreen: View {
             if id == vanishingId { return true }
             // 휴지통에 갔거나 보내는 중인 사진만 남은 장은 뺀다.
             let members = library.bundleMembers(of: id)
-            return !members.isEmpty && !members.allSatisfy { trashingIds.contains($0.id) }
+            return !members.isEmpty && !members.allSatisfy { trashing.contains($0.id) }
         }
     }
 
@@ -241,13 +243,15 @@ struct PhotoScreen: View {
         .toolbar(.visible, for: .bottomBar)
         // 정보는 닫히면 사라지고, 넘기면 새로 만들어진다. 그래도 읽기와 별은 이어져야 해서 화면에 단다.
         .loads(loader)
-        // 사진 정보에서 옮긴 것은 시트가 닫힌 뒤 서버에 들어간다. 그때 다시 읽어 폴더 줄이 새 폴더 이름으로 바뀐다.
-        // 보던 장은 들어올 때의 목록(`photoIds`)에 그대로 있어 다른 사진으로 넘어가지 않는다.
-        // 다른 사진의 일이 끝날 때마다 읽으면, 이어 지우는 동안 목록 전체를 거듭 받는다.
-        .onChange(of: editor.batchSender.savedCount) {
-            if !editor.batchSender.lastSavedIds.isDisjoint(with: members.map(\.id)) { reload() }
+        // 사진 정보에서 새 폴더로 옮긴 것은 시트가 닫힌 뒤 서버에 들어가고, 저장된 수정은 폴더 id만 바꾼다.
+        // 이 화면이 모르는 폴더가 생겼을 때만 다시 읽어 폴더 줄에 새 폴더 이름이 나온다. 그사이 다른 장으로 넘겨도 같다.
+        // 쓸 때마다 읽으면 이어 지우는 동안 목록 전체를 거듭 받는다. 보던 장은 들어올 때의 목록(`photoIds`)이라 넘어가지 않는다.
+        .onChange(of: loader.appliedEditCount) {
+            if loader.value?.hasUnknownFolder(among: photoIds) == true { reload() }
         }
         .onChange(of: trashingIds) { settleTrashes() }
+        // 확인 창은 연 장에만 묶는다. 앞 장의 삭제가 실패해 화면이 그 장으로 돌아가면 창을 닫아, 보이는 사진과 지울 사진이 어긋나지 않게 한다.
+        .onChange(of: photoId) { if trashRequest?.pageId != photoId { trashRequest = nil } }
         .sheet(item: $movingPhotos) { moving in
             PhotoMoveSheet(photos: moving.photos, repository: repository, editor: editor)
         }

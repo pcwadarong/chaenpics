@@ -297,7 +297,7 @@ struct PhotoTrashScreenTests {
         try await waitForPosition("9장 중 4번째", on: screen)
     }
 
-    @Test("사진 화면은 보고 있는 사진의 옮기기가 끝났을 때만 다시 읽고, 다른 사진의 일로는 읽지 않아야 한다", .timeLimit(.minutes(1)))
+    @Test("사진 화면은 모르는 새 폴더로 옮긴 사진이 생겼을 때만 다시 읽고, 그 사진이 보던 장이 아니어도 읽어야 한다", .timeLimit(.minutes(1)))
     func rereadsOnlyForShownPhoto() async throws {
         let base = MockPhotoRepository(library: library)
         let repository = ScriptedRepository(base: base)
@@ -307,19 +307,24 @@ struct PhotoTrashScreenTests {
         try await Task.sleep(for: .milliseconds(300))
         let reads = await repository.photoReads.count
         let keep = try #require(library.folders.first { $0.id == "folder-keep" })
-        func move(_ id: Photo.ID) -> BatchForm {
-            BatchForm(target: BatchTarget(action: .move(to: keep), photos: library.photos.filter { $0.id == id }), editor: editor)
+        func move(_ id: Photo.ID, to folder: Folder) -> BatchForm {
+            BatchForm(target: BatchTarget(action: .move(to: folder), photos: library.photos.filter { $0.id == id }), editor: editor)
         }
 
         // 목 저장소는 보내기 전 확인(`currentPhotos`)도 전체 읽기로 센다. 옮기기 하나에 한 번이다.
-        editor.batchSender.send(move("photo-07"))
+        // 이미 아는 폴더로 옮기면 저장된 수정만으로 폴더 줄이 바뀌어 다시 읽지 않는다. 보던 장이어도 같다.
+        editor.batchSender.send(move("photo-03", to: keep))
         await editor.batchSender.untilIdle()
         try await Task.sleep(for: .milliseconds(300))
         #expect(await repository.photoReads.count == reads + 1)
 
-        editor.batchSender.send(move("photo-03"))
+        // 사진 정보의 옮기기 시트에서 새 폴더를 만들고, 답이 오기 전에 다른 장으로 넘긴 것과 같다.
+        let created = try await repository.createFolder(name: "새 여행", parentId: nil)
+        editor.batchSender.send(move("photo-07", to: created))
         await editor.batchSender.untilIdle()
         try await waitUntil { await repository.photoReads.count == reads + 3 }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await repository.photoReads.count == reads + 3, "다시 읽은 뒤에는 폴더를 알아 또 읽지 않는다")
         // 옮겨도 보던 장은 그대로다.
         try await waitForPosition("10장 중 3번째", on: screen)
     }
@@ -462,6 +467,35 @@ struct OverlappingTrashTests {
         }
         let trashed = Set((try? await repository.trashedPhotos().map(\.photo.id)) ?? [])
         #expect(trashed == Set(["photo-01", "photo-02"]).subtracting(kept))
+    }
+
+    @Test("다음 장의 삭제 확인 창을 연 채 앞 장의 삭제가 실패해 화면이 앞 장으로 돌아가면, 창이 닫히고 아무것도 더 지우지 않아야 한다",
+          .timeLimit(.minutes(1)))
+    func dialogClosesWhenPageReturns() async throws {
+        let base = MockPhotoRepository(library: try MockLibrary.load())
+        let repository = ScriptedRepository(base: base, editStep: { _ in .waitThenRefuse })
+        let editor = PhotoEditor(repository: repository)
+        let screen = try HostedScreen(PushedPhotoScreen(screen: PhotoScreen(
+            photoId: "photo-01", photoIds: ["photo-01", "photo-02", "photo-03"], origin: "받은 편지함",
+            repository: repository, editor: editor, showsInfo: false
+        ), editor: editor))
+        func positions() -> [String] { screen.elements.compactMap(\.accessibilityValue).filter { $0.contains("장 중") } }
+        try await waitUntil { positions() == ["3장 중 1번째"] }
+        try await screen.tap("이 사진 삭제")
+        try await screen.tap("사진 1장 삭제")
+        try await waitUntil { positions() == ["2장 중 1번째"] }
+        try await Task.sleep(for: .milliseconds(600))
+
+        // photo-02의 확인 창을 연 채 photo-01의 삭제가 실패한다.
+        try await screen.tap("이 사진 삭제")
+        try await screen.find("사진 1장 삭제")
+        await repository.editGate.open(1)
+        await editor.batchSender.untilIdle()
+        try await waitUntil { positions() == ["3장 중 1번째"] }
+        try await waitUntil { !(HostedScreen.presented(from: screen.window.rootViewController) is UIAlertController) }
+        #expect(!screen.exists("사진 1장 삭제"))
+        #expect(await repository.editCalls.count == 1)
+        #expect(await (try? repository.trashedPhotos())?.isEmpty == true)
     }
 
     @Test("두 장을 이어 지워 둘 다 거절되면, 두 장이 모두 돌아오고 아래 알림에 각각 다시 시도가 남아야 한다", .timeLimit(.minutes(1)))

@@ -85,7 +85,7 @@ struct BatchSenderTests {
         #expect(shown.photoCount == 9)
     }
 
-    @Test("휴지통으로 보내는 사진만 사진 화면에서 빼고, 들어간 뒤에는 그 사진만 마지막으로 들어간 것이어야 한다", .timeLimit(.minutes(1)))
+    @Test("휴지통으로 보내는 사진만 사진 화면에서 빼고, 옮기는 사진은 빼지 않아야 한다", .timeLimit(.minutes(1)))
     func trashingIdsLeaveMovesOut() async throws {
         let repository = ScriptedRepository(base: base, editStep: { _ in .wait })
         let editor = PhotoEditor(repository: repository)
@@ -96,11 +96,8 @@ struct BatchSenderTests {
         #expect(sender.hiddenIds(shownEditCount: 0) == ["photo-01", "photo-02"])
 
         await repository.editGate.open(1)
-        await repository.editGate.waitForCalls(2)
-        #expect(sender.lastSavedIds == ["photo-02"] && sender.savedCount == 1)
         await repository.editGate.open(2)
         await sender.untilIdle()
-        #expect(sender.lastSavedIds == ["photo-01"] && sender.savedCount == 2)
         #expect(sender.trashingIds(shownEditCount: editor.savedEdits.count).isEmpty)
     }
 

@@ -31,10 +31,6 @@ final class BatchSender {
     private(set) var failures: [Sending] = []
     /// 보내기가 잠깐 안에 끝나지 않았다. 그때부터 큐가 빌 때까지 "옮기는 중"을 보인다.
     private(set) var isSlow = false
-    /// 서버에 들어간 횟수. 시트가 먼저 닫혀서, 결과를 다시 읽어야 하는 화면(사진 화면의 폴더 줄)이 이 값이 바뀔 때 읽는다.
-    private(set) var savedCount = 0
-    /// 마지막으로 서버에 들어간 사진. 사진 화면은 보고 있는 사진의 일일 때만 다시 읽는다.
-    private(set) var lastSavedIds: Set<Photo.ID> = []
 
     /// 끝났지만 화면이 아직 그 결과를 반영하지 않았을 수 있는 것. 숨김을 풀면 반영하기 전의 값이 한 번 보인다.
     @ObservationIgnored private var finished: [(ids: Set<Photo.ID>, editCount: Int, isTrash: Bool)] = []
@@ -123,8 +119,6 @@ final class BatchSender {
             if finished.count > Self.finishedLimit { finished.removeFirst(finished.count - Self.finishedLimit) }
             guard !isStopped else { break }
             if isSaved {
-                lastSavedIds = sending.ids
-                savedCount += 1
                 failures.removeAll { !$0.ids.isDisjoint(with: sending.ids) }
             } else {
                 failures.append(sending)

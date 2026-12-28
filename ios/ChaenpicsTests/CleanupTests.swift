@@ -788,6 +788,24 @@ struct CleanupScreenTests {
         screen.elements.filter { $0.accessibilityLabel?.contains(", 2026.") == true || $0.accessibilityLabel?.hasPrefix("사진, 2026.") == true }
     }
 
+    @Test("휴지통으로 보내기가 거절됐을 때, 정리 탭이 다시 읽어 서버의 새 묶음을 보여야 한다", .timeLimit(.minutes(1)))
+    func rereadsAfterTrashFailure() async throws {
+        let library = try MockLibrary.load()
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: library), editStep: { _ in .refuseUnverified })
+        let editor = PhotoEditor(repository: repository)
+        let screen = try HostedScreen(CleanupScreen(repository: repository, editor: editor))
+        try await screen.find("정리하면 아낄 수 있는 용량이에요")
+        try await Task.sleep(for: .milliseconds(300))
+        let reads = await repository.photoReads.count
+
+        let photo = try #require(library.photos.first { $0.id == "photo-04" })
+        editor.batchSender.send(BatchForm(target: BatchTarget(action: .trash, photos: [photo]), editor: editor))
+        await editor.batchSender.untilIdle()
+        #expect(editor.batchSender.failures.count == 1)
+        // 보내기 전 확인 한 번(목 저장소는 전체 읽기로 센다)과 실패 뒤 다시 읽기 한 번이다.
+        try await waitUntil { await repository.photoReads.count == reads + 2 }
+    }
+
     @Test("흐린 사진에 RAW와 JPEG 묶음이 있을 때, 한 칸으로 보이고 고르면 두 장을 세어야 한다", .timeLimit(.minutes(1)))
     func showsRawPairAsOneCell() async throws {
         var library = try MockLibrary.load()

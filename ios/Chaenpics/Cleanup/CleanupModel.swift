@@ -123,20 +123,24 @@ final class CleanupModel: MoveDestinations {
     /// 보이는 항목을 모두 정리하면 줄어드는 용량. 휴지통으로 보내는 중인 사진은 뺀다.
     var totalBytes: Int? {
         guard loader.value != nil else { return nil }
-        return CleanupContents.totalBytes(of: CleanupKind.allCases.flatMap(items))
+        let trashing = trashingIds
+        return CleanupContents.totalBytes(of: CleanupKind.allCases.flatMap { items($0, hiding: trashing) })
     }
 
     /// 저장 중이라 숨긴 것을 뺀 항목. 화면, 고르기, 지울 대상 계산이 모두 이 값을 쓴다.
     /// 비슷한 사진 묶음은 저장 중인 구성원과 짝만 빼고, 지울 칸이 남지 않으면 묶음도 뺀다.
-    func items(_ kind: CleanupKind) -> [CleanupItem] {
-        (loader.value?.items(kind) ?? []).compactMap(shown)
+    func items(_ kind: CleanupKind) -> [CleanupItem] { items(kind, hiding: trashingIds) }
+
+    /// 줄을 돌아 만드는 `trashingIds`를 항목마다 다시 만들지 않게 한 번 받아 넘긴다.
+    private func items(_ kind: CleanupKind, hiding trashing: Set<Photo.ID>) -> [CleanupItem] {
+        (loader.value?.items(kind) ?? []).compactMap { shown($0, hiding: trashing) }
     }
 
     var dismissedItems: [CleanupItem] {
         (loader.value?.dismissedItems ?? []).compactMap { savingIds.contains($0.id) ? nil : $0 }
     }
 
-    private func shown(_ item: CleanupItem) -> CleanupItem? {
+    private func shown(_ item: CleanupItem, hiding trashingIds: Set<Photo.ID>) -> CleanupItem? {
         guard !savingIds.contains(item.id) else { return nil }
         guard item.photos.contains(where: { trashingIds.contains($0.id) }) else { return item }
         guard item.keptPhoto != nil else { return nil }

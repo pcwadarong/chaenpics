@@ -58,6 +58,8 @@ struct CleanupScreen: View {
             }
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
+        // 보내지 못하면 다시 읽는다. 서버가 묶음이 달라졌다고 거절했으면(not_in_group) 옛 묶음이 남아 다시 골라도 같은 실패가 된다.
+        .onChange(of: editor.batchSender.failures.count) { before, after in if after > before { model.reload() } }
     }
 
     @ViewBuilder
