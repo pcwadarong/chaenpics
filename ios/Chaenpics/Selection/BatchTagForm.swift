@@ -8,8 +8,8 @@ final class BatchTagForm: Identifiable {
         case none, some(Int), all
     }
 
-    /// 아무 사진에도 붙지 않은 태그까지.
-    let tags: [Tag]
+    /// 아무 사진에도 붙지 않은 태그까지. 시트에서 새로 만든 태그도 들어온다.
+    private(set) var tags: [Tag]
     let picker: BatchPicker
     /// 붙일 태그는 true, 뗄 태그는 false. 없으면 지금 그대로 둔다.
     private var choices: [Tag.ID: Bool] = [:]
@@ -45,6 +45,18 @@ final class BatchTagForm: Identifiable {
         case (.all, nil), (.some, true): false
         case (_, true), (_, false): nil
         }
+        pickChoices()
+    }
+
+    /// 새로 만들었거나 비슷한 이름에서 고른 태그를 모두 붙일 것으로 둔다. 이미 모두 붙어 있으면 그대로 두고 떼지는 않는다.
+    func pickOn(_ tag: Tag) {
+        if !tags.contains(where: { $0.id == tag.id }) { tags = (tags + [tag]).inChipOrder }
+        guard canToggle(tag) else { return }
+        choices[tag.id] = savedCoverage(of: tag) == .all ? nil : true
+        pickChoices()
+    }
+
+    private func pickChoices() {
         picker.pick(choices.isEmpty ? nil : .tags(
             adding: tags.filter { choices[$0.id] == true }, removing: tags.filter { choices[$0.id] == false }
         ))

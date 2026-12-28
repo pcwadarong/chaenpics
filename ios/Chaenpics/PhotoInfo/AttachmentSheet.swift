@@ -102,7 +102,8 @@ private struct AttachmentSheet<Draft: AttachmentDraft, Fields: View>: View {
     var body: some View {
         SheetScaffold(
             title: title, isCloseDisabled: form.isSaving,
-            askBeforeClosing: form.hasUnsavedText ? { leaving = .close } : nil
+            askBeforeClosing: form.hasUnsavedText ? { leaving = .close } : nil,
+            height: .half
         ) {
             if let leaving { confirmation(leaving) } else { editing }
         }

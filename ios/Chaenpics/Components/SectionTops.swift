@@ -85,8 +85,11 @@ struct SectionTops {
         guard !sections.isEmpty, sections.count == cellCounts.count, rowStride > 0 else { return nil }
         // 위 끝이 point보다 위인 마지막 날짜. 칸이 없는 날짜는 건너뛰고 아래로 간다.
         let below = partition(sections.count) { tops[$0] > point.y }
-        let candidates = Array((max(0, below - 1)..<sections.count)) + Array((0..<max(0, below - 1)).reversed())
-        guard let section = candidates.first(where: { cellCounts[$0] > 0 }) else { return nil }
+        // 스크롤마다 불려서 날짜 수만큼 배열을 만들지 않는다.
+        let start = max(0, below - 1)
+        let hasCells = { (index: Int) in cellCounts[index] > 0 }
+        guard let section = (start..<sections.count).first(where: hasCells) ?? (0..<start).reversed().first(where: hasCells)
+        else { return nil }
         let count = cellCounts[section]
         let rawRow = ((point.y - rowTops[section]) / rowStride).rounded(.down)
         let row = rawRow.isNaN ? 0 : Int(min(CGFloat((count - 1) / columns), max(0, rawRow)))

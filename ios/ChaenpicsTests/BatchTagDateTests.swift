@@ -460,6 +460,51 @@ struct BatchTagDateTests {
         selection.limit(to: cells())
         #expect(Set(selection.selected(in: cells()).photos.map(\.id)) == stackIds.union(["photo-52"]))
     }
+
+    @Test("고른 사진이 모두 시트가 처음 보여 주는 날일 때, 고르기 전에는 막대가 없고 다른 날을 골라야 나와야 한다")
+    func sameDayShowsNoBarUntilPicked() throws {
+        // 52는 묶음과 같은 날이다.
+        let form = BatchDateForm(photos: picked(stackIds.union(["photo-52"])), editor: PhotoEditor(repository: base))
+        let day = form.day
+        #expect(form.picker.batch == nil)
+
+        form.day = day.addingTimeInterval(24 * 60 * 60)
+        #expect(form.picker.batch?.target.confirmTitle == "6장 날짜 바꾸기")
+        form.day = day
+        #expect(form.picker.batch == nil)
+        // 날짜가 다른 사진이 섞여 있으면 처음부터 바뀌는 사진이 있다.
+        #expect(BatchDateForm(photos: picked(pickedIds), editor: PhotoEditor(repository: base)).picker.batch != nil)
+    }
+
+    @Test("여러 장 태그 시트에서 만든 이름이 서버에 이미 있을 때, 그 태그가 목록에 들어오고 붙일 것으로 골라져야 한다")
+    func picksTagTheServerAlreadyHas() async throws {
+        let editor = PhotoEditor(repository: base)
+        let form = tagForm(pickedIds, editor: editor)
+        // 앞의 시도가 서버에 만들고 응답만 잃은 경우다. 시트가 연 목록에는 없다.
+        let lost = try await base.createTag(name: "응답 잃은 태그", kind: .topic)
+        #expect(!form.tags.contains(lost))
+        let newTag = NewTagForm()
+        newTag.name = "응답 잃은 태그"
+
+        let saved = try #require(await newTag.save(with: editor.createTag))
+        form.pickOn(saved)
+        #expect(saved == lost && newTag.errorMessage == nil)
+        #expect(form.tags.contains(lost) && form.coverage(of: lost) == .all)
+        #expect(form.picker.batch?.target.confirmTitle == "7장 태그 바꾸기")
+    }
+
+    @Test("여러 장 태그 시트에서 새 태그를 만들었을 때, 목록에 들어오고 고른 사진 모두에 붙일 것으로 골라져야 한다")
+    func picksCreatedTag() async throws {
+        let form = tagForm(pickedIds, editor: PhotoEditor(repository: base))
+        let created = try await base.createTag(name: "새 태그 시험", kind: .topic)
+
+        form.pickOn(created)
+        #expect(form.tags.contains(created) && form.coverage(of: created) == .all)
+        #expect(form.picker.batch?.target.confirmTitle == "7장 태그 바꾸기")
+        // 이미 고른 태그를 다시 넘겨도 떼지 않는다.
+        form.pickOn(created)
+        #expect(form.coverage(of: created) == .all)
+    }
 }
 
 /// 선택 바에서 시트를 열어 저장하기까지 화면이 이어지는지.

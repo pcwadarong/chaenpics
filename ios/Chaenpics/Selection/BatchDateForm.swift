@@ -13,7 +13,7 @@ final class BatchDateForm: Identifiable {
     init(photos: [Photo], editor: PhotoEditor) {
         picker = BatchPicker(photos: photos, editor: editor)
         pickedDay = photos[0].localClock
-        picker.pick(.day(pickedDay))
+        pickDay()
         picker.onCleared = { [weak self] in
             guard let self else { return }
             pickedAmount = TimeShiftAmount(isLater: pickedAmount.isLater)
@@ -28,7 +28,7 @@ final class BatchDateForm: Identifiable {
         set {
             guard picker.canPick, newValue.gmtDay != pickedDay.gmtDay else { return }
             pickedDay = newValue
-            picker.pick(.day(newValue))
+            pickDay()
         }
     }
 
@@ -51,7 +51,13 @@ final class BatchDateForm: Identifiable {
     func showDay() {
         guard picker.canPick else { return }
         isShifting = false
-        picker.pick(.day(pickedDay))
+        pickDay()
+    }
+
+    /// 모두 이미 그날이면 바꿀 것이 없어 막대를 띄우지 않는다. 시트는 첫 사진의 날짜로 열려서, 고르기 전에 "이미 그날"을 알리게 된다.
+    private func pickDay() {
+        let changes = picker.photos.contains { $0.localClock.gmtDay != pickedDay.gmtDay }
+        picker.pick(changes ? .day(pickedDay) : nil)
     }
 
     private func pickShift() {

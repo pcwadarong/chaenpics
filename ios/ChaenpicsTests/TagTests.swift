@@ -235,7 +235,7 @@ struct TagEditorTests {
         #expect(Set(try await base.photoTags()) == before.union([PhotoTag(photoId: "photo-01", tagId: tag.id)]))
     }
 
-    @Test("태그를 만들었는데 응답만 받지 못했을 때, 다시 만들면 이미 있는 그 태그를 목록에서 고를 수 있어야 한다", .timeLimit(.minutes(1)))
+    @Test("태그를 만들었는데 응답만 받지 못했을 때, 다시 만들면 이미 있는 그 태그를 돌려받아 고르고 목록에도 들어와야 한다", .timeLimit(.minutes(1)))
     func lostCreationResponse() async throws {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
         let editor = PhotoEditor(repository: repository)
@@ -246,11 +246,11 @@ struct TagEditorTests {
         #expect(await form.save(with: editor.createTag) == nil)
         #expect(form.errorMessage == "태그를 만들지 못했어요. 다시 시도해 주세요")
         #expect(form.name == "바닷가")
-        #expect(await form.save(with: editor.createTag) == nil)
-        #expect(form.errorMessage == nil)
+        let taken = try #require(await form.save(with: editor.createTag))
+        #expect(taken.name == "바닷가" && form.errorMessage == nil)
         loader.applySavedEdits()
         let tags = try #require(loader.value?.tags)
-        #expect(tags.taken(name: form.name)?.status == .temporary)
+        #expect(tags.taken(name: form.name) == taken && taken.status == .temporary)
         #expect(!form.canSave(in: tags))
         #expect(try await base.tags().filter { $0.name == "바닷가" }.count == 1)
     }
