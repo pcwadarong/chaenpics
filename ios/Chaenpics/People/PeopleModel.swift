@@ -178,7 +178,7 @@ final class PeopleModel {
                 )
             }
         } catch {
-            rollBack(target, rejected: rejected)
+            rollBack(target, rejected: Self.wasRefused(error) ? rejected : [])
             unnameFailure = Self.unnameFailureMessage(error)
             reload()
             return
@@ -191,29 +191,40 @@ final class PeopleModel {
                     [tagId: false], of: target.tagOnlyPhotoIds, confirmedCount: target.tagOnlyPhotoIds.count,
                     changeId: PhotoChange.newId()
                 )
-                tagOnly = removed.id.map { TagOnlyRemoval(id: $0, photoIds: target.tagOnlyPhotoIds) }
+                // 그사이 다른 기기가 먼저 뗀 사진은 바뀌지 않아 세지 않는다. 되돌릴 때 이 수를 확인받는다.
+                tagOnly = removed.id.map {
+                    TagOnlyRemoval(id: $0, changedCount: removed.changedCount, photoIds: target.tagOnlyPhotoIds)
+                }
             } catch {
                 // 얼굴은 이미 뗐다. 그것은 두고 되돌릴 수 있게 남기며, 태그만 붙은 사진만 화면을 돌린다.
                 loader.update { $0.apply(target.tagOnlyPhotoIds.map { .tags($0, [tagId: true]) }) }
-                unnameFailure = "얼굴 없이 태그만 붙은 사진 \(target.tagOnlyPhotoIds.count.photoCountText)은 태그를 떼지 못했어요"
+                let count = target.tagOnlyPhotoIds.count.photoCountText
+                unnameFailure = Self.wasRefused(error)
+                    ? "얼굴 없이 태그만 붙은 사진 \(count)은 태그를 떼지 못했어요"
+                    : "얼굴 없이 태그만 붙은 사진 \(count)의 태그를 저장하지 못했어요"
                 reload()
             }
         }
 
         let primary = faceChange ?? tagOnly.map {
-            PersonChange(id: $0.id, tag: target.person, faceIds: [], photoIds: $0.photoIds, isUnname: true)
+            PersonChange(id: $0.id, tag: target.person, faceIds: [], photoIds: [], isUnname: true, tagOnly: $0, hasFacePart: false)
         }
         guard var change = primary else { return }
         if faceChange != nil { change.tagOnly = tagOnly }
         // 서버가 태그를 남긴 사진(그사이 그 사람의 얼굴이 더해짐)은 화면도 되돌린다.
+        // 보내는 동안 다시 읽은 목록이 옛 이름을 들고 왔을 수 있어 얼굴은 다시 뗀다.
         let kept = target.untaggedPhotoIds.subtracting(change.photoIds)
-        if !kept.isEmpty { loader.update { $0.apply(kept.map { .tags($0, [tagId: true]) }) } }
+        loader.update {
+            $0.apply(.faces(change.faceIds, nil))
+            if !kept.isEmpty { $0.apply(kept.map { .tags($0, [tagId: true]) }) }
+        }
         record([.newTag(change.tag)] + change.allPhotoIds.map { .tags($0, [tagId: false]) })
         if !rejected.isEmpty { declinedByChange[change.id] = (tagId, rejected) }
         editor.keep(change)
     }
 
-    /// 서버가 받지 않았다. 얼굴의 이름과 태그, 이번에 적은 "아니에요"를 누르기 전으로 돌리고 다시 잰다.
+    /// 화면을 누르기 전으로 돌리고 다시 잰다. `rejected`는 함께 거둘 "아니에요"다.
+    /// 서버에 닿지 못한 요청은 보내지 못한 변경으로 남아 나중에 다시 갈 수 있어, 그때는 기록을 거두지 않는다(`wasRefused`).
     private func rollBack(_ target: UnnameTarget, rejected: Set<Face.ID>) {
         let tagId = target.person.id
         rejections.remove(tagId, for: rejected)
@@ -223,6 +234,11 @@ final class PeopleModel {
             $0.apply(target.photoIds.map { .tags($0, [tagId: true]) })
         }
         remeasure()
+    }
+
+    /// 서버가 분명히 받지 않았거나 보내지 않은 변경이다. 아니면 답을 못 받아 보내지 못한 변경으로 남은 것이다.
+    private static func wasRefused(_ error: any Error) -> Bool {
+        error is PhotoRepositoryError || error is UnsavedTagsError
     }
 
     private static func unnameFailureMessage(_ error: any Error) -> String {
@@ -237,8 +253,11 @@ final class PeopleModel {
             "완전히 지우는 중인 사진이 있어 뗄 수 없어요"
         case is UnsavedTagsError:
             "아직 저장하지 못한 태그가 있어 떼지 않았어요. 다시 시도해 주세요"
-        default:
+        case is PhotoRepositoryError:
             "이름을 떼지 못했어요. 다시 시도해 주세요"
+        // 답을 못 받은 변경은 보내지 못한 변경으로 남는다. 다시 보내기는 그 알림에서 한다.
+        default:
+            "얼굴에서 이름 떼기를 저장하지 못했어요"
         }
     }
 
@@ -319,15 +338,53 @@ final class PeopleModel {
     }
 
     /// 얼굴에 붙이며 만든 이름은, 그 뒤에 다른 사진에도 붙였으면 남고 아니면 함께 없어진다.
-    /// 이름 떼기에 태그만 뗀 사진이 함께 있으면 그것부터 되돌린다. 얼굴을 되돌리지 못하면 다시 눌렀을 때 얼굴만 다시 한다.
+    ///
+    /// 이름 떼기는 서버에 기록이 둘(얼굴 쪽 `id`, 태그만 뗀 `tagOnly`)이라 따로 되돌린다. 한쪽이 실패해도 다른 쪽은 이어 가고,
+    /// 알림에는 실패한 쪽만 남겨 다시 누르면 그쪽만 되돌린다. 이미 되돌린 쪽을 다시 보내도(`alreadyUndone`) 지금 값을 읽어 맞춘다.
     func undo(_ change: PersonChange) async throws {
         try await saveTagsFirst()
+        var left = change
+        var tagOnlyError: (any Error)?
         if let tagOnly = change.tagOnly {
             do {
-                _ = try await repository.undoChange(id: tagOnly.id, confirmedCount: tagOnly.photoIds.count)
-            } catch PhotoRepositoryError.alreadyUndone {}
-            record(tagOnly.photoIds.map { .tags($0, [change.tag.id: true]) })
+                try await undo(tagOnly, of: change.tag.id)
+                left.tagOnly = nil
+            } catch {
+                tagOnlyError = error
+            }
         }
+        if change.hasFacePart {
+            do {
+                try await undoFaces(of: change)
+            } catch {
+                if left != change { editor.replace(left) }
+                throw error
+            }
+            left.hasFacePart = false
+        }
+        if let tagOnlyError {
+            editor.replace(left)
+            throw tagOnlyError
+        }
+        editor.forget(change)
+    }
+
+    /// 태그만 뗀 사진을 되돌린다. 서버가 그때 바꾼 장 수를 확인받고, 되돌린 사진의 태그는 답에 온 값으로 적는다.
+    private func undo(_ tagOnly: TagOnlyRemoval, of tagId: Tag.ID) async throws {
+        let photoIds: Set<Photo.ID>, stored: Set<PhotoTag>
+        do {
+            let undone = try await repository.undoChange(id: tagOnly.id, confirmedCount: tagOnly.changedCount)
+            photoIds = Set(undone.photos.map(\.id))
+            stored = Set(undone.photoTags ?? [])
+        } catch PhotoRepositoryError.alreadyUndone {
+            // 되돌린 뒤에 답만 받지 못했다. 어느 사진이 바뀌었는지 몰라 보낸 사진 전부를 지금 값으로 맞춘다.
+            photoIds = tagOnly.photoIds
+            stored = Set(try await repository.photoTags())
+        }
+        record(photoIds.map { .tags($0, [tagId: stored.contains(PhotoTag(photoId: $0, tagId: tagId))]) })
+    }
+
+    private func undoFaces(of change: PersonChange) async throws {
         let photoTags: [PhotoTag]
         do {
             photoTags = try await repository.undoChange(id: change.id, confirmedCount: change.photoIds.count).photoTags ?? []
@@ -347,7 +404,6 @@ final class PeopleModel {
             if let merged = change.merged { $0.apply(.hidden(.hiddenPerson, [merged.id], change.wasMergedHidden)) }
         }
         remeasure()
-        editor.forget(change)
         // 뺀 얼굴은 이 이름 붙이기에서 아니라고 답한 것이라, 되돌리면 다시 물을 수 있게 거둔다. 그 전부터 아니라고 했던 얼굴은 남긴다.
         if let declined = declinedByChange.removeValue(forKey: change.id) {
             rejections.remove(declined.tagId, for: declined.faceIds)

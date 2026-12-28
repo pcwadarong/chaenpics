@@ -133,14 +133,24 @@ struct PersonChange: Identifiable, Hashable, Sendable {
     /// "이 사람이 아니에요"로 얼굴에서 이름을 뗐다(`unnameFaces`).
     var isUnname = false
     /// 같이 고른 사진 중 얼굴 없이 태그만 붙어 있던 사진에서 뗀 태그(`editTags`). 서버에는 따로 기록돼서 되돌릴 때 함께 되돌린다.
+    /// 되돌렸으면 nil이 된다.
     var tagOnly: TagOnlyRemoval?
+    /// `id`의 기록(얼굴 쪽)이 아직 되돌릴 것으로 남았다. 태그만 뗀 기록뿐이거나 얼굴 쪽을 먼저 되돌렸으면 false다.
+    var hasFacePart = true
 
-    /// 태그가 떨어지거나 붙은 사진 전부. 되돌리기 확인에 보이는 장 수다.
+    /// 태그가 떨어지거나 붙은 사진 전부. 뗀 뒤 화면에 적는 데 쓴다.
     var allPhotoIds: Set<Photo.ID> { photoIds.union(tagOnly?.photoIds ?? []) }
+    /// 아직 되돌릴 장 수. 알림과 되돌리기 확인에 보인다. 태그만 뗀 쪽은 서버가 실제로 바꾼 장 수다.
+    var photoCount: Int { (hasFacePart ? photoIds.count : 0) + (tagOnly?.changedCount ?? 0) }
 }
 
 /// "이 사람이 아니에요"에서 얼굴이 없는 사진의 태그를 뗀 기록.
+/// 서버는 바뀐 장 수만 알려 준다. 그사이 다른 기기가 먼저 뗀 사진이 있으면 `changedCount`가 `photoIds`보다 적고,
+/// 되돌릴 때는 고른 장 수가 아니라 이 수를 확인받아야 서버가 받는다.
 struct TagOnlyRemoval: Hashable, Sendable {
     let id: PhotoChange.ID
+    /// 서버가 실제로 태그를 뗀 장 수.
+    let changedCount: Int
+    /// 떼려고 보낸 사진. 이 중 `changedCount`장이 바뀌었다.
     let photoIds: Set<Photo.ID>
 }

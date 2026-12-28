@@ -690,6 +690,11 @@ extension PhotoEditor {
 
     func keep(_ change: PersonChange) { personChanges.append(change) }
     func forget(_ change: PersonChange) { personChanges.removeAll { $0.id == change.id } }
+    /// 반만 되돌린 이름 떼기를 남은 쪽으로 바꾼다. 알림은 같은 자리에 남아 남은 쪽만 다시 되돌린다.
+    func replace(_ change: PersonChange) {
+        guard let index = personChanges.firstIndex(where: { $0.id == change.id }) else { return }
+        personChanges[index] = change
+    }
 
     /// 되돌리기 알림을 닫으면 앞의 것도 함께 잊는다. 하나만 지우면 지난 알림이 다시 나온다.
     func dismissPersonChanges() { personChanges = [] }

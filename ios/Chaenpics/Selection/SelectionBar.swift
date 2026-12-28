@@ -46,10 +46,10 @@ struct SelectionBar: View {
                     .disabled(edit == nil || isDisabled || isSavingSimilar)
                 }
                 if let notThisPerson {
-                    let ask = notThisPerson.ask(selected.photos)
                     Button {
+                        // 누른 순간에만 센다. 꾹 눌러 끌며 고르는 동안 칸마다 다시 세지 않는다.
                         // 한 장이면 묻지 않고 바로 뗀다. 되돌리기 알림이 뜬다.
-                        guard let ask else { return }
+                        guard let ask = notThisPerson.ask(selected.photos) else { return }
                         if ask.count > 1 { unnameAsk = ask } else { notThisPerson.unname(ask) }
                     } label: {
                         Text("이 사람이 아니에요").accessibilityLabel("고른 사진은 \(notThisPerson.name) 아니에요")
@@ -58,7 +58,7 @@ struct SelectionBar: View {
                         height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
                     ))
                     .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
-                    .disabled(ask == nil || isDisabled)
+                    .disabled(isEmpty || isDisabled)
                     .confirmationDialog(
                         "이 사람이 아니에요", isPresented: Binding(get: { unnameAsk != nil }, set: { if !$0 { unnameAsk = nil } }),
                         titleVisibility: .hidden, presenting: unnameAsk

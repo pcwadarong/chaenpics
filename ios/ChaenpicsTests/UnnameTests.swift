@@ -39,6 +39,15 @@ struct UnnameTests {
         return (model, repository)
     }
 
+    private func model(_ repository: any PhotoRepository, suiteName: String) async -> PeopleModel {
+        let model = PeopleModel(
+            repository: repository, editor: PhotoEditor(repository: repository),
+            rejections: NameSuggestionRejections(suiteName: suiteName)
+        )
+        await model.loader.load()
+        return model
+    }
+
     private func momPhotos(_ model: PeopleModel) -> Set<Photo.ID> {
         Set(model.loader.value?.photos(of: "tag-mom").map(\.id) ?? [])
     }
@@ -76,8 +85,8 @@ struct UnnameTests {
         #expect(momPhotos(model) == ["photo-04"])
         let change = try #require(model.editor.personChanges.last)
         #expect(change.isUnname && change.faceIds == ["m1", "m2", "m3"] && change.photoIds == ["photo-01", "photo-02"])
-        #expect(change.tagOnly?.photoIds == ["photo-03"])
-        #expect(change.allPhotoIds.count == 3)
+        #expect(change.tagOnly?.photoIds == ["photo-03"] && change.tagOnly?.changedCount == 1)
+        #expect(change.photoCount == 3)
         let faces = Dictionary(uniqueKeysWithValues: try await repository.faces().map { ($0.id, $0.tagId) })
         #expect(faces["m1"] == .some(nil) && faces["m2"] == .some(nil) && faces["m3"] == .some(nil) && faces["m4"] == "tag-mom")
         #expect(Set(try await repository.photoTags().filter { $0.tagId == "tag-mom" }.map(\.photoId)) == ["photo-04"])
@@ -172,4 +181,133 @@ struct UnnameTests {
         let forMom = people.recommendations(for: "tag-mom").first { $0.face.faceIds.contains("r") }
         #expect(forMom?.prechecked.contains("r") == false)
     }
+
+    @Test("태그만 붙은 사진 중 하나를 다른 기기가 먼저 뗐을 때, 되돌리기는 서버가 실제로 뗀 장 수로 확인받아 막히지 않아야 한다")
+    func undoSkipsPhotoUntaggedElsewhere() async throws {
+        let suiteName = "UnnameTests.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        var library = try library()
+        library.photoTags.append(PhotoTag(photoId: "photo-05", tagId: "tag-mom"))
+        let (model, repository) = await model(library, suiteName: suiteName)
+        let target = try #require(model.loader.value?.unnameTarget(of: ["photo-01", "photo-03", "photo-05"], from: "tag-mom"))
+        #expect(target.tagOnlyPhotoIds == ["photo-03", "photo-05"])
+        // 다른 기기가 photo-05의 엄마를 먼저 뗐다. 이 폰은 아직 모른다.
+        _ = try await repository.editTags(["tag-mom": false], of: ["photo-05"], confirmedCount: 1, changeId: PhotoChange.newId())
+
+        await model.unname(target)
+
+        let change = try #require(model.editor.personChanges.last)
+        #expect(change.tagOnly?.changedCount == 1 && change.photoCount == 2)
+
+        try await model.undo(change)
+
+        #expect(model.editor.personChanges.isEmpty)
+        let tagged = Set(try await repository.photoTags().filter { $0.tagId == "tag-mom" }.map(\.photoId))
+        #expect(tagged == ["photo-01", "photo-02", "photo-03", "photo-04"], "다른 기기가 뗀 photo-05는 그대로다")
+        #expect(momPhotos(model) == tagged)
+    }
+
+    @Test("얼굴은 뗐는데 태그만 붙은 사진에서 떼기가 실패했을 때, 얼굴 쪽 되돌리기는 남고 태그만 붙은 사진은 화면이 돌아와야 한다")
+    func tagOnlyFailsAfterFaces() async throws {
+        let suiteName = "UnnameTests.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        // 첫 쓰기(얼굴)는 되고, 둘째 쓰기(태그)는 서버에 닿지 못한다.
+        let repository = ScriptedRepository(
+            base: MockPhotoRepository(library: try library()), editStep: { $0 == 2 ? .fail : .normal }
+        )
+        let model = await model(repository, suiteName: suiteName)
+        let target = try #require(model.loader.value?.unnameTarget(of: ["photo-02", "photo-03"], from: "tag-mom"))
+
+        await model.unname(target)
+
+        #expect(model.unnameFailure == "얼굴 없이 태그만 붙은 사진 1장의 태그를 저장하지 못했어요")
+        let change = try #require(model.editor.personChanges.last)
+        #expect(change.faceIds == ["m3"] && change.tagOnly == nil && change.photoCount == 1)
+        await eventually { momPhotos(model) == ["photo-01", "photo-03", "photo-04"] }
+        #expect(momPhotos(model) == ["photo-01", "photo-03", "photo-04"])
+
+        try await model.undo(change)
+
+        #expect(model.editor.personChanges.isEmpty)
+        #expect(momPhotos(model) == ["photo-01", "photo-02", "photo-03", "photo-04"])
+    }
+
+    @Test("태그만 뗀 쪽 되돌리기가 실패했을 때, 얼굴은 이어서 되돌리고 알림에는 태그 쪽만 남아 다시 누르면 그것만 되돌려야 한다")
+    func undoKeepsGoingWhenTagOnlyFails() async throws {
+        let suiteName = "UnnameTests.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        let repository = ScriptedRepository(
+            base: MockPhotoRepository(library: try library()), undoStep: { $0 == 1 ? .fail : .normal }
+        )
+        let model = await model(repository, suiteName: suiteName)
+        let target = try #require(model.loader.value?.unnameTarget(of: ["photo-02", "photo-03"], from: "tag-mom"))
+        await model.unname(target)
+        let change = try #require(model.editor.personChanges.last)
+
+        await #expect(throws: URLError.self) { try await model.undo(change) }
+
+        let left = try #require(model.editor.personChanges.last)
+        #expect(left.id == change.id && !left.hasFacePart && left.tagOnly == change.tagOnly && left.photoCount == 1)
+        let faces = Dictionary(uniqueKeysWithValues: try await repository.faces().map { ($0.id, $0.tagId) })
+        #expect(faces["m3"] == "tag-mom")
+        #expect(NameSuggestionRejections(suiteName: suiteName).all.isEmpty)
+        #expect(momPhotos(model) == ["photo-01", "photo-02", "photo-04"])
+
+        try await model.undo(left)
+
+        #expect(model.editor.personChanges.isEmpty)
+        #expect(momPhotos(model) == ["photo-01", "photo-02", "photo-03", "photo-04"])
+    }
+
+    @Test("서버에 닿지 못했을 때, 화면은 서버 값으로 돌아오되 아니라고 한 기록은 남아야 한다. 저장된 뒤 답만 잃었으면 다시 읽은 화면에 뗀 것이 보여야 한다")
+    func droppedUnnameKeepsRejections() async throws {
+        for saved in [false, true] {
+            let step: ScriptedRepository.Step = saved ? .succeedThenFail : .fail
+            let suiteName = "UnnameTests.\(UUID().uuidString)"
+            defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+            let repository = ScriptedRepository(
+                base: MockPhotoRepository(library: try library()), editStep: { $0 == 1 ? step : .normal }
+            )
+            let model = await model(repository, suiteName: suiteName)
+            let target = try #require(model.loader.value?.unnameTarget(of: ["photo-02"], from: "tag-mom"))
+
+            await model.unname(target)
+
+            #expect(model.unnameFailure == "얼굴에서 이름 떼기를 저장하지 못했어요")
+            #expect(model.editor.personChanges.isEmpty)
+            #expect(NameSuggestionRejections(suiteName: suiteName).all == ["m3": ["tag-mom"]])
+            let expected: Set<Photo.ID> = saved ? ["photo-01", "photo-03", "photo-04"] : ["photo-01", "photo-02", "photo-03", "photo-04"]
+            await eventually { !model.loader.isLoading && momPhotos(model) == expected }
+            #expect(momPhotos(model) == expected)
+        }
+    }
+
+    @Test("RAW와 JPEG 묶음에서 얼굴은 JPEG에만 있을 때, 칸을 고르면 둘 다 태그가 떨어지고 되돌리면 둘 다 돌아와야 한다")
+    func bundlePairUnnamesBoth() async throws {
+        let suiteName = "UnnameTests.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        var library = try PhotoBundleTests.bundledLibrary()
+        library.photoTags = library.photoTags.filter { $0.tagId != "tag-mom" }
+            + ["photo-06", "photo-06-raw", "photo-01"].map { PhotoTag(photoId: $0, tagId: "tag-mom") }
+        library.faces = [face("j", "photo-06", "tag-mom", toward(1, 0)), face("m1", "photo-01", "tag-mom", toward(1, 2))]
+        let (model, repository) = await model(library, suiteName: suiteName)
+        let people = try #require(model.loader.value)
+        let cell = try #require(PhotoGridCell.cells(people.photos(of: "tag-mom")).first { $0.id == "photo-06" })
+        #expect(cell.photos.map(\.id) == ["photo-06", "photo-06-raw"])
+        let target = try #require(people.unnameTarget(of: Set(cell.photos.map(\.id)), from: "tag-mom"))
+        #expect(target.faceIds == ["j"] && target.facePhotoIds == ["photo-06"] && target.tagOnlyPhotoIds == ["photo-06-raw"])
+
+        await model.unname(target)
+
+        #expect(model.unnameFailure == nil)
+        #expect(momPhotos(model) == ["photo-01"])
+        let change = try #require(model.editor.personChanges.last)
+        #expect(change.photoCount == 2)
+
+        try await model.undo(change)
+
+        #expect(momPhotos(model) == ["photo-01", "photo-06", "photo-06-raw"])
+        #expect(Set(try await repository.photoTags().filter { $0.tagId == "tag-mom" }.map(\.photoId)).count == 3)
+    }
+
 }
