@@ -44,7 +44,7 @@ struct FolderScreenStateTests {
         try await screen.find("인물")
     }
 
-    @Test("폴더에 들어갔을 때, 누르는 요소는 44pt 이상이고 받은 편지함에서만 하위 폴더를 만들 수 없어야 한다", .timeLimit(.minutes(1)))
+    @Test("폴더에 들어갔을 때, 누르는 요소는 44pt 이상이고 받은 편지함에서만 더 보기(하위 폴더 만들기)가 없어야 한다", .timeLimit(.minutes(1)))
     func folderControls() async throws {
         let repository = MockPhotoRepository(library: library)
         func screen(_ id: Folder.ID, parents: [Folder.ID] = []) throws -> HostedScreen {
@@ -55,12 +55,28 @@ struct FolderScreenStateTests {
             ), pushed: true)
         }
         let jeju = try screen("folder-jeju", parents: ["folder-travel"])
-        try await expectTouchable(["전체", "즐겨찾기", "콩이", "하위 폴더 만들기", "1일차, 12장"], in: jeju)
+        try await expectTouchable(["전체", "즐겨찾기", "콩이", "1일차, 12장"], in: jeju)
         // 막대의 버튼은 크기를 시스템이 정한다.
-        try await waitUntil { jeju.barElement("검색") != nil && jeju.barElement("선택") != nil }
+        try await waitUntil { jeju.barElement("검색") != nil && jeju.barElement("선택") != nil && jeju.barElement("더 보기") != nil }
+        // 장 수는 제목 옆에 하위 폴더까지 센 수만 두고, 바로 든 사진의 수와 보관 배지는 화면에 적지 않는다.
+        try await jeju.find("2026.10 제주, 27장")
+        #expect(!jeju.exists("이 폴더에 바로 든 사진 · 4장"))
+        #expect(!jeju.exists("기기에 보관 ON"))
         let inbox = try screen("folder-inbox")
         try await inbox.find("동영상, 2026.12.16 · 여의도, 12분 34초")
-        #expect(!inbox.exists("하위 폴더 만들기"))
+        #expect(inbox.barElement("더 보기") == nil)
+        // 바로 든 사진 없이 하위 폴더에만 있으면 안내 문장을 두지 않는다. 칩은 하위 폴더까지 거르니 남기고, 누르면 하위 폴더의 사진이 나온다.
+        let travel = try screen("folder-travel")
+        try await travel.find("여행, 27장")
+        #expect(!travel.exists("사진 27장은 모두 하위 폴더에 있어요"))
+        let isCell: (NSObject) -> Bool = { ($0.accessibilityLabel ?? "").hasPrefix("사진, ") }
+        #expect(!travel.elements.contains(where: isCell))
+        try await travel.tap("콩이")
+        try await waitUntil { travel.elements.contains(where: isCell) }
+        // 거를 태그도 즐겨찾기도 없는 폴더에는 칩 줄이 없다.
+        let archive = try screen("folder-archive")
+        try await archive.find("아카이브, 8장")
+        #expect(!archive.exists("전체"))
     }
 
     @Test("읽지 못했을 때, 다시 시도를 누르면 진행 중임을 보이고 내용이 나와야 한다", .timeLimit(.minutes(1)))
@@ -110,7 +126,7 @@ struct FolderScreenStateTests {
         try await screen.tap("정보 보기")
         try await screen.find("정보")
         // 넘어가는 동안에는 폴더 안의 즐겨찾기 칩도 남아 있다.
-        try await waitUntil { !screen.exists("10장 · 1.3GB") }
+        try await waitUntil { !screen.exists("받은 편지함, 10장") }
         try await screen.tap("즐겨찾기")
         let notice = "즐겨찾기 1장을 저장하지 못했어요"
         try await screen.find(notice)
@@ -135,7 +151,7 @@ struct FolderScreenStateTests {
         try await screen.tap("정보 보기")
         try await screen.find("정보")
         // 넘어가는 동안에는 폴더 안의 즐겨찾기 칩도 남아 있다.
-        try await waitUntil { !screen.exists("10장 · 1.3GB") }
+        try await waitUntil { !screen.exists("받은 편지함, 10장") }
         try await screen.tap("즐겨찾기")
         let notice = "완전히 지우는 중인 사진이라 즐겨찾기를 바꿀 수 없어요"
         try await screen.find(notice)

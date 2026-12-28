@@ -217,7 +217,7 @@ struct ConnectionsScreenTests {
         let frame = try await screen.find("콩이").accessibilityFrame
         #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44)
         // 화면이 넘어가는 중에는 손가락으로 누를 수 없다. 앞 화면이 사라진 뒤에 누른다.
-        try await waitUntil { !screen.exists("10장 · 1.3GB") }
+        try await waitUntil { !screen.exists("받은 편지함, 10장") }
         try await screen.tap("콩이")
         try await screen.find("가운데 콩이, 14장")
         // 되돌리기 알림이 없는 탭에서는 이름을 바꾸거나 합치지 않는다.

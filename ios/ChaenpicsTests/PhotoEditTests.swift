@@ -273,7 +273,8 @@ struct PhotoEditorTests {
         let travel = try #require(home.loader.value?.cards.first { $0.folder.id == "folder-travel" })
         #expect(travel.coverPhotoIds.first == "photo-41")
         let grid = try #require(day1.loader.value?.grid(filter: PhotoFilter(), expandedStackIds: []))
-        #expect(grid.sections.map(\.header?.day) == ["2026.12.31 목", "2026.11.20 금", "2026.10.02 금"])
+        // 1일차는 여행 폴더라 날짜 머리글 없이 잇고, 바뀐 날짜의 순서로 놓인다.
+        #expect(day1.loader.value.map { Array(Set($0.items.map(\.day))).sorted(by: >) } == ["2026-12-31", "2026-11-20", "2026-10-02"])
         #expect(grid.photoIds.prefix(2) == ["photo-41", "photo-40"])
         #expect(favorites.value?.photos.first?.id == "photo-41")
         #expect(memos.value?.entries.first { $0.photo?.id == "photo-40" }?.caption == "2026.11.20 · 애월")

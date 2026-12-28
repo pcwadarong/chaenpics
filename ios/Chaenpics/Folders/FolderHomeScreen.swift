@@ -120,6 +120,8 @@ private struct FolderHomeContent: View {
     @State private var model: FolderHomeModel
     @State private var sort = FolderSort.recent
     @State private var isCreatingFolder = false
+    /// 카드를 꾹 눌러 하위 폴더를 만드는 폴더.
+    @State private var creatingIn: Folder?
     /// 올린 뒤 목록을 서버에서 다시 받은 때.
     @State private var reloadedAfterUpload: ContinuousClock.Instant?
 
@@ -164,6 +166,9 @@ private struct FolderHomeContent: View {
         }
         .sheet(isPresented: $isCreatingFolder) {
             NewFolderSheet { try await model.createFolder(name: $0) }
+        }
+        .sheet(item: $creatingIn) { parent in
+            NewFolderSheet { try await model.createFolder(name: $0, in: parent) }
         }
     }
 
@@ -303,72 +308,8 @@ private struct FolderHomeContent: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(card.folder.name), \(card.meta)")
+                .folderMenu(FolderMenuItems(folder: card.folder) { creatingIn = card.folder })
             }
         }
-    }
-}
-
-private struct FolderCardView: View {
-    let card: FolderCard
-    let repository: any PhotoRepository
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            FolderMosaic(photoIds: card.coverPhotoIds, edits: card.coverEdits, repository: repository)
-                .frame(height: 68)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(card.folder.name)
-                    .font(Theme.Fonts.label.weight(.medium))
-                    .foregroundStyle(Theme.Colors.ink)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-                Text(card.meta)
-                    .font(Theme.Fonts.meta(.small))
-                    .foregroundStyle(Theme.Colors.pencil)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 9)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .contentShape(.rect)
-    }
-}
-
-/// 대표 사진 모자이크. 첫 장이 왼쪽 3분의 2를 차지하고, 사진이 모자라면 있는 장으로 칸을 채운다.
-private struct FolderMosaic: View {
-    let photoIds: [Photo.ID]
-    let edits: [Photo.ID: String]
-    let repository: any PhotoRepository
-
-    var body: some View {
-        GeometryReader { geometry in
-            let gap = Theme.Spacing.photoGrid
-
-            HStack(spacing: gap) {
-                if let first = photoIds.first {
-                    ThumbnailView(photoId: first, editJson: edits[first], repository: repository)
-                    if photoIds.count > 1 {
-                        VStack(spacing: gap) {
-                            ForEach(photoIds.dropFirst(), id: \.self) {
-                                ThumbnailView(photoId: $0, editJson: edits[$0], repository: repository)
-                            }
-                        }
-                        .frame(width: (geometry.size.width - gap * 2) / 3)
-                    }
-                } else {
-                    Theme.Colors.paper
-                }
-            }
-        }
-    }
-}
-
-private extension FolderCard {
-    var meta: String {
-        subfolderCount == 0 ? photoCount.photoCountText : "폴더 \(subfolderCount.countText) · \(photoCount.photoCountText)"
     }
 }

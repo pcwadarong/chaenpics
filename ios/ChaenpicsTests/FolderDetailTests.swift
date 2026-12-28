@@ -11,6 +11,7 @@ struct FolderDetailTests {
 
     private func detail(
         _ folderId: Folder.ID,
+        folders: [Folder]? = nil,
         photos: [Photo]? = nil,
         photoTags: [PhotoTag]? = nil,
         groups: [SimilarGroup]? = nil,
@@ -18,7 +19,7 @@ struct FolderDetailTests {
     ) throws -> FolderDetail {
         try FolderDetail(
             folderId: folderId,
-            folders: library.folders,
+            folders: folders ?? library.folders,
             photos: photos ?? library.photos,
             tags: library.tags,
             photoTags: photoTags ?? library.photoTags,
@@ -36,24 +37,33 @@ struct FolderDetailTests {
         return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
+    /// 맨 위 "여행" 폴더의 이름을 바꾼 목록. 여행이 아니면 날짜 머리글이 나와, 머리글을 보는 시험에 쓴다.
+    private var renamedTravel: [Folder] {
+        library.folders.map { folder in
+            guard folder.id == "folder-travel" else { return folder }
+            return Folder(
+                id: folder.id, parentId: nil, name: "다녀온 곳", sortOrder: folder.sortOrder,
+                coverPhotoId: folder.coverPhotoId, offlinePinned: folder.offlinePinned, updatedAt: folder.updatedAt
+            )
+        }
+    }
+
     private func replacing(_ changed: [Photo]) -> [Photo] {
         library.photos.map { photo in changed.first { $0.id == photo.id } ?? photo }
     }
 
     // MARK: - 폴더
 
-    @Test("하위 폴더가 있을 때, 바로 아래 폴더만 정해 둔 순서로 나오고 장 수와 용량은 하위 폴더까지 합쳐야 한다")
+    @Test("하위 폴더가 있을 때, 바로 아래 폴더만 정해 둔 순서로 나오고 장 수는 하위 폴더까지 합쳐야 한다")
     func summaryIncludesSubfolders() throws {
         let travel = try detail("folder-travel")
         let jeju = try detail("folder-jeju")
 
         #expect(travel.subfolders.map { "\($0.folder.name) \($0.photoCount)" } == ["2026.10 제주 27"])
-        #expect(travel.subfolderCount == 3)
         #expect(travel.photoCount == 27)
         #expect(jeju.subfolders.map { "\($0.folder.name) \($0.photoCount)" } == ["1일차 12", "2일차 11"])
-        #expect(jeju.meta.hasPrefix("폴더 2 · 27장 · "))
-        #expect(jeju.totalBytes == library.photos.filter { $0.folderId.hasPrefix("folder-jeju") }.reduce(0) { $0 + $1.bytes })
-        #expect(try detail("folder-keep").meta.hasPrefix("6장 · "))
+        #expect(jeju.photoCount == 27)
+        #expect(try detail("folder-keep").photoCount == 6)
     }
 
     @Test("받은 편지함일 때만, 하위 폴더를 만들 수 없어야 한다")
@@ -67,7 +77,7 @@ struct FolderDetailTests {
         #expect(throws: PhotoRepositoryError.folderNotFound("folder-none")) { try detail("folder-none") }
     }
 
-    @Test("만든 하위 폴더가 이미 목록에 있을 때, 다시 넣어도 카드와 폴더 수가 늘지 않아야 한다")
+    @Test("만든 하위 폴더가 이미 목록에 있을 때, 다시 넣어도 카드가 늘지 않아야 한다")
     func addingExistingSubfolderDoesNothing() throws {
         var jeju = try detail("folder-jeju")
         let folder = Folder(
@@ -78,7 +88,6 @@ struct FolderDetailTests {
         jeju.addFolder(folder)
 
         #expect(jeju.subfolders.map(\.folder.name) == ["1일차", "2일차", "3일차"])
-        #expect(jeju.subfolderCount == 3)
     }
 
     // MARK: - 사진 범위
@@ -92,19 +101,6 @@ struct FolderDetailTests {
         #expect(Set(jeju.photoIds(.init(tagIds: ["tag-mom", "tag-kongi"]))) == ["photo-30", "photo-34", "photo-40"])
         #expect(try detail("folder-travel").photoIds().isEmpty)
         #expect(try detail("folder-travel").count(.init(tagIds: ["tag-mom", "tag-kongi"])) == 3)
-    }
-
-    @Test("그리드의 장 수가 제목 아래 장 수와 다를 때, 무엇을 센 값인지 함께 적어야 한다")
-    func countTextExplainsScope() throws {
-        let jeju = try detail("folder-jeju")
-        let dayOne = try detail("folder-jeju-day1")
-        let people = PhotoFilter(tagIds: ["tag-mom", "tag-kongi"])
-
-        #expect(jeju.countText(filter: .init(), photoCount: 4) == "이 폴더에 바로 든 사진 · 4장")
-        #expect(jeju.countText(filter: people, photoCount: 1_234) == "콩이 + 엄마가 함께 나온 사진 · 1,234장 · 하위 폴더 포함")
-        #expect(dayOne.countText(filter: .init(), photoCount: 12) == nil)
-        #expect(dayOne.countText(filter: people, photoCount: 2) == "콩이 + 엄마가 함께 나온 사진 · 2장")
-        #expect(try detail("folder-travel").countText(filter: .init(), photoCount: 0) == nil)
     }
 
     // MARK: - 필터
@@ -133,40 +129,43 @@ struct FolderDetailTests {
         #expect(try filter.limited(to: detail("folder-jeju-day1").tags) == PhotoFilter(tagIds: ["tag-mom"]))
     }
 
-    @Test("거른 조건을 풀어 쓸 때, 사람만 둘 이상이면 함께 나왔다고 쓰고 받침에 맞는 조사를 붙여야 한다")
-    func summaryText() throws {
-        let jeju = try detail("folder-jeju")
-        let blog = try detail("folder-blog")
-
-        #expect(jeju.summary(of: .init(tagIds: ["tag-mom", "tag-kongi"])) == "콩이 + 엄마가 함께 나온 사진")
-        #expect(jeju.summary(of: .init(tagIds: ["tag-kongi"])) == "콩이 사진")
-        #expect(jeju.summary(of: .init(tagIds: ["tag-sea", "tag-kongi"])) == "콩이 + 바다 사진")
-        #expect(jeju.summary(of: .init(favoritesOnly: true, tagIds: ["tag-mom", "tag-kongi"])) == "즐겨찾기 + 콩이 + 엄마 사진")
-        #expect(blog.summary(of: .init(tagIds: ["tag-jimin"])) == "지민 사진")
-
-        let withJimin = try detail("folder-jeju", photoTags: library.photoTags + [PhotoTag(photoId: "photo-30", tagId: "tag-jimin")])
-        #expect(withJimin.summary(of: .init(tagIds: ["tag-mom", "tag-jimin"])) == "엄마 + 지민이 함께 나온 사진")
-    }
-
     // MARK: - 날짜와 장소
 
     @Test("하루에 장소가 여러 곳이고 이름 없는 사진이 섞였을 때, 머리글은 하나이고 장소를 찍은 순서로 한 번씩 적어야 한다")
     func placesInShootingOrder() throws {
-        let sections = try detail("folder-jeju-day1").grid(filter: .init(), expandedStackIds: []).sections
+        let sections = try detail("folder-jeju-day1", folders: renamedTravel).grid(filter: .init(), expandedStackIds: []).sections
 
         #expect(sections.map(\.header) == [.init(day: "2026.10.02 금", places: "애월 · 협재")])
         #expect(sections.first?.cells.count == 12)
 
         // 사진은 최근 것부터 놓이지만 장소는 먼저 간 곳부터 적는다.
-        let jeju = try detail("folder-jeju").grid(filter: .init(), expandedStackIds: []).sections
+        let jeju = try detail("folder-jeju", folders: renamedTravel).grid(filter: .init(), expandedStackIds: []).sections
         #expect(jeju.last?.header == .init(day: "2026.10.01 목", places: "서울 · 애월"))
     }
 
     @Test("태그로 걸렀을 때, 머리글에는 남은 사진의 장소만 적어야 한다")
     func placesFollowFilter() throws {
-        let sections = try detail("folder-jeju-day1").grid(filter: .init(tagIds: ["tag-sky"]), expandedStackIds: []).sections
+        let sections = try detail("folder-jeju-day1", folders: renamedTravel).grid(filter: .init(tagIds: ["tag-sky"]), expandedStackIds: []).sections
 
         #expect(sections.map(\.header?.places) == ["협재"])
+    }
+
+    @Test("여행 폴더와 그 아래일 때, 날짜 머리글 없이 한 칸으로 이어 붙이고 순서와 장 수는 그대로여야 한다")
+    func travelJoinsDays() throws {
+        for id in ["folder-jeju", "folder-jeju-day1", "folder-jeju-day2"] {
+            let joined = try detail(id).grid(filter: .init(), expandedStackIds: [])
+            let byDay = try detail(id, folders: renamedTravel).grid(filter: .init(), expandedStackIds: [])
+
+            #expect(joined.sections.count == 1, "\(id)")
+            #expect(joined.sections.allSatisfy { $0.header == nil }, "\(id)")
+            #expect(joined.photoIds == byDay.photoIds, "\(id)")
+            #expect(joined.photoCount == byDay.photoCount, "\(id)")
+            #expect(byDay.sections.allSatisfy { $0.header != nil }, "\(id)")
+        }
+        // 여행이 아닌 폴더는 날짜마다 나눈다.
+        #expect(try detail("folder-keep").grid(filter: .init(), expandedStackIds: []).sections.count > 1)
+        // 걸러서 남은 사진이 없으면 빈 칸을 두지 않는다.
+        #expect(try detail("folder-jeju").grid(filter: .init(tagIds: ["tag-food", "tag-sea"]), expandedStackIds: []).sections.isEmpty)
     }
 
     @Test("그날 사진에 모두 장소 이름이 없을 때, 머리글에는 날짜만 있어야 한다")
@@ -277,14 +276,14 @@ struct FolderDetailTests {
                 section.cells.filter { $0.stack != nil }.map { "\(section.id) \($0.id)" }
             }
         }
-        let dayTwo = try detail("folder-jeju-day2", photos: photos)
+        let dayTwo = try detail("folder-jeju-day2", folders: renamedTravel, photos: photos)
         #expect(stacks(dayTwo, .init()) == ["2026-10-03 photo-46"])
         #expect(stacks(dayTwo, .init(), expanded: ["group-1"]) == ["2026-10-03 photo-46"])
         #expect(dayTwo.grid(filter: .init(), expandedStackIds: []).sections.map(\.id) == ["2026-10-03"])
 
         // 대표 사진이 걸러지면 바뀐 대표의 날짜를 따른다.
         let photoTags = library.photoTags + ["photo-45", "photo-47"].map { PhotoTag(photoId: $0, tagId: "tag-mom") }
-        let withoutCover = try detail("folder-jeju-day2", photos: photos, photoTags: photoTags)
+        let withoutCover = try detail("folder-jeju-day2", folders: renamedTravel, photos: photos, photoTags: photoTags)
         #expect(stacks(withoutCover, .init(tagIds: ["tag-mom"])) == ["2026-10-04 photo-47"])
 
         // 대표를 다음 날 사진으로 바꾸면 접은 묶음도 그 날짜의 머리글 아래로 옮겨 간다.

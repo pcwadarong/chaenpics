@@ -78,6 +78,8 @@ struct PhotoGrid: View {
     var selection: Binding<PhotoSelection?>?
     /// 칸 크기를 바꿀 수 있는지. 아니면 세 칸으로 둔다. 지도 아래처럼 위의 내용과 함께 보는 그리드에 쓴다.
     var isZoomable = true
+    /// 스크롤하는 동안 위에 띄울 날짜를 쓰는 곳. 없으면 쓰지 않는다.
+    var scrollDate: GridScrollDate?
 
     @State private var visibleSections = VisibleSections()
     @State private var builtRange: BuiltRange?
@@ -193,6 +195,9 @@ struct PhotoGrid: View {
             } action: {
                 visibleSections.viewport = $0
                 builtRange = BuiltRange(keeping: builtRange, around: $0, in: visibleSections)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
+                scrollDate?.follow(gridTop: $0, in: laid, tops: tops)
             }
             .onChange(of: Arrangement(source: sections, sections: laid, editCount: editCount, columns: columns)) { before, after in
                 if before.columns != after.columns {

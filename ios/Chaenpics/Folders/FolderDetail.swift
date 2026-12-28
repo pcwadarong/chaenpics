@@ -29,17 +29,19 @@ struct FolderDetail: Sendable, PhotoEditable, SimilarEditable {
     let tree: FolderTree
     /// 받은 편지함은 아직 폴더에 넣지 않은 사진이 있는 곳이라 하위 폴더를 두지 않는다.
     let allowsSubfolders: Bool
+    /// 날짜 머리글 없이 사진을 이어 붙이는지. 여행은 며칠 안에 몰려 있어 하루마다 끊으면 줄마다 빈칸이 남는다.
+    let joinsDays: Bool
     /// 바로 아래 폴더.
     let subfolders: [FolderCard]
     /// 하위 폴더 안의 폴더까지. 폴더 홈의 카드와 같은 수다.
-    let subfolderCount: Int
     /// 하위 폴더의 사진까지.
     let photoCount: Int
-    let totalBytes: Int
     /// 하위 폴더의 사진까지. 최근 날짜가 먼저, 같은 날 안에서는 최근에 찍은 사진이 먼저다.
     let items: [Item]
     /// `items`에 붙은 태그. 사람과 반려동물이 먼저, 같은 종류 안에서는 많이 붙은 태그가 먼저다.
     let tags: [Tag]
+    /// 즐겨찾기 칩으로 거를 사진이 있는지. 하위 폴더의 사진까지 본다.
+    let hasFavorites: Bool
     private let coverIdByStack: [SimilarGroup.ID: Photo.ID]
     private var source: Source
 
@@ -101,12 +103,11 @@ struct FolderDetail: Sendable, PhotoEditable, SimilarEditable {
         self.source = source
         self.tree = tree
         allowsSubfolders = folder.id != source.inboxId
+        joinsDays = tree.isTravel(folder)
         subfolders = tree.children(of: folder.id)
             .sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
             .map(tree.card)
-        subfolderCount = tree.descendants(of: folder).count
         photoCount = allPhotos.count
-        totalBytes = allPhotos.reduce(0) { $0 + $1.bytes }
         self.items = items
         tags = source.tags
             .compactMap { tag in countByTag[tag.id].map { (tag: tag, count: $0) } }
@@ -114,6 +115,7 @@ struct FolderDetail: Sendable, PhotoEditable, SimilarEditable {
                 ($0.tag.kind.chipOrder, $1.count, $0.tag.id) < ($1.tag.kind.chipOrder, $0.count, $1.tag.id)
             }
             .map(\.tag)
+        hasFavorites = items.contains { $0.photo.favorite }
         self.coverIdByStack = coverIdByStack
     }
 
@@ -182,7 +184,7 @@ extension FolderDetail {
 
     var directPhotoCount: Int { items.count(where: \.isDirect) }
 
-    /// 사진을 날짜별 칸으로 나눈다. 평소에는 이 폴더에 바로 든 사진만, 칩을 고르면 하위 폴더까지 찾는다.
+    /// 사진을 날짜별 칸으로 나눈다(여행이면 한 칸으로 잇는다). 평소에는 이 폴더에 바로 든 사진만, 칩을 고르면 하위 폴더까지 찾는다.
     func grid(
         filter: PhotoFilter,
         expandedStackIds: Set<SimilarGroup.ID>
@@ -218,6 +220,10 @@ extension FolderDetail {
             cellsByDay[cellsByDay.count - 1].cells.append(cell)
         }
 
+        if joinsDays {
+            let cells = PhotoGridCell.bundling(cellsByDay.flatMap(\.cells))
+            return Grid(photoCount: matching.count, sections: cells.isEmpty ? [] : [PhotoGridSection(id: "folder", cells: cells)])
+        }
         let itemsByDay = Dictionary(grouping: matching, by: \.day)
         let sections = cellsByDay.map { day, cells in
             PhotoGridSection(
@@ -229,17 +235,6 @@ extension FolderDetail {
         }
         return Grid(photoCount: matching.count, sections: sections)
     }
-
-    /// 거른 조건을 풀어 쓴 글. "콩이 + 엄마가 함께 나온 사진", "즐겨찾기 + 바다 사진"
-    func summary(of filter: PhotoFilter) -> String {
-        let selected = tags.filter { filter.tagIds.contains($0.id) }
-        let names = (filter.favoritesOnly ? ["즐겨찾기"] : []) + selected.map(\.name)
-        let joined = names.joined(separator: " + ")
-        guard !filter.favoritesOnly, selected.count > 1, selected.allSatisfy(\.kind.isPersonOrPet) else {
-            return "\(joined) 사진"
-        }
-        return "\(joined)\(joined.subjectParticle) 함께 나온 사진"
-    }
 }
 
 extension [Photo] {
@@ -250,14 +245,10 @@ extension [Photo] {
     }
 }
 
-extension Tag.Kind {
-    fileprivate var isPersonOrPet: Bool { self == .person || self == .pet }
-}
-
-private extension String {
-    /// 받침이 있으면 "이", 없으면 "가". 한글이 아니면 어느 쪽인지 알 수 없어 붙이지 않는다.
-    var subjectParticle: String {
-        guard let code = unicodeScalars.last?.value, (0xAC00...0xD7A3).contains(code) else { return "" }
-        return (code - 0xAC00) % 28 == 0 ? "가" : "이"
+extension FolderTree {
+    /// 맨 위 단계의 "여행" 폴더와 그 아래. 폴더 추천과 같은 기준이라(`topFolder(named:)`) 이름을 바꾸면 날짜 머리글이 다시 나온다.
+    func isTravel(_ folder: Folder) -> Bool {
+        guard let travel = topFolder(named: "여행") else { return false }
+        return path(to: folder).first?.id == travel.id
     }
 }

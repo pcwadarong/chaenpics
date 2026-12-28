@@ -44,8 +44,8 @@ struct FolderHome: Sendable, PhotoEditable {
             .map(tree.card)
     }
 
-    /// 방금 만들어 아직 사진이 없는 맨 위 폴더를 넣는다.
-    mutating func addTopLevelFolder(_ folder: Folder) {
+    /// 방금 만들어 아직 사진이 없는 폴더를 넣는다. 하위 폴더는 카드의 폴더 수에 바로 더해진다.
+    mutating func addFolder(_ folder: Folder) {
         // 만들기 응답보다 먼저 끝난 읽기에 이미 들어 있을 수 있다.
         guard !folders.contains(where: { $0.id == folder.id }) else { return }
         self = FolderHome(folders: folders + [folder], photos: photos, memos: memos, inbox: inbox)

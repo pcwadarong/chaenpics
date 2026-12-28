@@ -163,8 +163,16 @@ final class FolderUITests: AppUITestCase {
             (keep.frame.minY, keep.frame.minX) < (created.frame.minY, created.frame.minX)
         })
 
+        // 폴더 카드를 꾹 누르면 메뉴에서 하위 폴더를 만든다. 홈 카드의 폴더 수가 바로 는다.
+        keep.press(forDuration: 1)
+        capture("folder-card-menu")
+        createFolder("콩이", from: "하위 폴더 만들기")
+        XCTAssertTrue(app.buttons["간직, 폴더 1 · 6장"].appears(within: 5))
+
         created.tap()
         assertText("아직 사진이 없어요")
+        // 하위 폴더가 없는 폴더에서도 꾹 누르지 않고 더 보기로 만든다.
+        open("더 보기")
         createFolder("인물", from: "하위 폴더 만들기")
         open("인물, 0장")
         XCTAssertTrue(app.navigationBars.buttons["빈 폴더"].appears(within: 5))
@@ -176,9 +184,13 @@ final class FolderUITests: AppUITestCase {
     func testFilterStackAndPath() {
         app.launch()
         open("여행, 폴더 3 · 27장")
-        assertText("사진 27장은 모두 하위 폴더에 있어요")
-        open("2026.10 제주, 27장")
-        assertText("이 폴더에 바로 든 사진 · 4장")
+        // 바로 든 사진이 없어도 하위 폴더 카드와 장 수로 보이니 따로 알리지 않는다.
+        XCTAssertTrue(app.descendants(matching: .any)["여행, 27장"].firstMatch.appears(within: 5))
+        XCTAssertFalse(app.staticTexts["사진 27장은 모두 하위 폴더에 있어요"].exists)
+        open("2026.10 제주, 폴더 2 · 27장")
+        // 제목 옆 장 수는 하위 폴더까지 센 수이고, 바로 든 사진의 수를 따로 적지 않는다.
+        XCTAssertTrue(app.descendants(matching: .any)["2026.10 제주, 27장"].firstMatch.appears(within: 5))
+        XCTAssertFalse(app.staticTexts["이 폴더에 바로 든 사진 · 4장"].exists)
         // 막대는 늘 제자리라 그 아래 첫 줄인 하위 폴더 칸으로 본다.
         let home = app.buttons["1일차, 12장"]
         let top = home.frame.minY
@@ -187,7 +199,6 @@ final class FolderUITests: AppUITestCase {
             open(label)
             XCTAssertEqual(home.frame.minY, top, accuracy: 0.5, label)
         }
-        assertText("콩이 + 엄마가 함께 나온 사진 · 3장 · 하위 폴더 포함")
         XCTAssertEqual(photoButtons.count, 3)
         capture("filter-people")
         photoButtons.firstMatch.tap()
@@ -224,8 +235,8 @@ final class FolderUITests: AppUITestCase {
         // 깊이 들어간 폴더에서는 뒤로 버튼을 길게 눌러 더 앞의 폴더로 바로 간다.
         app.navigationBars.buttons["2026.10 제주"].press(forDuration: 1)
         open("여행")
-        assertText("사진 27장은 모두 하위 폴더에 있어요")
-        open("2026.10 제주, 27장")
+        XCTAssertTrue(app.descendants(matching: .any)["여행, 27장"].firstMatch.appears(within: 5))
+        open("2026.10 제주, 폴더 2 · 27장")
         back(to: "여행")
         back(to: "폴더")
         XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
@@ -354,7 +365,7 @@ final class FolderUITests: AppUITestCase {
         open("선택 취소")
         swipeFromLeftEdge()
         open("여행, 폴더 3 · 27장")
-        open("2026.10 제주, 27장")
+        open("2026.10 제주, 폴더 2 · 27장")
         open("2일차, 11장")
         open("선택")
         let stack = app.buttons["묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기"]
@@ -528,7 +539,7 @@ final class FolderUITests: AppUITestCase {
         capture("largest-home-folders")
 
         open("여행, 폴더 3 · 27장")
-        open("2026.10 제주, 27장")
+        open("2026.10 제주, 폴더 2 · 27장")
         XCTAssertTrue(app.buttons["1일차, 12장"].appears(within: 5))
         capture("largest-folder")
         scrollTo(app.buttons["콩이"])

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 폴더 안. 위에 하위 폴더, 아래에 태그로 거를 수 있는 사진을 둔다.
+/// 폴더 안. 큰 제목과 장 수, 하위 폴더 카드, 태그 칩, 사진 순이다(사진 앱 보관함). 자주 안 쓰는 일은 "더 보기"와 카드를 꾹 눌러 나오는 메뉴에 둔다.
 struct FolderScreen: View {
     let folder: Folder
     let parents: [Folder]
@@ -13,6 +13,9 @@ struct FolderScreen: View {
     @State private var filter = PhotoFilter()
     @State private var expandedStackIds: Set<SimilarGroup.ID> = []
     @State private var isCreatingFolder = false
+    /// 하위 폴더 카드를 꾹 눌러 그 안에 폴더를 만들 때의 폴더.
+    @State private var creatingIn: Folder?
+    @State private var scrollDate = GridScrollDate()
     /// 고르는 중이 아니면 nil이다.
     @State private var selection: PhotoSelection?
 
@@ -52,64 +55,63 @@ struct FolderScreen: View {
         .sheet(isPresented: $isCreatingFolder) {
             NewFolderSheet { try await model.createSubfolder(name: $0) }
         }
+        .sheet(item: $creatingIn) { parent in
+            NewFolderSheet { _ = try await model.createFolder(name: $0, parentId: parent.id) }
+        }
     }
 
     private func screen(_ current: Folder, grid: FolderDetail.Grid?, filter: PhotoFilter) -> some View {
-        SubScreen(
+        // 장 수는 홈에서 누른 카드, 하위 폴더 카드와 같이 하위 폴더까지 센다. 그리드에 바로 든 사진만 나와도
+        // 카드의 숫자를 더하면 맞아서, 같은 장 수를 다른 뜻으로 두 번 적지 않는다.
+        let menu = FolderMenuItems(
+            folder: current,
+            createSubfolder: model.loader.value?.allowsSubfolders == true ? { isCreatingFolder = true } : nil
+        )
+        return SubScreen(
             title: current.name,
-            meta: model.loader.value?.meta,
-            metaBadge: current.offlinePinned ? "기기에 보관 ON" : nil
+            meta: model.loader.value?.photoCount.photoCountText,
+            titleStyle: .large
         ) {
             if selection == nil {
                 Button { open(.search(in: current)) } label: { HeaderIcon("검색", systemImage: "magnifyingglass") }
             }
             SelectToggle(selection: $selection)
                 .disabled(selection == nil && grid?.sections.isEmpty != false)
+            if selection == nil, menu.hasItems {
+                Menu { menu } label: { HeaderIcon("더 보기", systemImage: "ellipsis") }
+            }
         } content: {
             LoadableView(loader: model.loader, failureMessage: "폴더를 불러오지 못했어요") { detail in
                 VStack(alignment: .leading, spacing: 0) {
-                    if detail.allowsSubfolders { subfolderGrid(detail.subfolders) }
+                    if !detail.subfolders.isEmpty { subfolderRow(detail.subfolders) }
                     if let grid { photos(detail, grid: grid, filter: filter) }
                 }
             }
         }
+        .scrollDate(scrollDate)
     }
 
-    private func subfolderGrid(_ subfolders: [FolderCard]) -> some View {
-        LazyVGrid(
-            columns: Array(
-                repeating: GridItem(.flexible(), spacing: 6),
-                count: dynamicTypeSize.isAccessibilitySize ? 1 : 3
-            ),
-            spacing: 6
-        ) {
-            ForEach(subfolders) { card in
-                NavigationLink(value: FolderRoute.folder(card.folder, parents: parents + [folder])) {
-                    SubfolderLabel(name: card.folder.name, count: card.photoCount.countText)
-                        .card()
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(card.folder.name), \(card.photoCount.photoCountText)")
-            }
-            Button {
-                isCreatingFolder = true
-            } label: {
-                // 옆 카드와 높이가 같도록 같은 글을 숨겨 둔다.
-                SubfolderLabel(name: " ", count: " ")
-                    .hidden()
-                    .dashedOutline()
-                    .overlay {
-                        Text("+ 폴더")
-                            .font(Theme.Fonts.label)
-                            .foregroundStyle(Theme.Colors.ink)
+    /// 홈과 같은 대표 사진 카드를 옆으로 넘긴다. 다음 카드가 조금 보여 넘길 수 있는 줄로 읽힌다.
+    private func subfolderRow(_ subfolders: [FolderCard]) -> some View {
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: 12) {
+                ForEach(subfolders) { card in
+                    NavigationLink(value: FolderRoute.folder(card.folder, parents: parents + [folder])) {
+                        FolderCardView(card: card, repository: repository)
                     }
-                    .contentShape(.rect)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(card.folder.name), \(card.meta)")
+                    .folderMenu(FolderMenuItems(folder: card.folder) { creatingIn = card.folder })
+                    // 아주 큰 글자에서는 이름이 잘리지 않게 거의 한 화면 폭을 쓴다.
+                    .containerRelativeFrame(.horizontal, count: 5, span: dynamicTypeSize.isAccessibilitySize ? 4 : 2, spacing: 12)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("하위 폴더 만들기")
+            .scrollTargetLayout()
+            .padding(.horizontal, Theme.Spacing.screenMargin)
         }
-        .padding(.horizontal, Theme.Spacing.screenMargin)
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(.viewAligned)
+        .padding(.bottom, 12)
     }
 
     @ViewBuilder
@@ -118,23 +120,17 @@ struct FolderScreen: View {
             MessageText("아직 사진이 없어요")
                 .padding(.top, 16)
         } else {
-            chips(detail.tags, filter: filter)
-                .padding(.top, detail.allowsSubfolders ? 6 : 0)
-            if let countText = detail.countText(filter: filter, photoCount: grid.photoCount) {
-                Text(countText)
-                    .font(Theme.Fonts.meta(.small))
-                    .foregroundStyle(Theme.Colors.pencil)
-                    .padding(.horizontal, Theme.Spacing.screenMargin)
-                    .padding(.top, 4)
-                    .padding(.bottom, 5)
+            // 거를 태그도 즐겨찾기도 없으면 칩 줄을 두지 않는다. 고른 칩이 남아 있으면 풀 수 있게 둔다.
+            if !detail.tags.isEmpty || detail.hasFavorites || !filter.isEmpty {
+                chips(detail.tags, filter: filter)
+                    .padding(.bottom, 10)
             }
             if grid.sections.isEmpty {
-                MessageText(
-                    filter.isEmpty
-                        ? "사진 \(detail.photoCount.photoCountText)은 모두 하위 폴더에 있어요"
-                        : "조건에 모두 맞는 사진이 없어요"
-                )
-                .padding(.top, 12)
+                // 바로 든 사진 없이 하위 폴더에만 있으면 카드와 제목 옆 장 수가 이미 보여 주니 따로 적지 않는다.
+                if !filter.isEmpty {
+                    MessageText("조건에 모두 맞는 사진이 없어요")
+                        .padding(.top, 12)
+                }
             } else {
                 PhotoGrid(
                     sections: grid.sections,
@@ -144,7 +140,8 @@ struct FolderScreen: View {
                         open: { open(.photo($0.id, in: grid.photoIds, from: detail.folder.name)) },
                         toggleStack: { expandedStackIds.formSymmetricDifference([$0]) }
                     ),
-                    selection: $selection
+                    selection: $selection,
+                    scrollDate: scrollDate
                 )
             }
         }
@@ -174,41 +171,5 @@ struct FolderScreen: View {
             .padding(.horizontal, Theme.Spacing.screenMargin)
         }
         .scrollIndicators(.hidden)
-    }
-}
-
-private struct SubfolderLabel: View {
-    let name: String
-    let count: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(name)
-                .font(Theme.Fonts.label.weight(.bold))
-                .foregroundStyle(Theme.Colors.ink)
-            Text(count)
-                .font(Theme.Fonts.meta(.small))
-                .foregroundStyle(Theme.Colors.pencil)
-        }
-        .lineLimit(1)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-extension FolderDetail {
-    var meta: String {
-        let folders = subfolderCount == 0 ? [] : ["폴더 \(subfolderCount.countText)"]
-        return (folders + [photoCount.photoCountText] + (photoCount == 0 ? [] : [totalBytes.byteText])).joined(separator: " · ")
-    }
-
-    /// 그리드 위에 적는 장 수. 제목 아래의 장 수는 하위 폴더까지 합친 값이라, 그리드와 다를 때는 무엇을 센 값인지 함께 적는다.
-    func countText(filter: PhotoFilter, photoCount: Int) -> String? {
-        let hasPhotosInSubfolders = directPhotoCount < items.count
-        if filter.isEmpty {
-            return hasPhotosInSubfolders && photoCount > 0 ? "이 폴더에 바로 든 사진 · \(photoCount.photoCountText)" : nil
-        }
-        return "\(summary(of: filter)) · \(photoCount.photoCountText)" + (hasPhotosInSubfolders ? " · 하위 폴더 포함" : "")
     }
 }

@@ -150,7 +150,7 @@ struct SelectGestureArea: UIViewRepresentable {
                 // 두 손가락이면 벌리기다. 꾹 누르기는 손가락 하나일 때만 칸을 고른다.
                 guard press.numberOfTouches == 1 else { return false }
                 let point = press.location(in: self)
-                guard bounds.contains(point), convert(point, to: nil).x > Self.backSwipeWidth else { return false }
+                guard bounds.contains(point), convert(point, to: nil).x > Self.backSwipeWidth, !isOnScrollIndicator(point) else { return false }
                 pressAction = pressed(point)
                 return pressAction != nil
             }
@@ -170,8 +170,23 @@ struct SelectGestureArea: UIViewRepresentable {
                   let scroll = press.view as? UIScrollView, other !== scroll.panGestureRecognizer
             else { return false }
             let point = press.location(in: self)
-            return bounds.contains(point) && convert(point, to: nil).x > Self.backSwipeWidth && pressed(point) != nil
+            return bounds.contains(point) && convert(point, to: nil).x > Self.backSwipeWidth && !isOnScrollIndicator(point)
+                && pressed(point) != nil
         }
+
+        /// 떠 있는 스크롤 막대를 잡았는지. 잡고 끌면 긴 목록을 빠르게 옮기는 시스템 손짓이라 칸 고르기를 시작하지 않는다.
+        /// 막대는 공개된 뷰가 아니라 이름으로 찾고, 못 찾으면 예전처럼 고르기가 시작된다.
+        private func isOnScrollIndicator(_ point: CGPoint) -> Bool {
+            guard let scroll = press.view as? UIScrollView else { return false }
+            let inScroll = convert(point, to: scroll)
+            return scroll.subviews.contains { view in
+                !view.isHidden && view.alpha > 0.01 && String(describing: type(of: view)).contains("ScrollIndicator")
+                    && view.frame.insetBy(dx: -Self.indicatorSlop, dy: -Self.indicatorSlop).contains(inScroll)
+            }
+        }
+
+        /// 막대는 몇 pt로 가늘어서 손가락이 조금 비껴도 막대로 본다.
+        private static let indicatorSlop: CGFloat = 16
 
         /// 스크롤하던 중에 둘째 손가락이 닿아도 벌리기가 시작되게 한다. 시작하면 스크롤을 끈다(`handlePinch`).
         func gestureRecognizer(
