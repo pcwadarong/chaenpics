@@ -83,3 +83,13 @@ private struct FloatingBarHost: View {
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { homeIndicator = $0 }
     }
 }
+
+/// SF Symbol 이름이 틀리면 에러 없이 빈 칸으로 그려진다. 고른 탭의 채운 모양도 같이 본다.
+struct TabBarIconTests {
+    @Test(arguments: AppTab.allCases)
+    func iconExistsInBothStates(tab: AppTab) {
+        #expect(UIImage(systemName: tab.icon) != nil)
+        // 정리의 반짝이는 이미 채운 모양이라 `.fill`이 없다. 고른 탭은 회색 알약으로만 갈린다.
+        if tab != .cleanup { #expect(UIImage(systemName: tab.icon + ".fill") != nil) }
+    }
+}
