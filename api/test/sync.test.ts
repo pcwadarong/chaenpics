@@ -282,6 +282,25 @@ describe("변경마다 /sync가 잡는다", () => {
     expect([body.photos, body.removed_photo_ids, body.days]).toEqual([[], [], []]);
   });
 
+  it("빈 폴더 지우기와 되돌리기", async () => {
+    const { id } = await ok("POST", "/folders", { name: "빈 폴더", parent_id: null });
+    let removed: Json = {};
+    const payload = { change_id: changeId(), confirmed_photo_count: 0, confirmed_folder_count: 0 };
+    // 사진의 기록도 새 줄도 없이 지운 시각만 바뀐다. 다른 기기의 목록에서 빠져야 한다.
+    const body = await expectCaught(async () => (removed = await ok("POST", `/folders/${id}/remove`, payload)));
+    expect(body.folders.map((folder: Json) => folder.id)).not.toContain(id);
+    expect([body.photos, body.removed_photo_ids]).toEqual([[], []]);
+    const undone = await expectCaught(() => undo(removed.change_id));
+    expect(undone.folders.map((folder: Json) => folder.id)).toContain(id);
+  });
+
+  it("폴더만 지우기와 되돌리기", async () => {
+    let removed: Json = {};
+    const payload = { change_id: changeId(), confirmed_photo_count: 4, confirmed_folder_count: 2 };
+    await expectCaught(async () => (removed = await ok("POST", "/folders/folder-jeju/remove", payload)));
+    await expectCaught(() => undo(removed.change_id, 4));
+  });
+
   it("새로 올린 사진", () => expectCaught(() => upload("새 사진 하나")));
 
   it("사진 수정(폴더 옮기기, 즐겨찾기, 장소)", () =>
@@ -552,6 +571,7 @@ const WRITE_ROUTES: Record<string, string> = {
   "uploads.ts POST /": "목록 밖(주소만 줌)",
   "folders.ts POST /": "folders의 rowid",
   "folders.ts PATCH /:id": "photo_changes(사진 없는 folder_rename 줄)",
+  "folders.ts POST /:id/remove": "person_changes(folder_remove)와 photo_changes",
   "photos.ts POST /": "photos의 rowid",
   "photos.ts PATCH /": "photo_changes",
   "photos.ts POST /trash": "photo_changes",

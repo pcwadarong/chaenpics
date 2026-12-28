@@ -24,7 +24,7 @@ export const unique = (ids: string[]) => new Set(ids).size === ids.length;
 export const photoIds = z.array(z.string()).min(1).max(MAX_PHOTOS).refine(unique, "같은 사진이 두 번 들어 있다");
 
 /** 저장할 이름의 길이. 유니코드 코드 포인트로 센다(Swift의 `unicodeScalars.count`). */
-const MAX_NAME_LENGTH = 100;
+export const MAX_NAME_LENGTH = 100;
 
 /**
  * 맞추기 전 이름의 길이(UTF-16). 아래 정규식은 가운데 공백이 길면 길이의 제곱만큼 걸려서 먼저 막는다.

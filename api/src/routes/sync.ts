@@ -3,6 +3,7 @@ import { z } from "zod";
 import { DAY, isDay } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
+import { FOLDER_ACTIONS } from "../folderChanges.ts";
 import { LIST_COLUMNS, LIVE_FOLDER, toPhoto, type PhotoRow } from "../photo.ts";
 import { bindUsed } from "../similar.ts";
 import { toUtcSeconds, utcTime } from "../validate.ts";
@@ -17,6 +18,7 @@ import { HAS_EMBEDDING, HIDDEN_LISTED, toListedFace } from "./people.ts";
  * - `purge_log`: 완전히 지운 사진
  * - `photos`, `tags`, `folders`의 rowid: 기록 없이 더해지는 새 사진, 새 태그와 반려동물, 새 폴더
  * - 폴더 이름 바꾸기는 `photo_changes`에 사진 없는 줄(`folder_rename`)로 남는다
+ * - 폴더 지우기는 `person_changes`에 폴더 기록(`folderChanges.ts`)으로 남는다
  * 기록과 `purge_log`는 줄을 지우지 않아 rowid가 늘기만 한다. 되돌리기는 줄을 더하지 않고 `undone_at`만 채워서 따로 읽는다(`UNDO_LAG_SECONDS`).
  */
 
@@ -111,8 +113,15 @@ const personChanged = `(EXISTS (SELECT 1 FROM person_changes WHERE rowid > ?3)
 const purged = "EXISTS (SELECT 1 FROM purge_log WHERE rowid > ?4)";
 /** 이름을 바꾸면 rowid가 그대로라 `grown("folders")`가 모른다. 사진 없는 기록이라 `photoChanged`에도 걸리지 않는다. */
 const folderRenamed = `EXISTS (SELECT 1 FROM photo_changes WHERE rowid > ?1 AND photo_id = '' AND action = '${FOLDER_RENAME}')`;
-/** 폴더를 통째로 다시 줄 때. 폴더의 `updated_at`과 이름이 바뀌는 길을 모두 본다(`FLAGS`). */
-const foldersChanged = `${photoChanged} OR ${purged} OR EXISTS (SELECT 1 FROM photos WHERE rowid > ?5) OR ${grown("folders")} OR ${folderRenamed}`;
+/**
+ * 폴더를 지우거나 그 지우기를 되돌렸는지. 빈 폴더를 지우면 사진의 기록이 없고 줄도 그대로라 다른 조건이 모른다.
+ * 다른 기기에서 지운 폴더가 목록에서 빠지려면 이것이 폴더를 다시 주게 해야 한다.
+ */
+const folderLogged = `(EXISTS (SELECT 1 FROM person_changes WHERE rowid > ?3 AND action IN ${FOLDER_ACTIONS})
+  OR EXISTS (SELECT 1 FROM person_changes WHERE undone_at >= ?2 AND action IN ${FOLDER_ACTIONS}))`;
+/** 폴더를 통째로 다시 줄 때. 폴더의 `updated_at`, 이름, 지운 시각이 바뀌는 길을 모두 본다(`FLAGS`). */
+const foldersChanged = `${photoChanged} OR ${purged} OR EXISTS (SELECT 1 FROM photos WHERE rowid > ?5) OR ${grown("folders")} OR ${folderRenamed}
+  OR ${folderLogged}`;
 
 /**
  * 무엇을 다시 줄지. 사진과 기록의 줄이 그대로인지도 같은 트랜잭션에서 본다.
@@ -241,7 +250,7 @@ export async function readSync(db: D1Database, since: string | undefined, before
   if (overLimit(probe[2]!.results[0]!.n as number, probe[3]!.results[0]!.n as number)) {
     return { body: { full_required: "too_many_changes", token: probeToken }, rows_read };
   }
-  // 폴더는 사진의 기록, 이름 바꾸기, 완전히 지우기, 새 사진과 함께 바뀌고, 태그는 인물 기록과 함께 바뀐다. 둘 다 아니면 바뀐 것이 없다.
+  // 폴더는 사진의 기록, 이름 바꾸기, 폴더 지우기, 완전히 지우기, 새 사진과 함께 바뀌고, 태그는 인물 기록과 함께 바뀐다. 둘 다 아니면 바뀐 것이 없다.
   if (!probed.tags_changed && !probed.folders_changed) return { body: { token: probeToken, ...UNCHANGED }, rows_read };
   await beforeBody?.();
 
