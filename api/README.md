@@ -86,6 +86,7 @@ node seed/run.ts --persist-to <폴더>
 | `GET /folders/trash` | 휴지통의 폴더 칸. 나눠 주지 않는다 |
 | `POST /folders/:id/restore` | `{change_id, confirmed_photo_count, confirmed_folder_count}`. 휴지통의 폴더 칸을 복구한다 |
 | `POST /folders/:id/trash/clear` | `{}`. 사진이 남지 않은 폴더 칸을 휴지통에서 뺀다 |
+| `PATCH /folders/:id/blog_url` | `{change_id, url}`. 여행 폴더의 블로그 글 주소를 붙이고, 바꾸고, 뺀다(`url`이 `null`). 아래 "여행 폴더의 블로그 글 주소" |
 | `GET /folders/:id/photos` | 그 폴더에 바로 든 사진. 휴지통 사진은 뺀다. 나눠 준다 |
 | `GET /photos` | 모든 폴더의 사진. 휴지통 사진은 뺀다. 나눠 준다 |
 | `GET /photos/trash` | 휴지통 사진 전체. 최근에 버린 것부터. 나눠 준다. 폴더 칸에 든 사진은 `trash_folder_id`에 그 칸의 맨 위 폴더 id가 있다 |
@@ -226,6 +227,21 @@ node seed/run.ts --persist-to <폴더>
 
 비우기는 지금의 `POST /photos/purge` 그대로다. 앱이 칸의 사진 id와 `deleted_at`을 모아 보낸다. 비우기를 요청한 뒤 24시간 안에 칸을 복구하면 요청이 취소되고, 24시간 뒤 같은 사진으로 다시 보낸 비우기는 409 `not_in_trash`로 아무것도 지우지 않는다. 지우는 중이면 복구가 막힌다.
 
+#### 여행 폴더의 블로그 글 주소
+
+`PATCH /folders/:id/blog_url`은 폴더의 `blog_url`을 쓴다. 붙이기, 바꾸기, 빼기가 이 하나다. `change_id`는 꼭 보낸다.
+
+- 여행 폴더는 맨 위의 살아 있는 `여행` 폴더 바로 아래 폴더다. 앱의 여행 폴더 추천처럼 이름으로 찾는다. `1일차`처럼 그 아래 폴더와 `여행` 자신은 아니다.
+- 붙이기와 바꾸기는 여행 폴더에서만 된다. 아니면 409 `folder_not_trip`이다. 빼기(`url: null`)는 어느 폴더에서나 된다.
+- `여행`을 폴더만 지워 아래 폴더가 맨 위로 올라가거나 `여행`의 이름을 바꾸면 그 아래 폴더는 여행 폴더가 아니다. 붙어 있던 주소는 그대로 두고 새로 붙이기만 막는다.
+- 주소는 `http://`나 `https://`로 시작해야 한다. 공백, 줄바꿈 같은 제어 문자, 아이디와 비밀번호(`user:pass@`)가 들면 안 되고, 보낸 글자와 저장할 모양이 모두 2,000자까지다. 아니면 400 `blog_url_invalid`와 `max_length`다. 사진의 링크처럼 `URL`이 읽은 모양으로 저장해서 한글은 %로 바뀐다.
+- 서버는 이 주소로 접속하거나 내용을 읽지 않는다.
+- 지운 폴더나 없는 폴더는 404 `folder_not_found`다.
+- 답은 `{change_id, folder_id, blog_url}`다. `blog_url`은 이 요청이 쓴 값이다. 지금과 같은 주소여도 기록을 남겨, 다시 보낸 요청이 처음과 같은 답을 받는다.
+- `person_changes`에 `folder_blog` 기록을 남긴다. `{"folder_blogs": {"폴더 id": {"blog_url": …}}}` 모양이고, 붙이기 전이면 `null`이다. `/sync`는 이 기록을 보고 폴더를 통째로 다시 준다.
+- `POST /changes/:id/undo`로 바로 앞의 주소로 되돌린다. 그 뒤에 다른 기기가 주소를 바꿨거나 폴더를 지웠으면 409 `changed_later`와 그 `folder_ids`다. 되돌리면 나중에 바꾼 주소를 덮는다.
+- 폴더만 지우기, 안의 것까지 휴지통으로, 복구와 그 되돌리기는 이 칸을 쓰지 않아서 주소가 그대로 남는다.
+
 `POST /photos/restore`는 사진의 폴더가 지워졌으면 살아 있는 가장 가까운 위 폴더로, 없으면 받은 편지함으로 꺼낸다. 옮긴 폴더는 `folder_id`로 변경 기록에 남아 되돌리면 원래 폴더의 휴지통으로 돌아간다. 넣을 폴더가 그사이에 지워지면 아무것도 바꾸지 않고 409 `folder_changed`와 `folder_ids`를 준다. 같은 내용으로 다시 보내면 새 자리를 찾는다.
 
 본문은 `application/json`만 받고 1,900,000바이트까지다. 한 번에 바꿀 수 있는 사진은 5,000장이다. `exif_json`은 500,000바이트까지다.
@@ -320,7 +336,7 @@ node seed/run.ts --persist-to <폴더>
 
 앱은 변경을 보내기 전에 UUID를 하나 만들어 `change_id`로 넣고, 응답을 받을 때까지 요청 본문과 함께 저장해 둔다. 응답을 못 받으면 **같은 `change_id`와 같은 내용으로 다시 보낸다.** 서버가 이미 저장했으면 다시 바꾸지 않고, 저장하지 못했으면 이번에 바꾼다.
 
-`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `/photos/live-off`, `/photos/live-on`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`, `POST /faces`, `POST /faces/name`, `POST /faces/unname`, `POST /people/:id/merge`, `POST /temporary-tags/remove`, 비슷한 사진 묶음을 쓰는 네 요청(`POST /similar-groups`, `/similar-groups/manual`, `PATCH /similar-groups/:id`, `POST /similar-groups/:id/members/remove`), 폴더를 지우고 버리고 복구하는 세 요청(`POST /folders/:id/remove`, `/trash`, `/restore`)이다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다. `POST /faces`부터 뒤의 요청은 보내지 않으면 400 `invalid_body`다.
+`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `/photos/live-off`, `/photos/live-on`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`, `POST /faces`, `POST /faces/name`, `POST /faces/unname`, `POST /people/:id/merge`, `POST /temporary-tags/remove`, 비슷한 사진 묶음을 쓰는 네 요청(`POST /similar-groups`, `/similar-groups/manual`, `PATCH /similar-groups/:id`, `POST /similar-groups/:id/members/remove`), 폴더를 지우고 버리고 복구하는 세 요청(`POST /folders/:id/remove`, `/trash`, `/restore`), 블로그 글 주소(`PATCH /folders/:id/blog_url`)다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다. `POST /faces`부터 뒤의 요청은 보내지 않으면 400 `invalid_body`다.
 
 이미 끝난 요청이면 처음과 같은 `change_id`, `changed_count`에 두 값을 더해 200으로 답한다.
 
