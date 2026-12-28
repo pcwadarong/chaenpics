@@ -6,9 +6,9 @@ import { mapPage, readPage } from "../page.ts";
 import { assertFoldersExist, readPhotoPage, toPhoto } from "../photo.ts";
 import { normalizeName, nowUtc, parseBody } from "../validate.ts";
 
-type FolderRow = { offline_pinned: 0 | 1; [column: string]: string | number | null };
+export type FolderRow = { offline_pinned: 0 | 1; [column: string]: string | number | null };
 
-const toFolder = (row: FolderRow) => ({ ...row, offline_pinned: row.offline_pinned === 1 });
+export const toFolder = (row: FolderRow) => ({ ...row, offline_pinned: row.offline_pinned === 1 });
 
 /** 새로 가져온 사진이 들어오는 폴더. 첫 마이그레이션이 만든다. 이름은 바뀔 수 있어서 id로 정해 둔다. */
 const INBOX_FOLDER_ID = "folder-inbox";

@@ -59,7 +59,7 @@ const currentValues = (keys: string) => `(
  * 하루 메모의 변경은 `photo_changes.photo_id` 자리에 `day:2026-10-02`처럼 남긴다. 사진과 같은 표에 있어야 되돌리기,
  * 다시 보내기, `revision`이 함께 따라온다. 사진 id는 서버가 만든 UUID라 겹치지 않는다.
  */
-const DAY = "day:";
+export const DAY = "day:";
 export const isDay = (id: string) => `${id} GLOB '${DAY}*'`;
 
 /** 조건이 없으면 늘 참이다. 받을 자리는 늘 써야 한다. 쓰지 않는 자리에 값을 넘기면 D1이 문장을 거절한다. */
