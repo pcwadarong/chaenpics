@@ -4,7 +4,8 @@ import SwiftUI
 /// 방금 바꾼 것은 `UndoNotice`가 잠깐 띄우고, 저장하지 못했거나 결과를 모르는 것은 누를 때까지 남는다.
 struct SaveNotice<ButtonDialog: ViewModifier>: View {
     let message: String
-    let buttonTitle: String
+    /// 버튼 없이 도는 표시와 글만 두는 알림이면 nil이다(`init(working:)`).
+    let buttonTitle: String?
     let action: () -> Void
     /// 하지 않고 넘길 수 있을 때만 정한다.
     var close: (() -> Void)?
@@ -12,7 +13,7 @@ struct SaveNotice<ButtonDialog: ViewModifier>: View {
     let buttonDialog: ButtonDialog
 
     init(
-        message: String, buttonTitle: String, buttonDialog: ButtonDialog,
+        message: String, buttonTitle: String?, buttonDialog: ButtonDialog,
         action: @escaping () -> Void, close: (() -> Void)? = nil
     ) {
         self.message = message
@@ -26,22 +27,34 @@ struct SaveNotice<ButtonDialog: ViewModifier>: View {
 
     var body: some View {
         AdaptiveStack(spacing: 4) {
-            // 두 줄이면 다 읽힌다. 실패 글이 더 길면 자르지 않고 더 늘어난다.
-            Text(message)
-                .font(Theme.Fonts.label)
-                .foregroundStyle(Theme.Colors.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 12)
-            Button(action: action) {
-                Text(buttonTitle)
-                    .font(Theme.Fonts.label.bold())
+            HStack(spacing: 8) {
+                if buttonTitle == nil {
+                    // 민트는 종이 바탕에서 잘 보이지 않아 연필색으로 돈다.
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Theme.Colors.pencil)
+                }
+                // 두 줄이면 다 읽힌다. 실패 글이 더 길면 자르지 않고 더 늘어난다.
+                Text(message)
+                    .font(Theme.Fonts.label)
                     .foregroundStyle(Theme.Colors.ink)
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: Theme.Spacing.minTouchTarget, minHeight: Theme.Spacing.minTouchTarget)
-                    .contentShape(.rect)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 12)
             }
-            .buttonStyle(.plain)
-            .modifier(buttonDialog)
+            // 버튼이 없으면 캡슐 높이를 버튼이 있는 알림과 맞춘다.
+            .frame(minHeight: Theme.Spacing.minTouchTarget)
+            if let buttonTitle {
+                Button(action: action) {
+                    Text(buttonTitle)
+                        .font(Theme.Fonts.label.bold())
+                        .foregroundStyle(Theme.Colors.ink)
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: Theme.Spacing.minTouchTarget, minHeight: Theme.Spacing.minTouchTarget)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .modifier(buttonDialog)
+            }
             if let close {
                 Button(action: close) { CloseIcon(title: "알림 닫기") }
                     .buttonStyle(.plain)
@@ -51,7 +64,7 @@ struct SaveNotice<ButtonDialog: ViewModifier>: View {
             }
         }
         .padding(.leading, 18)
-        .padding(.trailing, 6)
+        .padding(.trailing, buttonTitle == nil ? 18 : 6)
         // 떠 있는 하단 탭과 같은 재질이다. 한 줄이면 캡슐이고, 두 줄이면 같은 둥글기로 늘어난다.
         .background {
             let shape = RoundedRectangle(cornerRadius: Theme.Spacing.minTouchTarget / 2, style: .continuous)
@@ -77,5 +90,10 @@ struct SaveNotice<ButtonDialog: ViewModifier>: View {
 extension SaveNotice where ButtonDialog == EmptyModifier {
     init(message: String, buttonTitle: String, action: @escaping () -> Void, close: (() -> Void)? = nil) {
         self.init(message: message, buttonTitle: buttonTitle, buttonDialog: EmptyModifier(), action: action, close: close)
+    }
+
+    /// 뒤에서 하는 일을 기다리는 동안. 누를 것은 없고, 그동안 다른 일을 할 수 있다.
+    init(working message: String) {
+        self.init(message: message, buttonTitle: nil, buttonDialog: EmptyModifier(), action: {})
     }
 }

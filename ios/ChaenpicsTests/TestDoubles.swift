@@ -303,8 +303,23 @@ extension NewFolderForm {
 }
 
 extension MoveForm {
-    func move() async -> Bool { await startMoving()?.value ?? false }
-    func moveToRecommended() async -> Bool { await startMovingToRecommended()?.value ?? false }
+    /// 시트는 넘기고 바로 닫히지만, 시험은 뒤에서 보낸 옮기기가 끝날 때까지 기다린다. 옮겼으면 true.
+    func move() async -> Bool { await sent(send()) }
+    func moveToRecommended() async -> Bool { await sent(await startMovingToRecommended()?.value == true) }
+
+    private func sent(_ isHandedOver: Bool) async -> Bool {
+        guard isHandedOver, let batch else { return false }
+        return await batch.sent()
+    }
+}
+
+extension BatchForm {
+    /// `BatchSender`가 이 대상을 다 보낼 때까지 기다린다. 보내지 못했으면 false.
+    func sent() async -> Bool {
+        let sender = editor.batchSender
+        await sender.untilIdle()
+        return !sender.failures.contains { $0.form === self }
+    }
 }
 
 extension PhotoVideos {

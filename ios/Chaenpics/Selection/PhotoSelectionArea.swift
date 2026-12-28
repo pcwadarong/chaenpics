@@ -50,7 +50,6 @@ struct PhotoSelectionArea<Content: View>: View {
         }
         .sheet(item: $moveForm) { form in
             MoveSheet(form: form) { selection = nil }
-                .onDisappear { if form.isUncertain { Task { await reload() } } }
         }
         .sheet(item: $openTagForm) { form in
             BatchTagSheet(form: form, createTag: editor.createTag) { selection = nil }
@@ -63,16 +62,16 @@ struct PhotoSelectionArea<Content: View>: View {
         .selectsPhotos($selection, in: cells)
     }
 
-    /// 한 장의 즐겨찾기는 확인할 장 수가 없고, 삭제는 막대의 확인 창에서 장 수를 확인했다.
-    /// 둘은 시트 없이 바로 저장하고, 저장하지 못했을 때만 시트로 이유와 다시 시도를 보여준다.
+    /// 삭제는 막대의 확인 창에서 장 수를 확인했다. 기다리지 않고 고르기를 끝내고 뒤에서 보낸다(`BatchSender`).
+    /// 한 장의 즐겨찾기는 확인할 장 수가 없어 시트 없이 바로 저장하고, 저장하지 못했을 때만 시트로 이유와 다시 시도를 보여준다.
     private func start(_ target: BatchTarget) {
         let form = BatchForm(target: target, editor: editor)
-        let isConfirmed = switch target.action {
-        case .trash: true
-        case .favorite: target.photos.count == 1
-        default: false
+        if target.action == .trash {
+            editor.batchSender.send(form)
+            selection = nil
+            return
         }
-        guard isConfirmed else {
+        guard case .favorite = target.action, target.photos.count == 1 else {
             batchForm = form
             return
         }

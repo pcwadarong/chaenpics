@@ -234,10 +234,11 @@ struct PhotoScreen: View {
         .toolbar(.visible, for: .bottomBar)
         // 정보는 닫히면 사라지고, 넘기면 새로 만들어진다. 그래도 읽기와 별은 이어져야 해서 화면에 단다.
         .loads(loader)
+        // 사진 정보에서 옮긴 것은 시트가 닫힌 뒤 서버에 들어간다. 그때 다시 읽어 폴더 줄이 새 폴더 이름으로 바뀐다.
+        // 보던 장은 들어올 때의 목록(`photoIds`)에 그대로 있어 다른 사진으로 넘어가지 않는다.
+        .onChange(of: editor.batchSender.savedCount) { reload() }
         .sheet(item: $movingPhotos) { moving in
-            PhotoMoveSheet(photos: moving.photos, repository: repository, editor: editor) {
-                Task { await loader.load() }
-            }
+            PhotoMoveSheet(photos: moving.photos, repository: repository, editor: editor)
         }
         .sheet(item: $datedPhoto) { photo in
             // 묶음은 한 장처럼 다뤄 날짜를 함께 바꾼다. 한쪽만 바뀌면 그리드에서 두 칸으로 갈라진다.

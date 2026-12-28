@@ -12,7 +12,8 @@ final class ConfirmedSave {
     /// 완전히 지우는 중인 사진이 섞여 있어 다시 시도해도 바꿀 수 없다.
     private(set) var isPurging = false
 
-    private let failureMessage: String
+    /// 까닭을 모르는 실패의 글. 시트 밖의 알림은 이 글 대신 짧은 글을 쓴다(`BatchSender.Sending.failureMessage`).
+    let failureMessage: String
     private let purgingMessage: String
 
     init(failureMessage: String, purgingMessage: String) {

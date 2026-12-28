@@ -7,7 +7,7 @@ final class BatchForm: Identifiable {
     private(set) var target: BatchTarget
     /// 응답을 받지 못해 저장됐는지 모른다. 이대로 닫으면 화면이 저장된 값과 다를 수 있다.
     private(set) var isUncertain = false
-    private let editor: PhotoEditor
+    let editor: PhotoEditor
     private let changeId = PhotoChange.newId()
     private let saving: ConfirmedSave
 
@@ -58,6 +58,12 @@ final class BatchForm: Identifiable {
     var isSaving: Bool { saving.isSaving }
     var isReady: Bool { saving.isReady }
     var errorMessage: String? { saving.errorMessage }
+    /// 다시 하기 전에 따로 할 일이 없는 실패. 다시 보내면 된다.
+    var hasPlainFailure: Bool {
+        saving.errorMessage == saving.failureMessage || saving.errorMessage == ConfirmedSave.unreachableMessage
+    }
+    /// 답을 잃은 뒤 다시 읽어 보니 일부만 바뀌어 있었다. 무엇이 들어갔는지 몰라 더 보내지 않는다.
+    private(set) var isPartlyChanged = false
     /// 확인한 뒤에 대상이 달라지면 false가 된다. 새 장 수를 보고 다시 확인해야 저장한다.
     var isConfirming: Bool { saving.isConfirming }
     /// 달라진 대상에 더 바꿀 사진이 남지 않았을 수 있다.
@@ -99,10 +105,42 @@ final class BatchForm: Identifiable {
         }
     }
 
+    /// 다시 보내기 전에 서버에서 다시 읽은 값(`PhotoEditor.reread`)으로 이 옮기기나 삭제를 어떻게 할지 정한다.
+    /// 답을 잃었으면 먼저 들어갔는지 본다.
+    /// - 모두 들어갔으면 불확실한 채로 둔다. 같은 변경 id로 다시 보내면 서버가 또 바꾸지 않고 기록만 돌려준다.
+    /// - 일부만 들어간 것처럼 보이면 더 보내지 않는다. 다른 길로 바뀐 것과 이 변경을 가를 수 없다.
+    /// - 하나도 안 들어갔으면 보통 실패다.
+    /// 안 들어간 것은 누를 때 있던 폴더에 그대로 있어야 보낸다. 삭제의 `check`는 폴더를 보지 않아,
+    /// 실패한 뒤 다른 폴더로 옮긴 사진에 옛 "다시 시도"가 들어갈 수 있다.
+    func settle(with current: [Photo]) {
+        let folders = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0.folderId) })
+        let isApplied: (Photo.ID) -> Bool
+        switch target.action {
+        // 휴지통에 간 사진은 다시 읽은 값에 없다.
+        case .trash: isApplied = { folders[$0] == nil }
+        case .move(let folder): isApplied = { folders[$0] == folder.id }
+        default: return
+        }
+        if isUncertain {
+            let applied = target.changingIds.filter(isApplied)
+            if applied.count == target.changingIds.count { return }
+            isUncertain = false
+            if !applied.isEmpty {
+                isPartlyChanged = true
+                target = BatchTarget(action: target.action, photos: [])
+                return
+            }
+        }
+        let pressed = Dictionary(uniqueKeysWithValues: target.photos.map { ($0.id, $0.folderId) })
+        let isMoved = target.changingIds.contains { id in folders[id].map { $0 != pressed[id] } ?? true }
+        // 알림은 "그사이 사진이 바뀌어"로 바뀌고 다시 시도가 없어진다. 새 장 수는 다시 골라 확인받는다.
+        if isMoved { saving.leaveConfirmation() }
+    }
+
     private func store() async throws {
         try await editor.checkKeptPhoto(of: target)
         // 응답을 받지 못한 뒤에는 다시 읽어 맞춰 보지 않는다. 이미 저장됐으면 사진이 휴지통에 있어 달라 보인다.
-        // 같은 id로 다시 보내면 저장소가 두 번 바꾸지 않는다.
+        // 같은 id로 다시 보내면 저장소가 두 번 바꾸지 않는다. 뒤에서 보내는 옮기기와 삭제는 그 전에 `settle`로 정한다.
         if !isUncertain { try await editor.check(target) }
         isUncertain = true
         do {

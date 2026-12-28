@@ -389,7 +389,7 @@ struct MoveFormTests {
         #expect(screen.editor.batchChanges == [change])
     }
 
-    @Test("고르는 사이에 한 장이 다른 폴더로 옮겨졌을 때, 아무것도 옮기지 않고 새 장 수를 다시 확인받아야 한다")
+    @Test("고르는 사이에 한 장이 다른 폴더로 옮겨졌을 때, 아무것도 옮기지 않고 다시 보낼 수 없게 알리며 다시 고르면 새 값으로 세야 한다")
     func changedFolderNeedsNewConfirmation() async throws {
         let screen = await open(pickedIds)
         screen.form.toggle(try library.folder("folder-keep"))
@@ -397,15 +397,19 @@ struct MoveFormTests {
         _ = try await base.editPhotos(["photo-01": PhotoEdits(folderId: "folder-blog")], confirmedCount: nil)
         let before = try await base.allPhotos()
         #expect(await screen.form.move() == false)
-        #expect(screen.form.errorMessage == "그 사이에 다른 폴더로 옮긴 사진이 있어서 아무것도 바꾸지 않았어요. 다시 확인해 주세요")
-        #expect(await screen.form.move() == false)
+        let sender = screen.editor.batchSender
+        let failure = try #require(sender.failures.first)
+        #expect(failure.failureMessage == "그사이 사진이 바뀌어 아무것도 옮기지 않았어요")
+        #expect(!sender.canRetry(failure), "누를 때 본 사진과 달라 같은 것을 다시 보내지 않는다")
+        #expect(await screen.form.move() == false, "넘긴 시트는 닫히는 중이라 또 보내지 않는다")
         #expect(try await base.allPhotos() == before)
-        #expect(screen.form.showsMoveBar && screen.form.canPick && !screen.form.canMove)
 
-        // 다른 폴더를 골라도 방금 읽은 사진으로 센다.
-        screen.form.toggle(try library.folder("folder-blog"))
-        #expect(screen.form.batch?.target.detail == "고른 사진 4장 중 3장을 블로그 대기 폴더로 옮겨요. 1장은 이미 그 폴더에 있어요")
-        #expect(await screen.form.move())
+        // 다시 고르면 방금 서버에서 읽은 값으로 센다.
+        screen.model.loader.applySavedEdits()
+        let again = MoveForm(photos: try await base.allPhotos().filter { pickedIds.contains($0.id) }, model: screen.model, editor: screen.editor)
+        again.toggle(try library.folder("folder-blog"))
+        #expect(again.batch?.target.detail == "고른 사진 4장 중 3장을 블로그 대기 폴더로 옮겨요. 1장은 이미 그 폴더에 있어요")
+        #expect(await again.move())
         try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
         #expect(try await base.allPhotos() == before)
     }
@@ -416,10 +420,14 @@ struct MoveFormTests {
         screen.form.toggle(try library.folder("folder-keep"))
         _ = try await base.trashPhotos(["photo-01"], confirmedCount: nil, changeId: "other")
         #expect(await screen.form.move() == false)
-        #expect(screen.form.title == "3장 옮기기")
-        screen.form.batch?.confirmAgain()
-        #expect(screen.form.batch?.target.confirmTitle == "2장 옮기기")
-        #expect(await screen.form.move())
+        #expect(screen.editor.batchSender.failures.first?.failureMessage == "그사이 사진이 바뀌어 아무것도 옮기지 않았어요")
+        let again = MoveForm(
+            photos: try await base.allPhotos().filter { pickedIds.contains($0.id) }, model: screen.model, editor: screen.editor
+        )
+        #expect(again.title == "3장 옮기기")
+        again.toggle(try library.folder("folder-keep"))
+        #expect(again.batch?.target.confirmTitle == "2장 옮기기")
+        #expect(await again.move())
         #expect(try await folderIds(of: pickedIds) == ["photo-02": "folder-keep", "photo-40": "folder-keep", "photo-55": "folder-keep"])
         #expect(try await base.photo(id: "photo-01").folderId == "folder-inbox")
     }
@@ -445,19 +453,22 @@ struct MoveFormTests {
         #expect(screen.editor.batchChanges.count == 1)
     }
 
-    @Test("옮기기 전에 다시 읽지 못했을 때, 잠금이 풀려 다른 폴더를 고르고 폴더를 만들어 옮길 수 있어야 한다")
-    func failureUnlocks() async throws {
+    @Test("옮기기 전에 다시 읽지 못했을 때, 사진은 제자리에 돌아오고 알림의 다시 시도로 같은 폴더에 옮겨야 한다")
+    func failureCanRetry() async throws {
         let base = MockPhotoRepository(library: library, trouble: .init(readsBeforeFailure: 1, failedReadCount: 1))
-        let form = await open(["photo-01"], in: base).form
-        form.toggle(try library.folder("folder-keep"))
-        #expect(await form.move() == false)
-        #expect(!form.isSaving && form.canPick && form.canMove && form.canCreateFolder)
-        form.toggle(try library.folder("folder-blog"))
-        form.newFolder.name = "연사"
-        #expect(await form.newFolder.save(with: form.createFolder))
-        #expect(form.destination?.parentId == "folder-blog")
-        #expect(await form.move())
-        #expect(try await base.photo(id: "photo-01").folderId == form.destination?.id)
+        let screen = await open(["photo-01"], in: base)
+        screen.form.toggle(try library.folder("folder-keep"))
+        #expect(await screen.form.move() == false)
+        let sender = screen.editor.batchSender
+        let failure = try #require(sender.failures.first)
+        #expect(sender.canRetry(failure) && !failure.form.isUncertain, "보내기 전에 멈춰 서버는 그대로다")
+        #expect(sender.hiddenIds(shownEditCount: screen.model.loader.appliedEditCount).isEmpty, "사진이 그리드에 돌아온다")
+        #expect(try await base.photo(id: "photo-01").folderId == "folder-inbox")
+
+        sender.retry(failure)
+        #expect(await failure.form.sent())
+        #expect(try await base.photo(id: "photo-01").folderId == "folder-keep")
+        #expect(screen.editor.batchChanges.map(\.count) == [1])
     }
 
     /// 화면이 다시 그려지기 전에 두 버튼을 이어 누른다. 간직을 고른 시트고, `adding`이면 새 폴더 이름을 적고 있다.
@@ -486,6 +497,7 @@ struct MoveFormTests {
         // 눌러서 시작한 일이 모두 끝날 때까지 기다린다.
         try await Task.sleep(for: .milliseconds(100))
         try await waitUntil { !opened.form.isSaving }
+        await opened.editor.batchSender.untilIdle()
         return (opened.form, await repository.editCalls.count)
     }
 
@@ -507,22 +519,18 @@ struct MoveFormTests {
         #expect(try await folderIds(of: ["photo-01"]) == ["photo-01": "folder-inbox"])
     }
 
-    @Test("옮겼는데 응답만 받지 못했을 때, 다른 폴더를 고를 수 없고 다시 누르면 한 번만 옮겨지고 되돌릴 수 있어야 한다")
-    func lostResponseKeepsDestination() async throws {
+    @Test("옮겼는데 응답만 받지 못했을 때, 다시 물어 들어간 것을 알면 같은 변경으로 기록을 받아 한 번만 옮겨지고 되돌릴 수 있어야 한다")
+    func lostResponseIsNotSuccess() async throws {
         let before = try await base.allPhotos()
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
         let screen = await open(pickedIds, in: repository)
         screen.form.toggle(try library.folder("folder-keep"))
-        #expect(await screen.form.move() == false)
-        #expect(screen.form.isUncertain)
-        screen.form.toggle(try library.folder("folder-blog"))
-        screen.form.toggle(try library.folder("folder-keep"))
-        #expect(screen.form.destination?.id == "folder-keep")
-        #expect(screen.form.errorMessage == "사진을 옮기지 못했어요. 이미 옮겨졌을 수 있어 다른 폴더는 고를 수 없어요",
-                "다시 시도하라는 말은 한 번도 쓰지 않는다. 다시 하는 길은 아래의 같은 버튼이다")
-
         #expect(await screen.form.move())
-        #expect(screen.editor.batchChanges.map(\.count) == [3])
+        let sender = screen.editor.batchSender
+        #expect(sender.failures.isEmpty && screen.editor.batchChanges.map(\.count) == [3])
+        screen.model.loader.applySavedEdits()
+        #expect(screen.model.loader.value?.items.contains { $0.photo.id == "photo-01" } == false)
+        #expect(sender.hiddenIds(shownEditCount: screen.model.loader.appliedEditCount).isEmpty)
         try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
         #expect(try await base.allPhotos() == before)
     }
@@ -546,7 +554,9 @@ struct MoveFormTests {
 
         #expect(await screen.form.move() == false)
         #expect(try await base.allPhotos() == before)
-        #expect(await screen.form.move())
+        let failure = try #require(screen.editor.batchSender.failures.first)
+        screen.editor.batchSender.retry(failure)
+        #expect(await failure.form.sent())
         #expect(try await base.folders().filter { $0.name == "2026.12 부산" }.count == 1)
         #expect(Set(try await base.photos(in: created.id).map(\.id)) == ["photo-01", "photo-02"])
         // 되돌려도 만든 폴더는 남는다.
@@ -640,22 +650,30 @@ struct MoveFormTests {
         #expect(!screen.form.isAddingFolder && screen.form.newFolder.name == "연사")
     }
 
-    @Test("칸을 연 채 추천 폴더로 옮기다 실패하거나 응답을 잃었을 때, 칸을 닫고 실패 문구가 든 막대를 보여야 한다",
+    @Test("칸을 연 채 추천 폴더로 옮기다 답을 받지 못했을 때, 시트는 닫고 서버에 물어 안 들어갔으면 다시 보내고 들어갔으면 기록을 받아야 한다",
           arguments: [ScriptedRepository.Step.fail, .succeedThenFail])
-    func recommendedFailureShowsBar(step: ScriptedRepository.Step) async throws {
+    func recommendedFailureShowsNotice(step: ScriptedRepository.Step) async throws {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? step : .normal })
         let screen = await open(["photo-05"], in: repository)
         #expect(screen.form.recommendation?.folder?.id == "folder-archive")
         screen.form.startAddingFolder()
         screen.form.newFolder.name = "캡처"
-        #expect(!screen.form.showsMoveBar)
-        #expect(await screen.form.startMovingToRecommended()?.value == false)
-        #expect(!screen.form.isAddingFolder && screen.form.showsMoveBar && screen.form.errorMessage != nil)
-        // 응답을 잃었으면 다른 폴더를 고를 수 없어 칸도 열리지 않는다.
-        guard !screen.form.isUncertain else { return #expect(!screen.form.canCreateFolder) }
-        // 다시 칸을 열어도 실패 문구가 든 막대는 남는다.
-        screen.form.startAddingFolder()
-        #expect(screen.form.showsNewFolder && screen.form.showsMoveBar)
+        #expect(await screen.form.startMovingToRecommended()?.value == true, "넘기면 시트는 기다리지 않고 닫는다")
+        #expect(!screen.form.isAddingFolder && !screen.form.canPick)
+        let sender = screen.editor.batchSender
+        if step == .fail {
+            #expect(await screen.form.batch?.sent() == false)
+            let failure = try #require(sender.failures.first)
+            #expect(failure.failureMessage == "사진 1장을 옮기지 못했어요" && sender.canRetry(failure), "다시 물어 안 들어간 것을 알았다")
+            screen.model.loader.applySavedEdits()
+            #expect(screen.model.loader.value?.items.contains { $0.photo.id == "photo-05" } == true)
+            sender.retry(failure)
+            #expect(await failure.form.sent())
+        } else {
+            #expect(await screen.form.batch?.sent() == true, "들어간 것을 알아 기록을 받는다")
+        }
+        #expect(try await base.photo(id: "photo-05").folderId == "folder-archive")
+        #expect(screen.editor.batchChanges.count == 1)
     }
 
     @Test("폴더 이름 뒤에 붙을 때, 받침에 맞게 로나 으로가 붙어야 한다",
@@ -757,7 +775,7 @@ struct MoveFormTests {
         #expect(form.recommendedButtonTitle == "2장 여기로 옮기기")
     }
 
-    @Test("새 여행 폴더는 만들었는데 옮기기가 실패했을 때, 폴더는 하나만 남고 다시 누르면 그 폴더로 옮기기만 해야 한다")
+    @Test("새 여행 폴더는 만들었는데 옮기기가 실패했을 때, 폴더는 하나만 남고 다시 시도하면 그 폴더로 옮기기만 해야 한다")
     func newTripFolderMoveFails() async throws {
         var changed = library
         let away = try [
@@ -778,9 +796,11 @@ struct MoveFormTests {
         let folder = try #require(created.first)
         #expect(try await stored.photos(in: folder.id).isEmpty)
         #expect(form.recommendation?.folder?.id == folder.id && form.destination?.id == folder.id)
-        #expect(form.recommendedButtonTitle == "2장 여기로 옮기기" && form.canMoveToRecommended)
+        #expect(form.recommendedButtonTitle == "2장 여기로 옮기기")
 
-        #expect(await form.moveToRecommended())
+        let failure = try #require(editor.batchSender.failures.first)
+        editor.batchSender.retry(failure)
+        #expect(await failure.form.sent())
         #expect(try await stored.folders().filter { $0.name == "2026.11 가상시" }.count == 1)
         #expect(Set(try await stored.photos(in: folder.id).map(\.id)) == ["photo-01", "photo-03"])
     }

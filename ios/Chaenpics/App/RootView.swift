@@ -143,6 +143,8 @@ struct RootView: View {
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { homeIndicator = $0 }
         // 키보드가 올라올 때 탭 막대가 그 위로 따라 올라오지 않게 한다.
         .ignoresSafeArea(.keyboard)
+        // 로그아웃하거나 로그인이 끊기면 이 화면과 편집기를 버린다. 뒤에서 보내던 줄이 옛 편집기로 이어 보내지 않게 멈춘다.
+        .onDisappear { editor.batchSender.stop() }
     }
 
     /// 사진 화면이 떠 있으면 그 아래 막대의 높이. 탭 막대 묶음과 떠 있는 알림을 그 위에 놓는다.
