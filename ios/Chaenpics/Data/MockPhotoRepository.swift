@@ -45,6 +45,22 @@ actor MockPhotoRepository: PhotoRepository {
         var deletedTags: [Tag] = []
     }
 
+    /// 폴더를 지운 요청과 바꾸기 전과 뒤의 폴더. 목데이터는 지운 폴더 줄을 남기지 않고 빼 두었다가 되돌릴 때 넣는다.
+    private struct FolderRecord {
+        let request: FolderRequest
+        var result: FolderDeletion
+        /// 지우거나 옮긴 폴더의 바꾸기 전 값.
+        let before: [Folder]
+        /// 옮긴 하위 폴더의 바꾼 뒤 값. 되돌리기 전에 그사이 바뀌었는지 본다.
+        let moved: [Folder]
+    }
+
+    private struct FolderRequest: Hashable {
+        let folderId: Folder.ID
+        let mode: FolderDeleteMode
+        let confirmed: FolderCounts
+    }
+
     /// 묶음을 바꾼 요청과, 다룬 묶음의 바꾸기 전과 뒤.
     private struct SimilarRecord {
         let edit: SimilarEdit
@@ -101,6 +117,8 @@ actor MockPhotoRepository: PhotoRepository {
     private var tagDeletions: [PhotoChange.ID: TagDeletion] = [:]
     /// 사용자가 묶음을 바꾼 요청. 사진의 기록(`changes`)과 따로 두고 같은 `undoChange`로 되돌린다.
     private var similarEdits: [PhotoChange.ID: SimilarRecord] = [:]
+    /// 폴더를 지운 요청. 옮기거나 휴지통에 넣은 사진은 `changes`에 같은 id로 남는다.
+    private var folderDeletions: [PhotoChange.ID: FolderRecord] = [:]
     private var presets: [ExportPreset] = []
     /// 라이브를 끈 사진의 영상 키. 서버처럼 끈 사진은 키 없이 보이고, 다시 켜면 이 키로 돌아온다.
     private var offVideoKeys: [Photo.ID: String] = [:]
@@ -195,6 +213,102 @@ actor MockPhotoRepository: PhotoRepository {
         renamed.updatedAt = max(folder.updatedAt, .now)
         library.folders[index] = renamed
         return renamed
+    }
+
+    /// 서버처럼 수를 다시 세고, 같은 변경 id면 처음 답을 준다. 올라간 하위 폴더의 이름이 겹치면 번호를 붙인다.
+    func deleteFolder(
+        _ id: Folder.ID, mode: FolderDeleteMode, confirmed: FolderCounts, changeId: PhotoChange.ID
+    ) async throws -> FolderDeletion {
+        try await waitForEdit()
+        let request = FolderRequest(folderId: id, mode: mode, confirmed: confirmed)
+        if let finished = folderDeletions[changeId] {
+            guard finished.request == request else { throw PhotoRepositoryError.changeIdReused }
+            return finished.result
+        }
+        let inboxId = try await inboxFolderId()
+        if id == inboxId { throw PhotoRepositoryError.folderNotRemovable }
+        guard let folder = library.folders.first(where: { $0.id == id }) else { throw PhotoRepositoryError.folderNotFound(id) }
+        let live = library.photos.filter { $0.deletedAt == nil }
+        let plan = FolderDeletePlan(folder: folder, folders: library.folders, photos: live)
+        let counts = plan.counts(for: mode)
+        guard counts == confirmed else { throw PhotoRepositoryError.folderCountsChanged(counts) }
+
+        let tree = FolderTree(folders: library.folders, photos: live)
+        var before = [folder]
+        var moved: [Folder] = []
+        let edits: [Photo.ID: Values]
+        switch mode {
+        case .remove:
+            let photoFolderId = folder.parentId ?? inboxId
+            edits = Dictionary(uniqueKeysWithValues: live.filter { $0.folderId == id }.map {
+                ($0.id, Values(photo: PhotoEdits(folderId: photoFolderId)))
+            })
+            var siblings = library.folders.filter { $0.parentId == folder.parentId && $0.id != id }
+            for child in tree.children(of: id).sorted(by: { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }) {
+                let lifted = Self.folder(
+                    child, parentId: folder.parentId, name: Self.freeName(child.name, among: siblings),
+                    sortOrder: (siblings.map(\.sortOrder).max() ?? -1) + 1
+                )
+                before.append(child)
+                moved.append(lifted)
+                siblings.append(lifted)
+            }
+        case .trash:
+            let subtree = tree.allPhotos(in: folder)
+            try checkNotPurging(subtree.map(\.id))
+            edits = Dictionary(uniqueKeysWithValues: subtree.map { ($0.id, Values(deletedAt: .some(now()))) })
+            before += tree.descendants(of: folder)
+        }
+        if !edits.isEmpty {
+            changes[changeId] = ChangeRecord(before: try currentValues(of: edits), after: edits)
+            _ = try write(edits)
+        }
+        let removedIds = Set(before.map(\.id)).subtracting(moved.map(\.id))
+        library.folders.removeAll { removedIds.contains($0.id) }
+        for lifted in moved {
+            if let index = library.folders.firstIndex(where: { $0.id == lifted.id }) { library.folders[index] = lifted }
+        }
+        let result = FolderDeletion(id: changeId, folderId: id, mode: mode, photoCount: edits.count)
+        folderDeletions[changeId] = FolderRecord(request: request, result: result, before: before, moved: moved)
+        return result
+    }
+
+    /// 서버처럼 그사이 올라간 하위 폴더가 바뀌었거나 위 폴더가 없어졌으면 막고, 되살릴 자리에 같은 이름이 생겼으면 번호를 붙인다.
+    private func undoFolderDeletion(_ id: PhotoChange.ID, _ record: FolderRecord, confirmedCount: Int?) throws -> PhotoChange {
+        if record.result.isUndone { throw PhotoRepositoryError.alreadyUndone }
+        let changedFolders = record.moved.filter { lifted in !library.folders.contains(lifted) }.map(\.id)
+        let top = record.before[0]
+        let parentGone = top.parentId.map { parentId in !library.folders.contains { $0.id == parentId } } ?? false
+        let blocked = (changedFolders + (parentGone ? [top.parentId!] : [])).sorted()
+        if !blocked.isEmpty { throw PhotoRepositoryError.folderChangedLater(blocked) }
+        let photos = changes[id] == nil ? [] : try undoRecorded(id, confirmedCount: confirmedCount).photos
+        let siblings = library.folders.filter { $0.parentId == top.parentId }
+        for folder in record.before {
+            let revived = folder.id == top.id
+                ? Self.folder(folder, parentId: folder.parentId, name: Self.freeName(folder.name, among: siblings), sortOrder: folder.sortOrder)
+                : folder
+            if let index = library.folders.firstIndex(where: { $0.id == folder.id }) {
+                library.folders[index] = revived
+            } else {
+                library.folders.append(revived)
+            }
+        }
+        folderDeletions[id]?.result.isUndone = true
+        return PhotoChange(id: id, photos: photos)
+    }
+
+    private static func folder(_ folder: Folder, parentId: Folder.ID?, name: String, sortOrder: Int) -> Folder {
+        Folder(
+            id: folder.id, parentId: parentId, name: name, sortOrder: sortOrder, coverPhotoId: folder.coverPhotoId,
+            offlinePinned: folder.offlinePinned, updatedAt: folder.updatedAt
+        )
+    }
+
+    /// 서버처럼 겹치면 비는 가장 작은 번호를 붙인다("1일차 (2)").
+    private static func freeName(_ name: String, among siblings: [Folder]) -> String {
+        let taken = Set(siblings.map { Folder.normalizedName($0.name) })
+        guard taken.contains(name) else { return name }
+        return (2...).lazy.map { "\(name) (\($0))" }.first { !taken.contains($0) }!
     }
 
     func allPhotos() async throws -> [Photo] {
@@ -1079,6 +1193,12 @@ actor MockPhotoRepository: PhotoRepository {
 
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
         if let similar = similarEdits[id] { return try undoSimilar(id, similar) }
+        if let folders = folderDeletions[id] { return try undoFolderDeletion(id, folders, confirmedCount: confirmedCount) }
+        return try undoRecorded(id, confirmedCount: confirmedCount)
+    }
+
+    /// 사진의 기록(`changes`)으로 되돌린다.
+    private func undoRecorded(_ id: PhotoChange.ID, confirmedCount: Int?) throws -> PhotoChange {
         guard let change = changes[id] else { throw PhotoRepositoryError.changeNotFound(id) }
         if change.isUndone { throw PhotoRepositoryError.alreadyUndone }
         // 완전히 지운 사진도 나중에 바뀐 것으로 알린다.

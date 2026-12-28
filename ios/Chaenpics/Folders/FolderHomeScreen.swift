@@ -15,6 +15,20 @@ enum FolderRoute: Hashable {
     case day(Date)
 }
 
+extension FolderRoute {
+    /// 지운 폴더의 화면과 그 위에 쌓인 화면을 뺀 길. 지운 폴더 안의 하위 폴더, 그 안에서 연 사진과 검색도 함께 닫는다.
+    static func closing(_ gone: Set<Folder.ID>, in path: [FolderRoute]) -> [FolderRoute] {
+        let first = path.firstIndex { route in
+            switch route {
+            case .folder(let folder, let parents): ([folder] + parents).contains { gone.contains($0.id) }
+            case .search(let folder?): gone.contains(folder.id)
+            default: false
+            }
+        }
+        return first.map { Array(path[..<$0]) } ?? path
+    }
+}
+
 struct FolderHomeScreen: View {
     let repository: any PhotoRepository
     let editor: PhotoEditor
@@ -56,7 +70,10 @@ struct FolderHomeScreen: View {
                 SaveNotices(editor: editor)
                 BatchUndoNotice(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
                 SimilarNotices(editor: editor, isSelecting: isSelectingPhotos.wrappedValue)
+                FolderDeleteNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
             }
+            // 지운 폴더 안에 있던 화면은 바로 위로 돌아간다. 지우는 동안 이미 나왔으면 닫을 것이 없다.
+            .deletesFolders(editor.folderDeleter) { path = FolderRoute.closing($0, in: path) }
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
         // 보던 폴더 위에 쌓지 않고 폴더 홈 바로 위에 연다. 돌아가면 늘 폴더 홈이라 어디로 가는지 헷갈리지 않는다.
@@ -114,6 +131,7 @@ struct FolderHomeScreen: View {
 
 private struct FolderHomeContent: View {
     let repository: any PhotoRepository
+    let editor: PhotoEditor
     let importModel: ImportModel?
     let openImport: () -> Void
 
@@ -130,6 +148,7 @@ private struct FolderHomeContent: View {
 
     init(repository: any PhotoRepository, editor: PhotoEditor, importModel: ImportModel?, openImport: @escaping () -> Void) {
         self.repository = repository
+        self.editor = editor
         self.importModel = importModel
         self.openImport = openImport
         _model = State(initialValue: FolderHomeModel(repository: repository, editor: editor))
@@ -314,7 +333,8 @@ private struct FolderHomeContent: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(card.folder.name), \(card.meta)")
                 .folderMenu(FolderMenuItems(
-                    folder: card.folder, createSubfolder: { creatingIn = card.folder }, rename: { renaming = card.folder }
+                    folder: card.folder, createSubfolder: { creatingIn = card.folder }, rename: { renaming = card.folder },
+                    delete: { Task { await editor.folderDeleter.choose(card.folder) } }
                 ))
             }
         }

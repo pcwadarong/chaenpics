@@ -36,6 +36,9 @@ final class UndoForm {
             errorMessage = "그 뒤에 \(laterChange) 사진이 \(photoIds.count.photoCountText) 있어 하나도 되돌리지 않았어요\n"
                 // 휴지통으로 간 사진은 화면이 이름을 모른다.
                 + photoIds.map { fileName($0) ?? "휴지통에 있는 사진" }.joined(separator: "\n")
+        } catch PhotoRepositoryError.folderChangedLater {
+            // 사진은 그대로라 장 수와 이름을 늘어놓지 않는다.
+            errorMessage = "그 뒤에 폴더가 바뀌어 하나도 되돌리지 않았어요"
         } catch PhotoRepositoryError.photoPurging {
             isFinal = true
             errorMessage = "완전히 지우는 중인 사진이 있어 되돌릴 수 없어요"

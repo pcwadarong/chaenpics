@@ -16,6 +16,8 @@ enum NoticeLifetime {
         case person
         /// 편집 화면에서 저장한 편집 한 장.
         case edit
+        /// 폴더 지우기. 폴더만 지운 것은 알림 말고 되돌릴 길이 없어 남긴다(`FolderDeleter.Done.staysOpen`).
+        case folderDelete(staysOpen: Bool)
     }
 
     /// 알림이 사라지면 되돌릴 다른 길이 없는 변경은 저절로 사라지지 않고, 쓸거나 닫거나 다음 알림이 올 때까지 남는다.
@@ -25,6 +27,7 @@ enum NoticeLifetime {
     static func staysUntilClosed(_ kind: Kind) -> Bool {
         switch kind {
         case .batch(.place), .tagDeletion, .person: true
+        case .folderDelete(let staysOpen): staysOpen
         case .batch, .similar, .edit: false
         }
     }

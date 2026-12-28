@@ -72,7 +72,8 @@ struct FolderScreen: View {
         let menu = FolderMenuItems(
             folder: current,
             createSubfolder: isOrdinary ? { isCreatingFolder = true } : nil,
-            rename: isOrdinary ? { renaming = current } : nil
+            rename: isOrdinary ? { renaming = current } : nil,
+            delete: isOrdinary ? { delete(current) } : nil
         )
         return SubScreen(
             title: current.name,
@@ -109,7 +110,8 @@ struct FolderScreen: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(card.folder.name), \(card.meta)")
                     .folderMenu(FolderMenuItems(
-                        folder: card.folder, createSubfolder: { creatingIn = card.folder }, rename: { renaming = card.folder }
+                        folder: card.folder, createSubfolder: { creatingIn = card.folder }, rename: { renaming = card.folder },
+                        delete: { delete(card.folder) }
                     ))
                     // 아주 큰 글자에서는 이름이 잘리지 않게 거의 한 화면 폭을 쓴다.
                     .containerRelativeFrame(.horizontal, count: 5, span: dynamicTypeSize.isAccessibilitySize ? 4 : 2, spacing: 12)
@@ -121,6 +123,11 @@ struct FolderScreen: View {
         .scrollIndicators(.hidden)
         .scrollTargetBehavior(.viewAligned)
         .padding(.bottom, 12)
+    }
+
+    /// 시트는 폴더 탭이 띄운다(`deletesFolders`). 지우고 나면 이 화면은 폴더 탭이 닫는다.
+    private func delete(_ folder: Folder) {
+        Task { await editor.folderDeleter.choose(folder) }
     }
 
     @ViewBuilder

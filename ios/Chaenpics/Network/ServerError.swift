@@ -8,6 +8,9 @@ struct ServerError: Decodable, Equatable {
     var tagIds: [String]?
     var folderIds: [String]?
     var targetCount: Int?
+    /// 폴더를 지우는 요청의 409 `confirmation_required`가 주는 지금 수(`target_count` 대신).
+    var photoCount: Int?
+    var folderCount: Int?
     var tag: Tag?
     var memoId: String?
     var linkId: String?
@@ -47,6 +50,7 @@ struct ServerError: Decodable, Equatable {
         case "folder_not_found": folderIds?.first.map { .folderNotFound($0) }
         case "folder_name_taken": .folderNameTaken
         case "folder_name_empty": .folderNameEmpty
+        case "folder_not_removable": .folderNotRemovable
         case "tag_name_taken": tag.map { .tagNameTaken($0) }
         case "tag_name_empty": .tagNameEmpty
         case "tag_name_too_long": .tagNameTooLong
@@ -72,10 +76,12 @@ struct ServerError: Decodable, Equatable {
         case "edit_conflict": photos?.first.map { .editConflict($0.id, current: $0.editJson) }
         case "edit_invalid": .editInvalid
         case "trim_out_of_range": photos?.first.map { .trimOutOfRange($0.id, durationMs: $0.durationMs) }
-        case "confirmation_required": targetCount.map { .confirmationRequired(targetCount: $0) }
+        case "confirmation_required": confirmationError
         case "change_not_found": changeId.map { .changeNotFound($0) }
         case "already_undone": .alreadyUndone
         // 하루 메모면 사진 id 없이 빈 배열과 `day`가 온다.
+        // 폴더 지우기의 되돌리기는 사진 없이 폴더만 막힐 수 있다. 빈 사진 목록을 "바뀐 사진 0장"으로 알리지 않는다.
+        case "changed_later" where photoIds?.isEmpty == true && folderIds?.isEmpty == false: folderIds.map { .folderChangedLater($0) }
         case "changed_later": photoIds.map { .changedLater($0) }
         case "photo_purging": photoIds.map { .photoPurging($0) }
         case "not_in_trash": photoIds.map { .notInTrash($0) }
@@ -92,6 +98,13 @@ struct ServerError: Decodable, Equatable {
 }
 
 extension ServerError {
+    /// 사진을 바꾸는 요청은 `target_count`, 폴더를 지우는 요청은 `photo_count`와 `folder_count`를 준다.
+    fileprivate var confirmationError: PhotoRepositoryError? {
+        if let targetCount { return .confirmationRequired(targetCount: targetCount) }
+        guard let photoCount, let folderCount else { return nil }
+        return .folderCountsChanged(FolderCounts(photoCount: photoCount, folderCount: folderCount))
+    }
+
     /// 거절한 까닭에 편집 칸(`edit_json`, `if_edit_json`)이 들어 있는지. 옛 서버의 글은 `Unrecognized key: "if_edit_json"`처럼 온다.
     fileprivate var mentionsEdit: Bool {
         (issues ?? []).contains { issue in

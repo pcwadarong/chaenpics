@@ -160,6 +160,41 @@ final class ServerUITests: AppUITestCase {
         app.buttons["닫기"].tap()
         XCTAssertTrue(notice.disappears(within: 5))
     }
+
+    /// 끝난 기준: 폴더만 지우면 안의 사진이 받은 편지함으로 가고, 안의 것까지 휴지통으로 보내면 하위 폴더째 사라지며,
+    /// 둘 다 되돌리면 원래대로 돌아온다. 서버의 목데이터는 되돌린 뒤 처음과 같다.
+    func testDeleteFolderBothWaysAndUndo() {
+        app.launch()
+        XCTAssertTrue(inbox.appears(within: 15))
+
+        let keep = app.buttons["간직, 6장"]
+        XCTAssertTrue(keep.appears(within: 10))
+        keep.press(forDuration: 1)
+        open("폴더 지우기")
+        app.buttons["폴더만 지우기"].tap()
+        assertText("간직 폴더를 지웠어요")
+        XCTAssertTrue(keep.disappears(within: 10))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '받은 편지함 16장'")).firstMatch.appears(within: 10))
+        capture("server-removed")
+        app.buttons["되돌리기"].firstMatch.tap()
+        app.buttons["6장 모두 되돌리기"].tap()
+        XCTAssertTrue(keep.appears(within: 10))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '받은 편지함 10장'")).firstMatch.appears(within: 10))
+        capture("server-remove-undone")
+
+        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행'")).firstMatch
+        travel.press(forDuration: 1)
+        open("폴더 지우기")
+        app.buttons["안의 것까지 휴지통으로"].tap()
+        app.buttons["모두 휴지통으로"].tap()
+        assertText("여행 폴더를 휴지통으로 보냈어요")
+        XCTAssertTrue(travel.disappears(within: 10))
+        capture("server-trashed")
+        app.buttons["되돌리기"].firstMatch.tap()
+        app.buttons["27장 모두 되돌리기"].tap()
+        XCTAssertTrue(travel.appears(within: 10))
+        capture("server-trash-undone")
+    }
 }
 
 /// 다른 기기처럼 로컬 서버에 바로 쓴다. 로컬 서버는 localhost의 `Bearer local`을 받는다.

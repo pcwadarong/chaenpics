@@ -174,6 +174,39 @@ extension HTTPPhotoRepository {
         )
         return try APIClient.decode(status: answer.status, data: answer.data)
     }
+
+    /// 같은 `change_id`로 다시 보내면 서버가 다시 지우지 않고 처음 답을 줘서, 답을 못 받으면 그대로 다시 보낸다.
+    /// 답에는 수만 있다(사진이 수만 장일 수 있어서). 받아 둔 목록에 넣을 것이 없어 다음 읽기가 `/sync`로 맞춘다.
+    func deleteFolder(
+        _ id: Folder.ID, mode: FolderDeleteMode, confirmed: FolderCounts, changeId: PhotoChange.ID
+    ) async throws -> FolderDeletion {
+        let body = FolderDeleteBody(
+            changeId: changeId, confirmedPhotoCount: confirmed.photoCount, confirmedFolderCount: confirmed.folderCount
+        )
+        let answer = try await sender.sendRetrying(
+            .post, "/folders/\(id)/\(mode == .remove ? "remove" : "trash")", body: try APIClient.encoder.encode(body),
+            undoing: nil, patch: { _, _ in LibraryPatch() }
+        )
+        await library.needsFetch()
+        let reply: FolderDeleteReply = try APIClient.decode(status: answer.status, data: answer.data)
+        return FolderDeletion(
+            id: reply.changeId, folderId: reply.folderId, mode: mode, photoCount: reply.photoCount, isUndone: reply.undone == true
+        )
+    }
+}
+
+private struct FolderDeleteBody: Encodable {
+    let changeId: PhotoChange.ID
+    let confirmedPhotoCount: Int
+    let confirmedFolderCount: Int
+}
+
+private struct FolderDeleteReply: Decodable {
+    let changeId: PhotoChange.ID
+    let folderId: Folder.ID
+    let photoCount: Int
+    /// 다시 보낸 요청의 답에만 있다.
+    var undone: Bool?
 }
 
 private struct EditBody: Encodable {
