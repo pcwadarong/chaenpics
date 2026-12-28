@@ -121,18 +121,7 @@ private struct CleanupGridCell: View {
             .buttonStyle(.plain)
             .overlay { if isPicked { PickedCellRing() } }
             .overlay(alignment: .topLeading) {
-                if isKept {
-                    Text("남김")
-                        .font(Theme.Fonts.caption.weight(.bold))
-                        .foregroundStyle(Theme.Colors.ink)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Theme.Colors.accent)
-                        .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
-                        .padding(6)
-                        .dynamicTypeSize(Self.badgeTypeSizes)
-                        .allowsHitTesting(false)
-                }
+                if isKept { CellTag(text: "남김") }
             }
             .overlay(alignment: .bottomLeading) {
                 if let badge = badgeText {
