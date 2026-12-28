@@ -4,7 +4,7 @@ import { changeAttached, changeOnce } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
 import { mapPage, readPage } from "../page.ts";
-import { changeId, normalizeName, parseBody, nowUtc, photoIds, realDay, unique } from "../validate.ts";
+import { changeId, normalizeName, parseBody, nowUtc, photoIds, realDay, unique, webUrl } from "../validate.ts";
 
 type Row = Record<string, string | number | null>;
 
@@ -27,19 +27,11 @@ const memoBody = text.transform((body) => {
   return body;
 });
 
-/**
- * 앱이 누르면 바로 여는 주소라 웹 주소만 받는다. `javascript:`나 `file:`, 다른 앱을 여는 주소는 거절한다.
- * 아이디와 비밀번호가 든 주소도 거절한다. 비밀번호가 DB에 남고, `https://bank.example@evil.example`은 다른 곳을 연다.
- * 검사한 값과 여는 값이 같도록 `URL`이 읽은 모양으로 저장한다. 한글과 공백은 %로 바뀐다.
- * `URL`이 그대로 두는 `[`, `|` 같은 글자도 %로 바꾼다. 남아 있으면 iOS의 `URL`이 이미 바꾼 %까지 또 바꿔서 다른 주소를 연다.
- */
-const NOT_IN_IOS_URL = /%(?![0-9A-Fa-f]{2})|[[\]\\^`{|}]|(?<=#.*)#/g;
-const webUrl = z.string().transform((value) => {
-  const url = value.length <= MAX_URL_LENGTH && value.isWellFormed() ? URL.parse(value) : null;
-  if (url === null || !["http:", "https:"].includes(url.protocol) || url.username !== "" || url.password !== "") {
-    throw new ApiError(400, "link_url_invalid");
-  }
-  return url.origin + url.href.slice(url.origin.length).replace(NOT_IN_IOS_URL, encodeURIComponent);
+/** 앱이 누르면 바로 여는 주소라 웹 주소만 받는다(`webUrl`). */
+const linkUrl = z.string().transform((value) => {
+  const url = webUrl(value, MAX_URL_LENGTH);
+  if (url === null) throw new ApiError(400, "link_url_invalid");
+  return url;
 });
 
 const shortText = text.refine((value) => value.trim() !== "" && value.length <= 200, "비었거나 200자를 넘는다").nullable();
@@ -48,9 +40,9 @@ const newMemo = z
   .strictObject({ change_id: changeId, photo_id: z.string().optional(), day: realDay.optional(), body: memoBody })
   .refine(({ photo_id, day }) => (photo_id === undefined) !== (day === undefined), "photo_id와 day 중 하나만 있어야 한다");
 const memoEdits = z.strictObject({ change_id: changeId, body: memoBody });
-const newLink = z.strictObject({ change_id: changeId, photo_id: z.string(), url: webUrl, label: shortText, app: shortText });
+const newLink = z.strictObject({ change_id: changeId, photo_id: z.string(), url: linkUrl, label: shortText, app: shortText });
 const linkEdits = z
-  .strictObject({ change_id: changeId, url: webUrl.optional(), label: shortText.optional(), app: shortText.optional() })
+  .strictObject({ change_id: changeId, url: linkUrl.optional(), label: shortText.optional(), app: shortText.optional() })
   .refine(({ change_id: _, ...edits }) => Object.keys(edits).length > 0, "바꿀 값이 없다");
 /** 값이 없어도 본문을 받는다. 다른 사이트가 보낸 요청을 `parseBody`가 걸러낸다. */
 const noValues = z.strictObject({ change_id: changeId });

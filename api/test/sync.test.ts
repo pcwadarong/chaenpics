@@ -297,6 +297,19 @@ describe("변경마다 /sync가 잡는다", () => {
     expect([body.photos, body.removed_photo_ids, body.days]).toEqual([[], [], []]);
   });
 
+  it("여행 폴더의 블로그 글 주소 붙이기와 되돌리기", async () => {
+    const url = "https://example.com/2026/10/jeju";
+    let set: Json = {};
+    // 사진의 기록도 새 줄도 없이 주소만 바뀐다. 다른 기기의 목록에 주소가 와야 한다.
+    const body = await expectCaught(
+      async () => (set = await ok("PATCH", "/folders/folder-jeju/blog_url", { change_id: changeId(), url })),
+    );
+    expect(body.folders.find(({ id }: Json) => id === "folder-jeju").blog_url).toBe(url);
+    expect([body.photos, body.removed_photo_ids, body.days]).toEqual([[], [], []]);
+    const undone = await expectCaught(() => undo(set.change_id));
+    expect(undone.folders.find(({ id }: Json) => id === "folder-jeju").blog_url).toBeNull();
+  });
+
   it("빈 폴더 지우기와 되돌리기", async () => {
     const { id } = await ok("POST", "/folders", { name: "빈 폴더", parent_id: null });
     let removed: Json = {};
@@ -618,6 +631,7 @@ const WRITE_ROUTES: Record<string, string> = {
   "folders.ts POST /:id/trash": "person_changes(folder_trash)와 photo_changes",
   "folders.ts POST /:id/restore": "person_changes(folder_restore)와 photo_changes",
   "folders.ts POST /:id/trash/clear": "person_changes(folder_trash_clear)",
+  "folders.ts PATCH /:id/blog_url": "person_changes(folder_blog)",
   "photos.ts POST /": "photos의 rowid",
   "photos.ts PATCH /": "photo_changes",
   "photos.ts POST /trash": "photo_changes",

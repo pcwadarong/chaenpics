@@ -27,8 +27,15 @@ export const FOLDER_RESTORE = "folder_restore";
  */
 export const FOLDER_TRASH_CLEAR = "folder_trash_clear";
 
+/**
+ * 여행 폴더의 블로그 글 주소를 붙이고, 바꾸고, 빼기(`PATCH /folders/:id/blog_url`). 기록은 `folders`가 아니라 `folder_blogs` 아래에 둔다.
+ * 예: `{"folder_blogs": {"folder-jeju": {"blog_url": "https://example.com/post"}}}`. 없던 주소는 null이다.
+ * `folders` 아래에 두면 위의 폴더 기록을 쓰는 문장이 이 줄의 자리와 이름을 null로 쓴다.
+ */
+export const FOLDER_BLOG = "folder_blog";
+
 /** `POST /changes/:id/undo`로 되돌리는 폴더 기록. */
-export const FOLDER_UNDOABLE = [FOLDER_REMOVE, FOLDER_TRASH, FOLDER_RESTORE];
+export const FOLDER_UNDOABLE = [FOLDER_REMOVE, FOLDER_TRASH, FOLDER_RESTORE, FOLDER_BLOG];
 
 /** 폴더를 바꾸는 인물 기록의 동작. `/sync`가 폴더를 통째로 다시 줄지 정할 때 본다. */
 export const FOLDER_ACTIONS = `(${[...FOLDER_UNDOABLE, FOLDER_TRASH_CLEAR].map((action) => `'${action}'`).join(", ")})`;
@@ -64,6 +71,7 @@ export function freeName(name: string, taken: Set<string>): string {
  * 2. 살아 있는 채로 자리만 옮기는 폴더. 되돌릴 때 위에 남은 하위 폴더가 먼저 비켜야 다시 살아나는 폴더가 제 이름을 쓴다
  * 3. 다시 살아나는 폴더. `?3`(JSON 객체)에 폴더 id마다 겹쳐서 바꾼 이름이 있으면 그 이름을 쓴다
  * 4. 사진이나 폴더가 들고 난 위 폴더의 시각(`changes.ts`의 `touchFolders`와 같은 규칙)
+ * 5. 블로그 글 주소(`FOLDER_BLOG`). 살아 있는 폴더에만 쓴다. 다른 폴더 기록에는 이 값이 없어서 주소를 건드리지 않는다
  * 모두 `?1`이 change_id, `?2`가 되돌리기의 표시, `?4`가 지금 시각이다. 네 자리를 모두 묶는다. 바꿀 때는 `?2`가 비어 있다.
  */
 export function folderWrites(source: Source, claimed: Claimed = ""): string[] {
@@ -81,6 +89,9 @@ export function folderWrites(source: Source, claimed: Claimed = ""): string[] {
        SELECT t.value ->> 'parent_id' FROM person_changes c, json_each(c.before_json, '$.folders') t WHERE c.change_id = ?1 ${claimed}
        UNION SELECT t.value ->> 'parent_id' FROM person_changes c, json_each(c.after_json, '$.folders') t WHERE c.change_id = ?1 ${claimed})
        AND ${LIVE_FOLDER}`,
+    `UPDATE folders SET blog_url = t.value ->> 'blog_url', updated_at = max(updated_at, ?4)
+     FROM person_changes c, json_each(c.${source}, '$.folder_blogs') t WHERE c.change_id = ?1 ${claimed}
+       AND folders.id = t.key AND folders.${LIVE_FOLDER}`,
   ];
 }
 
@@ -91,6 +102,7 @@ export function folderWrites(source: Source, claimed: Claimed = ""): string[] {
  *   같은 기록이 함께 되살리는 폴더는 괜찮다
  * - 되돌리면 다시 지워질 폴더(복구를 되돌림)에 그 뒤에 생긴 살아 있는 하위 폴더, 또는 이 기록 밖의 휴지통 밖 사진이 든 폴더.
  *   되돌리면 그 폴더와 사진이 지운 폴더 안에 갇혀 아무 데도 보이지 않는다
+ * - 블로그 글 주소가 그 변경 직후와 다르거나 그 뒤에 지운 폴더. 되돌리면 다른 기기에서 바꾼 주소를 덮는다
  */
 export const FOLDERS_MOVED = `(SELECT json_group_array(DISTINCT folder) FROM (
     SELECT t.key AS folder FROM json_each(c.after_json, '$.folders') t LEFT JOIN folders f ON f.id = t.key
@@ -104,7 +116,9 @@ export const FOLDERS_MOVED = `(SELECT json_group_array(DISTINCT folder) FROM (
     WHERE t.value ->> 'deleted_at' IS NOT NULL AND ch.id NOT IN (SELECT k.key FROM json_each(c.before_json, '$.folders') k)
     UNION ALL SELECT ph.folder_id FROM json_each(c.before_json, '$.folders') t JOIN photos ph ON ph.folder_id = t.key AND ph.deleted_at IS NULL
     WHERE t.value ->> 'deleted_at' IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM photo_changes x WHERE x.change_id = c.change_id AND x.photo_id = ph.id)))`;
+      AND NOT EXISTS (SELECT 1 FROM photo_changes x WHERE x.change_id = c.change_id AND x.photo_id = ph.id)
+    UNION ALL SELECT t.key FROM json_each(c.after_json, '$.folder_blogs') t LEFT JOIN folders f ON f.id = t.key
+    WHERE f.id IS NULL OR f.deleted_at IS NOT NULL OR f.blog_url IS NOT t.value ->> 'blog_url'))`;
 
 /**
  * 되돌리기가 다시 살리는 폴더 id(`?1`이 change_id). `changes.ts`가 되돌릴 사진이 지운 폴더로 가는지 볼 때 이 폴더도 살아 있는 것으로 본다.

@@ -35,6 +35,7 @@ describe("POST /folders", () => {
         cover_photo_id: null,
         offline_pinned: false,
         updated_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
+        blog_url: null,
       },
     });
     expect([child.body.sort_order, empty.body.sort_order]).toEqual([2, 0]);
