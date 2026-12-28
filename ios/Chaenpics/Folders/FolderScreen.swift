@@ -91,8 +91,12 @@ struct FolderScreen: View {
         } content: {
             LoadableView(loader: model.loader, failureMessage: "폴더를 불러오지 못했어요") { detail in
                 VStack(alignment: .leading, spacing: 0) {
-                    if !detail.subfolders.isEmpty { subfolderRow(detail.subfolders) }
-                    if let shown, let grid { photos(shown, grid: grid, filter: filter) }
+                    if detail.isTripList {
+                        if let shown, let grid { trips(shown, grid: grid) }
+                    } else {
+                        if !detail.subfolders.isEmpty { subfolderRow(detail.subfolders) }
+                        if let shown, let grid { photos(shown, grid: grid, filter: filter) }
+                    }
                 }
             }
         }
@@ -130,6 +134,32 @@ struct FolderScreen: View {
         Task { await editor.folderDeleter.choose(folder) }
     }
 
+    /// 여행 폴더는 하위 폴더를 연도로 나눈 목록으로 보이고, 여행 폴더에 바로 든 사진은 그 아래에 둔다.
+    /// 태그 칩은 두지 않는다. 여행 100개 아래에 칩이 있으면 거른 결과가 보이지 않아, 모든 여행에서 찾는 일은 막대의 검색이 맡는다.
+    @ViewBuilder
+    private func trips(_ detail: FolderDetail, grid: FolderDetail.Grid) -> some View {
+        if detail.subfolders.isEmpty, detail.items.isEmpty {
+            MessageText("아직 여행이 없어요")
+                .padding(.top, 16)
+        } else {
+            TripList(years: detail.trips, parents: parents + [folder], repository: repository) { trip in
+                FolderMenuItems(
+                    folder: trip, createSubfolder: { creatingIn = trip }, rename: { renaming = trip }, delete: { delete(trip) }
+                )
+            }
+            if !grid.sections.isEmpty {
+                Text("바로 든 사진")
+                    .font(Theme.Fonts.label.weight(.bold))
+                    .foregroundStyle(Theme.Colors.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, Theme.Spacing.screenMargin)
+                    .padding(.top, detail.subfolders.isEmpty ? 0 : 20)
+                    .padding(.bottom, 8)
+                photoGrid(detail, grid: grid)
+            }
+        }
+    }
+
     @ViewBuilder
     private func photos(_ detail: FolderDetail, grid: FolderDetail.Grid, filter: PhotoFilter) -> some View {
         if detail.items.isEmpty {
@@ -148,19 +178,23 @@ struct FolderScreen: View {
                         .padding(.top, 12)
                 }
             } else {
-                PhotoGrid(
-                    sections: grid.sections,
-                    repository: repository,
-                    editCount: model.loader.appliedEditCount,
-                    actions: .init(
-                        open: { open(.photo($0.id, in: grid.photoIds, from: detail.folder.name)) },
-                        toggleStack: { expandedStackIds.formSymmetricDifference([$0]) }
-                    ),
-                    selection: $selection,
-                    scrollDate: scrollDate
-                )
+                photoGrid(detail, grid: grid)
             }
         }
+    }
+
+    private func photoGrid(_ detail: FolderDetail, grid: FolderDetail.Grid) -> some View {
+        PhotoGrid(
+            sections: grid.sections,
+            repository: repository,
+            editCount: model.loader.appliedEditCount,
+            actions: .init(
+                open: { open(.photo($0.id, in: grid.photoIds, from: detail.folder.name)) },
+                toggleStack: { expandedStackIds.formSymmetricDifference([$0]) }
+            ),
+            selection: $selection,
+            scrollDate: scrollDate
+        )
     }
 
     private func chips(_ tags: [Tag], filter: PhotoFilter) -> some View {

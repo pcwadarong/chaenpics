@@ -253,9 +253,12 @@ private struct FolderHomeContent: View {
         .buttonStyle(.plain)
     }
 
-    /// 아래 폴더 격자와 칸 사이가 같아 두 카드가 폴더 두 줄과 세로로 맞는다.
+    /// 여행은 폴더 카드의 "여행"과 같은 화면을 연다. 여행 폴더가 없으면 칸을 두지 않는다.
     private func shortcuts(_ home: FolderHome) -> some View {
-        AdaptiveStack(spacing: 12) {
+        AdaptiveStack(spacing: 8) {
+            if let travel = home.travel {
+                shortcut(travel.name, meta: "\(home.tripCount.countText)개", route: .folder(travel))
+            }
             shortcut("메모", meta: memoCountText(photos: home.memoPhotoCount, days: home.dayMemoCount), route: .memos)
             shortcut("★ 즐겨찾기", spokenTitle: "즐겨찾기", meta: home.favoriteCount.photoCountText, route: .favorites)
         }

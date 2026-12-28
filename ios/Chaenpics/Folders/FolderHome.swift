@@ -15,6 +15,10 @@ struct FolderHome: Sendable, PhotoEditable {
     let memoPhotoCount: Int
     let dayMemoCount: Int
     let favoriteCount: Int
+    /// 맨 위 "여행" 폴더. 없으면 홈에 여행 칸을 두지 않는다.
+    let travel: Folder?
+    /// 여행 폴더 바로 아래 폴더 수.
+    let tripCount: Int
     /// 받은 편지함을 뺀 맨 위 폴더.
     let cards: [FolderCard]
 
@@ -39,6 +43,8 @@ struct FolderHome: Sendable, PhotoEditable {
         memoPhotoCount = Set(photos.map(\.id)).intersection(memos.photoIds).count
         dayMemoCount = memos.count { $0.day != nil }
         favoriteCount = photos.count(where: \.favorite)
+        travel = tree.topFolder(named: "여행")
+        tripCount = travel.map { tree.children(of: $0.id).count } ?? 0
         cards = tree.children(of: nil)
             .filter { $0.id != inbox.id }
             .map(tree.card)

@@ -254,7 +254,7 @@ final class FolderUITests: AppUITestCase {
         // 바로 든 사진이 없어도 하위 폴더 카드와 장 수로 보이니 따로 알리지 않는다.
         XCTAssertTrue(app.descendants(matching: .any)["여행, 27장"].firstMatch.appears(within: 5))
         XCTAssertFalse(app.staticTexts["사진 27장은 모두 하위 폴더에 있어요"].exists)
-        open("2026.10 제주, 폴더 2 · 27장")
+        open("2026.10 제주, 10.01–10.04, 27장")
         // 제목 옆 장 수는 하위 폴더까지 센 수이고, 바로 든 사진의 수를 따로 적지 않는다.
         XCTAssertTrue(app.descendants(matching: .any)["2026.10 제주, 27장"].firstMatch.appears(within: 5))
         XCTAssertFalse(app.staticTexts["이 폴더에 바로 든 사진 · 4장"].exists)
@@ -303,7 +303,7 @@ final class FolderUITests: AppUITestCase {
         app.navigationBars.buttons["2026.10 제주"].press(forDuration: 1)
         open("여행")
         XCTAssertTrue(app.descendants(matching: .any)["여행, 27장"].firstMatch.appears(within: 5))
-        open("2026.10 제주, 폴더 2 · 27장")
+        open("2026.10 제주, 10.01–10.04, 27장")
         back(to: "여행")
         back(to: "폴더")
         XCTAssertTrue(app.buttons["새 폴더"].appears(within: 5))
@@ -446,7 +446,7 @@ final class FolderUITests: AppUITestCase {
         open("선택 취소")
         swipeFromLeftEdge()
         open("여행, 폴더 3 · 27장")
-        open("2026.10 제주, 폴더 2 · 27장")
+        open("2026.10 제주, 10.01–10.04, 27장")
         open("2일차, 11장")
         open("선택")
         let stack = app.buttons["묶음 5장, 사진, 2026.10.03 · 서귀포, 즐겨찾기"]
@@ -620,7 +620,7 @@ final class FolderUITests: AppUITestCase {
         capture("largest-home-folders")
 
         open("여행, 폴더 3 · 27장")
-        open("2026.10 제주, 폴더 2 · 27장")
+        open("2026.10 제주, 10.01–10.04, 27장")
         XCTAssertTrue(app.buttons["1일차, 12장"].appears(within: 5))
         capture("largest-folder")
         scrollTo(app.buttons["콩이"])
@@ -664,14 +664,15 @@ final class FolderUITests: AppUITestCase {
     /// 받은 편지함에는 폴더 지우기가 없어야 한다
     func testDeleteFolder() {
         app.launch()
-        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행'")).firstMatch
+        // 폴더 카드의 여행. 위의 "여행, 1개"는 여행 목록으로 가는 칸이다.
+        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행, 폴더'")).firstMatch
         XCTAssertTrue(travel.appears(within: 5))
         capture("delete-home-before")
 
         travel.press(forDuration: 1)
         capture("delete-menu")
         open("폴더 지우기")
-        assertText("지우면 여행 폴더를 추천하지 못하고, 안의 사진이 날짜별로 나뉘어 보여요")
+        assertText("지우면 여행 목록과 여행 폴더 추천이 사라지고, 안의 사진이 날짜별로 나뉘어 보여요")
         // 버튼 아래 수는 VoiceOver에 버튼의 힌트로 읽혀 글로는 찾지 않는다. 화면을 찍어 본다.
         XCTAssertTrue(app.buttons["폴더만 지우기"].exists)
         capture("delete-sheet")
@@ -683,6 +684,8 @@ final class FolderUITests: AppUITestCase {
         all.tap()
         assertText("여행 폴더를 휴지통으로 보냈어요")
         XCTAssertTrue(travel.disappears(within: 5))
+        // 여행 폴더가 없으면 홈의 여행 칸도 없다.
+        XCTAssertFalse(app.buttons["여행, 1개"].exists)
         capture("deleted-trash")
 
         app.buttons["되돌리기"].firstMatch.tap()

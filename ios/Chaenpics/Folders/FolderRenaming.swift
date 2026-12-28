@@ -54,7 +54,7 @@ extension Folder {
         guard parentId == nil else { return nil }
         return switch name {
         case "블로그 대기": "\(action) 정리 탭과 알림이 이 폴더를 찾지 못해요"
-        case "여행": "\(action) 여행 폴더를 추천하지 못하고, 안의 사진이 날짜별로 나뉘어 보여요"
+        case "여행": "\(action) 여행 목록과 여행 폴더 추천이 사라지고, 안의 사진이 날짜별로 나뉘어 보여요"
         case "아카이브": "\(action) 캡처를 옮길 때 이 폴더를 추천하지 못해요"
         default: nil
         }

@@ -33,6 +33,10 @@ struct FolderDetail: Sendable, PhotoEditable, SimilarEditable {
     let joinsDays: Bool
     /// 바로 아래 폴더.
     private(set) var subfolders: [FolderCard]
+    /// 맨 위 "여행" 폴더면 하위 폴더를 옆으로 넘기지 않고 여행 목록(`trips`)으로 보인다.
+    let isTripList: Bool
+    /// 여행마다 처음과 끝 날. 읽을 때 한 번만 계산해, 목록을 그릴 때 사진을 다시 훑지 않는다.
+    private let tripPeriods: [Folder.ID: TripPeriod]
     /// 하위 폴더 안의 폴더까지. 폴더 홈의 카드와 같은 수다.
     /// 하위 폴더의 사진까지.
     private(set) var photoCount: Int
@@ -104,9 +108,12 @@ struct FolderDetail: Sendable, PhotoEditable, SimilarEditable {
         self.tree = tree
         allowsSubfolders = folder.id != source.inboxId
         joinsDays = tree.isTravel(folder)
-        subfolders = tree.children(of: folder.id)
+        let children = tree.children(of: folder.id)
+        subfolders = children
             .sorted { ($0.sortOrder, $0.id) < ($1.sortOrder, $1.id) }
             .map(tree.card)
+        isTripList = tree.topFolder(named: "여행")?.id == folder.id
+        tripPeriods = isTripList ? Self.periods(of: children, items: items, in: tree) : [:]
         photoCount = allPhotos.count
         self.items = items
         tags = source.tags
@@ -117,6 +124,25 @@ struct FolderDetail: Sendable, PhotoEditable, SimilarEditable {
             .map(\.tag)
         hasFavorites = items.contains { $0.photo.favorite }
         self.coverIdByStack = coverIdByStack
+    }
+
+    /// 여행 폴더가 아니면 비어 있다.
+    var trips: [TripYear] {
+        isTripList ? subfolders.map { Trip(card: $0, period: tripPeriods[$0.id]) }.byYear : []
+    }
+
+    /// 하위 폴더의 사진까지 여행마다 모은 찍은 날로 기간을 정한다. 사진을 한 번만 훑는다.
+    private static func periods(of trips: [Folder], items: [Item], in tree: FolderTree) -> [Folder.ID: TripPeriod] {
+        var tripByFolder: [Folder.ID: Folder.ID] = [:]
+        for trip in trips {
+            for folder in [trip] + tree.descendants(of: trip) { tripByFolder[folder.id] = trip.id }
+        }
+        var days: [Folder.ID: [String]] = [:]
+        for item in items {
+            guard let trip = tripByFolder[item.photo.folderId] else { continue }
+            days[trip, default: []].append(item.day)
+        }
+        return days.compactMapValues(TripPeriod.init(days:))
     }
 
     /// 방금 만들어 아직 사진이 없는 폴더를 넣는다. 이 폴더 밖에 만든 것은 `tree`에만 나온다.
