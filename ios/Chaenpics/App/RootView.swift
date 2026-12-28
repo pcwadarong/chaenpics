@@ -124,6 +124,7 @@ struct RootView: View {
             photoLinks.closeNotice()
         }
         .environment(\.serverReloads, server?.reloads ?? 0)
+        .syncsLibrary(server)
         .environment(\.isSelectingPhotos, $isSelectingPhotos)
         .environment(copies)
         .environment(\.photoScreenPresence) { id, bottomInset in photoScreens[id] = bottomInset }

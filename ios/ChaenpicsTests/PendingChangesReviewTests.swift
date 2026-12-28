@@ -419,12 +419,12 @@ struct PendingChangesReviewTests {
         let server = try WriteServer()
         let power = ServerSwitch()
         let host = FakeServer.start(power.wrap(server.handle))
-        let repository = makeRepository(host: host, maxAge: .zero)
+        let repository = makeRepository(host: host)
         _ = try await repository.allPhotos()
         #expect(await repository.state().isShowingSaved == false)
 
         power.isDown = true
-        _ = try await repository.allPhotos()
+        _ = try await repository.allPhotosAfterFetching()
         #expect(await repository.state().isShowingSaved)
         #expect(await repository.state().isRefused == false)
         await #expect(throws: APIError.self) { try await repository.reconnect() }
@@ -441,11 +441,11 @@ struct PendingChangesReviewTests {
         let host = FakeServer.start { request in
             refusing.value > 0 ? .json(401, #"{"error":"unauthorized"}"#) : server.handle(request)
         }
-        let repository = makeRepository(host: host, maxAge: .zero)
+        let repository = makeRepository(host: host)
         _ = try await repository.allPhotos()
 
         refusing.add()
-        _ = try await repository.allPhotos()
+        _ = try await repository.allPhotosAfterFetching()
 
         let state = await repository.state()
         #expect(state.isShowingSaved && state.isRefused)
@@ -599,10 +599,10 @@ struct PendingChangesFormTests {
     @Test func reconnectReloadsScreensOnlyWhenItWorks() async throws {
         let server = try WriteServer()
         let power = ServerSwitch()
-        let repository = makeRepository(host: FakeServer.start(power.wrap(server.handle)), maxAge: .zero)
+        let repository = makeRepository(host: FakeServer.start(power.wrap(server.handle)))
         _ = try await repository.allPhotos()
         power.isDown = true
-        _ = try await repository.allPhotos()
+        _ = try await repository.allPhotosAfterFetching()
         let model = ServerStatusModel(connection: repository)
         await model.refresh()
         #expect(model.state.isShowingSaved)
@@ -621,10 +621,10 @@ struct PendingChangesFormTests {
     @Test func anotherReadReachingServerReloadsScreensOnce() async throws {
         let server = try WriteServer()
         let power = ServerSwitch()
-        let repository = makeRepository(host: FakeServer.start(power.wrap(server.handle)), maxAge: .zero)
+        let repository = makeRepository(host: FakeServer.start(power.wrap(server.handle)))
         _ = try await repository.allPhotos()
         power.isDown = true
-        _ = try await repository.allPhotos()
+        _ = try await repository.allPhotosAfterFetching()
         let model = ServerStatusModel(connection: repository)
         await model.refresh()
         #expect(model.state.isShowingSaved && model.reloads == 0)
@@ -654,14 +654,14 @@ struct ServerStatusModelTests {
     @Test func stateChangedWhileStartingIsNotMissed() async throws {
         let server = try WriteServer()
         let power = ServerSwitch()
-        let repository = makeRepository(host: FakeServer.start(power.wrap(server.handle)), maxAge: .zero)
+        let repository = makeRepository(host: FakeServer.start(power.wrap(server.handle)))
         _ = try await repository.allPhotos()
         let model = ServerStatusModel(connection: repository)
         let observing = Task { await model.observe() }
         defer { observing.cancel() }
 
         power.isDown = true
-        _ = try await repository.allPhotos()
+        _ = try await repository.allPhotosAfterFetching()
 
         let deadline = ContinuousClock.now + .seconds(5)
         while !model.state.isShowingSaved, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }

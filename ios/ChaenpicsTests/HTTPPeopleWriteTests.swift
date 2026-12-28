@@ -209,7 +209,7 @@ struct HTTPPeopleWriteTests {
     @MainActor @Test func facesChangedReloadsThePeopleTab() async throws {
         let server = try AttachmentServer()
         let host = FakeServer.start(server.handle)
-        let repository = makeRepository(host: host, maxAge: .zero)
+        let repository = makeRepository(host: host)
         let model = PeopleModel(repository: repository, editor: PhotoEditor(repository: repository))
         await model.loader.load()
         let face = try #require(model.loader.value?.unknownFaces.first { $0.faceIds.contains("face-b-1") })

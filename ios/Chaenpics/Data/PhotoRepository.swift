@@ -16,6 +16,11 @@ protocol PhotoRepository: OriginalFiles {
     func photos(in folderId: Folder.ID) async throws -> [Photo]
     /// 휴지통에 있는 사진도 준다. `thumbnail(for:size:)`도 같다.
     func photo(id: Photo.ID) async throws -> Photo
+    /// 고른 사진의 서버의 지금 값. 휴지통 밖에 있는 것만 준다. 쓰기 직전에 고른 사진이 그 사이 바뀌지 않았는지 볼 때 쓴다.
+    /// 다른 읽기는 받아 둔 목록을 주고, 다른 기기가 바꾼 것은 늦게 보일 수 있다(docs/CACHING.md 5-1).
+    func currentPhotos(_ photoIds: Set<Photo.ID>) async throws -> [Photo]
+    /// 받아 둔 목록을 버리고 서버에서 다시 받는다. 한 장씩 물어서는 확인하지 못하는 쓰기(태그, 롤 전체) 앞에서 부른다.
+    func syncLibrary() async throws
     /// 사진 메모와 날짜 메모를 모두 준다. 휴지통에 있는 사진의 메모도 들어 있다.
     func memos() async throws -> [Memo]
     /// 사람과 반려동물까지 모든 태그. 아무 사진에도 붙지 않은 태그도 있다.
@@ -168,6 +173,15 @@ extension PhotoRepository {
 
 /// 편집을 입혀 그리지 못했다. 원본을 대신 보이면 편집한 사진이 조용히 원본으로 보여 실패로 알린다.
 struct PhotoEditRenderFailed: Error {}
+
+extension PhotoRepository {
+    /// 받아 둔 목록이 없는 저장소(목데이터, 테스트)는 늘 지금 값을 준다.
+    func currentPhotos(_ photoIds: Set<Photo.ID>) async throws -> [Photo] {
+        try await allPhotos().filter { photoIds.contains($0.id) }
+    }
+
+    func syncLibrary() async throws {}
+}
 
 extension PhotoRepository {
     /// 다시 보낼 일이 없는 변경. 저장하기 전에 지금 값을 다시 읽어 맞춰 보거나, 같은 값을 또 써도 되는 것이다.

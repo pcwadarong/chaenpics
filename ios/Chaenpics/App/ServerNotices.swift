@@ -4,8 +4,10 @@ import SwiftUI
 /// 서버 저장소만 있는 것. 목데이터 저장소는 서버에 닿지 못하는 일도, 보내지 못한 변경도 없어 따르지 않는다.
 protocol ServerConnection: Sendable {
     func state() async -> ServerState
-    /// 서버에서 목록을 다시 받는다. 닿지 못하면 던진다.
+    /// 서버에서 목록을 다시 받는다. 닿지 못하면 던진다. 당겨서 새로 고칠 때도 쓴다.
     func reconnect() async throws
+    /// 앱이 앞에 왔거나 뒤로 갔다. 앞에 있는 동안만 뒤에서 목록을 다시 받는다(`HTTPLibrarySync.setActive`).
+    func setActive(_ active: Bool) async
     /// 화면을 모두 새로 읽게 했으니 막아 둔 쓰기를 연다(`HTTPLibrarySync.acknowledgeReread`).
     func acknowledgeReread() async
     func dropApplied() async throws
@@ -30,6 +32,8 @@ struct ServerState: Equatable, Sendable {
     var isServerUnconfirmed = false
     /// 적어 둔 서버 주소의 글자가 깨졌다. 치울 때 함께 옆에 둘 남은 변경 수다. 이것이 있으면 어떤 쓰기도 보내지 않는다.
     var brokenServerMarker: Int?
+    /// 뒤에서 목록을 다시 받은 수. 늘면 떠 있는 화면이 받아 둔 값을 다시 읽는다.
+    var backgroundSyncs = 0
 
     /// 쓰기를 모두 막는 상태. 아래 알림과 시트가 따로 보여준다.
     var isBlocked: Bool { unreadableFile != nil || isServerUnconfirmed || brokenServerMarker != nil }
@@ -55,8 +59,10 @@ final class ServerStatusModel {
         // 앱으로 돌아올 때 같은 다른 읽기가 서버에 닿으면 "다시 연결" 없이 알림이 사라진다.
         // 이때도 화면을 다시 읽게 해야 닿지 못하는 동안 비워 둔 썸네일 칸이 채워진다. 다시 연결은 스스로 늘린다.
         let recovered = state.isShowingSaved && !next.isShowingSaved && !isReconnecting
+        // 뒤에서 받은 값은 화면이 다시 읽어야 보인다. 받아 둔 값을 읽을 뿐이라 서버에 다시 묻지 않는다.
+        let synced = next.backgroundSyncs != state.backgroundSyncs
         state = next
-        if recovered { reloads += 1 }
+        if recovered || synced { reloads += 1 }
     }
 
     /// 화면이 떠 있는 동안 상태가 바뀔 때마다 다시 묻는다.
@@ -93,6 +99,13 @@ final class ServerStatusModel {
 
     /// 다시 보낸 변경이 저장됐으면 그 값을 보이게 화면을 다시 읽는다.
     func didResend() { reloads += 1 }
+
+    /// 당겨서 새로 고침. 받아 둔 목록이 언제 받은 것이든 서버에서 다시 받고 떠 있는 화면을 모두 다시 읽는다.
+    /// 닿지 못하면 화면은 그대로 두고 아래 알림이 알린다.
+    func pullToRefresh() async {
+        if (try? await connection.reconnect()) != nil { reloads += 1 }
+        await refresh()
+    }
 }
 
 /// 서버와의 상태를 탭 막대 위에 알린다. 시트에 가려지므로 시트의 오류 문구가 "닫고 아래 알림에서"라고 안내한다.
@@ -148,7 +161,36 @@ struct ServerNotices: View {
     }
 }
 
+extension View {
+    /// 앱이 앞에 있는 동안 뒤에서 목록을 다시 받게 하고, 아래 화면에 당겨서 새로 고침을 건넨다. 목데이터 저장소면 아무것도 하지 않는다.
+    func syncsLibrary(_ server: ServerStatusModel?) -> some View {
+        modifier(LibrarySyncModifier(server: server))
+    }
+}
+
+private struct LibrarySyncModifier: ViewModifier {
+    let server: ServerStatusModel?
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var pull: (@MainActor @Sendable () async -> Void)? {
+        guard let server else { return nil }
+        return { @MainActor in await server.pullToRefresh() }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.pullToRefresh, pull)
+            // 앱을 자주 오가도 앞의 받기에서 30분이 지나지 않았으면 받지 않는다(`HTTPLibrarySync.syncInterval`).
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                guard let server else { return }
+                Task { await server.connection.setActive(phase == .active) }
+            }
+    }
+}
+
 extension EnvironmentValues {
     /// `ServerStatusModel.reloads`. 늘면 `loads(_:)`를 단 화면이 다시 읽는다.
     @Entry var serverReloads = 0
+    /// `ServerStatusModel.pullToRefresh`. 목데이터 저장소는 받을 서버가 없어 nil이다.
+    @Entry var pullToRefresh: (@MainActor @Sendable () async -> Void)?
 }

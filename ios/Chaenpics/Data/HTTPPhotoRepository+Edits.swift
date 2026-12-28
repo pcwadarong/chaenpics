@@ -104,6 +104,9 @@ extension HTTPPhotoRepository {
                 return LibraryPatch(purgedIds: Set(reply?.purgedPhotoIds ?? []))
             }
         )
+        // 지운 사진에 달린 태그, 메모, 얼굴, 묶음은 답에 없다. 받아 둔 목록에는 남고 화면에서만 빠지니(`visible`) 다음 읽기가 다시 받는다.
+        // 다시 받아야 지운 사진의 작은 썸네일도 폰에서 지운다.
+        await library.needsFetch()
         let reply: PurgeReply = try APIClient.decode(status: status, data: data)
         return PurgeResult(
             purgedIds: Set(reply.purgedPhotoIds),
@@ -128,6 +131,8 @@ extension HTTPPhotoRepository {
                 return reply.patch
             }
         )
+        // 답은 바뀐 사진과 태그, 메모, 링크만 담는다. 되살린 얼굴과 사람, 비운 날짜 메모는 없어 다음 읽기가 다시 받는다.
+        await library.needsFetch()
         let reply: UndoReply = try APIClient.decode(status: answer.status, data: answer.data)
         return PhotoChange(
             id: reply.changeId, photos: reply.photos, photoTags: reply.photoTags, memos: reply.memos, links: reply.links

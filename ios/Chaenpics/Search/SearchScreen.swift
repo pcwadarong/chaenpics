@@ -77,6 +77,7 @@ struct SearchScreen: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, Theme.Spacing.screenMargin)
                 }
+                .refreshesLibrary()
                 .scrollDismissesKeyboard(.immediately)
             }
             .screenBackground()

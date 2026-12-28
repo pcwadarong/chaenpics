@@ -195,6 +195,20 @@ actor LibraryCache {
         }
     }
 
+    /// 마지막 전체 받기 뒤 이 앱이 쓴 것(`OwnWrites`). 적지 않은 옛 캐시이거나 읽지 못하면 nil이다. 그때는 받아 둔 값이 이 앱의 쓰기로만 달라졌는지 모른다.
+    func ownWrites() -> OwnWrites? {
+        guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)),
+              let row = try? open().column("SELECT value FROM meta WHERE key = 'own_writes'").first else { return nil }
+        return try? JSONDecoder().decode(OwnWrites.self, from: row)
+    }
+
+    /// 목록이 없는 파일에는 적지 않는다. 적어 두면 다음에 받은 목록이 이 기록과 엇갈린다.
+    func saveOwnWrites(_ ownWrites: OwnWrites) {
+        guard let database = try? open(), (try? database.column("SELECT value FROM meta WHERE key = 'revision'").first) != nil,
+              let json = try? JSONEncoder().encode(ownWrites) else { return }
+        try? database.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('own_writes', ?)", .text(String(decoding: json, as: UTF8.self)))
+    }
+
     /// 받은 편지함 폴더의 id. 서버가 따로 알려 주는 값이라 목록과 따로 둔다. 서버가 꺼져도 홈 화면이 받은 편지함을 찾는다.
     func inboxFolderId() -> Folder.ID? {
         guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)),

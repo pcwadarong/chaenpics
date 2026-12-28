@@ -105,6 +105,46 @@ final class ServerUITests: AppUITestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { star.isSelected == wasFavorite })
     }
 
+    /// 끝난 기준: 다른 기기가 바꾼 것은 화면을 오가도 서버에 다시 묻지 않아 그대로 보이고, 폴더 홈이나 폴더 안에서 아래로 당겨 새로 고치면 보인다.
+    /// 다른 기기 대신 테스트가 서버에 사진 한 장을 받은 편지함 밖으로 옮기고, 끝나면 성공했든 아니든 되돌린다.
+    func testPullToRefreshShowsAnotherDevicesChange() async throws {
+        app.launch()
+        discardLeftovers()
+        XCTAssertTrue(inbox.appears(within: 15))
+        let before = inbox.label
+        let elsewhere = try await AnotherDevice(port: upstreamPort)
+        let moved = try await elsewhere.moveOneOutOfInbox()
+        // 단언이 실패해도 멈추므로(`continueAfterFailure`) 끝에 두지 않는다.
+        addTeardownBlock { try await elsewhere.moveBack(moved) }
+
+        // 폴더에 들어갔다 나와도 받아 둔 목록을 읽어 그대로다.
+        inbox.tap()
+        XCTAssertTrue(photoButtons.firstMatch.appears(within: 10))
+        back(to: "폴더")
+        XCTAssertTrue(inbox.appears(within: 10))
+        XCTAssertEqual(inbox.label, before)
+
+        pullDown()
+        XCTAssertTrue(waitUntil(timeout: 15) { self.inbox.label != before })
+        capture("pull-to-refresh")
+
+        // 폴더 안 화면(`SubScreen`)에서 당겨도 받는다. 다른 기기가 사진을 받은 편지함에 되돌린다.
+        inbox.tap()
+        XCTAssertTrue(photoButtons.firstMatch.appears(within: 10))
+        let shown = photoButtons.count
+        try await elsewhere.moveBack(moved)
+        pullDown()
+        XCTAssertTrue(waitUntil(timeout: 15) { self.photoButtons.count == shown + 1 })
+        capture("pull-to-refresh-folder")
+    }
+
+    private func pullDown() {
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)))
+    }
+
+    private var upstreamPort: UInt16 { UInt16(ProcessInfo.processInfo.environment["CHAENPICS_UPSTREAM_PORT"]!)! }
+
     /// 같은 시뮬레이터를 쓴 앞의 실행이 남긴 변경이 있으면 버린다. 다시 보내면 누가 남겼는지 모르는 변경이 이 서버에 들어간다.
     private func discardLeftovers() {
         let notice = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '보내지 못한 변경 '")).firstMatch
@@ -119,6 +159,57 @@ final class ServerUITests: AppUITestCase {
         }
         app.buttons["닫기"].tap()
         XCTAssertTrue(notice.disappears(within: 5))
+    }
+}
+
+/// 다른 기기처럼 로컬 서버에 바로 쓴다. 로컬 서버는 localhost의 `Bearer local`을 받는다.
+private struct AnotherDevice {
+    let base: URL
+    let inboxId: String
+    let otherFolderId: String
+
+    struct Moved { let photoId: String }
+
+    init(port: UInt16) async throws {
+        base = URL(string: "http://127.0.0.1:\(port)")!
+        struct Folder: Decodable { let id: String }
+        struct Page: Decodable { let items: [Folder] }
+        let inbox = try await Self.get(base, "/folders/inbox", as: Folder.self).id
+        let folders = try await Self.get(base, "/folders", as: Page.self).items
+        inboxId = inbox
+        otherFolderId = try XCTUnwrap(folders.first { $0.id != inbox }).id
+    }
+
+    func moveOneOutOfInbox() async throws -> Moved {
+        struct Photo: Decodable { let id: String; let folderId: String; let deletedAt: String? }
+        struct Page: Decodable { let items: [Photo] }
+        let photos = try await Self.get(base, "/photos", as: Page.self).items
+        let photo = try XCTUnwrap(photos.first { $0.folderId == inboxId && $0.deletedAt == nil })
+        try await move(photo.id, to: otherFolderId)
+        return Moved(photoId: photo.id)
+    }
+
+    func moveBack(_ moved: Moved) async throws { try await move(moved.photoId, to: inboxId) }
+
+    private func move(_ photoId: String, to folderId: String) async throws {
+        var request = URLRequest(url: base.appending(path: "photos"))
+        request.httpMethod = "PATCH"
+        request.setValue("Bearer local", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "change_id": UUID().uuidString.lowercased(), "photos": [["id": photoId, "set": ["folder_id": folderId]]],
+        ])
+        let (_, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    }
+
+    private static func get<Value: Decodable>(_ base: URL, _ path: String, as _: Value.Type) async throws -> Value {
+        var request = URLRequest(url: base.appending(path: path))
+        request.setValue("Bearer local", forHTTPHeaderField: "Authorization")
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(Value.self, from: data)
     }
 }
 

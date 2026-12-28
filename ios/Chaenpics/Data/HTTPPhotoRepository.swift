@@ -14,11 +14,14 @@ struct HTTPPhotoRepository: PhotoRepository {
     private let presets: ExportPresetStore
 
     /// `retryDelays`는 답을 못 받은 쓰기를 다시 보내기 전에 쉬는 시간이다. 테스트만 바꾼다.
+    /// `syncInterval`, `quietDelay`, `outsideWriteGap`은 다시 받는 간격이다(`HTTPLibrarySync`). 테스트만 바꾼다.
     /// `cache`가 nil이면 목록을 디스크에 두지 않는다. 테스트가 앞의 테스트의 캐시를 읽지 않게 한다.
     init(
-        client: APIClient, maxAge: Duration = .seconds(30), files: PhotoFileCache = .standard,
+        client: APIClient, syncInterval: Duration = .seconds(30 * 60), quietDelay: Duration = .seconds(120),
+        files: PhotoFileCache = .standard,
         cache: LibraryCache? = .standard, pending: PendingChangeStore = .standard,
-        retryDelays: [Duration] = [.seconds(1), .seconds(3)], presets: ExportPresetStore = .live
+        retryDelays: [Duration] = [.seconds(1), .seconds(3)], presets: ExportPresetStore = .live,
+        outsideWrites: @escaping @Sendable () -> Int = { OutsideWrites.count }, outsideWriteGap: Duration = .seconds(30)
     ) {
         self.presets = presets
         if let cache {
@@ -28,7 +31,10 @@ struct HTTPPhotoRepository: PhotoRepository {
         }
         self.client = client
         self.cache = cache
-        library = HTTPLibrarySync(client: client, maxAge: maxAge, cache: cache, files: cache == nil ? nil : files)
+        library = HTTPLibrarySync(
+            client: client, syncInterval: syncInterval, quietDelay: quietDelay, cache: cache, files: cache == nil ? nil : files,
+            outsideWrites: outsideWrites, outsideWriteGap: outsideWriteGap
+        )
         // 다른 서버에 남긴 변경을 이 서버로 보내지 않는다(`PendingChangeStore.claim`).
         sender = ChangeSender(client: client, store: pending.serving(client.baseURL), library: library, retryDelays: retryDelays)
         self.files = files
@@ -66,6 +72,50 @@ struct HTTPPhotoRepository: PhotoRepository {
 
     /// 목록과 달리 EXIF 원문까지 서버에서 바로 받는다.
     func photo(id: Photo.ID) async throws -> Photo { try await client.send(.get, Self.photoPath(id)) }
+
+    /// 이보다 많으면 한 장씩 묻지 않고 목록 전체를 받는다. 한 장은 요청 하나(D1 3줄), 전체는 요청 47개(7만 6천 줄)다.
+    /// 6개씩 동시에 물어도 600장이면 100번을 차례로 기다려, 전체를 받는 시간과 비슷해진다(docs/CACHING.md 5-3).
+    static let perPhotoCheckLimit = 600
+
+    /// 받아 둔 목록이 아니라 서버의 지금 값. 고른 사진 가운데 휴지통 밖에 있는 것만 준다. 없는 사진은 빠진다.
+    /// 받아 둔 값과 다른 사진이 있으면 다음 읽기가 목록 전체를 다시 받는다. 다른 화면도 그 사진을 옛 값으로 들고 있다.
+    func currentPhotos(_ photoIds: Set<Photo.ID>) async throws -> [Photo] {
+        guard photoIds.count <= Self.perPhotoCheckLimit else {
+            return try await library.reload().visible.photos.filter { photoIds.contains($0.id) }
+        }
+        let photos = try await withThrowingTaskGroup(of: Photo?.self) { group in
+            var pending = photoIds.makeIterator()
+            var photos: [Photo] = []
+            func addNext() {
+                guard let id = pending.next() else { return }
+                group.addTask {
+                    do {
+                        let photo: Photo = try await client.send(.get, Self.photoPath(id))
+                        return photo
+                    } catch PhotoRepositoryError.photoNotFound {
+                        return nil
+                    }
+                }
+            }
+            for _ in 0..<6 { addNext() }
+            while let photo = try await group.next() {
+                if let photo { photos.append(photo) }
+                addNext()
+            }
+            return photos
+        }
+        let known = await library.lastReceived()
+        let knownById = Dictionary(
+            ((known?.photos ?? []) + (known?.trashed.map(\.photo) ?? [])).map { ($0.id, $0) }
+        ) { first, _ in first }
+        if photos.count != photoIds.count || photos.contains(where: { !(knownById[$0.id]?.hasSameEdits(as: $0) ?? false) }) {
+            await library.needsFetch()
+        }
+        return photos.filter { $0.deletedAt == nil }
+    }
+
+    /// 받아 둔 목록을 버리고 서버에서 다시 받는다. 다시 받다가 횟수를 넘기면 던진다.
+    func syncLibrary() async throws { _ = try await library.reload() }
 
     func memos() async throws -> [Memo] { try await library.current().memos }
     func tags() async throws -> [Tag] { try await library.current().tags }
@@ -168,10 +218,20 @@ struct HTTPPhotoRepository: PhotoRepository {
     private static func photoPath(_ id: Photo.ID) -> String { "/photos/\(id)" }
 }
 
+private extension Photo {
+    /// 사용자가 바꾸는 값이 같은지. EXIF 원문은 목록에 없고 흐림 점수는 `revision`에 들지 않아 견주지 않는다.
+    func hasSameEdits(as other: Photo) -> Bool {
+        folderId == other.folderId && favorite == other.favorite && takenAtOverride == other.takenAtOverride
+            && locationOverride == other.locationOverride && placeName == other.placeName && placeDetail == other.placeDetail
+            && liveVideo == other.liveVideo && deletedAt == other.deletedAt && editJson == other.editJson
+    }
+}
+
 extension HTTPPhotoRepository: ServerConnection {
     func state() async -> ServerState {
         let (isShowingSaved, isRefused, mustReread) = await library.connection()
         var state = ServerState(isShowingSaved: isShowingSaved, isRefused: isRefused, mustReread: mustReread)
+        state.backgroundSyncs = await library.backgroundSyncs
         do {
             state.unsent = try await sender.unsent()
         } catch let error as PendingChangesUnreadable {
@@ -185,6 +245,7 @@ extension HTTPPhotoRepository: ServerConnection {
     }
 
     func reconnect() async throws { try await library.refresh() }
+    func setActive(_ active: Bool) async { await library.setActive(active) }
     func acknowledgeReread() async { await library.acknowledgeReread() }
     func dropApplied() async throws { try await sender.dropApplied() }
     func resend(_ changeId: PhotoChange.ID) async throws { try await sender.resend(changeId) }

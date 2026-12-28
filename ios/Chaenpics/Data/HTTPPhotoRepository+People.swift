@@ -57,12 +57,15 @@ extension HTTPPhotoRepository {
 
     /// 화면에서 누른 쓰기가 아니라 분석이 보내는 것이라 `ChangeSender`의 줄에 서지 않고, 실패해도 보내지 못한 변경으로 남기지 않는다.
     /// 다시 보내는 건 `FaceUploader`가 장부를 보고 한다. 얼굴 id가 같아 서버가 건너뛰므로 같은 `change_id`를 지킬 필요가 없다.
-    /// 쓰는 동안 전체 받기를 막고, 다음 읽기에서 새 얼굴을 받는다(`whileWriting`).
+    /// 쓰는 동안 전체 받기를 막는다(`whileWriting`). 답에 얼굴이 없어 받아 둔 목록은 고치지 않고, 다음 뒤에서 받기 때 들어온다.
+    /// 올릴 때마다 다시 받으면 분석하는 동안 200장마다 목록 전체를 받는다(docs/CACHING.md 4).
     /// 보내기 전에 디스크의 목록을 보이던 중인지 확인한다(`confirmCurrent`). 확인하지 않고 보내면 이 올리기가 바꾼 `revision`을
     /// 다음 받기가 "서버가 그 사이 바뀌었다"로 읽어 사용자의 쓰기를 막는다. 정말 바뀌었으면 `LibraryOutdated`를 던지고 보내지 않는다.
+    /// 올린 얼굴 id는 적어 둔다(`recordUploads`). 서버에 닿지 못하다 다시 닿았을 때 이 올리기만으로 화면을 새로 읽게 하지 않는다.
     func addFaces(_ faces: [DetectedFace], changeId: PhotoChange.ID) async throws -> AddedFaces {
         guard !faces.isEmpty else { throw PhotoRepositoryError.invalidRequest }
         try await library.confirmCurrent()
+        await library.recordUploads(faces: Set(faces.map(\.id)))
         let body = try APIClient.encoder.encode(FacesBody(changeId: changeId, faces: faces))
         let (status, data) = try await library.whileWriting { [client] in
             try await client.exchange(.post, "/faces", body: body, timeout: ChangeSender.writeTimeout)

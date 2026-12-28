@@ -111,6 +111,7 @@ private struct CleanupHome: View {
                 .padding(.horizontal, Theme.Spacing.screenMargin)
                 .padding(.bottom, Theme.Spacing.screenMargin)
             }
+            .refreshesLibrary()
             .background(SwipeBackEnabler())
             .screenBackground()
             if !selection.isEmpty { bar(items) }

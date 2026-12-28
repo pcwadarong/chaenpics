@@ -58,6 +58,7 @@ struct SubScreen<Actions: View, Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, Theme.Spacing.screenMargin)
         }
+        .refreshesLibrary()
         .background(Theme.Colors.paper)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)

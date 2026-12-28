@@ -169,6 +169,8 @@ final class PhotoEditor {
     /// 롤의 사진 전부를 `day`로 옮긴다. 시각은 사진마다 그대로 둔다.
     /// 화면이 들고 있던 사진은 그 사이에 휴지통으로 갔거나 늘었을 수 있어, 바꾸기 직전에 다시 읽어 확인한 사진과 맞춰 본다.
     func moveRoll(of photoId: Photo.ID, to day: Date, confirmed: FilmRoll) async throws {
+        // 롤에 새로 들어온 사진은 고른 사진에 없어 한 장씩 물어서는 모른다. 목록 전체를 다시 받는다.
+        try await repository.syncLibrary()
         let rolls = FilmRoll.grouped(try await repository.allPhotos())
         guard let roll = rolls.first(where: { $0.photoIds.contains(photoId) }) else {
             throw PhotoRepositoryError.photoNotFound(photoId)
@@ -181,7 +183,15 @@ final class PhotoEditor {
     /// 사진마다 지금 보이는 시각에서 같은 만큼 민다.
     /// 저장된 뒤에 응답만 받지 못하고 다시 누르면 두 번 밀린다. 그래서 사진뿐 아니라 시각도 확인한 값과 맞춰 본다.
     func shiftTime(of confirmed: TimeShiftTarget, byMinutes minutes: Int) async throws {
-        let target = try confirmed.refreshed(from: try await repository.allPhotos())
+        let latest: [Photo]
+        if confirmed.rollNo == nil {
+            latest = try await repository.currentPhotos(Set(confirmed.photos.map(\.id)))
+        } else {
+            // `moveRoll`과 같다.
+            try await repository.syncLibrary()
+            latest = try await repository.allPhotos()
+        }
+        let target = try confirmed.refreshed(from: latest)
         guard target.takenAtById == confirmed.takenAtById else {
             // 화면도 예전 시각을 들고 있었다는 뜻이라 방금 읽은 값으로 맞춘다.
             savedEdits += target.photos.map(SavedEdit.currentTakenAt)
@@ -278,7 +288,7 @@ extension PhotoEditor {
     /// 묶음에서 남기려던 사진이 아직 휴지통 밖에 있는지 본다. 남길 사진이 없는 대상이면 읽지 않는다.
     func checkKeptPhoto(of confirmed: BatchTarget) async throws {
         guard !confirmed.keptPhotoIds.isEmpty else { return }
-        try requireKeptPhoto(of: confirmed, in: try await repository.allPhotos())
+        try requireKeptPhoto(of: confirmed, in: try await repository.currentPhotos(Set(confirmed.keptPhotoIds)))
     }
 
     private func requireKeptPhoto(of confirmed: BatchTarget, in photos: [Photo]) throws {
@@ -290,7 +300,9 @@ extension PhotoEditor {
         throw KeptPhotoGoneError()
     }
 
-    /// 바꾸기 직전에 다시 읽어, 확인한 사진과 바뀔 사진이 하나라도 다르면 `BatchTargetChangedError`를 던진다.
+    /// 바꾸기 직전에 서버에 다시 물어, 확인한 사진과 바뀔 사진이 하나라도 다르면 `BatchTargetChangedError`를 던진다.
+    /// 받아 둔 목록은 다른 기기가 바꾼 것을 늦게 담아(docs/CACHING.md 5-1), 고른 사진만 한 장씩 묻는다.
+    /// 태그는 한 장의 답에 붙은 태그가 없어 목록 전체를 다시 받는다.
     func check(_ confirmed: BatchTarget) async throws {
         // 사진 화면에서 누른 별이나 태그가 아직 저장되는 중이면, 나중에 도착해서 고른 값을 덮을 수 있다.
         switch confirmed.action {
@@ -304,9 +316,17 @@ extension PhotoEditor {
             return
         }
         let isTags = if case .tags = confirmed.action { true } else { false }
-        // 두 목록이 다른 시점이면 태그가 이미 바뀐 사진을 바뀔 사진으로 센다.
-        let (photoTags, photos) = try await SnapshotRead.together { [repository] in
-            (isTags ? try await repository.photoTags() : [PhotoTag](), try await repository.allPhotos())
+        let photoTags: [PhotoTag]
+        let photos: [Photo]
+        if isTags {
+            try await repository.syncLibrary()
+            // 두 목록이 다른 시점이면 태그가 이미 바뀐 사진을 바뀔 사진으로 센다.
+            (photoTags, photos) = try await SnapshotRead.together { [repository] in
+                (try await repository.photoTags(), try await repository.allPhotos())
+            }
+        } else {
+            photoTags = []
+            photos = try await repository.currentPhotos(Set(confirmed.photos.map(\.id) + confirmed.keptPhotoIds))
         }
         // 보내기 전의 마지막 읽기라 남길 사진도 여기서 다시 본다. 이 뒤에 없어지는 것은 서버만 막을 수 있다.
         try requireKeptPhoto(of: confirmed, in: photos)
