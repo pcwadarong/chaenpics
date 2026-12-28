@@ -216,6 +216,9 @@ struct RevealSearchTests {
     private final class Reads: @unchecked Sendable {
         var fails = false
         var count = 0
+        /// 켜면 다음 읽기가 목록을 받은 뒤 돌려주기 전에 `gate`가 열릴 때까지 멈춘다.
+        var holdsNext = false
+        let gate = Gate()
     }
 
     private let base: MockPhotoRepository
@@ -230,18 +233,23 @@ struct RevealSearchTests {
         loader = Loader(editor: PhotoEditor(repository: base)) {
             reads.count += 1
             if reads.fails { throw URLError(.notConnectedToInternet) }
-            return DaysLibrary(
+            let holds = reads.holdsNext
+            reads.holdsNext = false
+            let library = DaysLibrary(
                 days: PhotoDays(photos: try await base.allPhotos(), memos: []), folders: try await base.folders(),
                 tags: try await base.tags(), photoTags: try await base.photoTags(), inboxId: try await base.inboxFolderId()
             )
+            if holds { _ = await reads.gate.enter() }
+            return library
         }
     }
 
     /// 탭을 연 뒤에 photo-28을 휴지통에서 꺼내, 받아 둔 목록에는 없고 새로 읽으면 있게 한다.
-    private func photoAddedAfterLoad() async throws {
-        _ = try await base.trashPhotos(["photo-28"], confirmedCount: nil, changeId: "away")
+    /// 같은 시험에서 두 번 부르면 `round`로 변경 id를 가른다.
+    private func photoAddedAfterLoad(round: Int = 1) async throws {
+        _ = try await base.trashPhotos(["photo-28"], confirmedCount: nil, changeId: "away-\(round)")
         await loader.load()
-        _ = try await base.restorePhotos(["photo-28"], confirmedCount: nil, changeId: "back")
+        _ = try await base.restorePhotos(["photo-28"], confirmedCount: nil, changeId: "back-\(round)")
     }
 
     /// 요청이 시작한 읽기가 끝날 때까지 기다린다.
@@ -251,17 +259,21 @@ struct RevealSearchTests {
 
     @Test("받아 둔 목록에 없는 사진을 보러 왔을 때, 이미 읽는 중이어도 새로 읽고 그 읽기에서 찾아 그날로 가야 한다")
     func readsAgainForNewPhoto() async throws {
-        try await photoAddedAfterLoad()
+        _ = try await base.trashPhotos(["photo-28"], confirmedCount: nil, changeId: "away")
+        await loader.load()
+        // 요청보다 먼저 시작한 읽기. photo-28이 없는 목록을 이미 받고 멈춰 있다.
+        reads.holdsNext = true
+        let earlier = Task { await loader.load() }
+        await reads.gate.waitForCalls(1)
+        _ = try await base.restorePhotos(["photo-28"], confirmedCount: nil, changeId: "back")
+
         let search = RevealSearch(loader: loader)
         var found: [Date] = []
-        let reveal = DaysReveal(photoId: "photo-28")
-        // 요청보다 먼저 시작한 읽기. 새로 생긴 사진이 없을 수 있다.
-        let earlier = Task { await loader.load() }
-        let countBefore = reads.count
-        search.start(reveal) { _, day in found.append(day) }
+        search.start(DaysReveal(photoId: "photo-28")) { _, day in found.append(day) }
+        #expect(loader.isLoading && search.isReading, "앞선 읽기를 기다리지 않고 새로 읽는다")
         await settle(search)
+        await reads.gate.open(1)
         await earlier.value
-        #expect(reads.count > countBefore, "앞선 읽기를 기다리지 않고 새로 읽는다")
         #expect(found == [try gmtDay("2026-10-01")] && search.pending == nil)
     }
 
@@ -307,10 +319,16 @@ struct RevealSearchTests {
         await settle(search)
         #expect(found == ["photo-01"])
 
-        search.start(DaysReveal(photoId: "photo-none")) { reveal, _ in found.append(reveal.photoId) }
+        // 새로 읽으면 찾을 수 있는 사진이라, 취소하지 않았다면 늦게 끝난 읽기가 그날로 간다.
+        try await photoAddedAfterLoad(round: 2)
+        let loaded = loader.loadedCount
+        search.start(DaysReveal(photoId: "photo-28")) { reveal, _ in found.append(reveal.photoId) }
+        #expect(search.isReading)
         search.cancel()
-        await settle(search)
-        await loader.load()
+        for _ in 0..<200 where loader.loadedCount == loaded { try? await Task.sleep(for: .milliseconds(10)) }
+        // 읽기를 마친 Task가 이어서 찾기까지 돌 틈을 준다.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(loader.loadedCount > loaded && loader.value?.days.date(of: "photo-28") != nil)
         #expect(search.pending == nil && found == ["photo-01"])
     }
 }
