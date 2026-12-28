@@ -81,6 +81,7 @@ node seed/run.ts --persist-to <폴더>
 | `GET /folders/inbox` | `{id}`. 새로 가져온 사진이 들어오는 폴더 |
 | `POST /folders` | `{name, parent_id}`. 맨 위 폴더는 `parent_id`가 `null`이다 |
 | `PATCH /folders/:id` | `{name}`. 이름만 바꾼다. 이름 규칙과 409 `folder_name_taken`은 만들기와 같고, 받은 편지함은 409 `inbox_rename_forbidden`, 지운 폴더는 404 `folder_not_found`이다. 겹침은 살아 있는 폴더끼리만 본다. 지금 이름과 같으면 바꾸지 않고 그대로 준다. `photo_changes`에 사진 없는 줄(`folder_rename`)을 남겨 `revision`과 `/sync`가 알아본다. 되돌리기는 없다 |
+| `POST /folders/:id/remove` | `{change_id, confirmed_photo_count, confirmed_folder_count}`. 폴더만 지우기. 빈 폴더도 이 길이다. 아래 "폴더만 지우기" |
 | `GET /folders/:id/photos` | 그 폴더에 바로 든 사진. 휴지통 사진은 뺀다. 나눠 준다 |
 | `GET /photos` | 모든 폴더의 사진. 휴지통 사진은 뺀다. 나눠 준다 |
 | `GET /photos/trash` | 휴지통 사진 전체. 최근에 버린 것부터. 나눠 준다 |
@@ -170,6 +171,31 @@ node seed/run.ts --persist-to <폴더>
 사진이 폴더에 들어오거나 나가면 그 폴더의 `updated_at`이 바뀐다. 휴지통에 있는 사진은 폴더에 없는 것으로 본다. 부모 폴더의 시각은 바꾸지 않는다.
 
 지운 폴더(`deleted_at`이 있는 줄, migrations/0017)는 없는 폴더로 본다. 목록과 `/sync`에 나오지 않고, 그 폴더로 사진을 기록하거나 옮기거나 그 안에 폴더를 만들면 404 `folder_not_found`와 `folder_ids`다. 확인한 뒤 쓰기 전에 지워져도 쓰는 문장이 다시 봐서 같은 404다. 되돌리면 휴지통 밖의 사진이 지운 폴더에 들게 되면 409 `changed_later`다.
+
+#### 폴더만 지우기
+
+`POST /folders/:id/remove`는 그 폴더에 바로 든 휴지통 밖의 사진과 살아 있는 바로 아래 폴더를 한 칸 위로 올리고, 그 폴더에 지운 시각을 적는다. 줄은 지우지 않는다.
+
+| | 위 폴더가 있을 때 | 맨 위 폴더일 때 |
+| --- | --- | --- |
+| 바로 든 사진 | 위 폴더로 | 받은 편지함으로 |
+| 바로 아래 폴더 | 위 폴더의 맨 뒤로 | 맨 위의 맨 뒤로 |
+| 휴지통에 있던 사진, 그 아래 폴더의 사진 | 그대로 | 그대로 |
+
+- 올라간 자리에 같은 이름의 살아 있는 폴더가 있으면 비는 가장 작은 번호를 붙인다(`1일차 (2)`). 100자를 넘으면 원래 이름의 뒤를 자른다.
+- 앱은 고르기 시트에 보인 수를 보낸다. 사진 수는 휴지통 밖의 바로 든 사진, 폴더 수는 살아 있는 바로 아래 폴더다. 빈 폴더는 0, 0이다. 서버가 쓰는 트랜잭션에서 다시 세어 다르면 아무것도 바꾸지 않고 409 `confirmation_required`와 지금의 `photo_count`, `folder_count`를 준다. 사진 id는 받지 않아서 1,000장을 넘는 폴더도 된다.
+- 답은 `{change_id, folder_id, photo_count, folder_count, parent_id, photo_folder_id}`다. `parent_id`는 하위 폴더가 올라간 자리(맨 위면 null), `photo_folder_id`는 사진이 들어간 폴더다. 사진 목록은 주지 않으니 앱은 `/sync`로 맞춘다.
+- 받은 편지함은 400 `folder_not_removable`, 없거나 이미 지운 폴더는 404 `folder_not_found`다. 같은 `change_id`로 다시 보내면 다시 지우지 않고 처음 답에 `replayed: true`, `undone`을 붙여 준다.
+- 기록은 `person_changes`(`folder_remove`, 폴더의 자리, 이름, 순서, 지운 시각)와 같은 `change_id`의 `photo_changes`(사진의 `folder_id`)에 남는다. `/sync`는 이 기록으로 폴더를 통째로 다시 줘서, 빈 폴더를 지워도 다른 기기의 목록에서 빠진다.
+
+`POST /changes/:id/undo`로 되돌리면 폴더, 하위 폴더의 자리와 이름, 사진의 자리가 원래대로다. 사진이 둘 이상이면 `confirmed_count`에 `photo_count`를 보낸다. 사진이 1,000장을 넘으면 답의 `photos`는 빈 목록이다.
+
+| 그사이에 | 되돌리면 |
+| --- | --- |
+| 옮긴 사진이 있다 | 409 `changed_later`와 그 `photo_ids`. 아무것도 바꾸지 않는다 |
+| 올라간 하위 폴더의 이름을 바꾸거나 지웠다 | 409 `changed_later`와 `photo_ids: []`, `folder_ids` |
+| 위 폴더도 지웠다 | 409 `changed_later`와 그 위 폴더가 든 `folder_ids`. 지운 폴더 안에 되살리면 아무 데도 보이지 않는다 |
+| 되살릴 자리에 같은 이름의 폴더를 새로 만들었다 | 되살린 폴더에 번호를 붙인다(`2026.10 제주 (2)`). 새로 만든 폴더는 그대로다 |
 
 `POST /photos/restore`는 사진의 폴더가 지워졌으면 살아 있는 가장 가까운 위 폴더로, 없으면 받은 편지함으로 꺼낸다. 옮긴 폴더는 `folder_id`로 변경 기록에 남아 되돌리면 원래 폴더의 휴지통으로 돌아간다. 넣을 폴더가 그사이에 지워지면 아무것도 바꾸지 않고 409 `folder_changed`와 `folder_ids`를 준다. 같은 내용으로 다시 보내면 새 자리를 찾는다.
 
@@ -1270,7 +1296,7 @@ npx wrangler d1 execute DB --local --persist-to /tmp/chaenpics-restore --command
 npx wrangler dev --local --persist-to /tmp/chaenpics-restore   # 앱의 Local 빌드나 웹으로 폴더와 태그를 본다
 ```
 
-> **0016(사진 편집) 전의 백업을 되살렸으면 `npx wrangler d1 migrations apply DB --local --persist-to /tmp/chaenpics-restore`를 한 번 더 돌린다.** 백업은 그때의 `CREATE TABLE`을 그대로 써서 `edit_json`이 없는 옛 표가 생기고, 새 서버는 목록을 "no such column"으로 읽지 못한다. 백업에 `d1_migrations`가 들어 있어 그 뒤의 마이그레이션만 돈다(`docs/PHOTO_EDIT.md` 3절).
+> **되살린 뒤에는 늘 `npx wrangler d1 migrations apply DB --local --persist-to /tmp/chaenpics-restore`를 한 번 더 돌린다.** 백업은 그때의 `CREATE TABLE`과 색인을 그대로 써서, 그 뒤에 더한 칸과 색인이 없는 옛 표가 생긴다. 새 서버는 없는 칸을 "no such column"으로 읽지 못하고(예: 0016의 `edit_json`, 0017의 `deleted_at`), 바꾼 색인은 옛 규칙으로 남는다(0017 전이면 지운 폴더와 같은 이름을 만들 수 없다). 백업에 `d1_migrations`가 들어 있어 그 뒤의 마이그레이션만 돌고, 이미 최신이면 아무것도 하지 않는다.
 
 > **백업 파일에는 `environment` 표의 줄도 들어 있다.** 다른 환경의 D1에 되살리면 원래 환경의 이름이 따라간다. 예를 들어 prod 백업을 staging D1에 넣으면 DB는 `prod`, 버킷은 `staging`이라 비우기가 멈춘다. 지우지 않는 쪽으로 멈추니 안전하지만, 되살린 환경에서 비우기를 쓰려면 그 줄을 없애고 그 환경의 이름을 다시 넣는다(`docs/STAGING.md` 12번).
 
