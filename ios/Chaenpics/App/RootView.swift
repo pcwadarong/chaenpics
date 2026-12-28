@@ -58,6 +58,8 @@ struct RootView: View {
     @State private var copies: EditCopies?
     /// 내보내기 시트에서 사진을 복사했다는 잠깐 알림. 다시 복사하면 새 값이라 처음부터 센다.
     @State private var photoCopied: UUID?
+    /// 다른 탭에서 "날짜별에서 보기"를 누른 사진. 날짜별 탭이 그날로 가서 보여 준다. 탭을 옮겨도 다른 탭의 화면은 그대로 남는다.
+    @State private var daysReveal: DaysReveal?
     @Environment(\.sessionEnding) private var sessionEnding
 
     init(repository: any PhotoRepository) {
@@ -89,6 +91,7 @@ struct RootView: View {
                         // 그동안은 화면이 탭 막대 위에서 끝나 끝 여백을 뺀다.
                         .contentMargins(.bottom, tabsWithNotice.contains(tab) ? 0 : bottomBarHeight, for: .scrollContent)
                         .environment(\.tabBarHeight, bottomBarHeight)
+                        .environment(\.showInDays, showInDays(from: tab))
                         .environment(\.noticeBottomInset, bottomBarHeight + photoBarLift)
                         .onPreferenceChange(TabBarClearanceKey.self) { isShowing in
                             if isShowing { tabsWithNotice.insert(tab) } else { tabsWithNotice.remove(tab) }
@@ -157,6 +160,15 @@ struct RootView: View {
         }
     }
 
+    /// 날짜별 탭 안에서는 버튼을 두지 않는다. 이미 그 탭이다.
+    private func showInDays(from tab: AppTab) -> ((Photo.ID) -> Void)? {
+        guard tab != .days else { return nil }
+        return { photoId in
+            daysReveal = DaysReveal(photoId: photoId)
+            selection = .days
+        }
+    }
+
     /// 사진 화면이 떠 있으면 그 아래 막대의 높이. 탭 막대 묶음과 떠 있는 알림을 그 위에 놓는다.
     private var photoBarLift: CGFloat { max((photoScreens.values.max() ?? 0) - homeIndicator, 0) }
 
@@ -180,7 +192,7 @@ struct RootView: View {
         switch tab {
         case .folders: FolderHomeScreen(repository: repository, editor: editor, photoLinks: photoLinks)
         // 탭을 처음 열 때 화면이 나타나며 읽는다(`LoadableView`). 앱을 열 때 폴더 탭과 같이 읽지 않는다.
-        case .days: DaysTab(repository: repository, editor: editor)
+        case .days: DaysTab(repository: repository, editor: editor, reveal: daysReveal)
         case .people: PeopleScreen(repository: repository, editor: editor)
         case .cleanup: CleanupScreen(repository: repository, editor: editor)
         case .settings: SettingsScreen(notifier: .live, homes: .live)

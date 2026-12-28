@@ -91,6 +91,8 @@ struct PhotoGrid: View {
     var isZoomable = true
     /// 스크롤하는 동안 위에 띄울 날짜를 쓰는 곳. 없으면 쓰지 않는다.
     var scrollDate: GridScrollDate?
+    /// 바뀌면 그 사진의 칸을 보이는 영역 가운데로 스크롤한다. 폭과 머리글 높이를 재기 전에 오면 잰 뒤에 한다.
+    var reveal: GridReveal?
 
     @State private var visibleSections = VisibleSections()
     @State private var builtRange: BuiltRange?
@@ -99,6 +101,7 @@ struct PhotoGrid: View {
     @State private var zoom = GridZoom()
     @State private var joined = JoinedSections()
     @State private var prefetch = ThumbnailPrefetch()
+    @State private var pendingReveal: GridReveal?
     @AppStorage(GridColumns.storageKey) private var storedColumns = GridColumns.standard
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -202,7 +205,10 @@ struct PhotoGrid: View {
                 ) : nil)
                 headerSamples
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                gridWidth = $0
+                showPendingReveal(scroll)
+            }
             .onGeometryChange(for: VisibleSections.Viewport.self) {
                 VisibleSections.Viewport(
                     gridTop: $0.frame(in: .scrollView).minY,
@@ -211,7 +217,13 @@ struct PhotoGrid: View {
             } action: {
                 visibleSections.viewport = $0
                 builtRange = BuiltRange(keeping: builtRange, around: $0, in: visibleSections)
+                showPendingReveal(scroll)
             }
+            .onChange(of: reveal, initial: true) {
+                pendingReveal = reveal
+                showPendingReveal(scroll)
+            }
+            .onChange(of: headerHeights) { showPendingReveal(scroll) }
             // 그릴 범위나 칸 크기가 바뀔 때만 미리 받을 범위를 다시 잡는다. 스크롤하는 동안 매 프레임 칸을 세지 않는다.
             // 폭을 재기 전에는 칸 크기가 0이라 모든 칸이 한 화면에 드는 것으로 계산돼서 건너뛴다.
             .onChange(of: PrefetchWindow(range: built, width: gridWidth, columns: columns)) {
@@ -340,6 +352,30 @@ struct PhotoGrid: View {
             )
         }
         return (.init(offset: offset, heightChange: tops.height - before.height), point)
+    }
+
+    /// 보여 줄 칸이 든 날짜를 그려 두고, 다음 차례에 그 날짜로 스크롤한다. 그려 두지 않은 날짜는 `scrollTo`가 찾지 못한다.
+    private func showPendingReveal(_ scroll: ScrollViewProxy) {
+        guard let target = pendingReveal, gridWidth > 0, visibleSections.viewport.height > 0, headerHeights.isMeasured else { return }
+        pendingReveal = nil
+        let laid = laidOut(columns)
+        guard let position = laid.position(of: target.photoId) else { return }
+        let tops = SectionTops(sections: laid, gridWidth: gridWidth, columns: columns, headerHeights: headerHeights)
+        let cell = tops.frame(ofCell: position.cell, inSection: position.section)
+        let sectionTop = tops.top(of: position.section)
+        let sectionHeight = tops.top(of: position.section + 1) - Theme.Spacing.photoGrid - sectionTop
+        var viewport = visibleSections.viewport
+        viewport.gridTop = viewport.height / 2 - cell.midY
+        let range = BuiltRange(around: viewport, sections: laid, tops: tops)
+        let anchor = GridReveal.anchor(cellMidY: cell.midY - sectionTop, sectionHeight: sectionHeight, viewportHeight: viewport.height)
+        let id = laid[position.section].id
+        // 같은 차례에 목록이 바뀌면 `Arrangement`가 그릴 범위를 보던 자리로 다시 잡아서, 그 뒤에 범위를 놓는다.
+        Task { @MainActor in
+            await Task.yield()
+            builtRange = range
+            await Task.yield()
+            scroll.scrollTo(id, anchor: anchor)
+        }
     }
 
     /// 이 그리드 밖에서 단계가 바뀌었을 때. 같은 스크롤 자리에 두면 줄 높이가 달라 전혀 다른 사진이 보인다.

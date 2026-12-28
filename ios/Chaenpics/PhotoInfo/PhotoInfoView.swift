@@ -25,6 +25,7 @@ struct PhotoInfoView: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openConnections) private var openConnections
+    @Environment(\.showInDays) private var showInDays
     @State private var showsExif = false
 
     private var photo: Photo { info.photo }
@@ -88,11 +89,13 @@ struct PhotoInfoView: View {
             let isStacked = dynamicTypeSize.isAccessibilitySize
             AdaptiveStack(spacing: 0) {
                 Button(action: changeDate) { dateButtonLabel("날짜 바꾸기") }
+                if let showInDays {
+                    cellDivider(isStacked: isStacked)
+                    // 앞뒤에 찍은 사진과 견줘 날짜를 찾는다. 사진 화면은 이 탭에 그대로 남는다.
+                    Button { showInDays(photo.id) } label: { dateButtonLabel("날짜별에서 보기") }
+                }
                 if let roll = info.roll {
-                    Theme.Colors.divider.frame(
-                        width: isStacked ? nil : Theme.Shape.divider,
-                        height: isStacked ? Theme.Shape.divider : nil
-                    )
+                    cellDivider(isStacked: isStacked)
                     Button {
                         changeRollDate(roll)
                     } label: {
@@ -109,6 +112,10 @@ struct PhotoInfoView: View {
             }
         }
         .card()
+    }
+
+    private func cellDivider(isStacked: Bool) -> some View {
+        Theme.Colors.divider.frame(width: isStacked ? nil : Theme.Shape.divider, height: isStacked ? Theme.Shape.divider : nil)
     }
 
     private func dateUndo(_ change: DateChange) -> some View {

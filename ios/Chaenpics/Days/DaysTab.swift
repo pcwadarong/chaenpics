@@ -11,6 +11,8 @@ enum DaysRoute: Hashable {
 struct DaysTab: View {
     let repository: any PhotoRepository
     let editor: PhotoEditor
+    /// 다른 탭에서 보러 온 사진. 오면 들어간 화면을 닫고 첫 화면에서 그 사진을 보여 준다.
+    var reveal: DaysReveal?
 
     @State private var path: [DaysRoute] = []
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
@@ -18,7 +20,7 @@ struct DaysTab: View {
     var body: some View {
         VStack(spacing: 0) {
             NavigationStack(path: $path) {
-                DaysScreen(placement: .tab, repository: repository, editor: editor) { path.append(.photo($0, in: $1, from: DaysScreen.origin)) }
+                DaysScreen(placement: .tab, reveal: reveal, repository: repository, editor: editor) { path.append(.photo($0, in: $1, from: DaysScreen.origin)) }
                     .screenTint()
                     // 막대는 숨겨도 제목은 남긴다. 들어간 화면의 뒤로 버튼과 길게 눌러 고르는 목록에 이 이름이 나온다.
                     .navigationTitle(DaysScreen.origin)
@@ -39,6 +41,7 @@ struct DaysTab: View {
             }
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
+        .onChange(of: reveal) { path = [] }
     }
 
     @ViewBuilder
