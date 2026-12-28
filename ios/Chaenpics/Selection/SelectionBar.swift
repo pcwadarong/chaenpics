@@ -17,6 +17,7 @@ struct SelectionBar: View {
     var notThisPerson: NotThisPerson?
 
     @Environment(\.exportPhotos) private var exportPhotos
+    @Environment(\.showInDays) private var showInDays
     @State private var trashTarget: BatchTarget?
     @State private var unnameAsk: NotThisPerson.Ask?
 
@@ -78,6 +79,17 @@ struct SelectionBar: View {
                 // 터치 영역은 44pt로 두고 간격은 보이는 크기로 맞춘다.
                 .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
                 .disabled(isEmpty || isDisabled)
+                // 고르기를 끝내지 않는다. 날짜별 탭으로 갔다 돌아오면 고른 그대로다. 여러 칸이면 그리드에서 맨 앞 칸을 보여 준다.
+                if let showInDays {
+                    Button { if let first = selected.firstInGrid { showInDays(first.photo.id) } } label: {
+                        Text("날짜별").accessibilityLabel("날짜별에서 보기")
+                    }
+                    .buttonStyle(OutlineButtonStyle(
+                        height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+                    ))
+                    .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
+                    .disabled(isEmpty)
+                }
             }
             HStack(spacing: Self.spacing) {
                 button("이동", spokenTitle: "고른 사진 이동", prominence: .accentOnInk) { move(selected.photos) }
@@ -188,8 +200,9 @@ private struct PhotoSelecting: ViewModifier {
             // 칸을 그대로 비교한다. 같은 목록을 넘기는 화면(날짜별)은 저장소가 같아 1만 장을 끄는 동안에도 바로 끝난다.
             .onChange(of: selection == nil ? [] : cells) { selection?.limit(to: cells) }
             .onChange(of: selection == nil) { isSelectingPhotos.wrappedValue = selection != nil }
-            .onAppear { isSelectingPhotos.wrappedValue = selection != nil }
-            .onDisappear { isSelectingPhotos.wrappedValue = false }
+            // 고르는 화면만 값을 바꾼다. 탭을 옮길 때 고르지 않던 탭이 늦게 사라지며 돌아온 탭의 고르는 중을 끄지 않게 한다.
+            .onAppear { if selection != nil { isSelectingPhotos.wrappedValue = true } }
+            .onDisappear { if selection != nil { isSelectingPhotos.wrappedValue = false } }
     }
 }
 

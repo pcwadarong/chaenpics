@@ -34,6 +34,8 @@ struct DaysScreen: View {
     let repository: any PhotoRepository
     let editor: PhotoEditor
     let placement: Placement
+    /// 다른 탭에서 보러 온 사진. 목록을 읽은 뒤에 그날로 간다.
+    let reveal: DaysReveal?
     /// 누른 사진과, 사진 화면에서 넘길 순서.
     let open: (Photo.ID, [Photo.ID]) -> Void
 
@@ -49,14 +51,22 @@ struct DaysScreen: View {
     @State private var showsWholeDay = false
     /// 마지막으로 만든 보이는 사진. 고르는 동안 화면을 다시 그릴 때마다 1만 장을 날짜로 다시 묶지 않는다.
     @State private var shownCache = ShownCache()
+    /// 목록을 읽기 전에 온 사진. 읽으면 그날로 간다.
+    @State private var pendingReveal: DaysReveal?
+    /// 그리드가 스크롤해 보여 줄 사진. 스크롤하면 비워서, 보기를 바꿔 그리드를 새로 만들 때 다시 스크롤하지 않는다.
+    @State private var gridReveal: GridReveal?
+    /// 받아 둔 목록에서 사진을 못 찾아 읽기가 끝나기를 기다리는 중. 끝나면 한 번 더 찾고, 그래도 없으면 버린다.
+    @State private var revealAwaitsLoad = false
 
     /// `date`를 정하면 그날부터 보여준다.
     init(
-        date: Date? = nil, placement: Placement = .pushed, repository: any PhotoRepository, editor: PhotoEditor,
+        date: Date? = nil, placement: Placement = .pushed, reveal: DaysReveal? = nil,
+        repository: any PhotoRepository, editor: PhotoEditor,
         open: @escaping (Photo.ID, [Photo.ID]) -> Void
     ) {
         _date = State(initialValue: date)
         self.placement = placement
+        self.reveal = reveal
         self.repository = repository
         self.editor = editor
         self.open = open
@@ -89,7 +99,8 @@ struct DaysScreen: View {
                     if let shownDate, let shown {
                         loaded(library.days, date: shownDate, shown: shown)
                             // 사진의 날짜를 바꿔 마지막 날이 달라져도 보던 날에 머문다.
-                            .onAppear { self.date = shownDate }
+                            // 다른 탭에서 보러 온 사진의 날을 먼저 정했으면 그 날을 둔다.
+                            .onAppear { if self.date == nil { self.date = shownDate } }
                     } else {
                         MessageText("아직 사진이 없어요")
                     }
@@ -99,6 +110,42 @@ struct DaysScreen: View {
         // 고른 날이 바뀌면 그날 칸을 새로 만들어서, 거기에 달면 쓰던 시트가 닫힌다.
         .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor) { Task { await model.loader.load() } } }
         .onChange(of: date) { showsWholeDay = false }
+        .onChange(of: reveal, initial: true) {
+            pendingReveal = reveal
+            revealAwaitsLoad = false
+            showPendingReveal()
+        }
+        .onChange(of: library?.revision) { showPendingReveal() }
+        .onChange(of: model.loader.isLoading) { _, isLoading in
+            guard !isLoading, revealAwaitsLoad else { return }
+            revealAwaitsLoad = false
+            showPendingReveal(isLastTry: true)
+        }
+    }
+
+    /// 보러 온 사진의 날로 가서, 그 사진이 든 그리드를 보여 준다.
+    /// 탭을 이미 연 뒤에 생긴 사진은 받아 둔 목록에 없다. 탭이 나타나며 시작한 읽기(없으면 새로 시작한 읽기)가 끝난 뒤
+    /// 한 번 더 찾고, 그래도 없으면(휴지통에 갔으면) 보던 자리에 머문다.
+    private func showPendingReveal(isLastTry: Bool = false) {
+        guard let reveal = pendingReveal else { return }
+        // 다른 탭에서 방금 바꾼 날짜는 탭이 나타나며 반영하는데, 그보다 먼저 불릴 수 있어 여기서도 반영한다.
+        model.loader.applySavedEdits()
+        guard let days = model.loader.value?.days else { return }
+        guard let day = days.date(of: reveal.photoId) else {
+            if isLastTry {
+                pendingReveal = nil
+            } else if !revealAwaitsLoad {
+                revealAwaitsLoad = true
+                if !model.loader.isLoading { Task { await model.loader.load() } }
+            }
+            return
+        }
+        pendingReveal = nil
+        revealAwaitsLoad = false
+        selection = nil
+        date = day
+        mode = mode.revealing
+        gridReveal = GridReveal(photoId: reveal.photoId)
     }
 
     /// 지금 보기에서 보이는 사진. 연, 월, 주는 그리드의 날짜들이고, 달력은 고른 날의 칸 중 접지 않은 것이다.
@@ -185,7 +232,9 @@ struct DaysScreen: View {
                 repository: repository,
                 editCount: model.loader.appliedEditCount,
                 actions: .init(open: { open($0.id, photoIds) }, toggleStack: { _ in }),
-                selection: $selection
+                selection: $selection,
+                reveal: gridReveal,
+                revealed: { gridReveal = nil }
             )
         }
     }
