@@ -1,5 +1,5 @@
 import { ApiError } from "./errors.ts";
-import { FOLDER_REMOVE, FOLDER_UNDOABLE, folderWrites, isNameConflict, REVIVED_FOLDER_IDS, revivedNames } from "./folderChanges.ts";
+import { FOLDER_REMOVE, FOLDER_RESTORE, FOLDER_UNDOABLE, folderWrites, isNameConflict, REVIVED_FOLDER_IDS, revivedNames } from "./folderChanges.ts";
 import { PAGE_SIZE } from "./page.ts";
 import { PERSON_UNDO_BLOCKED, PERSON_UNDO_STATUS, PERSON_UNDOABLE, personWrites } from "./people.ts";
 import { findPhotos, findRemainingPhotos, IN_TRASHED_FOLDER, LIST_COLUMNS, LIVE_FOLDER_IDS, toPhoto } from "./photo.ts";
@@ -627,6 +627,14 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
       .prepare(
         `UPDATE photos SET deleted_at = ?3 WHERE deleted_at IS NOT NULL AND id IN (
            SELECT photo_id FROM photo_changes WHERE change_id = ?1 AND undone_at = ?2 AND action = 'restore')`,
+      )
+      .bind(changeId, claim, now),
+    // 폴더 칸도 같다. 칸은 맨 위 폴더의 지운 시각으로 30일을 세어, 빈 하위 폴더만 든 칸이 일찍 빠지지 않게 지금 시각으로 맞춘다.
+    db
+      .prepare(
+        `UPDATE folders SET deleted_at = ?3 WHERE deleted_at IS NOT NULL AND id IN (
+           SELECT t.key FROM person_changes c, json_each(c.before_json, '$.folders') t
+           WHERE c.change_id = ?1 AND c.undone_at = ?2 AND c.action = '${FOLDER_RESTORE}')`,
       )
       .bind(changeId, claim, now),
     // 다시 켜기를 되돌리면 다시 끈 것이다. 복구처럼 예전 시각을 쓰면 30일이 이미 지나 영상이 바로 지워질 수 있다.

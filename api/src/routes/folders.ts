@@ -185,7 +185,8 @@ async function planTrash(db: D1Database, id: string, { confirmed_photo_count, co
 }
 
 /**
- * 계획을 쓴다. 기록은 하위 폴더가 계획과 같고(더 생기거나 지워지지 않음) 휴지통 밖의 사진 수가 그대로이며 버리는 중인 사진이 없을 때만 남는다.
+ * 계획을 쓴다. 기록은 하위 폴더가 계획과 같고(더 생기거나 지워지지 않고, 자리, 이름, 순서가 그대로) 휴지통 밖의 사진 수가 그대로이며
+ * 버리는 중인 사진이 없을 때만 남는다. 폴더는 계획 때의 값을 통째로 다시 쓰므로, 그사이 다른 기기가 바꾼 이름을 옛 이름으로 덮지 않으려면 견줘야 한다.
  * 폴더에 지운 시각과 묶음 표시를 먼저 쓰고, 그 표시로 사진을 찾아 휴지통에 넣는다(`trashPhotosIn`). 모두 그 기록이 있을 때만 쓴다.
  */
 async function writeTrash(db: D1Database, id: string, request: ChangeRequest, plan: TrashPlan) {
@@ -203,7 +204,9 @@ async function writeTrash(db: D1Database, id: string, request: ChangeRequest, pl
          INSERT INTO person_changes (change_id, action, before_json, after_json, changed_at)
          SELECT ?1, '${FOLDER_TRASH}', ?2, ?3, ?4
          WHERE (SELECT count(*) FROM subtree) = (SELECT count(*) FROM json_each(?2, '$.folders'))
-           AND NOT EXISTS (SELECT 1 FROM json_each(?2, '$.folders') t WHERE t.key NOT IN subtree)
+           AND NOT EXISTS (SELECT 1 FROM json_each(?2, '$.folders') t LEFT JOIN folders f ON f.id = t.key
+               WHERE t.key NOT IN subtree OR f.parent_id IS NOT t.value ->> 'parent_id' OR f.name IS NOT t.value ->> 'name'
+                 OR f.sort_order IS NOT t.value ->> 'sort_order')
            AND (SELECT count(*) FROM photos WHERE folder_id IN subtree AND deleted_at IS NULL) = ?6
            AND NOT EXISTS (SELECT 1 FROM photos WHERE folder_id IN subtree AND deleted_at IS NULL AND purge_run_id IS NOT NULL)
            AND ${UNUSED_ID}`,

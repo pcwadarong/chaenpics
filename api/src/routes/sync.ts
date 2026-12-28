@@ -280,7 +280,7 @@ export async function readSync(db: D1Database, since: string | undefined, before
       WHERE group_id IN (SELECT id FROM group_ids) OR photo_id IN (SELECT id FROM member_keys) ORDER BY rowid`),
     read(whole("tags", `${personChanged} OR ${grown("tags")}`)),
     read(whole("folders", foldersChanged, LIVE_FOLDER)),
-    read(`WITH go AS (SELECT 1 WHERE ${foldersChanged}) SELECT t.* FROM go CROSS JOIN (${TRASHED_FOLDERS}) t`),
+    read(`WITH go AS (SELECT 1 WHERE ${foldersChanged}) SELECT t.* FROM go CROSS JOIN (${TRASHED_FOLDERS}) t ORDER BY t.deleted_at DESC, t.id`),
     read(whole("dismissed_suggestions", `${personChanged} OR ${purged}`, `${HIDDEN_LISTED} OR ${CLEANUP_LISTED}`)),
   ]);
   rows_read += sumRows(results);

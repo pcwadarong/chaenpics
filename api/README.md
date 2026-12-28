@@ -220,6 +220,7 @@ node seed/run.ts --persist-to <폴더>
 - 답은 `{change_id, folder_id, photo_count, folder_count, parent_id, name, purged_count}`다. `parent_id`와 `name`은 들어간 자리와 이름, `purged_count`는 그 묶음이 버린 사진 중 이미 완전히 지운 수다.
 - 칸의 맨 위 폴더가 아니면 404 `folder_not_found`, 지우는 중인 사진이 있으면 아무것도 바꾸지 않고 409 `photo_purging`이다.
 - 되돌리면 같은 칸으로 다시 휴지통에 들고 30일은 지금부터 센다. 그사이 살린 폴더에 하위 폴더를 만들었거나 사진을 옮겨 왔으면 409 `changed_later`와 그 `folder_ids`다. 되돌리면 그 폴더와 사진이 지운 폴더 안에 갇힌다.
+- 복구한 뒤 칸의 사진을 다른 폴더로 옮겼으면 복구를 되돌려도 막지 않는다. 그 사진은 옮긴 폴더에서 낱장으로 휴지통에 들고 칸에는 들지 않는다.
 
 `POST /folders/:id/trash/clear`는 칸을 비운 뒤(`POST /photos/purge`) 남은 사진이 0장일 때 앱이 부른다. 묶음 표시만 비우고 폴더 줄은 지운 채 남는다. 남은 사진이 있으면 409 `trash_folder_not_empty`와 `photo_count`, 칸이 아니거나 이미 뺐으면 404 `folder_not_found`다. 되돌리지 않는다.
 

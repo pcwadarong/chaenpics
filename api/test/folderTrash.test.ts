@@ -167,6 +167,47 @@ describe("POST /folders/:id/trash", () => {
     expect(await trashList()).toEqual([]);
     expect(await listedIds()).toContain("folder-jeju");
   });
+
+  it("계획 뒤 쓰기 전에 다른 기기가 안쪽 폴더 이름을 바꾸면, 다시 계획해 바뀐 이름으로 버려야 한다", async () => {
+    const database = interrupting(await db(), "SELECT f.* FROM subtree", () =>
+      request("PATCH", "/folders/folder-jeju-day1", { name: "첫날" }),
+    );
+
+    expect((await callFolders(database, "/folder-jeju/trash", counted(JEJU_PHOTOS, JEJU_FOLDERS))).status).toBe(200);
+
+    expect(await folderRow("folder-jeju-day1")).toMatchObject({ name: "첫날", deleted_at: expect.any(String) });
+  });
+
+  it("버리는 중인 사진이 든 폴더는 버리지 않고 409 photo_purging이어야 한다", async () => {
+    const [locked] = await photosIn("folder-jeju-day2");
+    await sql("UPDATE photos SET purge_run_id = 'run-1', purge_attempted_at = '2026-12-29T00:00:00Z' WHERE id = ?", locked);
+    const before = [await folderRows(), await photoRows()];
+
+    expect(await trash("folder-jeju", JEJU_PHOTOS, JEJU_FOLDERS)).toEqual({ status: 409, body: { error: "photo_purging", photo_ids: [locked] } });
+    expect([await folderRows(), await photoRows()]).toEqual(before);
+  });
+
+  it("버리고 복구하고 다시 버린 뒤 처음 버리기를 되돌리면, 되돌리지 않아야 한다", async () => {
+    const first = await trash("folder-jeju", JEJU_PHOTOS, JEJU_FOLDERS);
+    await restore("folder-jeju", JEJU_PHOTOS, JEJU_FOLDERS);
+    const again = await trash("folder-jeju", JEJU_PHOTOS, JEJU_FOLDERS);
+    const before = [await folderRows(), await photoRows()];
+
+    expect(await undo(first.body.change_id, JEJU_PHOTOS)).toMatchObject({ status: 409, body: { error: "changed_later" } });
+
+    expect([await folderRows(), await photoRows()]).toEqual(before);
+    expect(await trashList()).toEqual([expect.objectContaining({ id: "folder-jeju", change_id: again.body.change_id })]);
+  });
+
+  it("아래 폴더를 버린 뒤 위 폴더도 버렸으면, 아래 버리기를 되돌리지 않아야 한다", async () => {
+    const day1 = await trash("folder-jeju-day1", 12, 1);
+    await trash("folder-jeju", 15, 2);
+    const before = [await folderRows(), await photoRows()];
+
+    expect(await undo(day1.body.change_id, 12)).toMatchObject({ status: 409, body: { error: "changed_later" } });
+
+    expect([await folderRows(), await photoRows()]).toEqual(before);
+  });
 });
 
 describe("POST /folders/:id/restore", () => {
@@ -260,9 +301,11 @@ describe("POST /folders/:id/restore", () => {
   it("되돌릴 때, 같은 칸으로 다시 휴지통에 들고 30일을 지금부터 세야 한다", async () => {
     const trashed = await trash("folder-jeju", JEJU_PHOTOS, JEJU_FOLDERS);
     await sql("UPDATE photos SET deleted_at = '2026-01-01T00:00:00Z' WHERE deleted_at IS NOT NULL");
+    await sql("UPDATE folders SET deleted_at = '2026-01-01T00:00:00Z' WHERE deleted_at IS NOT NULL");
     const restored = await restore("folder-jeju", JEJU_PHOTOS, JEJU_FOLDERS);
 
     expect((await undo(restored.body.change_id, JEJU_PHOTOS)).status).toBe(200);
+    expect((await folderRows()).filter(({ deleted_at }) => deleted_at === "2026-01-01T00:00:00Z")).toEqual([]);
 
     expect(await trashList()).toEqual([expect.objectContaining({ id: "folder-jeju", change_id: trashed.body.change_id, photo_count: JEJU_PHOTOS })]);
     expect((await photoRows()).filter(({ deleted_at }) => deleted_at === "2026-01-01T00:00:00Z")).toEqual([]);
@@ -302,6 +345,17 @@ describe("POST /folders/:id/restore", () => {
     expect((await callFolders(database, "/folder-jeju/restore", counted(JEJU_PHOTOS, JEJU_FOLDERS))).status).toBe(200);
 
     expect((await folderRow("folder-jeju")).sort_order as number).toBeGreaterThan((await folderRow(made)).sort_order as number);
+  });
+
+  it("계획 뒤 쓰기 전에 칸 안 폴더의 이름이 바뀌면, 다시 계획해 바뀐 이름으로 복구해야 한다", async () => {
+    await trash("folder-jeju", JEJU_PHOTOS, JEJU_FOLDERS);
+    const database = interrupting(await db(), "SELECT name FROM folders WHERE parent_id IS", () =>
+      sql("UPDATE folders SET name = '첫날' WHERE id = 'folder-jeju-day1'"),
+    );
+
+    expect((await callFolders(database, "/folder-jeju/restore", counted(JEJU_PHOTOS, JEJU_FOLDERS))).status).toBe(200);
+
+    expect(await folderRow("folder-jeju-day1")).toMatchObject({ name: "첫날", deleted_at: null });
   });
 });
 

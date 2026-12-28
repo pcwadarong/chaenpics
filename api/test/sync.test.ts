@@ -132,6 +132,7 @@ const APP_LISTS = [
   "/photos",
   "/photos/trash",
   "/folders",
+  "/folders/trash",
 ];
 const recorded: Json[] = [];
 const caughtInTest: Record<string, number> = {};
@@ -141,7 +142,8 @@ async function appLists(): Promise<Record<string, Json>> {
   for (const path of APP_LISTS) {
     const { status, body } = await request("GET", path);
     expect(status).toBe(200);
-    lists[path] = { ...body, items: await rows(path), next_cursor: null };
+    // 휴지통의 폴더 칸은 한 장으로 다 준다(`next_cursor`가 없다).
+    lists[path] = { ...body, items: "next_cursor" in body ? await rows(path) : body.items, next_cursor: null };
   }
   return lists;
 }
