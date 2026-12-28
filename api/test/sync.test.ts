@@ -29,7 +29,7 @@ type State = Record<
   Json[]
 >;
 
-/** 앱이 전체 받기로 들고 있게 되는 값. 휴지통의 사진은 `/sync`와 같은 모양으로 비우기 상태를 뺀다. 얼굴은 벡터 대신 있는지만 본다. */
+/** 앱이 전체 받기로 들고 있게 되는 값. 휴지통의 사진은 `/sync`와 같은 모양으로 비우기 상태를 뺀다. 얼굴은 앱처럼 벡터를 뺀 목록으로 받는다. */
 async function fullState(): Promise<State> {
   const trash = (await rows("/photos/trash")).map(({ purge_requested_at, purge_after, purge_error, purging, ...photo }) => photo);
   return {
@@ -37,7 +37,7 @@ async function fullState(): Promise<State> {
     photo_tags: await rows("/photo-tags"),
     memos: await rows("/memos"),
     links: await rows("/links"),
-    faces: (await rows("/faces")).map(({ embedding, ...face }) => ({ ...face, has_embedding: Array.isArray(embedding) && embedding.length > 0 })),
+    faces: await rows("/faces?embedding=0"),
     similar_groups: await rows("/similar-groups"),
     similar_members: await rows("/similar-members"),
     tags: await rows("/tags"),
@@ -478,6 +478,7 @@ const WRITE_ROUTES: Record<string, string> = {
   "library.ts PATCH /links/:id": "photo_changes",
   "library.ts POST /links/:id/remove": "photo_changes",
   "people.ts POST /faces": "person_changes",
+  "people.ts POST /faces/embeddings": "목록 밖(읽기만 함)",
   "people.ts POST /people": "tags의 rowid",
   "people.ts PATCH /people/:id": "person_changes",
   "people.ts POST /people/hidden": "person_changes",

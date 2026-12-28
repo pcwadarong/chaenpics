@@ -53,7 +53,7 @@ export function useServer({
       let cursor: string | null = null;
       do {
         if (cursor !== null) await between(pages.length);
-        const query: string = cursor === null ? "" : `?${new URLSearchParams({ cursor })}`;
+        const query: string = cursor === null ? "" : `${path.includes("?") ? "&" : "?"}${new URLSearchParams({ cursor })}`;
         const { status, body } = await request("GET", path + query);
         if (status !== 200) return { status, error: body.error, pages };
         pages.push(body.items);

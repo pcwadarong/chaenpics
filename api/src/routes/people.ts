@@ -144,9 +144,31 @@ async function personChange(db: D1Database, changeId: string) {
 
 type Json = Record<string, any>;
 
+/** 벡터가 JSON 배열 글자로 저장돼 있는지. 아니면(BLOB 등) 벡터를 null로 준다. */
+const VALID_EMBEDDING = `typeof(embedding) = 'text' AND json_valid(embedding) AND json_type(embedding) = 'array'`;
 /** `GET /faces`와 같은 모양. 위치와 벡터는 저장된 JSON 글자를 풀어서 준다. */
-const FACE_COLUMNS = `id, photo_id, tag_id, bbox,
-  iif(typeof(embedding) = 'text' AND json_valid(embedding) AND json_type(embedding) = 'array', embedding, NULL) AS embedding`;
+const FACE_COLUMNS = `id, photo_id, tag_id, bbox, iif(${VALID_EMBEDDING}, embedding, NULL) AS embedding`;
+/** 벡터는 주지 않고 있는지만 준다. 벡터가 null인 얼굴(배열이 아닌 값)과 빈 배열은 없는 것이다. `GET /sync`도 같은 값을 준다. */
+export const HAS_EMBEDDING = `${VALID_EMBEDDING} AND json_array_length(embedding) > 0`;
+const LISTED_FACE_COLUMNS = `id, photo_id, tag_id, bbox, ${HAS_EMBEDDING} AS has_embedding`;
+/** `GET /faces?embedding=0`과 `GET /sync`의 얼굴. */
+export const toListedFace = ({ bbox, has_embedding, ...face }: Row) => ({
+  ...face,
+  bbox: JSON.parse(bbox as string),
+  has_embedding: has_embedding === 1,
+});
+
+/**
+ * 한 번에 벡터를 받는 얼굴의 수. `GET /faces` 한 장(`PAGE_SIZE`)과 같아서, 벡터를 처음부터 다 받아도 요청 수가 지금의 `/faces`와 같다.
+ * 지금 얼굴 하나가 3.8KB라 1,000개면 답이 3.8MB쯤으로, 지금 `/faces` 한 장과 같은 크기다.
+ * id는 JSON 배열 하나로 넘겨 바인딩은 1개라 D1의 바인딩 100개 한도와 상관없다.
+ * 벡터 글자는 풀지 않고 이어 붙여 Worker의 CPU가 적게 든다. 그래도 D1의 답을 받는 일과 답 크기, 메모리(128MB)는 개수에 비례해 더 올리지 않았다.
+ * SQL에서 답 하나로 모으지 않는 까닭은 D1 글자 한 개의 한도가 2,000,000바이트라서다(지금 크기로 500개쯤에서 넘는다).
+ */
+const MAX_EMBEDDING_IDS = 1_000;
+const embeddingsBody = z.strictObject({
+  ids: z.array(z.string().min(1)).min(1).max(MAX_EMBEDDING_IDS).refine(unique, "같은 id가 두 번 들어 있다"),
+});
 const toFace = ({ bbox, embedding, ...face }: Row) => ({
   ...face,
   bbox: JSON.parse(bbox as string),
@@ -200,9 +222,35 @@ export const people = new Hono<AppEnv>()
    * 벡터는 JSON 배열 글자로 저장한다(`POST /faces`). 그렇지 않은 값(BLOB 등)이 있으면 그 얼굴의 벡터만 null로 준다.
    * 얼굴을 빼면 숨긴 얼굴이나 이름 붙이기가 없는 얼굴을 가리키게 된다.
    */
-  .get("/faces", async (c) =>
-    c.json(mapPage(await readPage<Row>(c.env.DB, c.req.query("cursor"), { from: "faces", columns: FACE_COLUMNS }), toFace)),
-  )
+  .get("/faces", async (c) => {
+    const embedding = c.req.query("embedding");
+    if (embedding !== undefined && embedding !== "0" && embedding !== "1") throw new ApiError(400, "invalid_query", { embedding });
+    // 벡터를 빼든 넣든 같은 표를 같은 순서로 읽어서 cursor를 서로 쓸 수 있다.
+    const list = { from: "faces", columns: embedding === "0" ? LISTED_FACE_COLUMNS : FACE_COLUMNS };
+    const page = await readPage<Row>(c.env.DB, c.req.query("cursor"), list);
+    return c.json(embedding === "0" ? mapPage(page, toListedFace) : mapPage(page, toFace));
+  })
+  /**
+   * 얼굴 id로 벡터만 준다. 앱은 `GET /faces?embedding=0`이나 `GET /sync`의 `has_embedding`이 true인데 벡터를 받아 두지 않은 얼굴만 묻는다.
+   * 바꾸는 것이 없는 읽기지만 id 1,000개가 주소에 들어가지 않아 POST로 받는다. 웹 세션은 다른 POST처럼 `Origin`을 확인받는다.
+   * `items`는 요청의 순서이고 `embedding`은 `GET /faces`와 같다(빈 배열은 벡터 없음, 배열이 아닌 저장값은 null).
+   * 없는 id(사진을 완전히 지워 얼굴도 없어진 것)는 `missing`에 담아 200으로 준다. 목록을 받은 뒤 비우기가 끼면 생겨서, 나머지까지 실패시키지 않는다.
+   */
+  .post("/faces/embeddings", async (c) => {
+    const { ids } = await parseBody(c.req.raw, embeddingsBody);
+    const { results } = await c.env.DB.prepare(
+      `SELECT r.value AS id, f.id IS NOT NULL AS found, iif(${VALID_EMBEDDING}, f.embedding, NULL) AS embedding
+       FROM json_each(?) r LEFT JOIN faces f ON f.id = r.value ORDER BY r.key`,
+    )
+      .bind(JSON.stringify(ids))
+      .all<{ id: string; found: 0 | 1; embedding: string | null }>();
+    // 저장된 벡터는 JSON 배열인 것을 위에서 확인했다. 풀어서 다시 만들면 1,000개에 맥의 node로 18ms쯤 든다(무료 플랜 CPU 한도 10ms). 이어 붙이면 1ms 안쪽이다.
+    const items = results
+      .filter(({ found }) => found === 1)
+      .map(({ id, embedding }) => `{"id":${JSON.stringify(id)},"embedding":${embedding ?? "null"}}`);
+    const missing = results.filter(({ found }) => found === 0).map(({ id }) => id);
+    return c.body(`{"items":[${items.join(",")}],"missing":${JSON.stringify(missing)}}`, 200, { "content-type": "application/json" });
+  })
   /**
    * 폰이 찾은 얼굴을 더한다. 이미 있는 id는 건너뛰고 덮어쓰지 않는다. 이름은 비어 있다.
    * 다만 모델 없이 올라가 벡터가 빈(`[]`) 같은 사진의 얼굴이면, 위치가 같을 때 벡터만 채운다. 이름과 숨김은 그대로다.

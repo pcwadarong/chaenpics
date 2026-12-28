@@ -110,20 +110,26 @@ export const PERSON_UNDOABLE = `action IN ${UNDOABLE}`;
  * 기록에는 얼굴의 id와 사진만 남고, 위치와 벡터는 요청에서 가져온다. 벡터를 기록에 두면 얼굴마다 수 KB가 두 번 쌓인다.
  * 기록은 없던 얼굴만 담는다. 그래도 같은 id가 있으면 덮어쓰지 않는다. 벡터는 JSON 배열 글자로 둔다(`GET /faces`).
  * 다른 사진의 얼굴과 id가 겹쳐 건너뛴 id는 기록의 `skipped`(배열)에 남아 다시 보낸 요청에도 같이 알린다.
+ *
+ * 요청의 얼굴을 한 번 훑으며 기록의 id 목록에 있는지 `IN`으로 묻는다. SQLite는 `IN`의 목록을 한 번 만들어 찾아보지만(`LIST SUBQUERY`),
+ * 기록과 요청을 `JOIN`하면 JSON 목록끼리라 색인이 없어 기록의 얼굴마다 요청을 처음부터 훑는다. 100개면 1만 행을 읽었다.
+ * 더하는 순서(rowid, `GET /faces`의 순서)는 그대로 요청의 순서다. 사진 id는 요청에서 가져오는데, 기록의 사진 id도 같은 요청 글자로 만들어 같다.
  */
 export const ADD_DETECTED_FACES = `INSERT INTO faces (id, photo_id, tag_id, bbox, embedding)
-  SELECT t.key, t.value ->> 'photo_id', NULL, json(f.value -> 'bbox'), json(f.value -> 'embedding')
-  FROM person_changes c, json_each(c.after_json, '$.faces') t JOIN json_each(?2) f ON f.value ->> 'id' = t.key
-  WHERE c.change_id = ?1 AND c.action = 'detect'
+  SELECT f.value ->> 'id', f.value ->> 'photo_id', NULL, json(f.value -> 'bbox'), json(f.value -> 'embedding')
+  FROM json_each(?2) f
+  WHERE f.value ->> 'id' IN (SELECT t.key FROM person_changes c, json_each(c.after_json, '$.faces') t WHERE c.change_id = ?1 AND c.action = 'detect')
   ON CONFLICT (id) DO NOTHING`;
 
 /**
  * 모델 없이 올라가 벡터가 빈(`[]`) 얼굴에 `detect` 기록의 `filled`대로 벡터만 채운다. `?1`이 change_id, `?2`가 요청의 얼굴이다.
  * 이름, 숨김, 위치, 사진은 그대로다. 쓰는 순간에도 비어 있을 때만 채워, 이미 찬 벡터는 덮지 않는다.
+ * 기록과 요청을 잇는 방법은 `ADD_DETECTED_FACES`와 같다.
  */
 export const FILL_EMPTY_EMBEDDINGS = `UPDATE faces SET embedding = json(f.value -> 'embedding')
-  FROM person_changes c, json_each(c.after_json, '$.filled') t JOIN json_each(?2) f ON f.value ->> 'id' = t.value
-  WHERE c.change_id = ?1 AND c.action = 'detect' AND faces.id = t.value AND typeof(faces.embedding) = 'text' AND faces.embedding = '[]'`;
+  FROM json_each(?2) f
+  WHERE f.value ->> 'id' IN (SELECT t.value FROM person_changes c, json_each(c.after_json, '$.filled') t WHERE c.change_id = ?1 AND c.action = 'detect')
+    AND faces.id = f.value ->> 'id' AND typeof(faces.embedding) = 'text' AND faces.embedding = '[]'`;
 
 /** 기록을 남기는 문장이 다른 변경의 id를 쓰지 않게 막는다. 사진의 변경과 같은 id면 기록이 섞인다. */
 export const UNUSED_ID = "NOT EXISTS (SELECT 1 FROM photo_changes WHERE change_id IN (?1, 'request:' || ?1))";

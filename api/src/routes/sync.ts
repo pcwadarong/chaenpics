@@ -8,7 +8,7 @@ import { bindUsed } from "../similar.ts";
 import { toUtcSeconds, utcTime } from "../validate.ts";
 import { CLEANUP_LISTED } from "./cleanup.ts";
 import { toFolder, type FolderRow } from "./folders.ts";
-import { HIDDEN_LISTED } from "./people.ts";
+import { HAS_EMBEDDING, HIDDEN_LISTED, toListedFace } from "./people.ts";
 
 /**
  * 바뀐 것만 주는 `GET /sync`(docs/CACHING.md 5-2). 표는 새로 만들지 않고, 이미 있는 기록의 rowid를 토큰에 담아 그 뒤를 읽는다.
@@ -173,10 +173,6 @@ const FACE_COUNT = `${PERSON}, ${PICKED_FACES} SELECT count(*) AS n FROM picked_
 const whole = (table: string, when: string, where = "TRUE") =>
   `WITH go AS (SELECT 1 WHERE ${when}) SELECT ${table}.* FROM go CROSS JOIN ${table} WHERE ${where} ORDER BY ${table}.rowid`;
 
-/** 벡터는 주지 않고 있는지만 준다. `GET /faces`가 벡터를 null로 주는 값(배열이 아닌 것)과 빈 배열은 없는 것이다. */
-const HAS_EMBEDDING = `typeof(embedding) = 'text' AND json_valid(embedding) AND json_type(embedding) = 'array'
-  AND json_array_length(embedding) > 0`;
-
 type Row = Record<string, string | number | null>;
 type Flags = Record<"photo_changes" | "person_changes" | "purge_log" | "photos" | `${"tags" | "folders" | "dismissed"}_changed` | "purged", 0 | 1>;
 
@@ -293,11 +289,7 @@ export async function readSync(db: D1Database, since: string | undefined, before
       photo_tags: photoTags,
       memos: memos!.map(({ r: _, ...memo }) => memo),
       links,
-      faces: faceRows!.map(({ bbox, has_embedding, ...face }) => ({
-        ...face,
-        bbox: JSON.parse(bbox as string),
-        has_embedding: has_embedding === 1,
-      })),
+      faces: faceRows!.map(toListedFace),
       similar:
         groupIds.length === 0 && memberPhotoIds.length === 0 && !flags.purged
           ? null
