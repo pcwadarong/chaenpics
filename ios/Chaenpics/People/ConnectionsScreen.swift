@@ -12,6 +12,8 @@ struct ConnectionsScreen: View {
     @State private var selectedNode: ConnectionNode?
     @State private var isEditing = false
     @State private var isReviewingFaces = false
+    /// 고르는 중이 아니면 nil이다. 인물 탭에서 연 이름 붙은 사람만 고를 수 있다.
+    @State private var selection: PhotoSelection?
 
     init(
         tagId: Tag.ID, model: PeopleModel, repository: any PhotoRepository,
@@ -29,12 +31,51 @@ struct ConnectionsScreen: View {
         if case .tag(let id) = center { model.loader.value?.person(id) } else { nil }
     }
 
+    /// 사진을 골라 옮기거나 "이 사람이 아니에요"로 뗄 수 있는지. 되돌리기 알림이 인물 탭에만 있어서 거기서 연 사람만이다.
+    private var selectable: Person? {
+        guard let person, person.tag.kind == .person, didMerge != nil else { return nil }
+        return person
+    }
+
+    /// 그리드에 보이는 사진. 이웃을 골랐으면 둘 다 나온 사진이다.
+    private func shownPhotos(_ people: People) -> (connections: Connections, selected: Connection?, photos: [Photo])? {
+        guard let connections = people.connections(of: center) else { return nil }
+        // 고른 뒤에 숨기거나 태그를 떼어 이웃에서 사라졌으면, 고른 표시 없이 사진만 줄어 있지 않게 푼다.
+        let selected = selectedNode.flatMap { node in connections.neighbors.first { $0.node.isSame(as: node) } }
+        return (connections, selected, people.photos(of: connections.center.node, with: selected?.node))
+    }
+
     var body: some View {
+        let cells = selectable != nil ? model.loader.value.flatMap(shownPhotos).map { PhotoGridCell.cells($0.photos) } ?? [] : []
+
+        PhotoSelectionArea(
+            selection: $selection, cells: cells, destinations: model, editor: model.editor,
+            tagForm: { photos in
+                model.loader.value.map {
+                    BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: model.editor)
+                }
+            },
+            notThisPerson: selectable.map { person in
+                NotThisPerson(
+                    name: person.tag.name,
+                    target: { model.loader.value?.unnameTarget(of: Set($0.map(\.id)), from: person.id) },
+                    start: { target in Task { await model.unname(target) } }
+                )
+            },
+            reload: model.loader.load
+        ) {
+            scroll
+        }
+        // 모두 떼어 사진이 없어지면 "선택 취소"도 없다. 고르는 중으로 두면 빈 선택 막대만 남는다.
+        .onChange(of: cells.isEmpty) { _, isEmpty in if isEmpty { selection = nil } }
+    }
+
+    private var scroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 LoadableView(loader: model.loader, failureMessage: "연결을 불러오지 못했어요") { people in
-                    if let connections = people.connections(of: center) {
-                        loaded(connections, people: people)
+                    if let shown = shownPhotos(people) {
+                        loaded(shown.connections, selected: shown.selected, photos: shown.photos, people: people)
                     } else {
                         MessageText("목록에서 없어졌어요")
                             .padding(.top, 16)
@@ -50,9 +91,17 @@ struct ConnectionsScreen: View {
         .navigationTitle(model.loader.value?.connections(of: center)?.center.name ?? "연결 보기")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if person != nil, didMerge != nil {
+            if person != nil, didMerge != nil, selection == nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { isEditing = true } label: { HeaderIcon("이름 · 숨기기", systemImage: "pencil") }
+                        .barTint()
+                }
+            }
+            // 꾹 눌러 고르기를 몰라도 고를 수 있고, 고르는 동안에는 이 자리가 선택 취소다. 폴더 화면과 같다.
+            if selectable != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    SelectToggle(selection: $selection)
+                        .disabled(selection == nil && model.loader.value.flatMap(shownPhotos)?.photos.isEmpty != false)
                         .barTint()
                 }
             }
@@ -70,11 +119,7 @@ struct ConnectionsScreen: View {
     }
 
     @ViewBuilder
-    private func loaded(_ connections: Connections, people: People) -> some View {
-        // 고른 뒤에 숨기거나 태그를 떼어 이웃에서 사라졌으면, 고른 표시 없이 사진만 줄어 있지 않게 푼다.
-        let selected = selectedNode.flatMap { node in connections.neighbors.first { $0.node.isSame(as: node) } }
-        let photos = people.photos(of: connections.center.node, with: selected?.node)
-
+    private func loaded(_ connections: Connections, selected: Connection?, photos: [Photo], people: People) -> some View {
         ConnectionGraph(
             connections: connections, selected: selected,
             select: { selectedNode = $0 == selected ? nil : $0.node }, moveToCenter: moveToCenter
@@ -97,9 +142,12 @@ struct ConnectionsScreen: View {
             }
         }
         if !photos.isEmpty {
-            PhotoGrid(photos: photos, repository: repository, editCount: model.loader.appliedEditCount) {
-                open($0.id, photos.map(\.id), connections.center.name)
-            }
+            PhotoGrid(
+                sections: [PhotoGridSection(id: "photos", cells: PhotoGridCell.cells(photos))],
+                repository: repository, editCount: model.loader.appliedEditCount,
+                actions: .init(open: { open($0.id, photos.map(\.id), connections.center.name) }, toggleStack: { _ in }),
+                selection: selectable != nil ? $selection : nil
+            )
         }
     }
 

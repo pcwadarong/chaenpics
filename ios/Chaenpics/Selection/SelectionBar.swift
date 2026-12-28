@@ -13,9 +13,12 @@ struct SelectionBar: View {
     /// 비슷한 사진 묶음을 보여주는 그리드만 정한다. 묶음을 보이지 않는 곳에서 묶으면 바뀐 것이 보이지 않는다.
     var editSimilar: ((SimilarEdit) -> Void)?
     var isSavingSimilar = false
+    /// 사람의 연결 보기에서만 둔다.
+    var notThisPerson: NotThisPerson?
 
     @Environment(\.exportPhotos) private var exportPhotos
     @State private var trashTarget: BatchTarget?
+    @State private var unnameAsk: NotThisPerson.Ask?
 
     private static let spacing: CGFloat = 6
     private static let dateButtonHeight: CGFloat = 32
@@ -41,6 +44,29 @@ struct SelectionBar: View {
                     ))
                     .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
                     .disabled(edit == nil || isDisabled || isSavingSimilar)
+                }
+                if let notThisPerson {
+                    Button {
+                        // 누른 순간에만 센다. 꾹 눌러 끌며 고르는 동안 칸마다 다시 세지 않는다.
+                        // 한 장이면 묻지 않고 바로 뗀다. 되돌리기 알림이 뜬다.
+                        guard let ask = notThisPerson.ask(selected.photos) else { return }
+                        if ask.count > 1 { unnameAsk = ask } else { notThisPerson.unname(ask) }
+                    } label: {
+                        Text("이 사람이 아니에요").accessibilityLabel("고른 사진은 \(notThisPerson.name) 아니에요")
+                    }
+                    .buttonStyle(OutlineButtonStyle(
+                        height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+                    ))
+                    .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
+                    .disabled(isEmpty || isDisabled)
+                    .confirmationDialog(
+                        "이 사람이 아니에요", isPresented: Binding(get: { unnameAsk != nil }, set: { if !$0 { unnameAsk = nil } }),
+                        titleVisibility: .hidden, presenting: unnameAsk
+                    ) { ask in
+                        Button("사진 \(ask.count.photoCountText)에서 떼기") { notThisPerson.unname(ask) }
+                    } message: { ask in
+                        Text(ask.message)
+                    }
                 }
                 // 시안의 다섯 칸에는 자리가 없다.
                 Button { changeDates(selected.photos) } label: {
@@ -79,6 +105,35 @@ struct SelectionBar: View {
     ) -> some View {
         SelectionBarButton(title: title, spokenTitle: spokenTitle, font: font, prominence: prominence, action: action)
     }
+}
+
+/// 고른 사진에서 그 사람의 이름을 뗀다("이 사람이 아니에요"). 사람의 연결 보기만 정한다.
+struct NotThisPerson {
+    /// 누른 순간의 대상. 확인 창이 떠 있는 동안 고른 것이 바뀌어도 이 값으로 뗀다.
+    struct Ask: Identifiable {
+        let id = UUID()
+        let target: UnnameTarget
+        let name: String
+
+        /// 태그가 떨어지는 장 수. 두 장 이상이면 확인받는다.
+        var count: Int { target.photoIds.count }
+
+        var message: String {
+            let lead = "사진 \(count.photoCountText)에서 \(name) 태그를 떼"
+            return target.faceIds.isEmpty ? "\(lead)요." : "\(lead)고, 얼굴은 이름 없는 얼굴로 돌려요."
+        }
+    }
+
+    let name: String
+    let target: ([Photo]) -> UnnameTarget?
+    let start: (UnnameTarget) -> Void
+
+    /// 뗄 것이 없으면 nil이다.
+    func ask(_ photos: [Photo]) -> Ask? {
+        target(photos).flatMap { $0.isEmpty ? nil : Ask(target: $0, name: name) }
+    }
+
+    func unname(_ ask: Ask) { start(ask.target) }
 }
 
 /// 선택 바에서 같은 폭으로 나눠 놓는 버튼.

@@ -474,6 +474,11 @@ struct PendingChangesTextTests {
             changeId: "b", method: .post, path: "/faces/name", body: Data(), photoIds: ["face:f1", "p1"], savedAt: .now
         )
         #expect(naming.summary == "얼굴에 이름 붙이기")
+        let unnaming = PendingChange(
+            changeId: "c", method: .post, path: "/faces/unname", body: Data(), photoIds: ["face:f1", "person:t1", "p1"], savedAt: .now
+        )
+        #expect(unnaming.summary == "얼굴에서 이름 떼기")
+        #expect(unnaming.photoCount == 1)
         // 순서를 정하는 얼굴 키는 사진 수에 넣지 않는다.
         #expect(naming.photoCount == 1)
         #expect(try patch("p1", favorite: true, savedAt: .now).summary == "즐겨찾기 바꾸기")

@@ -75,10 +75,11 @@ actor MockPhotoRepository: PhotoRepository {
         case liveVideo(Bool, Set<Photo.ID>, confirmedCount: Int?)
     }
 
-    /// 얼굴에 이름을 붙이거나 두 사람을 합친 요청과 결과.
+    /// 얼굴에 이름을 붙이거나 떼거나 두 사람을 합친 요청과 결과.
     private struct PersonRequest {
         enum Edit: Hashable {
             case name(Set<Face.ID>, PersonName, confirmedCount: Int)
+            case unname(Set<Face.ID>, Tag.ID, confirmedCount: Int)
             case merge(Tag.ID, into: Tag.ID, confirmedCount: Int)
         }
 
@@ -865,6 +866,34 @@ actor MockPhotoRepository: PhotoRepository {
         return result
     }
 
+    /// 서버(`POST /faces/unname`)와 같은 규칙이다. 태그는 그 사람의 얼굴이 하나도 남지 않는 사진에서만 뗀다.
+    func unnameFaces(
+        _ faceIds: Set<Face.ID>, from tagId: Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
+    ) async throws -> PersonChange {
+        try await waitForEdit()
+        let edit = PersonRequest.Edit.unname(faceIds, tagId, confirmedCount: confirmedCount)
+        if try finishedRequest(changeId, content: edit) != nil, let person = changes[changeId]?.person { return person.result }
+        guard !faceIds.isEmpty else { throw PhotoRepositoryError.invalidRequest }
+        let tag = try person(tagId)
+        let faces = library.faces.filter { faceIds.contains($0.id) && $0.tagId == tagId }
+        guard faces.count == faceIds.count else { throw PhotoRepositoryError.facesChanged }
+        let photoIds = Set(faces.map(\.photoId))
+        guard confirmedCount == photoIds.count else {
+            throw PhotoRepositoryError.confirmationRequired(targetCount: photoIds.count)
+        }
+        try checkNotPurging(photoIds)
+        let stillShown = Set(library.faces.filter { $0.tagId == tagId && !faceIds.contains($0.id) }.map(\.photoId))
+        let untagged = photoIds.filter {
+            !stillShown.contains($0) && library.photoTags.contains(PhotoTag(photoId: $0, tagId: tagId))
+        }
+        let result = PersonChange(id: changeId, tag: tag, faceIds: faceIds, photoIds: untagged, isUnname: true)
+        try record(
+            PersonRequest(edit: edit, result: result),
+            after: Dictionary(uniqueKeysWithValues: untagged.map { ($0, Values(tags: [tagId: false])) })
+        )
+        return result
+    }
+
     func mergePerson(
         id: Tag.ID, into otherId: Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange {
@@ -898,15 +927,19 @@ actor MockPhotoRepository: PhotoRepository {
     private func record(_ request: PersonRequest, after: [Photo.ID: Values]) throws {
         let before = try currentValues(of: after)
         _ = try write(after)
-        setTag(request.result.tag.id, of: request.result.faceIds)
+        setTag(request.result.isUnname ? nil : request.result.tag.id, of: request.result.faceIds)
         let id = request.result.id
         changes[id] = ChangeRecord(before: before, after: after, person: request)
         finishedRequests[id] = FinishedRequest(content: request.edit, photoIds: Set(after.keys), changedCount: after.count)
     }
 
     /// 되돌리면 다른 사람의 얼굴을 가져오거나 같은 이름이 둘이 되는지 먼저 본다.
+    /// 이름을 뗀 것은 그 뒤에 그 얼굴에 다른 이름을 붙였거나, 그 사람이 합치기로 없어졌으면 되돌리지 않는다.
     private func checkUndo(of change: PersonChange) throws {
-        let moved = library.faces.filter { change.faceIds.contains($0.id) && $0.tagId != change.tag.id }
+        let faces = library.faces.filter { change.faceIds.contains($0.id) }
+        let moved = change.isUnname
+            ? (library.tags.contains { $0.id == change.tag.id } ? faces.filter { $0.tagId != nil } : faces)
+            : faces.filter { $0.tagId != change.tag.id }
         if !moved.isEmpty { throw PhotoRepositoryError.changedLater(Set(moved.map(\.photoId)).sorted()) }
         guard let merged = change.merged else { return }
         if let taken = library.tags.takenPerson(name: merged.name, kind: merged.kind) {
@@ -916,7 +949,7 @@ actor MockPhotoRepository: PhotoRepository {
 
     private func undo(_ request: PersonRequest) {
         let change = request.result
-        setTag(change.merged?.id, of: change.faceIds)
+        setTag(change.isUnname ? change.tag.id : change.merged?.id, of: change.faceIds)
         if let merged = change.merged {
             library.tags.append(merged)
             library.dismissedSuggestions += request.hidden

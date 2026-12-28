@@ -365,6 +365,9 @@ private actor CountingLiveRepository: PhotoRepository {
     func nameFaces(_ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID) async throws -> PersonChange {
         try await base.nameFaces(faceIds, as: name, confirmedCount: confirmedCount, changeId: changeId)
     }
+    func unnameFaces(_ faceIds: Set<Face.ID>, from tagId: Chaenpics.Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID) async throws -> PersonChange {
+        try await base.unnameFaces(faceIds, from: tagId, confirmedCount: confirmedCount, changeId: changeId)
+    }
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange { try await base.undoChange(id: id, confirmedCount: confirmedCount) }
     func photosToExport(_ photoIds: Set<Photo.ID>) async throws -> [Photo] { try await base.photosToExport(photoIds) }
     func exportPresets() async throws -> [ExportPreset] { try await base.exportPresets() }

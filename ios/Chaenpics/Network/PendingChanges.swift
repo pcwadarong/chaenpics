@@ -725,6 +725,13 @@ extension PendingChange {
             if let tagId = json["tag_id"] as? String, !library.tags.contains(where: { $0.id == tagId }) { return true }
             let faces = Dictionary(library.faces.map { ($0.id, $0) }) { first, _ in first }
             return !ids.allSatisfy { faces[$0].map { $0.tagId == nil } ?? false }
+        case (.post, "faces", 2) where parts[1] == "unname":
+            // 서버는 모든 얼굴이 아직 그 사람일 때만 떼고, 하나라도 아니면 아무것도 바꾸지 않는다(`faces_changed`).
+            // 그래서 그 사람이 아닌 얼굴이 하나라도 있으면 이 요청이 들어갔거나, 다시 보내도 바뀌는 것이 없다. 사람이 없어졌으면 404다.
+            guard let ids = json["face_ids"] as? [String], let tagId = json["tag_id"] as? String else { return false }
+            if !library.tags.contains(where: { $0.id == tagId }) { return true }
+            let faces = Dictionary(library.faces.map { ($0.id, $0) }) { first, _ in first }
+            return !ids.allSatisfy { faces[$0].map { $0.tagId == tagId } ?? false }
         case (.post, "similar-groups", 2) where parts[1] == "manual":
             // 고른 사진이 모두 한 묶음에 그 대표로 있으면 들어간 것이다. 없는 사진이 있으면 서버가 404로 거절해 보낼 것이 없다.
             guard let ids = json["photo_ids"] as? [String], let cover = json["cover_photo_id"] as? String else { return false }
@@ -870,8 +877,8 @@ extension PendingChange {
         case (.patch, _) where path.hasPrefix("/memos/") || path.hasPrefix("/links/"):
             // 같은 메모나 링크의 글을 다시 정했다. 경로에 그 id가 있다.
             return true
-        case (.post, "/faces/name"):
-            // 같은 얼굴에 다른 이름을 다시 골랐다. 순서 키에 얼굴(`face:id`)이 들어 있어 얼굴이 모두 겹친다.
+        case (.post, "/faces/name"), (.post, "/faces/unname"):
+            // 같은 얼굴에 다른 이름을 다시 골랐거나 다시 뗐다. 순서 키에 얼굴(`face:id`)이 들어 있어 얼굴이 모두 겹친다.
             return true
         case (.post, _) where path.hasPrefix("/people/") && path.hasSuffix("/merge"):
             // 같은 사람을 다시 합치기로 골랐다. 경로에 그 사람이 있다.
