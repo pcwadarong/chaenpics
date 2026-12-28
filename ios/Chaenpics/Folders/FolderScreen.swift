@@ -46,7 +46,7 @@ struct FolderScreen: View {
         let grid = shown?.grid(filter: filter, expandedStackIds: expandedStackIds)
 
         PhotoSelectionArea(
-            selection: $selection, cells: grid?.cells ?? [], destinations: model, editor: editor,
+            selection: $selection, cells: grid?.cells ?? [], destinations: model, editor: editor, repository: repository,
             tagForm: { photos in
                 model.loader.value.map {
                     BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: editor)

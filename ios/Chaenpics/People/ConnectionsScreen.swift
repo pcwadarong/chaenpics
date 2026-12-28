@@ -49,7 +49,7 @@ struct ConnectionsScreen: View {
         let cells = selectable != nil ? model.loader.value.flatMap(shownPhotos).map { PhotoGridCell.cells($0.photos) } ?? [] : []
 
         PhotoSelectionArea(
-            selection: $selection, cells: cells, destinations: model, editor: model.editor,
+            selection: $selection, cells: cells, destinations: model, editor: model.editor, repository: repository,
             tagForm: { photos in
                 model.loader.value.map {
                     BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: model.editor)

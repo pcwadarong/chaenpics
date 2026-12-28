@@ -257,4 +257,7 @@ extension String {
         }
         return "로"
     }
+
+    /// 뒤에 "로"나 "으로"를 붙인 말. "2026.10.03으로"
+    var withDirection: String { self + directionParticle }
 }

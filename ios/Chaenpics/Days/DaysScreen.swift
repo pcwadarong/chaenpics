@@ -88,7 +88,7 @@ struct DaysScreen: View {
         }
 
         PhotoSelectionArea(
-            selection: $selection, cells: shown?.cells ?? [], destinations: model, editor: editor,
+            selection: $selection, cells: shown?.cells ?? [], destinations: model, editor: editor, repository: repository,
             tagForm: { photos in
                 library.map { BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: editor) }
             },

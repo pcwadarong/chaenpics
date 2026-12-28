@@ -58,7 +58,7 @@ struct SearchScreen: View {
             .hiding(editor.batchSender.hiddenIds(shownEditCount: model.loader.appliedEditCount))
 
         PhotoSelectionArea(
-            selection: $selection, cells: sections.flatMap(\.cells), destinations: model, editor: editor,
+            selection: $selection, cells: sections.flatMap(\.cells), destinations: model, editor: editor, repository: repository,
             tagForm: { photos in
                 model.loader.value.map {
                     BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: editor)

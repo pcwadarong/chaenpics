@@ -213,8 +213,8 @@ extension BatchTarget {
         case .day(let day):
             let dayText = DayText.dotted(day.gmtDay)
             if count == 0 { return "\(target)은 이미 \(dayText)에 찍은 사진이에요" }
-            guard count < photos.count else { return "\(target)을 \(dayText)로 바꿔요. 시각은 사진마다 그대로예요" }
-            return "\(target) 중 \(count.photoCountText)을 \(dayText)로 바꿔요. 시각은 사진마다 그대로예요. "
+            guard count < photos.count else { return "\(target)을 \(dayText.withDirection) 바꿔요. 시각은 사진마다 그대로예요" }
+            return "\(target) 중 \(count.photoCountText)을 \(dayText.withDirection) 바꿔요. 시각은 사진마다 그대로예요. "
                 + "\((photos.count - count).photoCountText)은 이미 그 날짜예요"
         case .shift(let minutes):
             return "\(target)을 \(minutes.signedTimeText) 밀어요. 사진 사이의 간격과 순서는 그대로예요"
