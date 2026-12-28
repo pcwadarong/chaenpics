@@ -107,13 +107,18 @@ struct ChaenpicsApp: App {
                 }
             }
             .tint(Theme.Colors.accent)
+            // 정리 탭이 비슷한 사진을 찾으려고 남은 사진 수를 본다.
+            .environment(analysis?.progress)
             // 로그아웃된 동안 멈춰 둔 업로드를 다시 로그인하면 이어 간다. 서버 푸시를 받을 기기도 다시 등록한다.
+            // 분석도 로그아웃하면 멈춘다. 그대로 두면 뒤에서 썸네일을 받는 요청이 401만 받는다.
             .onChange(of: login?.isSignedIn) { _, signedIn in
                 if signedIn == true {
                     UploadCenter.shared?.resume()
                     Task { await DeviceRegistrar.shared?.refresh() }
+                    if scenePhase == .active { analysis?.resume() }
                 } else {
                     DeviceRegistrar.shared?.forget()
+                    analysis?.pause()
                 }
             }
         }
@@ -123,7 +128,7 @@ struct ChaenpicsApp: App {
             // 분석은 앱이 앞에 있을 때만 한다. 뒤로 가면 하던 사진에서 멈추고, 다시 열면 남은 것부터 한다.
             switch phase {
             case .active:
-                analysis?.resume()
+                if login?.isSignedIn != false { analysis?.resume() }
                 // 지난번 기기 등록이 실패했으면 다시 보낸다. 같은 값이면 보내지 않는다.
                 Task { await DeviceRegistrar.shared?.sync() }
             case .background: analysis?.pause()

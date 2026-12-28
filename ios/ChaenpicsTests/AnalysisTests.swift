@@ -290,7 +290,8 @@ struct AnalysisOfflineTests {
         #expect(!FakeServer.requests(host).contains { $0.path.contains("thumb_") })
     }
 
-    /// 썸네일 파일이 512px보다 크면 줄여서 넘긴다. 그림이 아닌 파일은 받지 않은 것과 같다.
+    /// 썸네일 파일이 512px보다 크면 줄여서 넘긴다. 그림이 아닌 파일은 다시 읽어도 같아서 계산할 수 없다고 알린다.
+    /// 받지 않았거나 해시를 모르는 사진은 지금 읽지 못한 것일 뿐이라 nil이다(다음에 다시 해 본다).
     @Test func savedThumbnailFitsAndSkipsBrokenFile() async throws {
         let files = PhotoFileCache(directory: URL.temporaryDirectory.appending(path: "AnalysisFiles-\(UUID().uuidString)"))
         try files.prepare(.thumbSm)
@@ -301,7 +302,9 @@ struct AnalysisOfflineTests {
 
         let image = try #require(try await source.image(for: "big"))
         #expect((image.width, image.height) == (512, 384))
-        #expect(try await source.image(for: "broken") == nil)
+        await #expect(throws: AnalysisImageUnreadable()) { try await source.image(for: "broken") }
         #expect(try await source.image(for: "never-saved") == nil)
+        let unknown = SavedThumbnailSource(files: files) { _ in nil }
+        #expect(try await unknown.image(for: "big") == nil)
     }
 }

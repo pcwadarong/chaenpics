@@ -302,6 +302,40 @@ struct FaceUploaderTests {
     }
 }
 
+extension FaceUploaderTests {
+    /// 끝난 기준: 처음 계산한 날 얼굴이 몰려도 하루(UTC)에 올리는 수를 넘지 않는다. 남은 얼굴은 장부에 두고 다음 날 올린다.
+    /// 요청 중간에 끊긴 사진은 다음 날 같은 id로 다시 보내 서버가 있는 얼굴을 건너뛴다. 얼굴이 늘지 않는다.
+    @Test func splitsUploadsAcrossDays() async throws {
+        let ledger = emptyLedger()
+        let repository = MockPhotoRepository(library: try .load())
+        let sending = Sending(repository: repository)
+        // 요청이 100개씩이라 photo-02의 두 얼굴이 두 요청에 나뉜다.
+        let crowd = (0..<99).map { FaceBox(x: Double($0) / 200, y: 0.1, width: 0.004, height: 0.004) }
+        try await record(ledger, ["photo-01": crowd, "photo-02": [box, FaceBox(x: 0.5, y: 0.5, width: 0.2, height: 0.2)]])
+        let suite = "FaceAllowance-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        let day = Day(Date(timeIntervalSince1970: 1_798_502_340))
+        let allowance = DailyAllowance(key: "faces", limit: 100, defaults: defaults) { day.now }
+        let upload = { FaceUploader(ledger: ledger, allowance: allowance) { faces, changeId in try await sending.send(faces, changeId) } }
+
+        let first = await upload().upload()
+        #expect(first == FaceUploadReport(sent: ["photo-01"], added: 100, isDeferred: true))
+        #expect(await upload().upload() == FaceUploadReport(isDeferred: true))
+        #expect(await sending.requests.count == 1)
+
+        day.now = day.now.addingTimeInterval(60)
+        let next = await upload().upload()
+        #expect(next == FaceUploadReport(sent: ["photo-02"], added: 1))
+        #expect(try await faces(of: "photo-02", in: repository).count == 2)
+    }
+
+    private final class Day: @unchecked Sendable {
+        var now: Date
+        init(_ now: Date) { self.now = now }
+    }
+}
+
 @Suite(.timeLimit(.minutes(1)))
 struct FaceUploaderRetryTests {
     private func left(_ ledger: AnalysisLedger) async -> [Photo.ID] {

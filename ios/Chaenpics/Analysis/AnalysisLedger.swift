@@ -40,6 +40,45 @@ actor AnalysisLedger {
         }
     }
 
+    /// 장부의 한 줄. `result`는 실패 기록(`AnalysisQueue.failureStep`)만 담고 계산한 값은 비워 둔다.
+    struct Entry: Equatable, Sendable {
+        let version: String
+        let result: Data
+    }
+
+    /// `photoIds`의 사진마다 적힌 줄(`[단계: 줄]`). 그 사진들의 줄만 읽는다.
+    /// 뒤에서 한 장씩 받아 계산할 때 장부 전체(1만 6천 장 × 계산 수)를 장마다 읽지 않는다. 특징값 같은 큰 값은 읽지 않는다.
+    /// 읽지 못하면 끝낸 게 없다고 답한다.
+    func steps(of photoIds: [Photo.ID]) -> [Photo.ID: [String: Entry]] {
+        do {
+            let database = try open()
+            var steps: [Photo.ID: [String: Entry]] = [:]
+            for start in stride(from: 0, to: photoIds.count, by: 500) {
+                let part = photoIds[start..<min(start + 500, photoIds.count)]
+                let marks = Array(repeating: "?", count: part.count).joined(separator: ", ")
+                let rows = try database.rows(
+                    """
+                    SELECT photo_id, step, version, CASE WHEN step LIKE '\(AnalysisQueue.failurePrefix)%' THEN result ELSE X'' END
+                    FROM analyses WHERE photo_id IN (\(marks))
+                    """,
+                    part.map { .text($0) }, columns: 4
+                )
+                for row in rows {
+                    steps[String(decoding: row[0], as: UTF8.self), default: [:]][String(decoding: row[1], as: UTF8.self)] =
+                        Entry(version: String(decoding: row[2], as: UTF8.self), result: row[3])
+                }
+            }
+            return steps
+        } catch {
+            return [:]
+        }
+    }
+
+    /// 한 줄을 지운다. 실패 기록을 계산이 성공한 뒤에 지울 때 쓴다.
+    func remove(_ photoId: Photo.ID, step: String) throws {
+        try open().run("DELETE FROM analyses WHERE photo_id = ? AND step = ?", .text(photoId), .text(step))
+    }
+
     /// 계산한 값. 그 버전으로 끝내지 않았으면 nil이다.
     func result(for photoId: Photo.ID, step: String, version: String) -> Data? {
         try? open().column(
