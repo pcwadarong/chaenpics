@@ -61,7 +61,7 @@ export function photoGrid(
           // 편집이 없는 칸은 전과 같은 길이다. 한 번 받으면 더 지켜보지 않는다.
           if (!entry.isIntersecting) continue;
           observer.unobserve(cell);
-          loader.load(photo.id, "thumb_sm").then(
+          loader.load(photo.id, "thumb_sm", photo.sha256).then(
             (url) => {
               image.src = url;
             },

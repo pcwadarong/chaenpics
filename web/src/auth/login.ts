@@ -11,8 +11,9 @@ export const LOGOUT_PATH = "/api/auth/logout";
  * - `expired`: 쓰는 중에 서버가 세션을 받지 않아(401) 로그인 화면으로 돌아왔다. 직접 로그아웃했을 때는 띄우지 않는다
  * - `failed`: Apple 창이 실패했거나 서버가 뜻밖의 답을 줬다. 시안에 없어 2번 모양에 이유만 뺐다
  * - `unavailable`: Apple의 로그인 스크립트를 받지 못해 버튼이 없다. 누를 것이 없어 새로고침을 권한다
+ * - `leftover`: 이 브라우저에 남은 사진 정보를 지우지 못했다. 화면에는 그리지 않지만 알린다(docs/CACHING.md 7절 "웹")
  */
-export type Notice = "unreachable" | "rejected" | "expired" | "failed" | "unavailable";
+export type Notice = "unreachable" | "rejected" | "expired" | "failed" | "unavailable" | "leftover";
 
 export const NOTICE_TEXT: Record<Notice, { title: string; detail: string }> = {
   unreachable: { title: "로그인하지 못했어요", detail: "서버에 닿지 못했어요. 다시 눌러 주세요" },
@@ -20,6 +21,7 @@ export const NOTICE_TEXT: Record<Notice, { title: string; detail: string }> = {
   expired: { title: "로그인이 풀렸어요", detail: "다시 로그인해 주세요" },
   failed: { title: "로그인하지 못했어요", detail: "다시 눌러 주세요" },
   unavailable: { title: "로그인하지 못했어요", detail: "Apple 로그인을 불러오지 못했어요. 새로고침해 주세요" },
+  leftover: { title: "이 브라우저에 남은 사진 정보를 지우지 못했어요", detail: "다른 탭을 닫고 새로고침해 주세요" },
 };
 
 /** Apple 창이 끝난 결과. Apple JS의 성공, 실패 이벤트를 이 값으로 옮겨 시험한다. */

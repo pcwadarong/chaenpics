@@ -5,6 +5,8 @@ import { defineConfig } from "vitest/config";
 const LOCAL_API = process.env.LOCAL_API ?? "http://localhost:8787";
 
 export default defineConfig({
+  // 이 브라우저에 남긴 사진 정보가 어느 서버의 것인지 가리는 데 쓴다(src/main.ts의 SERVER). 개발 서버에서만 읽는다.
+  define: { __LOCAL_API__: JSON.stringify(LOCAL_API) },
   server: {
     proxy: {
       // 브라우저는 개발 서버(같은 출처)의 /api로 부르고, 개발 서버가 로컬 api로 넘긴다.

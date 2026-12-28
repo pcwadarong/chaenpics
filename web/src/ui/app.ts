@@ -32,7 +32,7 @@ export function mountApp(
   exportDeps: ExportDeps,
   trash: TrashDeps,
   onSignOut?: () => Promise<SignOutResult>,
-) {
+): MountedApp {
   /** 휴지통으로 보내거나 되돌리면 사진 목록만 바꿔 끼운다. 목록을 다시 받지 않아서 보던 화면이 그대로다. */
   let library = received;
   let index: SearchIndex = searchIndex(library);
@@ -606,10 +606,36 @@ export function mountApp(
   function setPhotos(photos: Photo[]) {
     library = withPhotos(library, photos);
     index = searchIndex(library);
+    trash.wrote(photos);
     unpick();
     draw();
   }
+
+  return {
+    /**
+     * 뒤에서 맞춘 목록으로 바꾼다. 보던 화면, 스크롤, 고른 사진(아직 있는 것), 열어 둔 사진은 그대로다.
+     * 없어진 폴더를 보고 있었으면 "이 폴더가 없어요"가 된다. 히스토리는 쌓지 않는다.
+     */
+    replace(next: Library) {
+      if (!shell.isConnected) return;
+      for (const folder of next.folders) if (!library.folderById.has(folder.id)) expanded.add(folder.id);
+      library = next;
+      index = searchIndex(library);
+      if (picked !== null) picked = new Set([...picked].filter((id) => library.photoById.has(id)));
+      const scroll = window.scrollY;
+      const focused = document.activeElement;
+      // 검색 화면은 입력창을 새로 만든다. 치던 중이 아니면 초점을 가져가지 않는다.
+      draw();
+      if (view.kind === "search" && !(focused instanceof HTMLInputElement && focused.classList.contains("search-input"))) {
+        (document.activeElement as HTMLElement | null)?.blur();
+      }
+      window.scrollTo(0, scroll);
+    },
+  };
 }
+
+/** 그려 둔 화면. 뒤에서 맞춘 목록이 오면 `replace`로 바꾼다. */
+export type MountedApp = { replace: (next: Library) => void };
 
 const MISSING_PHOTO = "이 사진이 없어요. 휴지통으로 갔거나 지운 사진이에요";
 
@@ -627,11 +653,17 @@ export function unmountApp() {
   mounted.abort();
 }
 
-/** 휴지통 보내기와 되돌리기가 쓰는 것. `reload`는 목록을 처음부터 다시 받는다. */
-export type TrashDeps = { client: Client; reload: () => void };
+/**
+ * 휴지통 보내기와 되돌리기가 쓰는 것. `reload`는 목록을 처음부터 다시 받는다.
+ * `wrote`는 쓴 답으로 고친 사진 목록을 알린다. 뒤에서 맞추는 쪽(library/librarySource.ts)이 같은 목록을 들고 있게 한다.
+ */
+export type TrashDeps = { client: Client; reload: () => void; wrote: (photos: Photo[]) => void };
 
-/** `done`이면 페이지를 다시 불러오는 중, `canceled`면 묻는 창에서 그만둠, `failed`면 서버에 닿지 못해 쿠키가 그대로다. */
-export type SignOutResult = "done" | "canceled" | "failed";
+/**
+ * `done`이면 페이지를 다시 불러오는 중, `canceled`면 묻는 창에서 그만둠, `failed`면 서버에 닿지 못해 쿠키가 그대로다.
+ * `not_cleared`면 이 브라우저에 남은 사진 정보를 지우지 못해 로그아웃하지 않았다.
+ */
+export type SignOutResult = "done" | "canceled" | "failed" | "not_cleared";
 
 /** 누르면 끝날 때까지 다시 누를 수 없다. 그만뒀거나 서버에 닿지 못하면 그대로 머물고 다시 누를 수 있다. */
 function signOutButton(onSignOut: () => Promise<SignOutResult>) {
@@ -643,7 +675,12 @@ function signOutButton(onSignOut: () => Promise<SignOutResult>) {
       const result = await onSignOut();
       if (result === "done") return;
       element.disabled = false;
-      element.textContent = result === "failed" ? "로그아웃하지 못했어요. 다시 누르기" : "로그아웃";
+      element.textContent =
+        result === "failed"
+          ? "로그아웃하지 못했어요. 다시 누르기"
+          : result === "not_cleared"
+            ? "남은 사진 정보를 지우지 못했어요. 다시 누르기"
+            : "로그아웃";
     },
     "link-button",
   );
