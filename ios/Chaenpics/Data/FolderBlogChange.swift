@@ -9,7 +9,7 @@ struct FolderBlogChange: Identifiable, Hashable, Sendable {
 
 /// 시트에 적은 블로그 글 주소. 서버의 `blog_url_invalid`와 같은 규칙으로 보내기 전에 막는다(api/README "여행 폴더의 블로그 글 주소").
 struct FolderBlogAddress: Equatable {
-    /// 서버가 받는 길이. 서버처럼 UTF-16으로 센다.
+    /// 서버가 받는 길이. 서버처럼 UTF-16으로, 적은 그대로와 한글과 기호를 %로 바꾼 주소를 둘 다 센다.
     static let maxLength = 2_000
 
     enum Problem: Equatable {
@@ -41,7 +41,9 @@ struct FolderBlogAddress: Equatable {
         guard let url = URL(string: text) else { return .malformed }
         guard ["http", "https"].contains(url.scheme?.lowercased()) else { return .notWeb }
         if url.user() != nil || url.password() != nil { return .hasAccount }
-        return url.isWebAddress ? nil : .malformed
+        guard url.isWebAddress else { return .malformed }
+        // 한글 한 글자가 %로 9자가 된다. 서버도 저장할 모양(%로 바꾼 주소)으로 한 번 더 잰다.
+        return url.absoluteString.utf16.count > Self.maxLength ? .tooLong : nil
     }
 
     /// "naver.com:8080/x"처럼 쌍점 뒤가 숫자면 포트라 주소의 앞머리(`https:`)로 보지 않는다.
@@ -54,7 +56,8 @@ struct FolderBlogAddress: Equatable {
 extension FolderBlogAddress.Problem {
     var message: String {
         switch self {
-        case .tooLong: "주소는 \(FolderBlogAddress.maxLength.countText)자까지 넣을 수 있어요"
+        // 센 길이는 %로 바꾼 주소라 화면에 보이는 글자 수와 달라 숫자를 쓰지 않는다.
+        case .tooLong: "주소가 너무 길어요"
         case .hasSpace: "띄어쓰기나 줄바꿈 없이 주소만 넣어 주세요"
         case .notWeb: "http나 https로 시작하는 주소만 넣을 수 있어요"
         case .hasAccount: "아이디나 비밀번호가 든 주소는 넣을 수 없어요"

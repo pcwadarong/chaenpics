@@ -66,9 +66,11 @@ struct TripListTests {
         #expect(TripPeriod(days: ["2026-10-01", "2026-10-09", "2026-10-09"]) == TripPeriod(first: "2026-10-09", last: "2026-10-09"))
     }
 
-    @Test("사진 수가 같은 묶음이 둘일 때, 기간은 앞의 묶음이어야 한다")
-    func periodTiePicksEarlier() {
-        #expect(TripPeriod(days: ["2026-03-01", "2026-03-02", "2026-05-01", "2026-05-02"]) == TripPeriod(first: "2026-03-01", last: "2026-03-02"))
+    @Test("사진 수가 같은 묶음이 둘일 때, 기간은 뒤의 묶음이어야 한다")
+    func periodTiePicksLater() {
+        #expect(TripPeriod(days: ["2026-03-01", "2026-03-02", "2026-05-01", "2026-05-02"]) == TripPeriod(first: "2026-05-01", last: "2026-05-02"))
+        // 날짜가 초기화된 카메라는 옛 날짜로 찍는다. 같은 장 수여도 그쪽을 기간으로 쓰지 않는다.
+        #expect(TripPeriod(days: ["2000-01-01", "2000-01-01", "2026-10-03", "2026-10-04"]) == TripPeriod(first: "2026-10-03", last: "2026-10-04"))
     }
 
     /// 1970-01-01에서 며칠째인 날을 "2026-10-01"로. UTC로 세어 시험 기기의 시간대와 상관없다.
