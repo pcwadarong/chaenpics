@@ -71,22 +71,30 @@ struct TripName {
 
 /// 여행의 처음과 끝 날. 찍은 곳 기준의 날짜("2026-10-01")다.
 struct TripPeriod: Equatable, Sendable {
-    /// 가운데 날에서 이만큼 넘게 떨어진 날은 기간에서 뺀다.
-    static let reach = 30
+    /// 찍은 날 사이가 이만큼 넘게 비면 거기서 끊는다. 여행 중에 일주일 내내 한 장도 안 찍는 일은 드물고,
+    /// 카메라 날짜가 틀린 사진과 나중에 스캔한 필름은 대개 몇 주에서 몇 년 떨어져 있다.
+    /// 더 짧게 끊으면 사진 없이 며칠 쉰 긴 여행이 잘리고, 더 길게 두면 여행이 끝나고 한두 주 뒤에 받은 스캔이 기간에 붙는다.
+    static let gap = 7
 
     let first: String
     let last: String
 
-    /// 사진마다의 찍은 날(같은 날이 여러 번 나와도 된다). 날짜가 틀린 사진 몇 장 때문에 기간이 몇 년으로 벌어지지 않게,
-    /// 사진의 가운데 날(중앙값)에서 30일 넘게 떨어진 날은 뺀다. 장 수에는 그대로 들어간다.
+    /// 사진마다의 찍은 날(같은 날이 여러 번 나와도 된다). 찍은 날 사이가 `gap`일 넘게 빈 곳에서 묶음을 나누고,
+    /// 사진이 가장 많은 묶음의 처음과 끝을 쓴다. 날짜가 틀린 사진 몇 장 때문에 기간이 몇 년으로 벌어지지 않고,
+    /// 사진이 이어지는 한 한 달이 넘는 여행도 잘리지 않는다. 뺀 사진도 장 수에는 그대로 들어간다.
+    /// 사진 수가 같은 묶음이 둘이면 앞의 것을 쓴다.
     init?(days: [String]) {
         let dated = days.compactMap { day in Self.ordinal(of: day).map { (ordinal: $0, day: day) } }
             .sorted { $0.ordinal < $1.ordinal }
         guard !dated.isEmpty else { return nil }
-        let middle = dated[dated.count / 2].ordinal
-        let kept = dated.filter { abs($0.ordinal - middle) <= Self.reach }
-        first = kept.first!.day
-        last = kept.last!.day
+        var best = dated[0..<1]
+        var start = 0
+        for index in 1...dated.count where index == dated.count || dated[index].ordinal - dated[index - 1].ordinal > Self.gap {
+            if index - start > best.count { best = dated[start..<index] }
+            start = index
+        }
+        first = best.first!.day
+        last = best.last!.day
     }
 
     init(first: String, last: String) {
