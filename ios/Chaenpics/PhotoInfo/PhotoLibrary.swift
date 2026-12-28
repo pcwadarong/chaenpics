@@ -133,6 +133,11 @@ struct PhotoLibrary: Sendable, PhotoEditable, SimilarEditable {
         }
     }
 
+    /// 이 목록에 없는 폴더에 든 사진이 있는지. 사진 정보에서 새 폴더를 만들어 옮기면 저장된 수정은 폴더 id만 바꾼다.
+    func hasUnknownFolder(among photoIds: [Photo.ID]) -> Bool {
+        photoIds.contains { id in photosById[id].map { foldersById[$0.folderId] == nil } ?? false }
+    }
+
     private func folderPath(to folderId: Folder.ID) -> [String] {
         var names: [String] = []
         var next = foldersById[folderId]

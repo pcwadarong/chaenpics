@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 사진 정보의 폴더 줄에서 여는 옮기기. 사진 화면은 폴더 나무를 읽지 않아 열 때 읽고, 다 읽으면 다른 화면과 같은 옮기기 시트가 된다.
 /// 폴더 나무와 새 폴더 만들기는 검색 화면이 쓰는 것을 그대로 쓴다. 옮기기는 시트가 닫힌 뒤 뒤에서 보내고(`BatchSender`),
-/// 서버에 들어가면 사진 화면이 다시 읽어 폴더 줄에 새 폴더 이름이 나온다(`BatchSender.savedCount`).
+/// 서버에 들어가면 사진 화면이 모르는 폴더를 보고 다시 읽어 폴더 줄에 새 폴더 이름이 나온다(`PhotoLibrary.hasUnknownFolder`).
 struct PhotoMoveSheet: View {
     /// 보고 있는 칸의 사진. RAW와 함께 찍은 사진은 묶음 전체다.
     let photos: [Photo]

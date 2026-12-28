@@ -7,10 +7,6 @@ final class CleanupModel: MoveDestinations {
     let loader: Loader<CleanupContents>
     /// 다시 추천 안 함이나 되돌리기를 저장하는 중인 항목. 목록에서 빼 둔다.
     private(set) var savingIds: Set<CleanupItem.ID> = []
-    /// 휴지통으로 보내는 중인 사진. 목록에서 빼 둔다.
-    private(set) var trashingIds: Set<Photo.ID> = []
-    /// 저장하지 못한 마지막 삭제. 아래 알림으로 알리고 다시 보낼 수 있다.
-    private var failedTrash: BatchForm?
     /// 마지막으로 다시 추천 안 함으로 한 항목. 아래 알림에서 한 번에 되돌린다.
     private(set) var dismissal: [CleanupItem.ID]?
     /// 저장하지 못한 선택. 다시 추천 안 하려던 것은 true, 되돌리려던 것은 false다. 화면에는 저장된 값만 보여준다.
@@ -120,45 +116,31 @@ final class CleanupModel: MoveDestinations {
 
     // MARK: 휴지통으로 보내기
 
-    /// 확인한 삭제를 뒤에서 저장한다. 그동안 그 사진은 목록에서 빠져, 바로 다음 것을 고를 수 있다.
-    /// 저장하지 못하면 사진이 다시 나오고 아래 알림으로 알린다. 되돌리기는 다른 한꺼번에 바꾸기처럼 `BatchUndoNotice`가 한다.
-    func trash(_ form: BatchForm) {
-        let ids = form.target.changingIds
-        trashingIds.formUnion(ids)
-        if failedTrash === form { failedTrash = nil }
-        Task {
-            let isSaved = await form.save()
-            // 저장한 것을 보이는 값에 넣은 뒤에 숨긴 것을 푼다. 거꾸로 하면 지운 사진이 잠깐 다시 보인다.
-            loader.applySavedEdits()
-            trashingIds.subtract(ids)
-            if !isSaved { failedTrash = form }
-            if form.isUncertain || !isSaved { reload() }
-        }
+    /// 휴지통으로 보내는 중인 사진. 보내기는 옮기기, 그리드 삭제와 같은 줄(`BatchSender`)이 하고, 그동안 목록과 용량에서 뺀다.
+    /// 실패하면 빠져 사진이 다시 나오고, 이유와 다시 시도는 `BatchUndoNotice`가 알린다.
+    var trashingIds: Set<Photo.ID> { editor.batchSender.trashingIds(shownEditCount: loader.appliedEditCount) }
+
+    /// 보이는 항목을 모두 정리하면 줄어드는 용량. 휴지통으로 보내는 중인 사진은 뺀다.
+    var totalBytes: Int? {
+        guard loader.value != nil else { return nil }
+        let trashing = trashingIds
+        return CleanupContents.totalBytes(of: CleanupKind.allCases.flatMap { items($0, hiding: trashing) })
     }
-
-    var trashFailureMessage: String? { failedTrash?.errorMessage }
-
-    /// 같은 변경 id로 다시 보낸다. 대상이 달라져 멈춘 것은 다시 보내지 않고 다시 고르게 한다(`BatchForm.isConfirming`).
-    var canRetryTrash: Bool { failedTrash.map { $0.isConfirming && $0.hasPhotosToChange && $0.isReady } ?? false }
-
-    func retryTrash() {
-        guard canRetryTrash, let failedTrash else { return }
-        trash(failedTrash)
-    }
-
-    func closeTrashFailure() { failedTrash = nil }
 
     /// 저장 중이라 숨긴 것을 뺀 항목. 화면, 고르기, 지울 대상 계산이 모두 이 값을 쓴다.
     /// 비슷한 사진 묶음은 저장 중인 구성원과 짝만 빼고, 지울 칸이 남지 않으면 묶음도 뺀다.
-    func items(_ kind: CleanupKind) -> [CleanupItem] {
-        (loader.value?.items(kind) ?? []).compactMap(shown)
+    func items(_ kind: CleanupKind) -> [CleanupItem] { items(kind, hiding: trashingIds) }
+
+    /// 줄을 돌아 만드는 `trashingIds`를 항목마다 다시 만들지 않게 한 번 받아 넘긴다.
+    private func items(_ kind: CleanupKind, hiding trashing: Set<Photo.ID>) -> [CleanupItem] {
+        (loader.value?.items(kind) ?? []).compactMap { shown($0, hiding: trashing) }
     }
 
     var dismissedItems: [CleanupItem] {
         (loader.value?.dismissedItems ?? []).compactMap { savingIds.contains($0.id) ? nil : $0 }
     }
 
-    private func shown(_ item: CleanupItem) -> CleanupItem? {
+    private func shown(_ item: CleanupItem, hiding trashingIds: Set<Photo.ID>) -> CleanupItem? {
         guard !savingIds.contains(item.id) else { return nil }
         guard item.photos.contains(where: { trashingIds.contains($0.id) }) else { return item }
         guard item.keptPhoto != nil else { return nil }

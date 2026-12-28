@@ -114,6 +114,11 @@ struct CleanupContents: Sendable, PhotoEditable {
         summarize()
     }
 
+    /// 여러 분류에 걸친 사진도 한 번만 더한다.
+    static func totalBytes(of items: [CleanupItem]) -> Int {
+        Set(items.flatMap(\.removablePhotos)).reduce(0) { $0 + $1.bytes }
+    }
+
     private mutating func summarize() {
         tree = FolderTree(folders: folders, photos: photos)
         let blogPhotos = tree.topFolder(named: "블로그 대기").map(tree.allPhotos) ?? []
@@ -130,7 +135,7 @@ struct CleanupContents: Sendable, PhotoEditable {
             .compactMap { item in dismissedAtById[item.id].map { (item, $0) } }
             .sorted { ($1.1, $0.0.id.targetId) < ($0.1, $1.0.id.targetId) }
             .map(\.0)
-        totalBytes = Set(shown.flatMap(\.removablePhotos)).reduce(0) { $0 + $1.bytes }
+        totalBytes = Self.totalBytes(of: shown)
 
         let photoIdsByTag = Dictionary(grouping: photoTags, by: \.tagId).mapValues { Set($0.map(\.photoId)) }
         temporaryTags = tags
