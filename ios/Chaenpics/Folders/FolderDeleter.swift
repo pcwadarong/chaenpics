@@ -10,7 +10,7 @@ import Observation
 /// send ─→ [기다림] ─차례→ deleteFolder
 ///     ├─ 성공 ─→ 되돌리기 알림(deletions), 그 안의 화면을 닫고(justGone) 떠 있는 화면이 다시 읽는다(changeCount)
 ///     └─ 실패 ─→ 알림에 이유. 수가 달라졌으면 "다시 보기"로 새 수의 시트, 답을 못 받았으면 같은 변경 id로 "확인"
-///                 답을 못 받은 알림을 닫으면 unsettled에 두고, 다음에 폴더 목록을 읽을 때 정리한다(settle)
+///                 답을 못 받은 알림을 닫으면 unsettled에 두고, 다음에 서버에서 새 폴더 목록을 받으면 정리한다(settle)
 /// ```
 ///
 /// 시트는 고르면 바로 닫힌다. 보내는 동안 화면은 그대로 쓰고, 잠깐 안에 끝나지 않으면 "폴더 지우는 중"을 보인다(소유자 결정 2026-12-28).
@@ -77,9 +77,10 @@ final class FolderDeleter {
     /// 지우거나 되돌릴 때마다 는다. 떠 있는 화면이 다시 읽는다(`LoadsModifier`). 답에 사진이 없어 화면마다 고칠 값이 없다.
     private(set) var changeCount = 0
 
-    /// 되돌리기가 `confirmation_required`로 받은 새 장 수. 다시 시도는 이 수로 보낸다.
-    @ObservationIgnored private var undoCounts: [PhotoChange.ID: Int] = [:]
-    /// 닫은 알림을 정리하려고 다시 보낸 것. 실패해도 알림을 또 띄우지 않는다.
+    /// 되돌리기가 `confirmation_required`로 받은 새 장 수. 다시 시도는 이 수로 보내고, 되돌리기 알림의 설명과 버튼도 이 수를 쓴다.
+    private var undoCounts: [PhotoChange.ID: Int] = [:]
+    @ObservationIgnored private var isSettling = false
+    /// 닫은 알림을 정리하려고 다시 보낸 것. 실패해도 알림, "지우는 중", 다시 읽기를 띄우지 않는다.
     @ObservationIgnored private var quietIds: Set<PhotoChange.ID> = []
     @ObservationIgnored private var draining: Task<Void, Never>?
     private let repository: any PhotoRepository
@@ -129,14 +130,19 @@ final class FolderDeleter {
         if failure.reason == .unknown { unsettled.append(failure.request) }
     }
 
-    /// 답을 못 받은 채 닫은 요청을 폴더 목록으로 정리한다. 폴더가 없으면 지워진 것이라 같은 변경 id로 다시 보내
-    /// 서버가 첫 답을 주게 하고 되돌리기 알림을 띄운다. 폴더가 그대로면 지워지지 않은 것이라 잊는다.
+    /// 답을 못 받은 채 닫은 요청을 서버에서 새로 받은 폴더 목록으로 정리한다. 폴더가 없으면 지워진 것이라 같은 변경 id로
+    /// 다시 보내 서버가 첫 답을 주게 하고 되돌리기 알림을 띄운다. 폴더가 그대로면 지워지지 않은 것이라 잊는다.
     /// 폴더가 있을 때 다시 보내면 사용자가 닫은 뒤에 지우게 되어, 없을 때만 보낸다.
-    func settle(liveFolderIds: Set<Folder.ID>) {
-        guard !unsettled.isEmpty else { return }
+    /// 받아 둔 목록밖에 없으면(서버에 닿지 못함) 아무것도 정하지 않고 그대로 둔다. 옛 목록에는 지운 폴더가 남아 있을 수 있고,
+    /// 그 목록으로 보내면 실패 → 다시 읽기 → 또 보내기가 인터넷이 없는 동안 끝없이 돈다.
+    func settle() async {
+        guard !unsettled.isEmpty, !isSettling else { return }
+        isSettling = true
+        defer { isSettling = false }
+        guard let live = await repository.serverFolderIds() else { return }
         let requests = unsettled
         unsettled = []
-        for request in requests where !liveFolderIds.contains(request.plan.folder.id) && !isSending(request.plan.folder.id) {
+        for request in requests where !live.contains(request.plan.folder.id) && !isSending(request.plan.folder.id) {
             enqueue(request, quietly: true)
         }
     }
@@ -150,7 +156,7 @@ final class FolderDeleter {
     /// 서버가 다른 장 수를 주면(`confirmation_required`) 그 수를 남기고 `UndoCountChanged`로 알린다. 다시 시도가 그 수로 보낸다.
     /// 되돌린 뒤 답만 잃고 다시 누르면 서버는 `already_undone`이다. 되돌려진 것이라 같은 정리를 한다.
     func undo(_ done: Done) async throws {
-        let count = undoCounts[done.id] ?? done.deletion.photoCount
+        let count = photoCount(of: done)
         do {
             _ = try await repository.undoChange(id: done.deletion.id, confirmedCount: count > 1 ? count : nil)
         } catch PhotoRepositoryError.alreadyUndone {
@@ -163,6 +169,9 @@ final class FolderDeleter {
         deletions.removeAll { $0.id == done.id }
         changeCount += 1
     }
+
+    /// 되돌릴 때 확인받을 장 수. 서버가 새 수를 줬으면 그 수다.
+    func photoCount(of done: Done) -> Int { undoCounts[done.id] ?? done.deletion.photoCount }
 
     /// 다른 곳(옮기기)에서 폴더가 이미 없다는 답을 받았다. 떠 있는 화면이 폴더 목록을 다시 읽는다.
     func folderWentMissing() { changeCount += 1 }
@@ -182,7 +191,8 @@ final class FolderDeleter {
     private func drain() async {
         let progress = Task { [progressDelay] in
             try? await Task.sleep(for: progressDelay)
-            if !Task.isCancelled { isSlow = true }
+            // 닫은 알림을 정리하는 것만 가는 중이면 사용자가 기다리는 일이 아니다.
+            if !Task.isCancelled, waiting.contains(where: { !quietIds.contains($0.id) }) { isSlow = true }
         }
         while let request = waiting.first {
             await deliver(request)
@@ -195,7 +205,8 @@ final class FolderDeleter {
 
     private func deliver(_ request: Request) async {
         let plan = request.plan
-        let isQuiet = quietIds.remove(request.id) != nil
+        let isQuiet = quietIds.contains(request.id)
+        defer { quietIds.remove(request.id) }
         do {
             let deletion = try await repository.deleteFolder(
                 plan.folder.id, mode: request.mode, confirmed: plan.counts(for: request.mode), changeId: request.changeId
@@ -207,12 +218,12 @@ final class FolderDeleter {
             }
         } catch {
             let reason = Self.reason(error)
-            if !isQuiet {
-                failures.append(Failure(request: request, reason: reason))
-            } else if reason == .unknown {
-                // 또 닿지 못했다. 다음에 읽을 때 다시 본다.
-                unsettled.append(request)
+            guard !isQuiet else {
+                // 또 닿지 못했으면 다음에 새 목록을 받을 때 다시 본다. 다시 읽기를 부르지 않는다. 부르면 그 읽기가 또 settle을 부른다.
+                if reason == .unknown { unsettled.append(request) }
+                return
             }
+            failures.append(Failure(request: request, reason: reason))
         }
         changeCount += 1
     }

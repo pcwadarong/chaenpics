@@ -183,10 +183,17 @@ extension HTTPPhotoRepository {
         let body = FolderDeleteBody(
             changeId: changeId, confirmedPhotoCount: confirmed.photoCount, confirmedFolderCount: confirmed.folderCount
         )
-        let answer = try await sender.sendRetrying(
-            .post, "/folders/\(id)/\(mode == .remove ? "remove" : "trash")", body: try APIClient.encoder.encode(body),
-            undoing: nil, patch: { _, _ in LibraryPatch() }
-        )
+        let answer: (status: Int, data: Data, retried: Bool)
+        do {
+            answer = try await sender.sendRetrying(
+                .post, "/folders/\(id)/\(mode == .remove ? "remove" : "trash")", body: try APIClient.encoder.encode(body),
+                undoing: nil, patch: { _, _ in LibraryPatch() }
+            )
+        } catch {
+            // 답을 잃었으면 지워졌을 수 있다. 받아 둔 목록을 서버의 값으로 보지 않게 다음 읽기가 다시 받는다.
+            await library.needsFetch()
+            throw error
+        }
         await library.needsFetch()
         let reply: FolderDeleteReply = try APIClient.decode(status: answer.status, data: answer.data)
         return FolderDeletion(

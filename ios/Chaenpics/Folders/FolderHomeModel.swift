@@ -6,10 +6,10 @@ struct FolderHomeModel {
 
     init(repository: any PhotoRepository, editor: PhotoEditor) {
         self.repository = repository
-        // 답을 못 받은 채 닫은 폴더 지우기는 폴더 목록을 새로 읽을 때 정리한다(`FolderDeleter.settle`).
+        // 답을 못 받은 채 닫은 폴더 지우기는 서버에서 새 목록을 받았을 때만 정리한다(`FolderDeleter.settle`).
         loader = Loader(editor: editor) { [deleter = editor.folderDeleter] in
-            let (home, liveFolderIds) = try await Self.fetchHome(from: repository)
-            await deleter.settle(liveFolderIds: liveFolderIds)
+            let home = try await Self.fetchHome(from: repository)
+            await deleter.settle()
             return home
         }
     }
@@ -24,12 +24,11 @@ struct FolderHomeModel {
     }
 
     /// 사진이 많아도 화면이 멈추지 않게 메인 스레드 밖에서 계산한다.
-    private nonisolated static func fetchHome(from repository: any PhotoRepository) async throws -> (FolderHome, Set<Folder.ID>) {
+    private nonisolated static func fetchHome(from repository: any PhotoRepository) async throws -> FolderHome {
         async let folders = repository.folders()
         async let photos = repository.allPhotos()
         async let memos = repository.memos()
         async let inboxId = repository.inboxFolderId()
-        let live = try await folders
-        return (try await FolderHome(folders: live, photos: photos, memos: memos, inboxId: inboxId), Set(live.map(\.id)))
+        return try await FolderHome(folders: folders, photos: photos, memos: memos, inboxId: inboxId)
     }
 }

@@ -106,9 +106,10 @@ struct FolderDeleteNotices: View {
     private func failureNotice(_ failure: FolderDeleter.Failure, in deleter: FolderDeleter) -> some View {
         switch failure.reason {
         case .unknown:
-            // 같은 변경 id로 다시 보내면 서버가 지웠는지 답한다. 닫아도 다음에 폴더를 읽을 때 정리한다(`settle`).
+            // 같은 변경 id로 다시 보내 서버가 지웠는지 답하게 한다. 이미 지워졌으면 두 번 지우지 않는다.
+            // 닫아도 다음에 서버에서 새 폴더 목록을 받으면 정리한다(`settle`).
             SaveNotice(
-                message: failure.message, buttonTitle: "확인", action: { deleter.retry(failure) }, close: { deleter.close(failure) }
+                message: failure.message, buttonTitle: "다시 지우기", action: { deleter.retry(failure) }, close: { deleter.close(failure) }
             )
         case .other:
             SaveNotice(
@@ -192,11 +193,12 @@ extension FolderDeleter.Done {
     @MainActor
     func undoPrompt(in deleter: FolderDeleter) -> UndoPrompt {
         let name = plan.folder.name
-        let photos = deletion.photoCount > 0 ? "\(name) 폴더와 사진 \(deletion.photoCount.photoCountText)을" : "\(name) 폴더를"
+        let count = deleter.photoCount(of: self)
+        let photos = count > 0 ? "\(name) 폴더와 사진 \(count.photoCountText)을" : "\(name) 폴더를"
         return UndoPrompt(
             title: "폴더 지우기 되돌리기",
             detail: deletion.mode == .remove ? "\(photos) 원래대로 되돌려요" : "\(photos) 휴지통에서 꺼내요",
-            count: deletion.photoCount,
+            count: count,
             laterChange: deletion.mode == .remove ? "옮기거나 지운" : "휴지통에서 꺼낸",
             fileName: { plan.fileNames[$0] }
         ) { try await deleter.undo(self) }

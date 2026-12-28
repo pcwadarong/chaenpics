@@ -346,6 +346,9 @@ struct FolderDeleteTests {
         #expect(!didUndo)
         let failure = try #require(editor.undoFailures.first)
         #expect(failure.message == "그사이 되돌릴 사진이 6장이 되었어요. 다시 시도하면 6장을 되돌려요")
+        // 되돌리기 알림의 설명과 버튼도 새 수를 쓴다.
+        #expect(stale.undoPrompt(in: deleter).detail == "간직 폴더와 사진 6장을 원래대로 되돌려요")
+        #expect(stale.undoPrompt(in: deleter).confirmTitle == "6장 모두 되돌리기")
         #expect(failure.form.canUndo)
         #expect(!(try await repository.folders().contains { $0.id == "folder-keep" }))
 
@@ -353,41 +356,95 @@ struct FolderDeleteTests {
         #expect(try await repository.photos(in: "folder-keep").count == 6)
     }
 
-    @Test("답을 못 받은 알림을 닫았을 때, 다음에 폴더를 읽어 지워져 있으면 되돌리기를 띄우고 그대로면 보내지 않아야 한다", .timeLimit(.minutes(1)))
-    func closedUnknownSettlesOnNextRead() async throws {
+    /// 첫 지우기는 저장됐는데 답을 잃고, 사용자가 그 알림을 닫았다. 서버 스위치로 인터넷이 없는 때를 만든다.
+    private static func closedAfterLostAnswer(
+        editStep: @escaping @Sendable (Int) -> ScriptedRepository.Step = { $0 == 1 ? .succeedThenFail : .normal }
+    ) async throws -> (ScriptedRepository, PhotoEditor, FolderDeleter.Failure) {
         let base = MockPhotoRepository(library: try .load())
-        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
+        let repository = ScriptedRepository(base: base, editStep: editStep)
         let editor = PhotoEditor(repository: repository)
-        let deleter = editor.folderDeleter
-        deleter.send(try await Self.plan("folder-keep", in: base), mode: .remove)
-        await deleter.untilIdle()
-        let failure = try #require(deleter.failures.first)
+        editor.folderDeleter.send(try await Self.plan("folder-keep", in: base), mode: .remove)
+        await editor.folderDeleter.untilIdle()
+        let failure = try #require(editor.folderDeleter.failures.first)
         #expect(failure.reason == .unknown)
         #expect(failure.message == "간직 폴더를 지웠는지 확인하지 못했어요")
+        editor.folderDeleter.close(failure)
+        #expect(editor.folderDeleter.unsettled.map(\.id) == [failure.id])
+        return (repository, editor, failure)
+    }
 
-        deleter.close(failure)
-        #expect(deleter.failures.isEmpty)
-        #expect(deleter.unsettled.map(\.id) == [failure.id])
-        // 폴더 홈이 목록을 새로 읽으면 정리한다.
-        await FolderHomeModel(repository: repository, editor: editor).loader.load()
+    @Test("인터넷이 없을 때 폴더 홈을 여러 번 읽어도, 닫은 알림을 다시 보내지 않고 요청을 버리지 않아야 한다", .timeLimit(.minutes(1)))
+    func offlineReadsDoNotResend() async throws {
+        let (repository, editor, failure) = try await Self.closedAfterLostAnswer()
+        await repository.server.set(false)
+        let home = FolderHomeModel(repository: repository, editor: editor)
+        let sent = await repository.editCalls.count
+        let changes = editor.folderDeleter.changeCount
+
+        for _ in 0..<5 {
+            await home.loader.load()
+            await editor.folderDeleter.untilIdle()
+        }
+
+        #expect(await repository.editCalls.count == sent)
+        #expect(editor.folderDeleter.changeCount == changes)
+        // 받아 둔 목록에는 간직이 아직 있지만 그것으로 "안 지워졌다"고 정하지 않는다.
+        #expect(try await repository.base.folders().contains { $0.id == "folder-keep" } == false)
+        #expect(editor.folderDeleter.unsettled.map(\.id) == [failure.id])
+        #expect(editor.folderDeleter.failures.isEmpty)
+    }
+
+    @Test("서버에서 새 목록을 받으면 닫은 알림을 한 번만 다시 보내 되돌리기를 띄워야 한다", .timeLimit(.minutes(1)))
+    func freshListResendsOnce() async throws {
+        let (repository, editor, failure) = try await Self.closedAfterLostAnswer()
+        await repository.server.set(false)
+        let home = FolderHomeModel(repository: repository, editor: editor)
+        await home.loader.load()
+        let sent = await repository.editCalls.count
+
+        await repository.server.set(true)
+        await home.loader.load()
+        await editor.folderDeleter.untilIdle()
+        await home.loader.load()
+        await editor.folderDeleter.untilIdle()
+
+        #expect(await repository.editCalls.count == sent + 1)
+        #expect(editor.folderDeleter.unsettled.isEmpty)
+        #expect(editor.folderDeleter.failures.isEmpty)
+        #expect(editor.folderDeleter.deletions.map(\.id) == [failure.id])
+        #expect(editor.folderDeleter.justGone.folderIds == ["folder-keep"])
+    }
+
+    @Test("다시 보낸 것도 닿지 못했을 때, 다시 읽기와 지우는 중을 띄우지 않고 다음 새 목록을 기다려야 한다", .timeLimit(.minutes(1)))
+    func quietResendFailureStaysQuiet() async throws {
+        let (repository, editor, failure) = try await Self.closedAfterLostAnswer(editStep: { $0 == 1 ? .succeedThenFail : .fail })
+        let deleter = editor.folderDeleter
+        let changes = deleter.changeCount
+
+        await deleter.settle()
         await deleter.untilIdle()
 
-        #expect(deleter.unsettled.isEmpty)
+        #expect(await repository.editCalls.count == 2)
+        #expect(deleter.changeCount == changes)
+        #expect(!deleter.isSlow)
         #expect(deleter.failures.isEmpty)
-        #expect(deleter.deletions.map(\.id) == [failure.id])
-        #expect(deleter.justGone.folderIds == ["folder-keep"])
+        #expect(deleter.unsettled.map(\.id) == [failure.id])
+    }
 
-        // 지워지지 않은 채 닫은 것은 폴더가 그대로라 다시 보내지 않는다.
+    @Test("지워지지 않은 채 닫은 알림은 새 목록에 폴더가 그대로라 보내지 않고 잊어야 한다", .timeLimit(.minutes(1)))
+    func notDeletedIsForgotten() async throws {
         var trouble = MockPhotoRepository.Trouble()
         trouble.failedEditCount = 1
         let offline = MockPhotoRepository(library: try .load(), trouble: trouble)
-        let other = FolderDeleter(repository: offline)
-        other.send(try await Self.plan("folder-blog", in: offline), mode: .remove)
-        await other.untilIdle()
-        other.close(try #require(other.failures.first))
-        other.settle(liveFolderIds: Set(try await offline.folders().map(\.id)))
-        await other.untilIdle()
-        #expect(other.unsettled.isEmpty && other.deletions.isEmpty && other.failures.isEmpty)
+        let deleter = FolderDeleter(repository: offline)
+        deleter.send(try await Self.plan("folder-blog", in: offline), mode: .remove)
+        await deleter.untilIdle()
+        deleter.close(try #require(deleter.failures.first))
+
+        await deleter.settle()
+        await deleter.untilIdle()
+
+        #expect(deleter.unsettled.isEmpty && deleter.deletions.isEmpty && deleter.failures.isEmpty)
         #expect(try await offline.folders().contains { $0.id == "folder-blog" })
     }
 

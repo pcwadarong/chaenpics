@@ -21,6 +21,9 @@ protocol PhotoRepository: OriginalFiles {
     func deleteFolder(
         _ id: Folder.ID, mode: FolderDeleteMode, confirmed: FolderCounts, changeId: PhotoChange.ID
     ) async throws -> FolderDeletion
+    /// 서버에서 새로 받은 폴더 목록의 id. 서버에 닿지 못해 받아 둔 목록만 있으면 nil이다. 받지 않고 지금 가진 것만 본다.
+    /// 답을 못 받은 폴더 지우기를 정리할 때(`FolderDeleter.settle`) 받아 둔 옛 목록으로 판단하지 않으려고 쓴다.
+    func serverFolderIds() async -> Set<Folder.ID>?
     /// 모든 폴더의 사진. 휴지통에 있는 사진은 뺀다.
     func allPhotos() async throws -> [Photo]
     /// 이 폴더에 바로 들어 있는 사진만 준다. 하위 폴더의 사진과 휴지통에 있는 사진은 뺀다.
@@ -181,6 +184,11 @@ protocol PhotoRepository: OriginalFiles {
     func viewOriginal(of photo: Photo, decode: @Sendable (URL) -> UIImage?) async throws -> UIImage?
     /// 동영상 원본을 다 받기 전에 틀 수 있게 필요한 부분만 읽는 통로. 원본은 읽기만 한다.
     func originalStream(of photo: Photo) -> any OriginalStream
+}
+
+extension PhotoRepository {
+    /// 목데이터처럼 읽는 값이 곧 서버의 값인 저장소.
+    func serverFolderIds() async -> Set<Folder.ID>? { try? Set(await folders().map(\.id)) }
 }
 
 extension PhotoRepository {
