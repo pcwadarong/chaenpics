@@ -183,6 +183,7 @@ actor HTTPLibrarySync {
         self.changesInterval = changesInterval
         self.foregroundGap = foregroundGap
         self.isExpensiveNetwork = isExpensiveNetwork
+        NetworkCost.startWatching()
         self.wallClock = wallClock
         self.showsSavedFirst = showsSavedFirst ?? { [client] in !client.isLoginExpired }
         self.outsideWrites = outsideWrites
@@ -520,12 +521,20 @@ actor HTTPLibrarySync {
         schedule = active ? Task { await self.syncWhenDue() } : nil
     }
 
+    /// 토큰 없이 30분을 기다리던 중에 첫 토큰이 생겼다. 그대로 두면 다른 기기의 변경이 30분 가까이 안 보인다.
+    /// 막 받았으니 앞으로 온 때처럼 바로 묻지 않고 `changesInterval` 뒤로 다시 잡는다.
+    private func rescheduleForChanges() {
+        guard isActive else { return }
+        schedule?.cancel()
+        schedule = Task { await self.syncWhenDue(cameForward: false) }
+    }
+
     /// `/sync`가 있으면 앞으로 온 때 바로, 그 뒤로 앞의 받기에서 `changesInterval`이 지나고 쓰기가 `quietDelay` 동안 없을 때마다 받는다.
     /// 옛 서버면 앞의 받기에서 `syncInterval`이 지난 뒤 목록 전체를 받는다. 앱이 뒤로 가면 멈춘다.
     /// 받은 적이 없거나 디스크의 값만 있으면 받지 않는다. 그때는 화면의 다음 읽기가 받는다(켠 뒤 디스크 값을 맞추는 받기도 그 하나다).
     /// 바뀐 것이 있을 때만 떠 있는 화면이 다시 읽게 한다. 5분마다 아무것도 바뀌지 않았는데 화면마다 목록을 다시 거르지 않는다.
-    private func syncWhenDue() async {
-        var cameForward = true
+    private func syncWhenDue(cameForward: Bool = true) async {
+        var cameForward = cameForward
         while isActive, !Task.isCancelled {
             let now = ContinuousClock.now
             let canSync = hasSyncRoute && received?.sync != nil
@@ -588,7 +597,7 @@ actor HTTPLibrarySync {
         fetchingGeneration = nil
         abandonedInARow = 0
         syncFailures = 0
-        let shown = received?.library
+        let shown = received?.library, couldSync = received?.sync != nil
         let library: HTTPLibrary, sync: SyncPoint?, changed: Bool, filesChanged: Bool
         switch loaded {
         case .full(let fetched, let point):
@@ -599,9 +608,15 @@ actor HTTPLibrarySync {
             library = base.applying(changes, embeddings: embeddings)
             sync = SyncPoint(token: changes.token, fullAt: fullAt)
             changed = changes.hasChanges
-            filesChanged = !changes.removedPhotoIds.isEmpty || changes.photos.contains { $0.editJson != nil }
+            // 편집을 되돌린 사진은 새 값에 `editJson`이 없다. 앞의 값에 편집이 있었는지도 본다.
+            let editedBefore = changes.photos.isEmpty ? [] : Set(
+                (base.photos + base.trashed.map(\.photo)).lazy.filter { $0.editJson != nil }.map(\.id)
+            )
+            filesChanged = !changes.removedPhotoIds.isEmpty
+                || changes.photos.contains { $0.editJson != nil || editedBefore.contains($0.id) }
         }
         received = Received(library: library, at: .now, isWritten: false, isFromDisk: false, sync: sync)
+        if !couldSync, sync != nil, hasSyncRoute { rescheduleForChanges() }
         // 받는 동안에는 쓰지 않으므로(`whileWriting`), 받기 전에 끝난 쓰기는 모두 이 값에 들어 있다.
         mustFetch = false
         outsideWritesSeen = outsideWritesNow
@@ -660,18 +675,11 @@ actor HTTPLibrarySync {
         }
         let answer: SyncAnswer?
         do {
-            answer = try await askChanges(since: point.token)
+            answer = try await countingFailures { try await self.askChanges(since: point.token) }
         } catch let error as SyncUnreadable {
             // 답을 풀지 못했다. 받아 둔 목록에 넣으면 조용히 깨지고 다음 `/sync`부터는 맞출 길이 없다. 전체를 받는다.
             Self.log.error("바뀐 것을 읽지 못해 전체를 받아요: \(error.what, privacy: .public)")
             return try await loadFull(token: nil)
-        } catch {
-            // 서버가 답했는데 오류면 센다. 세 번 이어지면 그 세션은 전체 받기로 돌아간다. 닿지 못한 것은 세지 않는다.
-            switch error {
-            case APIError.unreachable, is CancellationError: break
-            default: syncFailures += 1
-            }
-            throw error
         }
         guard let answer else {
             hasSyncRoute = false
@@ -686,12 +694,26 @@ actor HTTPLibrarySync {
         case .changes(let changes):
             guard let base = received?.library else { return try await loadFull(token: changes.token) }
             let needed = base.facesNeedingEmbeddings(changes)
-            guard let embeddings = try await askEmbeddings(needed) else {
+            guard let embeddings = try await countingFailures({ try await self.askEmbeddings(needed) }) else {
                 // 벡터를 따로 주는 라우트가 없는 서버다. 벡터가 든 목록 전체를 받는다.
                 return try await loadFull(token: nil)
             }
             // 벡터를 받는 동안 쓰기가 이 받기를 버렸을 수 있다. 넣을지는 받는 쪽이 순번으로 본다.
             return .changes(changes, embeddings: embeddings, fullAt: point.fullAt)
+        }
+    }
+
+    /// 서버가 답했는데 오류면 센다. 세 번 이어지면 그 세션은 전체 받기로 돌아간다(`maxSyncFailures`).
+    /// 닿지 못한 것은 세지 않는다. 읽지 못한 답(`SyncUnreadable`)은 부르는 쪽이 곧바로 전체를 받는다.
+    private func countingFailures<Value>(_ body: () async throws -> Value) async throws -> Value {
+        do {
+            return try await body()
+        } catch {
+            switch error {
+            case APIError.unreachable, is CancellationError, is SyncUnreadable: break
+            default: syncFailures += 1
+            }
+            throw error
         }
     }
 
@@ -705,11 +727,10 @@ actor HTTPLibrarySync {
                 token = try await askToken()
             } catch {
                 // 닿지 못했으면 목록도 받지 못한다. 그 밖의 오류(읽지 못한 답, 서버 오류)는 토큰 없이 받는다.
-                // 그러면 다음에도 전체를 받는다. 목록은 그대로 쓸 수 있다.
+                // 그러면 다음 받기도 전체이고 그때 토큰을 다시 묻는다. `/sync`를 끄는 것은 404일 때뿐이다(`askToken`).
                 if error.isUnreachable || error is CancellationError { throw error }
                 Self.log.error("토큰을 받지 못했어요: \(String(describing: error), privacy: .public)")
             }
-            if token == nil { hasSyncRoute = hasSyncRoute && given != nil }
         }
         let library = try await Self.load(from: client)
         return .full(library, token.map { SyncPoint(token: $0, fullAt: wallClock()) })

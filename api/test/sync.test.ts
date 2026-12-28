@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, type RunnerTask } from "vitest";
 import { purgeTrash } from "../src/jobs/purgeTrash.ts";
 import { readSync } from "../src/routes/sync.ts";
 import { useServer, type Json } from "./server.ts";
@@ -134,8 +134,12 @@ async function appLists(): Promise<Record<string, Json>> {
   return lists;
 }
 
-afterAll(() => {
-  if (recorded.length === 0) return;
+/** `-t`로 몇 개만 돌렸는지. 그때는 경우가 일부만 모여, 고정값과 견주거나 그것으로 덮어쓰면 안 된다. */
+const isFiltered = (task: RunnerTask): boolean =>
+  task.type === "test" ? task.mode === "skip" || task.mode === "todo" : task.tasks.some(isFiltered);
+
+afterAll(({}, file) => {
+  if (recorded.length === 0 || isFiltered(file)) return;
   if (process.env.WRITE_SYNC_FIXTURES === "1") {
     // 경우마다 시드의 같은 행이 되풀이돼서, 행은 한 번만 적고 목록은 그 번호로 적는다. 그대로 적으면 5MB가 넘는다.
     const rowsOf = new Map<string, number>();
@@ -222,8 +226,12 @@ describe("GET /sync 토큰", () => {
   it("since 없이 부르면 지금의 토큰만 주고, 바뀐 것이 없으면 빈 답이어야 한다", async () => {
     const { token, ...rest } = await sync();
     expect(rest).toStrictEqual({});
-    expect(await sync(token)).toStrictEqual({
-      token,
+    // 토큰의 at은 초 단위 지금 시각이라 두 번 부르는 사이에 초가 바뀔 수 있다.
+    const { at: _at, ...anchors } = tokenParts(token);
+    const { token: again, ...changes } = await sync(token);
+    const { at: _againAt, ...againAnchors } = tokenParts(again);
+    expect(againAnchors).toStrictEqual(anchors);
+    expect(changes).toStrictEqual({
       photos: [],
       removed_photo_ids: [],
       days: [],

@@ -101,6 +101,24 @@ private func changeFetches(_ host: String) -> Int {
     FakeServer.requests(host).filter { $0.path == "/sync" && $0.url!.query()?.contains("since=") == true }.count
 }
 
+/// 정한 요청에 정한 횟수만큼 정한 답(기본은 500)을 준다. 키는 "GET /sync"(토큰), "GET /sync?since", "POST /faces/embeddings" 같은 것.
+private final class Failures: @unchecked Sendable {
+    private let lock = NSLock()
+    private var left: [String: (count: Int, reply: FakeServer.Reply)] = [:]
+    func fail(_ key: String, times: Int, with reply: FakeServer.Reply = .json(500, #"{"error":"internal"}"#)) {
+        lock.withLock { left[key] = (times, reply) }
+    }
+    func reply(_ request: URLRequest) -> FakeServer.Reply? {
+        let since = request.url?.query()?.contains("since=") == true ? "?since" : ""
+        let key = "\(request.httpMethod ?? "") \(request.path)\(since)"
+        return lock.withLock {
+            guard let (count, reply) = left[key], count > 0 else { return nil }
+            left[key] = (count - 1, reply)
+            return reply
+        }
+    }
+}
+
 private func emptyCache() -> LibraryCache {
     LibraryCache(directory: URL.temporaryDirectory.appending(path: "SyncTests-\(UUID().uuidString)", directoryHint: .isDirectory))
 }
@@ -217,6 +235,61 @@ struct SyncTests {
         #expect(FakeServer.requests(host).filter { $0.path == "/sync" }.count == 1)
     }
 
+    @Test("토큰의 답을 읽지 못해도 /sync를 끄지 않고 다음 전체 받기에서 토큰을 다시 물어야 한다")
+    func unreadableTokenKeepsSync() async throws {
+        let server = try WriteServer()
+        server.serveSync()
+        let failures = Failures()
+        failures.fail("GET /sync", times: 1, with: .json(200, "{}"))
+        let host = FakeServer.start { failures.reply($0) ?? server.handle($0) }
+        let library = HTTPLibrarySync(client: makeClient(host: host), outsideWrites: { 0 })
+        _ = try await library.refresh()
+        _ = try await library.refresh()
+        _ = try await library.refresh()
+        #expect(fullFetches(host) == 2)
+        #expect(changeFetches(host) == 1)
+    }
+
+    @Test("얼굴 벡터를 받다가 서버 오류가 세 번 이어지면 목록 전체로 돌아가야 한다")
+    func embeddingFailuresFallBackToFull() async throws {
+        let server = try WriteServer()
+        server.serveSync()
+        let failures = Failures()
+        let host = FakeServer.start { failures.reply($0) ?? server.handle($0) }
+        let library = HTTPLibrarySync(client: makeClient(host: host), outsideWrites: { 0 })
+        _ = try await library.refresh()
+        let photoId = try #require(server.photos.first?.id)
+        server.changeElsewhere { seed in
+            seed.library.faces.append(Face(id: "face-sync-new", photoId: photoId, tagId: nil, embedding: [0.1, 0.2]))
+        }
+        failures.fail("POST /faces/embeddings", times: 10)
+        for _ in 0..<3 { await #expect(throws: (any Error).self) { try await library.refresh() } }
+
+        let fetched = try await library.refresh()
+        #expect(fullFetches(host) == 2)
+        #expect(fetched.faces.first { $0.id == "face-sync-new" }?.embedding == [0.1, 0.2])
+    }
+
+    @Test("토큰이 없어 30분을 기다리던 중에 첫 토큰이 생기면 5분 주기로 다시 잡아야 한다")
+    func firstTokenReschedules() async throws {
+        let server = try WriteServer()
+        server.serveSync()
+        let host = FakeServer.start(server.handle)
+        let library = HTTPLibrarySync(
+            client: makeClient(host: host), syncInterval: .seconds(3600), changesInterval: .milliseconds(50),
+            quietDelay: .zero, foregroundGap: .zero, outsideWrites: { 0 }
+        )
+        // 켜자마자 앞으로 온 때다. 아직 받은 것이 없어 옛 주기로 잠든다.
+        await library.setActive(true)
+        _ = try await library.refresh()
+        server.changeElsewhere { seed in seed.library.photos[0].favorite.toggle() }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await library.backgroundSyncs == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        await library.setActive(false)
+        #expect(await library.backgroundSyncs >= 1)
+        #expect(changeFetches(host) >= 1)
+    }
+
     @Test("하루가 지나면 Wi-Fi에서 한 번 전체를 받고, 데이터 요금이 드는 망이면 미뤄야 한다", arguments: [false, true])
     func dailyFullFetch(isExpensive: Bool) async throws {
         let server = try WriteServer()
@@ -322,6 +395,16 @@ struct PendingAttachmentResendTests {
         #expect(await reopened.state().unsent.isEmpty)
         let message = await MainActor.run { PendingChangesForm.resendFailure(AttachmentChangedElsewhere()) }
         #expect(message == "다른 곳에서 먼저 고쳐서 보내지 않았어요. 필요하면 다시 고쳐 주세요")
+    }
+
+    @Test("change_id가 겹쳐 새 id로 바꿔 남길 때도 본 메모를 같이 남겨야 한다")
+    func renamedKeepsSeenValue() throws {
+        let memo = Memo(id: "memo-1", targetKind: .photo, targetId: "photo-02", body: "처음 글", updatedAt: .init(timeIntervalSince1970: 1_800_000_000))
+        let change = PendingChange(
+            changeId: "change-1", method: .patch, path: "/memos/memo-1", body: Data(#"{"change_id":"change-1","body":"새 글"}"#.utf8),
+            photoIds: ["photo-02"], savedAt: .now, unchangedFrom: .memo(memo)
+        )
+        #expect(try change.renamed("change-2").unchangedFrom == .memo(memo))
     }
 
     @Test("그 메모가 그대로면 같은 id로 다시 보내야 한다")

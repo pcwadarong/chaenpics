@@ -618,7 +618,8 @@ extension PendingChange {
         json["change_id"] = newId
         return PendingChange(
             changeId: newId, method: method, path: path, body: try JSONSerialization.data(withJSONObject: json),
-            photoIds: photoIds, savedAt: savedAt, isPlaceFill: isPlaceFill, attachmentIdsBefore: attachmentIdsBefore
+            photoIds: photoIds, savedAt: savedAt, isPlaceFill: isPlaceFill, attachmentIdsBefore: attachmentIdsBefore,
+            unchangedFrom: unchangedFrom
         )
     }
 
