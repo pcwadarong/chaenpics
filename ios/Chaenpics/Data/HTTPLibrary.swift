@@ -694,7 +694,15 @@ actor HTTPLibrarySync {
         case .changes(let changes):
             guard let base = received?.library else { return try await loadFull(token: changes.token) }
             let needed = base.facesNeedingEmbeddings(changes)
-            guard let embeddings = try await countingFailures({ try await self.askEmbeddings(needed) }) else {
+            let embeddings: [Face.ID: [Double]?]?
+            do {
+                embeddings = try await countingFailures { try await self.askEmbeddings(needed) }
+            } catch let error as SyncUnreadable {
+                // 바뀐 것의 답을 읽지 못한 때와 같다. 세 번을 기다리지 않고 전체를 받는다.
+                Self.log.error("얼굴 벡터를 읽지 못해 전체를 받아요: \(error.what, privacy: .public)")
+                return try await loadFull(token: nil)
+            }
+            guard let embeddings else {
                 // 벡터를 따로 주는 라우트가 없는 서버다. 벡터가 든 목록 전체를 받는다.
                 return try await loadFull(token: nil)
             }
@@ -779,7 +787,11 @@ actor HTTPLibrarySync {
                 .post, "/faces/embeddings", body: try APIClient.encoder.encode(Body(ids: batch))
             )
             if status == 404 { return nil }
-            for item in try APIClient.decode(status: status, data: data, as: Answer.self).items { embeddings[item.id] = item.embedding }
+            guard (200..<300).contains(status) else { throw ServerError.decode(status: status, data: data) }
+            guard let answer = try? APIClient.decoder.decode(Answer.self, from: data) else {
+                throw SyncUnreadable(what: "faces/embeddings")
+            }
+            for item in answer.items { embeddings[item.id] = item.embedding }
         }
         return embeddings
     }
