@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+import UIKit
 @testable import Chaenpics
 
 private func emptyLedger() -> AnalysisLedger {
@@ -24,22 +25,27 @@ private func solidImage() -> CGImage {
     return context.makeImage()!
 }
 
-/// 폰에 받아 둔 썸네일. 받으면(`FakeFetcher`) 생기고, 캐시를 지운 것처럼 뺄 수 있다. `broken`은 받아도 그림이 아니다.
+/// 폰에 받아 둔 썸네일. 받으면(`FakeFetcher`) 생기고, 캐시를 지운 것처럼 뺄 수 있다.
+/// `broken`은 받아도 그림이 아니고, `unreadableNow`는 파일은 있는데 지금 읽지 못한다(그사이 지워짐, 메모리가 모자람).
 private final class SavedFiles: AnalysisImageSource, @unchecked Sendable {
     private let lock = NSLock()
     private var saved: Set<Photo.ID>
     let broken: Set<Photo.ID>
+    let unreadableNow: Set<Photo.ID>
 
-    init(_ saved: Set<Photo.ID> = [], broken: Set<Photo.ID> = []) {
+    init(_ saved: Set<Photo.ID> = [], broken: Set<Photo.ID> = [], unreadableNow: Set<Photo.ID> = []) {
         self.saved = saved
         self.broken = broken
+        self.unreadableNow = unreadableNow
     }
 
     func save(_ id: Photo.ID) { lock.withLock { _ = saved.insert(id) } }
     func removeAll() { lock.withLock { saved.removeAll() } }
 
     func image(for photoId: Photo.ID) async throws -> CGImage? {
-        lock.withLock { saved.contains(photoId) && !broken.contains(photoId) } ? solidImage() : nil
+        guard lock.withLock({ saved.contains(photoId) }) else { return nil }
+        if broken.contains(photoId) { throw AnalysisImageUnreadable() }
+        return unreadableNow.contains(photoId) ? nil : solidImage()
     }
 
     func isSaved(_ photoId: Photo.ID) async -> Bool { lock.withLock { saved.contains(photoId) } }
@@ -81,12 +87,26 @@ private final class FakeGate: AnalysisFetchGate, @unchecked Sendable {
     func allowsFetching() -> Bool { lock.withLock { open } }
 }
 
-/// 비슷한 사진 계산 두 가지와 같은 이름의 가짜 계산. 시뮬레이터에는 특징값 계산이 없어 이름만 빌린다.
+/// 비슷한 사진 계산 두 가지와 같은 이름의 가짜 계산. 시뮬레이터에는 특징값 계산이 없어 이름만 빌린다. `failing`의 사진은 늘 실패한다.
 private struct NamedAnalyzer: PhotoAnalyzer {
     let step: String
     var version = "1"
+    var failing: Set<Photo.ID> = []
 
-    func analyze(_ image: CGImage, photoId: Photo.ID) async throws -> Data { Data(photoId.utf8) }
+    func analyze(_ image: CGImage, photoId: Photo.ID) async throws -> Data {
+        if failing.contains(photoId) { throw Failed() }
+        return Data(photoId.utf8)
+    }
+
+    struct Failed: Error {}
+}
+
+/// 목록을 몇 번 읽었는지 센다. 차례마다 한 번 읽는다.
+private final class PlanReads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reads = 0
+    var count: Int { lock.withLock { reads } }
+    func read() { lock.withLock { reads += 1 } }
 }
 
 private let similarAnalyzers: [any PhotoAnalyzer] = [
@@ -95,9 +115,12 @@ private let similarAnalyzers: [any PhotoAnalyzer] = [
 
 @Suite(.timeLimit(.minutes(1)))
 struct FetchGateTests {
-    private let wifi = DeviceFetchGate.Conditions(isOffCellular: true, isExpensive: false, isConstrained: false, isLowPower: false, thermal: .nominal)
+    private let wifi = DeviceFetchGate.Conditions(
+        isOffCellular: true, isExpensive: false, isConstrained: false, isLowPower: false, thermal: .nominal, freeBytes: 5_000_000_000
+    )
 
-    /// 끝난 기준: Wi-Fi(VPN을 켠 것 포함)일 때만 받는다. 셀룰러, 핫스팟(요금이 드는 Wi-Fi), 저데이터 모드, 저전력 모드, 폰이 뜨거울 때는 멈춘다.
+    /// 끝난 기준: Wi-Fi(VPN을 켠 것 포함)일 때만 받는다. 셀룰러, 핫스팟(요금이 드는 Wi-Fi), 저데이터 모드, 저전력 모드, 폰이 뜨거울 때,
+    /// 남은 공간이 5GB보다 적거나 잴 수 없을 때는 멈춘다.
     @Test func fetchesOnlyOnFreeWiFiWhenThePhoneIsCalm() {
         #expect(DeviceFetchGate.allows(wifi))
         var fair = wifi
@@ -119,7 +142,11 @@ struct FetchGateTests {
         hot.thermal = .serious
         var critical = wifi
         critical.thermal = .critical
-        for blocked in [cellular, cellularVPN, hotspot, lowData, lowPower, hot, critical] {
+        var lowDisk = wifi
+        lowDisk.freeBytes = 4_999_999_999
+        var unknownDisk = wifi
+        unknownDisk.freeBytes = nil
+        for blocked in [cellular, cellularVPN, hotspot, lowData, lowPower, hot, critical, lowDisk, unknownDisk] {
             #expect(!DeviceFetchGate.allows(blocked))
         }
     }
@@ -177,13 +204,16 @@ struct AnalysisFetchTests {
 
     private func runner(
         _ queue: AnalysisQueue, fetcher: FakeFetcher, gate: FakeGate = FakeGate(open: true), limit: Int = 100,
-        defaults: UserDefaults = emptyDefaults(), rest: Duration? = nil
+        defaults: UserDefaults = emptyDefaults(), rest: Duration? = nil, reads: PlanReads = PlanReads()
     ) -> AnalysisRunner {
         let fetching = AnalysisRunner.Fetching(
             fetcher: fetcher, gate: gate, allowance: DailyAllowance(key: "fetch", limit: limit, defaults: defaults), interval: .zero
         )
         let plan = plan
-        return AnalysisRunner(queue: queue, fetching: fetching, rest: rest) { plan }
+        return AnalysisRunner(queue: queue, fetching: fetching, rest: rest) {
+            reads.read()
+            return plan
+        }
     }
 
     /// 끝난 기준: 그리드에서 보지 않은 사진도 계산한다. 폰에 있는 썸네일을 먼저 쓰고, 없는 것만 받는다.
@@ -278,20 +308,118 @@ struct AnalysisFetchTests {
         #expect(await ledger.done(step: AnalysisQueue.unreadableStep, version: AnalysisQueue.unreadableVersion) == ["b1"])
     }
 
-    /// 끝난 기준: 앱이 앞에 있는 동안 그리드가 받은 썸네일도 쉬었다가 다시 보고 계산한다. 다 하면 멈춘다.
-    @Test func picksUpThumbnailsTheGridSavedMeanwhile() async throws {
+    /// 끝난 기준: 받을 수 없는 동안(셀룰러 같은)은 목록과 장부를 다시 훑지 않고 받을 수 있는지만 본다.
+    /// 받을 수 있게 되면 그사이 그리드가 받은 썸네일까지 계산하고, 다 하면 멈춘다.
+    @Test func waitsWithoutRescanningUntilItCanFetch() async throws {
         let files = SavedFiles(["a1", "a2", "v1"])
         let fetcher = FakeFetcher(files: files)
         let gate = FakeGate(open: false)
+        let reads = PlanReads()
         let queue = AnalysisQueue(ledger: emptyLedger(), images: files, analyzers: similarAnalyzers)
-        let runner = runner(queue, fetcher: fetcher, gate: gate, rest: .milliseconds(20))
+        let runner = runner(queue, fetcher: fetcher, gate: gate, rest: .milliseconds(10), reads: reads)
         runner.resume()
         while runner.progress.similarRemaining != 1 { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(reads.count == 1)
 
         files.save("b1")
+        gate.set(true)
         let report = try #require(await runner.finished())
         #expect(Set(report.analyzed) == ["a1", "a2", "b1", "v1"])
         #expect(fetcher.fetched.isEmpty)
         #expect(runner.progress.similarRemaining == 0)
+    }
+
+    /// 끝난 기준: 받았는데 지금 읽지 못한 사진(그사이 캐시가 지움, 메모리가 모자람)은 계산할 수 없다고 적지 않는다.
+    /// 이번에는 다시 받지 않고, 다음에 앱을 열 때 다시 해 본다. 남은 수에는 남는다.
+    @Test func unreadableForNowIsRetriedNextTime() async throws {
+        let ledger = emptyLedger()
+        let files = SavedFiles(unreadableNow: ["b1"])
+        let fetcher = FakeFetcher(files: files)
+        let queue = AnalysisQueue(ledger: ledger, images: files, analyzers: similarAnalyzers)
+        let runner = runner(queue, fetcher: fetcher, rest: .milliseconds(10))
+        runner.resume()
+        _ = await runner.finished()
+
+        #expect(fetcher.fetched.filter { $0 == "b1" }.count == 1)
+        #expect(await ledger.done(step: AnalysisQueue.unreadableStep, version: AnalysisQueue.unreadableVersion).isEmpty)
+        #expect(runner.progress.similarRemaining == 1)
+    }
+
+    /// 끝난 기준: 폰에서 계산이 늘 실패하는 사진은 앱을 세 번 열어 세 번 실패하면 계산할 수 없다고 적는다.
+    /// 그 전까지는 남은 수에 남고, 적은 뒤에는 빠진다. 한 번 열 때는 한 번만 해 본다.
+    @Test func analysisThatAlwaysFailsEndsAfterThreeRuns() async throws {
+        let ledger = emptyLedger()
+        let files = SavedFiles(["a1", "a2", "b1", "v1"])
+        let analyzers: [any PhotoAnalyzer] = [
+            NamedAnalyzer(step: FeaturePrintAnalyzer.step, failing: ["b1"]), NamedAnalyzer(step: SharpnessAnalyzer.step),
+        ]
+        let queue = AnalysisQueue(ledger: ledger, images: files, analyzers: analyzers)
+        for run in 1...AnalysisQueue.failureLimit {
+            let runner = runner(queue, fetcher: FakeFetcher(files: files), rest: .milliseconds(10))
+            runner.resume()
+            let report = try #require(await runner.finished())
+            #expect(report.failed == ["b1"])
+            #expect(runner.progress.similarRemaining == (run < AnalysisQueue.failureLimit ? 1 : 0))
+        }
+        #expect(await ledger.done(step: AnalysisQueue.unreadableStep, version: AnalysisQueue.unreadableVersion) == ["b1"])
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct AnalysisThumbnailFetchTests {
+    /// 서버의 답마다 어떻게 되는지. 정말 없는 것(404)만 `missing`이라 계산할 수 없다고 적고,
+    /// 다시 하면 될 수 있는 것(로그인 풀림, 서버 오류, 끊김, 취소, 디스크에 쓰지 못함)은 `stopped`로 이번 받기만 멈춘다.
+    @Test(arguments: [
+        ("받음", ThumbnailFetch.saved),
+        ("R2에 파일 없음 404", .missing),
+        ("서버에 사진 없음 404", .missing),
+        ("로그인 풀림 401", .stopped),
+        ("서버 오류 503", .stopped),
+        ("서버 오류 500", .stopped),
+        ("연결 끊김", .stopped),
+        ("인터넷 없음", .stopped),
+        ("취소", .stopped),
+        ("디스크에 쓰지 못함", .stopped),
+    ])
+    func sortsServerAnswers(_ answer: String, _ expected: ThumbnailFetch) async throws {
+        let jpeg = try #require(UIImage(cgImage: solidImage()).jpegData(compressionQuality: 0.8))
+        let host = FakeServer.start { request in
+            let toR2 = FakeServer.Reply.redirect(to: URL(string: "http://r2.\(request.url!.host()!.replacing("r2.", with: ""))/bucket/thumb.jpg")!)
+            let onR2 = request.url!.host()!.hasPrefix("r2.")
+            switch answer {
+            case "받음", "디스크에 쓰지 못함": return onR2 ? .file(200, contentType: "image/jpeg", jpeg) : toR2
+            case "R2에 파일 없음 404":
+                return onR2 ? .file(404, contentType: "application/xml", Data("<Error><Code>NoSuchKey</Code></Error>".utf8)) : toR2
+            case "서버에 사진 없음 404": return .json(404, #"{"error":"photo_not_found","photo_ids":["p1"]}"#)
+            case "로그인 풀림 401": return .json(401, #"{"error":"unauthorized"}"#)
+            case "서버 오류 503": return .json(503, #"{"error":"unavailable"}"#)
+            case "서버 오류 500": return .file(500, contentType: "text/plain", Data("oops".utf8))
+            case "연결 끊김": return .drop(.networkConnectionLost)
+            case "인터넷 없음": return .drop(.notConnectedToInternet)
+            default: return .drop(.cancelled)
+            }
+        }
+        let directory = URL.temporaryDirectory.appending(path: "AnalysisThumbnailFetch-\(host)", directoryHint: .isDirectory)
+        let files = PhotoFileCache(directory: directory)
+        if answer == "디스크에 쓰지 못함" {
+            // 썸네일 폴더 자리에 파일이 있어 폴더를 만들지 못한다. 디스크가 가득 찼을 때와 같은 갈래(쓰기 오류)다.
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data().write(to: directory.appending(path: PhotoFileCache.File.thumbSm.rawValue))
+        }
+        let repository = makeRepository(host: host, files: files)
+
+        #expect(await repository.fetchForAnalysis("p1") == expected)
+        if expected == .saved {
+            #expect(files.existing("p1", sha256: testContentHash("p1"), .thumbSm) != nil)
+        }
+    }
+
+    /// 받아 둔 목록에 없는 사진은 어느 파일인지 몰라 묻지 않는다.
+    @Test func unknownPhotoIsNotAsked() async throws {
+        let host = FakeServer.start { _ in .json(500, "{}") }
+        let repository = makeRepository(host: host, contentHash: { _ in nil })
+        #expect(await repository.fetchForAnalysis("p1") == .unknown)
+        #expect(FakeServer.requests(host).isEmpty)
     }
 }

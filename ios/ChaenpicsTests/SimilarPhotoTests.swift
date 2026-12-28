@@ -302,6 +302,23 @@ struct SimilarUploaderTests {
         #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02", "photo-06"])
     }
 
+    /// 끝난 기준: 덩어리 [01, 02, 06]에서 02만 계산할 수 없을 때(서버에 없음, 그림이 아님) 02를 기다리지 않고 01과 06을 묶는다.
+    /// 기다리면 그 덩어리는 영영 묶이지 않는데 정리 탭의 "더 살펴보고 있어요"는 사라진다.
+    @Test func groupsAroundAnUnreadablePhoto() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: nil, sharpness: nil)
+        try await scene.add("photo-06", minutes: 2, x: 0.05)
+        #expect(await scene.uploader().upload() == SimilarUploadReport(waiting: 1))
+
+        try await scene.ledger.record("photo-02", step: AnalysisQueue.unreadableStep, version: AnalysisQueue.unreadableVersion, result: Data())
+        let report = await scene.uploader().upload()
+
+        #expect(report == SimilarUploadReport(sentPhotos: 3, groups: 1))
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-06"])
+        #expect(try await scene.group(of: "photo-02").isEmpty)
+    }
+
     /// 남길 한 장은 장부의 선명도로도 고른다. photo-01과 02는 해상도와 촬영 정보가 같아 더 선명한 02를 남긴다.
     /// 선명도를 아직 재지 않은 사진이 있는 덩어리는 기다린다. 먼저 보내면 흔들림을 보지 않은 추천이 서버에 남는다.
     @Test func keepsTheSharperAndWaitsForSharpness() async throws {

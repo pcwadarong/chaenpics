@@ -40,6 +40,29 @@ actor AnalysisLedger {
         }
     }
 
+    /// `photoIds`의 사진마다 끝낸 계산과 그 버전(`[단계: 버전]`). 그 사진들의 줄만 읽는다.
+    /// 뒤에서 한 장씩 받아 계산할 때 장부 전체(1만 6천 장 × 계산 수)를 장마다 읽지 않는다. 읽지 못하면 끝낸 게 없다고 답한다.
+    func steps(of photoIds: [Photo.ID]) -> [Photo.ID: [String: String]] {
+        do {
+            let database = try open()
+            var steps: [Photo.ID: [String: String]] = [:]
+            for start in stride(from: 0, to: photoIds.count, by: 500) {
+                let part = photoIds[start..<min(start + 500, photoIds.count)]
+                let marks = Array(repeating: "?", count: part.count).joined(separator: ", ")
+                let rows = try database.rows(
+                    "SELECT photo_id, step, version FROM analyses WHERE photo_id IN (\(marks))", part.map { .text($0) }, columns: 3
+                )
+                for row in rows {
+                    steps[String(decoding: row[0], as: UTF8.self), default: [:]][String(decoding: row[1], as: UTF8.self)] =
+                        String(decoding: row[2], as: UTF8.self)
+                }
+            }
+            return steps
+        } catch {
+            return [:]
+        }
+    }
+
     /// 계산한 값. 그 버전으로 끝내지 않았으면 nil이다.
     func result(for photoId: Photo.ID, step: String, version: String) -> Data? {
         try? open().column(

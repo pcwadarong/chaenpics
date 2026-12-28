@@ -7,7 +7,8 @@ import Observation
 /// 한 차례는 이렇게 돈다. 남은 사진이 없으면 끝나고, 다음에 앱이 앞으로 올 때 새 사진을 본다.
 /// 1. 폰에 받아 둔 썸네일이 있는 사진을 계산한다. 네트워크를 쓰지 않는다.
 /// 2. 받아도 될 때(`AnalysisFetchGate`) 남은 사진의 썸네일을 한 장씩 받아 계산한다. 같은 덩어리의 사진을 이어서 받아 덩어리가 빨리 끝난다.
-/// 3. 이번 차례에 계산한 것이 없으면 `rest`만큼 쉰다. 그사이 그리드가 받은 썸네일과 바뀐 네트워크를 다음 차례에 본다.
+/// 3. 받을 수 없으면(셀룰러, 오늘 받을 만큼 받음) 목록과 장부를 다시 훑지 않고 `rest`마다 받을 수 있는지만 본다. 받을 수 있게 되면 다음 차례를 돈다.
+///    받을 수 있는데 이번 차례에 계산한 것이 없으면(서버에 닿지 못함) `rest`만큼 쉬고 다음 차례를 돈다.
 @MainActor
 final class AnalysisRunner {
     /// 이만큼 계산할 때마다 찾은 얼굴과 잰 선명도를 올린다. 2만 장을 다 계산할 때까지 기다리지 않는다.
@@ -20,9 +21,7 @@ final class AnalysisRunner {
     nonisolated static let fetchInterval: Duration = .milliseconds(500)
     /// 하루(UTC)에 뒤에서 받는 썸네일 수. 한 장이 Worker 요청 1번, D1 읽기 1행이다. Worker 무료 한도(하루 10만 요청)의 10분의 1이다.
     nonisolated static let dailyFetchLimit = 10_000
-    /// 이만큼 받을 때마다 남은 수를 다시 센다. 장부를 1만 6천 줄씩 읽어서 한 장마다 세지 않는다.
-    nonisolated static let countEvery = 25
-    /// 계산할 것이 남았는데 이번 차례에 하나도 못 했을 때 쉬는 시간.
+    /// 계산할 것이 남았는데 이번 차례에 하나도 못 했을 때 쉬는 시간. 받을 수 없을 때는 이 간격으로 받을 수 있는지만 본다.
     nonisolated static let restInterval: Duration = .seconds(60)
 
     /// 정리 탭이 보는 남은 수.
@@ -34,6 +33,9 @@ final class AnalysisRunner {
         let gate: any AnalysisFetchGate
         let allowance: DailyAllowance
         var interval: Duration = AnalysisRunner.fetchInterval
+
+        /// 지금 한 장이라도 받을 수 있는지. 목록과 장부를 읽지 않는다.
+        var canFetch: Bool { gate.allowsFetching() && allowance.remaining > 0 }
     }
 
     private let work: Work
@@ -137,8 +139,8 @@ final class AnalysisRunner {
 @MainActor
 @Observable
 final class AnalysisProgress {
-    /// 비슷한 사진을 찾으려고 아직 계산하지 않은 사진 수. 처음 세기 전에는 nil이다.
-    /// 계산할 수 없는 사진(썸네일이 없음)과 이번에 계산이 실패한 사진은 넣지 않는다. 동영상과 스크린샷은 처음부터 후보가 아니다.
+    /// 비슷한 사진을 찾으려고 아직 계산하지 않은 사진 수. 처음 세기 전에는 nil이다. `SimilarUploader`가 기다리는 사진과 같다.
+    /// 계산할 수 없다고 적은 사진(서버에 없음, 그림이 아님, 계산이 거듭 실패함)은 넣지 않는다. 동영상과 스크린샷은 처음부터 후보가 아니다.
     var similarRemaining: Int?
 }
 
@@ -194,10 +196,12 @@ private struct Work: Sendable {
     /// 계산하고 올린 것을 세는 것.
     private struct Tally {
         var report = AnalysisReport()
-        /// 이번 작업에서 계산이 실패한 사진. 같은 썸네일로 다시 해도 같아서 다음에 앱이 앞으로 올 때까지 다시 하지 않는다.
-        var failed: Set<Photo.ID> = []
+        /// 이번 작업에서 다시 하지 않을 사진. 계산이 실패했거나(다음에 앱을 열 때 다시 해 본다), 받았는데 지금 읽지 못했다.
+        var skipped: Set<Photo.ID> = []
         var sinceUpload = 0
         var unsentSimilar = 0
+        /// 비슷한 사진을 찾으려고 남은 사진. 차례마다 한 번 장부에서 세고, 그 뒤로는 계산한 사진만 다시 본다.
+        var similarLeft: Set<Photo.ID> = []
     }
 
     func run() async -> AnalysisReport? {
@@ -210,25 +214,31 @@ private struct Work: Sendable {
         var tally = Tally()
         while !Task.isCancelled {
             let before = tally.report.analyzed.count
-            let pending = await queue.pending(plan.photoIds).filter { !tally.failed.contains($0) }
-            await count(plan, leaving: tally.failed)
+            let pending = await queue.pending(plan.photoIds).filter { !tally.skipped.contains($0) }
+            await count(plan, &tally)
             if pending.isEmpty { break }
             // 1. 폰에 있는 썸네일부터. 네트워크를 쓰지 않는다.
             let saved = await queue.saved(pending)
             for start in stride(from: 0, to: saved.count, by: AnalysisRunner.uploadEvery) {
-                let part = await queue.run(Array(saved[start..<min(start + AnalysisRunner.uploadEvery, saved.count)]))
-                guard await add(part, &tally) else { break }
-                await count(plan, leaving: tally.failed)
+                let ids = Array(saved[start..<min(start + AnalysisRunner.uploadEvery, saved.count)])
+                guard await add(await queue.run(ids), of: ids, &tally) else { break }
             }
             // 2. 받아도 되면 남은 사진의 썸네일을 받으며 계산한다.
-            if let fetching, !Task.isCancelled { await fetch(plan, with: fetching, &tally) }
+            if let fetching, !Task.isCancelled {
+                let savedIds = Set(saved)
+                await fetch(plan.fetchOrder(pending.filter { !savedIds.contains($0) }), with: fetching, &tally)
+            }
             await flush(&tally)
-            await count(plan, leaving: tally.failed)
-            guard let rest, !Task.isCancelled else { break }
-            // 3. 하나도 못 했으면 쉬었다가 목록부터 다시 읽는다. 그사이 사진이 들고 났을 수 있다.
-            if tally.report.analyzed.count == before {
+            // 3. 다음 차례. 받을 수 없으면 받을 수 있을 때까지 훑지 않고 기다린다.
+            guard let rest, let fetching, !Task.isCancelled else { break }
+            if !fetching.canFetch {
+                while !Task.isCancelled, !fetching.canFetch {
+                    try? await Task.sleep(for: rest)
+                }
+            } else if tally.report.analyzed.count == before {
                 try? await Task.sleep(for: rest)
             }
+            // 그사이 사진이 들고 났을 수 있어 목록부터 다시 읽는다.
             guard !Task.isCancelled, let next = try? await self.plan() else { break }
             plan = next
         }
@@ -236,41 +246,37 @@ private struct Work: Sendable {
         return tally.report
     }
 
-    /// 남은 사진의 썸네일을 한 장씩 받아 계산한다. 받으면 안 되는 때가 되거나, 오늘 받을 만큼 받았거나, 서버에 닿지 못하면 멈춘다.
-    private func fetch(_ plan: AnalysisPlan, with fetching: AnalysisRunner.Fetching, _ tally: inout Tally) async {
-        let pending = await queue.pending(plan.photoIds).filter { !tally.failed.contains($0) }
-        var sinceCount = 0
-        for photoId in plan.fetchOrder(pending) {
-            guard !Task.isCancelled, fetching.gate.allowsFetching(), fetching.allowance.remaining > 0 else { return }
+    /// `order`의 썸네일을 한 장씩 받아 계산한다. 받으면 안 되는 때가 되거나, 오늘 받을 만큼 받았거나, 서버에 닿지 못하면 멈춘다.
+    private func fetch(_ order: [Photo.ID], with fetching: AnalysisRunner.Fetching, _ tally: inout Tally) async {
+        for photoId in order where !tally.skipped.contains(photoId) {
+            guard !Task.isCancelled, fetching.canFetch else { return }
             let started = ContinuousClock.now
             switch await fetching.fetcher.fetchForAnalysis(photoId) {
             case .saved:
                 fetching.allowance.use(1)
                 let part = await queue.run([photoId])
-                // 받았는데 읽지 못하면 그림이 아닌 파일이다. 다시 받아도 같다.
-                if part.waiting == [photoId] { await queue.markUnreadable(photoId) }
-                guard await add(part, &tally) else { return }
+                // 받았는데 지금 읽지 못했다(그사이 캐시가 지움, 메모리가 모자람). 적지 않고 다음에 앱을 열 때 다시 해 본다.
+                // 그림이 아닌 파일이면 `queue`가 이미 계산할 수 없다고 적었다.
+                tally.skipped.formUnion(part.waiting)
+                guard await add(part, of: [photoId], &tally) else { return }
             case .missing:
                 fetching.allowance.use(1)
                 await queue.markUnreadable(photoId)
+                await settle([photoId], &tally)
             case .unknown:
                 continue
             case .stopped:
                 return
             }
-            sinceCount += 1
-            if sinceCount >= AnalysisRunner.countEvery {
-                sinceCount = 0
-                await count(plan, leaving: tally.failed)
-            }
             try? await ContinuousClock().sleep(until: started + fetching.interval)
         }
     }
 
-    /// 계산한 결과를 더하고 쌓인 만큼 올린다. 취소됐으면 false다.
-    private func add(_ part: AnalysisReport, _ tally: inout Tally) async -> Bool {
+    /// 계산한 결과를 더하고 남은 수를 고치고 쌓인 만큼 올린다. 취소됐으면 false다.
+    private func add(_ part: AnalysisReport, of ids: [Photo.ID], _ tally: inout Tally) async -> Bool {
         tally.report.add(part)
-        tally.failed.formUnion(part.failed)
+        tally.skipped.formUnion(part.failed)
+        await settle(ids, &tally)
         guard !part.isCancelled else { return false }
         // 분석기마다 한 번씩 쌓이니(얼굴, 선명도, 특징값) 사진 수로 센다.
         let photos = Set(part.analyzed).count
@@ -303,9 +309,26 @@ private struct Work: Sendable {
     }
 
     /// 비슷한 사진을 찾으려고 남은 사진을 센다. 특징값과 선명도를 둘 다 끝내야 묶을 수 있다(`SimilarUploader`).
-    private func count(_ plan: AnalysisPlan, leaving failed: Set<Photo.ID>) async {
-        let steps = queue.readySteps.intersection([FeaturePrintAnalyzer.step, SharpnessAnalyzer.step])
-        let left = steps.isEmpty ? 0 : await queue.pending(plan.similarPhotoIds, steps: steps).count { !failed.contains($0) }
+    /// 이번 작업에서 실패한 사진도 센다. 다음에 앱을 열 때 다시 해 보고, 거듭 실패하면 계산할 수 없다고 적혀 빠진다.
+    private func count(_ plan: AnalysisPlan, _ tally: inout Tally) async {
+        tally.similarLeft = Set(await queue.pending(plan.similarPhotoIds, steps: similarSteps))
+        await publish(tally.similarLeft.count)
+    }
+
+    /// 방금 계산하거나 적은 사진만 장부에서 다시 보고 남은 수를 고친다. 한 장마다 장부를 통째로 읽지 않는다.
+    private func settle(_ ids: [Photo.ID], _ tally: inout Tally) async {
+        let counted = ids.filter(tally.similarLeft.contains)
+        guard !counted.isEmpty else { return }
+        let left = Set(await queue.pending(counted, steps: similarSteps))
+        tally.similarLeft.subtract(counted.filter { !left.contains($0) })
+        await publish(tally.similarLeft.count)
+    }
+
+    private var similarSteps: Set<String> {
+        queue.readySteps.intersection([FeaturePrintAnalyzer.step, SharpnessAnalyzer.step])
+    }
+
+    private func publish(_ left: Int) async {
         await MainActor.run { progress.similarRemaining = left }
     }
 }

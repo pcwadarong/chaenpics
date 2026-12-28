@@ -25,7 +25,7 @@ protocol AnalysisFetchGate: Sendable {
 }
 
 /// 네트워크와 폰의 상태로 정한다. 셀룰러가 아니고, 데이터 요금이 드는 길(핫스팟)이나 저데이터 모드가 아니고,
-/// 저전력 모드가 아니고, 폰이 뜨겁지 않을 때(`fair`까지)만 받는다.
+/// 저전력 모드가 아니고, 폰이 뜨겁지 않고(`fair`까지), 남은 공간이 `minimumFreeBytes` 이상일 때만 받는다.
 /// Wi-Fi인지를 묻지 않고 셀룰러가 아닌지를 묻는다. VPN을 켜면 경로가 터널(`other`)로만 보여 Wi-Fi 위에서도 받지 못한다.
 /// 셀룰러 위의 VPN과 핫스팟은 `isExpensive`가 걸러 낸다.
 final class DeviceFetchGate: AnalysisFetchGate, @unchecked Sendable {
@@ -35,18 +35,26 @@ final class DeviceFetchGate: AnalysisFetchGate, @unchecked Sendable {
         var isConstrained: Bool
         var isLowPower: Bool
         var thermal: ProcessInfo.ThermalState
+        /// 폰에 남은 공간(바이트). 읽지 못하면 nil이고 받지 않는다.
+        var freeBytes: Int64?
     }
+
+    /// 남은 공간이 이보다 적으면 받지 않는다. 원본을 올리려고 만드는 사본(한 장에 수 MB, 동영상은 수백 MB)과 자리를 다투지 않게 넉넉히 둔다.
+    static let minimumFreeBytes: Int64 = 5_000_000_000
+    /// 남은 공간을 다시 재는 간격. 받을 때마다(0.5초) 파일 시스템에 묻지 않는다.
+    private static let freeSpaceCheckEvery: TimeInterval = 60
 
     private let monitor = NWPathMonitor()
     /// 처음 경로를 받기 전에는 nil이고 받지 않는다.
     private let path = OSAllocatedUnfairLock<Conditions?>(initialState: nil)
+    private let freeSpace = OSAllocatedUnfairLock<(bytes: Int64?, checkedAt: Date)?>(initialState: nil)
 
     init() {
         monitor.pathUpdateHandler = { [path] update in
             path.withLock {
                 $0 = Conditions(
                     isOffCellular: update.status == .satisfied && !update.usesInterfaceType(.cellular),
-                    isExpensive: update.isExpensive, isConstrained: update.isConstrained, isLowPower: false, thermal: .nominal
+                    isExpensive: update.isExpensive, isConstrained: update.isConstrained, isLowPower: false, thermal: .nominal, freeBytes: nil
                 )
             }
         }
@@ -59,12 +67,24 @@ final class DeviceFetchGate: AnalysisFetchGate, @unchecked Sendable {
         guard var conditions = path.withLock({ $0 }) else { return false }
         conditions.isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         conditions.thermal = ProcessInfo.processInfo.thermalState
+        conditions.freeBytes = freeBytes()
         return Self.allows(conditions)
+    }
+
+    /// 시스템이 중요한 파일에 내줄 수 있다고 답하는 공간. 설정 앱의 남은 공간과 같은 값이다.
+    private func freeBytes() -> Int64? {
+        freeSpace.withLock { cached in
+            if let cached, Date.now.timeIntervalSince(cached.checkedAt) < Self.freeSpaceCheckEvery { return cached.bytes }
+            let bytes = try? URL.homeDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                .volumeAvailableCapacityForImportantUsage
+            cached = (bytes, .now)
+            return bytes
+        }
     }
 
     static func allows(_ conditions: Conditions) -> Bool {
         conditions.isOffCellular && !conditions.isExpensive && !conditions.isConstrained && !conditions.isLowPower
-            && [.nominal, .fair].contains(conditions.thermal)
+            && [.nominal, .fair].contains(conditions.thermal) && (conditions.freeBytes ?? 0) >= minimumFreeBytes
     }
 }
 
