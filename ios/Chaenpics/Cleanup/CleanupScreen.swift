@@ -86,20 +86,24 @@ private struct CleanupHome: View {
     let editor: PhotoEditor
     let open: (CleanupRoute) -> Void
 
-    @State private var kind = CleanupKind.largeVideo
+    /// 사용자가 고른 분류. 비어서 보이지 않는 분류면 보이는 분류가 따로 정해진다(`CleanupModel.shownKind`).
+    @State private var preferredKind = CleanupKind.largeVideo
     @State private var selection = CleanupSelection()
     @State private var trashTarget: BatchTarget?
     @State private var moveForm: MoveForm?
 
     var body: some View {
-        let items = model.items(kind)
+        let itemsByKind = model.itemsByKind
+        let visibleKinds = CleanupModel.visibleKinds(itemsByKind)
+        let kind = CleanupModel.shownKind(preferring: preferredKind, among: visibleKinds)
+        let items = itemsByKind[kind] ?? []
 
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     TabHeader(tab: .cleanup, amount: model.totalBytes?.savingText)
                     LoadableView(loader: model.loader, failureMessage: "정리할 사진을 불러오지 못했어요") { contents in
-                        loaded(contents, items: items)
+                        loaded(contents, kind: kind, items: items, itemsByKind: itemsByKind, visibleKinds: visibleKinds)
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.screenMargin)
@@ -121,45 +125,53 @@ private struct CleanupHome: View {
         .selectsCleanupItems(selection)
     }
 
-    private func loaded(_ contents: CleanupContents, items: [CleanupItem]) -> some View {
+    private func loaded(
+        _ contents: CleanupContents, kind: CleanupKind, items: [CleanupItem],
+        itemsByKind: [CleanupKind: [CleanupItem]], visibleKinds: [CleanupKind]
+    ) -> some View {
         let isAllPicked = selection.picksAll(of: items)
 
         return VStack(alignment: .leading, spacing: 0) {
-            Text("정리하면 아낄 수 있는 용량이에요")
-                .font(Theme.Fonts.body)
-                .foregroundStyle(Theme.Colors.ink)
-            // 한 줄로 옆으로 넘겨 사진이 더 위에서 보이게 한다.
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(CleanupKind.allCases, id: \.self) { card($0, items: model.items($0)) }
-                }
-                .padding(.horizontal, Theme.Spacing.screenMargin)
-            }
-            .scrollIndicators(.hidden)
-            .padding(.horizontal, -Theme.Spacing.screenMargin)
-            .padding(.top, 12)
-            HStack(alignment: .center) {
-                Text("\(kind.title) · \(items.count.countText)\(kind.unit)")
-                    .font(Theme.Fonts.label.weight(.bold))
+            if visibleKinds.isEmpty {
+                Text("정리할 것이 없어요")
+                    .font(Theme.Fonts.body)
+                    .foregroundStyle(Theme.Colors.pencil)
+            } else {
+                Text("정리하면 아낄 수 있는 용량이에요")
+                    .font(Theme.Fonts.body)
                     .foregroundStyle(Theme.Colors.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                if !items.isEmpty {
+                // 한 줄로 옆으로 넘겨 사진이 더 위에서 보이게 한다. 항목이 없는 분류는 카드를 두지 않는다.
+                // 보던 분류가 비어 다른 분류로 옮겨 가면, 줄이 넘어가 있어도 그 카드가 보이게 가져온다.
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 6) {
+                            ForEach(visibleKinds, id: \.self) {
+                                card($0, selected: kind, items: itemsByKind[$0] ?? []).id($0)
+                            }
+                        }
+                        .padding(.horizontal, Theme.Spacing.screenMargin)
+                    }
+                    .scrollIndicators(.hidden)
+                    .onChange(of: kind) { proxy.scrollTo(kind, anchor: .center) }
+                }
+                .padding(.horizontal, -Theme.Spacing.screenMargin)
+                .padding(.top, 12)
+                HStack(alignment: .center) {
+                    Text("\(kind.title) · \(items.count.countText)\(kind.unit)")
+                        .font(Theme.Fonts.label.weight(.bold))
+                        .foregroundStyle(Theme.Colors.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
                     TextButton(isAllPicked ? "고르기 해제" : "모두 고르기") {
                         if isAllPicked { selection.clear() } else { selection.selectAll(items) }
                     }
                     .accessibilityHint(kind == .similarGroup ? "묶음마다 남길 사진은 빼고 골라요" : "")
                 }
-            }
-            .padding(.top, 12)
-            .padding(.bottom, 4)
-            if items.isEmpty {
-                Text("지금은 정리할 것이 없어요")
-                    .font(Theme.Fonts.body)
-                    .foregroundStyle(Theme.Colors.pencil)
-            }
-            CleanupGrid(items: items, selection: $selection, repository: repository) { photo, item in
-                openPhoto(photo, of: item, in: items)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
+                CleanupGrid(items: items, selection: $selection, repository: repository) { photo, item in
+                    openPhoto(photo, of: item, in: items)
+                }
             }
             if !contents.temporaryTags.isEmpty {
                 link("지울지 물을 임시 태그 \(contents.temporaryTags.count.countText)개", to: .temporaryTags)
@@ -209,12 +221,12 @@ private struct CleanupHome: View {
         open(.photo(photo.id, in: photos.map(\.id), from: AppTab.cleanup.label))
     }
 
-    private func card(_ cardKind: CleanupKind, items: [CleanupItem]) -> some View {
-        let isSelected = cardKind == kind
+    private func card(_ cardKind: CleanupKind, selected: CleanupKind, items: [CleanupItem]) -> some View {
+        let isSelected = cardKind == selected
         let bytes = items.reduce(0) { $0 + $1.bytes }.savingText
         let description = "\(cardKind.summary) \(items.count.countText)\(cardKind.unit)"
 
-        return Button { kind = cardKind } label: {
+        return Button { preferredKind = cardKind } label: {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(cardKind.title).font(Theme.Fonts.cardTitle)
@@ -334,7 +346,7 @@ extension CleanupKind {
         case .largeVideo: "큰 동영상"
         case .similarGroup: "비슷한 사진"
         case .screenshot: "스크린샷"
-        case .blogWaiting: "블로그 다 씀?"
+        case .blogWaiting: "블로그 대기"
         case .blurry: "흐린 사진"
         }
     }
