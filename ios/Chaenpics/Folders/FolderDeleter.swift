@@ -84,6 +84,9 @@ final class FolderDeleter {
     /// 닫은 알림을 정리하려고 다시 보낸 것. 실패해도 알림, "지우는 중", 다시 읽기를 띄우지 않는다.
     @ObservationIgnored private var quietIds: Set<PhotoChange.ID> = []
     @ObservationIgnored private var draining: Task<Void, Never>?
+    /// 이번 줄에서 지운 폴더를 지우기마다 모은다(`justGone`). 줄이 끝나기 전에 되돌리거나 휴지통에서 복구한 지우기는 빼서,
+    /// 다음 지우기가 되살아난 폴더의 화면을 닫지 않는다.
+    @ObservationIgnored private var goneInLine: [PhotoChange.ID: Set<Folder.ID>] = [:]
     private let repository: any PhotoRepository
     private let progressDelay: Duration
 
@@ -167,6 +170,7 @@ final class FolderDeleter {
             throw UndoCountChanged(photoCount: targetCount)
         }
         undoCounts[done.id] = nil
+        goneInLine[done.id] = nil
         deletions.removeAll { $0.id == done.id }
         changeCount += 1
     }
@@ -180,9 +184,10 @@ final class FolderDeleter {
     /// 휴지통의 폴더 칸을 복구했거나 그것을 되돌렸다(`TrashFolderRestorer`). 답에 사진이 없어 떠 있는 화면이 모두 다시 읽는다.
     func foldersChanged() { changeCount += 1 }
 
-    /// 휴지통으로 보낸 것을 휴지통의 폴더 칸에서 복구했다. 그 지우기의 되돌리기 알림을 내린다.
+    /// 휴지통으로 보낸 것을 휴지통의 폴더 칸에서 복구했다. 그 지우기의 되돌리기 알림을 내리고, 줄이 아직 돌면 닫을 폴더에서 뺀다.
     /// 남겨 두면 되돌리기 알림 둘이 겹치고, 이미 꺼낸 폴더를 "휴지통에서 꺼내요"로 또 되돌리게 된다.
     func forget(_ id: PhotoChange.ID) {
+        goneInLine[id] = nil
         deletions.removeAll { $0.id == id }
         undoCounts[id] = nil
     }
@@ -205,11 +210,11 @@ final class FolderDeleter {
             // 닫은 알림을 정리하는 것만 가는 중이면 사용자가 기다리는 일이 아니다.
             if !Task.isCancelled, waiting.contains(where: { !quietIds.contains($0.id) }) { isSlow = true }
         }
-        var gone: Set<Folder.ID> = []
+        goneInLine = [:]
         while let request = waiting.first {
             if let folderIds = await deliver(request) {
-                gone.formUnion(folderIds)
-                justGone = Gone(serial: justGone.serial + 1, folderIds: gone)
+                goneInLine[request.changeId] = folderIds
+                justGone = Gone(serial: justGone.serial + 1, folderIds: goneInLine.values.reduce(into: []) { $0.formUnion($1) })
             }
             waiting.removeFirst()
         }

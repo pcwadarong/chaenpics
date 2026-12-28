@@ -56,7 +56,7 @@ struct BatchDateSheet: View {
     }
 }
 
-/// 기준 사진을 고르는 날짜별 그리드. 날짜를 바꿀 사진은 고른 모양으로 보이고, 처음에는 그 사진이 가운데 오게 연다.
+/// 기준 사진을 고르는 날짜별 그리드. 날짜를 바꿀 사진은 고른 모양으로, 누른 기준 사진은 "기준" 이름표로 보이고, 처음에는 그 사진이 가운데 오게 연다.
 /// 고르는 막대가 아니라 이 그리드가 사진 목록을 따로 읽어서, 폴더나 검색에서 골라도 모든 날의 사진과 견줄 수 있다.
 private struct ReferenceGrid: View {
     let form: BatchDateForm
@@ -82,6 +82,7 @@ private struct ReferenceGrid: View {
                 editCount: loader.appliedEditCount,
                 actions: .init(open: form.match, toggleStack: { _ in }),
                 marked: Set(form.picker.photos.map(\.id)),
+                reference: form.referenceId,
                 reveal: reveal,
                 revealed: { reveal = nil }
             )

@@ -90,6 +90,8 @@ struct PhotoGrid: View {
     /// 고르는 화면이 아니어도 고른 모양으로 보일 사진. 날짜 맞추기의 기준 사진 그리드에서 날짜를 바꿀 사진을 보이는 데 쓴다.
     /// 칸을 누르면 고르지 않고 `actions.open`을 부른다.
     var marked: Set<Photo.ID> = []
+    /// 날짜 맞추기에서 누른 기준 사진. 고른 체크와 갈리게 왼쪽 위에 "기준"을 단다.
+    var reference: Photo.ID?
     /// 칸 크기를 바꿀 수 있는지. 아니면 세 칸으로 둔다. 지도 아래처럼 위의 내용과 함께 보는 그리드에 쓴다.
     var isZoomable = true
     /// 스크롤하는 동안 위에 띄울 날짜를 쓰는 곳. 없으면 쓰지 않는다.
@@ -160,6 +162,7 @@ struct PhotoGrid: View {
                                             .init(isSelected: picked.contains(cell)) { selection?.wrappedValue?.toggle(cell) }
                                         },
                                         isMarked: !marked.isEmpty && cell.photos.contains { marked.contains($0.id) },
+                                        isReference: reference.map { id in cell.photos.contains { $0.id == id } } ?? false,
                                         columns: columns, thumbnailSize: thumbnailSize, pixelSize: pixelSize, resize: resize, zoom: zoom
                                     )
                                 }
@@ -699,6 +702,8 @@ private struct PhotoCellView: View {
     let selecting: Selecting?
     /// 고르는 중이 아니어도 고른 모양으로 그린다(`PhotoGrid.marked`).
     var isMarked = false
+    /// 날짜 맞추기의 기준 사진이다(`PhotoGrid.reference`).
+    var isReference = false
     let columns: Int
     let thumbnailSize: ThumbnailSize
     let pixelSize: CGSize?
@@ -732,6 +737,10 @@ private struct PhotoCellView: View {
                         .padding(Self.badgeInset)
                         .accessibilityHidden(true)
                 }
+            }
+            .overlay(alignment: .topLeading) {
+                // 체크처럼 가장 작은 단계에서는 뺀다. VoiceOver는 이름으로 읽는다.
+                if isReference, showsSelectionCheck { CellTag(text: "기준").accessibilityHidden(true) }
             }
             .overlay(alignment: .bottom) {
                 badges
@@ -779,7 +788,7 @@ private struct PhotoCellView: View {
             Color.clear.contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(cell.spokenSummary)
+        .accessibilityLabel(isReference ? "기준 사진, " + cell.spokenSummary : cell.spokenSummary)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityActions {
             if selecting == nil, isCompact, case .expanded(let id) = cell.stack {

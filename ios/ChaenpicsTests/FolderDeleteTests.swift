@@ -327,6 +327,27 @@ struct FolderDeleteTests {
         #expect(FolderRoute.closing(deleter.justGone.folderIds, in: path).isEmpty)
     }
 
+    @Test("앞 폴더를 지우고 줄이 끝나기 전에 되돌렸을 때, 뒤 폴더가 지워져도 되돌린 폴더의 화면은 닫지 않아야 한다", .timeLimit(.minutes(1)))
+    func undoneBeforeLineEndsStaysOpen() async throws {
+        let base = MockPhotoRepository(library: try .load())
+        // 두 번째 지우기(블로그 대기)는 문이 열릴 때까지 기다린다.
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 2 ? .wait : .normal })
+        let deleter = FolderDeleter(repository: repository)
+        deleter.send(try await Self.plan("folder-keep", in: base), mode: .remove)
+        deleter.send(try await Self.plan("folder-blog", in: base), mode: .remove)
+        await repository.editGate.waitForCalls(1)
+        let keep = try #require(deleter.deletions.last)
+        #expect(deleter.justGone.folderIds == ["folder-keep"])
+
+        // 되돌린 간직을 다시 열어 본다. 블로그 대기가 끝날 때 이 화면이 닫히면 안 된다.
+        try await deleter.undo(keep)
+        await repository.editGate.open(1)
+        await deleter.untilIdle()
+
+        #expect(deleter.justGone.folderIds == ["folder-blog"])
+        #expect(FolderRoute.closing(deleter.justGone.folderIds, in: [.folder(keep.plan.folder)]) == [.folder(keep.plan.folder)])
+    }
+
     @Test("되돌린 뒤 답만 잃고 다시 눌렀을 때, 이미 되돌렸다는 답을 성공으로 받아 알림을 치우고 다시 읽어야 한다", .timeLimit(.minutes(1)))
     func undoAgainAfterLostAnswer() async throws {
         let repository = MockPhotoRepository(library: try .load())

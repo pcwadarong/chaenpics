@@ -272,6 +272,55 @@ struct TrashFolderTests {
         #expect(restorer.latestBatch.undoPrompt(in: restorer).detail == "빈 여행 폴더를 다시 휴지통으로 보내요. 남은 날은 30일부터 다시 세요")
     }
 
+    @Test("여러 칸을 되돌리다 뒤 칸에서 막히면, 앞 칸은 되돌렸다고 사실대로 알리고 다시 시도할 칸만 남겨야 한다")
+    func partlyUndoneBatchSaysWhatWasUndone() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let editor = PhotoEditor(repository: repository)
+        let restorer = editor.folderRestorer
+        try await Self.trashJeju(in: repository)
+        let shell = try await repository.createFolder(name: "빈 여행", parentId: nil)
+        _ = try await repository.deleteFolder(shell.id, mode: .trash, confirmed: FolderCounts(photoCount: 0, folderCount: 1), changeId: PhotoChange.newId())
+        let trash = try await load(repository, editor: editor)
+        restorer.restore([try #require(trash.folder("folder-jeju")), try #require(trash.folder(shell.id))])
+        await restorer.untilIdle()
+        let batch = restorer.latestBatch
+        // 뒤 칸만 그 뒤에 바뀌었다. 앞 칸(제주)은 되돌릴 수 있다.
+        _ = try await repository.createFolder(name: "안", parentId: shell.id)
+
+        #expect(!(await editor.runUndo(try #require(batch.first?.batchId), prompt: batch.undoPrompt(in: restorer))))
+
+        #expect(editor.undoFailures.first?.message == "2026.10 제주 폴더는 되돌렸어요. "
+            + "그 뒤에 복구한 폴더의 이름이나 자리를 바꿨거나 그 안에 폴더나 사진을 넣어서 빈 여행 폴더는 되돌리지 않았어요")
+        #expect(try await repository.trashedFolders().map(\.id) == ["folder-jeju"])
+        #expect(restorer.restored.map(\.cell.id) == [shell.id])
+    }
+
+    @Test("휴지통으로 보낸 폴더를 지우기 줄이 끝나기 전에 칸에서 복구하면, 뒤 폴더가 지워져도 복구한 폴더의 화면은 닫지 않아야 한다")
+    func restoredBeforeLineEndsStaysOpen() async throws {
+        let base = MockPhotoRepository(library: try .load())
+        // 두 번째 지우기(간직)는 문이 열릴 때까지 기다린다. 칸 복구는 세 번째 바꾸기라 바로 된다.
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 2 ? .wait : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let deleter = editor.folderDeleter
+        let folders = try await base.folders()
+        let photos = try await base.allPhotos()
+        func plan(_ id: Folder.ID) throws -> FolderDeletePlan {
+            FolderDeletePlan(folder: try #require(folders.first { $0.id == id }), folders: folders, photos: photos)
+        }
+        deleter.send(try plan("folder-jeju"), mode: .trash)
+        deleter.send(try plan("folder-keep"), mode: .remove)
+        await repository.editGate.waitForCalls(1)
+        #expect(deleter.justGone.folderIds == ["folder-jeju", "folder-jeju-day1", "folder-jeju-day2"])
+
+        editor.folderRestorer.restore([try #require(try await load(repository, editor: editor).folder("folder-jeju"))])
+        await editor.folderRestorer.untilIdle()
+        #expect(editor.folderRestorer.restored.count == 1)
+        await repository.editGate.open(1)
+        await deleter.untilIdle()
+
+        #expect(deleter.justGone.folderIds == ["folder-keep"])
+    }
+
     // MARK: 비우기와 빼기
 
     @Test("사진이 다 지워진 칸은 비우기를 누른 칸만 휴지통에서 빼고, 하나씩 꺼내 빈 칸은 남겨야 한다")

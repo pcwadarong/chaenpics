@@ -75,6 +75,15 @@ struct RollDateEditTests {
         roll = try #require(FilmRoll.grouped(library.photos).first { $0.photoIds == rollIds })
     }
 
+    @Test("받침이 있는 날로 바꾼 기록일 때, 알림과 되돌리기 글의 조사는 \"으로\"여야 한다")
+    func dateChangeParticle() {
+        let roll = DateChange(id: "c1", rollNo: "07", photoIds: rollIds, action: .day("2026.10.03"))
+        #expect(roll.summary == "롤 7장을 2026.10.03으로 바꿨어요")
+        #expect(roll.undoDetail == "롤 07의 사진 7장을 모두 2026.10.03으로 바꾸기 전의 날짜로 되돌려요")
+        let one = DateChange(id: "c2", rollNo: nil, photoIds: ["photo-01"], action: .day("2026.10.05"))
+        #expect(one.summary == "이 사진을 2026.10.05로 바꿨어요")
+    }
+
     @Test("롤의 날짜를 바꿨다가 되돌렸을 때, 롤의 사진만 시각을 지킨 채 바뀌고 모두 바꾸기 전의 서로 다른 값으로 돌아와야 한다")
     func movesAndRestoresWholeRoll() async throws {
         // 한 장은 바꾼 날짜가 없고, 한 장은 현지 자정 근처라 UTC 날짜가 다르고, 한 장은 다른 나라에서 찍었다.

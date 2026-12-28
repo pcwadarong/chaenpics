@@ -31,10 +31,10 @@ extension DateChange {
         return photoIds.count == 1 ? "이 사진" : "사진 \(countText)"
     }
 
-    /// "롤 7장을 2026.10.05로 바꿨어요"
+    /// "롤 7장을 2026.10.03으로 바꿨어요"
     var summary: String {
         switch action {
-        case .day(let day): "\(name)을 \(day)로 바꿨어요"
+        case .day(let day): "\(name)을 \(day.withDirection) 바꿨어요"
         case .shift(let minutes): "\(name)의 시각을 \(minutes.signedTimeText) 밀었어요"
         }
     }
@@ -52,7 +52,7 @@ extension DateChange {
     var undoDetail: String {
         let target = Self.target(rollNo: rollNo, count: photoIds.count)
         return switch action {
-        case .day(let day): "\(target) \(day)로 바꾸기 전의 날짜로 되돌려요"
+        case .day(let day): "\(target) \(day.withDirection) 바꾸기 전의 날짜로 되돌려요"
         case .shift(let minutes): "\(target) \(minutes.signedTimeText) 밀기 전의 시각으로 되돌려요"
         }
     }

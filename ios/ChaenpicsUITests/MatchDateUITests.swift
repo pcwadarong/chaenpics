@@ -37,6 +37,8 @@ final class MatchDateUITests: AppUITestCase {
         reference.tap()
         assertText("고른 사진 2장을 2026.12.03으로 바꿔요. 시각은 사진마다 그대로예요")
         capture("reference-confirm")
+        // 누른 기준 사진은 고른 체크와 다른 "기준" 이름표로 남는다.
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "기준 사진, ", "2026.12.03")).firstMatch.exists)
         open("2장 날짜 바꾸기")
         assertText("사진 2장을 2026.12.03으로 바꿨어요")
 

@@ -29,7 +29,7 @@ final class RevealSearch {
         search(found: found)
     }
 
-    /// 사용자가 직접 다른 날로 가면 옛 요청은 버린다. 늦게 끝난 읽기가 보던 날을 옮기지 않는다.
+    /// 사용자가 직접 다른 날로 가거나, 고르기 시작하거나, 탭을 떠나면 옛 요청은 버린다. 늦게 끝난 읽기가 보던 날을 옮기지 않는다.
     func cancel() {
         pending = nil
         reading = nil
