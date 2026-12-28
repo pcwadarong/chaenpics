@@ -222,6 +222,41 @@ struct GridTapPauseTests {
 struct GridGestureTests {
     typealias Area = SelectGestureArea.Area
 
+    @Test("끌어 고르는 손가락이 보이는 영역의 끝에 갔을 때, 그쪽으로 끝에 가까울수록 빠르게 스크롤하고 가운데서는 멈춰야 한다")
+    func autoScrollSpeedNearEdges() {
+        let visible: ClosedRange<CGFloat> = 100...800
+        let edge = Area.autoScrollEdge
+        let fastest = Area.autoScrollMaxSpeed
+        #expect(Area.autoScrollSpeed(at: 450, in: visible) == 0)
+        #expect(Area.autoScrollSpeed(at: 100 + edge + 1, in: visible) == 0)
+        #expect(Area.autoScrollSpeed(at: 100 + edge / 2, in: visible) == -fastest / 2)
+        #expect(Area.autoScrollSpeed(at: 800 - edge / 2, in: visible) == fastest / 2)
+        // 끝 밖(내비게이션 막대나 선택 막대 위)이면 가장 빠르다.
+        #expect(Area.autoScrollSpeed(at: 40, in: visible) == -fastest)
+        #expect(Area.autoScrollSpeed(at: 900, in: visible) == fastest)
+        // 아주 낮은 영역에서는 위아래 끝이 겹치지 않게 높이의 3분의 1까지만 쓴다.
+        #expect(Area.autoScrollSpeed(at: 150, in: 100...250) == 0)
+    }
+
+    /// 스크롤 뷰 안의 좌표다. 스크롤하면 보이는 범위가 옮겨 가고 시작한 곳은 그대로라 화면 밖으로 나간다.
+    @Test("저절로 스크롤해 시작한 곳이 화면 밖으로 나갔을 때, 손을 떼지 않고 반대쪽 끝으로 가면 되돌아 스크롤해야 한다")
+    func autoScrollTurnsBack() {
+        let fastest = Area.autoScrollMaxSpeed
+        let top: ClosedRange<CGFloat> = 1_000...1_700
+        let below: ClosedRange<CGFloat> = 5_000...5_700
+
+        // 아래로: 끌어 내려가 스크롤한 뒤 위 끝에서 되돌아온다.
+        #expect(Area.autoScrollSpeed(at: 1_710, from: 1_200, in: top, hasScrolled: false) == fastest)
+        #expect(Area.autoScrollSpeed(at: 4_990, from: 1_200, in: below, hasScrolled: true) == -fastest)
+        // 위로: 끌어 올라가 스크롤한 뒤 아래 끝에서 되돌아온다.
+        #expect(Area.autoScrollSpeed(at: 4_990, from: 5_500, in: below, hasScrolled: false) == -fastest)
+        #expect(Area.autoScrollSpeed(at: 1_710, from: 5_500, in: top, hasScrolled: true) == fastest)
+        // 스크롤하기 전에는 그 끝 쪽으로 30pt 넘게 끈 때만이다. 아래 끝 줄을 옆으로 끄는 동안 흐르지 않는다.
+        #expect(Area.autoScrollSpeed(at: 1_690, from: 1_680, in: top, hasScrolled: false) == 0)
+        #expect(Area.autoScrollSpeed(at: 1_010, from: 1_200, in: top, hasScrolled: false) < 0)
+        #expect(Area.autoScrollSpeed(at: 1_350, from: 1_200, in: top, hasScrolled: true) == 0)
+    }
+
     @Test("벌리는 중일 때, 꾹 누르기와 끌어 고르기가 시작되지 않아야 한다")
     func pinchBlocksSelecting() {
         #expect(!Area.mayBegin(.press, while: [.pinch]))

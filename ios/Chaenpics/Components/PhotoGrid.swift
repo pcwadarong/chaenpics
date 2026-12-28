@@ -113,7 +113,8 @@ struct PhotoGrid: View {
     var body: some View {
         let columns = columns
         let laid = laidOut(columns)
-        let numbers = selection?.wrappedValue?.selected(in: laid.flatMap(\.cells)).numbers
+        // 칸마다 골랐는지는 그릴 칸에서만 묻는다. 1만 장을 끄는 동안 매번 모든 칸을 세지 않는다.
+        let picked = selection?.wrappedValue
         let tops = SectionTops(sections: laid, gridWidth: gridWidth, columns: columns, headerHeights: headerHeights)
         let built = builtRange.map { $0.resolved(in: tops) }
         let shown = built.map { tops.indices(overlapping: $0) } ?? 0..<0
@@ -147,8 +148,8 @@ struct PhotoGrid: View {
                                 ForEach(section.cells[cells]) { cell in
                                     PhotoCellView(
                                         cell: cell, repository: repository, actions: actions,
-                                        selecting: numbers.map { numbers in
-                                            .init(number: numbers[cell.id]) { selection?.wrappedValue?.toggle(cell) }
+                                        selecting: picked.map { picked in
+                                            .init(isSelected: picked.contains(cell)) { selection?.wrappedValue?.toggle(cell) }
                                         },
                                         columns: columns, thumbnailSize: thumbnailSize, pixelSize: pixelSize, resize: resize, zoom: zoom
                                     )
@@ -171,14 +172,17 @@ struct PhotoGrid: View {
             .modifier(ZoomEffect(zoom: zoom))
             .clipped()
             .background(alignment: .top) {
-                SelectGestureArea(isPressEnabled: selection != nil, isDragEnabled: numbers != nil) { point in
+                SelectGestureArea(isPressEnabled: selection != nil, isDragEnabled: picked != nil) { point in
                     guard let selection, let cell = visibleSections.cell(at: point, in: laid) else { return nil }
-                    return { selection.wrappedValue = .selecting(cell, in: selection.wrappedValue) }
+                    return { selection.wrappedValue = .pressing(cell, in: selection.wrappedValue) }
                 } changed: { start, current in
-                    guard let first = visibleSections.cell(at: start, in: laid),
-                          let last = visibleSections.cell(at: current, in: laid)
+                    // 시작한 칸은 처음에 알아둔다. 멀리 끌면 그 날짜를 그리지 않아 자리로 찾을 수 없다. 거르기로 그 칸이 빠졌으면 시작 자리의 칸을 쓴다.
+                    guard let picked = selection?.wrappedValue,
+                          let last = visibleSections.cell(at: current, in: laid), !picked.hasDragged(to: last.id)
                     else { return }
-                    selection?.wrappedValue?.drag(from: first.id, to: last.id, in: laid.flatMap(\.cells))
+                    let cells = laid.flatMap(\.cells)
+                    guard let startId = picked.dragStartId(in: cells) ?? visibleSections.cell(at: start, in: laid)?.id else { return }
+                    selection?.wrappedValue?.drag(from: startId, to: last.id, in: cells)
                 } ended: {
                     selection?.wrappedValue?.endDrag()
                 }
@@ -635,8 +639,7 @@ extension PhotoGrid {
 
 private struct PhotoCellView: View {
     struct Selecting {
-        /// 고른 순서. 고르지 않았으면 nil이다.
-        let number: Int?
+        let isSelected: Bool
         let toggle: () -> Void
     }
 
@@ -660,8 +663,9 @@ private struct PhotoCellView: View {
 
     /// 칸이 작아 LIVE, 길이, RAW, 즐겨찾기 표시를 빼는 단계. 묶음은 누르면 펼쳐져서 표시를 남긴다.
     private var isCompact: Bool { GridColumns.isCompact(columns) }
-    /// 고른 순서 숫자까지 넣기엔 칸이 작은 단계. 고른 테두리만 남긴다.
-    private var showsSelectionNumber: Bool { columns < (GridColumns.steps.last ?? 10) }
+    /// 체크까지 넣기엔 칸이 작은 단계. 고른 테두리만 남긴다.
+    private var showsSelectionCheck: Bool { columns < (GridColumns.steps.last ?? 10) }
+    private var isSelected: Bool { selecting?.isSelected == true }
 
     private static let badgeInset: CGFloat = 6
     /// 칸의 크기는 그대로라, 이보다 키우면 별과 "접기"가 한 칸에 같이 들어가지 않는다.
@@ -675,10 +679,10 @@ private struct PhotoCellView: View {
         )
             .aspectRatio(PhotoGrid.cellAspectRatio, contentMode: .fit)
             .photoZoomSource(cell.photo.id)
-            .overlay { if selecting?.number != nil { selectionRing } }
+            .overlay { if isSelected { PickedCellRing() } }
             .overlay(alignment: .topTrailing) {
-                if showsSelectionNumber, let number = selecting?.number {
-                    SelectionBadge(number: number)
+                if showsSelectionCheck, isSelected {
+                    CheckBox(isOn: true)
                         .dynamicTypeSize(Self.badgeTypeSizes)
                         .padding(Self.badgeInset)
                         .accessibilityHidden(true)
@@ -731,7 +735,7 @@ private struct PhotoCellView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(cell.spokenSummary)
-        .accessibilityAddTraits(selecting?.number == nil ? [] : .isSelected)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityActions {
             if selecting == nil, isCompact, case .expanded(let id) = cell.stack {
                 Button("묶음 접기") { actions.toggleStack(id) }
@@ -739,13 +743,6 @@ private struct PhotoCellView: View {
             if let larger = resize.larger { Button("사진 크게 보기") { zoom.change?(larger, cell) } }
             if let smaller = resize.smaller { Button("사진 작게 보기") { zoom.change?(smaller, cell) } }
         }
-    }
-
-    private var selectionRing: some View {
-        Rectangle()
-            .strokeBorder(Theme.Colors.accent, lineWidth: 3)
-            .overlay { Rectangle().inset(by: 3).strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
-            .allowsHitTesting(false)
     }
 
     /// 작은 단계에서 빼는 표시는 VoiceOver와 사진 정보에 남는다.
@@ -781,23 +778,6 @@ private struct PhotoCellView: View {
                     }
                     .offset(x: 3, y: -3)
             }
-    }
-}
-
-private struct SelectionBadge: View {
-    let number: Int
-
-    @ScaledMetric(relativeTo: .caption) private var size = 22
-
-    var body: some View {
-        Text(number.countText)
-            .centeredMetaFont(.small)
-            .foregroundStyle(Theme.Colors.ink)
-            .lineLimit(1)
-            .padding(.horizontal, 4)
-            .frame(minWidth: size, minHeight: size)
-            .background(Theme.Colors.accent)
-            .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
     }
 }
 

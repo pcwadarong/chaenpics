@@ -11,7 +11,7 @@ struct PhotoDays: Sendable, PhotoEditable {
         let memos: [Memo]
     }
 
-    private var photos: [Photo]
+    private(set) var photos: [Photo]
     private var memos: [Memo]
     /// 사진이나 메모가 있는 날. 최근 날짜가 먼저다.
     private(set) var days: [Day]

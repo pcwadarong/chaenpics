@@ -37,7 +37,10 @@ struct ChaenpicsApp: App {
     private static func makeRepository(for backend: AppBackend) throws -> (any PhotoRepository, LoginModel?) {
         switch backend {
         case .mock:
-            return (MockPhotoRepository(library: try .load(), trouble: trouble), nil)
+            var library = try MockLibrary.load()
+            // 화면 시험이 많은 사진에서 손짓을 볼 때만 늘린다.
+            try library.addCopies(Int(ProcessInfo.processInfo.environment["MOCK_EXTRA_PHOTOS"] ?? "") ?? 0)
+            return (MockPhotoRepository(library: library, trouble: trouble), nil)
         case .http(let baseURL):
             #if LOCAL
             let login: any Login = LocalLogin()

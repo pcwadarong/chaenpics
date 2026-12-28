@@ -27,12 +27,18 @@ struct DaysScreen: View {
     let editor: PhotoEditor
     let open: (FolderRoute) -> Void
 
-    @State private var loader: Loader<PhotoDays>
+    @State private var model: DaysModel
     @State private var mode = Mode.calendar
     /// 달력에서 고른 날. 다른 보기로 바꾸면 이 날이 든 기간을 보여준다. 처음 읽은 뒤에 정한다.
     @State private var date: Date?
     /// 시트를 연 순간의 날짜를 들고 있어서, 뒤의 달력이 달라져도 처음 고른 날에 저장한다.
     @State private var editedMemo: AttachmentTarget<Memo>?
+    /// 고르는 중이 아니면 nil이다. 기간이나 보기를 바꾸면 보이지 않게 된 사진은 빠진다(`selectsPhotos`).
+    @State private var selection: PhotoSelection?
+    /// 달력에서 고른 날의 사진을 "+n"으로 접지 않고 모두 보이는지. 날을 바꾸면 다시 접는다.
+    @State private var showsWholeDay = false
+    /// 마지막으로 만든 보이는 사진. 고르는 동안 화면을 다시 그릴 때마다 1만 장을 날짜로 다시 묶지 않는다.
+    @State private var shownCache = ShownCache()
 
     /// `date`를 정하면 그날부터 보여준다.
     init(
@@ -42,30 +48,62 @@ struct DaysScreen: View {
         self.repository = repository
         self.editor = editor
         self.open = open
-        _loader = State(initialValue: Loader(editor: editor) {
-            async let photos = repository.allPhotos()
-            async let memos = repository.memos()
-            return try await PhotoDays(photos: photos, memos: memos)
-        })
+        _model = State(initialValue: DaysModel(repository: repository, editor: editor))
     }
 
     var body: some View {
-        SubScreen(title: "날짜별", meta: loader.value?.photoCount.photoCountText) {
-            LoadableView(loader: loader, failureMessage: "사진을 불러오지 못했어요") { days in
-                if let date = date ?? days.latestDate {
-                    loaded(days, date: date)
-                        // 사진의 날짜를 바꿔 마지막 날이 달라져도 보던 날에 머문다.
-                        .onAppear { self.date = date }
-                } else {
-                    MessageText("아직 사진이 없어요")
+        let library = model.loader.value
+        let shownDate = library.flatMap { date ?? $0.days.latestDate }
+        // 옮긴 사진은 날짜가 그대로라 남기고, 휴지통으로 보내는 사진만 바로 뺀다.
+        let trashing = editor.batchSender.trashingIds(shownEditCount: model.loader.appliedEditCount)
+        let shown = library.flatMap { library in
+            shownDate.map { date in
+                shownCache.value(for: .init(
+                    revision: library.revision, mode: mode, date: date,
+                    showsWholeDay: showsWholeDay, trashing: trashing
+                )) { shownPhotos(library.days, date: date, hiding: trashing) }
+            }
+        }
+
+        PhotoSelectionArea(
+            selection: $selection, cells: shown?.cells ?? [], destinations: model, editor: editor,
+            tagForm: { photos in
+                library.map { BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: editor) }
+            },
+            reload: model.loader.load
+        ) {
+            SubScreen(title: "날짜별", meta: library?.days.photoCount.photoCountText) {
+                SelectToggle(selection: $selection)
+                    .disabled(selection == nil && shown?.cells.isEmpty != false)
+            } content: {
+                LoadableView(loader: model.loader, failureMessage: "사진을 불러오지 못했어요") { library in
+                    if let shownDate, let shown {
+                        loaded(library.days, date: shownDate, shown: shown)
+                            // 사진의 날짜를 바꿔 마지막 날이 달라져도 보던 날에 머문다.
+                            .onAppear { self.date = shownDate }
+                    } else {
+                        MessageText("아직 사진이 없어요")
+                    }
                 }
             }
         }
         // 고른 날이 바뀌면 그날 칸을 새로 만들어서, 거기에 달면 쓰던 시트가 닫힌다.
-        .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor) { Task { await loader.load() } } }
+        .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor) { Task { await model.loader.load() } } }
+        .onChange(of: date) { showsWholeDay = false }
     }
 
-    private func loaded(_ days: PhotoDays, date: Date) -> some View {
+    /// 지금 보기에서 보이는 사진. 연, 월, 주는 그리드의 날짜들이고, 달력은 고른 날의 칸 중 접지 않은 것이다.
+    private func shownPhotos(_ days: PhotoDays, date: Date, hiding trashing: Set<Photo.ID>) -> ShownPhotos {
+        guard mode == .calendar else {
+            return ShownPhotos(sections: days.sections(in: DayPeriod(mode.unit, containing: date)).hiding(trashing))
+        }
+        let cells = PhotoGridCell.cells(days.day(date).photos).filter { !trashing.contains($0.photo.id) }
+        let folds = !showsWholeDay && cells.count > DayPanel.columnCount
+        let dayCells = folds ? Array(cells.prefix(DayPanel.columnCount - 1)) : cells
+        return ShownPhotos(dayCells: dayCells, foldedCount: cells.count - dayCells.count)
+    }
+
+    private func loaded(_ days: PhotoDays, date: Date, shown: ShownPhotos) -> some View {
         let period = DayPeriod(mode.unit, containing: date)
         let day = days.day(date)
 
@@ -79,16 +117,20 @@ struct DaysScreen: View {
                 DayCalendar(month: period, days: days, selected: date, repository: repository) { self.date = $0 }
                 DayPanel(
                     day: day,
+                    cells: shown.dayCells,
+                    foldedCount: shown.foldedCount,
+                    selection: $selection,
                     removedMemo: editor.lastRemoved(.memo, of: day.owner),
                     repository: repository,
                     open: { open(.photo($0.id, in: day.photos.map(\.id), from: "날짜별")) },
+                    showAll: { showsWholeDay = true },
                     editMemo: { editedMemo = AttachmentTarget(owner: day.owner, item: $0, items: day.memos) },
                     undoRemoval: { removed in Task { await editor.undo(removed) } }
                 )
                 .id(date)
                 .padding(.top, 14)
             } else {
-                photos(days.sections(in: period), unit: period.unit)
+                photos(shown.sections, unit: period.unit)
             }
         }
     }
@@ -132,10 +174,53 @@ struct DaysScreen: View {
             PhotoGrid(
                 sections: sections,
                 repository: repository,
-                editCount: loader.appliedEditCount,
-                actions: .init(open: { open(.photo($0.id, in: photoIds, from: "날짜별")) }, toggleStack: { _ in })
+                editCount: model.loader.appliedEditCount,
+                actions: .init(open: { open(.photo($0.id, in: photoIds, from: "날짜별")) }, toggleStack: { _ in }),
+                selection: $selection
             )
         }
+    }
+}
+
+/// 보이는 사진을 정하는 값이 그대로면 전에 만든 것을 쓴다. 값만 들고 화면을 다시 그리게 하지 않는다.
+private final class ShownCache {
+    struct Key: Equatable {
+        let revision: UUID
+        let mode: DaysScreen.Mode
+        let date: Date
+        let showsWholeDay: Bool
+        let trashing: Set<Photo.ID>
+    }
+
+    private var key: Key?
+    private var shown: ShownPhotos?
+
+    func value(for key: Key, make: () -> ShownPhotos) -> ShownPhotos {
+        if key == self.key, let shown { return shown }
+        let made = make()
+        self.key = key
+        shown = made
+        return made
+    }
+}
+
+/// 지금 보기에서 보이는 사진.
+private struct ShownPhotos {
+    /// 연, 월, 주의 그리드.
+    var sections: [PhotoGridSection] = []
+    /// 달력에서 고른 날의 보이는 칸.
+    var dayCells: [PhotoGridCell] = []
+    /// "+n"으로 접은 칸 수.
+    var foldedCount = 0
+
+    /// 고를 수 있는 칸. 여기서 빠진 사진은 고른 것에서도 빠진다. 한 번만 만들어 두어 비교할 때 같은 저장소를 본다.
+    let cells: [PhotoGridCell]
+
+    init(sections: [PhotoGridSection] = [], dayCells: [PhotoGridCell] = [], foldedCount: Int = 0) {
+        self.sections = sections
+        self.dayCells = dayCells
+        self.foldedCount = foldedCount
+        cells = sections.isEmpty ? dayCells : sections.flatMap(\.cells)
     }
 }
 
@@ -240,21 +325,27 @@ private struct SelectionRing: View {
     }
 }
 
-/// 고른 날의 사진과 메모.
+/// 고른 날의 사진과 메모. 사진은 폴더의 그리드처럼 꾹 눌러 고르고, 그대로 끌어 이어서 고른다.
 private struct DayPanel: View {
     let day: PhotoDays.Day
+    /// 보이는 칸. 많으면 마지막 자리에 "+n"을 둔다.
+    let cells: [PhotoGridCell]
+    let foldedCount: Int
+    @Binding var selection: PhotoSelection?
     let removedMemo: RemovedAttachment?
     let repository: any PhotoRepository
     let open: (Photo) -> Void
+    let showAll: () -> Void
     let editMemo: (Memo?) -> Void
     let undoRemoval: (RemovedAttachment) -> Void
 
-    @State private var showsAll = false
+    @State private var frames: [PhotoGridCell.ID: CGRect] = [:]
 
-    private static let columnCount = 6
+    static let columnCount = 6
     private static let columns = Array(
         repeating: GridItem(.flexible(), spacing: Theme.Spacing.photoGrid), count: columnCount
     )
+    private static let space = "dayPanel"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -274,7 +365,7 @@ private struct DayPanel: View {
             .padding(.vertical, 10)
             .background(Theme.Colors.accent)
             VStack(alignment: .leading, spacing: 10) {
-                if day.photos.isEmpty {
+                if cells.isEmpty {
                     Text("이날 찍은 사진이 없어요")
                         .font(Theme.Fonts.label)
                         .foregroundStyle(Theme.Colors.pencil)
@@ -295,30 +386,30 @@ private struct DayPanel: View {
     }
 
     private var photoRow: some View {
-        // RAW와 JPEG 묶음은 표지 한 장만 놓는다.
-        let covers = PhotoGridCell.cells(day.photos).map(\.photo)
-        let hidesSome = !showsAll && covers.count > Self.columnCount
-        let shown = hidesSome ? Array(covers.prefix(Self.columnCount - 1)) : covers
+        LazyVGrid(columns: Self.columns, spacing: Theme.Spacing.photoGrid) {
+            ForEach(cells) { cell in
+                let isSelected = selection?.contains(cell) == true
 
-        return LazyVGrid(columns: Self.columns, spacing: Theme.Spacing.photoGrid) {
-            ForEach(shown) { photo in
                 Button {
-                    open(photo)
+                    if selection != nil { selection?.toggle(cell) } else { open(cell.photo) }
                 } label: {
-                    ThumbnailView(photoId: photo.id, editJson: photo.editJson, repository: repository)
+                    ThumbnailView(photoId: cell.photo.id, editJson: cell.photo.editJson, repository: repository)
                         .frame(height: Theme.Spacing.minTouchTarget)
+                        .overlay { if isSelected { PickedCellRing() } }
+                        .overlay(alignment: .topTrailing) {
+                            if isSelected { CheckBox(isOn: true, size: 16).padding(3).dynamicTypeSize(...DynamicTypeSize.xLarge) }
+                        }
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(photo.spokenSummary)
+                .accessibilityLabel(cell.photo.spokenSummary)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frames[cell.id] = $0 }
+                .onDisappear { frames[cell.id] = nil }
             }
-            if hidesSome {
-                let hiddenCount = covers.count - shown.count
-
-                Button {
-                    showsAll = true
-                } label: {
-                    Text("+\(hiddenCount.countText)")
+            if foldedCount > 0 {
+                Button(action: showAll) {
+                    Text("+\(foldedCount.countText)")
                         .centeredMetaFont(.small)
                         .foregroundStyle(Theme.Colors.ink)
                         .lineLimit(1)
@@ -329,8 +420,27 @@ private struct DayPanel: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("사진 \(hiddenCount.photoCountText) 더 보기")
+                .accessibilityLabel("사진 \(foldedCount.photoCountText) 더 보기")
             }
         }
+        .coordinateSpace(.named(Self.space))
+        .background {
+            SelectGestureArea(isPressEnabled: true, isDragEnabled: selection != nil) { point in
+                guard let cell = cell(at: point) else { return nil }
+                return { selection = .pressing(cell, in: selection) }
+            } changed: { start, current in
+                guard let picked = selection,
+                      let startId = picked.dragStartId(in: cells) ?? cell(at: start)?.id,
+                      let last = cell(at: current), !picked.hasDragged(to: last.id)
+                else { return }
+                selection?.drag(from: startId, to: last.id, in: cells)
+            } ended: {
+                selection?.endDrag()
+            }
+        }
+    }
+
+    private func cell(at point: CGPoint) -> PhotoGridCell? {
+        cells.first { frames[$0.id]?.contains(point) == true }
     }
 }
