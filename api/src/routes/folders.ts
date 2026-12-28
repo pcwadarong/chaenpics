@@ -4,6 +4,7 @@ import type { AppEnv } from "../env.ts";
 import { changeRequest, movePhotosOut, restorePhotosIn, trashPhotosIn, type ChangeRequest } from "../changes.ts";
 import { ApiError } from "../errors.ts";
 import {
+  FOLDER_BLOG,
   FOLDER_REMOVE,
   FOLDER_RESTORE,
   FOLDER_TRASH,
@@ -16,7 +17,7 @@ import {
 import { mapPage, readPage } from "../page.ts";
 import { personOnce, retrying, UNUSED_ID } from "../people.ts";
 import { assertFoldersExist, IN_TRASHED_FOLDER, LIVE_FOLDER, LIVE_FOLDER_IDS, readPhotoPage, toPhoto } from "../photo.ts";
-import { normalizeName, nowUtc, parseBody } from "../validate.ts";
+import { normalizeName, nowUtc, parseBody, webUrl } from "../validate.ts";
 
 export type FolderRow = { offline_pinned: 0 | 1; [column: string]: string | number | null };
 
@@ -44,6 +45,29 @@ const countedBody = z.strictObject({
   confirmed_folder_count: z.int().nonnegative(),
 });
 type Counted = z.infer<typeof countedBody>;
+
+/** 블로그 글 주소의 길이. 보낸 글자와 저장할 모양(%로 바꾼 뒤)을 모두 센다. */
+const MAX_BLOG_URL_LENGTH = 2_000;
+
+/**
+ * 블로그 글 주소. 사진의 링크와 같은 웹 주소 규칙(`webUrl`)에 더해 공백과 제어 문자가 든 주소를 받지 않는다.
+ * `URL`은 앞뒤 공백을 지우고 가운데 줄바꿈과 탭을 조용히 빼서, 붙여 넣다 섞인 글자가 다른 주소로 저장된다.
+ * 서버는 이 주소로 접속하거나 내용을 읽지 않는다. 앱이 누르면 브라우저로 연다.
+ */
+const blogUrl = z.string().transform((value) => {
+  const url = /[\s\x00-\x1f\x7f]/.test(value) ? null : webUrl(value, MAX_BLOG_URL_LENGTH);
+  if (url === null || url.length > MAX_BLOG_URL_LENGTH) throw new ApiError(400, "blog_url_invalid", { max_length: MAX_BLOG_URL_LENGTH });
+  return url;
+});
+/** `url`이 null이면 뺀다. 다시 보내도 또 바꾸지 않고 처음 결과를 주려면 앱이 정한 id가 있어야 한다. */
+const blogBody = z.strictObject({ change_id: z.uuid().toLowerCase(), url: blogUrl.nullable() });
+
+/**
+ * 여행 폴더는 맨 위의 살아 있는 `여행` 폴더 바로 아래 폴더다(docs/PLAN.md "폴더 추천"). 앱처럼 이름으로 찾아서, `여행`의 이름을 바꾸면
+ * 여행 폴더가 없어진다. `f`가 볼 폴더, `?5`가 `TRIP_FOLDER_NAME`이다.
+ */
+const TRIP_FOLDER_NAME = "여행";
+const IS_TRIP = `ifnull(f.parent_id IN (SELECT id FROM folders WHERE parent_id IS NULL AND name = ?5 AND ${LIVE_FOLDER}), 0)`;
 
 /** 한 자리의 맨 뒤 순서. 새 폴더(`POST /`)와 같이 지운 폴더의 줄도 센다. 지운 폴더가 되살아나도 순서가 겹치지 않는다. */
 const LAST_ORDER = "(SELECT ifnull(max(sort_order), -1) FROM folders WHERE parent_id IS ?)";
@@ -337,6 +361,52 @@ async function writeRestore(db: D1Database, id: string, request: ChangeRequest, 
   }
 }
 
+/**
+ * 블로그 글 주소를 쓴다. 첫 문장이 기록을 남기는데, 폴더가 살아 있고 붙일 때는 여행 폴더일 때만이다. 빼기는 어느 폴더에서나 된다.
+ * 지금 주소는 쓰는 문장이 그 순간에 읽어 기록에 담아서, 그사이 다른 기기가 바꿨어도 되돌리면 바로 앞의 주소로 돌아간다.
+ * 같은 주소여도 기록을 남긴다. 다시 보낸 요청이 처음과 같은 답을 받는다. 기록을 남기지 못했으면 까닭을 찾아 알린다.
+ */
+async function writeBlogUrl(db: D1Database, id: string, request: ChangeRequest, url: string | null) {
+  const now = nowUtc();
+  const blog = (value: string) => `json_object('folder_blogs', json_object(f.id, json_object('blog_url', ${value})))`;
+  const results = await db.batch<{ live: 0 | 1; trip: 0 | 1; recorded: 0 | 1 }>([
+    db
+      .prepare(
+        `INSERT INTO person_changes (change_id, action, before_json, after_json, changed_at)
+         SELECT ?1, '${FOLDER_BLOG}', ${blog("f.blog_url")}, ${blog("?3")}, ?4 FROM folders f
+         WHERE f.id = ?2 AND f.${LIVE_FOLDER} AND (?3 IS NULL OR ${IS_TRIP}) AND ${UNUSED_ID}`,
+      )
+      .bind(request.id, id, url, now, TRIP_FOLDER_NAME),
+    recordRequest(db, request, id, now),
+    ...folderWrites("after_json").map((sql) => db.prepare(sql).bind(request.id, null, "{}", now)),
+    db
+      .prepare(
+        `SELECT f.${LIVE_FOLDER} AS live, ${IS_TRIP} AS trip,
+           EXISTS (SELECT 1 FROM person_changes WHERE change_id = ?1) AS recorded
+         FROM folders f WHERE f.id = ?2`,
+      )
+      .bind(request.id, id, url, now, TRIP_FOLDER_NAME),
+  ]);
+  const found = results.at(-1)!.results[0];
+  if (found === undefined || found.live === 0) throw new ApiError(404, "folder_not_found", { folder_ids: [id] });
+  if (found.recorded === 1) return;
+  if (found.trip === 0) throw new ApiError(409, "folder_not_trip");
+  throw new ApiError(409, "write_conflict");
+}
+
+/** 블로그 글 주소를 바꾼 결과. `blog_url`은 이 요청이 쓴 값이다(뺐으면 null). */
+async function blogChange(db: D1Database, changeId: string) {
+  type Found = { folder_id: string; blog_url: string | null; undone_at: string | null };
+  const found = (await db
+    .prepare(
+      `SELECT t.key AS folder_id, t.value ->> 'blog_url' AS blog_url, c.undone_at
+       FROM person_changes c, json_each(c.after_json, '$.folder_blogs') t WHERE c.change_id = ?`,
+    )
+    .bind(changeId)
+    .first<Found>())!;
+  return { change_id: changeId, folder_id: found.folder_id, blog_url: found.blog_url, undone: found.undone_at !== null };
+}
+
 /** 폴더 기록 하나로 만든 응답의 공통 부분. 처음 응답과 다시 보낸 요청의 응답이 같은 모양이다. */
 async function readFolderChange(db: D1Database, changeId: string) {
   type Found = { after_json: string; undone_at: string | null; photo_count: number };
@@ -594,6 +664,20 @@ export const folders = new Hono<AppEnv>()
     // 같은 트랜잭션이라 남은 사진이 없으면 기록도 남는다.
     if (recorded!.meta.changes === 0) throw new ApiError(409, "write_conflict");
     return c.json({ folder_id: id, cleared: true });
+  })
+  /**
+   * 여행 폴더의 블로그 글 주소를 붙이고, 바꾸고, 뺀다(`url`이 null). 붙이기와 바꾸기는 여행 폴더에서만 되고 아니면 409 `folder_not_trip`이다.
+   * 여행 밖으로 나간 폴더(위 폴더를 지웠거나 `여행`의 이름을 바꿈)의 주소는 그대로 두고, 빼기만 된다.
+   * 주소가 규칙에 맞지 않으면 400 `blog_url_invalid`, 지운 폴더는 404다. `POST /changes/:id/undo`로 되돌리고,
+   * 그 뒤에 주소가 바뀌었거나 폴더를 지웠으면 409 `changed_later`에 그 폴더를 `folder_ids`로 준다.
+   * 다른 기기는 `/sync`가 폴더를 통째로 다시 줘서 받는다(sync.ts의 `folderLogged`).
+   */
+  .patch("/:id/blog_url", async (c) => {
+    const db = c.env.DB;
+    const id = c.req.param("id");
+    const { change_id, url } = await parseBody(c.req.raw, blogBody);
+    const request = await changeRequest(c.req, change_id, { url });
+    return c.json(await personOnce(db, request, () => writeBlogUrl(db, id, request, url), blogChange));
   })
   /** 이 폴더에 바로 든 사진만 준다. 하위 폴더와 휴지통은 뺀다. 빈 폴더는 빈 목록, 없는 폴더는 404다. */
   .get("/:id/photos", async (c) => {

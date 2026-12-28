@@ -49,6 +49,19 @@ export function normalizeName(raw: string, owner: "folder" | "tag"): string {
   return name;
 }
 
+/**
+ * 앱이 누르면 바로 여는 웹 주소. `javascript:`나 `file:`, 다른 앱을 여는 주소는 받지 않는다(null).
+ * 아이디와 비밀번호가 든 주소도 받지 않는다. 비밀번호가 DB에 남고, `https://bank.example@evil.example`은 다른 곳을 연다.
+ * 검사한 값과 여는 값이 같도록 `URL`이 읽은 모양으로 돌려준다. 한글과 공백은 %로 바뀐다.
+ * `URL`이 그대로 두는 `[`, `|` 같은 글자도 %로 바꾼다. 남아 있으면 iOS의 `URL`이 이미 바꾼 %까지 또 바꿔서 다른 주소를 연다.
+ */
+const NOT_IN_IOS_URL = /%(?![0-9A-Fa-f]{2})|[[\]\\^`{|}]|(?<=#.*)#/g;
+export function webUrl(value: string, maxLength: number): string | null {
+  const url = value.length <= maxLength && value.isWellFormed() ? URL.parse(value) : null;
+  if (url === null || !["http:", "https:"].includes(url.protocol) || url.username !== "" || url.password !== "") return null;
+  return url.origin + url.href.slice(url.origin.length).replace(NOT_IN_IOS_URL, encodeURIComponent);
+}
+
 export async function parseBody<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
   // 다른 사이트는 JSON 요청을 허락 없이 보낼 수 없지만, text/plain으로는 보낼 수 있다.
   const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();

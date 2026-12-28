@@ -18,6 +18,7 @@ it("시드 없이 마이그레이션만 적용했을 때, 빈 받은 편지함�
       cover_photo_id: null,
       offline_pinned: false,
       updated_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
+      blog_url: null,
     },
   ]);
 });
