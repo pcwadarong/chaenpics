@@ -136,6 +136,24 @@ final class CleanupModel: MoveDestinations {
         (loader.value?.items(kind) ?? []).compactMap { shown($0, hiding: trashing) }
     }
 
+    /// 분류마다 보이는 항목. 줄을 돌아 만드는 `trashingIds`를 한 번만 만든다.
+    var itemsByKind: [CleanupKind: [CleanupItem]] {
+        let trashing = trashingIds
+        return Dictionary(uniqueKeysWithValues: CleanupKind.allCases.map { ($0, items($0, hiding: trashing)) })
+    }
+
+    /// 항목이 하나라도 있는 분류. 비면 카드를 숨긴다. 저장하는 중이라 잠깐 빈 분류도 숨고, 실패해 돌아오면 카드도 돌아온다.
+    /// 아직 읽지 못했을 때도 비어 보이니, 읽은 뒤에만 부른다(`LoadableView` 안).
+    static func visibleKinds(_ itemsByKind: [CleanupKind: [CleanupItem]]) -> [CleanupKind] {
+        CleanupKind.allCases.filter { itemsByKind[$0]?.isEmpty == false }
+    }
+
+    /// 보고 있던 분류가 비면 남은 첫 분류로 옮긴다. 보던 분류를 따로 바꿔 두지 않아서,
+    /// 지우다 실패해 항목이 돌아오면 보던 분류로 다시 돌아간다.
+    static func shownKind(preferring kind: CleanupKind, among visible: [CleanupKind]) -> CleanupKind {
+        visible.contains(kind) ? kind : visible.first ?? kind
+    }
+
     var dismissedItems: [CleanupItem] {
         (loader.value?.dismissedItems ?? []).compactMap { savingIds.contains($0.id) ? nil : $0 }
     }

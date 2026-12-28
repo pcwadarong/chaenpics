@@ -48,9 +48,9 @@ final class CleanupUITests: AppUITestCase {
 
         open("고른 사진 삭제")
         confirmTrash()
-        // 저장을 기다리지 않고 칸이 바로 빠진다.
-        XCTAssertTrue(waitUntil(timeout: 2) { self.photoButtons.count == 0 })
-        assertText("흐린 사진 · 0장")
+        // 저장을 기다리지 않고 칸이 바로 빠지고, 비어 버린 분류는 카드가 빠져 남은 첫 분류로 옮겨 간다.
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.app.buttons["흐린 사진, 흔들림·초점 나감 4장, 11.7MB"].exists })
+        assertText("큰 동영상 · 1개")
         XCTAssertTrue(app.buttons["폴더"].appears(within: 5))
 
         undo()
@@ -74,7 +74,7 @@ final class CleanupUITests: AppUITestCase {
         open("모두 고르기")
         open("고른 사진 삭제")
         confirmTrash()
-        XCTAssertTrue(waitUntil(timeout: 1) { self.photoButtons.count == 0 })
+        XCTAssertTrue(waitUntil(timeout: 2) { !self.app.buttons["큰 동영상, 1분 넘는 영상 1개, 1.2GB"].exists })
         XCTAssertNotEqual(total.label, before, "보내는 동안 용량이 그대로다")
         capture("cleanup-sending-after")
     }
@@ -115,8 +115,8 @@ final class CleanupUITests: AppUITestCase {
         XCTAssertTrue(partial.appears(within: 5))
         confirmTrash()
         // 남길 사진만 남은 묶음은 더 정리할 것이 없어 목록에서 빠진다.
-        XCTAssertTrue(waitUntil(timeout: 2) { self.photoButtons.count == 0 })
-        assertText("비슷한 사진 · 0묶음")
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.app.buttons["비슷한 사진, 연사·재저장 1묶음, 12.6MB"].exists })
+        assertText("큰 동영상 · 1개")
 
         undo()
         XCTAssertTrue(waitUntil(timeout: 5) { self.photoButtons.count == 5 })

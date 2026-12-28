@@ -416,6 +416,30 @@ struct CleanupModelTests {
         return Screen(model: model, editor: editor)
     }
 
+    @Test("분류에 항목이 없을 때, 그 분류의 카드는 빠지고 보던 분류는 남은 첫 분류로 옮겨야 한다")
+    func hidesEmptyKinds() async throws {
+        let screen = await open(MockPhotoRepository(library: library))
+        let byKind = screen.model.itemsByKind
+        #expect(CleanupModel.visibleKinds(byKind) == CleanupKind.allCases)
+        #expect(CleanupModel.shownKind(preferring: .blurry, among: CleanupModel.visibleKinds(byKind)) == .blurry)
+
+        var empty = byKind
+        empty[.largeVideo] = []
+        empty[.blurry] = []
+        let visible = CleanupModel.visibleKinds(empty)
+        #expect(visible == [.similarGroup, .screenshot, .blogWaiting])
+        #expect(CleanupModel.shownKind(preferring: .largeVideo, among: visible) == .similarGroup)
+        #expect(CleanupModel.shownKind(preferring: .blurry, among: visible) == .similarGroup)
+        #expect(CleanupModel.shownKind(preferring: .screenshot, among: visible) == .screenshot)
+    }
+
+    @Test("모든 분류가 비었을 때, 보이는 분류가 없고 보던 분류를 그대로 가리켜야 한다")
+    func showsNoKindWhenAllEmpty() {
+        let visible = CleanupModel.visibleKinds(Dictionary(uniqueKeysWithValues: CleanupKind.allCases.map { ($0, []) }))
+        #expect(visible.isEmpty)
+        #expect(CleanupModel.shownKind(preferring: .screenshot, among: visible) == .screenshot)
+    }
+
     @Test("묶음을 휴지통으로 보냈다가 되돌렸을 때, 남길 사진은 그대로고 목록과 용량이 처음과 같아야 한다")
     func trashesGroupAndUndoes() async throws {
         let repository = MockPhotoRepository(library: library)
@@ -865,7 +889,9 @@ struct CleanupScreenTests {
         try await screen.find("사진 4장을 휴지통으로 보내요. 30일 동안 되돌릴 수 있어요.")
         try await screen.tap("사진 4장 삭제")
         try await screen.find("사진 4장을 휴지통으로 보냈어요")
-        try await screen.find("지금은 정리할 것이 없어요")
+        // 비어 버린 분류는 카드가 사라지고 남은 첫 분류(큰 동영상)로 옮겨 간다.
+        try await waitUntil { !screen.elements.contains { $0.accessibilityLabel?.hasPrefix("비슷한 사진, ") == true } }
+        try await screen.find("큰 동영상 · 1개")
         #expect(screen.exists("되돌리기"))
     }
 
@@ -1093,6 +1119,7 @@ struct CleanupBackgroundSaveTests {
 
         await repository.editGate.waitForCalls(1)
         #expect(screen.model.items(.similarGroup).isEmpty)
+        #expect(!CleanupModel.visibleKinds(screen.model.itemsByKind).contains(.similarGroup))
         await repository.editGate.open(1)
         await screen.editor.batchSender.untilIdle()
         // 화면에서는 `loads`가 저장된 수정을 넣는다.
@@ -1120,6 +1147,8 @@ struct CleanupBackgroundSaveTests {
         await screen.editor.batchSender.untilIdle()
         // 답을 잃어 다시 물은 값이 저장된 수정으로 들어온다. 화면에서는 `loads`가 넣는다.
         screen.model.loader.applySavedEdits()
+        // 보내는 동안 비었던 분류가 실패해 돌아오면 카드도 돌아온다.
+        #expect(CleanupModel.visibleKinds(screen.model.itemsByKind).contains(.screenshot))
         let failure = try #require(screen.editor.batchSender.failures.first)
         #expect(screen.model.items(.screenshot) == shown && screen.editor.batchSender.canRetry(failure))
         #expect(try await base.trashedIds.isEmpty)
