@@ -63,8 +63,11 @@ final class BatchPicker {
     }
 
     /// 저장됐는지 모르면 왜 다른 값을 고를 수 없는지도 `uncertain`으로 알린다.
+    /// "다시 시도해 주세요"는 한 번만 둔다. 다시 하는 길은 아래의 같은 버튼이다.
     func errorMessage(uncertain: String) -> String? {
         guard isUncertain, !isSaving, let message = batch?.errorMessage else { return batch?.errorMessage }
-        return "\(message)\n\(uncertain). 다시 시도하거나, 닫고 확인해 주세요"
+        let retry = ". 다시 시도해 주세요"
+        let head = message.hasSuffix(retry) ? String(message.dropLast(retry.count)) : message
+        return "\(head). \(uncertain)"
     }
 }

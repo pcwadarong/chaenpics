@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// 폴더 나무의 한 줄. 왼쪽 ▾ ▸는 펼치고 접기, 나머지는 고르기다. 고른 줄은 line을 옅게 깔고 굵게 쓴다.
+/// 폴더 나무의 한 줄. 왼쪽 ▾ ▸는 펼치고 접기, 나머지는 고르기다. 고른 줄은 옅은 민트를 깔고 굵게 쓰고 체크를 단다.
+/// 지금 사진이 있는 폴더는 흐리게 "지금 폴더"로 둔다. 고를 수는 있다(옮기기 시트에서 그 안에 새 폴더를 만드는 자리).
 /// 옮기기 시트와 필름 스캔의 넣을 폴더가 같이 쓴다.
 struct FolderTreeRow: View {
     let row: FolderTree.Row
     let isPicked: Bool
     var isEnabled = true
+    var isCurrent = false
     let toggleExpansion: () -> Void
     let pick: () -> Void
 
@@ -31,11 +33,22 @@ struct FolderTreeRow: View {
                 HStack(spacing: 8) {
                     Text(row.folder.name)
                         .font(Theme.Fonts.body.weight(isPicked ? .bold : .regular))
-                        .foregroundStyle(Theme.Colors.ink)
+                        .foregroundStyle(isCurrent ? Theme.Colors.pencil : Theme.Colors.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(row.photoCount.countText)
-                        .centeredMetaFont(.small)
-                        .foregroundStyle(Theme.Colors.pencil)
+                    if isCurrent {
+                        Text("지금 폴더")
+                            .font(Theme.Fonts.caption)
+                            .foregroundStyle(Theme.Colors.pencil)
+                    } else {
+                        Text(row.photoCount.countText)
+                            .centeredMetaFont(.small)
+                            .foregroundStyle(Theme.Colors.pencil)
+                    }
+                    if isPicked {
+                        Image(systemName: "checkmark")
+                            .font(Theme.Fonts.label.weight(.bold))
+                            .foregroundStyle(Theme.Colors.ink)
+                    }
                 }
                 .lineLimit(1)
                 .padding(.trailing, 12)
@@ -43,10 +56,10 @@ struct FolderTreeRow: View {
                 .contentShape(.rect)
             }
             .disabled(!isEnabled)
-            .accessibilityLabel("\(row.folder.name), \(row.photoCount.photoCountText)")
+            .accessibilityLabel("\(row.folder.name), \(isCurrent ? "지금 폴더" : row.photoCount.photoCountText)")
             .accessibilityAddTraits(isPicked ? .isSelected : [])
         }
         .buttonStyle(.plain)
-        .background(isPicked ? Theme.Colors.line.opacity(0.5) : Theme.Colors.white)
+        .background(isPicked ? Theme.Colors.accent.opacity(0.3) : Theme.Colors.white)
     }
 }

@@ -350,14 +350,14 @@ struct MoveFormTests {
         }
     }
 
-    @Test("고른 사진이 모두 이미 그 폴더에 있을 때, 옮길 수 없고 그렇게 알려야 한다")
+    @Test("고른 사진이 모두 한 폴더에 있을 때, 그 지금 폴더를 골라도 고르지 않았을 때처럼 옮기기 막대가 없고 옮기지 않아야 한다")
     func nothingToMove() async throws {
         let repository = ScriptedRepository(base: base)
         let screen = await open(["photo-55", "photo-56"], in: repository, from: "folder-keep")
-        #expect(screen.form.origin == "지금: 간직")
+        #expect(screen.form.origin == "지금: 간직" && screen.form.currentFolderId == "folder-keep")
         screen.form.toggle(try library.folder("folder-keep"))
-        #expect(screen.form.batch?.hasPhotosToChange == false)
-        #expect(screen.form.batch?.target.detail == "고른 사진 2장은 이미 간직 폴더에 있어요")
+        #expect(screen.form.destination?.id == "folder-keep" && !screen.form.showsMoveBar, "0장 옮기기 버튼을 두지 않는다")
+        #expect(screen.form.batch?.hasPhotosToChange == false && !screen.form.canMove)
         #expect(await screen.form.move() == false)
         #expect(await repository.editCalls.count == 0)
     }
@@ -449,16 +449,22 @@ struct MoveFormTests {
         #expect(try await base.photo(id: "photo-01").folderId == form.destination?.id)
     }
 
-    /// 화면이 다시 그려지기 전에 두 버튼을 이어 누른다. 간직을 고르고 새 폴더 이름을 적은 시트다.
-    private func pressTogether(_ first: String, _ second: String) async throws -> (form: MoveForm, calls: Int) {
+    /// 화면이 다시 그려지기 전에 두 버튼을 이어 누른다. 간직을 고른 시트고, `adding`이면 새 폴더 이름을 적고 있다.
+    private func pressTogether(
+        _ first: String, _ second: String, adding: Bool = false
+    ) async throws -> (form: MoveForm, calls: Int) {
         let repository = ScriptedRepository(base: base)
         let opened = await open(["photo-01", "photo-02"], in: repository)
         opened.form.toggle(try library.folder("folder-keep"))
-        opened.form.newFolder.name = "연사"
+        if adding {
+            opened.form.startAddingFolder()
+            opened.form.newFolder.name = "연사"
+        }
         let screen = try HostedScreen(MoveSheet(form: opened.form) {})
-        try await screen.find("만들기")
-        try await waitUntil { screen.element("만들기")?.isEnabled == true }
-        // 제목도 "2장 옮기기"다.
+        try await screen.find(first)
+        // 두 버튼이 접근성 나무에 같이 들어온 뒤에 누른다. 하나만 기다리면 다른 하나가 늦게 들어와 못 찾을 수 있다.
+        try await screen.find(second)
+        try await waitUntil { screen.element(first)?.isEnabled == true }
         let buttons = try [first, second].map { label in
             try #require(screen.elements.first { $0.accessibilityLabel == label && $0.accessibilityTraits.contains(.button) })
         }
@@ -472,19 +478,18 @@ struct MoveFormTests {
         return (opened.form, await repository.editCalls.count)
     }
 
-    @Test("옮기기와 다른 버튼을 같은 순간에 눌렀을 때, 누를 때 고른 폴더로 한 번만 옮기고 폴더를 만들지 않아야 한다",
-          arguments: ["블로그 대기, 9장", "간직, 6장", "만들기"])
+    @Test("옮기기와 다른 버튼을 같은 순간에 눌렀을 때, 누를 때 고른 폴더로 한 번만 옮기고 새 폴더 칸을 열지 않아야 한다",
+          arguments: ["블로그 대기, 9장", "간직, 6장", "새 폴더"])
     func pressLocksMove(other: String) async throws {
-        let result = try await pressTogether("2장 옮기기", other)
+        let result = try await pressTogether("간직으로 2장 옮기기", other)
         #expect(try await folderIds(of: ["photo-01", "photo-02"]) == ["photo-01": "folder-keep", "photo-02": "folder-keep"])
         #expect(result.calls == 1 && result.form.destination?.id == "folder-keep")
-        #expect(try await !base.folders().contains { $0.name == "연사" })
+        #expect(!result.form.isAddingFolder)
     }
 
-    @Test("만들기와 다른 버튼을 같은 순간에 눌렀을 때, 누를 때 고른 폴더 안에 만들고 사진은 옮기지 않아야 한다",
-          arguments: ["블로그 대기, 9장", "2장 옮기기"])
-    func pressLocksCreation(other: String) async throws {
-        let result = try await pressTogether("만들기", other)
+    @Test("만들기와 다른 폴더를 같은 순간에 눌렀을 때, 누를 때 고른 폴더 안에 만들고 사진은 옮기지 않아야 한다")
+    func pressLocksCreation() async throws {
+        let result = try await pressTogether("만들기", "블로그 대기, 9장", adding: true)
         #expect(try await base.folders().filter { $0.name == "연사" }.map(\.parentId) == ["folder-keep"])
         #expect(result.form.destination?.name == "연사" && result.form.canPick && result.form.canMove)
         #expect(result.calls == 0)
@@ -502,7 +507,8 @@ struct MoveFormTests {
         screen.form.toggle(try library.folder("folder-blog"))
         screen.form.toggle(try library.folder("folder-keep"))
         #expect(screen.form.destination?.id == "folder-keep")
-        #expect(screen.form.errorMessage?.contains("이미 옮겨졌을 수 있어") == true)
+        #expect(screen.form.errorMessage == "사진을 옮기지 못했어요. 이미 옮겨졌을 수 있어 다른 폴더는 고를 수 없어요",
+                "다시 시도하라는 말은 한 번도 쓰지 않는다. 다시 하는 길은 아래의 같은 버튼이다")
 
         #expect(await screen.form.move())
         #expect(screen.editor.batchChanges.map(\.count) == [3])
@@ -516,11 +522,14 @@ struct MoveFormTests {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .fail : .normal })
         let screen = await open(["photo-01", "photo-02"], in: repository)
         screen.form.toggle(try library.folder("folder-travel"))
-        #expect(screen.form.creationHint == "여행 폴더 안에 만들어져요")
+        screen.form.startAddingFolder()
+        #expect(screen.form.newFolderParent?.id == "folder-travel")
+        #expect(screen.form.newFolderSlot?.after == "folder-travel" && screen.form.newFolderSlot?.depth == 1)
         screen.form.newFolder.name = " 2026.12 부산 "
         #expect(await screen.form.newFolder.save(with: screen.form.createFolder))
         let created = try #require(screen.form.destination)
         #expect(created.name == "2026.12 부산" && created.parentId == "folder-travel")
+        #expect(!screen.form.isAddingFolder && screen.form.showsMoveBar, "만들면 칸을 닫고 만든 폴더로 옮기기 버튼을 보인다")
         #expect(screen.form.rows.first { $0.id == created.id } == .init(folder: created, depth: 1, photoCount: 0, isExpanded: nil))
         #expect(try await base.allPhotos() == before, "만들기만으로 사진이 옮겨지지 않는다")
 
@@ -535,7 +544,7 @@ struct MoveFormTests {
         #expect(try await base.folders().contains { $0.id == created.id })
     }
 
-    @Test("같은 위치에 같은 이름이 있거나 받은 편지함을 골랐을 때, 만들지 않고 고른 폴더는 그대로여야 한다")
+    @Test("같은 위치에 같은 이름이 있을 때 만들지 않고, 받은 편지함을 골랐거나 고른 것이 없을 때 맨 위에 만들어야 한다")
     func blocksTakenNames() async throws {
         let screen = await open(["photo-55"], from: "folder-keep")
         screen.form.toggle(try library.folder("folder-jeju"))
@@ -545,27 +554,121 @@ struct MoveFormTests {
         #expect(screen.form.destination?.id == "folder-jeju" && screen.form.canPick)
 
         screen.form.toggle(try library.folder("folder-inbox"))
-        #expect(!screen.form.canCreateFolder && screen.form.creationHint == "받은 편지함 안에는 폴더를 만들 수 없어요")
+        // 받은 편지함에는 하위 폴더를 두지 않아서 맨 위에 만든다.
+        #expect(screen.form.canCreateFolder && screen.form.newFolderParent == nil && screen.form.newFolderSlot.map { $0.after == nil } == true)
 
-        // 고른 폴더를 다시 누르면 맨 위에 만든다.
         screen.form.toggle(try library.folder("folder-inbox"))
-        #expect(screen.form.destination == nil)
+        #expect(screen.form.destination == nil && screen.form.newFolderParent == nil)
         screen.form.newFolder.name = "1일차"
         #expect(await screen.form.newFolder.save(with: screen.form.createFolder))
         #expect(screen.form.destination?.parentId == nil)
     }
 
+    @Test("새 폴더 칸을 열었을 때, 옮기기 버튼을 숨기고 고른 폴더 아래 자리에 열며, 빈 채로 닫으면 버튼이 돌아와야 한다")
+    func addingFolderHidesMove() async throws {
+        let screen = await open(["photo-01", "photo-02"])
+        screen.form.toggle(try library.folder("folder-blog"))
+        #expect(screen.form.showsMoveBar && screen.form.destinationLead == "블로그 대기로")
+        #expect(screen.form.batch?.target.isPlainChange == true, "모두 옮겨지면 버튼의 장 수가 곧 확인이라 문장을 두지 않는다")
+        screen.form.startAddingFolder()
+        #expect(screen.form.isAddingFolder && !screen.form.showsMoveBar)
+        #expect(screen.form.newFolderSlot?.after == "folder-blog" && screen.form.newFolderSlot?.depth == 1)
+        screen.form.stopAddingFolder()
+        #expect(!screen.form.isAddingFolder && screen.form.showsMoveBar)
+
+        let mixed = await open(pickedIds)
+        mixed.form.toggle(try library.folder("folder-keep"))
+        #expect(mixed.form.batch?.target.isPlainChange == false, "이미 간직에 있는 한 장은 빠지니 문장으로 알린다")
+        #expect(mixed.form.destinationLead == "간직으로" && mixed.form.currentFolderId == nil)
+    }
+
+    @Test("지금 폴더를 골랐을 때, 그 안에 새 폴더를 만들 수 있고 만든 폴더로는 옮길 수 있어야 한다")
+    func createsInsideCurrentFolder() async throws {
+        let screen = await open(["photo-55", "photo-56"], from: "folder-keep")
+        screen.form.toggle(try library.folder("folder-keep"))
+        screen.form.startAddingFolder()
+        #expect(screen.form.showsNewFolder && screen.form.newFolderSlot?.after == "folder-keep")
+        screen.form.newFolder.name = "연사"
+        #expect(await screen.form.newFolder.save(with: screen.form.createFolder))
+        #expect(screen.form.destination?.name == "연사" && screen.form.destination?.parentId == "folder-keep")
+        #expect(screen.form.canMove && screen.form.showsMoveBar)
+        #expect(await screen.form.move())
+    }
+
+    @Test("고른 폴더의 윗폴더가 접혀 있을 때, 칸을 열면 길을 펼쳐 고른 폴더 바로 아래에 놓고, 연 채 윗폴더를 접으면 칸을 닫고 이름은 남아야 한다")
+    func newFolderSlotFollowsParent() async throws {
+        let screen = await open(["photo-01"])
+        screen.form.toggleExpansion(of: try library.folder("folder-travel"))
+        screen.form.toggle(try library.folder("folder-jeju"))
+        screen.form.toggleExpansion(of: try library.folder("folder-travel"))
+        #expect(!screen.form.rows.contains { $0.id == "folder-jeju" })
+        screen.form.startAddingFolder()
+        #expect(screen.form.newFolderSlot?.after == "folder-jeju" && screen.form.newFolderSlot?.depth == 2)
+        screen.form.newFolder.name = "1일차 오후"
+        // 고른 폴더 자신을 접으면 그 줄은 남아 칸도 남는다.
+        screen.form.toggleExpansion(of: try library.folder("folder-jeju"))
+        #expect(screen.form.showsNewFolder)
+        screen.form.toggleExpansion(of: try library.folder("folder-travel"))
+        #expect(!screen.form.isAddingFolder && !screen.form.showsNewFolder && screen.form.showsMoveBar)
+        #expect(screen.form.newFolder.name == "1일차 오후")
+        screen.form.startAddingFolder()
+        #expect(screen.form.newFolderSlot?.after == "folder-jeju" && screen.form.newFolder.name == "1일차 오후")
+    }
+
+    @Test("이름을 쓰다가 다른 줄을 누르거나 닫았을 때, 칸을 닫고 누른 줄을 고르며 이름은 남아야 한다")
+    func leavingNewFolderKeepsName() async throws {
+        let screen = await open(["photo-01"])
+        screen.form.toggle(try library.folder("folder-keep"))
+        screen.form.startAddingFolder()
+        screen.form.newFolder.name = "연사"
+        screen.form.toggle(try library.folder("folder-blog"))
+        #expect(!screen.form.isAddingFolder && screen.form.destination?.id == "folder-blog" && screen.form.showsMoveBar)
+        #expect(screen.form.newFolder.name == "연사")
+        screen.form.startAddingFolder()
+        screen.form.stopAddingFolder()
+        #expect(!screen.form.isAddingFolder && screen.form.newFolder.name == "연사")
+    }
+
+    @Test("칸을 연 채 추천 폴더로 옮기다 실패하거나 응답을 잃었을 때, 칸을 닫고 실패 문구가 든 막대를 보여야 한다",
+          arguments: [ScriptedRepository.Step.fail, .succeedThenFail])
+    func recommendedFailureShowsBar(step: ScriptedRepository.Step) async throws {
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? step : .normal })
+        let screen = await open(["photo-05"], in: repository)
+        #expect(screen.form.recommendation?.folder?.id == "folder-archive")
+        screen.form.startAddingFolder()
+        screen.form.newFolder.name = "캡처"
+        #expect(!screen.form.showsMoveBar)
+        #expect(await screen.form.startMovingToRecommended()?.value == false)
+        #expect(!screen.form.isAddingFolder && screen.form.showsMoveBar && screen.form.errorMessage != nil)
+        // 응답을 잃었으면 다른 폴더를 고를 수 없어 칸도 열리지 않는다.
+        guard !screen.form.isUncertain else { return #expect(!screen.form.canCreateFolder) }
+        // 다시 칸을 열어도 실패 문구가 든 막대는 남는다.
+        screen.form.startAddingFolder()
+        #expect(screen.form.showsNewFolder && screen.form.showsMoveBar)
+    }
+
+    @Test("폴더 이름 뒤에 붙을 때, 받침에 맞게 로나 으로가 붙어야 한다",
+          arguments: [("블로그 대기", "로"), ("간직", "으로"), ("서울", "로"), ("2026.10 제주", "로"), ("1일차", "로"),
+                      ("2026", "으로"), ("13", "으로"), ("7", "로"), ("London", "으로"), ("Tokyo", "로"), ("", "로")])
+    func directionParticle(name: String, particle: String) {
+        #expect(name.directionParticle == particle)
+    }
+
     @Test("폴더 나무를 펼치고 접었을 때, 하위 폴더와 하위까지 합친 장 수가 나오고 추천 폴더는 처음부터 펼쳐져 있어야 한다")
     func treeRows() async throws {
         let screen = await open(["photo-01"])
-        #expect(screen.form.rows.map(\.folder.name) == ["아카이브", "블로그 대기", "여행", "간직"], "모두 받은 편지함에 있으면 뺀다")
-        #expect(screen.form.rows.map(\.photoCount) == [8, 9, 27, 6])
+        #expect(screen.form.rows.map(\.folder.name) == ["받은 편지함", "아카이브", "블로그 대기", "여행", "간직"])
+        #expect(screen.form.rows.map(\.photoCount) == [10, 8, 9, 27, 6])
+        #expect(screen.form.currentFolderId == "folder-inbox", "지금 폴더는 흐리게 두고 고르지 못한다")
+        screen.form.toggle(try library.folder("folder-inbox"))
+        #expect(screen.form.destination?.id == "folder-inbox" && screen.form.newFolderParent == nil, "받은 편지함 안에는 만들지 않는다")
+        screen.form.toggle(try library.folder("folder-inbox"))
         screen.form.toggleExpansion(of: try library.folder("folder-travel"))
         screen.form.toggleExpansion(of: try library.folder("folder-jeju"))
-        #expect(screen.form.rows.map(\.depth) == [0, 0, 0, 1, 2, 2, 0])
-        #expect(screen.form.rows.map(\.photoCount) == [8, 9, 27, 27, 12, 11, 6])
+        #expect(screen.form.rows.map(\.depth) == [0, 0, 0, 0, 1, 2, 2, 0])
+        #expect(screen.form.rows.map(\.photoCount) == [10, 8, 9, 27, 27, 12, 11, 6])
         screen.form.toggleExpansion(of: try library.folder("folder-travel"))
-        #expect(screen.form.rows.count == 4)
+        #expect(screen.form.rows.count == 5)
         #expect(!screen.form.showsMoveBar && screen.form.recommendation == nil)
 
         let mixed = await open(["photo-01", "photo-55"])
@@ -574,7 +677,7 @@ struct MoveFormTests {
         let trip = try library.inboxPhoto("trip", day: "2026-10-02", place: "애월")
         let recommended = MoveForm(photos: [trip], model: screen.model, editor: screen.editor)
         #expect(recommended.recommendedPath == "여행 / 2026.10 제주")
-        #expect(recommended.rows.map(\.folder.name) == ["아카이브", "블로그 대기", "여행", "2026.10 제주", "1일차", "2일차", "간직"])
+        #expect(recommended.rows.map(\.folder.name) == ["받은 편지함", "아카이브", "블로그 대기", "여행", "2026.10 제주", "1일차", "2일차", "간직"])
         #expect(recommended.destination?.id == "folder-jeju" && !recommended.showsMoveBar)
     }
 

@@ -136,6 +136,12 @@ extension BatchTarget {
         }
     }
 
+    /// 고른 사진이 모두 바뀌고 RAW와 JPEG 짝도 없는지. 그러면 버튼의 장 수가 곧 확인이라 `detail`을 따로 보이지 않아도 된다.
+    var isPlainChange: Bool {
+        let count = changingPhotos.count
+        return count > 0 && count == photos.count && count == changingPhotos.bundleGroups.count
+    }
+
     var detail: String {
         let count = changingPhotos.count
         let target = "고른 사진 \(photos.count.photoCountText)"

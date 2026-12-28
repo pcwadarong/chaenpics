@@ -7,12 +7,16 @@ struct BatchBar: View {
     let isSaving: Bool
     let canSave: Bool
     var savingTitle = "저장하는 중"
+    /// 확인 버튼 앞에 붙는 말("블로그 대기로"). 길면 가운데를 줄이고, 뒤의 장 수는 자르지 않는다.
+    var lead: String?
+    /// 버튼의 장 수가 곧 확인이라, 일부만 바뀌거나 RAW와 JPEG 짝이 있을 때만 문장으로 알린다.
+    var detailOnlyForExceptions = false
     let save: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let errorMessage { ErrorText(errorMessage) }
-            if batch.isConfirming || batch.errorMessage == nil {
+            if (batch.isConfirming || batch.errorMessage == nil) && !(detailOnlyForExceptions && batch.target.isPlainChange) {
                 Text(batch.target.detail)
                     .font(Theme.Fonts.label)
                     .foregroundStyle(Theme.Colors.ink)
@@ -20,7 +24,11 @@ struct BatchBar: View {
             if batch.hasPhotosToChange {
                 if batch.isConfirming {
                     Button(action: save) {
-                        Text(isSaving ? savingTitle : batch.target.confirmTitle).frame(maxWidth: .infinity)
+                        if isSaving {
+                            Text(savingTitle).frame(maxWidth: .infinity)
+                        } else {
+                            confirmLabel.frame(maxWidth: .infinity)
+                        }
                     }
                     .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: .selected))
                     .disabled(!canSave)
@@ -34,6 +42,20 @@ struct BatchBar: View {
             }
         }
         .sheetBarStyle()
+    }
+
+    private var confirmLabel: some View {
+        HStack(spacing: 0) {
+            if let lead {
+                Text(lead + " ")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Text(batch.target.confirmTitle)
+                .fixedSize()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel((lead.map { $0 + " " } ?? "") + batch.target.confirmTitle)
     }
 }
 
