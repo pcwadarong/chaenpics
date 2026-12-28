@@ -218,6 +218,8 @@ final class PeopleModel {
             $0.apply(.faces(change.faceIds, nil))
             if !kept.isEmpty { $0.apply(kept.map { .tags($0, [tagId: true]) }) }
         }
+        // 그 읽기가 옛 이름으로 다시 잰 얼굴은 여기서 이름 없는 얼굴이 되어, 다시 재야 다른 사람에게 추천된다.
+        remeasure()
         record([.newTag(change.tag)] + change.allPhotoIds.map { .tags($0, [tagId: false]) })
         if !rejected.isEmpty { declinedByChange[change.id] = (tagId, rejected) }
         editor.keep(change)

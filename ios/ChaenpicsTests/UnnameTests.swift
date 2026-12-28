@@ -182,6 +182,33 @@ struct UnnameTests {
         #expect(forMom?.prechecked.contains("r") == false)
     }
 
+    @Test("보내는 동안 다시 읽은 목록이 옛 이름을 들고 왔을 때, 다시 뗀 얼굴은 바로 다시 재서 닮은 다른 사람에게 추천돼야 한다")
+    func reloadDuringUnnameRemeasures() async throws {
+        let suiteName = "UnnameTests.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        // m3은 엄마로 잘못 붙은 지민 얼굴이다. 떼면 지민(j1)과 가까워 지민에게 추천된다.
+        var library = try library()
+        library.faces = library.faces.filter { $0.id != "m3" }
+            + [face("m3", "photo-02", "tag-mom", toward(2, 90)), face("j1", "photo-05", "tag-jimin", toward(2, 88))]
+        let repository = ScriptedRepository(
+            base: MockPhotoRepository(library: library), editStep: { $0 == 1 ? .wait : .normal }
+        )
+        let model = await model(repository, suiteName: suiteName)
+        let target = try #require(model.loader.value?.unnameTarget(of: ["photo-02"], from: "tag-mom"))
+
+        let sending = Task { await model.unname(target) }
+        await repository.editGate.waitForCalls(1)
+        // 서버가 아직 떼지 않아 m3은 엄마로 다시 읽힌다.
+        await model.loader.load()
+        await repository.editGate.open(1)
+        await sending.value
+
+        #expect(model.unnameFailure == nil)
+        await eventually { model.remeasuringCount == 0 }
+        let forJimin = model.loader.value?.recommendations(for: "tag-jimin").flatMap(\.face.faceIds) ?? []
+        #expect(forJimin.contains("m3"))
+    }
+
     @Test("태그만 붙은 사진 중 하나를 다른 기기가 먼저 뗐을 때, 되돌리기는 서버가 실제로 뗀 장 수로 확인받아 막히지 않아야 한다")
     func undoSkipsPhotoUntaggedElsewhere() async throws {
         let suiteName = "UnnameTests.\(UUID().uuidString)"
