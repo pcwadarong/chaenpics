@@ -98,6 +98,98 @@ describe("POST /folders", () => {
   });
 });
 
+describe("PATCH /folders/:id", () => {
+  const rename = (id: string, name: string) => server.request("PATCH", `/folders/${id}`, { name });
+  const folder = async (id: string) => (await folders()).find((row) => row.id === id);
+  const revision = async () => (await server.request("GET", "/folders")).body.revision;
+  const renames = async () =>
+    (await (await server.env()).DB.prepare("SELECT * FROM photo_changes WHERE action = 'folder_rename' ORDER BY rowid").all()).results;
+
+  it("이름을 바꿨을 때, 그 폴더의 이름과 시각만 바뀌고 기록이 남아 revision이 달라져야 한다", async () => {
+    const before = await folders();
+    const revisionBefore = await revision();
+    const { status, body } = await rename("folder-jeju", " 2026.10 제주도\n");
+
+    expect(status).toBe(200);
+    expect(body).toStrictEqual({ ...before.find(({ id }) => id === "folder-jeju"), name: "2026.10 제주도", updated_at: expect.any(String) });
+    expect(body.updated_at > before.find(({ id }) => id === "folder-jeju")!.updated_at).toBe(true);
+    expect((await folders()).filter(({ id }) => id !== "folder-jeju")).toEqual(before.filter(({ id }) => id !== "folder-jeju"));
+    expect(await revision()).not.toBe(revisionBefore);
+    expect(await renames()).toEqual([
+      expect.objectContaining({
+        photo_id: "",
+        before_json: JSON.stringify({ folders: { "folder-jeju": { name: "2026.10 제주" } } }),
+        after_json: JSON.stringify({ folders: { "folder-jeju": { name: "2026.10 제주도" } } }),
+        undone_at: null,
+      }),
+    ]);
+  });
+
+  it.each([
+    ["맨 위 폴더", "folder-keep", "아카이브"],
+    ["하위 폴더", "folder-jeju-day1", "2일차"],
+    ["앞뒤 공백", "folder-keep", " \n아카이브\u3000"],
+    ["앞뒤의 폭 없는 공백", "folder-keep", "\u200b아카이브\u0085"],
+    ["자모가 풀린 한글", "folder-keep", "아카이브".normalize("NFD")],
+  ])("%s의 이름이 같은 위치의 다른 폴더와 겹칠 때, 바꾸지 않고 409를 주어야 한다", async (_, id, name) => {
+    const before = await folders();
+    const revisionBefore = await revision();
+
+    expect(await rename(id, name)).toEqual({ status: 409, body: { error: "folder_name_taken" } });
+    expect(await folders()).toEqual(before);
+    expect(await revision()).toBe(revisionBefore);
+  });
+
+  it("위치가 다르거나 대소문자가 다를 때, 비슷한 이름으로 바꿀 수 있어야 한다", async () => {
+    expect((await rename("folder-jeju-day1", "간직")).status).toBe(200);
+    expect((await rename("folder-keep", "Trip")).status).toBe(200);
+    expect((await rename("folder-keep", "trip")).body.name).toBe("trip");
+  });
+
+  it("지금 이름과 같을 때, 기록과 시각을 바꾸지 않고 그대로 주어야 한다", async () => {
+    const before = await folder("folder-keep");
+    const revisionBefore = await revision();
+
+    expect(await rename("folder-keep", ` ${"간직".normalize("NFD")} `)).toEqual({ status: 200, body: before });
+    expect(await revision()).toBe(revisionBefore);
+    expect(await renames()).toEqual([]);
+  });
+
+  it("받은 편지함은 이름을 바꿀 수 없어야 한다", async () => {
+    expect(await rename("folder-inbox", "미분류")).toEqual({ status: 409, body: { error: "inbox_rename_forbidden" } });
+    expect((await folder("folder-inbox"))!.name).toBe("받은 편지함");
+  });
+
+  it("이름이 비었거나, 길거나, 폴더가 없을 때, 무엇이 문제인지 알려야 한다", async () => {
+    expect(await rename("folder-keep", " \t\u200b")).toEqual({ status: 400, body: { error: "folder_name_empty" } });
+    expect(await rename("folder-keep", "가".repeat(101))).toEqual({
+      status: 400,
+      body: { error: "folder_name_too_long", max_length: 100 },
+    });
+    expect((await rename("folder-keep", "🐶".repeat(100))).status).toBe(200);
+    expect(await rename("folder-none", "새 이름")).toEqual({
+      status: 404,
+      body: { error: "folder_not_found", folder_ids: ["folder-none"] },
+    });
+    expect((await server.request("PATCH", "/folders/folder-keep", { name: "새 이름", parent_id: null })).status).toBe(400);
+  });
+
+  it("두 폴더를 동시에 같은 이름으로 바꿨을 때, 하나만 바뀌어야 한다", async () => {
+    const responses = await Promise.all([rename("folder-keep", "새 이름"), rename("folder-blog", "새 이름")]);
+
+    expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+    expect((await folders()).filter(({ name }) => name === "새 이름")).toHaveLength(1);
+  });
+
+  it("바꾼 기록은 사진의 기록이 아니라서, 되돌리기로 찾을 수 없어야 한다", async () => {
+    await rename("folder-keep", "새 이름");
+    const [{ change_id }] = (await renames()) as [{ change_id: string }];
+
+    expect((await server.request("POST", `/changes/${change_id}/undo`, {})).status).toBe(409);
+    expect((await folder("folder-keep"))!.name).toBe("새 이름");
+  });
+});
+
 describe("folders.updated_at", () => {
   const OLD = "2020-01-01T00:00:00Z";
   const resetTimes = async () => (await server.env()).DB.prepare("UPDATE folders SET updated_at = ?").bind(OLD).run();

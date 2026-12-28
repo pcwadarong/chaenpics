@@ -18,6 +18,14 @@ export const toFolder = ({ deleted_at: _, trash_change_id: __, ...row }: FolderR
 export const INBOX_FOLDER_ID = "folder-inbox";
 
 const newFolder = z.strictObject({ name: z.string(), parent_id: z.string().min(1).nullable() });
+const renameBody = z.strictObject({ name: z.string() });
+
+/**
+ * 폴더 이름 바꾸기의 기록. 사진이 없어 `photo_id`는 빈 글자이고, `request:` 줄처럼 `change_id` 앞에 글자를 붙여
+ * 사진의 기록을 읽고 되돌리는 SQL에 걸리지 않는다. 폴더 만들기처럼 되돌리기는 없다.
+ * 이 줄이 목록의 `revision`(page.ts)을 바꾸고 `/sync`가 폴더를 통째로 다시 주게 한다(sync.ts의 `folderRenamed`).
+ */
+export const FOLDER_RENAME = "folder_rename";
 
 export const folders = new Hono<AppEnv>()
   .get("/", async (c) => {
@@ -48,6 +56,42 @@ export const folders = new Hono<AppEnv>()
     if (created === null && parent_id !== null) await assertFoldersExist(c.env.DB, [parent_id]);
     if (created === null) throw new ApiError(409, "folder_name_taken");
     return c.json(toFolder(created), 201);
+  })
+  /**
+   * 이름만 바꾼다. 같은 위치의 다른 폴더가 쓰는 이름이면 409 `folder_name_taken`, 받은 편지함은 409 `inbox_rename_forbidden`이다.
+   * 이름은 만들 때와 같은 규칙으로 맞춘다(`normalizeName`). 지금 이름과 같으면 기록도 시각도 바꾸지 않고 그대로 준다.
+   * 그래서 답을 못 받아 다시 보내도 같은 답이 온다. 기록, 이름, 시각은 한 트랜잭션에 쓰고 겹치는지도 그 안에서 본다.
+   */
+  .patch("/:id", async (c) => {
+    const db = c.env.DB;
+    const id = c.req.param("id");
+    const name = normalizeName((await parseBody(c.req.raw, renameBody)).name, "folder");
+    if (id === INBOX_FOLDER_ID) throw new ApiError(409, "inbox_rename_forbidden");
+    const changeId = `folder:${crypto.randomUUID()}`;
+    const now = nowUtc();
+    const named = (value: string) => `json_object('folders', json_object(f.id, json_object('name', ${value})))`;
+    const [, , current] = await db.batch<FolderRow>([
+      db
+        .prepare(
+          `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
+           SELECT ?1, '', '${FOLDER_RENAME}', ${named("f.name")}, ${named("?3")}, ?4 FROM folders f
+           WHERE f.id = ?2 AND f.name <> ?3
+             AND NOT EXISTS (SELECT 1 FROM folders o WHERE o.parent_id IS f.parent_id AND o.name = ?3 AND o.id <> f.id)`,
+        )
+        .bind(changeId, id, name, now),
+      db
+        .prepare(
+          `UPDATE folders SET name = ?3, updated_at = max(updated_at, ?4)
+           WHERE id = ?2 AND EXISTS (SELECT 1 FROM photo_changes WHERE change_id = ?1)`,
+        )
+        .bind(changeId, id, name, now),
+      db.prepare("SELECT * FROM folders WHERE id = ?").bind(id),
+    ]);
+    const folder = current!.results[0];
+    if (folder === undefined) throw new ApiError(404, "folder_not_found", { folder_ids: [id] });
+    // 기록을 남기지 못한 까닭은 둘뿐이다. 이미 그 이름이었거나(그대로 준다), 같은 위치의 다른 폴더가 그 이름을 쓴다.
+    if (folder.name !== name) throw new ApiError(409, "folder_name_taken");
+    return c.json(toFolder(folder));
   })
   /** 이 폴더에 바로 든 사진만 준다. 하위 폴더와 휴지통은 뺀다. 빈 폴더는 빈 목록, 없는 폴더는 404다. */
   .get("/:id/photos", async (c) => {

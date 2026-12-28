@@ -7,7 +7,7 @@ import { LIST_COLUMNS, LIVE_FOLDER, toPhoto, type PhotoRow } from "../photo.ts";
 import { bindUsed } from "../similar.ts";
 import { toUtcSeconds, utcTime } from "../validate.ts";
 import { CLEANUP_LISTED } from "./cleanup.ts";
-import { toFolder, type FolderRow } from "./folders.ts";
+import { FOLDER_RENAME, toFolder, type FolderRow } from "./folders.ts";
 import { HAS_EMBEDDING, HIDDEN_LISTED, toListedFace } from "./people.ts";
 
 /**
@@ -16,6 +16,7 @@ import { HAS_EMBEDDING, HIDDEN_LISTED, toListedFace } from "./people.ts";
  * - `person_changes`: 얼굴, 사람과 태그, 숨김과 다시 추천 안 함, 비슷한 사진 묶음
  * - `purge_log`: 완전히 지운 사진
  * - `photos`, `tags`, `folders`의 rowid: 기록 없이 더해지는 새 사진, 새 태그와 반려동물, 새 폴더
+ * - 폴더 이름 바꾸기는 `photo_changes`에 사진 없는 줄(`folder_rename`)로 남는다
  * 기록과 `purge_log`는 줄을 지우지 않아 rowid가 늘기만 한다. 되돌리기는 줄을 더하지 않고 `undone_at`만 채워서 따로 읽는다(`UNDO_LAG_SECONDS`).
  */
 
@@ -108,16 +109,20 @@ const photoChanged = `(EXISTS (SELECT 1 FROM photo_changes WHERE rowid > ?1 AND 
 const personChanged = `(EXISTS (SELECT 1 FROM person_changes WHERE rowid > ?3)
   OR EXISTS (SELECT 1 FROM person_changes WHERE undone_at >= ?2))`;
 const purged = "EXISTS (SELECT 1 FROM purge_log WHERE rowid > ?4)";
+/** 이름을 바꾸면 rowid가 그대로라 `grown("folders")`가 모른다. 사진 없는 기록이라 `photoChanged`에도 걸리지 않는다. */
+const folderRenamed = `EXISTS (SELECT 1 FROM photo_changes WHERE rowid > ?1 AND photo_id = '' AND action = '${FOLDER_RENAME}')`;
+/** 폴더를 통째로 다시 줄 때. 폴더의 `updated_at`과 이름이 바뀌는 길을 모두 본다(`FLAGS`). */
+const foldersChanged = `${photoChanged} OR ${purged} OR EXISTS (SELECT 1 FROM photos WHERE rowid > ?5) OR ${grown("folders")} OR ${folderRenamed}`;
 
 /**
  * 무엇을 다시 줄지. 사진과 기록의 줄이 그대로인지도 같은 트랜잭션에서 본다.
- * 폴더의 `updated_at`은 사진이 들고 나거나(기록이 남는다) 새 사진이 들어올 때 바뀌고, 대표 사진은 완전히 지울 때 비워진다.
+ * 폴더의 `updated_at`은 사진이 들고 나거나(기록이 남는다) 새 사진이 들어오거나 이름을 바꿀 때 바뀌고, 대표 사진은 완전히 지울 때 비워진다.
  * 태그는 인물 기록과 함께 바뀌고, 새 태그와 반려동물은 기록 없이 더해진다. 숨김과 다시 추천 안 함은 인물 기록과 완전히 지울 때 바뀐다.
  */
 const FLAGS = `SELECT ${kept("photo_changes")} AS photo_changes, ${kept("person_changes")} AS person_changes,
   ${kept("purge_log")} AS purge_log, ${kept("photos")} AS photos,
   ${personChanged} OR ${grown("tags")} AS tags_changed,
-  ${photoChanged} OR ${purged} OR EXISTS (SELECT 1 FROM photos WHERE rowid > ?5) OR ${grown("folders")} AS folders_changed,
+  ${foldersChanged} AS folders_changed,
   ${personChanged} OR ${purged} AS dismissed_changed,
   ${purged} AS purged`;
 
@@ -236,7 +241,7 @@ export async function readSync(db: D1Database, since: string | undefined, before
   if (overLimit(probe[2]!.results[0]!.n as number, probe[3]!.results[0]!.n as number)) {
     return { body: { full_required: "too_many_changes", token: probeToken }, rows_read };
   }
-  // 폴더는 사진의 기록, 완전히 지우기, 새 사진과 함께 바뀌고, 태그는 인물 기록과 함께 바뀐다. 둘 다 아니면 바뀐 것이 없다.
+  // 폴더는 사진의 기록, 이름 바꾸기, 완전히 지우기, 새 사진과 함께 바뀌고, 태그는 인물 기록과 함께 바뀐다. 둘 다 아니면 바뀐 것이 없다.
   if (!probed.tags_changed && !probed.folders_changed) return { body: { token: probeToken, ...UNCHANGED }, rows_read };
   await beforeBody?.();
 
@@ -260,7 +265,7 @@ export async function readSync(db: D1Database, since: string | undefined, before
     read(`${PERSON} SELECT * FROM similar_members
       WHERE group_id IN (SELECT id FROM group_ids) OR photo_id IN (SELECT id FROM member_keys) ORDER BY rowid`),
     read(whole("tags", `${personChanged} OR ${grown("tags")}`)),
-    read(whole("folders", `${photoChanged} OR ${purged} OR EXISTS (SELECT 1 FROM photos WHERE rowid > ?5) OR ${grown("folders")}`, LIVE_FOLDER)),
+    read(whole("folders", foldersChanged, LIVE_FOLDER)),
     read(whole("dismissed_suggestions", `${personChanged} OR ${purged}`, `${HIDDEN_LISTED} OR ${CLEANUP_LISTED}`)),
   ]);
   rows_read += sumRows(results);

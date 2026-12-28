@@ -260,12 +260,13 @@ PR 6에서 서버에 `GET /sync`를 더했어요. 코드는 `api/src/routes/sync
 
 #### 변경마다 빠지지 않는지
 
-쓰기 라우트를 코드에서 다시 셌어요(38개, 로그인과 기기 등록 포함). `test/sync.test.ts`의 `WRITE_ROUTES`가 라우트마다 `/sync`가 어디서 보는지 적어 두고, 코드의 쓰기 라우트와 다르면 시험이 실패해요. 새 쓰기 라우트를 만들면 거기에 적고 아래 표도 고쳐요.
+쓰기 라우트를 코드에서 다시 셌어요(40개, 로그인과 기기 등록 포함). `test/sync.test.ts`의 `WRITE_ROUTES`가 라우트마다 `/sync`가 어디서 보는지 적어 두고, 코드의 쓰기 라우트와 다르면 시험이 실패해요. 새 쓰기 라우트를 만들면 거기에 적고 아래 표도 고쳐요.
 
 | 변경 | 남는 기록 | `/sync`가 잡나 |
 | --- | --- | --- |
 | 새로 올린 사진, "새 사진으로 저장"(`POST /photos`) | 기록 없음. `photos`의 새 rowid | 잡음 (rowid와 id 확인). 폴더의 `updated_at`도 바뀌어서 폴더를 통째로 줘요 |
 | 새 폴더(`POST /folders`) | 기록 없음. `folders`의 새 rowid | 폴더를 통째로 |
+| 폴더 이름 바꾸기(`PATCH /folders/:id`) | `photo_changes`에 사진 없는 줄(`folder_rename`). rowid가 그대로라 `folders`의 rowid로는 모름 | 폴더를 통째로. 사진은 다시 주지 않아요 |
 | 폴더의 `updated_at`(사진이 들고 남) | 사진의 기록이 같이 남음 | 사진의 기록이 있으면 폴더를 통째로 |
 | 새 태그(`POST /tags`), 새 반려동물(`POST /people`) | **기록 없음**. `tags`의 새 rowid | 태그를 통째로. 처음 설계는 반려동물이 `person_changes`에 남는다고 적었는데, 코드를 보니 남지 않아요 |
 | 사진 수정(별, 폴더, 날짜, 장소, 편집), 휴지통, 복구, 라이브 끄고 켜기 | `photo_changes` | 잡음 |

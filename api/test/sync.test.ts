@@ -275,6 +275,13 @@ describe("GET /sync 토큰", () => {
 describe("변경마다 /sync가 잡는다", () => {
   it("새 폴더", () => expectCaught(() => ok("POST", "/folders", { name: "새 폴더", parent_id: null })));
 
+  it("폴더 이름 바꾸기", async () => {
+    const body = await expectCaught(() => ok("PATCH", "/folders/folder-jeju", { name: "2026.10 제주도" }));
+    expect(body.folders.find(({ id }: Json) => id === "folder-jeju").name).toBe("2026.10 제주도");
+    // 사진 없는 기록이라 사진을 다시 주거나 지운 사진으로 알리지 않는다.
+    expect([body.photos, body.removed_photo_ids, body.days]).toEqual([[], [], []]);
+  });
+
   it("새로 올린 사진", () => expectCaught(() => upload("새 사진 하나")));
 
   it("사진 수정(폴더 옮기기, 즐겨찾기, 장소)", () =>
@@ -544,6 +551,7 @@ const WRITE_ROUTES: Record<string, string> = {
   "devices.ts POST /:id/remove": "목록 밖",
   "uploads.ts POST /": "목록 밖(주소만 줌)",
   "folders.ts POST /": "folders의 rowid",
+  "folders.ts PATCH /:id": "photo_changes(사진 없는 folder_rename 줄)",
   "photos.ts POST /": "photos의 rowid",
   "photos.ts PATCH /": "photo_changes",
   "photos.ts POST /trash": "photo_changes",
