@@ -12,6 +12,16 @@ enum AppTab: CaseIterable {
         }
     }
 
+    /// 탭 막대의 SF Symbol. 고른 탭은 같은 이름의 채운 모양(`.fill`)으로 바뀐다. 정리의 반짝이는 채운 모양이 따로 없어 그대로다.
+    var icon: String {
+        switch self {
+        case .folders: "folder"
+        case .cleanup: "sparkles.2"
+        case .people: "person.2"
+        case .settings: "gearshape"
+        }
+    }
+
     var title: String {
         switch self {
         case .folders: "folders"
@@ -62,8 +72,8 @@ struct RootView: View {
     }
 
     var body: some View {
-        // 기본 탭 막대는 숨기고 떠 있는 AppTabBar를 쓴다. iOS 26의 기본 막대도 떠 있지만 17~25에서는 화면 아래에 붙고,
-        // 고른 탭의 잉크 칸과 아래 알림 자리(`tabBarHeight`)를 iOS 버전마다 따로 맞춰야 한다.
+        // 기본 탭 막대는 숨기고 떠 있는 AppTabBar를 쓴다. iOS 26의 기본 막대도 유리 알약이지만 그 높이는 안전 영역으로 들어가
+        // 위의 알림, 고르는 중 막대, 스크롤 끝 여백을 잰 높이(`tabBarHeight`)로 맞추는 이 구조와 맞지 않고, 17~25에서는 화면 아래에 붙는다.
         // TabView 자체는 남겨야 탭을 오가도 각 탭의 스크롤과 화면 이동 상태가 유지된다.
         VStack(spacing: 0) {
             TabView(selection: $selection) {

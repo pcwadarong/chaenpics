@@ -5,12 +5,19 @@ struct AppTabBar: View {
     /// 기기의 홈 표시줄 영역 높이. 막대를 얼마나 띄울지 정한다.
     var homeIndicator: CGFloat = 0
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 고른 탭의 회색 알약이 탭 사이를 옮겨 가게 한다.
+    @Namespace private var selectionSpace
+
     /// 막대 안쪽 칸의 높이. 칸 전체가 터치 영역이다.
-    private static let itemHeight: CGFloat = 50
-    /// 고른 탭의 잉크 칸을 막대 안쪽으로 들여 놓는 폭. 칸끼리 붙지 않아 구분선이 없어도 갈린다.
-    private static let selectionInset: CGFloat = 6
-    /// 고른 탭 캡슐 안에서 글자 양옆을 비우는 폭. 글자와 함께 커져, 가장 큰 글자에서도 글자 끝이 캡슐 반원 밖으로 나가지 않는다.
-    @ScaledMetric(relativeTo: .footnote) private var labelInset: CGFloat = 8
+    private static let itemHeight: CGFloat = 58
+    /// 고른 탭의 회색 알약을 막대 안쪽으로 들여 놓는 폭. 알약이 막대 끝에 붙지 않는다.
+    private static let selectionInset: CGFloat = 4
+    /// 아이콘 크기. 글자와 함께 커지되, 가장 큰 글자에서 막대가 화면을 덮지 않게 `maxIconSize`에서 멈춘다.
+    @ScaledMetric(relativeTo: .caption2) private var iconSize: CGFloat = 20
+    private static let maxIconSize: CGFloat = 30
+    /// 고른 탭 알약 안에서 글자 양옆을 비우는 폭. 글자와 함께 커져, 가장 큰 글자에서도 글자 끝이 알약 반원 밖으로 나가지 않는다.
+    @ScaledMetric(relativeTo: .caption2) private var labelInset: CGFloat = 6
     /// 위 알림과 막대 사이. 알림이 막대에 붙어 한 덩어리로 보이지 않게 한다.
     private static let gapAbove: CGFloat = 8
 
@@ -28,13 +35,7 @@ struct AppTabBar: View {
         }
         .padding(.horizontal, Self.selectionInset)
         .fixedSize(horizontal: false, vertical: true)
-        // 화면 가장자리에서 띄운 둥근 막대. 흐린 바탕 뒤로 스크롤한 사진이 비쳐 보인다.
-        .background {
-            Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(Theme.Colors.paper.opacity(0.35)))
-                .shadow(color: Theme.Colors.ink.opacity(0.12), radius: 10, y: 2)
-        }
+        .modifier(TabBarBackground())
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isTabBar)
         .padding(.horizontal, Theme.Spacing.screenMargin)
@@ -48,25 +49,65 @@ struct AppTabBar: View {
         let isSelected = tab == selection
 
         return Button {
-            selection = tab
+            select(tab)
         } label: {
-            Text(tab.label)
-                .font(Theme.Fonts.label.weight(isSelected ? .bold : .regular))
-                .foregroundStyle(isSelected ? Theme.Colors.white : Theme.Colors.ink)
-                // 양옆을 띄운 만큼 칸이 좁아, 가장 큰 글자에서 두 글자가 세로로 갈라지지 않게 한 줄에서 줄인다.
-                .lineLimit(1)
-                .shrinksToMinimum(from: .footnote)
-                .padding(.horizontal, labelInset)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(isSelected ? Theme.Colors.ink : .clear, in: .capsule)
-                .padding(Self.selectionInset)
-                .frame(minHeight: Self.itemHeight)
-                .contentShape(.rect)
+            VStack(spacing: 2) {
+                Image(systemName: tab.icon)
+                    .symbolVariant(isSelected ? .fill : .none)
+                    .font(.system(size: min(iconSize, Self.maxIconSize)))
+                    // 선 아이콘과 채운 아이콘의 높이가 달라도 글자가 들썩이지 않게 아이콘 칸을 고정한다.
+                    .frame(height: min(iconSize, Self.maxIconSize) * 1.2)
+                Text(tab.label)
+                    .font(.caption2.weight(.medium))
+                    // 양옆을 띄운 만큼 칸이 좁아, 가장 큰 글자에서 두 글자가 세로로 갈라지지 않게 한 줄에서 줄인다.
+                    .lineLimit(1)
+                    .shrinksToMinimum(from: .caption2)
+            }
+            .foregroundStyle(Theme.Colors.ink)
+            .padding(.horizontal, labelInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(Theme.Colors.ink.opacity(0.08))
+                        .matchedGeometryEffect(id: "selection", in: selectionSpace)
+                }
+            }
+            .padding(Self.selectionInset)
+            .frame(minHeight: Self.itemHeight)
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        // 아이콘과 글자가 버튼 안의 요소로 따로 잡혀 탭 이름이 두 번 나오고 아이콘은 이름("gearshape")으로 읽혔다.
+        // 탭 이름 하나만 가진 버튼으로 대신 알린다.
+        .accessibilityRepresentation {
+            Button(tab.label) { select(tab) }
+        }
         // 줄여 보이는 큰 글자에서도 길게 누르면 탭 이름을 크게 보여 준다.
         .accessibilityShowsLargeContentViewer()
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func select(_ tab: AppTab) {
+        // 움직임 줄이기를 켰으면 알약이 미끄러지지 않고 바로 옮겨 앉는다.
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.35, bounce: 0)) { selection = tab }
+    }
+}
+
+/// 탭 막대의 바탕. iOS 26은 흰빛을 섞은 시스템 유리, 그 아래는 흐린 재료 위에 종이를 옅게 덮고 약한 그림자를 둔다.
+private struct TabBarBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            // 유리만 두면 어두운 사진 위에서 유리가 같이 어두워져 ink 아이콘과 글자가 묻힌다. 흰빛을 섞어 늘 밝게 둔다.
+            content.glassEffect(.regular.tint(Theme.Colors.white.opacity(0.8)), in: .capsule)
+        } else {
+            content.background {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Capsule().fill(Theme.Colors.paper.opacity(0.35)))
+                    .shadow(color: Theme.Colors.ink.opacity(0.12), radius: 10, y: 2)
+            }
+        }
     }
 }
 
