@@ -10,6 +10,7 @@
 import { API_BASE } from "../api/client.ts";
 import type { Photo } from "../api/types.ts";
 import { drawnEdit, type PhotoEdit } from "../edit/photoEdit.ts";
+import type { ThumbKeep } from "./thumbKeep.ts";
 
 export type FileKind = "thumb_sm" | "thumb_lg";
 
@@ -43,6 +44,8 @@ export type FileLoaderOptions = {
    * `wanted`가 차례가 왔을 때 거짓이면 그리지 않고 `AbortError`로 끝낸다.
    */
   drawEdit?: (source: Blob, edit: PhotoEdit, wanted: () => boolean) => Promise<Blob>;
+  /** 작은 썸네일을 이 브라우저에 남기는 곳(files/thumbKeep.ts). 없으면 지금처럼 메모리에만 둔다. */
+  keep?: ThumbKeep | null;
 };
 
 type Entry = { url: string; blob: Blob };
@@ -68,6 +71,7 @@ export function createFileLoader({
   createObjectURL = (blob) => URL.createObjectURL(blob),
   revokeObjectURL = (url) => URL.revokeObjectURL(url),
   drawEdit,
+  keep = null,
 }: FileLoaderOptions = {}) {
   /**
    * 키는 `사진 id/종류`, 편집한 모습은 `사진 id/종류/edit_json`. Map은 넣은 순서를 지켜서 맨 앞이 가장 오래 안 쓴 것이다.
@@ -133,22 +137,43 @@ export function createFileLoader({
     return cached;
   }
 
-  function loadEntry(photoId: string, kind: FileKind): Promise<Entry> {
-    const key = `${photoId}/${kind}`;
+  /**
+   * 작은 썸네일이고 원본의 sha256을 알면 이 브라우저에 남긴 것부터 찾고, 받은 것은 남긴다.
+   * 남기기는 기다리지 않는다. 실패해도 화면에는 받은 그림이 그대로 간다.
+   */
+  function fetchBlob(photoId: string, kind: FileKind, sha256: string | undefined): Promise<Blob> {
+    // 남기지 않는 것은 전처럼 바로 줄을 선다. 한 틈이라도 미루면 받기 순서가 바뀐다.
+    if (keep === null || kind !== "thumb_sm" || sha256 === undefined) return withSlot(() => download(photoId, kind));
+    const kept = keep;
+    return (async () => {
+      const found = await kept.get(photoId, sha256);
+      if (found !== null) return found;
+      const blob = await withSlot(() => download(photoId, kind));
+      void kept.put(photoId, sha256, blob);
+      return blob;
+    })();
+  }
+
+  /** 메모리의 키. sha256을 알면 넣어서, 같은 id에 다른 사진이 와도 옛 그림을 쓰지 않는다. */
+  const keyOf = (photoId: string, kind: FileKind, sha256: string | undefined) =>
+    sha256 === undefined ? `${photoId}/${kind}` : `${photoId}/${kind}/${sha256}`;
+
+  function loadEntry(photoId: string, kind: FileKind, sha256?: string): Promise<Entry> {
+    const key = keyOf(photoId, kind, sha256);
     const cached = recall(key);
     if (cached !== undefined) return Promise.resolve(cached);
     const inFlight = pending.get(key);
     if (inFlight !== undefined) return inFlight;
-    const loading = withSlot(() => download(photoId, kind))
+    const loading = fetchBlob(photoId, kind, sha256)
       .then((blob) => remember(key, blob))
       .finally(() => pending.delete(key));
     pending.set(key, loading);
     return loading;
   }
 
-  /** 받은 파일의 `blob:` 주소. 같은 파일을 여러 곳에서 동시에 불러도 한 번만 받는다. */
-  function load(photoId: string, kind: FileKind): Promise<string> {
-    return loadEntry(photoId, kind).then((entry) => entry.url);
+  /** 받은 파일의 `blob:` 주소. 같은 파일을 여러 곳에서 동시에 불러도 한 번만 받는다. `sha256`을 주면 작은 썸네일을 남긴다. */
+  function load(photoId: string, kind: FileKind, sha256?: string): Promise<string> {
+    return loadEntry(photoId, kind, sha256).then((entry) => entry.url);
   }
 
   /**
@@ -156,17 +181,17 @@ export function createFileLoader({
    * 편집이 있으면 원본 썸네일을 받아 그린다. 그리지 못하면 원본의 주소를 준다(1-6, 4-2).
    * `signal`이 끊기면 `AbortError`로 끝나고, 기다리는 쪽이 모두 끊겼으면 아직 그리지 않은 그림은 그리지 않는다.
    */
-  function picture(photo: Pick<Photo, "id" | "edit_json">, kind: FileKind, signal?: AbortSignal): Promise<string> {
+  function picture(photo: Pick<Photo, "id" | "edit_json"> & { sha256?: string }, kind: FileKind, signal?: AbortSignal): Promise<string> {
     const edit = drawEdit === undefined ? null : drawnEdit(photo.edit_json);
-    if (drawEdit === undefined || edit === null) return load(photo.id, kind);
-    const key = `${photo.id}/${kind}/${photo.edit_json}`;
+    if (drawEdit === undefined || edit === null) return load(photo.id, kind, photo.sha256);
+    const key = `${keyOf(photo.id, kind, photo.sha256)}/${photo.edit_json}`;
     const cached = recall(key);
     if (cached !== undefined) return Promise.resolve(cached.url);
     let job = drawing.get(key);
     if (job === undefined) {
       const wanters = new Set<AbortSignal | null>();
       const wanted = () => [...wanters].some((wanter) => wanter === null || !wanter.aborted);
-      const work = loadEntry(photo.id, kind)
+      const work = loadEntry(photo.id, kind, photo.sha256)
         .then(async (original) => {
           try {
             return remember(key, await drawEdit(original.blob, edit, wanted)).url;

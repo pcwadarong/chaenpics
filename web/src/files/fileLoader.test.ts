@@ -238,3 +238,67 @@ describe("편집한 모습(docs/PHOTO_EDIT.md 4-2)", () => {
     await expect(drawn.get(await a)?.text()).resolves.toBe("A+turns1");
   });
 });
+
+describe("작은 썸네일 남기기", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  /** 메모리에 두는 남김. 키는 실제처럼 사진 id와 sha256이다. */
+  function memoryKeep(initial: Record<string, string> = {}) {
+    const kept = new Map(Object.entries(initial).map(([key, text]) => [key, new Blob([text])]));
+    const keep = {
+      get: async (photoId: string, sha256: string) => kept.get(`${photoId}/${sha256}`) ?? null,
+      put: async (photoId: string, sha256: string, blob: Blob) => void kept.set(`${photoId}/${sha256}`, blob),
+      empty: async () => kept.clear(),
+    };
+    return { keep, kept };
+  }
+
+  it("남긴 것이 있으면 서버를 부르지 않아야 한다", async () => {
+    const { keep } = memoryKeep({ "photo-40/aaa": "kept" });
+    const server = fakeFetch([]);
+    const files = createFileLoader({ fetch: server.fetch, keep, createObjectURL: () => "blob:k" });
+
+    await expect(files.load("photo-40", "thumb_sm", "aaa")).resolves.toBe("blob:k");
+    expect(server.requests).toEqual([]);
+  });
+
+  it("없으면 받아서 남겨야 한다", async () => {
+    const { keep, kept } = memoryKeep();
+    const server = fakeFetch([{ status: 200, body: "fresh" }]);
+    const files = createFileLoader({ fetch: server.fetch, keep, createObjectURL: () => "blob:k" });
+
+    await files.load("photo-40", "thumb_sm", "aaa");
+    await settle();
+
+    await expect(kept.get("photo-40/aaa")?.text()).resolves.toBe("fresh");
+  });
+
+  it("같은 id라도 sha256이 다르면 남긴 그림을 쓰지 않아야 한다", async () => {
+    const { keep } = memoryKeep({ "photo-40/old": "old" });
+    const server = fakeFetch([{ status: 200, body: "new" }]);
+    const files = createFileLoader({ fetch: server.fetch, keep, createObjectURL: () => "blob:k" });
+
+    await files.load("photo-40", "thumb_sm", "new");
+
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it("큰 썸네일과 sha256을 모르는 것은 남기지 않아야 한다", async () => {
+    const { keep, kept } = memoryKeep();
+    const server = fakeFetch([{ status: 200 }, { status: 200 }]);
+    const files = createFileLoader({ fetch: server.fetch, keep, createObjectURL: () => "blob:k" });
+
+    await files.load("photo-40", "thumb_lg", "aaa");
+    await files.load("photo-41", "thumb_sm");
+    await settle();
+
+    expect(kept.size).toBe(0);
+  });
+
+  it("남긴 것을 읽지 못하면 서버에서 받아야 한다", async () => {
+    const server = fakeFetch([{ status: 200 }]);
+    const keep = { get: async () => null, put: async () => {}, empty: async () => {} };
+    const files = createFileLoader({ fetch: server.fetch, keep, createObjectURL: () => "blob:k" });
+
+    await expect(files.load("photo-40", "thumb_sm", "aaa")).resolves.toBe("blob:k");
+  });
+});
