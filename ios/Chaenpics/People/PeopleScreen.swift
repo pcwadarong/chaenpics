@@ -44,6 +44,7 @@ struct PeopleScreen: View {
                 BatchUndoNotice(editor: editor)
                 // 사진 화면에서 대표를 바꾸거나 묶음에서 뺀 것도 되돌릴 수 있게 둔다.
                 SimilarNotices(editor: editor)
+                RejectionUndoNotice(model: model)
                 if let change = editor.personChanges.last {
                     UndoNotice(
                         editor: editor, id: change.id, kind: .person, message: summary(of: change),
@@ -59,6 +60,8 @@ struct PeopleScreen: View {
             }
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
+        // 휴지통에서 꺼낸 사진의 얼굴은 닮은 사람과 아직 재지 않았다. 이름 붙이기를 기다리지 않고 바로 잰다.
+        .onChange(of: model.loader.appliedEditCount) { model.remeasure() }
     }
 
     private func summary(of change: PersonChange) -> String {
@@ -390,6 +393,28 @@ private struct UnknownFaceCard: View {
     }
 }
 
+/// 방금 누른 "아니에요"의 되돌리기. 인물 탭과, 그 위를 덮는 닮은 얼굴 시트 안에 같이 둔다. 시트가 탭의 알림을 가려서다.
+/// 사진과 이름은 바뀌지 않고 다시 추천할지만 바뀌어 잠깐만 띄운다.
+struct RejectionUndoNotice: View {
+    let model: PeopleModel
+    /// 되돌린 뒤. 닮은 얼굴 시트는 돌아온 얼굴을 누르기 전처럼 다시 골라 둔다.
+    var didUndo: (SuggestionRejection) -> Void = { _ in }
+
+    var body: some View {
+        if let rejection = model.lastRejection {
+            TimedNotice(
+                id: rejection.id, message: rejection.message, buttonTitle: "되돌리기",
+                action: {
+                    model.undoRejection()
+                    didUndo(rejection)
+                },
+                dismiss: { model.expireRejection(rejection) }
+            )
+            .id(rejection.id)
+        }
+    }
+}
+
 /// 이 얼굴이 나온 사진 다섯 장까지. 사진마다 얼굴 둘레를 잘라 보여준다.
 struct FaceStrip: View {
     let face: UnknownFace
@@ -485,19 +510,21 @@ struct FacePicks: View {
 }
 
 /// 고른 얼굴은 민트 바탕의 체크, 뺀 얼굴은 빈 흰 칸. 색만으로 가르지 않는다.
+/// 묶음의 얼굴을 일부만 골랐으면(`isPartial`) 민트 바탕의 가로줄이다. iOS의 일부 선택 표시와 같다.
 /// 얼굴은 칸 높이의 80%쯤을 채우고 양옆에만 칸 폭의 20%쯤이 남는다. 그 틈의 맨 구석에 들어가는 크기라 얼굴 테두리와 눈, 입을 덮지 않는다.
-private struct PickMark: View {
+struct PickMark: View {
     let isPicked: Bool
+    var isPartial = false
 
     @ScaledMetric(relativeTo: .caption) private var size = 12
 
     var body: some View {
-        Image(systemName: "checkmark")
+        Image(systemName: isPartial ? "minus" : "checkmark")
             .font(.system(size: size * 0.55, weight: .bold))
             .foregroundStyle(Theme.Colors.ink)
-            .opacity(isPicked ? 1 : 0)
+            .opacity(isPicked || isPartial ? 1 : 0)
             .frame(width: size, height: size)
-            .background(isPicked ? Theme.Colors.accent : Theme.Colors.white)
+            .background(isPicked || isPartial ? Theme.Colors.accent : Theme.Colors.white)
             .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
             .accessibilityHidden(true)
     }

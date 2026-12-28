@@ -11,6 +11,7 @@ struct ConnectionsScreen: View {
     @State private var center: ConnectionNode
     @State private var selectedNode: ConnectionNode?
     @State private var isEditing = false
+    @State private var isReviewingFaces = false
 
     init(
         tagId: Tag.ID, model: PeopleModel, repository: any PhotoRepository,
@@ -56,6 +57,9 @@ struct ConnectionsScreen: View {
                 }
             }
         }
+        .sheet(isPresented: $isReviewingFaces) {
+            if let person { SimilarFacesSheet(person: person.tag, model: model, repository: repository) }
+        }
         .sheet(isPresented: $isEditing) {
             if let person, let didMerge {
                 NamingSheet(
@@ -80,6 +84,18 @@ struct ConnectionsScreen: View {
         summary(connections, selected: selected)
             .padding(.horizontal, Theme.Spacing.screenMargin)
             .padding(.vertical, 8)
+        // 추천할 얼굴이 있을 때만 둔다. 이름 바꾸기처럼 되돌리기 알림이 있는 인물 탭에서 열었을 때만이다.
+        if let person, didMerge != nil {
+            let count = people.recommendations(for: person.id).reduce(0) { $0 + $1.face.faceIds.count }
+            if count > 0 {
+                Button { isReviewingFaces = true } label: {
+                    Text("닮은 얼굴 \(count.countText)개 확인").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.label)))
+                .padding(.horizontal, Theme.Spacing.screenMargin)
+                .padding(.bottom, 8)
+            }
+        }
         if !photos.isEmpty {
             PhotoGrid(photos: photos, repository: repository, editCount: model.loader.appliedEditCount) {
                 open($0.id, photos.map(\.id), connections.center.name)
