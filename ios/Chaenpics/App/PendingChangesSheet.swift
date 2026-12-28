@@ -129,9 +129,11 @@ final class PendingChangesForm {
         // 다른 곳에서 고친 편집을 저절로 덮지 않는다(docs/PHOTO_EDIT.md 5절). 서버가 거절해 파일은 이미 지워졌다.
         case PhotoRepositoryError.editConflict:
             "다른 곳에서 이 사진을 고쳐서 보내지 않았어요. 필요하면 사진을 열어 다시 편집해 주세요"
-        // 메모, 링크를 고치는 동안 다른 곳에서 먼저 고쳤다. 옛 글로 덮지 않는다. 보내지 않고 파일을 지웠다(`ChangeSender.resendNow`).
+        // 메모, 링크를 고치는 동안 다른 곳에서 먼저 고쳤다. 옛 글로 덮지 않는다. 보내지 않고 파일은 남겼다(`ChangeSender.resendNow`).
         case is AttachmentChangedElsewhere:
-            "다른 곳에서 먼저 고쳐서 보내지 않았어요. 필요하면 다시 고쳐 주세요"
+            "다른 곳에서 먼저 고쳐서 보내지 않았어요. 쓴 글은 목록에 남겨 뒀어요"
+        case is AttachmentRemovedElsewhere:
+            "다른 곳에서 지워서 보내지 않았어요. 쓴 글은 목록에 남겨 뒀어요"
         case PhotoRepositoryError.editNotSupported:
             "서버를 새 버전으로 올려야 편집을 저장할 수 있어요. 목록에서 뺐어요"
         case is PhotoRepositoryError, APIError.server, APIError.invalidResponse:
@@ -190,6 +192,13 @@ struct PendingChangesSheet: View {
                 Text(Self.metaText(change))
                     .font(Theme.Fonts.meta())
                     .foregroundStyle(Theme.Colors.pencil)
+            }
+            // 다른 곳에서 먼저 고쳐 보내지 않은 글도 남는다. 버리기 전에 길게 눌러 복사할 수 있게 한다.
+            if let text = change.writtenText {
+                Text(text)
+                    .font(Theme.Fonts.body)
+                    .foregroundStyle(Theme.Colors.ink)
+                    .textSelection(.enabled)
             }
             if form.confirmingDiscard == change.changeId {
                 Text(Self.discardQuestion(change))
@@ -320,6 +329,24 @@ extension PendingChange {
         case (.post, "similar-groups", 4): return "묶음에서 한 장 빼기"
         case (.patch, "similar-groups", 2): return Self.similarEditSummary(body)
         default: return "사진 바꾸기"
+        }
+    }
+
+    /// 메모, 링크를 더하거나 고치는 변경이면 폰에서 쓴 글. 링크는 이름이 있으면 이름과 주소를 두 줄로 둔다. 다른 변경이면 nil이다.
+    var writtenText: String? {
+        guard method == .post || method == .patch,
+              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+        let parts = path.split(separator: "/")
+        guard parts.count == (method == .post ? 1 : 2) else { return nil }
+        switch parts.first {
+        case "memos":
+            return (json["body"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        case "links":
+            guard let url = json["url"] as? String, !url.isEmpty else { return nil }
+            let label = (json["label"] as? String) ?? ""
+            return label.isEmpty ? url : "\(label)\n\(url)"
+        default:
+            return nil
         }
     }
 

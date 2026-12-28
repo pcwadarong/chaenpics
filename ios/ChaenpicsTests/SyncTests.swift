@@ -223,6 +223,86 @@ struct SyncTests {
         #expect(server.syncRequests.filter { $0.url!.query() == nil }.count == 1)
     }
 
+    @Test("too_many_changes로 전체를 받은 뒤의 다음 자동 받기는 syncInterval 뒤이고, 바뀐 것을 받으면 5분 주기로 돌아와야 한다")
+    func tooManyChangesBacksOff() async throws {
+        let server = try WriteServer()
+        server.serveSync()
+        let host = FakeServer.start(server.handle)
+        let library = HTTPLibrarySync(
+            client: makeClient(host: host), syncInterval: .seconds(3600), changesInterval: .milliseconds(20),
+            quietDelay: .zero, foregroundGap: .zero, outsideWrites: { 0 }
+        )
+        _ = try await library.refresh()
+        // 컴퓨터로 계속 많이 올리는 중이다. 묻을 때마다 넘친다.
+        server.serveSync(fullRequired: "too_many_changes")
+        // 앞으로 온 때는 그대로 바로 받는다.
+        await library.setActive(true)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while fullFetches(host) < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(fullFetches(host) == 2)
+        #expect(changeFetches(host) == 1)
+
+        // 당겨서 새로 고치기도 그대로 바로 받는다. 넘치지 않으면 바뀐 것을 받고 5분 주기로 돌아온다.
+        server.serveSync()
+        _ = try await library.refresh()
+        let resumed = ContinuousClock.now + .seconds(5)
+        while changeFetches(host) < 4, ContinuousClock.now < resumed { try await Task.sleep(for: .milliseconds(10)) }
+        await library.setActive(false)
+        #expect(changeFetches(host) >= 4)
+    }
+
+    @Test("30분 쉬기 뒤 자동 받기가 바뀐 것을 넣으면 떠 있는 화면이 다시 읽어야 한다")
+    func backOffEndNotifiesScreens() async throws {
+        let server = try WriteServer()
+        server.serveSync()
+        let host = FakeServer.start(server.handle)
+        let library = HTTPLibrarySync(
+            client: makeClient(host: host), syncInterval: .milliseconds(800), changesInterval: .seconds(3600),
+            quietDelay: .zero, foregroundGap: .zero, outsideWrites: { 0 }
+        )
+        _ = try await library.refresh()
+        server.serveSync(fullRequired: "too_many_changes")
+        await library.setActive(true)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while fullFetches(host) < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        // 앞으로 온 때의 전체 받기가 다 들어가 쉬기 시작할 때까지 둔다.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(changeFetches(host) == 1)
+        let before = await library.backgroundSyncs
+        // 넘침이 끝났고 다른 기기가 바꿨다. 30분(여기서는 800ms) 뒤 자동 받기가 그것을 받는다.
+        server.serveSync()
+        server.changeElsewhere { seed in seed.library.photos[0].favorite.toggle() }
+        while await library.backgroundSyncs == before, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        await library.setActive(false)
+        #expect(changeFetches(host) >= 2)
+        #expect(await library.backgroundSyncs > before)
+    }
+
+    @Test("디스크의 토큰을 서버가 모르면(400 invalid_token) 세 번을 기다리지 않고 바로 전체를 받아야 한다")
+    func invalidTokenFallsBackToFull() async throws {
+        let server = try WriteServer()
+        server.serveSync()
+        let host = FakeServer.start(server.handle)
+        let library = try await HTTPLibrarySync(client: makeClient(host: host), outsideWrites: { 0 }).refresh()
+        let cache = emptyCache()
+        #expect(await cache.save(library, syncPoint: SyncPoint(token: "unknown", fullAt: .now)))
+
+        let restarted = HTTPLibrarySync(client: makeClient(host: host), cache: LibraryCache(directory: cache.directory), outsideWrites: { 0 })
+        _ = try await restarted.current()
+        await restarted.untilSavedSynced()
+
+        #expect(server.syncRequests.contains { $0.url?.query()?.contains("since=unknown") == true })
+        #expect(changeFetches(host) == 1)
+        #expect(fullFetches(host) == 2)
+        // 전체를 받으며 새 토큰을 받아 디스크에 같이 남긴다. 다음은 바뀐 것만 묻는다.
+        let saved = try #require(await LibraryCache(directory: cache.directory).syncPoint())
+        #expect(saved.token != "unknown")
+        _ = try await restarted.refresh()
+        #expect(fullFetches(host) == 2)
+        #expect(changeFetches(host) == 2)
+    }
+
     @Test("/sync가 없는 옛 서버(404)면 한 번만 묻고 지금처럼 목록 전체를 받아야 한다")
     func oldServerKeepsFullFetch() async throws {
         let server = try WriteServer()
@@ -391,7 +471,7 @@ struct PendingAttachmentResendTests {
         return (memo, changeId)
     }
 
-    @Test("다른 기기가 그 메모를 고쳤으면 다시 보내지 않고 남은 변경을 지워야 한다")
+    @Test("다른 기기가 그 메모를 고쳤으면 다시 보내지 않고, 폰에서 쓴 글은 버릴 때까지 남겨야 한다")
     func changedElsewhereIsNotResent() async throws {
         let server = try AttachmentServer()
         server.serveSync()
@@ -411,9 +491,77 @@ struct PendingAttachmentResendTests {
         #expect(await reopened.state().unsent.map(\.changeId) == [changeId.lowercased()])
         await #expect(throws: AttachmentChangedElsewhere.self) { try await reopened.resend(changeId.lowercased()) }
         #expect(server.writeLog.count == writes)
-        #expect(await reopened.state().unsent.isEmpty)
+        let kept = await reopened.state().unsent
+        #expect(kept.map(\.changeId) == [changeId.lowercased()])
+        #expect(kept.first?.writtenText == "내가 쓴 글")
         let message = await MainActor.run { PendingChangesForm.resendFailure(AttachmentChangedElsewhere()) }
-        #expect(message == "다른 곳에서 먼저 고쳐서 보내지 않았어요. 필요하면 다시 고쳐 주세요")
+        #expect(message == "다른 곳에서 먼저 고쳐서 보내지 않았어요. 쓴 글은 목록에 남겨 뒀어요")
+
+        // 다시 눌러도 덮지 않는다. 지우는 것은 버리기뿐이다.
+        await #expect(throws: AttachmentChangedElsewhere.self) { try await reopened.resend(changeId.lowercased()) }
+        #expect(server.writeLog.count == writes)
+
+        // 남은 글은 저절로 나가지 않으니 같은 사진의 별을 막지 않는다. 다시 켜도 표시가 남는다.
+        let again = makeRepository(host: host)
+        #expect(await again.state().unsent.first?.heldBack == true)
+        try await favorite(memo.targetId, in: again, server: server)
+        #expect(server.writeLog.count == writes + 1)
+        #expect(await again.state().unsent.map(\.changeId) == [changeId.lowercased()])
+        _ = try await reopened.discard(changeId.lowercased())
+        #expect(await reopened.state().unsent.isEmpty)
+        #expect(server.writeLog.count == writes + 1)
+    }
+
+    @Test("다른 기기가 그 메모를 지웠어도 폰에서 쓴 글은 남기고, 다시 보내도 되살리지 않아야 한다")
+    func removedElsewhereKeepsText() async throws {
+        let server = try AttachmentServer()
+        server.serveSync()
+        let host = FakeServer.start(server.handle)
+        let (memo, changeId) = try await unsentMemoEdit(server, host: host)
+        server.change { library in library.memos.removeAll { $0.id == memo.id } }
+        let writes = server.writeLog.count
+
+        let reopened = makeRepository(host: host)
+        try await reopened.dropApplied()
+        let kept = await reopened.state().unsent
+        #expect(kept.map(\.changeId) == [changeId.lowercased()])
+        #expect(kept.first?.writtenText == "내가 쓴 글")
+        #expect(kept.first?.heldBack == true)
+        await #expect(throws: AttachmentRemovedElsewhere.self) { try await reopened.resend(changeId.lowercased()) }
+        #expect(server.writeLog.count == writes)
+        let message = await MainActor.run { PendingChangesForm.resendFailure(AttachmentRemovedElsewhere()) }
+        #expect(message == "다른 곳에서 지워서 보내지 않았어요. 쓴 글은 목록에 남겨 뒀어요")
+
+        // 같은 사진의 다른 쓰기는 막지 않는다. 남은 글은 나가지 않아 지운 메모가 되살아나지 않는다.
+        try await favorite(memo.targetId, in: reopened, server: server)
+        #expect(server.writeLog.count == writes + 1)
+        #expect(server.writeLog.allSatisfy { !$0.path.hasPrefix("/memos") || $0.httpMethod == "PATCH" })
+        #expect(await reopened.state().unsent.map(\.changeId) == [changeId.lowercased()])
+    }
+
+    /// 지운 메모 고치기에 글이 없으면(지우기 변경과 같은 모양) 전처럼 들어간 것으로 본다.
+    @Test("지운 메모를 고치는 변경도 글이 없으면 들어간 것으로 본다")
+    func removedWithoutTextIsApplied() async throws {
+        let server = try AttachmentServer()
+        server.serveSync()
+        let host = FakeServer.start(server.handle)
+        let library = try await makeRepository(host: host).library.refresh()
+        let gone = PendingChange(
+            changeId: "c", method: .post, path: "/memos/memo-gone/remove", body: Data(#"{"change_id":"c"}"#.utf8),
+            photoIds: ["p"], savedAt: .now
+        )
+        #expect(gone.isApplied(in: library))
+        let written = PendingChange(
+            changeId: "d", method: .patch, path: "/memos/memo-gone", body: Data(#"{"change_id":"d","body":"글"}"#.utf8),
+            photoIds: ["p"], savedAt: .now
+        )
+        #expect(!written.isApplied(in: library))
+        #expect(written.lostTarget(in: library))
+    }
+
+    private func favorite(_ photoId: Photo.ID, in repository: HTTPPhotoRepository, server: AttachmentServer) async throws {
+        server.on("PATCH", "/photos", .json(200, #"{"change_id":"\#(PhotoChange.newId())","changed_count":1,"photos":[]}"#))
+        _ = try await repository.editPhotos([photoId: PhotoEdits(favorite: true)], confirmedCount: nil, changeId: PhotoChange.newId())
     }
 
     @Test("change_id가 겹쳐 새 id로 바꿔 남길 때도 본 메모를 같이 남겨야 한다")

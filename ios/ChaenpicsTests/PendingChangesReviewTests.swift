@@ -497,6 +497,21 @@ struct PendingChangesTextTests {
         #expect(PendingChangesSheet.discardQuestion(several) == "사진 1,200장의 휴지통으로 보내기 변경을 보내지 않고 버릴까요?")
     }
 
+    /// 메모, 링크를 더하거나 고치는 변경만 폰에서 쓴 글을 보인다. 지우기와 다른 변경은 보이지 않는다.
+    @Test func writtenTextShowsMemoAndLink() {
+        func change(_ method: APIClient.Method, _ path: String, _ json: String) -> PendingChange {
+            PendingChange(changeId: "w", method: method, path: path, body: Data(json.utf8), photoIds: ["p1"], savedAt: .now)
+        }
+        #expect(change(.patch, "/memos/m1", #"{"change_id":"w","body":"긴 메모"}"#).writtenText == "긴 메모")
+        #expect(change(.post, "/memos", #"{"change_id":"w","photo_id":"p1","body":"새 메모"}"#).writtenText == "새 메모")
+        #expect(change(.post, "/memos/m1/remove", #"{"change_id":"w"}"#).writtenText == nil)
+        let link = #"{"change_id":"w","url":"https://example.com/a","label":"글","app":null}"#
+        #expect(change(.patch, "/links/l1", link).writtenText == "글\nhttps://example.com/a")
+        let bare = #"{"change_id":"w","photo_id":"p1","url":"https://example.com/a","label":null,"app":null}"#
+        #expect(change(.post, "/links", bare).writtenText == "https://example.com/a")
+        #expect(change(.post, "/photos/trash", #"{"change_id":"w","photo_ids":["p1"]}"#).writtenText == nil)
+    }
+
     /// 오류 문구는 무엇을 다시 하면 되는지 말한다.
     @Test func failureTextSaysWhatToDoNext() {
         #expect(ConfirmedSave.reason(for: LibraryOutdated()) == ConfirmedSave.outdatedMessage)

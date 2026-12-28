@@ -119,6 +119,9 @@ actor HTTPLibrarySync {
     private var isActive = false
     private var lastWriteAt: ContinuousClock.Instant?
     private var schedule: Task<Void, Never>?
+    /// 뒤에서 받기(`syncWhenDue`)가 지금 받는 중이다. 그 받기가 넣는 자리에서 다시 잡으면 자기 자신을 취소해 화면 알림을 건너뛴다.
+    /// 앞으로 왔다 뒤로 가며 바뀐 새 작업의 받기와 섞이지 않게 받기마다 표를 둔다.
+    private var scheduleFetch: UUID?
     /// 뒤에서 받기를 끝낸 수. 늘면 떠 있는 화면이 받아 둔 값을 다시 읽는다(`ServerStatusModel.refresh`).
     private(set) var backgroundSyncs = 0
     /// 서버에서 새로 받지 못해 받아 둔 값(디스크나 메모리)을 화면에 줬을 때 그 `revision`. 서버와 같은지 아직 모른다. 확인하면 nil이다.
@@ -521,10 +524,11 @@ actor HTTPLibrarySync {
         schedule = active ? Task { await self.syncWhenDue() } : nil
     }
 
-    /// 토큰 없이 30분을 기다리던 중에 첫 토큰이 생겼다. 그대로 두면 다른 기기의 변경이 30분 가까이 안 보인다.
+    /// 토큰 없이(또는 바뀐 것이 많아) 30분을 기다리던 중에 바뀐 것을 받을 수 있게 됐다. 그대로 두면 다른 기기의 변경이 30분 가까이 안 보인다.
     /// 막 받았으니 앞으로 온 때처럼 바로 묻지 않고 `changesInterval` 뒤로 다시 잡는다.
+    /// 뒤에서 받기가 받은 것이면 다시 잡지 않는다. 그 작업은 알림을 올린 뒤 다음 바퀴에서 새 주기를 고른다.
     private func rescheduleForChanges() {
-        guard isActive else { return }
+        guard isActive, scheduleFetch == nil else { return }
         schedule?.cancel()
         schedule = Task { await self.syncWhenDue(cameForward: false) }
     }
@@ -538,7 +542,9 @@ actor HTTPLibrarySync {
         while isActive, !Task.isCancelled {
             let now = ContinuousClock.now
             let canSync = hasSyncRoute && received?.sync != nil
-            let interval = canSync ? changesInterval : syncInterval
+            // 바뀐 것이 많아 전체를 받았으면(컴퓨터로 많이 올리는 중) 다음 자동 받기는 `syncInterval` 뒤다.
+            // 5분마다 다시 넘쳐 전체(7만 행대)를 받으면 하루 읽기 한도에 닿는다. 앞으로 온 때와 당겨 새로 고치기는 그대로 바로 받는다.
+            let interval = canSync && received?.isBusy != true ? changesInterval : syncInterval
             var due = now + interval
             if let received, !received.isFromDisk {
                 due = received.at + interval
@@ -552,7 +558,11 @@ actor HTTPLibrarySync {
                 guard (try? await Task.sleep(until: due)) != nil else { return }
                 continue
             }
-            guard let fetched = try? await join(full: canSync && isFullDue()), fetched.isFresh, !Task.isCancelled else {
+            let ticket = UUID()
+            scheduleFetch = ticket
+            let fetched = try? await join(full: canSync && isFullDue())
+            if scheduleFetch == ticket { scheduleFetch = nil }
+            guard let fetched, fetched.isFresh, !Task.isCancelled else {
                 // 닿지 못했으면 화면의 다음 읽기가 다시 닿아 본다. 여기서 곧바로 다시 하면 꺼진 서버에 계속 묻는다.
                 guard (try? await Task.sleep(for: interval)) != nil else { return }
                 continue
@@ -597,11 +607,12 @@ actor HTTPLibrarySync {
         fetchingGeneration = nil
         abandonedInARow = 0
         syncFailures = 0
-        let shown = received?.library, couldSync = received?.sync != nil
+        let shown = received?.library, couldSync = received?.sync != nil, wasBusy = received?.isBusy == true
         let library: HTTPLibrary, sync: SyncPoint?, changed: Bool, filesChanged: Bool
+        var isBusy = false
         switch loaded {
-        case .full(let fetched, let point):
-            (library, sync, changed, filesChanged) = (fetched, point, fetched != shown, true)
+        case .full(let fetched, let point, let busy):
+            (library, sync, changed, filesChanged, isBusy) = (fetched, point, fetched != shown, true, busy)
         case .changes(let changes, let embeddings, let fullAt):
             // 바뀐 것 받기는 받아 둔 목록이 있을 때만 한다. 그사이 쓰기의 답을 넣었으면 그것까지 든 지금 목록에 넣는다.
             let base = shown!
@@ -616,7 +627,9 @@ actor HTTPLibrarySync {
                 || changes.photos.contains { $0.editJson != nil || editedBefore.contains($0.id) }
         }
         received = Received(library: library, at: .now, isWritten: false, isFromDisk: false, sync: sync)
-        if !couldSync, sync != nil, hasSyncRoute { rescheduleForChanges() }
+        received?.isBusy = isBusy
+        // 넘쳐서 30분을 기다리던 중에 당겨서 새로 고치기가 바뀐 것을 받았어도 5분 주기로 다시 잡는다.
+        if !couldSync || (wasBusy && !isBusy), sync != nil, hasSyncRoute { rescheduleForChanges() }
         // 받는 동안에는 쓰지 않으므로(`whileWriting`), 받기 전에 끝난 쓰기는 모두 이 값에 들어 있다.
         mustFetch = false
         outsideWritesSeen = outsideWritesNow
@@ -690,7 +703,9 @@ actor HTTPLibrarySync {
             // DB를 다시 넣었거나(`history_replaced`), 가려낼 수 없는 새 사진(`photo_rowid_reused`), 바뀐 것이 많음(`too_many_changes`).
             // 어느 쪽이든 같이 온 토큰을 들고 전체를 받아 목록을 통째로 바꾼다.
             Self.log.info("서버가 전체 받기를 알렸어요: \(reason, privacy: .public)")
-            return try await loadFull(token: token)
+            let loaded = try await loadFull(token: token)
+            guard reason == "too_many_changes", case .full(let library, let point, _) = loaded else { return loaded }
+            return .full(library, point, isBusy: true)
         case .changes(let changes):
             guard let base = received?.library else { return try await loadFull(token: changes.token) }
             let needed = base.facesNeedingEmbeddings(changes)
@@ -863,7 +878,8 @@ private struct Fetched: Sendable {
 
 /// 서버에서 받은 것. 넣기 전에 순번을 본다(`loadKeepingPrevious`).
 private enum Loaded: Sendable {
-    case full(HTTPLibrary, SyncPoint?)
+    /// `isBusy`는 바뀐 것이 많아(`too_many_changes`) 받은 전체다. 다음 자동 받기를 `syncInterval` 뒤로 미룬다.
+    case full(HTTPLibrary, SyncPoint?, isBusy: Bool = false)
     /// 바뀐 것과 따로 받은 벡터. `fullAt`은 마지막 전체 받기의 때를 이어 간다.
     case changes(SyncChanges, embeddings: [Face.ID: [Double]?], fullAt: Date)
 }
@@ -872,6 +888,7 @@ private enum Loaded: Sendable {
 /// `isWritten`은 받은 뒤에 이 앱이 쓴 적이 있는지다. 그 쓰기의 답만 받아 둔 목록에 넣는다(`apply`).
 /// `isFromDisk`면 이번에 켠 뒤로 서버에서 받지 못해 디스크에서 꺼낸 값이다.
 /// `sync`는 이 목록을 맞춘 `/sync`의 토큰이다. 쓰기의 답을 넣어도 그대로 둔다. 그 쓰기는 다음 `/sync`에 다시 온다.
+/// `isBusy`면 바뀐 것이 많아 전체를 받은 목록이다(`Loaded.full`).
 private struct Received {
     var library: HTTPLibrary { didSet { visible = library.visible } }
     private(set) var visible: HTTPLibrary
@@ -879,6 +896,7 @@ private struct Received {
     var isWritten: Bool
     let isFromDisk: Bool
     let sync: SyncPoint?
+    var isBusy = false
 
     init(library: HTTPLibrary, at: ContinuousClock.Instant, isWritten: Bool, isFromDisk: Bool, sync: SyncPoint?) {
         self.library = library
