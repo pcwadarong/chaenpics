@@ -1,53 +1,93 @@
 import Foundation
+import Observation
 
 /// 앱이 열려 있는 동안에만 분석을 돌린다. 앞으로 오면 이어서 하고, 뒤로 가면 멈춘다.
 /// 백그라운드 작업(BGProcessing)은 아직 쓰지 않는다. 몇 주 써 보고 열려 있는 동안만으로 모자라면 더한다.
+///
+/// 한 차례는 이렇게 돈다. 남은 사진이 없으면 끝나고, 다음에 앱이 앞으로 올 때 새 사진을 본다.
+/// 1. 폰에 받아 둔 썸네일이 있는 사진을 계산한다. 네트워크를 쓰지 않는다.
+/// 2. 받아도 될 때(`AnalysisFetchGate`) 남은 사진의 썸네일을 한 장씩 받아 계산한다. 같은 덩어리의 사진을 이어서 받아 덩어리가 빨리 끝난다.
+/// 3. 이번 차례에 계산한 것이 없으면 `rest`만큼 쉰다. 그사이 그리드가 받은 썸네일과 바뀐 네트워크를 다음 차례에 본다.
 @MainActor
 final class AnalysisRunner {
     /// 이만큼 계산할 때마다 찾은 얼굴과 잰 선명도를 올린다. 2만 장을 다 계산할 때까지 기다리지 않는다.
-    static let uploadEvery = 200
+    nonisolated static let uploadEvery = 200
     /// 이만큼 계산할 때마다 비슷한 사진을 다시 묶어 올린다. 올릴 때마다 서버의 `revision`이 바뀌어 다른 기기가 목록을 다시 받으니 모아서 보낸다.
-    static let similarEvery = 2_000
+    /// 차례가 끝날 때도 남은 것을 올린다.
+    nonisolated static let similarEvery = 2_000
+    /// 뒤에서 받는 썸네일 사이의 가장 짧은 간격. 한 번에 한 장만 받으니 1초에 2장을 넘지 않는다.
+    /// 1만 6천 장이면 앱이 앞에 있는 시간으로 2시간 남짓이다. 스크롤과 화면의 받기가 끊기지 않게 느리게 둔다.
+    nonisolated static let fetchInterval: Duration = .milliseconds(500)
+    /// 하루(UTC)에 뒤에서 받는 썸네일 수. 한 장이 Worker 요청 1번, D1 읽기 1행이다. Worker 무료 한도(하루 10만 요청)의 10분의 1이다.
+    nonisolated static let dailyFetchLimit = 10_000
+    /// 이만큼 받을 때마다 남은 수를 다시 센다. 장부를 1만 6천 줄씩 읽어서 한 장마다 세지 않는다.
+    nonisolated static let countEvery = 25
+    /// 계산할 것이 남았는데 이번 차례에 하나도 못 했을 때 쉬는 시간.
+    nonisolated static let restInterval: Duration = .seconds(60)
 
-    private let queue: AnalysisQueue
-    private let uploader: FaceUploader?
-    private let similar: SimilarUploader?
-    private let blur: BlurScoreUploader?
-    private let photoIds: @Sendable () async throws -> [Photo.ID]
+    /// 정리 탭이 보는 남은 수.
+    let progress: AnalysisProgress
+
+    /// 뒤에서 썸네일을 받는 데 쓰는 것. 목데이터와 테스트는 없다.
+    struct Fetching: Sendable {
+        let fetcher: any AnalysisThumbnailFetcher
+        let gate: any AnalysisFetchGate
+        let allowance: DailyAllowance
+        var interval: Duration = AnalysisRunner.fetchInterval
+    }
+
+    private let work: Work
     /// 마지막으로 시작한 작업. 끝나도 남겨 두어 `finished`가 결과를 준다.
     private var task: Task<AnalysisReport?, Never>?
     private var isRunning = false
 
+    /// `rest`가 nil이면 한 차례만 돌고 끝난다. 테스트가 쓴다.
     init(
         queue: AnalysisQueue, uploader: FaceUploader? = nil, similar: SimilarUploader? = nil, blur: BlurScoreUploader? = nil,
-        photoIds: @escaping @Sendable () async throws -> [Photo.ID]
+        fetching: Fetching? = nil, rest: Duration? = nil,
+        plan: @escaping @Sendable () async throws -> AnalysisPlan
     ) {
-        self.queue = queue
-        self.uploader = uploader
-        self.similar = similar
-        self.blur = blur
-        self.photoIds = photoIds
+        let progress = AnalysisProgress()
+        self.progress = progress
+        work = Work(
+            queue: queue, uploader: uploader, similar: similar, blur: blur, fetching: fetching, rest: rest, plan: plan, progress: progress
+        )
     }
 
     /// UI 테스트가 앱을 띄울 때 넣는 실행 환경 값. 있으면 분석을 돌리지 않는다.
     /// 돌리면 목데이터 저장소의 읽기와 실패 횟수(`MOCK_*`)를 분석이 써 버려 화면이 기다리던 결과가 흔들린다.
     static let disabledKey = "CHAENPICS_ANALYSIS_OFF"
 
-    /// 휴지통 밖의 사진을 저장소가 준 순서대로 계산하고, 찾은 얼굴과 잰 선명도, 비슷한 사진 묶음을 올린다. 단위 테스트와 UI 테스트가 앱을 띄울 때는 돌리지 않는다.
+    /// 휴지통 밖의 사진을 계산하고, 찾은 얼굴과 잰 선명도, 비슷한 사진 묶음을 올린다. 단위 테스트와 UI 테스트가 앱을 띄울 때는 돌리지 않는다.
     static func live(repository: any PhotoRepository, backend: AppBackend) -> AnalysisRunner? {
         let environment = ProcessInfo.processInfo.environment
         guard environment["XCTestConfigurationFilePath"] == nil, environment[disabledKey] == nil else { return nil }
-        let images: any AnalysisImageSource = switch backend {
-        case .mock: RepositoryThumbnailSource(repository: repository)
-        // 서버 빌드의 저장소는 늘 `HTTPPhotoRepository`다. 받아 둔 목록에서 해시를 찾아 그 이름의 파일만 읽는다.
-        case .http: SavedThumbnailSource(files: .standard) { await (repository as? HTTPPhotoRepository)?.contentHash(of: $0) }
+        let images: any AnalysisImageSource
+        let fetching: Fetching?
+        switch backend {
+        case .mock:
+            images = RepositoryThumbnailSource(repository: repository)
+            fetching = nil
+        case .http:
+            // 서버 빌드의 저장소는 늘 `HTTPPhotoRepository`다. 받아 둔 목록에서 해시를 찾아 그 이름의 파일만 읽는다.
+            let server = repository as? HTTPPhotoRepository
+            images = SavedThumbnailSource(files: .standard) { await server?.contentHash(of: $0) }
+            fetching = server.map {
+                Fetching(
+                    fetcher: $0, gate: DeviceFetchGate(),
+                    allowance: DailyAllowance(key: "analysis.thumbnailFetches", limit: dailyFetchLimit)
+                )
+            }
         }
         let ledger = AnalysisLedger.standard(for: backend)
         // 모델이 없거나 열지 못하면 벡터 없이 얼굴을 올린다. 모델이 들어오면 올린 얼굴도 같은 id로 다시 올려 벡터를 채운다.
         let faceModel = CoreMLFaceEmbeddingModel.bundled()
         let queue = AnalysisQueue(ledger: ledger, images: images, analyzers: PhotoAnalyzers.all(ledger: ledger, faceModel: faceModel))
-        let uploader = FaceUploader(ledger: ledger, faceModel: faceModel) {
-            faces, changeId in try await repository.addFaces(faces, changeId: changeId)
+        let uploader = FaceUploader(
+            ledger: ledger, faceModel: faceModel,
+            allowance: DailyAllowance(key: "analysis.faceUploads", limit: FaceUploader.dailyLimit)
+        ) { faces, changeId in
+            try await repository.addFaces(faces, changeId: changeId)
         }
         let similar = SimilarUploader(ledger: ledger, rule: { SimilarSettings.rule() }) {
             try await SimilarLibrary.load(from: repository)
@@ -56,50 +96,23 @@ final class AnalysisRunner {
         }
         // 목데이터의 썸네일은 한 색이라 잰 점수가 모두 0이다. 올리면 목데이터(library.json)에 둔 점수를 덮어 모든 사진이 흐린 사진이 된다.
         let blur = backend == .mock ? nil : BlurScoreUploader(ledger: ledger) { scores in try await repository.saveBlurScores(scores) }
-        return AnalysisRunner(queue: queue, uploader: uploader, similar: similar, blur: blur) { try await repository.allPhotos().map(\.id) }
+        return AnalysisRunner(
+            queue: queue, uploader: uploader, similar: similar, blur: blur, fetching: fetching, rest: restInterval
+        ) {
+            AnalysisPlan.make(try await SimilarLibrary.load(from: repository), window: SimilarSettings.rule().window)
+        }
     }
 
     /// 돌고 있지 않으면 시작한다. 멈춘 직전 작업이 아직 끝나지 않았으면 그것이 장부에 다 적은 뒤에 시작한다.
     func resume() {
-        guard queue.hasWork else { return }
+        guard work.queue.hasWork else { return }
         if isRunning, let task, !task.isCancelled { return }
         let previous = task
-        let queue = queue
-        let uploader = uploader
-        let similar = similar
-        let blur = blur
-        let photoIds = photoIds
-        let every = Self.uploadEvery
-        let similarEvery = Self.similarEvery
+        let work = work
         // 화면보다 뒤로 미룬다. 계산은 액터와 분석기 안에서 돌아 메인 액터를 쓰지 않는다.
         let next = Task.detached(priority: .background) { () -> AnalysisReport? in
             _ = await previous?.value
-            // 앞에서 네트워크가 없어 남긴 얼굴부터 올린다. 사진 목록을 못 읽어도(서버가 꺼짐) 장부만으로 해 본다.
-            _ = await uploader?.upload()
-            _ = await blur?.upload()
-            // 지난번에 다 올리지 못한 묶음과, 기준값을 바꿔 다시 묶을 덩어리도 먼저 올린다.
-            _ = await similar?.upload()
-            guard !Task.isCancelled, let ids = try? await photoIds() else { return nil }
-            var report = AnalysisReport()
-            var unsent = 0
-            for start in stride(from: 0, to: ids.count, by: every) {
-                let part = await queue.run(Array(ids[start..<min(start + every, ids.count)]))
-                report.add(part)
-                if part.isCancelled { break }
-                if !part.analyzed.isEmpty {
-                    _ = await uploader?.upload()
-                    _ = await blur?.upload()
-                }
-                // 분석기마다 한 번씩 쌓이니(얼굴, 선명도, 특징값) 사진 수로 센다.
-                unsent += Set(part.analyzed).count
-                if unsent >= similarEvery {
-                    unsent = 0
-                    _ = await similar?.upload()
-                }
-            }
-            if unsent > 0, !Task.isCancelled { _ = await similar?.upload() }
-            report.isCancelled = Task.isCancelled
-            return report
+            return await work.run()
         }
         task = next
         isRunning = true
@@ -117,5 +130,182 @@ final class AnalysisRunner {
     /// 마지막으로 시작한 작업이 끝날 때까지 기다려 결과를 준다. 테스트가 쓴다.
     func finished() async -> AnalysisReport? {
         await task?.value
+    }
+}
+
+/// 정리 탭에 보이는 남은 수. 계산이 돌지 않는 빌드(UI 테스트)에는 없다.
+@MainActor
+@Observable
+final class AnalysisProgress {
+    /// 비슷한 사진을 찾으려고 아직 계산하지 않은 사진 수. 처음 세기 전에는 nil이다.
+    /// 계산할 수 없는 사진(썸네일이 없음)과 이번에 계산이 실패한 사진은 넣지 않는다. 동영상과 스크린샷은 처음부터 후보가 아니다.
+    var similarRemaining: Int?
+}
+
+/// 한 차례에 계산할 사진과 순서.
+struct AnalysisPlan: Sendable, ExpressibleByArrayLiteral {
+    /// 계산할 사진. 비슷한 사진의 덩어리가 덩어리마다 이어서 먼저, 그 밖의 사진(동영상, 스크린샷)이 뒤에 온다.
+    var photoIds: [Photo.ID]
+    /// 비슷한 사진을 찾는 덩어리(`SimilarPhotoFinder.sessions`). 남은 수를 세고 받을 순서를 정한다.
+    var sessions: [[Photo.ID]]
+
+    init(photoIds: [Photo.ID], sessions: [[Photo.ID]] = []) {
+        self.photoIds = photoIds
+        self.sessions = sessions
+    }
+
+    init(arrayLiteral photoIds: Photo.ID...) {
+        self.init(photoIds: photoIds)
+    }
+
+    /// 묶는 사진(`SimilarLibrary.candidates`)을 `SimilarUploader`와 같은 덩어리로 나눈다.
+    static func make(_ library: SimilarLibrary, window: TimeInterval) -> AnalysisPlan {
+        let sessions = SimilarPhotoFinder.sessions(library.candidates.map { ($0.id, $0.takenAt) }, window: window)
+        let inSessions = Set(sessions.joined())
+        return AnalysisPlan(photoIds: Array(sessions.joined()) + library.photos.map(\.id).filter { !inSessions.contains($0) }, sessions: sessions)
+    }
+
+    /// 덩어리에 든 사진.
+    var similarPhotoIds: [Photo.ID] { Array(sessions.joined()) }
+
+    /// 받을 순서. 남은 사진이 적은 덩어리부터, 같은 덩어리의 사진을 이어서 받는다. 덩어리의 사진을 다 계산해야 묶어 올리기 때문이다(`SimilarUploader`).
+    /// 덩어리 밖의 사진은 맨 뒤에 둔다.
+    func fetchOrder(_ pending: [Photo.ID]) -> [Photo.ID] {
+        let left = Set(pending)
+        let ordered = sessions.map { $0.filter(left.contains) }.filter { !$0.isEmpty }
+            .enumerated().sorted { ($0.element.count, $0.offset) < ($1.element.count, $1.offset) }
+            .flatMap(\.element)
+        let inSessions = Set(ordered)
+        return ordered + pending.filter { !inSessions.contains($0) }
+    }
+}
+
+/// 메인 액터 밖에서 도는 한 번의 작업.
+private struct Work: Sendable {
+    let queue: AnalysisQueue
+    let uploader: FaceUploader?
+    let similar: SimilarUploader?
+    let blur: BlurScoreUploader?
+    let fetching: AnalysisRunner.Fetching?
+    let rest: Duration?
+    let plan: @Sendable () async throws -> AnalysisPlan
+    let progress: AnalysisProgress
+
+    /// 계산하고 올린 것을 세는 것.
+    private struct Tally {
+        var report = AnalysisReport()
+        /// 이번 작업에서 계산이 실패한 사진. 같은 썸네일로 다시 해도 같아서 다음에 앱이 앞으로 올 때까지 다시 하지 않는다.
+        var failed: Set<Photo.ID> = []
+        var sinceUpload = 0
+        var unsentSimilar = 0
+    }
+
+    func run() async -> AnalysisReport? {
+        // 앞에서 네트워크가 없어 남긴 얼굴부터 올린다. 사진 목록을 못 읽어도(서버가 꺼짐) 장부만으로 해 본다.
+        _ = await uploader?.upload()
+        _ = await blur?.upload()
+        // 지난번에 다 올리지 못한 묶음과, 기준값을 바꿔 다시 묶을 덩어리도 먼저 올린다.
+        _ = await similar?.upload()
+        guard !Task.isCancelled, var plan = try? await plan() else { return nil }
+        var tally = Tally()
+        while !Task.isCancelled {
+            let before = tally.report.analyzed.count
+            let pending = await queue.pending(plan.photoIds).filter { !tally.failed.contains($0) }
+            await count(plan, leaving: tally.failed)
+            if pending.isEmpty { break }
+            // 1. 폰에 있는 썸네일부터. 네트워크를 쓰지 않는다.
+            let saved = await queue.saved(pending)
+            for start in stride(from: 0, to: saved.count, by: AnalysisRunner.uploadEvery) {
+                let part = await queue.run(Array(saved[start..<min(start + AnalysisRunner.uploadEvery, saved.count)]))
+                guard await add(part, &tally) else { break }
+                await count(plan, leaving: tally.failed)
+            }
+            // 2. 받아도 되면 남은 사진의 썸네일을 받으며 계산한다.
+            if let fetching, !Task.isCancelled { await fetch(plan, with: fetching, &tally) }
+            await flush(&tally)
+            await count(plan, leaving: tally.failed)
+            guard let rest, !Task.isCancelled else { break }
+            // 3. 하나도 못 했으면 쉬었다가 목록부터 다시 읽는다. 그사이 사진이 들고 났을 수 있다.
+            if tally.report.analyzed.count == before {
+                try? await Task.sleep(for: rest)
+            }
+            guard !Task.isCancelled, let next = try? await self.plan() else { break }
+            plan = next
+        }
+        tally.report.isCancelled = Task.isCancelled
+        return tally.report
+    }
+
+    /// 남은 사진의 썸네일을 한 장씩 받아 계산한다. 받으면 안 되는 때가 되거나, 오늘 받을 만큼 받았거나, 서버에 닿지 못하면 멈춘다.
+    private func fetch(_ plan: AnalysisPlan, with fetching: AnalysisRunner.Fetching, _ tally: inout Tally) async {
+        let pending = await queue.pending(plan.photoIds).filter { !tally.failed.contains($0) }
+        var sinceCount = 0
+        for photoId in plan.fetchOrder(pending) {
+            guard !Task.isCancelled, fetching.gate.allowsFetching(), fetching.allowance.remaining > 0 else { return }
+            let started = ContinuousClock.now
+            switch await fetching.fetcher.fetchForAnalysis(photoId) {
+            case .saved:
+                fetching.allowance.use(1)
+                let part = await queue.run([photoId])
+                // 받았는데 읽지 못하면 그림이 아닌 파일이다. 다시 받아도 같다.
+                if part.waiting == [photoId] { await queue.markUnreadable(photoId) }
+                guard await add(part, &tally) else { return }
+            case .missing:
+                fetching.allowance.use(1)
+                await queue.markUnreadable(photoId)
+            case .unknown:
+                continue
+            case .stopped:
+                return
+            }
+            sinceCount += 1
+            if sinceCount >= AnalysisRunner.countEvery {
+                sinceCount = 0
+                await count(plan, leaving: tally.failed)
+            }
+            try? await ContinuousClock().sleep(until: started + fetching.interval)
+        }
+    }
+
+    /// 계산한 결과를 더하고 쌓인 만큼 올린다. 취소됐으면 false다.
+    private func add(_ part: AnalysisReport, _ tally: inout Tally) async -> Bool {
+        tally.report.add(part)
+        tally.failed.formUnion(part.failed)
+        guard !part.isCancelled else { return false }
+        // 분석기마다 한 번씩 쌓이니(얼굴, 선명도, 특징값) 사진 수로 센다.
+        let photos = Set(part.analyzed).count
+        tally.sinceUpload += photos
+        tally.unsentSimilar += photos
+        if tally.sinceUpload >= AnalysisRunner.uploadEvery {
+            tally.sinceUpload = 0
+            _ = await uploader?.upload()
+            _ = await blur?.upload()
+        }
+        if tally.unsentSimilar >= AnalysisRunner.similarEvery {
+            tally.unsentSimilar = 0
+            _ = await similar?.upload()
+        }
+        return true
+    }
+
+    /// 차례가 끝날 때 쌓인 것을 올린다.
+    private func flush(_ tally: inout Tally) async {
+        guard !Task.isCancelled else { return }
+        if tally.sinceUpload > 0 {
+            tally.sinceUpload = 0
+            _ = await uploader?.upload()
+            _ = await blur?.upload()
+        }
+        if tally.unsentSimilar > 0 {
+            tally.unsentSimilar = 0
+            _ = await similar?.upload()
+        }
+    }
+
+    /// 비슷한 사진을 찾으려고 남은 사진을 센다. 특징값과 선명도를 둘 다 끝내야 묶을 수 있다(`SimilarUploader`).
+    private func count(_ plan: AnalysisPlan, leaving failed: Set<Photo.ID>) async {
+        let steps = queue.readySteps.intersection([FeaturePrintAnalyzer.step, SharpnessAnalyzer.step])
+        let left = steps.isEmpty ? 0 : await queue.pending(plan.similarPhotoIds, steps: steps).count { !failed.contains($0) }
+        await MainActor.run { progress.similarRemaining = left }
     }
 }

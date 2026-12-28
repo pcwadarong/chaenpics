@@ -15,25 +15,31 @@ import os
 /// - `mismatched`(서버의 위치와 달라 벡터를 채우지 않은 id)도 로그만 남기고 다시 올리지 않는다. 그 얼굴은 벡터 없이 남는다.
 /// - 서버가 거절한 요청(4xx)은 사진마다 나눠 다시 보내고, 혼자서도 거절된 사진은 로그를 남기고 끝난 것으로 적는다.
 /// - 얼굴이 없는 사진도 끝난 것으로 적어 다음에 다시 읽지 않는다.
+/// - 하루(UTC)에 올리는 얼굴 수를 `allowance`로 나눈다. 넘으면 남은 얼굴은 장부에 그대로 두고 다음 날 올린다.
 actor FaceUploader {
     static let sentStep = "faces.sent"
     /// 한 요청에 넣는 얼굴 수와 본문 크기. 서버 한도(100개, 1.9MB)보다 바이트를 넉넉히 남긴다. 벡터를 붙여도 얼굴 하나가 4KB 안팎이라 대개 개수가 먼저 찬다.
     static let maxCount = 100
     static let maxBytes = 1_500_000
+    /// 하루에 올리는 얼굴 수. 얼굴 하나가 D1에 4행쯤 쓴다(줄과 색인 셋). 8,000개면 3만 2천 행으로 하루 쓰기 한도(10만 행)의 3분의 1이다.
+    /// 1만 6천 장을 처음 계산하는 날에도 선명도(1만 6천 행)와 비슷한 사진 묶음을 함께 올릴 자리를 남긴다.
+    static let dailyLimit = 8_000
 
     private static let log = Logger(subsystem: "com.chaenpics", category: "FaceUploader")
 
     private let ledger: AnalysisLedger
     /// nil이거나 열지 못했으면(`isReady`) 벡터 없이 올린다.
     private let faceModel: (any FaceEmbeddingModel)?
+    private let allowance: DailyAllowance?
     private let send: @Sendable (_ faces: [DetectedFace], _ changeId: PhotoChange.ID) async throws -> AddedFaces
 
     init(
-        ledger: AnalysisLedger, faceModel: (any FaceEmbeddingModel)? = nil,
+        ledger: AnalysisLedger, faceModel: (any FaceEmbeddingModel)? = nil, allowance: DailyAllowance? = nil,
         send: @escaping @Sendable (_ faces: [DetectedFace], _ changeId: PhotoChange.ID) async throws -> AddedFaces
     ) {
         self.ledger = ledger
         self.faceModel = faceModel
+        self.allowance = allowance
         self.send = send
     }
 
@@ -85,10 +91,16 @@ actor FaceUploader {
         // 사진의 얼굴이 두 요청에 나뉘면 마지막 얼굴을 보낸 뒤에 그 사진을 적는다.
         var run = Run(version: version, lastFaceIds: Set(waiting.compactMap(\.faces.last?.id)))
         for batch in Self.batches(waiting.flatMap(\.faces)) {
+            // 사진의 얼굴이 이 요청에서 끊겨도 내일 같은 id로 다시 보내면 서버가 있는 얼굴을 건너뛴다.
+            if let allowance, allowance.remaining < batch.count {
+                run.report.isDeferred = true
+                break
+            }
             guard await deliver(batch, &run) else {
                 run.report.isStopped = true
                 break
             }
+            allowance?.use(batch.count)
         }
         // 거절된 사진은 이번에 한 요청이라도 받아 준 때만 적는다. 하나도 받지 않았으면 사진 탓이 아니라 서버나 앱이 어긋난 것일 수 있어
         // (예: 새 앱이 아직 바뀌지 않은 서버에 보냄) 적지 않고 다음에 다시 해 본다. 적으면 서버가 고쳐져도 버전이 바뀔 때까지 안 올라간다.
@@ -233,4 +245,6 @@ struct FaceUploadReport: Equatable, Sendable {
     var rejected: [Photo.ID] = []
     /// 서버에 닿지 못했거나 취소되어 남은 사진이 있다.
     var isStopped = false
+    /// 오늘 올릴 만큼 올려 남은 사진이 있다.
+    var isDeferred = false
 }

@@ -6,11 +6,17 @@ import UIKit
 protocol AnalysisImageSource: Sendable {
     /// 지금 읽을 수 없으면 nil이다. 그 사진은 장부에 적지 않고 다음에 다시 해 본다.
     func image(for photoId: Photo.ID) async throws -> CGImage?
+    /// 지금 읽을 파일이 있는지. 풀지 않고 파일만 본다. 1만 6천 장을 자주 훑어서 가벼워야 한다.
+    func isSaved(_ photoId: Photo.ID) async -> Bool
+}
+
+extension AnalysisImageSource {
+    func isSaved(_ photoId: Photo.ID) async -> Bool { true }
 }
 
 /// 서버 저장소가 폰에 받아 둔 작은 썸네일 파일(`PhotoFileCache.kept`)만 읽는다. 서버에는 묻지 않는다.
-/// 그래서 네트워크가 없어도 계산이 끝난다. 아직 받지 않은 사진은 그리드에서 한 번 보여 받아 둔 뒤, 다음에 앱이 앞으로 올 때 계산한다.
-/// 계산하려고 썸네일을 미리 받지 않는 건 PLAN "오프라인"의 규칙이다(2만 장이면 요청 2만 번이라 하루 한도를 정한 뒤에 한다).
+/// 그래서 네트워크가 없어도 계산이 끝난다. 아직 받지 않은 사진은 Wi-Fi일 때 `AnalysisRunner`가 뒤에서 받아 두거나(`AnalysisThumbnailFetcher`),
+/// 그리드가 보여 받아 둔 뒤에 계산한다.
 struct SavedThumbnailSource: AnalysisImageSource {
     let files: PhotoFileCache
     /// 사진의 원본 해시. 파일 이름에 들어 있다(`PhotoFileCache`). 모르는 사진이면 nil이고 읽지 않는다.
@@ -27,6 +33,11 @@ struct SavedThumbnailSource: AnalysisImageSource {
             kCGImageSourceShouldCacheImmediately: true,
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    func isSaved(_ photoId: Photo.ID) async -> Bool {
+        guard let hash = await contentHash(photoId) else { return false }
+        return files.existing(photoId, sha256: hash, .thumbSm) != nil
     }
 }
 

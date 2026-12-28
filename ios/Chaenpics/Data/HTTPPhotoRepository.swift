@@ -5,7 +5,7 @@ import UIKit
 /// 태그, 메모, 링크와 정리 화면의 쓰기는 `HTTPPhotoRepository+Attachments.swift`에서, 인물 탭의 쓰기는 `+People.swift`에서 보낸다.
 /// 내보내기 프리셋은 서버로 보내지 않고 이 폰에 둔다(`ExportPresetStore`).
 /// 목록과 작은 썸네일은 폰에 남아 서버가 꺼져 있어도 보인다(`LibraryCache`, `PhotoFileCache`).
-struct HTTPPhotoRepository: PhotoRepository {
+struct HTTPPhotoRepository: PhotoRepository, AnalysisThumbnailFetcher {
     let client: APIClient
     let library: HTTPLibrarySync
     let sender: ChangeSender
@@ -235,6 +235,30 @@ struct HTTPPhotoRepository: PhotoRepository {
         guard let hash = await contentHash(of: photoId), !Task.isCancelled else { return }
         _ = try? await savedFile(of: photoId, sha256: hash, size.file)
     }
+
+    /// 계산하려고 작은 썸네일을 받아 둔다(`AnalysisRunner`). 그리드가 받는 파일과 같은 자리(`PhotoFileCache.kept`)라 한도도 같다.
+    /// 화면이 받는 파일이 있으면 다 받을 때까지 기다렸다가 받는다. 화면의 받기와 겹치지 않아 스크롤 중인 칸이 늦게 뜨지 않는다.
+    /// 풀어서 메모리에 두지 않는다. 화면이 쓰는 그림을 밀어내지 않는다.
+    func fetchForAnalysis(_ photoId: Photo.ID) async -> ThumbnailFetch {
+        guard let hash = await contentHash(of: photoId) else { return .unknown }
+        if files.existing(photoId, sha256: hash, .thumbSm) != nil { return .saved }
+        while await loads.downloads.count > 0 {
+            guard (try? await Task.sleep(for: Self.screenFirstPoll)) != nil else { return .stopped }
+        }
+        do {
+            _ = try await savedFile(of: photoId, sha256: hash, .thumbSm)
+            return .saved
+        } catch APIError.fileMissing {
+            return .missing
+        } catch PhotoRepositoryError.photoNotFound(let id) where id == photoId {
+            return .missing
+        } catch {
+            return .stopped
+        }
+    }
+
+    /// 화면이 받는 파일이 끝났는지 다시 보는 간격.
+    private static let screenFirstPoll: Duration = .milliseconds(200)
 
     /// 최근 확대한 원본은 Caches에 남긴다(`PhotoFileCache.trimOriginals`). 원본의 R2 키가 내용 해시라 같은 이름이면 같은 파일이다.
     /// 읽지 못한 파일은 지워서 다음에 다시 받는다.

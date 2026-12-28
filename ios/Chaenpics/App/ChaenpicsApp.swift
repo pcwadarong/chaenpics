@@ -107,6 +107,8 @@ struct ChaenpicsApp: App {
                 }
             }
             .tint(Theme.Colors.accent)
+            // 정리 탭이 비슷한 사진을 찾으려고 남은 사진 수를 본다.
+            .environment(analysis?.progress)
             // 로그아웃된 동안 멈춰 둔 업로드를 다시 로그인하면 이어 간다. 서버 푸시를 받을 기기도 다시 등록한다.
             .onChange(of: login?.isSignedIn) { _, signedIn in
                 if signedIn == true {

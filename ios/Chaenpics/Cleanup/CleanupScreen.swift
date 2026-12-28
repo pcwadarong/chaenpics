@@ -86,6 +86,8 @@ private struct CleanupHome: View {
     let editor: PhotoEditor
     let open: (CleanupRoute) -> Void
 
+    /// 계산이 돌지 않는 빌드(UI 테스트)에는 없다.
+    @Environment(AnalysisProgress.self) private var analysis: AnalysisProgress?
     /// 사용자가 고른 분류. 비어서 보이지 않는 분류면 보이는 분류가 따로 정해진다(`CleanupModel.shownKind`).
     @State private var preferredKind = CleanupKind.largeVideo
     @State private var selection = CleanupSelection()
@@ -169,6 +171,12 @@ private struct CleanupHome: View {
                 }
                 .padding(.top, 12)
                 .padding(.bottom, 4)
+                // 다 봤는지 알 수 있게, 비슷한 사진을 찾으려고 남은 사진이 있는 동안만 보인다.
+                if kind == .similarGroup, let remaining = analysis?.similarRemaining, remaining > 0 {
+                    Text("사진 \(remaining.photoCountText)을 더 살펴보고 있어요")
+                        .font(Theme.Fonts.body)
+                        .foregroundStyle(Theme.Colors.pencil)
+                }
                 CleanupGrid(items: items, selection: $selection, repository: repository) { photo, item in
                     openPhoto(photo, of: item, in: items)
                 }
