@@ -238,6 +238,25 @@ struct GridGestureTests {
         #expect(Area.autoScrollSpeed(at: 150, in: 100...250) == 0)
     }
 
+    /// 스크롤 뷰 안의 좌표다. 스크롤하면 보이는 범위가 옮겨 가고 시작한 곳은 그대로라 화면 밖으로 나간다.
+    @Test("저절로 스크롤해 시작한 곳이 화면 밖으로 나갔을 때, 손을 떼지 않고 반대쪽 끝으로 가면 되돌아 스크롤해야 한다")
+    func autoScrollTurnsBack() {
+        let fastest = Area.autoScrollMaxSpeed
+        let top: ClosedRange<CGFloat> = 1_000...1_700
+        let below: ClosedRange<CGFloat> = 5_000...5_700
+
+        // 아래로: 끌어 내려가 스크롤한 뒤 위 끝에서 되돌아온다.
+        #expect(Area.autoScrollSpeed(at: 1_710, from: 1_200, in: top, hasScrolled: false) == fastest)
+        #expect(Area.autoScrollSpeed(at: 4_990, from: 1_200, in: below, hasScrolled: true) == -fastest)
+        // 위로: 끌어 올라가 스크롤한 뒤 아래 끝에서 되돌아온다.
+        #expect(Area.autoScrollSpeed(at: 4_990, from: 5_500, in: below, hasScrolled: false) == -fastest)
+        #expect(Area.autoScrollSpeed(at: 1_710, from: 5_500, in: top, hasScrolled: true) == fastest)
+        // 스크롤하기 전에는 그 끝 쪽으로 30pt 넘게 끈 때만이다. 아래 끝 줄을 옆으로 끄는 동안 흐르지 않는다.
+        #expect(Area.autoScrollSpeed(at: 1_690, from: 1_680, in: top, hasScrolled: false) == 0)
+        #expect(Area.autoScrollSpeed(at: 1_010, from: 1_200, in: top, hasScrolled: false) < 0)
+        #expect(Area.autoScrollSpeed(at: 1_350, from: 1_200, in: top, hasScrolled: true) == 0)
+    }
+
     @Test("벌리는 중일 때, 꾹 누르기와 끌어 고르기가 시작되지 않아야 한다")
     func pinchBlocksSelecting() {
         #expect(!Area.mayBegin(.press, while: [.pinch]))

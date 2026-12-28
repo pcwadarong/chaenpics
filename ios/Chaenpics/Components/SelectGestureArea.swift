@@ -85,6 +85,10 @@ struct SelectGestureArea: UIViewRepresentable {
         private var hasMovedAfterPress = false
         private var autoScroll: CADisplayLink?
         private var lastScrollTime: CFTimeInterval?
+        /// 이번 끌기에서 저절로 스크롤한 적이 있는지. 있으면 시작한 곳이 화면 밖이라 방향 조건 없이 끝에서 스크롤한다.
+        private var hasAutoScrolled = false
+        /// 꾹 누르기나 옆으로 끌기로 고르는 중인지. 그리드가 사라질 때 끝내지 않으면 다음 끌기가 그사이 고른 것을 되돌린다.
+        private var isDragging = false
         private let haptic = UIImpactFeedbackGenerator(style: .light)
 
         /// 끝에서 이만큼 안쪽부터 저절로 스크롤한다. 손가락 끝이 닿는 높이쯤이다.
@@ -116,7 +120,6 @@ struct SelectGestureArea: UIViewRepresentable {
             scroll.addGestureRecognizer(pan)
             scroll.addGestureRecognizer(press)
             scroll.addGestureRecognizer(pinch)
-            scroll.panGestureRecognizer.require(toFail: pan)
         }
 
         /// 제스처는 스크롤 뷰에 달려 있다. 여기서 터치를 받으면 사진이 없는 곳을 쓸었을 때 스크롤되지 않는다.
@@ -124,6 +127,11 @@ struct SelectGestureArea: UIViewRepresentable {
 
         func detach() {
             stopAutoScroll()
+            // 끄던 중에 그리드가 사라졌을 때다. SwiftUI가 뷰를 떼는 중이라 고르기 상태는 다음 차례에 바꾼다.
+            if isDragging {
+                isDragging = false
+                DispatchQueue.main.async(execute: ended)
+            }
             (pinch.view as? UIScrollView)?.panGestureRecognizer.isEnabled = true
             pan.view?.removeGestureRecognizer(pan)
             press.view?.removeGestureRecognizer(press)
@@ -180,7 +188,9 @@ struct SelectGestureArea: UIViewRepresentable {
         /// 손을 떼거나 움직이면 꾹 누르기는 바로 실패하니 탭과 스크롤은 늦어지지 않는다.
         /// 벌리기는 기다리지 않는다. 두 손가락이 칸 위에서 가운데를 거의 그대로 둔 채 벌어지면 꾹 누르기가 언제 실패할지
         /// 시스템에 달려 있어, 그만큼 벌리기가 늦게 시작될 수 있다. 꾹 누르기는 손가락이 둘이면 시작하지 않는다.
+        /// 옆으로 끌기는 스크롤보다 먼저 정한다. `require(toFail:)`로 걸면 떼어 낸 뒤에도 스크롤 뷰에 관계가 남아, 그리드를 다시 그릴 때마다 쌓인다.
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            if recognizer === pan { return other === (pan.view as? UIScrollView)?.panGestureRecognizer }
             guard recognizer === press, press.isEnabled, other !== pan, other !== pinch,
                   let scroll = press.view as? UIScrollView, other !== scroll.panGestureRecognizer
             else { return false }
@@ -262,34 +272,53 @@ struct SelectGestureArea: UIViewRepresentable {
 
         @objc private func panned() {
             switch pan.state {
-            case .began, .changed:
+            case .began:
+                beginDrag()
+                follow(pan)
+            case .changed:
                 follow(pan)
             case .ended, .cancelled, .failed:
-                stopAutoScroll()
-                ended()
+                endDrag()
             default: break
             }
+        }
+
+        private func beginDrag() {
+            isDragging = true
+            hasAutoScrolled = false
+        }
+
+        private func endDrag() {
+            stopAutoScroll()
+            guard isDragging else { return }
+            isDragging = false
+            ended()
         }
 
         @objc private func longPressed() {
             switch press.state {
             case .began:
-                start = press.location(in: self)
+                start = fingerLocation(of: press, in: self)
                 hasMovedAfterPress = false
                 guard let pressAction else { return }
                 self.pressAction = nil
+                beginDrag()
                 pressAction()
                 haptic.impactOccurred()
             case .changed:
                 // 알아들을 때의 시스템 문턱(10pt)만큼 움직여야 끌기로 본다. 이미 고른 칸을 꾹 누르고 떼면 빠지지 않는다.
-                let point = press.location(in: self)
+                let point = fingerLocation(of: press, in: self)
                 if !hasMovedAfterPress { hasMovedAfterPress = hypot(point.x - start.x, point.y - start.y) > Self.pressDragSlop }
                 if hasMovedAfterPress { follow(press) }
             case .ended, .cancelled, .failed:
-                stopAutoScroll()
-                ended()
+                endDrag()
             default: break
             }
+        }
+
+        /// 첫 손가락의 자리. 끄는 중에 둘째 손가락이 닿으면 `location(in:)`은 두 손가락의 가운데라 고르는 칸이 튄다.
+        private func fingerLocation(of recognizer: UIGestureRecognizer, in view: UIView) -> CGPoint {
+            recognizer.numberOfTouches > 0 ? recognizer.location(ofTouch: 0, in: view) : recognizer.location(in: view)
         }
 
         private static let pressDragSlop: CGFloat = 10
@@ -300,18 +329,28 @@ struct SelectGestureArea: UIViewRepresentable {
             if autoScrollSpeed(following: recognizer) == 0 { stopAutoScroll() } else { startAutoScroll() }
         }
 
-        /// 시작한 곳에서 그 끝 쪽으로 끌어 간 때만 스크롤한다. 아래 끝 줄을 옆으로 끌어 고르는 동안 목록이 흐르지 않는다.
         private func autoScrollSpeed(following recognizer: UIGestureRecognizer) -> CGFloat {
             guard let scroll = pan.view as? UIScrollView else { return 0 }
-            let y = recognizer.location(in: scroll).y
-            let speed = Self.autoScrollSpeed(at: y, in: Self.visibleRange(of: scroll))
-            let moved = y - convert(start, to: scroll).y
-            return speed * moved > 0 && abs(moved) > Self.autoScrollEdge / 2 ? speed : 0
+            return Self.autoScrollSpeed(
+                at: fingerLocation(of: recognizer, in: scroll).y, from: convert(start, to: scroll).y,
+                in: Self.visibleRange(of: scroll), hasScrolled: hasAutoScrolled
+            )
+        }
+
+        /// 시작한 곳에서 그 끝 쪽으로 끌어 간 때만 스크롤한다. 아래 끝 줄을 옆으로 끌어 고르는 동안 목록이 흐르지 않는다.
+        /// 한 번 스크롤한 뒤에는 시작한 곳이 화면 밖으로 나가 방향을 잴 수 없어, 어느 끝이든 스크롤해 손을 떼지 않고 되돌아갈 수 있다.
+        nonisolated static func autoScrollSpeed(
+            at y: CGFloat, from startY: CGFloat, in visible: ClosedRange<CGFloat>, hasScrolled: Bool
+        ) -> CGFloat {
+            let speed = autoScrollSpeed(at: y, in: visible)
+            if hasScrolled { return speed }
+            let moved = y - startY
+            return speed * moved > 0 && abs(moved) > autoScrollEdge / 2 ? speed : 0
         }
 
         /// 보이는 영역 안으로 당긴 손가락 자리. 칸 사이 틈에 걸리지 않게 끝에서 1pt 안쪽이다.
         private func clampedLocation(of recognizer: UIGestureRecognizer) -> CGPoint {
-            let point = recognizer.location(in: self)
+            let point = fingerLocation(of: recognizer, in: self)
             guard let scroll = pan.view as? UIScrollView else { return point }
             let visible = Self.visibleRange(of: scroll)
             let top = convert(CGPoint(x: 0, y: visible.lowerBound), from: scroll).y + 1
@@ -362,6 +401,7 @@ struct SelectGestureArea: UIViewRepresentable {
             let y = min(max(scroll.contentOffset.y + speed * CGFloat(min(elapsed, 0.05)), top), bottom)
             guard speed != 0, y != scroll.contentOffset.y else { return }
             scroll.contentOffset.y = y
+            hasAutoScrolled = true
             changed(start, clampedLocation(of: recognizer))
         }
     }

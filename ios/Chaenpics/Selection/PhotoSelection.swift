@@ -134,7 +134,7 @@ struct SelectedCells {
 
 extension SelectedCells {
     /// 선택 막대의 묶음 버튼이 할 일. 접은 묶음 하나만 골랐으면 그 묶음을 풀고, 아니면 고른 사진을 새 묶음으로 묶는다.
-    /// 묶을 사진이 두 장이 안 되면 nil이라 버튼이 꺼진다. 대표는 가장 최근에 찍은 사진이고, 찍은 때가 같으면 고른 순서가 앞선 것이다.
+    /// 묶을 사진이 두 장이 안 되면 nil이라 버튼이 꺼진다. 대표는 가장 최근에 찍은 사진이고, 찍은 때가 같으면 폴더 그리드에서 위에 있는 것이다.
     /// 그래서 고른 순서를 칸에 보여 주지 않아도 된다(소유자 결정, 2026-12-29). 대표를 맨 앞에 두어 보낸다.
     /// RAW와 함께 찍은 칸은 표지 한 장만 넣는다. 자동 묶기(`SimilarLibrary.candidates`)와 같다.
     /// 다른 묶음에 있던 사진도 그대로 보낸다. 서버가 원래 묶음에서 빼고, 한 장만 남은 묶음은 없앤다.
@@ -147,8 +147,8 @@ extension SelectedCells {
             }
             .filter { seen.insert($0.id).inserted }
         guard photos.count > 1 else { return nil }
-        // 앞선 것이 이기도록 더 늦게 찍었을 때만 바꾼다.
-        let cover = photos.dropFirst().reduce(photos[0]) { $1.takenAt > $0.takenAt ? $1 : $0 }
+        // 폴더 그리드와 같은 (찍은 때, id) 순서라, 같은 때면 목록에서 위에 있는 사진이다. 끈 방향과 상관없다.
+        let cover = photos.max { ($0.takenAt, $0.id) < ($1.takenAt, $1.id) } ?? photos[0]
         return .group([cover.id] + photos.map(\.id).filter { $0 != cover.id }, cover: cover.id)
     }
 }

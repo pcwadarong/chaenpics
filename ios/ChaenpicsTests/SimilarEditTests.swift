@@ -43,13 +43,15 @@ struct SimilarEditTests {
         #expect(newestLast.similarEdit == .group(["photo-51", "photo-44", "photo-50"], cover: "photo-51"))
     }
 
-    @Test("가장 최근에 찍은 사진이 둘일 때, 먼저 고른 것이 대표여야 한다")
-    func sameTimeKeepsSelectionOrder() throws {
+    @Test("가장 최근에 찍은 사진이 둘일 때, 고른 순서와 상관없이 폴더 그리드에서 위에 있는 것이 대표여야 한다")
+    func sameTimeUsesListOrder() throws {
         let first = try photo("photo-50")
         let twin = try first.changing(id: "photo-twin", [:])
-        let cells = [PhotoGridCell(photo: try photo("photo-44")), PhotoGridCell(photo: twin), PhotoGridCell(photo: first)]
-
-        #expect(SelectedCells(cells: cells).similarEdit == .group(["photo-twin", "photo-44", "photo-50"], cover: "photo-twin"))
+        let older = try photo("photo-44")
+        // 그리드는 (찍은 때, id)가 큰 것부터라 photo-twin이 photo-50보다 위다. 위로 끌든 아래로 끌든 같다.
+        let edit = { (photos: [Photo]) in SelectedCells(cells: photos.map { PhotoGridCell(photo: $0) }).similarEdit }
+        #expect(edit([older, first, twin]) == .group(["photo-twin", "photo-44", "photo-50"], cover: "photo-twin"))
+        #expect(edit([twin, first, older]) == .group(["photo-twin", "photo-50", "photo-44"], cover: "photo-twin"))
     }
 
     @Test("접은 묶음 하나만 골랐을 때는 풀기, 묶음과 다른 사진을 함께 골랐을 때는 묶음 안의 사진까지 묶어야 한다")
