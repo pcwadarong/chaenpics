@@ -359,14 +359,15 @@ final class PeopleModel {
             do {
                 try await undoFaces(of: change)
             } catch {
-                if left != change { editor.replace(left) }
-                throw error
+                guard left != change else { throw error }
+                editor.replace(left)
+                throw PartlyUndone(done: "태그만 붙은 사진은", rest: "얼굴은", error: error)
             }
             left.hasFacePart = false
         }
         if let tagOnlyError {
             editor.replace(left)
-            throw tagOnlyError
+            throw change.hasFacePart ? PartlyUndone(done: "얼굴은", rest: "태그만 붙은 사진은", error: tagOnlyError) : tagOnlyError
         }
         editor.forget(change)
     }
