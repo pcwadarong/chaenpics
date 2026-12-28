@@ -272,6 +272,32 @@ struct TrashFolderTests {
         #expect(restorer.latestBatch.undoPrompt(in: restorer).detail == "빈 여행 폴더를 다시 휴지통으로 보내요. 남은 날은 30일부터 다시 세요")
     }
 
+    @Test("휴지통으로 보낸 폴더를 지우기 줄이 끝나기 전에 칸에서 복구하면, 뒤 폴더가 지워져도 복구한 폴더의 화면은 닫지 않아야 한다")
+    func restoredBeforeLineEndsStaysOpen() async throws {
+        let base = MockPhotoRepository(library: try .load())
+        // 두 번째 지우기(간직)는 문이 열릴 때까지 기다린다. 칸 복구는 세 번째 바꾸기라 바로 된다.
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 2 ? .wait : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let deleter = editor.folderDeleter
+        let folders = try await base.folders()
+        let photos = try await base.allPhotos()
+        func plan(_ id: Folder.ID) throws -> FolderDeletePlan {
+            FolderDeletePlan(folder: try #require(folders.first { $0.id == id }), folders: folders, photos: photos)
+        }
+        deleter.send(try plan("folder-jeju"), mode: .trash)
+        deleter.send(try plan("folder-keep"), mode: .remove)
+        await repository.editGate.waitForCalls(1)
+        #expect(deleter.justGone.folderIds == ["folder-jeju", "folder-jeju-day1", "folder-jeju-day2"])
+
+        editor.folderRestorer.restore([try #require(try await load(repository, editor: editor).folder("folder-jeju"))])
+        await editor.folderRestorer.untilIdle()
+        #expect(editor.folderRestorer.restored.count == 1)
+        await repository.editGate.open(1)
+        await deleter.untilIdle()
+
+        #expect(deleter.justGone.folderIds == ["folder-keep"])
+    }
+
     // MARK: 비우기와 빼기
 
     @Test("사진이 다 지워진 칸은 비우기를 누른 칸만 휴지통에서 빼고, 하나씩 꺼내 빈 칸은 남겨야 한다")
