@@ -8,7 +8,7 @@ enum FolderRoute: Hashable {
     /// 사진 정보의 태그에서 여는 연결 보기.
     case tag(Tag.ID)
     case memos, favorites, trash
-    case days, importPhotos
+    case importPhotos
     /// `in`이 있으면 그 폴더와 하위 폴더에서만 찾는다.
     case search(in: Folder? = nil)
     /// 날짜별 보기를 이 날부터 연다. 날짜를 GMT로 읽은 값이다.
@@ -99,8 +99,9 @@ struct FolderHomeScreen: View {
                 tagId: id, model: PeopleModel(repository: repository, editor: editor), repository: repository,
                 open: { path.append(.photo($0, in: $1, from: $2)) }
             )
-        case .days: DaysScreen(repository: repository, editor: editor) { path.append($0) }
-        case .day(let date): DaysScreen(date: date, repository: repository, editor: editor) { path.append($0) }
+        // 메모와 검색에서 하루를 누르면 날짜별 탭으로 옮기지 않고 그 위에 쌓는다. 뒤로 가면 보던 목록으로 돌아오고, 날짜별 탭에서 보던 날은 그대로다.
+        case .day(let date):
+            DaysScreen(date: date, repository: repository, editor: editor) { path.append(.photo($0, in: $1, from: DaysScreen.origin)) }
         case .search(let folder):
             SearchScreen(scope: folder, repository: repository, editor: editor) { path.append($0) }
                 // 검색에서 연 사진의 뒤로 버튼에 "검색"이 나온다.
@@ -233,9 +234,9 @@ private struct FolderHomeContent: View {
         .buttonStyle(.plain)
     }
 
+    /// 아래 폴더 격자와 칸 사이가 같아 두 카드가 폴더 두 줄과 세로로 맞는다.
     private func shortcuts(_ home: FolderHome) -> some View {
-        AdaptiveStack(spacing: 8) {
-            shortcut("날짜별", meta: "연·월·주·달력", route: .days)
+        AdaptiveStack(spacing: 12) {
             shortcut("메모", meta: memoCountText(photos: home.memoPhotoCount, days: home.dayMemoCount), route: .memos)
             shortcut("★ 즐겨찾기", spokenTitle: "즐겨찾기", meta: home.favoriteCount.photoCountText, route: .favorites)
         }

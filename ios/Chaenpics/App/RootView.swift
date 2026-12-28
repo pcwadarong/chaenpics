@@ -1,21 +1,23 @@
 import SwiftUI
 
 enum AppTab: CaseIterable {
-    case folders, cleanup, people, settings
+    case folders, days, cleanup, people, settings
 
     var label: String {
         switch self {
         case .folders: "폴더"
+        case .days: "날짜별"
         case .cleanup: "정리"
         case .people: "인물"
         case .settings: "설정"
         }
     }
 
-    /// 탭 막대의 SF Symbol. 고른 탭은 같은 이름의 채운 모양(`.fill`)으로 바뀐다. 정리의 반짝이는 채운 모양이 따로 없어 그대로다.
+    /// 탭 막대의 SF Symbol. 고른 탭은 같은 이름의 채운 모양(`.fill`)으로 바뀐다. 정리의 반짝이와 날짜별의 달력은 채운 모양이 따로 없어 그대로다.
     var icon: String {
         switch self {
         case .folders: "folder"
+        case .days: "calendar"
         case .cleanup: "sparkles.2"
         case .people: "person.2"
         case .settings: "gearshape"
@@ -25,6 +27,7 @@ enum AppTab: CaseIterable {
     var title: String {
         switch self {
         case .folders: "folders"
+        case .days: "days"
         case .cleanup: "cleanup"
         case .people: "people"
         case .settings: "settings"
@@ -176,6 +179,8 @@ struct RootView: View {
     private func screen(for tab: AppTab) -> some View {
         switch tab {
         case .folders: FolderHomeScreen(repository: repository, editor: editor, photoLinks: photoLinks)
+        // 탭을 처음 열 때 화면이 나타나며 읽는다(`LoadableView`). 앱을 열 때 폴더 탭과 같이 읽지 않는다.
+        case .days: DaysTab(repository: repository, editor: editor)
         case .people: PeopleScreen(repository: repository, editor: editor)
         case .cleanup: CleanupScreen(repository: repository, editor: editor)
         case .settings: SettingsScreen(notifier: .live, homes: .live)

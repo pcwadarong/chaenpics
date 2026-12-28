@@ -89,7 +89,7 @@ struct TabBarIconTests {
     @Test(arguments: AppTab.allCases)
     func iconExistsInBothStates(tab: AppTab) {
         #expect(UIImage(systemName: tab.icon) != nil)
-        // 정리의 반짝이는 이미 채운 모양이라 `.fill`이 없다. 고른 탭은 회색 알약으로만 갈린다.
-        if tab != .cleanup { #expect(UIImage(systemName: tab.icon + ".fill") != nil) }
+        // 정리의 반짝이는 이미 채운 모양이고 날짜별의 달력은 채운 모양이 없다. 고른 탭은 회색 알약으로만 갈린다.
+        if tab != .cleanup && tab != .days { #expect(UIImage(systemName: tab.icon + ".fill") != nil) }
     }
 }
