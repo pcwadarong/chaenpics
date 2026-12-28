@@ -43,10 +43,10 @@ describe("PATCH /photos", () => {
     const { status, body } = await edit([{ id: "photo-01", set }]);
 
     expect(status).toBe(200);
-    // 목록과 변경 응답에는 EXIF 원문과 "새 사진으로 저장"의 id가 없다.
+    // 목록과 변경 응답에는 EXIF 원문과 "새 사진으로 저장"의 id가 없고, 휴지통의 폴더 칸(`trash_folder_id`)이 있다.
     const { exif_json, edit_save_id: _, ...listed } = before;
     expect(exif_json).not.toBeNull();
-    expect(body.photos).toStrictEqual([{ ...listed, ...set }]);
+    expect(body.photos).toStrictEqual([{ ...listed, ...set, trash_folder_id: null }]);
     expect(await photo("photo-01")).toStrictEqual({ ...before, ...set });
   });
 

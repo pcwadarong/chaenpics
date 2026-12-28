@@ -1,8 +1,8 @@
 import { ApiError } from "./errors.ts";
-import { FOLDER_REMOVE, folderWrites, isNameConflict, REVIVED_FOLDER_IDS, revivedNames } from "./folderChanges.ts";
+import { FOLDER_REMOVE, FOLDER_UNDOABLE, folderWrites, isNameConflict, REVIVED_FOLDER_IDS, revivedNames } from "./folderChanges.ts";
 import { PAGE_SIZE } from "./page.ts";
 import { PERSON_UNDO_BLOCKED, PERSON_UNDO_STATUS, PERSON_UNDOABLE, personWrites } from "./people.ts";
-import { findPhotos, findRemainingPhotos, LIST_COLUMNS, LIVE_FOLDER_IDS, toPhoto } from "./photo.ts";
+import { findPhotos, findRemainingPhotos, IN_TRASHED_FOLDER, LIST_COLUMNS, LIVE_FOLDER_IDS, toPhoto } from "./photo.ts";
 import { UNDO_SIMILAR } from "./similar.ts";
 import { nowUtc } from "./validate.ts";
 
@@ -362,6 +362,41 @@ export const movePhotosOut = (db: D1Database, changeId: string, now: string, fol
   db.prepare(writeValues("after_json")).bind(changeId),
 ];
 
+/**
+ * 안의 것까지 휴지통으로(`POST /folders/:id/trash`)에서 이번 묶음(`trash_change_id`가 change_id인 폴더)의 휴지통 밖 사진을 휴지통에 넣는 문장.
+ * 폴더에 묶음 표시를 쓴 뒤에 실행한다. 이미 휴지통에 있던 사진은 건드리지 않아 따로 30일을 센다(`ONLY_IF.trash`와 같다).
+ * 같은 change_id의 폴더 기록이 남았을 때만 쓴다. 사진 id를 받지 않아 5,000장 한도가 걸리지 않는다.
+ */
+export const trashPhotosIn = (db: D1Database, changeId: string, now: string) => [
+  db
+    .prepare(
+      `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
+       SELECT ?1, p.id, 'trash', json_object('deleted_at', p.deleted_at), json_object('deleted_at', ?2), ?2
+       FROM photos p WHERE p.folder_id IN (SELECT id FROM folders WHERE trash_change_id = ?1) AND p.deleted_at IS NULL
+         AND EXISTS (SELECT 1 FROM person_changes WHERE change_id = ?1)`,
+    )
+    .bind(changeId, now),
+  db.prepare(touchFolders("after_json")).bind(changeId, now),
+  db.prepare(writeValues("after_json")).bind(changeId),
+];
+
+/**
+ * 폴더 칸 복구(`POST /folders/:id/restore`)에서 그 묶음(`trashChangeId`)이 휴지통에 넣은 사진만 꺼내는 문장. 묶음 표시를 비우기 전에 실행한다.
+ * 묶음보다 먼저 버린 사진과, 하나씩 꺼낸 뒤 다시 버린 사진은 묶음의 기록이 없거나 폴더가 달라 빠진다.
+ * 기록의 동작은 `restore`라, 되돌리면 지금 시각으로 다시 휴지통에 든다(`undoChange`). 꺼내면 비우기 요청도 취소된다(`writeValues`).
+ */
+export const restorePhotosIn = (db: D1Database, changeId: string, now: string, trashChangeId: string) => [
+  db
+    .prepare(
+      `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
+       SELECT ?1, p.id, 'restore', json_object('deleted_at', p.deleted_at), json_object('deleted_at', NULL), ?2
+       FROM photos p WHERE ${IN_TRASHED_FOLDER("?3")} AND EXISTS (SELECT 1 FROM person_changes WHERE change_id = ?1)`,
+    )
+    .bind(changeId, now, trashChangeId),
+  db.prepare(touchFolders("after_json")).bind(changeId, now),
+  db.prepare(writeValues("after_json")).bind(changeId),
+];
+
 /** 이 변경 뒤에 휴지통 밖에 있을 사진과 그 사진이 들 폴더. 폴더가 null이면 지금 폴더에 그대로 있다. */
 type Placed = { id: string; folder_id: string | null };
 
@@ -580,7 +615,7 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
       .bind(changeId, claim, confirmedCount ?? null),
     // 합치기로 없어진 사람은 사진에 다시 붙이기 전에 되살린다.
     ...person.first.map(claimed),
-    // 폴더만 지우기를 되돌리면 폴더를 먼저 제자리로 돌린다. 사진이 돌아갈 폴더다.
+    // 폴더 기록을 되돌리면 폴더를 먼저 제자리로 돌린다. 사진이 돌아갈 폴더다.
     ...folderWrites("before_json", "AND c.undone_at = ?2").map((sql) => db.prepare(sql).bind(changeId, claim, names, now)),
     db.prepare(touchFolders("before_json", "AND c.undone_at = ?3")).bind(changeId, now, claim),
     db.prepare(`${writeValues("before_json")} AND c.undone_at = ?2`).bind(changeId, claim),
@@ -651,8 +686,8 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
     .bind(changeId)
     .all<{ key: string }>();
   const attached = ATTACHED_TABLES.filter((table) => changed.some(({ key }) => key === table));
-  // 폴더째 옮긴 사진은 수만 장일 수 있다. 목록 한 장보다 많으면 사진을 넣지 않고, 앱이 `/sync`로 맞춘다.
-  const omitted = personRow?.action === FOLDER_REMOVE && rows.length > PAGE_SIZE;
+  // 폴더째 옮기거나 버린 사진은 수만 장일 수 있다. 목록 한 장보다 많으면 사진을 넣지 않고, 앱이 `/sync`로 맞춘다.
+  const omitted = FOLDER_UNDOABLE.includes(personRow?.action ?? "") && rows.length > PAGE_SIZE;
   return {
     change_id: changeId,
     changed_count: rows.length,

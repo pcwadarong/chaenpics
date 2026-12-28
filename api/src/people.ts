@@ -13,7 +13,7 @@
 
 import type { ChangeRequest, Linked } from "./changes.ts";
 import { ApiError } from "./errors.ts";
-import { FOLDER_REMOVE, FOLDERS_MOVED } from "./folderChanges.ts";
+import { FOLDER_UNDOABLE, FOLDERS_MOVED } from "./folderChanges.ts";
 import { SIMILAR_MOVED, USER_ACTIONS } from "./similar.ts";
 
 /** 인물 탭에서 다루는 태그의 종류. */
@@ -27,9 +27,9 @@ export const CREATABLE_KINDS = "('topic', 'occasion', 'mood')";
  * 폰이 찾은 얼굴 더하기(`detect`)는 `revision`과, 다시 보낸 요청에 같은 결과를 주려고 남긴다.
  * 임시 태그 지우기(`routes/temporaryTags.ts`)도 사람이 아닌 태그지만, 없앤 태그를 되살리는 방법이 같아서 이 기록을 쓴다.
  * 비슷한 사진 묶음을 사용자가 바꾼 기록(`similar.ts`의 `USER_ACTIONS`)도 같은 길로 되돌린다. 폰이 계산해 올린 묶음(`similar_detect`)은 되돌리지 않는다.
- * 폴더만 지우기(`folderChanges.ts`의 `FOLDER_REMOVE`)도 폴더 안 사진의 기록과 같은 change_id라 함께 되돌린다.
+ * 폴더만 지우기, 안의 것까지 휴지통으로, 폴더 칸 복구(`folderChanges.ts`의 `FOLDER_UNDOABLE`)도 폴더 안 사진의 기록과 같은 change_id라 함께 되돌린다.
  */
-const UNDOABLE = `('name', 'unname', 'merge', 'remove_tags', '${FOLDER_REMOVE}', ${USER_ACTIONS.map((action) => `'${action}'`).join(", ")})`;
+const UNDOABLE = `('name', 'unname', 'merge', 'remove_tags', ${[...FOLDER_UNDOABLE, ...USER_ACTIONS].map((action) => `'${action}'`).join(", ")})`;
 
 /** 기록의 테이블 하나를 행마다 읽는다. `claimed`의 뜻은 `changes.ts`의 `touchFolders`와 같다. */
 const entries = (source: Source, table: string, claimed: Claimed) =>
