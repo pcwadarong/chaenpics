@@ -101,7 +101,12 @@ struct PurgeAlert: Equatable {
     static let purgeTitle = "완전히 지우기"
     static let confirmAgainTitle = "다시 확인"
     static let irreversibleNote = "원본까지 지워져 되돌릴 수 없어요"
-    static let waitNote = "24시간 뒤에 원본까지 지워져요. 그 전에 복구하면 취소돼요"
+    static let waitNote = "24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 그 전에 복구하면 취소돼요"
+
+    /// 이미 24시간을 기다린 사진과 아닌 사진이 섞였을 때. 앞의 사진은 이번 요청으로 바로 지워진다.
+    static func mixedNote(dueCount: Int) -> String {
+        "사진 \(dueCount.photoCountText)은 바로, 나머지는 24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 기다리는 동안 복구하면 취소돼요"
+    }
 }
 
 extension PurgeForm {
@@ -124,9 +129,12 @@ extension PurgeForm {
 extension PurgeTarget {
     var question: String { "사진 \(photos.count.photoCountText)을 완전히 지울까요?" }
 
-    /// 확인 알림창의 둘째 줄. 고른 사진이 모두 24시간을 기다린 사진이면 바로 지워지고, 하나라도 아니면 그 사진은 24시간 뒤에 지워진다.
+    /// 확인 알림창의 둘째 줄. 서버는 요청한 지 24시간이 지난 사진만 지운다. 버린 지 30일이 지난 사진도 같다.
+    /// 그래서 기다림이 끝난 사진은 바로, 나머지는 24시간 뒤에 지워진다고 말한다.
     func note(at now: Date) -> String {
-        photos.allSatisfy { $0.purgeAfter.map { $0 <= now } == true } ? PurgeAlert.irreversibleNote : PurgeAlert.waitNote
+        let dueCount = photos.count { $0.purgeAfter.map { $0 <= now } == true }
+        if dueCount == photos.count { return PurgeAlert.irreversibleNote }
+        return dueCount == 0 ? PurgeAlert.waitNote : PurgeAlert.mixedNote(dueCount: dueCount)
     }
 
     func changedMessage(from confirmed: PurgeTarget) -> String {

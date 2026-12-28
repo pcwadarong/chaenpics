@@ -201,15 +201,21 @@ struct TrashContentsTests {
         #expect(PurgeResult(failed: ["c": .originalRemains], waitingCount: 1).title == "아직 지우지 못했어요")
     }
 
-    @Test("확인 알림창은, 고른 사진이 모두 24시간을 기다렸을 때만 바로 지워진다고 하고 아니면 24시간 뒤라고 해야 한다")
+    @Test("확인 알림창은, 24시간을 기다린 사진만 바로 지워진다고 하고 나머지는 30일이 지났어도 24시간 뒤 되돌릴 수 없게 된다고 해야 한다")
     func confirmNote() {
         var due = trashed(0, daysAgo: 2)
         due.purgeAfter = today
         var waiting = trashed(1, daysAgo: 2)
         waiting.purgeAfter = today.addingTimeInterval(1)
         #expect(PurgeTarget(photos: [due]).note(at: today) == PurgeAlert.irreversibleNote)
-        #expect(PurgeTarget(photos: [due, waiting]).note(at: today) == PurgeAlert.waitNote)
+        #expect(
+            PurgeTarget(photos: [due, waiting, trashed(3, daysAgo: 2)]).note(at: today)
+                == "사진 1장은 바로, 나머지는 24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 기다리는 동안 복구하면 취소돼요"
+        )
         #expect(PurgeTarget(photos: [trashed(2, daysAgo: 2)]).note(at: today) == PurgeAlert.waitNote)
+        // 서버가 30일 조건으로 바로 지우지 않는다(api/src/jobs/purgeTrash.ts `requestedOnly`).
+        #expect(PurgeTarget(photos: [trashed(4, daysAgo: 40)]).note(at: today) == PurgeAlert.waitNote)
+        #expect(PurgeAlert.waitNote == "24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 그 전에 복구하면 취소돼요")
     }
 }
 

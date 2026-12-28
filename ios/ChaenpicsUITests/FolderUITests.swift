@@ -496,7 +496,7 @@ final class FolderUITests: AppUITestCase {
         photoButtons.firstMatch.tap()
         open("고른 사진 비우기")
         assertText("사진 1장을 완전히 지울까요?")
-        assertText("24시간 뒤에 원본까지 지워져요. 그 전에 복구하면 취소돼요")
+        assertText("24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 그 전에 복구하면 취소돼요")
         capture("trash-purge-wait-alert")
         open("완전히 지우기")
         assertText("24시간 뒤에 지워요")

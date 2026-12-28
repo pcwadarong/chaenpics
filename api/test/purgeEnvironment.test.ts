@@ -112,6 +112,8 @@ async function expectStopped(run: () => Promise<unknown>, deletes: unknown[], ke
 describe("환경 이름이 맞을 때", () => {
   it.each(Object.keys(PATHS) as (keyof typeof PATHS)[])("%s는 사진을 지워야 한다", async (path) => {
     await trash(["photo-40"]);
+    // 손으로 누른 비우기는 버린 지 30일이 지난 사진도 요청한 지 24시간이 지나야 지운다.
+    if (path === "지금비우기") await sql("UPDATE photos SET purge_requested_at = ? WHERE id = 'photo-40'", LONG_AGO);
     const keys = await keysOf("photo-40");
     const { env, deletes } = await countingEnv();
 

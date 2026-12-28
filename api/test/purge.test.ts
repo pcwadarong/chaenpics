@@ -272,6 +272,8 @@ describe("정기 실행", () => {
   it("모든 묶음에 정리할 수 없는 사진이 있어 한 장씩 다시 해도, D1 쿼리 수는 README에 센 수와 같아야 한다", async () => {
     const ids = await insertTrashed("bulk", 25, LONG_AGO);
     await trash(ids);
+    // 손으로 누른 비우기는 30일이 지난 사진도 요청한 지 24시간이 지나야 지운다.
+    await waited(ids);
     await sql("CREATE TABLE later (photo_id TEXT REFERENCES photos (id))");
     await sql("INSERT INTO later SELECT id FROM photos WHERE deleted_at IS NOT NULL");
     const { env, counts } = await envCountingQueries();
@@ -1353,6 +1355,57 @@ describe("POST /photos/purge", () => {
 
     expect(responses.flatMap(({ body }) => body.purged_photo_ids ?? []).sort()).toEqual(ids);
     expect(await count("purge_log")).toBe(2);
+  });
+
+  describe("버린 지 30일이 지난 사진", () => {
+    const empty30 = async (ids: string[], time: number) =>
+      emptyTrash(await server.env(), await seenNow(ids), ids.length, at(time));
+
+    it("처음 비우기를 요청했을 때, 바로 지우지 않고 기다린다고 답해야 한다", async () => {
+      await trash(["photo-01"]);
+      const keys = await keysOf("photo-01");
+
+      expect(await empty30(["photo-01"], NOW)).toEqual(requested(1));
+      expect(await stored(keys)).toEqual([true, true, true]);
+      expect(await count("purge_log")).toBe(0);
+    });
+
+    it("24시간 안에 복구했을 때, 요청이 취소되어 그 뒤의 비우기와 정기 실행이 지우지 않아야 한다", async () => {
+      await trash(["photo-01"]);
+      const keys = await keysOf("photo-01");
+      await empty30(["photo-01"], NOW);
+      expect((await restore(["photo-01"])).status).toBe(200);
+
+      expect(await row("photo-01")).toMatchObject({ deleted_at: null, purge_requested_at: null });
+      expect((await run(NOW + DAY + 1000)).purged_photo_ids).toEqual([]);
+      expect(await stored(keys)).toEqual([true, true, true]);
+    });
+
+    it("요청한 지 24시간이 지나 다시 보냈을 때, 정확히 24시간에는 기다리고 그 뒤에 지워야 한다", async () => {
+      await trash(["photo-01"]);
+      const keys = await keysOf("photo-01");
+      await empty30(["photo-01"], NOW);
+
+      expect(await empty30(["photo-01"], NOW + DAY)).toEqual({ ...requested(1), requested_count: 0 });
+      expect(await stored(keys)).toEqual([true, true, true]);
+      expect(await empty30(["photo-01"], NOW + DAY + 1000)).toEqual({
+        purged_photo_ids: ["photo-01"],
+        failed: [],
+        ...DUE,
+        not_attempted_count: 0,
+      });
+      expect(await stored(keys)).toEqual([false, false, false]);
+    });
+
+    it("요청한 사진에 정기 실행이 먼저 돌았을 때, 24시간을 채운 뒤에 지우고 요청하지 않은 사진은 전처럼 지워야 한다", async () => {
+      await trash(["photo-01", "photo-02"]);
+      await empty30(["photo-01"], NOW);
+
+      expect((await run(NOW + 23 * HOUR)).purged_photo_ids).toEqual(["photo-02"]);
+      expect((await run(NOW + DAY)).purged_photo_ids).toEqual([]);
+      expect((await row("photo-01"))?.id).toBe("photo-01");
+      expect((await run(NOW + DAY + 1000)).purged_photo_ids).toEqual(["photo-01"]);
+    });
   });
 
   it("요청한 지 정확히 24시간일 때는 아직 지우지 않고, 1초가 더 지나면 지워야 한다", async () => {
