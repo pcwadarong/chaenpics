@@ -21,6 +21,15 @@ enum NamingSubject: Hashable {
     }
 }
 
+/// "아니에요"로 새로 적은 얼굴과 사람. 누를 때마다 새 id라, 같은 얼굴을 다시 눌러도 알림이 새로 뜨고 다시 센다.
+struct SuggestionRejection: Hashable, Identifiable {
+    let id = UUID()
+    let tagId: Tag.ID
+    let faceIds: Set<Face.ID>
+
+    var message: String { "\(faceIds.count.countText)개를 아니라고 했어요" }
+}
+
 /// 합치기 전에 남은 태그를 저장했더니 바뀔 사진의 장 수가 확인한 것과 달라졌다. 합치지 않았다.
 struct PersonCountChangedError: Error {
     let count: Int
@@ -38,6 +47,9 @@ final class PeopleModel {
     private var declinedByChange: [PhotoChange.ID: (tagId: Tag.ID, faceIds: Set<Face.ID>)] = [:]
     /// 바뀐 얼굴을 다시 재는 일(`NearbyWork`)의 마지막. 다음 일은 이것을 기다려 만든 순서대로 붙인다.
     private var lastRemeasure: Task<Void, Never>?
+    /// 방금 누른 "아니에요". 한 번에 여러 얼굴에 적혀서 잠깐 되돌릴 수 있게 둔다(`undoRejection`).
+    /// 되돌리기는 이 폰의 기록만 바꿔서, 이름 붙이기처럼 앱을 다시 켤 때까지 두지 않고 알림이 사라지면 없어진다.
+    private(set) var lastRejection: SuggestionRejection?
     /// 다시 재는 중인 일의 수. 닮은 얼굴 시트가 넣은 뒤 새 추천을 기다리는 동안 비었다고 말하지 않게 한다.
     private(set) var remeasuringCount = 0
 
@@ -125,9 +137,24 @@ final class PeopleModel {
     }
 
     /// 닮은 얼굴 시트에서 고른 얼굴에 "아니에요"를 눌렀다. 이 얼굴들은 그 사람에게 다시 추천하지도 묻지도 않는다.
+    /// 새로 적은 얼굴이 있으면 되돌릴 수 있게 남긴다. 전부터 아니라고 했던 얼굴은 되돌려도 남아야 해서 새로 적은 것만 둔다.
     func rejectSuggestion(_ tagId: Tag.ID, for faceIds: Set<Face.ID>) {
-        rejections.insert(tagId, for: faceIds)
+        let added = rejections.insert(tagId, for: faceIds)
         loader.update { $0.apply(.rejectedSuggestion(faceIds, tagId, true)) }
+        lastRejection = added.isEmpty ? nil : SuggestionRejection(tagId: tagId, faceIds: added)
+    }
+
+    /// 방금 누른 "아니에요"를 거둔다. 그때 새로 적은 얼굴만 다시 추천한다.
+    func undoRejection() {
+        guard let rejection = lastRejection else { return }
+        lastRejection = nil
+        rejections.remove(rejection.tagId, for: rejection.faceIds)
+        loader.update { $0.apply(.rejectedSuggestion(rejection.faceIds, rejection.tagId, false)) }
+    }
+
+    /// 알림이 사라졌다. 그사이 또 눌러 새 알림이 떴으면 그것은 남긴다.
+    func expireRejection(_ rejection: SuggestionRejection) {
+        if lastRejection == rejection { lastRejection = nil }
     }
 
     func setHidden(_ isHidden: Bool, person id: Tag.ID) async throws {

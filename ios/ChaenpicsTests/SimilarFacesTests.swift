@@ -206,6 +206,45 @@ struct SimilarFacesTests {
         #expect(face.photoIds == ["photo-02", "photo-04"].sorted { order.firstIndex(of: $0)! < order.firstIndex(of: $1)! })
     }
 
+    @Test("아니에요를 되돌릴 때, 이번에 새로 적은 얼굴만 거두고 전부터 아니라고 했던 얼굴은 남겨야 한다")
+    func undoRejectionKeepsEarlier() async throws {
+        let suiteName = "SimilarFacesTests.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        let rejections = NameSuggestionRejections(suiteName: suiteName)
+        rejections.insert("tag-mom", for: ["a"])
+        var library = try MockLibrary.load()
+        library.faces = [
+            face("mom", "photo-01", "tag-mom", toward(1, 0)), face("a", "photo-02", nil, toward(1, 10)),
+            face("b", "photo-03", nil, toward(2, 10)), face("c", "photo-04", nil, toward(3, 10)),
+        ]
+        let repository = MockPhotoRepository(library: library)
+        let model = PeopleModel(repository: repository, editor: PhotoEditor(repository: repository), rejections: rejections)
+        await model.loader.load()
+        let shown = { Set(model.loader.value?.recommendations(for: "tag-mom").flatMap(\.face.faceIds) ?? []) }
+        #expect(shown() == ["b", "c"])
+
+        // 묶음의 "아니에요"처럼 전부터 아니라고 한 a까지 함께 눌렀다.
+        model.rejectSuggestion("tag-mom", for: ["a", "b", "c"])
+        #expect(shown().isEmpty)
+        #expect(model.lastRejection?.faceIds == ["b", "c"])
+        #expect(model.lastRejection?.message == "2개를 아니라고 했어요")
+
+        model.undoRejection()
+        #expect(model.lastRejection == nil)
+        #expect(shown() == ["b", "c"])
+        #expect(rejections.all == ["a": ["tag-mom"]])
+
+        // 이미 모두 아니라고 한 얼굴이면 되돌릴 것이 없어 알리지 않는다.
+        model.rejectSuggestion("tag-mom", for: ["a"])
+        #expect(model.lastRejection == nil)
+        // 알림이 사라져도 그 뒤에 새로 누른 것은 남긴다.
+        model.rejectSuggestion("tag-mom", for: ["b"])
+        let first = try #require(model.lastRejection)
+        model.rejectSuggestion("tag-mom", for: ["c"])
+        model.expireRejection(first)
+        #expect(model.lastRejection?.faceIds == ["c"])
+    }
+
     /// 얼굴 6,000개 중 이름 붙은 얼굴 1,000개(512차원)에서 재는 시간. 단위 시험은 최적화하지 않은 Debug 빌드라 폰의 앱보다 느리다.
     /// 처음 읽을 때 전체를 재는 것과 이름 하나를 붙인 뒤 다시 재는 것은 메인 액터 밖에서, 추천 목록은 화면을 그릴 때 메인 액터에서 한다.
     @Test("얼굴 6천 개, 이름 붙은 얼굴 1천 개일 때, 다시 재는 것과 추천 목록이 화면을 멈추지 않을 만큼 빨라야 한다")

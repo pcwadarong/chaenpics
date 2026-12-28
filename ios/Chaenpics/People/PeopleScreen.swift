@@ -44,6 +44,7 @@ struct PeopleScreen: View {
                 BatchUndoNotice(editor: editor)
                 // 사진 화면에서 대표를 바꾸거나 묶음에서 뺀 것도 되돌릴 수 있게 둔다.
                 SimilarNotices(editor: editor)
+                RejectionUndoNotice(model: model)
                 if let change = editor.personChanges.last {
                     UndoNotice(
                         editor: editor, id: change.id, kind: .person, message: summary(of: change),
@@ -387,6 +388,28 @@ private struct UnknownFaceCard: View {
                 .accessibilityLabel("\(person.tag.name) 아니에요")
         }
         .disabled(isHiding)
+    }
+}
+
+/// 방금 누른 "아니에요"의 되돌리기. 인물 탭과, 그 위를 덮는 닮은 얼굴 시트 안에 같이 둔다. 시트가 탭의 알림을 가려서다.
+/// 사진과 이름은 바뀌지 않고 다시 추천할지만 바뀌어 잠깐만 띄운다.
+struct RejectionUndoNotice: View {
+    let model: PeopleModel
+    /// 되돌린 뒤. 닮은 얼굴 시트는 돌아온 얼굴을 누르기 전처럼 다시 골라 둔다.
+    var didUndo: (SuggestionRejection) -> Void = { _ in }
+
+    var body: some View {
+        if let rejection = model.lastRejection {
+            TimedNotice(
+                id: rejection.id, message: rejection.message, buttonTitle: "되돌리기",
+                action: {
+                    model.undoRejection()
+                    didUndo(rejection)
+                },
+                dismiss: { model.expireRejection(rejection) }
+            )
+            .id(rejection.id)
+        }
     }
 }
 

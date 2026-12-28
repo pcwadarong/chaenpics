@@ -123,7 +123,15 @@ struct SimilarFacesSheet: View {
     private func actions(_ recommendations: [FaceRecommendation]) -> some View {
         let all = recommendations.reduce(into: Set<Face.ID>()) { $0.formUnion($1.face.faceIds) }
         let chosen = picked.intersection(all)
-        return AdaptiveStack(spacing: 6) {
+        return VStack(spacing: 0) {
+            // 시트가 인물 탭의 알림을 가려서 "아니에요"의 되돌리기를 여기에도 둔다.
+            RejectionUndoNotice(model: model) { picked.formUnion($0.faceIds) }
+            actionButtons(chosen)
+        }
+    }
+
+    private func actionButtons(_ chosen: Set<Face.ID>) -> some View {
+        AdaptiveStack(spacing: 6) {
             Button {
                 model.rejectSuggestion(person.id, for: chosen)
                 picked.subtract(chosen)

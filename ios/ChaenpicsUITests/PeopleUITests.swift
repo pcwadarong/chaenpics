@@ -35,6 +35,16 @@ final class PeopleUITests: AppUITestCase {
         XCTAssertEqual(cell.value as? String, "1개 고름")
         capture("similar-partial")
 
+        // 아니에요는 시트 안의 알림으로 바로 되돌린다. 되돌린 얼굴은 누르기 전처럼 골라져 있다.
+        app.buttons["고른 얼굴은 엄마 아니에요"].tap()
+        XCTAssertFalse(cell.exists)
+        let undo = app.buttons["되돌리기"].firstMatch
+        XCTAssertTrue(app.staticTexts["1개를 아니라고 했어요"].appears(within: 5))
+        capture("similar-rejected")
+        undo.tap()
+        XCTAssertTrue(cell.appears(within: 5))
+        XCTAssertEqual(cell.value as? String, "1개 고름")
+
         app.buttons["고른 얼굴은 엄마 맞아요"].tap()
         let save = app.buttons["1장에 이름 붙이기"]
         XCTAssertTrue(save.appears(within: 5))
