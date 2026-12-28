@@ -73,6 +73,8 @@ final class UndoForm {
             listsPhotos = true
             errorMessage = done + "그 뒤에 \(laterChange) 사진이 \(photoIds.count.photoCountText) 있어 \(partly.rest) 되돌리지 않았어요\n"
                 + photoIds.map { fileName($0) ?? "휴지통에 있는 사진" }.joined(separator: "\n")
+        case PhotoRepositoryError.folderChangedLater:
+            errorMessage = done + "그 뒤에 \(laterFolderChange ?? "폴더가 바뀌어") \(partly.rest) 되돌리지 않았어요"
         case PhotoRepositoryError.photoPurging:
             isFinal = true
             errorMessage = done + "완전히 지우는 중인 사진이 있어 \(partly.rest) 되돌릴 수 없어요"
@@ -82,7 +84,7 @@ final class UndoForm {
     }
 }
 
-/// 둘로 나눠 보내는 되돌리기에서 한쪽은 되돌렸고 다른 쪽만 막혔다(`PeopleModel.undo`의 얼굴과 태그만 뗀 사진).
+/// 나눠 보내는 되돌리기에서 앞쪽은 되돌렸고 뒤쪽만 막혔다(`PeopleModel.undo`의 얼굴과 태그만 뗀 사진, `TrashFolderRestorer`의 여러 칸).
 /// `done`과 `rest`는 조사까지 붙인 말이다. "얼굴은"
 struct PartlyUndone: Error {
     let done: String

@@ -97,14 +97,27 @@ final class TrashFolderRestorer {
 
     /// 묶음에서 아직 되돌리지 않은 칸을 차례로 되돌린다. 중간에 막히면 앞 칸은 되돌린 채로 멈추고, 다시 시도는 남은 칸만 보낸다.
     /// 서버가 한 칸의 장 수를 다르게 주면 남은 칸을 합친 수로 알린다. 확인 창도 그 합을 보인다.
+    /// 앞 칸을 되돌린 뒤 막히면 "하나도"가 아니라 되돌린 칸과 남은 칸을 나눠 알린다(`PartlyUndone`).
     func undo(batch batchId: PhotoChange.ID) async throws {
+        var undone: [Done] = []
         for done in restored where done.batchId == batchId {
             do {
                 try await undo(done)
+                undone.append(done)
             } catch is FolderDeleter.UndoCountChanged {
                 throw FolderDeleter.UndoCountChanged(photoCount: photoCount(of: restored.filter { $0.batchId == batchId }))
+            } catch {
+                guard !undone.isEmpty else { throw error }
+                let rest = restored.filter { $0.batchId == batchId }
+                throw PartlyUndone(done: Self.subject(undone, isRest: false), rest: Self.subject(rest, isRest: true), error: error)
             }
         }
+    }
+
+    /// "2026.10 제주 폴더는", "폴더 2개는", "나머지 폴더 2개는"
+    private static func subject(_ cells: [Done], isRest: Bool) -> String {
+        if cells.count == 1, let cell = cells.first { return "\(cell.cell.folder.name) 폴더는" }
+        return (isRest ? "나머지 " : "") + "폴더 \(cells.count.countText)개는"
     }
 
     /// 사진이 둘 이상이면 꺼낸 장 수를 확인받는다. 서버가 다른 장 수를 주면 그 수를 남기고 다시 시도가 그 수로 보낸다.
