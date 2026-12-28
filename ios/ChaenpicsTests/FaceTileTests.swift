@@ -5,10 +5,10 @@ import Testing
 struct FaceCropTests {
     private let square = CGSize(width: 400, height: 400)
 
-    @Test("가운데 얼굴일 때, 얼굴 둘레에 얼굴 크기의 절반씩 여유를 두고 잘라야 한다")
+    @Test("가운데 얼굴일 때, 얼굴 둘레에 얼굴 크기의 4분의 1씩 여유를 두고 잘라야 한다")
     func addsMargin() {
         let rect = FaceCrop.rect(of: FaceBox(x: 0.4, y: 0.4, width: 0.2, height: 0.2), in: square, aspect: 1)
-        #expect(rect == CGRect(x: 120, y: 120, width: 160, height: 160))
+        #expect(rect == CGRect(x: 140, y: 140, width: 120, height: 120))
     }
 
     @Test("타일이 네모가 아닐 때, 잘라낸 사각형도 타일과 같은 비율이어야 한다")
@@ -23,9 +23,9 @@ struct FaceCropTests {
     func staysInsideAtEdges() {
         let size = CGSize(width: 400, height: 300)
         #expect(FaceCrop.rect(of: FaceBox(x: 0, y: 0, width: 0.1, height: 0.1), in: size, aspect: 1)
-            == CGRect(x: 0, y: 0, width: 80, height: 80))
+            == CGRect(x: 0, y: 0, width: 60, height: 60))
         #expect(FaceCrop.rect(of: FaceBox(x: 0.9, y: 0.9, width: 0.1, height: 0.1), in: size, aspect: 1)
-            == CGRect(x: 320, y: 220, width: 80, height: 80))
+            == CGRect(x: 340, y: 240, width: 60, height: 60))
     }
 
     @Test("얼굴이 사진만큼 클 때, 여유를 줄여 사진 안에서 타일 비율로 잘라야 한다")

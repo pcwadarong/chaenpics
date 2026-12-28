@@ -25,6 +25,8 @@ enum Theme {
         static let divider: CGFloat = 1
         /// 연한 테두리(`Colors.softEdge`)의 두께.
         static let softEdge: CGFloat = 1
+        /// 이름을 묻는 얼굴 칸에서 얼굴 자리를 감싸는 민트 테두리.
+        static let faceOutline: CGFloat = 2
     }
 
     enum Spacing {
