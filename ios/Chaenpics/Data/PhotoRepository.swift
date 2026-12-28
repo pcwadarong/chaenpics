@@ -144,7 +144,14 @@ protocol PhotoRepository: OriginalFiles {
     func nameFaces(
         _ faceIds: Set<Face.ID>, as name: PersonName, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange
-    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `setLiveVideo`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `mergePerson`, `editSimilar`로 바꾼 것을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
+    /// "이 사람이 아니에요". 그 사람(`tagId`)의 얼굴에서 이름을 떼고, 그 사람의 얼굴이 남지 않는 사진에서 그 사람의 태그를 뗀다.
+    /// 얼굴이 없는 사진의 태그는 건드리지 않는다. `confirmedCount`는 얼굴이 나온 사진의 장 수다. 답의 `photoIds`는 태그가 떨어진 사진이다.
+    /// 그사이에 다른 이름이 붙었거나 이름이 없어진 얼굴이 있으면 `facesChanged`, 사람이 없으면 `tagNotFound`를 던진다.
+    /// 다시 보내는 방법은 `nameFaces`와 같다. `undoChange`로 되돌리면 얼굴에 다시 그 이름이 붙고 뗀 태그가 돌아온다.
+    func unnameFaces(
+        _ faceIds: Set<Face.ID>, from tagId: Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
+    ) async throws -> PersonChange
+    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `setLiveVideo`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `unnameFaces`, `mergePerson`, `editSimilar`로 바꾼 것을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
     /// `changedLater`를 던진다. `changedLater`, `photoPurging`, `liveVideoErased`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     /// 내보내기 직전의 사진. 그 사이에 휴지통에 들어갔거나 지워진 사진은 빠지고, 순서는 약속하지 않는다.

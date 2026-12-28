@@ -69,6 +69,23 @@ struct FaceRecommendation: Identifiable, Hashable, Sendable {
     var id: Face.ID { face.id }
 }
 
+/// 사람의 연결 보기에서 고른 사진에 "이 사람이 아니에요"를 누른 것. 누른 순간의 값으로 정해 둔다.
+struct UnnameTarget: Hashable, Sendable {
+    let person: Tag
+    /// 고른 사진에 나온 그 사람의 얼굴 전부. 한 사진에 둘이면 둘 다다.
+    let faceIds: Set<Face.ID>
+    /// 그 얼굴이 나온 사진. 서버가 확인하는 장 수다(`unnameFaces`).
+    let facePhotoIds: Set<Photo.ID>
+    /// 얼굴이 나왔고 태그도 붙어 있어, 얼굴을 떼면 태그가 떨어지는 사진.
+    let untaggedPhotoIds: Set<Photo.ID>
+    /// 얼굴 없이 태그만 붙은 사진. 태그만 뗀다(`editTags`).
+    let tagOnlyPhotoIds: Set<Photo.ID>
+
+    /// 태그가 떨어지는 사진 전부. 확인받는 장 수다.
+    var photoIds: Set<Photo.ID> { untaggedPhotoIds.union(tagOnlyPhotoIds) }
+    var isEmpty: Bool { faceIds.isEmpty && tagOnlyPhotoIds.isEmpty }
+}
+
 /// 인물 탭에서만 보이는 것을 바꾼 것. 사진에 붙은 태그와 이름은 다른 탭도 읽어서 `SavedEdit`으로 알린다.
 enum PeopleEdit: Sendable {
     /// nil이면 다시 이름 없는 얼굴이 된다.
@@ -105,6 +122,9 @@ struct People: Sendable, PhotoEditable {
     /// 얼굴이 빠졌는데 아직 다시 재지 않은 사람과 빠진 때. 빠진 얼굴로 잰 거리가 남아 있어 그 얼굴 때문에 닮았다고 볼 수 있다.
     /// 다시 잴 때까지(수십 ms) 묻지도 추천하지도 않는다. 다른 사람과 견줄 때는 센다.
     private var staleTags: [Tag.ID: Int] = [:]
+    /// 이름 없는 얼굴로 새로 들어왔는데 아직 다시 재지 않은 얼굴과 들어온 때. 거리 표에 그 얼굴의 옛 줄(이름이 있기 전이나
+    /// 휴지통에 가기 전에 잰 것)이 남아 있으면, 그사이 떼어 낸 사람을 다시 묻거나 추천할 수 있다. 다시 잴 때까지 줄을 비워 둔다.
+    private var staleRows: [Face.ID: Int] = [:]
     /// 아직 `NearbyWork`로 넘기지 않은 바뀐 얼굴과 사람.
     private var pendingUnnamed: Set<Face.ID> = []
     private var pendingShrunk: Set<Tag.ID> = []
@@ -119,17 +139,20 @@ struct People: Sendable, PhotoEditable {
 
     /// 사람과 반려동물이 아닌 태그까지 모두 있다.
     private(set) var tags: [Tag]
-    let folders: [Folder]
+    private(set) var folders: [Folder]
+    /// 고른 사진을 옮기는 시트가 쓴다(`MoveDestinations`). 읽지 못했으면 nil이다.
+    let inboxId: Folder.ID?
     private(set) var rolls: [FilmRoll] = []
     private(set) var unknownFaces: [UnknownFace] = []
     private(set) var hiddenFaces: [UnknownFace] = []
 
     init(
         photos: [Photo], folders: [Folder], tags: [Tag], photoTags: [PhotoTag], faces: [Face], dismissed: [DismissedSuggestion],
-        rejectedSuggestions: [Face.ID: Set<Tag.ID>] = [:]
+        rejectedSuggestions: [Face.ID: Set<Tag.ID>] = [:], inboxId: Folder.ID? = nil
     ) {
         self.photos = photos
         self.folders = folders
+        self.inboxId = inboxId
         self.tags = tags
         self.photoTags = Set(photoTags)
         self.faces = faces
@@ -205,6 +228,32 @@ struct People: Sendable, PhotoEditable {
         .sorted { ($0.distance, $0.id) < ($1.distance, $1.id) }
     }
 
+    /// 고른 사진에서 그 사람을 뗄 것. 그 사람의 얼굴은 모두 이름을 떼고, 얼굴 없이 태그만 붙은 사진은 태그를 뗀다.
+    func unnameTarget(of photoIds: Set<Photo.ID>, from tagId: Tag.ID) -> UnnameTarget? {
+        guard let tag = tags.first(where: { $0.id == tagId && $0.kind == .person }) else { return nil }
+        let faces = faces.filter { $0.tagId == tagId && photoIds.contains($0.photoId) }
+        let facePhotoIds = Set(faces.map(\.photoId))
+        let tagged = Set(photoTags.filter { $0.tagId == tagId && photoIds.contains($0.photoId) }.map(\.photoId))
+        return UnnameTarget(
+            person: tag, faceIds: Set(faces.map(\.id)), facePhotoIds: facePhotoIds,
+            untaggedPhotoIds: tagged.intersection(facePhotoIds), tagOnlyPhotoIds: tagged.subtracting(facePhotoIds)
+        )
+    }
+
+    /// 고른 사진의 태그를 바꾸는 시트가 쓴다. 사람과 반려동물도 들어 있다.
+    var allTags: [Tag] { tags.inChipOrder }
+
+    func tagIds(of photos: [Photo]) -> [Photo.ID: Set<Tag.ID>] {
+        let ids = Set(photos.map(\.id))
+        let byPhoto = Dictionary(grouping: photoTags.filter { ids.contains($0.photoId) }, by: \.photoId)
+        return Dictionary(uniqueKeysWithValues: photos.map { photo in (photo.id, Set(byPhoto[photo.id]?.map(\.tagId) ?? [])) })
+    }
+
+    /// 고른 사진을 옮기려고 새로 만든 폴더.
+    mutating func addFolder(_ folder: Folder) {
+        if !folders.contains(where: { $0.id == folder.id }) { folders.append(folder) }
+    }
+
     /// 여러 묶음에서 고른 얼굴을 이름 붙일 묶음 하나로. 사진은 최근에 찍은 순서, 한 사진 안에서는 id 순서다(`UnknownFace.init(members:)`).
     func unknownFace(of faceIds: Set<Face.ID>) -> UnknownFace {
         let order = Dictionary(uniqueKeysWithValues: photos.enumerated().map { ($1.id, $0) })
@@ -231,10 +280,23 @@ struct People: Sendable, PhotoEditable {
     }
 
     /// 전체와 잰 줄이 없는 이름 없는 얼굴을 다음 일에서 전체와 재게 한다. 휴지통으로 간 얼굴은 빼서, 꺼내면 다시 전체와 잰다.
+    /// 들어온 얼굴의 옛 줄은 다시 잴 때까지 지운다(`staleRows`).
     private mutating func noteNewcomers(_ unknown: [Face]) {
         let ids = Set(unknown.map(\.id))
-        pendingUnnamed.formUnion(ids.subtracting(measured))
+        let newcomers = ids.subtracting(measured)
+        pendingUnnamed.formUnion(newcomers)
         measured = ids
+        guard !newcomers.isEmpty else { return }
+        revision += 1
+        dropRows(of: newcomers)
+    }
+
+    /// 다시 잴 때까지 이 얼굴들의 거리를 쓰지 않는다. 그 전에 시작한 일이 옛 줄을 되살려 붙여도 다시 지운다(`apply(_:)`).
+    private mutating func dropRows(of faceIds: Set<Face.ID>) {
+        for faceId in faceIds {
+            nearbyPeople[faceId] = nil
+            staleRows[faceId] = revision
+        }
     }
 
     /// 다음 `NearbyWork`가 고쳐 만들 지금의 거리 표. 다른 읽기의 일이면 nil이다.
@@ -243,8 +305,9 @@ struct People: Sendable, PhotoEditable {
     /// 다시 잰 거리 표로 바꾼다. 그사이 인물 탭을 다시 읽었으면 버린다. 이 일을 만든 뒤에 또 바뀐 사람은 다음 일이 맡아 그대로 둔다.
     mutating func apply(_ result: NearbyResult) {
         guard result.loadId == loadId else { return }
-        nearbyPeople = result.nearby
         staleTags = staleTags.filter { $0.value > result.revision }
+        staleRows = staleRows.filter { $0.value > result.revision }
+        nearbyPeople = staleRows.isEmpty ? result.nearby : result.nearby.filter { staleRows[$0.key] == nil }
     }
 
     mutating func apply(_ savedEdits: [SavedEdit]) {
@@ -299,6 +362,7 @@ struct People: Sendable, PhotoEditable {
             if tagId == nil {
                 pendingUnnamed.insert(id)
                 pendingAdded.remove(id)
+                dropRows(of: [id])
             } else {
                 pendingAdded.insert(id)
                 pendingUnnamed.remove(id)

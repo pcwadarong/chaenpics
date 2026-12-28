@@ -171,6 +171,13 @@ struct ScriptedRepository: PhotoRepository {
             try await base.nameFaces(faceIds, as: name, confirmedCount: confirmedCount, changeId: changeId)
         }
     }
+    func unnameFaces(
+        _ faceIds: Set<Face.ID>, from tagId: Chaenpics.Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
+    ) async throws -> PersonChange {
+        try await edit {
+            try await base.unnameFaces(faceIds, from: tagId, confirmedCount: confirmedCount, changeId: changeId)
+        }
+    }
     func mergePerson(
         id: Chaenpics.Tag.ID, into otherId: Chaenpics.Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange {

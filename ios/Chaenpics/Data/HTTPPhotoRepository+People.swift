@@ -4,7 +4,7 @@ import Foundation
 ///
 /// | 요청 | 답을 못 받으면 |
 /// | --- | --- |
-/// | 얼굴에 이름 붙이기, 합치기 | `change_id`를 디스크에 남기고 같은 바이트로 다시 보낸다(`editPhotos`와 같다) |
+/// | 얼굴에 이름 붙이기와 떼기, 합치기 | `change_id`를 디스크에 남기고 같은 바이트로 다시 보낸다(`editPhotos`와 같다) |
 /// | 이름 바꾸기, 반려동물 더하기, 숨기기 | 그대로 다시 보낸다. 이미 그 상태면 서버가 지금 값을 준다 |
 ///
 /// 이름 붙이기와 합치기가 기다리는 순서는 바뀌는 사진과 얼굴(`face:id`), 사람(`person:id`)으로 정한다.
@@ -82,9 +82,25 @@ extension HTTPPhotoRepository {
             .union(faces.filter { faceIds.contains($0.id) }.map(\.photoId))
         let body = FaceNameBody(faceIds: faceIds.sorted(), name: name, confirmedCount: confirmedCount)
         let reply = try await sender.send(
-            .post, "/faces/name", changeId: changeId, photoIds: keys, as: PersonReply.self, patch: { $0.patch }
+            .post, "/faces/name", changeId: changeId, photoIds: keys, as: PersonReply.self, patch: { $0.patch() }
         ) { try APIClient.encoder.encode(body.with(changeId: $0)) }
         return try reply.change()
+    }
+
+    /// 이름 붙이기처럼 바뀌는 얼굴과 사진으로 줄을 서고, 사람(`person:id`)도 넣어 같은 사람의 합치기와 섞이지 않게 한다.
+    func unnameFaces(
+        _ faceIds: Set<Face.ID>, from tagId: Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
+    ) async throws -> PersonChange {
+        guard !faceIds.isEmpty else { throw PhotoRepositoryError.invalidRequest }
+        let faces = await library.lastReceived()?.faces ?? []
+        let keys = Set(faceIds.map { "face:\($0)" })
+            .union(faces.filter { faceIds.contains($0.id) }.map(\.photoId))
+            .union(["person:\(tagId)"])
+        let body = UnnameBody(faceIds: faceIds.sorted(), tagId: tagId, confirmedCount: confirmedCount)
+        let reply = try await sender.send(
+            .post, "/faces/unname", changeId: changeId, photoIds: keys, as: PersonReply.self, patch: { $0.patch(unnamed: true) }
+        ) { try APIClient.encoder.encode(body.with(changeId: $0)) }
+        return try reply.change(unnamed: true)
     }
 
     /// 사용자가 확인한 장 수(`id`가 붙은 사진)를 그대로 보낸다. 서버가 쓰는 순간의 장 수와 다르면 아무것도 합치지 않는다.
@@ -96,7 +112,7 @@ extension HTTPPhotoRepository {
         let keys = Set(tagged).union(["person:\(id)", "person:\(otherId)"])
         let body = MergeBody(into: otherId, confirmedCount: confirmedCount)
         let reply = try await sender.send(
-            .post, "/people/\(id)/merge", changeId: changeId, photoIds: keys, as: PersonReply.self, patch: { $0.patch }
+            .post, "/people/\(id)/merge", changeId: changeId, photoIds: keys, as: PersonReply.self, patch: { $0.patch() }
         ) { try APIClient.encoder.encode(body.with(changeId: $0)) }
         return try reply.change()
     }
@@ -161,6 +177,20 @@ private struct FaceNameBody: Encodable, Sendable {
     }
 }
 
+/// 한 장이어도 장 수를 보낸다.
+private struct UnnameBody: Encodable, Sendable {
+    var changeId: PhotoChange.ID = ""
+    let faceIds: [Face.ID]
+    let tagId: Tag.ID
+    let confirmedCount: Int
+
+    func with(changeId: PhotoChange.ID) -> Self {
+        var body = self
+        body.changeId = changeId
+        return body
+    }
+}
+
 /// 0장이어도 장 수를 보낸다.
 private struct MergeBody: Encodable, Sendable {
     var changeId: PhotoChange.ID = ""
@@ -178,7 +208,7 @@ private struct HiddenReply: Decodable {
     let dismissedSuggestions: [DismissedSuggestion]
 }
 
-/// 얼굴에 이름을 붙이거나 합친 답. 다시 보낸 요청이어도 같은 모양이고, `tag`와 `photo_tags`는 지금 값이다.
+/// 얼굴에 이름을 붙이거나 떼거나 합친 답. 다시 보낸 요청이어도 같은 모양이고, `tag`와 `photo_tags`는 지금 값이다.
 private struct PersonReply: Decodable, Sendable {
     let changeId: PhotoChange.ID
     /// 다시 보낸 답에서 그 뒤에 되돌려 이름이 없어졌거나, 다른 사람에게 합쳐져 없어졌으면 null이다.
@@ -193,13 +223,14 @@ private struct PersonReply: Decodable, Sendable {
     var undone: Bool?
 
     /// 되돌려졌으면 얼굴과 사람은 이미 바꾸기 전 값이라, 지금 값인 사진의 태그만 넣는다.
-    var patch: LibraryPatch {
+    /// `unnamed`면 얼굴이 이름 없는 얼굴이 된다.
+    func patch(unnamed: Bool = false) -> LibraryPatch {
         var patch = LibraryPatch(
             photoTagsOf: Set(photoIds).union(photoTags.map(\.photoId)), photoTags: photoTags
         )
         guard undone != true, let tag else { return patch }
         patch.tags = [tag]
-        patch.faceTags = Dictionary(uniqueKeysWithValues: faceIds.map { ($0, .some(tag.id)) })
+        patch.faceTags = Dictionary(uniqueKeysWithValues: faceIds.map { ($0, unnamed ? Tag.ID?.none : tag.id) })
         if let merged {
             patch.removedTagIds = [merged.id]
             patch.hidden[LibraryPatch.HiddenTarget(kind: .hiddenPerson, targetId: merged.id)] = .some(nil)
@@ -208,12 +239,13 @@ private struct PersonReply: Decodable, Sendable {
     }
 
     /// 다시 보낸 요청인데 그사이 되돌려졌으면, 화면이 저장됐다고 알리면 안 된다. 되돌린 변경이라 다시 되돌릴 것도 없다.
-    func change() throws -> PersonChange {
+    func change(unnamed: Bool = false) throws -> PersonChange {
         guard undone != true else { throw PhotoRepositoryError.alreadyUndone }
         // 다시 보낸 답인데 그 사람이 그사이 다른 사람에게 합쳐졌다. 저장은 됐지만 보여줄 사람이 없다.
         guard let tag else { throw PhotoRepositoryError.savedButPersonMerged }
         return PersonChange(
-            id: changeId, tag: tag, faceIds: Set(faceIds), photoIds: Set(photoIds), merged: merged, wasMergedHidden: mergedWasHidden
+            id: changeId, tag: tag, faceIds: Set(faceIds), photoIds: Set(photoIds), merged: merged, wasMergedHidden: mergedWasHidden,
+            isUnname: unnamed
         )
     }
 }

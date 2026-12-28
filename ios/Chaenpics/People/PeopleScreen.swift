@@ -45,12 +45,15 @@ struct PeopleScreen: View {
                 // 사진 화면에서 대표를 바꾸거나 묶음에서 뺀 것도 되돌릴 수 있게 둔다.
                 SimilarNotices(editor: editor)
                 RejectionUndoNotice(model: model)
+                if let failure = model.unnameFailure {
+                    SaveNotice(message: failure, buttonTitle: "확인") { model.closeUnnameFailure() }
+                }
                 if let change = editor.personChanges.last {
                     UndoNotice(
                         editor: editor, id: change.id, kind: .person, message: summary(of: change),
                         prompt: UndoPrompt(
-                            title: change.merged == nil ? "이름 붙이기 되돌리기" : "합치기 되돌리기",
-                            detail: undoDetail(of: change), count: change.photoIds.count, laterChange: "태그를 바꾼",
+                            title: change.isUnname ? "이름 떼기 되돌리기" : change.merged == nil ? "이름 붙이기 되돌리기" : "합치기 되돌리기",
+                            detail: undoDetail(of: change), count: change.allPhotoIds.count, laterChange: "태그를 바꾼",
                             fileName: { model.loader.value?.fileName(of: $0) }
                         ) { try await model.undo(change) }
                     ) { editor.expirePersonChange(change.id) }
@@ -66,11 +69,20 @@ struct PeopleScreen: View {
 
     private func summary(of change: PersonChange) -> String {
         let name = model.currentName(of: change.tag)
+        if change.isUnname {
+            let count = change.allPhotoIds.count
+            return count == 0 ? "\(name) · 얼굴에서 이름을 뗐어요" : "\(name) · 사진 \(count.photoCountText)에서 뗐어요"
+        }
         return change.merged.map { "\($0.name) → \(name) · 합쳤어요" } ?? "\(name) · 얼굴에 이름을 붙였어요"
     }
 
     private func undoDetail(of change: PersonChange) -> String {
         let name = model.currentName(of: change.tag)
+        if change.isUnname {
+            if change.allPhotoIds.isEmpty { return "얼굴에 \(name) 이름을 다시 붙여요" }
+            let lead = "사진 \(change.allPhotoIds.count.photoCountText)에 \(name) 태그를 다시 붙"
+            return change.faceIds.isEmpty ? "\(lead)여요" : "\(lead)이고, 얼굴에도 이름을 다시 붙여요"
+        }
         let countText = change.photoIds.count.photoCountText
         if let merged = change.merged {
             return "사진 \(countText)을 \(name)에게 합치기 전으로 돌려요. \(merged.name) 이름도 다시 생겨요"

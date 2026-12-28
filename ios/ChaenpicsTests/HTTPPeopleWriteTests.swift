@@ -132,6 +132,36 @@ struct HTTPPeopleWriteTests {
         #expect(pendingFiles(host).isEmpty)
     }
 
+    /// 답이 끊긴 이름 떼기도 같은 `change_id`와 같은 바이트로 다시 보내고, 받아 둔 목록에서 그 얼굴은 이름 없는 얼굴이 된다.
+    @Test func droppedUnnamingIsResentAndLeavesTheFaceUnnamed() async throws {
+        let server = try AttachmentServer()
+        let seed = try SeedServer().library
+        let host = FakeServer.start(server.handle)
+        let cache = LibraryCache(directory: URL.temporaryDirectory.appending(path: "PeopleCache-\(UUID().uuidString)", directoryHint: .isDirectory))
+        let repository = makeRepository(host: host, cache: cache)
+        _ = try await repository.faces()
+        let changeId = PhotoChange.newId()
+        let jimin = try #require(seed.tags.first { $0.id == "tag-jimin" })
+        let left = seed.photoTags.filter { $0.photoId == "photo-24" && $0.tagId != "tag-jimin" }
+        server.on("POST", "/faces/unname", .drop(.networkConnectionLost), personReply(
+            changeId, tag: jimin, faceIds: ["face-jimin-1"], photoIds: ["photo-24"], photoTags: left
+        ))
+
+        let change = try await repository.unnameFaces(["face-jimin-1"], from: "tag-jimin", confirmedCount: 1, changeId: changeId)
+
+        let writes = server.writeLog
+        #expect(writes.count == 2 && writes[0].bodyData == writes[1].bodyData)
+        #expect(body(writes[0]) == ["change_id": changeId, "face_ids": ["face-jimin-1"], "tag_id": "tag-jimin", "confirmed_count": 1])
+        #expect(change.isUnname && change.tag == jimin && change.photoIds == ["photo-24"])
+        #expect(pendingFiles(host).isEmpty)
+        // 목 서버는 쓰기를 기억하지 않아서, 서버를 끄고 다시 열어 캐시에 남은 값을 본다.
+        server.setDown(true)
+        let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
+        let faces = Dictionary(uniqueKeysWithValues: try await restarted.faces().map { ($0.id, $0.tagId) })
+        #expect(faces["face-jimin-1"] == .some(nil))
+        #expect(!(try await restarted.photoTags()).contains(PhotoTag(photoId: "photo-24", tagId: "tag-jimin")))
+    }
+
     /// 다시 보낸 답에서 그 사람이 그사이 다른 사람에게 합쳐져 `tag`가 null이면, 저장은 됐다고 알리고 다시 확인하게 한다.
     @Test func resentNamingWhosePersonWasMergedSaysItWasSaved() async throws {
         let server = try AttachmentServer()

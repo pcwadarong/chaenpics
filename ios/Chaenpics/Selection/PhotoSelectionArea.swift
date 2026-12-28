@@ -11,6 +11,8 @@ struct PhotoSelectionArea<Content: View>: View {
     let tagForm: ([Photo]) -> BatchTagForm?
     /// 비슷한 사진 묶음을 보여주는 그리드면 선택 막대에 묶기와 풀기를 둔다.
     var groupsSimilar = false
+    /// 사람의 연결 보기면 선택 막대에 "이 사람이 아니에요"를 둔다. 누르면 고르기를 끝내고 뒤에서 보낸다.
+    var notThisPerson: NotThisPerson?
     /// 저장됐는지 모르는 채로 시트를 닫았을 때 다시 읽는다.
     let reload: () async -> Void
     @ViewBuilder let content: Content
@@ -40,7 +42,13 @@ struct PhotoSelectionArea<Content: View>: View {
                     editSimilar: groupsSimilar ? { edit in
                         Task { if await editor.editSimilar(edit) { selection = nil } }
                     } : nil,
-                    isSavingSimilar: editor.isSavingSimilar
+                    isSavingSimilar: editor.isSavingSimilar,
+                    notThisPerson: notThisPerson.map { action in
+                        NotThisPerson(name: action.name, target: action.target) { target in
+                            selection = nil
+                            action.start(target)
+                        }
+                    }
                 )
             }
         }

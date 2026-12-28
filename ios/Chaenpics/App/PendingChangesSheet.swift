@@ -323,6 +323,7 @@ extension PendingChange {
         case (.post, "links", 1): return "링크 더하기"
         case (.patch, "links", 2): return "링크 고치기"
         case (.post, "links", 3): return "링크 지우기"
+        case (.post, "faces", 2) where parts[1] == "unname": return "얼굴에서 이름 떼기"
         case (.post, "faces", 2): return "얼굴에 이름 붙이기"
         case (.post, "people", 3): return "인물 합치기"
         case (.post, "similar-groups", 2) where parts[1] == "manual": return "비슷한 사진 묶기"

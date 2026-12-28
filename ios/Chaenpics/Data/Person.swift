@@ -117,11 +117,11 @@ enum PersonName: Hashable, Sendable {
     case existing(Tag.ID)
 }
 
-/// 얼굴에 이름을 붙이거나 두 사람을 합친 결과.
+/// 얼굴에 이름을 붙이거나 떼거나 두 사람을 합친 결과.
 struct PersonChange: Identifiable, Hashable, Sendable {
     /// 되돌릴 때 쓴다.
     let id: PhotoChange.ID
-    /// 얼굴과 사진이 속하게 된 사람.
+    /// 얼굴과 사진이 속하게 된 사람. 이름을 뗐으면(`isUnname`) 얼굴과 사진에서 떨어진 사람이다.
     let tag: Tag
     let faceIds: Set<Face.ID>
     /// 태그가 바뀐 사진. 휴지통에 있는 사진도 들어 있다. 되돌릴 때는 이 장 수를 확인받는다.
@@ -130,4 +130,17 @@ struct PersonChange: Identifiable, Hashable, Sendable {
     var merged: Tag?
     /// `merged`가 인물 탭에서 숨겨져 있었는지. 되돌리면 다시 숨는다.
     var wasMergedHidden = false
+    /// "이 사람이 아니에요"로 얼굴에서 이름을 뗐다(`unnameFaces`).
+    var isUnname = false
+    /// 같이 고른 사진 중 얼굴 없이 태그만 붙어 있던 사진에서 뗀 태그(`editTags`). 서버에는 따로 기록돼서 되돌릴 때 함께 되돌린다.
+    var tagOnly: TagOnlyRemoval?
+
+    /// 태그가 떨어지거나 붙은 사진 전부. 되돌리기 확인에 보이는 장 수다.
+    var allPhotoIds: Set<Photo.ID> { photoIds.union(tagOnly?.photoIds ?? []) }
+}
+
+/// "이 사람이 아니에요"에서 얼굴이 없는 사진의 태그를 뗀 기록.
+struct TagOnlyRemoval: Hashable, Sendable {
+    let id: PhotoChange.ID
+    let photoIds: Set<Photo.ID>
 }
