@@ -91,6 +91,24 @@ final class SessionLogin: Login {
 
     var isSignedIn: Bool { state.withLock { $0.token != nil } }
 
+    /// 토큰이 없거나 토큰에 적힌 만료(`exp`)가 지났다. 서버가 401로 답할 것이라 폰에 받아 둔 목록을 먼저 보이지 않는다.
+    /// 토큰을 지우지는 않는다. 폰의 시계가 틀렸을 수 있어 로그아웃은 서버의 401로만 한다.
+    var isKnownExpired: Bool {
+        guard let token = state.withLock({ $0.token }) else { return true }
+        guard let expiry = Self.expiry(of: token) else { return false }
+        return expiry <= .now
+    }
+
+    /// 토큰 앞부분(`{c, exp}` JSON의 base64url, api/src/auth/session.ts `issueSession`)의 만료. 읽지 못하면 nil이다.
+    static func expiry(of token: String) -> Date? {
+        guard let payload = token.split(separator: ".").first else { return nil }
+        var base64 = payload.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
+        struct Claims: Decodable { let exp: Double }
+        guard let data = Data(base64Encoded: base64), let claims = try? JSONDecoder().decode(Claims.self, from: data) else { return nil }
+        return Date(timeIntervalSince1970: claims.exp)
+    }
+
     /// 로그인으로 받은 토큰을 둔다. Keychain에 두지 못하면 로그인하지 않은 것으로 남는다.
     func signIn(token newToken: String) throws {
         // 저장도 잠금 안에서 한다. 밖에서 하면 로그아웃이나 늦은 갱신이 끼어들어 Keychain과 메모리의 토큰이 달라질 수 있다.

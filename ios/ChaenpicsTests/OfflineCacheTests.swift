@@ -114,6 +114,7 @@ struct OfflineLibraryTests {
         power.isDown = true
         let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
         #expect(try await restarted.allPhotos().first { $0.id == "photo-03" }?.favorite == false)
+        await restarted.library.untilSavedSynced()
         power.isDown = false
 
         await #expect(throws: LibraryOutdated()) {
@@ -145,6 +146,7 @@ struct OfflineLibraryTests {
         power.isDown = true
         let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
         _ = try await restarted.allPhotos()
+        await restarted.library.untilSavedSynced()
         power.isDown = false
         #expect(try await restarted.allPhotos().first { $0.id == "photo-03" }?.favorite == true)
         let photoPages = { FakeServer.requests(host).filter { $0.httpMethod == "GET" && $0.path == "/photos" }.count }
@@ -214,6 +216,7 @@ struct OfflineLibraryTests {
         power.isDown = true
         let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
         _ = try await restarted.allPhotos()
+        await restarted.library.untilSavedSynced()
         power.isDown = false
 
         _ = try await restarted.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
@@ -231,6 +234,7 @@ struct OfflineLibraryTests {
         power.isDown = true
         let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
         _ = try await restarted.allPhotos()
+        await restarted.library.untilSavedSynced()
 
         await #expect(throws: APIError.unreachable(.cannotConnectToHost)) {
             try await restarted.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())

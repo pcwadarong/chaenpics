@@ -348,3 +348,33 @@ struct BatchSenderTests {
         #expect(shown.subfolders.map { "\($0.folder.name) \($0.photoCount)" } == ["1일차 11", "2일차 11"])
     }
 }
+
+/// 로그인이 끝날 때만 줄을 멈춘다(`LoginGate`의 `SessionEnding`).
+@MainActor
+struct SessionEndingTests {
+    @Test("로그인이 끝나면 등록한 편집기의 줄을 멈추고, 다시 로그인한 새 편집기는 보낼 수 있어야 한다", .timeLimit(.minutes(1)))
+    func stopsOnlyTheEndedLogin() async throws {
+        let library = try MockLibrary.load()
+        let base = MockPhotoRepository(library: library)
+        let session = SessionEnding()
+        let trash = { (editor: PhotoEditor) in
+            BatchForm(target: BatchTarget(action: .trash, photos: library.photos.filter { $0.id == "photo-01" }), editor: editor)
+        }
+
+        let ended = PhotoEditor(repository: base)
+        session.onEnd(of: ended) { ended.batchSender.stop() }
+        session.onEnd(of: ended) { ended.batchSender.stop() }
+        session.end()
+        ended.batchSender.send(trash(ended))
+        await ended.batchSender.untilIdle()
+        #expect(ended.batchSender.waiting.isEmpty && ended.batchChanges.isEmpty, "멈춘 줄은 새로 받지 않는다")
+        #expect(try await base.trashedPhotos().isEmpty)
+
+        let signedIn = PhotoEditor(repository: base)
+        session.onEnd(of: signedIn) { signedIn.batchSender.stop() }
+        signedIn.batchSender.send(trash(signedIn))
+        await signedIn.batchSender.untilIdle()
+        #expect(signedIn.batchChanges.map(\.summary) == ["사진 1장을 휴지통으로 보냈어요"])
+        #expect(try await base.trashedPhotos().map(\.id) == ["photo-01"])
+    }
+}

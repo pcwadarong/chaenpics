@@ -594,14 +594,12 @@ struct HTTPWriteTests {
         #expect(restored.isUndone)
     }
 
-    /// 쓰는 중이면 전체 받기는 그 답을 받은 뒤에 시작하고, 받는 중이면 쓰기는 받기가 끝난 뒤에 보낸다.
-    @Test func writesAndFullFetchDoNotOverlap() async throws {
+    /// 쓰는 중이면 전체 받기는 그 답을 받은 뒤에 시작한다. 받는 중에 온 쓰기는 받기를 버리고 먼저 간다(`WriteDuringFetchTests`).
+    @Test func fullFetchWaitsForTheWriteInFlight() async throws {
         let server = try WriteServer()
         let gate = Gate()
         let host = FakeServer.start { request in
-            guard request.httpMethod == "PATCH" || (request.path == "/faces" && request.url!.query() == nil) else {
-                return server.handle(request)
-            }
+            guard request.httpMethod == "PATCH" else { return server.handle(request) }
             return .later {
                 _ = await gate.enter()
                 return server.handle(request)
@@ -609,26 +607,19 @@ struct HTTPWriteTests {
         }
         let repository = makeRepository(host: host)
         let fullFetches = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
+        _ = try await repository.allPhotos()
 
-        // 받는 중에 쓰기를 시작한다.
-        async let read = repository.allPhotos()
-        await gate.waitForCalls(1)
         async let write = repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: PhotoChange.newId())
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(server.writeLog.isEmpty)
-        await gate.open(1)
-        _ = try await read
-        await gate.waitForCalls(2)
+        await gate.waitForCalls(1)
         // 쓰는 중에 다시 받아야 하는 읽기를 시작한다.
         await repository.library.needsFetch()
         async let again = repository.allPhotos()
         try await Task.sleep(for: .milliseconds(50))
         #expect(fullFetches() == 1)
-        await gate.open(2)
+        await gate.open(1)
         _ = try await write
-        await gate.waitForCalls(3)
-        await gate.open(3)
         #expect(try await again.first { $0.id == "photo-02" }?.favorite == true)
+        #expect(fullFetches() == 2)
     }
 }
 
