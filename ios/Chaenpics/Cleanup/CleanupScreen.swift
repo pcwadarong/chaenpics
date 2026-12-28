@@ -194,7 +194,7 @@ private struct CleanupHome: View {
             SelectionBarButton(title: "이동", spokenTitle: "고른 사진 이동", prominence: .accentOnInk) {
                 moveForm = MoveForm(
                     photos: selection.movablePhotos(in: items), model: model, editor: editor,
-                    home: HomeLocationStore.live.home?.coordinate
+                    homes: HomeLocationStore.live.homeCoordinates
                 )
             }
             SelectionBarButton(title: "삭제", spokenTitle: "고른 사진 삭제", prominence: .destructive) {

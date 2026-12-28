@@ -31,7 +31,7 @@ struct PhotoSelectionArea<Content: View>: View {
                     selected: selected, isDisabled: isSavingWithoutSheet, start: start,
                     move: {
                         moveForm = MoveForm(
-                            photos: $0, model: destinations, editor: editor, home: HomeLocationStore.live.home?.coordinate
+                            photos: $0, model: destinations, editor: editor, homes: HomeLocationStore.live.homeCoordinates
                         )
                     },
                     changeTags: { openTagForm = tagForm($0) },

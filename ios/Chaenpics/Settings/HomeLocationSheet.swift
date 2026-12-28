@@ -2,7 +2,7 @@ import MapKit
 import Observation
 import SwiftUI
 
-/// 집 위치를 고르는 순서. 검색해서 지도를 옮기거나 지도를 직접 움직이고, 가운데를 집으로 정한다.
+/// 집이나 자주 가는 곳을 고르는 순서. 검색해서 지도를 옮기거나 지도를 직접 움직이고, 가운데를 그 위치로 정한다.
 @MainActor @Observable
 final class HomeLocationForm: Identifiable {
     struct Place: Identifiable, Hashable {
@@ -18,6 +18,8 @@ final class HomeLocationForm: Identifiable {
     var query = "" {
         didSet { searchMessage = nil }
     }
+    /// 자주 가는 곳에 붙이는 이름("회사"). 집을 고를 때는 nil이라 이름 칸이 없다.
+    var label: String?
     /// 지도 가운데. 지도를 다 움직였을 때만 바뀐다.
     var center: Coordinate
     private(set) var results: [Place] = []
@@ -34,10 +36,12 @@ final class HomeLocationForm: Identifiable {
     /// 처음 열 때 지도가 보여 줄 곳. 집이 없으면 한국 전체다.
     let initialRegion: MKCoordinateRegion
 
+    /// `home`은 고치는 곳의 지금 위치다. 새로 정하면 nil이다.
     init(
-        home: HomeLocation?, lookup: any PlaceLookup = AppleGeocoder(),
+        home: HomeLocation?, label: String? = nil, lookup: any PlaceLookup = AppleGeocoder(),
         search: @escaping (String, Coordinate) async throws -> [Place] = HomeLocationForm.appleSearch
     ) {
+        self.label = label
         self.lookup = lookup
         self.search = search
         let start = home?.coordinate ?? Coordinate(lat: 36.4, lng: 127.9)
@@ -48,6 +52,11 @@ final class HomeLocationForm: Identifiable {
                 : MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
         )
     }
+
+    var isHome: Bool { label == nil }
+
+    /// 앞뒤 빈칸을 뺀 이름. 비었으면 설정 탭이 장소 이름을 보인다.
+    var trimmedLabel: String { (label ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var canSearch: Bool { !isSearching && !isSaving && !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -143,7 +152,7 @@ final class HomeLocationForm: Identifiable {
     }
 }
 
-/// 집 위치를 고르는 시트. 검색 칸, 지도, 정하기 버튼 순서다.
+/// 집이나 자주 가는 곳을 고르는 시트. (자주 가는 곳이면 이름 칸,) 검색 칸, 지도, 정하기 버튼 순서다.
 struct HomeLocationSheet: View {
     @State var form: HomeLocationForm
     let save: (HomeLocation) -> Void
@@ -158,7 +167,10 @@ struct HomeLocationSheet: View {
     }
 
     var body: some View {
-        SheetScaffold(title: "집 위치", isCloseDisabled: form.isSaving) {
+        SheetScaffold(title: form.isHome ? "집 위치" : "자주 가는 곳", isCloseDisabled: form.isSaving) {
+            if let label = Binding($form.label) {
+                OutlineTextField(label: "이름 (예: 회사)", text: label)
+            }
             Text("이 폰에만 저장하고, 검색과 주소 찾기는 Apple 지도로 해요")
                 .font(Theme.Fonts.caption)
                 .foregroundStyle(Theme.Colors.pencil)
@@ -167,7 +179,7 @@ struct HomeLocationSheet: View {
             if !form.results.isEmpty { results }
             if let message = form.searchMessage { ErrorText(message) }
             map
-            Text("지도를 움직여 가운데 네모를 집에 맞춰요")
+            Text("지도를 움직여 가운데 네모를 \(form.isHome ? "집" : "그곳")에 맞춰요")
                 .font(Theme.Fonts.caption)
                 .foregroundStyle(Theme.Colors.pencil)
             Button {
@@ -246,6 +258,6 @@ struct HomeLocationSheet: View {
                     .accessibilityHidden(true)
             }
             .frame(height: 320)
-            .accessibilityLabel("집 위치를 고르는 지도")
+            .accessibilityLabel(form.isHome ? "집 위치를 고르는 지도" : "자주 가는 곳을 고르는 지도")
     }
 }

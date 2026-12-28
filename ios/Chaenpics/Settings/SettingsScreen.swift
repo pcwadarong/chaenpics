@@ -11,7 +11,8 @@ struct SettingsScreen: View {
     @State private var access: NotificationAccess?
     @State private var enabled: [AppNotification.Kind: Bool] = [:]
     @State private var home: HomeLocation?
-    @State private var homeForm: HomeLocationForm?
+    @State private var places: [FrequentPlace] = []
+    @State private var placeEdit: PlaceEdit?
     @State private var confirmsSignOut = false
     @AppStorage(SimilarSettings.levelKey) private var similarLevel = SimilarSettings.levelDefault
     #if DEBUG
@@ -36,9 +37,9 @@ struct SettingsScreen: View {
                     group("서버에서 보내는 알림", kinds: Self.serverKinds)
                         .padding(.top, 24)
                     caption("아직 준비 중이라 오지 않아요")
-                    sectionTitle("집 위치")
+                    sectionTitle("집과 자주 가는 곳")
                         .padding(.top, 32)
-                    homeSection
+                    placesSection
                     sectionTitle("비슷한 사진")
                         .padding(.top, 32)
                     SegmentPicker(options: SimilarSettings.Level.allCases, selection: $similarLevel, title: \.title)
@@ -73,6 +74,7 @@ struct SettingsScreen: View {
         .onAppear {
             enabled = Dictionary(uniqueKeysWithValues: AppNotification.Kind.allCases.map { ($0, notifier.settings.isEnabled($0)) })
             home = homes.home
+            places = homes.places
         }
         #if DEBUG
         // 기준값 실험실은 Release에 넣지 않는다(scripts/check-local-only.sh). 설정 탭에 내비게이션을 두지 않으려고 화면을 덮어 연다.
@@ -88,11 +90,8 @@ struct SettingsScreen: View {
                 Text("올린 사진은 그대로예요. 다시 로그인하면 이어서 써요")
             }
         }
-        .sheet(item: $homeForm) { form in
-            HomeLocationSheet(form: form) { picked in
-                homes.save(picked)
-                home = picked
-            }
+        .sheet(item: $placeEdit) { edit in
+            HomeLocationSheet(form: edit.form) { picked in save(picked, for: edit) }
         }
     }
 
@@ -121,46 +120,84 @@ struct SettingsScreen: View {
         }
     }
 
-    /// 정했으면 이름과 바꾸기·지우기, 아니면 정하기 버튼.
-    @ViewBuilder
-    private var homeSection: some View {
-        if let home {
+    /// 집과 자주 가는 곳을 한 상자에 둔다. 정한 줄을 누르면 바꾸기와 지우기가 나온다.
+    /// 자주 가는 곳은 집을 정해야 쓰여서, 집이 없으면 그것부터 알린다.
+    private var placesSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: 0) {
-                OptionRow(title: "집") {
-                    Text(home.name)
-                        .font(Theme.Fonts.body)
-                        .multilineTextAlignment(.trailing)
-                }
-                .accessibilityElement(children: .combine)
-                Theme.Colors.divider.frame(height: Theme.Shape.divider)
-                HStack(spacing: 0) {
-                    plainButton("바꾸기") { homeForm = HomeLocationForm(home: home) }
-                    Theme.Colors.divider.frame(width: Theme.Shape.divider)
-                    plainButton("지우기") {
+                if let home {
+                    placeRow("집", detail: home.name) {
+                        placeEdit = PlaceEdit(target: .home, form: HomeLocationForm(home: home))
+                    } remove: {
                         homes.clear()
                         self.home = nil
                     }
+                } else {
+                    Button { placeEdit = PlaceEdit(target: .home, form: HomeLocationForm(home: nil)) } label: {
+                        OptionRow(title: "집") { Text("정하기").font(Theme.Fonts.body).foregroundStyle(Theme.Colors.pencil) }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("집 위치 정하기")
                 }
+                ForEach(places) { place in
+                    divider
+                    placeRow(place.title, detail: place.label.isEmpty ? nil : place.location.name) {
+                        placeEdit = PlaceEdit(
+                            target: .place(place.id), form: HomeLocationForm(home: place.location, label: place.label)
+                        )
+                    } remove: {
+                        places = homes.remove(place.id)
+                    }
+                }
+                divider
+                Button { placeEdit = PlaceEdit(target: .place(nil), form: HomeLocationForm(home: nil, label: "")) } label: {
+                    Text("+ 자주 가는 곳")
+                        .font(Theme.Fonts.body)
+                        .foregroundStyle(Theme.Colors.ink)
+                        .padding(.horizontal, 14)
+                        .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("자주 가는 곳 더하기")
             }
             .card()
-            caption("이 폰에만 저장해요")
-        } else {
-            wideButton("집 위치 정하기") { homeForm = HomeLocationForm(home: nil) }
-            caption("정하면 집에서 먼 사진에 여행 폴더를 추천해요")
+            caption(home == nil ? "집을 정하면 집과 자주 가는 곳에서 먼 사진에 여행 폴더를 추천해요" : "이 폰에만 저장해요")
         }
     }
 
-    private func plainButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(Theme.Fonts.body)
-                .foregroundStyle(Theme.Colors.ink)
-                .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
-                .buttonCellFill()
-                .contentShape(.rect)
+    /// 이름과 장소. 누르면 바꾸기와 지우기 메뉴가 열린다.
+    private func placeRow(
+        _ title: String, detail: String?, change: @escaping () -> Void, remove: @escaping () -> Void
+    ) -> some View {
+        Menu {
+            Button("바꾸기", action: change)
+            Button("지우기", role: .destructive, action: remove)
+        } label: {
+            OptionRow(title: title) {
+                if let detail {
+                    Text(detail)
+                        .font(Theme.Fonts.body)
+                        .foregroundStyle(Theme.Colors.pencil)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
     }
+
+    private func save(_ picked: HomeLocation, for edit: PlaceEdit) {
+        switch edit.target {
+        case .home:
+            homes.save(picked)
+            home = picked
+        case .place(let id):
+            places = homes.save(FrequentPlace(id: id ?? UUID(), label: edit.form.trimmedLabel, location: picked))
+        }
+    }
+
+    private var divider: some View { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
 
     private func group(_ title: String, kinds: [AppNotification.Kind]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -214,4 +251,17 @@ struct SettingsScreen: View {
         }
         .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, prominence: prominence))
     }
+}
+
+/// 시트로 고르는 곳. 집이거나, 자주 가는 곳(새로 더하면 id가 nil)이다.
+private struct PlaceEdit: Identifiable {
+    enum Target {
+        case home
+        case place(FrequentPlace.ID?)
+    }
+
+    let target: Target
+    let form: HomeLocationForm
+
+    var id: ObjectIdentifier { ObjectIdentifier(form) }
 }
