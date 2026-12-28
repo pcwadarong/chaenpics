@@ -271,3 +271,7 @@ extension FolderTree {
         return path(to: folder).first?.id == travel.id
     }
 }
+
+extension FolderDetail: FolderRenamable {
+    var renamableFolders: [Folder] { source.folders }
+}

@@ -1,24 +1,56 @@
 import SwiftUI
 
-extension Loader {
+/// 폴더 이름을 바꿀 수 있는 화면의 값.
+protocol FolderRenamable {
+    /// 이 값이 보이는 폴더. 보내는 중인 이름을 얹을 때 쓴다.
+    var renamableFolders: [Folder] { get }
+    /// 이름이 바뀐 폴더로 바꿔 끼운다.
+    mutating func renameFolder(_ renamed: Folder)
+}
+
+extension FolderRenamable {
+    mutating func applyFolderNames(_ names: [Folder.ID: String]) {
+        for folder in renamableFolders {
+            if let name = names[folder.id], name != folder.name { renameFolder(folder.renamed(to: name)) }
+        }
+    }
+}
+
+extension Loader where Value: FolderRenamable {
     /// 보이는 이름을 먼저 바꾸고 보낸다. 서버가 거절하면 원래 이름으로 돌리고 던진다. 끝나면 받아 둔 목록에서 다시 읽는다.
-    /// `rename`은 이름이 바뀐 폴더를 보이는 값에 넣는다.
-    func renameFolder(
-        _ folder: Folder,
-        to name: String,
-        in repository: any PhotoRepository,
-        rename: (inout Value, Folder) -> Void
-    ) async throws {
-        update { rename(&$0, folder.renamed(to: Folder.normalizedName(name))) }
+    /// 보내는 동안의 이름은 `PhotoEditor`에 두어, 그사이 다시 읽어도 옛 이름으로 돌아가지 않는다.
+    /// 같은 폴더를 잇달아 바꾸면 마지막 바꾸기만 답이나 실패로 화면을 바꾼다. 앞의 것이 뒤에 고른 이름을 덮지 않는다.
+    func renameFolder(_ folder: Folder, to name: String, in repository: any PhotoRepository) async throws {
+        let shown = folder.renamed(to: Folder.normalizedName(name))
+        let order = editor?.beginFolderRename(folder.id, to: shown.name)
+        func isLatest() -> Bool {
+            guard let editor, let order else { return true }
+            return editor.endFolderRename(folder.id, order: order)
+        }
+        update { $0.renameFolder(shown) }
         do {
             let renamed = try await repository.renameFolder(folder.id, to: name)
-            update { rename(&$0, renamed) }
+            if isLatest() { update { $0.renameFolder(renamed) } }
         } catch {
-            update { rename(&$0, folder) }
+            if isLatest() { update { $0.renameFolder(folder) } }
             Task { await load() }
             throw error
         }
         Task { await load() }
+    }
+}
+
+extension Folder {
+    /// 앱이 이름으로 찾는 맨 위 폴더면, 이름을 바꿀 때 멈추는 것. 막지는 않고 시트에 알리기만 한다.
+    /// 이름은 정리 탭(`CleanupContents`), 서버 알림(api `notify.ts`), 폴더 추천과 여행 폴더(`FolderTree.topFolder(named:)`)와 같다.
+    var renameNote: String? {
+        guard parentId == nil else { return nil }
+        return switch name {
+        case "블로그 대기": "이름을 바꾸면 정리 탭과 알림이 이 폴더를 찾지 못해요"
+        case "여행": "이름을 바꾸면 여행 폴더를 추천하지 못하고, 안의 사진이 날짜별로 나뉘어 보여요"
+        case "아카이브": "이름을 바꾸면 캡처를 옮길 때 이 폴더를 추천하지 못해요"
+        default: nil
+        }
     }
 }
 
@@ -44,7 +76,7 @@ private struct FolderRenameModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(item: $folder) { folder in
-                NewFolderSheet(title: "이름 바꾸기", form: NewFolderForm(wording: .rename, name: folder.name)) { name in
+                NewFolderSheet(title: "이름 바꾸기", note: folder.renameNote, form: NewFolderForm(wording: .rename, name: folder.name)) { name in
                     guard try await Self.isChanged(name, of: folder, in: repository) else { return }
                     Task {
                         do {

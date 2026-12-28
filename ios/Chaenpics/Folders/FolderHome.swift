@@ -106,3 +106,7 @@ struct FolderCard: Identifiable, Hashable, Sendable {
         coverEdits = Dictionary(covers.compactMap { photo in photo.editJson.map { (photo.id, $0) } }) { first, _ in first }
     }
 }
+
+extension FolderHome: FolderRenamable {
+    var renamableFolders: [Folder] { folders }
+}

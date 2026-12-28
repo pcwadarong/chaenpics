@@ -124,6 +124,64 @@ struct FolderRenameTests {
         #expect(after.first { $0.id == "folder-keep" }?.photoCount == keep.photoCount)
     }
 
+    @Test("이름을 보내는 중에 목록을 다시 읽었을 때, 옛 이름으로 돌아가지 않아야 한다", .timeLimit(.minutes(1)))
+    func reloadWhileSendingKeepsTheNewName() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load()), editStep: { _ in .wait })
+        let model = FolderHomeModel(repository: repository, editor: PhotoEditor(repository: repository))
+        await model.loader.load()
+        let keep = try #require(model.keepFolder)
+
+        let renaming = Task { try await model.renameFolder(keep, to: "오래 간직") }
+        await repository.editGate.waitForCalls(1)
+        await model.loader.load()
+        #expect(model.keepFolder?.name == "오래 간직")
+
+        await repository.editGate.open(1)
+        try await renaming.value
+        await model.loader.load()
+        #expect(model.keepFolder?.name == "오래 간직")
+    }
+
+    @Test(
+        "같은 폴더를 잇달아 두 번 바꿨을 때, 첫 요청의 답이나 실패가 두 번째 이름을 덮지 않아야 한다",
+        .timeLimit(.minutes(1)),
+        arguments: [ScriptedRepository.Step.wait, .waitThenFail]
+    )
+    func laterRenameWins(first: ScriptedRepository.Step) async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load()), editStep: { $0 == 1 ? first : .wait })
+        let model = FolderHomeModel(repository: repository, editor: PhotoEditor(repository: repository))
+        await model.loader.load()
+        let keep = try #require(model.keepFolder)
+
+        let firstRename = Task { try await model.renameFolder(keep, to: "오래 간직") }
+        await repository.editGate.waitForCalls(1)
+        let shown = try #require(model.keepFolder)
+        let secondRename = Task { try await model.renameFolder(shown, to: "늘 간직") }
+        await repository.editGate.waitForCalls(2)
+
+        await repository.editGate.open(1)
+        _ = try? await firstRename.value
+        #expect(model.keepFolder?.name == "늘 간직")
+        await model.loader.load()
+        #expect(model.keepFolder?.name == "늘 간직")
+
+        await repository.editGate.open(2)
+        try await secondRename.value
+        await model.loader.load()
+        #expect(model.keepFolder?.name == "늘 간직")
+        #expect(try await repository.folders().first { $0.id == "folder-keep" }?.name == "늘 간직")
+    }
+
+    @Test("앱이 이름으로 찾는 맨 위 폴더일 때만, 이름을 바꾸면 멈추는 것을 알려야 한다")
+    func renameNoteOnlyForNamedTopFolders() throws {
+        let folders = try MockLibrary.load().folders
+        let notes = Dictionary(uniqueKeysWithValues: folders.compactMap { folder in folder.renameNote.map { (folder.id, $0) } })
+        #expect(Set(notes.keys) == ["folder-blog", "folder-travel", "folder-archive"])
+        #expect(notes["folder-blog"] == "이름을 바꾸면 정리 탭과 알림이 이 폴더를 찾지 못해요")
+        let travel = try #require(folders.first { $0.id == "folder-travel" })
+        #expect(Folder(id: "f-sub", parentId: "folder-jeju", name: "여행", sortOrder: 0, coverPhotoId: nil, offlinePinned: false, updatedAt: travel.updatedAt).renameNote == nil)
+    }
+
     @Test("목데이터 저장소도 서버처럼, 같은 위치의 이름은 막고 다른 위치와 지금 이름은 받아야 한다")
     func mockFollowsTheServerRules() async throws {
         let repository = MockPhotoRepository(library: try .load())
@@ -139,6 +197,10 @@ struct FolderRenameTests {
         #expect(unchanged == (try await repository.folders()).first { $0.id == "folder-keep" })
         #expect(try await repository.renameFolder("folder-jeju-day1", to: "간직").name == "간직")
     }
+}
+
+private extension FolderHomeModel {
+    var keepFolder: Folder? { loader.value?.cards.first { $0.id == "folder-keep" }?.folder }
 }
 
 private extension FolderDetailModel {

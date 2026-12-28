@@ -24,7 +24,7 @@ struct FolderDetailModel: MoveDestinations {
     }
 
     func renameFolder(_ folder: Folder, to name: String) async throws {
-        try await loader.renameFolder(folder, to: name, in: repository) { $0.renameFolder($1) }
+        try await loader.renameFolder(folder, to: name, in: repository)
     }
 
     func reloadTree() async { await loader.load() }

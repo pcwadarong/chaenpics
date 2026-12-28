@@ -192,6 +192,18 @@ final class FolderUITests: AppUITestCase {
         XCTAssertFalse(app.buttons["더 보기"].exists)
         back(to: "폴더")
 
+        // 앱이 이름으로 찾는 맨 위 폴더는 바꾸면 멈추는 것을 시트에 한 줄로 알린다.
+        let blog = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '블로그 대기'")).firstMatch
+        XCTAssertTrue(blog.appears(within: 5))
+        blog.press(forDuration: 1)
+        // 메뉴가 다 열리기 전에 누르면 닿지 않는다. 화면을 찍는 동안 기다린다(아래 간직도 같다).
+        capture("rename-note-menu")
+        open("이름 바꾸기")
+        assertText("이름을 바꾸면 정리 탭과 알림이 이 폴더를 찾지 못해요")
+        capture("rename-note")
+        app.buttons["닫기"].tap()
+        XCTAssertTrue(app.textFields["폴더 이름"].disappears(within: 5))
+
         let keep = app.buttons["간직, 6장"]
         XCTAssertTrue(keep.appears(within: 5))
         keep.press(forDuration: 1)

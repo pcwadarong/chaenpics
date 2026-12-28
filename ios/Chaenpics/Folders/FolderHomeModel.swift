@@ -15,7 +15,7 @@ struct FolderHomeModel {
     }
 
     func renameFolder(_ folder: Folder, to name: String) async throws {
-        try await loader.renameFolder(folder, to: name, in: repository) { $0.renameFolder($1) }
+        try await loader.renameFolder(folder, to: name, in: repository)
     }
 
     /// 사진이 많아도 화면이 멈추지 않게 메인 스레드 밖에서 계산한다.
