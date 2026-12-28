@@ -132,6 +132,9 @@ struct SeedServer {
     var library: MockLibrary
     var trashed: [TrashRow]
     var dismissed: [DismissedRow]
+    /// 벡터를 뺀 얼굴 목록(`embedding=0`)과 `POST /faces/embeddings`를 아는 서버인지. 기본은 둘 다 모르는 옛 서버라
+    /// 얼굴 목록에 벡터를 넣어 준다. 그래야 벡터를 따로 받는 요청이 다른 시험의 요청 수에 끼지 않는다.
+    var servesVectorsApart = false
 
     init() throws {
         library = try MockLibrary.load()
@@ -148,7 +151,12 @@ struct SeedServer {
 
     func reply(_ request: URLRequest, revision: String) -> FakeServer.Reply {
         switch request.url!.path() {
-        case "/faces": page(library.faces, request: request, revision: revision)
+        case "/faces":
+            page(
+                servesVectorsApart && request.asksFacesWithoutVectors ? library.faces.map { $0.with(embedding: nil) } : library.faces,
+                request: request, revision: revision
+            )
+        case "/faces/embeddings" where servesVectorsApart: FakeSync.embeddings(request, seed: self)
         case "/people/hidden": page(library.dismissedSuggestions, request: request, revision: revision)
         case "/cleanup/dismissed": page(dismissed, request: request, revision: revision)
         case "/photo-tags": page(library.photoTags, request: request, revision: revision)
@@ -210,6 +218,16 @@ func pendingStore(host: String) -> PendingChangeStore {
 
 extension URLRequest {
     var path: String { url!.path() }
+
+    /// 얼굴 목록의 첫 장. 목록 전체를 한 번 받을 때마다 하나다. `embedding=0`은 붙어도 `cursor`는 없다.
+    var isFirstFacesPage: Bool {
+        path == "/faces" && !(URLComponents(url: url!, resolvingAgainstBaseURL: false)?.queryItems ?? []).contains { $0.name == "cursor" }
+    }
+
+    /// 벡터를 뺀 얼굴 목록을 달라는 요청(`GET /faces?embedding=0`).
+    var asksFacesWithoutVectors: Bool {
+        (URLComponents(url: url!, resolvingAgainstBaseURL: false)?.queryItems ?? []).contains { $0.name == "embedding" && $0.value == "0" }
+    }
 
     /// URLProtocol에는 본문이 `httpBodyStream`으로 온다.
     var bodyData: Data {

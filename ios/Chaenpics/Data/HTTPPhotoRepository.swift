@@ -137,7 +137,8 @@ struct HTTPPhotoRepository: PhotoRepository {
     func links() async throws -> [PhotoLink] { try await library.current().links }
     func similarGroups() async throws -> [SimilarGroup] { try await library.current().similarGroups }
     func similarMembers() async throws -> [SimilarMember] { try await library.current().similarMembers }
-    func faces() async throws -> [Face] { try await library.current().faces }
+    /// 인물 탭이 얼굴을 묶고 이름을 제안할 때만 부른다. 벡터를 디스크에서 읽어 붙인다(`HTTPLibrarySync.comparableFaces`).
+    func faces() async throws -> [Face] { try await library.comparableFaces() }
     func dismissedSuggestions() async throws -> [DismissedSuggestion] { try await library.current().hidden }
 
     /// 비우기 상태는 `revision`이 그대로여도 서버가 바꾸므로, 받아 둔 목록이 아니라 서버에서 처음부터 다시 받는다.
@@ -334,6 +335,8 @@ extension HTTPPhotoRepository: ServerConnection {
     func setActive(_ active: Bool) async { await library.setActive(active) }
     func acknowledgeReread() async { await library.acknowledgeReread() }
     func endSession() async { await library.endSession() }
+    /// 로그아웃할 때 폰에 받아 둔 얼굴 벡터를 지운다.
+    func forgetFaceVectors() async { await library.signOut() }
     func dropApplied() async throws { try await sender.dropApplied() }
     func resend(_ changeId: PhotoChange.ID) async throws { try await sender.resend(changeId) }
     func discard(_ changeId: PhotoChange.ID) async throws -> DiscardedChange? { try await sender.discard(changeId) }

@@ -7,14 +7,18 @@ import Foundation
 ///   새 토큰에 옛 목록이 붙으면 그 사이의 변경을 다음 `/sync`가 주지 않아 영영 모른다(docs/CACHING.md 9절 "PR 7에서 정한 것").
 /// - 이 앱이 쓴 뒤에는 바뀐 사진의 줄만 고친다. 2만 장이면 목록 전체가 18MB쯤이라 별 하나에 다시 쓰지 않는다. 토큰은 그대로다.
 /// - 다시 받아 저장할 때도 디스크와 달라진 줄만 다시 쓴다. 자리가 그대로인 목록은 바뀐 줄만, 자리가 바뀐 목록은 통째로 쓴다.
+/// - 얼굴 벡터는 목록과 다른 표(`embeddings`)에 얼굴 id마다 하나씩 둔다. 한 번 올라가면 바뀌지 않아 한 번만 받고(docs/CACHING.md 5-2 "얼굴 벡터"),
+///   얼굴 하나가 바뀌어도 벡터는 다시 쓰지 않는다. 켤 때(`load`)는 읽지 않고 얼굴을 견줄 때만 읽는다(`faceVectors`).
 ///
 /// 디스크 오류는 화면에 알리지 않는다. 캐시는 서버의 사본이라, 못 쓰면 다음에 서버에서 다시 받는다.
 /// 열거나 쓰지 못한 파일은 고쳐 쓰지 않고 지운 뒤 새로 만든다. 남겨 두면 서버에 늘 닿는 동안 저장이 매번 실패한다.
 actor LibraryCache {
-    /// 줄의 모양이 바뀌면 올린다. 다른 값이 적힌 파일은 지우고 서버에서 다시 받는다.
+    /// 줄의 모양이 바뀌면 올린다. 사진 모델(`Photo`)처럼 줄에 담는 모델에 칸을 더해도 올린다. 그대로 두면 칸이 없는 옛 줄을
+    /// 다시 받기 전까지 그대로 보인다. 다른 값이 적힌 파일은 지우고 서버에서 다시 받는다. 옮길 수 있는 버전은 `openFile`이 옮긴다.
     /// 2: 태그, 사진의 태그, 메모, 링크, 다시 추천 안 함의 줄에 순번 대신 항목의 키를 둔다(`RowKey`). 쓰기의 답으로 그 줄만 고친다.
     /// 3: 사진 줄에 `edit_json`, `edited_from_id`를 둔다. 전에 받은 줄에는 없어서, 다시 받기 전까지 편집한 사진이 원본으로 보인다.
-    static let schemaVersion = 3
+    /// 4: 얼굴 줄에서 벡터를 빼 `embeddings` 표에 두고, 얼굴 줄의 키를 얼굴 id로 둔다. 3인 파일은 벡터까지 옮겨 써서 다시 받지 않는다.
+    static let schemaVersion = 4
 
     nonisolated let directory: URL
     private var database: SQLiteDatabase?
@@ -125,8 +129,9 @@ actor LibraryCache {
 
     /// `previous`(디스크에 있는 값)와 다른 줄만 고친다. `previous`가 nil이면 모두 쓴다.
     /// 키가 있는 목록은 자리가 그대로면(있던 줄의 순서가 같고 새 줄은 앞이나 뒤에만 붙음) 바뀐 줄만 고친다. `/sync`를 넣은 목록이 이 모양이다
-    /// (`HTTPLibrary.applying(_:embeddings:)`). 1만 6천 장에서 사진 한 장이 바뀌었다고 사진 줄을 모두 다시 쓰면 1초 넘게 걸린다.
-    /// 자리가 바뀌었거나 키가 없는 목록(얼굴, 숨김, 비슷한 사진 묶음)은 지금처럼 목록째 다시 쓴다.
+    /// (`HTTPLibrary.applying(_:)`). 1만 6천 장에서 사진 한 장이 바뀌었다고 사진 줄을 모두 다시 쓰면 1초 넘게 걸린다.
+    /// 자리가 바뀌었거나 키가 없는 목록(숨김, 비슷한 사진 묶음)은 지금처럼 목록째 다시 쓴다.
+    /// 얼굴이 바뀌면 목록에서 빠진 얼굴의 벡터도 지운다. 벡터는 얼굴 줄과 같은 트랜잭션에서 지운다.
     private func write(_ library: HTTPLibrary, over previous: HTTPLibrary?, syncPoint: SyncPoint?) throws {
         let database = try open()
         let encoder = APIClient.encoder
@@ -148,7 +153,7 @@ actor LibraryCache {
             // 맨 앞에 하나씩 넣으므로 뒤에서부터 넣어야 목록의 순서대로 앞에 선다.
             writes += try diff.front.reversed().map { .insert(name, key: key($0), json: try encoder.encode($0), atFront: true) }
         }
-        try whole(.faces, library.faces, was: previous?.faces)
+        try keyed(.faces, library.faces, was: previous?.faces) { $0.id }
         try whole(.hidden, library.hidden, was: previous?.hidden)
         try keyed(.photoTags, library.photoTags, was: previous?.photoTags, key: RowKey.photoTag)
         try keyed(.memos, library.memos, was: previous?.memos, key: RowKey.memo)
@@ -177,15 +182,24 @@ actor LibraryCache {
                     try upsert(list, key: key, json: json, atFront: atFront, in: database)
                 }
             }
+            if library.faces != previous?.faces { try Self.removeOrphanVectors(in: database) }
             try database.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('revision', ?)", .text(library.revision))
             try Self.writeSyncPoint(syncPoint, in: database)
         }
     }
 
+    /// 목록에 없는 얼굴의 벡터를 지운다. 얼굴 정보라 지운 얼굴의 것을 남기지 않는다.
+    private static func removeOrphanVectors(in database: SQLiteDatabase) throws {
+        try database.run(
+            "DELETE FROM embeddings WHERE id NOT IN (SELECT key FROM items WHERE list = ?)", .text(List.faces.rawValue)
+        )
+    }
+
     /// 이 앱이 쓴 뒤 서버가 답으로 준 값을 넣는다. 메모리의 `HTTPLibrary.applying(_:)`과 같은 자리에 둔다.
     /// `revision`은 그대로 둔다. 서버의 새 `revision`은 쓰기의 답에 없어서, 다음에 받기 전까지는 디스크가 서버와 같은지 모른다.
     /// 디스크와 같은 값(`saved`)을 알면 휴지통 줄은 그 값에 패치를 넣은 결과로 쓰고, 다음 저장의 비교 기준도 그 결과로 둔다.
-    /// 얼굴과 인물 탭에서 숨긴 것, 비슷한 사진 묶음은 항목의 키 없이 순서로 두어서, 바뀌면 메모리에 넣은 결과(`faces`, `hidden`, `similarGroups`, `similarMembers`)로 목록째 다시 쓴다.
+    /// 얼굴은 이름이 바뀐 얼굴의 줄만 고친다. 벡터는 건드리지 않는다.
+    /// 인물 탭에서 숨긴 것, 비슷한 사진 묶음은 항목의 키 없이 순서로 두어서, 바뀌면 메모리에 넣은 결과(`hidden`, `similarGroups`, `similarMembers`)로 목록째 다시 쓴다.
     /// 기본값을 두지 않는다. 빈 목록을 넘기면 `saved`를 모를 때 디스크의 얼굴이 모두 지워진다.
     func apply(
         _ patch: LibraryPatch, trashed: [TrashedPhoto], faces: [Face], hidden: [DismissedSuggestion],
@@ -230,7 +244,9 @@ actor LibraryCache {
                 try replace(.photoTags, of: patch.photoTagsOf, with: patch.photoTags, key: RowKey.photoTag, in: database)
                 try replace(.memos, of: Set(patch.memoOwners.map(\.key)), with: patch.memos, key: RowKey.memo, in: database)
                 try replace(.links, of: patch.linksOf, with: patch.links, key: RowKey.link, in: database)
-                if !patch.faceTags.isEmpty { try rewrite(.faces, faces, in: database) }
+                for face in faces where patch.faceTags[face.id] != nil {
+                    try upsert(.faces, key: face.id, json: try encoder.encode(face), atFront: false, in: database)
+                }
                 if !patch.hidden.isEmpty { try rewrite(.hidden, hidden, in: database) }
                 if !patch.similar.isEmpty {
                     try rewrite(.similarGroups, similarGroups, in: database)
@@ -273,6 +289,49 @@ actor LibraryCache {
 
     func saveInboxFolderId(_ id: Folder.ID) {
         try? open().run("INSERT OR REPLACE INTO meta (key, value) VALUES ('inbox_folder_id', ?)", .text(id))
+    }
+
+    /// 디스크에 벡터가 있는 얼굴 id. 벡터는 읽지 않는다. 파일이 없거나 읽지 못하면 비어 있다.
+    func faceVectorIds() -> Set<Face.ID> {
+        guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)),
+              let rows = try? open().column("SELECT id FROM embeddings") else { return [] }
+        return Set(rows.map { String(decoding: $0, as: UTF8.self) })
+    }
+
+    /// 디스크의 벡터 전부. 얼굴을 견줄 때만 부른다. 6천 개면 12MB쯤이라 켤 때(`load`) 읽지 않는다.
+    func faceVectors() -> [Face.ID: [Double]] {
+        guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)),
+              let rows = try? open().rows("SELECT id, vector FROM embeddings", columns: 2) else { return [:] }
+        var vectors: [Face.ID: [Double]] = [:]
+        for row in rows { vectors[String(decoding: row[0], as: UTF8.self)] = FaceVectorBlob.vector(row[1]) }
+        return vectors
+    }
+
+    /// 받은 벡터를 둔다. 디스크의 목록에 있는 얼굴의 것만 둔다. 받는 사이에 목록에서 빠진 얼굴의 벡터를 남기지 않는다.
+    /// 이미 있는 벡터는 그대로 둔다(벡터는 바뀌지 않는다). 못 두면 다음에 켤 때 다시 받는다.
+    func saveFaceVectors(_ vectors: [Face.ID: [Double]]) {
+        let rows: [[SQLiteDatabase.Value]] = vectors.compactMap { id, vector in
+            vector.isEmpty ? nil : [.text(id), .blob(FaceVectorBlob.data(vector)), .text(List.faces.rawValue)]
+        }
+        guard !rows.isEmpty, FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)),
+              let database = try? open() else { return }
+        try? database.transaction {
+            try database.run(
+                "INSERT OR IGNORE INTO embeddings (id, vector) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM items WHERE list = ?3 AND key = ?1)",
+                rows
+            )
+        }
+    }
+
+    /// 벡터를 모두 지운다. 로그아웃할 때 부른다. 얼굴 정보라 남기지 않는다. 목록은 두어 다시 로그인하면 벡터만 다시 받는다.
+    func removeFaceVectors() {
+        guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)) else { return }
+        do {
+            try open().run("DELETE FROM embeddings")
+        } catch {
+            // 표를 비우지 못하면 파일째 지운다. 벡터를 남기는 것보다 목록을 다시 받는 편이 낫다.
+            removeAll()
+        }
     }
 
     /// 파일을 지운다. 다음에 서버에서 받으면 다시 만든다.
@@ -341,20 +400,54 @@ actor LibraryCache {
         case Self.schemaVersion:
             return database
         case 0:
+            // 페이지 크기는 표를 만들기 전에만 바꿀 수 있다.
+            try database.execute("PRAGMA page_size = \(Self.pageSize)")
             // 표와 버전을 한 트랜잭션으로 만든다. 중간에 꺼지면 빈 파일로 남아 다음에 처음부터 만든다.
             try database.transaction {
                 try database.execute("""
                     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                     CREATE TABLE items (list TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL, json BLOB NOT NULL, PRIMARY KEY (list, key));
                     CREATE INDEX items_order ON items (list, seq);
+                    CREATE TABLE embeddings (id TEXT PRIMARY KEY, vector BLOB NOT NULL);
                     PRAGMA user_version = \(Self.schemaVersion);
                     """)
             }
+            return database
+        case 3:
+            // 한 트랜잭션으로 옮긴다. 실패하면 3인 채로 남고, 부르는 쪽(`open`)이 파일을 지워 서버에서 다시 받는다.
+            try database.transaction { try Self.moveVectors(in: database) }
+            // 벡터 줄이 4KB 페이지에 하나씩 들어가 파일이 줄지 않는다. 한 번 다시 짠다. 못 해도 파일은 그대로 쓸 수 있다.
+            try? database.execute("PRAGMA page_size = \(Self.pageSize); VACUUM")
             return database
         default:
             throw SQLiteDatabase.Failure(code: -1)
         }
     }
+
+    /// 버전 3의 얼굴 줄에서 벡터를 떼어 `embeddings`에 두고, 얼굴 줄은 같은 자리(`seq`)에 얼굴 id를 키로 다시 쓴다.
+    /// 목록과 토큰은 그대로라, 업데이트 뒤 처음 켤 때도 바뀐 것만 받는다. 줄 하나라도 읽지 못하면 던진다.
+    private static func moveVectors(in database: SQLiteDatabase) throws {
+        let rows = try database.rows("SELECT seq, json FROM items WHERE list = ?", .text(List.faces.rawValue), columns: 2)
+        var faceRows: [[SQLiteDatabase.Value]] = []
+        var vectorRows: [[SQLiteDatabase.Value]] = []
+        for row in rows {
+            guard let seq = Int(String(decoding: row[0], as: UTF8.self)) else { throw SQLiteDatabase.Failure(code: -1) }
+            let face = try APIClient.decoder.decode(Face.self, from: row[1])
+            if let vector = face.embedding, !vector.isEmpty { vectorRows.append([.text(face.id), .blob(FaceVectorBlob.data(vector))]) }
+            faceRows.append([
+                .text(List.faces.rawValue), .text(face.id), .integer(seq), .blob(try APIClient.encoder.encode(face.with(embedding: nil))),
+            ])
+        }
+        try database.execute("CREATE TABLE embeddings (id TEXT PRIMARY KEY, vector BLOB NOT NULL)")
+        try database.run("DELETE FROM items WHERE list = ?", .text(List.faces.rawValue))
+        // 같은 id의 얼굴이 둘이면 키가 겹쳐 실패한다. 그때는 다시 받는다.
+        try database.run("INSERT INTO items (list, key, seq, json) VALUES (?, ?, ?, ?)", faceRows)
+        try database.run("INSERT INTO embeddings (id, vector) VALUES (?, ?)", vectorRows)
+        try database.execute("PRAGMA user_version = \(schemaVersion)")
+    }
+
+    /// SQLite 페이지 크기. 벡터 한 줄이 2KB 남짓이라 기본 4KB 페이지에는 하나씩만 들어가 절반이 빈다. 16KB면 일곱 줄이 들어간다.
+    private static let pageSize = 16_384
 
     private func version(of database: SQLiteDatabase) throws -> Int {
         let row = try database.column("PRAGMA user_version").first ?? Data()
@@ -373,6 +466,20 @@ actor LibraryCache {
         /// 자리(`seq`)는 그대로 두고 값만 바꾼다.
         case update(List, key: String, json: Data)
         case insert(List, key: String, json: Data, atFront: Bool)
+    }
+}
+
+/// 얼굴 벡터를 디스크에 둘 모양. 32비트 실수를 이어 붙인다. 서버의 값이 소수 넷째 자리라 32비트로 충분하고,
+/// 512차원이 2KB라 JSON 글자(3.7KB)의 절반쯤이다. 읽은 값은 끝자리가 1e-8쯤 달라 묶기 기준값(0.55)에 닿지 않는다.
+private enum FaceVectorBlob {
+    static func data(_ vector: [Double]) -> Data {
+        vector.map { Float32($0) }.withUnsafeBufferPointer { Data(buffer: $0) }
+    }
+
+    static func vector(_ data: Data) -> [Double] {
+        data.withUnsafeBytes { raw in
+            (0..<raw.count / MemoryLayout<Float32>.size).map { Double(raw.loadUnaligned(fromByteOffset: $0 * 4, as: Float32.self)) }
+        }
     }
 }
 

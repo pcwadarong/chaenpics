@@ -41,6 +41,24 @@ struct NameSuggestionTests {
         #expect(suggestedName(people) == "엄마")
     }
 
+    @Test("얼굴 벡터가 아직 다 오지 않았을 때, 묻지 않고 얼굴과 이름은 그대로 보여야 한다")
+    func noSuggestionWhileVectorsArrive() throws {
+        // 지민의 벡터가 아직 오지 않았다. 견주면 u1, u2가 지민인데도 엄마를 물을 수 있다.
+        let waiting = [
+            Face(id: "jimin", photoId: "photo-02", tagId: "tag-jimin", embedding: nil, hasEmbedding: true),
+            Face(id: "u3", photoId: "photo-05", tagId: nil, embedding: nil, hasEmbedding: true),
+        ]
+        let faces = [face("mom", "photo-01", "tag-mom", angle(0)), face("u1", "photo-03", nil, angle(20)), face("u2", "photo-04", nil, angle(22))]
+        let arriving = try people(faces + waiting)
+        #expect(suggestedName(arriving) == nil)
+        // 벡터가 없는 얼굴은 혼자 보이고, 벡터가 있는 얼굴끼리는 묶인다. 지민은 사람으로 그대로 있다.
+        #expect(Set(arriving.unknownFaces.map(\.faceIds)) == [["u1", "u2"], ["u3"]])
+        #expect(arriving.person("tag-jimin") != nil)
+
+        let arrived = try people(faces + [face("jimin", "photo-02", "tag-jimin", angle(100)), face("u3", "photo-05", nil, angle(200))])
+        #expect(suggestedName(arrived) == "엄마")
+    }
+
     @Test("이름 붙은 사람이 모두 기준 밖일 때, 묻지 않아야 한다")
     func noneOutsideLimit() throws {
         // 64도는 거리 0.562라 기준값 0.55를 조금 넘는다. 62도(0.531)면 묻는다.

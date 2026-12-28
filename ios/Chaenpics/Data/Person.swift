@@ -9,18 +9,41 @@ struct Face: Identifiable, Hashable, Sendable, Codable {
     /// 서버는 벡터를 읽지 못하면 얼굴은 두고 이 값만 null로 준다. 벡터를 만드는 모델이 없을 때 폰이 올린 얼굴은 `[]`이다.
     let embedding: [Double]?
     /// 사진 안의 얼굴 위치. 서버의 값이 이 모양이 아니거나, 이 칸을 읽기 전에 폰에 받아 둔 목록이면 nil이다.
-    var bbox: FaceBox? = nil
+    var bbox: FaceBox?
+    /// 서버에 벡터가 있는지(`has_embedding`). 받아 둔 목록은 벡터를 따로 두어(`FaceVectors`) `embedding`이 nil이어도 이 값은 참일 수 있다.
+    /// 참인데 `embedding`이 nil이면 벡터가 아직 폰에 오지 않은 얼굴이다.
+    let hasEmbedding: Bool
+
+    /// `hasEmbedding`을 주지 않으면 `embedding`이 비어 있지 않은지로 정한다. 벡터가 든 `GET /faces`의 얼굴과 같다.
+    init(id: String, photoId: String, tagId: String?, embedding: [Double]?, bbox: FaceBox? = nil, hasEmbedding: Bool? = nil) {
+        self.id = id
+        self.photoId = photoId
+        self.tagId = tagId
+        self.embedding = embedding
+        self.bbox = bbox
+        self.hasEmbedding = hasEmbedding ?? !(embedding ?? []).isEmpty
+    }
+
+    /// 벡터를 붙이거나 뗀 같은 얼굴.
+    func with(embedding: [Double]?) -> Face {
+        Face(id: id, photoId: photoId, tagId: tagId, embedding: embedding, bbox: bbox, hasEmbedding: hasEmbedding)
+    }
 }
 
 extension Face {
     /// 얼굴 위치를 읽지 못하면 얼굴은 두고 위치만 nil로 둔다. 한 얼굴의 위치 때문에 목록 전체를 못 읽으면 안 된다.
+    /// `has_embedding`이 없으면(벡터가 든 `GET /faces`, 옛 서버, 버전 3 캐시의 줄) 벡터로 정한다.
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decode(String.self, forKey: .id)
-        photoId = try container.decode(String.self, forKey: .photoId)
-        tagId = try container.decodeIfPresent(String.self, forKey: .tagId)
-        embedding = try container.decodeIfPresent([Double].self, forKey: .embedding)
-        bbox = try? container.decodeIfPresent(FaceBox.self, forKey: .bbox)
+        let embedding = try container.decodeIfPresent([Double].self, forKey: .embedding)
+        self.init(
+            id: try container.decode(String.self, forKey: .id),
+            photoId: try container.decode(String.self, forKey: .photoId),
+            tagId: try container.decodeIfPresent(String.self, forKey: .tagId),
+            embedding: embedding,
+            bbox: try? container.decodeIfPresent(FaceBox.self, forKey: .bbox),
+            hasEmbedding: try container.decodeIfPresent(Bool.self, forKey: .hasEmbedding)
+        )
     }
 }
 

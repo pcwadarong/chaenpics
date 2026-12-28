@@ -8,7 +8,7 @@ import Testing
 struct LibrarySyncTests {
     /// `/faces`의 첫 장은 전체 받기마다 한 번 나간다.
     private static func fullFetches(_ host: String) -> Int {
-        FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count
+        FakeServer.requests(host).filter { $0.isFirstFacesPage }.count
     }
 
     /// 한 장씩 물은 사진(`GET /photos/:id`).

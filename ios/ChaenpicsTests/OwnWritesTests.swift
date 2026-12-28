@@ -160,7 +160,7 @@ struct OwnWritesTests {
 
         for id in [moved.folderId, target.id] { #expect(try #require(after[id]) >= started) }
         for folder in folders where ![moved.folderId, target.id].contains(folder.id) { #expect(after[folder.id] == folder.updatedAt) }
-        #expect(FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count == 1)
+        #expect(FakeServer.requests(host).filter { $0.isFirstFacesPage }.count == 1)
     }
 
     @Test("휴지통에 넣으면 나간 폴더만, 복구하면 들어온 폴더만, 다른 값만 바뀌면 어느 폴더도 올리지 않아야 한다")
