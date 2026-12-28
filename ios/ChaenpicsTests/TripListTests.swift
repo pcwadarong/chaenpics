@@ -191,6 +191,14 @@ struct TripListTests {
         // 읽을 때 한 번만 사진을 훑고, 그릴 때는 여행 100개만 다시 정렬한다.
         #expect(draw < .milliseconds(20))
         #expect(load < .seconds(2))
+
+        // 저장이 끝날 때마다 Loader가 메인 스레드에서 다시 만드는 시간(`applySavedEdits` → `FolderDetail.apply`).
+        // 맥의 시뮬레이터에서 최적화 빌드(-O)는 약 77ms, 이 시험이 도는 디버그 빌드는 260~290ms였다(2026-12-29, 5회).
+        // 크게 늘면 메인 스레드 밖으로 옮기거나 바뀐 사진만 다시 계산할 때다.
+        var edited = shown
+        let save = clock.measure { edited.apply([.photo("m0", PhotoEdits(favorite: true))]) }
+        print("trip list: rebuild after save \(save)")
+        #expect(save < .seconds(1))
     }
 
     // MARK: - 칩
