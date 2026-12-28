@@ -23,6 +23,9 @@ struct PendingChange: Codable, Equatable, Sendable {
     /// 답을 기다리다 앱이 꺼지면 남은 변경이 다음에 켤 때 다시 나간다. 그사이 다른 기기가 고쳤으면 옛 글로 덮는다.
     /// 이 칸이 생기기 전의 파일은 nil이고, 지금처럼 견주지 않고 보낸다.
     var unchangedFrom: AttachmentSeen?
+    /// 다른 곳에서 먼저 고쳤거나 지워 보내지 않은 메모, 링크의 글. 사용자가 읽고 버리게 남긴다.
+    /// 저절로 나가지 않으므로 같은 사진의 다른 변경을 막지 않는다(`settle`). 다시 보내도 서버의 지금 값과 다시 견준다.
+    var heldBack: Bool?
 }
 
 /// 고치기에서 본 메모나 링크. 서버의 지금 목록에 그 id가 같은 값으로 있는지 본다.
@@ -394,14 +397,21 @@ actor ChangeSender {
         let pending = try store.all()
         guard !pending.isEmpty else { return }
         let current = try await library.reload()
-        for change in pending where change.isApplied(in: current) { try? store.remove(change.changeId) }
+        for change in pending {
+            if change.isApplied(in: current) {
+                try? store.remove(change.changeId)
+            } else if change.heldBack != true, change.lostTarget(in: current) {
+                try? store.save(change.held())
+            }
+        }
     }
 
     /// 사용자가 고른 보내지 못한 변경 하나를 같은 id와 같은 바이트로 다시 보낸다. 이미 들어갔으면 서버가 다시 바꾸지 않는다.
     /// 화면이 지금 본 값으로 고른 쓰기가 아니라 앞서 고른 것을 다시 보내는 것이라 `confirmCurrent`를 거치지 않는다.
     /// 같은 사진에 그보다 먼저 남은 변경이 있으면 보내지 않고 `pendingChangeNotSent`를 던진다. 순서를 바꾸면 앞의 것이 나중 것을 덮는다.
     /// 서버가 4xx로 거절하면 파일을 지우고 그 오류를 던진다. 답을 못 받으면 파일을 남기고 던진다.
-    /// 메모, 링크를 그사이 다른 곳에서 고쳤으면 보내지 않고 파일을 남긴 채 `AttachmentChangedElsewhere`를 던진다.
+    /// 메모, 링크를 그사이 다른 곳에서 고쳤으면 `AttachmentChangedElsewhere`, 지웠으면 `AttachmentRemovedElsewhere`를 던진다.
+    /// 둘 다 보내지 않고 파일은 `heldBack`으로 남긴다.
     /// `change_id_reused`만은 거절이 아니라 앞의 값이 그 id로 들어간 것이라 새 id로 다시 보낸다.
     func resend(_ changeId: PhotoChange.ID) async throws {
         try await inOrder { try await self.resendNow(changeId) }
@@ -410,11 +420,11 @@ actor ChangeSender {
     private func resendNow(_ changeId: PhotoChange.ID) async throws {
         let all = try store.all()
         guard let index = all.firstIndex(where: { $0.changeId == changeId }) else { return }
-        let change = all[index]
+        var change = all[index]
         // 채우기가 남긴 것은 사용자의 변경에 밀려나므로 앞에 있어도 기다리지 않는다. 다시 보낼 때 빈 칸만 채워 이번 값을 덮지 않는다.
-        let earlier = all[..<index].filter { !$0.yieldsToUser }.flatMap { $0.photoIds.intersection(change.photoIds) }
+        let earlier = all[..<index].filter { !$0.yieldsToUser && $0.heldBack != true }.flatMap { $0.photoIds.intersection(change.photoIds) }
         if !earlier.isEmpty { throw PhotoRepositoryError.pendingChangeNotSent(Set(earlier).sorted()) }
-        if let seen = change.unchangedFrom {
+        if change.unchangedFrom != nil || change.writtenText != nil, change.method == .patch {
             // 앞서 보낸 것이 들어갔으면 보낼 것이 없다. 아니면 고칠 때 본 값이 아직 서버의 값인지 본다.
             // 받아 둔 목록이 아니라 서버의 지금 값으로 본다. 켠 직후면 받아 둔 것은 디스크의 옛 값일 수 있다.
             let current = try await library.reload()
@@ -422,8 +432,21 @@ actor ChangeSender {
                 try store.remove(change.changeId)
                 return
             }
-            // 다른 곳에서 먼저 고쳤으면 보내지 않는다. 파일은 남겨 폰에서 쓴 글을 목록에서 읽고 복사할 수 있게 한다. 지우는 것은 사용자의 버리기뿐이다.
-            guard seen.isCurrent(in: current) else { throw AttachmentChangedElsewhere() }
+            // 다른 곳에서 먼저 고치거나 지웠으면 보내지 않는다. 파일은 남겨 폰에서 쓴 글을 목록에서 읽고 복사할 수 있게 한다.
+            // 지우는 것은 사용자의 버리기뿐이다. 지운 메모로 보내면 서버가 404로 거절해 파일이 지워진다.
+            if change.lostTarget(in: current) {
+                try store.save(change.held())
+                throw AttachmentRemovedElsewhere()
+            }
+            if let seen = change.unchangedFrom, !seen.isCurrent(in: current) {
+                try store.save(change.held())
+                throw AttachmentChangedElsewhere()
+            }
+        }
+        // 견주기를 다시 지나 보낸다. 답을 못 받으면 들어갔는지 모르는 변경이라 다시 순서를 지킨다.
+        if change.heldBack == true {
+            change.heldBack = nil
+            try store.save(change)
         }
         delivering = change.changeId
         defer { delivering = nil }
@@ -504,6 +527,8 @@ actor ChangeSender {
                 // 장소 이름 채우기가 남긴 것은 사용자가 고른 변경이 아니라 밀려나도 된다. 다음 채우기가 다시 찾는다.
                 if earlier.yieldsToUser {
                     try? store.remove(earlier.changeId)
+                } else if earlier.heldBack == true {
+                    // 견줘서 보내지 않기로 한 글이라 저절로 나가지 않는다. 이번 쓰기가 덮을 일이 없어 막지 않는다.
                 } else {
                     blocked.formUnion(earlier.photoIds)
                 }
@@ -673,7 +698,8 @@ extension PendingChange {
             guard let before = attachmentIdsBefore.map(Set.init) else { return false }
             return library.memos.contains { $0.owner == owner && $0.body == body && !before.contains($0.id) }
         case (.patch, "memos", 2):
-            guard let memo = library.memos.first(where: { $0.id == parts[1] }) else { return true }
+            // 다른 곳에서 지웠다. 보내도 바꿀 수 없지만 쓴 글이 있으면 사용자가 버릴 때까지 남긴다(`lostTarget`).
+            guard let memo = library.memos.first(where: { $0.id == parts[1] }) else { return writtenText == nil }
             return memo.body == json["body"] as? String
         case (.post, "memos", 3) where parts[2] == "remove":
             return !library.memos.contains { $0.id == parts[1] }
@@ -687,7 +713,7 @@ extension PendingChange {
                 $0.photoId == id && !before.contains($0.id) && Self.matches($0, json)
             }
         case (.patch, "links", 2):
-            guard let link = library.links.first(where: { $0.id == parts[1] }) else { return true }
+            guard let link = library.links.first(where: { $0.id == parts[1] }) else { return writtenText == nil }
             return Self.matches(link, json)
         case (.post, "links", 3) where parts[2] == "remove":
             return !library.links.contains { $0.id == parts[1] }
@@ -777,6 +803,25 @@ extension PendingChange {
         default:
             return false
         }
+    }
+
+    /// 메모나 링크를 고치는 변경인데 그 메모나 링크가 서버에서 없어졌다.
+    func lostTarget(in library: HTTPLibrary) -> Bool {
+        guard method == .patch else { return false }
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count == 2 else { return false }
+        switch parts[0] {
+        case "memos": return !library.memos.contains { $0.id == parts[1] }
+        case "links": return !library.links.contains { $0.id == parts[1] }
+        default: return false
+        }
+    }
+
+    /// 보내지 않기로 표시한 같은 변경(`heldBack`).
+    func held() -> PendingChange {
+        var held = self
+        held.heldBack = true
+        return held
     }
 
     /// 사용자의 수정에 밀려나도 되는 변경. 채우기 표시가 있고, 본문도 빈 장소 이름 칸에 찾은 이름을 쓰기만 하는 모양이다.

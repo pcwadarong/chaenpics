@@ -119,6 +119,9 @@ actor HTTPLibrarySync {
     private var isActive = false
     private var lastWriteAt: ContinuousClock.Instant?
     private var schedule: Task<Void, Never>?
+    /// 뒤에서 받기(`syncWhenDue`)가 지금 받는 중이다. 그 받기가 넣는 자리에서 다시 잡으면 자기 자신을 취소해 화면 알림을 건너뛴다.
+    /// 앞으로 왔다 뒤로 가며 바뀐 새 작업의 받기와 섞이지 않게 받기마다 표를 둔다.
+    private var scheduleFetch: UUID?
     /// 뒤에서 받기를 끝낸 수. 늘면 떠 있는 화면이 받아 둔 값을 다시 읽는다(`ServerStatusModel.refresh`).
     private(set) var backgroundSyncs = 0
     /// 서버에서 새로 받지 못해 받아 둔 값(디스크나 메모리)을 화면에 줬을 때 그 `revision`. 서버와 같은지 아직 모른다. 확인하면 nil이다.
@@ -523,8 +526,9 @@ actor HTTPLibrarySync {
 
     /// 토큰 없이(또는 바뀐 것이 많아) 30분을 기다리던 중에 바뀐 것을 받을 수 있게 됐다. 그대로 두면 다른 기기의 변경이 30분 가까이 안 보인다.
     /// 막 받았으니 앞으로 온 때처럼 바로 묻지 않고 `changesInterval` 뒤로 다시 잡는다.
+    /// 뒤에서 받기가 받은 것이면 다시 잡지 않는다. 그 작업은 알림을 올린 뒤 다음 바퀴에서 새 주기를 고른다.
     private func rescheduleForChanges() {
-        guard isActive else { return }
+        guard isActive, scheduleFetch == nil else { return }
         schedule?.cancel()
         schedule = Task { await self.syncWhenDue(cameForward: false) }
     }
@@ -554,7 +558,11 @@ actor HTTPLibrarySync {
                 guard (try? await Task.sleep(until: due)) != nil else { return }
                 continue
             }
-            guard let fetched = try? await join(full: canSync && isFullDue()), fetched.isFresh, !Task.isCancelled else {
+            let ticket = UUID()
+            scheduleFetch = ticket
+            let fetched = try? await join(full: canSync && isFullDue())
+            if scheduleFetch == ticket { scheduleFetch = nil }
+            guard let fetched, fetched.isFresh, !Task.isCancelled else {
                 // 닿지 못했으면 화면의 다음 읽기가 다시 닿아 본다. 여기서 곧바로 다시 하면 꺼진 서버에 계속 묻는다.
                 guard (try? await Task.sleep(for: interval)) != nil else { return }
                 continue

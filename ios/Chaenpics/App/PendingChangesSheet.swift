@@ -132,6 +132,8 @@ final class PendingChangesForm {
         // 메모, 링크를 고치는 동안 다른 곳에서 먼저 고쳤다. 옛 글로 덮지 않는다. 보내지 않고 파일은 남겼다(`ChangeSender.resendNow`).
         case is AttachmentChangedElsewhere:
             "다른 곳에서 먼저 고쳐서 보내지 않았어요. 쓴 글은 목록에 남겨 뒀어요"
+        case is AttachmentRemovedElsewhere:
+            "다른 곳에서 지워서 보내지 않았어요. 쓴 글은 목록에 남겨 뒀어요"
         case PhotoRepositoryError.editNotSupported:
             "서버를 새 버전으로 올려야 편집을 저장할 수 있어요. 목록에서 뺐어요"
         case is PhotoRepositoryError, APIError.server, APIError.invalidResponse:

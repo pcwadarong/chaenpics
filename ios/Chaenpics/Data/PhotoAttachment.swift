@@ -20,6 +20,9 @@ protocol PhotoAttachment: Identifiable, Hashable, Sendable where ID == String {
 /// 고치려던 메모나 링크를 시트를 연 뒤 다른 곳에서 고쳤다. 아무것도 보내지 않았다.
 struct AttachmentChangedElsewhere: Error, Equatable {}
 
+/// 다시 보내려던 메모나 링크를 다른 곳에서 지웠다. 아무것도 보내지 않았고 쓴 글은 남겼다.
+struct AttachmentRemovedElsewhere: Error, Equatable {}
+
 enum AttachmentEdit<Item: PhotoAttachment>: Hashable, Sendable {
     case add(AttachmentOwner, Item.Content)
     case update(Item.ID, Item.Content)
