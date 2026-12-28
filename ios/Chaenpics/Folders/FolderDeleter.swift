@@ -84,6 +84,8 @@ final class FolderDeleter {
     /// 닫은 알림을 정리하려고 다시 보낸 것. 실패해도 알림, "지우는 중", 다시 읽기를 띄우지 않는다.
     @ObservationIgnored private var quietIds: Set<PhotoChange.ID> = []
     @ObservationIgnored private var draining: Task<Void, Never>?
+    /// 이번 줄에서 지운 폴더를 모은다(`justGone`). 줄이 끝나기 전에 되돌린 폴더는 빼서, 다음 지우기가 그 화면을 닫지 않는다.
+    @ObservationIgnored private var goneInLine: Set<Folder.ID> = []
     private let repository: any PhotoRepository
     private let progressDelay: Duration
 
@@ -167,6 +169,7 @@ final class FolderDeleter {
             throw UndoCountChanged(photoCount: targetCount)
         }
         undoCounts[done.id] = nil
+        goneInLine.subtract(done.plan.goneFolderIds(done.deletion.mode))
         deletions.removeAll { $0.id == done.id }
         changeCount += 1
     }
@@ -205,11 +208,11 @@ final class FolderDeleter {
             // 닫은 알림을 정리하는 것만 가는 중이면 사용자가 기다리는 일이 아니다.
             if !Task.isCancelled, waiting.contains(where: { !quietIds.contains($0.id) }) { isSlow = true }
         }
-        var gone: Set<Folder.ID> = []
+        goneInLine = []
         while let request = waiting.first {
             if let folderIds = await deliver(request) {
-                gone.formUnion(folderIds)
-                justGone = Gone(serial: justGone.serial + 1, folderIds: gone)
+                goneInLine.formUnion(folderIds)
+                justGone = Gone(serial: justGone.serial + 1, folderIds: goneInLine)
             }
             waiting.removeFirst()
         }
