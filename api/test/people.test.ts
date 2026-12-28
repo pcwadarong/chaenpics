@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { purgeTrash } from "../src/jobs/purgeTrash.ts";
+import app from "../src/index.ts";
 import { useServer, type Json } from "./server.ts";
 
 const server = useServer();
@@ -27,6 +28,8 @@ const name = (face_ids: string[], to: Json, confirmed_count?: number, change_id:
   request("POST", "/faces/name", { face_ids, ...to, confirmed_count, change_id });
 const merge = (id: string, into: string, confirmed_count?: number, change_id: string = crypto.randomUUID()) =>
   request("POST", `/people/${id}/merge`, { into, confirmed_count, change_id });
+const unname = (face_ids: string[], tag_id: string, confirmed_count?: number, change_id: string = crypto.randomUUID()) =>
+  request("POST", "/faces/unname", { face_ids, tag_id, confirmed_count, change_id });
 const rename = (id: string, newName: string) => request("PATCH", `/people/${id}`, { name: newName });
 const setHidden = (kind: string, target_ids: string[], isHidden = true) =>
   request("POST", "/people/hidden", { kind, target_ids, hidden: isHidden });
@@ -281,6 +284,170 @@ describe("얼굴에 이름 붙이기", () => {
     });
   });
 });
+
+describe("이름 떼기(이 사람이 아니에요)", () => {
+  it("뗐을 때, 얼굴은 이름이 없어지고 그 사람의 얼굴이 남지 않은 사진에서만 태그가 떨어져야 한다", async () => {
+    const { status, body } = await unname(["face-mom-1", "face-mom-2"], "tag-mom", 2);
+
+    expect(status).toBe(200);
+    expect(body).toMatchObject({
+      changed_count: 2,
+      tag: await tag("tag-mom"),
+      face_ids: ["face-mom-1", "face-mom-2"],
+      photo_ids: ["photo-28", "photo-34"],
+      merged: null,
+    });
+    expect(await faceTags(["face-mom-1", "face-mom-2", "face-mom-3"])).toEqual({
+      "face-mom-1": null,
+      "face-mom-2": null,
+      "face-mom-3": "tag-mom",
+    });
+    expect(await photosTagged("tag-mom")).toEqual(["photo-30", "photo-36", "photo-39", "photo-40", "photo-53"]);
+    expect(body.photo_tags.some(({ tag_id }: Json) => tag_id === "tag-mom")).toBe(false);
+  });
+
+  it("같은 사진에 그 사람의 다른 얼굴이 남으면, 그 사진의 태그는 남아야 한다", async () => {
+    await sql(`INSERT INTO faces VALUES ('face-mom-4', 'photo-28', 'tag-mom', '{"x":0,"y":0,"width":0.1,"height":0.1}', '[]')`);
+    const { body } = await unname(["face-mom-1"], "tag-mom", 1);
+
+    expect(body).toMatchObject({ change_id: expect.any(String), changed_count: 0, photo_ids: [] });
+    expect((await face("face-mom-1"))!.tag_id).toBeNull();
+    expect(await photosTagged("tag-mom")).toContain("photo-28");
+  });
+
+  it("그 사람의 얼굴을 모두 떼도, 사람과 이름, 얼굴 없이 붙인 사진의 태그는 남아야 한다", async () => {
+    const { body } = await unname(["face-mom-1", "face-mom-2", "face-mom-3"], "tag-mom", 3);
+
+    expect(body.changed_count).toBe(3);
+    expect(await tag("tag-mom")).toMatchObject({ id: "tag-mom", kind: "person", name: "엄마" });
+    expect(await photosTagged("tag-mom")).toEqual(["photo-30", "photo-36", "photo-39", "photo-53"]);
+  });
+
+  it("되돌렸을 때, 얼굴과 사진의 태그가 떼기 전으로 돌아와야 한다", async () => {
+    const before = await snapshot();
+    const { body } = await unname(["face-mom-1", "face-mom-2"], "tag-mom", 2);
+
+    expect(await undo(body.change_id, 1)).toEqual({ status: 409, body: { error: "confirmation_required", target_count: 2 } });
+    expect((await undo(body.change_id, 2)).status).toBe(200);
+    expect(await snapshot()).toEqual(before);
+    expect((await undo(body.change_id, 2)).body).toEqual({ error: "already_undone" });
+  });
+
+  it("장 수가 다르거나, 다른 사람이나 이름 없는 얼굴이 섞이거나, 없는 사람일 때, 아무것도 바꾸지 않아야 한다", async () => {
+    const before = await snapshot();
+
+    expect(await unname(["face-mom-1", "face-mom-2"], "tag-mom", 1)).toEqual({
+      status: 409,
+      body: { error: "confirmation_required", target_count: 2 },
+    });
+    expect(await unname(["face-mom-1"], "tag-mom")).toEqual({ status: 409, body: { error: "confirmation_required", target_count: 1 } });
+    expect(await unname(["face-mom-1", "face-jimin-1", "face-a-2", "face-none"], "tag-mom", 4)).toEqual({
+      status: 409,
+      body: { error: "faces_changed", face_ids: ["face-a-2", "face-jimin-1", "face-none"] },
+    });
+    expect(await unname(["face-mom-1"], "tag-none", 1)).toEqual({ status: 404, body: { error: "tag_not_found", tag_ids: ["tag-none"] } });
+    expect((await unname([], "tag-mom", 0)).status).toBe(400);
+    expect((await request("POST", "/faces/unname", { face_ids: ["face-mom-1"], tag_id: "tag-mom", confirmed_count: 1 })).status).toBe(400);
+    expect(await snapshot()).toEqual(before);
+    expect(await count("person_changes")).toBe(0);
+  });
+
+  it("휴지통에 있는 사진에서도 떼고, 지우는 중인 사진이 섞이면 아무것도 바꾸지 않아야 한다", async () => {
+    await request("POST", "/photos/trash", { photo_ids: ["photo-34"] });
+    expect((await unname(["face-mom-2"], "tag-mom", 1)).body.photo_ids).toEqual(["photo-34"]);
+
+    await sql("UPDATE photos SET deleted_at = '2026-01-01T00:00:00Z', purge_run_id = 'run' WHERE id = 'photo-40'");
+    const before = await snapshot();
+    expect(await unname(["face-mom-3"], "tag-mom", 1)).toEqual({ status: 409, body: { error: "photo_purging", photo_ids: ["photo-40"] } });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("같은 change_id로 다시 보냈을 때, 또 바꾸지 않고 처음 결과를 줘야 한다", async () => {
+    const id = crypto.randomUUID();
+    const first = await unname(["face-mom-1"], "tag-mom", 1, id);
+    const again = await unname(["face-mom-1"], "tag-mom", 1, id);
+
+    expect(again).toEqual({ status: 200, body: { ...first.body, replayed: true, undone: false } });
+    expect(await unname(["face-mom-2"], "tag-mom", 1, id)).toEqual({ status: 409, body: { error: "change_id_reused", change_id: id } });
+  });
+
+  it("뗀 얼굴에 그 뒤 다른 이름을 붙였으면, 되돌리지 않고 그 사진을 알려야 한다", async () => {
+    const { body } = await unname(["face-mom-1"], "tag-mom", 1);
+    await name(["face-mom-1"], { tag_id: "tag-jimin" }, 1);
+    const before = await snapshot();
+
+    expect(await undo(body.change_id)).toEqual({ status: 409, body: { error: "changed_later", photo_ids: ["photo-28"] } });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("뗀 사진에 그 뒤 손으로 그 사람을 다시 붙였으면, 되돌리지 않고 그 사진을 알려야 한다", async () => {
+    const { body } = await unname(["face-mom-1"], "tag-mom", 1);
+    await request("PATCH", "/photo-tags", { photo_ids: ["photo-28"], add_tag_ids: ["tag-mom"], confirmed_count: 1 });
+
+    expect(await undo(body.change_id)).toEqual({ status: 409, body: { error: "changed_later", photo_ids: ["photo-28"] } });
+  });
+
+  it("뗀 뒤 그 사람이 합치기로 없어졌으면, 없는 사람을 붙이지 않고 거절해야 한다", async () => {
+    const { body } = await unname(["face-mom-1", "face-mom-2"], "tag-mom", 2);
+    expect((await merge("tag-mom", "tag-jimin", 5)).status).toBe(200);
+    const before = await snapshot();
+
+    expect(await undo(body.change_id, 2)).toEqual({ status: 409, body: { error: "changed_later", photo_ids: ["photo-28", "photo-34"] } });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("얼굴 100개를 뗄 때, D1이 읽는 행이 그 사람의 다른 얼굴 수와 상관없이 고른 얼굴 수에 비례해야 한다", async () => {
+    // 고른 얼굴 100개는 사진 50장에 두 개씩, 고르지 않은 그 사람의 얼굴 1만 개는 다른 한 장에 둔다.
+    await sql(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99)
+      INSERT INTO faces SELECT 'face-many-' || i, printf('photo-%02d', 2 + i / 2), 'tag-mom', '{"x":0,"y":0,"width":0.1,"height":0.1}', '[]' FROM n`);
+    await sql(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
+      INSERT INTO faces SELECT 'face-other-' || i, 'photo-01', 'tag-mom', '{"x":0,"y":0,"width":0.1,"height":0.1}', '[]' FROM n`);
+    await sql(`INSERT OR IGNORE INTO photo_tags SELECT DISTINCT photo_id, 'tag-mom' FROM faces WHERE id GLOB 'face-many-*'`);
+    const faceIds = Array.from({ length: 100 }, (_, i) => `face-many-${i}`);
+    const { DB } = await server.env();
+    const counted = countingDb(DB);
+    const payload = JSON.stringify({ change_id: crypto.randomUUID(), face_ids: faceIds, tag_id: "tag-mom", confirmed_count: 50 });
+    const response = await app.fetch(
+      new Request("http://localhost/faces/unname", { method: "POST", headers: { "content-type": "application/json" }, body: payload }),
+      { DB: counted.db, LOCAL_DEV: "1" },
+    );
+
+    expect(response.status).toBe(200);
+    // 사진 50장 중 photo-28, 34, 40에는 시드의 엄마 얼굴이 남아 태그가 그대로다.
+    expect(((await response.json()) as Json).changed_count).toBe(47);
+    expect(payload.length).toBeLessThan(2_000);
+    // 잰 값은 5,338행이다(2026-12-29). 얼굴마다 같은 사진의 얼굴을 훑으면 1만 행이 넘는다.
+    expect(counted.rows()).toBeLessThan(10_000);
+  });
+});
+
+/** 라우트가 D1에서 읽은 행을 모두 센다. 무료 플랜의 한도는 읽은 행으로 센다. */
+function countingDb(DB: D1Database) {
+  let rows = 0;
+  const real = new WeakMap<object, D1PreparedStatement>();
+  const add = <T extends { meta: { rows_read: number } }>(result: T) => {
+    rows += result.meta.rows_read;
+    return result;
+  };
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement => {
+    const wrapped = {
+      bind: (...values: unknown[]) => wrap(statement.bind(...values)),
+      all: async () => add(await statement.all()),
+      run: async () => add(await statement.run()),
+      first: async (column?: string) => {
+        const row = (add(await statement.all<Json>()).results[0] ?? null) as Json | null;
+        return column === undefined || row === null ? row : row[column];
+      },
+    } as unknown as D1PreparedStatement;
+    real.set(wrapped, statement);
+    return wrapped;
+  };
+  const db = {
+    prepare: (text: string) => wrap(DB.prepare(text)),
+    batch: async (statements: D1PreparedStatement[]) => (await DB.batch(statements.map((statement) => real.get(statement)!))).map(add),
+  } as unknown as D1Database;
+  return { db, rows: () => rows };
+}
 
 describe("합치기", () => {
   it("합쳤을 때, 없어지는 사람의 사진과 얼굴이 남는 사람에게 가야 한다", async () => {

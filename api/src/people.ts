@@ -27,7 +27,7 @@ export const CREATABLE_KINDS = "('topic', 'occasion', 'mood')";
  * 임시 태그 지우기(`routes/temporaryTags.ts`)도 사람이 아닌 태그지만, 없앤 태그를 되살리는 방법이 같아서 이 기록을 쓴다.
  * 비슷한 사진 묶음을 사용자가 바꾼 기록(`similar.ts`의 `USER_ACTIONS`)도 같은 길로 되돌린다. 폰이 계산해 올린 묶음(`similar_detect`)은 되돌리지 않는다.
  */
-const UNDOABLE = `('name', 'merge', 'remove_tags', ${USER_ACTIONS.map((action) => `'${action}'`).join(", ")})`;
+const UNDOABLE = `('name', 'unname', 'merge', 'remove_tags', ${USER_ACTIONS.map((action) => `'${action}'`).join(", ")})`;
 
 /** 기록의 테이블 하나를 행마다 읽는다. `claimed`의 뜻은 `changes.ts`의 `touchFolders`와 같다. */
 const entries = (source: Source, table: string, claimed: Claimed) =>
@@ -81,9 +81,10 @@ const REMOVE = {
 };
 
 /**
- * 되돌릴 수 있는지. 이름 붙이기와 합치기만 되돌린다. 이름 바꾸기와 숨기기는 앱이 반대로 한 번 더 보낸다.
+ * 되돌릴 수 있는지. 이름 붙이기, 이름 떼기, 합치기만 되돌린다. 이름 바꾸기와 숨기기는 앱이 반대로 한 번 더 보낸다.
  * - `moved`: 그 뒤에 다른 사람에게 간 얼굴의 사진 id(JSON 배열). 되돌리면 그 사람의 얼굴을 가져오게 된다.
- *   사진째 지워진 얼굴은 돌려놓을 것이 없어 보지 않는다. 그 사진은 `photo_changes`의 기록이 알린다
+ *   사진째 지워진 얼굴은 돌려놓을 것이 없어 보지 않는다. 그 사진은 `photo_changes`의 기록이 알린다.
+ *   이름 떼기는 그 뒤에 그 사람이 합치기로 없어졌어도 넣는다. 되돌리면 없는 사람을 얼굴과 사진에 붙이게 된다
  * - `taken`: 되살릴 사람의 이름을 그 뒤에 같은 종류의 다른 사람이 쓰면 그 사람(JSON). 같은 이름이 둘이 된다.
  *   직접 만드는 태그는 종류가 달라도 같은 이름을 하나만 쓰므로 세 종류를 하나로 본다
  * - `similar_moved`: 그 뒤에 바뀐 묶음의 사진 id(JSON 배열, `similar.ts`의 `SIMILAR_MOVED`). 되돌리면 나중 변경을 덮는다
@@ -91,7 +92,8 @@ const REMOVE = {
 export const PERSON_UNDO_STATUS = `
   SELECT c.undone_at,
     (SELECT json_group_array(DISTINCT x.photo_id) FROM json_each(c.after_json, '$.faces') f
-     JOIN faces x ON x.id = f.key WHERE x.tag_id IS NOT f.value ->> 'tag_id') AS moved,
+     JOIN faces x ON x.id = f.key WHERE x.tag_id IS NOT f.value ->> 'tag_id'
+       OR (c.action = 'unname' AND NOT EXISTS (SELECT 1 FROM tags WHERE id = c.tag_id))) AS moved,
     (SELECT json_object('id', o.id, 'kind', o.kind, 'name', o.name, 'status', o.status, 'created_at', o.created_at)
      FROM json_each(c.before_json, '$.tags') t JOIN tags o ON o.name = t.value ->> 'name' AND o.id <> t.key
        AND (o.kind = t.value ->> 'kind' OR (o.kind IN ${CREATABLE_KINDS} AND t.value ->> 'kind' IN ${CREATABLE_KINDS}))
