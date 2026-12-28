@@ -155,7 +155,8 @@ struct FolderScreenStateTests {
         try await screen.tap("즐겨찾기")
         let notice = "완전히 지우는 중인 사진이라 즐겨찾기를 바꿀 수 없어요"
         try await screen.find(notice)
-        #expect(screen.exists("즐겨찾기") && !screen.exists("즐겨찾기 해제"))
+        // 알림과 꺼진 별은 같은 차례에 바뀌지만, 막대의 버튼 이름은 한 박자 늦게 바뀐다(20번 중 2번은 알림이 보일 때 아직 "해제"였다).
+        try await waitUntil { screen.exists("즐겨찾기") && !screen.exists("즐겨찾기 해제") }
         #expect(!screen.exists("다시 저장"))
         try await screen.tap("닫기")
         try await waitUntil { !screen.exists(notice) }

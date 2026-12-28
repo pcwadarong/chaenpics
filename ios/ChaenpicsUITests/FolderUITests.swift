@@ -378,10 +378,24 @@ final class FolderUITests: AppUITestCase {
                 hypot($0.frame.midX - center.x, $0.frame.midY - center.y) < hypot($1.frame.midX - center.x, $1.frame.midY - center.y)
             }
         }
+        // 위아래 막대에 걸친 칸을 오므리면 손가락 하나가 막대에 닿아 오므리기로 받지 않는다.
+        // 한 줄에 한 장이면 막대 사이에 다 들어온 칸이 없을 수 있어(아래 탭 막대 높이에 따라 다르다), 가운데 칸을 천천히 끌어 막대 사이로 옮긴 뒤 잡는다.
+        let barsTop = app.navigationBars.firstMatch.frame.maxY
+        let barsBottom = app.buttons["설정"].frame.minY
+        func photoBetweenBars() -> XCUIElement? {
+            guard let photo = centerPhoto() else { return nil }
+            let frame = photo.frame
+            let shift = frame.minY < barsTop ? barsTop - frame.minY + 40 : frame.maxY > barsBottom ? barsBottom - frame.maxY - 40 : 0
+            if shift != 0 {
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: shift)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            return photo
+        }
         func shownWidth() -> CGFloat { centerPhoto()?.frame.width ?? 0 }
         grid.pinch(withScale: 1.15, velocity: 1)
         XCTAssertTrue(waitUntil(timeout: 3) { shownWidth() > threeWidth * 2.5 }, "가볍게 벌려도 한 줄에 한 장이 되지 않는다")
-        centerPhoto()?.pinch(withScale: 0.85, velocity: -1)
+        photoBetweenBars()?.pinch(withScale: 0.85, velocity: -1)
         XCTAssertTrue(waitUntil(timeout: 3) { abs(shownWidth() - threeWidth) < 1 }, "가볍게 오므려도 한 줄에 세 장으로 돌아오지 않는다")
         // 스크롤한 바로 뒤에 벌려도 바뀐다. XCUITest는 앱이 멈출 때까지 기다려서 미끄러지는 도중에 벌리지는 못한다.
         grid.swipeUp(velocity: .fast)
@@ -389,7 +403,7 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { shownWidth() > threeWidth * 2.5 }, "스크롤 중에 벌리면 바뀌지 않는다")
         XCTAssertFalse(app.buttons["선택 취소"].exists, "벌리다 고르기가 시작됐다")
         XCTAssertTrue(app.buttons["선택"].exists, "벌리다 사진이 열렸다")
-        centerPhoto()?.pinch(withScale: 0.8, velocity: -1)
+        photoBetweenBars()?.pinch(withScale: 0.8, velocity: -1)
         XCTAssertTrue(waitUntil(timeout: 3) { abs(shownWidth() - threeWidth) < 1 })
         for _ in 0..<3 { app.swipeDown() }
         // XCUITest의 두 손가락은 7.8pt 사이에서 시작해, 앱이 닿은 때부터 재면 3배가 5.4배, 2.5배가 4.5배쯤이다(로그로 잰 값).
