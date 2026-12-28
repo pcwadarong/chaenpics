@@ -830,11 +830,12 @@ extension PhotoEditor {
         removedAttachments[index].undo = undo
     }
 
-    private func readMemos(of owner: AttachmentOwner) async throws -> [Memo] {
+    /// 받아 둔 목록의 것. 서버에 묻지 않는다.
+    func readMemos(of owner: AttachmentOwner) async throws -> [Memo] {
         try await repository.memos().filter { $0.owner == owner }
     }
 
-    private func readLinks(of owner: AttachmentOwner) async throws -> [PhotoLink] {
+    func readLinks(of owner: AttachmentOwner) async throws -> [PhotoLink] {
         try await repository.links().filter { $0.owner == owner }
     }
 }

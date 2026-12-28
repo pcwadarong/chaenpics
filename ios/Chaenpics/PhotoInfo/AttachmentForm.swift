@@ -21,6 +21,8 @@ final class AttachmentForm<Draft: AttachmentDraft> {
     typealias Item = Draft.Item
     /// 저장한 뒤에 같은 사진이나 하루에 딸린 것 전부를 준다.
     typealias Store = (AttachmentEdit<Item>, PhotoChange.ID) async throws -> [Item]
+    /// 받아 둔 목록에서 같은 사진이나 하루에 딸린 것 전부. 서버에 묻지 않는다.
+    typealias Current = () async throws -> [Item]
 
     var draft: Draft {
         didSet { if draft != oldValue, !isPurging { errorMessage = nil } }
@@ -43,15 +45,21 @@ final class AttachmentForm<Draft: AttachmentDraft> {
     /// 폼을 만들 때 정해지고 바뀌지 않는다. 쓰는 동안 뒤의 화면이 다른 사진이나 날로 넘어가도 처음 고른 곳에 저장한다.
     private let owner: AttachmentOwner
     private let knownIds: Set<Item.ID>
+    /// 고치는 대상의 저장돼 있던 값. 받아 둔 목록이 그 뒤에 다른 값을 받았으면 덮지 않는다.
+    private var seen: Item?
+    private let current: Current?
 
     /// `items`는 지금 같은 사진이나 하루에 딸린 것 전부.
-    init(_ item: Item?, of owner: AttachmentOwner, among items: [Item]) {
+    /// `current`가 있으면 고치기 전에 대상의 값이 시트를 연 뒤에 바뀌었는지 본다.
+    init(_ item: Item?, of owner: AttachmentOwner, among items: [Item], current: Current? = nil) {
         let draft = Draft(item)
         self.draft = draft
         initial = draft
         itemId = item?.id
         self.owner = owner
         knownIds = Set(items.map(\.id))
+        seen = item
+        self.current = current
     }
 
     private var name: String { Draft.kind.name }
@@ -75,7 +83,14 @@ final class AttachmentForm<Draft: AttachmentDraft> {
         let content = draft.content
         return await run(failure: "\(name)를 저장하지 못했어요. 쓴 글은 그대로 있어요") {
             try await settleUnanswered(before: content, with: store)
-            _ = try await send(edit(to: content), with: store)
+            try await checkUnchanged(content)
+            do {
+                _ = try await send(edit(to: content), with: store)
+            } catch let outdated as LibraryOutdated where outdated.rereadsQuietly && current != nil {
+                // 켠 직후 받아 둔 목록을 보던 동안 보낸 쓰기다. 받기가 끝나 목록이 새 값이 됐다. 이 대상이 그대로면 보낸다.
+                try await checkUnchanged(content)
+                _ = try await send(edit(to: content), with: store)
+            }
         }
     }
 
@@ -85,6 +100,15 @@ final class AttachmentForm<Draft: AttachmentDraft> {
         return await run(failure: "\(name)를 지우지 못했어요. 다시 시도해 주세요") {
             _ = try await send(.remove(itemId), with: store)
         }
+    }
+
+    /// 시트를 연 뒤 다른 곳에서 대상을 고쳤으면 보내지 않는다. 한 번 알린 뒤 다시 저장하면 쓴 글로 바꾼다.
+    /// 답을 받지 못한 요청을 다시 보내는 중이면 견주지 않는다. 받아 둔 값이 그 요청의 결과일 수 있다.
+    private func checkUnchanged(_ content: Item.Content) async throws {
+        guard let current, unanswered == nil, case .update(let id, _) = edit(to: content),
+              let now = try await current().first(where: { $0.id == id }), now != seen else { return }
+        seen = now
+        throw AttachmentChangedElsewhere()
     }
 
     private func edit(to content: Item.Content) -> AttachmentEdit<Item> {
@@ -101,8 +125,9 @@ final class AttachmentForm<Draft: AttachmentDraft> {
             let made = try await send(edit, with: store).filter { !knownIds.contains($0.id) && $0.isMade(from: sent) }
             // 다른 기기가 더한 것과 구별되지 않으면 새로 더한다. 남은 것은 지울 수 있지만 덮어쓴 것은 찾을 수 없다.
             itemId = made.count == 1 ? made[0].id : nil
-        case .update:
-            _ = try await send(edit, with: store)
+            seen = made.count == 1 ? made[0] : nil
+        case .update(let id, _):
+            seen = try await send(edit, with: store).first { $0.id == id }
         case .remove:
             // 다시 보내면 마음을 바꿔 남기려는 글을 지운다. 이미 지워졌으면 저장할 때 알게 된다.
             unansweredRemoval = unanswered
@@ -122,6 +147,10 @@ final class AttachmentForm<Draft: AttachmentDraft> {
             // 저장소가 거절했으면 저장되지 않은 것이다.
             unanswered = nil
             throw error
+        } catch let error as LibraryOutdated {
+            // 보내기 전에 멈췄다(`HTTPLibrarySync.confirmCurrent`).
+            unanswered = nil
+            throw error
         }
     }
 
@@ -136,6 +165,10 @@ final class AttachmentForm<Draft: AttachmentDraft> {
         } catch PhotoRepositoryError.photoPurging {
             isPurging = true
             errorMessage = "완전히 지우는 중인 사진이라 \(name)를 바꿀 수 없어요"
+        } catch is AttachmentChangedElsewhere {
+            errorMessage = "다른 곳에서 고친 \(name)예요. 다시 저장하면 쓴 글로 바꿔요"
+        } catch let outdated as LibraryOutdated {
+            errorMessage = ConfirmedSave.reason(for: outdated)
         } catch PhotoRepositoryError.memoNotFound, PhotoRepositoryError.linkNotFound {
             itemId = nil
             initial = Draft(nil)
@@ -146,6 +179,9 @@ final class AttachmentForm<Draft: AttachmentDraft> {
         return false
     }
 }
+
+/// 시트를 연 뒤 다른 곳에서 대상을 고쳤다. 아무것도 보내지 않았다.
+struct AttachmentChangedElsewhere: Error {}
 
 struct MemoDraft: AttachmentDraft {
     static let kind = RemovedAttachment.Kind.memo

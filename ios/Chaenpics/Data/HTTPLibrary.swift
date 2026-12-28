@@ -300,15 +300,18 @@ actor HTTPLibrarySync {
     /// 그래서 화면이 본 사진의 `blur_score`처럼 서버와 다를 수 있는 값이 있다. 흐린 사진 목록이 예전 점수로 골랐어도 쓰기는 사진 id로 보내고
     /// 장 수를 확인받으니, 고른 사진 말고 다른 사진이 바뀌지는 않는다.
     /// 켠 뒤 디스크의 값을 보이며 맞추는 중이면 그 받기를 같이 기다린다.
+    /// 조용히 다시 읽는 중(`rereadsQuietly`)이면 `mustReread`로 막지 않는다. 화면은 알림 없이 곧 다시 읽고,
+    /// 옛 값을 본 채 열린 시트는 그 대상의 값을 견줘 막는다(`AttachmentForm`). 여러 장 쓰기는 `PhotoEditor.check`가 견준다.
     func confirmCurrent() async throws {
-        if mustReread { throw LibraryOutdated() }
+        if mustReread, !rereadsQuietly { throw LibraryOutdated() }
         guard unconfirmedRevision != nil else { return }
         // 새로 받으면 받기가 견주고 `mustReread`를 정한다(`loadKeepingPrevious`).
         // 막을지는 기다린 받기의 결과로 정한다. `mustReread`는 조용히 다시 읽기로 그사이 풀렸을 수 있다(`rereadsQuietly`).
         let fetched = try await join()
         guard fetched.isFresh else { throw ListChanged() }
         unconfirmedRevision = nil
-        if fetched.isOutdated || mustReread { throw LibraryOutdated() }
+        if fetched.isOutdated { throw LibraryOutdated(rereadsQuietly: fetched.rereadsQuietly) }
+        if mustReread, !rereadsQuietly { throw LibraryOutdated() }
     }
 
     /// 화면 아래 알림(`ServerNotices`)이 보일 상태. `rereadsQuietly`면 `mustReread`를 알리지 않고 바로 다시 읽는다.
@@ -510,7 +513,7 @@ actor HTTPLibrarySync {
             abandonedInARow = 0
             if error is ListChanged {
                 guard let received else { throw ListChanged() }
-                return Fetched(library: received.library, isFresh: false, isOutdated: false)
+                return Fetched(library: received.library, isFresh: false, isOutdated: false, rereadsQuietly: false)
             }
             if !(error is CancellationError || Task.isCancelled) {
                 isOffline = true
@@ -561,7 +564,7 @@ actor HTTPLibrarySync {
                 files.removeEdited(keeping: photos, savedBefore: started)
             }
         }
-        return Fetched(library: library, isFresh: true, isOutdated: isOutdated)
+        return Fetched(library: library, isFresh: true, isOutdated: isOutdated, rereadsQuietly: isOutdated && rereadsQuietly)
     }
 
     /// 가리키는 목록을 먼저, 폴더를 마지막에 받는다(api/README "목록끼리 시점 맞추기").
@@ -623,6 +626,8 @@ private struct Fetched: Sendable {
     let library: HTTPLibrary
     let isFresh: Bool
     let isOutdated: Bool
+    /// 다른 값을 받았고, 화면이 알림 없이 다시 읽는다.
+    let rereadsQuietly: Bool
 }
 
 private struct Loading {
@@ -644,7 +649,10 @@ extension Error {
 private enum SavedFirst { case notTried, syncing, done }
 
 /// 디스크에서 꺼낸 값을 본 화면의 쓰기를 보내지 않았다. 서버의 값이 그 뒤에 바뀌었다. 화면을 모두 새로 읽은 뒤(`acknowledgeReread`)에 다시 고른다.
-struct LibraryOutdated: Error, Equatable {}
+/// `rereadsQuietly`면 화면이 알림 없이 이미 다시 읽어, 사용자가 누를 "새로 불러오기"가 없다.
+struct LibraryOutdated: Error, Equatable {
+    var rereadsQuietly = false
+}
 
 /// 끝난 `SnapshotRead`를 붙잡아 두지 않는다.
 private struct WeakRead {

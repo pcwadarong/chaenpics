@@ -141,7 +141,7 @@ struct SavedFirstTests {
         await restarted.gate.open(1)
         await repository.library.untilSavedSynced()
         await repository.acknowledgeReread()
-        await #expect(throws: LibraryOutdated()) { try await write.value }
+        await #expect(throws: LibraryOutdated(rereadsQuietly: true)) { try await write.value }
         #expect(restarted.server.writeLog.count == writes)
         #expect(restarted.server.photos.first { $0.id == "photo-04" }?.favorite == false)
     }
@@ -381,5 +381,182 @@ struct WriteDuringFetchTests {
         try await write
         #expect(written.value == last)
         for call in 1..<last { await gate.open(call) }
+    }
+}
+
+private func memoReply(_ memo: Memo) -> FakeServer.Reply {
+    let memos = try! JSONSerialization.jsonObject(with: APIClient.encoder.encode([memo]))
+    let body: [String: Any] = ["change_id": PhotoChange.newId(), "changed_count": 1, "memos": memos]
+    return .json(200, String(decoding: try! JSONSerialization.data(withJSONObject: body), as: UTF8.self))
+}
+
+/// 디스크에 목록을 남기고, 다른 기기가 `elsewhere`를 한 뒤 다시 켠다. 다시 켠 받기는 `gate`가 열 때까지 마지막 목록에서 멈춘다.
+@MainActor
+private struct RestartedSheets {
+    let server: AttachmentServer
+    let gate = Gate()
+    let repository: HTTPPhotoRepository
+    let editor: PhotoEditor
+
+    init(elsewhere: (AttachmentServer) -> Void) async throws {
+        let server = try AttachmentServer()
+        let gate = self.gate
+        let isGated = HitCount()
+        let host = FakeServer.start { request in
+            guard isGated.value > 0, isLastList(request) else { return server.handle(request) }
+            return .later {
+                _ = await gate.enter()
+                return server.handle(request)
+            }
+        }
+        let cache = emptyCache()
+        _ = try await makeRepository(host: host, cache: cache).allPhotos()
+        elsewhere(server)
+        isGated.add()
+        self.server = server
+        repository = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
+        editor = PhotoEditor(repository: repository)
+    }
+
+    /// 다시 켠 받기를 끝내고, 화면이 알림 없이 다시 읽은 것처럼 한다(`ServerStatusModel.refresh`).
+    func finishSync() async {
+        await gate.waitForCalls(1)
+        await gate.open(1)
+        await repository.library.untilSavedSynced()
+        await repository.acknowledgeReread()
+    }
+
+    func memoForm(_ memo: Memo) async throws -> AttachmentForm<MemoDraft> {
+        let memos = try await editor.readMemos(of: memo.owner)
+        let shown = try #require(memos.first { $0.id == memo.id })
+        return AttachmentForm(shown, of: memo.owner, among: memos) { [editor] in try await editor.readMemos(of: memo.owner) }
+    }
+
+    func saveMemo(_ form: AttachmentForm<MemoDraft>, of owner: AttachmentOwner) async -> Bool {
+        await form.save { [editor] in try await editor.saveMemo($0, of: owner, changeId: $1) }
+    }
+}
+
+/// 켤 때 받아 둔 목록으로 연 메모와 링크 시트. 화면이 알림 없이 다시 읽어도, 시트를 연 뒤 대상이 바뀌었으면 덮지 않는다.
+@Suite(.timeLimit(.minutes(1)))
+@MainActor
+struct SavedSheetTests {
+    private let seed: MockLibrary
+    private let memo: Memo
+    private let link: PhotoLink
+
+    init() throws {
+        seed = try SeedServer().library
+        memo = try #require(seed.memos.first { $0.targetKind == .photo })
+        link = try #require(seed.links.first)
+    }
+
+    private func other(than photoId: Photo.ID) throws -> Photo.ID {
+        try #require(seed.photos.first { $0.id != photoId && !$0.favorite }?.id)
+    }
+
+    @Test("받아 둔 목록으로 연 메모를 다른 기기가 고쳤으면, 조용히 다시 읽은 뒤에도 저장하지 않고 쓴 글을 남겨야 한다")
+    func changedMemoIsNotOverwritten() async throws {
+        let memo = self.memo
+        let restarted = try await RestartedSheets { server in
+            server.change { library in
+                let index = library.memos.firstIndex { $0.id == memo.id }!
+                library.memos[index] = Memo(
+                    id: memo.id, targetKind: memo.targetKind, targetId: memo.targetId, body: "다른 기기의 글",
+                    updatedAt: memo.updatedAt.addingTimeInterval(3600)
+                )
+            }
+        }
+        let form = try await restarted.memoForm(memo)
+        #expect(form.draft.text == memo.body, "시트는 받아 둔 글로 열린다")
+        form.draft.text = "내가 쓴 글"
+        await restarted.finishSync()
+
+        #expect(await restarted.saveMemo(form, of: memo.owner) == false)
+        #expect(form.draft.text == "내가 쓴 글")
+        #expect(form.errorMessage == "다른 곳에서 고친 메모예요. 다시 저장하면 쓴 글로 바꿔요")
+        #expect(restarted.server.writeLog.isEmpty)
+
+        // 알린 뒤 다시 누르면 쓴 글로 바꾼다.
+        let mine = Memo(id: memo.id, targetKind: memo.targetKind, targetId: memo.targetId, body: "내가 쓴 글", updatedAt: .now)
+        restarted.server.on("PATCH", "/memos/\(memo.id)", memoReply(mine))
+        #expect(await restarted.saveMemo(form, of: memo.owner))
+        #expect(restarted.server.writeLog.map(\.path) == ["/memos/\(memo.id)"])
+    }
+
+    @Test("받아 둔 목록으로 연 링크를 다른 기기가 고쳤으면, 조용히 다시 읽은 뒤에도 저장하지 않고 쓴 주소를 남겨야 한다")
+    func changedLinkIsNotOverwritten() async throws {
+        let link = self.link
+        let restarted = try await RestartedSheets { server in
+            server.change { library in
+                let index = library.links.firstIndex { $0.id == link.id }!
+                library.links[index] = PhotoLink(id: link.id, photoId: link.photoId, url: link.url, label: "다른 기기의 라벨", app: link.app)
+            }
+        }
+        let links = try await restarted.editor.readLinks(of: link.owner)
+        let shown = try #require(links.first { $0.id == link.id })
+        #expect(shown.label == link.label, "시트는 받아 둔 링크로 열린다")
+        let form = AttachmentForm<LinkDraft>(shown, of: link.owner, among: links) { [editor = restarted.editor] in
+            try await editor.readLinks(of: link.owner)
+        }
+        form.draft.label = "내 라벨"
+        await restarted.finishSync()
+
+        let saved = await form.save { [editor = restarted.editor] in try await editor.saveLink($0, of: link.owner, changeId: $1) }
+        #expect(saved == false)
+        #expect(form.draft.label == "내 라벨")
+        #expect(form.errorMessage == "다른 곳에서 고친 링크예요. 다시 저장하면 쓴 글로 바꿔요")
+        #expect(restarted.server.writeLog.isEmpty)
+    }
+
+    @Test("조용히 다시 읽은 뒤 막힌 쓰기는 뜨지 않는 '새로 불러오기'를 누르라고 하지 않아야 한다")
+    func quietOutdatedDoesNotPointAtAMissingButton() {
+        #expect(ConfirmedSave.reason(for: LibraryOutdated(rereadsQuietly: true)) == ConfirmedSave.quietlyOutdatedMessage)
+        #expect(!ConfirmedSave.quietlyOutdatedMessage.contains("새로 불러오기"))
+        #expect(ConfirmedSave.reason(for: LibraryOutdated()) == ConfirmedSave.outdatedMessage)
+    }
+
+    @Test("다른 사진만 바뀌었으면, 조용히 다시 읽은 뒤 받아 둔 목록으로 연 메모를 그대로 저장해야 한다")
+    func memoIsSavedWhenOnlyAnotherPhotoChanged() async throws {
+        let memo = self.memo
+        let otherId = try other(than: memo.targetId)
+        let restarted = try await RestartedSheets { server in
+            server.change { library in
+                let index = library.photos.firstIndex { $0.id == otherId }!
+                library.photos[index].favorite = true
+            }
+        }
+        let form = try await restarted.memoForm(memo)
+        form.draft.text = "내가 쓴 글"
+        await restarted.finishSync()
+        #expect(try await restarted.repository.allPhotos().first { $0.id == otherId }?.favorite == true, "다시 읽어 다른 사진은 새 값이다")
+
+        let mine = Memo(id: memo.id, targetKind: memo.targetKind, targetId: memo.targetId, body: "내가 쓴 글", updatedAt: .now)
+        restarted.server.on("PATCH", "/memos/\(memo.id)", memoReply(mine))
+        #expect(await restarted.saveMemo(form, of: memo.owner))
+        #expect(restarted.server.writeLog.map(\.path) == ["/memos/\(memo.id)"])
+    }
+
+    @Test("켠 직후 받는 중에 저장한 메모는, 받은 값에서 그 메모가 그대로면 막지 않고 저장해야 한다")
+    func unchangedMemoSavedDuringTheFirstFetchIsSent() async throws {
+        let memo = self.memo
+        let otherId = try other(than: memo.targetId)
+        let restarted = try await RestartedSheets { server in
+            server.change { library in
+                let index = library.photos.firstIndex { $0.id == otherId }!
+                library.photos[index].favorite = true
+            }
+        }
+        let form = try await restarted.memoForm(memo)
+        form.draft.text = "내가 쓴 글"
+        let mine = Memo(id: memo.id, targetKind: memo.targetKind, targetId: memo.targetId, body: "내가 쓴 글", updatedAt: .now)
+        restarted.server.on("PATCH", "/memos/\(memo.id)", memoReply(mine))
+
+        let saving = Task { await restarted.saveMemo(form, of: memo.owner) }
+        await restarted.gate.waitForCalls(1)
+        await restarted.gate.open(1)
+        #expect(await saving.value)
+        #expect(form.errorMessage == nil)
+        #expect(restarted.server.writeLog.map(\.path) == ["/memos/\(memo.id)"])
     }
 }

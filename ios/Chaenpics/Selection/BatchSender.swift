@@ -187,6 +187,7 @@ extension BatchSender.Sending {
         return switch form.errorMessage {
         case ConfirmedSave.pendingMessage: "앞서 보내지 못한 변경이 남아 있어 보내지 않았어요"
         case ConfirmedSave.outdatedMessage: "그사이 서버의 값이 바뀌어 보내지 않았어요. 새로 불러온 뒤 다시 해 주세요"
+        case ConfirmedSave.quietlyOutdatedMessage: "그사이 서버의 값이 바뀌어 보내지 않았어요. 바뀐 값을 확인한 뒤 다시 해 주세요"
         case let message: message ?? ""
         }
     }
