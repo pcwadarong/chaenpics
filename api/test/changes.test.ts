@@ -141,9 +141,10 @@ describe("PATCH /photos", () => {
 describe("changePhotos", () => {
   it("사진을 바꾸다 실패했을 때, 바뀌지 않은 작업이 변경 기록에 남지 않아야 한다", async () => {
     const { DB } = await server.env();
-    const targets = [{ id: "photo-01", after: { folder_id: "folder-none" } }];
+    // 없는 폴더는 쓰기 전에 걸러지므로(0017) DB의 CHECK로 실패를 만든다.
+    const targets = [{ id: "photo-01", after: { favorite: 2 } }];
 
-    await expect(changePhotos(DB, "edit", targets, 1)).rejects.toThrow(/FOREIGN KEY/);
+    await expect(changePhotos(DB, "edit", targets, 1)).rejects.toThrow(/CHECK constraint/);
     expect(await DB.prepare("SELECT count(*) AS n FROM photo_changes").first("n")).toBe(0);
   });
 

@@ -162,7 +162,7 @@ describe("folders.updated_at", () => {
     const { DB } = await server.env();
     const targets = [{ id: "photo-01", after: { folder_id: "folder-none" } }];
 
-    await expect(changePhotos(DB, "edit", targets, 1)).rejects.toThrow(/FOREIGN KEY/);
+    await expect(changePhotos(DB, "edit", targets, 1)).rejects.toThrow("folder_not_found");
     expect(await touched()).toEqual([]);
   });
 

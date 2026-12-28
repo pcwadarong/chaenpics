@@ -184,9 +184,16 @@ export function assertNotPurging(row: PhotoRow): void {
   if (row.purge_run_id !== null) throw new ApiError(409, "photo_purging", { photo_ids: [row.id] });
 }
 
+/**
+ * 지운 폴더는 줄이 남아도 없는 것으로 본다(migrations/0017). 줄은 휴지통 사진과 하위 폴더가 가리켜서 남는다.
+ * 목록, 옮기기, 새 사진, 새 하위 폴더, 되돌리기 모두 이 조건이다. 쓰는 문장에도 걸어야 확인한 뒤에 지워져도 막힌다.
+ */
+export const LIVE_FOLDER = "deleted_at IS NULL";
+export const LIVE_FOLDER_IDS = `SELECT id FROM folders WHERE ${LIVE_FOLDER}`;
+
 export async function assertFoldersExist(db: D1Database, folderIds: string[]): Promise<void> {
   const { results } = await db
-    .prepare("SELECT value AS id FROM json_each(?) WHERE value NOT IN (SELECT id FROM folders)")
+    .prepare(`SELECT value AS id FROM json_each(?) WHERE value NOT IN (${LIVE_FOLDER_IDS})`)
     .bind(JSON.stringify([...new Set(folderIds)]))
     .all<{ id: string }>();
   if (results.length > 0) throw new ApiError(404, "folder_not_found", { folder_ids: results.map(({ id }) => id) });

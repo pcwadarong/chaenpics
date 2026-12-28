@@ -1,6 +1,6 @@
 import { ApiError } from "./errors.ts";
 import { PERSON_UNDO_BLOCKED, PERSON_UNDO_STATUS, PERSON_UNDOABLE, personWrites } from "./people.ts";
-import { findPhotos, findRemainingPhotos, LIST_COLUMNS, toPhoto } from "./photo.ts";
+import { findPhotos, findRemainingPhotos, LIST_COLUMNS, LIVE_FOLDER_IDS, toPhoto } from "./photo.ts";
 import { UNDO_SIMILAR } from "./similar.ts";
 import { nowUtc } from "./validate.ts";
 
@@ -320,7 +320,12 @@ export async function changePhotos(
   const allOf = ALL_OF[action];
   // 조건을 받을 자리가 하나라 둘을 함께 걸 수 없다. 조용히 하나를 버리지 않게 막는다.
   if (check !== undefined && allOf !== undefined) throw new Error(`${action}에는 따로 조건을 걸 수 없다`);
-  const guard = check ?? (allOf === undefined ? undefined : { data: JSON.stringify(ids), sql: allOf });
+  const base = check ?? (allOf === undefined ? undefined : { data: JSON.stringify(ids), sql: allOf });
+  const placed = placedPhotos(action, targets);
+  const guard: Guard = {
+    data: JSON.stringify({ placed, base: base?.data ?? null }),
+    sql: (slot) => `${inLiveFolders(`${slot} -> '$.placed'`)} AND ${base === undefined ? "TRUE" : base.sql(`(${slot} ->> '$.base')`)}`,
+  };
   const change = await runChange(db, ids, { confirmedCount, request, keep, guard }, (changeId, now) => [
     db
       .prepare(
@@ -333,7 +338,40 @@ export async function changePhotos(
     db.prepare(touchFolders("after_json")).bind(changeId, now),
     db.prepare(writeValues("after_json")).bind(changeId),
   ]);
+  if (change.changed_count === 0 && placed.length > 0) await explainFolderBlocked(db, action, placed);
   return { ...change, photos: await changedPhotos(db, ids) };
+}
+
+/** 이 변경 뒤에 휴지통 밖에 있을 사진과 그 사진이 들 폴더. 폴더가 null이면 지금 폴더에 그대로 있다. */
+type Placed = { id: string; folder_id: string | null };
+
+/** 옮기는 사진과 복구하는 사진. 휴지통에 넣거나 다른 값만 바꾸는 사진은 폴더가 그대로라 보지 않는다. */
+const placedPhotos = (action: Action, targets: Target[]): Placed[] =>
+  targets.flatMap(({ id, after }) => {
+    const folder = typeof after.folder_id === "string" ? after.folder_id : null;
+    return action === "restore" || folder !== null ? [{ id, folder_id: folder }] : [];
+  });
+
+/** `placed`(JSON)의 사진이 모두 살아 있는 폴더에 들게 되는지. 확인한 뒤에 폴더가 지워지면 아무 데도 보이지 않는 사진이 된다. */
+const inLiveFolders = (placed: string) => `NOT EXISTS (
+  SELECT 1 FROM json_each(${placed}) t JOIN photos q ON q.id = t.value ->> 'id'
+  WHERE ifnull(t.value ->> 'folder_id', q.folder_id) NOT IN (${LIVE_FOLDER_IDS}))`;
+
+/**
+ * 폴더 조건에 막혀 아무것도 쓰지 않았으면 알린다. 200으로 답하면 앱은 옮긴 줄 안다.
+ * 옮기기는 사용자가 고른 폴더라 404, 복구는 서버가 고른 폴더라 다시 보내면 새 자리를 찾도록 409다.
+ */
+async function explainFolderBlocked(db: D1Database, action: Action, placed: Placed[]): Promise<void> {
+  const { results } = await db
+    .prepare(
+      `SELECT DISTINCT ifnull(t.value ->> 'folder_id', q.folder_id) AS id FROM json_each(?) t JOIN photos q ON q.id = t.value ->> 'id'
+       WHERE ifnull(t.value ->> 'folder_id', q.folder_id) NOT IN (${LIVE_FOLDER_IDS})`,
+    )
+    .bind(JSON.stringify(placed))
+    .all<{ id: string }>();
+  if (results.length === 0) return;
+  const details = { folder_ids: results.map(({ id }) => id).sort() };
+  throw action === "restore" ? new ApiError(409, "folder_changed", details) : new ApiError(404, "folder_not_found", details);
 }
 
 /** 기록대로 딸린 정보를 쓴다. 있던 행은 고쳐 써서 목록의 순서(rowid)가 그대로다. `claimed`의 뜻은 `touchFolders`와 같다. */
@@ -443,14 +481,23 @@ const videoErased = `json_type(c.before_json, '$.live_video_off_at') = 'null'
   AND p.live_video_off_at IS NOT NULL AND p.live_video_key IS NULL`;
 
 /**
- * 되돌릴 수 있는지를 사진(하루 메모면 날짜)마다 알려준다. 지금 값이 기록대로 쓴 값과 다르거나 사진이 없어졌으면 `changed_later`,
+ * 되돌리면 휴지통 밖의 사진이 지운 폴더에 들게 되는지. 그 사진은 어디에도 보이지 않는다.
+ * 예: F에서 G로 옮긴 뒤 F를 지우고 옮기기를 되돌림. 옛 앱도 아는 "그 뒤에 바뀐 사진"으로 알린다.
+ */
+const intoDeletedFolder = `ifnull((${nextValue("before_json", "p", "deleted_at")}) IS NULL
+  AND (${nextValue("before_json", "p", "folder_id")}) NOT IN (${LIVE_FOLDER_IDS}), 0)`;
+
+/**
+ * 되돌릴 수 있는지를 사진(하루 메모면 날짜)마다 알려준다. 지금 값이 기록대로 쓴 값과 다르거나 사진이 없어졌거나
+ * 되돌리면 지운 폴더에 들게 되면 `changed_later`,
  * 지우는 중이면 `purging`, 되돌릴 글이 없으면 `erased`, 되살릴 영상이 없으면 `video_erased`다.
  */
 const UNDO_STATUS = `
   SELECT c.photo_id, c.undone_at, (
     SELECT count(*) FROM json_each(c.after_json) a JOIN json_each(${currentValues("c.after_json")}) n USING (key)
     WHERE a.key IN (${COLUMNS.map((column) => `'${column}'`).join(", ")}) AND a.value IS NOT n.value
-  ) > 0 OR ${ATTACHED_TABLES.map(attachedChangedLater).join(" OR ")} OR (p.id IS NULL AND NOT ${isDay("c.photo_id")}) AS changed_later,
+  ) > 0 OR ${ATTACHED_TABLES.map(attachedChangedLater).join(" OR ")} OR (p.id IS NULL AND NOT ${isDay("c.photo_id")})
+    OR ${intoDeletedFolder} AS changed_later,
     p.purge_run_id IS NOT NULL AS purging, ${memoErased} AS erased, ifnull(${videoErased}, 0) AS video_erased
   FROM photo_changes c LEFT JOIN photos p ON p.id = c.photo_id
   WHERE c.change_id = ?1`;
