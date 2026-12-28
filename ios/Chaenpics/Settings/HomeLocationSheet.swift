@@ -10,6 +10,9 @@ final class HomeLocationForm: Identifiable {
         let title: String
         let subtitle: String?
         let coordinate: Coordinate
+        /// 결과의 길 이름과 번지. 친 주소와 같은 곳인지 볼 때만 쓴다.
+        var street: String?
+        var number: String?
     }
 
     var query = "" {
@@ -85,21 +88,56 @@ final class HomeLocationForm: Identifiable {
         return HomeLocation(coordinate: coordinate, name: name)
     }
 
+    /// 찾을 말이 한글 주소면 애플 지도가 알아듣게 다듬고, 결과 중 친 주소와 길 이름과 번지가 같은 곳만 준다.
+    /// 맞는 곳이 없으면 시·구를 빼고 한 번 더 찾는다. 애플에 묻는 건 한 번 찾을 때 두 번까지다.
+    /// 그래도 번지까지 맞는 곳이 없으면 번지 없이 그 길 자체인 결과만 보인다. 다른 번지나 다른 길을 맞는 것처럼
+    /// 보여 주는 것보다 못 찾았다고 하는 편이 낫다. 처음 결과에 한글 길 이름이 하나도 없으면(외국) 그대로 보인다.
+    nonisolated static func find(
+        _ text: String, using search: (String) async throws -> [Place]
+    ) async throws -> [Place] {
+        let query = AddressQuery.normalized(text)
+        guard let address = AddressQuery(query) else { return try await search(query) }
+        let isSame = { (place: Place) in address.matches(street: place.street, number: place.number) }
+        let isWholeStreet = { (place: Place) in address.isStreet(place.street) && place.number == nil }
+
+        let first = try await search(query)
+        let found = first.filter(isSame)
+        if !found.isEmpty { return found }
+        // 한글로 친 외국 주소("샹젤리제 거리 101")는 길 이름이 맞을 수 없어서 거르지 않는다.
+        if !first.isEmpty, !first.contains(where: { $0.street?.contains(/[가-힣]/) ?? false }) { return first }
+        let again = address.streetOnly == query ? [] : try await search(address.streetOnly)
+        let foundAgain = again.filter(isSame)
+        if !foundAgain.isEmpty { return address.ranked(foundAgain, address: \.subtitle) }
+        let streets = first.filter(isWholeStreet)
+        return streets.isEmpty ? address.ranked(again.filter(isWholeStreet), address: \.subtitle) : streets
+    }
+
     /// 애플 지도 검색. 앱의 위치 권한은 쓰지 않는다.
-    /// 범위를 주지 않으면 기기 지역 근처를 먼저 찾아 엉뚱한 나라가 나와서, 지금 지도 가운데 둘레를 먼저 찾게 한다.
     nonisolated static func appleSearch(_ query: String, near center: Coordinate) async throws -> [Place] {
+        try await find(query) { try await mapSearch($0, near: center) }
+    }
+
+    /// 범위를 주지 않으면 기기 지역 근처를 먼저 찾아 엉뚱한 나라가 나와서, 지금 지도 가운데 둘레를 먼저 찾게 한다.
+    /// 찾는 곳이 없을 때도 애플 지도는 오류를 던져서, 연결 문제와 가르려고 빈 결과로 바꾼다.
+    nonisolated private static func mapSearch(_ query: String, near center: Coordinate) async throws -> [Place] {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = query
         request.region = MKCoordinateRegion(
             center: CLLocationCoordinate2D(latitude: center.lat, longitude: center.lng),
             span: MKCoordinateSpan(latitudeDelta: 5, longitudeDelta: 5)
         )
-        let response = try await MKLocalSearch(request: request).start()
+        let response: MKLocalSearch.Response
+        do {
+            response = try await MKLocalSearch(request: request).start()
+        } catch let error as MKError where error.code == .placemarkNotFound {
+            return []
+        }
         return response.mapItems.map { item in
-            let coordinate = item.placemark.coordinate
+            let placemark = item.placemark
             return Place(
-                title: item.name ?? query, subtitle: item.placemark.title,
-                coordinate: Coordinate(lat: coordinate.latitude, lng: coordinate.longitude)
+                title: item.name ?? query, subtitle: placemark.title,
+                coordinate: Coordinate(lat: placemark.coordinate.latitude, lng: placemark.coordinate.longitude),
+                street: placemark.thoroughfare, number: placemark.subThoroughfare
             )
         }
     }
