@@ -90,6 +90,19 @@ protocol PhotoRepository: OriginalFiles {
     /// 다시 버린 사진은 지우지 않는다. 한 장이어도 확인한 장 수가 필요하다. 거절하면 하나도 지우지 않는다.
     /// 변경 id가 없으니 응답을 받지 못했으면 그대로 다시 보내지 말고 `trashedPhotos`를 먼저 읽는다.
     func purgePhotos(_ deletedAtById: [Photo.ID: Date], confirmedCount: Int) async throws -> PurgeResult
+    /// 휴지통의 폴더 칸. 비우기와 30일이 서버에서 바뀌어서 `trashedPhotos`처럼 휴지통을 열 때마다 서버에서 새로 받는다.
+    /// 칸에 든 사진은 `trashedPhotos`의 `trashFolderId`로 가린다. 사진이 남았거나 버린 지 30일이 안 된 칸만 온다.
+    func trashedFolders() async throws -> [TrashedFolder]
+    /// 폴더 칸을 복구한다. 묶음의 폴더를 모두 살리고 그 칸이 버린 사진만 꺼낸다. 꺼낸 사진의 비우기 요청은 취소된다.
+    /// 원래 위 폴더가 지워졌으면 살아 있는 가장 가까운 위(없으면 맨 위)로, 같은 이름이 있으면 서버가 번호를 붙인다. 답의 `parentId`와 `name`이 들어간 자리다.
+    /// 서버가 쓰는 순간에 센 수가 `confirmed`와 다르면 아무것도 바꾸지 않고 `folderCountsChanged`, 지우는 중인 사진이 있으면 `photoPurging`,
+    /// 칸이 이미 없으면 `folderNotFound`다. 같은 `changeId`로 다시 보내면 처음 답을 준다. `undoChange`에 `photoCount`(둘 이상일 때)를 보내 되돌린다.
+    func restoreTrashedFolder(
+        _ id: Folder.ID, confirmed: FolderCounts, changeId: PhotoChange.ID
+    ) async throws -> TrashedFolderRestore
+    /// 사진이 남지 않은 폴더 칸을 휴지통에서 뺀다. 칸을 비운 뒤에만 부른다. 폴더는 지운 채 남고 되돌리지 않는다.
+    /// 남은 사진이 있으면 `trashFolderNotEmpty`, 칸이 아니거나 이미 뺐으면 `folderNotFound`다.
+    func clearTrashedFolder(_ id: Folder.ID) async throws
     /// 사람과 반려동물이 아닌 태그를 임시(`temporary`)로 만든다. 종류가 달라도 같은 이름이 있으면 만들지 않고
     /// 그 태그를 담아 `tagNameTaken`을 던진다. 이름은 폴더처럼 맞춰 저장하고 비교한다.
     func createTag(name: String, kind: Tag.Kind) async throws -> Tag
@@ -167,7 +180,7 @@ protocol PhotoRepository: OriginalFiles {
     func unnameFaces(
         _ faceIds: Set<Face.ID>, from tagId: Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange
-    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `setLiveVideo`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `unnameFaces`, `mergePerson`, `editSimilar`, `deleteFolder`로 바꾼 것을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
+    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `setLiveVideo`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `unnameFaces`, `mergePerson`, `editSimilar`, `deleteFolder`, `restoreTrashedFolder`로 바꾼 것을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
     /// `changedLater`를 던진다. `changedLater`, `photoPurging`, `liveVideoErased`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     /// 내보내기 직전의 사진. 그 사이에 휴지통에 들어갔거나 지워진 사진은 빠지고, 순서는 약속하지 않는다.
@@ -319,6 +332,8 @@ enum PhotoRepositoryError: Error, Equatable {
     case folderNotTrip
     /// 서버의 400 `blog_url_invalid`. 화면이 먼저 같은 규칙으로 막는다(`FolderBlogAddress`).
     case blogURLInvalid
+    /// 휴지통에서 빼려는 폴더 칸에 사진이 남아 있다. 아무것도 바꾸지 않았다.
+    case trashFolderNotEmpty(photoCount: Int)
     /// 휴지통에서 완전히 지우는 중인 사진. 다시 시도해도 바꿀 수 없다.
     case photoPurging([Photo.ID])
     /// 비우려는 사진이 그 사이에 휴지통에서 나갔다.

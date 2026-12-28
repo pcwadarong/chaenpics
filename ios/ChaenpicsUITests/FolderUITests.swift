@@ -714,4 +714,52 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["폴더 지우기"].appears(within: 5))
         capture("delete-in-folder-menu")
     }
+
+    /// 폴더째 버린 것은 휴지통에 폴더 칸 하나로 보이고, 열어서 복구하면 원래 모양으로 돌아오며 그 복구도 되돌릴 수 있어야 한다
+    func testTrashFolderCell() {
+        app.launch()
+        // 폴더 카드의 여행. 위의 "여행, 1개"는 여행 목록으로 가는 칸이다.
+        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행, 폴더'")).firstMatch
+        XCTAssertTrue(travel.appears(within: 5))
+        travel.press(forDuration: 1)
+        open("폴더 지우기")
+        app.buttons["안의 것까지 휴지통으로"].tap()
+        open("모두 휴지통으로")
+        XCTAssertTrue(travel.disappears(within: 5))
+
+        let trash = app.buttons["휴지통, 버린 사진을 30일 동안 보관해요"]
+        scrollTo(trash)
+        trash.tap()
+        // 폴더 칸의 사진은 낱장 그리드에 겹쳐 보이지 않는다.
+        let cell = app.buttons["여행, 폴더 3 · 27장, 30일 남음"]
+        XCTAssertTrue(cell.appears(within: 5))
+        XCTAssertEqual(photoButtons.count, 0)
+        capture("trash-folder-cell")
+
+        cell.tap()
+        XCTAssertTrue(photoButtons.firstMatch.appears(within: 5))
+        capture("trash-folder-inside")
+        open("여행 폴더 복구")
+        assertText("여행 폴더를 복구할까요?")
+        assertText("하위 폴더 3개와 사진 27장도 함께 복구해요")
+        capture("trash-folder-restore-alert")
+        open("복구")
+        assertText("여행 폴더를 복구했어요")
+        assertText("휴지통이 비어 있어요")
+        capture("trash-folder-restored")
+
+        // 복구를 되돌리면 같은 칸으로 휴지통에 돌아온다.
+        app.buttons["되돌리기"].firstMatch.tap()
+        open("27장 모두 되돌리기")
+        XCTAssertTrue(cell.appears(within: 5))
+
+        // 칸째 비우기는 휴지통 비우기와 같은 확인을 거친다.
+        cell.tap()
+        open("여행 폴더 비우기")
+        assertText("사진 27장을 완전히 지울까요?")
+        assertText("24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 그 전에 복구하면 취소돼요")
+        capture("trash-folder-purge-alert")
+        open("취소")
+        XCTAssertTrue(app.buttons["여행 폴더 복구"].appears(within: 5))
+    }
 }

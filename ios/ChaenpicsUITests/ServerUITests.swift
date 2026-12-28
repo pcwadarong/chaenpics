@@ -182,7 +182,8 @@ final class ServerUITests: AppUITestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '받은 편지함 10장'")).firstMatch.appears(within: 10))
         capture("server-remove-undone")
 
-        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행'")).firstMatch
+        // 폴더 카드의 여행. 위의 "여행, 1개"는 여행 목록으로 가는 칸이다.
+        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행, 폴더'")).firstMatch
         travel.press(forDuration: 1)
         open("폴더 지우기")
         app.buttons["안의 것까지 휴지통으로"].tap()
@@ -194,6 +195,51 @@ final class ServerUITests: AppUITestCase {
         app.buttons["27장 모두 되돌리기"].tap()
         XCTAssertTrue(travel.appears(within: 10))
         capture("server-trash-undone")
+    }
+
+    /// 끝난 기준: 폴더째 버린 것이 휴지통에 칸 하나로 보이고, 칸을 복구하고 되돌리고 비우기를 요청한 뒤 다시 복구하면
+    /// 서버의 목데이터가 처음과 같다. 비우기는 24시간을 기다리는 요청만 남고 복구하면 취소된다.
+    func testTrashFolderCellRestoreUndoAndPurge() {
+        app.launch()
+        discardLeftovers()
+        XCTAssertTrue(inbox.appears(within: 15))
+        // 폴더 카드의 여행. 위의 "여행, 1개"는 여행 목록으로 가는 칸이다.
+        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행, 폴더'")).firstMatch
+        XCTAssertTrue(travel.appears(within: 10))
+        travel.press(forDuration: 1)
+        open("폴더 지우기")
+        app.buttons["안의 것까지 휴지통으로"].tap()
+        app.buttons["모두 휴지통으로"].tap()
+        XCTAssertTrue(travel.disappears(within: 10))
+
+        let trash = app.buttons["휴지통, 버린 사진을 30일 동안 보관해요"]
+        scrollTo(trash)
+        trash.tap()
+        let cell = app.buttons["여행, 폴더 3 · 27장, 30일 남음"]
+        XCTAssertTrue(cell.appears(within: 10))
+        capture("server-trash-cell")
+
+        cell.tap()
+        open("여행 폴더 복구")
+        open("복구")
+        assertText("여행 폴더를 복구했어요")
+        assertText("휴지통이 비어 있어요")
+        app.buttons["되돌리기"].firstMatch.tap()
+        open("27장 모두 되돌리기")
+        XCTAssertTrue(cell.appears(within: 10))
+
+        cell.tap()
+        open("여행 폴더 비우기")
+        open("완전히 지우기")
+        assertText("24시간 뒤에 지워요")
+        open("확인")
+        assertText("폴더 3 · 27장 · 24시간 뒤 완전히 지워짐")
+        capture("server-trash-cell-purge-waiting")
+        open("여행 폴더 복구")
+        open("복구")
+        assertText("여행 폴더를 복구했어요")
+        back(to: "폴더")
+        XCTAssertTrue(app.buttons["여행, 폴더 3 · 27장"].appears(within: 10))
     }
 }
 

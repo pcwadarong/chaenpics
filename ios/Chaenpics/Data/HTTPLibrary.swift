@@ -1122,7 +1122,7 @@ struct TrashItem: Decodable {
     let trashedPhoto: TrashedPhoto
 
     private enum CodingKeys: String, CodingKey {
-        case purgeRequestedAt, purgeAfter, purging, purgeError
+        case purgeRequestedAt, purgeAfter, purging, purgeError, trashFolderId
     }
 
     init(from decoder: any Decoder) throws {
@@ -1137,7 +1137,9 @@ struct TrashItem: Decodable {
             purgeAfter: try container.decodeIfPresent(Date.self, forKey: .purgeAfter),
             isPurging: try container.decode(Bool.self, forKey: .purging),
             // 앱이 모르는 이유면 이유 없이 비우기를 기다리는 사진으로 보인다. 지우는 중이면 `isPurging`이 따로 막는다.
-            purgeError: try container.decodeIfPresent(String.self, forKey: .purgeError).flatMap(PurgeResult.Reason.init)
+            purgeError: try container.decodeIfPresent(String.self, forKey: .purgeError).flatMap(PurgeResult.Reason.init),
+            // 폴더 칸을 모르는 옛 서버는 보내지 않는다. 그때는 모두 낱장으로 보인다.
+            trashFolderId: try container.decodeIfPresent(Folder.ID.self, forKey: .trashFolderId)
         )
     }
 }

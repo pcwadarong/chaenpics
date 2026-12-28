@@ -13,8 +13,12 @@ final class UndoForm {
     private(set) var listsPhotos = false
     /// 되돌리지 못하게 막은 사진에 무슨 일이 있었는지. "날짜나 시간을 또 바꾼"
     private let laterChange: String
+    private let laterFolderChange: String?
 
-    init(laterChange: String) { self.laterChange = laterChange }
+    init(laterChange: String, laterFolderChange: String? = nil) {
+        self.laterChange = laterChange
+        self.laterFolderChange = laterFolderChange
+    }
 
     var canUndo: Bool { !isSaving && !isUndone && !isFinal }
     /// 되돌렸다. 막힌 사진 시트에서 다시 시도해 성공했으면 실패 알림을 치운다.
@@ -40,7 +44,7 @@ final class UndoForm {
                 + photoIds.map { fileName($0) ?? "휴지통에 있는 사진" }.joined(separator: "\n")
         } catch PhotoRepositoryError.folderChangedLater {
             // 사진은 그대로라 장 수와 이름을 늘어놓지 않는다.
-            errorMessage = "그 뒤에 폴더가 바뀌어 하나도 되돌리지 않았어요"
+            errorMessage = "그 뒤에 \(laterFolderChange ?? "폴더가 바뀌어") 하나도 되돌리지 않았어요"
         } catch let changed as FolderDeleter.UndoCountChanged {
             // 다시 시도는 이 수로 보낸다(`FolderDeleter.undo`). 버튼을 다시 누르는 것이 새 수의 확인이다.
             let count = changed.photoCount.photoCountText

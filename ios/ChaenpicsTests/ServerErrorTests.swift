@@ -32,6 +32,7 @@ struct ServerErrorTests {
         (409, #"{"error":"kept_photo_trashed","photo_ids":["photo-01"]}"#, .keptPhotoTrashed(["photo-01"])),
         (409, #"{"error":"not_in_group","photo_ids":["photo-05","photo-06"]}"#, .notInGroup(["photo-05", "photo-06"])),
         (409, #"{"error":"folder_name_taken"}"#, .folderNameTaken),
+        (409, #"{"error":"trash_folder_not_empty","photo_count":3}"#, .trashFolderNotEmpty(photoCount: 3)),
         (400, #"{"error":"folder_name_empty"}"#, .folderNameEmpty),
         (400, #"{"error":"tag_name_empty"}"#, .tagNameEmpty),
         (400, #"{"error":"tag_name_too_long","max_length":100}"#, .tagNameTooLong),

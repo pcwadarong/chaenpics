@@ -12,6 +12,11 @@ struct TrashedPhoto: Identifiable, Hashable, Sendable {
     var isPurging = false
     /// 마지막으로 비웠을 때 다 지우지 못한 이유.
     var purgeError: PurgeResult.Reason?
+    /// 이 사진이 든 휴지통 폴더 칸의 맨 위 폴더(`TrashedFolder.id`). 낱장으로 버린 사진이면 nil이다.
+    var trashFolderId: Folder.ID?
+
+    /// 버린 뒤 서버가 지우기 전까지 머무는 날(`jobs/purgeTrash.ts`). 폴더 칸도 같은 날을 센다.
+    static let keepDays: TimeInterval = 30
 
     var id: Photo.ID { photo.id }
 }

@@ -314,6 +314,13 @@ private actor CountingLiveRepository: PhotoRepository {
     ) async throws -> FolderDeletion {
         try await base.deleteFolder(id, mode: mode, confirmed: confirmed, changeId: changeId)
     }
+    func trashedFolders() async throws -> [TrashedFolder] { try await base.trashedFolders() }
+    func restoreTrashedFolder(
+        _ id: Folder.ID, confirmed: FolderCounts, changeId: PhotoChange.ID
+    ) async throws -> TrashedFolderRestore {
+        try await base.restoreTrashedFolder(id, confirmed: confirmed, changeId: changeId)
+    }
+    func clearTrashedFolder(_ id: Folder.ID) async throws { try await base.clearTrashedFolder(id) }
     func photos(in folderId: Folder.ID) async throws -> [Photo] { try await base.photos(in: folderId) }
     func photo(id: Photo.ID) async throws -> Photo { try await base.photo(id: id) }
     func memos() async throws -> [Memo] { try await base.memos() }
