@@ -401,6 +401,7 @@ actor ChangeSender {
     /// 화면이 지금 본 값으로 고른 쓰기가 아니라 앞서 고른 것을 다시 보내는 것이라 `confirmCurrent`를 거치지 않는다.
     /// 같은 사진에 그보다 먼저 남은 변경이 있으면 보내지 않고 `pendingChangeNotSent`를 던진다. 순서를 바꾸면 앞의 것이 나중 것을 덮는다.
     /// 서버가 4xx로 거절하면 파일을 지우고 그 오류를 던진다. 답을 못 받으면 파일을 남기고 던진다.
+    /// 메모, 링크를 그사이 다른 곳에서 고쳤으면 보내지 않고 파일을 남긴 채 `AttachmentChangedElsewhere`를 던진다.
     /// `change_id_reused`만은 거절이 아니라 앞의 값이 그 id로 들어간 것이라 새 id로 다시 보낸다.
     func resend(_ changeId: PhotoChange.ID) async throws {
         try await inOrder { try await self.resendNow(changeId) }
@@ -421,10 +422,8 @@ actor ChangeSender {
                 try store.remove(change.changeId)
                 return
             }
-            guard seen.isCurrent(in: current) else {
-                try store.remove(change.changeId)
-                throw AttachmentChangedElsewhere()
-            }
+            // 다른 곳에서 먼저 고쳤으면 보내지 않는다. 파일은 남겨 폰에서 쓴 글을 목록에서 읽고 복사할 수 있게 한다. 지우는 것은 사용자의 버리기뿐이다.
+            guard seen.isCurrent(in: current) else { throw AttachmentChangedElsewhere() }
         }
         delivering = change.changeId
         defer { delivering = nil }
