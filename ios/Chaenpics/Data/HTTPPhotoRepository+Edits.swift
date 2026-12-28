@@ -109,7 +109,8 @@ extension HTTPPhotoRepository {
             purgedIds: Set(reply.purgedPhotoIds),
             // 앱이 모르는 이유면 복구할 수 없는 쪽(`unconfirmed`)으로 본다. 복구할 수 있다고 잘못 알리면 원본 없는 사진을 되살리려 한다.
             failed: Dictionary(reply.failed.map { ($0.photoId, PurgeResult.Reason(rawValue: $0.reason) ?? .unconfirmed) }) { $1 },
-            notAttemptedCount: reply.notAttemptedCount
+            notAttemptedCount: reply.notAttemptedCount,
+            waitingCount: reply.waitingCount ?? 0
         )
     }
 
@@ -333,4 +334,6 @@ private struct PurgeReply: Decodable {
     let purgedPhotoIds: [Photo.ID]
     let failed: [Failure]
     let notAttemptedCount: Int
+    /// 24시간 기다림이 생기기 전의 서버는 주지 않는다. 그때는 기다리는 사진이 없다.
+    let waitingCount: Int?
 }

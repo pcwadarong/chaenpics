@@ -43,7 +43,7 @@ struct MockTrashScreenRouteTests {
     private let repository: MockPhotoRepository
 
     init() throws {
-        repository = MockPhotoRepository(library: try .load(), now: { [clock] in clock.now })
+        repository = MockPhotoRepository(library: try .load(), purgeWait: 0, now: { [clock] in clock.now })
     }
 
     @Test("확인한 장 수, 휴지통 여부, 버린 시각 중 하나라도 다를 때, 하나도 지우지 않고 비우기 요청도 남기지 않아야 한다")
@@ -171,6 +171,141 @@ struct TrashContentsTests {
         #expect(PurgeResult(purgedIds: ["a"], notAttemptedCount: 1).title == "일부만 지웠어요")
         #expect(PurgeResult(purgedIds: ["a"]).title == "모두 지웠어요")
     }
+
+    @Test("비우기를 요청하고 기다리는 사진은, 남은 시간을 올림해 보여주고 곧 지워질 사진이 위에 와야 한다")
+    func waitingSections() {
+        func waiting(_ index: Int, hoursLeft: Double) -> TrashedPhoto {
+            var photo = trashed(index, daysAgo: 0)
+            photo.purgeRequestedAt = today.addingTimeInterval(hoursLeft * 3600 - day)
+            photo.purgeAfter = today.addingTimeInterval(hoursLeft * 3600)
+            return photo
+        }
+        #expect(waiting(0, hoursLeft: 24).status(at: today) == .purgeWaiting(hours: 24))
+        #expect(waiting(0, hoursLeft: 0.2).status(at: today) == .purgeWaiting(hours: 1))
+        // 기한이 지났는데 남아 있으면 앱이 다시 요청할 사진이다.
+        #expect(waiting(0, hoursLeft: 0).status(at: today) == .purgeRequested)
+        #expect(waiting(0, hoursLeft: -3).status(at: today) == .purgeRequested)
+
+        let trash = TrashContents(photos: [waiting(0, hoursLeft: 23.5), waiting(1, hoursLeft: 2), waiting(2, hoursLeft: -1)], readAt: today)
+        #expect(trash.sections.map { "\($0.header!.day) \($0.header!.places)" } == [
+            "2시간 뒤 완전히 지워짐 복구하면 취소돼요", "24시간 뒤 완전히 지워짐 복구하면 취소돼요", "비우기를 기다리는 중 복구하면 취소돼요",
+        ])
+    }
+
+    @Test("요청만 남고 기다리는 결과는, 지우지 못했다고 하지 않고 24시간 뒤에 지운다고 알려야 한다")
+    func waitingResult() {
+        let requested = PurgeResult(waitingCount: 3)
+        #expect(requested.title == "24시간 뒤에 지워요")
+        #expect(requested.messages == ["사진 3장은 24시간 뒤에 완전히 지워져요. 그 전에 복구하면 취소돼요"])
+        #expect(PurgeResult(purgedIds: ["a"], waitingCount: 1).title == "일부만 지웠어요")
+        #expect(PurgeResult(failed: ["c": .originalRemains], waitingCount: 1).title == "아직 지우지 못했어요")
+    }
+
+    @Test("확인 알림창은, 24시간을 기다린 사진만 바로 지워진다고 하고 나머지는 30일이 지났어도 24시간 뒤 되돌릴 수 없게 된다고 해야 한다")
+    func confirmNote() {
+        var due = trashed(0, daysAgo: 2)
+        due.purgeAfter = today
+        var waiting = trashed(1, daysAgo: 2)
+        waiting.purgeAfter = today.addingTimeInterval(1)
+        #expect(PurgeTarget(photos: [due]).note(at: today) == PurgeAlert.irreversibleNote)
+        #expect(
+            PurgeTarget(photos: [due, waiting, trashed(3, daysAgo: 2)]).note(at: today)
+                == "사진 1장은 바로, 나머지는 24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 기다리는 동안 복구하면 취소돼요"
+        )
+        #expect(PurgeTarget(photos: [trashed(2, daysAgo: 2)]).note(at: today) == PurgeAlert.waitNote)
+        // 서버가 30일 조건으로 바로 지우지 않는다(api/src/jobs/purgeTrash.ts `requestedOnly`).
+        #expect(PurgeTarget(photos: [trashed(4, daysAgo: 40)]).note(at: today) == PurgeAlert.waitNote)
+        #expect(PurgeAlert.waitNote == "24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 그 전에 복구하면 취소돼요")
+    }
+}
+
+/// 목 저장소가 서버처럼 "비우기"를 요청한 지 24시간이 넘어야 지우는지, 앱이 그 뒤에 다시 요청하는지.
+@MainActor
+struct PurgeWaitTests {
+    private let clock = Clock(today)
+    private let repository: MockPhotoRepository
+    private let ids: Set<Photo.ID> = ["photo-55", "photo-56"]
+
+    init() throws {
+        repository = MockPhotoRepository(library: try .load(), now: { [clock] in clock.now })
+    }
+
+    private func purge() async throws -> PurgeResult {
+        try await repository.purgePhotos(try await repository.target(ids).deletedAtById, confirmedCount: ids.count)
+    }
+
+    @Test("처음 요청했을 때 아무것도 지우지 않고, 정확히 24시간에도 아직이며, 1초가 더 지나면 지워야 한다")
+    func waitsOneDay() async throws {
+        try await repository.trash(ids)
+        #expect(try await purge() == PurgeResult(waitingCount: 2))
+        #expect(try await repository.trashedPhotos().filter { ids.contains($0.id) }.allSatisfy { $0.purgeAfter == today.addingTimeInterval(day) })
+
+        clock.advance(day)
+        #expect(try await purge() == PurgeResult(waitingCount: 2))
+        clock.advance(1)
+        #expect(try await purge() == PurgeResult(purgedIds: ids))
+        #expect(try await repository.trashedIds.isDisjoint(with: ids))
+    }
+
+    @Test("기다리는 동안 복구했다가 다시 버리고 요청했을 때, 24시간을 처음부터 다시 기다려야 한다")
+    func restoreCancels() async throws {
+        try await repository.trash(ids)
+        _ = try await purge()
+        try await repository.restore(ids)
+        clock.advance(2 * day)
+        try await repository.trash(ids)
+
+        #expect(try await repository.trashedPhotos().filter { ids.contains($0.id) }.allSatisfy { $0.purgeAfter == nil })
+        #expect(try await purge() == PurgeResult(waitingCount: 2))
+    }
+
+    @Test("앱을 열었을 때, 24시간이 지난 사진만 다시 요청해 지우고 요청하지 않은 사진과 기다리는 사진은 남겨야 한다")
+    func finishesDuePurges() async throws {
+        let editor = PhotoEditor(repository: repository)
+        try await repository.trash(ids.union(["photo-57"]))
+        _ = try await purge()
+
+        await editor.finishDuePurges(at: clock.now)
+        #expect(try await repository.trashedIds.isSuperset(of: ids))
+
+        clock.advance(day + 1)
+        await editor.finishDuePurges(at: clock.now)
+        #expect(try await repository.trashedIds == ["photo-57"])
+    }
+
+    @Test("지우다 멈춰 표시가 남은 사진이 있을 때, 기한이 지났으면 다시 요청해서 1시간 뒤에는 서버가 이어받아 지워야 한다")
+    func resendsStalledPurge() async throws {
+        let editor = PhotoEditor(repository: repository)
+        try await repository.trash(ids)
+        _ = try await purge()
+        clock.advance(day + 1)
+        await repository.startPurging(["photo-55"])
+
+        await editor.finishDuePurges(at: clock.now)
+        #expect(try await repository.trashedIds == ["photo-55"])
+
+        clock.advance(60 * 60 + 1)
+        await editor.finishDuePurges(at: clock.now)
+        #expect(try await repository.trashedIds.isEmpty)
+    }
+
+    @Test("기한이 지난 사진이 한 요청에 받는 5,000장을 넘을 때, 나눠 보내고 앞 묶음이 모두 잠겨 있어도 뒤 묶음을 지워야 한다")
+    func splitsLargeDuePurge() async throws {
+        var library = try MockLibrary.load()
+        let lockedPhoto = try #require(library.photos.first { $0.id == "photo-01" })
+        let deletedAt = today.timeIntervalSinceReferenceDate
+        let lockedIds = (0..<5_000).map { "locked-\($0)" }
+        library.photos.insert(contentsOf: try lockedIds.map { try lockedPhoto.changing(id: $0, ["deletedAt": deletedAt]) }, at: 0)
+        let repository = MockPhotoRepository(library: library, now: { [clock] in clock.now })
+        try await repository.trash(["photo-55"])
+        for requested in [Set(lockedIds), ["photo-55"]] {
+            _ = try await repository.purgePhotos(try await repository.target(requested).deletedAtById, confirmedCount: requested.count)
+        }
+        clock.advance(day + 1)
+
+        await PhotoEditor(repository: repository).finishDuePurges(at: clock.now)
+        #expect(try await repository.trashedIds == Set(lockedIds))
+    }
 }
 
 @MainActor
@@ -180,7 +315,7 @@ struct RestoreTests {
 
     init() throws {
         library = try .load()
-        base = MockPhotoRepository(library: library)
+        base = MockPhotoRepository(library: library, purgeWait: 0)
     }
 
     private func restore(_ ids: Set<Photo.ID>) -> BatchTarget {
@@ -299,14 +434,14 @@ struct PurgeFormTests {
 
     init() throws {
         library = try .load()
-        base = MockPhotoRepository(library: library, now: { [clock] in clock.now })
+        base = MockPhotoRepository(library: library, purgeWait: 0, now: { [clock] in clock.now })
     }
 
     @Test("고른 사진을 비웠을 때, 고르지 않은 사진과 확인한 뒤에 버린 사진은 그대로여야 한다")
     func purgesOnlyConfirmed() async throws {
         try await base.trash(unlocked)
         let form = PurgeForm(target: try await base.target(["photo-55", "photo-56"]), editor: PhotoEditor(repository: base))
-        #expect(form.alert == PurgeAlert(step: .confirm, title: "사진 2장을 완전히 지울까요?", message: "원본까지 지워져 되돌릴 수 없어요"))
+        #expect(form.alert == PurgeAlert(step: .confirm, title: "사진 2장을 완전히 지울까요?", message: PurgeAlert.waitNote))
         try await base.trash(["photo-58"])
         let kept = try await base.allPhotos()
 
@@ -336,7 +471,7 @@ struct PurgeFormTests {
         #expect(try await base.trashedIds == ["photo-56", "photo-57"])
 
         form.confirmAgain()
-        #expect(form.alert == PurgeAlert(step: .confirm, title: "사진 1장을 완전히 지울까요?", message: "원본까지 지워져 되돌릴 수 없어요"))
+        #expect(form.alert == PurgeAlert(step: .confirm, title: "사진 1장을 완전히 지울까요?", message: PurgeAlert.waitNote))
         #expect(await form.purge())
         #expect(try await base.trashedIds == ["photo-56"])
     }
@@ -353,7 +488,7 @@ struct PurgeFormTests {
         let form = PurgeForm(target: try await base.target(["photo-55"]), editor: PhotoEditor(repository: base))
         try await base.restore(["photo-55"])
         #expect(await form.purge() == false)
-        #expect(form.alert == PurgeAlert(step: .failure, title: "지금 비우기", message: "고른 사진이 모두 휴지통에서 나갔거나 이미 지워졌어요"))
+        #expect(form.alert == PurgeAlert(step: .failure, title: "비우기", message: "고른 사진이 모두 휴지통에서 나갔거나 이미 지워졌어요"))
         #expect(!form.canConfirmAgain)
     }
 
@@ -422,7 +557,7 @@ struct PurgeFormTests {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .fail : .normal })
         let form = PurgeForm(target: try await base.target(unlocked), editor: PhotoEditor(repository: repository))
         #expect(await form.purge() == false)
-        #expect(form.alert?.title == "지금 비우기")
+        #expect(form.alert?.title == "비우기")
         #expect(form.alert?.message == "응답을 받지 못해 비우기가 시작됐는지 알 수 없어요. 사진을 다시 확인해 주세요")
     }
 
@@ -515,7 +650,7 @@ struct PurgeFormTests {
 struct TrashScreenTests {
     @Test("휴지통을 열었을 때, 남은 날이 보이고 알림창에서 확인해야만 비워지며 지우는 중인 사진은 모두 선택에서 빠져야 한다", .timeLimit(.minutes(1)))
     func selectsAndPurges() async throws {
-        let base = MockPhotoRepository(library: try .load())
+        let base = MockPhotoRepository(library: try .load(), purgeWait: 0)
         try await base.trash(["photo-57", "photo-58", "photo-60"])
         await base.startPurging(["photo-60"])
         let repository = ScriptedRepository(base: base)
@@ -526,26 +661,26 @@ struct TrashScreenTests {
         try await screen.find("선택 취소")
         try await screen.find("0장 선택")
         #expect(screen.element("고른 사진 복구")?.isEnabled == false)
-        #expect(screen.element("고른 사진 지금 비우기")?.isEnabled == false)
+        #expect(screen.element("고른 사진 비우기")?.isEnabled == false)
         try await screen.tap("모두 선택")
         #expect(screen.barElement("선택 취소") != nil)
-        for label in ["모두 선택", "고른 사진 복구", "고른 사진 지금 비우기"] {
+        for label in ["모두 선택", "고른 사진 복구", "고른 사진 비우기"] {
             let frame = try await screen.find(label).accessibilityFrame
             #expect(frame.height.rounded() >= 44 && frame.width.rounded() >= 44, "\(label) \(frame)")
         }
 
-        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("고른 사진 비우기")
         try await screen.find("사진 2장을 완전히 지울까요?")
-        try await screen.find("원본까지 지워져 되돌릴 수 없어요")
+        try await screen.find(PurgeAlert.waitNote)
         // 버튼을 누르기 전에도, 취소한 뒤에도 아무것도 보내지 않는다.
         #expect(await repository.editCalls.count == 0)
         try await screen.cancelDialog()
         try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
         #expect(await repository.editCalls.count == 0)
         #expect(try await base.trashedIds.count == 3)
-        #expect(screen.exists("고른 사진 지금 비우기"))
+        #expect(screen.exists("고른 사진 비우기"))
 
-        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("고른 사진 비우기")
         try await screen.tap("완전히 지우기")
         try await screen.find("사진 2장을 완전히 지웠어요")
         #expect(await repository.editCalls.count == 1)
@@ -557,14 +692,14 @@ struct TrashScreenTests {
 
     @Test("묻는 사이에 한 장을 복구했을 때, 지우지 않고 알리며 다시 확인을 누르면 남은 장 수로 다시 물어야 한다", .timeLimit(.minutes(1)))
     func changedTargetAsksAgain() async throws {
-        let base = MockPhotoRepository(library: try .load())
+        let base = MockPhotoRepository(library: try .load(), purgeWait: 0)
         try await base.trash(["photo-57", "photo-58"])
         let repository = ScriptedRepository(base: base)
         let screen = try HostedScreen(TrashScreen(repository: repository, editor: PhotoEditor(repository: repository)), pushed: true)
         try await screen.find("30일 남음")
         try await screen.tap("선택")
         try await screen.tap("모두 선택")
-        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("고른 사진 비우기")
         try await screen.find("사진 2장을 완전히 지울까요?")
         try await base.restore(["photo-57"])
 
@@ -583,7 +718,7 @@ struct TrashScreenTests {
         .timeLimit(.minutes(1)), arguments: [false, true]
     )
     func blocksLeavingWhilePurging(fails: Bool) async throws {
-        let base = MockPhotoRepository(library: try .load())
+        let base = MockPhotoRepository(library: try .load(), purgeWait: 0)
         try await base.trash(["photo-57", "photo-58"])
         let repository = ScriptedRepository(base: base, editStep: { _ in fails ? .waitThenFail : .wait })
         let stack = TrashStack()
@@ -597,7 +732,7 @@ struct TrashScreenTests {
         try await screen.tap("선택")
         try await screen.tap("모두 선택")
         #expect(gestures(on: screen) == [true, true])
-        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("고른 사진 비우기")
         try await screen.tap("완전히 지우기")
         await repository.editGate.waitForCalls(1)
 
@@ -612,11 +747,11 @@ struct TrashScreenTests {
         }
 
         await repository.editGate.open(1)
-        try await screen.find(fails ? "지금 비우기" : "모두 지웠어요")
+        try await screen.find(fails ? "비우기" : "모두 지웠어요")
         try await waitUntil { screen.barElement("폴더") != nil }
         #expect(swipeBack(in: screen) == true)
         if fails {
-            for label in ["선택 취소", "고른 사진 지금 비우기"] {
+            for label in ["선택 취소", "고른 사진 비우기"] {
                 #expect(screen.element(label)?.isEnabled == true, "\(label)")
             }
             let lockedCells = screen.elements.filter { $0.isSelected && !$0.isEnabled }
@@ -638,7 +773,7 @@ struct TrashScreenTests {
 
     @Test("비운 뒤 목록을 다시 읽지 못했을 때, 예전 목록일 수 있다고 알리고 다시 시도하면 지운 사진이 사라져야 한다", .timeLimit(.minutes(1)))
     func failedReloadIsShown() async throws {
-        let base = MockPhotoRepository(library: try .load())
+        let base = MockPhotoRepository(library: try .load(), purgeWait: 0)
         try await base.trash(["photo-57"])
         // 1은 화면을 열 때, 2는 비우기 직전, 3은 비운 뒤다.
         let repository = ScriptedRepository(base: base, trashStep: { $0 == 3 ? .fail : .normal })
@@ -647,7 +782,7 @@ struct TrashScreenTests {
         try await screen.tap("선택")
         try await screen.find("선택 취소")
         try await screen.tap("모두 선택")
-        try await screen.tap("고른 사진 지금 비우기")
+        try await screen.tap("고른 사진 비우기")
         try await screen.tap("완전히 지우기")
         try await screen.tap("확인")
         let notice = "휴지통을 다시 불러오지 못해서, 이미 복구했거나 지운 사진이 보일 수 있어요"

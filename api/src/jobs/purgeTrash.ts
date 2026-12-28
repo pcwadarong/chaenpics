@@ -1,6 +1,8 @@
 import { ENVIRONMENT_KEY, type Env } from "../env.ts";
 import { ApiError } from "../errors.ts";
+import { PURGE_WAIT_SECONDS } from "../photo.ts";
 import { toUtcSeconds } from "../validate.ts";
+import { type PushSender, notifyPurgeRequested } from "./notify.ts";
 
 /**
  * R2의 파일을 지우는 유일한 코드(AGENTS.md 0-2). 앱에 있는 사진이 유일한 사본일 수 있어서,
@@ -22,9 +24,9 @@ const TRASH_SECONDS = 30 * 24 * 60 * 60;
 /**
  * 한 번에 처리하는 장 수. D1은 무료 플랜에서 실행마다 쿼리를 1,000개까지 받고 `batch` 한 번을 하나로 센다
  * (https://developers.cloudflare.com/d1/platform/limits/, 2026-12-26 확인). 그 한도로는 여유가 커서 장 수를 정하는 것은 D1 쿼리가 아니다.
- * 환경 이름 확인에 1개, "지금 비우기" 확인과 표시에 2개, 묶음마다 최대 8개(시작 기록, 정리, 한 장씩 다시 정리 5, 실패 기록)라서
- * 모든 묶음에 정리할 수 없는 사진이 있어도 1 + 2 + 5 × 8 = 43개다.
- * 정기 실행은 "지금 비우기" 확인이 없고 끈 영상 지우기에 3개를 더해 1 + 1 + 5 × 8 + 3 = 45개다.
+ * 환경 이름 확인에 1개, "비우기" 확인과 표시에 2개, 요청 알림에 2개(기기 읽기, 보낸 기록), 묶음마다 최대 8개(시작 기록, 정리,
+ * 한 장씩 다시 정리 5, 실패 기록)라서 모든 묶음에 정리할 수 없는 사진이 있어도 1 + 2 + 2 + 5 × 8 = 45개다.
+ * 정기 실행은 "비우기" 확인이 없고 끈 영상 지우기에 3개를 더해 1 + 1 + 5 × 8 + 3 = 45개다.
  */
 const PHOTOS_PER_RUN = 25;
 
@@ -43,14 +45,22 @@ const RUN_SECONDS = 5 * 60;
  */
 const TAKEOVER_SECONDS = 60 * 60;
 
+/** `cutoff`(지금보다 30일 전)에 더하면 "비우기"를 기다리는 시간만큼 전이 된다. 바인딩 하나로 두 기한을 본다. */
+const REQUEST_CUTOFF_OFFSET = TRASH_SECONDS - PURGE_WAIT_SECONDS;
+
 /**
- * 휴지통에 있고, 30일이 지났거나 사용자가 "지금 비우기"를 확인했다. 정확히 30일인 사진은 아직 지우지 않는다.
+ * 휴지통에 있고, 사용자가 "비우기"를 확인한 지 24시간(`PURGE_WAIT_SECONDS`)이 지났다.
+ * 정기 실행(`requestedOnly`가 false)이면 비우기를 요청하지 않은 채 30일이 지난 사진도 지운다.
+ * 요청한 사진은 30일이 지났어도 24시간을 채운다. 화면이 "24시간 뒤, 그 전에 복구하면 취소"라고 약속해서다(소유자 결정 2026-12-28).
+ * 정확히 30일, 정확히 24시간인 사진은 아직 지우지 않는다.
  * 모양을 먼저 보는 이유는 `unixepoch()`가 "2026"이나 "12:00"도 아주 오래된 시각으로 읽기 때문이다.
  * 숫자인지는 `unixepoch()`가 본다(아니면 null). D1은 GLOB 패턴을 50바이트까지만 받는다.
  */
-const purgeable = (cutoff: string) => `deleted_at IS NOT NULL AND (purge_requested_at IS NOT NULL
-  OR (deleted_at GLOB '????-??-??T??:??:??*'
-    AND unixepoch(deleted_at) < ${cutoff}))`;
+const purgeable = (cutoff: string, requestedOnly: boolean) => `deleted_at IS NOT NULL AND (
+  (purge_requested_at GLOB '????-??-??T??:??:??*'
+    AND unixepoch(purge_requested_at) < ${cutoff} + ${REQUEST_CUTOFF_OFFSET})${requestedOnly ? "" : `
+  OR (purge_requested_at IS NULL AND deleted_at GLOB '????-??-??T??:??:??*'
+    AND unixepoch(deleted_at) < ${cutoff})`})`;
 
 /**
  * 휴지통 밖에 있고, 라이브 포토의 영상을 끈 지 30일이 넘었다. 모양을 먼저 보는 이유는 `purgeable`과 같다.
@@ -109,7 +119,7 @@ const VIDEO_RELEASED: VideoReason[] = ["video_remains", "video_missing"];
 
 type VideoResult = { erased_photo_ids: string[]; failed: { photo_id: string; reason: VideoReason }[] };
 
-/** `live_videos`는 정기 실행에만 있다. "지금 비우기"는 고른 휴지통 사진만 지운다. */
+/** `live_videos`는 정기 실행에만 있다. "비우기"는 고른 휴지통 사진만 지운다. */
 type PurgeResult = { purged_photo_ids: string[]; failed: Failure[]; live_videos?: VideoResult };
 
 type PurgeOptions = {
@@ -119,7 +129,7 @@ type PurgeOptions = {
   clock?: () => number;
 };
 
-/** 정기 실행. 30일이 지난 휴지통 사진과 끈 지 30일이 넘은 라이브 포토의 영상을 지운다. `photoIds`는 테스트만 쓴다. */
+/** 정기 실행. 비우기를 요청하지 않고 30일이 지난 휴지통 사진, 요청한 지 24시간이 지난 사진, 끈 지 30일이 넘은 라이브 포토의 영상을 지운다. `photoIds`는 테스트만 쓴다. */
 export async function purgeTrash(env: Env, options: PurgeOptions = {}): Promise<PurgeResult> {
   await assertSameEnvironment(env);
   return runPurge(env, options);
@@ -129,7 +139,11 @@ export async function purgeTrash(env: Env, options: PurgeOptions = {}): Promise<
  * 맡기부터 정리까지. 환경 이름을 확인한 두 입구만 부른다. 맡기(`claimPhotos`, `claimVideos`)가 새 사진, 멈춘 실행의 사진,
  * 결과를 모르던 사진을 모두 고르므로, 이어 하는 실행도 이 확인을 지난 뒤에만 지운다.
  */
-async function runPurge(env: Env, { photoIds, clock = Date.now }: PurgeOptions): Promise<PurgeResult> {
+/** `requestedOnly`는 손으로 누른 비우기(`emptyTrash`)만 켠다. 켜면 30일 조건으로는 지우지 않는다. */
+async function runPurge(
+  env: Env,
+  { photoIds, clock = Date.now, requestedOnly = false }: PurgeOptions & { requestedOnly?: boolean },
+): Promise<PurgeResult> {
   const startedAt = clock();
   const runId = crypto.randomUUID();
   const cutoff = Math.floor(startedAt / 1000) - TRASH_SECONDS;
@@ -151,7 +165,7 @@ async function runPurge(env: Env, { photoIds, clock = Date.now }: PurgeOptions):
   };
 
   const result: PurgeResult = { purged_photo_ids: [], failed: [] };
-  const claimed = await claimPhotos(env.DB, { runId, startedAt, cutoff, photoIds });
+  const claimed = await claimPhotos(env.DB, { runId, startedAt, cutoff, photoIds, requestedOnly });
   for (let start = 0; start < claimed.length; start += PHOTOS_AT_ONCE) {
     // 묶음마다 DB까지 정리한다. 실행이 죽어도 원본 없이 표시만 남는 사진이 한 묶음을 넘지 않는다.
     const group = claimed.slice(start, start + PHOTOS_AT_ONCE);
@@ -186,6 +200,7 @@ async function runPurge(env: Env, { photoIds, clock = Date.now }: PurgeOptions):
     const started = await startErasing(env.DB, {
       runId,
       cutoff,
+      requestedOnly,
       now: toUtcSeconds(clock()),
       ids: erasable.map(({ id }) => id),
     }).catch(logError);
@@ -266,9 +281,23 @@ function reasonToSkip(present: boolean | undefined, { purge_erasing_at }: Claime
   return present === false && purge_erasing_at === null ? "original_missing" : "unconfirmed";
 }
 
+/** 요청 알림을 기다리는 시간. APNs가 답하지 않아도 비우기 응답이 이보다 오래 밀리지 않는다. */
+const PUSH_WAIT_MS = 5_000;
+
+type EmptyOptions = {
+  /** 요청을 처음 남겼을 때 알림을 보낼 곳. 없으면 보내지 않는다(로컬, 푸시 키가 빈 환경). */
+  sender?: PushSender;
+  /** 지금 시각(밀리초). 테스트에서만 바꾼다. */
+  clock?: () => number;
+};
+
 /**
- * "지금 비우기". 30일을 기다리지 않는다는 요청을 남긴 뒤 바로 한 번 실행한다.
- * 이번에 지우지 못한 사진은 요청이 남아 있어 다음 실행이 30일을 다시 기다리지 않는다.
+ * "비우기". 30일을 기다리지 않는다는 요청을 남기고, 요청한 지 24시간(`PURGE_WAIT_SECONDS`)이 지난 사진만 지운다.
+ * 처음 보낸 요청은 아무것도 지우지 않는다. 버린 지 30일이 지난 사진도 같다. 24시간 뒤 앱이 같은 사진으로 다시 보내면 그때 지운다.
+ * prod에는 예약 실행이 없어 다시 보내는 요청이 지우는 유일한 길이다(소유자 결정 2026-12-27).
+ * 요청을 새로 남긴 사진이 있으면 등록된 모든 기기에 알린다. 훔친 세션으로 비워도 소유자가 24시간 안에 되살릴 수 있게 하려는 것이다.
+ * 복구하면 요청이 비워져서(`changes.ts`), 다시 요청하면 24시간을 처음부터 기다린다.
+ * 이번에 지우지 못한 사진은 요청이 남아 있어 다음 실행이 다시 기다리지 않는다.
  *
  * 되돌릴 수 없어서 한 장이어도 장 수를 확인받는다. 확인과 쓰기를 한 트랜잭션에 둔다.
  * 나누면 그 사이에 복구한 사진까지 지운다. 화면에 있던 사진의 id로만 지우므로 확인한 뒤 들어온 사진은 남는다.
@@ -278,17 +307,21 @@ export async function emptyTrash(
   env: Env,
   photos: { id: string; deleted_at: string }[],
   confirmedCount: number | undefined,
+  { sender, clock = Date.now }: EmptyOptions = {},
 ) {
   // 비우기 요청(`purge_requested_at`)을 남기기 전에 본다. 멈춘 실행은 사진의 어떤 칸도 바꾸지 않는다.
   await assertSameEnvironment(env);
   const seen = JSON.stringify(photos);
   // 앱이 시각을 다시 적으면서 밀리초나 시간대 표기가 달라질 수 있어 초로 바꿔 비교한다.
   const sameTrash = "unixepoch(p.deleted_at) = unixepoch(s.value ->> 'deleted_at')";
-  const [found] = await env.DB.batch<{ id: string; found: 0 | 1; in_trash: 0 | 1; same_trash: 0 | 1 | null }>([
+  const now = clock();
+  type Seen = { id: string; found: 0 | 1; in_trash: 0 | 1; same_trash: 0 | 1 | null; requested_at: string | null };
+  const [found] = await env.DB.batch<Seen>([
+    // 요청을 남기기 전의 값을 읽는다. `requested_at`이 비어 있던 사진이 이번에 새로 요청한 사진이다.
     env.DB
       .prepare(
         `SELECT s.value ->> 'id' AS id, p.id IS NOT NULL AS found, p.deleted_at IS NOT NULL AS in_trash,
-           ${sameTrash} AS same_trash
+           ${sameTrash} AS same_trash, p.purge_requested_at AS requested_at
          FROM json_each(?) s LEFT JOIN photos p ON p.id = s.value ->> 'id'`,
       )
       .bind(seen),
@@ -298,7 +331,7 @@ export async function emptyTrash(
          WHERE id IN (SELECT value ->> 'id' FROM json_each(?1)) AND json_array_length(?1) = ?3 AND ?3 = (
            SELECT count(*) FROM json_each(?1) s JOIN photos p ON p.id = s.value ->> 'id' WHERE ${sameTrash})`,
       )
-      .bind(seen, toUtcSeconds(Date.now()), confirmedCount ?? null),
+      .bind(seen, toUtcSeconds(now), confirmedCount ?? null),
   ]);
 
   const rows = found!.results;
@@ -312,27 +345,57 @@ export async function emptyTrash(
     throw new ApiError(409, "confirmation_required", { target_count: photos.length });
   }
 
-  const result = await runPurge(env, { photoIds: photos.map(({ id }) => id) });
+  const requested = rows.filter((row) => row.requested_at === null).length;
+  const notified = requested === 0 ? 0 : await notifyRequested(env.DB, sender, requested, now);
+  // 30일이 지난 사진도 30일 조건으로 지우지 않는다. 화면과 알림이 "24시간 뒤, 그 전에 복구하면 취소"라고 약속해서다.
+  const result = await runPurge(env, { photoIds: photos.map(({ id }) => id), clock, requestedOnly: true });
+  // 아직 기다리는 사진. 방금 요청했거나, 요청한 지 24시간이 지나지 않았다. `purgeable`처럼 정확히 24시간이면 아직이다.
+  // 이번 실행이 맡은 사진은 빼서, 네 장 수를 더하면 보낸 장 수를 넘지 않는다.
+  const handled = new Set([...result.purged_photo_ids, ...result.failed.map(({ photo_id }) => photo_id)]);
+  const waiting = rows.filter(
+    (row) =>
+      !handled.has(row.id) &&
+      (row.requested_at === null || !(Date.parse(row.requested_at) < now - PURGE_WAIT_SECONDS * 1000)),
+  ).length;
   return {
     ...result,
-    /** 요청은 남겼지만 이번 실행이 맡지 않은 장 수. 한 번에 처리하는 장 수를 넘었거나 다른 실행이 지우는 중이다. */
-    not_attempted_count: photos.length - result.purged_photo_ids.length - result.failed.length,
+    /** 이번에 요청을 새로 남긴 장 수. 0이면 알림을 보내지 않았다. */
+    requested_count: requested,
+    /** 요청한 지 24시간이 지나지 않아 이번에 지우지 않은 장 수. `GET /photos/trash`의 `purge_after`가 지난 뒤 다시 보낸다. */
+    waiting_count: waiting,
+    /** 요청 알림을 받은 기기 수. 요청을 새로 남겼는데 0이면 알릴 기기가 없었거나 보내지 못했다. */
+    notified_device_count: notified,
+    /** 기다림이 끝났는데 이번 실행이 맡지 않은 장 수. 한 번에 처리하는 장 수를 넘었거나 다른 실행이 지우는 중이다. */
+    not_attempted_count: Math.max(0, photos.length - waiting - result.purged_photo_ids.length - result.failed.length),
   };
 }
 
-type Claim = { runId: string; startedAt: number; cutoff: number; photoIds: string[] | undefined };
+/**
+ * 요청은 이미 남겼으므로 알림이 실패하거나 늦어도 비우기 응답을 막지 않는다. 받은 기기 수를 준다.
+ * 실패는 로그에만 남는다. 앱은 `notified_device_count`가 0인 것으로 안다.
+ */
+async function notifyRequested(db: D1Database, sender: PushSender | undefined, count: number, now: number): Promise<number> {
+  if (!sender) return 0;
+  const late = new Promise<number>((resolve) => setTimeout(() => resolve(0), PUSH_WAIT_MS));
+  return Promise.race([notifyPurgeRequested(db, sender, { count, now }), late]).catch((error) => {
+    logMessage("비우기 요청 알림을 보내지 못했다", error);
+    return 0;
+  });
+}
+
+type Claim = { runId: string; startedAt: number; cutoff: number; photoIds: string[] | undefined; requestedOnly: boolean };
 
 /**
  * 지울 사진을 고르는 것과 표시를 한 문장으로 한다. 나누면 그 사이에 복구한 사진을 지우거나 두 실행이 같은 사진을 맡는다.
  * 실패한 지 오래된 사진부터 다시 맡아서, 잠긴 사진이 많아도 나머지가 밀리지 않는다.
  */
-async function claimPhotos(db: D1Database, { runId, startedAt, cutoff, photoIds }: Claim): Promise<ClaimedPhoto[]> {
+async function claimPhotos(db: D1Database, { runId, startedAt, cutoff, photoIds, requestedOnly }: Claim): Promise<ClaimedPhoto[]> {
   const { results } = await db
     .prepare(
       `UPDATE photos SET purge_run_id = ?1, purge_attempted_at = ?2, purge_error = NULL
        WHERE id IN (
          SELECT id FROM photos
-         WHERE ${purgeable("?3")}
+         WHERE ${purgeable("?3", requestedOnly)}
            AND (purge_run_id IS NULL OR unixepoch(purge_attempted_at) < unixepoch(?2) - ${TAKEOVER_SECONDS})
            AND (?4 IS NULL OR id IN (SELECT value FROM json_each(?4)))
          ORDER BY purge_attempted_at, deleted_at, id LIMIT ${PHOTOS_PER_RUN})
@@ -352,12 +415,15 @@ type Start = { runId: string; cutoff: number; now: string; ids: string[] };
  * 표시를 보지 않고 복구하는 코드가 생기거나 손으로 DB를 고쳐도 그 사진은 빠진다.
  * 이 기록이 있어야 다음 실행이 "앞 실행이 원본을 지웠다"와 "원본이 처음부터 없었다"를 구분한다.
  */
-async function startErasing(db: D1Database, { runId, cutoff, now, ids }: Start): Promise<Set<string>> {
+async function startErasing(
+  db: D1Database,
+  { runId, cutoff, requestedOnly, now, ids }: Start & { requestedOnly: boolean },
+): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
   const { results } = await db
     .prepare(
       `UPDATE photos SET purge_erasing_at = ifnull(purge_erasing_at, ?4)
-       WHERE id IN (SELECT value FROM json_each(?1)) AND purge_run_id = ?2 AND ${purgeable("?3")} RETURNING id`,
+       WHERE id IN (SELECT value FROM json_each(?1)) AND purge_run_id = ?2 AND ${purgeable("?3", requestedOnly)} RETURNING id`,
     )
     .bind(JSON.stringify(ids), runId, cutoff, now)
     .all<{ id: string }>();

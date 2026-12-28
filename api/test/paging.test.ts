@@ -141,6 +141,8 @@ describe("나눠 받기", () => {
         const { photos } = await trash("photo-01");
         const { BUCKET } = await server.env();
         await BUCKET.put(photos[0].r2_key, "원본");
+        // 비우기를 요청한 지 24시간이 지난 사진이다. 처음 보낸 요청은 지우지 않는다.
+        await sql("UPDATE photos SET purge_requested_at = '2026-12-01T00:00:00Z' WHERE id = 'photo-01'");
         const seen = [{ id: "photo-01", deleted_at: photos[0].deleted_at }];
         return async () => {
           const { purged_photo_ids } = await change("POST", "/photos/purge", { photos: seen, confirmed_count: 1 });

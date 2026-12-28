@@ -68,6 +68,9 @@ async function recordPair() {
 
 const inbox = async () => (await server.request("GET", "/folders/folder-inbox/photos")).body.items as Json[];
 const bundleOf = async (id: string) => (await server.request("GET", `/photos/${id}`)).body.bundle_id;
+/** 비우기를 요청한 지 24시간이 지난 것으로 만든다. 처음 보낸 요청은 지우지 않는다. */
+const requestedLongAgo = async (id: string) =>
+  (await server.env()).DB.prepare("UPDATE photos SET purge_requested_at = '2026-12-01T00:00:00Z' WHERE id = ?").bind(id).run();
 const trash = (photo_ids: string[]) => server.request("POST", "/photos/trash", { photo_ids, confirmed_count: photo_ids.length });
 const restore = (photo_ids: string[]) => server.request("POST", "/photos/restore", { photo_ids, confirmed_count: photo_ids.length });
 
@@ -183,6 +186,7 @@ describe("묶음의 휴지통, 되살리기, 비우기", () => {
     const { jpeg, raw } = await recordPair();
     await trash([raw.id]);
     const { deleted_at } = (await server.request("GET", `/photos/${raw.id}`)).body;
+    await requestedLongAgo(raw.id);
 
     const { status, body } = await server.request("POST", "/photos/purge", { photos: [{ id: raw.id, deleted_at }], confirmed_count: 1 });
 
@@ -199,6 +203,7 @@ describe("묶음의 휴지통, 되살리기, 비우기", () => {
     const { jpeg, raw } = await recordPair();
     await trash([raw.id]);
     const { deleted_at } = (await server.request("GET", `/photos/${raw.id}`)).body;
+    await requestedLongAgo(raw.id);
     await server.request("POST", "/photos/purge", { photos: [{ id: raw.id, deleted_at }], confirmed_count: 1 });
 
     await upload("raw");

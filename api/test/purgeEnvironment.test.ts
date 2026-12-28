@@ -47,6 +47,8 @@ async function trash(ids: string[]) {
     await DB.prepare("UPDATE photos SET deleted_at = ? WHERE id = ?").bind(LONG_AGO, id).run();
   }
 }
+/** 손으로 누른 비우기가 지울 수 있게, 요청한 지 24시간이 지난 것으로 둔다. 정기 실행도 이 사진을 지운다. */
+const requestedLongAgo = (id: string) => sql("UPDATE photos SET purge_requested_at = ? WHERE id = ?", LONG_AGO, id);
 const keysOf = async (id: string) => {
   const photo = (await row(id))!;
   return [photo.r2_key, photo.thumb_sm_key, photo.thumb_lg_key] as string[];
@@ -92,7 +94,7 @@ async function countingEnv({
   return { env: counted, deletes };
 }
 
-/** 두 길. 정기 실행은 30일이 지난 사진을, "지금 비우기"는 고른 사진을 지운다. 둘 다 photo-40을 지우려 한다. */
+/** 두 길. 정기 실행은 30일이 지난 사진을, "비우기"는 고른 사진을 지운다. 둘 다 photo-40을 지우려 한다. */
 const PATHS = {
   정기실행: (env: Env) => purgeTrash(env, { clock: () => NOW }),
   지금비우기: async (env: Env) => emptyTrash(env, [{ id: "photo-40", deleted_at: LONG_AGO }], 1),
@@ -112,6 +114,8 @@ async function expectStopped(run: () => Promise<unknown>, deletes: unknown[], ke
 describe("환경 이름이 맞을 때", () => {
   it.each(Object.keys(PATHS) as (keyof typeof PATHS)[])("%s는 사진을 지워야 한다", async (path) => {
     await trash(["photo-40"]);
+    // 손으로 누른 비우기는 버린 지 30일이 지난 사진도 요청한 지 24시간이 지나야 지운다.
+    if (path === "지금비우기") await requestedLongAgo("photo-40");
     const keys = await keysOf("photo-40");
     const { env, deletes } = await countingEnv();
 
@@ -162,6 +166,8 @@ describe("환경 이름을 확인하지 못했을 때", () => {
   for (const path of Object.keys(PATHS) as (keyof typeof PATHS)[]) {
     it.each(CASES)(`${path}: %s이면, 아무것도 지우거나 바꾸지 않고 어느 쪽인지 로그에 남겨야 한다`, async (_, labels, logged) => {
       await trash(["photo-40"]);
+      // 확인이 없으면 두 길 모두 실제로 지웠을 사진이다. 그래야 "지우지 않았다"가 확인 덕분인지 본다.
+      await requestedLongAgo("photo-40");
       await label(labels);
       const { env, deletes } = await countingEnv();
 
@@ -191,6 +197,7 @@ describe("환경 이름을 확인하지 못했을 때", () => {
     ],
   ] as const)("%s가 나면, 두 길 모두 아무것도 지우거나 바꾸지 않아야 한다", async (_, override, logged) => {
     await trash(["photo-40"]);
+    await requestedLongAgo("photo-40");
     for (const path of Object.keys(PATHS) as (keyof typeof PATHS)[]) {
       errors.length = 0;
       const { env, deletes } = await countingEnv(override);

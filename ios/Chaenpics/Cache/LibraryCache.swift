@@ -362,6 +362,8 @@ private struct TrashRow: Codable, Equatable {
     let photo: Photo
     let deletedAt: Date
     let purgeRequestedAt: Date?
+    /// 이 칸이 생기기 전에 받아 둔 줄에는 없어서 nil로 읽힌다. 다음에 휴지통을 받으면 채워진다.
+    let purgeAfter: Date?
     let isPurging: Bool
     let purgeError: String?
 
@@ -369,13 +371,14 @@ private struct TrashRow: Codable, Equatable {
         photo = item.photo
         deletedAt = item.deletedAt
         purgeRequestedAt = item.purgeRequestedAt
+        purgeAfter = item.purgeAfter
         isPurging = item.isPurging
         purgeError = item.purgeError?.rawValue
     }
 
     var item: TrashedPhoto {
         TrashedPhoto(
-            photo: photo, deletedAt: deletedAt, purgeRequestedAt: purgeRequestedAt, isPurging: isPurging,
+            photo: photo, deletedAt: deletedAt, purgeRequestedAt: purgeRequestedAt, purgeAfter: purgeAfter, isPurging: isPurging,
             purgeError: purgeError.flatMap(PurgeResult.Reason.init)
         )
     }

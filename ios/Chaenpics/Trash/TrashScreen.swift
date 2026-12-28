@@ -15,7 +15,10 @@ struct TrashScreen: View {
         self.repository = repository
         self.editor = editor
         _loader = State(initialValue: Loader(editor: editor) {
-            TrashContents(photos: try await repository.trashedPhotos(), readAt: .now)
+            let photos = try await repository.trashedPhotos()
+            // 비우기를 요청한 지 24시간이 지난 사진은 여기서 지워 달라고 다시 보낸다. 보냈으면 지운 뒤의 휴지통을 다시 읽는다.
+            guard await editor.finishDuePurges(in: photos) else { return TrashContents(photos: photos, readAt: .now) }
+            return TrashContents(photos: try await repository.trashedPhotos(), readAt: .now)
         })
     }
 
@@ -111,7 +114,7 @@ private struct TrashSelectionBar: View {
                 SelectionBarButton(title: "복구", spokenTitle: "고른 사진 복구", prominence: .accentOnInk, action: restore)
                     .disabled(isEmpty)
                 SelectionBarButton(
-                    title: isPurging ? "지우는 중" : "지금 비우기", spokenTitle: isPurging ? nil : "고른 사진 지금 비우기",
+                    title: isPurging ? "지우는 중" : "비우기", spokenTitle: isPurging ? nil : "고른 사진 비우기",
                     prominence: .destructive, action: purge
                 )
                 .disabled(isEmpty)

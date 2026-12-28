@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// "지금 비우기"를 확인한 사진. 확인한 순간의 값이라, 그 뒤에 휴지통에 들어온 사진은 들어 있지 않다.
+/// "비우기"를 확인한 사진. 확인한 순간의 값이라, 그 뒤에 휴지통에 들어온 사진은 들어 있지 않다.
 struct PurgeTarget: Hashable, Sendable {
     let photos: [TrashedPhoto]
 
@@ -95,12 +95,18 @@ struct PurgeAlert: Equatable {
     let title: String
     let message: String
 
-    static let failureTitle = "지금 비우기"
+    static let failureTitle = "비우기"
     static let stoppedTitle = "비우지 않았어요"
     static let stoppedMessage = "서버 설정을 확인해야 해요. 사진은 그대로 있어요"
     static let purgeTitle = "완전히 지우기"
     static let confirmAgainTitle = "다시 확인"
     static let irreversibleNote = "원본까지 지워져 되돌릴 수 없어요"
+    static let waitNote = "24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 그 전에 복구하면 취소돼요"
+
+    /// 이미 24시간을 기다린 사진과 아닌 사진이 섞였을 때. 앞의 사진은 이번 요청으로 바로 지워진다.
+    static func mixedNote(dueCount: Int) -> String {
+        "사진 \(dueCount.photoCountText)은 바로, 나머지는 24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 기다리는 동안 복구하면 취소돼요"
+    }
 }
 
 extension PurgeForm {
@@ -113,7 +119,7 @@ extension PurgeForm {
                 step: .failure, title: isStoppedByServer ? PurgeAlert.stoppedTitle : PurgeAlert.failureTitle, message: errorMessage
             ) }
         guard isConfirming, hasPhotos else { return nil }
-        return PurgeAlert(step: .confirm, title: target.question, message: PurgeAlert.irreversibleNote)
+        return PurgeAlert(step: .confirm, title: target.question, message: target.note(at: .now))
     }
 
     /// 실패한 뒤 남은 사진으로 다시 물을 수 있는지.
@@ -122,6 +128,14 @@ extension PurgeForm {
 
 extension PurgeTarget {
     var question: String { "사진 \(photos.count.photoCountText)을 완전히 지울까요?" }
+
+    /// 확인 알림창의 둘째 줄. 서버는 요청한 지 24시간이 지난 사진만 지운다. 버린 지 30일이 지난 사진도 같다.
+    /// 그래서 기다림이 끝난 사진은 바로, 나머지는 24시간 뒤에 지워진다고 말한다.
+    func note(at now: Date) -> String {
+        let dueCount = photos.count { $0.purgeAfter.map { $0 <= now } == true }
+        if dueCount == photos.count { return PurgeAlert.irreversibleNote }
+        return dueCount == 0 ? PurgeAlert.waitNote : PurgeAlert.mixedNote(dueCount: dueCount)
+    }
 
     func changedMessage(from confirmed: PurgeTarget) -> String {
         guard !photos.isEmpty else { return "고른 사진이 모두 휴지통에서 나갔거나 이미 지워졌어요" }
@@ -134,8 +148,9 @@ extension PurgeTarget {
 extension PurgeResult {
     /// 한 장도 지우지 못했거나 일부만 지웠으면 다 끝난 것처럼 말하지 않는다.
     var title: String {
-        if purgedIds.isEmpty { return "아직 지우지 못했어요" }
-        return failed.isEmpty && notAttemptedCount == 0 ? "모두 지웠어요" : "일부만 지웠어요"
+        let isRestEmpty = failed.isEmpty && notAttemptedCount == 0
+        if purgedIds.isEmpty { return waitingCount > 0 && isRestEmpty ? "24시간 뒤에 지워요" : "아직 지우지 못했어요" }
+        return isRestEmpty && waitingCount == 0 ? "모두 지웠어요" : "일부만 지웠어요"
     }
 
     /// 지운 장 수와, 남은 사진은 왜 남았는지.
@@ -146,6 +161,7 @@ extension PurgeResult {
         }
         return [
             message(purgedIds.count) { "사진 \($0)을 완전히 지웠어요" },
+            message(waitingCount) { "사진 \($0)은 24시간 뒤에 완전히 지워져요. 그 전에 복구하면 취소돼요" },
             message(count(.originalRemains)) {
                 "\($0)은 아직 남아 있어요. 올린 지 30일이 안 된 사진은 잠금이 풀린 뒤에 지워지고, 그 전엔 복구할 수 있어요"
             },

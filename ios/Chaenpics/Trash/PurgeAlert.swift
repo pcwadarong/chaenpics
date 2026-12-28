@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension View {
-    /// 지금 비우기를 묻고, 지운 뒤에 무엇이 남았는지 알리는 iOS 알림창. 글이 한두 줄이라 시트 대신 알림창을 쓴다.
+    /// 비우기를 묻고, 지운 뒤에 무엇이 남았는지 알리는 iOS 알림창. 글이 한두 줄이라 시트 대신 알림창을 쓴다.
     /// `form`이 생기면 띄우고, 닫으면 nil로 돌린 뒤 `closed`를 부른다.
     func purgeAlert(_ form: Binding<PurgeForm?>, purged: @escaping () -> Void, closed: @escaping () -> Void) -> some View {
         modifier(PurgeAlertPresenter(form: form, purged: purged, closed: closed))

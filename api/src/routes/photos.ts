@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { apnsSenderFor } from "../apns.ts";
 import { changeOnce, changePhotos } from "../changes.ts";
 import { assertEditFits, editsMatch, explainEditBlocked, normalizeEdit, type Edit, type EditCheck } from "../edit.ts";
 import type { AppEnv } from "../env.ts";
@@ -406,8 +407,11 @@ export const photos = new Hono<AppEnv>()
     if (found!.results.length > 0) throw new ApiError(404, "photo_not_found", { photo_ids: found!.results.map(({ id }) => id) });
     return c.json({ photos: updated!.results });
   })
-  /** 되돌릴 수 없다. 다른 작업과 달리 한 장이어도 장 수를 확인받는다. */
+  /**
+   * 되돌릴 수 없다. 다른 작업과 달리 한 장이어도 장 수를 확인받는다.
+   * 처음 보낸 요청은 남기고 알리기만 한다. 24시간 뒤(`purge_after`) 같은 사진으로 다시 보낸 요청이 지운다.
+   */
   .post("/purge", async (c) => {
     const { photos, confirmed_count } = await parseBody(c.req.raw, purgeBody);
-    return c.json(await emptyTrash(c.env, photos, confirmed_count));
+    return c.json(await emptyTrash(c.env, photos, confirmed_count, { sender: apnsSenderFor(c.env) }));
   });

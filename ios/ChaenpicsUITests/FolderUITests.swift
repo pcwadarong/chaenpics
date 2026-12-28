@@ -270,7 +270,7 @@ final class FolderUITests: AppUITestCase {
     /// 묶음을 누르고 다른 칸을 드래그로 이어 골라 내보내거나, 삭제하거나, 새 폴더로 옮기거나, 날짜를 바꿨을 때, 고른 사진만 바뀌고 한 번에 되돌릴 수 있어야 한다.
     /// 다시 버린 사진은 휴지통에서 복구할 수 있어야 한다
     func testSelectTrashAndUndo() {
-        // 지금 비우기 한 번만 서버에 닿지 못한다.
+        // 비우기 한 번만 서버에 닿지 못한다.
         app.launchEnvironment["MOCK_FAILED_PURGES"] = "1"
         app.launch()
         openInbox()
@@ -461,9 +461,9 @@ final class FolderUITests: AppUITestCase {
         assertText("1장 선택 · 3.2MB")
         open("모두 선택")
         capture("trash-selecting")
-        // 지금 비우기는 알림창으로 묻는다. 서버에 닿지 못하면 곧바로 실패 알림창이 뜨고(앞 알림창이 닫히는 중에 띄운다),
+        // 비우기는 알림창으로 묻는다. 서버에 닿지 못하면 곧바로 실패 알림창이 뜨고(앞 알림창이 닫히는 중에 띄운다),
         // 다시 확인을 누르면 확인 알림창이 다시 뜬다. 취소하면 아무것도 지우지 않는다.
-        open("고른 사진 지금 비우기")
+        open("고른 사진 비우기")
         assertText("사진 5장을 완전히 지울까요?")
         capture("trash-purge-alert")
         open("완전히 지우기")
@@ -477,6 +477,38 @@ final class FolderUITests: AppUITestCase {
         assertText("사진 5장을 복구했어요")
         back(to: "폴더")
         XCTAssertTrue(app.buttons["여행, 폴더 3 · 27장"].appears(within: 5))
+    }
+
+    /// 비우기를 확인했을 때, 바로 지우지 않고 24시간 뒤에 지운다고 알리며 휴지통에 남은 시간이 보이고 복구할 수 있어야 한다
+    func testPurgeWaitsADay() {
+        app.launch()
+        openInbox()
+        XCTAssertTrue(photoButtons.firstMatch.appears(within: 5))
+        open("선택")
+        photoButtons.firstMatch.tap()
+        open("고른 사진 삭제")
+        open("사진 1장 삭제")
+        back(to: "폴더")
+        let trash = app.buttons["휴지통, 버린 사진을 30일 동안 보관해요"]
+        scrollTo(trash)
+        trash.tap()
+        assertText("30일 남음")
+        photoButtons.firstMatch.tap()
+        open("고른 사진 비우기")
+        assertText("사진 1장을 완전히 지울까요?")
+        assertText("24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 그 전에 복구하면 취소돼요")
+        capture("trash-purge-wait-alert")
+        open("완전히 지우기")
+        assertText("24시간 뒤에 지워요")
+        assertText("사진 1장은 24시간 뒤에 완전히 지워져요. 그 전에 복구하면 취소돼요")
+        capture("trash-purge-wait-result")
+        open("확인")
+        assertText("24시간 뒤 완전히 지워짐")
+        capture("trash-purge-waiting")
+        photoButtons.firstMatch.tap()
+        open("고른 사진 복구")
+        open("1장 복구하기")
+        assertText("휴지통이 비어 있어요")
     }
 
     /// 글자 크기를 가장 크게 했을 때도, 폴더를 만들고 들어가 사진을 거르고 묶음을 펼칠 수 있어야 한다

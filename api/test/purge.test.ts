@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env.ts";
 import worker from "../src/index.ts";
+import type { Notification, PushDevice, PushSender } from "../src/jobs/notify.ts";
 import { emptyTrash, purgeTrash } from "../src/jobs/purgeTrash.ts";
 import { useServer, type Json } from "./server.ts";
 
@@ -82,6 +83,21 @@ const seenNow = (ids: string[]) =>
   Promise.all(ids.map(async (id) => ({ id, deleted_at: ((await row(id))?.deleted_at as string) ?? LONG_AGO })));
 const empty = async (ids: string[], confirmed_count?: number) =>
   server.request("POST", "/photos/purge", { photos: await seenNow(ids), confirmed_count });
+/** "비우기"를 요청한 지 24시간이 지난 것으로 만든다. 라우트는 서버의 지금 시각을 써서 요청 시각을 옮긴다. */
+const WAITED = "2026-12-01T00:00:00Z";
+const waited = (ids: string[]) =>
+  sql(`UPDATE photos SET purge_requested_at = '${WAITED}' WHERE id IN (${ids.map((id) => `'${id}'`).join(", ")})`);
+/** 처음 요청한 응답. 아무것도 지우지 않고 기다린다. 로컬에는 푸시 키가 없어 알린 기기가 0이다. */
+const requested = (n: number) => ({
+  purged_photo_ids: [],
+  failed: [],
+  requested_count: n,
+  waiting_count: n,
+  notified_device_count: 0,
+  not_attempted_count: 0,
+});
+/** 24시간이 지난 뒤 다시 보낸 요청의 응답에서 장 수 칸. */
+const DUE = { requested_count: 0, waiting_count: 0, notified_device_count: 0 };
 
 /** 휴지통에 든 사진을 파일 없이 여러 장 만든다. 원본은 `o/1`부터다. */
 async function insertTrashed(prefix: string, length: number, deletedAt: string) {
@@ -256,13 +272,15 @@ describe("정기 실행", () => {
   it("모든 묶음에 정리할 수 없는 사진이 있어 한 장씩 다시 해도, D1 쿼리 수는 README에 센 수와 같아야 한다", async () => {
     const ids = await insertTrashed("bulk", 25, LONG_AGO);
     await trash(ids);
+    // 손으로 누른 비우기는 30일이 지난 사진도 요청한 지 24시간이 지나야 지운다.
+    await waited(ids);
     await sql("CREATE TABLE later (photo_id TEXT REFERENCES photos (id))");
     await sql("INSERT INTO later SELECT id FROM photos WHERE deleted_at IS NOT NULL");
     const { env, counts } = await envCountingQueries();
 
     const { failed } = await emptyTrash(env, await seenNow(ids), 25);
     expect(failed.map(({ reason }) => reason)).toEqual(Array(25).fill("record_failed"));
-    // 환경 이름 확인 1, "지금 비우기" 확인과 표시 2, 묶음마다 8(src/jobs/purgeTrash.ts의 PHOTOS_PER_RUN).
+    // 환경 이름 확인 1, "비우기" 확인과 표시 2, 묶음마다 8(src/jobs/purgeTrash.ts의 PHOTOS_PER_RUN).
     expect(counts.queries).toBe(1 + 2 + 5 * 8);
   });
 });
@@ -1132,7 +1150,7 @@ describe("GET /photos/trash", () => {
     await trash(["photo-02"], "2026-12-10T00:00:00Z");
     await sql("UPDATE photos SET purge_requested_at = '2026-12-11T00:00:00Z', purge_error = 'original_remains' WHERE id = 'photo-01'");
     const { body } = await server.request("GET", "/photos/trash");
-    const state = { exif_json: undefined, edit_save_id: undefined, purge_requested_at: null, purge_error: null, purging: false };
+    const state = { exif_json: undefined, edit_save_id: undefined, purge_requested_at: null, purge_after: null, purge_error: null, purging: false };
 
     expect(body.items).toEqual([
       { ...(await server.request("GET", "/photos/photo-02")).body, ...state },
@@ -1140,6 +1158,7 @@ describe("GET /photos/trash", () => {
         ...(await server.request("GET", "/photos/photo-01")).body,
         ...state,
         purge_requested_at: "2026-12-11T00:00:00Z",
+        purge_after: "2026-12-12T00:00:00Z",
         purge_error: "original_remains",
       },
     ]);
@@ -1149,14 +1168,31 @@ describe("GET /photos/trash", () => {
 describe("POST /photos/purge", () => {
   const JUST_NOW = new Date().toISOString();
 
-  it("장 수를 확인하고 비웠을 때, 30일이 안 된 사진도 바로 지우고 고르지 않은 사진은 남겨야 한다", async () => {
+  it("장 수를 확인하고 처음 요청했을 때, 요청만 남기고 아무것도 지우지 않아야 한다", async () => {
+    await trash(["photo-01", "photo-02"], JUST_NOW);
+    const keys = await keysOf("photo-01");
+
+    expect(await empty(["photo-01", "photo-02"], 2)).toEqual({ status: 200, body: requested(2) });
+    expect(await stored(keys)).toEqual([true, true, true]);
+    expect(await count("photos", "purge_requested_at IS NOT NULL AND purge_run_id IS NULL")).toBe(2);
+    expect(await count("purge_log")).toBe(0);
+    // 기다리는 동안 다시 보내도 요청 시각은 그대로고 지우지 않는다.
+    const requestedAt = (await row("photo-01"))!.purge_requested_at;
+    expect((await empty(["photo-01", "photo-02"], 2)).body).toEqual({ ...requested(2), requested_count: 0 });
+    expect((await row("photo-01"))!.purge_requested_at).toBe(requestedAt);
+    expect(await stored(keys)).toEqual([true, true, true]);
+  });
+
+  it("요청한 지 24시간이 지나 다시 보냈을 때, 30일이 안 된 사진도 지우고 고르지 않은 사진은 남겨야 한다", async () => {
     await trash(["photo-01", "photo-02", "photo-03"], JUST_NOW);
     await trash(["photo-04"]);
     const keys = await keysOf("photo-01");
+    await empty(["photo-01", "photo-02"], 2);
+    await waited(["photo-01", "photo-02"]);
     const { status, body } = await empty(["photo-01", "photo-02"], 2);
 
     expect(status).toBe(200);
-    expect(body).toEqual({ purged_photo_ids: expect.any(Array), failed: [], not_attempted_count: 0 });
+    expect(body).toEqual({ purged_photo_ids: expect.any(Array), failed: [], ...DUE, not_attempted_count: 0 });
     expect(body.purged_photo_ids.sort()).toEqual(["photo-01", "photo-02"]);
     expect(await stored(keys)).toEqual([false, false, false]);
     // 확인한 뒤에 들어온 사진과 같다. 30일이 지난 사진이어도 이 요청으로는 지우지 않는다.
@@ -1211,6 +1247,7 @@ describe("POST /photos/purge", () => {
 
   it.each(["2026-12-18T00:00:00.000Z", "2026-12-18T09:00:00+09:00"])("같은 시각을 %s로 적어 보냈을 때, 같은 것으로 보고 지워야 한다", async (deleted_at) => {
     await trash(["photo-01"], "2026-12-18T00:00:00Z");
+    await waited(["photo-01"]);
     const request = { photos: [{ id: "photo-01", deleted_at }], confirmed_count: 1 };
 
     expect((await server.request("POST", "/photos/purge", request)).body.purged_photo_ids).toEqual(["photo-01"]);
@@ -1243,15 +1280,17 @@ describe("POST /photos/purge", () => {
     await trash(["photo-01"], "2026-12-19T00:00:00Z");
     const [original] = await keysOf("photo-01");
     const locked = await envWith(lockedBucket([original]));
+    await emptyTrash(locked, await seenNow(["photo-01"]), 1);
+    await waited(["photo-01"]);
 
     expect(await emptyTrash(locked, await seenNow(["photo-01"]), 1)).toEqual({
       purged_photo_ids: [],
       failed: [{ photo_id: "photo-01", reason: "original_remains" }],
+      ...DUE,
       not_attempted_count: 0,
     });
-    const requestedAt = (await row("photo-01"))!.purge_requested_at;
     await emptyTrash(locked, await seenNow(["photo-01"]), 1);
-    expect((await row("photo-01"))!.purge_requested_at).toBe(requestedAt);
+    expect((await row("photo-01"))!.purge_requested_at).toBe(WAITED);
 
     expect((await run()).purged_photo_ids).toEqual(["photo-01"]);
   });
@@ -1260,13 +1299,16 @@ describe("POST /photos/purge", () => {
     await trash(["photo-01"], "2026-12-19T00:00:00Z");
     const keys = await keysOf("photo-01");
     const unknown = await envWith(() => ({ delete: async () => Promise.reject(new Error("Network connection lost.")) }));
+    await empty(["photo-01"], 1);
+    await waited(["photo-01"]);
 
     expect(await emptyTrash(unknown, await seenNow(["photo-01"]), 1)).toEqual({
       purged_photo_ids: [],
       failed: [{ photo_id: "photo-01", reason: "unconfirmed" }],
+      ...DUE,
       not_attempted_count: 0,
     });
-    expect((await empty(["photo-01"], 1)).body).toEqual({ purged_photo_ids: [], failed: [], not_attempted_count: 1 });
+    expect((await empty(["photo-01"], 1)).body).toEqual({ purged_photo_ids: [], failed: [], ...DUE, not_attempted_count: 1 });
     expect(await stored(keys)).toEqual([true, true, true]);
     expect((await restore(["photo-01"])).body.error).toBe("photo_purging");
 
@@ -1279,6 +1321,8 @@ describe("POST /photos/purge", () => {
     const originals = await Promise.all(["photo-01", "photo-02"].map(async (id) => (await keysOf(id))[0]));
     const { BUCKET } = await server.env();
     for (const key of originals) await BUCKET.put(key, "원본");
+    await empty(["photo-01", "photo-02"], 2);
+    await waited(["photo-01", "photo-02"]);
     await emptyTrash(await envWith(lockedBucket(originals)), await seenNow(["photo-01", "photo-02"]), 2);
     expect(await count("photos", "purge_requested_at IS NOT NULL AND purge_error IS NOT NULL")).toBe(2);
 
@@ -1305,10 +1349,183 @@ describe("POST /photos/purge", () => {
   it("같은 비우기 요청이 동시에 두 번 왔을 때, 한 장은 한 번만 지워져야 한다", async () => {
     const ids = ["photo-01", "photo-02"];
     await trash(ids, JUST_NOW);
+    await empty(ids, 2);
+    await waited(ids);
     const responses = await Promise.all([empty(ids, 2), empty(ids, 2)]);
 
     expect(responses.flatMap(({ body }) => body.purged_photo_ids ?? []).sort()).toEqual(ids);
     expect(await count("purge_log")).toBe(2);
+  });
+
+  describe("버린 지 30일이 지난 사진", () => {
+    const empty30 = async (ids: string[], time: number) =>
+      emptyTrash(await server.env(), await seenNow(ids), ids.length, at(time));
+
+    it("처음 비우기를 요청했을 때, 바로 지우지 않고 기다린다고 답해야 한다", async () => {
+      await trash(["photo-01"]);
+      const keys = await keysOf("photo-01");
+
+      expect(await empty30(["photo-01"], NOW)).toEqual(requested(1));
+      expect(await stored(keys)).toEqual([true, true, true]);
+      expect(await count("purge_log")).toBe(0);
+    });
+
+    it("24시간 안에 복구했을 때, 요청이 취소되어 그 뒤의 비우기와 정기 실행이 지우지 않아야 한다", async () => {
+      await trash(["photo-01"]);
+      const keys = await keysOf("photo-01");
+      await empty30(["photo-01"], NOW);
+      expect((await restore(["photo-01"])).status).toBe(200);
+
+      expect(await row("photo-01")).toMatchObject({ deleted_at: null, purge_requested_at: null });
+      expect((await run(NOW + DAY + 1000)).purged_photo_ids).toEqual([]);
+      expect(await stored(keys)).toEqual([true, true, true]);
+    });
+
+    it("요청한 지 24시간이 지나 다시 보냈을 때, 정확히 24시간에는 기다리고 그 뒤에 지워야 한다", async () => {
+      await trash(["photo-01"]);
+      const keys = await keysOf("photo-01");
+      await empty30(["photo-01"], NOW);
+
+      expect(await empty30(["photo-01"], NOW + DAY)).toEqual({ ...requested(1), requested_count: 0 });
+      expect(await stored(keys)).toEqual([true, true, true]);
+      expect(await empty30(["photo-01"], NOW + DAY + 1000)).toEqual({
+        purged_photo_ids: ["photo-01"],
+        failed: [],
+        ...DUE,
+        not_attempted_count: 0,
+      });
+      expect(await stored(keys)).toEqual([false, false, false]);
+    });
+
+    it("요청한 사진에 정기 실행이 먼저 돌았을 때, 24시간을 채운 뒤에 지우고 요청하지 않은 사진은 전처럼 지워야 한다", async () => {
+      await trash(["photo-01", "photo-02"]);
+      await empty30(["photo-01"], NOW);
+
+      expect((await run(NOW + 23 * HOUR)).purged_photo_ids).toEqual(["photo-02"]);
+      expect((await run(NOW + DAY)).purged_photo_ids).toEqual([]);
+      expect((await row("photo-01"))?.id).toBe("photo-01");
+      expect((await run(NOW + DAY + 1000)).purged_photo_ids).toEqual(["photo-01"]);
+    });
+  });
+
+  it("요청한 지 정확히 24시간일 때는 아직 지우지 않고, 1초가 더 지나면 지워야 한다", async () => {
+    await trash(["photo-01"], JUST_NOW);
+    const env = await server.env();
+    const seen = await seenNow(["photo-01"]);
+    await emptyTrash(env, seen, 1, at(NOW));
+
+    expect(await emptyTrash(env, seen, 1, at(NOW + DAY))).toMatchObject({ purged_photo_ids: [], waiting_count: 1 });
+    // 정기 실행도 같은 기한을 본다. 요청이 있다고 바로 지우지 않는다.
+    expect((await run(NOW + DAY)).purged_photo_ids).toEqual([]);
+    expect(await emptyTrash(env, seen, 1, at(NOW + DAY + 1000))).toMatchObject({ purged_photo_ids: ["photo-01"], waiting_count: 0 });
+  });
+
+  it("기다리는 동안 되살렸다가 다시 버리고 요청했을 때, 24시간을 처음부터 다시 기다려야 한다", async () => {
+    await trash(["photo-01"], JUST_NOW);
+    const env = await server.env();
+    await emptyTrash(env, await seenNow(["photo-01"]), 1, at(NOW));
+    expect((await restore(["photo-01"])).status).toBe(200);
+    expect((await row("photo-01"))!.purge_requested_at).toBeNull();
+    await trash(["photo-01"], JUST_NOW);
+
+    expect(await emptyTrash(env, await seenNow(["photo-01"]), 1, at(NOW + DAY + HOUR))).toMatchObject({
+      purged_photo_ids: [],
+      requested_count: 1,
+      waiting_count: 1,
+    });
+    expect(await stored(await keysOf("photo-01"))).toEqual([true, true, true]);
+  });
+
+  describe("요청 알림", () => {
+    const PHONE = "11111111-1111-4111-8111-111111111111";
+    const PAD = "22222222-2222-4222-8222-222222222222";
+    const addDevice = (id: string, on: 0 | 1) =>
+      sql(
+        `INSERT INTO devices (id, apns_token, apns_env, notify_backup, notify_blog_waiting, updated_at)
+         VALUES ('${id}', '${id.replaceAll("-", "").padEnd(64, "0")}', 'sandbox', ${on}, ${on}, '2026-12-01T00:00:00Z')`,
+      );
+    const fakeSender = (answer: (device: PushDevice) => Promise<"sent" | "unregistered"> = async () => "sent") => {
+      const sent: { device: string; notification: Notification }[] = [];
+      const sender: PushSender = {
+        send: async (device, notification) => {
+          sent.push({ device: device.id, notification });
+          return answer(device);
+        },
+      };
+      return { sender, sent };
+    };
+    const sends = async () =>
+      (await (await server.env()).DB.prepare("SELECT kind, sent_at, photo_count FROM notification_sends").all()).results;
+
+    it("처음 요청했을 때, 알림 설정을 끈 기기까지 모든 기기에 장 수를 알리고 보낸 기록을 남겨야 한다", async () => {
+      await trash(["photo-01", "photo-02"], JUST_NOW);
+      await addDevice(PHONE, 1);
+      await addDevice(PAD, 0);
+      const { sender, sent } = fakeSender();
+      const result = await emptyTrash(await server.env(), await seenNow(["photo-01", "photo-02"]), 2, { sender, ...at(NOW) });
+
+      expect(result).toMatchObject({ requested_count: 2, notified_device_count: 2 });
+      expect(sent.map(({ device }) => device)).toEqual([PHONE, PAD]);
+      expect(sent[0]!.notification).toEqual({
+        kind: "purge_requested",
+        title: "24시간 뒤 사진 2장을 완전히 지워요",
+        body: "내가 한 게 아니면 휴지통에서 되살려 주세요",
+        photo_count: 2,
+      });
+      expect(await sends()).toEqual([{ kind: "purge_requested", sent_at: "2026-12-20T00:00:00Z", photo_count: 2 }]);
+    });
+
+    it("이미 요청한 사진만 다시 보냈을 때는 알리지 않고, 새 사진이 섞이면 새로 요청한 장 수만 알려야 한다", async () => {
+      await trash(["photo-01", "photo-02"], JUST_NOW);
+      await addDevice(PHONE, 1);
+      const { sender, sent } = fakeSender();
+      const env = await server.env();
+      await emptyTrash(env, await seenNow(["photo-01"]), 1, { sender, ...at(NOW) });
+      await emptyTrash(env, await seenNow(["photo-01"]), 1, { sender, ...at(NOW + HOUR) });
+      expect(sent).toHaveLength(1);
+
+      await emptyTrash(env, await seenNow(["photo-01", "photo-02"]), 2, { sender, ...at(NOW + HOUR) });
+      expect(sent.map(({ notification }) => notification.photo_count)).toEqual([1, 1]);
+    });
+
+    it("장 수 확인이 틀렸을 때, 알리지 않아야 한다", async () => {
+      await trash(["photo-01"], JUST_NOW);
+      await addDevice(PHONE, 1);
+      const { sender, sent } = fakeSender();
+
+      await expect(emptyTrash(await server.env(), await seenNow(["photo-01"]), 2, { sender })).rejects.toMatchObject({ code: "confirmation_required" });
+      expect(sent).toEqual([]);
+    });
+
+    it("알림을 보내지 못했을 때, 요청은 남고 응답은 알린 기기가 0이어야 한다", async () => {
+      await trash(["photo-01"], JUST_NOW);
+      await addDevice(PHONE, 1);
+      const { sender } = fakeSender(async () => Promise.reject(new Error("APNs 503 unknown")));
+      const result = await emptyTrash(await server.env(), await seenNow(["photo-01"]), 1, { sender });
+
+      expect(result).toMatchObject({ requested_count: 1, waiting_count: 1, notified_device_count: 0 });
+      expect((await row("photo-01"))!.purge_requested_at).not.toBeNull();
+      expect(await sends()).toEqual([]);
+    });
+
+    it("더는 받을 수 없는 기기였을 때, 그 기기를 없애고 나머지에는 보내야 한다", async () => {
+      await trash(["photo-01"], JUST_NOW);
+      await addDevice(PHONE, 1);
+      await addDevice(PAD, 1);
+      const { sender } = fakeSender(async ({ id }) => (id === PHONE ? "unregistered" : "sent"));
+      const result = await emptyTrash(await server.env(), await seenNow(["photo-01"]), 1, { sender });
+
+      expect(result.notified_device_count).toBe(1);
+      expect(await count("devices")).toBe(1);
+    });
+
+    it("등록된 기기가 없을 때, 요청은 남기고 보내지 않아야 한다", async () => {
+      await trash(["photo-01"], JUST_NOW);
+      const { sender, sent } = fakeSender();
+
+      expect(await emptyTrash(await server.env(), await seenNow(["photo-01"]), 1, { sender })).toMatchObject({ requested_count: 1, notified_device_count: 0 });
+      expect(sent).toEqual([]);
+    });
   });
 
   it("세션 없이 localhost가 아닌 주소로 왔을 때, 아무것도 지우지 않고 거절해야 한다", async () => {
