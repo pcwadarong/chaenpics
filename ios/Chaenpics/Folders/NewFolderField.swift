@@ -8,6 +8,12 @@ struct NewFolderField: View {
     var canCreate: () -> Bool = { true }
     let create: (_ name: String) async throws -> Void
     var created: () -> Void = {}
+    /// 이름 칸에서 손을 뗐을 때. 빈 칸을 닫는 데 쓴다.
+    var focusLost: () -> Void = {}
+    /// 어디에 만들어지는지. 화면에는 자리로 보이니 VoiceOver에만 읽힌다.
+    var placeHint: String?
+    /// 있으면 만들기 옆에 작은 닫기를 둔다.
+    var close: (() -> Void)?
 
     @FocusState private var isNameFocused: Bool
 
@@ -18,12 +24,21 @@ struct NewFolderField: View {
                     .focused($isNameFocused)
                     .submitLabel(.done)
                     .onSubmit(save)
+                    .accessibilityHint(placeHint ?? "")
                 Button(action: save) {
                     Text(form.isSaving ? "만드는 중" : "+ 만들기")
                         .accessibilityLabel(form.isSaving ? "만드는 중" : "만들기")
                 }
                 .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, horizontalPadding: 14))
                 .disabled(!form.canSave)
+                if let close {
+                    Button(action: close) { CloseIcon(title: "새 폴더 닫기", size: 17) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.Colors.pencil)
+                        .frame(width: Theme.Spacing.minTouchTarget, height: Theme.Spacing.minTouchTarget)
+                        .contentShape(.rect)
+                        .disabled(form.isSaving)
+                }
             }
             .disabled(!canCreate())
             if let errorMessage = form.errorMessage {
@@ -33,6 +48,7 @@ struct NewFolderField: View {
             }
         }
         .onAppear { if focusesOnAppear { isNameFocused = true } }
+        .onChange(of: isNameFocused) { _, isFocused in if !isFocused { focusLost() } }
     }
 
     private func save() {
