@@ -577,3 +577,28 @@ private struct SelectingGrid: View {
         .disabled(isDisabled.value)
     }
 }
+
+/// 그리드 폭 390pt, 세 칸이면 한 줄은 간격까지 124pt이고 머리글은 24pt다.
+@MainActor
+struct GridScrollDateTests {
+    @Test("스크롤하는 동안, 떠 있는 날짜는 막대 뒤에 가린 줄이 아니라 글자 바로 아래 보이는 줄의 날짜여야 한다")
+    func readsRowBelowBar() throws {
+        let photos = try MockLibrary.load().photos
+        let first = try #require(photos.first)
+        let second = try #require(photos.first { $0.dayAndPlace != first.dayAndPlace })
+        // a는 머리글 24 + 간격 2 + 한 줄 122 = 148이고, b는 150에서 시작한다.
+        let sections: [PhotoGridSection] = [
+            .init(id: "a", header: .init(day: "a", places: ""), cells: Array(repeating: .init(photo: first), count: 3)),
+            .init(id: "b", header: .init(day: "b", places: ""), cells: Array(repeating: .init(photo: second), count: 3)),
+        ]
+        let tops = SectionTops(sections: sections, gridWidth: 390, columns: 3, headerHeights: .init(day: 24, dayAndPlaces: 40))
+        let date = GridScrollDate()
+        date.lineY = 120
+        // 그리드가 화면 위 끝에서 140pt 올라갔다. 화면 위 끝(막대 뒤)은 a의 줄이지만 글자 높이(120)는 b의 줄이다.
+        date.follow(gridTop: -140, in: sections, tops: tops)
+        #expect(date.text == second.dayAndPlace)
+        // 그리드 위 끝이 아직 글자 높이에 닿지 않았으면 띄우지 않는다.
+        date.follow(gridTop: 130, in: sections, tops: tops)
+        #expect(date.text == nil)
+    }
+}

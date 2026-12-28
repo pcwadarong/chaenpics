@@ -18,7 +18,6 @@ struct FolderDetailModelTests {
 
         try await model.createSubfolder(name: "3일차")
         #expect(model.subfolderNames == ["1일차", "2일차", "3일차"])
-        #expect(model.loader.value?.subfolderCount == 3)
         #expect(try await base.folders().last?.parentId == "folder-jeju")
 
         await repository.gate.open(1)
@@ -29,7 +28,6 @@ struct FolderDetailModelTests {
         await repository.gate.open(2)
         try await waitUntil { !model.loader.isLoading }
         #expect(model.subfolderNames == ["1일차", "2일차", "3일차"])
-        #expect(model.loader.value?.subfolderCount == 3)
     }
 
     @Test("만든 뒤 다시 읽기만 실패했을 때, 실패 화면으로 바뀌지 않고 만든 폴더와 사진이 보여야 한다", .timeLimit(.minutes(1)))

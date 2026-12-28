@@ -128,8 +128,8 @@ struct FolderHomeTests {
             id: "folder-new", parentId: nil, name: "전시", sortOrder: 5,
             coverPhotoId: nil, offlinePinned: false, updatedAt: .now
         )
-        home.addTopLevelFolder(folder)
-        home.addTopLevelFolder(folder)
+        home.addFolder(folder)
+        home.addFolder(folder)
 
         #expect(home.cards.count == 5)
         #expect(home.folderCount == 8)

@@ -150,7 +150,8 @@ struct BatchTagDateTests {
             #expect(new.localDay(of: new.takenAt) == "2026-10-03" && new.takenAtOriginal == old.takenAtOriginal)
             #expect(new.localClock.gmtClock == old.localClock.gmtClock)
         }
-        #expect(dayOne.value?.grid(filter: .init(), expandedStackIds: []).sections.map(\.id) == ["2026-10-03", "2026-10-02"])
+        // 1일차는 여행 폴더라 날짜 머리글 없이 잇는다. 날짜는 사진마다 본다.
+        #expect(Set(dayOne.value?.items.map(\.day) ?? []) == ["2026-10-03", "2026-10-02"])
 
         let change = try #require(editor.batchChanges.last)
         #expect(change.count == 3 && change.summary == "사진 3장을 2026.10.03로 바꿨어요")
@@ -162,7 +163,7 @@ struct BatchTagDateTests {
         #expect(try await base.allPhotos() == before)
         #expect(editor.batchChanges.isEmpty && editor.dateChanges.isEmpty)
         dayOne.applySavedEdits()
-        #expect(dayOne.value?.grid(filter: .init(), expandedStackIds: []).sections.map(\.id) == ["2026-10-02"])
+        #expect(Set(dayOne.value?.items.map(\.day) ?? []) == ["2026-10-02"])
     }
 
     @Test("고른 사진의 시간을 밀었다가 되돌렸을 때, 고른 사진만 똑같이 밀리고 모두 전 값으로 돌아와야 한다", arguments: [540, -570])
