@@ -53,8 +53,10 @@ struct DaysScreen: View {
     @State private var shownCache = ShownCache()
     /// 목록을 읽기 전에 온 사진. 읽으면 그날로 간다.
     @State private var pendingReveal: DaysReveal?
-    /// 그리드가 스크롤해 보여 줄 사진.
+    /// 그리드가 스크롤해 보여 줄 사진. 스크롤하면 비워서, 보기를 바꿔 그리드를 새로 만들 때 다시 스크롤하지 않는다.
     @State private var gridReveal: GridReveal?
+    /// 받아 둔 목록에서 사진을 못 찾아 읽기가 끝나기를 기다리는 중. 끝나면 한 번 더 찾고, 그래도 없으면 버린다.
+    @State private var revealAwaitsLoad = false
 
     /// `date`를 정하면 그날부터 보여준다.
     init(
@@ -110,16 +112,36 @@ struct DaysScreen: View {
         .onChange(of: date) { showsWholeDay = false }
         .onChange(of: reveal, initial: true) {
             pendingReveal = reveal
+            revealAwaitsLoad = false
             showPendingReveal()
         }
         .onChange(of: library?.revision) { showPendingReveal() }
+        .onChange(of: model.loader.isLoading) { _, isLoading in
+            guard !isLoading, revealAwaitsLoad else { return }
+            revealAwaitsLoad = false
+            showPendingReveal(isLastTry: true)
+        }
     }
 
-    /// 보러 온 사진의 날로 가서, 그 사진이 든 그리드를 보여 준다. 그사이 휴지통에 갔으면 보던 자리에 머문다.
-    private func showPendingReveal() {
-        guard let reveal = pendingReveal, let days = model.loader.value?.days else { return }
+    /// 보러 온 사진의 날로 가서, 그 사진이 든 그리드를 보여 준다.
+    /// 탭을 이미 연 뒤에 생긴 사진은 받아 둔 목록에 없다. 탭이 나타나며 시작한 읽기(없으면 새로 시작한 읽기)가 끝난 뒤
+    /// 한 번 더 찾고, 그래도 없으면(휴지통에 갔으면) 보던 자리에 머문다.
+    private func showPendingReveal(isLastTry: Bool = false) {
+        guard let reveal = pendingReveal else { return }
+        // 다른 탭에서 방금 바꾼 날짜는 탭이 나타나며 반영하는데, 그보다 먼저 불릴 수 있어 여기서도 반영한다.
+        model.loader.applySavedEdits()
+        guard let days = model.loader.value?.days else { return }
+        guard let day = days.date(of: reveal.photoId) else {
+            if isLastTry {
+                pendingReveal = nil
+            } else if !revealAwaitsLoad {
+                revealAwaitsLoad = true
+                if !model.loader.isLoading { Task { await model.loader.load() } }
+            }
+            return
+        }
         pendingReveal = nil
-        guard let day = days.date(of: reveal.photoId) else { return }
+        revealAwaitsLoad = false
         selection = nil
         date = day
         mode = mode.revealing
@@ -211,7 +233,8 @@ struct DaysScreen: View {
                 editCount: model.loader.appliedEditCount,
                 actions: .init(open: { open($0.id, photoIds) }, toggleStack: { _ in }),
                 selection: $selection,
-                reveal: gridReveal
+                reveal: gridReveal,
+                revealed: { gridReveal = nil }
             )
         }
     }

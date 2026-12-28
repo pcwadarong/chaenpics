@@ -31,6 +31,17 @@ struct ShowInDaysTests {
         #expect(DaysScreen.Mode.week.revealing == .week)
     }
 
+    @Test("여러 칸을 뒤쪽부터 골랐을 때, 보러 갈 칸은 고른 순서와 상관없이 그리드의 맨 앞 칸이어야 한다")
+    func firstCellInGrid() {
+        let cells = library.photos.prefix(3).map { PhotoGridCell(photo: $0) }
+        var selection = PhotoSelection.selecting(cells[2], in: nil)
+        selection = PhotoSelection.selecting(cells[1], in: selection)
+        let selected = selection.selected(in: cells)
+
+        #expect(selected.cells.map(\.id) == [cells[2].id, cells[1].id], "고른 순서는 그대로 둔다")
+        #expect(selected.firstInGrid?.id == cells[1].id)
+    }
+
     @Test("그 사진이 든 칸을 찾을 때, 몇째 날의 몇째 칸인지 나와야 한다")
     func positionInSections() throws {
         let days = PhotoDays(photos: library.photos, memos: library.memos)
@@ -75,6 +86,44 @@ struct ShowInDaysTests {
                 return frame.minY >= bounds.minY && frame.maxY <= bounds.maxY
             }
         }
+    }
+
+    @Test("날짜별 탭을 연 뒤에 생긴 사진을 보러 왔을 때, 탭이 다시 읽은 뒤 그 사진의 날로 가야 한다", .timeLimit(.minutes(1)))
+    func photoAddedAfterTabOpened() async throws {
+        let repository = MockPhotoRepository(library: library)
+        _ = try await repository.trashPhotos(["photo-28"], keeping: [], confirmedCount: 1, changeId: "hide-28")
+        let screen = try HostedScreen(TabsHost(repository: repository, editor: PhotoEditor(repository: repository), photoId: "photo-28") {
+            // 편집기를 거치지 않고 저장소에만 생긴다. 다른 기기에서 올린 사진처럼 받아 둔 목록에 없다.
+            _ = try? await repository.restorePhotos(["photo-28"], confirmedCount: 1, changeId: "show-28")
+        })
+        try await openThenLeaveDays(screen)
+
+        try await screen.tap("보러 가기")
+        try await screen.find("2026.10")
+        try await waitUntil { screen.element("월")?.isSelected == true }
+    }
+
+    @Test("날짜별 탭을 연 뒤에 날짜를 바꾼 사진을 보러 왔을 때, 바뀐 날로 가야 한다", .timeLimit(.minutes(1)))
+    func photoRedatedAfterTabOpened() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let editor = PhotoEditor(repository: repository)
+        let moved = try #require(library.photos.first { $0.id == "photo-01" }).takenAtMoved(to: gmtDay("2025-02-28"))
+        let screen = try HostedScreen(TabsHost(repository: repository, editor: editor, photoId: "photo-01") {
+            try? await editor.save(PhotoEdits(takenAtOverride: moved), for: "photo-01")
+        })
+        try await openThenLeaveDays(screen)
+
+        try await screen.tap("보러 가기")
+        try await screen.find("2025.02")
+        try await waitUntil { screen.element("월")?.isSelected == true }
+        #expect(!screen.exists("2026.12"))
+    }
+
+    /// 날짜별 탭이 처음 읽기를 마친 뒤 다른 탭으로 간다.
+    private func openThenLeaveDays(_ screen: HostedScreen) async throws {
+        try await screen.find("2026.12.18 금, 사진 2장")
+        try await screen.tap("다른 탭으로")
+        try await screen.find("보러 가기")
     }
 
     @Test("사진 정보에서 날짜별에서 보기를 눌렀을 때, 보고 있던 사진을 날짜별로 넘겨야 한다", .timeLimit(.minutes(1)))
@@ -127,4 +176,35 @@ struct ShowInDaysTests {
 
 private final class Shown: @unchecked Sendable {
     var ids: [Photo.ID] = []
+}
+
+/// `RootView`처럼 탭을 옮긴다. 다른 탭에서 `beforeReveal`을 한 뒤 사진을 보러 날짜별 탭으로 간다.
+private struct TabsHost: View {
+    enum Tab { case other, days }
+
+    let repository: any PhotoRepository
+    let editor: PhotoEditor
+    let photoId: Photo.ID
+    let beforeReveal: @MainActor () async -> Void
+
+    @State private var tab = Tab.days
+    @State private var reveal: DaysReveal?
+
+    var body: some View {
+        TabView(selection: $tab) {
+            Button("보러 가기") {
+                Task {
+                    await beforeReveal()
+                    reveal = DaysReveal(photoId: photoId)
+                    tab = .days
+                }
+            }
+            .toolbar(.hidden, for: .tabBar)
+            .tag(Tab.other)
+            DaysTab(repository: repository, editor: editor, reveal: reveal)
+                .overlay(alignment: .bottom) { Button("다른 탭으로") { tab = .other } }
+                .toolbar(.hidden, for: .tabBar)
+                .tag(Tab.days)
+        }
+    }
 }

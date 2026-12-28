@@ -81,7 +81,7 @@ struct SelectionBar: View {
                 .disabled(isEmpty || isDisabled)
                 // 고르기를 끝내지 않는다. 날짜별 탭으로 갔다 돌아오면 고른 그대로다. 여러 칸이면 그리드에서 맨 앞 칸을 보여 준다.
                 if let showInDays {
-                    Button { if let first = selected.cells.first { showInDays(first.photo.id) } } label: {
+                    Button { if let first = selected.firstInGrid { showInDays(first.photo.id) } } label: {
                         Text("날짜별").accessibilityLabel("날짜별에서 보기")
                     }
                     .buttonStyle(OutlineButtonStyle(

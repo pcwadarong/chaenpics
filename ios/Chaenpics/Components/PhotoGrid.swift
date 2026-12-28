@@ -93,6 +93,8 @@ struct PhotoGrid: View {
     var scrollDate: GridScrollDate?
     /// 바뀌면 그 사진의 칸을 보이는 영역 가운데로 스크롤한다. 폭과 머리글 높이를 재기 전에 오면 잰 뒤에 한다.
     var reveal: GridReveal?
+    /// `reveal`의 칸으로 스크롤했을 때.
+    var revealed: () -> Void = {}
 
     @State private var visibleSections = VisibleSections()
     @State private var builtRange: BuiltRange?
@@ -375,6 +377,7 @@ struct PhotoGrid: View {
             builtRange = range
             await Task.yield()
             scroll.scrollTo(id, anchor: anchor)
+            revealed()
         }
     }
 

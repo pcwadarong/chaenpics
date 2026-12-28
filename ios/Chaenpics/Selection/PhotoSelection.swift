@@ -76,15 +76,13 @@ struct PhotoSelection: Equatable, Sendable {
     private static func selected(_ photoIds: [Photo.ID], in cells: [PhotoGridCell]) -> SelectedCells {
         guard !photoIds.isEmpty else { return SelectedCells(cells: []) }
         let orders = Dictionary(uniqueKeysWithValues: photoIds.enumerated().map { ($1, $0) })
-        return SelectedCells(cells: cells
-            .compactMap { cell -> (order: Int, cell: PhotoGridCell)? in
-                let cellOrders = cell.photos.compactMap { orders[$0.id] }
-                guard cellOrders.count == cell.photos.count, let order = cellOrders.min() else { return nil }
-                return (order, cell)
-            }
-            .sorted { $0.order < $1.order }
-            .map(\.cell)
-        )
+        // 그리드 순서로 먼저 걸러 둔다. 맨 앞 칸은 고른 순서로 다시 놓기 전에 정한다.
+        let picked = cells.compactMap { cell -> (order: Int, cell: PhotoGridCell)? in
+            let cellOrders = cell.photos.compactMap { orders[$0.id] }
+            guard cellOrders.count == cell.photos.count, let order = cellOrders.min() else { return nil }
+            return (order, cell)
+        }
+        return SelectedCells(cells: picked.sorted { $0.order < $1.order }.map(\.cell), firstInGrid: picked.first?.cell)
     }
 
     /// `selected(in:)`에서 빠진 사진을 잊는다. 남겨 두면 거르기를 풀었을 때 고른 채로 다시 나온다.
@@ -120,6 +118,8 @@ struct PhotoSelection: Equatable, Sendable {
 /// 고른 순서대로 놓인 칸.
 struct SelectedCells {
     let cells: [PhotoGridCell]
+    /// 고른 칸 중 그리드에서 맨 앞 칸. "날짜별에서 보기"가 이 칸을 보여 준다.
+    var firstInGrid: PhotoGridCell?
 
     /// 묶음 안의 사진까지.
     var photos: [Photo] { cells.flatMap(\.photos) }
