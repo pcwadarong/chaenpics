@@ -33,10 +33,10 @@ struct HTTPPhotoRepositoryTests {
         let requests = FakeServer.requests(host)
         #expect(requests.filter { $0.path == "/photos" }.count == (seed.library.photos.count + 1) / 2)
         #expect(requests.filter { $0.path == "/folders" }.count == (seed.library.folders.count + 1) / 2)
-        // 가리키는 목록을 먼저, 폴더를 마지막에 받는다.
+        // `/sync`의 토큰을 먼저 받고, 가리키는 목록을 먼저, 폴더를 마지막에 받는다.
         let order = requests.map(\.path).reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
         #expect(order == [
-            "/faces", "/people/hidden", "/cleanup/dismissed", "/photo-tags", "/memos", "/links", "/similar-members",
+            "/sync", "/faces", "/people/hidden", "/cleanup/dismissed", "/photo-tags", "/memos", "/links", "/similar-members",
             "/similar-groups", "/tags", "/photos", "/photos/trash", "/folders",
         ])
         #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer test" })

@@ -16,6 +16,11 @@ private func isLastList(_ request: URLRequest) -> Bool {
     request.httpMethod == "GET" && request.path == "/folders" && request.url!.query() == nil
 }
 
+/// 받기 하나의 마지막 요청. 전체 받기면 `/folders` 첫 장, 바뀐 것 받기면 `GET /sync?since=`다.
+private func isLastOfLoad(_ request: URLRequest) -> Bool {
+    isLastList(request) || (request.path == "/sync" && request.url!.query()?.contains("since=") == true)
+}
+
 /// 디스크에 목록을 남긴 뒤 `elsewhere`(앱을 닫은 동안 다른 기기가 하는 일)를 하고, 같은 디스크로 다시 켠다.
 /// 다시 켠 저장소의 받기는 `gate`가 열 때까지 마지막 목록에서 멈춘다. 답은 문을 연 때의 서버 값이다.
 private struct Restarted {
@@ -26,15 +31,18 @@ private struct Restarted {
     /// 다시 켜기 전에 받은 수.
     private let warmFetches: Int
 
+    /// `syncs`면 서버가 `/sync`를 받는다. 다시 켠 저장소는 디스크의 토큰으로 바뀐 것만 받는다.
     init(
+        syncs: Bool = false,
         prepare: @Sendable (HTTPPhotoRepository, WriteServer) async throws -> Void = { _, _ in },
         elsewhere: @Sendable (String, WriteServer) async throws -> Void = { _, _ in }
     ) async throws {
         let server = try WriteServer()
+        if syncs { server.serveSync() }
         let gate = Gate()
         let isGated = HitCount()
         let host = FakeServer.start { request in
-            guard isGated.value > 0, isLastList(request) else { return server.handle(request) }
+            guard isGated.value > 0, isLastOfLoad(request) else { return server.handle(request) }
             return .later {
                 _ = await gate.enter()
                 return server.handle(request)
@@ -46,15 +54,15 @@ private struct Restarted {
         try await prepare(first, server)
         try await elsewhere(host, server)
         isGated.add()
-        warmFetches = FakeServer.requests(host).filter(isLastList).count
+        warmFetches = FakeServer.requests(host).filter(isLastOfLoad).count
         self.server = server
         self.host = host
         self.gate = gate
         repository = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
     }
 
-    /// 다시 켠 뒤 목록 전체를 받은 수.
-    var fullFetches: Int { FakeServer.requests(host).filter(isLastList).count - warmFetches }
+    /// 다시 켠 뒤 받은 수. 전체 받기와 바뀐 것 받기를 같이 센다.
+    var fullFetches: Int { FakeServer.requests(host).filter(isLastOfLoad).count - warmFetches }
 }
 
 /// 캐시를 두지 않는 다른 기기의 쓰기.
@@ -64,10 +72,10 @@ private func otherDevice(_ host: String, _ edits: [Photo.ID: PhotoEdits]) async 
 
 @Suite(.timeLimit(.minutes(1)))
 struct SavedFirstTests {
-    @Test("켤 때 서버의 답을 기다리지 않고 디스크의 목록을 보이고, 뒤에서 받은 값이 다르면 떠 있는 화면이 알림 없이 다시 읽어야 한다")
+    @Test("켤 때 서버의 답을 기다리지 않고 디스크의 목록을 보이고, 뒤에서 받은 값이 다르면 떠 있는 화면이 알림 없이 다시 읽어야 한다", arguments: [false, true])
     @MainActor
-    func savedListShowsFirstAndScreensRereadQuietly() async throws {
-        let restarted = try await Restarted(elsewhere: { host, _ in try await otherDevice(host, favoriteOn("photo-03")) })
+    func savedListShowsFirstAndScreensRereadQuietly(syncs: Bool) async throws {
+        let restarted = try await Restarted(syncs: syncs, elsewhere: { host, _ in try await otherDevice(host, favoriteOn("photo-03")) })
         let repository = restarted.repository
         let model = ServerStatusModel(connection: repository)
 
@@ -92,10 +100,10 @@ struct SavedFirstTests {
         #expect(restarted.fullFetches == 1)
     }
 
-    @Test("뒤에서 받은 값이 디스크와 같으면 화면이 다시 읽지 않고 쓰기도 막지 않아야 한다")
+    @Test("뒤에서 받은 값이 디스크와 같으면 화면이 다시 읽지 않고 쓰기도 막지 않아야 한다", arguments: [false, true])
     @MainActor
-    func sameValueNeedsNoReread() async throws {
-        let restarted = try await Restarted()
+    func sameValueNeedsNoReread(syncs: Bool) async throws {
+        let restarted = try await Restarted(syncs: syncs)
         let repository = restarted.repository
         let model = ServerStatusModel(connection: repository)
         _ = try await repository.allPhotos()
@@ -108,9 +116,9 @@ struct SavedFirstTests {
         #expect(await repository.state().mustReread == false)
     }
 
-    @Test("이 앱의 쓰기만 끼었으면 켠 뒤 받은 값의 revision이 달라도 쓰기를 막지 않아야 한다")
-    func ownWriteOnlyDoesNotBlock() async throws {
-        let restarted = try await Restarted(prepare: { first, _ in
+    @Test("이 앱의 쓰기만 끼었으면 켠 뒤 받은 값의 revision이 달라도 쓰기를 막지 않아야 한다", arguments: [false, true])
+    func ownWriteOnlyDoesNotBlock(syncs: Bool) async throws {
+        let restarted = try await Restarted(syncs: syncs, prepare: { first, _ in
             _ = try await first.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
         })
         let repository = restarted.repository
@@ -124,9 +132,9 @@ struct SavedFirstTests {
 
     /// `confirmCurrent`: 디스크의 값을 본 채 누른 쓰기는 뒤의 받기를 기다렸다가, 그사이 다른 기기가 바꿨으면 보내지 않는다.
     /// 그 받기가 끝나자마자 화면이 조용히 다시 읽어 막기를 풀어도(`rereadsQuietly`), 기다리던 쓰기는 막힌다.
-    @Test("디스크의 값을 본 채 누른 쓰기는 뒤의 받기를 기다리고, 그사이 서버가 바뀌었으면 보내지 않아야 한다")
-    func writeOnSavedValueWaitsAndIsBlocked() async throws {
-        let restarted = try await Restarted(elsewhere: { host, _ in try await otherDevice(host, favoriteOn("photo-03")) })
+    @Test("디스크의 값을 본 채 누른 쓰기는 뒤의 받기를 기다리고, 그사이 서버가 바뀌었으면 보내지 않아야 한다", arguments: [false, true])
+    func writeOnSavedValueWaitsAndIsBlocked(syncs: Bool) async throws {
+        let restarted = try await Restarted(syncs: syncs, elsewhere: { host, _ in try await otherDevice(host, favoriteOn("photo-03")) })
         let repository = restarted.repository
         _ = try await repository.allPhotos()
         await restarted.gate.waitForCalls(1)
@@ -147,14 +155,14 @@ struct SavedFirstTests {
     }
 
     /// `PhotoEditor.check`: 다른 기기가 다른 폴더로 옮긴 사진을 디스크의 옛 폴더 화면에서 골라 지우거나 옮기면 보내지 않는다.
-    @Test("다른 기기가 다른 폴더로 옮긴 사진을 디스크의 옛 화면에서 골라 지우거나 옮기면 막아야 한다", arguments: [true, false])
+    @Test("다른 기기가 다른 폴더로 옮긴 사진을 디스크의 옛 화면에서 골라 지우거나 옮기면 막아야 한다", arguments: [true, false], [false, true])
     @MainActor
-    func photoMovedElsewhereIsNotTrashedOrMoved(isTrash: Bool) async throws {
+    func photoMovedElsewhereIsNotTrashedOrMoved(isTrash: Bool, syncs: Bool) async throws {
         let seed = try SeedServer()
         let photo = try #require(seed.library.photos.first { $0.id == "photo-05" })
         let others = seed.library.folders.filter { $0.id != photo.folderId }
         let (elsewhere, target) = (others[0], others[1])
-        let restarted = try await Restarted(elsewhere: { _, server in
+        let restarted = try await Restarted(syncs: syncs, elsewhere: { _, server in
             server.changeElsewhere { seed in
                 let index = seed.library.photos.firstIndex { $0.id == photo.id }!
                 seed.library.photos[index].folderId = elsewhere.id
@@ -172,15 +180,15 @@ struct SavedFirstTests {
 
     /// BatchSender(PR 229): 켠 직후 디스크의 화면에서 누른 옮기기는 차례가 오면 서버에 다시 물어 다르면 보내지 않고,
     /// 고른 사진은 그대로여도 그사이 서버가 바뀌었으면 `confirmCurrent`가 막아 알림의 실패로 남는다.
-    @Test("켠 직후 디스크의 화면에서 누른 옮기기는, 그 사진이나 서버가 바뀌었으면 보내지 않고 실패로 알려야 한다")
+    @Test("켠 직후 디스크의 화면에서 누른 옮기기는, 그 사진이나 서버가 바뀌었으면 보내지 않고 실패로 알려야 한다", arguments: [false, true])
     @MainActor
-    func queuedMoveFromSavedScreenIsNotSent() async throws {
+    func queuedMoveFromSavedScreenIsNotSent(syncs: Bool) async throws {
         let seed = try SeedServer()
         let moved = try #require(seed.library.photos.first { $0.id == "photo-05" })
         let kept = try #require(seed.library.photos.first { $0.id == "photo-04" })
         let target = try #require(seed.library.folders.first { $0.id != moved.folderId && $0.id != kept.folderId })
         let elsewhere = try #require(seed.library.folders.first { ![moved.folderId, kept.folderId, target.id].contains($0.id) })
-        let restarted = try await Restarted(elsewhere: { _, server in
+        let restarted = try await Restarted(syncs: syncs, elsewhere: { _, server in
             server.changeElsewhere { seed in
                 let index = seed.library.photos.firstIndex { $0.id == moved.id }!
                 seed.library.photos[index].folderId = elsewhere.id
@@ -197,6 +205,9 @@ struct SavedFirstTests {
             editor.batchSender.send(BatchForm(target: BatchTarget(action: .move(to: target), photos: [shown]), editor: editor))
         }
         await restarted.gate.waitForCalls(1)
+        // 두 번째 옮기기가 `confirmCurrent`에서 맞추는 받기를 기다릴 때 연다. `/sync`는 켜자마자 문에 닿아,
+        // 기다리지 않고 열면 그 옮기기가 오기 전에 받기가 끝나 조용히 다시 읽는 틈(`rereadsQuietly`)에 들어간다.
+        while await repository.library.joined < 1 { try await Task.sleep(for: .milliseconds(1)) }
         await restarted.gate.open(1)
         await editor.batchSender.untilIdle()
 
@@ -208,10 +219,10 @@ struct SavedFirstTests {
 
     /// 남은 변경 다시 보내기: 답을 못 받은 변경이 서버에 들어갔는지는 디스크가 아니라 서버의 값으로 정한다.
     /// 디스크는 답을 못 받아 바뀌기 전 값이라, 디스크로 정하면 들어간 변경을 남겨 두고 사용자에게 또 보내라고 한다.
-    @Test("켠 직후 남은 변경이 들어갔는지는 디스크가 아니라 서버의 값으로 정하고, 다시 보내도 두 번 바꾸지 않아야 한다")
-    func pendingChangeIsSettledByTheServer() async throws {
+    @Test("켠 직후 남은 변경이 들어갔는지는 디스크가 아니라 서버의 값으로 정하고, 다시 보내도 두 번 바꾸지 않아야 한다", arguments: [false, true])
+    func pendingChangeIsSettledByTheServer(syncs: Bool) async throws {
         let changeId = PhotoChange.newId()
-        let restarted = try await Restarted(prepare: { first, server in
+        let restarted = try await Restarted(syncs: syncs, prepare: { first, server in
             server.setMode { _, _ in .saveThenDrop }
             await #expect(throws: APIError.self) {
                 try await first.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: changeId)
@@ -399,12 +410,13 @@ private struct RestartedSheets {
     let repository: HTTPPhotoRepository
     let editor: PhotoEditor
 
-    init(elsewhere: (AttachmentServer) -> Void) async throws {
+    init(syncs: Bool = false, elsewhere: (AttachmentServer) -> Void) async throws {
         let server = try AttachmentServer()
+        if syncs { server.serveSync() }
         let gate = self.gate
         let isGated = HitCount()
         let host = FakeServer.start { request in
-            guard isGated.value > 0, isLastList(request) else { return server.handle(request) }
+            guard isGated.value > 0, isLastOfLoad(request) else { return server.handle(request) }
             return .later {
                 _ = await gate.enter()
                 return server.handle(request)
@@ -475,10 +487,10 @@ struct SavedSheetTests {
         try #require(seed.photos.first { $0.id != photoId && !$0.favorite }?.id)
     }
 
-    @Test("받아 둔 목록으로 연 메모를 다른 기기가 고쳤으면, 조용히 다시 읽은 뒤에도 저장하지 않고 쓴 글을 남겨야 한다")
-    func changedMemoIsNotOverwritten() async throws {
+    @Test("받아 둔 목록으로 연 메모를 다른 기기가 고쳤으면, 조용히 다시 읽은 뒤에도 저장하지 않고 쓴 글을 남겨야 한다", arguments: [false, true])
+    func changedMemoIsNotOverwritten(syncs: Bool) async throws {
         let memo = self.memo
-        let restarted = try await RestartedSheets { RestartedSheets.rewrite(memo, in: $0) }
+        let restarted = try await RestartedSheets(syncs: syncs) { RestartedSheets.rewrite(memo, in: $0) }
         let form = try await restarted.memoForm(memo)
         #expect(form.draft.text == memo.body, "시트는 받아 둔 글로 열린다")
         form.draft.text = "내가 쓴 글"
@@ -496,10 +508,10 @@ struct SavedSheetTests {
         #expect(restarted.server.writeLog.map(\.path) == ["/memos/\(memo.id)"])
     }
 
-    @Test("받아 둔 목록으로 연 링크를 다른 기기가 고쳤으면, 조용히 다시 읽은 뒤에도 저장하지 않고 쓴 주소를 남겨야 한다")
-    func changedLinkIsNotOverwritten() async throws {
+    @Test("받아 둔 목록으로 연 링크를 다른 기기가 고쳤으면, 조용히 다시 읽은 뒤에도 저장하지 않고 쓴 주소를 남겨야 한다", arguments: [false, true])
+    func changedLinkIsNotOverwritten(syncs: Bool) async throws {
         let link = self.link
-        let restarted = try await RestartedSheets { server in
+        let restarted = try await RestartedSheets(syncs: syncs) { server in
             server.change { library in
                 let index = library.links.firstIndex { $0.id == link.id }!
                 library.links[index] = PhotoLink(id: link.id, photoId: link.photoId, url: link.url, label: "다른 기기의 라벨", app: link.app)

@@ -168,6 +168,9 @@ targets:
       - ChaenpicsTests
       - path: ../docs/fixtures/photo-edit-v1.json
         buildPhase: resources
+      # /sync 답을 넣는 규칙은 서버 시험이 남긴 경우를 그대로 읽는다(api/test/sync.test.ts `expectCaught`).
+      - path: ../docs/fixtures/sync-cases.json
+        buildPhase: resources
     dependencies:
       - target: Chaenpics
     settings:

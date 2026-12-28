@@ -54,6 +54,8 @@ protocol PhotoRepository: OriginalFiles {
     ) async throws -> TrashChange
     /// 휴지통에 있는 사진 전체와 비우기 상태. 상태는 서버가 혼자 바꾸기도 해서, 휴지통 화면을 열 때와 비운 뒤에 다시 읽는다.
     func trashedPhotos() async throws -> [TrashedPhoto]
+    /// 휴지통에 있는 사진. 비우기 상태가 늦어도 되는 곳(새 사진 세기)이 쓴다. 서버 저장소는 받아 둔 목록에서 준다.
+    func knownTrashedPhotos() async throws -> [TrashedPhoto]
     /// 휴지통에서 원래 폴더로 되돌린다. 비우기를 기다리던 사진이면 비우기도 취소된다. 이미 휴지통에 없는 사진은 건너뛴다.
     /// 나머지는 `trashPhotos`와 같다. 이것을 `undoChange`로 되돌리면 30일을 처음부터 다시 센다.
     func restorePhotos(_ photoIds: Set<Photo.ID>, confirmedCount: Int?, changeId: PhotoChange.ID) async throws -> TrashChange
@@ -160,6 +162,10 @@ protocol PhotoRepository: OriginalFiles {
     func viewOriginal(of photo: Photo, decode: @Sendable (URL) -> UIImage?) async throws -> UIImage?
     /// 동영상 원본을 다 받기 전에 틀 수 있게 필요한 부분만 읽는 통로. 원본은 읽기만 한다.
     func originalStream(of photo: Photo) -> any OriginalStream
+}
+
+extension PhotoRepository {
+    func knownTrashedPhotos() async throws -> [TrashedPhoto] { try await trashedPhotos() }
 }
 
 extension PhotoRepository {

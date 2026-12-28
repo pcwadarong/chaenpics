@@ -247,6 +247,8 @@ struct LibrarySyncTests {
         #expect(Self.fullFetches(host) == 2)
         #expect(model.reloads == 1)
 
+        // 뒤에서 받은 값이 달라야 화면이 다시 읽는다. 같으면 받기만 하고 알리지 않는다.
+        server.changeElsewhere { $0.library.photos[0].favorite.toggle() }
         await repository.setActive(true)
         let deadline = ContinuousClock.now + .seconds(5)
         while await repository.state().backgroundSyncs < 1, ContinuousClock.now < deadline {

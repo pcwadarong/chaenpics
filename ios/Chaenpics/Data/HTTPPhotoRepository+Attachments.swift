@@ -101,7 +101,7 @@ extension HTTPPhotoRepository {
             request = AttachmentRequest(.post, "/memos/\(id)/remove", owner: await owner(ofMemo: id), body: NoValues())
         }
         let reply = try await send(
-            request, changeId: changeId, fallbackKey: edit.itemId, unchanged: edit.unchanged(from: seen, in: \.memos)
+            request, changeId: changeId, fallbackKey: edit.itemId, unchangedFrom: edit.update(from: seen).map(AttachmentSeen.memo)
         ) { reply, owners in
             LibraryPatch(memoOwners: owners.union((reply.memos ?? []).map(\.owner)), memos: reply.memos ?? [])
         }
@@ -126,7 +126,7 @@ extension HTTPPhotoRepository {
             request = AttachmentRequest(.post, "/links/\(id)/remove", owner: await owner(ofLink: id), body: NoValues())
         }
         let reply = try await send(
-            request, changeId: changeId, fallbackKey: edit.itemId, unchanged: edit.unchanged(from: seen, in: \.links)
+            request, changeId: changeId, fallbackKey: edit.itemId, unchangedFrom: edit.update(from: seen).map(AttachmentSeen.link)
         ) { reply, owners in
             let photoIds = owners.compactMap { if case .photo(let id) = $0 { id } else { nil } }
             return LibraryPatch(linksOf: Set(photoIds).union((reply.links ?? []).map(\.photoId)), links: reply.links ?? [])
@@ -159,14 +159,14 @@ extension HTTPPhotoRepository {
     /// 주인을 모르는 메모나 링크는 그 id로 줄을 세운다. 같은 메모의 다음 변경과는 순서가 지켜진다.
     private func send(
         _ request: AttachmentRequest, changeId: PhotoChange.ID, fallbackKey: String?,
-        unchanged: (@Sendable (HTTPLibrary) -> Bool)?,
+        unchangedFrom: AttachmentSeen?,
         patch: @escaping @Sendable (AttachedReply, Set<AttachmentOwner>) -> LibraryPatch
     ) async throws -> AttachedReply {
         let owners: Set<AttachmentOwner> = request.owner.map { [$0] } ?? []
         let keys: Set<String> = request.owner.map { [$0.key] } ?? Set([fallbackKey].compactMap(\.self))
         let content = request.body
         return try await sender.send(
-            request.method, request.path, changeId: changeId, photoIds: keys, as: AttachedReply.self, unchanged: unchanged,
+            request.method, request.path, changeId: changeId, photoIds: keys, as: AttachedReply.self, unchangedFrom: unchangedFrom,
             patch: { patch($0, owners) }
         ) { try APIClient.encoder.encode(ChangeBody(changeId: $0, content: content)) }
     }
@@ -180,10 +180,10 @@ private extension AttachmentEdit {
         }
     }
 
-    /// 고치기에서 본 값을 받았으면, 받아 둔 목록의 그것이 본 값과 같은지. 목록에 없으면 서버가 없다고 답하게 둔다.
-    func unchanged(from seen: Item?, in list: KeyPath<HTTPLibrary, [Item]> & Sendable) -> (@Sendable (HTTPLibrary) -> Bool)? {
-        guard case .update(let id, _) = self, let seen else { return nil }
-        return { library in library[keyPath: list].first { $0.id == id }.map { $0 == seen } ?? true }
+    /// 고치기에서 본 값. 고치기일 때만 견준다. 더하기는 견줄 것이 없고, 지우기는 지금처럼 본 값과 상관없이 지운다.
+    func update(from seen: Item?) -> Item? {
+        guard case .update(let id, _) = self, let seen, seen.id == id else { return nil }
+        return seen
     }
 }
 

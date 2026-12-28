@@ -108,7 +108,7 @@ final class ImportModel {
         return ImportModel(
             library: PhotoKitLibrary(), queue: center.queue,
             server: {
-                guard let photos = try? await repository.allPhotos(), let trashed = try? await repository.trashedPhotos() else { return nil }
+                guard let photos = try? await repository.allPhotos(), let trashed = try? await repository.knownTrashedPhotos() else { return nil }
                 return ServerPhotos(known: KnownOriginals(photos: photos), trashedAssetIds: Set(trashed.compactMap(\.photo.sourceAssetId)))
             },
             resume: { center.resume(known: $0) },

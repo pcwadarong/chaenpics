@@ -11,7 +11,12 @@ final class AttachmentServer: @unchecked Sendable {
     private var writes: [URLRequest] = []
     var isDown = false
 
+    /// nil이면 `/sync`가 없는 옛 서버처럼 404를 준다.
+    private var sync: FakeSync?
+
     init() throws { seed = try SeedServer() }
+
+    func serveSync() { lock.withLock { if sync == nil { sync = FakeSync() } } }
 
     var writeLog: [URLRequest] { lock.withLock { writes } }
 
@@ -32,6 +37,8 @@ final class AttachmentServer: @unchecked Sendable {
     func handle(_ request: URLRequest) -> FakeServer.Reply {
         lock.withLock {
             if isDown { return .drop(.cannotConnectToHost) }
+            if sync != nil, request.path == "/sync" { return sync!.reply(request, seed: seed) }
+            if sync != nil, request.path == "/faces/embeddings" { return FakeSync.embeddings(request, seed: seed) }
             guard request.httpMethod != "GET" else { return seed.reply(request, revision: "r\(revision)") }
             writes.append(request)
             let key = "\(request.httpMethod ?? "") \(request.path)"

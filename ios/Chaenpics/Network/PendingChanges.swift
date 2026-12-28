@@ -19,6 +19,24 @@ struct PendingChange: Codable, Equatable, Sendable {
     /// 서버가 새 id를 정해서, 답을 잃으면 이 목록에 없는 것이 생겼는지로 들어갔는지 본다(`isApplied(in:)`).
     /// 받아 둔 목록이 없었거나 이 표시가 생기기 전 빌드가 남긴 파일이면 nil이고, 짐작하지 않는다.
     var attachmentIdsBefore: [String]?
+    /// 고치기 시트가 본 메모나 링크. 다시 보내기 전에 서버의 지금 값과 견준다(`ChangeSender.resend`).
+    /// 답을 기다리다 앱이 꺼지면 남은 변경이 다음에 켤 때 다시 나간다. 그사이 다른 기기가 고쳤으면 옛 글로 덮는다.
+    /// 이 칸이 생기기 전의 파일은 nil이고, 지금처럼 견주지 않고 보낸다.
+    var unchangedFrom: AttachmentSeen?
+}
+
+/// 고치기에서 본 메모나 링크. 서버의 지금 목록에 그 id가 같은 값으로 있는지 본다.
+/// 없으면 견주지 않는다. 서버가 없다고 답하게 둔다(`memo_not_found`).
+enum AttachmentSeen: Codable, Equatable, Sendable {
+    case memo(Memo)
+    case link(PhotoLink)
+
+    func isCurrent(in library: HTTPLibrary) -> Bool {
+        switch self {
+        case .memo(let seen): library.memos.first { $0.id == seen.id }.map { $0 == seen } ?? true
+        case .link(let seen): library.links.first { $0.id == seen.id }.map { $0 == seen } ?? true
+        }
+    }
 }
 
 /// 지금 보내는 쓰기가 장소 이름 채우기인지. 채우기가 `editPhotos`를 이 안에서 부르면 `ChangeSender`가 대기 파일에 표시한다.
@@ -243,10 +261,11 @@ actor ChangeSender {
     /// 409 `change_id_reused`면 전체를 다시 받아 무엇이 저장됐는지 맞춘 뒤 새 id로 한 번 더 보낸다.
     /// 그래서 답의 `change_id`가 보낸 id와 다를 수 있다. 받는 쪽은 보낸 id가 아니라 답의 id로 되돌린다.
     /// `patch`는 답에서 받아 둔 목록에 넣을 값이다. 줄 안에서 넣어야 앞 쓰기의 답이 뒤 쓰기의 답을 덮지 않는다.
-    /// `unchanged`는 처음 보내기 직전에 받아 둔 목록으로 본다(`HTTPLibrarySync.whileWriting`). 거짓이면 보내지 않고 남기지도 않는다.
+    /// `unchangedFrom`은 처음 보내기 직전에 받아 둔 목록과 견준다(`HTTPLibrarySync.whileWriting`). 다르면 보내지 않고 남기지도 않는다.
+    /// 남긴 파일에도 적어, 답을 못 받아 다시 보낼 때 서버의 지금 값과 다시 견준다(`resendNow`).
     func send<Response: Decodable & Sendable>(
         _ method: APIClient.Method, _ path: String, changeId: PhotoChange.ID, photoIds: Set<Photo.ID>,
-        as _: Response.Type, unchanged: (@Sendable (HTTPLibrary) -> Bool)? = nil,
+        as _: Response.Type, unchangedFrom: AttachmentSeen? = nil,
         patch: @escaping @Sendable (Response) -> LibraryPatch,
         body: @escaping @Sendable (PhotoChange.ID) throws -> Data
     ) async throws -> Response {
@@ -258,14 +277,14 @@ actor ChangeSender {
             do {
                 response = try await self.save(
                     method, path, changeId: changeId.lowercased(), photoIds: photoIds, isPlaceFill: isPlaceFill,
-                    unchanged: unchanged, body: body
+                    unchangedFrom: unchangedFrom, body: body
                 )
             } catch PhotoRepositoryError.changeIdReused {
                 // 같은 id로 다른 내용이 먼저 저장됐다. 화면이 그 값을 보게 다시 받은 뒤에 이번 내용을 새 id로 보낸다.
                 try await library.refresh()
                 response = try await self.save(
                     method, path, changeId: PhotoChange.newId(), photoIds: photoIds, isPlaceFill: isPlaceFill,
-                    unchanged: unchanged, body: body
+                    unchangedFrom: unchangedFrom, body: body
                 )
             }
             await library.apply(patch(response))
@@ -275,12 +294,12 @@ actor ChangeSender {
 
     private func save<Response: Decodable & Sendable>(
         _ method: APIClient.Method, _ path: String, changeId: PhotoChange.ID, photoIds: Set<Photo.ID>, isPlaceFill: Bool,
-        unchanged: (@Sendable (HTTPLibrary) -> Bool)?, body: @Sendable (PhotoChange.ID) throws -> Data
+        unchangedFrom: AttachmentSeen?, body: @Sendable (PhotoChange.ID) throws -> Data
     ) async throws -> Response {
         func pending(_ id: PhotoChange.ID) throws -> PendingChange {
             PendingChange(
                 changeId: id, method: method, path: path, body: try body(id), photoIds: photoIds, savedAt: .now,
-                isPlaceFill: isPlaceFill ? true : nil
+                isPlaceFill: isPlaceFill ? true : nil, unchangedFrom: unchangedFrom
             )
         }
         var change = try pending(changeId)
@@ -290,6 +309,8 @@ actor ChangeSender {
         defer { delivering = nil }
         try store.save(change)
         let status: Int, data: Data
+        var unchanged: (@Sendable (HTTPLibrary) -> Bool)?
+        if let unchangedFrom { unchanged = { unchangedFrom.isCurrent(in: $0) } }
         do {
             (status, data) = try await deliver(change, unchanged: unchanged)
         } catch let error as AttachmentChangedElsewhere {
@@ -392,6 +413,19 @@ actor ChangeSender {
         // 채우기가 남긴 것은 사용자의 변경에 밀려나므로 앞에 있어도 기다리지 않는다. 다시 보낼 때 빈 칸만 채워 이번 값을 덮지 않는다.
         let earlier = all[..<index].filter { !$0.yieldsToUser }.flatMap { $0.photoIds.intersection(change.photoIds) }
         if !earlier.isEmpty { throw PhotoRepositoryError.pendingChangeNotSent(Set(earlier).sorted()) }
+        if let seen = change.unchangedFrom {
+            // 앞서 보낸 것이 들어갔으면 보낼 것이 없다. 아니면 고칠 때 본 값이 아직 서버의 값인지 본다.
+            // 받아 둔 목록이 아니라 서버의 지금 값으로 본다. 켠 직후면 받아 둔 것은 디스크의 옛 값일 수 있다.
+            let current = try await library.reload()
+            if change.isApplied(in: current) {
+                try store.remove(change.changeId)
+                return
+            }
+            guard seen.isCurrent(in: current) else {
+                try store.remove(change.changeId)
+                throw AttachmentChangedElsewhere()
+            }
+        }
         delivering = change.changeId
         defer { delivering = nil }
         var (status, data) = try await deliver(change, keepingReused: true)
