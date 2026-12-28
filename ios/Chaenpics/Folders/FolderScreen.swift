@@ -41,7 +41,7 @@ struct FolderScreen: View {
     var body: some View {
         // 들어올 때 받은 폴더는 그 뒤에 바뀐 이름과 보관 여부를 모른다.
         let current = model.loader.value?.folder ?? folder
-        let filter = filter.limited(to: model.loader.value?.tags ?? [])
+        let filter = model.loader.value?.chipFilter(filter) ?? filter
         let shown = model.loader.value?.hiding(editor.batchSender.hiddenIds(shownEditCount: model.loader.appliedEditCount))
         let grid = shown?.grid(filter: filter, expandedStackIds: expandedStackIds)
 

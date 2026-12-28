@@ -164,4 +164,24 @@ struct TripListTests {
         #expect(draw < .milliseconds(20))
         #expect(load < .seconds(2))
     }
+
+    // MARK: - 칩
+
+    @Test("다른 이름일 때 칩을 고른 채 폴더 이름을 여행으로 바꿨을 때, 여행 목록은 사진을 거르지 않아야 한다")
+    func tripListIgnoresChosenChips() throws {
+        let tag = try #require(library.tags.first)
+        var chosen = PhotoFilter(favoritesOnly: true)
+        chosen.toggle(tag.id)
+        let travel = try FolderDetail(
+            folderId: "folder-travel", folders: library.folders, photos: library.photos, tags: library.tags, photoTags: library.photoTags,
+            similarGroups: [], similarMembers: [], inboxId: "folder-inbox"
+        )
+        let jeju = try FolderDetail(
+            folderId: "folder-jeju", folders: library.folders, photos: library.photos, tags: library.tags, photoTags: library.photoTags,
+            similarGroups: [], similarMembers: [], inboxId: "folder-inbox"
+        )
+
+        #expect(travel.chipFilter(chosen).isEmpty)
+        #expect(jeju.chipFilter(chosen).favoritesOnly)
+    }
 }
