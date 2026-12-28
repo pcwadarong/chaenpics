@@ -2,7 +2,7 @@ import CoreLocation
 import Foundation
 
 /// 고른 사진을 넣을 폴더와 그 이유. `AGENTS.md`의 "폴더 고르는 순서" 중 사진 정보만으로 알 수 있는 것만 추천한다.
-/// 블로그에 쓸지, 오래 간직할지는 앱이 모른다. 집에서 먼지는 설정 탭에서 집 위치를 정했을 때만 본다.
+/// 블로그에 쓸지, 오래 간직할지는 앱이 모른다. 집에서 먼지는 설정 탭에서 집 위치를 정했을 때만 보고, 자주 가는 곳도 집처럼 본다.
 struct FolderRecommendation: Equatable, Sendable {
     enum Destination: Equatable, Sendable {
         case existing(Folder)
@@ -20,8 +20,8 @@ struct FolderRecommendation: Equatable, Sendable {
     }
 
     /// 한 장이라도 맞지 않거나, 맞는 폴더가 둘 이상이거나, 이미 모두 그 폴더에 있으면 nil이다.
-    /// `home`이 nil이면 집에서 먼 여행은 보지 않는다.
-    init?(for photos: [Photo], in tree: FolderTree, home: Coordinate? = nil) {
+    /// `homes`는 집과 자주 가는 곳이다. 비었으면 집에서 먼 여행은 보지 않는다.
+    init?(for photos: [Photo], in tree: FolderTree, homes: [Coordinate] = []) {
         guard !photos.isEmpty else { return nil }
         let found: (destination: Destination, reason: String)?
         if photos.allSatisfy(\.isScreenCapture) {
@@ -32,8 +32,8 @@ struct FolderRecommendation: Equatable, Sendable {
             let matches = trips.compactMap { trip in photos.tripReason(for: trip, in: tree).map { (trip, $0) } }
             if matches.count == 1, let match = matches.first {
                 found = (.existing(match.0), match.1)
-            } else if matches.isEmpty, let travel, let home {
-                found = photos.awayTrip(from: home, under: travel, in: tree)
+            } else if matches.isEmpty, let travel, !homes.isEmpty {
+                found = photos.awayTrip(from: homes, under: travel, in: tree)
             } else {
                 found = nil
             }
@@ -49,7 +49,7 @@ struct FolderRecommendation: Equatable, Sendable {
         reason = found.reason
     }
 
-    /// 집에서 이만큼 떨어져야 여행으로 본다. 곧은 거리다.
+    /// 집과 자주 가는 곳 모두에서 이만큼 떨어져야 여행으로 본다. 곧은 거리다.
     static let awayMeters: CLLocationDistance = 100_000
 }
 
@@ -76,14 +76,14 @@ private extension Photo {
 }
 
 private extension [Photo] {
-    /// 모든 사진이 집에서 멀고, 찍은 날이 이틀 이상 빈 날 없이 이어지고, 같은 시·도(외국이면 도시)에서 찍었을 때만
+    /// 모든 사진이 집과 자주 가는 곳 모두에서 멀고, 찍은 날이 이틀 이상 빈 날 없이 이어지고, 같은 시·도(외국이면 도시)에서 찍었을 때만
     /// `여행 / 2026.10 제주`를 준다. 그 이름의 폴더가 이미 있으면 그 폴더다.
     /// 이미 다른 여행 폴더에 든 사진이 있으면 추천하지 않는다. 사람이 정해 넣은 여행을 앱이 다시 나누지 않는다.
     func awayTrip(
-        from home: Coordinate, under travel: Folder, in tree: FolderTree
+        from homes: [Coordinate], under travel: Folder, in tree: FolderTree
     ) -> (destination: FolderRecommendation.Destination, reason: String)? {
         let isAway = { (photo: Photo) in
-            photo.location.map { $0.distance(to: home) >= FolderRecommendation.awayMeters } ?? false
+            photo.location.map { place in homes.allSatisfy { place.distance(to: $0) >= FolderRecommendation.awayMeters } } ?? false
         }
         let regions = Set(map(\.region))
         guard allSatisfy(isAway), regions.count == 1, let region = regions.first ?? nil,

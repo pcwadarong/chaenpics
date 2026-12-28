@@ -21,13 +21,13 @@ final class MoveForm: Identifiable {
     private var expandedIds: Set<Folder.ID> = []
     private let picker: BatchPicker
     private let destinations: any MoveDestinations
-    private let home: Coordinate?
+    private let homes: [Coordinate]
 
-    /// `home`은 설정 탭에서 정한 집 위치다. 없으면 집에서 먼 여행은 추천하지 않는다.
-    init(photos: [Photo], model: any MoveDestinations, editor: PhotoEditor, home: Coordinate? = nil) {
+    /// `homes`는 설정 탭에서 정한 집과 자주 가는 곳이다. 비었으면 집에서 먼 여행은 추천하지 않는다.
+    init(photos: [Photo], model: any MoveDestinations, editor: PhotoEditor, homes: [Coordinate] = []) {
         picker = BatchPicker(photos: photos, editor: editor)
         destinations = model
-        self.home = home
+        self.homes = homes
         recommendation = recommend(for: photos)
         switch recommendation?.destination {
         case .existing(let folder):
@@ -42,7 +42,7 @@ final class MoveForm: Identifiable {
     }
 
     private func recommend(for photos: [Photo]) -> FolderRecommendation? {
-        tree.flatMap { FolderRecommendation(for: photos, in: $0, home: home) }
+        tree.flatMap { FolderRecommendation(for: photos, in: $0, homes: homes) }
     }
 
     private var tree: FolderTree? { destinations.tree }
