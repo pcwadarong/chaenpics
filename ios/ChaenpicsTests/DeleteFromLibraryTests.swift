@@ -450,7 +450,7 @@ struct LibraryDeletionSafetyTests {
         let server = try WriteServer()
         server.setMode { _, _ in .drop }
         let host = FakeServer.start(server.handle)
-        let repository = makeRepository(host: host, maxAge: .zero, retryDelays: [.seconds(3)])
+        let repository = makeRepository(host: host, retryDelays: [.seconds(3)])
 
         let trash = Task { try await repository.trashPhotos(["photo-02"], confirmedCount: 1, changeId: PhotoChange.newId()) }
         while server.writeLog.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
@@ -468,7 +468,7 @@ struct LibraryDeletionSafetyTests {
         let server = try WriteServer()
         server.setMode { _, _ in .drop }
         let host = FakeServer.start(server.handle)
-        let repository = makeRepository(host: host, maxAge: .zero, retryDelays: [.seconds(3)])
+        let repository = makeRepository(host: host, retryDelays: [.seconds(3)])
 
         let turnOff = Task { try await repository.setLiveVideo(false, of: ["photo-03"], confirmedCount: 1, changeId: PhotoChange.newId()) }
         while server.writeLog.isEmpty { try await Task.sleep(for: .milliseconds(10)) }

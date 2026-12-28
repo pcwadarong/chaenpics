@@ -306,6 +306,8 @@ actor ChangeSender {
                 try await client.exchange(method, path, body: body, timeout: Self.writeTimeout)
             }
             await library.apply(patch(answer.status, answer.data))
+            // 변경 id가 없어 앞의 시도가 저장됐는지 모른다. 답은 마지막 시도의 것뿐이다.
+            if answer.retried { await library.needsFetch() }
             return answer
         }
     }
@@ -523,6 +525,7 @@ actor ChangeSender {
 
     /// 서버에 닿지 못했거나 5xx면 쉬었다가 같은 요청을 다시 보낸다. 끝까지 모르면 마지막 오류를 던진다.
     /// 전체 받기와 겹치지 않게 막는 것은 요청 하나를 보내는 동안뿐이다. 쉬는 동안에는 화면이 목록을 받을 수 있다.
+    /// 4xx와 5xx 뒤에는 다음 읽기가 목록을 다시 받는다. 거절은 받아 둔 값이 서버와 달라서일 때가 많고, 5xx는 저장됐는지 모른다.
     private func retrying(
         _ exchange: @escaping @Sendable () async throws -> (status: Int, data: Data)
     ) async throws -> (status: Int, data: Data, retried: Bool) {
@@ -531,6 +534,7 @@ actor ChangeSender {
             if attempt > 0 { try? await Task.sleep(for: retryDelays[attempt - 1]) }
             do {
                 let (status, data) = try await counted { try await library.whileWriting(exchange) }
+                if status >= 400 { await library.needsFetch() }
                 guard status >= 500 else { return (status, data, attempt > 0) }
                 lastError = ServerError.decode(status: status, data: data)
             } catch {

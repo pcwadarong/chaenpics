@@ -167,7 +167,7 @@ struct OfflineLibraryTests {
         let server = try WriteServer()
         let host = FakeServer.start(server.handle)
         let cache = emptyCache()
-        let library = HTTPLibrarySync(client: makeClient(host: host), cache: cache)
+        let library = HTTPLibrarySync(client: makeClient(host: host), cache: cache, outsideWrites: { 0 })
         var older = try await library.refresh().photos[1]
         older.favorite.toggle()
 
@@ -185,12 +185,12 @@ struct OfflineLibraryTests {
         let server = try WriteServer()
         let power = ServerSwitch()
         let host = FakeServer.start(power.wrap(server.handle))
-        let repository = makeRepository(host: host, maxAge: .zero)
+        let repository = makeRepository(host: host)
         _ = try await repository.allPhotos()
         _ = try await makeRepository(host: host).editPhotos(favoriteOn("photo-03"), confirmedCount: nil, changeId: PhotoChange.newId())
 
         power.isDown = true
-        #expect(try await repository.allPhotos().first { $0.id == "photo-03" }?.favorite == false)
+        #expect(try await repository.allPhotosAfterFetching().first { $0.id == "photo-03" }?.favorite == false)
         await #expect(throws: APIError.unreachable(.cannotConnectToHost)) {
             try await repository.editPhotos(favoriteOn("photo-02"), confirmedCount: nil, changeId: PhotoChange.newId())
         }

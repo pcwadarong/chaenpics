@@ -47,8 +47,27 @@ struct LoadableContent<Value: Sendable, Content: View>: View {
 
 extension View {
     /// 나타날 때마다 읽고, 다른 화면에서 저장한 수정을 반영한다. 서버에 다시 연결하면(`serverReloads`) 떠 있는 채로 다시 읽는다.
+    /// 읽기는 받아 둔 목록에서 한다. 서버에서 다시 받는 것은 당겨서 새로 고칠 때다(`refreshesLibrary`).
     func loads<Value: Sendable>(_ loader: Loader<Value>) -> some View {
         modifier(LoadsModifier(loader: loader))
+    }
+
+    /// 아래로 당기면 서버에서 목록을 다시 받고 떠 있는 화면이 모두 다시 읽는다(`pullToRefresh`).
+    /// 스크롤 뷰에 직접 단다. `refreshable`은 그 아래의 스크롤 뷰만 쓰는데, 읽는 내용(`loads`)은 대개 스크롤 뷰 안에 있다.
+    func refreshesLibrary() -> some View {
+        modifier(LibraryRefreshModifier())
+    }
+}
+
+private struct LibraryRefreshModifier: ViewModifier {
+    @Environment(\.pullToRefresh) private var pullToRefresh
+
+    func body(content: Content) -> some View {
+        if let pullToRefresh {
+            content.refreshable { await pullToRefresh() }
+        } else {
+            content
+        }
     }
 }
 

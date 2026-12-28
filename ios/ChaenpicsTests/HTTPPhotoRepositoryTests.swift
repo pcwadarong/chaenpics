@@ -104,10 +104,11 @@ struct HTTPPhotoRepositoryTests {
             }
             return seed.reply(request, revision: "r1")
         }
-        let repository = makeRepository(host: host, maxAge: .zero)
+        let repository = makeRepository(host: host)
         let before = try await repository.allPhotos()
 
         changing.add()
+        try await repository.library.refresh()
         #expect(try await repository.allPhotos() == before)
         #expect(changing.value == 1 + HTTPLibrarySync.maxAttempts)
     }
@@ -127,12 +128,13 @@ struct HTTPPhotoRepositoryTests {
                 return .json(409, #"{"error":"list_changed"}"#)
             }
         }
-        let library = HTTPLibrarySync(client: makeClient(host: host), maxAge: .zero)
+        let library = HTTPLibrarySync(client: makeClient(host: host), outsideWrites: { 0 })
         let before = try await library.current()
         let firstPages = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
         #expect(firstPages() == 1)
 
         changing.add()
+        await library.needsFetch()
         async let first = library.current()
         await gate.waitForCalls(1)
         async let second = library.current()
@@ -149,12 +151,12 @@ struct HTTPPhotoRepositoryTests {
         #expect(firstPages() == 1 + HTTPLibrarySync.maxAttempts)
     }
 
-    /// 한 화면이 여러 목록을 읽는 동안에는 받아 둔 것이 만료돼도 같은 시점의 값을 준다. 따로 읽으면 매번 새로 받는다.
-    /// 만료 직전에 읽기 시작한 화면이 사진은 옛 값, 태그는 새 값으로 섞어 그리던 것을 막는다.
+    /// 한 화면이 여러 목록을 읽는 동안에는 다시 받아야 해도 같은 시점의 값을 준다. 따로 읽으면 처음 읽기만 받는다.
+    /// 읽는 중에 다시 받게 된 화면이 사진은 옛 값, 태그는 새 값으로 섞어 그리던 것을 막는다.
     @Test func oneScreenReadGetsOneSnapshot() async throws {
         let seed = try SeedServer()
         let host = FakeServer.start { seed.reply($0, revision: "r1") }
-        let repository = makeRepository(host: host, maxAge: .zero)
+        let repository = makeRepository(host: host)
         let fullFetches = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
 
         _ = try await SnapshotRead.together {
@@ -166,6 +168,7 @@ struct HTTPPhotoRepositoryTests {
         #expect(fullFetches() == 1)
 
         // 스냅샷 안에서는 모르는 폴더를 만나도 다시 받지 않는다. 받으면 같은 화면의 목록끼리 시점이 섞인다.
+        await repository.library.needsFetch()
         await #expect(throws: PhotoRepositoryError.folderNotFound("folder-later")) {
             try await SnapshotRead.together {
                 _ = try await repository.folders()
@@ -174,9 +177,10 @@ struct HTTPPhotoRepositoryTests {
         }
         #expect(fullFetches() == 2)
 
+        await repository.library.needsFetch()
         _ = try await repository.allPhotos()
         _ = try await repository.tags()
-        #expect(fullFetches() == 4)
+        #expect(fullFetches() == 3)
     }
 
     /// 서버가 같은 `next_cursor`를 다시 주면 그 자리에서 멈춘다. 계속 받으면 끝나지 않는다.
@@ -211,7 +215,7 @@ struct HTTPPhotoRepositoryTests {
             }
             return seed.reply(request, revision: "r1")
         }
-        let library = HTTPLibrarySync(client: makeClient(host: host))
+        let library = HTTPLibrarySync(client: makeClient(host: host), outsideWrites: { 0 })
         let before = try await library.current()
 
         endless.add()
@@ -257,7 +261,7 @@ struct HTTPPhotoRepositoryTests {
     @Test func libraryKeepsHiddenRowsForTheNextLoad() async throws {
         let seed = try SeedServer()
         let host = FakeServer.start { seed.reply($0, revision: "r1") }
-        var library = try await HTTPLibrarySync(client: makeClient(host: host)).refresh()
+        var library = try await HTTPLibrarySync(client: makeClient(host: host), outsideWrites: { 0 }).refresh()
         library.photoTags.append(PhotoTag(photoId: "photo-late", tagId: library.tags[0].id))
 
         #expect(!library.visible.photoTags.contains { $0.photoId == "photo-late" })

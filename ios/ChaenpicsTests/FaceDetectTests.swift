@@ -491,7 +491,8 @@ struct HTTPAddFacesTests {
         let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
         _ = try await restarted.allPhotos()
         power.isDown = false
-        server.change { _ in }
+        // `revision`만 바뀌면 이 앱의 쓰기와 구별하지 못해 막지 않는다(`HTTPLibrary.showsSame`). 값을 바꾼다.
+        server.change { $0.photos[0].favorite.toggle() }
 
         await #expect(throws: LibraryOutdated()) {
             try await restarted.addFaces([DetectedFace(id: "face-photo-01-0", photoId: "photo-01", bbox: box)], changeId: PhotoChange.newId())

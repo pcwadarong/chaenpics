@@ -144,6 +144,7 @@ private struct FolderHomeContent: View {
             }
             .padding(.bottom, Theme.Spacing.screenMargin)
         }
+        .refreshesLibrary()
         .background(SwipeBackEnabler())
         .screenBackground()
         // 올리는 동안만 남은 장 수를 따라 읽는다.

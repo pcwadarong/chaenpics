@@ -43,6 +43,7 @@ struct ConnectionsScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, Theme.Spacing.screenMargin)
         }
+        .refreshesLibrary()
         .background(Theme.Colors.paper)
         // 가운데의 이름을 제목으로 둔다. 사진을 보고 돌아올 때 뒤로 버튼이 "‹ 지민"처럼 누구에게 돌아가는지 알려 준다.
         .navigationTitle(model.loader.value?.connections(of: center)?.center.name ?? "연결 보기")

@@ -160,8 +160,19 @@ struct SeedServer {
         case "/photos": page(library.photos, request: request, revision: revision)
         case "/photos/trash": page(trashed, request: request, revision: revision)
         case "/folders": page(library.folders, request: request, revision: revision)
-        default: .json(404, #"{"error":"not_found"}"#)
+        default: onePhoto(request.url!.path())
         }
+    }
+
+    /// `GET /photos/:id`. 휴지통에 있는 사진도 준다. 쓰기 직전의 확인(`currentPhotos`)이 묻는다.
+    private func onePhoto(_ path: String) -> FakeServer.Reply {
+        let parts = path.split(separator: "/")
+        guard parts.count == 2, parts[0] == "photos" else { return .json(404, #"{"error":"not_found"}"#) }
+        let id = String(parts[1])
+        guard let photo = library.photos.first(where: { $0.id == id }) ?? trashed.first(where: { $0.photo.id == id })?.photo else {
+            return .json(404, #"{"error":"photo_not_found","photo_ids":["\#(id)"]}"#)
+        }
+        return .json(200, String(decoding: try! APIClient.encoder.encode(photo), as: UTF8.self))
     }
 }
 
@@ -174,14 +185,17 @@ func makeClient(host: String) -> APIClient {
 /// 답을 기다리는 변경도 호스트마다 다른 폴더에 남긴다. 다시 보내기 전에 쉬지 않는다.
 /// 목록은 `cache`를 줄 때만 디스크에 둔다. 주지 않으면 앞의 테스트가 남긴 캐시를 읽지 않는다.
 func makeRepository(
-    host: String, maxAge: Duration = .seconds(30), files: PhotoFileCache? = nil, cache: LibraryCache? = nil,
-    pending: PendingChangeStore? = nil, retryDelays: [Duration] = [.zero, .zero]
+    host: String, syncInterval: Duration = .seconds(30 * 60), quietDelay: Duration = .seconds(120),
+    files: PhotoFileCache? = nil, cache: LibraryCache? = nil,
+    pending: PendingChangeStore? = nil, retryDelays: [Duration] = [.zero, .zero],
+    outsideWrites: @escaping @Sendable () -> Int = { 0 }, outsideWriteGap: Duration = .seconds(30)
 ) -> HTTPPhotoRepository {
     let client = makeClient(host: host)
     let directory = URL.temporaryDirectory.appending(path: "PhotoFileCacheTests-\(host)")
     return HTTPPhotoRepository(
-        client: client, maxAge: maxAge, files: files ?? PhotoFileCache(directory: directory), cache: cache,
-        pending: pending ?? pendingStore(host: host), retryDelays: retryDelays
+        client: client, syncInterval: syncInterval, quietDelay: quietDelay, files: files ?? PhotoFileCache(directory: directory), cache: cache,
+        pending: pending ?? pendingStore(host: host), retryDelays: retryDelays, outsideWrites: outsideWrites,
+        outsideWriteGap: outsideWriteGap
     )
 }
 
@@ -220,4 +234,12 @@ final class HitCount: @unchecked Sendable {
     private var count = 0
     var value: Int { lock.withLock { count } }
     func add() { lock.withLock { count += 1 } }
+}
+
+extension HTTPPhotoRepository {
+    /// 서버에서 다시 받아 보고 읽는다. 닿지 못하면 받아 둔 값을 준다(서버와 같은지 모르는 값).
+    func allPhotosAfterFetching() async throws -> [Photo] {
+        try? await syncLibrary()
+        return try await allPhotos()
+    }
 }

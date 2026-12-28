@@ -35,6 +35,13 @@ final class WriteServer: @unchecked Sendable {
     func keepChangingLists() { lock.withLock { listsKeepChanging = true } }
     func setMode(_ mode: @escaping @Sendable (_ request: URLRequest, _ write: Int) -> Mode) { lock.withLock { self.mode = mode } }
     var writeLog: [URLRequest] { lock.withLock { writes } }
+    /// 다른 기기가 바꾼 것처럼 목록을 바꾼다. `revision`도 바뀐다.
+    func changeElsewhere(_ edit: (inout SeedServer) -> Void) {
+        lock.withLock {
+            edit(&seed)
+            revision += 1
+        }
+    }
     var appliedCount: Int { lock.withLock { applied } }
 
     func handle(_ request: URLRequest) -> FakeServer.Reply {
@@ -73,6 +80,10 @@ final class WriteServer: @unchecked Sendable {
         for item in items {
             guard let id = item["id"] as? String, let set = item["set"] as? [String: Any],
                   let index = seed.library.photos.firstIndex(where: { $0.id == id }) else { continue }
+            if let folderId = set["folder_id"] as? String, seed.library.photos[index].folderId != folderId {
+                seed.library.photos[index].folderId = folderId
+                count += 1
+            }
             if let favorite = set["favorite"] as? Bool, seed.library.photos[index].favorite != favorite {
                 seed.library.photos[index].favorite = favorite
                 count += 1
@@ -460,7 +471,7 @@ struct HTTPWriteTests {
         let server = try WriteServer()
         server.setMode { _, _ in .drop }
         let host = FakeServer.start(server.handle)
-        let repository = makeRepository(host: host, maxAge: .zero, retryDelays: [.seconds(3), .seconds(3)])
+        let repository = makeRepository(host: host, retryDelays: [.seconds(3), .seconds(3)])
 
         let write = Task { try await repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: PhotoChange.newId()) }
         while server.writeLog.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
@@ -596,7 +607,7 @@ struct HTTPWriteTests {
                 return server.handle(request)
             }
         }
-        let repository = makeRepository(host: host, maxAge: .zero)
+        let repository = makeRepository(host: host)
         let fullFetches = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
 
         // 받는 중에 쓰기를 시작한다.
@@ -608,7 +619,8 @@ struct HTTPWriteTests {
         await gate.open(1)
         _ = try await read
         await gate.waitForCalls(2)
-        // 쓰는 중에 읽기를 시작한다.
+        // 쓰는 중에 다시 받아야 하는 읽기를 시작한다.
+        await repository.library.needsFetch()
         async let again = repository.allPhotos()
         try await Task.sleep(for: .milliseconds(50))
         #expect(fullFetches() == 1)

@@ -143,6 +143,7 @@ private struct PeopleHome: View {
             }
             .padding(.bottom, Theme.Spacing.screenMargin)
         }
+        .refreshesLibrary()
         .background(SwipeBackEnabler())
         .screenBackground()
         .sheet(item: $sheet) { sheet in

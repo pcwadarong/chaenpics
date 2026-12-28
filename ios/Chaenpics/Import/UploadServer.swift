@@ -102,7 +102,9 @@ struct HTTPUploadServer: UploadServer {
     }
 
     func record(_ photo: NewPhoto, in folderId: Folder.ID) async throws -> RecordedPhoto {
-        try await client.send(.post, "/photos", body: PhotoRecordBody(photo: photo, folderId: folderId))
+        let recorded: RecordedPhoto = try await client.send(.post, "/photos", body: PhotoRecordBody(photo: photo, folderId: folderId))
+        OutsideWrites.add()
+        return recorded
     }
 
     func addTags(_ tagIds: [Tag.ID], to photoId: Photo.ID, changeId: PhotoChange.ID) async throws {
@@ -112,6 +114,7 @@ struct HTTPUploadServer: UploadServer {
         _ = try await client.send(
             .patch, "/photo-tags", body: Body(changeId: changeId, photoIds: [photoId], addTagIds: tagIds), as: Reply.self
         )
+        OutsideWrites.add()
     }
 }
 
