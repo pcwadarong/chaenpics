@@ -402,7 +402,9 @@ struct FaceStrip: View {
         HStack(spacing: Theme.Spacing.photoGrid) {
             ForEach(0..<Self.count, id: \.self) { index in
                 if index < photoIds.count {
-                    ThumbnailView(photoId: photoIds[index], repository: repository, face: face.boxes[photoIds[index]])
+                    ThumbnailView(
+                        photoId: photoIds[index], repository: repository, face: face.boxes[photoIds[index]], outlinesFace: true
+                    )
                 } else {
                     Color.clear
                 }
@@ -465,9 +467,11 @@ struct FacePicks: View {
         return Button {
             if isPicked { picked.remove(member.id) } else { picked.insert(member.id) }
         } label: {
-            ThumbnailView(photoId: member.photoId, repository: repository, face: member.box)
-                .overlay { if !isPicked && dimsUnpicked { Theme.Colors.white.opacity(0.6) } }
-                .overlay(alignment: .topTrailing) { PickMark(isPicked: isPicked).padding(4) }
+            ThumbnailView(
+                photoId: member.photoId, repository: repository, face: member.box,
+                outlinesFace: true, dimsPhoto: !isPicked && dimsUnpicked
+            )
+                .overlay(alignment: .topTrailing) { PickMark(isPicked: isPicked).padding(1) }
                 .clipped()
                 .contentShape(.rect)
         }
@@ -480,10 +484,11 @@ struct FacePicks: View {
 }
 
 /// 고른 얼굴은 민트 바탕의 체크, 뺀 얼굴은 빈 흰 칸. 색만으로 가르지 않는다.
+/// 얼굴은 칸 높이의 80%쯤을 채우고 양옆에만 칸 폭의 20%쯤이 남는다. 그 틈의 맨 구석에 들어가는 크기라 얼굴 테두리와 눈, 입을 덮지 않는다.
 private struct PickMark: View {
     let isPicked: Bool
 
-    @ScaledMetric(relativeTo: .caption) private var size = 18
+    @ScaledMetric(relativeTo: .caption) private var size = 12
 
     var body: some View {
         Image(systemName: "checkmark")
@@ -508,7 +513,8 @@ struct FaceSquare: View {
     var body: some View {
         Group {
             if let photoId {
-                ThumbnailView(photoId: photoId, repository: repository, face: face)
+                // 이름이 정해진 인물의 대표 얼굴이라 묻지 않는다. 테두리를 두지 않는다.
+                ThumbnailView(photoId: photoId, repository: repository, face: face, outlinesFace: false)
             } else {
                 Theme.Colors.white
             }

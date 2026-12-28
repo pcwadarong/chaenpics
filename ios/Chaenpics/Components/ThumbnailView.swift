@@ -14,6 +14,10 @@ struct ThumbnailView: View {
     var fitsInside = false
     /// 넘기면 사진 전체 대신 이 얼굴 둘레를 잘라 보여준다(`FaceCrop`).
     var face: FaceBox? = nil
+    /// 얼굴 자리에 민트 테두리를 그린다. 이름을 묻는 얼굴에만 켠다. 옆 사람이 같이 잘려 들어와도 어느 얼굴인지 보이게 한다.
+    var outlinesFace = false
+    /// 사진만 흰 60%로 흐리고 테두리는 흐리지 않는다. 고르지 않은 칸도 어느 얼굴인지는 보여야 해서다.
+    var dimsPhoto = false
 
     /// 편집을 받아 사진 칸에 쓴다. 편집이 있는 칸은 꼭 넘겨야 해서 기본값을 두지 않는다.
     init(
@@ -29,11 +33,13 @@ struct ThumbnailView: View {
     }
 
     /// 얼굴 칸. 얼굴 `bbox`가 원본 공간이라 편집 없이 원본으로 그린다(docs/PHOTO_EDIT.md 2절).
-    init(photoId: Photo.ID, repository: any PhotoRepository, face: FaceBox?) {
+    init(photoId: Photo.ID, repository: any PhotoRepository, face: FaceBox?, outlinesFace: Bool, dimsPhoto: Bool = false) {
         self.photoId = photoId
         editJson = nil
         self.repository = repository
         self.face = face
+        self.outlinesFace = outlinesFace
+        self.dimsPhoto = dimsPhoto
     }
 
     /// 받은 그림과 그 사진. 칸이 다른 사진으로 바뀌었는데 앞 사진의 그림을 남기지 않게 같이 둔다.
@@ -56,7 +62,7 @@ struct ThumbnailView: View {
                 if let image {
                     Group {
                         if let face {
-                            FaceImage(image: image, face: face)
+                            FaceImage(image: image, face: face, outlined: outlinesFace, dimmed: dimsPhoto)
                         } else if fitsInside {
                             Image(uiImage: image)
                                 .resizable()
@@ -104,9 +110,12 @@ struct ThumbnailView: View {
     }
 
     /// 얼굴 둘레가 칸을 채우게 그림을 키우고 민다. 자를 수 없는 위치면 사진 전체를 채운다.
+    /// `image.size`는 EXIF 방향을 세운 크기라, 세운 썸네일에서 찾은 얼굴 위치(`AnalysisImageSource`)와 같은 공간이다.
     private struct FaceImage: View {
         let image: UIImage
         let face: FaceBox
+        let outlined: Bool
+        let dimmed: Bool
 
         var body: some View {
             GeometryReader { proxy in
@@ -116,11 +125,19 @@ struct ThumbnailView: View {
                         .resizable()
                         .frame(width: image.size.width * scale, height: image.size.height * scale)
                         .offset(x: -crop.minX * scale, y: -crop.minY * scale)
+                    if dimmed { Theme.Colors.white.opacity(0.6) }
+                    if outlined, let mark = FaceCrop.outline(of: face, in: image.size, crop: crop) {
+                        Rectangle()
+                            .strokeBorder(Theme.Colors.accent, lineWidth: Theme.Shape.faceOutline)
+                            .frame(width: mark.width * proxy.size.width, height: mark.height * proxy.size.height)
+                            .offset(x: mark.minX * proxy.size.width, y: mark.minY * proxy.size.height)
+                    }
                 } else {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
+                    if dimmed { Theme.Colors.white.opacity(0.6) }
                 }
             }
         }
