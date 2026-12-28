@@ -112,6 +112,10 @@ struct DaysScreen: View {
         .onChange(of: date) { showsWholeDay = false }
         .onChange(of: reveal, initial: true) { revealSearch.start(reveal, found: show(_:on:)) }
         .onChange(of: library?.revision) { revealSearch.search(found: show(_:on:)) }
+        // 읽기가 실패해 남은 요청이 나중에 성공한 읽기로 찾아지면, 그사이 고르기 시작한 칸을 풀고 보던 자리를 옮긴다.
+        .onChange(of: selection != nil) { _, isSelecting in if isSelecting { revealSearch.cancel() } }
+        // 탭을 떠났다 돌아왔을 때 옛 요청이 화면을 옮기지 않는다.
+        .onDisappear { revealSearch.cancel() }
     }
 
     /// 보러 온 사진의 날로 가서, 그 사진이 든 그리드를 보여 준다.
