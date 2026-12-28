@@ -310,6 +310,23 @@ struct FolderDeleteTests {
         #expect(deleter.justGone == FolderDeleter.Gone(serial: 2, folderIds: ["folder-blog"]))
     }
 
+    @Test("두 폴더 지우기가 한 줄에서 연달아 끝났을 때, 화면이 마지막 바뀜만 봐도 앞에 지운 폴더의 화면까지 닫아야 한다", .timeLimit(.minutes(1)))
+    func backToBackClosesBoth() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let deleter = FolderDeleter(repository: repository)
+        let keep = try await Self.plan("folder-keep", in: repository)
+        let blog = try await Self.plan("folder-blog", in: repository)
+
+        deleter.send(keep, mode: .remove)
+        deleter.send(blog, mode: .remove)
+        await deleter.untilIdle()
+
+        #expect(deleter.justGone == FolderDeleter.Gone(serial: 2, folderIds: ["folder-keep", "folder-blog"]))
+        // 간직을 열었다가 블로그 대기 안을 검색한 길이다. 둘 다 지웠으니 모두 닫는다.
+        let path: [FolderRoute] = [.folder(keep.folder), .search(in: blog.folder)]
+        #expect(FolderRoute.closing(deleter.justGone.folderIds, in: path).isEmpty)
+    }
+
     @Test("되돌린 뒤 답만 잃고 다시 눌렀을 때, 이미 되돌렸다는 답을 성공으로 받아 알림을 치우고 다시 읽어야 한다", .timeLimit(.minutes(1)))
     func undoAgainAfterLostAnswer() async throws {
         let repository = MockPhotoRepository(library: try .load())

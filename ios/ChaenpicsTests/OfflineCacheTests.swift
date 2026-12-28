@@ -33,6 +33,41 @@ private func pendingFiles(_ host: String) -> [String] {
 
 @Suite(.timeLimit(.minutes(1)))
 struct OfflineLibraryTests {
+    /// 폴더 지우기의 정리(`FolderDeleter.settle`)가 쓰는 목록. 서버에서 새로 받은 것만 주고,
+    /// 닿지 못했거나, 서버가 거절했거나, 디스크에서 꺼냈으면 nil이다. 옛 목록으로 정하면 지우기를 끝없이 다시 보낸다.
+    @Test func freshFolderIdsOnlyComeFromTheServer() async throws {
+        let server = try WriteServer()
+        let power = ServerSwitch()
+        let refusal = ServerSwitch()
+        let host = FakeServer.start(power.wrap { request in
+            refusal.isDown ? .json(500, #"{"error":"internal"}"#) : server.handle(request)
+        })
+        let cache = emptyCache()
+        let repository = makeRepository(host: host, cache: cache)
+        let folderIds = Set(try await repository.folders().map(\.id))
+        #expect(await repository.serverFolderIds() == folderIds)
+
+        await repository.library.needsFetch()
+        power.isDown = true
+        _ = try await repository.allPhotos()
+        #expect(await repository.serverFolderIds() == nil, "닿지 못했다")
+
+        power.isDown = false
+        _ = try await repository.allPhotos()
+        #expect(await repository.serverFolderIds() == folderIds, "다시 닿았다")
+
+        await repository.library.needsFetch()
+        refusal.isDown = true
+        _ = try await repository.allPhotos()
+        #expect(await repository.serverFolderIds() == nil, "서버가 거절했다")
+
+        refusal.isDown = false
+        power.isDown = true
+        let restarted = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
+        #expect(Set(try await restarted.folders().map(\.id)) == folderIds)
+        #expect(await restarted.serverFolderIds() == nil, "디스크에서 꺼냈다")
+    }
+
     /// 끝난 기준: 서버를 끈 채 앱을 다시 켜도 폴더와 사진 목록이 보인다.
     @Test func savedLibraryShowsAfterRestartWhileServerIsDown() async throws {
         let server = try WriteServer()
