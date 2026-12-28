@@ -182,7 +182,8 @@ final class ServerUITests: AppUITestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '받은 편지함 10장'")).firstMatch.appears(within: 10))
         capture("server-remove-undone")
 
-        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행'")).firstMatch
+        // 폴더 카드의 여행. 위의 "여행, 1개"는 여행 목록으로 가는 칸이다.
+        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행, 폴더'")).firstMatch
         travel.press(forDuration: 1)
         open("폴더 지우기")
         app.buttons["안의 것까지 휴지통으로"].tap()
@@ -202,7 +203,8 @@ final class ServerUITests: AppUITestCase {
         app.launch()
         discardLeftovers()
         XCTAssertTrue(inbox.appears(within: 15))
-        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행'")).firstMatch
+        // 폴더 카드의 여행. 위의 "여행, 1개"는 여행 목록으로 가는 칸이다.
+        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행, 폴더'")).firstMatch
         XCTAssertTrue(travel.appears(within: 10))
         travel.press(forDuration: 1)
         open("폴더 지우기")

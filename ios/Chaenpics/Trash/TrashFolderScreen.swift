@@ -109,7 +109,8 @@ struct TrashFolderScreen: View {
         .background(SwipeBackBlocker(isBlocked: isPurging))
         // 칸이 휴지통에서 나갔으면(복구, 비운 뒤 빼기, 다른 기기) 볼 것이 없어 돌아간다.
         .onChange(of: loader.value != nil && cell == nil) { _, isGone in if isGone { dismiss() } }
-        .selectsPhotos($selection, in: cells)
+        // 칸 전체의 복구와 비우기 막대가 늘 아래에 있어 하단 탭 자리를 쓴다.
+        .selectsPhotos($selection, in: cells, showsBar: true)
     }
 
     private func reload() { Task { await loader.load() } }

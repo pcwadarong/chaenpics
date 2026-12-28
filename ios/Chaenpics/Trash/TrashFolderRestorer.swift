@@ -135,6 +135,7 @@ final class TrashFolderRestorer {
             let restore = try await repository.restoreTrashedFolder(cell.id, confirmed: cell.counts, changeId: request.changeId)
             // 앞서 되돌린 요청을 다시 보낸 답이면 칸은 다시 휴지통에 있다.
             if !restore.isUndone {
+                deleter.forget(cell.folder.changeId)
                 restored.append(Done(cell: cell, restore: restore, newParentName: await parentName(of: restore, from: cell)))
             }
         } catch {

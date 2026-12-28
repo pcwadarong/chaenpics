@@ -183,26 +183,30 @@ extension View {
     }
 
     /// 고르는 화면에 단다. 안 보이게 된 사진을 고른 것에서 빼고, 고르는 동안 하단 탭을 숨긴다.
-    func selectsPhotos(_ selection: Binding<PhotoSelection?>, in cells: [PhotoGridCell]) -> some View {
-        modifier(PhotoSelecting(selection: selection, cells: cells))
+    /// `showsBar`면 고르지 않을 때도 화면 아래 막대가 있어 하단 탭을 늘 숨긴다(휴지통의 폴더 칸 화면).
+    func selectsPhotos(_ selection: Binding<PhotoSelection?>, in cells: [PhotoGridCell], showsBar: Bool = false) -> some View {
+        modifier(PhotoSelecting(selection: selection, cells: cells, showsBar: showsBar))
     }
 }
 
 private struct PhotoSelecting: ViewModifier {
     @Binding var selection: PhotoSelection?
     let cells: [PhotoGridCell]
+    let showsBar: Bool
 
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
+
+    private var hidesTabBar: Bool { showsBar || selection != nil }
 
     func body(content: Content) -> some View {
         content
             // 고른 사진이 달라질 때만 부르면, 드래그로 모두 뺀 채 거르기를 바꿨을 때 드래그 전 기록에 안 보이는 사진이 남는다.
             // 칸을 그대로 비교한다. 같은 목록을 넘기는 화면(날짜별)은 저장소가 같아 1만 장을 끄는 동안에도 바로 끝난다.
             .onChange(of: selection == nil ? [] : cells) { selection?.limit(to: cells) }
-            .onChange(of: selection == nil) { isSelectingPhotos.wrappedValue = selection != nil }
-            // 고르는 화면만 값을 바꾼다. 탭을 옮길 때 고르지 않던 탭이 늦게 사라지며 돌아온 탭의 고르는 중을 끄지 않게 한다.
-            .onAppear { if selection != nil { isSelectingPhotos.wrappedValue = true } }
-            .onDisappear { if selection != nil { isSelectingPhotos.wrappedValue = false } }
+            .onChange(of: selection == nil) { isSelectingPhotos.wrappedValue = hidesTabBar }
+            // 탭을 숨기는 화면만 값을 바꾼다. 탭을 옮길 때 고르지 않던 탭이 늦게 사라지며 돌아온 탭의 고르는 중을 끄지 않게 한다.
+            .onAppear { if hidesTabBar { isSelectingPhotos.wrappedValue = true } }
+            .onDisappear { if hidesTabBar { isSelectingPhotos.wrappedValue = false } }
     }
 }
 

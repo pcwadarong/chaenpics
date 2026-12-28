@@ -718,7 +718,8 @@ final class FolderUITests: AppUITestCase {
     /// 폴더째 버린 것은 휴지통에 폴더 칸 하나로 보이고, 열어서 복구하면 원래 모양으로 돌아오며 그 복구도 되돌릴 수 있어야 한다
     func testTrashFolderCell() {
         app.launch()
-        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행'")).firstMatch
+        // 폴더 카드의 여행. 위의 "여행, 1개"는 여행 목록으로 가는 칸이다.
+        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행, 폴더'")).firstMatch
         XCTAssertTrue(travel.appears(within: 5))
         travel.press(forDuration: 1)
         open("폴더 지우기")

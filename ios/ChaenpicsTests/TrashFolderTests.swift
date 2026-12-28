@@ -111,6 +111,25 @@ struct TrashFolderTests {
         #expect(editor.folderDeleter.changeCount > 0)
     }
 
+    @Test("휴지통으로 보낸 알림이 떠 있는 동안 칸을 복구하면, 그 알림을 내려 되돌리기가 둘 겹치지 않아야 한다")
+    func restoreRetiresDeleteNotice() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let editor = PhotoEditor(repository: repository)
+        let folders = try await repository.folders()
+        let plan = FolderDeletePlan(
+            folder: try #require(folders.first { $0.id == "folder-jeju" }), folders: folders, photos: try await repository.allPhotos()
+        )
+        editor.folderDeleter.send(plan, mode: .trash)
+        await editor.folderDeleter.untilIdle()
+        #expect(editor.folderDeleter.deletions.count == 1)
+
+        editor.folderRestorer.restore([try #require(try await load(repository, editor: editor).folders.first)])
+        await editor.folderRestorer.untilIdle()
+
+        #expect(editor.folderDeleter.deletions.isEmpty)
+        #expect(editor.folderRestorer.restored.count == 1)
+    }
+
     @Test("같은 이름이 생겼으면 묻지 않고 번호를 붙이고, 알림에 새 이름을 적어야 한다")
     func restoreRenamesOnClash() async throws {
         let repository = MockPhotoRepository(library: try .load())
