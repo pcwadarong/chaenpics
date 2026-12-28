@@ -113,6 +113,20 @@ final class Loader<Value: Sendable> {
         applyUnsavedFolderNames()
     }
 
+    /// 다른 화면에서 시작하거나 끝낸 폴더 이름 바꾸기까지 반영한다(`LoadsModifier`).
+    var unsavedFolderNames: [Folder.ID: UnsavedFolderName] { editor?.unsavedFolderNames ?? [:] }
+
+    /// 보내는 중인 폴더 이름이 바뀌었을 때. 새로 생기기만 했으면 바로 얹고, 끝난 바꾸기가 있으면 다시 읽는다.
+    /// 다른 화면에서 바꾸다 실패하면 이 화면에 얹어 둔 이름이 남아서다. 성공했으면 받아 둔 목록에 새 이름이 들어 있다.
+    func folderNamesChanged(from old: [Folder.ID: UnsavedFolderName]) async {
+        let current = unsavedFolderNames
+        if old.keys.allSatisfy({ current[$0] != nil }) {
+            applyUnsavedFolderNames()
+        } else {
+            await load()
+        }
+    }
+
     /// 보내는 중인 폴더 이름을 얹는다. 받아 둔 목록은 답이 온 뒤에야 바뀌어서, 그사이 읽으면 옛 이름이 온다.
     private func applyUnsavedFolderNames() {
         guard let names = editor?.unsavedFolderNames, !names.isEmpty, var named = value as? any FolderRenamable else { return }

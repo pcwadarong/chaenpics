@@ -160,7 +160,8 @@ struct FolderRenameTests {
         await repository.editGate.waitForCalls(2)
 
         await repository.editGate.open(1)
-        _ = try? await firstRename.value
+        // 뒤의 바꾸기가 가는 중이라, 앞의 실패는 알리지 않는다.
+        await #expect(throws: Never.self) { try await firstRename.value }
         #expect(model.keepFolder?.name == "늘 간직")
         await model.loader.load()
         #expect(model.keepFolder?.name == "늘 간직")
@@ -170,6 +171,49 @@ struct FolderRenameTests {
         await model.loader.load()
         #expect(model.keepFolder?.name == "늘 간직")
         #expect(try await repository.folders().first { $0.id == "folder-keep" }?.name == "늘 간직")
+    }
+
+    @Test("잇달아 두 번 바꾸고 둘 다 실패했을 때, 맨 처음 이름으로 돌아가고 마지막 실패만 알려야 한다", .timeLimit(.minutes(1)))
+    func bothRenamesFailRestoreTheFirstName() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load()), editStep: { _ in .waitThenFail })
+        let model = FolderHomeModel(repository: repository, editor: PhotoEditor(repository: repository))
+        await model.loader.load()
+        let keep = try #require(model.keepFolder)
+
+        let firstRename = Task { try await model.renameFolder(keep, to: "오래 간직") }
+        await repository.editGate.waitForCalls(1)
+        let secondRename = Task { try await model.renameFolder(try #require(model.keepFolder), to: "늘 간직") }
+        await repository.editGate.waitForCalls(2)
+
+        await repository.editGate.open(1)
+        await #expect(throws: Never.self) { try await firstRename.value }
+        await repository.editGate.open(2)
+        await #expect(throws: URLError.self) { try await secondRename.value }
+        #expect(model.keepFolder?.name == "간직")
+        await model.loader.load()
+        #expect(model.keepFolder?.name == "간직")
+    }
+
+    @Test("답 전에 폴더 안으로 들어간 뒤 실패했을 때, 폴더 안 제목도 원래 이름으로 돌아와야 한다", .timeLimit(.minutes(1)))
+    func failureAfterOpeningTheFolderRestoresItsTitle() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: try .load()), editStep: { _ in .waitThenFail })
+        let editor = PhotoEditor(repository: repository)
+        let home = FolderHomeModel(repository: repository, editor: editor)
+        await home.loader.load()
+        let keep = try #require(home.keepFolder)
+
+        let renaming = Task { try await home.renameFolder(keep, to: "오래 간직") }
+        await repository.editGate.waitForCalls(1)
+        let detail = FolderDetailModel(folderId: "folder-keep", repository: repository, editor: editor)
+        await detail.loader.load()
+        #expect(detail.loader.value?.folder.name == "오래 간직")
+
+        let before = detail.loader.unsavedFolderNames
+        await repository.editGate.open(1)
+        await #expect(throws: URLError.self) { try await renaming.value }
+        // 화면은 `LoadsModifier`가 `unsavedFolderNames`가 바뀔 때 부른다.
+        await detail.loader.folderNamesChanged(from: before)
+        #expect(detail.loader.value?.folder.name == "간직")
     }
 
     @Test("앱이 이름으로 찾는 맨 위 폴더일 때만, 이름을 바꾸면 멈추는 것을 알려야 한다")

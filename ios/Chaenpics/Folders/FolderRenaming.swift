@@ -17,23 +17,25 @@ extension FolderRenamable {
 }
 
 extension Loader where Value: FolderRenamable {
-    /// 보이는 이름을 먼저 바꾸고 보낸다. 서버가 거절하면 원래 이름으로 돌리고 던진다. 끝나면 받아 둔 목록에서 다시 읽는다.
+    /// 보이는 이름을 먼저 바꾸고 보낸다. 서버가 거절하면 바꾸기 전 이름으로 돌리고 던진다. 끝나면 받아 둔 목록에서 다시 읽는다.
     /// 보내는 동안의 이름은 `PhotoEditor`에 두어, 그사이 다시 읽어도 옛 이름으로 돌아가지 않는다.
-    /// 같은 폴더를 잇달아 바꾸면 마지막 바꾸기만 답이나 실패로 화면을 바꾼다. 앞의 것이 뒤에 고른 이름을 덮지 않는다.
+    /// 같은 폴더를 잇달아 바꾸면 마지막 바꾸기만 답이나 실패로 화면을 바꾼다. 앞의 것이 뒤에 고른 이름을 덮지 않고,
+    /// 앞의 실패는 뒤의 바꾸기가 가는 중이라 알리지 않는다. 모두 실패하면 처음 바꾸기 전의 이름으로 돌아간다.
     func renameFolder(_ folder: Folder, to name: String, in repository: any PhotoRepository) async throws {
         let shown = folder.renamed(to: Folder.normalizedName(name))
-        let order = editor?.beginFolderRename(folder.id, to: shown.name)
-        func isLatest() -> Bool {
-            guard let editor, let order else { return true }
-            return editor.endFolderRename(folder.id, order: order)
+        let order = editor?.beginFolderRename(folder, to: shown.name)
+        func end(saved: String?) -> FolderRenameEnd {
+            guard let editor, let order else { return .latest(fallback: nil) }
+            return editor.endFolderRename(folder.id, order: order, saved: saved)
         }
         update { $0.renameFolder(shown) }
         do {
             let renamed = try await repository.renameFolder(folder.id, to: name)
-            if isLatest() { update { $0.renameFolder(renamed) } }
+            if case .latest = end(saved: renamed.name) { update { $0.renameFolder(renamed) } }
         } catch {
-            if isLatest() { update { $0.renameFolder(folder) } }
-            Task { await load() }
+            defer { Task { await load() } }
+            guard case .latest(let fallback) = end(saved: nil) else { return }
+            update { $0.renameFolder(folder.renamed(to: fallback ?? folder.name)) }
             throw error
         }
         Task { await load() }

@@ -1012,25 +1012,51 @@ extension SimilarChange {
     static let laterChange = "묶음을 또 바꾼"
 }
 
-/// 보내는 중인 폴더 이름. `order`는 바꾸기를 시작한 순서다.
+/// 보내는 중인 폴더 이름. `order`는 마지막 바꾸기를 시작한 순서다.
 struct UnsavedFolderName: Equatable, Sendable {
     let name: String
     let order: Int
+    /// 마지막 바꾸기가 실패하면 돌아갈 이름. 잇달아 바꾸면 처음 바꾸기 전의 이름이고, 앞의 바꾸기가 저장되면 그 이름이다.
+    var fallback: String
+    /// `fallback`을 정한 바꾸기의 순서. 처음 이름이면 0이다. 답이 늦게 와도 먼저 시작한 저장이 뒤의 저장을 덮지 않게 본다.
+    var fallbackOrder = 0
+}
+
+/// 끝난 폴더 이름 바꾸기가 화면에 할 일.
+enum FolderRenameEnd: Equatable {
+    /// 그 폴더의 마지막 바꾸기였다. 실패했으면 `fallback`으로 돌린다. nil이면 바꾸기 전에 보이던 이름으로 돌린다.
+    case latest(fallback: String?)
+    /// 뒤에 시작한 바꾸기가 가는 중이다. 화면을 바꾸지 않고 실패도 알리지 않는다.
+    case superseded
 }
 
 extension PhotoEditor {
-    /// 폴더 이름 바꾸기를 시작한다. 같은 폴더를 다시 바꾸면 앞의 바꾸기는 더는 화면을 바꾸지 못한다(`endFolderRename`).
-    func beginFolderRename(_ id: Folder.ID, to name: String) -> Int {
+    /// 폴더 이름 바꾸기를 시작한다. `folder`는 지금 보이는 폴더다. 앞의 바꾸기가 가는 중이면 그것이 돌아갈 이름을 이어받는다.
+    func beginFolderRename(_ folder: Folder, to name: String) -> Int {
         folderRenameCount += 1
-        unsavedFolderNames[id] = UnsavedFolderName(name: name, order: folderRenameCount)
+        let pending = unsavedFolderNames[folder.id]
+        unsavedFolderNames[folder.id] = UnsavedFolderName(
+            name: name,
+            order: folderRenameCount,
+            fallback: pending?.fallback ?? folder.name,
+            fallbackOrder: pending?.fallbackOrder ?? 0
+        )
         return folderRenameCount
     }
 
-    /// 끝난 바꾸기가 그 폴더의 마지막 것이면 보내는 중인 이름을 지우고 true다.
-    /// 뒤에 시작한 바꾸기가 있으면 false라, 앞의 답이나 실패가 뒤에 고른 이름을 덮지 않는다.
-    func endFolderRename(_ id: Folder.ID, order: Int) -> Bool {
-        guard unsavedFolderNames[id]?.order == order else { return false }
+    /// 끝난 바꾸기를 적는다. `saved`는 저장된 이름이고 실패했으면 nil이다.
+    /// 그 폴더의 마지막 바꾸기면 보내는 중인 이름을 지운다. 아니면 저장된 이름을 뒤의 바꾸기가 실패할 때 돌아갈 이름으로 둔다.
+    func endFolderRename(_ id: Folder.ID, order: Int, saved: String?) -> FolderRenameEnd {
+        guard var pending = unsavedFolderNames[id] else { return .latest(fallback: nil) }
+        guard pending.order == order else {
+            if let saved, order > pending.fallbackOrder {
+                pending.fallback = saved
+                pending.fallbackOrder = order
+                unsavedFolderNames[id] = pending
+            }
+            return .superseded
+        }
         unsavedFolderNames[id] = nil
-        return true
+        return .latest(fallback: pending.fallback)
     }
 }
