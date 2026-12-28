@@ -82,6 +82,7 @@ private struct LoadsModifier<Value: Sendable>: ViewModifier {
             .onChange(of: loader.savedEditCount) { loader.applySavedEdits() }
             .onChange(of: loader.savedSimilarCount) { loader.applySavedEdits() }
             .onChange(of: loader.unsavedFolderNames) { old, _ in Task { await loader.folderNamesChanged(from: old) } }
+            .onChange(of: loader.folderDeleteCount) { Task { await loader.load() } }
             .task(id: reloads) { await loader.load() }
     }
 }

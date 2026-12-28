@@ -6,7 +6,12 @@ struct FolderHomeModel {
 
     init(repository: any PhotoRepository, editor: PhotoEditor) {
         self.repository = repository
-        loader = Loader(editor: editor) { try await Self.fetchHome(from: repository) }
+        // 답을 못 받은 채 닫은 폴더 지우기는 서버에서 새 목록을 받았을 때만 정리한다(`FolderDeleter.settle`).
+        loader = Loader(editor: editor) { [deleter = editor.folderDeleter] in
+            let home = try await Self.fetchHome(from: repository)
+            await deleter.settle()
+            return home
+        }
     }
 
     /// `parent`가 nil이면 맨 위 폴더를 만든다.

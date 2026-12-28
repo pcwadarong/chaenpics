@@ -44,13 +44,18 @@ extension Loader where Value: FolderRenamable {
 
 extension Folder {
     /// 앱이 이름으로 찾는 맨 위 폴더면, 이름을 바꿀 때 멈추는 것. 막지는 않고 시트에 알리기만 한다.
+    var renameNote: String? { lookupNote(after: "이름을 바꾸면") }
+
+    /// 지울 때 멈추는 것. 이름 바꾸기와 같은 것이 멈춘다.
+    var deleteNote: String? { lookupNote(after: "지우면") }
+
     /// 이름은 정리 탭(`CleanupContents`), 서버 알림(api `notify.ts`), 폴더 추천과 여행 폴더(`FolderTree.topFolder(named:)`)와 같다.
-    var renameNote: String? {
+    private func lookupNote(after action: String) -> String? {
         guard parentId == nil else { return nil }
         return switch name {
-        case "블로그 대기": "이름을 바꾸면 정리 탭과 알림이 이 폴더를 찾지 못해요"
-        case "여행": "이름을 바꾸면 여행 폴더를 추천하지 못하고, 안의 사진이 날짜별로 나뉘어 보여요"
-        case "아카이브": "이름을 바꾸면 캡처를 옮길 때 이 폴더를 추천하지 못해요"
+        case "블로그 대기": "\(action) 정리 탭과 알림이 이 폴더를 찾지 못해요"
+        case "여행": "\(action) 여행 폴더를 추천하지 못하고, 안의 사진이 날짜별로 나뉘어 보여요"
+        case "아카이브": "\(action) 캡처를 옮길 때 이 폴더를 추천하지 못해요"
         default: nil
         }
     }

@@ -129,6 +129,8 @@ final class PhotoEditor {
 
     /// 확인을 마친 옮기기와 삭제를 뒤에서 차례로 보낸다. 화면을 떠나도 끝까지 보내야 해서 편집기가 들고 있다.
     @ObservationIgnored private(set) lazy var batchSender = BatchSender(editor: self)
+    /// 폴더 지우기를 고르고 뒤에서 보낸다. 화면을 떠나도 끝까지 보내야 해서 편집기가 들고 있다.
+    @ObservationIgnored private(set) lazy var folderDeleter = FolderDeleter(repository: repository)
 
     private let repository: any PhotoRepository
     private var favoriteSaves: [Photo.ID: Task<Void, Never>] = [:]

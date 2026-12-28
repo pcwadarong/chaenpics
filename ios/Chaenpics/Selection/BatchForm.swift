@@ -88,6 +88,12 @@ final class BatchForm: Identifiable {
                 target = BatchTarget(action: target.action, photos: [])
                 return "서버가 아직 여러 묶음을 한 번에 지우지 못해서 아무것도 지우지 않았어요. 묶음을 하나씩 골라 지워 주세요"
             }
+            if case PhotoRepositoryError.folderNotFound = error, case .move = target.action {
+                // 옮길 폴더를 그사이 지웠다. 다시 보내도 같아 확인 버튼을 없애고, 폴더 나무가 지운 폴더를 빼도록 다시 읽게 한다.
+                target = BatchTarget(action: target.action, photos: [])
+                editor.folderDeleter.folderWentMissing()
+                return "그 폴더는 이미 없어요"
+            }
             if case PhotoRepositoryError.notInGroup = error {
                 target = BatchTarget(action: target.action, photos: [])
                 return "그사이에 묶음이 달라져서 아무것도 지우지 않았어요. 닫고 묶음을 다시 확인해 주세요"

@@ -13,6 +13,17 @@ protocol PhotoRepository: OriginalFiles {
     /// 이름만 바꾼다. 이름 규칙과 던지는 것은 `createFolder`와 같고, 지금 이름과 같으면 바꾸지 않고 그대로 준다.
     /// 받은 편지함은 바꾸지 않는다(서버는 409 `inbox_rename_forbidden`). 되돌리기는 폴더 만들기처럼 없다.
     func renameFolder(_ id: Folder.ID, to name: String) async throws -> Folder
+    /// 폴더를 지운다(`mode`). 서버가 쓰는 순간에 다시 센 수가 `confirmed`와 다르면 아무것도 바꾸지 않고
+    /// 지금 수를 담아 `folderCountsChanged`를 던진다. 받은 편지함은 `folderNotRemovable`, 없거나 이미 지운 폴더는 `folderNotFound`,
+    /// 휴지통으로 보낼 사진 중 지우는 중인 것이 있으면 `photoPurging`이다. 하위 폴더가 올라간 자리에 같은 이름이 있으면 서버가 번호를 붙인다.
+    /// 같은 `changeId`로 다시 보내면 다시 지우지 않고 처음 답을 준다. 답에는 사진이 없어 받아 둔 목록은 다음 읽기가 다시 받는다.
+    /// `undoChange(id:confirmedCount:)`에 `photoCount`(둘 이상일 때)를 보내 되돌린다.
+    func deleteFolder(
+        _ id: Folder.ID, mode: FolderDeleteMode, confirmed: FolderCounts, changeId: PhotoChange.ID
+    ) async throws -> FolderDeletion
+    /// 서버에서 새로 받은 폴더 목록의 id. 서버에 닿지 못해 받아 둔 목록만 있으면 nil이다. 받지 않고 지금 가진 것만 본다.
+    /// 답을 못 받은 폴더 지우기를 정리할 때(`FolderDeleter.settle`) 받아 둔 옛 목록으로 판단하지 않으려고 쓴다.
+    func serverFolderIds() async -> Set<Folder.ID>?
     /// 모든 폴더의 사진. 휴지통에 있는 사진은 뺀다.
     func allPhotos() async throws -> [Photo]
     /// 이 폴더에 바로 들어 있는 사진만 준다. 하위 폴더의 사진과 휴지통에 있는 사진은 뺀다.
@@ -151,7 +162,7 @@ protocol PhotoRepository: OriginalFiles {
     func unnameFaces(
         _ faceIds: Set<Face.ID>, from tagId: Tag.ID, confirmedCount: Int, changeId: PhotoChange.ID
     ) async throws -> PersonChange
-    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `setLiveVideo`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `unnameFaces`, `mergePerson`, `editSimilar`로 바꾼 것을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
+    /// `editPhotos`, `trashPhotos`, `restorePhotos`, `setLiveVideo`, `editTags`, `deleteTags`, `editMemo`, `editLink`, `nameFaces`, `unnameFaces`, `mergePerson`, `editSimilar`, `deleteFolder`로 바꾼 것을 모두 되돌린다. 그 뒤에 같은 값이 또 바뀐 사진이 있으면 아무것도 되돌리지 않고
     /// `changedLater`를 던진다. `changedLater`, `photoPurging`, `liveVideoErased`, 장 수의 순서로 확인한다.
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange
     /// 내보내기 직전의 사진. 그 사이에 휴지통에 들어갔거나 지워진 사진은 빠지고, 순서는 약속하지 않는다.
@@ -173,6 +184,11 @@ protocol PhotoRepository: OriginalFiles {
     func viewOriginal(of photo: Photo, decode: @Sendable (URL) -> UIImage?) async throws -> UIImage?
     /// 동영상 원본을 다 받기 전에 틀 수 있게 필요한 부분만 읽는 통로. 원본은 읽기만 한다.
     func originalStream(of photo: Photo) -> any OriginalStream
+}
+
+extension PhotoRepository {
+    /// 목데이터처럼 읽는 값이 곧 서버의 값인 저장소.
+    func serverFolderIds() async -> Set<Folder.ID>? { try? Set(await folders().map(\.id)) }
 }
 
 extension PhotoRepository {
@@ -288,6 +304,12 @@ enum PhotoRepositoryError: Error, Equatable {
     case changeNotFound(PhotoChange.ID)
     case alreadyUndone
     case changedLater([Photo.ID])
+    /// 되돌리려는 폴더 지우기 뒤에 올라간 하위 폴더의 이름이나 자리가 바뀌었거나 위 폴더도 지워졌다. 사진은 그대로라 장 수로 알리지 않는다.
+    case folderChangedLater([Folder.ID])
+    /// 지울 폴더 안의 사진이나 하위 폴더가 확인한 뒤에 바뀌었다. 아무것도 바꾸지 않았다. 지금 수로 다시 확인받는다.
+    case folderCountsChanged(FolderCounts)
+    /// 받은 편지함은 지울 수 없다.
+    case folderNotRemovable
     /// 휴지통에서 완전히 지우는 중인 사진. 다시 시도해도 바꿀 수 없다.
     case photoPurging([Photo.ID])
     /// 비우려는 사진이 그 사이에 휴지통에서 나갔다.

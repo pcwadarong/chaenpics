@@ -136,7 +136,10 @@ actor FakeUploadServer: UploadServer {
 
     func record(_ photo: NewPhoto, in folderId: Folder.ID) throws -> RecordedPhoto {
         records.append(photo.sha256)
-        if missingFolders.contains(folderId) { throw APIError.server(status: 404, code: "folder_not_found") }
+        if missingFolders.contains(folderId) {
+            // 서버의 본문 그대로 옮겨 앱이 받는 오류와 같게 한다(api/src/photo.ts `assertFoldersExist`).
+            throw ServerError.decode(status: 404, data: Data(#"{"error":"folder_not_found","folder_ids":["\#(folderId)"]}"#.utf8))
+        }
         if let remaining = recordsBeforeFailure {
             recordsBeforeFailure = remaining == 0 ? nil : remaining - 1
             if remaining == 0 { throw APIError.unreachable(.networkConnectionLost) }

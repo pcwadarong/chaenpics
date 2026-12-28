@@ -73,6 +73,8 @@ struct FolderMenuItems: View {
     let createSubfolder: (() -> Void)?
     /// 이름을 바꿀 수 없는 폴더(받은 편지함)면 nil이다.
     let rename: (() -> Void)?
+    /// 지울 수 없는 폴더(받은 편지함)면 nil이다.
+    var delete: (() -> Void)?
 
     var body: some View {
         if let createSubfolder {
@@ -81,6 +83,9 @@ struct FolderMenuItems: View {
         if let rename {
             Button(action: rename) { Label("이름 바꾸기", systemImage: "pencil") }
         }
+        if let delete {
+            Button(role: .destructive, action: delete) { Label("폴더 지우기", systemImage: "trash") }
+        }
         // 앱에는 이 값을 바꾸는 곳이 없어 누를 수 없는 상태로만 보인다.
         if folder.offlinePinned {
             Button {} label: { Label("기기에 보관 중", systemImage: "iphone") }
@@ -88,7 +93,7 @@ struct FolderMenuItems: View {
         }
     }
 
-    var hasItems: Bool { createSubfolder != nil || rename != nil || folder.offlinePinned }
+    var hasItems: Bool { createSubfolder != nil || rename != nil || delete != nil || folder.offlinePinned }
 }
 
 extension View {

@@ -546,6 +546,12 @@ actor HTTPLibrarySync {
         }
     }
 
+    /// 서버에서 새로 받아 아직 서버와 같다고 볼 수 있는 폴더 목록. 디스크에서 꺼냈거나, 닿지 못했거나, 다시 받아야 하면 nil이다.
+    func freshFolderIds() -> Set<Folder.ID>? {
+        guard let received, !received.isFromDisk, !mustFetch, !isOffline, !isRefused, unconfirmedRevision == nil else { return nil }
+        return Set(received.visible.folders.map(\.id))
+    }
+
     /// 받아 둔 목록이 서버와 다를 수 있다. 다음 읽기가 다시 받는다.
     /// 쓰기의 답이 바뀐 것을 다 담지 못하거나(되돌리기, 비우기), 서버가 쓰기를 거절했거나 5xx로 답했을 때 부른다.
     /// 그 전에 서버에 닿지 못하게 되면, 다시 닿았을 때 받아 둔 값이 이 앱의 쓰기로만 달라졌는지 모르므로 화면을 새로 읽게 한다.

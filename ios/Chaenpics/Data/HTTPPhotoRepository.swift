@@ -50,6 +50,7 @@ struct HTTPPhotoRepository: PhotoRepository, AnalysisThumbnailFetcher {
     }
 
     func folders() async throws -> [Folder] { try await library.current().folders }
+    func serverFolderIds() async -> Set<Folder.ID>? { await library.freshFolderIds() }
     /// 받아 둔 id가 있으면 그것을 주고 서버에는 뒤에서 묻는다. 켤 때 첫 화면이 이 답을 기다리지 않게 한다.
     /// 받은 편지함은 지우거나 바꾸는 라우트가 없어 id가 바뀌지 않고, 다른 서버에 붙으면 `LibraryCache.claim`이 지운다.
     /// 같은 주소의 서버를 처음부터 다시 만든 경우(로컬 DB 초기화)만 다음에 켤 때 맞는다.

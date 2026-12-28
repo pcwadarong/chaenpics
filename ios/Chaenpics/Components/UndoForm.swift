@@ -36,6 +36,13 @@ final class UndoForm {
             errorMessage = "그 뒤에 \(laterChange) 사진이 \(photoIds.count.photoCountText) 있어 하나도 되돌리지 않았어요\n"
                 // 휴지통으로 간 사진은 화면이 이름을 모른다.
                 + photoIds.map { fileName($0) ?? "휴지통에 있는 사진" }.joined(separator: "\n")
+        } catch PhotoRepositoryError.folderChangedLater {
+            // 사진은 그대로라 장 수와 이름을 늘어놓지 않는다.
+            errorMessage = "그 뒤에 폴더가 바뀌어 하나도 되돌리지 않았어요"
+        } catch let changed as FolderDeleter.UndoCountChanged {
+            // 다시 시도는 이 수로 보낸다(`FolderDeleter.undo`). 버튼을 다시 누르는 것이 새 수의 확인이다.
+            let count = changed.photoCount.photoCountText
+            errorMessage = "그사이 되돌릴 사진이 \(count)이 되었어요. 다시 시도하면 \(count)을 되돌려요"
         } catch PhotoRepositoryError.photoPurging {
             isFinal = true
             errorMessage = "완전히 지우는 중인 사진이 있어 되돌릴 수 없어요"

@@ -49,6 +49,8 @@ final class Loader<Value: Sendable> {
     }
 
     var savedEditCount: Int { editor?.savedEdits.count ?? 0 }
+    /// 폴더를 지우거나 되돌린 횟수. 답에 사진이 없어 고칠 값이 없으니 바뀌면 다시 읽는다(`LoadsModifier`).
+    var folderDeleteCount: Int { editor?.folderDeleter.changeCount ?? 0 }
     var savedSimilarCount: Int { editor?.similarSaves.count ?? 0 }
 
     var value: Value? {

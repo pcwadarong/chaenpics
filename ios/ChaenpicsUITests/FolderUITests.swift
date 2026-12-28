@@ -644,4 +644,56 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(confirm.disappears(within: 5))
         open("선택 취소")
     }
+
+    /// 폴더 카드를 꾹 눌러 지울 때, 시트가 두 길과 수를 보이고 휴지통으로는 확인 창으로 한 번 더 물어야 한다.
+    /// 지우면 카드가 사라지고 되돌리면 돌아오며, 폴더만 지우면 안의 사진이 받은 편지함으로 가야 한다.
+    /// 받은 편지함에는 폴더 지우기가 없어야 한다
+    func testDeleteFolder() {
+        app.launch()
+        let travel = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '여행'")).firstMatch
+        XCTAssertTrue(travel.appears(within: 5))
+        capture("delete-home-before")
+
+        travel.press(forDuration: 1)
+        capture("delete-menu")
+        open("폴더 지우기")
+        assertText("지우면 여행 폴더를 추천하지 못하고, 안의 사진이 날짜별로 나뉘어 보여요")
+        // 버튼 아래 수는 VoiceOver에 버튼의 힌트로 읽혀 글로는 찾지 않는다. 화면을 찍어 본다.
+        XCTAssertTrue(app.buttons["폴더만 지우기"].exists)
+        capture("delete-sheet")
+
+        app.buttons["안의 것까지 휴지통으로"].tap()
+        let all = app.buttons["모두 휴지통으로"]
+        XCTAssertTrue(all.appears(within: 5))
+        capture("delete-trash-confirm")
+        all.tap()
+        assertText("여행 폴더를 휴지통으로 보냈어요")
+        XCTAssertTrue(travel.disappears(within: 5))
+        capture("deleted-trash")
+
+        app.buttons["되돌리기"].firstMatch.tap()
+        let undo = app.buttons["27장 모두 되돌리기"]
+        XCTAssertTrue(undo.appears(within: 5))
+        capture("delete-undo-confirm")
+        undo.tap()
+        XCTAssertTrue(travel.appears(within: 5))
+        capture("delete-undone")
+
+        let keep = app.buttons["간직, 6장"]
+        XCTAssertTrue(keep.appears(within: 5))
+        keep.press(forDuration: 1)
+        open("폴더 지우기")
+        XCTAssertTrue(app.buttons["폴더만 지우기"].appears(within: 5))
+        capture("delete-sheet-keep")
+        app.buttons["폴더만 지우기"].tap()
+        assertText("간직 폴더를 지웠어요")
+        XCTAssertTrue(keep.disappears(within: 5))
+        XCTAssertTrue(app.buttons["받은 편지함 16장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 5))
+        capture("deleted-remove")
+
+        open("아카이브, 8장")
+        open("더 보기")
+        XCTAssertTrue(app.buttons["폴더 지우기"].appears(within: 5))
+        capture("delete-in-folder-menu")
+    }
 }

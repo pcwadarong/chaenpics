@@ -45,6 +45,12 @@ actor Counter {
     }
 }
 
+/// 서버에 닿는지. 끄면 `ScriptedRepository.serverFolderIds`가 nil이다(받아 둔 목록만 있다).
+actor FolderListServer {
+    private(set) var isOn = true
+    func set(_ on: Bool) { isOn = on }
+}
+
 /// 폴더 목록을 몇 번째로 읽는지, 사진을 몇 번째로 바꾸는지에 따라 늦게 끝나거나 실패한다.
 /// 늦게 돌려주는 값은 부른 순간의 것이라, 그 뒤에 만든 폴더가 들어 있지 않다.
 struct ScriptedRepository: PhotoRepository {
@@ -60,6 +66,7 @@ struct ScriptedRepository: PhotoRepository {
     }
 
     let base: MockPhotoRepository
+    let server = FolderListServer()
     let gate = Gate()
     let reads = Counter()
     let photoReads = Counter()
@@ -101,6 +108,11 @@ struct ScriptedRepository: PhotoRepository {
         self.step = step
     }
 
+    func serverFolderIds() async -> Set<Folder.ID>? {
+        guard await server.isOn else { return nil }
+        return try? Set(await base.folders().map(\.id))
+    }
+
     func folders() async throws -> [Folder] {
         let folders = try await base.folders()
         switch step(await reads.next()) {
@@ -124,6 +136,12 @@ struct ScriptedRepository: PhotoRepository {
     /// 사진 바꾸기처럼 `editStep`을 따른다.
     func renameFolder(_ id: Folder.ID, to name: String) async throws -> Folder {
         try await edit { try await base.renameFolder(id, to: name) }
+    }
+    /// 사진 바꾸기처럼 `editStep`을 따른다.
+    func deleteFolder(
+        _ id: Folder.ID, mode: FolderDeleteMode, confirmed: FolderCounts, changeId: PhotoChange.ID
+    ) async throws -> FolderDeletion {
+        try await edit { try await base.deleteFolder(id, mode: mode, confirmed: confirmed, changeId: changeId) }
     }
     func allPhotos() async throws -> [Photo] {
         let read = await photoReads.next()
