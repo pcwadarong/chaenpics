@@ -3,7 +3,7 @@ import { z } from "zod";
 import { DAY, isDay } from "../changes.ts";
 import type { AppEnv } from "../env.ts";
 import { ApiError } from "../errors.ts";
-import { LIST_COLUMNS, toPhoto, type PhotoRow } from "../photo.ts";
+import { LIST_COLUMNS, LIVE_FOLDER, toPhoto, type PhotoRow } from "../photo.ts";
 import { bindUsed } from "../similar.ts";
 import { toUtcSeconds, utcTime } from "../validate.ts";
 import { CLEANUP_LISTED } from "./cleanup.ts";
@@ -260,7 +260,7 @@ export async function readSync(db: D1Database, since: string | undefined, before
     read(`${PERSON} SELECT * FROM similar_members
       WHERE group_id IN (SELECT id FROM group_ids) OR photo_id IN (SELECT id FROM member_keys) ORDER BY rowid`),
     read(whole("tags", `${personChanged} OR ${grown("tags")}`)),
-    read(whole("folders", `${photoChanged} OR ${purged} OR EXISTS (SELECT 1 FROM photos WHERE rowid > ?5) OR ${grown("folders")}`)),
+    read(whole("folders", `${photoChanged} OR ${purged} OR EXISTS (SELECT 1 FROM photos WHERE rowid > ?5) OR ${grown("folders")}`, LIVE_FOLDER)),
     read(whole("dismissed_suggestions", `${personChanged} OR ${purged}`, `${HIDDEN_LISTED} OR ${CLEANUP_LISTED}`)),
   ]);
   rows_read += sumRows(results);

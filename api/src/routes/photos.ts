@@ -11,6 +11,8 @@ import {
   assertFoldersExist,
   assertNotPurging,
   findPhotos,
+  LIVE_FOLDER,
+  LIVE_FOLDER_IDS,
   newPhoto,
   photoEdits,
   readPhotoPage,
@@ -21,6 +23,7 @@ import {
 } from "../photo.ts";
 import { assertStored, findStorageKeys, liveVideoKey, signDownload } from "../storage.ts";
 import { changeId, MAX_PHOTOS, nowUtc, parseBody, photoIds, unique } from "../validate.ts";
+import { INBOX_FOLDER_ID } from "./folders.ts";
 
 const KEY_COLUMNS = {
   original: "r2_key",
@@ -163,6 +166,20 @@ async function assertVideosKept(db: D1Database, ids: string[]): Promise<void> {
   if (results.length > 0) throw new ApiError(409, "live_video_erased", { photo_ids: results.map(({ id }) => id) });
 }
 
+type RestoreFolder = { id: string; folder_id: string; live_id: string | null };
+
+/**
+ * 사진마다 지금 폴더와, 그 폴더부터 위로 따라 올라가 처음 만나는 살아 있는 폴더. 없으면 `live_id`가 null이다.
+ * 지운 폴더의 줄은 남아 있어서(migrations/0017) 위로 가는 길이 끊기지 않는다. `UNION`이라 줄이 잘못 돌고 돌아도 멈춘다.
+ */
+const RESTORE_FOLDER = `WITH RECURSIVE up (id, folder_id, at) AS (
+    SELECT p.id, p.folder_id, p.folder_id FROM json_each(?1) m JOIN photos p ON p.id = m.value
+    UNION SELECT up.id, up.folder_id, f.parent_id FROM up JOIN folders f ON f.id = up.at
+    WHERE f.deleted_at IS NOT NULL AND f.parent_id IS NOT NULL
+  )
+  SELECT up.id, up.folder_id, max(f.id) AS live_id FROM up LEFT JOIN folders f ON f.id = up.at AND f.${LIVE_FOLDER}
+  GROUP BY up.id, up.folder_id`;
+
 export const photos = new Hono<AppEnv>()
   /** 모든 폴더의 사진. 휴지통 사진은 뺀다. */
   .get("/", async (c) => {
@@ -267,12 +284,14 @@ export const photos = new Hono<AppEnv>()
       // 같은 영상을 쓰는 사진을 휴지통 비우기가 맡았으면 기록하지 않는다. 그 실행은 맡을 때 이 사진을 보지 못해 영상을 지운다.
       // 맡은 실행이 기록하기 전에 끝까지 돌았으면 이 확인을 지나므로, 기록한 뒤에 영상을 한 번 더 본다.
       // 묶음 확인도 여기서 한 번 더 한다. 위에서 확인한 뒤 출처가 다른 사진이 같은 번호로 먼저 기록될 수 있다.
+      // 폴더도 한 번 더 본다. 위에서 확인한 뒤 폴더가 지워지면 아무 데도 보이지 않는 사진이 된다.
       c.env.DB.prepare(
         `INSERT INTO photos (${names.join(", ")}) SELECT ${names.map(() => "?").join(", ")}
          WHERE NOT EXISTS (SELECT 1 FROM photos WHERE live_video_key = ? AND purge_run_id IS NOT NULL)
            AND NOT EXISTS (SELECT 1 FROM photos WHERE ${OTHER_SOURCE_IN_BUNDLE})
+           AND ? IN (${LIVE_FOLDER_IDS})
          ON CONFLICT (sha256) DO NOTHING RETURNING *`,
-      ).bind(...Object.values(columns), columns.live_video_key, bundle.id, bundle.source, bundle.sourceAssetId),
+      ).bind(...Object.values(columns), columns.live_video_key, bundle.id, bundle.source, bundle.sourceAssetId, body.folder_id),
       c.env.DB.prepare(
         "UPDATE folders SET updated_at = max(updated_at, ?1) WHERE id = (SELECT folder_id FROM photos WHERE id = ?2)",
       ).bind(now, id),
@@ -288,10 +307,11 @@ export const photos = new Hono<AppEnv>()
       return c.json(toPhoto(inserted), 201);
     }
     // 같은 파일의 기록 요청이 동시에 와서 다른 쪽이 먼저 들어갔거나, 묶음에 출처가 다른 사진이 먼저 들어갔거나,
-    // 같은 영상을 쓰는 사진을 지우는 중이다.
+    // 폴더가 지워졌거나, 같은 영상을 쓰는 사진을 지우는 중이다.
     const raced = await findExisting();
     if (raced !== null) return c.json(toPhoto(raced));
     await assertBundleMatches(c.env.DB, bundle);
+    await assertFoldersExist(c.env.DB, [body.folder_id]);
     throw new ApiError(409, "live_video_purging");
   })
   /**
@@ -348,13 +368,26 @@ export const photos = new Hono<AppEnv>()
       ),
     );
   })
+  /**
+   * 사진의 폴더가 지워졌으면 살아 있는 가장 가까운 위 폴더로, 없으면 받은 편지함으로 꺼낸다(docs/PLAN.md "폴더 지우기").
+   * 서버가 정해서 옛 앱과 웹도 같다. 옮긴 폴더는 기록에 남아 되돌리면 원래 폴더로 간다.
+   */
   .post("/restore", async (c) => {
     const body = await parseBody(c.req.raw, trashBody);
-    const targets = body.photo_ids.map((id) => ({ id, after: { deleted_at: null } }));
     return c.json(
-      await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: body.photo_ids }, (request) =>
-        changePhotos(c.env.DB, "restore", targets, body.confirmed_count, request),
-      ),
+      await changeOnce(c.env.DB, c.req, body, { table: "photos", photoIds: body.photo_ids }, async (request) => {
+        const { results } = await c.env.DB.prepare(RESTORE_FOLDER).bind(JSON.stringify(body.photo_ids)).all<RestoreFolder>();
+        const places = new Map(results.map((row) => [row.id, row]));
+        const targets = body.photo_ids.map((id) => {
+          const after: Record<string, string | null> = { deleted_at: null };
+          const place = places.get(id);
+          const into = place?.live_id ?? INBOX_FOLDER_ID;
+          // 폴더가 살아 있으면 지금처럼 폴더를 기록하지 않는다. 기록하면 그 뒤에 옮긴 사진의 복구를 되돌리지 못한다.
+          if (place !== undefined && into !== place.folder_id) after.folder_id = into;
+          return { id, after };
+        });
+        return changePhotos(c.env.DB, "restore", targets, body.confirmed_count, request);
+      }),
     );
   })
   /**

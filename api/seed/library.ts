@@ -56,7 +56,7 @@ async function findTakenFolderNames(db: D1Database): Promise<string[]> {
     .prepare(
       `SELECT f.id, f.name, s.value ->> 'id' AS seed_id, p.name AS parent_name
        FROM json_each(?) s
-       JOIN folders f ON f.parent_id IS s.value ->> 'parent_id' AND f.name = s.value ->> 'name'
+       JOIN folders f ON f.parent_id IS s.value ->> 'parent_id' AND f.name = s.value ->> 'name' AND f.deleted_at IS NULL
        LEFT JOIN folders p ON p.id = f.parent_id
        WHERE f.id <> s.value ->> 'id' AND s.value ->> 'id' NOT IN (SELECT id FROM folders)`,
     )

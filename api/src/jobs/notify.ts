@@ -1,3 +1,4 @@
+import { LIVE_FOLDER } from "../photo.ts";
 import { removeUnregisteredDevices } from "../routes/devices.ts";
 import { toUtcSeconds } from "../validate.ts";
 
@@ -53,7 +54,7 @@ export type NotifyResult = {
 };
 
 /**
- * 정리 화면의 "블로그 대기"와 같은 사진을 센다. 맨 위의 블로그 대기 폴더와 그 하위 폴더에 있고, 휴지통에 없고,
+ * 정리 화면의 "블로그 대기"와 같은 사진을 센다. 맨 위의 블로그 대기 폴더와 그 하위 폴더(지운 폴더는 빼고)에 있고, 휴지통에 없고,
  * 가져온 지 30일이 넘었고, 정리 화면에서 다시 추천 안 함을 누르지 않은 사진이다. 정확히 30일이면 아직이다.
  * 폴더로 옮긴 날은 저장하지 않아서 앱처럼 가져온 날(`imported_at`)부터 센다.
  */
@@ -61,8 +62,8 @@ export async function countBlogWaiting(db: D1Database, now: number): Promise<num
   const row = await db
     .prepare(
       `WITH RECURSIVE blog (id) AS (
-         SELECT id FROM folders WHERE parent_id IS NULL AND name = ?1
-         UNION SELECT f.id FROM folders f JOIN blog ON f.parent_id = blog.id
+         SELECT id FROM folders WHERE parent_id IS NULL AND name = ?1 AND ${LIVE_FOLDER}
+         UNION SELECT f.id FROM folders f JOIN blog ON f.parent_id = blog.id WHERE f.${LIVE_FOLDER}
        )
        SELECT count(*) AS n FROM photos p
        WHERE p.folder_id IN (SELECT id FROM blog) AND p.deleted_at IS NULL AND p.imported_at < ?2

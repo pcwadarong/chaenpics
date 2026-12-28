@@ -65,7 +65,7 @@ describe("시드를 넣을 수 없는 DB", () => {
   it("시드의 폴더 안에 같은 이름의 폴더가 있을 때도, 어느 폴더 안인지 알려야 한다", async () => {
     const { DB } = await server.env();
     const child = library.folders!.find(({ parent_id }) => parent_id === "folder-travel") as Json;
-    await DB.prepare("INSERT INTO folders VALUES ('folder-travel', NULL, '여행', 3, NULL, 0, '2026-12-01T00:00:00Z')").run();
+    await DB.prepare("INSERT INTO folders (id, parent_id, name, sort_order, cover_photo_id, offline_pinned, updated_at) VALUES ('folder-travel', NULL, '여행', 3, NULL, 0, '2026-12-01T00:00:00Z')").run();
     await server.request("POST", "/folders", { name: child.name, parent_id: "folder-travel" });
 
     await expect(seedDatabase(DB)).rejects.toThrow(`"여행" 폴더 안에 "${child.name}" 폴더(`);
