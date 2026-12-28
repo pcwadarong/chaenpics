@@ -218,6 +218,8 @@ final class PeopleModel {
             $0.apply(.faces(change.faceIds, nil))
             if !kept.isEmpty { $0.apply(kept.map { .tags($0, [tagId: true]) }) }
         }
+        // 그 읽기가 옛 이름으로 다시 잰 얼굴은 여기서 이름 없는 얼굴이 되어, 다시 재야 다른 사람에게 추천된다.
+        remeasure()
         record([.newTag(change.tag)] + change.allPhotoIds.map { .tags($0, [tagId: false]) })
         if !rejected.isEmpty { declinedByChange[change.id] = (tagId, rejected) }
         editor.keep(change)
@@ -357,14 +359,15 @@ final class PeopleModel {
             do {
                 try await undoFaces(of: change)
             } catch {
-                if left != change { editor.replace(left) }
-                throw error
+                guard left != change else { throw error }
+                editor.replace(left)
+                throw PartlyUndone(done: "태그만 붙은 사진은", rest: "얼굴은", error: error)
             }
             left.hasFacePart = false
         }
         if let tagOnlyError {
             editor.replace(left)
-            throw tagOnlyError
+            throw change.hasFacePart ? PartlyUndone(done: "얼굴은", rest: "태그만 붙은 사진은", error: tagOnlyError) : tagOnlyError
         }
         editor.forget(change)
     }

@@ -35,6 +35,16 @@ struct FolderBlogTests {
         #expect(FolderBlogAddress("https://example.com/" + String(repeating: "a", count: 2_000)).problem == .tooLong)
     }
 
+    @Test("한글이 든 주소일 때, 서버처럼 %로 바꾼 길이로 재서 적은 글자는 2,000자보다 적어도 막아야 한다")
+    func addressLengthCountsPercentEncoding() {
+        // 한글 한 글자는 %EA%B0%80처럼 9자다. 적은 그대로는 242자, 서버가 저장할 모양은 2,018자다.
+        let korean = FolderBlogAddress("https://example.com/" + String(repeating: "가", count: 222))
+        #expect(korean.text.utf16.count < FolderBlogAddress.maxLength)
+        #expect(korean.problem == .tooLong)
+        #expect(FolderBlogAddress("https://example.com/" + String(repeating: "가", count: 219)).problem == nil)
+        #expect(FolderBlogAddress.Problem.tooLong.message == "주소가 너무 길어요")
+    }
+
     @Test("남은 주소가 http나 https가 아닐 때, 앱은 열지 않아야 한다")
     func opensOnlyWeb() async throws {
         let jeju = try await Self.folder("folder-jeju", in: MockPhotoRepository(library: try .load()))

@@ -70,7 +70,8 @@ final class FolderDeleter {
     private(set) var deletions: [Done] = []
     /// 보내기가 잠깐 안에 끝나지 않았다. 줄이 빌 때까지 "폴더 지우는 중"을 보인다.
     private(set) var isSlow = false
-    /// 이번에 지운 폴더(휴지통으로 보낸 것은 하위 폴더까지).
+    /// 이번 줄에서 지운 폴더(휴지통으로 보낸 것은 하위 폴더까지). 연달아 끝나면 화면이 바뀜을 한 번만 볼 수 있어,
+    /// 줄이 빌 때까지 앞에 지운 것을 함께 담는다. 새 줄은 비우고 시작해 그 전에 지운 뒤 되살아난 폴더는 닫지 않는다.
     private(set) var justGone = Gone(serial: 0, folderIds: [])
     /// 답을 못 받은 채 알림을 닫은 요청. 폴더만 지운 것은 알림 말고 되돌릴 길이 없어 버리지 않는다.
     private(set) var unsettled: [Request] = []
@@ -194,8 +195,12 @@ final class FolderDeleter {
             // 닫은 알림을 정리하는 것만 가는 중이면 사용자가 기다리는 일이 아니다.
             if !Task.isCancelled, waiting.contains(where: { !quietIds.contains($0.id) }) { isSlow = true }
         }
+        var gone: Set<Folder.ID> = []
         while let request = waiting.first {
-            await deliver(request)
+            if let folderIds = await deliver(request) {
+                gone.formUnion(folderIds)
+                justGone = Gone(serial: justGone.serial + 1, folderIds: gone)
+            }
             waiting.removeFirst()
         }
         progress.cancel()
@@ -203,7 +208,8 @@ final class FolderDeleter {
         draining = nil
     }
 
-    private func deliver(_ request: Request) async {
+    /// 지웠으면 닫을 폴더를 돌려준다.
+    private func deliver(_ request: Request) async -> Set<Folder.ID>? {
         let plan = request.plan
         let isQuiet = quietIds.contains(request.id)
         defer { quietIds.remove(request.id) }
@@ -212,20 +218,21 @@ final class FolderDeleter {
                 plan.folder.id, mode: request.mode, confirmed: plan.counts(for: request.mode), changeId: request.changeId
             )
             // 앞서 되돌린 요청을 다시 보낸 답이면 폴더는 그대로다.
-            if !deletion.isUndone {
-                deletions.append(Done(deletion: deletion, plan: plan))
-                justGone = Gone(serial: justGone.serial + 1, folderIds: plan.goneFolderIds(request.mode))
-            }
+            changeCount += 1
+            guard !deletion.isUndone else { return nil }
+            deletions.append(Done(deletion: deletion, plan: plan))
+            return plan.goneFolderIds(request.mode)
         } catch {
             let reason = Self.reason(error)
             guard !isQuiet else {
                 // 또 닿지 못했으면 다음에 새 목록을 받을 때 다시 본다. 다시 읽기를 부르지 않는다. 부르면 그 읽기가 또 settle을 부른다.
                 if reason == .unknown { unsettled.append(request) }
-                return
+                return nil
             }
             failures.append(Failure(request: request, reason: reason))
+            changeCount += 1
+            return nil
         }
-        changeCount += 1
     }
 
     private static func reason(_ error: any Error) -> Failure.Reason {

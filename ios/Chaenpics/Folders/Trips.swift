@@ -82,7 +82,7 @@ struct TripPeriod: Equatable, Sendable {
     /// 사진마다의 찍은 날(같은 날이 여러 번 나와도 된다). 찍은 날 사이가 `gap`일 넘게 빈 곳에서 묶음을 나누고,
     /// 사진이 가장 많은 묶음의 처음과 끝을 쓴다. 날짜가 틀린 사진 몇 장 때문에 기간이 몇 년으로 벌어지지 않고,
     /// 사진이 이어지는 한 한 달이 넘는 여행도 잘리지 않는다. 뺀 사진도 장 수에는 그대로 들어간다.
-    /// 사진 수가 같은 묶음이 둘이면 앞의 것을 쓴다.
+    /// 사진 수가 같은 묶음이 둘이면 뒤의 것을 쓴다. 날짜가 초기화된 카메라의 사진은 대개 옛 날짜(2000-01-01 같은)로 찍힌다.
     init?(days: [String]) {
         let dated = days.compactMap { day in Self.ordinal(of: day).map { (ordinal: $0, day: day) } }
             .sorted { $0.ordinal < $1.ordinal }
@@ -90,7 +90,7 @@ struct TripPeriod: Equatable, Sendable {
         var best = dated[0..<1]
         var start = 0
         for index in 1...dated.count where index == dated.count || dated[index].ordinal - dated[index - 1].ordinal > Self.gap {
-            if index - start > best.count { best = dated[start..<index] }
+            if index - start >= best.count { best = dated[start..<index] }
             start = index
         }
         first = best.first!.day

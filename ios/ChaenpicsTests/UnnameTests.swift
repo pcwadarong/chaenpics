@@ -182,6 +182,33 @@ struct UnnameTests {
         #expect(forMom?.prechecked.contains("r") == false)
     }
 
+    @Test("보내는 동안 다시 읽은 목록이 옛 이름을 들고 왔을 때, 다시 뗀 얼굴은 바로 다시 재서 닮은 다른 사람에게 추천돼야 한다")
+    func reloadDuringUnnameRemeasures() async throws {
+        let suiteName = "UnnameTests.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        // m3은 엄마로 잘못 붙은 지민 얼굴이다. 떼면 지민(j1)과 가까워 지민에게 추천된다.
+        var library = try library()
+        library.faces = library.faces.filter { $0.id != "m3" }
+            + [face("m3", "photo-02", "tag-mom", toward(2, 90)), face("j1", "photo-05", "tag-jimin", toward(2, 88))]
+        let repository = ScriptedRepository(
+            base: MockPhotoRepository(library: library), editStep: { $0 == 1 ? .wait : .normal }
+        )
+        let model = await model(repository, suiteName: suiteName)
+        let target = try #require(model.loader.value?.unnameTarget(of: ["photo-02"], from: "tag-mom"))
+
+        let sending = Task { await model.unname(target) }
+        await repository.editGate.waitForCalls(1)
+        // 서버가 아직 떼지 않아 m3은 엄마로 다시 읽힌다.
+        await model.loader.load()
+        await repository.editGate.open(1)
+        await sending.value
+
+        #expect(model.unnameFailure == nil)
+        await eventually { model.remeasuringCount == 0 }
+        let forJimin = model.loader.value?.recommendations(for: "tag-jimin").flatMap(\.face.faceIds) ?? []
+        #expect(forJimin.contains("m3"))
+    }
+
     @Test("태그만 붙은 사진 중 하나를 다른 기기가 먼저 뗐을 때, 되돌리기는 서버가 실제로 뗀 장 수로 확인받아 막히지 않아야 한다")
     func undoSkipsPhotoUntaggedElsewhere() async throws {
         let suiteName = "UnnameTests.\(UUID().uuidString)"
@@ -244,7 +271,10 @@ struct UnnameTests {
         await model.unname(target)
         let change = try #require(model.editor.personChanges.last)
 
-        await #expect(throws: URLError.self) { try await model.undo(change) }
+        let form = UndoForm(laterChange: "태그를 바꾼")
+        #expect(await !form.undo(with: { try await model.undo(change) }, fileName: { _ in nil }))
+        // 얼굴은 되돌렸으니 "하나도 되돌리지 않았어요"라고 쓰지 않는다.
+        #expect(form.errorMessage == "얼굴은 되돌렸어요. 태그만 붙은 사진은 되돌리지 못했어요. 다시 시도해 주세요")
 
         let left = try #require(model.editor.personChanges.last)
         #expect(left.id == change.id && !left.hasFacePart && left.tagOnly == change.tagOnly && left.photoCount == 1)
@@ -257,6 +287,27 @@ struct UnnameTests {
 
         #expect(model.editor.personChanges.isEmpty)
         #expect(momPhotos(model) == ["photo-01", "photo-02", "photo-03", "photo-04"])
+    }
+
+    @Test("태그만 뗀 사진을 그 뒤에 또 바꿔 그쪽만 막혔을 때, 얼굴은 되돌렸다고 알리고 막은 사진을 늘어놓아야 한다")
+    func tagOnlyChangedLaterSaysFacesUndone() async throws {
+        let suiteName = "UnnameTests.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        let (model, repository) = await model(try library(), suiteName: suiteName)
+        let target = try #require(model.loader.value?.unnameTarget(of: ["photo-02", "photo-03"], from: "tag-mom"))
+        await model.unname(target)
+        let change = try #require(model.editor.personChanges.last)
+        // 다른 기기가 태그만 뗐던 photo-03에 엄마를 다시 붙였다.
+        _ = try await repository.editTags(["tag-mom": true], of: ["photo-03"], confirmedCount: 1, changeId: PhotoChange.newId())
+
+        let form = UndoForm(laterChange: "태그를 바꾼")
+        #expect(await !form.undo(with: { try await model.undo(change) }, fileName: { "\($0).jpg" }))
+
+        #expect(form.errorMessage == "얼굴은 되돌렸어요. 그 뒤에 태그를 바꾼 사진이 1장 있어 태그만 붙은 사진은 되돌리지 않았어요\nphoto-03.jpg")
+        let faces = Dictionary(uniqueKeysWithValues: try await repository.faces().map { ($0.id, $0.tagId) })
+        #expect(faces["m3"] == "tag-mom")
+        let left = try #require(model.editor.personChanges.last)
+        #expect(!left.hasFacePart && left.tagOnly == change.tagOnly)
     }
 
     @Test("서버에 닿지 못했을 때, 화면은 서버 값으로 돌아오되 아니라고 한 기록은 남아야 한다. 저장된 뒤 답만 잃었으면 다시 읽은 화면에 뗀 것이 보여야 한다")
