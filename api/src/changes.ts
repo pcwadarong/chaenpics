@@ -1,4 +1,6 @@
 import { ApiError } from "./errors.ts";
+import { FOLDER_REMOVE, folderWrites, isNameConflict, REVIVED_FOLDER_IDS, revivedNames } from "./folderChanges.ts";
+import { PAGE_SIZE } from "./page.ts";
 import { PERSON_UNDO_BLOCKED, PERSON_UNDO_STATUS, PERSON_UNDOABLE, personWrites } from "./people.ts";
 import { findPhotos, findRemainingPhotos, LIST_COLUMNS, LIVE_FOLDER_IDS, toPhoto } from "./photo.ts";
 import { UNDO_SIMILAR } from "./similar.ts";
@@ -342,6 +344,24 @@ export async function changePhotos(
   return { ...change, photos: await changedPhotos(db, ids) };
 }
 
+/**
+ * 폴더만 지우기(`POST /folders/:id/remove`)에서 그 폴더에 바로 든 휴지통 밖의 사진을 `target` 폴더로 옮기는 문장.
+ * 같은 change_id의 폴더 기록(`person_changes`)이 남았을 때만 쓴다. 기록이 사용자가 확인한 장 수를 쓰는 순간에 다시 세어 걸러서,
+ * 그사이에 들어온 사진도 함께 옮기거나 아무것도 옮기지 않는다. 휴지통에 있는 사진은 그 폴더를 그대로 가리킨다.
+ * 사진 id를 요청으로 받지 않아 5,000장 한도(`MAX_PHOTOS`)가 걸리지 않는다.
+ */
+export const movePhotosOut = (db: D1Database, changeId: string, now: string, folderId: string, target: string) => [
+  db
+    .prepare(
+      `INSERT INTO photo_changes (change_id, photo_id, action, before_json, after_json, changed_at)
+       SELECT ?1, p.id, '${FOLDER_REMOVE}', json_object('folder_id', p.folder_id), json_object('folder_id', ?4), ?2
+       FROM photos p WHERE p.folder_id = ?3 AND p.deleted_at IS NULL AND EXISTS (SELECT 1 FROM person_changes WHERE change_id = ?1)`,
+    )
+    .bind(changeId, now, folderId, target),
+  db.prepare(touchFolders("after_json")).bind(changeId, now),
+  db.prepare(writeValues("after_json")).bind(changeId),
+];
+
 /** 이 변경 뒤에 휴지통 밖에 있을 사진과 그 사진이 들 폴더. 폴더가 null이면 지금 폴더에 그대로 있다. */
 type Placed = { id: string; folder_id: string | null };
 
@@ -483,9 +503,10 @@ const videoErased = `json_type(c.before_json, '$.live_video_off_at') = 'null'
 /**
  * 되돌리면 휴지통 밖의 사진이 지운 폴더에 들게 되는지. 그 사진은 어디에도 보이지 않는다.
  * 예: F에서 G로 옮긴 뒤 F를 지우고 옮기기를 되돌림. 옛 앱도 아는 "그 뒤에 바뀐 사진"으로 알린다.
+ * 같은 기록이 함께 되살리는 폴더(폴더만 지우기를 되돌림)는 살아 있는 것으로 본다.
  */
 const intoDeletedFolder = `ifnull((${nextValue("before_json", "p", "deleted_at")}) IS NULL
-  AND (${nextValue("before_json", "p", "folder_id")}) NOT IN (${LIVE_FOLDER_IDS}), 0)`;
+  AND (${nextValue("before_json", "p", "folder_id")}) NOT IN (${LIVE_FOLDER_IDS} UNION ${REVIVED_FOLDER_IDS}), 0)`;
 
 /**
  * 되돌릴 수 있는지를 사진(하루 메모면 날짜)마다 알려준다. 지금 값이 기록대로 쓴 값과 다르거나 사진이 없어졌거나
@@ -527,8 +548,15 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
     erased: 0 | 1;
     video_erased: 0 | 1;
   };
-  type PersonStatus = { undone_at: string | null; moved: string; taken: string | null; similar_moved: string };
-  const [status, personStatus] = await db.batch<Status | PersonStatus>([
+  type PersonStatus = {
+    action: string;
+    undone_at: string | null;
+    moved: string;
+    taken: string | null;
+    similar_moved: string;
+    folders_moved: string;
+  };
+  const statements = (names: string) => [
     db.prepare(UNDO_STATUS).bind(changeId),
     db.prepare(PERSON_UNDO_STATUS).bind(changeId),
     // 인물 탭의 기록(people.ts)은 사진의 기록이 하나도 없을 수 있어서 따로 표시하고, 사진의 기록은 이 표시가 있어야 따른다.
@@ -552,6 +580,8 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
       .bind(changeId, claim, confirmedCount ?? null),
     // 합치기로 없어진 사람은 사진에 다시 붙이기 전에 되살린다.
     ...person.first.map(claimed),
+    // 폴더만 지우기를 되돌리면 폴더를 먼저 제자리로 돌린다. 사진이 돌아갈 폴더다.
+    ...folderWrites("before_json", "AND c.undone_at = ?2").map((sql) => db.prepare(sql).bind(changeId, claim, names, now)),
     db.prepare(touchFolders("before_json", "AND c.undone_at = ?3")).bind(changeId, now, claim),
     db.prepare(`${writeValues("before_json")} AND c.undone_at = ?2`).bind(changeId, claim),
     ...ATTACHED_TABLES.flatMap((table) => writeAttached(table, "before_json", "AND c.undone_at = ?2")).map(claimed),
@@ -573,7 +603,18 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
       .bind(changeId, claim, now),
     db.prepare("UPDATE photo_changes SET undone_at = ?3 WHERE change_id = ?1 AND undone_at = ?2").bind(changeId, claim, now),
     db.prepare("UPDATE person_changes SET undone_at = ?3 WHERE change_id = ?1 AND undone_at = ?2").bind(changeId, claim, now),
-  ]);
+  ];
+  // 되살릴 폴더의 이름을 정한 뒤 쓰기 전에 같은 자리에 같은 이름이 생기면 트랜잭션 전체가 막힌다. 이름을 다시 정해 한 번 더 한다.
+  const run = async (tries: number): Promise<D1Result<Status | PersonStatus>[]> => {
+    try {
+      return await db.batch<Status | PersonStatus>(statements(await revivedNames(db, changeId)));
+    } catch (error) {
+      if (!isNameConflict(error)) throw error;
+      if (tries >= 2) throw new ApiError(409, "write_conflict");
+      return run(tries + 1);
+    }
+  };
+  const [status, personStatus] = await run(0);
 
   const rows = status!.results as Status[];
   const personRow = personStatus!.results[0] as PersonStatus | undefined;
@@ -589,6 +630,11 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
   const changedLater = [
     ...new Set([...rows.filter(({ changed_later }) => changed_later === 1).map(({ photo_id }) => photo_id), ...movedElsewhere]),
   ];
+  // 그 뒤에 이름이나 자리가 바뀐 폴더, 되살릴 자리가 없어진 위 폴더. 옛 앱은 모르는 칸이라 사진 목록과 함께 준다.
+  const foldersMoved: string[] = personRow === undefined ? [] : (JSON.parse(personRow.folders_moved) as string[]).sort();
+  if (foldersMoved.length > 0) {
+    throw new ApiError(409, "changed_later", { ...describeTargets(changedLater.sort()), folder_ids: foldersMoved });
+  }
   if (changedLater.length > 0) throw new ApiError(409, "changed_later", describeTargets(changedLater.sort()));
   const purging = rows.filter((row) => row.purging === 1).map(({ photo_id }) => photo_id);
   if (purging.length > 0) throw new ApiError(409, "photo_purging", { photo_ids: purging });
@@ -605,10 +651,12 @@ export async function undoChange(db: D1Database, changeId: string, confirmedCoun
     .bind(changeId)
     .all<{ key: string }>();
   const attached = ATTACHED_TABLES.filter((table) => changed.some(({ key }) => key === table));
+  // 폴더째 옮긴 사진은 수만 장일 수 있다. 목록 한 장보다 많으면 사진을 넣지 않고, 앱이 `/sync`로 맞춘다.
+  const omitted = personRow?.action === FOLDER_REMOVE && rows.length > PAGE_SIZE;
   return {
     change_id: changeId,
     changed_count: rows.length,
-    photos: await changedPhotos(db, describeTargets(ids).photo_ids),
+    photos: omitted ? [] : await changedPhotos(db, describeTargets(ids).photo_ids),
     ...Object.fromEntries(await Promise.all(attached.map(async (table) => [table, await readAttached(db, table, ids)] as const))),
   };
 }
