@@ -45,13 +45,12 @@ struct PhotoSelectionTests {
         let selected = selection.selected(in: cells)
 
         #expect(Set(selected.photos.map(\.id)) == stackIds.union(["photo-54"]))
-        #expect(selected.numbers == ["photo-54": 1, "photo-46": 2])
+        #expect(selected.cells.map(\.id) == ["photo-54", "photo-46"], "고른 순서다. 내보내기가 이 순서로 파일을 넘긴다")
         let bytes = library.photos.filter { stackIds.contains($0.id) || $0.id == "photo-54" }.reduce(0) { $0 + $1.bytes }
         #expect(selected.summary == "6장 선택 · \(bytes.byteText)")
 
-        // 먼저 고른 것을 빼면 남은 칸의 번호가 당겨진다.
         selection.toggle(try #require(cells.first { $0.id == "photo-54" }))
-        #expect(selection.selected(in: cells).numbers == ["photo-46": 1])
+        #expect(selection.selected(in: cells).cells.map(\.id) == ["photo-46"])
         selection.toggle(try #require(cells.first { $0.id == "photo-46" }))
         #expect(selection.photoIds.isEmpty)
         #expect(selection.selected(in: cells).summary == "0장 선택")
@@ -64,14 +63,14 @@ struct PhotoSelectionTests {
 
         let started = PhotoSelection.selecting(stack, in: nil)
         #expect(Set(started.photoIds) == stackIds)
-        #expect(started.selected(in: cells).numbers == ["photo-46": 1])
+        #expect(started.selected(in: cells).cells.map(\.id) == ["photo-46"])
 
         let added = PhotoSelection.selecting(photo, in: started)
-        #expect(added.selected(in: cells).numbers == ["photo-46": 1, "photo-54": 2])
+        #expect(added.selected(in: cells).cells.map(\.id) == ["photo-46", "photo-54"])
         #expect(PhotoSelection.selecting(stack, in: added) == added)
 
         // 고르기를 막 시작해 아무것도 고르지 않은 채여도 누른 칸이 들어간다.
-        #expect(PhotoSelection.selecting(photo, in: PhotoSelection()).selected(in: cells).numbers == ["photo-54": 1])
+        #expect(PhotoSelection.selecting(photo, in: PhotoSelection()).selected(in: cells).cells.map(\.id) == ["photo-54"])
     }
 
     @Test("태그로 거른 채 묶음을 골랐을 때, 걸러져 안 보이는 사진은 대상이 아니고 하위 폴더에서 나온 사진은 대상이어야 한다")
@@ -158,6 +157,51 @@ struct PhotoSelectionTests {
             selection.limit(to: cells)
             #expect(selection.photoIds == [ids[4]], "\(current)번째 칸")
         }
+    }
+
+    @Test("꾹 누른 손가락을 떼지 않고 끌었을 때, 누른 칸부터 지금 칸까지 골라지고 되돌아오면 그만큼 빠져야 한다")
+    func pressThenDragSelectsRange() async throws {
+        let cells = try #require(await detail("folder-inbox", of: repository).value).cells()
+        let ids = cells.map(\.id)
+        var selection = PhotoSelection.pressing(cells[1], in: nil)
+        #expect(selection.photoIds == [ids[1]])
+
+        selection.drag(from: ids[1], to: ids[4], in: cells)
+        #expect(selection.photoIds == Array(ids[1...4]))
+        #expect(selection.hasDragged(to: ids[4]))
+        selection.drag(from: ids[1], to: ids[2], in: cells)
+        #expect(selection.photoIds == Array(ids[1...2]))
+        // 위로 되돌아가면 누른 칸 위쪽이 시작한 칸부터 차례로 골라진다.
+        selection.drag(from: ids[1], to: ids[0], in: cells)
+        #expect(selection.photoIds == [ids[1], ids[0]])
+        selection.endDrag()
+        #expect(selection.dragStartId(in: cells) == nil)
+    }
+
+    @Test("이미 고른 칸을 꾹 눌렀을 때, 떼면 그대로 남고 끌면 지나간 칸이 빠져야 한다")
+    func pressOnSelectedCellRemovesWhileDragging() async throws {
+        let cells = try #require(await detail("folder-inbox", of: repository).value).cells()
+        let ids = cells.map(\.id)
+        let before = PhotoSelection([ids[0], ids[1], ids[2], ids[3]], in: cells)
+
+        var pressed = PhotoSelection.pressing(cells[1], in: before)
+        pressed.endDrag()
+        #expect(pressed.photoIds == before.photoIds, "꾹 누르기만 하면 빼지 않는다")
+
+        var dragged = PhotoSelection.pressing(cells[1], in: before)
+        dragged.drag(from: ids[1], to: ids[2], in: cells)
+        #expect(dragged.photoIds == [ids[0], ids[3]])
+    }
+
+    @Test("멀리 끌어 시작한 칸을 자리로 찾을 수 없게 됐을 때, 처음 알아들은 칸부터 계속 골라야 한다")
+    func dragKeepsFirstStart() async throws {
+        let cells = try #require(await detail("folder-inbox", of: repository).value).cells()
+        let ids = cells.map(\.id)
+        var selection = PhotoSelection.pressing(cells[0], in: nil)
+        selection.drag(from: ids[0], to: ids[2], in: cells)
+        // 시작한 칸이 그려지지 않아 화면이 다른 칸을 시작으로 넘겨도 처음 칸을 쓴다.
+        selection.drag(from: ids[2], to: ids[5], in: cells)
+        #expect(selection.photoIds == Array(ids[0...5]))
     }
 
     @Test("드래그하는 중에 사진이 안 보이게 됐을 때, 이어서 움직여도 다시 골라지지 않아야 한다")

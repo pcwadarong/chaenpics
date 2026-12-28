@@ -64,6 +64,39 @@ struct DaysScreenTests {
         #expect(screen.element("이전 해")?.isEnabled == false)
     }
 
+    private func labels(in screen: HostedScreen) -> [String] { screen.elements.compactMap(\.accessibilityLabel) }
+
+    @Test("날짜별에서 사진을 고를 때, 폴더와 같은 선택 막대가 나오고 기간이나 보기를 바꾸면 안 보이는 사진은 빠져야 한다", .timeLimit(.minutes(1)))
+    func selectsAndDropsHiddenPhotos() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        // 머리의 "선택"은 내비게이션 막대에 있어 밀어 넣은 화면으로 띄운다.
+        let screen = try HostedScreen(
+            DaysScreen(repository: repository, editor: PhotoEditor(repository: repository)) { _ in }, pushed: true
+        )
+        // 달력: 고른 날의 사진을 고른다.
+        try await screen.find("2026.12.18 금, 사진 2장")
+        try await screen.tap("선택")
+        try await screen.tap("사진, 2026.12.18")
+        try await waitUntil { labels(in: screen).contains { $0.hasPrefix("1장 선택 · ") } }
+        for label in ["고른 사진 이동", "고른 사진 태그", "고른 사진 날짜와 시간", "고른 사진 내보내기", "고른 사진 삭제"] {
+            #expect(screen.element(label)?.isEnabled == true, "\(label)")
+        }
+        #expect(screen.element("고른 사진 묶기") == nil, "날짜별에는 비슷한 사진 묶음이 없다")
+        // 다른 날을 누르면 보던 날의 사진이 안 보여 빠진다.
+        let otherDay = try #require(screen.elements.first { $0.accessibilityLabel?.hasPrefix("2026.12.14 ") == true })
+        #expect(otherDay.activate())
+        try await screen.find("0장 선택")
+
+        // 월 보기: 고른 뒤 이전 달로 가면 빠진다.
+        try await screen.tap("월")
+        try await screen.tap("사진, 2026.12.18")
+        try await waitUntil { labels(in: screen).contains { $0.hasPrefix("1장 선택 · ") } }
+        try await screen.tap("이전 달")
+        try await screen.find("0장 선택")
+        try await screen.tap("선택 취소")
+        try await waitUntil { screen.exists("선택") }
+    }
+
     @Test("보는 중에 사진의 날짜를 바꿨을 때, 보던 날에 머문 채 사진만 바꾼 날로 옮겨가야 한다", .timeLimit(.minutes(1)))
     func movesEditedPhoto() async throws {
         let library = try MockLibrary.load()

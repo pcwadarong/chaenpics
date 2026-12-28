@@ -1068,6 +1068,28 @@ struct CleanupSelectionTests {
         #expect(selection.itemIds(in: items) == [items[0].id])
     }
 
+    @Test("꾹 누른 채 끌었을 때, 누른 칸부터 고르고 이미 고른 칸에서 시작하면 끄는 동안 빼야 한다")
+    func pressThenDrag() {
+        let items = library.contents().items(.screenshot)
+        let cells = items.flatMap(\.cellsInOrder)
+        var selection = CleanupSelection()
+        selection.press(cells[1])
+        #expect(selection.itemIds(in: items) == [items[1].id])
+        selection.drag(from: cells[1], to: cells[3], in: cells)
+        #expect(selection.itemIds(in: items) == Array(items[1...3]).map(\.id))
+        // 시작한 칸이 그려지지 않아 다른 칸을 시작으로 넘겨도 처음 칸부터다.
+        selection.drag(from: cells[3], to: cells[2], in: cells)
+        #expect(selection.itemIds(in: items) == Array(items[1...2]).map(\.id))
+        selection.endDrag()
+
+        selection.press(cells[1])
+        selection.endDrag()
+        #expect(selection.itemIds(in: items) == Array(items[1...2]).map(\.id), "꾹 누르기만 하면 빼지 않는다")
+        selection.press(cells[1])
+        selection.drag(from: cells[1], to: cells[2], in: cells)
+        #expect(selection.itemIds(in: items).isEmpty)
+    }
+
     @Test("묶음에서 한 장만 골라도, 다시 추천 안 함과 이동은 묶음 전체여야 한다")
     func dismissAndMoveUseWholeGroup() throws {
         let item = try #require(library.contents().group)

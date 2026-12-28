@@ -13,6 +13,10 @@ struct CleanupSelection: Equatable, Sendable {
     private var picks: [CleanupItem.ID: Pick] = [:]
     /// 끌기를 시작할 때 고른 것. 손가락이 되돌아오면 지나간 칸을 이 값으로 되돌린다.
     private var picksBeforeDrag: [CleanupItem.ID: Pick]?
+    /// 끌기를 처음 알아들은 칸. 멀리 끌어 시작한 칸이 화면 밖으로 나가도 이 칸부터 고른다.
+    private(set) var dragStart: CleanupCell?
+    /// 마지막으로 끌어 간 칸. 같은 칸 안에서 움직이면 다시 계산하지 않는다.
+    private(set) var dragCurrent: CleanupCell?
 
     init() {}
 
@@ -55,18 +59,34 @@ struct CleanupSelection: Equatable, Sendable {
 
     mutating func clear() {
         picks = [:]
-        picksBeforeDrag = nil
+        endDrag()
     }
 
-    /// 시작한 칸부터 지금 칸까지, 시작한 칸과 반대로 고르거나 뺀다. `cells`는 화면에 놓인 순서다.
+    /// 칸을 꾹 눌렀을 때. 그 칸을 고르고, 손가락을 떼지 않고 끌면 이어서 고를 수 있게 누르기 전을 기억한다.
+    /// 그래서 이미 고른 칸에서 시작하면 끄는 동안 빼기가 된다. 꾹 누르기만 하고 떼면 고른 칸은 그대로다.
+    mutating func press(_ cell: CleanupCell) {
+        picksBeforeDrag = picks
+        dragStart = cell
+        dragCurrent = nil
+        if !contains(cell.photoId, of: cell.item) { toggle(cell.photoId, of: cell.item) }
+    }
+
+    /// 시작한 칸부터 지금 칸까지, 시작한 칸과 반대로 고르거나 뺀다. `cells`는 화면에 놓인 순서다. `start`는 처음 부를 때만 쓴다.
     mutating func drag(from start: CleanupCell, to current: CleanupCell, in cells: [CleanupCell]) {
         if let picksBeforeDrag { picks = picksBeforeDrag } else { picksBeforeDrag = picks }
+        let start = dragStart ?? start
+        dragStart = start
+        dragCurrent = current
         guard let first = cells.firstIndex(of: start), let last = cells.firstIndex(of: current) else { return }
         let isOn = !contains(start.photoId, of: start.item)
         for cell in cells[min(first, last)...max(first, last)] { set([cell.photoId], isOn: isOn, of: cell.item) }
     }
 
-    mutating func endDrag() { picksBeforeDrag = nil }
+    mutating func endDrag() {
+        picksBeforeDrag = nil
+        dragStart = nil
+        dragCurrent = nil
+    }
 
     /// 다시 읽거나 저장 중인 칸을 뺀 목록에 맞춘다. 없어진 항목과 칸을 잊고, 남길 사진이 바뀐 묶음은 고른 것을 버린다.
     mutating func limit(to items: [CleanupItem]) {

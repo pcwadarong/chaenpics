@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 정리할 사진을 크게 보여주는 그리드. 칸의 네모를 누르면 고르고, 사진을 누르면 크게 본다.
 /// 한 장짜리 분류는 한 줄에 두 칸이고, 비슷한 사진은 묶음마다 머리글과 두 칸짜리 그리드를 둔다.
-/// 꾹 눌러 고르고 옆으로 끌어 여러 칸을 고르는 손짓은 폴더 그리드와 같은 `SelectGestureArea`다.
+/// 꾹 눌러 고르고 그대로 끌거나 옆으로 끌어 여러 칸을 고르는 손짓은 폴더 그리드와 같은 `SelectGestureArea`다.
 struct CleanupGrid: View {
     let items: [CleanupItem]
     @Binding var selection: CleanupSelection
@@ -32,9 +32,12 @@ struct CleanupGrid: View {
         .background {
             SelectGestureArea(isPressEnabled: true, isDragEnabled: !selection.isEmpty) { point in
                 guard let cell = cell(at: point) else { return nil }
-                return { if !selection.contains(cell.photoId, of: cell.item) { selection.toggle(cell.photoId, of: cell.item) } }
+                return { selection.press(cell) }
             } changed: { start, current in
-                guard let first = cell(at: start), let last = cell(at: current) else { return }
+                // 시작한 칸은 처음에 알아둔다. 멀리 끌면 그 칸을 그리지 않아 자리로 찾을 수 없다.
+                guard let first = selection.dragStart ?? cell(at: start), let last = cell(at: current),
+                      selection.dragCurrent != last
+                else { return }
                 selection.drag(from: first, to: last, in: cells)
             } ended: {
                 selection.endDrag()
@@ -116,7 +119,7 @@ private struct CleanupGridCell: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .overlay { if isPicked { selectionRing } }
+            .overlay { if isPicked { PickedCellRing() } }
             .overlay(alignment: .topLeading) {
                 if isKept {
                     Text("남김")
@@ -159,13 +162,6 @@ private struct CleanupGridCell: View {
         .accessibilityHint(isPicked ? "고르기 해제" : "고르기")
         .accessibilityAction(.default, toggle)
         .accessibilityAction(named: "크게 보기", open)
-    }
-
-    private var selectionRing: some View {
-        Rectangle()
-            .strokeBorder(Theme.Colors.accent, lineWidth: 3)
-            .overlay { Rectangle().inset(by: 3).strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
-            .allowsHitTesting(false)
     }
 
     private var isPaired: Bool { item.isRawPair || item.hasPairedPhoto(photo) }
@@ -216,23 +212,6 @@ struct TextButton: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// 칸 오른쪽 위의 네모. 고르면 메인 색 바탕에 체크가 들어간다.
-private struct CheckBox: View {
-    let isOn: Bool
-
-    @ScaledMetric(relativeTo: .caption) private var size = 24
-
-    var body: some View {
-        Image(systemName: "checkmark")
-            .font(.system(size: size * 0.55, weight: .bold))
-            .foregroundStyle(Theme.Colors.ink)
-            .opacity(isOn ? 1 : 0)
-            .frame(width: size, height: size)
-            .background(isOn ? Theme.Colors.accent : Theme.Colors.white.opacity(0.85))
-            .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
     }
 }
 

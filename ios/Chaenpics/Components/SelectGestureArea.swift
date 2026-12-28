@@ -1,8 +1,10 @@
 import SwiftUI
 
 /// 사진 그리드의 손짓을 스크롤 뷰에 단다.
-/// - 꾹 누르기: 고르기를 시작하거나 누른 칸을 고른다. 누르는 동안 손가락이 움직이면 취소되어 스크롤과 쓸어 돌아가기가 그대로 된다.
+/// - 꾹 누르기: 고르기를 시작하거나 누른 칸을 고른다. 알아듣기 전에 손가락이 움직이면 취소되어 스크롤과 쓸어 돌아가기가 그대로 된다.
+///   알아들은 뒤 손을 떼지 않고 끌면 사진 앱처럼 지나간 칸을 이어서 고른다. 이때는 위아래로 끌어도 스크롤하지 않는다.
 /// - 옆으로 끌기: 고르는 중에만 받는다. 위아래로 시작하면 바깥 `ScrollView`가 평소처럼 스크롤한다.
+/// - 끌어 고르는 동안 손가락이 보이는 영역의 위나 아래 끝에 가면 그쪽으로 저절로 스크롤하며 계속 고른다.
 /// - 두 손가락으로 벌리고 오므리기: 칸 크기를 바꾼다. 하는 동안 스크롤을 멈추고, 칸의 탭과 위의 두 손짓은 시작하지 않는다.
 /// SwiftUI의 `DragGesture`는 시작한 방향을 보고 스크롤에 넘길 수 없고, 칸마다 꾹 누르기를 달면 칸의 탭과 겹쳐
 /// 손을 뗄 때 한 번 더 눌려 고른 칸이 바로 빠진다. 그래서 UIKit의 것을 스크롤 뷰에 하나씩 단다.
@@ -14,7 +16,8 @@ struct SelectGestureArea: UIViewRepresentable {
     /// 꾹 누른 곳에서 할 일. 이 뷰의 왼쪽 위가 원점이다. 칸이 없는 곳(칩, 지도, 하위 폴더)이면 nil이라
     /// 인식하지 않고, 그 자리의 버튼은 평소처럼 눌린다.
     let pressed: (CGPoint) -> (() -> Void)?
-    /// 시작한 곳과 지금 곳. 이 뷰의 왼쪽 위가 원점이다.
+    /// 시작한 곳과 지금 곳. 이 뷰의 왼쪽 위가 원점이다. 꾹 누른 뒤 끌 때도 부른다.
+    /// 지금 곳은 보이는 영역 안으로 당겨 둔다. 저절로 스크롤하는 동안 손가락이 끝 밖에 있어도 끝 줄의 칸을 가리킨다.
     let changed: (_ start: CGPoint, _ current: CGPoint) -> Void
     let ended: () -> Void
     /// 칸 크기를 바꾸는 손짓. nil이면 받지 않는다.
@@ -78,7 +81,16 @@ struct SelectGestureArea: UIViewRepresentable {
         var changed: (CGPoint, CGPoint) -> Void = { _, _ in }
         var ended: () -> Void = {}
         private var start = CGPoint.zero
+        /// 꾹 누르기를 알아들은 뒤 손가락이 움직였는지. 움직이기 전에 떼면 누른 칸만 고른 채 끝난다.
+        private var hasMovedAfterPress = false
+        private var autoScroll: CADisplayLink?
+        private var lastScrollTime: CFTimeInterval?
         private let haptic = UIImpactFeedbackGenerator(style: .light)
+
+        /// 끝에서 이만큼 안쪽부터 저절로 스크롤한다. 손가락 끝이 닿는 높이쯤이다.
+        nonisolated static let autoScrollEdge: CGFloat = 60
+        /// 가장 빠른 스크롤(pt/초). 끝 밖에 있으면 이 빠르기다. 1만 장도 몇 초 안에 지나가되 칸이 보일 만큼이다.
+        nonisolated static let autoScrollMaxSpeed: CGFloat = 1_400
 
         init() {
             super.init(frame: .zero)
@@ -111,6 +123,7 @@ struct SelectGestureArea: UIViewRepresentable {
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
 
         func detach() {
+            stopAutoScroll()
             (pinch.view as? UIScrollView)?.panGestureRecognizer.isEnabled = true
             pan.view?.removeGestureRecognizer(pan)
             press.view?.removeGestureRecognizer(press)
@@ -154,6 +167,8 @@ struct SelectGestureArea: UIViewRepresentable {
                 pressAction = pressed(point)
                 return pressAction != nil
             }
+            // 꾹 누른 채 끄는 중에는 그 손짓이 고른다. 시작한 곳을 덮어쓰지 않는다.
+            guard ![.began, .changed].contains(press.state) else { return false }
             let moved = pan.translation(in: self)
             let current = pan.location(in: self)
             start = CGPoint(x: current.x - moved.x, y: current.y - moved.y)
@@ -247,17 +262,107 @@ struct SelectGestureArea: UIViewRepresentable {
 
         @objc private func panned() {
             switch pan.state {
-            case .began, .changed: changed(start, pan.location(in: self))
-            case .ended, .cancelled, .failed: ended()
+            case .began, .changed:
+                follow(pan)
+            case .ended, .cancelled, .failed:
+                stopAutoScroll()
+                ended()
             default: break
             }
         }
 
         @objc private func longPressed() {
-            guard press.state == .began, let pressAction else { return }
-            self.pressAction = nil
-            pressAction()
-            haptic.impactOccurred()
+            switch press.state {
+            case .began:
+                start = press.location(in: self)
+                hasMovedAfterPress = false
+                guard let pressAction else { return }
+                self.pressAction = nil
+                pressAction()
+                haptic.impactOccurred()
+            case .changed:
+                // 알아들을 때의 시스템 문턱(10pt)만큼 움직여야 끌기로 본다. 이미 고른 칸을 꾹 누르고 떼면 빠지지 않는다.
+                let point = press.location(in: self)
+                if !hasMovedAfterPress { hasMovedAfterPress = hypot(point.x - start.x, point.y - start.y) > Self.pressDragSlop }
+                if hasMovedAfterPress { follow(press) }
+            case .ended, .cancelled, .failed:
+                stopAutoScroll()
+                ended()
+            default: break
+            }
+        }
+
+        private static let pressDragSlop: CGFloat = 10
+
+        /// 끄는 손가락을 따라 고르고, 끝에 가까우면 저절로 스크롤을 건다.
+        private func follow(_ recognizer: UIGestureRecognizer) {
+            changed(start, clampedLocation(of: recognizer))
+            if autoScrollSpeed(following: recognizer) == 0 { stopAutoScroll() } else { startAutoScroll() }
+        }
+
+        /// 시작한 곳에서 그 끝 쪽으로 끌어 간 때만 스크롤한다. 아래 끝 줄을 옆으로 끌어 고르는 동안 목록이 흐르지 않는다.
+        private func autoScrollSpeed(following recognizer: UIGestureRecognizer) -> CGFloat {
+            guard let scroll = pan.view as? UIScrollView else { return 0 }
+            let y = recognizer.location(in: scroll).y
+            let speed = Self.autoScrollSpeed(at: y, in: Self.visibleRange(of: scroll))
+            let moved = y - convert(start, to: scroll).y
+            return speed * moved > 0 && abs(moved) > Self.autoScrollEdge / 2 ? speed : 0
+        }
+
+        /// 보이는 영역 안으로 당긴 손가락 자리. 칸 사이 틈에 걸리지 않게 끝에서 1pt 안쪽이다.
+        private func clampedLocation(of recognizer: UIGestureRecognizer) -> CGPoint {
+            let point = recognizer.location(in: self)
+            guard let scroll = pan.view as? UIScrollView else { return point }
+            let visible = Self.visibleRange(of: scroll)
+            let top = convert(CGPoint(x: 0, y: visible.lowerBound), from: scroll).y + 1
+            let bottom = convert(CGPoint(x: 0, y: visible.upperBound), from: scroll).y - 1
+            guard top < bottom else { return point }
+            return CGPoint(x: min(max(point.x, 0), max(bounds.width - 1, 0)), y: min(max(point.y, top), bottom))
+        }
+
+        /// 스크롤 뷰 안에서 가려지지 않은 세로 범위. 위의 내비게이션 막대와 아래 안전 영역을 뺀다.
+        private static func visibleRange(of scroll: UIScrollView) -> ClosedRange<CGFloat> {
+            let top = scroll.bounds.minY + scroll.adjustedContentInset.top
+            return top...max(top, scroll.bounds.maxY - scroll.adjustedContentInset.bottom)
+        }
+
+        /// 손가락 높이에서의 스크롤 빠르기(pt/초). 위로는 음수다. 끝에 가까울수록 빠르고 끝 밖이면 가장 빠르다.
+        nonisolated static func autoScrollSpeed(at y: CGFloat, in visible: ClosedRange<CGFloat>) -> CGFloat {
+            let edge = min(autoScrollEdge, (visible.upperBound - visible.lowerBound) / 3)
+            guard edge > 0 else { return 0 }
+            let fromTop = y - visible.lowerBound
+            let fromBottom = visible.upperBound - y
+            if fromTop < edge { return -autoScrollMaxSpeed * min(1, (edge - fromTop) / edge) }
+            if fromBottom < edge { return autoScrollMaxSpeed * min(1, (edge - fromBottom) / edge) }
+            return 0
+        }
+
+        private func startAutoScroll() {
+            guard autoScroll == nil else { return }
+            let link = CADisplayLink(target: self, selector: #selector(autoScrolled(_:)))
+            link.add(to: .main, forMode: .common)
+            autoScroll = link
+            lastScrollTime = nil
+        }
+
+        private func stopAutoScroll() {
+            autoScroll?.invalidate()
+            autoScroll = nil
+            lastScrollTime = nil
+        }
+
+        @objc private func autoScrolled(_ link: CADisplayLink) {
+            let recognizer: UIGestureRecognizer? = [press, pan].first { [.began, .changed].contains($0.state) }
+            guard let recognizer, let scroll = pan.view as? UIScrollView else { return stopAutoScroll() }
+            let elapsed = lastScrollTime.map { link.timestamp - $0 } ?? link.duration
+            lastScrollTime = link.timestamp
+            let speed = autoScrollSpeed(following: recognizer)
+            let top = -scroll.adjustedContentInset.top
+            let bottom = max(top, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+            let y = min(max(scroll.contentOffset.y + speed * CGFloat(min(elapsed, 0.05)), top), bottom)
+            guard speed != 0, y != scroll.contentOffset.y else { return }
+            scroll.contentOffset.y = y
+            changed(start, clampedLocation(of: recognizer))
         }
     }
 }

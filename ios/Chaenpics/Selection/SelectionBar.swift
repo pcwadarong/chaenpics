@@ -130,7 +130,8 @@ private struct PhotoSelecting: ViewModifier {
     func body(content: Content) -> some View {
         content
             // 고른 사진이 달라질 때만 부르면, 드래그로 모두 뺀 채 거르기를 바꿨을 때 드래그 전 기록에 안 보이는 사진이 남는다.
-            .onChange(of: selection == nil ? [] : cells.map { $0.photos.map(\.id) }) { selection?.limit(to: cells) }
+            // 칸을 그대로 비교한다. 같은 목록을 넘기는 화면(날짜별)은 저장소가 같아 1만 장을 끄는 동안에도 바로 끝난다.
+            .onChange(of: selection == nil ? [] : cells) { selection?.limit(to: cells) }
             .onChange(of: selection == nil) { isSelectingPhotos.wrappedValue = selection != nil }
             .onAppear { isSelectingPhotos.wrappedValue = selection != nil }
             .onDisappear { isSelectingPhotos.wrappedValue = false }

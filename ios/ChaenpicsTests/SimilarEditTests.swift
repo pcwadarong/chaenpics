@@ -30,14 +30,26 @@ struct SimilarEditTests {
 
     // MARK: - 선택 막대의 버튼
 
-    @Test("고른 사진이 두 장 이상일 때만 묶기가 켜지고, 대표는 처음 고른 칸이어야 한다")
+    @Test("고른 사진이 두 장 이상일 때만 묶기가 켜지고, 대표는 고른 순서와 상관없이 가장 최근에 찍은 사진이어야 한다")
     func groupNeedsTwoPhotos() throws {
         let one = SelectedCells(cells: [PhotoGridCell(photo: try photo("photo-50"))])
-        let two = SelectedCells(cells: [PhotoGridCell(photo: try photo("photo-51")), PhotoGridCell(photo: try photo("photo-50"))])
+        let newestFirst = SelectedCells(cells: try ["photo-51", "photo-50"].map { PhotoGridCell(photo: try photo($0)) })
+        let newestLast = SelectedCells(cells: try ["photo-44", "photo-50", "photo-51"].map { PhotoGridCell(photo: try photo($0)) })
 
         #expect(SelectedCells(cells: []).similarEdit == nil)
         #expect(one.similarEdit == nil)
-        #expect(two.similarEdit == .group(["photo-51", "photo-50"], cover: "photo-51"))
+        #expect(newestFirst.similarEdit == .group(["photo-51", "photo-50"], cover: "photo-51"))
+        // 대표를 맨 앞에 두고 나머지는 고른 순서다.
+        #expect(newestLast.similarEdit == .group(["photo-51", "photo-44", "photo-50"], cover: "photo-51"))
+    }
+
+    @Test("가장 최근에 찍은 사진이 둘일 때, 먼저 고른 것이 대표여야 한다")
+    func sameTimeKeepsSelectionOrder() throws {
+        let first = try photo("photo-50")
+        let twin = try first.changing(id: "photo-twin", [:])
+        let cells = [PhotoGridCell(photo: try photo("photo-44")), PhotoGridCell(photo: twin), PhotoGridCell(photo: first)]
+
+        #expect(SelectedCells(cells: cells).similarEdit == .group(["photo-twin", "photo-44", "photo-50"], cover: "photo-twin"))
     }
 
     @Test("접은 묶음 하나만 골랐을 때는 풀기, 묶음과 다른 사진을 함께 골랐을 때는 묶음 안의 사진까지 묶어야 한다")
@@ -48,7 +60,7 @@ struct SimilarEditTests {
         #expect(SelectedCells(cells: [stack]).similarEdit == .unstack("group-1"))
         #expect(
             SelectedCells(cells: [stack, PhotoGridCell(photo: try photo("photo-50"))]).similarEdit
-                == .group(["photo-46", "photo-45", "photo-47", "photo-50"], cover: "photo-46")
+                == .group(["photo-50", "photo-46", "photo-45", "photo-47"], cover: "photo-50")
         )
     }
 
