@@ -756,9 +756,12 @@ extension PhotoEditor {
 
 extension PhotoEditor {
     /// 저장한 뒤에 이 사진이나 하루에 딸린 메모 전부를 준다. 이미 없는 메모를 지우면 지운 것으로 본다.
-    func saveMemo(_ edit: AttachmentEdit<Memo>, of owner: AttachmentOwner, changeId: PhotoChange.ID) async throws -> [Memo] {
+    /// `unchangedFrom`을 주면 그 메모가 그사이 다른 곳에서 바뀌었을 때 보내지 않는다(`AttachmentChangedElsewhere`).
+    func saveMemo(
+        _ edit: AttachmentEdit<Memo>, of owner: AttachmentOwner, unchangedFrom seen: Memo? = nil, changeId: PhotoChange.ID
+    ) async throws -> [Memo] {
         do {
-            let change = try await repository.editMemo(edit, changeId: changeId)
+            let change = try await repository.editMemo(edit, unchangedFrom: seen, changeId: changeId)
             savedEdits.append(.memos(owner, change.items))
             if case .remove = edit { keepRemoval(change, .memo, of: owner) }
             return change.items
@@ -771,9 +774,11 @@ extension PhotoEditor {
     }
 
     /// `saveMemo`와 같다.
-    func saveLink(_ edit: AttachmentEdit<PhotoLink>, of owner: AttachmentOwner, changeId: PhotoChange.ID) async throws -> [PhotoLink] {
+    func saveLink(
+        _ edit: AttachmentEdit<PhotoLink>, of owner: AttachmentOwner, unchangedFrom seen: PhotoLink? = nil, changeId: PhotoChange.ID
+    ) async throws -> [PhotoLink] {
         do {
-            let change = try await repository.editLink(edit, changeId: changeId)
+            let change = try await repository.editLink(edit, unchangedFrom: seen, changeId: changeId)
             savedEdits.append(.links(owner, change.items))
             if case .remove = edit { keepRemoval(change, .link, of: owner) }
             return change.items
@@ -830,12 +835,11 @@ extension PhotoEditor {
         removedAttachments[index].undo = undo
     }
 
-    /// 받아 둔 목록의 것. 서버에 묻지 않는다.
-    func readMemos(of owner: AttachmentOwner) async throws -> [Memo] {
+    private func readMemos(of owner: AttachmentOwner) async throws -> [Memo] {
         try await repository.memos().filter { $0.owner == owner }
     }
 
-    func readLinks(of owner: AttachmentOwner) async throws -> [PhotoLink] {
+    private func readLinks(of owner: AttachmentOwner) async throws -> [PhotoLink] {
         try await repository.links().filter { $0.owner == owner }
     }
 }

@@ -301,7 +301,7 @@ actor HTTPLibrarySync {
     /// 장 수를 확인받으니, 고른 사진 말고 다른 사진이 바뀌지는 않는다.
     /// 켠 뒤 디스크의 값을 보이며 맞추는 중이면 그 받기를 같이 기다린다.
     /// 조용히 다시 읽는 중(`rereadsQuietly`)이면 `mustReread`로 막지 않는다. 화면은 알림 없이 곧 다시 읽고,
-    /// 옛 값을 본 채 열린 시트는 그 대상의 값을 견줘 막는다(`AttachmentForm`). 여러 장 쓰기는 `PhotoEditor.check`가 견준다.
+    /// 옛 값을 본 채 열린 메모, 링크 시트는 보내기 직전에 그 대상의 값을 견줘 막는다(`whileWriting`의 `unchanged`). 여러 장 쓰기는 `PhotoEditor.check`가 견준다.
     func confirmCurrent() async throws {
         if mustReread, !rereadsQuietly { throw LibraryOutdated() }
         guard unconfirmedRevision != nil else { return }
@@ -395,7 +395,11 @@ actor HTTPLibrarySync {
     /// 쓰기가 받기를 `maxAbandons`번 잇달아 버렸으면 이번에는 그 받기가 끝나기를 기다린다. 받은 값을 넣는 중이어도 기다리지 않는다(`diskQueue`).
     /// 답을 받으면 다시 받지 않는다. 보내는 쪽이 답으로 받아 둔 목록을 고친다(`apply`). 답이 다 담지 못하면 `needsFetch`를 부른다.
     /// 답을 못 받으면 다음 읽기가 다시 받는다. 응답을 못 받은 쓰기도 저장됐을 수 있다.
-    func whileWriting<Value: Sendable>(_ write: @Sendable () async throws -> Value) async throws -> Value {
+    /// `unchanged`는 받기를 버리거나 기다린 뒤, 쓰기를 세기 전에 받아 둔 목록으로 본다. 그 사이에 기다림이 없고, 쓰는 동안에는
+    /// 받은 값을 넣지 않아 본 목록 그대로 보낸다. 거짓이면 보내지 않고 `AttachmentChangedElsewhere`를 던진다.
+    func whileWriting<Value: Sendable>(
+        unchanged: (@Sendable (HTTPLibrary) -> Bool)? = nil, _ write: @Sendable () async throws -> Value
+    ) async throws -> Value {
         while let current = loading, fetchingGeneration == current.generation {
             guard abandonedInARow >= Self.maxAbandons else {
                 abandonedInARow += 1
@@ -410,6 +414,7 @@ actor HTTPLibrarySync {
             _ = await current.task.result
             if loading?.generation == current.generation { loading = nil }
         }
+        if let unchanged, let library = received?.library, !unchanged(library) { throw AttachmentChangedElsewhere() }
         writing += 1
         defer {
             writing -= 1

@@ -394,6 +394,7 @@ private func memoReply(_ memo: Memo) -> FakeServer.Reply {
 @MainActor
 private struct RestartedSheets {
     let server: AttachmentServer
+    let host: String
     let gate = Gate()
     let repository: HTTPPhotoRepository
     let editor: PhotoEditor
@@ -414,6 +415,7 @@ private struct RestartedSheets {
         elsewhere(server)
         isGated.add()
         self.server = server
+        self.host = host
         repository = makeRepository(host: host, cache: LibraryCache(directory: cache.directory))
         editor = PhotoEditor(repository: repository)
     }
@@ -426,14 +428,32 @@ private struct RestartedSheets {
         await repository.acknowledgeReread()
     }
 
+    /// 받아 둔 목록으로 연 시트. 켠 뒤 첫 읽기라 디스크의 값이고, 맞추는 받기를 뒤에서 시작한다.
     func memoForm(_ memo: Memo) async throws -> AttachmentForm<MemoDraft> {
-        let memos = try await editor.readMemos(of: memo.owner)
+        let memos = try await repository.memos().filter { $0.owner == memo.owner }
         let shown = try #require(memos.first { $0.id == memo.id })
-        return AttachmentForm(shown, of: memo.owner, among: memos) { [editor] in try await editor.readMemos(of: memo.owner) }
+        return AttachmentForm(shown, of: memo.owner, among: memos)
     }
 
-    func saveMemo(_ form: AttachmentForm<MemoDraft>, of owner: AttachmentOwner) async -> Bool {
-        await form.save { [editor] in try await editor.saveMemo($0, of: owner, changeId: $1) }
+    /// `beforeSending`은 시트가 저장을 누른 뒤, 편집기에 넘기기 전에 한다.
+    func saveMemo(
+        _ form: AttachmentForm<MemoDraft>, of owner: AttachmentOwner, beforeSending: @escaping () async -> Void = {}
+    ) async -> Bool {
+        await form.save { [editor] edit, seen, changeId in
+            await beforeSending()
+            return try await editor.saveMemo(edit, of: owner, unchangedFrom: seen, changeId: changeId)
+        }
+    }
+
+    /// 다른 기기의 글로 바꾼다.
+    static func rewrite(_ memo: Memo, in server: AttachmentServer) {
+        server.change { library in
+            let index = library.memos.firstIndex { $0.id == memo.id }!
+            library.memos[index] = Memo(
+                id: memo.id, targetKind: memo.targetKind, targetId: memo.targetId, body: "다른 기기의 글",
+                updatedAt: memo.updatedAt.addingTimeInterval(3600)
+            )
+        }
     }
 }
 
@@ -458,15 +478,7 @@ struct SavedSheetTests {
     @Test("받아 둔 목록으로 연 메모를 다른 기기가 고쳤으면, 조용히 다시 읽은 뒤에도 저장하지 않고 쓴 글을 남겨야 한다")
     func changedMemoIsNotOverwritten() async throws {
         let memo = self.memo
-        let restarted = try await RestartedSheets { server in
-            server.change { library in
-                let index = library.memos.firstIndex { $0.id == memo.id }!
-                library.memos[index] = Memo(
-                    id: memo.id, targetKind: memo.targetKind, targetId: memo.targetId, body: "다른 기기의 글",
-                    updatedAt: memo.updatedAt.addingTimeInterval(3600)
-                )
-            }
-        }
+        let restarted = try await RestartedSheets { RestartedSheets.rewrite(memo, in: $0) }
         let form = try await restarted.memoForm(memo)
         #expect(form.draft.text == memo.body, "시트는 받아 둔 글로 열린다")
         form.draft.text = "내가 쓴 글"
@@ -493,19 +505,77 @@ struct SavedSheetTests {
                 library.links[index] = PhotoLink(id: link.id, photoId: link.photoId, url: link.url, label: "다른 기기의 라벨", app: link.app)
             }
         }
-        let links = try await restarted.editor.readLinks(of: link.owner)
+        let links = try await restarted.repository.links().filter { $0.owner == link.owner }
         let shown = try #require(links.first { $0.id == link.id })
         #expect(shown.label == link.label, "시트는 받아 둔 링크로 열린다")
-        let form = AttachmentForm<LinkDraft>(shown, of: link.owner, among: links) { [editor = restarted.editor] in
-            try await editor.readLinks(of: link.owner)
-        }
+        let form = AttachmentForm<LinkDraft>(shown, of: link.owner, among: links)
         form.draft.label = "내 라벨"
         await restarted.finishSync()
 
-        let saved = await form.save { [editor = restarted.editor] in try await editor.saveLink($0, of: link.owner, changeId: $1) }
+        let saved = await form.save { [editor = restarted.editor] in try await editor.saveLink($0, of: link.owner, unchangedFrom: $1, changeId: $2) }
         #expect(saved == false)
         #expect(form.draft.label == "내 라벨")
         #expect(form.errorMessage == "다른 곳에서 고친 링크예요. 다시 저장하면 쓴 글로 바꿔요")
+        #expect(restarted.server.writeLog.isEmpty)
+    }
+
+    @Test("앞 쓰기가 첫 받기를 기다리는 동안 저장한 메모는, 받기가 끝나 그 메모가 바뀌었으면 줄 안에서 막혀야 한다")
+    func memoQueuedBehindAWriteIsCheckedInTheQueue() async throws {
+        let memo = self.memo
+        let otherId = try other(than: memo.targetId)
+        let restarted = try await RestartedSheets { RestartedSheets.rewrite(memo, in: $0) }
+        let form = try await restarted.memoForm(memo)
+        form.draft.text = "내가 쓴 글"
+
+        // 앞 쓰기는 디스크의 값을 본 쓰기라 첫 받기를 기다린다(`confirmCurrent`). 메모는 그 뒤에 줄을 선다.
+        let earlier = Task { [repository = restarted.repository] in
+            try await repository.editPhotos(favoriteOn(otherId), confirmedCount: nil, changeId: PhotoChange.newId())
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        let saving = Task { await restarted.saveMemo(form, of: memo.owner) }
+        try await Task.sleep(for: .milliseconds(100))
+        await restarted.gate.waitForCalls(1)
+        await restarted.gate.open(1)
+
+        await #expect(throws: LibraryOutdated(rereadsQuietly: true)) { try await earlier.value }
+        #expect(await saving.value == false)
+        #expect(form.draft.text == "내가 쓴 글")
+        #expect(form.errorMessage == "다른 곳에서 고친 메모예요. 다시 저장하면 쓴 글로 바꿔요")
+        #expect(restarted.server.writeLog.isEmpty)
+        #expect(try pendingStore(host: restarted.host).all().isEmpty, "보내지 않은 변경을 남기지 않는다")
+    }
+
+    @Test("저장을 누른 직후, 보내기 전에 첫 받기가 끝나 메모가 바뀌었으면 보내기 직전에 막혀야 한다")
+    func memoChangedRightBeforeSendingIsBlocked() async throws {
+        let memo = self.memo
+        let restarted = try await RestartedSheets { RestartedSheets.rewrite(memo, in: $0) }
+        let form = try await restarted.memoForm(memo)
+        form.draft.text = "내가 쓴 글"
+
+        let saved = await restarted.saveMemo(form, of: memo.owner) {
+            await restarted.gate.waitForCalls(1)
+            await restarted.gate.open(1)
+            await restarted.repository.library.untilSavedSynced()
+        }
+        #expect(saved == false)
+        #expect(form.errorMessage == "다른 곳에서 고친 메모예요. 다시 저장하면 쓴 글로 바꿔요")
+        #expect(restarted.server.writeLog.isEmpty)
+    }
+
+    @Test("켠 직후 받는 중에 저장해 한 번 더 보내는 메모도, 받은 값에서 그 메모가 바뀌었으면 막혀야 한다")
+    func memoResentAfterTheFirstFetchIsChecked() async throws {
+        let memo = self.memo
+        let restarted = try await RestartedSheets { RestartedSheets.rewrite(memo, in: $0) }
+        let form = try await restarted.memoForm(memo)
+        form.draft.text = "내가 쓴 글"
+
+        // 저장이 첫 받기를 기다리게 한 뒤 연다. 받기가 다른 값을 받아 `LibraryOutdated`로 멈추고, 폼이 한 번 더 보낸다.
+        let saving = Task { await restarted.saveMemo(form, of: memo.owner) }
+        try await Task.sleep(for: .milliseconds(100))
+        await restarted.gate.waitForCalls(1)
+        await restarted.gate.open(1)
+        #expect(await saving.value == false)
+        #expect(form.errorMessage == "다른 곳에서 고친 메모예요. 다시 저장하면 쓴 글로 바꿔요")
         #expect(restarted.server.writeLog.isEmpty)
     }
 

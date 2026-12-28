@@ -19,8 +19,7 @@ struct MemoSheet: View {
     var body: some View {
         AttachmentSheet(
             target: target, reload: reload,
-            store: { try await editor.saveMemo($0, of: target.owner, changeId: $1) },
-            current: { try await editor.readMemos(of: target.owner) },
+            store: { try await editor.saveMemo($0, of: target.owner, unchangedFrom: $1, changeId: $2) },
             fields: { (draft: Binding<MemoDraft>, isFocused) in
                 // 시트가 달력을 가려서, 쓰는 동안에도 어느 날의 메모인지 보이게 한다.
                 if case .day(let day) = target.owner {
@@ -43,8 +42,7 @@ struct LinkSheet: View {
     var body: some View {
         AttachmentSheet(
             target: target, reload: reload,
-            store: { try await editor.saveLink($0, of: target.owner, changeId: $1) },
-            current: { try await editor.readLinks(of: target.owner) },
+            store: { try await editor.saveLink($0, of: target.owner, unchangedFrom: $1, changeId: $2) },
             fields: { (draft: Binding<LinkDraft>, isFocused) in
                 OutlineTextField(label: "주소", text: draft.address)
                     .keyboardType(.URL)
@@ -92,14 +90,13 @@ private struct AttachmentSheet<Draft: AttachmentDraft, Fields: View>: View {
 
     init(
         target: AttachmentTarget<Draft.Item>, reload: @escaping () -> Void, store: @escaping AttachmentForm<Draft>.Store,
-        current: @escaping AttachmentForm<Draft>.Current,
         @ViewBuilder fields: @escaping (Binding<Draft>, FocusState<Bool>.Binding) -> Fields
     ) {
         self.reload = reload
         self.store = store
         self.fields = fields
         title = "\(Draft.kind.name) \(target.item == nil ? "추가" : "고치기")"
-        _form = State(initialValue: AttachmentForm(target.item, of: target.owner, among: target.items, current: current))
+        _form = State(initialValue: AttachmentForm(target.item, of: target.owner, among: target.items))
     }
 
     var body: some View {
