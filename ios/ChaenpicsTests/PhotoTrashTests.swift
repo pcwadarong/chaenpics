@@ -188,10 +188,34 @@ struct PhotoTrashScreenTests {
         try await screen.tap("이 사진 삭제")
         try await screen.tap("사진 1장 삭제")
         try await waitForPosition("8장 중 3번째", on: screen)
+        // 둘째는 줄에서 첫째가 끝나기를 기다린다.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await repository.editCalls.count == 1)
 
         await repository.editGate.open(1)
         try await waitUntil { await trashedIds(repository) == ["photo-03", "photo-04"] }
         try await waitForPosition("8장 중 3번째", on: screen)
+        // 보이던 사진(photo-05)은 그대로다. 끝난 뒤 다시 읽거나 장이 튀지 않는다.
+        try await Task.sleep(for: .milliseconds(300))
+        try await waitForPosition("8장 중 3번째", on: screen)
+    }
+
+    @Test("빠르게 이어 지워도, 각자 누를 때 보이던 사진만 휴지통에 가고 다른 사진은 남아야 한다", .timeLimit(.minutes(1)))
+    func rapidTrashesOnlyShownPhotos() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let editor = PhotoEditor(repository: repository)
+        let screen = try screen("photo-05", repository: repository, editor: editor)
+        try await waitForPosition("10장 중 5번째", on: screen)
+        for count in [9, 8, 7] {
+            try await screen.tap("이 사진 삭제")
+            try await screen.tap("사진 1장 삭제")
+            // 다음 사진이 다 들어오자마자 누른다.
+            try await waitForPosition("\(count)장 중 5번째", on: screen)
+            try await Task.sleep(for: .milliseconds(450))
+        }
+        await editor.batchSender.untilIdle()
+        #expect(await trashedIds(repository) == ["photo-05", "photo-06", "photo-07"])
+        #expect(editor.batchChanges.map(\.count) == [1, 1, 1])
     }
 
     @Test("마지막 사진을 지우면 앞 사진으로 가야 한다", .timeLimit(.minutes(1)))
@@ -205,11 +229,14 @@ struct PhotoTrashScreenTests {
         #expect(await trashedIds(repository) == ["photo-10"])
     }
 
-    @Test("저장에 실패하면 지운 사진이 제자리로 돌아와 보이고 알려야 한다", .timeLimit(.minutes(1)))
+    @Test("저장에 실패하면 지운 사진이 제자리로 돌아와 보이고, 아래 알림에 다시 시도가 떠야 한다", .timeLimit(.minutes(1)))
     func failureBringsPhotoBack() async throws {
         let base = MockPhotoRepository(library: library)
-        let repository = ScriptedRepository(base: base, editStep: { _ in .waitThenFail })
-        let screen = try screen("photo-03", repository: repository, editor: PhotoEditor(repository: repository))
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .waitThenFail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let screen = try HostedScreen(PushedPhotoScreen(screen: PhotoScreen(
+            photoId: "photo-03", photoIds: inbox, origin: "받은 편지함", repository: repository, editor: editor
+        ), editor: editor))
         try await waitForPosition("10장 중 3번째", on: screen)
 
         try await screen.tap("이 사진 삭제")
@@ -217,11 +244,84 @@ struct PhotoTrashScreenTests {
         try await waitForPosition("9장 중 3번째", on: screen)
         await repository.editGate.open(1)
 
-        // 응답을 받지 못해 다시 읽었더니 그대로 있다. 보내지 못한 것이다.
-        try await screen.find("삭제하지 못했어요")
+        // 응답을 받지 못해 다시 물었더니 그대로 있다. 보내지 못한 것이다.
+        try await screen.find("사진 1장을 삭제하지 못했어요")
         try await waitForPosition("10장 중 3번째", on: screen)
         #expect(await trashedIds(repository).isEmpty)
-        try await screen.tap("닫기")
+        try await screen.tap("다시 시도")
+        try await waitForPosition("9장 중 3번째", on: screen)
+        try await waitUntil { await trashedIds(repository) == ["photo-03"] }
+        #expect(editor.batchSender.failures.isEmpty)
+    }
+
+    @Test("답을 잃은 삭제가 돌아온 뒤 그 사진을 다른 폴더로 옮겼으면, 다시 시도해도 지우지 않아야 한다", .timeLimit(.minutes(1)))
+    func staleRetryAfterMoveKeepsPhoto() async throws {
+        let base = MockPhotoRepository(library: library)
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .waitThenFail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let screen = try screen("photo-03", repository: repository, editor: editor)
+        try await waitForPosition("10장 중 3번째", on: screen)
+        try await screen.tap("이 사진 삭제")
+        try await screen.tap("사진 1장 삭제")
+        try await waitForPosition("9장 중 3번째", on: screen)
+        await repository.editGate.open(1)
+        await editor.batchSender.untilIdle()
+        try await waitForPosition("10장 중 3번째", on: screen)
+        let failure = try #require(editor.batchSender.failures.first)
+
+        _ = try await base.editPhotos(["photo-03": PhotoEdits(folderId: "folder-blog")], confirmedCount: nil)
+        editor.batchSender.retry(failure)
+        await editor.batchSender.untilIdle()
+        #expect(await trashedIds(repository).isEmpty, "다른 폴더로 옮긴 사진을 옛 다시 시도로 지우지 않는다")
+        #expect(editor.batchSender.failures.first?.failureMessage == "그사이 사진이 바뀌어 아무것도 삭제하지 않았어요")
+        try await waitForPosition("10장 중 3번째", on: screen)
+    }
+
+    @Test("이어 지운 두 장 중 앞의 것을 되돌리면, 그 사진만 돌아오고 뒤의 것은 휴지통에 남아야 한다", .timeLimit(.minutes(1)))
+    func undoRestoresOnlyItsBatch() async throws {
+        let repository = MockPhotoRepository(library: library)
+        let editor = PhotoEditor(repository: repository)
+        let screen = try screen("photo-03", repository: repository, editor: editor)
+        try await waitForPosition("10장 중 3번째", on: screen)
+        try await screen.tap("이 사진 삭제")
+        try await screen.tap("사진 1장 삭제")
+        try await waitForPosition("9장 중 3번째", on: screen)
+        try await Task.sleep(for: .milliseconds(450))
+        try await screen.tap("이 사진 삭제")
+        try await screen.tap("사진 1장 삭제")
+        try await waitForPosition("8장 중 3번째", on: screen)
+        await editor.batchSender.untilIdle()
+
+        try await editor.undo(try #require(editor.batchChanges.first))
+        #expect(await trashedIds(repository) == ["photo-04"])
+        try await waitForPosition("9장 중 4번째", on: screen)
+    }
+
+    @Test("사진 화면은 보고 있는 사진의 옮기기가 끝났을 때만 다시 읽고, 다른 사진의 일로는 읽지 않아야 한다", .timeLimit(.minutes(1)))
+    func rereadsOnlyForShownPhoto() async throws {
+        let base = MockPhotoRepository(library: library)
+        let repository = ScriptedRepository(base: base)
+        let editor = PhotoEditor(repository: repository)
+        let screen = try screen("photo-03", repository: repository, editor: editor)
+        try await waitForPosition("10장 중 3번째", on: screen)
+        try await Task.sleep(for: .milliseconds(300))
+        let reads = await repository.photoReads.count
+        let keep = try #require(library.folders.first { $0.id == "folder-keep" })
+        func move(_ id: Photo.ID) -> BatchForm {
+            BatchForm(target: BatchTarget(action: .move(to: keep), photos: library.photos.filter { $0.id == id }), editor: editor)
+        }
+
+        // 목 저장소는 보내기 전 확인(`currentPhotos`)도 전체 읽기로 센다. 옮기기 하나에 한 번이다.
+        editor.batchSender.send(move("photo-07"))
+        await editor.batchSender.untilIdle()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await repository.photoReads.count == reads + 1)
+
+        editor.batchSender.send(move("photo-03"))
+        await editor.batchSender.untilIdle()
+        try await waitUntil { await repository.photoReads.count == reads + 3 }
+        // 옮겨도 보던 장은 그대로다.
+        try await waitForPosition("10장 중 3번째", on: screen)
     }
 
     @Test("되돌리면 지운 사진이 원래 자리로 돌아오고, 보던 사진은 그대로여야 한다", .timeLimit(.minutes(1)))
@@ -303,18 +403,6 @@ struct OverlappingTrashTests {
         var isSent: Bool { self == .sent || self == .unknownButSent }
     }
 
-    /// 목록에서 사진을 연 것처럼 내비게이션 스택에 밀어 넣는다. 사진 화면이 닫히면 "목록"이 보인다.
-    private struct Pushed: View {
-        let screen: PhotoScreen
-        @State private var path = ["photo"]
-
-        var body: some View {
-            NavigationStack(path: $path) {
-                Text("목록").navigationDestination(for: String.self) { _ in screen }
-            }
-        }
-    }
-
     nonisolated private static let cases: [(Bool, Outcome, Outcome)] = [true, false].flatMap { firstFinishesFirst in
         Outcome.allCases.flatMap { first in
             [Outcome.sent, .refused, .unknownAndKept].map { (firstFinishesFirst, first, $0) }
@@ -325,12 +413,14 @@ struct OverlappingTrashTests {
           .timeLimit(.minutes(1)), arguments: cases)
     func overlapping(firstFinishesFirst: Bool, first: Outcome, second: Outcome) async throws {
         let base = MockPhotoRepository(library: try MockLibrary.load())
-        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? first.step : second.step })
+        // 답을 잃었지만 들어간 첫째는 같은 변경으로 한 번 더 보내 기록을 받는다. 그 뒤가 둘째다.
+        let secondCall = first == .unknownButSent ? 3 : 2
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? first.step : $0 == secondCall ? second.step : .normal })
         let editor = PhotoEditor(repository: repository)
-        let screen = try HostedScreen(Pushed(screen: PhotoScreen(
+        let screen = try HostedScreen(PushedPhotoScreen(screen: PhotoScreen(
             photoId: "photo-01", photoIds: ["photo-01", "photo-02"], origin: "받은 편지함",
             repository: repository, editor: editor, showsInfo: false
-        )))
+        ), editor: editor))
         func positions() -> [String] { screen.elements.compactMap(\.accessibilityValue).filter { $0.contains("장 중") } }
         try await waitUntil { positions() == ["2장 중 1번째"] }
 
@@ -345,6 +435,7 @@ struct OverlappingTrashTests {
         try await Task.sleep(for: .milliseconds(500))
         #expect(!screen.exists("목록"))
 
+        // 줄에서 차례로 보내 둘째는 첫째가 끝난 뒤에 간다. 문을 먼저 열어 두어도 같다.
         let order = firstFinishesFirst ? [1, 2] : [2, 1]
         await repository.editGate.open(order[0])
         try await Task.sleep(for: .milliseconds(300))
@@ -353,14 +444,14 @@ struct OverlappingTrashTests {
         await repository.editGate.open(order[1])
 
         let kept = [("photo-01", first), ("photo-02", second)].filter { !$0.1.isSent }.map(\.0)
+        await editor.batchSender.untilIdle()
         if kept.isEmpty {
             try await screen.find("목록")
-            #expect(!screen.exists("삭제하지 못했어요"))
+            #expect(editor.batchSender.failures.isEmpty)
         } else {
-            // 돌아온 장이 보이고, 실패는 알림으로 남는다.
-            try await screen.find("삭제하지 못했어요")
+            // 돌아온 장이 보이고, 실패는 아래 알림으로 남는다.
             try await waitUntil { positions().contains { $0.hasPrefix("\(kept.count)장 중 ") } }
-            try await screen.tap("닫기")
+            #expect(editor.batchSender.failures.count == kept.count)
             try await Task.sleep(for: .milliseconds(300))
             #expect(!screen.exists("목록"))
             #expect(positions().allSatisfy { $0.hasPrefix("\(kept.count)장 중 ") }, "\(positions())")
@@ -373,16 +464,15 @@ struct OverlappingTrashTests {
         #expect(trashed == Set(["photo-01", "photo-02"]).subtracting(kept))
     }
 
-    @Test("두 장을 이어 지워 둘 다 실패하고 첫 알림을 닫기 전에 둘째가 실패했을 때, 첫 알림을 닫으면 둘째 알림이 이어서 떠야 한다",
-          .timeLimit(.minutes(1)))
-    func secondFailureWaitsForFirstAlert() async throws {
+    @Test("두 장을 이어 지워 둘 다 거절되면, 두 장이 모두 돌아오고 아래 알림에 각각 다시 시도가 남아야 한다", .timeLimit(.minutes(1)))
+    func bothRefusedStayAsNotices() async throws {
         let base = MockPhotoRepository(library: try MockLibrary.load())
         let repository = ScriptedRepository(base: base, editStep: { _ in .waitThenRefuse })
         let editor = PhotoEditor(repository: repository)
-        let screen = try HostedScreen(Pushed(screen: PhotoScreen(
+        let screen = try HostedScreen(PushedPhotoScreen(screen: PhotoScreen(
             photoId: "photo-01", photoIds: ["photo-01", "photo-02", "photo-03"], origin: "받은 편지함",
             repository: repository, editor: editor, showsInfo: false
-        )))
+        ), editor: editor))
         func positions() -> [String] { screen.elements.compactMap(\.accessibilityValue).filter { $0.contains("장 중") } }
         try await waitUntil { positions() == ["3장 중 1번째"] }
         try await screen.tap("이 사진 삭제")
@@ -394,56 +484,26 @@ struct OverlappingTrashTests {
         try await waitUntil { positions() == ["1장 중 1번째"] }
 
         await repository.editGate.open(1)
-        try await screen.find("삭제하지 못했어요")
         await repository.editGate.open(2)
-        // 둘째 실패가 들어올 때까지 첫 알림을 닫지 않는다. 둘째 사진도 돌아와 세 장이다.
+        await editor.batchSender.untilIdle()
         try await waitUntil { positions().contains { $0.hasPrefix("3장 중 ") } }
-        let first = HostedScreen.presented(from: screen.window.rootViewController)
-        try await screen.tap("닫기")
-        // 말없이 돌아오지 않고, 첫 알림이 닫힌 뒤 둘째 알림이 이어서 뜬다.
-        try await waitUntil {
-            let alert = HostedScreen.presented(from: screen.window.rootViewController)
-            return alert is UIAlertController && alert !== first
-        }
-        try await screen.tap("닫기")
-        try await Task.sleep(for: .milliseconds(800))
-        #expect(!(HostedScreen.presented(from: screen.window.rootViewController) is UIAlertController))
+        #expect(editor.batchSender.failures.map(\.failureMessage) == ["사진 1장을 삭제하지 못했어요", "사진 1장을 삭제하지 못했어요"])
+        #expect(screen.elements.filter { $0.accessibilityLabel == "다시 시도" }.count == 2)
         #expect(await (try? repository.trashedPhotos())?.isEmpty == true)
     }
+}
 
-    @Test("다음 사진의 삭제 확인 창이 떠 있는 동안 앞 삭제가 실패하면, 확인 창을 닫은 뒤 SwiftUI가 미뤄 둔 알림이 떠야 한다", .timeLimit(.minutes(1)))
-    func failureWaitsForOpenDialog() async throws {
-        let base = MockPhotoRepository(library: try MockLibrary.load())
-        let repository = ScriptedRepository(base: base, editStep: { _ in .waitThenRefuse })
-        let editor = PhotoEditor(repository: repository)
-        let screen = try HostedScreen(Pushed(screen: PhotoScreen(
-            photoId: "photo-01", photoIds: ["photo-01", "photo-02", "photo-03"], origin: "받은 편지함",
-            repository: repository, editor: editor, showsInfo: false
-        )))
-        func positions() -> [String] { screen.elements.compactMap(\.accessibilityValue).filter { $0.contains("장 중") } }
-        try await waitUntil { positions() == ["3장 중 1번째"] }
-        try await screen.tap("이 사진 삭제")
-        try await screen.tap("사진 1장 삭제")
-        try await waitUntil { positions() == ["2장 중 1번째"] }
-        try await Task.sleep(for: .milliseconds(600))
+/// 목록에서 사진을 연 것처럼 내비게이션 스택에 밀어 넣고, 앱처럼 그 위에 아래 알림(`BatchUndoNotice`)을 띄운다.
+/// 사진 화면이 닫히면 "목록"이 보인다.
+struct PushedPhotoScreen: View {
+    let screen: PhotoScreen
+    let editor: PhotoEditor
+    @State private var path = ["photo"]
 
-        // 다음 사진의 확인 창을 띄운 채 앞 삭제가 실패한다.
-        try await screen.tap("이 사진 삭제")
-        try await screen.find("사진 1장 삭제")
-        await repository.editGate.open(1)
-        try await waitUntil { positions().contains { $0.hasPrefix("3장 중 ") } }
-        try await Task.sleep(for: .milliseconds(300))
-        // iOS는 창을 겹쳐 띄우지 못해, 확인 창이 떠 있는 동안 알림은 아직 뜨지 않는다.
-        let dialog = HostedScreen.presented(from: screen.window.rootViewController) as? UIAlertController
-        #expect(dialog?.actions.contains { $0.title == "사진 1장 삭제" } == true)
-        try await screen.cancelDialog()
-
-        // 말없이 남지 않고 확인 창이 닫힌 뒤 알림이 뜬다.
-        try await waitUntil {
-            (HostedScreen.presented(from: screen.window.rootViewController) as? UIAlertController)?.title == "삭제하지 못했어요"
+    var body: some View {
+        NavigationStack(path: $path) {
+            Text("목록").navigationDestination(for: String.self) { _ in screen }
         }
-        try await screen.tap("닫기")
-        try await Task.sleep(for: .milliseconds(800))
-        #expect(!(HostedScreen.presented(from: screen.window.rootViewController) is UIAlertController))
+        .floatingNotices { BatchUndoNotice(editor: editor) }
     }
 }

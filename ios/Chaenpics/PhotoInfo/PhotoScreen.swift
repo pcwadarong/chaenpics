@@ -45,17 +45,14 @@ struct PhotoScreen: View {
     @State private var isTurning = false
     /// 삭제 버튼에 붙은 확인 창이 묻는 것. 연 순간 보이던 사진으로 정해 두어, 넘어가는 중이나 저장하는 중에 다시 눌러도 다른 사진을 지우지 않는다.
     @State private var trashRequest: PhotoTrashRequest?
-    /// 휴지통으로 보내는 중인 사진. 저장을 기다리지 않고 장에서 뺐다가, 실패하면 제자리에 다시 넣는다.
-    @State private var savingTrashIds: Set<Photo.ID> = []
+    /// 이 화면에서 휴지통으로 보낸 것. 보내기는 `BatchSender`가 줄에서 하고, 끝나면 돌아온 장을 여기서 찾는다.
+    @State private var sentTrashes: [SentTrash] = []
     /// 가운데로 줄며 사라지는 중인 장. 다 사라질 때까지는 목록에 남긴다.
     @State private var vanishingId: Photo.ID?
     /// 마지막 장이 다 사라졌는데 아직 저장 중이다. 저장되면 들어온 화면으로 돌아가고, 실패하면 그 장이 돌아온다.
     @State private var leavesAfterTrash = false
     /// 지운 장에서 저절로 옮겨 간 장. 저장에 실패해 지운 장이 돌아오면, 그사이 넘기지 않았을 때만 그 장으로 되돌아간다.
     @State private var landedAfterTrash: (from: Photo.ID, to: Photo.ID)?
-    @State private var trashError: String?
-    /// 알림이 떠 있는 동안 들어온 실패. 떠 있는 알림의 글은 바뀌지 않을 수 있어, 닫은 뒤 차례로 띄운다.
-    @State private var waitingTrashErrors: [String] = []
     @State private var liveVideoForm: BatchForm?
     @State private var borrowedPlace: PlaceBorrowTarget?
     /// 정보의 폴더 줄에서 옮길 사진. 묶음은 함께 옮긴다.
@@ -64,6 +61,12 @@ struct PhotoScreen: View {
     @State private var editSession: PhotoEditSession?
     /// 지우려던 묶음의 사진마다 그 묶음의 사진 전부. 다시 읽은 목록에는 휴지통에 간 사진이 없어, 남은 사진을 여기서 찾는다.
     @State private var trashedBundles: [Photo.ID: [Photo.ID]] = [:]
+
+    private struct SentTrash {
+        /// 확인 창을 연 순간의 장.
+        let pageId: Photo.ID
+        let ids: Set<Photo.ID>
+    }
 
     private struct MovingPhotos: Identifiable {
         let photos: [Photo]
@@ -115,9 +118,13 @@ struct PhotoScreen: View {
             if id == vanishingId { return true }
             // 휴지통에 갔거나 보내는 중인 사진만 남은 장은 뺀다.
             let members = library.bundleMembers(of: id)
-            return !members.isEmpty && !members.allSatisfy { savingTrashIds.contains($0.id) }
+            return !members.isEmpty && !members.allSatisfy { trashingIds.contains($0.id) }
         }
     }
+
+    /// 휴지통으로 보내는 중이거나, 끝났지만 이 화면이 아직 결과를 넣지 않은 사진. 다른 화면에서 보낸 것도 든다.
+    /// 실패하면 빠져 장이 제자리로 돌아온다. 사진 정보에서 옮긴 사진은 들지 않아 보던 장에 남는다.
+    private var trashingIds: Set<Photo.ID> { editor.batchSender.trashingIds(shownEditCount: loader.appliedEditCount) }
 
     /// 지금 장의 묶음에서 휴지통 밖에 있는 사진. 묶음이 아니면 한 장이다.
     private var members: [Photo] { loader.value?.bundleMembers(of: photoId) ?? [] }
@@ -236,7 +243,11 @@ struct PhotoScreen: View {
         .loads(loader)
         // 사진 정보에서 옮긴 것은 시트가 닫힌 뒤 서버에 들어간다. 그때 다시 읽어 폴더 줄이 새 폴더 이름으로 바뀐다.
         // 보던 장은 들어올 때의 목록(`photoIds`)에 그대로 있어 다른 사진으로 넘어가지 않는다.
-        .onChange(of: editor.batchSender.savedCount) { reload() }
+        // 다른 사진의 일이 끝날 때마다 읽으면, 이어 지우는 동안 목록 전체를 거듭 받는다.
+        .onChange(of: editor.batchSender.savedCount) {
+            if !editor.batchSender.lastSavedIds.isDisjoint(with: members.map(\.id)) { reload() }
+        }
+        .onChange(of: trashingIds) { settleTrashes() }
         .sheet(item: $movingPhotos) { moving in
             PhotoMoveSheet(photos: moving.photos, repository: repository, editor: editor)
         }
@@ -277,14 +288,6 @@ struct PhotoScreen: View {
         }
         .sheet(item: $borrowedPlace) { target in
             PlaceBorrowSheet(target: target, editor: editor, reload: reload)
-        }
-        .dialogs { anchor in
-            anchor.alert(
-                "삭제하지 못했어요", isPresented: Binding(get: { trashError != nil }, set: { if !$0 { closeTrashError() } }),
-                presenting: trashError
-            ) { _ in
-                Button("닫기", role: .cancel) {}
-            } message: { Text($0) }
         }
         // 보던 장이 빠지면 다음 장으로 간다. 묶음의 표지만 휴지통에 갔으면 남은 사진이 그 자리를 잇는다.
         .onChange(of: pageIds) { before, after in followRemoval(before: before, after: after) }
@@ -412,8 +415,13 @@ struct PhotoScreen: View {
         guard !after.contains(photoId) else { return }
         if let successor = pageIds([photoId]).first, after.contains(successor) { return photoId = successor }
         guard let next = PageAfterRemoval.next(from: photoId, before: before, after: after) else {
-            if savingTrashIds.isEmpty, loader.value != nil { dismiss() }
+            leaveIfTrashEmptied()
             return
+        }
+        // 알림의 다시 시도처럼 이 화면의 삭제 버튼 밖에서 보낸 것도, 실패해 돌아오면 이 장으로 되돌아오게 적어 둔다.
+        let hidden = Set(loader.value?.bundleMembers(of: photoId).map(\.id) ?? []).intersection(trashingIds)
+        if !hidden.isEmpty, !sentTrashes.contains(where: { $0.pageId == photoId }) {
+            sentTrashes.append(SentTrash(pageId: photoId, ids: hidden))
         }
         landedAfterTrash = (photoId, next)
         photoId = next
@@ -606,70 +614,52 @@ struct PhotoScreen: View {
         }
     }
 
-    /// 확인한 사진을 휴지통으로 보낸다. 저장을 기다리지 않고 장이 가운데로 줄며 사라지고 다음 사진이 들어온다.
-    /// 저장에 실패하면 그 사진이 제자리에 돌아오고 알린다. 보냈는지 모르면 다시 읽어 맞춘다. 되돌리기는 아래 막대 위 알림이 맡는다.
+    /// 확인한 사진을 휴지통으로 보낸다. 답을 기다리지 않고 장이 가운데로 줄며 사라지고 다음 사진이 들어온다.
+    /// 보내기는 옮기기, 그리드 삭제와 같은 줄(`BatchSender`)에서 차례로 한다. 실패하면 그 사진이 제자리에 돌아오고
+    /// 이유와 다시 시도는 아래 막대 위 알림에, 되돌리기도 같은 자리에 나온다.
     private func trash(_ request: PhotoTrashRequest, _ option: PhotoTrashRequest.Option) {
-        let target = request.target(option)
-        let ids = Set(target.photos.map(\.id))
+        let form = BatchForm(target: request.target(option), editor: editor)
+        let ids = form.target.changingIds
         // 다시 읽은 목록에는 휴지통에 간 사진이 없어, 남은 사진이 장을 이을 수 있게 묶음을 적어 둔다.
         if request.isBundle { for member in request.members { trashedBundles[member.id] = request.members.map(\.id) } }
-        let emptiesPage = request.members.allSatisfy { ids.contains($0.id) }
-        savingTrashIds.formUnion(ids)
-        if emptiesPage { vanish(request.pageId) }
-        let form = BatchForm(target: target, editor: editor)
-        Task {
-            let saved = await form.save()
-            if saved {
-                // 바뀐 사진을 목록에 먼저 반영해야, 보내는 중 표시를 지울 때 지운 사진이 한 번 다시 보이지 않는다.
-                loader.applySavedEdits()
-            } else if form.isUncertain || form.target != target {
-                // 보냈는지 모르거나 그사이 사진이 달라졌다. 다시 읽을 때까지 장을 빼 둔 채 실제 상태를 따른다.
-                await loader.load()
-            }
-            savingTrashIds.subtract(ids)
-            // 다시 읽어 보니 휴지통에 갔으면 보낸 것과 같다.
-            let isSent = !ids.contains(where: { loader.value?.info(of: $0) != nil })
-            if !isSent {
-                if vanishingId == request.pageId {
-                    vanishingId = nil
-                    leavesAfterTrash = false
-                }
-                if let landed = landedAfterTrash, landed.from == request.pageId, landed.to == photoId {
-                    photoId = request.pageId
-                }
-                // 응답을 받지 못했어도 다시 읽어 남아 있으면 보내지 못한 것이다. 다시 읽기도 실패했을 때만 모른다고 알린다.
-                let message = form.isUncertain && loader.isReloadFailed
-                    ? PhotoTrashRequest.uncertainMessage : form.errorMessage ?? PhotoTrashRequest.failureMessage
-                // 앞의 실패를 아직 보고 있으면 덮지 않고, 닫은 뒤에 이어서 띄운다.
-                if trashError == nil { trashError = message } else { waitingTrashErrors.append(message) }
-            }
-            // 이 삭제의 결과만으로 나가지 않는다. 다른 삭제가 걸려 있거나 실패로 돌아온 장이 있으면 남는다.
-            leaveIfTrashEmptied()
-        }
+        sentTrashes.append(SentTrash(pageId: request.pageId, ids: ids))
+        editor.batchSender.send(form)
+        if request.members.allSatisfy({ ids.contains($0.id) }) { vanish(request.pageId) }
     }
 
-    /// 삭제 실패 알림을 닫는다. 그사이 다른 삭제도 실패했으면 닫히는 움직임이 끝난 뒤 그 알림을 띄운다.
-    private func closeTrashError() {
-        trashError = nil
-        guard !waitingTrashErrors.isEmpty else { return }
-        Task {
-            // 닫히는 중에 다시 띄우면 iOS가 새 알림을 띄우지 않는다.
-            try? await Task.sleep(for: .milliseconds(400))
-            guard trashError == nil, !waitingTrashErrors.isEmpty else { return }
-            trashError = waitingTrashErrors.removeFirst()
+    /// 휴지통으로 보낸 것이 끝났다. 줄은 끝난 결과를 이 화면이 넣은 뒤에 숨김을 풀어, 그때 사진이 남아 있으면 보내지 못한 것이다.
+    /// 돌아온 장은 그사이 넘기지 않았을 때만 다시 보여 준다. 다른 장을 보고 있으면 그대로 둔다.
+    private func settleTrashes() {
+        let trashing = trashingIds
+        let done = sentTrashes.filter { $0.ids.isDisjoint(with: trashing) }
+        sentTrashes.removeAll { $0.ids.isDisjoint(with: trashing) }
+        for trash in done where trash.ids.contains(where: { loader.value?.info(of: $0) != nil }) {
+            if vanishingId == trash.pageId {
+                vanishingId = nil
+                leavesAfterTrash = false
+            }
+            if let landed = landedAfterTrash, landed.from == trash.pageId, landed.to == photoId {
+                photoId = trash.pageId
+            }
         }
+        leaveIfTrashEmptied()
     }
 
-    /// 마지막 장이 사라진 채 기다리는 중이면, 걸린 삭제가 모두 끝나고 정말 남은 장이 없을 때만 들어온 화면으로 돌아간다.
-    /// 앞의 삭제가 실패해 장이 돌아왔으면 사라진 장을 놓아 그 장이 들어오게 한다. 저장이 끝날 때마다, 장이 다 사라졌을 때 부른다.
+    /// 남은 장이 없으면 들어온 화면으로 돌아간다. 휴지통으로 보내는 중인 것이 있으면 실패해 돌아올 수 있어 모두 끝날 때까지 기다린다.
+    /// 마지막 장이 사라진 채 기다리다 앞의 삭제가 실패해 장이 돌아왔으면 사라진 장을 놓아 그 장이 들어오게 한다.
     private func leaveIfTrashEmptied() {
-        guard leavesAfterTrash, let parked = vanishingId else { return }
-        if pageIds.contains(where: { $0 != parked }) {
-            vanishingId = nil
-            leavesAfterTrash = false
-        } else if savingTrashIds.isEmpty {
-            dismiss()
+        guard loader.value != nil else { return }
+        if let parked = vanishingId {
+            guard leavesAfterTrash else { return }
+            if pageIds.contains(where: { $0 != parked }) {
+                vanishingId = nil
+                leavesAfterTrash = false
+                return
+            }
+        } else if !pageIds.isEmpty {
+            return
         }
+        if trashingIds.isEmpty { dismiss() }
     }
 
     /// 장이 가운데로 줄며 사라진 뒤 목록에서 빼, 다음 장이 들어오게 한다. 남는 장이 없으면 저장이 끝날 때까지 사라진 채 기다린다.

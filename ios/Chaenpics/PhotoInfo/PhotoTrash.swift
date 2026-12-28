@@ -19,10 +19,6 @@ struct PhotoTrashRequest: Identifiable, Equatable {
 
     var isBundle: Bool { members.count > 1 }
 
-    /// 응답을 받지 못했고, 다시 읽어도 사진이 남아 있다(다시 읽기에 실패했을 때도).
-    static let uncertainMessage = "휴지통으로 보냈는지 확인하지 못했어요. 다시 시도해 주세요"
-    static let failureMessage = "휴지통으로 보내지 못했어요. 다시 시도해 주세요"
-
     /// 창의 버튼. 묶음이면 전체와 보고 있는 것만 두 가지다.
     var options: [Option] { isBundle ? [.all, .shownOnly] : [.all] }
 

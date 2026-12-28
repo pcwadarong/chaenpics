@@ -59,6 +59,26 @@ final class CleanupUITests: AppUITestCase {
         XCTAssertFalse(photoButtons.allElementsBoundByIndex.contains(where: \.isSelected))
     }
 
+    /// 서버가 늦어도 지운 칸은 바로 빠지고 위의 용량도 그만큼 줄어야 한다
+    func testTrashShrinksTotalWhileSending() {
+        app.launchEnvironment["MOCK_DELAY"] = "2"
+        app.launch()
+        open("정리")
+        // 작은 분류는 1.4GB에서 반올림돼 글자가 같다. 1.2GB짜리 동영상을 지운다.
+        openCleanupKind("큰 동영상, 1분 넘는 영상 1개, 1.2GB")
+        XCTAssertTrue(waitUntil(timeout: 10) { self.photoButtons.count == 1 })
+        let total = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[0-9.,]+(KB|MB|GB)$'")).firstMatch
+        let before = total.label
+        capture("cleanup-sending-before")
+
+        open("모두 고르기")
+        open("고른 사진 삭제")
+        confirmTrash()
+        XCTAssertTrue(waitUntil(timeout: 1) { self.photoButtons.count == 0 })
+        XCTAssertNotEqual(total.label, before, "보내는 동안 용량이 그대로다")
+        capture("cleanup-sending-after")
+    }
+
     /// 비슷한 사진 묶음은 남길 사진을 빼고 고르고, 남길 사진까지 고르면 묶음이 통째로 지워진다고 알려야 한다
     func testSimilarGroupKeepsKeptPhoto() {
         app.launch()

@@ -43,14 +43,6 @@ struct CleanupScreen: View {
                     SaveNotice(message: message, buttonTitle: "다시 저장", action: model.retry, close: model.dismissFailures)
                         .id(message)
                 }
-                if let message = model.trashFailureMessage {
-                    SaveNotice(
-                        message: message, buttonTitle: model.canRetryTrash ? "다시 보내기" : "확인",
-                        action: model.canRetryTrash ? model.retryTrash : model.closeTrashFailure,
-                        close: model.closeTrashFailure
-                    )
-                    .id(message)
-                }
                 if let dismissal = model.dismissal {
                     // 알림이 사라져도 "다시 추천 안 하기로 한 항목"에서 되돌릴 수 있어 잠깐만 띄운다.
                     TimedNotice(
@@ -103,7 +95,7 @@ private struct CleanupHome: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    TabHeader(tab: .cleanup, amount: model.loader.value?.totalBytes.savingText)
+                    TabHeader(tab: .cleanup, amount: model.totalBytes?.savingText)
                     LoadableView(loader: model.loader, failureMessage: "정리할 사진을 불러오지 못했어요") { contents in
                         loaded(contents, items: items)
                     }
@@ -201,9 +193,9 @@ private struct CleanupHome: View {
                 trashTarget = selection.trashTarget(in: items)
             }
             .disabled(isTooMany)
-            // 확인하면 저장은 뒤에서 한다. 그동안 그 칸은 목록에서 빠지고, 실패는 알림이 맡는다(`CleanupModel.trash`).
+            // 확인하면 저장은 뒤에서 한다. 그동안 그 칸은 목록에서 빠지고, 실패는 알림이 맡는다(`CleanupModel.trashingIds`).
             .trashConfirmation($trashTarget) { target in
-                model.trash(BatchForm(target: target, editor: editor))
+                editor.batchSender.send(BatchForm(target: target, editor: editor))
                 selection.clear()
             }
         }

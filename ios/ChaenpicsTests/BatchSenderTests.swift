@@ -85,6 +85,25 @@ struct BatchSenderTests {
         #expect(shown.photoCount == 9)
     }
 
+    @Test("휴지통으로 보내는 사진만 사진 화면에서 빼고, 들어간 뒤에는 그 사진만 마지막으로 들어간 것이어야 한다", .timeLimit(.minutes(1)))
+    func trashingIdsLeaveMovesOut() async throws {
+        let repository = ScriptedRepository(base: base, editStep: { _ in .wait })
+        let editor = PhotoEditor(repository: repository)
+        let sender = editor.batchSender
+        sender.send(try move(["photo-02"], to: "folder-keep", editor))
+        sender.send(trash(["photo-01"], editor))
+        #expect(sender.trashingIds(shownEditCount: 0) == ["photo-01"], "사진 정보에서 옮긴 사진은 보던 장에 남는다")
+        #expect(sender.hiddenIds(shownEditCount: 0) == ["photo-01", "photo-02"])
+
+        await repository.editGate.open(1)
+        await repository.editGate.waitForCalls(2)
+        #expect(sender.lastSavedIds == ["photo-02"] && sender.savedCount == 1)
+        await repository.editGate.open(2)
+        await sender.untilIdle()
+        #expect(sender.lastSavedIds == ["photo-01"] && sender.savedCount == 2)
+        #expect(sender.trashingIds(shownEditCount: editor.savedEdits.count).isEmpty)
+    }
+
     @Test("보내는 사진은 제목 옆 장 수와 그리드에서 같이 빠져야 한다")
     func hidingCountsDown() async throws {
         let model = FolderDetailModel(folderId: "folder-inbox", repository: base, editor: PhotoEditor(repository: base))

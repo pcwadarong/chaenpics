@@ -336,6 +336,34 @@ final class PhotoScreenUITests: AppUITestCase {
         capture("trash-back-to-grid")
     }
 
+    /// 지우기가 실패하면 지운 사진이 제자리로 돌아오고, 아래 막대 위 알림에 이유와 다시 시도가 떠야 한다. 다시 시도하면 지워진다
+    func testTrashFailureOffersRetryAboveBar() {
+        app.launchEnvironment["MOCK_FAILED_EDITS"] = "1"
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째")
+        capture("trash-failure-before")
+
+        let trash = app.buttons["이 사진 삭제"]
+        trash.tap()
+        let confirm = app.buttons["사진 1장 삭제"]
+        XCTAssertTrue(confirm.appears(within: 5))
+        confirm.tap()
+
+        assertText("사진 1장을 삭제하지 못했어요")
+        page("10장 중 2번째")
+        let retry = app.buttons["다시 시도"].firstMatch
+        XCTAssertTrue(retry.exists)
+        XCTAssertLessThan(retry.frame.maxY, trash.frame.minY, "알림이 사진 화면의 아래 막대 위에 뜨지 않았다")
+        capture("trash-failure-notice")
+
+        retry.tap()
+        page("9장 중 2번째")
+        assertText("사진 1장을 휴지통으로 보냈어요")
+        capture("trash-failure-retried")
+    }
+
     /// 짧게 튕겨 올려도 정보가 열리고, i로 닫은 직후 다시 끌어 올리면 화면이 닫히지 않고 정보가 열려야 한다.
     /// 움직이는 중에 잡는 순간은 XCUITest가 명령 사이에 쉬는 시간 때문에 맞출 수 없어, 그 자리와 빠르기는 `PhotoTrashTests`가 본다
     func testInfoFlickAndRegrab() {

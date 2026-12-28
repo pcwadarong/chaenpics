@@ -1062,7 +1062,7 @@ struct CleanupBackgroundSaveTests {
         var selection = CleanupSelection()
         selection.selectAll(screen.model.items(kind))
         let form = BatchForm(target: try #require(selection.trashTarget(in: screen.model.items(kind))), editor: screen.editor)
-        screen.model.trash(form)
+        screen.editor.batchSender.send(form)
         return form
     }
 
@@ -1076,12 +1076,15 @@ struct CleanupBackgroundSaveTests {
         await repository.editGate.waitForCalls(1)
         #expect(screen.model.items(.similarGroup).isEmpty)
         await repository.editGate.open(1)
-        try await waitUntil { screen.model.trashingIds.isEmpty }
+        await screen.editor.batchSender.untilIdle()
+        // 화면에서는 `loads`가 저장된 수정을 넣는다.
+        screen.model.loader.applySavedEdits()
+        #expect(screen.model.trashingIds.isEmpty)
 
         let sent: Set<Photo.ID> = ["photo-45", "photo-47", "photo-48", "photo-49", "photo-37", "photo-39"]
         #expect(try await base.trashedIds == sent)
         #expect(screen.editor.batchChanges.count == 1 && screen.editor.batchChanges.last?.count == 6)
-        #expect(screen.model.items(.similarGroup).isEmpty && screen.model.trashFailureMessage == nil)
+        #expect(screen.model.items(.similarGroup).isEmpty && screen.editor.batchSender.failures.isEmpty)
 
         try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
         screen.model.loader.applySavedEdits()
@@ -1096,12 +1099,17 @@ struct CleanupBackgroundSaveTests {
         let shown = screen.model.items(.screenshot)
         _ = try trashAll(.screenshot, on: screen)
 
-        try await waitUntil { screen.model.trashFailureMessage != nil }
-        #expect(screen.model.items(.screenshot) == shown && screen.model.canRetryTrash)
+        await screen.editor.batchSender.untilIdle()
+        // 답을 잃어 다시 물은 값이 저장된 수정으로 들어온다. 화면에서는 `loads`가 넣는다.
+        screen.model.loader.applySavedEdits()
+        let failure = try #require(screen.editor.batchSender.failures.first)
+        #expect(screen.model.items(.screenshot) == shown && screen.editor.batchSender.canRetry(failure))
         #expect(try await base.trashedIds.isEmpty)
 
-        screen.model.retryTrash()
-        try await waitUntil { screen.model.trashingIds.isEmpty && screen.model.trashFailureMessage == nil }
+        screen.editor.batchSender.retry(failure)
+        await screen.editor.batchSender.untilIdle()
+        screen.model.loader.applySavedEdits()
+        #expect(screen.model.trashingIds.isEmpty && screen.editor.batchSender.failures.isEmpty)
         #expect(try await base.trashedIds == Set(shown.flatMap(\.photos).map(\.id)))
         #expect(screen.model.items(.screenshot).isEmpty)
     }
@@ -1116,10 +1124,11 @@ struct CleanupBackgroundSaveTests {
         let form = BatchForm(target: try #require(selection.trashTarget(in: items)), editor: screen.editor)
         try await base.trash(["photo-11"])
 
-        screen.model.trash(form)
-        try await waitUntil { screen.model.trashFailureMessage != nil }
+        screen.editor.batchSender.send(form)
+        await screen.editor.batchSender.untilIdle()
+        let failure = try #require(screen.editor.batchSender.failures.first)
         #expect(try await base.trashedIds == ["photo-11"])
-        #expect(!screen.model.canRetryTrash)
+        #expect(!screen.editor.batchSender.canRetry(failure))
     }
 
     @Test("확인한 뒤 다른 곳에서 한 묶음의 남길 사진을 지웠을 때, 다른 묶음까지 아무것도 지우지 않아야 한다", .timeLimit(.minutes(1)))
@@ -1132,13 +1141,13 @@ struct CleanupBackgroundSaveTests {
         let form = BatchForm(target: try #require(selection.trashTarget(in: items)), editor: screen.editor)
         try await base.trash(["photo-36"])
 
-        screen.model.trash(form)
-        try await waitUntil { screen.model.trashFailureMessage != nil }
+        screen.editor.batchSender.send(form)
+        await screen.editor.batchSender.untilIdle()
         #expect(try await base.trashedIds == ["photo-36"])
-        #expect(screen.model.trashFailureMessage?.contains("남기려던 사진") == true)
+        #expect(screen.editor.batchSender.failures.first?.failureMessage.contains("남기려던 사진") == true)
     }
 
-    @Test("한 묶음을 저장하는 동안 다른 것을 골라 지워도, 앞의 것은 고를 수 없고 둘 다 따로 되돌려야 한다", .timeLimit(.minutes(1)))
+    @Test("한 항목을 보내는 동안 다른 것을 골라 지워도, 앞의 것은 고를 수 없고 차례로 보내며 둘 다 따로 되돌려야 한다", .timeLimit(.minutes(1)))
     func picksNextWhileSaving() async throws {
         let base = MockPhotoRepository(library: library)
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .wait : .normal })
@@ -1148,7 +1157,7 @@ struct CleanupBackgroundSaveTests {
             target: try #require(CleanupSelection.picking([first.cells[0].id], of: first).trashTarget(in: [first])),
             editor: screen.editor
         )
-        screen.model.trash(firstForm)
+        screen.editor.batchSender.send(firstForm)
         await repository.editGate.waitForCalls(1)
 
         let rest = screen.model.items(.screenshot)
@@ -1158,18 +1167,72 @@ struct CleanupBackgroundSaveTests {
             target: try #require(CleanupSelection.picking([second.cells[0].id], of: second).trashTarget(in: [second])),
             editor: screen.editor
         )
-        screen.model.trash(secondForm)
-        try await waitUntil { (try? await base.trashedIds)?.contains(second.photos[0].id) == true }
+        screen.editor.batchSender.send(secondForm)
+        #expect(!screen.model.items(.screenshot).contains { $0.id == second.id })
+        // 둘째는 줄에서 첫째가 끝나기를 기다린다.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await base.trashedIds.isEmpty)
         await repository.editGate.open(1)
-        try await waitUntil { screen.model.trashingIds.isEmpty }
+        await screen.editor.batchSender.untilIdle()
+        screen.model.loader.applySavedEdits()
+        #expect(screen.model.trashingIds.isEmpty)
 
         #expect(try await base.trashedIds == Set((first.photos + second.photos).map(\.id)))
-        // 되돌리기 알림은 나중에 끝난 저장을 맨 뒤에 둔다. 먼저 고른 것이 나중에 끝났다.
+        // 되돌리기는 그 묶음만 되돌린다.
         #expect(screen.editor.batchChanges.count == 2)
-        try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
+        try await screen.editor.undo(try #require(screen.editor.batchChanges.first))
         #expect(try await base.trashedIds == Set(second.photos.map(\.id)))
         try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
         #expect(try await base.trashedIds.isEmpty)
+    }
+
+    @Test("묶음의 일부를 보내는 동안, 남길 사진은 목록에 남고 그 묶음을 다시 지워도 남길 사진은 대상이 아니며 용량은 바로 줄어야 한다",
+          .timeLimit(.minutes(1)))
+    func keptPhotoStaysWhileSending() async throws {
+        let base = MockPhotoRepository(library: library)
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .wait : .normal })
+        let screen = await open(repository)
+        let before = try #require(screen.model.totalBytes)
+        let group = try #require(screen.model.items(.similarGroup).first)
+        let kept = try #require(group.keptPhoto)
+        let removable = group.cells.filter { $0.id != kept.id }
+        #expect(removable.count >= 2)
+        let firstTarget = try #require(CleanupSelection.picking([removable[0].id], of: group).trashTarget(in: [group]))
+        screen.editor.batchSender.send(BatchForm(target: firstTarget, editor: screen.editor))
+        await repository.editGate.waitForCalls(1)
+
+        let sending = Set(firstTarget.changingIds)
+        let rest = try #require(screen.model.items(.similarGroup).first { $0.id == group.id })
+        #expect(rest.keptPhoto == kept && rest.photos.allSatisfy { !sending.contains($0.id) })
+        #expect(screen.model.totalBytes == before - firstTarget.changingPhotos.reduce(0) { $0 + $1.bytes })
+
+        var selection = CleanupSelection()
+        selection.selectAll([rest])
+        let secondTarget = try #require(selection.trashTarget(in: [rest]))
+        #expect(!secondTarget.changingIds.contains(kept.id))
+        screen.editor.batchSender.send(BatchForm(target: secondTarget, editor: screen.editor))
+        await repository.editGate.open(1)
+        await screen.editor.batchSender.untilIdle()
+        #expect(try await !base.trashedIds.contains(kept.id))
+        #expect(try await base.trashedIds == sending.union(secondTarget.changingIds))
+    }
+
+    @Test("보내기가 실패하면 칸과 용량이 원래대로 돌아와야 한다", .timeLimit(.minutes(1)))
+    func failedTrashRestoresBytes() async throws {
+        let base = MockPhotoRepository(library: library)
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .waitThenRefuse : .normal })
+        let screen = await open(repository)
+        let before = try #require(screen.model.totalBytes)
+        let shown = screen.model.items(.screenshot)
+        _ = try trashAll(.screenshot, on: screen)
+        await repository.editGate.waitForCalls(1)
+        #expect(screen.model.items(.screenshot).isEmpty)
+        #expect(try #require(screen.model.totalBytes) < before)
+
+        await repository.editGate.open(1)
+        await screen.editor.batchSender.untilIdle()
+        screen.model.loader.applySavedEdits()
+        #expect(screen.model.items(.screenshot) == shown && screen.model.totalBytes == before)
     }
 
     @Test("여러 항목을 다시 추천 안 함으로 할 때 일부만 저장되면, 저장한 것만 빠지고 되돌리기는 그것을 모두 되돌려야 한다", .timeLimit(.minutes(1)))

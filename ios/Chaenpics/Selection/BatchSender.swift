@@ -17,8 +17,9 @@ import UIKit
 ///
 /// - 보내는 동안 그 사진은 고를 수 없다. 그리드에서 빠지고, 고른 것도 보이는 칸만 남기 때문이다(`PhotoSelectionArea`).
 ///   실패해서 돌아오면 다시 고를 수 있다. 그 사진에 뒤의 쓰기가 들어가면 남아 있던 옛 다시 시도는 지운다.
-/// - 다른 길(사진 화면의 삭제, 정리 탭)로 같은 사진을 또 바꾸면 막지 않는다. 쓰기는 서버로 한 번에 하나씩 가고(`ChangeSender`),
-///   이 큐는 차례가 오면 그 사진을 서버에 다시 물어(`PhotoEditor.check`) 누를 때 본 것과 다르면 아무것도 바꾸지 않는다.
+/// - 사진 화면의 삭제와 정리 탭의 삭제도 이 줄로 보낸다. 그 화면은 휴지통으로 보내는 사진만 뺀다(`trashingIds`).
+///   다른 길로 같은 사진을 또 바꾸면 막지 않는다. 차례가 오면 그 사진을 서버에 다시 물어(`PhotoEditor.check`)
+///   누를 때 본 것과 다르면 아무것도 바꾸지 않는다.
 /// - 앱이 뒤로 가면 iOS가 주는 시간 안에서 이어 보낸다. 보내기 전에 앱이 꺼지면 보내지 않은 것이 되어 사진은 서버에 그대로 있다.
 ///   꺼진 뒤에 몰래 보내지 않는다. 보내는 중에 꺼지면 남은 변경(`PendingChangeStore`)이 다음에 켤 때 알린다.
 /// - 로그아웃하거나 로그인이 끊기면(`stop`) 줄에 남은 것은 보내지 않는다.
@@ -32,9 +33,11 @@ final class BatchSender {
     private(set) var isSlow = false
     /// 서버에 들어간 횟수. 시트가 먼저 닫혀서, 결과를 다시 읽어야 하는 화면(사진 화면의 폴더 줄)이 이 값이 바뀔 때 읽는다.
     private(set) var savedCount = 0
+    /// 마지막으로 서버에 들어간 사진. 사진 화면은 보고 있는 사진의 일일 때만 다시 읽는다.
+    private(set) var lastSavedIds: Set<Photo.ID> = []
 
     /// 끝났지만 화면이 아직 그 결과를 반영하지 않았을 수 있는 것. 숨김을 풀면 반영하기 전의 값이 한 번 보인다.
-    @ObservationIgnored private var finished: [(ids: Set<Photo.ID>, editCount: Int)] = []
+    @ObservationIgnored private var finished: [(ids: Set<Photo.ID>, editCount: Int, isTrash: Bool)] = []
     @ObservationIgnored private var draining: Task<Void, Never>?
     @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var isStopped = false
@@ -58,6 +61,7 @@ final class BatchSender {
         /// 누를 때 바뀔 사진. 보내는 동안 그리드에서 뺀다.
         let ids: Set<Photo.ID>
         var id: ObjectIdentifier { ObjectIdentifier(form) }
+        @MainActor var isTrash: Bool { form.target.action == .trash }
     }
 
     /// 장 수를 확인받은 대상을 줄 끝에 넣는다. 같은 것을 두 번 넣지 않는다.
@@ -83,9 +87,15 @@ final class BatchSender {
     }
 
     /// 그리드에서 뺄 사진. 보내는 중인 것과, 끝났지만 `shownEditCount`(`Loader.appliedEditCount`)가 아직 결과를 담지 않은 것이다.
-    func hiddenIds(shownEditCount: Int) -> Set<Photo.ID> {
-        let sending = waiting.reduce(into: Set<Photo.ID>()) { $0.formUnion($1.ids) }
-        return finished.filter { shownEditCount < $0.editCount }.reduce(into: sending) { $0.formUnion($1.ids) }
+    func hiddenIds(shownEditCount: Int) -> Set<Photo.ID> { hiddenIds(shownEditCount: shownEditCount, trashOnly: false) }
+
+    /// 휴지통으로 보내는 사진만. 사진 화면은 사진 정보에서 옮긴 사진을 보던 장에서 빼지 않는다.
+    func trashingIds(shownEditCount: Int) -> Set<Photo.ID> { hiddenIds(shownEditCount: shownEditCount, trashOnly: true) }
+
+    private func hiddenIds(shownEditCount: Int, trashOnly: Bool) -> Set<Photo.ID> {
+        let sending = waiting.filter { !trashOnly || $0.isTrash }.reduce(into: Set<Photo.ID>()) { $0.formUnion($1.ids) }
+        return finished.filter { shownEditCount < $0.editCount && (!trashOnly || $0.isTrash) }
+            .reduce(into: sending) { $0.formUnion($1.ids) }
     }
 
     /// 로그아웃하거나 로그인이 끊겨 이 편집기를 버릴 때(`RootView`). 줄에 남은 것은 보내지 않고 알림도 지운다.
@@ -109,10 +119,11 @@ final class BatchSender {
         while let sending = waiting.first {
             let isSaved = await deliver(sending.form)
             waiting.removeFirst()
-            finished.append((sending.ids, editor.savedEdits.count))
+            finished.append((sending.ids, editor.savedEdits.count, sending.isTrash))
             if finished.count > Self.finishedLimit { finished.removeFirst(finished.count - Self.finishedLimit) }
             guard !isStopped else { break }
             if isSaved {
+                lastSavedIds = sending.ids
                 savedCount += 1
                 failures.removeAll { !$0.ids.isDisjoint(with: sending.ids) }
             } else {
