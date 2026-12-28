@@ -39,7 +39,8 @@ final class AnalysisRunner {
         guard environment["XCTestConfigurationFilePath"] == nil, environment[disabledKey] == nil else { return nil }
         let images: any AnalysisImageSource = switch backend {
         case .mock: RepositoryThumbnailSource(repository: repository)
-        case .http: SavedThumbnailSource(files: .standard)
+        // 서버 빌드의 저장소는 늘 `HTTPPhotoRepository`다. 받아 둔 목록에서 해시를 찾아 그 이름의 파일만 읽는다.
+        case .http: SavedThumbnailSource(files: .standard) { await (repository as? HTTPPhotoRepository)?.contentHash(of: $0) }
         }
         let ledger = AnalysisLedger.standard(for: backend)
         // 모델이 없거나 열지 못하면 벡터 없이 얼굴을 올린다. 모델이 들어오면 올린 얼굴도 같은 id로 다시 올려 벡터를 채운다.

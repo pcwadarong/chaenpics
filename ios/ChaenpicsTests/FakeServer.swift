@@ -188,16 +188,21 @@ func makeRepository(
     host: String, syncInterval: Duration = .seconds(30 * 60), quietDelay: Duration = .seconds(120),
     files: PhotoFileCache? = nil, cache: LibraryCache? = nil,
     pending: PendingChangeStore? = nil, retryDelays: [Duration] = [.zero, .zero],
-    outsideWrites: @escaping @Sendable () -> Int = { 0 }, outsideWriteGap: Duration = .seconds(30)
+    outsideWrites: @escaping @Sendable () -> Int = { 0 }, outsideWriteGap: Duration = .seconds(30),
+    contentHash: (@Sendable (Photo.ID) async -> String?)? = { testContentHash($0) }
 ) -> HTTPPhotoRepository {
     let client = makeClient(host: host)
     let directory = URL.temporaryDirectory.appending(path: "PhotoFileCacheTests-\(host)")
     return HTTPPhotoRepository(
         client: client, syncInterval: syncInterval, quietDelay: quietDelay, files: files ?? PhotoFileCache(directory: directory), cache: cache,
         pending: pending ?? pendingStore(host: host), retryDelays: retryDelays, outsideWrites: outsideWrites,
-        outsideWriteGap: outsideWriteGap
+        outsideWriteGap: outsideWriteGap, contentHash: contentHash
     )
 }
+
+/// 목록 없이 썸네일만 받는 테스트가 쓰는 원본 해시. 파일 이름에 들어간다(`PhotoFileCache`).
+/// 받아 둔 목록에서 찾게 하려면 `makeRepository(contentHash: nil)`로 만든다.
+func testContentHash(_ photoId: Photo.ID) -> String { "sha-\(photoId)" }
 
 func pendingStore(host: String) -> PendingChangeStore {
     PendingChangeStore(directory: URL.temporaryDirectory.appending(path: "PendingChangesTests-\(host)"))

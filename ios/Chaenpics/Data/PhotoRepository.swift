@@ -148,6 +148,11 @@ protocol PhotoRepository: OriginalFiles {
     /// 화면에 보일 썸네일. `editJson`(사진의 `editJson` 그대로)의 돌리기, 자르기, 색 보정을 원본 썸네일에 입힌다.
     /// 편집이 없거나, 그림을 바꾸지 않거나, 앱이 모르는 편집이면 원본 썸네일을 그대로 준다.
     func editedThumbnail(for photoId: Photo.ID, editJson: String?, size: ThumbnailSize) async throws -> UIImage
+    /// 곧 보일 사진의 썸네일 파일을 폰에 받아 둔다. 풀지 않는다. 부른 작업이 취소되면 멈추고, 못 받아도 알리지 않는다.
+    /// 편집한 사진도 원본 썸네일만 받는다. 편집은 볼 때 폰에서 입힌다.
+    func prefetchThumbnail(for photoId: Photo.ID, size: ThumbnailSize) async
+    /// 크게 키워 볼 원본을 `decode`로 읽는다. 서버 저장소는 최근 본 원본을 폰에 남겨 같은 사진을 다시 확대할 때 받지 않는다.
+    func viewOriginal(of photo: Photo, decode: @Sendable (URL) -> UIImage?) async throws -> UIImage?
     /// 동영상 원본을 다 받기 전에 틀 수 있게 필요한 부분만 읽는 통로. 원본은 읽기만 한다.
     func originalStream(of photo: Photo) -> any OriginalStream
 }
@@ -158,6 +163,20 @@ extension PhotoRepository {
         CopiedOriginalStream(fileExtension: (photo.fileName as NSString).pathExtension) { url in
             try await copyOriginal(of: photo, to: url)
         }
+    }
+}
+
+extension PhotoRepository {
+    /// 목데이터 저장소는 썸네일을 그려서 주니 미리 받을 것이 없다.
+    func prefetchThumbnail(for photoId: Photo.ID, size: ThumbnailSize) async {}
+
+    /// 폰에 두지 않는다. 임시 폴더에 받아 읽고 바로 지운다. 목데이터 저장소와 테스트가 쓴다.
+    func viewOriginal(of photo: Photo, decode: @Sendable (URL) -> UIImage?) async throws -> UIImage? {
+        let url = ZoomedOriginal.directory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try FileManager.default.createDirectory(at: ZoomedOriginal.directory, withIntermediateDirectories: true)
+        try await copyOriginal(of: photo, to: url)
+        return decode(url)
     }
 }
 

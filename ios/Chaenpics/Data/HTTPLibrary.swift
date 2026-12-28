@@ -376,9 +376,13 @@ actor HTTPLibrarySync {
                 if library.revision != revision, !isOwnOnly { mustReread = true }
             }
             // 화면에 주기 전에 디스크에 둔다. 쓰기는 받기가 끝난 뒤에 보내므로, 디스크에서 이 값과 쓰기의 답이 엇갈리지 않는다.
-            if await cache?.save(library) == true {
-                files?.removeAll(except: Set(library.photos.map(\.id) + library.trashed.map(\.id)))
-                files?.removeEdited(keeping: library.photos + library.trashed.map(\.photo))
+            if await cache?.save(library) == true, let files {
+                // 이름 계산(사진마다 sha256)과 지우기가 1만 장이면 1초쯤 걸려 actor 밖에서 한다. 그사이 받은 파일은 남긴다.
+                let started = Date.now, photos = library.photos + library.trashed.map(\.photo)
+                Task.detached(priority: .utility) {
+                    files.removeAll(except: Set(photos.map(\.id)), savedBefore: started)
+                    files.removeEdited(keeping: photos, savedBefore: started)
+                }
             }
             // 받은 목록에 앞의 쓰기가 모두 들어 있다. 디스크의 목록이 옛것이어도 비운 기록이 옳은 쪽이다:
             // 목록은 위에서 바꿨고, 못 바꿨으면 파일이 없어 적지 않는다.

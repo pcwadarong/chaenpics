@@ -435,9 +435,10 @@ struct HTTPPhotoFileTests {
     @Test func cacheFileNameDoesNotCarryTheId() {
         let cache = PhotoFileCache(directory: URL(filePath: "/cache"))
 
-        let url = cache.url(of: "../../escape", .thumbSm)
+        let url = cache.url(of: "../../escape", sha256: "../../escape", .thumbSm)
 
         #expect(url.deletingLastPathComponent().path() == "/cache/thumb_sm/")
         #expect(!url.lastPathComponent.contains("escape"))
+        #expect(!url.lastPathComponent.contains("/"))
     }
 }
