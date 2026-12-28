@@ -22,10 +22,19 @@ struct OptionRow<Value: View>: View {
 struct OnOffRow: View {
     let title: String
     @Binding var isOn: Bool
+    /// 이름 바로 뒤에 옅고 작게 붙는 말. 설명 줄을 따로 두지 않으려고 쓴다(예: "주 1회").
+    var note: String?
 
     var body: some View {
         Toggle(isOn: $isOn) {
-            Text(title).font(Theme.Fonts.body)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(title).font(Theme.Fonts.body)
+                if let note {
+                    Text(note)
+                        .font(Theme.Fonts.caption)
+                        .foregroundStyle(Theme.Colors.pencil)
+                }
+            }
         }
         .tint(Theme.Colors.accent)
         .foregroundStyle(Theme.Colors.ink)

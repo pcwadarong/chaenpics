@@ -74,7 +74,7 @@ targets:
         ChaenpicsRepository: $(CHAENPICS_REPOSITORY)
         ChaenpicsAPIBaseURL: $(CHAENPICS_API_BASE_URL)
         ChaenpicsAPNsEnvironment: $(CHAENPICS_APNS_ENVIRONMENT)
-        # 설정 탭의 "웹에서 보기"가 고르는 웹 환경(WebViewer). 비어 있으면 줄을 숨긴다.
+        # 설정 탭의 "웹으로 보기"가 고르는 웹 환경(WebViewer). 비어 있으면 줄을 숨긴다.
         ChaenpicsWebEnvironment: $(CHAENPICS_WEB_ENVIRONMENT)
     settings:
       base:
