@@ -134,7 +134,7 @@ struct BatchTagDateTests {
         form.day = try gmtDay("2026-10-03")
         // 묶음 다섯 장과 44, 52는 이미 그날이다.
         #expect(form.picker.batch?.target.detail
-            == "고른 사진 10장 중 3장을 2026.10.03로 바꿔요. 시각은 사진마다 그대로예요. 7장은 이미 그 날짜예요")
+            == "고른 사진 10장 중 3장을 2026.10.03으로 바꿔요. 시각은 사진마다 그대로예요. 7장은 이미 그 날짜예요")
         #expect(form.mergedDaysNotice == "지금은 2026.05.14부터 2026.10.03까지 나뉘어 있어요. 하루로 모으면 찍은 순서가 달라질 수 있어요")
         #expect(await form.picker.startSaving()?.value == true)
 
@@ -154,7 +154,7 @@ struct BatchTagDateTests {
         #expect(Set(dayOne.value?.items.map(\.day) ?? []) == ["2026-10-03", "2026-10-02"])
 
         let change = try #require(editor.batchChanges.last)
-        #expect(change.count == 3 && change.summary == "사진 3장을 2026.10.03로 바꿨어요")
+        #expect(change.count == 3 && change.summary == "사진 3장을 2026.10.03으로 바꿨어요")
         // 사진 정보에서 보이는 되돌리기와 같은 기록이라, 한쪽에서 되돌리면 둘 다 없어진다.
         let inInfo = try #require(editor.lastDateChange(of: "photo-40"))
         #expect(inInfo.id == change.id && inInfo.photoIds == changed && editor.lastDateChange(of: "photo-52") == nil)

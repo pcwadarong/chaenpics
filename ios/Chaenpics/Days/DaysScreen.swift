@@ -51,12 +51,10 @@ struct DaysScreen: View {
     @State private var showsWholeDay = false
     /// 마지막으로 만든 보이는 사진. 고르는 동안 화면을 다시 그릴 때마다 1만 장을 날짜로 다시 묶지 않는다.
     @State private var shownCache = ShownCache()
-    /// 목록을 읽기 전에 온 사진. 읽으면 그날로 간다.
-    @State private var pendingReveal: DaysReveal?
+    /// 다른 탭에서 보러 온 사진을 찾는 중인 요청.
+    @State private var revealSearch: RevealSearch
     /// 그리드가 스크롤해 보여 줄 사진. 스크롤하면 비워서, 보기를 바꿔 그리드를 새로 만들 때 다시 스크롤하지 않는다.
     @State private var gridReveal: GridReveal?
-    /// 받아 둔 목록에서 사진을 못 찾아 읽기가 끝나기를 기다리는 중. 끝나면 한 번 더 찾고, 그래도 없으면 버린다.
-    @State private var revealAwaitsLoad = false
 
     /// `date`를 정하면 그날부터 보여준다.
     init(
@@ -70,7 +68,9 @@ struct DaysScreen: View {
         self.repository = repository
         self.editor = editor
         self.open = open
-        _model = State(initialValue: DaysModel(repository: repository, editor: editor))
+        let model = DaysModel(repository: repository, editor: editor)
+        _model = State(initialValue: model)
+        _revealSearch = State(initialValue: RevealSearch(loader: model.loader))
     }
 
     var body: some View {
@@ -88,7 +88,7 @@ struct DaysScreen: View {
         }
 
         PhotoSelectionArea(
-            selection: $selection, cells: shown?.cells ?? [], destinations: model, editor: editor,
+            selection: $selection, cells: shown?.cells ?? [], destinations: model, editor: editor, repository: repository,
             tagForm: { photos in
                 library.map { BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: editor) }
             },
@@ -110,42 +110,22 @@ struct DaysScreen: View {
         // 고른 날이 바뀌면 그날 칸을 새로 만들어서, 거기에 달면 쓰던 시트가 닫힌다.
         .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor) { Task { await model.loader.load() } } }
         .onChange(of: date) { showsWholeDay = false }
-        .onChange(of: reveal, initial: true) {
-            pendingReveal = reveal
-            revealAwaitsLoad = false
-            showPendingReveal()
-        }
-        .onChange(of: library?.revision) { showPendingReveal() }
-        .onChange(of: model.loader.isLoading) { _, isLoading in
-            guard !isLoading, revealAwaitsLoad else { return }
-            revealAwaitsLoad = false
-            showPendingReveal(isLastTry: true)
-        }
+        .onChange(of: reveal, initial: true) { revealSearch.start(reveal, found: show(_:on:)) }
+        .onChange(of: library?.revision) { revealSearch.search(found: show(_:on:)) }
     }
 
     /// 보러 온 사진의 날로 가서, 그 사진이 든 그리드를 보여 준다.
-    /// 탭을 이미 연 뒤에 생긴 사진은 받아 둔 목록에 없다. 탭이 나타나며 시작한 읽기(없으면 새로 시작한 읽기)가 끝난 뒤
-    /// 한 번 더 찾고, 그래도 없으면(휴지통에 갔으면) 보던 자리에 머문다.
-    private func showPendingReveal(isLastTry: Bool = false) {
-        guard let reveal = pendingReveal else { return }
-        // 다른 탭에서 방금 바꾼 날짜는 탭이 나타나며 반영하는데, 그보다 먼저 불릴 수 있어 여기서도 반영한다.
-        model.loader.applySavedEdits()
-        guard let days = model.loader.value?.days else { return }
-        guard let day = days.date(of: reveal.photoId) else {
-            if isLastTry {
-                pendingReveal = nil
-            } else if !revealAwaitsLoad {
-                revealAwaitsLoad = true
-                if !model.loader.isLoading { Task { await model.loader.load() } }
-            }
-            return
-        }
-        pendingReveal = nil
-        revealAwaitsLoad = false
+    private func show(_ reveal: DaysReveal, on day: Date) {
         selection = nil
         date = day
         mode = mode.revealing
         gridReveal = GridReveal(photoId: reveal.photoId)
+    }
+
+    /// 사용자가 고른 날로 간다. 아직 찾는 중인 "날짜별에서 보기"는 버린다.
+    private func go(to day: Date) {
+        revealSearch.cancel()
+        date = day
     }
 
     /// 지금 보기에서 보이는 사진. 연, 월, 주는 그리드의 날짜들이고, 달력은 고른 날의 칸 중 접지 않은 것이다.
@@ -170,7 +150,7 @@ struct DaysScreen: View {
                 .padding(.horizontal, Theme.Spacing.screenMargin)
                 .padding(.vertical, 12)
             if mode == .calendar {
-                DayCalendar(month: period, days: days, selected: date, repository: repository) { self.date = $0 }
+                DayCalendar(month: period, days: days, selected: date, repository: repository) { go(to: $0) }
                 DayPanel(
                     day: day,
                     cells: shown.dayCells,
@@ -212,7 +192,7 @@ struct DaysScreen: View {
 
     private func stepButton(_ symbol: String, to period: DayPeriod, label: String, in days: PhotoDays) -> some View {
         Button {
-            date = days.landingDate(in: period)
+            go(to: days.landingDate(in: period))
         } label: {
             // 글자 모양을 정하지 않으면 iOS가 파란 이모지로 그린다.
             Text(symbol + "\u{FE0E}").accessibilityLabel(label)

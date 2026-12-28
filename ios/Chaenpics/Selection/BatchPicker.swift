@@ -16,7 +16,7 @@ final class BatchPicker {
     /// 저장하기 직전에 사진이 달라져 고른 시간을 비웠을 때의 이유. 다시 고르면 없어진다.
     private(set) var clearedMessage: String?
     @ObservationIgnored var onCleared: () -> Void = {}
-    private let editor: PhotoEditor
+    let editor: PhotoEditor
 
     init(photos: [Photo], tagIds: [Photo.ID: Set<Tag.ID>] = [:], editor: PhotoEditor) {
         self.photos = photos

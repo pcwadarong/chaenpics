@@ -208,3 +208,109 @@ private struct TabsHost: View {
         }
     }
 }
+
+/// "날짜별에서 보기"가 받아 둔 목록에 없는 사진을 찾는 순서. 화면은 그리지 않는다.
+@MainActor
+struct RevealSearchTests {
+    /// 읽기를 실패하게 할 수 있는 날짜별 목록.
+    private final class Reads: @unchecked Sendable {
+        var fails = false
+        var count = 0
+    }
+
+    private let base: MockPhotoRepository
+    private let reads: Reads
+    private let loader: Loader<DaysLibrary>
+
+    init() throws {
+        let base = MockPhotoRepository(library: try .load())
+        let reads = Reads()
+        self.reads = reads
+        self.base = base
+        loader = Loader(editor: PhotoEditor(repository: base)) {
+            reads.count += 1
+            if reads.fails { throw URLError(.notConnectedToInternet) }
+            return DaysLibrary(
+                days: PhotoDays(photos: try await base.allPhotos(), memos: []), folders: try await base.folders(),
+                tags: try await base.tags(), photoTags: try await base.photoTags(), inboxId: try await base.inboxFolderId()
+            )
+        }
+    }
+
+    /// 탭을 연 뒤에 photo-28을 휴지통에서 꺼내, 받아 둔 목록에는 없고 새로 읽으면 있게 한다.
+    private func photoAddedAfterLoad() async throws {
+        _ = try await base.trashPhotos(["photo-28"], confirmedCount: nil, changeId: "away")
+        await loader.load()
+        _ = try await base.restorePhotos(["photo-28"], confirmedCount: nil, changeId: "back")
+    }
+
+    /// 요청이 시작한 읽기가 끝날 때까지 기다린다.
+    private func settle(_ search: RevealSearch) async {
+        for _ in 0..<200 where search.isReading { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test("받아 둔 목록에 없는 사진을 보러 왔을 때, 이미 읽는 중이어도 새로 읽고 그 읽기에서 찾아 그날로 가야 한다")
+    func readsAgainForNewPhoto() async throws {
+        try await photoAddedAfterLoad()
+        let search = RevealSearch(loader: loader)
+        var found: [Date] = []
+        let reveal = DaysReveal(photoId: "photo-28")
+        // 요청보다 먼저 시작한 읽기. 새로 생긴 사진이 없을 수 있다.
+        let earlier = Task { await loader.load() }
+        let countBefore = reads.count
+        search.start(reveal) { _, day in found.append(day) }
+        await settle(search)
+        await earlier.value
+        #expect(reads.count > countBefore, "앞선 읽기를 기다리지 않고 새로 읽는다")
+        #expect(found == [try gmtDay("2026-10-01")] && search.pending == nil)
+    }
+
+    @Test("새로 읽어도 끝내 없는 사진일 때, 요청이 남지 않고 보던 날로 가지 않아야 한다")
+    func dropsMissingPhoto() async throws {
+        await loader.load()
+        let search = RevealSearch(loader: loader)
+        var found = 0
+        search.start(DaysReveal(photoId: "photo-none")) { _, _ in found += 1 }
+        await settle(search)
+        #expect(search.pending == nil && !search.isReading && found == 0)
+        // 뒤에 목록이 바뀌어도 다시 읽지 않는다.
+        let count = reads.count
+        search.search { _, _ in found += 1 }
+        #expect(reads.count == count && found == 0)
+    }
+
+    @Test("새로 읽기가 실패했을 때, 요청을 남겼다가 다음에 성공한 읽기에서 찾아야 한다")
+    func keepsRequestAfterFailedRead() async throws {
+        try await photoAddedAfterLoad()
+        let search = RevealSearch(loader: loader)
+        var found: [Date] = []
+        let reveal = DaysReveal(photoId: "photo-28")
+        reads.fails = true
+        search.start(reveal) { _, day in found.append(day) }
+        await settle(search)
+        #expect(search.pending == reveal && found.isEmpty)
+
+        reads.fails = false
+        await loader.load()
+        search.search { _, day in found.append(day) }
+        #expect(found == [try gmtDay("2026-10-01")] && search.pending == nil)
+    }
+
+    @Test("찾는 사이에 다른 요청이 오거나 사용자가 다른 날로 갔을 때, 옛 요청은 늦게 끝난 읽기로도 그날로 가지 않아야 한다")
+    func dropsOldRequest() async throws {
+        try await photoAddedAfterLoad()
+        let search = RevealSearch(loader: loader)
+        var found: [Photo.ID] = []
+        search.start(DaysReveal(photoId: "photo-28")) { reveal, _ in found.append(reveal.photoId) }
+        let next = DaysReveal(photoId: "photo-01")
+        search.start(next) { reveal, _ in found.append(reveal.photoId) }
+        await settle(search)
+        #expect(found == ["photo-01"])
+
+        search.start(DaysReveal(photoId: "photo-none")) { reveal, _ in found.append(reveal.photoId) }
+        search.cancel()
+        await settle(search)
+        await loader.load()
+        #expect(search.pending == nil && found == ["photo-01"])
+    }
+}

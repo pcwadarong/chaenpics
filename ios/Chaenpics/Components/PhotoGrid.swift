@@ -87,6 +87,9 @@ struct PhotoGrid: View {
     /// 고르는 화면이 아니면 nil이다. 값이 nil이 아니면 칸을 눌러 사진을 열거나 묶음을 펼치는 대신 고른다.
     /// 고르는 화면에서는 칸을 꾹 눌러 고르기를 시작한다.
     var selection: Binding<PhotoSelection?>?
+    /// 고르는 화면이 아니어도 고른 모양으로 보일 사진. 날짜 맞추기의 기준 사진 그리드에서 날짜를 바꿀 사진을 보이는 데 쓴다.
+    /// 칸을 누르면 고르지 않고 `actions.open`을 부른다.
+    var marked: Set<Photo.ID> = []
     /// 칸 크기를 바꿀 수 있는지. 아니면 세 칸으로 둔다. 지도 아래처럼 위의 내용과 함께 보는 그리드에 쓴다.
     var isZoomable = true
     /// 스크롤하는 동안 위에 띄울 날짜를 쓰는 곳. 없으면 쓰지 않는다.
@@ -156,6 +159,7 @@ struct PhotoGrid: View {
                                         selecting: picked.map { picked in
                                             .init(isSelected: picked.contains(cell)) { selection?.wrappedValue?.toggle(cell) }
                                         },
+                                        isMarked: !marked.isEmpty && cell.photos.contains { marked.contains($0.id) },
                                         columns: columns, thumbnailSize: thumbnailSize, pixelSize: pixelSize, resize: resize, zoom: zoom
                                     )
                                 }
@@ -693,6 +697,8 @@ private struct PhotoCellView: View {
     let actions: PhotoGrid.Actions
     /// 고르는 중일 때만 있다.
     let selecting: Selecting?
+    /// 고르는 중이 아니어도 고른 모양으로 그린다(`PhotoGrid.marked`).
+    var isMarked = false
     let columns: Int
     let thumbnailSize: ThumbnailSize
     let pixelSize: CGSize?
@@ -704,7 +710,7 @@ private struct PhotoCellView: View {
     private var isCompact: Bool { GridColumns.isCompact(columns) }
     /// 체크까지 넣기엔 칸이 작은 단계. 고른 테두리만 남긴다.
     private var showsSelectionCheck: Bool { columns < (GridColumns.steps.last ?? 10) }
-    private var isSelected: Bool { selecting?.isSelected == true }
+    private var isSelected: Bool { selecting?.isSelected == true || isMarked }
 
     private static let badgeInset: CGFloat = 6
     /// 칸의 크기는 그대로라, 이보다 키우면 별과 "접기"가 한 칸에 같이 들어가지 않는다.

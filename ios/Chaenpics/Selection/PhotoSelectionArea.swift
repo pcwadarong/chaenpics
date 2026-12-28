@@ -8,6 +8,8 @@ struct PhotoSelectionArea<Content: View>: View {
     let cells: [PhotoGridCell]
     let destinations: any MoveDestinations
     let editor: PhotoEditor
+    /// 날짜를 맞출 기준 사진의 그리드가 읽는다.
+    let repository: any PhotoRepository
     let tagForm: ([Photo]) -> BatchTagForm?
     /// 비슷한 사진 묶음을 보여주는 그리드면 선택 막대에 묶기와 풀기를 둔다.
     var groupsSimilar = false
@@ -64,7 +66,7 @@ struct PhotoSelectionArea<Content: View>: View {
                 .onDisappear { if form.picker.isUncertain { Task { await reload() } } }
         }
         .sheet(item: $dateForm) { form in
-            BatchDateSheet(form: form) { selection = nil }
+            BatchDateSheet(form: form, repository: repository) { selection = nil }
                 .onDisappear { if form.picker.isUncertain { Task { await reload() } } }
         }
         .selectsPhotos($selection, in: cells)
