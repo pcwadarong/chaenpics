@@ -51,6 +51,8 @@ struct ServerError: Decodable, Equatable {
         case "folder_name_taken": .folderNameTaken
         case "folder_name_empty": .folderNameEmpty
         case "folder_not_removable": .folderNotRemovable
+        case "folder_not_trip": .folderNotTrip
+        case "blog_url_invalid": .blogURLInvalid
         case "tag_name_taken": tag.map { .tagNameTaken($0) }
         case "tag_name_empty": .tagNameEmpty
         case "tag_name_too_long": .tagNameTooLong

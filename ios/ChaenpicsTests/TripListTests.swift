@@ -37,7 +37,7 @@ struct TripListTests {
 
     // MARK: - 기간
 
-    @Test("날짜가 틀린 사진 몇 장이 섞였을 때, 가운데 날에서 30일 넘게 떨어진 날은 기간에서 빠져야 한다")
+    @Test("날짜가 틀린 사진 몇 장이 몇 년 떨어져 섞였을 때, 그 날은 기간에서 빠져야 한다")
     func periodDropsStrayDays() throws {
         let days = ["2026-10-01", "2026-10-02", "2026-10-02", "2026-10-04", "2019-01-01", "2030-05-05"]
         let period = try #require(TripPeriod(days: days))
@@ -45,11 +45,39 @@ struct TripListTests {
         #expect(period == TripPeriod(first: "2026-10-01", last: "2026-10-04"))
     }
 
-    @Test("한 달을 넘겨 이어진 여행일 때, 30일 안의 날은 모두 기간에 들어야 한다")
+    @Test("사진이 이어지며 두 달 넘게 간 여행일 때, 기간은 처음 날부터 끝 날까지 잘리지 않아야 한다")
     func periodKeepsLongTrip() throws {
-        let period = try #require(TripPeriod(days: ["2026-01-02", "2026-01-20", "2026-01-31", "2026-02-25"]))
+        // 2025-12-01부터 2026-02-26까지 사흘마다 한 장. 예전 규칙(가운데 날에서 30일)이면 앞뒤가 잘렸다.
+        let start = try #require(TripPeriod.ordinal(of: "2025-12-01"))
+        let days = stride(from: 0, through: 87, by: 3).map { Self.day(start + $0) }
+        let period = try #require(TripPeriod(days: days))
 
-        #expect(period == TripPeriod(first: "2026-01-02", last: "2026-02-25"))
+        #expect(period == TripPeriod(first: "2025-12-01", last: "2026-02-26"))
+    }
+
+    @Test("찍은 날 사이가 7일 넘게 빈 곳이 있을 때, 기간은 사진이 가장 많은 묶음의 처음과 끝이어야 한다")
+    func periodSplitsAtGap() throws {
+        // 여행 뒤 2주 만에 받은 필름 스캔 세 장은 다른 묶음이다.
+        let trip = ["2026-10-01", "2026-10-02", "2026-10-03", "2026-10-05"]
+        let scans = ["2026-10-20", "2026-10-20", "2026-10-21"]
+        #expect(TripPeriod(days: trip + scans) == TripPeriod(first: "2026-10-01", last: "2026-10-05"))
+        // 꼭 7일이 비면 이어진 것으로 본다.
+        #expect(TripPeriod(days: ["2026-10-01", "2026-10-08"]) == TripPeriod(first: "2026-10-01", last: "2026-10-08"))
+        #expect(TripPeriod(days: ["2026-10-01", "2026-10-09", "2026-10-09"]) == TripPeriod(first: "2026-10-09", last: "2026-10-09"))
+    }
+
+    @Test("사진 수가 같은 묶음이 둘일 때, 기간은 앞의 묶음이어야 한다")
+    func periodTiePicksEarlier() {
+        #expect(TripPeriod(days: ["2026-03-01", "2026-03-02", "2026-05-01", "2026-05-02"]) == TripPeriod(first: "2026-03-01", last: "2026-03-02"))
+    }
+
+    /// 1970-01-01에서 며칠째인 날을 "2026-10-01"로. UTC로 세어 시험 기기의 시간대와 상관없다.
+    private static func day(_ ordinal: Int) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(ordinal) * 86_400)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }
 
     @Test("기간 글은 연도 머리글과 같은 해면 연도를 빼고, 해가 다르면 연도를 적어야 한다")
@@ -163,5 +191,33 @@ struct TripListTests {
         // 읽을 때 한 번만 사진을 훑고, 그릴 때는 여행 100개만 다시 정렬한다.
         #expect(draw < .milliseconds(20))
         #expect(load < .seconds(2))
+
+        // 저장이 끝날 때마다 Loader가 메인 스레드에서 다시 만드는 시간(`applySavedEdits` → `FolderDetail.apply`).
+        // 맥의 시뮬레이터에서 최적화 빌드(-O)는 약 77ms, 이 시험이 도는 디버그 빌드는 260~290ms였다(2026-12-29, 5회).
+        // 크게 늘면 메인 스레드 밖으로 옮기거나 바뀐 사진만 다시 계산할 때다.
+        var edited = shown
+        let save = clock.measure { edited.apply([.photo("m0", PhotoEdits(favorite: true))]) }
+        print("trip list: rebuild after save \(save)")
+        #expect(save < .seconds(1))
+    }
+
+    // MARK: - 칩
+
+    @Test("다른 이름일 때 칩을 고른 채 폴더 이름을 여행으로 바꿨을 때, 여행 목록은 사진을 거르지 않아야 한다")
+    func tripListIgnoresChosenChips() throws {
+        let tag = try #require(library.tags.first)
+        var chosen = PhotoFilter(favoritesOnly: true)
+        chosen.toggle(tag.id)
+        let travel = try FolderDetail(
+            folderId: "folder-travel", folders: library.folders, photos: library.photos, tags: library.tags, photoTags: library.photoTags,
+            similarGroups: [], similarMembers: [], inboxId: "folder-inbox"
+        )
+        let jeju = try FolderDetail(
+            folderId: "folder-jeju", folders: library.folders, photos: library.photos, tags: library.tags, photoTags: library.photoTags,
+            similarGroups: [], similarMembers: [], inboxId: "folder-inbox"
+        )
+
+        #expect(travel.chipFilter(chosen).isEmpty)
+        #expect(jeju.chipFilter(chosen).favoritesOnly)
     }
 }

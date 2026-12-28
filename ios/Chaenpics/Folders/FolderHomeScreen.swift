@@ -71,9 +71,11 @@ struct FolderHomeScreen: View {
                 BatchUndoNotice(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
                 SimilarNotices(editor: editor, isSelecting: isSelectingPhotos.wrappedValue)
                 FolderDeleteNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
+                FolderBlogNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
             }
             // 지운 폴더 안에 있던 화면은 바로 위로 돌아간다. 지우는 동안 이미 나왔으면 닫을 것이 없다.
             .deletesFolders(editor.folderDeleter) { path = FolderRoute.closing($0, in: path) }
+            .alertsFolderBlogFailures(editor.folderBlogLinker)
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
         // 보던 폴더 위에 쌓지 않고 폴더 홈 바로 위에 연다. 돌아가면 늘 폴더 홈이라 어디로 가는지 헷갈리지 않는다.
@@ -337,7 +339,12 @@ private struct FolderHomeContent: View {
                 .accessibilityLabel("\(card.folder.name), \(card.meta)")
                 .folderMenu(FolderMenuItems(
                     folder: card.folder, createSubfolder: { creatingIn = card.folder }, rename: { renaming = card.folder },
-                    delete: { Task { await editor.folderDeleter.choose(card.folder) } }
+                    delete: { Task { await editor.folderDeleter.choose(card.folder) } },
+                    // 맨 위 폴더는 여행이 아니다. `여행`을 폴더만 지워 올라온 여행에 남은 주소를 뺄 수만 있다.
+                    blog: FolderBlogMenu(
+                        folder: card.folder, isTrip: false, edit: {},
+                        unlink: { Task { await model.loader.linkBlog(card.folder, to: nil) } }
+                    )
                 ))
             }
         }

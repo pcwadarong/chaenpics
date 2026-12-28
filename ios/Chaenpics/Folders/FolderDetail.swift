@@ -126,6 +126,11 @@ struct FolderDetail: Sendable, PhotoEditable, SimilarEditable {
         self.coverIdByStack = coverIdByStack
     }
 
+    /// 고른 칩 중 이 값으로 거를 것. 여행 목록에는 칩이 없어, 이름을 `여행`으로 바꾸기 전에 고른 칩이 남아도 풀 길이 없으니 거르지 않는다.
+    func chipFilter(_ chosen: PhotoFilter) -> PhotoFilter {
+        isTripList ? PhotoFilter() : chosen.limited(to: tags)
+    }
+
     /// 여행 폴더가 아니면 비어 있다.
     var trips: [TripYear] {
         isTripList ? subfolders.map { Trip(card: $0, period: tripPeriods[$0.id]) }.byYear : []

@@ -75,6 +75,8 @@ struct FolderMenuItems: View {
     let rename: (() -> Void)?
     /// 지울 수 없는 폴더(받은 편지함)면 nil이다.
     var delete: (() -> Void)?
+    /// 블로그 글을 붙이거나 뺄 수 없는 폴더면 nil이다.
+    var blog: FolderBlogMenu?
 
     var body: some View {
         if let createSubfolder {
@@ -82,6 +84,14 @@ struct FolderMenuItems: View {
         }
         if let rename {
             Button(action: rename) { Label("이름 바꾸기", systemImage: "pencil") }
+        }
+        if let edit = blog?.edit {
+            Button(action: edit) {
+                Label(folder.blogUrl == nil ? "블로그 글 연결" : "블로그 글 바꾸기", systemImage: "link")
+            }
+        }
+        if let unlink = blog?.unlink {
+            Button(action: unlink) { Label("블로그 글 빼기", systemImage: "minus.circle") }
         }
         if let delete {
             Button(role: .destructive, action: delete) { Label("폴더 지우기", systemImage: "trash") }
@@ -93,7 +103,9 @@ struct FolderMenuItems: View {
         }
     }
 
-    var hasItems: Bool { createSubfolder != nil || rename != nil || delete != nil || folder.offlinePinned }
+    var hasItems: Bool {
+        createSubfolder != nil || rename != nil || delete != nil || folder.offlinePinned || blog?.edit != nil || blog?.unlink != nil
+    }
 }
 
 extension View {

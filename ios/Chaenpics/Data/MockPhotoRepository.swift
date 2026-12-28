@@ -55,6 +55,14 @@ actor MockPhotoRepository: PhotoRepository {
         let moved: [Folder]
     }
 
+    /// 블로그 글 주소를 바꾼 요청과 그 앞뒤 주소. 되돌리기 전에 그사이 또 바뀌었는지 본다.
+    private struct BlogRecord {
+        let url: String?
+        let result: FolderBlogChange
+        let before: String?
+        var isUndone = false
+    }
+
     private struct FolderRequest: Hashable {
         let folderId: Folder.ID
         let mode: FolderDeleteMode
@@ -119,6 +127,7 @@ actor MockPhotoRepository: PhotoRepository {
     private var similarEdits: [PhotoChange.ID: SimilarRecord] = [:]
     /// 폴더를 지운 요청. 옮기거나 휴지통에 넣은 사진은 `changes`에 같은 id로 남는다.
     private var folderDeletions: [PhotoChange.ID: FolderRecord] = [:]
+    private var blogChanges: [PhotoChange.ID: BlogRecord] = [:]
     private var presets: [ExportPreset] = []
     /// 라이브를 끈 사진의 영상 키. 서버처럼 끈 사진은 키 없이 보이고, 다시 켜면 이 키로 돌아온다.
     private var offVideoKeys: [Photo.ID: String] = [:]
@@ -273,6 +282,39 @@ actor MockPhotoRepository: PhotoRepository {
         return result
     }
 
+    /// 서버처럼 붙이기와 바꾸기는 여행 폴더에서만, 빼기는 어디서나 된다. 같은 변경 id면 처음 답을 준다.
+    func setFolderBlogUrl(_ id: Folder.ID, to url: String?, changeId: PhotoChange.ID) async throws -> FolderBlogChange {
+        try await waitForEdit()
+        if let finished = blogChanges[changeId] {
+            guard finished.url == url, finished.result.folderId == id else { throw PhotoRepositoryError.changeIdReused }
+            return finished.result
+        }
+        guard let index = library.folders.firstIndex(where: { $0.id == id }) else { throw PhotoRepositoryError.folderNotFound(id) }
+        let folder = library.folders[index]
+        var saved: String?
+        if let url {
+            guard FolderBlogAddress(url).problem == nil, let parsed = URL(string: url) else { throw PhotoRepositoryError.blogURLInvalid }
+            guard FolderTree(folders: library.folders, photos: []).isTrip(folder) else { throw PhotoRepositoryError.folderNotTrip }
+            saved = parsed.absoluteString
+        }
+        library.folders[index] = folder.linkingBlog(saved)
+        let result = FolderBlogChange(id: changeId, folderId: id, blogUrl: saved)
+        blogChanges[changeId] = BlogRecord(url: url, result: result, before: folder.blogUrl)
+        return result
+    }
+
+    /// 서버처럼 그 뒤에 주소가 또 바뀌었거나 폴더가 없어졌으면 막는다.
+    private func undoBlogChange(_ id: PhotoChange.ID, _ record: BlogRecord) throws -> PhotoChange {
+        if record.isUndone { throw PhotoRepositoryError.alreadyUndone }
+        let folderId = record.result.folderId
+        guard let index = library.folders.firstIndex(where: { $0.id == folderId }),
+              library.folders[index].blogUrl == record.result.blogUrl
+        else { throw PhotoRepositoryError.folderChangedLater([folderId]) }
+        library.folders[index] = library.folders[index].linkingBlog(record.before)
+        blogChanges[id]?.isUndone = true
+        return PhotoChange(id: id, photos: [])
+    }
+
     /// 서버처럼 그사이 올라간 하위 폴더가 바뀌었거나 위 폴더가 없어졌으면 막고, 되살릴 자리에 같은 이름이 생겼으면 번호를 붙인다.
     private func undoFolderDeletion(_ id: PhotoChange.ID, _ record: FolderRecord, confirmedCount: Int?) throws -> PhotoChange {
         if record.result.isUndone { throw PhotoRepositoryError.alreadyUndone }
@@ -300,7 +342,7 @@ actor MockPhotoRepository: PhotoRepository {
     private static func folder(_ folder: Folder, parentId: Folder.ID?, name: String, sortOrder: Int) -> Folder {
         Folder(
             id: folder.id, parentId: parentId, name: name, sortOrder: sortOrder, coverPhotoId: folder.coverPhotoId,
-            offlinePinned: folder.offlinePinned, updatedAt: folder.updatedAt
+            offlinePinned: folder.offlinePinned, updatedAt: folder.updatedAt, blogUrl: folder.blogUrl
         )
     }
 
@@ -1194,6 +1236,7 @@ actor MockPhotoRepository: PhotoRepository {
     func undoChange(id: PhotoChange.ID, confirmedCount: Int?) async throws -> PhotoChange {
         if let similar = similarEdits[id] { return try undoSimilar(id, similar) }
         if let folders = folderDeletions[id] { return try undoFolderDeletion(id, folders, confirmedCount: confirmedCount) }
+        if let blog = blogChanges[id] { return try undoBlogChange(id, blog) }
         return try undoRecorded(id, confirmedCount: confirmedCount)
     }
 

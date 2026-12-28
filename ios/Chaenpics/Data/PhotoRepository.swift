@@ -21,6 +21,11 @@ protocol PhotoRepository: OriginalFiles {
     func deleteFolder(
         _ id: Folder.ID, mode: FolderDeleteMode, confirmed: FolderCounts, changeId: PhotoChange.ID
     ) async throws -> FolderDeletion
+    /// 여행 폴더의 블로그 글 주소를 붙이고 바꾸고 뺀다(`url`이 nil). 붙이기와 바꾸기는 맨 위 `여행` 바로 아래 폴더에서만 되고
+    /// 아니면 `folderNotTrip`이다. 빼기는 어느 폴더에서나 된다. 주소가 서버 규칙(`URL(webAddress:)`, 2,000자)에 맞지 않으면
+    /// `blogURLInvalid`, 없거나 지운 폴더면 `folderNotFound`다. 같은 `changeId`로 다시 보내면 처음 답을 준다.
+    /// `undoChange(id:confirmedCount:)`에 장 수 없이 보내 바로 앞의 주소로 되돌린다. 그 뒤에 주소가 또 바뀌었으면 `folderChangedLater`다.
+    func setFolderBlogUrl(_ id: Folder.ID, to url: String?, changeId: PhotoChange.ID) async throws -> FolderBlogChange
     /// 서버에서 새로 받은 폴더 목록의 id. 서버에 닿지 못해 받아 둔 목록만 있으면 nil이다. 받지 않고 지금 가진 것만 본다.
     /// 답을 못 받은 폴더 지우기를 정리할 때(`FolderDeleter.settle`) 받아 둔 옛 목록으로 판단하지 않으려고 쓴다.
     func serverFolderIds() async -> Set<Folder.ID>?
@@ -310,6 +315,10 @@ enum PhotoRepositoryError: Error, Equatable {
     case folderCountsChanged(FolderCounts)
     /// 받은 편지함은 지울 수 없다.
     case folderNotRemovable
+    /// 블로그 글 주소는 맨 위 `여행` 바로 아래 폴더에만 붙인다. 그사이 여행 밖으로 나갔다.
+    case folderNotTrip
+    /// 서버의 400 `blog_url_invalid`. 화면이 먼저 같은 규칙으로 막는다(`FolderBlogAddress`).
+    case blogURLInvalid
     /// 휴지통에서 완전히 지우는 중인 사진. 다시 시도해도 바꿀 수 없다.
     case photoPurging([Photo.ID])
     /// 비우려는 사진이 그 사이에 휴지통에서 나갔다.
