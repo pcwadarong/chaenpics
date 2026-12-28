@@ -14,7 +14,7 @@ const deployed = (path: string, init: { method?: string; headers?: Record<string
 
 describe("Worker의 로그인 확인", () => {
   it("localhost가 아닌 주소는 세션이 없으면 모든 라우트가 401이어야 한다", async () => {
-    for (const [method, path] of [["GET", "/folders"], ["GET", "/photos"], ["POST", "/backups"], ["GET", "/photos/photo-01/original"], ["GET", "/nowhere"]]) {
+    for (const [method, path] of [["GET", "/folders"], ["GET", "/photos"], ["GET", "/sync"], ["POST", "/backups"], ["GET", "/photos/photo-01/original"], ["GET", "/nowhere"]]) {
       const response = await deployed(path!, { method, redirect: "manual" });
       expect([path, response.status, await response.json()]).toEqual([path, 401, { error: "unauthorized" }]);
     }
@@ -25,6 +25,16 @@ describe("Worker의 로그인 확인", () => {
     const response = await deployed("/folders", { headers: { authorization: `Bearer ${token}` } });
     expect(response.status).toBe(200);
     expect(((await response.json()) as Json).items.length).toBeGreaterThan(0);
+  });
+
+  it("바뀐 것만 받기도 앱 세션은 헤더로, 웹 세션은 쿠키로 읽을 수 있어야 한다", async () => {
+    const app = { authorization: `Bearer ${await issueSession(SECRET, "app", Date.now())}` };
+    const web = { cookie: `${SESSION_COOKIE}=${await issueSession(SECRET, "web", Date.now())}` };
+    for (const headers of [app, web]) {
+      const response = await deployed("/sync", { headers });
+      expect(response.status).toBe(200);
+      expect(typeof ((await response.json()) as Json).token).toBe("string");
+    }
   });
 
   it("웹 세션은 쿠키로 읽을 수 있고, WEB_ORIGIN이 비어 있는 동안은 쓰기를 거절해야 한다", async () => {

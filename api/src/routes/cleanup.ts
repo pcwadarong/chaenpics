@@ -19,6 +19,9 @@ const target = z.strictObject({ kind: z.enum(CLEANUP_KINDS), target_id: z.string
 const targetExists = (kind: string, id: string) => `iif(${kind} = 'similar_group',
   EXISTS (SELECT 1 FROM similar_groups WHERE id = ${id}), EXISTS (SELECT 1 FROM photos WHERE id = ${id}))`;
 
+/** `GET /cleanup/dismissed`가 주는 줄. `GET /sync`도 같은 줄을 준다. */
+export const CLEANUP_LISTED = `kind IN ('${CLEANUP_KINDS.join("', '")}') AND ${targetExists("kind", "target_id")}`;
+
 const SAVED = "SELECT * FROM dismissed_suggestions WHERE kind = ?1 AND target_id = ?2";
 
 /**
@@ -65,7 +68,7 @@ export const cleanup = new Hono<AppEnv>()
       await readPage(c.env.DB, c.req.query("cursor"), {
         from: "dismissed_suggestions",
         name: "cleanup_dismissed",
-        where: `kind IN ('${CLEANUP_KINDS.join("', '")}') AND ${targetExists("kind", "target_id")}`,
+        where: CLEANUP_LISTED,
       }),
     ),
   )

@@ -95,6 +95,7 @@ node seed/run.ts --persist-to <폴더>
 | `GET /faces` | 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 나눠 준다 |
 | `GET /people/hidden` | 인물 탭에서 숨긴 사람과 얼굴. 나눠 준다 |
 | `GET /cleanup/dismissed` | 정리 화면에서 다시 추천 안 하기로 한 것. 휴지통 사진의 것도 준다. 나눠 준다 |
+| `GET /sync` | `?since=<토큰>`. 토큰 뒤에 바뀐 것과 새 토큰을 준다. `since`가 없으면 지금의 토큰만 준다(아래 "바뀐 것만 받기") |
 | `PATCH /photos` | `{photos: [{id, set}], confirmed_count}`. 사진마다 다른 값을 줄 수 있다 |
 | `POST /photos/trash` | `{photo_ids, confirmed_count}`. 비슷한 사진 묶음 하나에서 지울 때는 `keep_photo_id`(남길 사진)를, 여러 묶음이면 `kept_groups`를 더한다 |
 | `POST /photos/restore` | `{photo_ids, confirmed_count}` |
@@ -588,6 +589,19 @@ node seed/run.ts --persist-to <폴더>
 사람과 반려동물이 아닌 태그의 이름을 바꾸거나, 폴더의 이름과 위치를 바꾸고 지우는 라우트는 아직 없다. 만들 때 그 변경도 `src/page.ts`의 `REVISION`에 드러나게 해야 한다. 인물 탭의 변경과 임시 태그 남기기, 지우기는 `person_changes`로 드러난다.
 
 앱이 받는 도중에는 DB를 내보냈다가 다시 넣거나 테이블을 새로 만들지 않는다. 이어 받는 기준인 rowid가 바뀌어 일부가 빠질 수 있다.
+
+### 바뀐 것만 받기
+
+`GET /sync?since=<토큰>`은 토큰 뒤에 바뀐 것만 준다. 설계와 근거는 `docs/CACHING.md` 5-2절에 있다. 토큰은 앱이 풀지 않고 그대로 돌려준다.
+
+- **이어 붙이는 순서.** `since` 없이 불러 토큰을 먼저 받고, 전체를 받은 뒤, 그 토큰으로 `/sync`를 부른다. 전체를 받은 뒤에 토큰을 받으면 그 사이의 변경이 빠진다.
+- **넣는 규칙.** `photos`와 `faces`는 id마다 바꿔 끼운다. `removed_photo_ids`는 완전히 지운 사진이다. `photo_tags`, `memos`, `links`는 `photos`, `removed_photo_ids`의 사진과 `days`의 하루에 딸린 것을 모두 지우고 이것으로 바꾼다. `similar`, `tags`, `folders`, `dismissed_suggestions`는 null이면 그대로 두고, 아니면 통째로 바꾼다(`similar.full`이 false면 `group_ids`, `photo_ids`에 걸린 것만).
+- **얼굴 벡터는 주지 않는다.** 얼굴마다 `has_embedding`만 준다.
+- **`{full_required, token}`을 받으면 전체를 받는다.** 까닭은 `history_replaced`(기록 표의 토큰 줄이 없음), `photo_rowid_reused`(가장 나중의 사진을 완전히 지워 새 사진을 가려낼 수 없음), `too_many_changes`(바뀐 사진 1,000장이나 얼굴 5,000개 넘음)다. 같이 온 토큰으로 이어 붙인다. 모양이 틀린 토큰은 400 `invalid_token`이다.
+- **되돌리기는 5분 동안 다시 온다.** 되돌린 시각을 Worker가 정해서 토큰보다 앞설 수 있어, 토큰의 시각 5분 전부터 되돌린 줄을 늘 다시 읽는다.
+- **흐림 점수, 휴지통의 비우기 상태, 정기 실행이 지운 라이브 영상은 오지 않는다.** 위 "목록끼리 시점 맞추기"와 같은 방법으로 맞춘다.
+
+쓰기 라우트를 새로 만들면 `test/sync.test.ts`의 `WRITE_ROUTES`에 `/sync`가 어디서 보는지 적는다. 적지 않으면 시험이 실패한다.
 
 ### 2만 장일 때
 

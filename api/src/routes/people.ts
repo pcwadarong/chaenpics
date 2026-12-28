@@ -12,6 +12,8 @@ type Tag = { id: string; kind: string; name: string; status: string };
 
 /** 인물 탭에서 숨긴 것. 정리 화면에서 다시 추천 안 함을 누른 것은 다른 kind로 같은 표에 있다(routes/cleanup.ts). */
 const HIDDEN_KINDS = ["hidden_person", "hidden_face"] as const;
+/** `GET /people/hidden`이 주는 줄. `GET /sync`도 같은 줄을 준다. */
+export const HIDDEN_LISTED = `kind IN ('${HIDDEN_KINDS.join("', '")}')`;
 
 const ids = z.array(z.string()).min(1).max(MAX_PHOTOS).refine(unique, "같은 id가 두 번 들어 있다");
 /** 다시 보내도 또 바꾸지 않으려면 앱이 정한 id가 있어야 한다. 서버가 만든 id는 응답을 못 받으면 알 수 없다. */
@@ -261,7 +263,7 @@ export const people = new Hono<AppEnv>()
       await readPage(c.env.DB, c.req.query("cursor"), {
         from: "dismissed_suggestions",
         name: "hidden",
-        where: `kind IN ('${HIDDEN_KINDS.join("', '")}')`,
+        where: HIDDEN_LISTED,
       }),
     ),
   )
