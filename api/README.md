@@ -92,9 +92,10 @@ node seed/run.ts --persist-to <폴더>
 | `GET /memos` | 사진 메모와 하루 메모 전체. 나눠 준다 |
 | `GET /links` | 사진에 붙은 링크 전체. 나눠 준다 |
 | `GET /similar-groups`, `/similar-members` | 비슷한 사진 묶음과 구성원. 푼 묶음도 있다. 묶음의 `origin`은 `auto`(폰이 계산)나 `manual`(사용자가 만들거나 손댐)이다. 나눠 준다 |
-| `GET /faces` | 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 나눠 준다 |
+| `GET /faces` | 모든 사진의 얼굴. 휴지통에 있는 사진의 얼굴도 있다. 나눠 준다. `?embedding=0`이면 벡터 대신 `has_embedding`만 준다(아래 "인물") |
 | `GET /people/hidden` | 인물 탭에서 숨긴 사람과 얼굴. 나눠 준다 |
 | `GET /cleanup/dismissed` | 정리 화면에서 다시 추천 안 하기로 한 것. 휴지통 사진의 것도 준다. 나눠 준다 |
+| `POST /faces/embeddings` | `{ids}`. 얼굴 id 1,000개까지의 벡터만 준다. 바꾸는 것이 없는 읽기다(아래 "인물") |
 | `GET /sync` | `?since=<토큰>`. 토큰 뒤에 바뀐 것과 새 토큰을 준다. `since`가 없으면 지금의 토큰만 준다(아래 "바뀐 것만 받기") |
 | `PATCH /photos` | `{photos: [{id, set}], confirmed_count}`. 사진마다 다른 값을 줄 수 있다 |
 | `POST /photos/trash` | `{photo_ids, confirmed_count}`. 비슷한 사진 묶음 하나에서 지울 때는 `keep_photo_id`(남길 사진)를, 여러 묶음이면 `kept_groups`를 더한다 |
@@ -378,6 +379,16 @@ node seed/run.ts --persist-to <폴더>
 ```
 
 `embedding`은 DB에 JSON 배열 글자로 저장된 것을 풀어서 준다(`POST /faces`가 이렇게 저장한다). 벡터를 만드는 모델이 없을 때 올린 얼굴은 빈 배열 `[]`이다. JSON 배열 글자가 아닌 값(BLOB, 깨진 글자, 배열이 아닌 JSON)이 있으면 목록은 그대로 주고 그 얼굴의 `embedding`만 `null`로 준다. 얼굴을 빼지 않는 것은 숨긴 얼굴(`hidden_face`)과 이름 붙이기가 그 얼굴 id를 가리키기 때문이다. 앱은 `null`이면 그 얼굴을 비슷한 얼굴 찾기에서 뺀다.
+
+벡터는 얼굴 하나에 3.8KB쯤이라 얼굴 목록 바이트의 대부분이다. 한 번 올라가면 빈 `[]`을 채우는 것 말고는 바뀌지 않아서, 목록에서 빼고 따로 한 번만 받을 수 있다(docs/CACHING.md 5-2 "얼굴 벡터").
+
+- `GET /faces?embedding=0`은 `embedding` 대신 `has_embedding`(벡터가 들어 있는지)을 준다. `embedding`이 빈 배열이거나 `null`인 얼굴은 false다. `GET /sync`의 얼굴과 모양이 같다. 나머지 칸과 순서는 벡터를 넣은 목록과 같아서 두 목록의 `cursor`를 서로 이어 쓸 수 있다. 값이 없거나 `1`이면 지금처럼 벡터를 넣고, 다른 값이면 400 `invalid_query`다.
+- `POST /faces/embeddings {ids}`는 얼굴 id로 벡터만 준다. 답은 `{items: [{id, embedding}], missing: [id]}`이고 `items`는 요청의 순서, `embedding`은 `GET /faces`와 같다. 없는 id(사진을 완전히 지워 얼굴도 없어진 것)는 `missing`에 담고 200으로 준다. id는 1~1,000개이고 같은 id가 두 번 있으면 400 `invalid_body`다. 바꾸는 것은 없지만 id가 주소에 다 들어가지 않아 POST다. 그래서 웹 세션은 다른 쓰기처럼 `Origin`이 웹 뷰어와 같아야 한다.
+
+```json
+{ "id": "face-a-1", "photo_id": "photo-28", "tag_id": null, "bbox": { "x": 0.3, "y": 0.2, "width": 0.2, "height": 0.2 }, "has_embedding": true }
+{ "items": [{ "id": "face-a-1", "embedding": [0.2, 0.1, 0.9] }], "missing": ["face-gone"] }
+```
 
 ### 얼굴 올리기
 

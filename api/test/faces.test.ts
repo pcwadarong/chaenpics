@@ -338,3 +338,127 @@ describe("휴지통 비우기", () => {
     expect((await rows("/faces")).filter(({ id }) => id.startsWith("face-new-")).map(({ id }) => id)).toEqual(["face-new-3"]);
   });
 });
+
+describe("저장되는 값", () => {
+  type Stored = { id: string; photo_id: string; tag_id: string | null; bbox: string; embedding: string };
+  const stored = async () =>
+    (await (await server.env()).DB.prepare("SELECT id, photo_id, tag_id, bbox, embedding FROM faces ORDER BY rowid").all<Stored>()).results;
+
+  it("새 얼굴, 채우기, 건너뛰기, 위치가 다른 얼굴, 이미 찬 얼굴이 섞였을 때, 저장된 글자와 순서가 정한 대로여야 한다", async () => {
+    await detect([found("face-e-1", "photo-01"), found("face-e-2", "photo-02")]);
+    const before = await stored();
+    const other = { x: 0.7, y: 0.6, width: 0.2, height: 0.3 };
+
+    const response = await detect([
+      found("face-n-2", "photo-03", [0.5, -0.25]),
+      found("face-e-1", "photo-01", [1, 2]),
+      found("face-mom-1", "photo-01", [7]),
+      { ...found("face-e-2", "photo-02", [3]), bbox: other },
+      found("face-mom-2", "photo-34", [9]),
+      { ...found("face-n-1", "photo-04"), bbox: other },
+    ]);
+
+    expect(response.body).toMatchObject({ skipped: ["face-mom-1"], mismatched: ["face-e-2"] });
+    expect(response.body.added.map(({ id }: Json) => id)).toEqual(["face-n-2", "face-n-1"]);
+    expect(response.body.filled.map(({ id }: Json) => id)).toEqual(["face-e-1"]);
+    const box = '{"x":0.25,"y":0.1,"width":0.2,"height":0.3}';
+    expect(await stored()).toStrictEqual([
+      ...before.map((face) => (face.id === "face-e-1" ? { ...face, embedding: "[1,2]" } : face)),
+      { id: "face-n-2", photo_id: "photo-03", tag_id: null, bbox: box, embedding: "[0.5,-0.25]" },
+      { id: "face-n-1", photo_id: "photo-04", tag_id: null, bbox: '{"x":0.7,"y":0.6,"width":0.2,"height":0.3}', embedding: "[]" },
+    ]);
+  });
+});
+
+describe("벡터를 뺀 목록 GET /faces?embedding=0", () => {
+  it("벡터 대신 있는지만 주고, 나머지 칸과 순서는 벡터를 넣은 목록과 같아야 한다", async () => {
+    await detect([found("face-new-1", "photo-01"), found("face-new-2", "photo-02", [0.5])]);
+    await sql("UPDATE faces SET embedding = x'00' WHERE id = 'face-a-1'");
+
+    const full = await rows("/faces");
+    const listed = await rows("/faces?embedding=0");
+
+    expect(listed).toStrictEqual(
+      full.map(({ embedding, ...face }) => ({ ...face, has_embedding: Array.isArray(embedding) && embedding.length > 0 })),
+    );
+    const has = (id: string) => listed.find((face) => face.id === id)!.has_embedding;
+    expect([has("face-new-1"), has("face-new-2"), has("face-a-1"), has("face-mom-1")]).toEqual([false, true, false, true]);
+    expect(full.find(({ id }) => id === "face-a-1")!.embedding).toBeNull();
+  });
+
+  it("embedding이 1이거나 없으면 지금처럼 벡터를 넣어 줘야 한다", async () => {
+    expect((await request("GET", "/faces?embedding=1")).body).toStrictEqual((await request("GET", "/faces")).body);
+    expect((await request("GET", "/faces")).body.items[0].embedding).toEqual([0.9, 0.1, 0]);
+  });
+
+  it("두 모양의 cursor를 서로 이어 쓸 수 있어야 한다", async () => {
+    await sql(`INSERT INTO faces (id, photo_id, tag_id, bbox, embedding)
+      WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 1000)
+      SELECT 'face-many-' || n, 'photo-01', NULL, '{"x":0,"y":0,"width":0.1,"height":0.1}', '[1]' FROM s`);
+    const first = (await request("GET", "/faces?embedding=0")).body;
+
+    const rest = (await request("GET", `/faces?${new URLSearchParams({ cursor: first.next_cursor })}`)).body;
+
+    // 시드의 얼굴 11개와 face-many-1~989가 첫 장(1,000개)이다.
+    expect(first.items.at(-1)).toMatchObject({ id: "face-many-989", has_embedding: true });
+    expect(rest.items).toStrictEqual(
+      Array.from({ length: 11 }, (_, i) => ({ ...rest.items[i], id: `face-many-${990 + i}`, embedding: [1] })),
+    );
+    expect(rest.next_cursor).toBeNull();
+  });
+
+  it("embedding이 0이나 1이 아니면 400이어야 한다", async () => {
+    expect(await request("GET", "/faces?embedding=false")).toEqual({ status: 400, body: { error: "invalid_query", embedding: "false" } });
+  });
+});
+
+describe("벡터 받기 POST /faces/embeddings", () => {
+  const embeddings = (ids: unknown) => request("POST", "/faces/embeddings", { ids });
+
+  it("요청의 순서로 벡터를 주고, 없는 id는 missing에 담아야 한다", async () => {
+    await detect([found("face-new-1", "photo-01")]);
+    await sql("UPDATE faces SET embedding = x'00' WHERE id = 'face-a-1'");
+
+    expect(await embeddings(["face-jimin-1", "face-gone", "face-new-1", "face-a-1", "face-mom-1"])).toEqual({
+      status: 200,
+      body: {
+        items: [
+          { id: "face-jimin-1", embedding: [0.1, 0.9, 0] },
+          { id: "face-new-1", embedding: [] },
+          { id: "face-a-1", embedding: null },
+          { id: "face-mom-1", embedding: [0.9, 0.1, 0] },
+        ],
+        missing: ["face-gone"],
+      },
+    });
+  });
+
+  it("벡터는 GET /faces와 같아야 하고, 아무것도 바꾸지 않아야 한다", async () => {
+    const full = await rows("/faces");
+    const before = { revision: await revision(), records: await count("person_changes") };
+
+    const { body } = await embeddings(full.map(({ id }) => id));
+
+    expect(body).toStrictEqual({ items: full.map(({ id, embedding }) => ({ id, embedding })), missing: [] });
+    expect({ revision: await revision(), records: await count("person_changes") }).toEqual(before);
+  });
+
+  it("id가 1,000개면 받아야 한다", async () => {
+    const ids = Array.from({ length: 1000 }, (_, i) => `face-x-${i}`);
+    expect((await embeddings(ids)).body).toStrictEqual({ items: [], missing: ids });
+  });
+
+  it.each([
+    ["id가 없을 때", []],
+    ["같은 id가 두 번 있을 때", ["face-mom-1", "face-mom-1"]],
+    ["1,000개보다 많을 때", Array.from({ length: 1001 }, (_, i) => `face-x-${i}`)],
+    ["빈 id가 있을 때", [""]],
+    ["id가 글자가 아닐 때", [1]],
+  ])("%s, 400이어야 한다", async (_, ids) => {
+    expect((await embeddings(ids)).body.error).toBe("invalid_body");
+  });
+
+  it("모르는 칸이 있으면 400이어야 한다", async () => {
+    expect((await request("POST", "/faces/embeddings", { ids: ["face-mom-1"], embedding: true })).body.error).toBe("invalid_body");
+  });
+});
