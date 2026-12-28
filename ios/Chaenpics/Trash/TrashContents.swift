@@ -9,14 +9,11 @@ struct TrashContents: Sendable, PhotoEditable {
     /// 칸에 들지 않은 사진.
     private(set) var loosePhotos: [TrashedPhoto]
     private(set) var sections: [PhotoGridSection]
-    /// 비우기를 마쳤는데 휴지통에서 빼지 못한 칸 수. 다시 읽으면 또 뺀다.
-    let unclearedCount: Int
     let readAt: Date
 
     /// `folders`는 서버의 칸 목록이다. 사진이 가리키는 칸이 목록에 없으면 그 사진을 낱장으로 둔다. 사진을 숨기는 쪽보다 낫다.
-    init(photos: [TrashedPhoto], folders: [TrashedFolder] = [], unclearedCount: Int = 0, readAt: Date) {
+    init(photos: [TrashedPhoto], folders: [TrashedFolder] = [], readAt: Date) {
         self.photos = photos.sorted { ($0.deletedAt, $0.id) > ($1.deletedAt, $1.id) }
-        self.unclearedCount = unclearedCount
         self.readAt = readAt
         let listed = folders.filter { !$0.isExpired(at: readAt) }
         let listedIds = Set(listed.map(\.id))
@@ -58,7 +55,7 @@ struct TrashContents: Sendable, PhotoEditable {
         self = TrashContents(
             photos: photos.filter { !restoredIds.contains($0.id) },
             folders: folders.map { cell in cell.folder.removing(cell.photos.count { restoredIds.contains($0.id) }) },
-            unclearedCount: unclearedCount, readAt: readAt
+            readAt: readAt
         )
     }
 

@@ -89,7 +89,7 @@ struct TrashFolderScreen: View {
             BatchSheet(form: form) { selection = nil }
         }
         .purgeAlert($purgeForm, purged: {
-            if isPurgingFolder, let cell { EmptiedTrashFolders().add([cell.folder]) }
+            if isPurgingFolder, let cell { EmptiedTrashFolders().add([cell]) }
             selection = nil
         }, closed: {
             isPurgingFolder = false
@@ -101,13 +101,15 @@ struct TrashFolderScreen: View {
                 dismiss()
             },
             clearing: $emptyPurge, clear: { purge in
-                EmptiedTrashFolders().add(purge.folders)
+                EmptiedTrashFolders().add(purge.cells)
                 reload()
             }
         )
         .navigationBarBackButtonHidden(isPurging)
         .background(SwipeBackBlocker(isBlocked: isPurging))
         // 칸이 휴지통에서 나갔으면(복구, 비운 뒤 빼기, 다른 기기) 볼 것이 없어 돌아간다.
+        // 휴지통 화면 위에 열려 있어도 이 화면에서 다시 읽은 목록으로 뺀다. 같은 칸은 한 번만 보낸다.
+        .onChange(of: loader.value?.readAt) { if let trash = loader.value { editor.trashFolderClearer.clear(in: trash) } }
         .onChange(of: loader.value != nil && cell == nil) { _, isGone in if isGone { dismiss() } }
         // 칸 전체의 복구와 비우기 막대가 늘 아래에 있어 하단 탭 자리를 쓴다.
         .selectsPhotos($selection, in: cells, showsBar: true)
@@ -117,7 +119,7 @@ struct TrashFolderScreen: View {
 
     private func purge(_ cell: TrashFolderCell) {
         guard !cell.photos.isEmpty else {
-            emptyPurge = EmptyTrashFolderPurge(folders: [cell.folder])
+            emptyPurge = EmptyTrashFolderPurge(cells: [cell])
             return
         }
         isPurgingFolder = true

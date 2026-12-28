@@ -15,8 +15,8 @@ struct TrashScreen: View {
     @State private var restoreForm: BatchForm?
     @State private var restoreQuestion: TrashRestoreQuestion?
     @State private var purgeForm: PurgeForm?
-    /// 비우기를 확인받은 칸. 지운 뒤에 기억해 두면 사진이 다 지워진 칸을 다음 읽기에서 뺀다.
-    @State private var purgingFolders: [TrashedFolder] = []
+    /// 비우기를 확인받은 칸. 지운 뒤에 기억해 두면 사진이 다 지워진 칸을 다음 읽기 뒤에 뺀다(`TrashFolderClearer`).
+    @State private var purgingFolders: [TrashFolderCell] = []
     @State private var emptyPurge: EmptyTrashFolderPurge?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -24,7 +24,7 @@ struct TrashScreen: View {
         self.repository = repository
         self.editor = editor
         _loader = State(initialValue: Loader(editor: editor) {
-            try await TrashContents.load(from: repository, editor: editor, emptied: EmptiedTrashFolders())
+            try await TrashContents.load(from: repository, editor: editor)
         })
     }
 
@@ -53,9 +53,9 @@ struct TrashScreen: View {
                     buttonTitle: loader.isLoading ? "불러오는 중" : "다시 시도",
                     action: { Task { await loader.retry() } }
                 )
-            } else if let trash, trash.unclearedCount > 0 {
+            } else if !editor.trashFolderClearer.unclearedIds.isEmpty {
                 SaveNotice(
-                    message: "다 지운 폴더 \(trash.unclearedCount.countText)개를 휴지통에서 빼지 못했어요",
+                    message: "다 지운 폴더 \(editor.trashFolderClearer.unclearedIds.count.countText)개를 휴지통에서 빼지 못했어요",
                     buttonTitle: loader.isLoading ? "불러오는 중" : "다시 시도",
                     action: reload
                 )
@@ -94,7 +94,7 @@ struct TrashScreen: View {
                 selection = nil
             },
             clearing: $emptyPurge, clear: { purge in
-                EmptiedTrashFolders().add(purge.folders)
+                EmptiedTrashFolders().add(purge.cells)
                 selection = nil
                 reload()
             }
@@ -108,6 +108,8 @@ struct TrashScreen: View {
         .background(SwipeBackBlocker(isBlocked: isPurging))
         // 이 화면에 있는 동안 되돌리기로 다시 들어온 사진은 새로 읽어야 보인다.
         .onChange(of: loader.savedEditCount) { reload() }
+        // 보인 뒤에 다 지운 칸을 뺀다. 빼면 `FolderDeleter`가 알려 다시 읽는다.
+        .onChange(of: trash?.readAt, initial: true) { if let trash { editor.trashFolderClearer.clear(in: trash) } }
         .onChange(of: selection == nil) { if selection == nil { selectedFolderIds = [] } }
         // 다시 읽어 사라진 칸은 고른 것에서도 뺀다.
         .onChange(of: trash?.folders.map(\.id)) { selectedFolderIds.formIntersection(trash?.selectableFolderIds ?? []) }
@@ -126,15 +128,16 @@ struct TrashScreen: View {
     }
 
     /// 칸을 비우면 그 안의 사진을 휴지통 비우기와 같은 확인, 같은 24시간 기다림으로 지운다. 사진이 없는 칸만 고르면 바로 뺀다.
+    /// 사진 든 칸과 빈 칸이 섞이면 빈 칸은 확인하자마자 빠지므로, 장 수를 묻는 알림창에 빈 폴더 수도 함께 적는다.
     private func purge(folders: [TrashFolderCell], photos: [Photo], in trash: TrashContents) {
         let photoIds = Set(photos.map(\.id))
         let target = PurgeTarget(photos: trash.photos.filter { photoIds.contains($0.id) } + folders.flatMap(\.photos))
         if target.photos.isEmpty {
-            emptyPurge = EmptyTrashFolderPurge(folders: folders.map(\.folder))
+            emptyPurge = EmptyTrashFolderPurge(cells: folders)
             return
         }
-        purgingFolders = folders.map(\.folder)
-        purgeForm = PurgeForm(target: target, editor: editor)
+        purgingFolders = folders
+        purgeForm = PurgeForm(target: target, editor: editor, emptyFolderCount: folders.count { $0.photos.isEmpty })
     }
 
     @ViewBuilder

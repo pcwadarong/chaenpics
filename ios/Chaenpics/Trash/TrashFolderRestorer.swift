@@ -16,6 +16,8 @@ final class TrashFolderRestorer {
         let cell: TrashFolderCell
         /// 다시 시도도 같은 id로 보낸다. 앞의 시도가 저장됐어도 서버가 두 번 복구하지 않는다.
         let changeId: PhotoChange.ID
+        /// 한 번에 확인받은 칸끼리 같은 값이다. 되돌리기 알림 하나로 함께 알리고 함께 되돌린다.
+        let batchId: PhotoChange.ID
         var id: PhotoChange.ID { changeId }
     }
 
@@ -37,9 +39,10 @@ final class TrashFolderRestorer {
         var id: PhotoChange.ID { request.id }
     }
 
-    /// 복구했고 아직 되돌리지 않은 것. 마지막 것을 되돌리기 알림으로 보인다.
+    /// 복구했고 아직 되돌리지 않은 것. 마지막에 확인받은 묶음(`latestBatch`)을 되돌리기 알림으로 보인다.
     struct Done: Identifiable {
         let cell: TrashFolderCell
+        let batchId: PhotoChange.ID
         let restore: TrashedFolderRestore
         /// 원래 위 폴더가 없어 다른 자리로 갔으면 그 자리의 이름. 맨 위로 갔거나 원래 자리면 nil이다.
         let newParentName: String?
@@ -67,9 +70,16 @@ final class TrashFolderRestorer {
 
     /// 확인받은 칸을 줄 끝에 넣는다. 같은 칸을 두 번 넣지 않는다.
     func restore(_ cells: [TrashFolderCell]) {
+        let batchId = PhotoChange.newId()
         for cell in cells where !isSending(cell.id) {
-            enqueue(Request(cell: cell, changeId: PhotoChange.newId()))
+            enqueue(Request(cell: cell, changeId: PhotoChange.newId(), batchId: batchId))
         }
+    }
+
+    /// 마지막에 확인받은 묶음에서 복구한 칸. 앞 칸에서 자리나 이름이 바뀐 것도 알림에 적으려고 묶음째 준다.
+    var latestBatch: [Done] {
+        guard let batchId = restored.last?.batchId else { return [] }
+        return restored.filter { $0.batchId == batchId }
     }
 
     func retry(_ failure: Failure) {
@@ -81,8 +91,20 @@ final class TrashFolderRestorer {
     func close(_ failure: Failure) { failures.removeAll { $0.id == failure.id } }
 
     /// 되돌리기 알림이 사라지면 앞의 것도 함께 잊는다. 하나만 지우면 지난 알림이 다시 나온다.
-    func expire(_ id: PhotoChange.ID) {
-        if restored.last?.id == id { restored = [] }
+    func expire(batch batchId: PhotoChange.ID) {
+        if restored.last?.batchId == batchId { restored = [] }
+    }
+
+    /// 묶음에서 아직 되돌리지 않은 칸을 차례로 되돌린다. 중간에 막히면 앞 칸은 되돌린 채로 멈추고, 다시 시도는 남은 칸만 보낸다.
+    /// 서버가 한 칸의 장 수를 다르게 주면 남은 칸을 합친 수로 알린다. 확인 창도 그 합을 보인다.
+    func undo(batch batchId: PhotoChange.ID) async throws {
+        for done in restored where done.batchId == batchId {
+            do {
+                try await undo(done)
+            } catch is FolderDeleter.UndoCountChanged {
+                throw FolderDeleter.UndoCountChanged(photoCount: photoCount(of: restored.filter { $0.batchId == batchId }))
+            }
+        }
     }
 
     /// 사진이 둘 이상이면 꺼낸 장 수를 확인받는다. 서버가 다른 장 수를 주면 그 수를 남기고 다시 시도가 그 수로 보낸다.
@@ -103,6 +125,8 @@ final class TrashFolderRestorer {
     }
 
     func photoCount(of done: Done) -> Int { undoCounts[done.id] ?? done.restore.photoCount }
+
+    func photoCount(of batch: [Done]) -> Int { batch.reduce(0) { $0 + photoCount(of: $1) } }
 
     func isSending(_ folderId: Folder.ID) -> Bool { waiting.contains { $0.cell.id == folderId } }
 
@@ -136,7 +160,8 @@ final class TrashFolderRestorer {
             // 앞서 되돌린 요청을 다시 보낸 답이면 칸은 다시 휴지통에 있다.
             if !restore.isUndone {
                 deleter.forget(cell.folder.changeId)
-                restored.append(Done(cell: cell, restore: restore, newParentName: await parentName(of: restore, from: cell)))
+                let parentName = await parentName(of: restore, from: cell)
+                restored.append(Done(cell: cell, batchId: request.batchId, restore: restore, newParentName: parentName))
             }
         } catch {
             failures.append(Failure(request: request, reason: Self.reason(error)))
@@ -183,18 +208,35 @@ extension TrashFolderRestorer.Done {
         return text
     }
 
+    /// 버릴 때와 같은 자리, 같은 이름으로 돌아왔고 이미 지워진 사진도 없다. 여러 칸을 알릴 때 이런 칸은 따로 적지 않는다.
+    var isPlain: Bool {
+        restore.parentId == cell.folder.parentId && restore.name == cell.folder.name && restore.purgedCount == 0
+    }
+}
+
+extension [TrashFolderRestorer.Done] {
+    /// 한 칸이면 그 칸의 글. 여러 칸이면 "폴더 3개를 복구했어요" 아래에 자리, 이름이 바뀌었거나 사진이 지워진 칸을 한 줄씩 적는다.
+    var summary: String {
+        guard count > 1 else { return first?.summary ?? "" }
+        return (["폴더 \(count.countText)개를 복구했어요"] + filter { !$0.isPlain }.map(\.summary)).joined(separator: "\n")
+    }
+
+    /// 묶음의 칸을 모두 되돌린다. 확인받는 장 수는 칸마다 합친 수다.
     @MainActor
     func undoPrompt(in restorer: TrashFolderRestorer) -> UndoPrompt {
-        let count = restorer.photoCount(of: self)
-        let target = count > 0 ? "\(restore.name) 폴더와 사진 \(count.photoCountText)을" : "\(restore.name) 폴더를"
+        let photoCount = restorer.photoCount(of: self)
+        let folders = count == 1 ? "\(self[0].restore.name) 폴더" : "폴더 \(count.countText)개"
+        let target = photoCount > 0 ? "\(folders)와 사진 \(photoCount.photoCountText)을" : "\(folders)를"
+        let cells = map(\.cell)
+        let batchId = first?.batchId ?? ""
         return UndoPrompt(
             title: "복구 되돌리기",
             detail: "\(target) 다시 휴지통으로 보내요. 남은 날은 30일부터 다시 세요",
-            count: count,
+            count: photoCount,
             laterChange: "다시 휴지통으로 보낸",
             laterFolderChange: "복구한 폴더의 이름이나 자리를 바꿨거나 그 안에 폴더나 사진을 넣어서",
-            fileName: { photoId in cell.photos.first { $0.id == photoId }?.photo.fileName }
-        ) { try await restorer.undo(self) }
+            fileName: { photoId in cells.lazy.flatMap(\.photos).first { $0.id == photoId }?.photo.fileName }
+        ) { try await restorer.undo(batch: batchId) }
     }
 }
 

@@ -65,11 +65,11 @@ struct TrashRestoreQuestion: Identifiable {
 
 /// 사진 없이 빈 폴더만 남은 칸을 비우기. 지울 사진이 없어 기다리지 않고 바로 휴지통에서 뺀다.
 struct EmptyTrashFolderPurge: Identifiable {
-    let folders: [TrashedFolder]
+    let cells: [TrashFolderCell]
     let id = UUID()
 
     var title: String {
-        folders.count == 1 ? "\(folders[0].name) 폴더를 완전히 지울까요?" : "빈 폴더 \(folders.count.countText)개를 완전히 지울까요?"
+        cells.count == 1 ? "\(cells[0].folder.name) 폴더를 완전히 지울까요?" : "빈 폴더 \(cells.count.countText)개를 완전히 지울까요?"
     }
 
     static let message = "되돌릴 수 없어요"

@@ -14,10 +14,21 @@ struct TrashFolderTests {
         _ = try await repository.deleteFolder("folder-jeju", mode: .trash, confirmed: jejuCounts, changeId: PhotoChange.newId())
     }
 
-    private func load(_ repository: MockPhotoRepository, editor: PhotoEditor? = nil) async throws -> TrashContents {
-        try await TrashContents.load(
-            from: repository, editor: editor ?? PhotoEditor(repository: repository), emptied: EmptiedTrashFolders(defaults: defaults)
-        )
+    private func load(_ repository: any PhotoRepository, editor: PhotoEditor? = nil) async throws -> TrashContents {
+        try await TrashContents.load(from: repository, editor: editor ?? PhotoEditor(repository: repository))
+    }
+
+    private var emptied: EmptiedTrashFolders { EmptiedTrashFolders(defaults: defaults) }
+
+    private func clearer(_ repository: any PhotoRepository, deleter: FolderDeleter? = nil) -> TrashFolderClearer {
+        TrashFolderClearer(repository: repository, deleter: deleter ?? FolderDeleter(repository: repository), emptied: emptied)
+    }
+
+    /// 읽은 뒤 빼기까지 마친 휴지통.
+    private func loadAndClear(_ repository: any PhotoRepository, with clearer: TrashFolderClearer) async throws -> TrashContents {
+        clearer.clear(in: try await load(repository))
+        await clearer.untilIdle()
+        return try await load(repository)
     }
 
     // MARK: 칸과 낱장
@@ -206,20 +217,59 @@ struct TrashFolderTests {
         try await Self.trashJeju(in: repository)
         editor.folderRestorer.restore([try #require(try await load(repository, editor: editor).folders.first)])
         await editor.folderRestorer.untilIdle()
-        let done = try #require(editor.folderRestorer.restored.last)
+        let batch = editor.folderRestorer.latestBatch
+        let batchId = try #require(batch.first?.batchId)
         let added = try await repository.createFolder(name: "3일차", parentId: "folder-jeju")
 
-        #expect(!(await editor.runUndo(done.id, prompt: done.undoPrompt(in: editor.folderRestorer))))
+        #expect(!(await editor.runUndo(batchId, prompt: batch.undoPrompt(in: editor.folderRestorer))))
         #expect(editor.undoFailures.first?.message
             == "그 뒤에 복구한 폴더의 이름이나 자리를 바꿨거나 그 안에 폴더나 사진을 넣어서 하나도 되돌리지 않았어요")
 
         _ = try await repository.deleteFolder(
             added.id, mode: .remove, confirmed: FolderCounts(photoCount: 0, folderCount: 0), changeId: PhotoChange.newId()
         )
-        #expect(await editor.runUndo(done.id, prompt: done.undoPrompt(in: editor.folderRestorer)))
+        #expect(await editor.runUndo(batchId, prompt: batch.undoPrompt(in: editor.folderRestorer)))
         let cell = try #require(try await load(repository, editor: editor).folders.first)
         #expect(cell.counts == Self.jejuCounts)
         #expect(cell.status(at: .now).title == "30일 남음")
+    }
+
+    @Test("여러 칸을 한 번에 복구하면 알림 하나가 모든 칸과 앞 칸의 바뀐 자리를 말하고, 되돌리기는 모든 칸을 휴지통에 돌려야 한다")
+    func multiCellRestoreNotice() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let editor = PhotoEditor(repository: repository)
+        let restorer = editor.folderRestorer
+        try await Self.trashJeju(in: repository)
+        let folders = try await repository.folders()
+        let travel = FolderDeletePlan(
+            folder: try #require(folders.first { $0.id == "folder-travel" }), folders: folders, photos: try await repository.allPhotos()
+        )
+        _ = try await repository.deleteFolder("folder-travel", mode: .remove, confirmed: travel.removing, changeId: PhotoChange.newId())
+        let shell = try await repository.createFolder(name: "빈 여행", parentId: nil)
+        _ = try await repository.deleteFolder(shell.id, mode: .trash, confirmed: FolderCounts(photoCount: 0, folderCount: 1), changeId: PhotoChange.newId())
+        let trash = try await load(repository, editor: editor)
+        // 제주가 먼저 끝나도 뒤의 칸 알림이 앞의 것을 가리지 않는다.
+        let cells = [try #require(trash.folder("folder-jeju")), try #require(trash.folder(shell.id))]
+
+        restorer.restore(cells)
+        await restorer.untilIdle()
+
+        let batch = restorer.latestBatch
+        #expect(batch.count == 2)
+        #expect(batch.summary == "폴더 2개를 복구했어요\n원래 위 폴더가 없어 2026.10 제주 폴더를 맨 위에 복구했어요")
+        let prompt = batch.undoPrompt(in: restorer)
+        #expect(prompt.detail == "폴더 2개와 사진 27장을 다시 휴지통으로 보내요. 남은 날은 30일부터 다시 세요")
+        #expect(prompt.count == 27)
+
+        #expect(await editor.runUndo(try #require(batch.first?.batchId), prompt: prompt))
+        #expect(restorer.restored.isEmpty)
+        #expect(Set(try await repository.trashedFolders().map(\.id)) == ["folder-jeju", shell.id])
+
+        // 한 칸만 복구한 알림은 그 칸의 글 그대로다.
+        restorer.restore([try #require(try await load(repository, editor: editor).folder(shell.id))])
+        await restorer.untilIdle()
+        #expect(restorer.latestBatch.summary == "빈 여행 폴더를 복구했어요")
+        #expect(restorer.latestBatch.undoPrompt(in: restorer).detail == "빈 여행 폴더를 다시 휴지통으로 보내요. 남은 날은 30일부터 다시 세요")
     }
 
     // MARK: 비우기와 빼기
@@ -236,16 +286,118 @@ struct TrashFolderTests {
         }
 
         // 비우기를 누르지 않았으면 빈 폴더 모양을 복구할 수 있게 남긴다.
-        let kept = try #require(try await load(repository).folders.first)
+        let clearer = clearer(repository)
+        let kept = try #require(try await loadAndClear(repository, with: clearer).folders.first)
         #expect(kept.photos.isEmpty)
         #expect(kept.folder.photoCount == 0)
 
-        EmptiedTrashFolders(defaults: defaults).add([kept.folder])
-        let trash = try await load(repository)
+        emptied.add([cell])
+        let trash = try await loadAndClear(repository, with: clearer)
         #expect(trash.folders.isEmpty)
-        #expect(trash.unclearedCount == 0)
+        #expect(clearer.unclearedIds.isEmpty)
         #expect(try await repository.trashedFolders().isEmpty)
-        #expect(EmptiedTrashFolders(defaults: defaults).changeIds.isEmpty)
+        #expect(emptied.changeIds.isEmpty)
+    }
+
+    @Test("비우기를 기다리는 동안 칸의 사진을 낱장으로 모두 복구하면 0장이 되어도 칸을 빼지 않고 비우기 표시를 잊어야 한다")
+    func restoringAllPhotosCancelsCellClear() async throws {
+        let clock = TestClock(try Date("2027-03-01T03:00:00Z", strategy: .iso8601))
+        let repository = MockPhotoRepository(library: try .load(), now: { [clock] in clock.now })
+        try await Self.trashJeju(in: repository)
+        let cell = try #require(try await load(repository).folders.first)
+        for batch in Self.chunks(cell.photos) {
+            _ = try await repository.purgePhotos(PurgeTarget(photos: batch).deletedAtById, confirmedCount: batch.count)
+        }
+        emptied.add([cell])
+
+        for batch in Self.chunks(cell.photos) {
+            _ = try await repository.restorePhotos(Set(batch.map(\.id)), confirmedCount: batch.count, changeId: PhotoChange.newId())
+        }
+        let clearer = clearer(repository)
+        let trash = try await loadAndClear(repository, with: clearer)
+
+        let kept = try #require(trash.folders.first)
+        #expect(kept.folder.photoCount == 0)
+        #expect(emptied.changeIds.isEmpty)
+        #expect(clearer.unclearedIds.isEmpty)
+        // 24시간이 지나 다시 읽어도 빈 폴더 모양은 남는다.
+        clock.advance(25 * 60 * 60)
+        #expect(try await loadAndClear(repository, with: clearer).folders.count == 1)
+    }
+
+    @Test("사진 든 칸과 빈 칸을 섞어 비우면 확인 창이 빈 폴더 수를 말하고, 빈 칸은 바로, 사진 든 칸은 사진이 지워진 뒤에 빠져야 한다")
+    func mixedPurgeNamesEmptyCells() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let editor = PhotoEditor(repository: repository)
+        try await Self.trashJeju(in: repository)
+        let shell = try await repository.createFolder(name: "빈 여행", parentId: nil)
+        _ = try await repository.deleteFolder(shell.id, mode: .trash, confirmed: FolderCounts(photoCount: 0, folderCount: 1), changeId: PhotoChange.newId())
+        let trash = try await load(repository, editor: editor)
+        let jeju = try #require(trash.folder("folder-jeju"))
+        let empty = try #require(trash.folder(shell.id))
+
+        let form = PurgeForm(target: PurgeTarget(photos: jeju.photos), editor: editor, emptyFolderCount: 1)
+        #expect(form.alert?.message == PurgeAlert.waitNote + "\n같이 고른 빈 폴더 1개는 바로 완전히 지워져요")
+        #expect(PurgeForm(target: PurgeTarget(photos: jeju.photos), editor: editor).alert?.message == PurgeAlert.waitNote)
+
+        #expect(await form.purge())
+        emptied.add([jeju, empty])
+        let clearer = clearer(repository)
+        let after = try await loadAndClear(repository, with: clearer)
+        #expect(after.folders.map(\.id) == ["folder-jeju"])
+        #expect(emptied.changeIds == [jeju.folder.changeId])
+    }
+
+    @Test("휴지통을 읽는 것은 칸 빼기를 기다리지 않고, 겹친 빼기는 한 번만 보내며, 이미 없는 칸은 조용히 잊어야 한다")
+    func clearRunsAfterLoadOnce() async throws {
+        let base = MockPhotoRepository(library: try .load())
+        let repository = ScriptedRepository(base: base)
+        let shell = try await base.createFolder(name: "빈 여행", parentId: nil)
+        _ = try await base.deleteFolder(shell.id, mode: .trash, confirmed: FolderCounts(photoCount: 0, folderCount: 1), changeId: PhotoChange.newId())
+        let other = try await base.createFolder(name: "다른 빈 여행", parentId: nil)
+        _ = try await base.deleteFolder(other.id, mode: .trash, confirmed: FolderCounts(photoCount: 0, folderCount: 1), changeId: PhotoChange.newId())
+        let trash = try await load(repository)
+        emptied.add(trash.folders)
+
+        _ = try await load(repository)
+        #expect(await repository.clearCalls.count == 0)
+
+        // 다른 기기가 먼저 뺐다.
+        try await base.clearTrashedFolder(other.id)
+        let deleter = FolderDeleter(repository: repository)
+        let clearer = clearer(repository, deleter: deleter)
+        clearer.clear(in: trash)
+        clearer.clear(in: trash)
+        await clearer.untilIdle()
+
+        #expect(await repository.clearCalls.count == 2)
+        #expect(clearer.unclearedIds.isEmpty)
+        #expect(emptied.changeIds.isEmpty)
+        #expect(deleter.changeCount == 1)
+        #expect(try await load(repository).folders.isEmpty)
+    }
+
+    @Test("칸을 빼지 못하면 칸을 두고 알린 뒤, 다음 읽기에서 다시 보내야 한다")
+    func failedClearIsRetried() async throws {
+        let base = MockPhotoRepository(library: try .load())
+        var repository = ScriptedRepository(base: base)
+        repository.failingClears = 1
+        let shell = try await base.createFolder(name: "빈 여행", parentId: nil)
+        _ = try await base.deleteFolder(shell.id, mode: .trash, confirmed: FolderCounts(photoCount: 0, folderCount: 1), changeId: PhotoChange.newId())
+        let trash = try await load(repository)
+        emptied.add(trash.folders)
+
+        let clearer = clearer(repository)
+        clearer.clear(in: trash)
+        await clearer.untilIdle()
+        #expect(clearer.unclearedIds == [shell.id])
+
+        #expect(try await loadAndClear(repository, with: clearer).folders.isEmpty)
+        #expect(clearer.unclearedIds.isEmpty)
+    }
+
+    private static func chunks(_ photos: [TrashedPhoto]) -> [[TrashedPhoto]] {
+        stride(from: 0, to: photos.count, by: 25).map { Array(photos[$0..<min($0 + 25, photos.count)]) }
     }
 
     @Test("사진이 남은 칸은 빼지 않아야 한다(서버의 trash_folder_not_empty)")
@@ -293,6 +445,81 @@ struct TrashFolderTests {
 
         #expect(TrashScreen.summary(folders: [cell], photos: [photo]).hasPrefix("폴더 1개, 28장 선택 · "))
         #expect(TrashScreen.summary(folders: [], photos: []) == "0장 선택")
-        #expect(EmptyTrashFolderPurge(folders: [cell.folder]).title == "2026.10 제주 폴더를 완전히 지울까요?")
+        #expect(EmptyTrashFolderPurge(cells: [cell]).title == "2026.10 제주 폴더를 완전히 지울까요?")
+    }
+}
+
+/// 폴더 칸 복구의 서버 답(api/src/routes/folders.ts "POST /folders/:id/restore")을 앱이 어떻게 알리는지.
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct TrashFolderHTTPTests {
+    private static let jeju = TrashFolderCell(
+        folder: TrashedFolder(
+            id: "folder-jeju", name: "2026.10 제주", parentId: "folder-travel", deletedAt: .now, changeId: "trash-1",
+            folderCount: 3, photoCount: 27
+        ),
+        photos: []
+    )
+
+    @Test("지우는 중인 사진이 있다는 409 photo_purging은 그 이유로, 다른 위 폴더로 간 답은 그 폴더 이름과 지워진 장 수로 알려야 한다")
+    func purgingAndMovedReplies() async throws {
+        let seed = try SeedServer()
+        let posts = HitCount()
+        let host = FakeServer.start { [seed] request in
+            guard request.httpMethod == "POST" else { return seed.reply(request, revision: "r1") }
+            posts.add()
+            if posts.value == 1 { return .json(409, #"{"error":"photo_purging","photo_ids":["photo-1"]}"#) }
+            let changeId = request.json["change_id"] as? String ?? ""
+            return .json(200, #"{"change_id":"\#(changeId)","folder_id":"folder-jeju","photo_count":25,"folder_count":3,"parent_id":"folder-keep","name":"2026.10 제주","purged_count":2}"#)
+        }
+        let restorer = TrashFolderRestorer(repository: makeRepository(host: host), deleter: FolderDeleter(repository: MockPhotoRepository(library: try .load())))
+
+        restorer.restore([Self.jeju])
+        await restorer.untilIdle()
+        let failure = try #require(restorer.failures.first)
+        #expect(failure.reason == .purging)
+        #expect(failure.message == "완전히 지우는 중인 사진이 있어 2026.10 제주 폴더를 복구하지 않았어요")
+
+        restorer.close(failure)
+        restorer.restore([Self.jeju])
+        await restorer.untilIdle()
+        let batch = restorer.latestBatch
+        #expect(batch.summary == "원래 위 폴더가 없어 2026.10 제주 폴더를 간직 폴더 안에 복구했어요. 사진 2장은 이미 완전히 지워졌어요")
+        #expect(batch.undoPrompt(in: restorer).count == 25)
+        let request = try #require(FakeServer.requests(host).last { $0.httpMethod == "POST" })
+        #expect(request.url?.path == "/folders/folder-jeju/restore")
+        // 확인받는 장 수는 화면에 보인 칸의 사진 수다(`TrashFolderCell.counts`). 이 칸은 사진 없이 만들었다.
+        #expect(request.json["confirmed_photo_count"] as? Int == 0)
+        #expect(request.json["confirmed_folder_count"] as? Int == 3)
+    }
+
+    @Test("복구의 답을 잃으면 \"다시 복구\"가 같은 change_id로 보내고, 서버가 한 번만 복구한 답을 알림으로 보여야 한다")
+    func lostAnswerIsResentWithSameChangeId() async throws {
+        let seed = try SeedServer()
+        let isUp = HitCount()
+        let host = FakeServer.start { [seed] request in
+            guard request.httpMethod == "POST" else { return seed.reply(request, revision: "r1") }
+            // 서버는 저장했지만 답이 오지 않는다.
+            if isUp.value == 0 { return .drop(.networkConnectionLost) }
+            let changeId = request.json["change_id"] as? String ?? ""
+            return .json(200, #"{"change_id":"\#(changeId)","folder_id":"folder-jeju","photo_count":27,"folder_count":3,"parent_id":"folder-travel","name":"2026.10 제주","purged_count":0}"#)
+        }
+        let restorer = TrashFolderRestorer(repository: makeRepository(host: host), deleter: FolderDeleter(repository: MockPhotoRepository(library: try .load())))
+
+        restorer.restore([Self.jeju])
+        await restorer.untilIdle()
+        let failure = try #require(restorer.failures.first)
+        #expect(failure.reason == .unknown)
+        #expect(failure.message == "2026.10 제주 폴더를 복구했는지 확인하지 못했어요")
+
+        isUp.add()
+        restorer.retry(failure)
+        await restorer.untilIdle()
+
+        #expect(restorer.failures.isEmpty)
+        #expect(restorer.latestBatch.summary == "2026.10 제주 폴더를 복구했어요")
+        let changeIds = FakeServer.requests(host).filter { $0.httpMethod == "POST" }.map { $0.json["change_id"] as? String }
+        #expect(changeIds.count >= 2)
+        #expect(Set(changeIds) == [failure.request.changeId])
     }
 }

@@ -74,6 +74,10 @@ struct ScriptedRepository: PhotoRepository {
     var onPhotoRead: (@Sendable (_ read: Int) async -> Void)?
     let editGate = Gate()
     let editCalls = Counter()
+    /// 휴지통 칸 빼기(`clearTrashedFolder`) 수.
+    let clearCalls = Counter()
+    /// 처음 이만큼의 칸 빼기는 서버에 닿지 못한다.
+    var failingClears = 0
     private let step: @Sendable (_ read: Int) -> Step
     private let editStep: @Sendable (_ edit: Int) -> Step
     let undoCalls = Counter()
@@ -153,7 +157,10 @@ struct ScriptedRepository: PhotoRepository {
     ) async throws -> TrashedFolderRestore {
         try await edit { try await base.restoreTrashedFolder(id, confirmed: confirmed, changeId: changeId) }
     }
-    func clearTrashedFolder(_ id: Folder.ID) async throws { try await base.clearTrashedFolder(id) }
+    func clearTrashedFolder(_ id: Folder.ID) async throws {
+        if await clearCalls.next() <= failingClears { throw URLError(.notConnectedToInternet) }
+        try await base.clearTrashedFolder(id)
+    }
     func allPhotos() async throws -> [Photo] {
         let read = await photoReads.next()
         let photos = try await base.allPhotos()

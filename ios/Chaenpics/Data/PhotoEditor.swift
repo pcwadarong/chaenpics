@@ -135,6 +135,8 @@ final class PhotoEditor {
     @ObservationIgnored private(set) lazy var folderBlogLinker = FolderBlogLinker(repository: repository)
     /// 휴지통의 폴더 칸을 복구한다. 화면을 떠나도 끝까지 보내야 해서 편집기가 들고 있다.
     @ObservationIgnored private(set) lazy var folderRestorer = TrashFolderRestorer(repository: repository, deleter: folderDeleter)
+    /// 비우기를 마친 폴더 칸을 휴지통에서 뺀다. 휴지통 화면 둘이 같은 칸을 두 번 보내지 않게 편집기가 들고 있다.
+    @ObservationIgnored private(set) lazy var trashFolderClearer = TrashFolderClearer(repository: repository, deleter: folderDeleter)
 
     private let repository: any PhotoRepository
     private var favoriteSaves: [Photo.ID: Task<Void, Never>] = [:]

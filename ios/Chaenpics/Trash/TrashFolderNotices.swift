@@ -13,11 +13,13 @@ struct TrashFolderNotices: View {
                 failureNotice(failure, in: restorer)
             }
             if !isHidden {
-                if let done = restorer.restored.last {
+                // 여러 칸을 한 번에 복구했으면 알림 하나로 모두 알리고 모두 되돌린다. 칸이 하나씩 끝날 때마다 글이 늘어난다.
+                let batch = restorer.latestBatch
+                if let batchId = batch.first?.batchId {
                     UndoNotice(
-                        editor: editor, id: done.id, kind: .folderRestore, message: done.summary, prompt: done.undoPrompt(in: restorer)
-                    ) { restorer.expire(done.id) }
-                    .id(done.id)
+                        editor: editor, id: batchId, kind: .folderRestore, message: batch.summary, prompt: batch.undoPrompt(in: restorer)
+                    ) { restorer.expire(batch: batchId) }
+                    .id(batchId)
                 }
                 if restorer.isSlow, let request = restorer.waiting.first {
                     SaveNotice(working: "\(request.cell.folder.name) 폴더 복구하는 중")

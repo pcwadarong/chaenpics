@@ -37,9 +37,13 @@ final class PurgeForm: Identifiable {
         purgingMessage: "이미 완전히 지우는 중인 사진이 있어 비우지 못했어요"
     )
 
-    init(target: PurgeTarget, editor: PhotoEditor) {
+    /// 같이 고른 빈 폴더 칸 수. 지울 사진이 없어 확인하면 바로 빠진다(`TrashFolderClearer`).
+    let emptyFolderCount: Int
+
+    init(target: PurgeTarget, editor: PhotoEditor, emptyFolderCount: Int = 0) {
         self.target = target
         self.editor = editor
+        self.emptyFolderCount = emptyFolderCount
         saving.confirm()
     }
 
@@ -103,6 +107,9 @@ struct PurgeAlert: Equatable {
     static let irreversibleNote = "원본까지 지워져 되돌릴 수 없어요"
     static let waitNote = "24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 그 전에 복구하면 취소돼요"
 
+    /// 사진 든 칸과 함께 고른 빈 칸. 기다릴 사진이 없어 확인하면 바로 빠진다.
+    static func emptyFoldersNote(_ count: Int) -> String { "같이 고른 빈 폴더 \(count.countText)개는 바로 완전히 지워져요" }
+
     /// 이미 24시간을 기다린 사진과 아닌 사진이 섞였을 때. 앞의 사진은 이번 요청으로 바로 지워진다.
     static func mixedNote(dueCount: Int) -> String {
         "사진 \(dueCount.photoCountText)은 바로, 나머지는 24시간 뒤에 원본까지 지워져 되돌릴 수 없어요. 기다리는 동안 복구하면 취소돼요"
@@ -119,7 +126,8 @@ extension PurgeForm {
                 step: .failure, title: isStoppedByServer ? PurgeAlert.stoppedTitle : PurgeAlert.failureTitle, message: errorMessage
             ) }
         guard isConfirming, hasPhotos else { return nil }
-        return PurgeAlert(step: .confirm, title: target.question, message: target.note(at: .now))
+        let emptyNote = emptyFolderCount > 0 ? "\n" + PurgeAlert.emptyFoldersNote(emptyFolderCount) : ""
+        return PurgeAlert(step: .confirm, title: target.question, message: target.note(at: .now) + emptyNote)
     }
 
     /// 실패한 뒤 남은 사진으로 다시 물을 수 있는지.
