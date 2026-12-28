@@ -6,7 +6,8 @@ struct PhotoMoveSheet: View {
     /// 보고 있는 칸의 사진. RAW와 함께 찍은 사진은 묶음 전체다.
     let photos: [Photo]
     let editor: PhotoEditor
-    /// 옮겼는지 모르는 채로 닫았을 때 사진 화면이 다시 읽는다. 옮긴 것은 저장한 변경으로 바로 보인다.
+    /// 옮겼거나 옮겼는지 모르는 채로 닫았을 때 사진 화면이 다시 읽는다.
+    /// 사진 화면은 연 때의 폴더 목록만 알아, 시트에서 새로 만든 폴더는 다시 읽어야 폴더 줄에 이름이 나온다.
     let reload: () -> Void
 
     @State private var destinations: SearchModel
@@ -21,7 +22,7 @@ struct PhotoMoveSheet: View {
 
     var body: some View {
         if let form {
-            MoveSheet(form: form) {}
+            MoveSheet(form: form, moved: reload)
                 .onDisappear { if form.isUncertain { reload() } }
         } else {
             // 옮기기 시트와 같은 높이와 제목으로 두어, 다 읽었을 때 시트가 움직이지 않는다.

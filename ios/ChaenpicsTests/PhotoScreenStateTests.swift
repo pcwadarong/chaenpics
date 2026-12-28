@@ -259,6 +259,20 @@ struct PhotoScreenStateTests {
         try await screen.tap("EXIF 원문")
         try await waitUntil { !showsText() }
     }
+
+    @Test("폴더 줄에서 새 폴더를 만들어 옮겼을 때, 폴더 줄에 새 폴더 이름이 나와야 한다", .timeLimit(.minutes(1)))
+    func movesIntoNewFolder() async throws {
+        let screen = try screen("photo-01", repository: MockPhotoRepository(library: library))
+        let sheet = { screen.window.rootViewController?.presentedViewController }
+        try await screen.tap("폴더 받은 편지함")
+        try await screen.tap("새 폴더")
+        try await waitUntil { sheet()?.view.descendant(UITextField.self) != nil }
+        try #require(sheet()?.view.descendant(UITextField.self)).insertText("연사")
+        try await screen.tap("만들기")
+        try await screen.tap("연사로 1장 옮기기")
+        try await waitUntil { sheet() == nil }
+        try await screen.find("폴더 연사")
+    }
 }
 
 @MainActor
