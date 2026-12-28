@@ -17,7 +17,7 @@ final class Loader<Value: Sendable> {
 
     private let fetch: @Sendable () async throws -> Value
     private var latestRun = 0
-    private let editor: PhotoEditor?
+    let editor: PhotoEditor?
     private let applyEdits: (inout Value, [SavedEdit]) -> Void
     private let applySimilar: (inout Value, [SimilarSave]) -> Void
     /// 보이는 값에 반영한 수정의 개수.
@@ -77,6 +77,7 @@ final class Loader<Value: Sendable> {
             appliedEditCount = editCountAtStart
             appliedSimilarCount = similarCountAtStart
             applySavedEdits()
+            applyUnsavedFolderNames()
         } catch {
             // 화면을 떠나며 취소된 읽기는 실패가 아니다. 에러 종류로 가르면, 화면에 있는데 요청만 끊겼을 때
             // 불러오는 중에서 멈춘다.
@@ -104,10 +105,33 @@ final class Loader<Value: Sendable> {
     }
 
     /// 보이는 값에서 다시 계산할 수 있는 것만 바꾼다. 앞서 시작한 읽기는 버리지 않는다. 그 읽기가 오면 새로 계산한 값으로 덮어도 된다.
+    /// 다시 계산한 값에도 보내는 중인 폴더 이름을 얹는다.
     func refresh(_ change: (inout Value) -> Void) {
         guard var value else { return }
         change(&value)
         state = .loaded(value)
+        applyUnsavedFolderNames()
+    }
+
+    /// 다른 화면에서 시작하거나 끝낸 폴더 이름 바꾸기까지 반영한다(`LoadsModifier`).
+    var unsavedFolderNames: [Folder.ID: UnsavedFolderName] { editor?.unsavedFolderNames ?? [:] }
+
+    /// 보내는 중인 폴더 이름이 바뀌었을 때. 새로 생기기만 했으면 바로 얹고, 끝난 바꾸기가 있으면 다시 읽는다.
+    /// 다른 화면에서 바꾸다 실패하면 이 화면에 얹어 둔 이름이 남아서다. 성공했으면 받아 둔 목록에 새 이름이 들어 있다.
+    func folderNamesChanged(from old: [Folder.ID: UnsavedFolderName]) async {
+        let current = unsavedFolderNames
+        if old.keys.allSatisfy({ current[$0] != nil }) {
+            applyUnsavedFolderNames()
+        } else {
+            await load()
+        }
+    }
+
+    /// 보내는 중인 폴더 이름을 얹는다. 받아 둔 목록은 답이 온 뒤에야 바뀌어서, 그사이 읽으면 옛 이름이 온다.
+    private func applyUnsavedFolderNames() {
+        guard let names = editor?.unsavedFolderNames, !names.isEmpty, var named = value as? any FolderRenamable else { return }
+        named.applyFolderNames(names.mapValues(\.name))
+        if let value = named as? Value { state = .loaded(value) }
     }
 
     /// 다시 읽기 전에 보이는 값을 먼저 바꾼다. 앞서 시작한 읽기는 이 변경을 모르므로 버린다.

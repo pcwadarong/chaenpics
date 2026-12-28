@@ -127,6 +127,13 @@ struct FolderDetail: Sendable, PhotoEditable, SimilarEditable {
         self = FolderDetail(folder: self.folder, source: source)
     }
 
+    /// 이름이 바뀐 폴더로 바꿔 끼운다. 이 폴더면 제목도 바뀐다.
+    mutating func renameFolder(_ renamed: Folder) {
+        guard let index = source.folders.firstIndex(where: { $0.id == renamed.id }) else { return }
+        source.folders[index] = renamed
+        self = FolderDetail(folder: folder.id == renamed.id ? renamed : folder, source: source)
+    }
+
     mutating func apply(_ savedEdits: [SavedEdit]) {
         source.photos.apply(savedEdits)
         for saved in savedEdits {
@@ -263,4 +270,8 @@ extension FolderTree {
         guard let travel = topFolder(named: "여행") else { return false }
         return path(to: folder).first?.id == travel.id
     }
+}
+
+extension FolderDetail: FolderRenamable {
+    var renamableFolders: [Folder] { source.folders }
 }

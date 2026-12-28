@@ -16,8 +16,10 @@ struct OwnWrites: Codable, Equatable, Sendable {
 extension HTTPLibrary {
     /// 받아 둔 이 목록이 새로 받은 `server`와 같은 것을 보이는지. `revision`이 달라도 이 앱의 쓰기만 끼었으면 같다.
     /// 다른 기기의 쓰기가 끼었거나, 같은 사진을 이 앱과 다른 기기가 둘 다 바꿨으면 받아 둔 값이 서버와 달라 false다.
-    /// `revision`에 들지 않는 것은 견주지 않는다(api/README "목록끼리 시점 맞추기"): 새 사진, 폴더, 새 태그, 흐림 점수, 휴지통의 비우기 상태.
-    /// 폴더의 `updatedAt`도 그래서 견주지 않는다. 이 앱이 옮긴 뒤 올린 값(`LibraryPatch.touchingFolders`)과 서버의 시각은 다르다.
+    /// `revision`에 들지 않는 것은 견주지 않는다(api/README "목록끼리 시점 맞추기"): 새 사진, 새 폴더, 새 태그, 흐림 점수, 휴지통의 비우기 상태.
+    /// 폴더 이름 바꾸기는 `revision`을 바꾸지만 폴더도 견주지 않는다. 새 목록의 이름으로 그대로 덮고, 다른 기기가 바꾼 이름은
+    /// 이 앱의 쓰기와 부딪히지 않아 다시 읽게 할 까닭이 없다.
+    /// 폴더의 `updatedAt`도 견주지 않는다. 이 앱이 옮긴 뒤 올린 값(`LibraryPatch.touchingFolders`)과 서버의 시각은 다르다.
     func showsSame(as server: HTTPLibrary, ownWrites: OwnWrites) -> Bool {
         guard !ownWrites.isUncertain else { return false }
 

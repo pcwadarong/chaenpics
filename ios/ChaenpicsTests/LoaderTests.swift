@@ -230,6 +230,22 @@ struct NewFolderFormTests {
     }
 }
 
+@MainActor
+struct RenameFolderFormTests {
+    @Test("이름 바꾸기 시트는 지금 이름이 채워진 채 열리고, 실패하면 바꾸기의 말로 알려야 한다", arguments: [
+        (PhotoRepositoryError.folderNameTaken, "이미 있는 폴더예요"),
+        (.folderNotFound("folder-none"), "이름을 바꾸지 못했어요. 다시 시도해 주세요"),
+    ])
+    func prefillsAndExplains(error: PhotoRepositoryError, message: String) async {
+        let form = NewFolderForm(wording: .rename, name: "간직")
+        #expect(form.name == "간직" && form.canSave && form.errorMessage == nil)
+
+        #expect(await form.save { _ in throw error } == false)
+        #expect(form.errorMessage == message)
+        #expect(form.name == "간직")
+    }
+}
+
 struct CountTextTests {
     @Test("천이 넘을 때, 개수와 장 수에는 쉼표가 있어야 한다")
     func groupsThousands() {

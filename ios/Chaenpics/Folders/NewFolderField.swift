@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 새 폴더의 이름을 적고 만드는 줄. 만들지 못하면 아래에 이유를 적는다.
+/// 폴더 이름을 적고 만들거나 바꾸는 줄. 글은 `form.wording`을 따른다. 저장하지 못하면 아래에 이유를 적는다.
 struct NewFolderField: View {
     @Bindable var form: NewFolderForm
     var focusesOnAppear = false
@@ -20,14 +20,14 @@ struct NewFolderField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             AdaptiveStack(spacing: 6) {
-                OutlineTextField(label: "새 폴더 이름", text: $form.name)
+                OutlineTextField(label: form.wording.field, text: $form.name)
                     .focused($isNameFocused)
                     .submitLabel(.done)
                     .onSubmit(save)
                     .accessibilityHint(placeHint ?? "")
                 Button(action: save) {
-                    Text(form.isSaving ? "만드는 중" : "+ 만들기")
-                        .accessibilityLabel(form.isSaving ? "만드는 중" : "만들기")
+                    Text(form.isSaving ? form.wording.busyAction : form.wording.action)
+                        .accessibilityLabel(form.isSaving ? form.wording.busyAction : form.wording.spokenAction)
                 }
                 .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, horizontalPadding: 14))
                 .disabled(!form.canSave)

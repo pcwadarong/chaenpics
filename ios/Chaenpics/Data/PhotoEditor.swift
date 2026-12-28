@@ -110,6 +110,9 @@ final class PhotoEditor {
 
     /// 저장한 묶음 바꾸기. 화면마다 읽어 둔 묶음에 넣는다(`Loader`).
     private(set) var similarSaves: [SimilarSave] = []
+    /// 서버에 보내는 중인 폴더 이름. 받아 둔 목록은 답이 온 뒤에야 바뀌어서, 그사이 다시 읽은 값에 얹는다(`Loader`).
+    private(set) var unsavedFolderNames: [Folder.ID: UnsavedFolderName] = [:]
+    private var folderRenameCount = 0
     /// 아직 되돌리지 않은 묶음 바꾸기. 마지막 것을 탭 아래 되돌리기 알림으로 보여준다.
     private(set) var similarChanges: [SimilarChange] = []
     /// 저장하지 못한 묶음 바꾸기. 탭 아래 알림으로 알리고, 다시 보낼 수 있으면 같은 변경 id로 보낸다.
@@ -1007,4 +1010,53 @@ extension SimilarChange {
 
     /// 되돌리지 못하게 막은 일. 사진 정보는 그대로라 묶음만 말한다.
     static let laterChange = "묶음을 또 바꾼"
+}
+
+/// 보내는 중인 폴더 이름. `order`는 마지막 바꾸기를 시작한 순서다.
+struct UnsavedFolderName: Equatable, Sendable {
+    let name: String
+    let order: Int
+    /// 마지막 바꾸기가 실패하면 돌아갈 이름. 잇달아 바꾸면 처음 바꾸기 전의 이름이고, 앞의 바꾸기가 저장되면 그 이름이다.
+    var fallback: String
+    /// `fallback`을 정한 바꾸기의 순서. 처음 이름이면 0이다. 답이 늦게 와도 먼저 시작한 저장이 뒤의 저장을 덮지 않게 본다.
+    var fallbackOrder = 0
+}
+
+/// 끝난 폴더 이름 바꾸기가 화면에 할 일.
+enum FolderRenameEnd: Equatable {
+    /// 그 폴더의 마지막 바꾸기였다. 실패했으면 `fallback`으로 돌린다. nil이면 바꾸기 전에 보이던 이름으로 돌린다.
+    case latest(fallback: String?)
+    /// 뒤에 시작한 바꾸기가 가는 중이다. 화면을 바꾸지 않고 실패도 알리지 않는다.
+    case superseded
+}
+
+extension PhotoEditor {
+    /// 폴더 이름 바꾸기를 시작한다. `folder`는 지금 보이는 폴더다. 앞의 바꾸기가 가는 중이면 그것이 돌아갈 이름을 이어받는다.
+    func beginFolderRename(_ folder: Folder, to name: String) -> Int {
+        folderRenameCount += 1
+        let pending = unsavedFolderNames[folder.id]
+        unsavedFolderNames[folder.id] = UnsavedFolderName(
+            name: name,
+            order: folderRenameCount,
+            fallback: pending?.fallback ?? folder.name,
+            fallbackOrder: pending?.fallbackOrder ?? 0
+        )
+        return folderRenameCount
+    }
+
+    /// 끝난 바꾸기를 적는다. `saved`는 저장된 이름이고 실패했으면 nil이다.
+    /// 그 폴더의 마지막 바꾸기면 보내는 중인 이름을 지운다. 아니면 저장된 이름을 뒤의 바꾸기가 실패할 때 돌아갈 이름으로 둔다.
+    func endFolderRename(_ id: Folder.ID, order: Int, saved: String?) -> FolderRenameEnd {
+        guard var pending = unsavedFolderNames[id] else { return .latest(fallback: nil) }
+        guard pending.order == order else {
+            if let saved, order > pending.fallbackOrder {
+                pending.fallback = saved
+                pending.fallbackOrder = order
+                unsavedFolderNames[id] = pending
+            }
+            return .superseded
+        }
+        unsavedFolderNames[id] = nil
+        return .latest(fallback: pending.fallback)
+    }
 }

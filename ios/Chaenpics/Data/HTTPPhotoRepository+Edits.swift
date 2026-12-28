@@ -162,6 +162,20 @@ extension HTTPPhotoRepository {
     }
 }
 
+extension HTTPPhotoRepository {
+    /// 같은 이름을 다시 보내면 서버가 그대로 주므로, 답을 못 받아 다시 보내도 된다.
+    func renameFolder(_ id: Folder.ID, to name: String) async throws -> Folder {
+        let answer = try await sender.sendRetrying(
+            .patch, "/folders/\(id)", body: try APIClient.encoder.encode(NameBody(name: name)), undoing: nil,
+            patch: { status, data in
+                let folder: Folder? = try? APIClient.decode(status: status, data: data)
+                return LibraryPatch(folders: folder.map { [$0] } ?? [])
+            }
+        )
+        return try APIClient.decode(status: answer.status, data: answer.data)
+    }
+}
+
 private struct EditBody: Encodable {
     struct Item: Encodable {
         let id: Photo.ID

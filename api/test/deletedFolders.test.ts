@@ -274,3 +274,43 @@ describe("되돌리면 지운 폴더에 들게 될 때", () => {
     expect((await photo(day1Photo)).deleted_at).not.toBeNull();
   });
 });
+
+describe("지운 폴더의 이름을 바꿀 때", () => {
+  const rename = (id: string, name: string) => server.request("PATCH", `/folders/${id}`, { name });
+  const renames = async () => {
+    const { DB } = await server.env();
+    return DB.prepare("SELECT count(*) AS n FROM photo_changes WHERE action = 'folder_rename'").first("n");
+  };
+
+  it.each([
+    ["다른 이름이면", "첫날"],
+    ["지금 이름과 같아도", "1일차"],
+  ])("%s, 404이고 이름과 기록은 그대로여야 한다", async (_, name) => {
+    await markDeleted("folder-jeju-day1");
+
+    expect(await rename("folder-jeju-day1", name)).toEqual({
+      status: 404,
+      body: { error: "folder_not_found", folder_ids: ["folder-jeju-day1"] },
+    });
+    const { DB } = await server.env();
+    expect(await DB.prepare("SELECT name FROM folders WHERE id = 'folder-jeju-day1'").first("name")).toBe("1일차");
+    expect(await renames()).toBe(0);
+  });
+
+  it("지운 형제와 같은 이름일 때, 바꿀 수 있어야 한다", async () => {
+    await markDeleted("folder-jeju-day1");
+
+    const renamed = await rename("folder-jeju-day2", "1일차");
+
+    expect(renamed.status).toBe(200);
+    expect(renamed.body).toMatchObject({ id: "folder-jeju-day2", name: "1일차" });
+    expect(renamed.body).not.toHaveProperty("deleted_at");
+  });
+
+  it("살아 있는 형제와 같은 이름일 때, 여전히 409여야 한다", async () => {
+    await markDeleted("folder-jeju-day1");
+
+    expect(await server.request("POST", "/folders", { name: "3일차", parent_id: "folder-jeju" })).toMatchObject({ status: 201 });
+    expect(await rename("folder-jeju-day2", "3일차")).toEqual({ status: 409, body: { error: "folder_name_taken" } });
+  });
+});

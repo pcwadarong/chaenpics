@@ -15,6 +15,8 @@ struct FolderScreen: View {
     @State private var isCreatingFolder = false
     /// 하위 폴더 카드를 꾹 눌러 그 안에 폴더를 만들 때의 폴더.
     @State private var creatingIn: Folder?
+    /// 이름을 바꾸는 폴더. 이 폴더("더 보기")이거나 꾹 누른 하위 폴더다.
+    @State private var renaming: Folder?
     @State private var scrollDate = GridScrollDate()
     /// 고르는 중이 아니면 nil이다.
     @State private var selection: PhotoSelection?
@@ -59,14 +61,18 @@ struct FolderScreen: View {
         .sheet(item: $creatingIn) { parent in
             NewFolderSheet { _ = try await model.createFolder(name: $0, parentId: parent.id) }
         }
+        .renamesFolder($renaming, in: repository) { try await model.renameFolder($0, to: $1) }
     }
 
     private func screen(_ current: Folder, shown: FolderDetail?, grid: FolderDetail.Grid?, filter: PhotoFilter) -> some View {
         // 장 수는 홈에서 누른 카드, 하위 폴더 카드와 같이 하위 폴더까지 센다. 그리드에 바로 든 사진만 나와도
         // 카드의 숫자를 더하면 맞아서, 같은 장 수를 다른 뜻으로 두 번 적지 않는다.
+        // 받은 편지함은 하위 폴더를 두지 않고 이름도 바꾸지 않는다. 다 읽기 전에는 어느 쪽인지 몰라 둘 다 감춘다.
+        let isOrdinary = model.loader.value?.allowsSubfolders == true
         let menu = FolderMenuItems(
             folder: current,
-            createSubfolder: model.loader.value?.allowsSubfolders == true ? { isCreatingFolder = true } : nil
+            createSubfolder: isOrdinary ? { isCreatingFolder = true } : nil,
+            rename: isOrdinary ? { renaming = current } : nil
         )
         return SubScreen(
             title: current.name,
@@ -102,7 +108,9 @@ struct FolderScreen: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(card.folder.name), \(card.meta)")
-                    .folderMenu(FolderMenuItems(folder: card.folder) { creatingIn = card.folder })
+                    .folderMenu(FolderMenuItems(
+                        folder: card.folder, createSubfolder: { creatingIn = card.folder }, rename: { renaming = card.folder }
+                    ))
                     // 아주 큰 글자에서는 이름이 잘리지 않게 거의 한 화면 폭을 쓴다.
                     .containerRelativeFrame(.horizontal, count: 5, span: dynamicTypeSize.isAccessibilitySize ? 4 : 2, spacing: 12)
                 }

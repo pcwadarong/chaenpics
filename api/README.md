@@ -80,6 +80,7 @@ node seed/run.ts --persist-to <폴더>
 | `GET /folders` | 폴더 전체. 나눠 준다 |
 | `GET /folders/inbox` | `{id}`. 새로 가져온 사진이 들어오는 폴더 |
 | `POST /folders` | `{name, parent_id}`. 맨 위 폴더는 `parent_id`가 `null`이다 |
+| `PATCH /folders/:id` | `{name}`. 이름만 바꾼다. 이름 규칙과 409 `folder_name_taken`은 만들기와 같고, 받은 편지함은 409 `inbox_rename_forbidden`, 지운 폴더는 404 `folder_not_found`이다. 겹침은 살아 있는 폴더끼리만 본다. 지금 이름과 같으면 바꾸지 않고 그대로 준다. `photo_changes`에 사진 없는 줄(`folder_rename`)을 남겨 `revision`과 `/sync`가 알아본다. 되돌리기는 없다 |
 | `GET /folders/:id/photos` | 그 폴더에 바로 든 사진. 휴지통 사진은 뺀다. 나눠 준다 |
 | `GET /photos` | 모든 폴더의 사진. 휴지통 사진은 뺀다. 나눠 준다 |
 | `GET /photos/trash` | 휴지통 사진 전체. 최근에 버린 것부터. 나눠 준다 |
@@ -297,7 +298,7 @@ node seed/run.ts --persist-to <폴더>
 | `POST /changes/:id/undo` | 그대로 다시 보낸다. 409 `already_undone`이면 이미 되돌려졌으니 성공으로 보고 전체를 다시 받는다. 두 번 되돌려지지 않는다 |
 | `POST /photos`, `POST /uploads` | 그대로 다시 보낸다. 같은 파일이면 있는 사진을 준다 |
 | `POST /folders`, `POST /tags`, `POST /people` | 그대로 다시 보낸다. 409 `folder_name_taken`, `tag_name_taken`이면 그 이름이 이미 있는 것이니 목록에서 찾는다 |
-| `PATCH /people/:id`, `POST /people/hidden`, `POST /temporary-tags/keep`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove` | 그대로 다시 보낸다. 이미 그 상태면 바꾸지 않고 지금 값을 준다 |
+| `PATCH /folders/:id`, `PATCH /people/:id`, `POST /people/hidden`, `POST /temporary-tags/keep`, `POST /cleanup/dismissed`, `/cleanup/dismissed/remove` | 그대로 다시 보낸다. 이미 그 상태면 바꾸지 않고 지금 값을 준다 |
 | `POST /photos/purge` | 다시 보내기 전에 `GET /photos/trash`를 읽는다. 남은 사진은 아래 "휴지통 비우기"대로 한다 |
 | `POST /photos/blur` | 그대로 다시 보낸다. 같은 값을 한 번 더 쓴다 |
 
