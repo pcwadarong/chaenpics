@@ -4,6 +4,10 @@ import SwiftUI
 struct FolderCardView: View {
     let card: FolderCard
     let repository: any PhotoRepository
+    /// 장 수 아래 한 줄. 휴지통의 폴더 칸은 남은 날을 적는다.
+    var note: String?
+    /// 휴지통에서 고르는 중에 고른 칸. 다른 카드처럼 mint 바탕이 된다(docs/DESIGN.md "테두리").
+    var isSelected = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -18,17 +22,26 @@ struct FolderCardView: View {
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                 Text(card.meta)
                     .font(Theme.Fonts.meta(.small))
-                    .foregroundStyle(Theme.Colors.pencil)
+                    .foregroundStyle(secondary)
                     .lineLimit(1)
+                if let note {
+                    Text(note)
+                        .font(Theme.Fonts.meta(.small))
+                        .foregroundStyle(secondary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.top, 8)
             .padding(.bottom, 9)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+        .card(fill: isSelected ? Theme.Colors.accent : Theme.Colors.white)
         .contentShape(.rect)
     }
+
+    /// mint 바탕에서는 연필색이 4.5:1에 못 미쳐 ink로 쓴다.
+    private var secondary: Color { isSelected ? Theme.Colors.ink : Theme.Colors.pencil }
 }
 
 /// 대표 사진 모자이크. 첫 장이 왼쪽 3분의 2를 차지하고, 사진이 모자라면 있는 장으로 칸을 채운다.

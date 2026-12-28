@@ -245,6 +245,66 @@ private struct FolderBlogReply: Decodable {
     let blogUrl: String?
 }
 
+extension HTTPPhotoRepository {
+    /// 칸은 수십 개 안쪽이라 서버가 나눠 주지 않는다. 휴지통 사진처럼 받아 둔 목록을 쓰지 않는다.
+    func trashedFolders() async throws -> [TrashedFolder] {
+        try await client.send(.get, "/folders/trash", as: TrashedFolderList.self).items
+    }
+
+    /// 같은 `change_id`로 다시 보내면 서버가 다시 복구하지 않고 처음 답을 줘서, 답을 못 받으면 그대로 다시 보낸다.
+    /// 답에는 수만 있어 받아 둔 목록은 다음 읽기가 `/sync`로 맞춘다. 폴더, 사진 자리, 날짜별, 검색이 모두 그 목록을 읽는다.
+    func restoreTrashedFolder(
+        _ id: Folder.ID, confirmed: FolderCounts, changeId: PhotoChange.ID
+    ) async throws -> TrashedFolderRestore {
+        let body = FolderDeleteBody(
+            changeId: changeId, confirmedPhotoCount: confirmed.photoCount, confirmedFolderCount: confirmed.folderCount
+        )
+        let answer: (status: Int, data: Data, retried: Bool)
+        do {
+            answer = try await sender.sendRetrying(
+                .post, "/folders/\(id)/restore", body: try APIClient.encoder.encode(body), undoing: nil, patch: { _, _ in LibraryPatch() }
+            )
+        } catch {
+            await library.needsFetch()
+            throw error
+        }
+        await library.needsFetch()
+        let reply: FolderRestoreReply = try APIClient.decode(status: answer.status, data: answer.data)
+        return TrashedFolderRestore(
+            id: reply.changeId, folderId: reply.folderId, photoCount: reply.photoCount, folderCount: reply.folderCount,
+            parentId: reply.parentId, name: reply.name, purgedCount: reply.purgedCount, isUndone: reply.undone == true
+        )
+    }
+
+    /// 휴지통 칸의 표시만 비운다. 폴더 목록과 사진은 바뀌지 않아 받아 둔 목록을 버리지 않는다.
+    func clearTrashedFolder(_ id: Folder.ID) async throws {
+        let answer = try await sender.sendRetrying(
+            .post, "/folders/\(id)/trash/clear", body: Data("{}".utf8), undoing: nil, patch: { _, _ in LibraryPatch() }
+        )
+        let _: FolderClearReply = try APIClient.decode(status: answer.status, data: answer.data)
+    }
+}
+
+private struct TrashedFolderList: Decodable {
+    let items: [TrashedFolder]
+}
+
+private struct FolderRestoreReply: Decodable {
+    let changeId: PhotoChange.ID
+    let folderId: Folder.ID
+    let photoCount: Int
+    let folderCount: Int
+    let parentId: Folder.ID?
+    let name: String
+    let purgedCount: Int
+    /// 다시 보낸 요청의 답에만 있다.
+    var undone: Bool?
+}
+
+private struct FolderClearReply: Decodable {
+    let cleared: Bool
+}
+
 private struct FolderDeleteBody: Encodable {
     let changeId: PhotoChange.ID
     let confirmedPhotoCount: Int

@@ -20,6 +20,8 @@ enum NoticeLifetime {
         case folderDelete(staysOpen: Bool)
         /// 블로그 글 주소. 폴더 메뉴에서 다시 붙이거나 뺄 수 있다.
         case folderBlog
+        /// 휴지통의 폴더 칸 복구. 되돌리지 않아도 다시 휴지통으로 보낼 수 있다.
+        case folderRestore
     }
 
     /// 알림이 사라지면 되돌릴 다른 길이 없는 변경은 저절로 사라지지 않고, 쓸거나 닫거나 다음 알림이 올 때까지 남는다.
@@ -30,7 +32,7 @@ enum NoticeLifetime {
         switch kind {
         case .batch(.place), .tagDeletion, .person: true
         case .folderDelete(let staysOpen): staysOpen
-        case .batch, .similar, .edit, .folderBlog: false
+        case .batch, .similar, .edit, .folderBlog, .folderRestore: false
         }
     }
 

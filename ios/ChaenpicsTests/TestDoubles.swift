@@ -146,6 +146,14 @@ struct ScriptedRepository: PhotoRepository {
     ) async throws -> FolderDeletion {
         try await edit { try await base.deleteFolder(id, mode: mode, confirmed: confirmed, changeId: changeId) }
     }
+    func trashedFolders() async throws -> [TrashedFolder] { try await base.trashedFolders() }
+    /// 사진 바꾸기처럼 `editStep`을 따른다.
+    func restoreTrashedFolder(
+        _ id: Folder.ID, confirmed: FolderCounts, changeId: PhotoChange.ID
+    ) async throws -> TrashedFolderRestore {
+        try await edit { try await base.restoreTrashedFolder(id, confirmed: confirmed, changeId: changeId) }
+    }
+    func clearTrashedFolder(_ id: Folder.ID) async throws { try await base.clearTrashedFolder(id) }
     func allPhotos() async throws -> [Photo] {
         let read = await photoReads.next()
         let photos = try await base.allPhotos()

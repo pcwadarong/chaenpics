@@ -63,6 +63,23 @@ actor MockPhotoRepository: PhotoRepository {
         var isUndone = false
     }
 
+    /// 한 번의 "안의 것까지 휴지통으로"가 버린 폴더들. `folders[0]`이 맨 위다.
+    private struct TrashGroup {
+        var folders: [Folder]
+        var deletedAt: Date
+        /// 이 변경이 휴지통에 넣은 사진. 그 뒤 하나씩 꺼낸 사진은 폴더가 바뀌어 칸에서 빠진다.
+        var photoIds: Set<Photo.ID>
+    }
+
+    private struct RestoreRecord {
+        let request: FolderRequest
+        let trashChangeId: PhotoChange.ID
+        let group: TrashGroup
+        /// 되살린 뒤의 폴더. 되돌리기 전에 그사이 바뀌었는지 본다.
+        let revived: [Folder]
+        var result: TrashedFolderRestore
+    }
+
     private struct FolderRequest: Hashable {
         let folderId: Folder.ID
         let mode: FolderDeleteMode
@@ -128,6 +145,12 @@ actor MockPhotoRepository: PhotoRepository {
     /// 폴더를 지운 요청. 옮기거나 휴지통에 넣은 사진은 `changes`에 같은 id로 남는다.
     private var folderDeletions: [PhotoChange.ID: FolderRecord] = [:]
     private var blogChanges: [PhotoChange.ID: BlogRecord] = [:]
+    /// 휴지통의 폴더 칸. 버린 변경의 id로 찾는다. 서버의 `trash_change_id`처럼 빼면(`clearTrashedFolder`) 없어진다.
+    private var trashGroups: [PhotoChange.ID: TrashGroup] = [:]
+    /// 지운 폴더 줄. 서버처럼 사진 한 장을 복구할 때 살아 있는 가장 가까운 위 폴더를 이 줄을 따라 찾는다.
+    private var deletedFolders: [Folder.ID: Folder] = [:]
+    /// 폴더 칸을 복구한 요청. 꺼낸 사진은 `changes`에 같은 id로 남는다.
+    private var folderRestores: [PhotoChange.ID: RestoreRecord] = [:]
     private var presets: [ExportPreset] = []
     /// 라이브를 끈 사진의 영상 키. 서버처럼 끈 사진은 키 없이 보이고, 다시 켜면 이 키로 돌아온다.
     private var offVideoKeys: [Photo.ID: String] = [:]
@@ -273,6 +296,8 @@ actor MockPhotoRepository: PhotoRepository {
             _ = try write(edits)
         }
         let removedIds = Set(before.map(\.id)).subtracting(moved.map(\.id))
+        for removed in before where removedIds.contains(removed.id) { deletedFolders[removed.id] = removed }
+        if mode == .trash { trashGroups[changeId] = TrashGroup(folders: before, deletedAt: now(), photoIds: Set(edits.keys)) }
         library.folders.removeAll { removedIds.contains($0.id) }
         for lifted in moved {
             if let index = library.folders.firstIndex(where: { $0.id == lifted.id }) { library.folders[index] = lifted }
@@ -335,6 +360,8 @@ actor MockPhotoRepository: PhotoRepository {
                 library.folders.append(revived)
             }
         }
+        trashGroups[id] = nil
+        for folder in record.before { deletedFolders[folder.id] = nil }
         folderDeletions[id]?.result.isUndone = true
         return PhotoChange(id: id, photos: photos)
     }
@@ -351,6 +378,121 @@ actor MockPhotoRepository: PhotoRepository {
         let taken = Set(siblings.map { Folder.normalizedName($0.name) })
         guard taken.contains(name) else { return name }
         return (2...).lazy.map { "\(name) (\($0))" }.first { !taken.contains($0) }!
+    }
+
+    /// 서버의 `IN_TRASHED_FOLDER`처럼, 칸이 버린 사진이 아직 휴지통에 있고 칸의 폴더에 들어 있으면 칸의 사진이다.
+    private static func holds(_ group: TrashGroup, _ photo: Photo) -> Bool {
+        photo.deletedAt != nil && group.photoIds.contains(photo.id) && group.folders.contains { $0.id == photo.folderId }
+    }
+
+    private func photos(in group: TrashGroup) -> [Photo] { library.photos.filter { Self.holds(group, $0) } }
+
+    private func isLive(_ folderId: Folder.ID) -> Bool { library.folders.contains { $0.id == folderId } }
+
+    /// 지운 폴더 줄을 따라 올라가 처음 만나는 살아 있는 폴더.
+    private func liveAncestor(of folderId: Folder.ID) -> Folder.ID? {
+        var next = deletedFolders[folderId]?.parentId
+        while let id = next {
+            if isLive(id) { return id }
+            next = deletedFolders[id]?.parentId
+        }
+        return nil
+    }
+
+    func trashedFolders() async throws -> [TrashedFolder] {
+        try await Task.sleep(for: trouble.delay)
+        let now = now()
+        return trashGroups.map { changeId, group in
+            let top = group.folders[0]
+            return TrashedFolder(
+                id: top.id, name: top.name, parentId: top.parentId, deletedAt: group.deletedAt, changeId: changeId,
+                folderCount: group.folders.count, photoCount: photos(in: group).count
+            )
+        }
+        .filter { !$0.isExpired(at: now) }
+        .sorted { ($0.deletedAt, $0.id) > ($1.deletedAt, $1.id) }
+    }
+
+    func restoreTrashedFolder(
+        _ id: Folder.ID, confirmed: FolderCounts, changeId: PhotoChange.ID
+    ) async throws -> TrashedFolderRestore {
+        try await waitForEdit()
+        let request = FolderRequest(folderId: id, mode: .trash, confirmed: confirmed)
+        if let finished = folderRestores[changeId] {
+            guard finished.request == request else { throw PhotoRepositoryError.changeIdReused }
+            return finished.result
+        }
+        guard let entry = trashGroups.first(where: { $0.value.folders[0].id == id }) else {
+            throw PhotoRepositoryError.folderNotFound(id)
+        }
+        let (trashChangeId, group) = (entry.key, entry.value)
+        let photos = photos(in: group)
+        try checkNotPurging(photos.map(\.id))
+        let counts = FolderCounts(photoCount: photos.count, folderCount: group.folders.count)
+        guard counts == confirmed else { throw PhotoRepositoryError.folderCountsChanged(counts) }
+
+        let top = group.folders[0]
+        let parentId = top.parentId.flatMap { isLive($0) ? $0 : liveAncestor(of: $0) }
+        let siblings = library.folders.filter { $0.parentId == parentId }
+        let revivedTop = Self.folder(
+            top, parentId: parentId, name: Self.freeName(top.name, among: siblings),
+            sortOrder: parentId == top.parentId ? top.sortOrder : (siblings.map(\.sortOrder).max() ?? -1) + 1
+        )
+        let revived = [revivedTop] + group.folders.dropFirst()
+        let edits = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, Values(deletedAt: .some(nil))) })
+        if !edits.isEmpty {
+            changes[changeId] = ChangeRecord(before: try currentValues(of: edits), after: edits, isRestore: true)
+        }
+        library.folders += revived
+        for folder in revived { deletedFolders[folder.id] = nil }
+        _ = try write(edits)
+        trashGroups[trashChangeId] = nil
+        let result = TrashedFolderRestore(
+            id: changeId, folderId: id, photoCount: edits.count, folderCount: revived.count, parentId: parentId, name: revivedTop.name,
+            purgedCount: group.photoIds.count { photoId in !library.photos.contains { $0.id == photoId } }
+        )
+        folderRestores[changeId] = RestoreRecord(
+            request: request, trashChangeId: trashChangeId, group: group, revived: revived, result: result
+        )
+        return result
+    }
+
+    /// 서버처럼 그사이 되살린 폴더의 이름이나 자리가 바뀌었거나 그 안에 폴더나 사진이 새로 들어왔으면 막는다.
+    /// 되돌리면 다시 같은 칸으로 휴지통에 들고 30일은 지금부터 센다.
+    private func undoFolderRestore(_ id: PhotoChange.ID, _ record: RestoreRecord, confirmedCount: Int?) throws -> PhotoChange {
+        if record.result.isUndone { throw PhotoRepositoryError.alreadyUndone }
+        let groupIds = Set(record.revived.map(\.id))
+        // 서버처럼 이름과 자리만 본다. 안에 폴더를 만들면 바뀌는 수정 시각은 보지 않는다.
+        let changedFolders = record.revived.filter { revived in
+            !library.folders.contains { $0.id == revived.id && $0.name == revived.name && $0.parentId == revived.parentId }
+        }.map(\.id)
+        let newFolders = library.folders.filter { $0.parentId.map(groupIds.contains) == true && !groupIds.contains($0.id) }.map(\.id)
+        let restoredIds = Set(changes[id]?.after.keys.map { $0 } ?? [])
+        let newPhotos = library.photos.filter { $0.deletedAt == nil && groupIds.contains($0.folderId) && !restoredIds.contains($0.id) }
+        let blocked = (changedFolders + newFolders + newPhotos.map(\.folderId)).sorted()
+        if !blocked.isEmpty { throw PhotoRepositoryError.folderChangedLater(Array(Set(blocked)).sorted()) }
+        let photos = changes[id] == nil ? [] : try undoRecorded(id, confirmedCount: confirmedCount).photos
+        let now = now()
+        // 복구한 뒤 다른 폴더로 옮긴 사진은 옮긴 폴더에서 낱장으로 휴지통에 들어 칸에 들지 않는다(`holds`가 폴더를 본다).
+        for index in library.photos.indices where restoredIds.contains(library.photos[index].id) && library.photos[index].deletedAt != nil {
+            library.photos[index].deletedAt = now
+        }
+        library.folders.removeAll { groupIds.contains($0.id) }
+        for folder in record.group.folders { deletedFolders[folder.id] = folder }
+        trashGroups[record.trashChangeId] = TrashGroup(folders: record.group.folders, deletedAt: now, photoIds: record.group.photoIds)
+        folderRestores[id]?.result.isUndone = true
+        return PhotoChange(id: id, photos: photos)
+    }
+
+    func clearTrashedFolder(_ id: Folder.ID) async throws {
+        try await waitForEdit()
+        guard let entry = trashGroups.first(where: { $0.value.folders[0].id == id }) else {
+            throw PhotoRepositoryError.folderNotFound(id)
+        }
+        let (changeId, group) = (entry.key, entry.value)
+        let left = photos(in: group).count
+        if left > 0 { throw PhotoRepositoryError.trashFolderNotEmpty(photoCount: left) }
+        trashGroups[changeId] = nil
     }
 
     func allPhotos() async throws -> [Photo] {
@@ -492,7 +634,16 @@ actor MockPhotoRepository: PhotoRepository {
                 photos: library.photos.filter { photoIds.contains($0.id) }, isUndone: changes[changeId]?.isUndone ?? false
             )
         }
-        let requested = Dictionary(uniqueKeysWithValues: photoIds.map { ($0, Values(deletedAt: .some(deletedAt))) })
+        var requested = Dictionary(uniqueKeysWithValues: photoIds.map { ($0, Values(deletedAt: .some(deletedAt))) })
+        if deletedAt == nil {
+            // 서버처럼 폴더가 지워졌으면 살아 있는 가장 가까운 위 폴더로, 없으면 받은 편지함으로 꺼낸다.
+            let inboxId = try await inboxFolderId()
+            for photoId in photoIds {
+                let photo = library.photos[try index(of: photoId)]
+                guard photo.deletedAt != nil, !isLive(photo.folderId) else { continue }
+                requested[photoId]?.photo.folderId = liveAncestor(of: photo.folderId) ?? inboxId
+            }
+        }
         let current = try currentValues(of: requested)
         try Self.confirm(confirmedCount, targetCount: photoIds.count)
         try checkNotPurging(photoIds)
@@ -555,7 +706,8 @@ actor MockPhotoRepository: PhotoRepository {
                 return TrashedPhoto(
                     photo: photo, deletedAt: deletedAt, purgeRequestedAt: state?.requestedAt,
                     purgeAfter: state.map { $0.requestedAt.addingTimeInterval(purgeWait) },
-                    isPurging: trouble.purgingPhotoIds.contains(photo.id), purgeError: state?.error
+                    isPurging: trouble.purgingPhotoIds.contains(photo.id), purgeError: state?.error,
+                    trashFolderId: trashGroups.values.first { Self.holds($0, photo) }?.folders[0].id
                 )
             }
         }
@@ -1237,6 +1389,7 @@ actor MockPhotoRepository: PhotoRepository {
         if let similar = similarEdits[id] { return try undoSimilar(id, similar) }
         if let folders = folderDeletions[id] { return try undoFolderDeletion(id, folders, confirmedCount: confirmedCount) }
         if let blog = blogChanges[id] { return try undoBlogChange(id, blog) }
+        if let restore = folderRestores[id] { return try undoFolderRestore(id, restore, confirmedCount: confirmedCount) }
         return try undoRecorded(id, confirmedCount: confirmedCount)
     }
 

@@ -10,6 +10,8 @@ struct UndoPrompt {
     let count: Int
     /// 되돌리지 못하게 막은 사진에 무슨 일이 있었는지(`UndoForm`).
     let laterChange: String
+    /// 폴더 때문에 막혔을 때(`folderChangedLater`) 그 폴더에 무슨 일이 있었는지. 없으면 "폴더가 바뀌어"로 말한다.
+    var laterFolderChange: String?
     let fileName: (Photo.ID) -> String?
     let undo: () async throws -> Void
 

@@ -176,6 +176,9 @@ final class FolderDeleter {
     /// 다른 곳(옮기기)에서 폴더가 이미 없다는 답을 받았다. 떠 있는 화면이 폴더 목록을 다시 읽는다.
     func folderWentMissing() { changeCount += 1 }
 
+    /// 휴지통의 폴더 칸을 복구했거나 그것을 되돌렸다(`TrashFolderRestorer`). 답에 사진이 없어 떠 있는 화면이 모두 다시 읽는다.
+    func foldersChanged() { changeCount += 1 }
+
     /// 큐가 빌 때까지 기다린다. 시험에서 쓴다.
     func untilIdle() async { await draining?.value }
 

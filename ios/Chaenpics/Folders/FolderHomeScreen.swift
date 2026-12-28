@@ -72,6 +72,7 @@ struct FolderHomeScreen: View {
                 SimilarNotices(editor: editor, isSelecting: isSelectingPhotos.wrappedValue)
                 FolderDeleteNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
                 FolderBlogNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
+                TrashFolderNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
             }
             // 지운 폴더 안에 있던 화면은 바로 위로 돌아간다. 지우는 동안 이미 나왔으면 닫을 것이 없다.
             .deletesFolders(editor.folderDeleter) { path = FolderRoute.closing($0, in: path) }
