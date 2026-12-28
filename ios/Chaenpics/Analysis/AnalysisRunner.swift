@@ -140,7 +140,7 @@ final class AnalysisRunner {
 @Observable
 final class AnalysisProgress {
     /// 비슷한 사진을 찾으려고 아직 계산하지 않은 사진 수. 처음 세기 전에는 nil이다. `SimilarUploader`가 기다리는 사진과 같다.
-    /// 계산할 수 없다고 적은 사진(서버에 없음, 그림이 아님, 계산이 거듭 실패함)은 넣지 않는다. 동영상과 스크린샷은 처음부터 후보가 아니다.
+    /// 계산할 수 없다고 적은 사진(서버에 없음, 그림이 아님)과 사흘 이어서 실패해 끝난 것으로 본 계산은 넣지 않는다. 동영상과 스크린샷은 처음부터 후보가 아니다.
     var similarRemaining: Int?
 }
 
@@ -255,7 +255,7 @@ private struct Work: Sendable {
             case .saved:
                 fetching.allowance.use(1)
                 let part = await queue.run([photoId])
-                // 받았는데 지금 읽지 못했다(그사이 캐시가 지움, 메모리가 모자람). 적지 않고 다음에 앱을 열 때 다시 해 본다.
+                // 받았는데 지금 파일이 없다(그사이 캐시가 지움). 적지 않고 다음에 앱을 열 때 다시 해 본다.
                 // 그림이 아닌 파일이면 `queue`가 이미 계산할 수 없다고 적었다.
                 tally.skipped.formUnion(part.waiting)
                 guard await add(part, of: [photoId], &tally) else { return }
@@ -309,7 +309,7 @@ private struct Work: Sendable {
     }
 
     /// 비슷한 사진을 찾으려고 남은 사진을 센다. 특징값과 선명도를 둘 다 끝내야 묶을 수 있다(`SimilarUploader`).
-    /// 이번 작업에서 실패한 사진도 센다. 다음에 앱을 열 때 다시 해 보고, 거듭 실패하면 계산할 수 없다고 적혀 빠진다.
+    /// 이번 작업에서 실패한 사진도 센다. 다음에 앱을 열 때 다시 해 보고, 사흘 이어서 실패하면 끝난 것으로 보아 빠진다(`AnalysisQueue.failureLimit`).
     private func count(_ plan: AnalysisPlan, _ tally: inout Tally) async {
         tally.similarLeft = Set(await queue.pending(plan.similarPhotoIds, steps: similarSteps))
         await publish(tally.similarLeft.count)

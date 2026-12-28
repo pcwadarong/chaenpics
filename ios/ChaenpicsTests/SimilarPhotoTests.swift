@@ -160,6 +160,14 @@ private final class Scene: @unchecked Sendable {
         try await ledger.record(id, step: FeaturePrintAnalyzer.step, version: version, result: FeaturePrintAnalyzer.encode([x, 0]))
     }
 
+    /// 특징값 계산이 사흘 이어서 실패해 폰이 끝난 것으로 본 사진으로 적는다.
+    func giveUp(_ id: Photo.ID) async throws {
+        try await ledger.record(
+            id, step: AnalysisQueue.failureStep(FeaturePrintAnalyzer.step), version: FeaturePrintAnalyzer.version,
+            result: AnalysisQueue.Failure(day: "2026-12-29", count: AnalysisQueue.failureLimit).data
+        )
+    }
+
     func setThreshold(_ value: Double) { lock.withLock { threshold = value } }
 
     func uploader(maxPhotos: Int = SimilarUploader.maxPhotos) -> SimilarUploader {
@@ -317,6 +325,39 @@ struct SimilarUploaderTests {
         #expect(report == SimilarUploadReport(sentPhotos: 3, groups: 1))
         #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-06"])
         #expect(try await scene.group(of: "photo-02").isEmpty)
+    }
+
+    /// 끝난 기준: 폰에서 특징값 계산이 이어서 실패해 끝난 것으로 본 사진은 묶음에서 빼고 나머지를 묶는다. 다시 보내지 않는다.
+    @Test func leavesOutAPhotoWhoseAnalysisGaveUp() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: nil)
+        try await scene.add("photo-06", minutes: 2, x: 0.05)
+        try await scene.giveUp("photo-02")
+
+        #expect(await scene.uploader().upload() == SimilarUploadReport(sentPhotos: 2, groups: 1))
+        #expect(await scene.sending.requests.flatMap(\.photoIds).sorted() == ["photo-01", "photo-06"])
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-06"])
+        #expect(await scene.uploader().upload() == SimilarUploadReport())
+    }
+
+    /// 끝난 기준: 끝난 것으로 본 사진이 서버의 묶음(다른 기기가 계산한 것)에 들어 있으면 덩어리를 보내지 않는다.
+    /// 보내면 서버가 그 묶음을 지우는데 이 폰은 그 사진을 계산하지 못해 다시 묶지 못한다.
+    @Test func keepsAnotherDevicesGroupAroundAGivenUpPhoto() async throws {
+        let scene = try Scene { library in
+            library.similarGroups.append(SimilarGroup(id: "server", stacked: true, coverPhotoId: "photo-01"))
+            library.similarMembers += ["photo-01", "photo-02", "photo-06"]
+                .map { SimilarMember(groupId: "server", photoId: $0, distance: 0, keep: $0 == "photo-01") }
+        }
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: nil)
+        try await scene.add("photo-06", minutes: 2, x: 0.9)
+        try await scene.giveUp("photo-02")
+
+        _ = await scene.uploader().upload()
+
+        #expect(await scene.sending.requests.isEmpty)
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02", "photo-06"])
     }
 
     /// 남길 한 장은 장부의 선명도로도 고른다. photo-01과 02는 해상도와 촬영 정보가 같아 더 선명한 02를 남긴다.

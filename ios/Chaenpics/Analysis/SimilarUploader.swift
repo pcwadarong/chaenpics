@@ -8,7 +8,8 @@ import os
 ///   보내지 않은 구성원까지 지우므로, 묶음 하나가 두 요청에 걸치면 뒤 요청이 앞 요청의 묶음을 지운다. 그래서 요청은 묶음 단위로 자른다.
 /// - 덩어리를 올리면 그 사진들을 장부에 `sentStep`으로, 덩어리의 사진 목록 해시와 함께 적는다. 새 특징값이 생기거나, 사진이 들고 나거나,
 ///   기준값을 바꾸면 해시나 버전이 달라져 그 덩어리만 다시 올린다.
-/// - 덩어리의 사진을 모두 계산하기 전에는 올리지 않는다(계산할 수 없다고 적은 사진은 끝난 것으로 본다). 장부가 빈 채로(다시 설치, 분석 버전 변경) 계산을 마친 일부만 보내면
+/// - 덩어리의 사진을 모두 계산하기 전에는 올리지 않는다(계산할 수 없다고 적은 사진은 끝난 것으로 본다).
+///   이어서 실패해 끝난 것으로 본 사진은 빼고 보낸다. 그 사진이 서버의 묶음에 들어 있으면 덩어리를 보내지 않고 그 묶음을 둔다. 장부가 빈 채로(다시 설치, 분석 버전 변경) 계산을 마친 일부만 보내면
 ///   서버가 온전한 묶음을 통째로 지우고 일부로 바꾼다. 그래서 그리드에서 아직 보지 않은(썸네일이 없는) 사진이 있는 덩어리는
 ///   그 사진을 계산할 때까지 서버의 묶음을 그대로 둔다.
 /// - 직접 묶거나 손댄 묶음(`manual`), 푼 묶음, 다시 추천 안 함으로 한 묶음의 사진은 넣지 않는다. 서버도 지키지만 앱도 건너뛴다(소유자 결정).
@@ -51,9 +52,14 @@ actor SimilarUploader {
         // 남길 한 장을 흔들림으로도 고르니 선명도까지 잰 사진만 계산을 마친 것으로 본다.
         // 계산할 수 없다고 적은 사진(`AnalysisQueue.unreadableStep`)도 끝난 것으로 본다. 기다리면 그 덩어리는 영영 묶이지 않는다.
         // 그 사진은 특징값이 없어 묶음에 들지 않고 혼자인 사진으로 보낸다.
+        // 폰에서 이어서 실패해 끝난 것으로 본 사진(`AnalysisQueue.failureLimit`)은 묶음에서 빼기만 한다. 아래 덩어리마다 본다.
+        let givenUp = await gaveUp(FeaturePrintAnalyzer.step, FeaturePrintAnalyzer.version)
+            .union(gaveUp(SharpnessAnalyzer.step, SharpnessAnalyzer.version))
         let computed = await ledger.done(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version)
             .intersection(ledger.done(step: SharpnessAnalyzer.step, version: SharpnessAnalyzer.version))
             .union(ledger.done(step: AnalysisQueue.unreadableStep, version: AnalysisQueue.unreadableVersion))
+            .union(givenUp)
+        let onServer = Set(library.members.map(\.photoId))
         let photos = library.candidates
         let byId = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
         let sent = await ledger.results(step: Self.sentStep, version: version)
@@ -67,6 +73,11 @@ actor SimilarUploader {
                 report.waiting += uncomputed
                 continue
             }
+            // 끝난 것으로 본 사진이 서버의 묶음(다른 기기가 계산한 것)에 들어 있으면 덩어리를 보내지 않는다.
+            // 보내면 서버가 그 묶음을 통째로 지우는데, 이 폰은 그 사진을 계산하지 못해 다시 묶지 못한다.
+            let dropped = session.filter(givenUp.contains)
+            guard !dropped.contains(where: onServer.contains) else { continue }
+            let session = session.filter { !dropped.contains($0) }
             let vectors = await ledger.results(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version, of: session)
             let scores = await ledger.results(step: SharpnessAnalyzer.step, version: SharpnessAnalyzer.version, of: session)
             let candidates = session.compactMap { id -> SimilarCandidate? in
@@ -87,9 +98,17 @@ actor SimilarUploader {
                 }
                 pending.add(atom, hash: hash)
             }
+            // 뺀 사진도 같은 덩어리로 올린 것으로 적는다. 적지 않으면 그 덩어리를 올릴 때마다 다시 보낸다.
+            for id in dropped { pending.hashes[id] = hash }
         }
         if !pending.photoIds.isEmpty { _ = await deliver(&pending, version: version, &report) }
         return report
+    }
+
+    /// 그 계산이 이어서 실패해 폰이 끝난 것으로 본 사진.
+    private func gaveUp(_ step: String, _ version: String) async -> Set<Photo.ID> {
+        let failures = await ledger.results(step: AnalysisQueue.failureStep(step), version: version)
+        return Set(failures.compactMap { AnalysisQueue.Failure($0.value)?.gaveUp == true ? $0.key : nil })
     }
 
     /// 장부의 버전. 특징값 계산이나 묶는 값, 남길 한 장을 고르는 선명도 계산이 바뀌면 모든 덩어리를 다시 올린다.

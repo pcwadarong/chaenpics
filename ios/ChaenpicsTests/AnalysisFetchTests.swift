@@ -26,17 +26,19 @@ private func solidImage() -> CGImage {
 }
 
 /// 폰에 받아 둔 썸네일. 받으면(`FakeFetcher`) 생기고, 캐시를 지운 것처럼 뺄 수 있다.
-/// `broken`은 받아도 그림이 아니고, `unreadableNow`는 파일은 있는데 지금 읽지 못한다(그사이 지워짐, 메모리가 모자람).
+/// `broken`은 받아도 그림이 아니고, `unreadableNow`는 받았는데 그사이 지워졌고, `undecodable`은 형식은 그림인데 풀지 못한다.
 private final class SavedFiles: AnalysisImageSource, @unchecked Sendable {
     private let lock = NSLock()
     private var saved: Set<Photo.ID>
     let broken: Set<Photo.ID>
     let unreadableNow: Set<Photo.ID>
+    let undecodable: Set<Photo.ID>
 
-    init(_ saved: Set<Photo.ID> = [], broken: Set<Photo.ID> = [], unreadableNow: Set<Photo.ID> = []) {
+    init(_ saved: Set<Photo.ID> = [], broken: Set<Photo.ID> = [], unreadableNow: Set<Photo.ID> = [], undecodable: Set<Photo.ID> = []) {
         self.saved = saved
         self.broken = broken
         self.unreadableNow = unreadableNow
+        self.undecodable = undecodable
     }
 
     func save(_ id: Photo.ID) { lock.withLock { _ = saved.insert(id) } }
@@ -45,6 +47,7 @@ private final class SavedFiles: AnalysisImageSource, @unchecked Sendable {
     func image(for photoId: Photo.ID) async throws -> CGImage? {
         guard lock.withLock({ saved.contains(photoId) }) else { return nil }
         if broken.contains(photoId) { throw AnalysisImageUnreadable() }
+        if undecodable.contains(photoId) { throw AnalysisImageUndecoded() }
         return unreadableNow.contains(photoId) ? nil : solidImage()
     }
 
@@ -99,6 +102,16 @@ private struct NamedAnalyzer: PhotoAnalyzer {
     }
 
     struct Failed: Error {}
+}
+
+/// 테스트가 옮기는 시계. 계산 실패는 하루에 한 번만 센다.
+private final class FailureClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date = Date(timeIntervalSince1970: 1_798_502_340)  // 2026-12-29 23:59 UTC
+
+    var now: Date { lock.withLock { date } }
+    func nextDay() { lock.withLock { date = date.addingTimeInterval(24 * 60 * 60) } }
+    func later(minutes: Double) { lock.withLock { date = date.addingTimeInterval(minutes * 60) } }
 }
 
 /// 목록을 몇 번 읽었는지 센다. 차례마다 한 번 읽는다.
@@ -346,23 +359,136 @@ struct AnalysisFetchTests {
         #expect(runner.progress.similarRemaining == 1)
     }
 
-    /// 끝난 기준: 폰에서 계산이 늘 실패하는 사진은 앱을 세 번 열어 세 번 실패하면 계산할 수 없다고 적는다.
-    /// 그 전까지는 남은 수에 남고, 적은 뒤에는 빠진다. 한 번 열 때는 한 번만 해 본다.
-    @Test func analysisThatAlwaysFailsEndsAfterThreeRuns() async throws {
+    /// 끝난 기준: 폰에서 계산이 늘 실패하는 사진은 사흘 이어서 실패하면 그 계산을 끝난 것으로 본다.
+    /// 그 전까지는 남은 수에 남고, 그 뒤에는 빠진다. 한 번 열 때는 한 번만 해 본다.
+    @Test func analysisThatAlwaysFailsEndsAfterThreeDays() async throws {
         let ledger = emptyLedger()
+        let clock = FailureClock()
         let files = SavedFiles(["a1", "a2", "b1", "v1"])
         let analyzers: [any PhotoAnalyzer] = [
             NamedAnalyzer(step: FeaturePrintAnalyzer.step, failing: ["b1"]), NamedAnalyzer(step: SharpnessAnalyzer.step),
         ]
-        let queue = AnalysisQueue(ledger: ledger, images: files, analyzers: analyzers)
-        for run in 1...AnalysisQueue.failureLimit {
+        let queue = AnalysisQueue(ledger: ledger, images: files, analyzers: analyzers) { clock.now }
+        for day in 1...AnalysisQueue.failureLimit {
             let runner = runner(queue, fetcher: FakeFetcher(files: files), rest: .milliseconds(10))
             runner.resume()
             let report = try #require(await runner.finished())
             #expect(report.failed == ["b1"])
-            #expect(runner.progress.similarRemaining == (run < AnalysisQueue.failureLimit ? 1 : 0))
+            #expect(runner.progress.similarRemaining == (day < AnalysisQueue.failureLimit ? 1 : 0))
+            clock.nextDay()
         }
-        #expect(await ledger.done(step: AnalysisQueue.unreadableStep, version: AnalysisQueue.unreadableVersion) == ["b1"])
+        #expect(await ledger.done(step: AnalysisQueue.unreadableStep, version: AnalysisQueue.unreadableVersion).isEmpty)
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct AnalysisFailureTests {
+    private let failStep = AnalysisQueue.failureStep(FeaturePrintAnalyzer.step)
+
+    private func queue(
+        _ ledger: AnalysisLedger, _ clock: FailureClock, failing: Bool, version: String = "1", files: SavedFiles = SavedFiles(["p1"]),
+        face: Bool = false
+    ) -> AnalysisQueue {
+        var analyzers: [any PhotoAnalyzer] = [
+            NamedAnalyzer(step: FeaturePrintAnalyzer.step, version: version, failing: failing ? ["p1"] : []),
+            NamedAnalyzer(step: SharpnessAnalyzer.step),
+        ]
+        if face { analyzers.append(NamedAnalyzer(step: FaceDetectAnalyzer.step, failing: ["p1"])) }
+        return AnalysisQueue(ledger: ledger, images: files, analyzers: analyzers) { clock.now }
+    }
+
+    private func failures(_ ledger: AnalysisLedger, step: String = AnalysisQueue.failureStep(FeaturePrintAnalyzer.step)) async -> Int? {
+        await ledger.results(step: step, version: "1")["p1"].flatMap(AnalysisQueue.Failure.init)?.count
+    }
+
+    /// 끝난 기준: 실패, 실패, 성공이면 센 것을 지운다. 그 뒤 실패, 실패가 와도 이어서 세 번이 아니라 빠지지 않는다.
+    @Test func successInBetweenKeepsThePhoto() async throws {
+        let ledger = emptyLedger()
+        let clock = FailureClock()
+        for _ in 0..<2 {
+            _ = await queue(ledger, clock, failing: true).run(["p1"])
+            clock.nextDay()
+        }
+        #expect(await failures(ledger) == 2)
+        _ = await queue(ledger, clock, failing: false).run(["p1"])
+        #expect(await failures(ledger) == nil)
+
+        // 다시 계산할 일(버전 변경)이 생겨 두 번 더 실패해도 아직 남는다.
+        for _ in 0..<2 {
+            clock.nextDay()
+            _ = await queue(ledger, clock, failing: true, version: "2").run(["p1"])
+        }
+        #expect(await queue(ledger, clock, failing: true, version: "2").pending(["p1"]) == ["p1"])
+    }
+
+    /// 끝난 기준: 같은 날 여러 번 실패해도 한 번만 센다. 뜨겁거나 메모리가 빠듯한 몇 분에 다 차지 않는다.
+    @Test func sameDayCountsOnce() async throws {
+        let ledger = emptyLedger()
+        let clock = FailureClock()
+        for _ in 0..<5 {
+            _ = await queue(ledger, clock, failing: true).run(["p1"])
+            clock.later(minutes: 0.1)
+        }
+        #expect(await failures(ledger) == 1)
+        #expect(await queue(ledger, clock, failing: true).pending(["p1"]) == ["p1"])
+
+        for _ in 0..<2 {
+            clock.nextDay()
+            _ = await queue(ledger, clock, failing: true).run(["p1"])
+        }
+        #expect(await failures(ledger) == 3)
+        #expect(await queue(ledger, clock, failing: true).pending(["p1"]).isEmpty)
+    }
+
+    /// 끝난 기준: 끝난 것으로 본 계산도 버전을 올리면 다시 한다.
+    @Test func newVersionTriesAgain() async throws {
+        let ledger = emptyLedger()
+        let clock = FailureClock()
+        for _ in 0..<AnalysisQueue.failureLimit {
+            _ = await queue(ledger, clock, failing: true).run(["p1"])
+            clock.nextDay()
+        }
+        #expect(await queue(ledger, clock, failing: true).pending(["p1"]).isEmpty)
+
+        let next = queue(ledger, clock, failing: false, version: "2")
+        #expect(await next.pending(["p1"]) == ["p1"])
+        _ = await next.run(["p1"])
+        #expect(await ledger.done(step: FeaturePrintAnalyzer.step, version: "2") == ["p1"])
+    }
+
+    /// 끝난 기준: 얼굴 계산만 실패해도 특징값과 선명도는 계산해 적는다. 실패는 얼굴 계산의 이름으로 센다.
+    @Test func faceFailureStillRunsTheOthers() async throws {
+        let ledger = emptyLedger()
+        let clock = FailureClock()
+        let queue = queue(ledger, clock, failing: false, face: true)
+        _ = await queue.run(["p1"])
+
+        #expect(await ledger.done(step: FeaturePrintAnalyzer.step, version: "1") == ["p1"])
+        #expect(await ledger.done(step: SharpnessAnalyzer.step, version: "1") == ["p1"])
+        #expect(await failures(ledger, step: AnalysisQueue.failureStep(FaceDetectAnalyzer.step)) == 1)
+        #expect(await failures(ledger) == nil)
+        #expect(await queue.pending(["p1"], steps: [FeaturePrintAnalyzer.step, SharpnessAnalyzer.step]).isEmpty)
+        #expect(await queue.pending(["p1"]) == ["p1"])
+    }
+
+    /// 끝난 기준: 형식은 그림인데 풀지 못한 썸네일도 같은 날 한 번만 세고, 사흘이면 끝난 것으로 본다. 1분마다 다시 돌지 않는다.
+    @Test func undecodableThumbnailCountsLikeAFailure() async throws {
+        let ledger = emptyLedger()
+        let clock = FailureClock()
+        let files = SavedFiles(["p1"], undecodable: ["p1"])
+        for _ in 0..<2 {
+            let report = await queue(ledger, clock, failing: false, files: files).run(["p1"])
+            #expect(report.failed == ["p1"])
+            #expect(report.waiting.isEmpty)
+        }
+        #expect(await failures(ledger) == 1)
+        #expect(await failures(ledger, step: AnalysisQueue.failureStep(SharpnessAnalyzer.step)) == 1)
+        for _ in 0..<2 {
+            clock.nextDay()
+            _ = await queue(ledger, clock, failing: false, files: files).run(["p1"])
+        }
+        #expect(await queue(ledger, clock, failing: false, files: files).pending(["p1"]).isEmpty)
+        #expect(await ledger.done(step: AnalysisQueue.unreadableStep, version: AnalysisQueue.unreadableVersion).isEmpty)
     }
 }
 
