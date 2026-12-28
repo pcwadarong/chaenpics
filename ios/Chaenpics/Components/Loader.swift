@@ -20,6 +20,8 @@ final class Loader<Value: Sendable> {
     let editor: PhotoEditor?
     private let applyEdits: (inout Value, [SavedEdit]) -> Void
     private let applySimilar: (inout Value, [SimilarSave]) -> Void
+    /// 읽어 온 값을 반영한 횟수. 읽기를 기다린 쪽이 그 사이에 새 목록이 왔는지 본다. 실패하거나 취소되거나 뒤의 읽기에 밀리면 늘지 않는다.
+    private(set) var loadedCount = 0
     /// 보이는 값에 반영한 수정의 개수.
     private(set) var appliedEditCount = 0
     /// 보이는 값에 반영한 묶음 바꾸기의 개수(`PhotoEditor.similarSaves`).
@@ -75,6 +77,7 @@ final class Loader<Value: Sendable> {
             let value = try await SnapshotRead.together(fetch)
             guard run == latestRun else { return }
             state = .loaded(value)
+            loadedCount += 1
             isReloadFailed = false
             // 읽는 동안 저장한 수정은 이 값에 없을 수 있다. 이미 들어 있어도 같은 값을 다시 쓸 뿐이다.
             appliedEditCount = editCountAtStart
