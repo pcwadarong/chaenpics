@@ -103,6 +103,13 @@ final class Loader<Value: Sendable> {
         state = .loaded(value)
     }
 
+    /// 보이는 값에서 다시 계산할 수 있는 것만 바꾼다. 앞서 시작한 읽기는 버리지 않는다. 그 읽기가 오면 새로 계산한 값으로 덮어도 된다.
+    func refresh(_ change: (inout Value) -> Void) {
+        guard var value else { return }
+        change(&value)
+        state = .loaded(value)
+    }
+
     /// 다시 읽기 전에 보이는 값을 먼저 바꾼다. 앞서 시작한 읽기는 이 변경을 모르므로 버린다.
     func update(_ change: (inout Value) -> Void) {
         guard var value else { return }

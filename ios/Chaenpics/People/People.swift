@@ -109,6 +109,9 @@ struct People: Sendable, PhotoEditable {
     private var pendingUnnamed: Set<Face.ID> = []
     private var pendingShrunk: Set<Tag.ID> = []
     private var pendingAdded: Set<Face.ID> = []
+    /// 거리 표에 이름 붙은 얼굴 전체와 잰 줄이 있는 이름 없는 얼굴(휴지통 사진 빼고). 휴지통에서 꺼낸 사진의 얼굴처럼 여기 없는 얼굴이
+    /// 들어오면 전체와 잰다. 바뀐 사람과의 거리만 재면 다른 사람이 빠진 반쪽 줄이 되어, 더 가까운 사람이 있어도 미리 골라진다.
+    private var measured: Set<Face.ID> = []
     /// 이 얼굴이 든 묶음을 맨 앞에 둔다(`PeopleEdit.showFirst`). 다시 읽으면 사진이 많은 순으로 돌아간다.
     private var shownFirst: Set<Face.ID> = []
     /// 숨긴 사람까지. 사진이 많은 사람부터다.
@@ -139,10 +142,9 @@ struct People: Sendable, PhotoEditable {
         // 묶기는 그대로 한다. 벡터가 없는 얼굴은 혼자 보이고, 묶인 얼굴끼리는 어느 둘도 기준값 안이라 틀리게 묶이지 않는다.
         suggestsNames = !faces.contains { $0.hasEmbedding && $0.embedding == nil }
         let shown = Set(photos.map(\.id))
-        nearbyPeople = suggestsNames ? NameSuggester.nearby(
-            unknown: faces.filter { $0.tagId == nil && shown.contains($0.photoId) },
-            named: faces.filter { $0.tagId != nil }
-        ) : [:]
+        let unknown = faces.filter { $0.tagId == nil && shown.contains($0.photoId) }
+        nearbyPeople = suggestsNames ? NameSuggester.nearby(unknown: unknown, named: faces.filter { $0.tagId != nil }) : [:]
+        measured = Set(unknown.map(\.id))
         summarize()
     }
 
@@ -213,13 +215,26 @@ struct People: Sendable, PhotoEditable {
     /// 지난번 뒤로 바뀐 얼굴을 다시 잴 일. 없거나 거리를 재지 않는 중이면 nil이다. 메인 액터에서 바뀐 바로 뒤에 불러 그때의 얼굴을 담는다.
     mutating func takeNearbyWork() -> NearbyWork? {
         defer { (pendingUnnamed, pendingShrunk, pendingAdded) = ([], [], []) }
+        let unknown = shownUnknownFaces()
+        noteNewcomers(unknown)
         guard suggestsNames, !(pendingUnnamed.isEmpty && pendingShrunk.isEmpty && pendingAdded.isEmpty) else { return nil }
-        let shown = Set(photos.map(\.id))
         return NearbyWork(
-            loadId: loadId, revision: revision,
-            unknown: faces.filter { $0.tagId == nil && shown.contains($0.photoId) }, named: faces.filter { $0.tagId != nil },
+            loadId: loadId, revision: revision, unknown: unknown, named: faces.filter { $0.tagId != nil },
             unnamed: pendingUnnamed, shrunk: pendingShrunk, added: pendingAdded
         )
+    }
+
+    /// 휴지통 사진의 얼굴은 빼고, 숨긴 얼굴은 넣는다.
+    private func shownUnknownFaces() -> [Face] {
+        let shown = Set(photos.map(\.id))
+        return faces.filter { $0.tagId == nil && shown.contains($0.photoId) }
+    }
+
+    /// 전체와 잰 줄이 없는 이름 없는 얼굴을 다음 일에서 전체와 재게 한다. 휴지통으로 간 얼굴은 빼서, 꺼내면 다시 전체와 잰다.
+    private mutating func noteNewcomers(_ unknown: [Face]) {
+        let ids = Set(unknown.map(\.id))
+        pendingUnnamed.formUnion(ids.subtracting(measured))
+        measured = ids
     }
 
     /// 다음 `NearbyWork`가 고쳐 만들 지금의 거리 표. 다른 읽기의 일이면 nil이다.
@@ -247,6 +262,7 @@ struct People: Sendable, PhotoEditable {
             default: break
             }
         }
+        noteNewcomers(shownUnknownFaces())
         summarize()
     }
 

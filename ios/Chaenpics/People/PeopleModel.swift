@@ -141,7 +141,8 @@ final class PeopleModel {
     func rejectSuggestion(_ tagId: Tag.ID, for faceIds: Set<Face.ID>) {
         let added = rejections.insert(tagId, for: faceIds)
         loader.update { $0.apply(.rejectedSuggestion(faceIds, tagId, true)) }
-        lastRejection = added.isEmpty ? nil : SuggestionRejection(tagId: tagId, faceIds: added)
+        // 새로 적은 것이 없으면 되돌릴 것도 없다. 앞의 알림은 그대로 두어 아직 되돌릴 수 있다.
+        if !added.isEmpty { lastRejection = SuggestionRejection(tagId: tagId, faceIds: added) }
     }
 
     /// 방금 누른 "아니에요"를 거둔다. 그때 새로 적은 얼굴만 다시 추천한다.
@@ -203,7 +204,8 @@ final class PeopleModel {
     /// 일은 바뀐 바로 뒤의 얼굴로 만들고, 재는 것과 표를 고쳐 만드는 것은 앞의 일이 끝난 뒤에 메인 액터 밖에서 한다.
     func remeasure() {
         var work: NearbyWork?
-        loader.update { work = $0.takeNearbyWork() }
+        // 거리 표는 다시 계산하는 값이라, 진행 중인 읽기(/sync)를 버리지 않는다. 새 읽기는 전체를 다시 재서 이 일을 붙이지 않는다.
+        loader.refresh { work = $0.takeNearbyWork() }
         guard let work else { return }
         let previous = lastRemeasure
         remeasuringCount += 1
@@ -213,7 +215,7 @@ final class PeopleModel {
             // 그사이 다시 읽었으면 새 읽기가 전체를 쟀다.
             guard let nearby = loader.value?.nearby(for: work) else { return }
             let result = await Task.detached(priority: .userInitiated) { work.measure(onto: nearby) }.value
-            loader.update { $0.apply(result) }
+            loader.refresh { $0.apply(result) }
         }
     }
 

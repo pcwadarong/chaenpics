@@ -60,6 +60,8 @@ struct PeopleScreen: View {
             }
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
+        // 휴지통에서 꺼낸 사진의 얼굴은 닮은 사람과 아직 재지 않았다. 이름 붙이기를 기다리지 않고 바로 잰다.
+        .onChange(of: model.loader.appliedEditCount) { model.remeasure() }
     }
 
     private func summary(of change: PersonChange) -> String {

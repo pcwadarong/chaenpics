@@ -19,16 +19,31 @@ struct SimilarFacesSheet: View {
 
     @State private var step = Step.list
     @State private var picked: Set<Face.ID>
-    /// 한 번이라도 보인 얼굴. 처음 보이는 얼굴만 미리 고르고, 사용자가 뺀 얼굴은 추천이 바뀌어도 다시 고르지 않는다.
+    /// 미리 고를지 정한 얼굴. 처음 보이는 얼굴만 미리 고르고, 사용자가 뺀 얼굴은 추천이 바뀌어도 다시 고르지 않는다.
+    /// 다시 재는 중에 보인 얼굴은 재기가 끝난 뒤에 정한다. 사용자가 누른 얼굴은 바로 정한 것으로 본다.
     @State private var seen: Set<Face.ID>
+    /// 앱이 미리 고른 뒤 사용자가 건드리지 않은 얼굴. 다른 사람과 헷갈리게 되면 뺀다. 사용자가 고른 얼굴은 그대로 둔다.
+    @State private var autoPicked: Set<Face.ID>
 
     init(person: Tag, model: PeopleModel, repository: any PhotoRepository) {
         self.person = person
         self.model = model
         self.repository = repository
-        let shown = model.loader.value?.recommendations(for: person.id) ?? []
-        _picked = State(initialValue: shown.reduce(into: []) { $0.formUnion($1.prechecked) })
+        let shown = model.remeasuringCount > 0 ? [] : model.loader.value?.recommendations(for: person.id) ?? []
+        let prechecked = shown.reduce(into: Set<Face.ID>()) { $0.formUnion($1.prechecked) }
+        _picked = State(initialValue: prechecked)
+        _autoPicked = State(initialValue: prechecked)
         _seen = State(initialValue: shown.reduce(into: []) { $0.formUnion($1.face.faceIds) })
+    }
+
+    /// 사용자가 고르거나 뺐다. 바뀐 얼굴은 사용자의 선택이라 앱이 다시 고르거나 빼지 않는다.
+    private var userPicked: Binding<Set<Face.ID>> {
+        Binding(get: { picked }) { newValue in
+            let touched = newValue.symmetricDifference(picked)
+            autoPicked.subtract(touched)
+            seen.formUnion(touched)
+            picked = newValue
+        }
     }
 
     private var recommendations: [FaceRecommendation] { model.loader.value?.recommendations(for: person.id) ?? [] }
@@ -45,7 +60,7 @@ struct SimilarFacesSheet: View {
             case .cluster(let id):
                 if let shown = recommendations.first(where: { $0.id == id }) {
                     SheetScaffold(title: "얼굴 \(shown.face.members.count.countText)개", back: .init(name: "닮은 얼굴") { step = .list }) {
-                        FacePicks(members: shown.face.members, picked: $picked, repository: repository, purpose: "넣을 얼굴")
+                        FacePicks(members: shown.face.members, picked: userPicked, repository: repository, purpose: "넣을 얼굴")
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) { actions(recommendations) }
                 } else {
@@ -55,7 +70,7 @@ struct SimilarFacesSheet: View {
                 list(recommendations)
             }
         }
-        .onChange(of: recommendations.map(\.face.faceIds)) { sync(recommendations) }
+        .onChange(of: SyncKey(recommendations: recommendations, isRemeasuring: model.remeasuringCount > 0)) { sync(recommendations) }
     }
 
     private func list(_ recommendations: [FaceRecommendation]) -> some View {
@@ -92,7 +107,7 @@ struct SimilarFacesSheet: View {
         let isAll = pickedCount == faceIds.count
         let first = shown.face.members[0]
         return Button {
-            if isAll { picked.subtract(faceIds) } else { picked.formUnion(faceIds) }
+            if isAll { userPicked.wrappedValue.subtract(faceIds) } else { userPicked.wrappedValue.formUnion(faceIds) }
         } label: {
             ThumbnailView(
                 photoId: first.photoId, repository: repository, face: first.box, outlinesFace: true, dimsPhoto: pickedCount == 0
@@ -125,7 +140,8 @@ struct SimilarFacesSheet: View {
         let chosen = picked.intersection(all)
         return VStack(spacing: 0) {
             // 시트가 인물 탭의 알림을 가려서 "아니에요"의 되돌리기를 여기에도 둔다.
-            RejectionUndoNotice(model: model) { picked.formUnion($0.faceIds) }
+            // 다른 사람의 "아니에요"를 되돌린 것이면 이 시트의 얼굴이 아니라 고르지 않는다.
+            RejectionUndoNotice(model: model) { if $0.tagId == person.id { userPicked.wrappedValue.formUnion($0.faceIds) } }
             actionButtons(chosen)
         }
     }
@@ -134,7 +150,7 @@ struct SimilarFacesSheet: View {
         AdaptiveStack(spacing: 6) {
             Button {
                 model.rejectSuggestion(person.id, for: chosen)
-                picked.subtract(chosen)
+                userPicked.wrappedValue.subtract(chosen)
                 step = .list
             } label: { Text("아니에요").frame(maxWidth: .infinity) }
                 .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.label)))
@@ -151,11 +167,24 @@ struct SimilarFacesSheet: View {
         .sheetBarStyle()
     }
 
-    /// 넣거나 다시 재서 추천이 바뀌었다. 처음 보이는 얼굴만 미리 고르고, 없어진 얼굴은 고른 것에서 뺀다.
+    /// 넣거나 다시 재서 추천이 바뀌었다. 없어진 얼굴과, 앱이 미리 골랐는데 헷갈리게 된 얼굴은 뺀다.
+    /// 처음 보이는 얼굴은 다시 재는 중이 아닐 때만 미리 고른다. 재는 중의 거리는 바뀌기 전 얼굴의 것일 수 있다.
     private func sync(_ recommendations: [FaceRecommendation]) {
         let shown = recommendations.reduce(into: Set<Face.ID>()) { $0.formUnion($1.face.faceIds) }
-        let fresh = shown.subtracting(seen)
-        picked = picked.intersection(shown).union(recommendations.reduce(into: Set<Face.ID>()) { $0.formUnion($1.prechecked) }.intersection(fresh))
+        let prechecked = recommendations.reduce(into: Set<Face.ID>()) { $0.formUnion($1.prechecked) }
+        let unclear = autoPicked.subtracting(prechecked)
+        picked = picked.intersection(shown).subtracting(unclear)
+        autoPicked = autoPicked.intersection(shown).subtracting(unclear)
+        guard model.remeasuringCount == 0 else { return }
+        let fresh = prechecked.subtracting(seen)
+        picked.formUnion(fresh)
+        autoPicked.formUnion(fresh)
         seen.formUnion(shown)
+    }
+
+    /// 다시 재기가 끝나면 그동안 보인 얼굴을 미리 고를지 정한다. 미리 고를 얼굴이 바뀌는 것도 본다.
+    private struct SyncKey: Equatable {
+        let recommendations: [FaceRecommendation]
+        let isRemeasuring: Bool
     }
 }

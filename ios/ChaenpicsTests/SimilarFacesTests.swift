@@ -132,6 +132,34 @@ struct SimilarFacesTests {
         #expect(applied.recommendations(for: "tag-mom").map(\.face.faceIds) == [["x"]])
     }
 
+    @Test("휴지통에서 꺼낸 사진의 얼굴은, 바뀐 것만 다시 재도 전부 잰 것과 같아야 한다")
+    func restoredFaceMeasuredFully() throws {
+        // r은 엄마(30도)보다 지민(5도)과 가깝다. x를 엄마로 붙이면 r과 엄마는 10도라, 지민이 minGap보다 가깝지 않아 헷갈린다.
+        let faces = [
+            face("mom", "photo-01", "tag-mom", toward(1, 0)), face("j", "photo-04", "tag-jimin", toward(2, 35)),
+            face("x", "photo-02", nil, toward(2, 40)), face("r", "photo-03", nil, toward(2, 30)),
+        ]
+        // 읽을 때 휴지통에 있던 사진이라 r은 처음에 재지 않았다.
+        let library = try MockLibrary.load()
+        let restored = try #require(library.photos.first { $0.id == "photo-03" })
+        var people = People(
+            photos: library.photos.filter { $0.id != restored.id }, folders: library.folders, tags: library.tags,
+            photoTags: library.photoTags, faces: faces, dismissed: []
+        )
+        people.apply([.restored([restored])])
+        people.apply(.faces(["x"], "tag-mom"))
+        try remeasure(&people)
+
+        var named = faces
+        named[2].tagId = "tag-mom"
+        let full = try self.people(named)
+        for tagId in ["tag-mom", "tag-jimin"] {
+            #expect(people.recommendations(for: tagId) == full.recommendations(for: tagId))
+        }
+        #expect(people.recommendations(for: "tag-mom").flatMap(\.prechecked).isEmpty)
+        #expect(try suggestion(people, ["r"]) == nil)
+    }
+
     @Test("닮은 얼굴은 느슨한 기준까지 가까운 순서로 보이고, 기준 안이면서 헷갈리지 않는 얼굴만 미리 골라야 한다")
     func recommendationRules() throws {
         // 지민은 d와 같은 얼굴이라, d는 엄마와 기준 안(50도, 0.357)이어도 미리 고르지 않는다. a1과 d는 한 묶음이다.
@@ -234,9 +262,13 @@ struct SimilarFacesTests {
         #expect(shown() == ["b", "c"])
         #expect(rejections.all == ["a": ["tag-mom"]])
 
-        // 이미 모두 아니라고 한 얼굴이면 되돌릴 것이 없어 알리지 않는다.
+        // 이미 모두 아니라고 한 얼굴이면 되돌릴 것이 없어 알리지 않고, 앞의 알림도 지우지 않는다.
         model.rejectSuggestion("tag-mom", for: ["a"])
         #expect(model.lastRejection == nil)
+        model.rejectSuggestion("tag-mom", for: ["b"])
+        model.rejectSuggestion("tag-mom", for: ["a"])
+        #expect(model.lastRejection?.faceIds == ["b"])
+        model.undoRejection()
         // 알림이 사라져도 그 뒤에 새로 누른 것은 남긴다.
         model.rejectSuggestion("tag-mom", for: ["b"])
         let first = try #require(model.lastRejection)
