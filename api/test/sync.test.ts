@@ -338,6 +338,21 @@ describe("변경마다 /sync가 잡는다", () => {
     await expectCaught(() => ok("POST", "/people/tag-jimin/merge", { change_id: changeId(), into: "tag-mom", confirmed_count: jimin }));
   });
 
+  it("인물 탭: 이 사람이 아니에요(이름 떼기)와 그 되돌리기", async () => {
+    // face-mom-1의 사진에는 그 사람의 얼굴이 남지 않아 태그가 떨어지고, face-mom-2의 사진에는 남은 얼굴이 있어 태그가 남는다.
+    await sql(`INSERT INTO faces VALUES ('face-mom-9', 'photo-34', 'tag-mom', '{"x":0,"y":0,"width":0.1,"height":0.1}', '[]')`);
+    const body = await expectCaught(() =>
+      ok("POST", "/faces/unname", { change_id: changeId(), face_ids: ["face-mom-1", "face-mom-2"], tag_id: "tag-mom", confirmed_count: 2 }),
+    );
+    expect(body.faces.map(({ id, tag_id }: Json) => [id, tag_id])).toEqual([
+      ["face-mom-1", null],
+      ["face-mom-2", null],
+    ]);
+    expect(body.photos.map(({ id }: Json) => id)).toEqual(["photo-28"]);
+    const unnamed = await ok("POST", "/faces/unname", { change_id: changeId(), face_ids: ["face-mom-3"], tag_id: "tag-mom", confirmed_count: 1 });
+    await expectCaught(() => undo(unnamed.change_id));
+  });
+
   it("임시 태그 남기기와 지우기", async () => {
     await sql("UPDATE tags SET created_at = ? WHERE status = 'temporary'", utc(Date.now() - 40 * DAY));
     await expectCaught(() => ok("POST", "/temporary-tags/keep", { tag_ids: ["tag-wave"] }));
@@ -551,6 +566,7 @@ const WRITE_ROUTES: Record<string, string> = {
   "people.ts PATCH /people/:id": "person_changes",
   "people.ts POST /people/hidden": "person_changes",
   "people.ts POST /faces/name": "person_changes",
+  "people.ts POST /faces/unname": "person_changes",
   "people.ts POST /people/:id/merge": "person_changes",
   "temporaryTags.ts POST /temporary-tags/keep": "person_changes",
   "temporaryTags.ts POST /temporary-tags/remove": "person_changes",
