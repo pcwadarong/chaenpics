@@ -165,6 +165,9 @@ function startSignedInOrLogin(root: HTMLElement) {
       }
       // 401은 이미 풀린 세션이라 watchUnauthorized를 거치지 않는다. "풀렸어요" 없이 로그인 화면으로 간다.
       if (!(await signOut(plainFetch))) return "failed";
+      // 지운 뒤 쿠키를 지우기 전에 다른 탭이 새로 열리면 그 탭은 아직 로그인이라 다시 채울 수 있다. 쿠키가 없어진 지금 한 번 더 지운다.
+      // 이번에는 실패해도 로그아웃은 끝났다. 다음에 로그인 화면을 띄울 때 다시 지운다.
+      await forget().catch((error: unknown) => console.error("로그아웃 뒤 한 번 더 지우지 못했어요", error));
       signOutChannel?.postMessage("signed-out");
       reload();
       return "done";

@@ -6,6 +6,7 @@
  * 로그인했는지는 서버에 물어야만 안다. 먼저 그리면 로그인이 풀린 브라우저에서 남은 사진 정보가 화면에 뜬다.
  */
 import { ApiError, type Client } from "../api/client.ts";
+import type { Photo } from "../api/types.ts";
 import { type BrowserStore, CACHE_VERSION, type StoredMeta } from "./browserStore.ts";
 import type { LibraryLists } from "./library.ts";
 import { applyChanges, type FullRequired, hasChanges, readSyncAnswer, type SyncAnswer, SyncAnswerError } from "./syncAnswer.ts";
@@ -106,7 +107,8 @@ export function createLibrarySource({ client, store, readLists, server, discard,
     }
     current = lists;
     if (token !== null) await keep((s) => s.save(metaOf(), lists));
-    return lists;
+    // 저장하는 동안 화면이 쓴 것(`wrote`)은 `current`에만 들어 있다. 받은 목록이 아니라 그것을 돌려준다.
+    return current;
   }
 
   /** 뒤에서 하는 전체 받기. 화면은 받아 둔 목록을 보이는 중이라 실패하면 다음에 다시 한다. */
@@ -230,8 +232,9 @@ export function createLibrarySource({ client, store, readLists, server, discard,
         }
         token = answer.token;
         const shown = current;
-        await keep((s) => s.save(metaOf(), shown));
+        // 화면을 먼저 바꾼다. 저장(1만 6천 장이면 수백 ms)을 기다리는 동안 화면과 이 목록이 달라지지 않게 한다.
         onChange(shown);
+        await keep((s) => s.save(metaOf(), shown));
       }
       if (now() - fullAt > FULL_EVERY_MS) await fullAndShow(token);
     });
@@ -258,18 +261,33 @@ export function createLibrarySource({ client, store, readLists, server, discard,
     });
 
   /**
-   * 화면이 서버에 쓰고 답으로 사진 목록을 고쳤다(휴지통 보내기, 되돌리기). 메모리의 목록도 같이 고친다.
+   * 화면이 서버에 쓰고 답을 받았다(휴지통 보내기, 되돌리기). 바뀐 사진만 이 목록에 넣는다.
+   * 화면의 사진 목록을 통째로 받지 않는다. 화면이 아직 옛 목록일 때(맞춘 목록을 저장하는 중) 답이 오면,
+   * 그 옛 목록이 맞춘 목록을 덮어 다른 기기의 변경이 사라진다.
    * 남긴 목록은 고치지 않는다. 그 쓰기는 다음 `/sync`에 다시 오고, 같은 값을 넣을 뿐이다.
    */
-  function wrote(photos: LibraryLists["photos"]) {
+  function wrote(change: LocalWrite) {
     writes += 1;
-    if (current !== null) current = { ...current, photos };
+    if (current !== null) current = { ...current, photos: withWrite(current.photos, change) };
   }
 
   return { start, refresh, reloadAll, wrote };
 }
 
 export type LibrarySource = ReturnType<typeof createLibrarySource>;
+
+/** 화면이 쓴 것. 휴지통에 보낸 사진 id, 또는 되돌려 휴지통에서 나온 사진의 지금 값. */
+export type LocalWrite = { trashed: readonly string[] } | { restored: readonly Photo[] };
+
+/** 쓴 것을 사진 목록에 넣은 새 목록. 화면(ui/app.ts)과 이 목록이 같은 규칙으로 고친다. */
+export function withWrite(photos: readonly Photo[], change: LocalWrite): Photo[] {
+  if ("trashed" in change) {
+    const gone = new Set(change.trashed);
+    return photos.filter((photo) => !gone.has(photo.id));
+  }
+  const back = new Map(change.restored.map((photo) => [photo.id, photo]));
+  return [...photos.filter((photo) => !back.has(photo.id)), ...back.values()];
+}
 
 /** 남긴 목록이 쓸 수 있는 모양인지. 모양이 틀리면 버리고 전체를 받는다. */
 function validLists(value: LibraryLists | null): LibraryLists | null {

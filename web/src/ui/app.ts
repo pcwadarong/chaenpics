@@ -6,6 +6,7 @@ import { folderCard } from "../folders/folderCard.ts";
 import { folderDetail, NO_FILTER, type PhotoFilter, photoCountUnder } from "../folders/folderDetail.ts";
 import { byteText, countText, photoCountText } from "../library/format.ts";
 import { daySections, folderIdsUnder, folderPath, type Library, newestFirst, withPhotos } from "../library/library.ts";
+import { type LocalWrite, withWrite } from "../library/librarySource.ts";
 import { type SearchIndex, search, searchIndex, words } from "../search/search.ts";
 import { type Trashed, toggled, trashRequest, trashTargets, trashTexts, undoRequest, undoTexts } from "../trash/trash.ts";
 import { openConfirmSheet, showUndoNotice } from "../trash/trashUi.ts";
@@ -575,8 +576,7 @@ export function mountApp(
       run: trashRequest(trash.client, ids),
       reload: trash.reload,
       onDone: (result) => {
-        const gone = new Set(result.trashedIds);
-        setPhotos(library.photos.filter((photo) => !gone.has(photo.id)));
+        setPhotos({ trashed: result.trashedIds });
         showUndoNotice(result.summary, result.changeId === null ? null : (resume) => confirmUndo(result, names, resume));
       },
     });
@@ -595,18 +595,20 @@ export function mountApp(
           trash.reload();
           return;
         }
-        const back = new Map(restored.map((photo) => [photo.id, photo]));
-        setPhotos([...library.photos.filter((photo) => !back.has(photo.id)), ...back.values()]);
+        setPhotos({ restored });
         showUndoNotice(`사진 ${photoCountText(restored.length)}을 되돌렸어요`, null);
       },
     });
   }
 
-  /** 사진 목록을 바꿔 끼우고 보던 화면을 다시 그린다. 고른 것은 푼다. 같은 화면이라 히스토리는 쌓지 않는다. */
-  function setPhotos(photos: Photo[]) {
-    library = withPhotos(library, photos);
+  /**
+   * 쓴 것을 사진 목록에 넣고 보던 화면을 다시 그린다. 고른 것은 푼다. 같은 화면이라 히스토리는 쌓지 않는다.
+   * 맞추는 쪽에는 목록이 아니라 바뀐 것만 알린다(`LocalWrite`). 이 화면의 목록이 맞추는 쪽보다 옛것일 수 있다.
+   */
+  function setPhotos(change: LocalWrite) {
+    library = withPhotos(library, withWrite(library.photos, change));
     index = searchIndex(library);
-    trash.wrote(photos);
+    trash.wrote(change);
     unpick();
     draw();
   }
@@ -655,9 +657,9 @@ export function unmountApp() {
 
 /**
  * 휴지통 보내기와 되돌리기가 쓰는 것. `reload`는 목록을 처음부터 다시 받는다.
- * `wrote`는 쓴 답으로 고친 사진 목록을 알린다. 뒤에서 맞추는 쪽(library/librarySource.ts)이 같은 목록을 들고 있게 한다.
+ * `wrote`는 쓴 답으로 바뀐 사진만 알린다. 뒤에서 맞추는 쪽(library/librarySource.ts)이 자기의 최신 목록에 넣는다.
  */
-export type TrashDeps = { client: Client; reload: () => void; wrote: (photos: Photo[]) => void };
+export type TrashDeps = { client: Client; reload: () => void; wrote: (change: LocalWrite) => void };
 
 /**
  * `done`이면 페이지를 다시 불러오는 중, `canceled`면 묻는 창에서 그만둠, `failed`면 서버에 닿지 못해 쿠키가 그대로다.

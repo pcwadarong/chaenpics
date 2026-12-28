@@ -316,10 +316,9 @@ describe("뒤에서 맞추기", () => {
     const lists = mockLists();
     const photo = lists.photos[0] as Photo;
     let made: Awaited<ReturnType<typeof started>>["made"] | null = null;
-    const remaining = lists.photos.filter(({ id }) => id !== photo.id);
     // 첫 답은 쓰기 전의 값(사진이 아직 있음)이다. 그사이 화면이 그 사진을 휴지통으로 보냈다.
     const before = (path: string) => {
-      made?.wrote(remaining);
+      made?.wrote({ trashed: [photo.id] });
       return { ...noChanges("t3"), photos: [{ ...photo, favorite: !photo.favorite, deleted_at: null }], path };
     };
     const after = { ...noChanges("t4"), photos: [{ ...photo, deleted_at: "2026-12-28T12:00:00Z" }] };
@@ -341,5 +340,87 @@ describe("뒤에서 맞추기", () => {
 
     expect(server.calls).not.toContain("full");
     expect(made.changes).toHaveLength(0);
+  });
+});
+
+describe("저장하는 동안 화면이 쓴 것", () => {
+  /** `save`를 문으로 막을 수 있는 저장소. 1만 6천 장이면 저장이 수백 ms라 그사이 휴지통 답이 올 수 있다. */
+  function gatedStore(lists: LibraryLists) {
+    const { store } = memoryStore({ meta: savedMeta(), lists });
+    const gate = { closed: false, open: () => {} };
+    const save = store.save;
+    store.save = async (meta, saved) => {
+      if (gate.closed) await new Promise<void>((resolve) => (gate.open = resolve));
+      return save(meta, saved);
+    };
+    return { store, gate };
+  }
+
+  it("맞춘 목록을 저장하는 중에 온 휴지통 답이 다른 기기의 변경을 덮지 않아야 한다", async () => {
+    const lists = mockLists();
+    const [moved, trashed] = lists.photos as [Photo, Photo];
+    const server = fakeServer([
+      noChanges("t2"),
+      { ...noChanges("t3"), photos: [{ ...moved, folder_id: "moved-elsewhere", deleted_at: null }] },
+      // 다음 맞추기에도 바뀐 것이 있어 이 목록을 화면에 다시 알린다. 거기에 옮긴 것과 휴지통이 둘 다 있어야 한다.
+      { ...noChanges("t4"), tags: lists.tags },
+    ]);
+    const { store, gate } = gatedStore(lists);
+    const made = source(server, store);
+    await made.start();
+
+    gate.closed = true;
+    const refreshing = made.refresh();
+    await settle();
+    // 휴지통 답이 왔다. 화면은 아직 옮기기 전의 목록이지만 바뀐 사진만 알린다.
+    made.wrote({ trashed: [trashed.id] });
+    gate.closed = false;
+    gate.open();
+    await refreshing;
+    await made.refresh();
+
+    const shown = made.changes.at(-1) as LibraryLists;
+    expect(shown.photos.find(({ id }) => id === moved.id)?.folder_id).toBe("moved-elsewhere");
+    expect(shown.photos.some(({ id }) => id === trashed.id)).toBe(false);
+  });
+
+  it("맞춘 목록은 저장을 기다리기 전에 화면에 알려야 한다", async () => {
+    const lists = mockLists();
+    const moved = lists.photos[0] as Photo;
+    const server = fakeServer([
+      noChanges("t2"),
+      { ...noChanges("t3"), photos: [{ ...moved, favorite: !moved.favorite, deleted_at: null }] },
+    ]);
+    const { store, gate } = gatedStore(lists);
+    const made = source(server, store);
+    await made.start();
+
+    gate.closed = true;
+    const refreshing = made.refresh();
+    await settle();
+
+    expect(made.changes).toHaveLength(1);
+    gate.closed = false;
+    gate.open();
+    await refreshing;
+  });
+
+  it("뒤에서 전체를 받아 저장하는 중에 온 휴지통 답이 화면에 남아야 한다", async () => {
+    const lists = mockLists();
+    const trashed = lists.photos[0] as Photo;
+    const server = fakeServer([{ full_required: "too_many_changes", token: "t9" }, noChanges("t10")]);
+    const { store, gate } = gatedStore({ ...lists, photos: [] });
+    const made = source(server, store);
+    await made.start();
+
+    gate.closed = true;
+    await settle();
+    made.wrote({ trashed: [trashed.id] });
+    gate.closed = false;
+    gate.open();
+    await settle();
+    await settle();
+
+    expect(made.changes.at(-1)?.photos.some(({ id }) => id === trashed.id)).toBe(false);
   });
 });
