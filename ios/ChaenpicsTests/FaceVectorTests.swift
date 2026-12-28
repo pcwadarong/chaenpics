@@ -1,0 +1,263 @@
+import Foundation
+import Testing
+@testable import Chaenpics
+
+/// 얼굴 벡터를 목록에서 떼어 한 번만 받고 디스크의 다른 표에 두기(docs/CACHING.md 5-2 "얼굴 벡터", 9절 "PR 5의 앱에서 정한 것").
+
+private func emptyCache() -> LibraryCache {
+    LibraryCache(directory: URL.temporaryDirectory.appending(path: "FaceVectorTests-\(UUID().uuidString)", directoryHint: .isDirectory))
+}
+
+private func vectorRequests(_ host: String) -> [URLRequest] {
+    FakeServer.requests(host).filter { $0.path == "/faces/embeddings" }
+}
+
+private func fullFetches(_ host: String) -> Int {
+    FakeServer.requests(host).filter(\.isFirstFacesPage).count
+}
+
+/// 벡터를 따로 주는 새 서버. `/sync`도 있다.
+private func newServer() throws -> WriteServer {
+    let server = try WriteServer()
+    server.serveSync()
+    server.serveVectorsApart()
+    return server
+}
+
+private func library(_ host: String, _ cache: LibraryCache) -> HTTPLibrarySync {
+    HTTPLibrarySync(client: makeClient(host: host), cache: LibraryCache(directory: cache.directory), outsideWrites: { 0 })
+}
+
+private func vectorsBySeed() throws -> [Face.ID: [Double]] {
+    Dictionary(try MockLibrary.load().faces.compactMap { face in face.embedding.flatMap { $0.isEmpty ? nil : (face.id, $0) } }) { first, _ in first }
+}
+
+/// 디스크를 거친 벡터. 32비트로 두어 끝자리가 1e-8쯤 달라진다(`FaceVectorBlob`).
+private func onDisk(_ vectors: [Face.ID: [Double]]) -> [Face.ID: [Double]] {
+    vectors.mapValues { $0.map { Double(Float32($0)) } }
+}
+
+/// 버전 4로 둔 파일을 버전 3의 모양으로 되돌린다. 얼굴 줄에 벡터를 다시 넣고 키를 순번으로 둔다. 목록의 다른 줄과 토큰은 그대로다.
+private func downgradeToVersion3(_ directory: URL, vectors: [Face.ID: [Double]], breaking brokenFace: Face.ID? = nil) throws {
+    let database = try SQLiteDatabase(path: directory.appending(path: "library.sqlite").path())
+    let rows = try database.rows("SELECT seq, json FROM items WHERE list = 'faces' ORDER BY seq", columns: 2)
+    var faceRows: [[SQLiteDatabase.Value]] = []
+    for (index, row) in rows.enumerated() {
+        let face = try APIClient.decoder.decode(Face.self, from: row[1])
+        var json = try #require(try JSONSerialization.jsonObject(with: APIClient.encoder.encode(face)) as? [String: Any])
+        json["has_embedding"] = nil
+        json["embedding"] = vectors[face.id] ?? []
+        let data = face.id == brokenFace ? Data("{\"id\":".utf8) : try JSONSerialization.data(withJSONObject: json)
+        faceRows.append([.text("faces"), .text(String(index)), .integer(index), .blob(data)])
+    }
+    try database.transaction {
+        try database.execute("DROP TABLE embeddings")
+        try database.run("DELETE FROM items WHERE list = 'faces'")
+        try database.run("INSERT INTO items (list, key, seq, json) VALUES (?, ?, ?, ?)", faceRows)
+        try database.execute("PRAGMA user_version = 3")
+    }
+}
+
+@Suite(.timeLimit(.minutes(2)))
+struct FaceVectorTests {
+    @Test("새 서버면 목록은 벡터 없이 받고, 벡터는 한 번만 따로 받아 다음에 켤 때 다시 받지 않아야 한다")
+    func vectorsComeOnceApart() async throws {
+        let server = try newServer()
+        let host = FakeServer.start(server.handle)
+        let cache = emptyCache()
+        let first = library(host, cache)
+        let fetched = try await first.refresh()
+        await first.untilVectorsFilled()
+
+        let facesRequest = try #require(FakeServer.requests(host).first { $0.isFirstFacesPage })
+        #expect(facesRequest.asksFacesWithoutVectors)
+        #expect(fetched.faces.allSatisfy { $0.embedding == nil })
+        #expect(vectorRequests(host).count == 1)
+        let compared = try await first.comparableFaces()
+        let want = try vectorsBySeed()
+        #expect(Dictionary(compared.compactMap { face in face.embedding.map { (face.id, $0) } }) { a, _ in a } == want)
+
+        // 다시 켜면 바뀐 것만 받고 벡터는 디스크에서 읽는다.
+        let restarted = library(host, cache)
+        _ = try await restarted.current()
+        await restarted.untilSavedSynced()
+        await restarted.untilVectorsFilled()
+        #expect(vectorRequests(host).count == 1)
+        #expect(fullFetches(host) == 1)
+        let again = try await restarted.comparableFaces()
+        #expect(Dictionary(again.compactMap { face in face.embedding.map { (face.id, $0) } }) { a, _ in a } == onDisk(want))
+    }
+
+    @Test("켤 때 디스크의 목록은 벡터 없이 읽고, 벡터는 견줄 때 따로 읽어야 한다")
+    func loadSkipsVectors() async throws {
+        let mock = try MockLibrary.load()
+        let faces = mock.faces.map { $0.with(embedding: nil) }
+        let library = HTTPLibrary(
+            faces: faces, hidden: [], dismissed: [], photoTags: [], memos: [], links: [], similarMembers: [], similarGroups: [],
+            tags: mock.tags, photos: mock.photos, trashed: [], folders: mock.folders, revision: "r1"
+        )
+        let cache = emptyCache()
+        #expect(await cache.save(library))
+        await cache.saveFaceVectors(try vectorsBySeed())
+
+        let reopened = LibraryCache(directory: cache.directory)
+        let loaded = try #require(await reopened.load())
+        #expect(loaded == library)
+        #expect(loaded.faces.contains { $0.hasEmbedding })
+        #expect(await reopened.faceVectors() == onDisk(try vectorsBySeed()))
+        #expect(await reopened.faceVectorIds() == Set(try vectorsBySeed().keys))
+    }
+
+    @Test("얼굴 하나의 이름이 바뀌어도 벡터는 다시 쓰지 않고, 목록에서 빠진 얼굴의 벡터는 지워야 한다")
+    func vectorsStayUntilTheirFaceGoes() async throws {
+        let mock = try MockLibrary.load()
+        var library = HTTPLibrary(
+            faces: mock.faces.map { $0.with(embedding: nil) }, hidden: [], dismissed: [], photoTags: [], memos: [], links: [],
+            similarMembers: [], similarGroups: [], tags: mock.tags, photos: mock.photos, trashed: [], folders: mock.folders, revision: "r1"
+        )
+        let cache = emptyCache()
+        #expect(await cache.save(library))
+        await cache.saveFaceVectors(try vectorsBySeed())
+        let database = try SQLiteDatabase(path: cache.directory.appending(path: "library.sqlite").path())
+        let vectorRows = { try database.rows("SELECT rowid, id FROM embeddings ORDER BY id", columns: 2) }
+        let before = try vectorRows()
+
+        let renamed = try #require(library.faces.firstIndex { $0.tagId == nil })
+        library.faces[renamed].tagId = "tag-mom"
+        #expect(await cache.save(library))
+        #expect(try vectorRows() == before)
+
+        let gone = try #require(library.faces.first { $0.hasEmbedding })
+        library.faces.removeAll { $0.id == gone.id }
+        #expect(await cache.save(library))
+        #expect(await cache.faceVectors()[gone.id] == nil)
+        #expect(await cache.faceVectors().count == before.count - 1)
+        // 목록에 없는 얼굴의 벡터는 두지 않는다. 받는 사이 지운 얼굴의 것이 남지 않는다.
+        await cache.saveFaceVectors([gone.id: [1, 0, 0]])
+        #expect(await cache.faceVectors()[gone.id] == nil)
+    }
+
+    @Test("버전 3 캐시는 벡터까지 옮겨 써서, 업데이트 뒤 처음 켤 때 목록 전체도 벡터도 다시 받지 않아야 한다")
+    func version3CacheMovesVectors() async throws {
+        let server = try newServer()
+        let host = FakeServer.start(server.handle)
+        let cache = emptyCache()
+        let first = library(host, cache)
+        let fetched = try await first.refresh()
+        await first.untilVectorsFilled()
+        try downgradeToVersion3(cache.directory, vectors: try vectorsBySeed())
+
+        let updated = library(host, cache)
+        #expect(try await updated.current().faces == fetched.faces)
+        await updated.untilSavedSynced()
+        await updated.untilVectorsFilled()
+        #expect(fullFetches(host) == 1)
+        #expect(vectorRequests(host).count == 1)
+        let compared = try await updated.comparableFaces()
+        #expect(Dictionary(compared.compactMap { face in face.embedding.map { (face.id, $0) } }) { a, _ in a } == onDisk(try vectorsBySeed()))
+        let database = try SQLiteDatabase(path: cache.directory.appending(path: "library.sqlite").path())
+        #expect(try database.column("PRAGMA user_version").first.map { String(decoding: $0, as: UTF8.self) } == "4")
+    }
+
+    @Test("버전 3 캐시를 옮기지 못하면 목록 전체를 다시 받고, 캐시 폴더의 다른 파일과 보내지 못한 변경은 그대로 둬야 한다")
+    func brokenVersion3CacheIsFetchedAgain() async throws {
+        let server = try newServer()
+        let host = FakeServer.start(server.handle)
+        let cache = emptyCache()
+        let first = library(host, cache)
+        _ = try await first.refresh()
+        await first.untilVectorsFilled()
+        let broken = try #require(try MockLibrary.load().faces.first?.id)
+        try downgradeToVersion3(cache.directory, vectors: try vectorsBySeed(), breaking: broken)
+        // 캐시 폴더 안의 다른 파일(분석 장부)과 다른 폴더의 보내지 못한 변경.
+        let ledger = cache.directory.appending(path: "Analysis/ledger.json")
+        try FileManager.default.createDirectory(at: ledger.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: ledger)
+        let pending = pendingStore(host: host).directory.appending(path: "change.json")
+        try FileManager.default.createDirectory(at: pending.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: pending)
+
+        let updated = library(host, cache)
+        _ = try await updated.refresh()
+        await updated.untilVectorsFilled()
+        #expect(fullFetches(host) == 2)
+        #expect(vectorRequests(host).count == 2)
+        #expect(FileManager.default.fileExists(atPath: ledger.path()))
+        #expect(FileManager.default.fileExists(atPath: pending.path()))
+    }
+
+    @Test("벡터를 받다 끊기면 받은 데까지 두고, 다음에 켤 때 남은 것만 이어 받아야 한다")
+    func interruptedVectorsResume() async throws {
+        let server = try newServer()
+        let photoIds = server.photos.map(\.id)
+        let count = HTTPLibrarySync.embeddingBatch + 500
+        server.changeElsewhere { seed in
+            seed.library.faces += (0..<count).map { index in
+                Face(id: "face-bulk-\(index)", photoId: photoIds[index % photoIds.count], tagId: nil, embedding: [Double(index), 1])
+            }
+        }
+        let vectorCalls = HitCount()
+        let host = FakeServer.start { request in
+            guard request.path == "/faces/embeddings" else { return server.handle(request) }
+            vectorCalls.add()
+            return vectorCalls.value == 2 ? .drop(.networkConnectionLost) : server.handle(request)
+        }
+        let cache = emptyCache()
+        let first = library(host, cache)
+        _ = try await first.refresh()
+        await first.untilVectorsFilled()
+        let kept = await LibraryCache(directory: cache.directory).faceVectorIds()
+        #expect(kept.count == HTTPLibrarySync.embeddingBatch)
+        let waiting = try await first.comparableFaces().filter { $0.hasEmbedding && $0.embedding == nil }
+        #expect(!waiting.isEmpty)
+
+        let restarted = library(host, cache)
+        _ = try await restarted.current()
+        await restarted.untilSavedSynced()
+        await restarted.untilVectorsFilled()
+        let resumed = try #require(vectorRequests(host).last)
+        let asked = Set(resumed.json["ids"] as? [String] ?? [])
+        #expect(asked.isDisjoint(with: kept))
+        #expect(asked.count == waiting.count)
+        #expect(try await restarted.comparableFaces().allSatisfy { !$0.hasEmbedding || $0.embedding != nil })
+        #expect(try await restarted.comparableFaces().first { $0.id == "face-bulk-7" }?.embedding == [7, 1])
+    }
+
+    @Test("로그아웃하면 디스크의 벡터를 지우고 목록은 남겨, 다시 로그인하면 벡터만 다시 받아야 한다")
+    func signOutForgetsVectors() async throws {
+        let server = try newServer()
+        let host = FakeServer.start(server.handle)
+        let cache = emptyCache()
+        let first = library(host, cache)
+        _ = try await first.refresh()
+        await first.untilVectorsFilled()
+        #expect(await !LibraryCache(directory: cache.directory).faceVectorIds().isEmpty)
+
+        await first.signOut()
+        await first.endSession()
+        let disk = LibraryCache(directory: cache.directory)
+        #expect(await disk.faceVectorIds().isEmpty)
+        #expect(await disk.load() != nil)
+
+        _ = try await first.current()
+        await first.untilSavedSynced()
+        await first.untilVectorsFilled()
+        #expect(vectorRequests(host).count == 2)
+        #expect(fullFetches(host) == 1)
+        #expect(try await first.comparableFaces().contains { $0.embedding?.isEmpty == false })
+    }
+
+    @Test("embedding=0을 모르는 옛 서버면 목록에 든 벡터를 떼어 두고 벡터를 따로 묻지 않아야 한다")
+    func oldServerVectorsInline() async throws {
+        let server = try WriteServer()
+        server.serveSync()
+        let host = FakeServer.start(server.handle)
+        let cache = emptyCache()
+        let first = library(host, cache)
+        let fetched = try await first.refresh()
+        await first.untilVectorsFilled()
+        #expect(fetched.faces.allSatisfy { $0.embedding == nil })
+        #expect(vectorRequests(host).isEmpty)
+        #expect(await LibraryCache(directory: cache.directory).faceVectors() == onDisk(try vectorsBySeed()))
+    }
+}

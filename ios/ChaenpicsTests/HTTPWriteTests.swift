@@ -40,6 +40,8 @@ final class WriteServer: @unchecked Sendable {
             sync?.fullRequired = fullRequired
         }
     }
+    /// 벡터를 뺀 얼굴 목록(`embedding=0`)과 `POST /faces/embeddings`를 아는 새 서버로 바꾼다.
+    func serveVectorsApart() { lock.withLock { seed.servesVectorsApart = true } }
     /// 앱이 받은 `/sync` 요청. `since`가 있으면 바뀐 것만 물은 것이다.
     var syncRequests: [URLRequest] { lock.withLock { syncs } }
     private var syncs: [URLRequest] = []
@@ -64,7 +66,7 @@ final class WriteServer: @unchecked Sendable {
                 syncs.append(request)
                 return sync!.reply(request, seed: seed)
             }
-            if sync != nil, request.path == "/faces/embeddings" { return FakeSync.embeddings(request, seed: seed) }
+            if sync != nil || seed.servesVectorsApart, request.path == "/faces/embeddings" { return FakeSync.embeddings(request, seed: seed) }
             guard request.httpMethod != "GET" else {
                 return seed.reply(request, revision: listsKeepChanging ? UUID().uuidString : "r\(revision)")
             }
@@ -625,7 +627,7 @@ struct HTTPWriteTests {
             }
         }
         let repository = makeRepository(host: host)
-        let fullFetches = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
+        let fullFetches = { FakeServer.requests(host).filter { $0.isFirstFacesPage }.count }
         _ = try await repository.allPhotos()
 
         async let write = repository.editPhotos(favoriteOn(["photo-02"]), confirmedCount: nil, changeId: PhotoChange.newId())

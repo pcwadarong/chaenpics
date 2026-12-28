@@ -66,6 +66,10 @@ struct HTTPLibrary: Sendable, Equatable {
 /// 끝까지 받은 목록은 디스크(`LibraryCache`)에도 둔다. 켠 뒤 처음 읽기는 디스크의 값을 바로 주고 서버와 맞추는 일은 뒤에서 한다.
 /// 서버에 닿지 못하면 받아 둔 값을 준다(메모리에 없으면 디스크).
 /// 디스크의 값은 언제 받은 것인지 모른다. 그 값을 본 화면에서 쓰기 전에 서버의 `revision`과 맞는지 확인한다(`confirmCurrent`).
+///
+/// 얼굴 벡터는 목록에 넣지 않는다. 목록은 벡터 없이(`GET /faces?embedding=0`) 받고, 받기가 끝나면 벡터가 없는 얼굴의 것만
+/// 뒤에서 `POST /faces/embeddings`로 받아 디스크의 다른 표에 둔다(`fillVectors`, docs/CACHING.md 5-2 "얼굴 벡터").
+/// 벡터는 얼굴을 견줄 때(`comparableFaces`)만 디스크에서 읽는다. 벡터 받기는 목록을 바꾸지 않아 쓰기와 겹쳐도 된다.
 actor HTTPLibrarySync {
     private static let log = Logger(subsystem: "com.chaenpics", category: "LibrarySync")
     /// 받는 동안 목록이 바뀌면 처음부터 다시 받는 횟수. 넘으면 전에 받은 것을 그대로 쓰고 다음 읽기에서 다시 한다.
@@ -103,6 +107,21 @@ actor HTTPLibrarySync {
     private var received: Received?
     /// `/sync`가 있는 서버인지. 404를 받으면 이번에 켠 동안은 지금처럼 목록 전체를 받는다.
     private var hasSyncRoute = true
+    /// `POST /faces/embeddings`가 있는 서버인지. 404를 받으면 이번에 켠 동안은 벡터가 든 목록 전체를 받는다(지금처럼).
+    private var hasVectorRoute = true
+    /// 이번에 켠 뒤 받았거나 디스크에서 읽은 벡터. 받아 둔 목록의 얼굴 것만 남긴다.
+    private var vectors: [Face.ID: [Double]] = [:]
+    /// 디스크에 벡터가 있는 얼굴. 벡터가 없는 얼굴이 보일 때 디스크에 다시 묻는다(`fillVectors`).
+    private var storedVectorIds: Set<Face.ID> = []
+    /// 디스크의 벡터를 `vectors`에 읽었는지. 얼굴을 견줄 때 한 번만 읽는다.
+    private var vectorRead: Task<[Face.ID: [Double]], Never>?
+    private var isVectorReadDone = false
+    /// 벡터가 있다고 했는데 서버가 주지 않은 얼굴(그사이 지웠거나 읽지 못함). 이번에 켠 동안 다시 묻지 않는다. 다음 `/sync`가 그 얼굴을 고친다.
+    private var vectorless: Set<Face.ID> = []
+    /// 뒤에서 벡터를 받는 일. 하나만 돈다.
+    private var vectorFill: Task<Void, Never>?
+    /// 로그아웃하거나 로그인이 풀릴 때마다 는다. 그 전에 시작한 벡터 받기의 값은 넣지 않는다.
+    private var session = 0
     /// 서버가 답했는데 바뀐 것을 받지 못한 횟수. 받으면 0이다.
     private var syncFailures = 0
     /// 받아 둔 목록이 서버와 다를 수 있다. 다음 읽기가 받는다. 쓰기의 답이 바뀐 것을 다 담지 못했거나, 답을 못 받았거나, 거절됐다.
@@ -167,6 +186,8 @@ actor HTTPLibrarySync {
     #if DEBUG
     /// 켠 뒤 디스크의 값을 먼저 보이고 시작한 받기가 끝날 때까지 기다린다. 시험에서 쓴다.
     func untilSavedSynced() async { await savedSync?.value }
+    /// 뒤에서 얼굴 벡터를 받는 일이 끝날 때까지 기다린다. 시험에서 쓴다.
+    func untilVectorsFilled() async { await vectorFill?.value }
     /// 쓰기가 버린 받기 수. 시험에서 쓴다.
     private(set) var abandonedLoads = 0
     /// 받는 중인 것을 같이 기다리러 들어온 읽기 수. 테스트가 합류를 지연 시간 없이 기다릴 때 본다.
@@ -318,6 +339,24 @@ actor HTTPLibrarySync {
         mustReread = false
         isOffline = false
         isRefused = false
+        forgetVectorsInMemory()
+    }
+
+    /// 로그아웃했다. 디스크의 얼굴 벡터도 지운다. 얼굴 정보라 남기지 않는다. 목록은 그대로 두어, 다시 로그인하면 벡터만 다시 받는다.
+    func signOut() async {
+        forgetVectorsInMemory()
+        _ = await onDisk { await $0.removeFaceVectors() }
+    }
+
+    private func forgetVectorsInMemory() {
+        session += 1
+        vectorFill?.cancel()
+        vectorFill = nil
+        vectors = [:]
+        storedVectorIds = []
+        vectorRead = nil
+        isVectorReadDone = false
+        vectorless = []
     }
 
     /// 디스크의 일을 줄 끝에 넣고 끝나기를 기다린다. 디스크를 두지 않으면 nil이다.
@@ -367,6 +406,27 @@ actor HTTPLibrarySync {
     /// 받아 둔 그대로의 값. 서버에 묻지 않는다. 쓰기를 보내기 전에 메모가 어느 사진의 것인지 찾을 때만 쓴다.
     /// `current()`로 찾으면 쓴 뒤라 다시 받으러 가고, 서버가 꺼져 있으면 디스크의 값을 줘서 쓰기가 확인을 한 번 더 거친다.
     func lastReceived() -> HTTPLibrary? { received?.library }
+
+    /// 화면에 줄 얼굴에 벡터를 붙인 것. 묶기와 이름 제안처럼 얼굴을 견줄 때만 부른다. 처음 부를 때 디스크의 벡터를 읽는다.
+    /// 벡터가 아직 오지 않은 얼굴은 `hasEmbedding`이 참이고 `embedding`이 nil이다. 견주기에서 빠지고 이름과 사람은 그대로다.
+    func comparableFaces() async throws -> [Face] {
+        let faces = try await current().faces
+        await readStoredVectors()
+        return faces.map { $0.hasEmbedding ? $0.with(embedding: vectors[$0.id]) : $0 }
+    }
+
+    /// 디스크의 벡터를 한 번 읽어 둔다. 같이 들어온 것은 그 결과를 기다린다. 이미 받아 둔 벡터를 덮지 않는다.
+    private func readStoredVectors() async {
+        guard !isVectorReadDone else { return }
+        let session = session
+        let task = vectorRead ?? Task { await self.onDisk { await $0.faceVectors() } ?? [:] }
+        vectorRead = task
+        let stored = await task.value
+        guard session == self.session, !isVectorReadDone else { return }
+        isVectorReadDone = true
+        let faceIds = Set(received?.library.faces.map(\.id) ?? [])
+        for (id, vector) in stored where vectors[id] == nil && faceIds.contains(id) { vectors[id] = vector }
+    }
 
     /// 쓰기의 답을 받아 둔 목록에 넣는다. 디스크에도 같은 자리에 넣어 바로 뒤에 서버가 꺼져도 바뀐 값이 남는다.
     /// 쓴 뒤에 전체 받기가 이미 끝났으면(`isWritten`이 꺼짐) 넣지 않는다. 그 받기가 이 쓰기 뒤의 값이라, 답이 그보다 옛 값일 수 있다.
@@ -610,13 +670,15 @@ actor HTTPLibrarySync {
         let shown = received?.library, couldSync = received?.sync != nil, wasBusy = received?.isBusy == true
         let library: HTTPLibrary, sync: SyncPoint?, changed: Bool, filesChanged: Bool
         var isBusy = false
+        var inlineVectors: [Face.ID: [Double]] = [:]
         switch loaded {
-        case .full(let fetched, let point, let busy):
+        case .full(let fetched, let point, let vectors, let busy):
             (library, sync, changed, filesChanged, isBusy) = (fetched, point, fetched != shown, true, busy)
-        case .changes(let changes, let embeddings, let fullAt):
+            inlineVectors = vectors
+        case .changes(let changes, let fullAt):
             // 바뀐 것 받기는 받아 둔 목록이 있을 때만 한다. 그사이 쓰기의 답을 넣었으면 그것까지 든 지금 목록에 넣는다.
             let base = shown!
-            library = base.applying(changes, embeddings: embeddings)
+            library = base.applying(changes)
             sync = SyncPoint(token: changes.token, fullAt: fullAt)
             changed = changes.hasChanges
             // 편집을 되돌린 사진은 새 값에 `editJson`이 없다. 앞의 값에 편집이 있었는지도 본다.
@@ -628,6 +690,7 @@ actor HTTPLibrarySync {
         }
         received = Received(library: library, at: .now, isWritten: false, isFromDisk: false, sync: sync)
         received?.isBusy = isBusy
+        keepVectors(of: library, adding: inlineVectors)
         // 넘쳐서 30분을 기다리던 중에 당겨서 새로 고치기가 바뀐 것을 받았어도 5분 주기로 다시 잡는다.
         if !couldSync || (wasBusy && !isBusy), sync != nil, hasSyncRoute { rescheduleForChanges() }
         // 받는 동안에는 쓰지 않으므로(`whileWriting`), 받기 전에 끝난 쓰기는 모두 이 값에 들어 있다.
@@ -645,7 +708,7 @@ actor HTTPLibrarySync {
             unconfirmedRevision = nil
             let differs = switch loaded {
             case .full: library.revision != revision
-            case .changes(let changes, _, _): changes.hasChanges
+            case .changes(let changes, _): changes.hasChanges
             }
             let isOwnOnly = ownWrites.map { shown?.showsSame(as: library, ownWrites: $0) == true } ?? false
             if differs, !isOwnOnly {
@@ -659,11 +722,15 @@ actor HTTPLibrarySync {
         ownWrites = OwnWrites()
         // 쓰기는 이 뒤로 기다리지 않는다. 그 답은 디스크의 줄에서 이 저장 뒤에 들어간다(`onDisk`).
         // 목록과 토큰은 한 트랜잭션에 들어간다(`LibraryCache.save`). 중간에 꺼져도 옛 목록에 새 토큰이 붙지 않는다.
+        let inline = inlineVectors
         let isSaved = await onDisk { cache in
             let isSaved = await cache.save(library, syncPoint: sync)
             await cache.saveOwnWrites(OwnWrites())
+            // 옛 서버는 목록에 벡터를 넣어 준다. 목록을 둔 뒤에 두어야 목록에 있는 얼굴의 것으로 남는다.
+            await cache.saveFaceVectors(inline)
             return isSaved
         }
+        startVectorFill()
         if isSaved == true, filesChanged, let files {
             // 이름 계산(사진마다 sha256)과 지우기가 1만 장이면 1초쯤 걸려 actor 밖에서 한다. 그사이 받은 파일은 남긴다.
             // 바뀐 것 받기는 지운 사진이나 편집한 사진이 있을 때만 한다. 5분마다 1만 장을 훑지 않는다.
@@ -704,25 +771,15 @@ actor HTTPLibrarySync {
             // 어느 쪽이든 같이 온 토큰을 들고 전체를 받아 목록을 통째로 바꾼다.
             Self.log.info("서버가 전체 받기를 알렸어요: \(reason, privacy: .public)")
             let loaded = try await loadFull(token: token)
-            guard reason == "too_many_changes", case .full(let library, let point, _) = loaded else { return loaded }
-            return .full(library, point, isBusy: true)
+            guard reason == "too_many_changes", case .full(let library, let point, let vectors, _) = loaded else { return loaded }
+            return .full(library, point, vectors: vectors, isBusy: true)
         case .changes(let changes):
-            guard let base = received?.library else { return try await loadFull(token: changes.token) }
-            let needed = base.facesNeedingEmbeddings(changes)
-            let embeddings: [Face.ID: [Double]?]?
-            do {
-                embeddings = try await countingFailures { try await self.askEmbeddings(needed) }
-            } catch let error as SyncUnreadable {
-                // 바뀐 것의 답을 읽지 못한 때와 같다. 세 번을 기다리지 않고 전체를 받는다.
-                Self.log.error("얼굴 벡터를 읽지 못해 전체를 받아요: \(error.what, privacy: .public)")
+            guard received?.library != nil else { return try await loadFull(token: changes.token) }
+            // 벡터를 따로 주는 라우트가 없는 서버면 새 얼굴의 벡터는 목록 전체에만 있다. 지금처럼 전체를 받는다.
+            if !hasVectorRoute, changes.faces.contains(where: { $0.hasEmbedding && vectors[$0.id] == nil }) {
                 return try await loadFull(token: nil)
             }
-            guard let embeddings else {
-                // 벡터를 따로 주는 라우트가 없는 서버다. 벡터가 든 목록 전체를 받는다.
-                return try await loadFull(token: nil)
-            }
-            // 벡터를 받는 동안 쓰기가 이 받기를 버렸을 수 있다. 넣을지는 받는 쪽이 순번으로 본다.
-            return .changes(changes, embeddings: embeddings, fullAt: point.fullAt)
+            return .changes(changes, fullAt: point.fullAt)
         }
     }
 
@@ -755,8 +812,8 @@ actor HTTPLibrarySync {
                 Self.log.error("토큰을 받지 못했어요: \(String(describing: error), privacy: .public)")
             }
         }
-        let library = try await Self.load(from: client)
-        return .full(library, token.map { SyncPoint(token: $0, fullAt: wallClock()) })
+        let (library, vectors) = try await Self.load(from: client, withoutVectors: hasVectorRoute)
+        return .full(library, token.map { SyncPoint(token: $0, fullAt: wallClock()) }, vectors: vectors)
     }
 
     /// `since` 없이 부르면 서버는 지금의 토큰만 준다. 404면 `/sync`가 없는 옛 서버라 nil이고 `hasSyncRoute`를 끈다.
@@ -789,41 +846,116 @@ actor HTTPLibrarySync {
         }
     }
 
-    /// 새 얼굴과 빈 벡터를 채운 얼굴의 벡터를 `embeddingBatch`개씩 받는다. 404면 그 라우트가 없는 서버라 nil이다.
-    /// 그사이 얼굴이 없어졌으면(`missing`) 벡터 없이 둔다. 다음 `/sync`가 그 얼굴을 뺀다.
-    private func askEmbeddings(_ ids: [Face.ID]) async throws -> [Face.ID: [Double]?]? {
+    /// 얼굴 `embeddingBatch`개 안쪽의 벡터. 404면 그 라우트가 없는 서버라 nil이다.
+    /// 그사이 얼굴이 없어졌으면(`missing`) 답에 없다. 다음 `/sync`가 그 얼굴을 뺀다.
+    private func askEmbeddings(_ ids: [Face.ID]) async throws -> [Face.ID: [Double]]? {
         struct Body: Encodable { let ids: [Face.ID] }
         struct Item: Decodable { let id: Face.ID; let embedding: [Double]? }
         struct Answer: Decodable { let items: [Item] }
-        var embeddings: [Face.ID: [Double]?] = [:]
-        for start in stride(from: 0, to: ids.count, by: Self.embeddingBatch) {
-            let batch = Array(ids[start..<min(start + Self.embeddingBatch, ids.count)])
-            let (status, data) = try await client.exchange(
-                .post, "/faces/embeddings", body: try APIClient.encoder.encode(Body(ids: batch))
-            )
-            if status == 404 { return nil }
-            guard (200..<300).contains(status) else { throw ServerError.decode(status: status, data: data) }
-            guard let answer = try? APIClient.decoder.decode(Answer.self, from: data) else {
-                throw SyncUnreadable(what: "faces/embeddings")
-            }
-            for item in answer.items { embeddings[item.id] = item.embedding }
+        let (status, data) = try await client.exchange(.post, "/faces/embeddings", body: try APIClient.encoder.encode(Body(ids: ids)))
+        if status == 404 { return nil }
+        guard (200..<300).contains(status) else { throw ServerError.decode(status: status, data: data) }
+        guard let answer = try? APIClient.decoder.decode(Answer.self, from: data) else { throw SyncUnreadable(what: "faces/embeddings") }
+        var vectors: [Face.ID: [Double]] = [:]
+        for item in answer.items { if let vector = item.embedding, !vector.isEmpty { vectors[item.id] = vector } }
+        return vectors
+    }
+
+    /// 받은 목록에 있는 얼굴의 벡터만 메모리에 남긴다. 옛 서버가 목록에 넣어 준 벡터(`adding`)도 여기서 둔다.
+    private func keepVectors(of library: HTTPLibrary, adding inline: [Face.ID: [Double]]) {
+        vectors.merge(inline) { old, _ in old }
+        guard !vectors.isEmpty else { return }
+        let faceIds = Set(library.faces.map(\.id))
+        vectors = vectors.filter { faceIds.contains($0.key) }
+    }
+
+    /// 벡터가 있다는데 폰에 없는 얼굴. 받아 둔 목록의 순서다.
+    private func missingVectorIds() -> [Face.ID] {
+        guard let library = received?.library else { return [] }
+        return library.faces.lazy
+            .filter { $0.hasEmbedding && self.vectors[$0.id] == nil && !self.storedVectorIds.contains($0.id) && !self.vectorless.contains($0.id) }
+            .map(\.id)
+    }
+
+    /// 서버에서 받은 뒤 벡터가 없는 얼굴이 있으면 뒤에서 받는다. 이미 받는 중이면 그 일이 이어서 한다.
+    private func startVectorFill() {
+        guard vectorFill == nil, hasVectorRoute, received?.isFromDisk == false else { return }
+        let session = session
+        vectorFill = Task {
+            await self.fillVectors(session: session)
+            self.endVectorFill(session: session)
         }
-        return embeddings
+    }
+
+    private func endVectorFill(session: Int) {
+        if session == self.session { vectorFill = nil }
+    }
+
+    /// 벡터가 없는 얼굴의 것을 `embeddingBatch`개씩 받아, 받을 때마다 메모리와 디스크에 둔다.
+    /// 끊기거나 서버가 오류로 답하면 받은 데까지 두고 멈춘다. 다음 받기가 끝나면 남은 것부터 다시 한다.
+    /// 다 받으면 떠 있는 화면이 다시 읽게 한다. 인물 탭이 벡터가 다 온 얼굴로 다시 묶는다.
+    /// 라우트가 없는 옛 서버(404)면 지금처럼 벡터가 든 목록 전체를 받는다.
+    private func fillVectors(session: Int) async {
+        // 없는 것이 없으면 디스크에 묻지 않는다. 5분마다 받을 때마다 id 6천 개를 읽지 않는다.
+        guard !missingVectorIds().isEmpty else { return }
+        let stored = await onDisk { await $0.faceVectorIds() } ?? []
+        guard session == self.session else { return }
+        storedVectorIds = stored
+        var filled = 0
+        while !Task.isCancelled {
+            let batch = Array(missingVectorIds().prefix(Self.embeddingBatch))
+            guard !batch.isEmpty else { break }
+            let answer: [Face.ID: [Double]]?
+            do {
+                answer = try await askEmbeddings(batch)
+            } catch {
+                Self.log.info("얼굴 벡터를 다 받지 못해 다음에 이어 받아요: \(String(describing: error), privacy: .public)")
+                break
+            }
+            guard session == self.session else { return }
+            guard let answer else {
+                hasVectorRoute = false
+                if (try? await join(full: true))?.changed == true { backgroundSyncs += 1 }
+                ServerConnectionNotice.post()
+                return
+            }
+            vectorless.formUnion(batch.filter { answer[$0] == nil })
+            // 받는 사이 목록에서 빠진 얼굴의 것은 남기지 않는다. 디스크도 목록에 있는 얼굴의 것만 둔다.
+            let faceIds = Set(self.received?.library.faces.map(\.id) ?? [])
+            let kept = answer.filter { faceIds.contains($0.key) }
+            vectors.merge(kept) { old, _ in old }
+            _ = await onDisk { await $0.saveFaceVectors(kept) }
+            guard session == self.session else { return }
+            filled += kept.count
+        }
+        guard filled > 0, session == self.session else { return }
+        backgroundSyncs += 1
+        ServerConnectionNotice.post()
     }
 
     /// 가리키는 목록을 먼저, 폴더를 마지막에 받는다(api/README "목록끼리 시점 맞추기").
     /// 받는 사이에 들어온 새 사진의 폴더와 대표 사진이 대부분 같이 온다.
-    private static func load(from client: APIClient) async throws -> HTTPLibrary {
+    /// 얼굴은 `withoutVectors`면 벡터 없이 받는다. `embedding=0`을 모르는 옛 서버는 벡터를 넣어 주니, 목록에서 떼어 따로 준다.
+    private static func load(from client: APIClient, withoutVectors: Bool) async throws -> (HTTPLibrary, [Face.ID: [Double]]) {
         for _ in 0..<maxAttempts {
             do {
                 var revisions: Set<String> = []
-                func fetch<Item: Decodable>(_ path: String, as _: Item.Type = Item.self) async throws -> [Item] {
-                    let list = try await client.fetchList(path, as: Item.self)
+                func fetch<Item: Decodable>(
+                    _ path: String, as _: Item.Type = Item.self, query: [URLQueryItem] = []
+                ) async throws -> [Item] {
+                    let list = try await client.fetchList(path, as: Item.self, query: query)
                     revisions.insert(list.revision)
                     if revisions.count > 1 { throw ListChanged() }
                     return list.items
                 }
-                let faces: [Face] = try await fetch("/faces")
+                let received: [Face] = try await fetch(
+                    "/faces", query: withoutVectors ? [URLQueryItem(name: "embedding", value: "0")] : []
+                )
+                var vectors: [Face.ID: [Double]] = [:]
+                let faces = received.map { face in
+                    if let vector = face.embedding, !vector.isEmpty { vectors[face.id] = vector }
+                    return face.embedding == nil ? face : face.with(embedding: nil)
+                }
                 let hidden: [DismissedSuggestion] = try await fetch("/people/hidden")
                 let dismissed = try await fetch("/cleanup/dismissed", as: DismissedRow.self).compactMap(\.item)
                 let photoTags: [PhotoTag] = try await fetch("/photo-tags")
@@ -835,11 +967,11 @@ actor HTTPLibrarySync {
                 let photos: [Photo] = try await fetch("/photos")
                 let trashed = try await fetch("/photos/trash", as: TrashItem.self).map(\.trashedPhoto)
                 let folders: [Folder] = try await fetch("/folders")
-                return HTTPLibrary(
+                return (HTTPLibrary(
                     faces: faces, hidden: hidden, dismissed: dismissed, photoTags: photoTags, memos: memos, links: links,
                     similarMembers: similarMembers, similarGroups: similarGroups, tags: tags, photos: photos,
                     trashed: trashed, folders: folders, revision: revisions.first!
-                )
+                ), vectors)
             } catch is ListChanged {
                 try Task.checkCancellation()
                 continue
@@ -878,10 +1010,11 @@ private struct Fetched: Sendable {
 
 /// 서버에서 받은 것. 넣기 전에 순번을 본다(`loadKeepingPrevious`).
 private enum Loaded: Sendable {
+    /// 목록 전체와, 옛 서버가 목록에 넣어 준 벡터(새 서버면 비어 있다).
     /// `isBusy`는 바뀐 것이 많아(`too_many_changes`) 받은 전체다. 다음 자동 받기를 `syncInterval` 뒤로 미룬다.
-    case full(HTTPLibrary, SyncPoint?, isBusy: Bool = false)
-    /// 바뀐 것과 따로 받은 벡터. `fullAt`은 마지막 전체 받기의 때를 이어 간다.
-    case changes(SyncChanges, embeddings: [Face.ID: [Double]?], fullAt: Date)
+    case full(HTTPLibrary, SyncPoint?, vectors: [Face.ID: [Double]], isBusy: Bool = false)
+    /// 바뀐 것. 새 얼굴의 벡터는 받은 뒤 따로 받는다(`fillVectors`). `fullAt`은 마지막 전체 받기의 때를 이어 간다.
+    case changes(SyncChanges, fullAt: Date)
 }
 
 /// 받은 그대로와 화면에 줄 값. 화면 값은 읽을 때마다 거르지 않게 목록이 바뀔 때 한 번 만든다.

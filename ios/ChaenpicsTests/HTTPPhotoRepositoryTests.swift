@@ -84,7 +84,7 @@ struct HTTPPhotoRepositoryTests {
         let seed = try SeedServer()
         let rounds = HitCount()
         let host = FakeServer.start { request in
-            if request.path == "/faces", request.url!.query() == nil { rounds.add() }
+            if request.isFirstFacesPage { rounds.add() }
             let stale = rounds.value == 1 && request.path == "/folders"
             return seed.reply(request, revision: stale ? "r0" : "r\(rounds.value)")
         }
@@ -130,7 +130,7 @@ struct HTTPPhotoRepositoryTests {
         }
         let library = HTTPLibrarySync(client: makeClient(host: host), outsideWrites: { 0 })
         let before = try await library.current()
-        let firstPages = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
+        let firstPages = { FakeServer.requests(host).filter { $0.isFirstFacesPage }.count }
         #expect(firstPages() == 1)
 
         changing.add()
@@ -157,7 +157,7 @@ struct HTTPPhotoRepositoryTests {
         let seed = try SeedServer()
         let host = FakeServer.start { seed.reply($0, revision: "r1") }
         let repository = makeRepository(host: host)
-        let fullFetches = { FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count }
+        let fullFetches = { FakeServer.requests(host).filter { $0.isFirstFacesPage }.count }
 
         _ = try await SnapshotRead.together {
             async let photos = repository.allPhotos()

@@ -113,9 +113,12 @@ struct People: Sendable, PhotoEditable {
         (clusterNumbers, hiddenClusterRanks) = Self.clusterNumbers(faces, shown: Set(photos.map(\.id)), hidden: hiddenFaceIds)
         self.rejectedSuggestions = rejectedSuggestions
         // 숨긴 얼굴과 휴지통에 있는 사진의 얼굴은 인물 탭에 보이지 않아 묻지 않는다.
+        // 벡터가 아직 다 오지 않았으면 묻지 않는다. 그 사람의 벡터가 빠진 채 견주면 닮은 다른 사람을 물을 수 있다.
+        // 묶기는 그대로 한다. 벡터가 없는 얼굴은 혼자 보이고, 묶인 얼굴끼리는 어느 둘도 기준값 안이라 틀리게 묶이지 않는다.
         let shown = Set(photos.map(\.id))
         let hidden = hiddenFaceIds
-        nearbyPeople = NameSuggester.nearby(
+        let isWaitingForVectors = faces.contains { $0.hasEmbedding && $0.embedding == nil }
+        nearbyPeople = isWaitingForVectors ? [:] : NameSuggester.nearby(
             unknown: faces.filter { $0.tagId == nil && shown.contains($0.photoId) && !hidden.contains($0.id) },
             named: faces.filter { $0.tagId != nil }
         )

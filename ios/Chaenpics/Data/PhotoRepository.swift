@@ -33,6 +33,7 @@ protocol PhotoRepository: OriginalFiles {
     func similarGroups() async throws -> [SimilarGroup]
     func similarMembers() async throws -> [SimilarMember]
     /// 모든 사진에서 찾은 얼굴. 휴지통에 있는 사진의 얼굴도 들어 있다.
+    /// 벡터가 아직 폰에 오지 않은 얼굴은 `hasEmbedding`이 참이고 `embedding`이 nil이다.
     func faces() async throws -> [Face]
     func dismissedSuggestions() async throws -> [DismissedSuggestion]
     /// 사진마다 다른 값으로 한 번에 바꾸고, 되돌릴 수 있게 기록한다. 하나라도 없는 사진이면 아무것도 바꾸지 않는다.

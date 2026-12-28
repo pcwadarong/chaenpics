@@ -41,15 +41,20 @@ struct ChaenpicsApp: App {
         case .http(let baseURL):
             #if LOCAL
             let login: any Login = LocalLogin()
+            let repository = HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: login))
             let model: LoginModel? = nil
             let isSignedIn: @MainActor () -> Bool = { true }
             #else
             // 업로드, 목록, 로그인 화면이 같은 세션을 본다. 401을 받은 쪽이 지우면 로그인 화면으로 돌아간다.
             let session = SessionLogin(store: KeychainTokenStore(server: baseURL))
             let login: any Login = session
+            let repository = HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: login))
             let model: LoginModel? = LoginModel(
                 session: session, server: HTTPLoginServer(baseURL: baseURL),
-                beforeSignOut: { await DeviceRegistrar.shared?.signOut() }
+                beforeSignOut: {
+                    await DeviceRegistrar.shared?.signOut()
+                    await repository.forgetFaceVectors()
+                }
             )
             let isSignedIn: @MainActor () -> Bool = { session.isSignedIn }
             #endif
@@ -58,7 +63,7 @@ struct ChaenpicsApp: App {
             DeviceRegistrar.start(
                 client: APIClient(baseURL: baseURL, login: login), environment: try APNsEnvironment(info: Self.info), isSignedIn: isSignedIn
             )
-            return (HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: login)), model)
+            return (repository, model)
         }
     }
 

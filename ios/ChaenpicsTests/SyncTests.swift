@@ -94,7 +94,7 @@ private final class WallClock: @unchecked Sendable {
 }
 
 private func fullFetches(_ host: String) -> Int {
-    FakeServer.requests(host).filter { $0.path == "/faces" && $0.url!.query() == nil }.count
+    FakeServer.requests(host).filter { $0.isFirstFacesPage }.count
 }
 
 private func changeFetches(_ host: String) -> Int {
@@ -330,30 +330,42 @@ struct SyncTests {
         #expect(changeFetches(host) == 1)
     }
 
-    @Test("얼굴 벡터의 답을 읽지 못하면 세 번을 기다리지 않고 바로 목록 전체를 받아야 한다")
-    func unreadableEmbeddingsFallBackToFull() async throws {
-        let server = try WriteServer()
-        server.serveSync()
-        let failures = Failures()
-        let host = FakeServer.start { failures.reply($0) ?? server.handle($0) }
-        let library = HTTPLibrarySync(client: makeClient(host: host), outsideWrites: { 0 })
-        _ = try await library.refresh()
-        let photoId = try #require(server.photos.first?.id)
-        server.changeElsewhere { seed in
-            seed.library.faces.append(Face(id: "face-sync-new", photoId: photoId, tagId: nil, embedding: [0.1, 0.2]))
-        }
-        failures.fail("POST /faces/embeddings", times: 10, with: .json(200, "not json"))
+    @Test("새 얼굴의 벡터를 받지 못해도 목록은 바뀐 것만 넣고, 다음 받기가 벡터를 이어 받아야 한다")
+    func embeddingFailuresKeepChanges() async throws {
+        for failure in [FakeServer.Reply.json(200, "not json"), .json(500, #"{"error":"internal"}"#), .drop(.notConnectedToInternet)] {
+            let server = try WriteServer()
+            server.serveSync()
+            let failures = Failures()
+            let host = FakeServer.start { failures.reply($0) ?? server.handle($0) }
+            let library = HTTPLibrarySync(client: makeClient(host: host), outsideWrites: { 0 })
+            _ = try await library.refresh()
+            let photoId = try #require(server.photos.first?.id)
+            server.changeElsewhere { seed in
+                seed.library.faces.append(Face(id: "face-sync-new", photoId: photoId, tagId: nil, embedding: [0.1, 0.2]))
+            }
+            failures.fail("POST /faces/embeddings", times: 10, with: failure)
+            for _ in 0..<4 {
+                _ = try await library.refresh()
+                await library.untilVectorsFilled()
+            }
+            let waiting = try #require(try await library.comparableFaces().first { $0.id == "face-sync-new" })
+            #expect(waiting.hasEmbedding && waiting.embedding == nil)
+            #expect(fullFetches(host) == 1, "벡터 때문에 목록 전체를 다시 받았다")
 
-        let fetched = try await library.refresh()
-        #expect(fullFetches(host) == 2)
-        #expect(fetched.faces.first { $0.id == "face-sync-new" }?.embedding == [0.1, 0.2])
+            failures.fail("POST /faces/embeddings", times: 0)
+            _ = try await library.refresh()
+            await library.untilVectorsFilled()
+            #expect(try await library.comparableFaces().first { $0.id == "face-sync-new" }?.embedding == [0.1, 0.2])
+            #expect(fullFetches(host) == 1)
+        }
     }
 
-    @Test("얼굴 벡터를 받다가 서버 오류가 세 번 이어지면 목록 전체로 돌아가야 한다")
-    func embeddingFailuresFallBackToFull() async throws {
+    @Test("벡터 라우트가 없는 서버(404)면 지금처럼 벡터가 든 목록 전체를 받아야 한다")
+    func missingEmbeddingRouteFallsBackToFull() async throws {
         let server = try WriteServer()
         server.serveSync()
         let failures = Failures()
+        failures.fail("POST /faces/embeddings", times: 100, with: .json(404, #"{"error":"route_not_found"}"#))
         let host = FakeServer.start { failures.reply($0) ?? server.handle($0) }
         let library = HTTPLibrarySync(client: makeClient(host: host), outsideWrites: { 0 })
         _ = try await library.refresh()
@@ -361,12 +373,18 @@ struct SyncTests {
         server.changeElsewhere { seed in
             seed.library.faces.append(Face(id: "face-sync-new", photoId: photoId, tagId: nil, embedding: [0.1, 0.2]))
         }
-        failures.fail("POST /faces/embeddings", times: 10)
-        for _ in 0..<3 { await #expect(throws: (any Error).self) { try await library.refresh() } }
-
-        let fetched = try await library.refresh()
+        _ = try await library.refresh()
+        await library.untilVectorsFilled()
         #expect(fullFetches(host) == 2)
-        #expect(fetched.faces.first { $0.id == "face-sync-new" }?.embedding == [0.1, 0.2])
+        #expect(try await library.comparableFaces().first { $0.id == "face-sync-new" }?.embedding == [0.1, 0.2])
+
+        // 이번에 켠 동안은 라우트를 다시 묻지 않고, 새 얼굴이 오면 바로 목록 전체를 받는다.
+        server.changeElsewhere { seed in
+            seed.library.faces.append(Face(id: "face-sync-new-2", photoId: photoId, tagId: nil, embedding: [0.3, 0.4]))
+        }
+        _ = try await library.refresh()
+        #expect(fullFetches(host) == 3)
+        #expect(FakeServer.requests(host).filter { $0.path == "/faces/embeddings" }.count == 1)
     }
 
     @Test("토큰이 없어 30분을 기다리던 중에 첫 토큰이 생기면 5분 주기로 다시 잡아야 한다")

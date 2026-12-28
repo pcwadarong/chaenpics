@@ -115,18 +115,10 @@ extension SyncAnswer: Decodable {
 }
 
 extension HTTPLibrary {
-    /// 답을 넣기 전에 따로 받아야 하는 벡터. 새 얼굴과 빈 벡터를 채운 얼굴이다. 이미 벡터가 있는 얼굴은 다시 받지 않는다.
-    func facesNeedingEmbeddings(_ changes: SyncChanges) -> [Face.ID] {
-        let known = Dictionary(faces.map { ($0.id, $0) }) { first, _ in first }
-        return changes.faces.filter { face in
-            face.hasEmbedding && (known[face.id]?.embedding ?? []).isEmpty
-        }.map(\.id)
-    }
-
     /// `/sync`의 답을 넣은 목록. 있던 항목은 자리를 지키고 새 항목은 뒤(휴지통은 앞)에 붙는다. 디스크도 이 순서를 보고
-    /// 바뀐 줄만 다시 쓴다(`LibraryCache.save`). `embeddings`는 `facesNeedingEmbeddings`의 얼굴을 따로 받은 벡터다.
+    /// 바뀐 줄만 다시 쓴다(`LibraryCache.save`). 얼굴은 벡터 없이 `hasEmbedding`만 둔다. 벡터는 따로 받아 따로 둔다(`FaceVectors`).
     /// `revision`은 그대로 둔다. 서버의 `revision`은 전체 받기에만 오고, `/sync` 뒤에는 쓰지 않는다.
-    func applying(_ changes: SyncChanges, embeddings: [Face.ID: [Double]?] = [:]) -> HTTPLibrary {
+    func applying(_ changes: SyncChanges) -> HTTPLibrary {
         var library = self
         let changed = Dictionary(changes.photos.map { ($0.id, $0) }) { _, last in last }
         let removed = Set(changes.removedPhotoIds)
@@ -166,20 +158,15 @@ extension HTTPLibrary {
         } + changes.memos
         library.links = links.filter { !touched.contains($0.photoId) } + changes.links
 
-        let known = Dictionary(faces.map { ($0.id, $0) }) { first, _ in first }
+        let known = Set(faces.map(\.id))
         func face(_ synced: SyncFace) -> Face {
-            let old = known[synced.id]?.embedding
-            // 벡터가 없다는 답이면 서버의 값은 `[]`이나 null이다. 받아 둔 값이 있으면 그것을 지킨다.
-            let embedding: [Double]? = synced.hasEmbedding
-                ? (old?.isEmpty == false ? old : embeddings[synced.id] ?? nil)
-                : old ?? []
-            return Face(id: synced.id, photoId: synced.photoId, tagId: synced.tagId, embedding: embedding, bbox: synced.bbox)
+            Face(id: synced.id, photoId: synced.photoId, tagId: synced.tagId, embedding: nil, bbox: synced.bbox, hasEmbedding: synced.hasEmbedding)
         }
         let syncedFaces = Dictionary(changes.faces.map { ($0.id, $0) }) { _, last in last }
         library.faces = faces.compactMap { old in
             guard !removed.contains(old.photoId) else { return nil }
             return syncedFaces[old.id].map(face) ?? old
-        } + changes.faces.filter { known[$0.id] == nil }.map(face)
+        } + changes.faces.filter { !known.contains($0.id) }.map(face)
 
         library.similarMembers = similarMembers.filter { !removed.contains($0.photoId) }
         if let similar = changes.similar {
