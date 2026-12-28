@@ -1,4 +1,4 @@
-/// 폴더 안 화면이 읽는 값과 폴더 만들기.
+/// 폴더 안 화면이 읽는 값과 폴더 만들기, 이름 바꾸기.
 @MainActor
 struct FolderDetailModel: MoveDestinations {
     let loader: Loader<FolderDetail>
@@ -21,6 +21,10 @@ struct FolderDetailModel: MoveDestinations {
     /// 사진을 옮길 폴더는 이 폴더 밖에도 만든다.
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder {
         try await loader.createFolder(name: name, parentId: parentId, in: repository) { $0.addFolder($1) }
+    }
+
+    func renameFolder(_ folder: Folder, to name: String) async throws {
+        try await loader.renameFolder(folder, to: name, in: repository) { $0.renameFolder($1) }
     }
 
     func reloadTree() async { await loader.load() }

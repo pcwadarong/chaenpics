@@ -122,6 +122,8 @@ private struct FolderHomeContent: View {
     @State private var isCreatingFolder = false
     /// 카드를 꾹 눌러 하위 폴더를 만드는 폴더.
     @State private var creatingIn: Folder?
+    /// 카드를 꾹 눌러 이름을 바꾸는 폴더.
+    @State private var renaming: Folder?
     /// 올린 뒤 목록을 서버에서 다시 받은 때.
     @State private var reloadedAfterUpload: ContinuousClock.Instant?
 
@@ -171,6 +173,7 @@ private struct FolderHomeContent: View {
         .sheet(item: $creatingIn) { parent in
             NewFolderSheet { try await model.createFolder(name: $0, in: parent) }
         }
+        .renamesFolder($renaming, in: repository) { try await model.renameFolder($0, to: $1) }
     }
 
     private var header: some View {
@@ -309,7 +312,9 @@ private struct FolderHomeContent: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(card.folder.name), \(card.meta)")
-                .folderMenu(FolderMenuItems(folder: card.folder) { creatingIn = card.folder })
+                .folderMenu(FolderMenuItems(
+                    folder: card.folder, createSubfolder: { creatingIn = card.folder }, rename: { renaming = card.folder }
+                ))
             }
         }
     }

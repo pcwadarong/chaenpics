@@ -121,6 +121,9 @@ struct ScriptedRepository: PhotoRepository {
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder {
         try await base.createFolder(name: name, parentId: parentId)
     }
+    func renameFolder(_ id: Folder.ID, to name: String) async throws -> Folder {
+        try await base.renameFolder(id, to: name)
+    }
     func allPhotos() async throws -> [Photo] {
         let read = await photoReads.next()
         let photos = try await base.allPhotos()

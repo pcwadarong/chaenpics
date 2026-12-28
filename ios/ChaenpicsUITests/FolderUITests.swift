@@ -179,6 +179,61 @@ final class FolderUITests: AppUITestCase {
         capture("empty-folder")
     }
 
+    /// 폴더 카드를 꾹 눌러 이름을 바꿀 때, 시트가 지금 이름을 채운 채 열리고 같은 위치의 이름은 시트에서 막아야 한다.
+    /// 서버가 거절하면 원래 이름으로 돌아가며 알림창으로 알리고, 다시 바꾸면 카드와 폴더 안 제목이 새 이름이어야 한다.
+    /// 받은 편지함에는 이름 바꾸기가 없어야 한다
+    func testRenameFolder() {
+        // 첫 쓰기 한 번만 서버에 닿지 못한다.
+        app.launchEnvironment["MOCK_FAILED_EDITS"] = "1"
+        app.launch()
+        // 받은 편지함은 하위 폴더도 이름 바꾸기도 없어 "더 보기"가 없다.
+        openInbox()
+        XCTAssertTrue(photoButtons.firstMatch.appears(within: 5))
+        XCTAssertFalse(app.buttons["더 보기"].exists)
+        back(to: "폴더")
+
+        let keep = app.buttons["간직, 6장"]
+        XCTAssertTrue(keep.appears(within: 5))
+        keep.press(forDuration: 1)
+        capture("rename-menu")
+        open("이름 바꾸기")
+        let field = app.textFields["폴더 이름"]
+        XCTAssertTrue(field.appears(within: 5))
+        XCTAssertEqual(field.value as? String, "간직")
+        capture("rename-sheet")
+
+        func retype(_ name: String) {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: (field.value as? String)?.count ?? 0))
+            field.typeText(name)
+            app.buttons["바꾸기"].tap()
+        }
+        retype("아카이브")
+        assertText("이미 있는 폴더예요")
+        capture("rename-taken")
+
+        retype("오래 간직")
+        XCTAssertTrue(field.disappears(within: 5))
+        XCTAssertTrue(app.alerts["이름을 바꾸지 못했어요"].appears(within: 5))
+        XCTAssertTrue(app.alerts.staticTexts["다시 시도해 주세요"].exists)
+        capture("rename-failed")
+        app.alerts.buttons["확인"].tap()
+        XCTAssertTrue(keep.appears(within: 5))
+
+        keep.press(forDuration: 1)
+        open("이름 바꾸기")
+        XCTAssertTrue(field.appears(within: 5))
+        retype("오래 간직")
+        let renamed = app.buttons["오래 간직, 6장"]
+        XCTAssertTrue(renamed.appears(within: 5))
+        capture("renamed-home")
+
+        renamed.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["오래 간직, 6장"].firstMatch.appears(within: 5))
+        open("더 보기")
+        XCTAssertTrue(app.buttons["이름 바꾸기"].appears(within: 5))
+        capture("rename-in-folder-menu")
+    }
+
     /// 폴더 안에서 거르고, 묶음을 펼치고, 사진을 보고 왔을 때, 위쪽이 밀리지 않고 고른 상태 그대로여야 하며 뒤로 버튼으로 돌아올 수 있어야 한다.
     /// 검색에서 사진을 보고 왔을 때도 쓰던 검색어와 결과가 그대로여야 한다
     func testFilterStackAndPath() {

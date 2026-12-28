@@ -177,6 +177,25 @@ actor MockPhotoRepository: PhotoRepository {
         return folder
     }
 
+    func renameFolder(_ id: Folder.ID, to name: String) async throws -> Folder {
+        guard let index = library.folders.firstIndex(where: { $0.id == id }) else {
+            throw PhotoRepositoryError.folderNotFound(id)
+        }
+        try await waitForEdit()
+        let name = Folder.normalizedName(name)
+        if name.isEmpty { throw PhotoRepositoryError.folderNameEmpty }
+        if id == (try await inboxFolderId()) { throw PhotoRepositoryError.invalidRequest }
+        let folder = library.folders[index]
+        guard folder.name != name else { return folder }
+        if library.folders.contains(where: { $0.id != id && $0.parentId == folder.parentId && Folder.normalizedName($0.name) == name }) {
+            throw PhotoRepositoryError.folderNameTaken
+        }
+        var renamed = folder.renamed(to: name)
+        renamed.updatedAt = max(folder.updatedAt, .now)
+        library.folders[index] = renamed
+        return renamed
+    }
+
     func allPhotos() async throws -> [Photo] {
         try await Task.sleep(for: trouble.delay)
         if trouble.readsBeforeFailure > 0 {

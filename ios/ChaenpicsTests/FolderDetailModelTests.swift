@@ -76,6 +76,71 @@ struct FolderDetailModelTests {
     }
 }
 
+@MainActor
+struct FolderRenameTests {
+    @Test("이 폴더의 이름을 바꿨을 때, 서버의 답을 기다리기 전에 제목이 바뀌고 답이 오면 저장소에도 들어가야 한다", .timeLimit(.minutes(1)))
+    func renamedTitleShowsBeforeTheAnswer() async throws {
+        let repository = MockPhotoRepository(library: try .load(), trouble: .init(delay: .milliseconds(300)))
+        let model = FolderDetailModel(folderId: "folder-jeju", repository: repository, editor: PhotoEditor(repository: repository))
+        await model.loader.load()
+        let jeju = try #require(model.loader.value?.folder)
+
+        let renaming = Task { try await model.renameFolder(jeju, to: " 2026.10 제주도 ") }
+        try await waitUntil { model.loader.value?.folder.name == "2026.10 제주도" }
+        #expect(try await repository.folders().first { $0.id == "folder-jeju" }?.name == "2026.10 제주")
+
+        try await renaming.value
+        #expect(try await repository.folders().first { $0.id == "folder-jeju" }?.name == "2026.10 제주도")
+        try await waitUntil { !model.loader.isLoading }
+        #expect(model.loader.value?.folder.name == "2026.10 제주도")
+    }
+
+    @Test("하위 폴더의 이름을 바꾸다 서버가 거절했을 때, 원래 이름으로 돌아가고 까닭을 던져야 한다", .timeLimit(.minutes(1)))
+    func rejectedRenameRestoresTheName() async throws {
+        let repository = MockPhotoRepository(library: try .load(), trouble: .init(failedEditCount: 1))
+        let model = FolderDetailModel(folderId: "folder-jeju", repository: repository, editor: PhotoEditor(repository: repository))
+        await model.loader.load()
+        let day1 = try #require(model.loader.value?.subfolders.first?.folder)
+
+        await #expect(throws: URLError.self) { try await model.renameFolder(day1, to: "첫날") }
+        #expect(model.loader.value?.subfolders.map(\.folder.name) == ["1일차", "2일차"])
+        try await waitUntil { !model.loader.isLoading }
+        #expect(model.loader.value?.subfolders.map(\.folder.name) == ["1일차", "2일차"])
+    }
+
+    @Test("폴더 홈에서 이름을 바꿨을 때, 카드의 이름이 바뀌고 정렬과 장 수는 그대로여야 한다", .timeLimit(.minutes(1)))
+    func homeCardShowsTheNewName() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let model = FolderHomeModel(repository: repository, editor: PhotoEditor(repository: repository))
+        await model.loader.load()
+        let before = try #require(model.loader.value?.cards)
+        let keep = try #require(before.first { $0.folder.id == "folder-keep" })
+
+        try await model.renameFolder(keep.folder, to: "오래 간직")
+
+        let after = try #require(model.loader.value?.cards)
+        #expect(after.map(\.id) == before.map(\.id))
+        #expect(after.first { $0.id == "folder-keep" }?.folder.name == "오래 간직")
+        #expect(after.first { $0.id == "folder-keep" }?.photoCount == keep.photoCount)
+    }
+
+    @Test("목데이터 저장소도 서버처럼, 같은 위치의 이름은 막고 다른 위치와 지금 이름은 받아야 한다")
+    func mockFollowsTheServerRules() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+
+        await #expect(throws: PhotoRepositoryError.folderNameTaken) {
+            try await repository.renameFolder("folder-keep", to: "아카이브".decomposedStringWithCanonicalMapping)
+        }
+        await #expect(throws: PhotoRepositoryError.folderNameEmpty) { try await repository.renameFolder("folder-keep", to: " ") }
+        await #expect(throws: PhotoRepositoryError.folderNotFound("folder-none")) {
+            try await repository.renameFolder("folder-none", to: "새 이름")
+        }
+        let unchanged = try await repository.renameFolder("folder-keep", to: " 간직 ")
+        #expect(unchanged == (try await repository.folders()).first { $0.id == "folder-keep" })
+        #expect(try await repository.renameFolder("folder-jeju-day1", to: "간직").name == "간직")
+    }
+}
+
 private extension FolderDetailModel {
     var subfolderNames: [String] { loader.value?.subfolders.map(\.folder.name) ?? [] }
 }

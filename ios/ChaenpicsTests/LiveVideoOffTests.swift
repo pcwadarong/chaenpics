@@ -305,6 +305,7 @@ private actor CountingLiveRepository: PhotoRepository {
     func folders() async throws -> [Folder] { try await base.folders() }
     func inboxFolderId() async throws -> Folder.ID { try await base.inboxFolderId() }
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder { try await base.createFolder(name: name, parentId: parentId) }
+    func renameFolder(_ id: Folder.ID, to name: String) async throws -> Folder { try await base.renameFolder(id, to: name) }
     func photos(in folderId: Folder.ID) async throws -> [Photo] { try await base.photos(in: folderId) }
     func photo(id: Photo.ID) async throws -> Photo { try await base.photo(id: id) }
     func memos() async throws -> [Memo] { try await base.memos() }

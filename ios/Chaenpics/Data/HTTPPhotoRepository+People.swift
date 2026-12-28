@@ -116,7 +116,8 @@ private struct FacesBody: Encodable {
     let faces: [DetectedFace]
 }
 
-private struct NameBody: Encodable {
+/// 이름만 바꾸는 요청. 사람과 폴더가 같이 쓴다.
+struct NameBody: Encodable {
     let name: String
 }
 

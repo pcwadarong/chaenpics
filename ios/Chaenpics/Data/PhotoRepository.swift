@@ -10,6 +10,9 @@ protocol PhotoRepository: OriginalFiles {
     /// `folderNameTaken`을, 이름이 비었으면 `folderNameEmpty`를 던진다.
     /// 이름은 `Folder.normalizedName(_:)`으로 맞춰 저장하고 비교한다.
     func createFolder(name: String, parentId: Folder.ID?) async throws -> Folder
+    /// 이름만 바꾼다. 이름 규칙과 던지는 것은 `createFolder`와 같고, 지금 이름과 같으면 바꾸지 않고 그대로 준다.
+    /// 받은 편지함은 바꾸지 않는다(서버는 409 `inbox_rename_forbidden`). 되돌리기는 폴더 만들기처럼 없다.
+    func renameFolder(_ id: Folder.ID, to name: String) async throws -> Folder
     /// 모든 폴더의 사진. 휴지통에 있는 사진은 뺀다.
     func allPhotos() async throws -> [Photo]
     /// 이 폴더에 바로 들어 있는 사진만 준다. 하위 폴더의 사진과 휴지통에 있는 사진은 뺀다.

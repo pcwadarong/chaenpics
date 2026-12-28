@@ -775,6 +775,31 @@ struct HTTPWriteWithoutChangeIdTests {
         }
     }
 
+    /// 이름 바꾸기는 `PATCH /folders/:id`에 이름만 보내고, 답의 폴더를 받아 둔 목록에 넣는다. 거절은 만들기와 같은 오류로 바꾼다.
+    @Test func renameFolderSendsNameAndKeepsTheAnswer() async throws {
+        let seed = try SeedServer()
+        let renames = HitCount()
+        let host = FakeServer.start { [seed] request in
+            guard request.httpMethod == "PATCH" else { return seed.reply(request, revision: "r1") }
+            renames.add()
+            if renames.value == 2 { return .json(409, #"{"error":"folder_name_taken"}"#) }
+            return .json(200, #"{"id":"folder-keep","parent_id":null,"name":"오래 간직","sort_order":4,"cover_photo_id":null,"offline_pinned":false,"updated_at":"2026-12-29T00:00:00Z"}"#)
+        }
+        let repository = makeRepository(host: host)
+        _ = try await repository.folders()
+
+        let folder = try await repository.renameFolder("folder-keep", to: " 오래 간직 ")
+        #expect(folder.name == "오래 간직")
+        let request = try #require(FakeServer.requests(host).first { $0.httpMethod == "PATCH" })
+        #expect(request.url?.path == "/folders/folder-keep")
+        #expect(request.json.keys.sorted() == ["name"])
+        #expect(try await repository.folders().first { $0.id == "folder-keep" }?.name == "오래 간직")
+
+        await #expect(throws: PhotoRepositoryError.folderNameTaken) {
+            try await repository.renameFolder("folder-keep", to: "아카이브")
+        }
+    }
+
     /// 맨 위 폴더도 `parent_id`를 `null`로 보낸다. 빼면 서버가 400으로 거절한다.
     @Test func topFolderSendsNullParent() async throws {
         let host = FakeServer.start { _ in

@@ -51,6 +51,13 @@ struct FolderHome: Sendable, PhotoEditable {
         self = FolderHome(folders: folders + [folder], photos: photos, memos: memos, inbox: inbox)
     }
 
+    /// 이름이 바뀐 폴더로 바꿔 끼운다. 받은 편지함은 이름을 바꾸지 않는다.
+    mutating func renameFolder(_ renamed: Folder) {
+        guard let index = folders.firstIndex(where: { $0.id == renamed.id }) else { return }
+        folders[index] = renamed
+        self = FolderHome(folders: folders, photos: photos, memos: memos, inbox: inbox)
+    }
+
     mutating func apply(_ savedEdits: [SavedEdit]) {
         photos.apply(savedEdits)
         memos.apply(savedEdits)

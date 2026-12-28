@@ -71,10 +71,15 @@ struct FolderMenuItems: View {
     let folder: Folder
     /// 하위 폴더를 둘 수 없는 폴더(받은 편지함)면 nil이다.
     let createSubfolder: (() -> Void)?
+    /// 이름을 바꿀 수 없는 폴더(받은 편지함)면 nil이다.
+    let rename: (() -> Void)?
 
     var body: some View {
         if let createSubfolder {
             Button(action: createSubfolder) { Label("하위 폴더 만들기", systemImage: "folder.badge.plus") }
+        }
+        if let rename {
+            Button(action: rename) { Label("이름 바꾸기", systemImage: "pencil") }
         }
         // 앱에는 이 값을 바꾸는 곳이 없어 누를 수 없는 상태로만 보인다.
         if folder.offlinePinned {
@@ -83,7 +88,7 @@ struct FolderMenuItems: View {
         }
     }
 
-    var hasItems: Bool { createSubfolder != nil || folder.offlinePinned }
+    var hasItems: Bool { createSubfolder != nil || rename != nil || folder.offlinePinned }
 }
 
 extension View {
