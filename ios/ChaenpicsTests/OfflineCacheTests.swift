@@ -486,17 +486,18 @@ struct PhotoFileCacheTests {
 
     private func put(_ files: PhotoFileCache, _ id: Photo.ID, _ file: PhotoFileCache.File, bytes: Int = 10) throws {
         try files.prepare(file)
-        try Data(count: bytes).write(to: files.url(of: id, file))
+        try Data(count: bytes).write(to: files.url(of: id, sha256: testContentHash(id), file))
     }
 
     private func exists(_ files: PhotoFileCache, _ id: Photo.ID, _ file: PhotoFileCache.File) -> Bool {
-        FileManager.default.fileExists(atPath: files.url(of: id, file).path())
+        FileManager.default.fileExists(atPath: files.url(of: id, sha256: testContentHash(id), file).path())
     }
 
     @Test func smallThumbnailsAreKeptAndLargeOnesArePurgeable() {
         let files = makeFiles()
-        #expect(files.url(of: "photo-01", .thumbSm).path().hasPrefix(files.kept.path()))
-        #expect(files.url(of: "photo-01", .thumbLg).path().hasPrefix(files.purgeable.path()))
+        #expect(files.url(of: "photo-01", sha256: "aa", .thumbSm).path().hasPrefix(files.kept.path()))
+        #expect(files.url(of: "photo-01", sha256: "aa", .thumbLg).path().hasPrefix(files.purgeable.path()))
+        #expect(files.url(of: "photo-01", sha256: "aa", .original).path().hasPrefix(files.purgeable.path()))
         #expect(PhotoFileCache.standard.kept.path().hasPrefix(LibraryCache.standardDirectory.path()))
     }
 
@@ -514,20 +515,29 @@ struct PhotoFileCacheTests {
         #expect(exists(files, "photo-02", .thumbLg))
     }
 
-    @Test func largeThumbnailsOverTheLimitGoOldestFirst() throws {
+    /// 받은 순서가 아니라 마지막으로 본 순서로 지운다. 먼저 받았어도 방금 다시 본 사진은 남는다.
+    @Test func largeThumbnailsOverTheLimitGoLeastRecentlySeenFirst() throws {
         let files = makeFiles()
         for index in 0..<4 {
             try put(files, "photo-0\(index)", .thumbLg, bytes: 100)
-            // 만든 시각으로 순서를 정하므로 같은 시각이 되지 않게 한다.
+            // 본 때(수정 시각)로 순서를 정하므로 같은 시각이 되지 않게 한다.
             try FileManager.default.setAttributes(
-                [.creationDate: Date(timeIntervalSince1970: 1_800_000_000 + Double(index))],
-                ofItemAtPath: files.url(of: "photo-0\(index)", .thumbLg).path()
+                [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000 + Double(index))],
+                ofItemAtPath: files.url(of: "photo-0\(index)", sha256: testContentHash("photo-0\(index)"), .thumbLg).path()
             )
         }
+        // 가장 먼저 받은 사진을 다시 본다.
+        #expect(files.existing("photo-00", sha256: testContentHash("photo-00"), .thumbLg) != nil)
 
         files.trimLarge(to: 250)
 
-        #expect((0..<4).map { exists(files, "photo-0\($0)", .thumbLg) } == [false, false, true, true])
+        #expect((0..<4).map { exists(files, "photo-0\($0)", .thumbLg) } == [true, false, false, true])
+    }
+
+    @Test func largeLimitIsOneGigabyte() {
+        #expect(PhotoFileCache.largeLimit == 1024 * 1024 * 1024)
+        #expect(PhotoFileCache.originalLimit == 500 * 1024 * 1024)
+        #expect(PhotoFileCache.originalCount == 20)
     }
 
     /// 끝난 기준: 한 번 본 작은 썸네일은 서버를 끈 채 다시 켜도 보인다.

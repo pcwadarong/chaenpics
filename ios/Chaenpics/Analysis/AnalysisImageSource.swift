@@ -13,9 +13,11 @@ protocol AnalysisImageSource: Sendable {
 /// 계산하려고 썸네일을 미리 받지 않는 건 PLAN "오프라인"의 규칙이다(2만 장이면 요청 2만 번이라 하루 한도를 정한 뒤에 한다).
 struct SavedThumbnailSource: AnalysisImageSource {
     let files: PhotoFileCache
+    /// 사진의 원본 해시. 파일 이름에 들어 있다(`PhotoFileCache`). 모르는 사진이면 nil이고 읽지 않는다.
+    let contentHash: @Sendable (Photo.ID) async -> String?
 
     func image(for photoId: Photo.ID) async throws -> CGImage? {
-        let url = files.url(of: photoId, .thumbSm)
+        guard let hash = await contentHash(photoId), let url = files.existing(photoId, sha256: hash, .thumbSm) else { return nil }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         // 512px보다 크면 줄여서, 아니면 그대로 푼다. 방향 정보가 있으면 똑바로 세운다.
         let options: [CFString: Any] = [

@@ -264,7 +264,7 @@ struct EditedThumbnailCacheTests {
         let repository = makeRepository(host: host, files: files)
 
         let first = try await repository.editedThumbnail(for: "photo-01", editJson: Self.turned, size: .small)
-        let firstURL = files.url(ofEdited: "photo-01", editJson: Self.turned, .thumbSm)
+        let firstURL = files.url(ofEdited: "photo-01", sha256: testContentHash("photo-01"), editJson: Self.turned, .thumbSm)
         #expect(first.size == CGSize(width: 4, height: 8))
         #expect(FileManager.default.fileExists(atPath: firstURL.path(percentEncoded: false)))
 
@@ -274,7 +274,7 @@ struct EditedThumbnailCacheTests {
         #expect(FakeServer.requests(host).count == reads)
 
         let second = try await repository.editedThumbnail(for: "photo-01", editJson: Self.cropped, size: .small)
-        let secondURL = files.url(ofEdited: "photo-01", editJson: Self.cropped, .thumbSm)
+        let secondURL = files.url(ofEdited: "photo-01", sha256: testContentHash("photo-01"), editJson: Self.cropped, .thumbSm)
         #expect(second.size == CGSize(width: 4, height: 4))
         #expect(secondURL != firstURL)
         #expect(secondURL.lastPathComponent.hasPrefix(firstURL.lastPathComponent.split(separator: "-")[0] + "-"))
@@ -286,11 +286,11 @@ struct EditedThumbnailCacheTests {
     @Test func removesEditedFilesNotInList() throws {
         let files = files()
         let data = Data("jpeg".utf8)
-        try files.saveEdited(data, of: "kept", editJson: Self.turned, .thumbSm)
-        try files.saveEdited(data, of: "kept", editJson: Self.turned, .thumbLg)
-        try files.saveEdited(data, of: "changed", editJson: Self.turned, .thumbSm)
-        try files.saveEdited(data, of: "reverted", editJson: Self.turned, .thumbSm)
-        try files.saveEdited(data, of: "gone", editJson: Self.turned, .thumbLg)
+        try files.saveEdited(data, of: "kept", sha256: "aa", editJson: Self.turned, .thumbSm)
+        try files.saveEdited(data, of: "kept", sha256: "aa", editJson: Self.turned, .thumbLg)
+        try files.saveEdited(data, of: "changed", sha256: "aa", editJson: Self.turned, .thumbSm)
+        try files.saveEdited(data, of: "reverted", sha256: "aa", editJson: Self.turned, .thumbSm)
+        try files.saveEdited(data, of: "gone", sha256: "aa", editJson: Self.turned, .thumbLg)
         var photos = try MockLibrary.load().photos.prefix(3).map { $0 }
         photos[0] = photo(photos[0], id: "kept", editJson: Self.turned)
         photos[1] = photo(photos[1], id: "changed", editJson: Self.cropped)
@@ -299,7 +299,7 @@ struct EditedThumbnailCacheTests {
         files.removeEdited(keeping: photos)
 
         let exists = { (id: Photo.ID, file: PhotoFileCache.File) in
-            FileManager.default.fileExists(atPath: files.url(ofEdited: id, editJson: Self.turned, file).path(percentEncoded: false))
+            FileManager.default.fileExists(atPath: files.url(ofEdited: id, sha256: "aa", editJson: Self.turned, file).path(percentEncoded: false))
         }
         #expect(exists("kept", .thumbSm) && exists("kept", .thumbLg))
         #expect(!exists("changed", .thumbSm) && !exists("reverted", .thumbSm) && !exists("gone", .thumbLg))
@@ -312,7 +312,7 @@ struct EditedThumbnailCacheTests {
         let repository = makeRepository(host: host, files: files)
         _ = try await repository.editedThumbnail(for: "photo-01", editJson: Self.turned, size: .small)
 
-        let image = try #require(try await SavedThumbnailSource(files: files).image(for: "photo-01"))
+        let image = try #require(try await SavedThumbnailSource(files: files) { testContentHash($0) }.image(for: "photo-01"))
         #expect((image.width, image.height) == (8, 4))
 
         // 목데이터 빌드의 분석도 원본(가로 사진)을 받는다.
@@ -328,7 +328,7 @@ struct EditedThumbnailCacheTests {
         let image = try await makeRepository(host: host, files: files).editedThumbnail(for: "photo-01", editJson: nil, size: .small)
 
         #expect(image.size == CGSize(width: 8, height: 4))
-        let folder = files.url(ofEdited: "photo-01", editJson: Self.turned, .thumbSm).deletingLastPathComponent()
+        let folder = files.url(ofEdited: "photo-01", sha256: testContentHash("photo-01"), editJson: Self.turned, .thumbSm).deletingLastPathComponent()
         #expect(!FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)))
     }
 
@@ -336,6 +336,7 @@ struct EditedThumbnailCacheTests {
         let data = try! APIClient.encoder.encode(photo)
         var object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
         object["id"] = id
+        object["sha256"] = "aa"
         object["edit_json"] = editJson
         return try! APIClient.decoder.decode(Photo.self, from: JSONSerialization.data(withJSONObject: object))
     }

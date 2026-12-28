@@ -94,10 +94,10 @@ struct FaceOutlineTests {
     func outlineLandsOnSameFaceForEveryOrientation(_ orientation: CGImagePropertyOrientation) async throws {
         let files = PhotoFileCache(directory: URL.temporaryDirectory.appending(path: "FaceOutline-\(UUID().uuidString)"))
         try files.prepare(.thumbSm)
-        let url = files.url(of: "two-faces", .thumbSm)
+        let url = files.url(of: "two-faces", sha256: testContentHash("two-faces"), .thumbSm)
         try Self.writeTwoFaces(to: url, orientation: orientation)
 
-        let analyzed = try #require(try await SavedThumbnailSource(files: files).image(for: "two-faces"))
+        let analyzed = try #require(try await SavedThumbnailSource(files: files) { testContentHash($0) }.image(for: "two-faces"))
         let shown = try #require(UIImage(contentsOfFile: url.path(percentEncoded: false)))
         #expect(CGSize(width: analyzed.width, height: analyzed.height) == shown.size)
 

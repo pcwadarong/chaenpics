@@ -10,6 +10,9 @@ struct HTTPPhotoRepository: PhotoRepository {
     let library: HTTPLibrarySync
     let sender: ChangeSender
     private let files: PhotoFileCache
+    private let loads = PhotoFileLoads()
+    /// 사진의 원본 해시를 찾는 곳. nil이면 받아 둔 목록에서 찾는다. 목록 없이 썸네일만 받는 테스트가 바꾼다.
+    private let knownHash: (@Sendable (Photo.ID) async -> String?)?
     private let cache: LibraryCache?
     private let presets: ExportPresetStore
 
@@ -21,13 +24,18 @@ struct HTTPPhotoRepository: PhotoRepository {
         files: PhotoFileCache = .standard,
         cache: LibraryCache? = .standard, pending: PendingChangeStore = .standard,
         retryDelays: [Duration] = [.seconds(1), .seconds(3)], presets: ExportPresetStore = .live,
-        outsideWrites: @escaping @Sendable () -> Int = { OutsideWrites.count }, outsideWriteGap: Duration = .seconds(30)
+        outsideWrites: @escaping @Sendable () -> Int = { OutsideWrites.count }, outsideWriteGap: Duration = .seconds(30),
+        contentHash: (@Sendable (Photo.ID) async -> String?)? = nil
     ) {
         self.presets = presets
+        knownHash = contentHash
         if let cache {
-            // 다른 서버의 캐시면 사진 id가 같아도 다른 사진이다. 썸네일까지 지운다.
+            // 다른 서버의 캐시면 사진 id가 같아도 다른 사진이다. 썸네일과 확대한 원본(`purgeable` 안)까지 지운다.
             LibraryCache.claim(cache.directory, for: client.baseURL, clearing: [files.kept, files.purgeable])
-            Task.detached(priority: .utility) { files.trimLarge() }
+            Task.detached(priority: .utility) {
+                files.trimLarge()
+                files.trimOriginals()
+            }
         }
         self.client = client
         self.cache = cache
@@ -172,17 +180,18 @@ struct HTTPPhotoRepository: PhotoRepository {
     }
 
     /// 한 번 받은 썸네일은 폰에 두고 다시 묻지 않는다. 휴지통에 있는 사진도 준다.
+    /// 작은 썸네일은 풀어서 메모리에도 둔다(`PhotoFileLoads.memory`). 큰 썸네일은 사진 화면이 앞뒤만 들고 있다(`LargeThumbnails`).
     func thumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage {
-        let url = files.url(of: photoId, size.file)
-        if let image = UIImage(contentsOfFile: url.path(percentEncoded: false)) { return image }
-        try files.prepare(size.file)
-        try await client.download("\(Self.photoPath(photoId))/\(size.file.rawValue)", to: url)
+        guard let hash = await contentHash(of: photoId) else { return try await unsavedThumbnail(for: photoId, size: size) }
+        let key = "\(size.file.rawValue)/\(PhotoFileCache.fileName(of: photoId, sha256: hash))"
+        if size == .small, let image = loads.remembered(key) { return image }
+        let url = try await savedFile(of: photoId, sha256: hash, size.file)
         guard let image = UIImage(contentsOfFile: url.path(percentEncoded: false)) else {
             // 그림이 아닌 파일을 남겨 두면 다음에도 같은 실패를 캐시에서 꺼낸다.
             try? FileManager.default.removeItem(at: url)
             throw APIError.invalidResponse(status: 200)
         }
-        return image
+        return size == .small ? await remember(image, as: key) : image
     }
 
     /// 그린 그림은 폰에 두고 다시 그리지 않는다. 이름에 편집 글자의 해시가 들어가 편집이 바뀌면 새로 그린다.
@@ -190,14 +199,78 @@ struct HTTPPhotoRepository: PhotoRepository {
         guard let editJson, case .edited(let edit) = PhotoEdit.read(editJson), edit.changesPicture else {
             return try await thumbnail(for: photoId, size: size)
         }
-        let url = files.url(ofEdited: photoId, editJson: editJson, size.file)
-        if let image = UIImage(contentsOfFile: url.path(percentEncoded: false)) { return image }
+        guard let hash = await contentHash(of: photoId) else {
+            let original = try await thumbnail(for: photoId, size: size)
+            guard let image = edit.rendered(original) else { throw PhotoEditRenderFailed() }
+            return image
+        }
+        let key = "edited_\(size.file.rawValue)/\(PhotoFileCache.editedFileName(of: photoId, sha256: hash, editJson: editJson))"
+        if size == .small, let image = loads.remembered(key) { return image }
+        if let url = files.existingEdited(photoId, sha256: hash, editJson: editJson, size.file),
+           let image = UIImage(contentsOfFile: url.path(percentEncoded: false)) {
+            return size == .small ? await remember(image, as: key) : image
+        }
         let original = try await thumbnail(for: photoId, size: size)
         guard let image = edit.rendered(original), let data = image.jpegData(compressionQuality: 0.9) else {
             throw PhotoEditRenderFailed()
         }
         // 못 써도 그린 그림은 보인다. 다음에 다시 그린다.
-        try? files.saveEdited(data, of: photoId, editJson: editJson, size.file)
+        try? files.saveEdited(data, of: photoId, sha256: hash, editJson: editJson, size.file)
+        return size == .small ? await remember(image, as: key) : image
+    }
+
+    /// 파일만 받아 둔다. 다른 곳이 같은 파일을 받는 중이면 그것을 기다리고, 이 작업이 취소돼도 그쪽의 받기는 이어진다.
+    func prefetchThumbnail(for photoId: Photo.ID, size: ThumbnailSize) async {
+        guard let hash = await contentHash(of: photoId) else { return }
+        _ = try? await savedFile(of: photoId, sha256: hash, size.file)
+    }
+
+    /// 최근 확대한 원본은 Caches에 남긴다(`PhotoFileCache.trimOriginals`). 원본의 R2 키가 내용 해시라 같은 이름이면 같은 파일이다.
+    /// 읽지 못한 파일은 지워서 다음에 다시 받는다.
+    func viewOriginal(of photo: Photo, decode: @Sendable (URL) -> UIImage?) async throws -> UIImage? {
+        let url = try await savedFile(of: photo.id, sha256: photo.sha256, .original)
+        guard let image = decode(url) else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        files.trimOriginals(keeping: url)
+        return image
+    }
+
+    /// 받아 둔 목록에서 찾은 원본 해시. 목록에 없는 사진이면 nil이다. 받기는 하지 않는다.
+    func contentHash(of photoId: Photo.ID) async -> String? {
+        if let knownHash { return await knownHash(photoId) }
+        guard let received = await library.lastReceived() else { return nil }
+        return loads.hashes.hash(of: photoId, in: received)
+    }
+
+    private func savedFile(of photoId: Photo.ID, sha256: String, _ file: PhotoFileCache.File) async throws -> URL {
+        if let url = files.existing(photoId, sha256: sha256, file) { return url }
+        let url = files.url(of: photoId, sha256: sha256, file)
+        try await loads.downloads.run(url) { [files, client] in
+            // 앞서 같이 받던 쪽이 막 끝냈으면 다시 받지 않는다.
+            guard !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return }
+            try files.prepare(file)
+            try await client.download("\(Self.photoPath(photoId))/\(file.rawValue)", to: url)
+        }
+        return url
+    }
+
+    /// 화면에 그리기 전에 메인 스레드 밖에서 풀어 둔다. 풀지 못하면 그대로 쓴다.
+    private func remember(_ image: UIImage, as key: String) async -> UIImage {
+        let prepared = await image.byPreparingForDisplay() ?? image
+        loads.remember(prepared, as: key)
+        return prepared
+    }
+
+    /// 받아 둔 목록에 없는 사진(목록을 받기 전, 다른 기기가 막 올린 사진)은 어느 원본의 그림인지 몰라 폰에 남기지 않는다.
+    private func unsavedThumbnail(for photoId: Photo.ID, size: ThumbnailSize) async throws -> UIImage {
+        let directory = URL.temporaryDirectory.appending(path: "UnsavedThumbnails", directoryHint: .isDirectory)
+        let url = directory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try await client.download("\(Self.photoPath(photoId))/\(size.file.rawValue)", to: url)
+        guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { throw APIError.invalidResponse(status: 200) }
         return image
     }
 

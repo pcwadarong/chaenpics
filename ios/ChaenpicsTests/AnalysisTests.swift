@@ -272,14 +272,15 @@ struct AnalysisOfflineTests {
         try files.prepare(.thumbSm)
         let jpeg = try #require(UIImage(cgImage: solidImage(width: 512, height: 384)).jpegData(compressionQuality: 0.8))
         for photo in photos.dropLast() {
-            try jpeg.write(to: files.url(of: photo.id, .thumbSm))
+            try jpeg.write(to: files.url(of: photo.id, sha256: photo.sha256, .thumbSm))
         }
+        let hashes = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0.sha256) })
 
         power.isDown = true
         let restarted = makeRepository(host: host, files: files, cache: LibraryCache(directory: cache.directory))
         let ids = try await restarted.allPhotos().map(\.id)
         let analyzer = FakeAnalyzer()
-        let queue = AnalysisQueue(ledger: emptyLedger(), images: SavedThumbnailSource(files: files), analyzers: [analyzer])
+        let queue = AnalysisQueue(ledger: emptyLedger(), images: SavedThumbnailSource(files: files) { hashes[$0] }, analyzers: [analyzer])
         let report = await queue.run(ids)
 
         #expect(ids == photos.map(\.id))
@@ -294,9 +295,9 @@ struct AnalysisOfflineTests {
         let files = PhotoFileCache(directory: URL.temporaryDirectory.appending(path: "AnalysisFiles-\(UUID().uuidString)"))
         try files.prepare(.thumbSm)
         let png = try #require(UIImage(cgImage: solidImage(width: 1024, height: 768)).pngData())
-        try png.write(to: files.url(of: "big", .thumbSm))
-        try Data("not an image".utf8).write(to: files.url(of: "broken", .thumbSm))
-        let source = SavedThumbnailSource(files: files)
+        try png.write(to: files.url(of: "big", sha256: testContentHash("big"), .thumbSm))
+        try Data("not an image".utf8).write(to: files.url(of: "broken", sha256: testContentHash("broken"), .thumbSm))
+        let source = SavedThumbnailSource(files: files) { testContentHash($0) }
 
         let image = try #require(try await source.image(for: "big"))
         #expect((image.width, image.height) == (512, 384))

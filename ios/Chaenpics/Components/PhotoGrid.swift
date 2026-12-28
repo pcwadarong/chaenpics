@@ -98,6 +98,7 @@ struct PhotoGrid: View {
     @State private var headerHeights = HeaderHeights()
     @State private var zoom = GridZoom()
     @State private var joined = JoinedSections()
+    @State private var prefetch = ThumbnailPrefetch()
     @AppStorage(GridColumns.storageKey) private var storedColumns = GridColumns.standard
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -207,6 +208,15 @@ struct PhotoGrid: View {
                 visibleSections.viewport = $0
                 builtRange = BuiltRange(keeping: builtRange, around: $0, in: visibleSections)
             }
+            // 그릴 범위나 칸 크기가 바뀔 때만 미리 받을 범위를 다시 잡는다. 스크롤하는 동안 매 프레임 칸을 세지 않는다.
+            // 폭을 재기 전에는 칸 크기가 0이라 모든 칸이 한 화면에 드는 것으로 계산돼서 건너뛴다.
+            .onChange(of: PrefetchWindow(range: built, width: gridWidth, columns: columns)) {
+                guard gridWidth > 0, visibleSections.viewport.height > 0 else { return }
+                prefetch.update(ThumbnailPrefetch.photoIds(around: visibleSections.viewport, in: laid, tops: tops)) { [repository] in
+                    await repository.prefetchThumbnail(for: $0, size: .small)
+                }
+            }
+            .onDisappear { prefetch.cancelAll() }
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
                 scrollDate?.follow(gridTop: $0, in: laid, tops: tops)
             }
@@ -370,6 +380,12 @@ struct PhotoGrid: View {
         }
         .hidden()
         .accessibilityHidden(true)
+    }
+
+    private struct PrefetchWindow: Equatable {
+        let range: ClosedRange<CGFloat>?
+        let width: CGFloat
+        let columns: Int
     }
 
     private struct Arrangement: Equatable {

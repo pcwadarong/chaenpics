@@ -4,7 +4,8 @@ import Observation
 import UIKit
 
 /// 크게 키운 사진의 원본 그림. 1600px 썸네일로는 흐려질 만큼 키웠을 때만 받고, 보이는 사진 한 장의 것만 들고 있는다.
-/// 원본은 캐시에 두지 않는다. 받은 파일은 그림으로 읽자마자 지우고, 다른 사진으로 넘기거나 화면을 닫으면 그림도 놓는다.
+/// 다른 사진으로 넘기거나 화면을 닫으면 그림을 놓는다. 받은 원본 파일은 서버 저장소가 최근 20장까지 남겨
+/// 같은 사진을 다시 확대할 때 다시 받지 않는다(`HTTPPhotoRepository.viewOriginal`, docs/CACHING.md 7절).
 /// 편집한 사진은 원본에 같은 편집을 입혀 그린다(docs/PHOTO_EDIT.md 2절 "확대").
 @MainActor @Observable
 final class ZoomedOriginal {
@@ -28,16 +29,15 @@ final class ZoomedOriginal {
             try? FileManager.default.removeItem(at: Self.directory)
         }
         self.init { photo in
-            let url = Self.directory.appending(path: UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at: url) }
-            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-            try await repository.copyOriginal(of: photo, to: url)
-            guard let image = Self.decode(url, photo: photo) else { throw CocoaError(.fileReadCorruptFile) }
+            guard let image = try await repository.viewOriginal(of: photo, decode: { Self.decode($0, photo: photo) }) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
             return image
         }
     }
 
-    nonisolated private static let directory = URL.temporaryDirectory.appending(path: "ZoomedOriginals", directoryHint: .isDirectory)
+    /// 폰에 남기지 않는 저장소(`PhotoRepository.viewOriginal`의 기본)가 잠깐 받아 두는 곳.
+    nonisolated static let directory = URL.temporaryDirectory.appending(path: "ZoomedOriginals", directoryHint: .isDirectory)
     /// 받다가 앱이 꺼지면 남은 파일을 지울 사람이 없다. 앱을 켠 뒤 처음 사진 화면을 열 때 한 번 비운다.
     private static var leftoversRemoved = false
 
