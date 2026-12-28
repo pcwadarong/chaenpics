@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import Chaenpics
 
@@ -186,6 +187,82 @@ struct FaceVectorTests {
         #expect(FileManager.default.fileExists(atPath: pending.path()))
     }
 
+    @Test("버전 3을 옮기다 파일 탓이 아닌 오류로 멈추면 파일을 지우지 않고 그 실행은 쓰지 않으며, 다음에 켤 때 옮겨야 한다")
+    func version3CacheThatCannotMoveYetStays() async throws {
+        let server = try newServer()
+        let host = FakeServer.start(server.handle)
+        let cache = emptyCache()
+        let first = library(host, cache)
+        let fetched = try await first.refresh()
+        await first.untilVectorsFilled()
+        try downgradeToVersion3(cache.directory, vectors: try vectorsBySeed())
+        let file = cache.directory.appending(path: "library.sqlite")
+        // `LibraryCache`로 읽으면 그때 옮긴다. 옮기기 전의 토큰은 파일에서 바로 읽는다.
+        let token = try SQLiteDatabase(path: file.path()).column("SELECT value FROM meta WHERE key = 'sync_token'").first
+        #expect(token != nil)
+        // 읽기 전용이면 옮기는 트랜잭션이 쓰지 못해 되돌아간다. 디스크가 모자란 때(`SQLITE_FULL`)와 같은 갈래다.
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path())
+        let version = {
+            try SQLiteDatabase(path: file.path()).column("PRAGMA user_version").first.map { String(decoding: $0, as: UTF8.self) }
+        }
+
+        let stuck = LibraryCache(directory: cache.directory)
+        #expect(await stuck.load() == nil)
+        #expect(await !stuck.save(fetched, syncPoint: SyncPoint(token: "new", fullAt: .now)))
+        await stuck.saveInboxFolderId("folder-new")
+        #expect(await stuck.faceVectorIds().isEmpty)
+        #expect(FileManager.default.fileExists(atPath: file.path()))
+        #expect(try version() == "3")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path())
+        // 같은 실행에서는 다시 옮기지 않는다.
+        #expect(await stuck.load() == nil)
+        #expect(try version() == "3")
+        let next = LibraryCache(directory: cache.directory)
+        #expect(try #require(await next.load()).faces == fetched.faces)
+        #expect(await next.syncPoint()?.token == token.map { String(decoding: $0, as: UTF8.self) })
+        #expect(await next.inboxFolderId() != "folder-new")
+        #expect(await next.faceVectors() == onDisk(try vectorsBySeed()))
+        #expect(try version() == "4")
+    }
+
+    @Test("옮기기 오류는 줄을 풀지 못했거나 파일이 깨졌을 때만 파일 탓으로 보고, 디스크 모자람과 읽기·쓰기 오류는 다시 해야 한다")
+    func moveFailureCauses() {
+        for code in [SQLITE_FULL, SQLITE_IOERR, SQLITE_IOERR | (3 << 8), SQLITE_READONLY, SQLITE_BUSY, SQLITE_NOMEM] {
+            #expect(!LibraryCache.isBroken(by: SQLiteDatabase.Failure(code: code)), "\(code)")
+        }
+        for code in [-1, SQLITE_CORRUPT, SQLITE_NOTADB, SQLITE_CONSTRAINT, SQLITE_CONSTRAINT | (6 << 8)] {
+            #expect(LibraryCache.isBroken(by: SQLiteDatabase.Failure(code: code)), "\(code)")
+        }
+        #expect(LibraryCache.isBroken(by: DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: ""))))
+    }
+
+    @Test("저장하다 파일을 새로 만들면 디스크에 있다고 알던 벡터를 버리고 다시 받아야 한다")
+    func savingIntoNewFileFetchesVectorsAgain() async throws {
+        let server = try newServer()
+        let host = FakeServer.start(server.handle)
+        let cache = emptyCache()
+        let first = library(host, cache)
+        _ = try await first.refresh()
+        await first.untilVectorsFilled()
+        // 다시 켜면 벡터를 메모리에 읽지 않고, 디스크에 있다는 것만 안다.
+        let restarted = library(host, cache)
+        _ = try await restarted.current()
+        await restarted.untilSavedSynced()
+        await restarted.untilVectorsFilled()
+        #expect(vectorRequests(host).count == 1)
+
+        // 줄의 표가 없으면 바뀐 줄만 고치는 쓰기가 실패해 `save`가 파일을 지우고 새로 쓴다. 새 파일에는 벡터가 없다.
+        let database = try SQLiteDatabase(path: cache.directory.appending(path: "library.sqlite").path())
+        try database.execute("DROP TABLE items")
+        server.changeElsewhere { seed in seed.library.photos[0].favorite.toggle() }
+        _ = try await restarted.refresh()
+        await restarted.untilVectorsFilled()
+        #expect(vectorRequests(host).count == 2)
+        #expect(await LibraryCache(directory: cache.directory).faceVectors() == onDisk(try vectorsBySeed()))
+        #expect(try await restarted.comparableFaces().allSatisfy { !$0.hasEmbedding || $0.embedding != nil })
+    }
+
     @Test("벡터를 받다 끊기면 받은 데까지 두고, 다음에 켤 때 남은 것만 이어 받아야 한다")
     func interruptedVectorsResume() async throws {
         let server = try newServer()
@@ -245,6 +322,40 @@ struct FaceVectorTests {
         #expect(vectorRequests(host).count == 2)
         #expect(fullFetches(host) == 1)
         #expect(try await first.comparableFaces().contains { $0.embedding?.isEmpty == false })
+    }
+
+    @Test("받는 중에 로그아웃하면 기기 등록 해제를 기다리는 사이 끝난 받기가 쓴 벡터도 지워야 한다")
+    func signOutDuringFetchKeepsVectorsGone() async throws {
+        let server = try newServer()
+        let gate = Gate()
+        let isGated = HitCount()
+        let host = FakeServer.start { request in
+            guard isGated.value == 1, request.path != "/faces/embeddings" else { return server.handle(request) }
+            isGated.add()
+            return .later {
+                _ = await gate.enter()
+                return server.handle(request)
+            }
+        }
+        let cache = emptyCache()
+        let first = library(host, cache)
+        _ = try await first.refresh()
+        await first.untilVectorsFilled()
+        server.changeElsewhere { seed in seed.library.photos[0].favorite.toggle() }
+
+        isGated.add()
+        let fetching = Task { try? await first.refresh() }
+        await gate.waitForCalls(1)
+        // 기기 등록 해제를 기다리는 사이 받던 것이 끝나고, 버려진 받기를 기다리던 읽기가 다시 받아 벡터까지 채운다.
+        await first.signOut {
+            #expect(await LibraryCache(directory: cache.directory).faceVectorIds().isEmpty)
+            await gate.open(1)
+            _ = await fetching.value
+            await first.untilSavedSynced()
+            await first.untilVectorsFilled()
+        }
+        await first.untilVectorsFilled()
+        #expect(await LibraryCache(directory: cache.directory).faceVectorIds().isEmpty)
     }
 
     @Test("embedding=0을 모르는 옛 서버면 목록에 든 벡터를 떼어 두고 벡터를 따로 묻지 않아야 한다")

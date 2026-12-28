@@ -52,8 +52,8 @@ struct ChaenpicsApp: App {
             let model: LoginModel? = LoginModel(
                 session: session, server: HTTPLoginServer(baseURL: baseURL),
                 beforeSignOut: {
-                    await DeviceRegistrar.shared?.signOut()
-                    await repository.forgetFaceVectors()
+                    // 기기 등록 해제는 네트워크라, 벡터를 그 앞에서 지워 그사이 앱이 꺼져도 남지 않게 한다.
+                    await repository.forgetFaceVectors { await DeviceRegistrar.shared?.signOut() }
                 }
             )
             let isSignedIn: @MainActor () -> Bool = { session.isSignedIn }
