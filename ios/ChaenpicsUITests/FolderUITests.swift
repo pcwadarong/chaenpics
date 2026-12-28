@@ -97,7 +97,7 @@ final class FolderUITests: AppUITestCase {
         capture("memos")
 
         back(to: "폴더")
-        open("날짜별, 연·월·주·달력")
+        open("날짜별")
         open("이전 달")
         open("이전 달")
         open("2026.10.02 금, 사진 12장, 메모 있음")

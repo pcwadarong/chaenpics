@@ -6,15 +6,15 @@ import UIKit
 /// 날짜별 보기가 고른 보기와 날짜에 따라 무엇을 보여주는지.
 @MainActor
 struct DaysScreenTests {
-    private func screen(_ library: MockLibrary, open: @escaping (FolderRoute) -> Void = { _ in }) throws -> HostedScreen {
+    private func screen(_ library: MockLibrary, open: @escaping (Photo.ID, [Photo.ID]) -> Void = { _, _ in }) throws -> HostedScreen {
         let repository = MockPhotoRepository(library: library)
         return try HostedScreen(DaysScreen(repository: repository, editor: PhotoEditor(repository: repository), open: open))
     }
 
     @Test("날짜별에 들어갔을 때, 마지막으로 찍은 달이 나오고 날짜를 누르면 그날의 사진과 메모가 보여야 한다", .timeLimit(.minutes(1)))
     func calendarShowsDay() async throws {
-        var opened: [FolderRoute] = []
-        let screen = try screen(.load()) { opened.append($0) }
+        var opened: [(Photo.ID, [Photo.ID])] = []
+        let screen = try screen(.load()) { opened.append(($0, $1)) }
         try await screen.find("2026.12")
         #expect(screen.element("달력")?.isSelected == true)
         #expect(screen.element("2026.12.18 금, 사진 2장")?.isSelected == true)
@@ -33,11 +33,8 @@ struct DaysScreenTests {
         }
 
         try await screen.tap("사진, 2026.10.02 · 애월")
-        guard case .photo("photo-39", let photoIds, "날짜별") = opened.first else {
-            Issue.record("\(opened)")
-            return
-        }
-        #expect(photoIds.count == 12)
+        #expect(opened.map(\.0) == ["photo-39"])
+        #expect(opened.first?.1.count == 12)
 
         try await screen.tap("2026.10.05 월, 사진 없음")
         try await screen.find("이날 찍은 사진이 없어요")
@@ -71,7 +68,7 @@ struct DaysScreenTests {
         let repository = MockPhotoRepository(library: try .load())
         // 머리의 "선택"은 내비게이션 막대에 있어 밀어 넣은 화면으로 띄운다.
         let screen = try HostedScreen(
-            DaysScreen(repository: repository, editor: PhotoEditor(repository: repository)) { _ in }, pushed: true
+            DaysScreen(repository: repository, editor: PhotoEditor(repository: repository)) { _, _ in }, pushed: true
         )
         // 달력: 고른 날의 사진을 고른다.
         try await screen.find("2026.12.18 금, 사진 2장")
@@ -102,7 +99,7 @@ struct DaysScreenTests {
         let library = try MockLibrary.load()
         let repository = MockPhotoRepository(library: library)
         let editor = PhotoEditor(repository: repository)
-        let screen = try HostedScreen(DaysScreen(repository: repository, editor: editor) { _ in })
+        let screen = try HostedScreen(DaysScreen(repository: repository, editor: editor) { _, _ in })
         try await screen.find("2026.12.18 금, 사진 2장")
         for photo in library.photos where ["photo-01", "photo-02"].contains(photo.id) {
             try await editor.save(PhotoEdits(takenAtOverride: photo.takenAtMoved(to: gmtDay("2026-12-01"))), for: photo.id)
@@ -116,7 +113,7 @@ struct DaysScreenTests {
         let library = try MockLibrary.load()
         let repository = MockPhotoRepository(library: library)
         let screen = try HostedScreen(
-            DaysScreen(date: gmtDay("2026-10-05"), repository: repository, editor: PhotoEditor(repository: repository)) { _ in }
+            DaysScreen(date: gmtDay("2026-10-05"), repository: repository, editor: PhotoEditor(repository: repository)) { _, _ in }
         )
         #expect(try await screen.find("2026.10.05 월, 사진 없음").isSelected)
         let otherDay = try await screen.find("2026.10.02 금, 사진 12장, 메모 있음")

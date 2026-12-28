@@ -632,7 +632,7 @@ struct PurgeFormTests {
         clock.advance(60 * day)
         try await base.trash(locked)
         let editor = PhotoEditor(repository: base)
-        let screen = try HostedScreen(DaysScreen(repository: base, editor: editor) { _ in })
+        let screen = try HostedScreen(DaysScreen(repository: base, editor: editor) { _, _ in })
         try await screen.find("2026.12.18 금, 사진 없음")
         let photos = library.photos.filter { locked.contains($0.id) }
         #expect(await BatchForm(target: BatchTarget(action: .restore, photos: photos), editor: editor).save())
@@ -641,7 +641,7 @@ struct PurgeFormTests {
         #expect(await BatchForm(target: BatchTarget(action: .trash, photos: [photos[0]]), editor: editor).save())
         #expect(await PurgeForm(target: try await base.target(["photo-01"]), editor: editor).purge())
         try await screen.find("2026.12.18 금, 사진 1장")
-        let reopened = try HostedScreen(DaysScreen(repository: base, editor: editor) { _ in })
+        let reopened = try HostedScreen(DaysScreen(repository: base, editor: editor) { _, _ in })
         try await reopened.find("2026.12.18 금, 사진 1장")
     }
 }

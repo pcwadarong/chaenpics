@@ -23,9 +23,19 @@ struct DaysScreen: View {
         }
     }
 
+    /// 탭의 첫 화면인지, 메모나 검색에서 하루를 눌러 쌓은 화면인지. 머리 모양과 뒤로가기가 다르다.
+    enum Placement {
+        case tab, pushed
+    }
+
+    /// 여기서 연 사진 화면의 뒤로 버튼에 쓰는 이름.
+    static let origin = AppTab.days.label
+
     let repository: any PhotoRepository
     let editor: PhotoEditor
-    let open: (FolderRoute) -> Void
+    let placement: Placement
+    /// 누른 사진과, 사진 화면에서 넘길 순서.
+    let open: (Photo.ID, [Photo.ID]) -> Void
 
     @State private var model: DaysModel
     @State private var mode = Mode.calendar
@@ -42,9 +52,11 @@ struct DaysScreen: View {
 
     /// `date`를 정하면 그날부터 보여준다.
     init(
-        date: Date? = nil, repository: any PhotoRepository, editor: PhotoEditor, open: @escaping (FolderRoute) -> Void
+        date: Date? = nil, placement: Placement = .pushed, repository: any PhotoRepository, editor: PhotoEditor,
+        open: @escaping (Photo.ID, [Photo.ID]) -> Void
     ) {
         _date = State(initialValue: date)
+        self.placement = placement
         self.repository = repository
         self.editor = editor
         self.open = open
@@ -72,10 +84,7 @@ struct DaysScreen: View {
             },
             reload: model.loader.load
         ) {
-            SubScreen(title: "날짜별", meta: library?.days.photoCount.photoCountText) {
-                SelectToggle(selection: $selection)
-                    .disabled(selection == nil && shown?.cells.isEmpty != false)
-            } content: {
+            frame(photoCount: library?.days.photoCount, canSelect: selection != nil || shown?.cells.isEmpty == false) {
                 LoadableView(loader: model.loader, failureMessage: "사진을 불러오지 못했어요") { library in
                     if let shownDate, let shown {
                         loaded(library.days, date: shownDate, shown: shown)
@@ -122,7 +131,7 @@ struct DaysScreen: View {
                     selection: $selection,
                     removedMemo: editor.lastRemoved(.memo, of: day.owner),
                     repository: repository,
-                    open: { open(.photo($0.id, in: day.photos.map(\.id), from: "날짜별")) },
+                    open: { open($0.id, day.photos.map(\.id)) },
                     showAll: { showsWholeDay = true },
                     editMemo: { editedMemo = AttachmentTarget(owner: day.owner, item: $0, items: day.memos) },
                     undoRemoval: { removed in Task { await editor.undo(removed) } }
@@ -175,9 +184,39 @@ struct DaysScreen: View {
                 sections: sections,
                 repository: repository,
                 editCount: model.loader.appliedEditCount,
-                actions: .init(open: { open(.photo($0.id, in: photoIds, from: "날짜별")) }, toggleStack: { _ in }),
+                actions: .init(open: { open($0.id, photoIds) }, toggleStack: { _ in }),
                 selection: $selection
             )
+        }
+    }
+
+    /// 탭의 첫 화면은 다른 탭처럼 큰 탭 머리, 쌓은 화면은 뒤로 버튼이 있는 막대다. 고르기 버튼과 장 수는 둘 다 같다.
+    @ViewBuilder
+    private func frame(photoCount: Int?, canSelect: Bool, @ViewBuilder content: () -> some View) -> some View {
+        let select = SelectToggle(selection: $selection).disabled(!canSelect)
+        switch placement {
+        case .tab:
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        TabHeader(tab: .days) { select.buttonStyle(.headerIcon) }
+                        if let photoCount {
+                            Text(photoCount.photoCountText)
+                                .font(Theme.Fonts.meta())
+                                .foregroundStyle(Theme.Colors.pencil)
+                        }
+                    }
+                    .padding(.horizontal, Theme.Spacing.screenMargin)
+                    content()
+                        .padding(.top, 16)
+                }
+                .padding(.bottom, Theme.Spacing.screenMargin)
+            }
+            .refreshesLibrary()
+            .background(SwipeBackEnabler())
+            .screenBackground()
+        case .pushed:
+            SubScreen(title: Self.origin, meta: photoCount?.photoCountText) { select } content: { content() }
         }
     }
 }

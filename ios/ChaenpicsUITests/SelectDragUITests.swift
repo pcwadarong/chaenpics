@@ -11,7 +11,7 @@ final class SelectDragUITests: AppUITestCase {
 
     /// 날짜별을 해 보기로 연다. 세그먼트 칸은 버튼이 아니라 이름으로 찾는다.
     private func showYear() {
-        open("날짜별, 연·월·주·달력")
+        open("날짜별")
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "연")).firstMatch.tap()
     }
 

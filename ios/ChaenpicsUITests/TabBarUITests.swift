@@ -6,9 +6,13 @@ final class TabBarUITests: AppUITestCase {
     func testEachTabIsOneButton() {
         app.launch()
         XCTAssertTrue(app.buttons["폴더"].appears(within: 10))
-        for (label, icon) in [("폴더", "folder"), ("정리", "sparkles.2"), ("인물", "person.2"), ("설정", "gearshape")] {
+        for (label, icon) in [("폴더", "folder"), ("날짜별", "calendar"), ("정리", "sparkles.2"), ("인물", "person.2"), ("설정", "gearshape")] {
             XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", label)).count, 1, label)
             XCTAssertFalse(app.buttons[icon].exists, icon)
+            // 다섯 칸이 되어도 누르는 자리가 44pt 아래로 줄지 않아야 한다.
+            let frame = app.buttons[label].frame
+            XCTAssertGreaterThanOrEqual(frame.width, 44, label)
+            XCTAssertGreaterThanOrEqual(frame.height, 44, label)
         }
         XCTAssertTrue(app.buttons["폴더"].isSelected)
         app.buttons["정리"].tap()
