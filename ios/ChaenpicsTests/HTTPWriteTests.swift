@@ -800,6 +800,47 @@ struct HTTPWriteWithoutChangeIdTests {
         }
     }
 
+    /// 폴더 지우기는 `POST /folders/:id/remove|trash`에 change_id와 확인한 두 수를 보내고, 서버 답(api/src/routes/folders.ts
+    /// `removal`, `trashing`)의 모양을 그대로 읽는다. 다시 보낸 요청의 답은 `undone`으로 되돌린 것인지 알린다. 수가 다르면 409다.
+    @Test func deleteFolderReadsServerReply() async throws {
+        let seed = try SeedServer()
+        let posts = HitCount()
+        let host = FakeServer.start { [seed] request in
+            guard request.httpMethod == "POST" else { return seed.reply(request, revision: "r1") }
+            posts.add()
+            switch posts.value {
+            case 1:
+                return .json(200, #"{"change_id":"c1","folder_id":"folder-jeju","photo_count":4,"folder_count":2,"parent_id":"folder-travel","photo_folder_id":"folder-travel","undone":false}"#)
+            case 2:
+                return .json(200, #"{"change_id":"c2","folder_id":"folder-keep","photo_count":6,"folder_count":1,"undone":true}"#)
+            default:
+                return .json(409, #"{"error":"confirmation_required","photo_count":7,"folder_count":1}"#)
+            }
+        }
+        let repository = makeRepository(host: host)
+        _ = try await repository.folders()
+
+        let removed = try await repository.deleteFolder(
+            "folder-jeju", mode: .remove, confirmed: FolderCounts(photoCount: 4, folderCount: 2), changeId: "c1"
+        )
+        #expect(removed == FolderDeletion(id: "c1", folderId: "folder-jeju", mode: .remove, photoCount: 4))
+        let request = try #require(FakeServer.requests(host).first { $0.httpMethod == "POST" })
+        #expect(request.url?.path == "/folders/folder-jeju/remove")
+        #expect(request.json["change_id"] as? String == "c1")
+        #expect(request.json["confirmed_photo_count"] as? Int == 4)
+        #expect(request.json["confirmed_folder_count"] as? Int == 2)
+
+        let replayed = try await repository.deleteFolder(
+            "folder-keep", mode: .trash, confirmed: FolderCounts(photoCount: 6, folderCount: 1), changeId: "c2"
+        )
+        #expect(replayed.isUndone)
+        #expect(FakeServer.requests(host).last { $0.httpMethod == "POST" }?.url?.path == "/folders/folder-keep/trash")
+
+        await #expect(throws: PhotoRepositoryError.folderCountsChanged(FolderCounts(photoCount: 7, folderCount: 1))) {
+            try await repository.deleteFolder("folder-keep", mode: .trash, confirmed: FolderCounts(photoCount: 6, folderCount: 1), changeId: "c3")
+        }
+    }
+
     /// 맨 위 폴더도 `parent_id`를 `null`로 보낸다. 빼면 서버가 400으로 거절한다.
     @Test func topFolderSendsNullParent() async throws {
         let host = FakeServer.start { _ in

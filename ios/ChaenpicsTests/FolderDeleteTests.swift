@@ -94,7 +94,7 @@ struct FolderDeleteTests {
         #expect(!folders.contains { $0.id == "folder-jeju" })
         #expect(folders.filter { $0.parentId == "folder-travel" }.map(\.name).sorted() == ["1일차", "2일차"])
         #expect(try await repository.photos(in: "folder-travel").count == 4)
-        #expect(deleter.goneFolderIds == ["folder-jeju"])
+        #expect(deleter.justGone.folderIds == ["folder-jeju"])
         #expect(deleter.changeCount > before)
         let done = try #require(deleter.deletions.last)
         #expect(done.deletion.photoCount == 4)
@@ -114,7 +114,7 @@ struct FolderDeleteTests {
         #expect(!folders.contains { ["folder-jeju", "folder-jeju-day1", "folder-jeju-day2"].contains($0.id) })
         #expect(try await repository.allPhotos().count == 60 - 27)
         #expect(try await repository.trashedPhotos().count == 27)
-        #expect(deleter.goneFolderIds == ["folder-jeju", "folder-jeju-day1", "folder-jeju-day2"])
+        #expect(deleter.justGone.folderIds == ["folder-jeju", "folder-jeju-day1", "folder-jeju-day2"])
         #expect(deleter.deletions.last?.summary == "2026.10 제주 폴더를 휴지통으로 보냈어요")
         #expect(deleter.deletions.last?.staysOpen == false)
     }
@@ -148,7 +148,7 @@ struct FolderDeleteTests {
         let failure = try #require(deleter.failures.first)
         #expect(failure.reason == .unknown)
         #expect(failure.message == "간직 폴더를 지웠는지 확인하지 못했어요")
-        #expect(deleter.goneFolderIds.isEmpty)
+        #expect(deleter.justGone.serial == 0)
         #expect(try await repository.folders().contains { $0.id == "folder-keep" })
 
         deleter.retry(failure)
@@ -215,8 +215,8 @@ struct FolderDeleteTests {
         await repository.editGate.open(1)
         await editor.folderDeleter.untilIdle()
 
-        #expect(editor.folderDeleter.goneFolderIds == ["folder-jeju"])
-        #expect(FolderRoute.closing(editor.folderDeleter.goneFolderIds, in: path) == path)
+        #expect(editor.folderDeleter.justGone.folderIds == ["folder-jeju"])
+        #expect(FolderRoute.closing(editor.folderDeleter.justGone.folderIds, in: path) == path)
         // 그대로 안에 있었다면 제주와 그 안의 화면이 닫힌다.
         let inside: [FolderRoute] = [
             .folder(travel), .folder(jeju, parents: [travel]), .folder(try await Self.folder("folder-jeju-day1", in: base), parents: [travel, jeju]),
@@ -245,7 +245,6 @@ struct FolderDeleteTests {
         #expect(folders.first { $0.id == "folder-jeju" }?.parentId == "folder-travel")
         #expect(folders.filter { $0.parentId == "folder-jeju" }.count == 2)
         #expect(try await repository.photos(in: "folder-jeju").count == 4)
-        #expect(deleter.goneFolderIds.isEmpty)
         #expect(deleter.deletions.isEmpty)
     }
 
@@ -294,6 +293,125 @@ struct FolderDeleteTests {
 
         let names = try await repository.folders().filter { $0.parentId == "folder-travel" }.map(\.name).sorted()
         #expect(names == ["1일차", "1일차 (2)", "2일차"])
+    }
+
+    @Test("앞서 지운 폴더가 다른 곳에서 되살아났을 때, 다음 지우기는 이번에 지운 폴더의 화면만 닫아야 한다", .timeLimit(.minutes(1)))
+    func closesOnlyJustDeleted() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let deleter = FolderDeleter(repository: repository)
+        deleter.send(try await Self.plan("folder-keep", in: repository), mode: .remove)
+        await deleter.untilIdle()
+        // 다른 기기가 되돌려 간직이 다시 있다. 이 앱의 되돌리기 알림은 그대로다.
+        _ = try await repository.undoChange(id: try #require(deleter.deletions.last).id, confirmedCount: 6)
+
+        deleter.send(try await Self.plan("folder-blog", in: repository), mode: .remove)
+        await deleter.untilIdle()
+
+        #expect(deleter.justGone == FolderDeleter.Gone(serial: 2, folderIds: ["folder-blog"]))
+    }
+
+    @Test("되돌린 뒤 답만 잃고 다시 눌렀을 때, 이미 되돌렸다는 답을 성공으로 받아 알림을 치우고 다시 읽어야 한다", .timeLimit(.minutes(1)))
+    func undoAgainAfterLostAnswer() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let deleter = FolderDeleter(repository: repository)
+        deleter.send(try await Self.plan("folder-jeju", in: repository), mode: .remove)
+        await deleter.untilIdle()
+        let done = try #require(deleter.deletions.last)
+        // 첫 되돌리기는 서버에 들어갔지만 답을 잃었다.
+        _ = try await repository.undoChange(id: done.id, confirmedCount: 4)
+        let before = deleter.changeCount
+
+        try await deleter.undo(done)
+
+        #expect(deleter.deletions.isEmpty)
+        #expect(deleter.changeCount == before + 1)
+        #expect(try await repository.folders().contains { $0.id == "folder-jeju" })
+    }
+
+    @Test("되돌리려는 사이 장 수가 달라졌을 때, 새 수를 알리고 다시 시도는 그 수로 되돌려야 한다", .timeLimit(.minutes(1)))
+    func undoAsksAgainWithNewCount() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let editor = PhotoEditor(repository: repository)
+        let deleter = editor.folderDeleter
+        let plan = try await Self.plan("folder-keep", in: repository)
+        deleter.send(plan, mode: .remove)
+        await deleter.untilIdle()
+        let real = try #require(deleter.deletions.last)
+        // 화면이 아는 수가 서버와 다르다(5장).
+        let stale = FolderDeleter.Done(
+            deletion: FolderDeletion(id: real.id, folderId: "folder-keep", mode: .remove, photoCount: 5), plan: plan
+        )
+
+        let didUndo = await editor.runUndo(stale.id, prompt: stale.undoPrompt(in: deleter))
+        #expect(!didUndo)
+        let failure = try #require(editor.undoFailures.first)
+        #expect(failure.message == "그사이 되돌릴 사진이 6장이 되었어요. 다시 시도하면 6장을 되돌려요")
+        #expect(failure.form.canUndo)
+        #expect(!(try await repository.folders().contains { $0.id == "folder-keep" }))
+
+        #expect(await editor.runUndo(failure.id, prompt: failure.prompt))
+        #expect(try await repository.photos(in: "folder-keep").count == 6)
+    }
+
+    @Test("답을 못 받은 알림을 닫았을 때, 다음에 폴더를 읽어 지워져 있으면 되돌리기를 띄우고 그대로면 보내지 않아야 한다", .timeLimit(.minutes(1)))
+    func closedUnknownSettlesOnNextRead() async throws {
+        let base = MockPhotoRepository(library: try .load())
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let deleter = editor.folderDeleter
+        deleter.send(try await Self.plan("folder-keep", in: base), mode: .remove)
+        await deleter.untilIdle()
+        let failure = try #require(deleter.failures.first)
+        #expect(failure.reason == .unknown)
+        #expect(failure.message == "간직 폴더를 지웠는지 확인하지 못했어요")
+
+        deleter.close(failure)
+        #expect(deleter.failures.isEmpty)
+        #expect(deleter.unsettled.map(\.id) == [failure.id])
+        // 폴더 홈이 목록을 새로 읽으면 정리한다.
+        await FolderHomeModel(repository: repository, editor: editor).loader.load()
+        await deleter.untilIdle()
+
+        #expect(deleter.unsettled.isEmpty)
+        #expect(deleter.failures.isEmpty)
+        #expect(deleter.deletions.map(\.id) == [failure.id])
+        #expect(deleter.justGone.folderIds == ["folder-keep"])
+
+        // 지워지지 않은 채 닫은 것은 폴더가 그대로라 다시 보내지 않는다.
+        var trouble = MockPhotoRepository.Trouble()
+        trouble.failedEditCount = 1
+        let offline = MockPhotoRepository(library: try .load(), trouble: trouble)
+        let other = FolderDeleter(repository: offline)
+        other.send(try await Self.plan("folder-blog", in: offline), mode: .remove)
+        await other.untilIdle()
+        other.close(try #require(other.failures.first))
+        other.settle(liveFolderIds: Set(try await offline.folders().map(\.id)))
+        await other.untilIdle()
+        #expect(other.unsettled.isEmpty && other.deletions.isEmpty && other.failures.isEmpty)
+        #expect(try await offline.folders().contains { $0.id == "folder-blog" })
+    }
+
+    @Test("옮길 폴더를 그사이 지웠을 때, 그 폴더는 이미 없다고 알리고 다시 시도 없이 화면이 다시 읽어야 한다", .timeLimit(.minutes(1)))
+    func moveToDeletedFolder() async throws {
+        let library = try MockLibrary.load()
+        let repository = MockPhotoRepository(library: library)
+        let editor = PhotoEditor(repository: repository)
+        let keep = try #require(library.folders.first { $0.id == "folder-keep" })
+        let photo = try #require(library.photos.first { $0.folderId == "folder-inbox" })
+        let deleter = FolderDeleter(repository: repository)
+        deleter.send(try await Self.plan("folder-keep", in: repository), mode: .remove)
+        await deleter.untilIdle()
+        let before = editor.folderDeleter.changeCount
+
+        let form = BatchForm(target: BatchTarget(action: .move(to: keep), photos: [photo]), editor: editor)
+        editor.batchSender.send(form)
+        await editor.batchSender.untilIdle()
+
+        let failure = try #require(editor.batchSender.failures.first)
+        #expect(failure.failureMessage == "그 폴더는 이미 없어요")
+        #expect(!editor.batchSender.canRetry(failure))
+        #expect(editor.folderDeleter.changeCount == before + 1)
+        #expect(try await repository.photo(id: photo.id).folderId == "folder-inbox")
     }
 
     // MARK: 서버 오류

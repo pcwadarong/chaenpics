@@ -71,7 +71,7 @@ private struct FolderDeleteModifier: ViewModifier {
             .sheet(item: $deleter.choosing) { plan in
                 FolderDeleteSheet(plan: plan) { deleter.send(plan, mode: $0) }
             }
-            .onChange(of: deleter.goneFolderIds) { _, gone in close(gone) }
+            .onChange(of: deleter.justGone) { _, gone in close(gone.folderIds) }
     }
 }
 
@@ -105,7 +105,12 @@ struct FolderDeleteNotices: View {
     @ViewBuilder
     private func failureNotice(_ failure: FolderDeleter.Failure, in deleter: FolderDeleter) -> some View {
         switch failure.reason {
-        case .unknown, .other:
+        case .unknown:
+            // 같은 변경 id로 다시 보내면 서버가 지웠는지 답한다. 닫아도 다음에 폴더를 읽을 때 정리한다(`settle`).
+            SaveNotice(
+                message: failure.message, buttonTitle: "확인", action: { deleter.retry(failure) }, close: { deleter.close(failure) }
+            )
+        case .other:
             SaveNotice(
                 message: failure.message, buttonTitle: "다시 시도", action: { deleter.retry(failure) }, close: { deleter.close(failure) }
             )
