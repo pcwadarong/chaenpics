@@ -17,11 +17,11 @@ struct HTTPPhotoRepository: PhotoRepository {
     private let presets: ExportPresetStore
 
     /// `retryDelays`는 답을 못 받은 쓰기를 다시 보내기 전에 쉬는 시간이다. 테스트만 바꾼다.
-    /// `syncInterval`, `quietDelay`, `outsideWriteGap`은 다시 받는 간격이다(`HTTPLibrarySync`). 테스트만 바꾼다.
+    /// `syncInterval`, `changesInterval`, `quietDelay`, `outsideWriteGap`은 다시 받는 간격이다(`HTTPLibrarySync`). 테스트만 바꾼다.
     /// `cache`가 nil이면 목록을 디스크에 두지 않는다. 테스트가 앞의 테스트의 캐시를 읽지 않게 한다.
     init(
-        client: APIClient, syncInterval: Duration = .seconds(30 * 60), quietDelay: Duration = .seconds(120),
-        files: PhotoFileCache = .standard,
+        client: APIClient, syncInterval: Duration = .seconds(30 * 60), changesInterval: Duration = .seconds(5 * 60),
+        quietDelay: Duration = .seconds(120), files: PhotoFileCache = .standard,
         cache: LibraryCache? = .standard, pending: PendingChangeStore = .standard,
         retryDelays: [Duration] = [.seconds(1), .seconds(3)], presets: ExportPresetStore = .live,
         outsideWrites: @escaping @Sendable () -> Int = { OutsideWrites.count }, outsideWriteGap: Duration = .seconds(30),
@@ -40,7 +40,8 @@ struct HTTPPhotoRepository: PhotoRepository {
         self.client = client
         self.cache = cache
         library = HTTPLibrarySync(
-            client: client, syncInterval: syncInterval, quietDelay: quietDelay, cache: cache, files: cache == nil ? nil : files,
+            client: client, syncInterval: syncInterval, changesInterval: changesInterval, quietDelay: quietDelay,
+            cache: cache, files: cache == nil ? nil : files,
             outsideWrites: outsideWrites, outsideWriteGap: outsideWriteGap
         )
         // 다른 서버에 남긴 변경을 이 서버로 보내지 않는다(`PendingChangeStore.claim`).
@@ -150,6 +151,9 @@ struct HTTPPhotoRepository: PhotoRepository {
         }
         throw ListChanged()
     }
+
+    /// 앱이 앞으로 올 때마다 새 사진을 세며 부른다. 휴지통을 따로 받지 않고 `/sync`로 맞춘 목록의 것을 준다.
+    func knownTrashedPhotos() async throws -> [TrashedPhoto] { try await library.current().trashed }
 
     func dismissedCleanupItems() async throws -> [DismissedCleanupItem] { try await library.current().dismissed }
 

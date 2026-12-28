@@ -129,6 +129,9 @@ final class PendingChangesForm {
         // 다른 곳에서 고친 편집을 저절로 덮지 않는다(docs/PHOTO_EDIT.md 5절). 서버가 거절해 파일은 이미 지워졌다.
         case PhotoRepositoryError.editConflict:
             "다른 곳에서 이 사진을 고쳐서 보내지 않았어요. 필요하면 사진을 열어 다시 편집해 주세요"
+        // 메모, 링크를 고치는 동안 다른 곳에서 먼저 고쳤다. 옛 글로 덮지 않는다. 보내지 않고 파일을 지웠다(`ChangeSender.resendNow`).
+        case is AttachmentChangedElsewhere:
+            "다른 곳에서 먼저 고쳐서 보내지 않았어요. 필요하면 다시 고쳐 주세요"
         case PhotoRepositoryError.editNotSupported:
             "서버를 새 버전으로 올려야 편집을 저장할 수 있어요. 목록에서 뺐어요"
         case is PhotoRepositoryError, APIError.server, APIError.invalidResponse:

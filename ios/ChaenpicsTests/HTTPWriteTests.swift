@@ -28,7 +28,21 @@ final class WriteServer: @unchecked Sendable {
     /// 켜면 목록마다 다른 `revision`을 준다. 앱은 끝까지 같은 시점의 목록을 받지 못한다.
     var listsKeepChanging = false
 
+    /// nil이면 `/sync`가 없는 옛 서버처럼 404를 준다(`serveSync`).
+    private var sync: FakeSync?
+
     init() throws { seed = try SeedServer() }
+
+    /// `GET /sync`와 `POST /faces/embeddings`를 받는다. `fullRequired`를 주면 이으지 않고 전체 받기로 돌린다.
+    func serveSync(fullRequired: String? = nil) {
+        lock.withLock {
+            if sync == nil { sync = FakeSync() }
+            sync?.fullRequired = fullRequired
+        }
+    }
+    /// 앱이 받은 `/sync` 요청. `since`가 있으면 바뀐 것만 물은 것이다.
+    var syncRequests: [URLRequest] { lock.withLock { syncs } }
+    private var syncs: [URLRequest] = []
 
     var photos: [Photo] { lock.withLock { seed.library.photos } }
     func markUndone(_ changeId: String) { lock.withLock { _ = undone.insert(changeId) } }
@@ -46,6 +60,11 @@ final class WriteServer: @unchecked Sendable {
 
     func handle(_ request: URLRequest) -> FakeServer.Reply {
         lock.withLock {
+            if sync != nil, request.path == "/sync" {
+                syncs.append(request)
+                return sync!.reply(request, seed: seed)
+            }
+            if sync != nil, request.path == "/faces/embeddings" { return FakeSync.embeddings(request, seed: seed) }
             guard request.httpMethod != "GET" else {
                 return seed.reply(request, revision: listsKeepChanging ? UUID().uuidString : "r\(revision)")
             }

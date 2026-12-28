@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, type RunnerTask } from "vitest";
 import { purgeTrash } from "../src/jobs/purgeTrash.ts";
 import { readSync } from "../src/routes/sync.ts";
 import { useServer, type Json } from "./server.ts";
@@ -87,14 +87,78 @@ function apply(state: State, body: Json): State {
 async function expectCaught(write: () => Promise<unknown>) {
   const { token } = await sync();
   const before = await fullState();
+  const appBefore = await appLists();
   await write();
   const after = await fullState();
   expect(normalize(after)).not.toStrictEqual(normalize(before));
   const body = await sync(token);
   expect(body.full_required).toBeUndefined();
   expect(normalize(apply(before, body))).toStrictEqual(normalize(after));
+  const test = expect.getState().currentTestName ?? "";
+  caughtInTest[test] = (caughtInTest[test] ?? 0) + 1;
+  recorded.push({ name: `${test} ${caughtInTest[test]}`, token, before: appBefore, after: await appLists(), sync: body });
   return body;
 }
+
+/**
+ * 앱 시험(ios/ChaenpicsTests/SyncTests.swift)이 같은 경우를 앱의 코드로 다시 넣어 보는 고정값.
+ * 앱이 전체 받기로 읽는 목록을 그대로(얼굴은 벡터까지) 한 장에 담는다. 목록의 `items`는 `rows`의 번호다. 앱은 이 목록을 가짜 서버로 내주고
+ * `/sync`의 답을 넣은 목록이 다시 전체를 받은 목록과 같은지 본다. 값은 시험마다 바뀌어(새 id, 시각) 경우의 이름만 견주고,
+ * 바꾸려면 `WRITE_SYNC_FIXTURES=1 npm test`로 다시 쓴다.
+ */
+const FIXTURE = join(import.meta.dirname, "../../docs/fixtures/sync-cases.json");
+const APP_LISTS = [
+  "/faces",
+  "/people/hidden",
+  "/cleanup/dismissed",
+  "/photo-tags",
+  "/memos",
+  "/links",
+  "/similar-members",
+  "/similar-groups",
+  "/tags",
+  "/photos",
+  "/photos/trash",
+  "/folders",
+];
+const recorded: Json[] = [];
+const caughtInTest: Record<string, number> = {};
+
+async function appLists(): Promise<Record<string, Json>> {
+  const lists: Record<string, Json> = {};
+  for (const path of APP_LISTS) {
+    const { status, body } = await request("GET", path);
+    expect(status).toBe(200);
+    lists[path] = { ...body, items: await rows(path), next_cursor: null };
+  }
+  return lists;
+}
+
+/** `-t`로 몇 개만 돌렸는지. 그때는 경우가 일부만 모여, 고정값과 견주거나 그것으로 덮어쓰면 안 된다. */
+const isFiltered = (task: RunnerTask): boolean =>
+  task.type === "test" ? task.mode === "skip" || task.mode === "todo" : task.tasks.some(isFiltered);
+
+afterAll(({}, file) => {
+  if (recorded.length === 0 || isFiltered(file)) return;
+  if (process.env.WRITE_SYNC_FIXTURES === "1") {
+    // 경우마다 시드의 같은 행이 되풀이돼서, 행은 한 번만 적고 목록은 그 번호로 적는다. 그대로 적으면 5MB가 넘는다.
+    const rowsOf = new Map<string, number>();
+    const index = (row: Json) => {
+      const text = JSON.stringify(row);
+      if (!rowsOf.has(text)) rowsOf.set(text, rowsOf.size);
+      return rowsOf.get(text)!;
+    };
+    const indexed = (lists: Record<string, Json>) =>
+      Object.fromEntries(Object.entries(lists).map(([path, list]) => [path, { ...list, items: list.items.map(index) }]));
+    const cases = recorded.map(({ before, after, ...rest }) => ({ ...rest, before: indexed(before), after: indexed(after) }));
+    writeFileSync(FIXTURE, `${JSON.stringify({ rows: [...rowsOf.keys()].map((text) => JSON.parse(text)), cases })}\n`);
+    return;
+  }
+  const saved = JSON.parse(readFileSync(FIXTURE, "utf8")) as { cases: Json[] };
+  expect(saved.cases.map(({ name }) => name), "경우가 바뀌었다. WRITE_SYNC_FIXTURES=1 npm test로 다시 쓴다").toStrictEqual(
+    recorded.map(({ name }) => name),
+  );
+});
 
 /** 2xx가 아니면 실패로 본다. 쓰기가 거절되면 시험이 뜻을 잃는다. */
 const ok = async (method: string, path: string, payload: unknown) => {
@@ -162,8 +226,12 @@ describe("GET /sync 토큰", () => {
   it("since 없이 부르면 지금의 토큰만 주고, 바뀐 것이 없으면 빈 답이어야 한다", async () => {
     const { token, ...rest } = await sync();
     expect(rest).toStrictEqual({});
-    expect(await sync(token)).toStrictEqual({
-      token,
+    // 토큰의 at은 초 단위 지금 시각이라 두 번 부르는 사이에 초가 바뀔 수 있다.
+    const { at: _at, ...anchors } = tokenParts(token);
+    const { token: again, ...changes } = await sync(token);
+    const { at: _againAt, ...againAnchors } = tokenParts(again);
+    expect(againAnchors).toStrictEqual(anchors);
+    expect(changes).toStrictEqual({
       photos: [],
       removed_photo_ids: [],
       days: [],

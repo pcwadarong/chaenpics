@@ -3,9 +3,10 @@ import Foundation
 /// 서버에서 끝까지 받은 목록(`HTTPLibrary`)을 폰에 남긴다. 서버에 닿지 못할 때 이 값으로 폴더와 사진을 보여준다.
 ///
 /// SQLite 파일 하나에 한 줄에 항목 하나씩 둔다.
-/// - 12개 목록을 한 트랜잭션으로 바꾼다. 같은 `revision`으로 끝까지 받은 것만 들어오고, 쓰다 꺼져도 앞의 캐시가 그대로다.
-/// - 이 앱이 쓴 뒤에는 바뀐 사진의 줄만 고친다. 2만 장이면 목록 전체가 18MB쯤이라 별 하나에 다시 쓰지 않는다.
-/// - 다시 받아 저장할 때도 디스크와 달라진 목록만 다시 쓴다. 쓰기 뒤에 받으면 보통 `revision`만 바뀐다.
+/// - 12개 목록과 `/sync`의 토큰을 한 트랜잭션으로 바꾼다. 쓰다 꺼져도 앞의 목록과 앞의 토큰이 그대로 짝으로 남는다.
+///   새 토큰에 옛 목록이 붙으면 그 사이의 변경을 다음 `/sync`가 주지 않아 영영 모른다(docs/CACHING.md 9절 "PR 7에서 정한 것").
+/// - 이 앱이 쓴 뒤에는 바뀐 사진의 줄만 고친다. 2만 장이면 목록 전체가 18MB쯤이라 별 하나에 다시 쓰지 않는다. 토큰은 그대로다.
+/// - 다시 받아 저장할 때도 디스크와 달라진 줄만 다시 쓴다. 자리가 그대로인 목록은 바뀐 줄만, 자리가 바뀐 목록은 통째로 쓴다.
 ///
 /// 디스크 오류는 화면에 알리지 않는다. 캐시는 서버의 사본이라, 못 쓰면 다음에 서버에서 다시 받는다.
 /// 열거나 쓰지 못한 파일은 고쳐 쓰지 않고 지운 뒤 새로 만든다. 남겨 두면 서버에 늘 닿는 동안 저장이 매번 실패한다.
@@ -70,17 +71,27 @@ actor LibraryCache {
         }
     }
 
-    /// 목록을 바꾼다. 쓰다 실패하면 앞의 캐시가 그대로 남는다. 디스크와 같아 쓰지 않았으면 false다.
+    /// 목록과 그 목록을 맞춘 `/sync`의 토큰(`syncPoint`)을 한 트랜잭션으로 바꾼다. 쓰다 실패하면 앞의 목록과 토큰이 그대로 남는다.
+    /// 목록이 디스크와 같으면 토큰만 바꾸고 false다. 토큰이 nil이면(`/sync`가 없는 옛 서버) 남은 토큰을 지운다.
     /// 쓰지 못하면 파일을 지우고 한 번 더 새로 쓴다. 그래도 못 쓰면 파일 없이 false다. 다음에 받을 때 다시 한다.
     @discardableResult
-    func save(_ library: HTTPLibrary) -> Bool {
-        guard library != saved else { return false }
+    func save(_ library: HTTPLibrary, syncPoint: SyncPoint? = nil) -> Bool {
+        guard library != saved else {
+            // 목록이 디스크와 같으니 새 토큰이 가리키는 변경은 모두 디스크에 있다. 토큰만 바꿔도 짝이 맞는다.
+            do {
+                let database = try open()
+                try database.transaction { try Self.writeSyncPoint(syncPoint, in: database) }
+            } catch {
+                // 못 바꾸면 앞의 토큰이 남는다. 앞의 토큰 뒤의 변경을 다음 `/sync`가 다시 준다.
+            }
+            return false
+        }
         do {
-            try write(library, over: saved)
+            try write(library, over: saved, syncPoint: syncPoint)
         } catch {
             removeAll()
             do {
-                try write(library, over: nil)
+                try write(library, over: nil, syncPoint: syncPoint)
             } catch {
                 removeAll()
                 return false
@@ -90,40 +101,84 @@ actor LibraryCache {
         return true
     }
 
-    /// `previous`(디스크에 있는 값)와 다른 목록만 지우고 다시 넣는다. `previous`가 nil이면 모두 쓴다.
-    private func write(_ library: HTTPLibrary, over previous: HTTPLibrary?) throws {
+    /// 디스크의 목록과 짝인 토큰. 토큰을 적지 않은 옛 캐시나 옛 서버의 캐시면 nil이다.
+    func syncPoint() -> SyncPoint? {
+        guard FileManager.default.fileExists(atPath: fileURL.path(percentEncoded: false)),
+              let database = try? open(),
+              let token = try? database.column("SELECT value FROM meta WHERE key = 'sync_token'").first,
+              let fullAt = try? database.column("SELECT value FROM meta WHERE key = 'full_at'").first,
+              let seconds = Double(String(decoding: fullAt, as: UTF8.self))
+        else { return nil }
+        return SyncPoint(token: String(decoding: token, as: UTF8.self), fullAt: Date(timeIntervalSince1970: seconds))
+    }
+
+    private static func writeSyncPoint(_ point: SyncPoint?, in database: SQLiteDatabase) throws {
+        guard let point else {
+            try database.run("DELETE FROM meta WHERE key IN ('sync_token', 'full_at')")
+            return
+        }
+        try database.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('sync_token', ?)", .text(point.token))
+        try database.run(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('full_at', ?)", .text(String(point.fullAt.timeIntervalSince1970))
+        )
+    }
+
+    /// `previous`(디스크에 있는 값)와 다른 줄만 고친다. `previous`가 nil이면 모두 쓴다.
+    /// 키가 있는 목록은 자리가 그대로면(있던 줄의 순서가 같고 새 줄은 앞이나 뒤에만 붙음) 바뀐 줄만 고친다. `/sync`를 넣은 목록이 이 모양이다
+    /// (`HTTPLibrary.applying(_:embeddings:)`). 1만 6천 장에서 사진 한 장이 바뀌었다고 사진 줄을 모두 다시 쓰면 1초 넘게 걸린다.
+    /// 자리가 바뀌었거나 키가 없는 목록(얼굴, 숨김, 비슷한 사진 묶음)은 지금처럼 목록째 다시 쓴다.
+    private func write(_ library: HTTPLibrary, over previous: HTTPLibrary?, syncPoint: SyncPoint?) throws {
         let database = try open()
         let encoder = APIClient.encoder
-        var changed: [(list: List, rows: [[SQLiteDatabase.Value]])] = []
-        func add<Item: Equatable & Encodable>(
+        var writes: [RowWrite] = []
+        func whole<Item: Equatable & Encodable>(
             _ name: List, _ items: [Item], was: [Item]?, key: (Item) -> String? = { _ in nil }
         ) throws {
             guard items != was else { return }
-            changed.append((name, try items.enumerated().map { index, item in
+            writes.append(.list(name, try items.enumerated().map { index, item in
                 [.text(name.rawValue), .text(key(item) ?? String(index)), .integer(index), .blob(try encoder.encode(item))]
             }))
         }
-        try add(.faces, library.faces, was: previous?.faces)
-        try add(.hidden, library.hidden, was: previous?.hidden)
-        try add(.photoTags, library.photoTags, was: previous?.photoTags, key: RowKey.photoTag)
-        try add(.memos, library.memos, was: previous?.memos, key: RowKey.memo)
-        try add(.links, library.links, was: previous?.links, key: RowKey.link)
-        try add(.similarMembers, library.similarMembers, was: previous?.similarMembers)
-        try add(.similarGroups, library.similarGroups, was: previous?.similarGroups)
-        try add(.tags, library.tags, was: previous?.tags) { $0.id }
-        try add(.photos, library.photos, was: previous?.photos) { $0.id }
-        try add(.folders, library.folders, was: previous?.folders) { $0.id }
+        func keyed<Item: Equatable & Encodable>(_ name: List, _ items: [Item], was: [Item]?, key: (Item) -> String) throws {
+            guard items != was else { return }
+            guard let was, let diff = KeyedDiff(items, was: was, key: key) else { return try whole(name, items, was: nil, key: key) }
+            writes += diff.removed.map { .delete(name, key: $0) }
+            writes += try diff.updated.map { .update(name, key: key($0), json: try encoder.encode($0)) }
+            writes += try diff.back.map { .insert(name, key: key($0), json: try encoder.encode($0), atFront: false) }
+            // 맨 앞에 하나씩 넣으므로 뒤에서부터 넣어야 목록의 순서대로 앞에 선다.
+            writes += try diff.front.reversed().map { .insert(name, key: key($0), json: try encoder.encode($0), atFront: true) }
+        }
+        try whole(.faces, library.faces, was: previous?.faces)
+        try whole(.hidden, library.hidden, was: previous?.hidden)
+        try keyed(.photoTags, library.photoTags, was: previous?.photoTags, key: RowKey.photoTag)
+        try keyed(.memos, library.memos, was: previous?.memos, key: RowKey.memo)
+        try keyed(.links, library.links, was: previous?.links, key: RowKey.link)
+        try whole(.similarMembers, library.similarMembers, was: previous?.similarMembers)
+        try whole(.similarGroups, library.similarGroups, was: previous?.similarGroups)
+        try keyed(.tags, library.tags, was: previous?.tags) { $0.id }
+        try keyed(.photos, library.photos, was: previous?.photos) { $0.id }
+        try keyed(.folders, library.folders, was: previous?.folders) { $0.id }
         let dismissed = library.dismissed.map(DismissedRow.init)
-        try add(.dismissed, dismissed, was: previous?.dismissed.map(DismissedRow.init)) { RowKey.dismissed($0.kind, $0.targetId) }
+        try keyed(.dismissed, dismissed, was: previous?.dismissed.map(DismissedRow.init)) { RowKey.dismissed($0.kind, $0.targetId) }
         let trashed = library.trashed.map(TrashRow.init)
-        try add(.trashed, trashed, was: previous?.trashed.map(TrashRow.init)) { $0.photo.id }
+        try keyed(.trashed, trashed, was: previous?.trashed.map(TrashRow.init)) { $0.photo.id }
         try database.transaction {
             if previous == nil { try database.execute("DELETE FROM items") }
-            for (list, rows) in changed {
-                try database.run("DELETE FROM items WHERE list = ?", .text(list.rawValue))
-                try database.run("INSERT OR REPLACE INTO items (list, key, seq, json) VALUES (?, ?, ?, ?)", rows)
+            for write in writes {
+                switch write {
+                case .list(let list, let rows):
+                    try database.run("DELETE FROM items WHERE list = ?", .text(list.rawValue))
+                    try database.run("INSERT OR REPLACE INTO items (list, key, seq, json) VALUES (?, ?, ?, ?)", rows)
+                case .delete(let list, let key):
+                    try database.run("DELETE FROM items WHERE list = ? AND key = ?", .text(list.rawValue), .text(key))
+                case .update(let list, let key, let json):
+                    try database.run("UPDATE items SET json = ? WHERE list = ? AND key = ?", .blob(json), .text(list.rawValue), .text(key))
+                case .insert(let list, let key, let json, let atFront):
+                    try upsert(list, key: key, json: json, atFront: atFront, in: database)
+                }
             }
             try database.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('revision', ?)", .text(library.revision))
+            try Self.writeSyncPoint(syncPoint, in: database)
         }
     }
 
@@ -309,6 +364,54 @@ actor LibraryCache {
     private enum List: String {
         case faces, hidden, dismissed, photoTags = "photo_tags", memos, links
         case similarMembers = "similar_members", similarGroups = "similar_groups", tags, photos, trashed, folders
+    }
+
+    private enum RowWrite {
+        /// 목록째 지우고 다시 넣는다.
+        case list(List, [[SQLiteDatabase.Value]])
+        case delete(List, key: String)
+        /// 자리(`seq`)는 그대로 두고 값만 바꾼다.
+        case update(List, key: String, json: Data)
+        case insert(List, key: String, json: Data, atFront: Bool)
+    }
+}
+
+/// 디스크의 목록과 짝인 `/sync`의 토큰과, 마지막으로 목록 전체를 받은 때. 하루가 지나면 뒤에서 전체를 받는다.
+struct SyncPoint: Equatable, Sendable {
+    let token: String
+    let fullAt: Date
+}
+
+/// 키가 있는 목록의 앞뒤. 있던 줄이 같은 순서로 남고 새 줄이 앞이나 뒤에만 붙었을 때만 만든다. 아니면 nil이라 목록째 다시 쓴다.
+private struct KeyedDiff<Item: Equatable> {
+    var removed: [String] = []
+    var updated: [Item] = []
+    var front: [Item] = []
+    var back: [Item] = []
+
+    init?(_ items: [Item], was: [Item], key: (Item) -> String) {
+        var old: [String: Item] = [:]
+        for item in was where old.updateValue(item, forKey: key(item)) != nil { return nil }
+        let keys = items.map(key)
+        let present = Set(keys)
+        guard present.count == keys.count else { return nil }
+        let kept = was.map(key).filter(present.contains)
+        var index = 0
+        while index < items.count, old[keys[index]] == nil {
+            front.append(items[index])
+            index += 1
+        }
+        for keptKey in kept {
+            guard index < items.count, keys[index] == keptKey else { return nil }
+            if items[index] != old[keptKey] { updated.append(items[index]) }
+            index += 1
+        }
+        while index < items.count {
+            guard old[keys[index]] == nil else { return nil }
+            back.append(items[index])
+            index += 1
+        }
+        removed = was.map(key).filter { !present.contains($0) }
     }
 }
 
