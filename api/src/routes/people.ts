@@ -32,7 +32,16 @@ const nameBody = z
     confirmed_count: z.int().optional(),
   })
   .refine(({ name, tag_id }) => (name === undefined) !== (tag_id === undefined), "name과 tag_id 중 하나만 있어야 한다");
+const unnameBody = z.strictObject({ change_id: requiredChangeId, face_ids: ids, tag_id: z.string(), confirmed_count: z.int().optional() });
 const mergeBody = z.strictObject({ change_id: requiredChangeId, into: z.string(), confirmed_count: z.int().optional() });
+
+/**
+ * 고른 얼굴(`faces`, id의 JSON 배열)의 사진 중 이름을 떼고 나면 그 사람(`tag`)의 얼굴이 남지 않는 사진. 이 사진에서만 그 사람의 태그를 뗀다.
+ * 얼굴마다 id 색인으로 찾고 같은 사진의 얼굴을 `faces_photo_id` 색인으로 보므로, 읽는 행이 고른 얼굴과 그 사진의 얼굴 수에 비례한다.
+ * 색인을 적지 않으면 SQLite가 `faces_tag_id`를 골라, 고른 얼굴마다 그 사람의 얼굴을 모두 읽었다(얼굴 100개에 그 사람의 얼굴 103개면 1만 행).
+ */
+const lastFacePhotos = (faces: string, tag: string) => `SELECT DISTINCT f.photo_id FROM json_each(${faces}) s CROSS JOIN faces f ON f.id = s.value
+  WHERE NOT EXISTS (SELECT 1 FROM faces o INDEXED BY faces_photo_id WHERE o.photo_id = f.photo_id AND o.tag_id = ${tag} AND o.id NOT IN (SELECT value FROM json_each(${faces})))`;
 
 /**
  * 한 번에 올리는 얼굴의 수와 벡터의 길이. 둘을 다 채워도 본문 한도(index.ts의 1.9MB) 안에 들게 맞췄다.
@@ -105,7 +114,7 @@ const sameName = (db: D1Database, kind: string, name: string, excluding: string 
 const nameTaken = (tag: Tag) => new ApiError(409, "tag_name_taken", { tag });
 
 /**
- * 얼굴에 이름을 붙이거나 합친 결과. 처음 응답과 다시 보낸 요청의 응답이 같은 모양이다.
+ * 얼굴에 이름을 붙이거나 떼거나 합친 결과. 처음 응답과 다시 보낸 요청의 응답이 같은 모양이다.
  * `tag`와 `photo_tags`는 지금 값이고, 나머지는 그때 바꾼 것이다.
  */
 async function personChange(db: D1Database, changeId: string) {
@@ -455,6 +464,65 @@ export const people = new Hono<AppEnv>()
               photoIds,
               after: { [tagId]: {} },
               confirmedCount: body.confirmed_count,
+              request,
+              linked: linked(record(JSON.stringify(photoIds)), db),
+            });
+          }),
+        personChange,
+      ),
+    );
+  })
+  /**
+   * "이 사람이 아니에요". 그 사람(`tag_id`)의 이름이 붙은 얼굴에서 이름을 떼어 이름 없는 얼굴로 돌린다.
+   * 그 사람의 얼굴이 더 남지 않는 사진에서는 그 사람의 태그도 뗀다. 얼굴과 함께 붙은 태그와 손으로 붙인 태그는 구별할 수 없어서(`photo_tags`에 출처가 없다),
+   * 남은 얼굴이 없으면 손으로 붙인 태그도 떨어진다. 되돌리면 돌아온다. 그 사람의 얼굴이 하나도 남지 않아도 사람과 이름은 지우지 않는다.
+   * `confirmed_count`는 이름 붙이기처럼 얼굴이 나온 사진의 장 수다. 휴지통에 있는 사진도 뗀다.
+   */
+  .post("/faces/unname", async (c) => {
+    const db = c.env.DB;
+    const body = await parseBody(c.req.raw, unnameBody);
+    const request = await changeRequest(c.req, body.change_id, { ...body, change_id: undefined });
+    const faceIds = JSON.stringify(body.face_ids);
+
+    const plan = async () => {
+      await personTag(db, body.tag_id);
+      const [faces, last] = await db.batch<{ id: string; photo_id: string | null; tag_id: string | null }>([
+        db.prepare("SELECT value AS id, f.photo_id, f.tag_id FROM json_each(?) LEFT JOIN faces f ON f.id = value").bind(faceIds),
+        db.prepare(`${lastFacePhotos("?1", "?2")} ORDER BY f.photo_id`).bind(faceIds, body.tag_id),
+      ]);
+      const changed = faces!.results.filter(({ tag_id }) => tag_id !== body.tag_id).map(({ id }) => id);
+      if (changed.length > 0) throw new ApiError(409, "faces_changed", { face_ids: changed.sort() });
+      confirm(body.confirmed_count, [...new Set(faces!.results.map(({ photo_id }) => photo_id!))]);
+      return last!.results.map(({ photo_id }) => photo_id!);
+    };
+
+    // 확인한 뒤 같은 사진에 그 사람의 얼굴이 더해지거나 빠지면 태그를 뗄 사진이 달라진다. 쓰는 순간에 같은지 다시 본다.
+    const record = (photoIds: string) => (changeId: string, now: string) => {
+      const faces = (value: string) => `json((SELECT json_group_object(value, json_object('tag_id', ${value})) FROM json_each(?4)))`;
+      return db
+        .prepare(
+          `INSERT INTO person_changes (change_id, action, tag_id, before_json, after_json, changed_at)
+           SELECT ?1, 'unname', ?5, json_object('faces', ${faces("?5")}), json_object('faces', ${faces("NULL")}), ?2
+           WHERE (SELECT count(*) FROM json_each(?4) s CROSS JOIN faces f ON f.id = s.value WHERE f.tag_id = ?5) = json_array_length(?4)
+             AND (SELECT count(*) FROM (${lastFacePhotos("?4", "?5")})) = json_array_length(?3)
+             AND NOT EXISTS (SELECT 1 FROM (${lastFacePhotos("?4", "?5")}) WHERE photo_id NOT IN (SELECT value FROM json_each(?3)))
+             AND ${allChangeable("?3")} AND ${UNUSED_ID}`,
+        )
+        .bind(changeId, now, photoIds, faceIds, body.tag_id);
+    };
+
+    return c.json(
+      await personOnce(
+        db,
+        request,
+        () =>
+          retrying(db, request.id, async () => {
+            const photoIds = await plan();
+            await changeAttached(db, "photo_tags", {
+              photoIds,
+              after: { [body.tag_id]: null },
+              // 장 수는 위에서 얼굴의 사진으로 확인했다. 태그를 뗄 사진은 그중 일부다.
+              confirmedCount: photoIds.length,
               request,
               linked: linked(record(JSON.stringify(photoIds)), db),
             });

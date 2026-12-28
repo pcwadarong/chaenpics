@@ -119,6 +119,7 @@ node seed/run.ts --persist-to <폴더>
 | `POST /people/hidden` | `{kind, target_ids, hidden}`. 인물 탭에서 숨기거나 다시 보이게 한다 |
 | `POST /faces` | `{change_id, faces: [{id, photo_id, bbox, embedding}]}`. 폰이 찾은 얼굴을 더한다. 이미 있는 id는 건너뛰고, 벡터가 빈 얼굴이면 벡터만 채운다(아래 "얼굴 올리기") |
 | `POST /faces/name` | `{change_id, face_ids, name 또는 tag_id, confirmed_count}`. 이름 없는 얼굴에 이름을 붙인다 |
+| `POST /faces/unname` | `{change_id, face_ids, tag_id, confirmed_count}`. "이 사람이 아니에요". 그 사람의 얼굴에서 이름을 뗀다(아래 "얼굴에서 이름 떼기") |
 | `POST /cleanup/dismissed` | `{kind, target_id}`. 정리 화면에서 다시 추천 안 함으로 한다 |
 | `POST /cleanup/dismissed/remove` | `{kind, target_id}`. 다시 추천 안 함을 되돌린다 |
 | `POST /similar-groups` | `{change_id, photo_ids, groups: [{members: [{photo_id, distance, keep}]}]}`. 폰이 계산한 묶음을 올린다(아래 "비슷한 사진 묶음 쓰기") |
@@ -259,7 +260,7 @@ node seed/run.ts --persist-to <폴더>
 
 앱은 변경을 보내기 전에 UUID를 하나 만들어 `change_id`로 넣고, 응답을 받을 때까지 요청 본문과 함께 저장해 둔다. 응답을 못 받으면 **같은 `change_id`와 같은 내용으로 다시 보낸다.** 서버가 이미 저장했으면 다시 바꾸지 않고, 저장하지 못했으면 이번에 바꾼다.
 
-`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `/photos/live-off`, `/photos/live-on`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`, `POST /faces`, `POST /faces/name`, `POST /people/:id/merge`, `POST /temporary-tags/remove`, 비슷한 사진 묶음을 쓰는 네 요청(`POST /similar-groups`, `/similar-groups/manual`, `PATCH /similar-groups/:id`, `POST /similar-groups/:id/members/remove`)이다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다. `POST /faces`부터 뒤의 요청은 보내지 않으면 400 `invalid_body`다.
+`change_id`를 받는 요청은 `PATCH /photos`, `POST /photos/trash`, `/photos/restore`, `/photos/live-off`, `/photos/live-on`, `PATCH /photo-tags`, 메모와 링크의 추가, 수정, `/remove`, `POST /faces`, `POST /faces/name`, `POST /faces/unname`, `POST /people/:id/merge`, `POST /temporary-tags/remove`, 비슷한 사진 묶음을 쓰는 네 요청(`POST /similar-groups`, `/similar-groups/manual`, `PATCH /similar-groups/:id`, `POST /similar-groups/:id/members/remove`)이다. 보내지 않으면 서버가 만들지만, 그때 응답을 못 받으면 되돌릴 id를 알 수 없다. `POST /faces`부터 뒤의 요청은 보내지 않으면 400 `invalid_body`다.
 
 이미 끝난 요청이면 처음과 같은 `change_id`, `changed_count`에 두 값을 더해 200으로 답한다.
 
@@ -460,6 +461,24 @@ node seed/run.ts --persist-to <폴더>
 
 되돌리면 얼굴은 다시 이름이 없어지고 붙인 태그가 떨어진다. 이때 만든 이름은 그 뒤에 다른 사진이나 얼굴에 쓰지 않았으면 함께 없어진다.
 
+### 얼굴에서 이름 떼기
+
+`POST /faces/unname`은 잘못 붙인 이름을 뗀다("이 사람이 아니에요"). 고른 얼굴은 모두 지금 `tag_id`의 얼굴이어야 하고, 이름 없는 얼굴로 돌아간다. 휴지통에 있는 사진의 얼굴도 뗀다.
+
+```json
+{ "change_id": "…", "face_ids": ["face-mom-1", "face-mom-2"], "tag_id": "tag-mom", "confirmed_count": 2 }
+```
+
+`confirmed_count`는 이름 붙이기처럼 얼굴이 나온 사진의 장 수이고 한 장이어도 보낸다. 사진의 태그는 떼고 나서 그 사람의 얼굴이 하나도 남지 않는 사진에서만 뗀다. 같은 사진에 그 사람의 다른 얼굴이 남아 있으면 태그도 남는다.
+
+사진에 붙은 태그는 얼굴과 함께 붙었는지 손으로 붙였는지 남기지 않는다(`photo_tags`에 출처 칸이 없다). 그래서 얼굴이 남지 않는 사진이면 손으로 붙인 그 사람의 태그도 떨어진다. 되돌리면 돌아온다. 얼굴이 없는 사진의 태그는 건드리지 않는다.
+
+그 사람의 얼굴이 하나도 남지 않아도 사람과 이름은 저절로 지우지 않는다.
+
+응답은 이름 붙이기와 같은 모양이다. `photo_ids`와 `changed_count`는 태그가 떨어진 사진이고, 되돌릴 때 확인할 장 수다. 태그가 떨어진 사진이 없어도 얼굴은 바뀌었으므로 `change_id`가 있고 되돌릴 수 있다.
+
+되돌리면 얼굴에 다시 그 이름이 붙고 뗀 태그가 돌아온다. 그 뒤에 그 얼굴에 다른 이름을 붙였거나, 그 사진에 그 사람을 손으로 다시 붙였거나, 그 사람이 합치기로 없어졌으면 409 `changed_later`로 되돌리지 않는다.
+
 ### 합치기
 
 `POST /people/:id/merge`는 종류가 같은 두 사람을 합친다. `:id`의 사진과 얼굴은 모두 `into`의 것이 되고 `:id`는 없어진다. 휴지통에 있는 사진도 옮긴다. 옮기는 것은 `:id`의 태그가 붙은 사진이라, 얼굴은 있는데 그 사람의 태그를 뗀 사진에는 합친 뒤에도 `into`의 태그가 붙지 않는다(얼굴만 `into`로 간다). `confirmed_count`는 `:id`가 붙은 사진의 장 수이고, 0장이어도 0을 보낸다. 응답은 이름 붙이기와 같은 모양이고 `merged`에 없어진 사람, `merged_was_hidden`에 그 사람을 숨겼었는지가 온다.
@@ -468,11 +487,11 @@ node seed/run.ts --persist-to <폴더>
 
 ### 되돌리지 않는 때
 
-이름 붙이기와 합치기는 `POST /changes/:id/undo`로 되돌린다. 사진의 되돌리기 규칙에 더해 이 둘을 본다.
+이름 붙이기, 이름 떼기, 합치기는 `POST /changes/:id/undo`로 되돌린다. 사진의 되돌리기 규칙에 더해 이 둘을 본다.
 
 | 거절 | 언제 |
 | --- | --- |
-| 409 `changed_later`, `photo_ids` | 그 뒤에 얼굴이 다른 사람에게 갔다(그 얼굴의 사진). 되돌리면 그 사람의 얼굴을 가져온다 |
+| 409 `changed_later`, `photo_ids` | 그 뒤에 얼굴이 다른 사람에게 갔다(그 얼굴의 사진). 되돌리면 그 사람의 얼굴을 가져온다. 이름 떼기는 그 사람이 합치기로 없어졌을 때도다 |
 | 409 `tag_name_taken`, `tag` | 되살릴 사람의 이름을 그 뒤에 같은 종류의 다른 사람이 쓴다 |
 
 확인하는 순서는 `already_undone`, `changed_later`, `photo_purging`, `confirmation_required`, `tag_name_taken`이다. 사진째 완전히 지운 얼굴은 돌려놓을 것이 없어서 보지 않는다. 그 사진은 사진의 기록이 `changed_later`로 알린다.
@@ -481,7 +500,7 @@ node seed/run.ts --persist-to <폴더>
 
 | 거절 | 언제 |
 | --- | --- |
-| 409 `faces_changed`, `face_ids` | 이름을 붙이거나 숨길 얼굴이 없어졌거나 이미 이름이 붙었다 |
+| 409 `faces_changed`, `face_ids` | 이름을 붙이거나 숨길 얼굴이 없어졌거나 이미 이름이 붙었다. 이름을 뗄 얼굴이 없어졌거나 그 사람의 얼굴이 아니다 |
 | 404 `tag_not_found`, `tag_ids` | 사람이나 반려동물이 아니거나 없다 |
 | 400 `invalid_body` | 반려동물에 얼굴을 붙이거나, 자기 자신이나 종류가 다른 사람과 합친다 |
 | 409 `confirmation_required`, `target_count` | 장 수가 없거나 다르다 |
