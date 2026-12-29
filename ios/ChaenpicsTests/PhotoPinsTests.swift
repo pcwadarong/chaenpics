@@ -97,6 +97,27 @@ struct PhotoPinsTests {
         #expect(PhotoPins.fittingRect(for: [photos[1]]) == nil)
     }
 
+    @Test("사진이 지도 폭 안에 있으면 모두 담고, 지도 폭보다 멀리 흩어지면 가장 많이 모인 곳을 담아야 한다")
+    func fitsAllOrDensest() throws {
+        func point(_ photo: Photo) -> MKMapPoint {
+            MKMapPoint(CLLocationCoordinate2D(latitude: photo.location!.lat, longitude: photo.location!.lng))
+        }
+        // 서울시청, 부산역, 도쿄역. 경도 13도 안이다.
+        let near = try [
+            photo("seoul", lat: 37.5663, lng: 126.9779), photo("busan", lat: 35.1151, lng: 129.0422),
+            photo("tokyo", lat: 35.6812, lng: 139.7671),
+        ]
+        let nearRect = try #require(PhotoPins.fittingRect(for: near))
+        #expect(near.allSatisfy { nearRect.contains(point($0)) })
+
+        // 에펠탑 한 장이 더해지면 경도 90도를 넘는다. 사진이 많은 한국과 일본을 담는다.
+        let far = try near + [photo("paris", lat: 48.8584, lng: 2.2945)]
+        let farRect = try #require(PhotoPins.fittingRect(for: far))
+        #expect(near.allSatisfy { farRect.contains(point($0)) })
+        #expect(!farRect.contains(point(far[3])))
+        #expect(farRect.width <= PhotoPins.maximumFittingWidth)
+    }
+
     @Test("핀에 든 사진의 이름이 섞였을 때, 긴 이름이 있으면 긴 이름을, 없으면 짧은 이름을 가장 많은 것으로 붙여야 한다")
     func namesPinWithLongNameFirst() throws {
         let visible = rect(south: jeju.south, west: jeju.west, north: jeju.north, east: jeju.east)
@@ -156,4 +177,49 @@ struct PhotoPinsTests {
         #expect(visible.minX < 0)
         #expect(PhotoPins(photos: photos, in: visible, cellSize: visible.width / 6).photoIds == ["fiji", "samoa"])
     }
+
+    @Test("위치를 고치거나 휴지통에 보냈을 때, 다시 읽지 않아도 지도의 핀과 폴더 홈의 지도 칸 수에 바로 반영돼야 한다")
+    @MainActor
+    func mapFollowsEdits() async throws {
+        let base = MockPhotoRepository(library: try .load())
+        let editor = PhotoEditor(repository: base)
+        let home = FolderHomeModel(repository: base, editor: editor)
+        let map = Loader(editor: editor) { try await base.allPhotos() }
+        await home.loader.load()
+        await map.load()
+        let before = try #require(home.loader.value?.locatedCount)
+        // photo-05는 위치가 없던 사진이다. 경복궁으로 고친다.
+        #expect(PhotoPins(photos: map.value ?? [], in: .world, cellSize: MKMapSize.world.width).photoIds.contains("photo-05") == false)
+        try await editor.save(PhotoEdits(locationOverride: .set(Coordinate(lat: 37.5796, lng: 126.9770))), for: "photo-05")
+        home.loader.applySavedEdits()
+        map.applySavedEdits()
+        #expect(home.loader.value?.locatedCount == before + 1)
+        #expect(PhotoPins(photos: map.value ?? [], in: .world, cellSize: MKMapSize.world.width).photoIds.contains("photo-05"))
+
+        // 휴지통으로 간 사진은 목록에서 빠진다(`[Photo].apply`).
+        var photos = try #require(map.value)
+        photos.apply([.trashed(["photo-05"])])
+        #expect(PhotoPins(photos: photos, in: .world, cellSize: MKMapSize.world.width).photoIds.contains("photo-05") == false)
+    }
+
+    @Test("1만 장에 위치가 흩어져 있을 때, 묶기와 처음 범위 계산이 화면을 끄는 동안 끝날 만큼 빨라야 한다")
+    func groupsTenThousandQuickly() throws {
+        var library = try MockLibrary.load()
+        try library.addCopies(10_000)
+        let photos = library.photos
+        let clock = ContinuousClock()
+        var fitting: MKMapRect?
+        let fittingTime = clock.measure { fitting = PhotoPins.fittingRect(for: photos) }
+        let all = try #require(fitting)
+        // 폰 폭 402pt에 64pt 칸이다.
+        let wholeTime = clock.measure { _ = PhotoPins(photos: photos, in: all, cellSize: all.width * 64 / 402) }
+        let seoul = rect(south: 37.45, west: 126.85, north: 37.7, east: 127.1)
+        var zoomed: PhotoPins?
+        let zoomedTime = clock.measure { zoomed = PhotoPins(photos: photos, in: seoul, cellSize: seoul.width * 64 / 402) }
+        print("지도 1만 장: 처음 범위 \(fittingTime), 전체 묶기 \(wholeTime), 서울 확대 묶기 \(zoomedTime), 서울 핀 \(zoomed?.pins.count ?? 0)개")
+        // 서울시청 둘레에 흩은 2,000장은 모두 서울 범위 안이다.
+        #expect((zoomed?.photoIds.count ?? 0) >= 2_000)
+        #expect(fittingTime < .seconds(1) && wholeTime < .seconds(1) && zoomedTime < .seconds(1))
+    }
 }
+

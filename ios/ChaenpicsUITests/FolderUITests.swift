@@ -1,7 +1,7 @@
 import XCTest
 
 final class FolderUITests: AppUITestCase {
-    /// 탭을 오가고 인물, 즐겨찾기, 메모, 날짜별에서 사진을 열었을 때, 그 화면의 순서로 넘기고 왼쪽 끝에서 쓸어 돌아올 수 있어야 한다
+    /// 탭을 오가고 인물, 즐겨찾기, 날짜별에서 사진을 열었을 때, 그 화면의 순서로 넘기고 왼쪽 끝에서 쓸어 돌아올 수 있어야 한다
     func testTabsAndCollections() {
         app.launch()
         // 처음 선택된 폴더도 다른 탭에서 돌아오며 눌러 본다.
@@ -86,17 +86,6 @@ final class FolderUITests: AppUITestCase {
 
         // 홈에서 한 번 더 쓸어도 화면이 멈추지 않아야 한다.
         swipeFromLeftEdge()
-        open("메모, 3장 · 하루 1개")
-        // 메모를 읽으러 들어온 길이라 정보가 열린 채로 시작한다.
-        app.buttons.matching(NSPredicate(format: "label CONTAINS '애월 카페'")).firstMatch.tap()
-        page("3장 중 2번째").swipeLeft()
-        page("3장 중 3번째")
-        XCTAssertTrue(app.buttons["딸기 케이크. 초가 자꾸 꺼져서 세 번 다시 켬."].appears(within: 5))
-        back(to: "메모")
-        assertText("3장 · 하루 1개")
-        capture("memos")
-
-        back(to: "폴더")
         open("날짜별")
         open("이전 달")
         open("이전 달")

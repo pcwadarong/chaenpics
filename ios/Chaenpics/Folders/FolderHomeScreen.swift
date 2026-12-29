@@ -7,7 +7,7 @@ enum FolderRoute: Hashable {
     case photo(Photo.ID, in: [Photo.ID], from: String)
     /// 사진 정보의 태그에서 여는 연결 보기.
     case tag(Tag.ID)
-    case memos, favorites, trash
+    case photoMap, favorites, trash
     case importPhotos
     /// `in`이 있으면 그 폴더와 하위 폴더에서만 찾는다.
     case search(in: Folder? = nil)
@@ -108,22 +108,19 @@ struct FolderHomeScreen: View {
     @ViewBuilder
     private func destination(for route: FolderRoute) -> some View {
         switch route {
-        case .memos: MemosScreen(repository: repository, editor: editor) { path.append($0) }
+        case .photoMap: PhotoMapScreen(repository: repository, editor: editor) { path.append($0) }
         case .favorites: FavoritesScreen(repository: repository, editor: editor) { path.append($0) }
         case .trash: TrashScreen(repository: repository, editor: editor)
         case .folder(let folder, let parents):
             FolderScreen(folder: folder, parents: parents, repository: repository, editor: editor) { path.append($0) }
         case .photo(let id, let photoIds, let origin):
-            PhotoScreen(
-                photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor,
-                showsInfo: origin == MemosScreen.origin
-            )
+            PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
         case .tag(let id):
             ConnectionsScreen(
                 tagId: id, model: people ?? PeopleModel(repository: repository, editor: editor), repository: repository,
                 open: { path.append(.photo($0, in: $1, from: $2)) }
             )
-        // 메모와 검색에서 하루를 누르면 날짜별 탭으로 옮기지 않고 그 위에 쌓는다. 뒤로 가면 보던 목록으로 돌아오고, 날짜별 탭에서 보던 날은 그대로다.
+        // 검색에서 하루를 누르면 날짜별 탭으로 옮기지 않고 그 위에 쌓는다. 뒤로 가면 보던 목록으로 돌아오고, 날짜별 탭에서 보던 날은 그대로다.
         case .day(let date):
             DaysScreen(date: date, repository: repository, editor: editor) { path.append(.photo($0, in: $1, from: DaysScreen.origin)) }
         case .search(let folder):
@@ -266,7 +263,7 @@ private struct FolderHomeContent: View {
             if let travel = home.travel {
                 shortcut(travel.name, meta: "\(home.tripCount.countText)개", route: .folder(travel))
             }
-            shortcut("메모", meta: memoCountText(photos: home.memoPhotoCount, days: home.dayMemoCount), route: .memos)
+            shortcut("지도", meta: home.locatedCount.photoCountText, route: .photoMap)
             shortcut("★ 즐겨찾기", spokenTitle: "즐겨찾기", meta: home.favoriteCount.photoCountText, route: .favorites)
         }
     }

@@ -1,7 +1,7 @@
 import MapKit
 import SwiftUI
 
-/// 지도가 지금 보여 주는 핀. `version`이 지금 사진과 다르면 옛 사진으로 묶은 것이라 쓰지 않는다.
+/// 지도가 지금 보여 주는 핀. `version`이 지금 사진과 다르면 옛 사진으로 묶은 것이라, 지도 밖(검색의 그리드)에서는 쓰지 않는다.
 struct ShownPins<Version: Equatable & Sendable>: Sendable {
     let version: Version
     let pins: PhotoPins
@@ -22,6 +22,8 @@ struct PhotoMap<Version: Equatable & Sendable, Framing: Equatable>: View {
     let open: (PhotoPin) -> Void
 
     @State private var position: MapCameraPosition = .automatic
+    /// 모든 사진이 보이게 맞춘 `framing`. 사진을 열었다 돌아오면 `task`가 다시 돌아도 보던 범위와 확대를 지킨다.
+    @State private var framed: Framing?
     /// 화면에 보이는 지도 범위. 움직임이 끝났을 때만 바뀐다.
     @State private var visible: MKMapRect?
     @State private var mapWidth: CGFloat = 0
@@ -43,7 +45,8 @@ struct PhotoMap<Version: Equatable & Sendable, Framing: Equatable>: View {
     }
 
     var body: some View {
-        let pins = shown.flatMap { $0.version == version ? $0.pins : nil }
+        // 다시 묶는 동안에는 옛 핀을 둔다. 비우면 사진을 고치거나 다시 읽을 때마다 핀이 깜빡인다.
+        let pins = shown?.pins
 
         Map(position: $position, interactionModes: isLocked ? [] : [.pan, .zoom]) {
             ForEach(pins?.pins ?? []) { pin in
@@ -75,11 +78,13 @@ struct PhotoMap<Version: Equatable & Sendable, Framing: Equatable>: View {
             }
         }
         .task(id: framing) {
+            guard framed != framing else { return }
             // 사진 수만큼 돌아서 메인 스레드 밖에서 계산한다.
             let photos = photos
             let rect = await Task.detached(priority: .userInitiated) { PhotoPins.fittingRect(for: photos) }.value
             guard !Task.isCancelled, let rect else { return }
             position = .rect(rect)
+            framed = framing
         }
         .task(id: Job(version: version, visible: visible, width: mapWidth)) {
             guard let visible, mapWidth > 0 else { return }

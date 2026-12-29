@@ -50,18 +50,37 @@ struct PhotoPins: Sendable {
     }
 
     /// 사진이 모두 들어오는 범위. 한 곳에서만 찍었어도 동네가 보이게 최소 크기를 둔다.
+    /// 지도 폭(`maximumFittingWidth`)을 넘게 흩어져 있으면 사진이 가장 많이 모인 곳을 담는다.
     static func fittingRect(for photos: [Photo]) -> MKMapRect? {
         let points = photos.filter { $0.deletedAt == nil }.compactMap(\.location)
             .map { MKMapPoint(CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng)) }
+        guard let all = bounds(of: points)?.padded(minimumMeters: minimumSpanMeters) else { return nil }
+        guard all.width > maximumFittingWidth || all.height > maximumFittingWidth else { return all }
+        // 지도 폭의 4분의 1 칸으로 나눠 가장 많이 든 칸의 가운데에서, 넓혀도 지도 폭 안에 드는 사진만 담는다.
+        let cell = maximumFittingWidth / 4
+        let cells = Dictionary(grouping: points) { Cell(x: Int(($0.x / cell).rounded(.down)), y: Int(($0.y / cell).rounded(.down))) }
+        guard let densest = cells.max(by: { ($0.value.count, $1.key.x, $1.key.y) < ($1.value.count, $0.key.x, $0.key.y) })?.value
+        else { return all }
+        let center = MKMapPoint(
+            x: densest.map(\.x).reduce(0, +) / Double(densest.count), y: densest.map(\.y).reduce(0, +) / Double(densest.count)
+        )
+        let half = maximumFittingWidth / 1.4 / 2
+        let window = MKMapRect(x: center.x - half, y: center.y - half, width: half * 2, height: half * 2)
+        return bounds(of: points.filter { window.contains($0) })?.padded(minimumMeters: minimumSpanMeters) ?? all
+    }
+
+    private static func bounds(of points: [MKMapPoint]) -> MKMapRect? {
         guard let first = points.first else { return nil }
-        let rect = points.dropFirst().reduce(MKMapRect(origin: first, size: MKMapSize())) {
+        return points.dropFirst().reduce(MKMapRect(origin: first, size: MKMapSize())) {
             $0.union(MKMapRect(origin: $1, size: MKMapSize()))
         }
-        return rect.padded(minimumMeters: minimumSpanMeters)
     }
 
     /// 사진이 모두 한 자리에 있어도 이만큼은 보인다.
     static let minimumSpanMeters: Double = 2_000
+    /// 처음 범위로 맞출 수 있는 가장 넓은 폭. 경도 90도다.
+    /// 납작한 지도는 극 너머를 보이지 못해, 세로로 긴 폰 화면에서는 이보다 넓게 멀어지지 못한다(iPhone 16 Pro 시뮬레이터에서 한국과 파리를 맞추면 그 사이의 중동만 보였다).
+    static let maximumFittingWidth = MKMapSize.world.width / 4
 
     struct Cell: Hashable, Sendable {
         let x: Int

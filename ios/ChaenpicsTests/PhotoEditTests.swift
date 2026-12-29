@@ -242,20 +242,16 @@ struct PhotoEditorTests {
         #expect(loader.isFavorite("photo-01") == true)
     }
 
-    @Test("바꾼 뒤 다시 읽기에 실패했을 때, 폴더 홈, 폴더 안, 즐겨찾기, 메모가 모두 바꾼 값으로 보여야 한다", .timeLimit(.minutes(1)))
+    @Test("바꾼 뒤 다시 읽기에 실패했을 때, 폴더 홈, 폴더 안, 즐겨찾기가 모두 바꾼 값으로 보여야 한다", .timeLimit(.minutes(1)))
     func everyScreenFollowsEdit() async throws {
         let repository = ScriptedRepository(base: base) { $0 <= 2 ? .normal : .fail }
         let editor = PhotoEditor(repository: repository)
         let home = FolderHomeModel(repository: repository, editor: editor)
         let day1 = FolderDetailModel(folderId: "folder-jeju-day1", repository: repository, editor: editor)
         let favorites = Loader(editor: editor) { [base] in try await FavoritePhotos(all: base.allPhotos()) }
-        let memos = Loader(editor: editor) { [base] in
-            try await MemoCollection(photos: base.allPhotos(), memos: base.memos())
-        }
         await home.loader.load()
         await day1.loader.load()
         await favorites.load()
-        await memos.load()
         #expect(favorites.value?.photos.map(\.id).contains("photo-41") == false)
 
         // 1일차에서 가장 오래된 사진 쪽에 있던 필름 사진을 가장 최근 날짜로 옮긴다.
@@ -267,7 +263,6 @@ struct PhotoEditorTests {
         day1.loader.applySavedEdits()
         await day1.loader.load()
         favorites.applySavedEdits()
-        memos.applySavedEdits()
 
         #expect(home.loader.value?.favoriteCount == 8)
         let travel = try #require(home.loader.value?.cards.first { $0.folder.id == "folder-travel" })
@@ -277,7 +272,6 @@ struct PhotoEditorTests {
         #expect(day1.loader.value.map { Array(Set($0.items.map(\.day))).sorted(by: >) } == ["2026-12-31", "2026-11-20", "2026-10-02"])
         #expect(grid.photoIds.prefix(2) == ["photo-41", "photo-40"])
         #expect(favorites.value?.photos.first?.id == "photo-41")
-        #expect(memos.value?.entries.first { $0.photo?.id == "photo-40" }?.caption == "2026.11.20 · 애월")
     }
 
     @Test("날짜를 바꿨다가 되돌렸을 때, 바꾼 값이 비고 파일의 날짜가 나와야 한다")
