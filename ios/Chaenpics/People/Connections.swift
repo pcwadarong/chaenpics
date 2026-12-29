@@ -1,122 +1,106 @@
 import Foundation
 
-/// 연결 보기에서 가운데나 이웃에 놓이는 것.
-enum ConnectionNode: Hashable, Sendable {
-    case tag(Tag.ID)
-    case folder(Folder.ID)
-    /// 롤은 id가 없어서 든 사진으로 찾는다. 몇 장을 버려도 남은 사진으로 같은 롤을 찾는다.
-    case roll(Set<Photo.ID>)
-
-    func isSame(as other: ConnectionNode) -> Bool {
-        if case .roll(let ids) = self, case .roll(let otherIds) = other { return !ids.isDisjoint(with: otherIds) }
-        return self == other
-    }
-}
-
+/// 연결 보기의 가운데나 이웃. 사람, 반려동물, 태그다.
 struct Connection: Identifiable, Hashable, Sendable {
-    let node: ConnectionNode
-    let name: String
+    let tag: Tag
     /// 이웃이면 가운데와 함께 나온 장 수, 가운데면 나온 장 수 전부다.
     let photoCount: Int
 
-    var id: ConnectionNode { node }
+    var id: Tag.ID { tag.id }
+    var name: String { tag.name }
 }
 
-/// 하나를 가운데 두고 같은 사진에 나온 이웃. 저장하지 않고 볼 때마다 센다.
+/// 가운데가 나온 여행 하나. 1일차, 2일차 같은 하위 폴더의 사진도 이 여행으로 센다.
+struct ConnectionTrip: Identifiable, Sendable {
+    /// 여행 목록의 한 줄과 같은 값이다. 대표 사진과 순서가 여행 목록과 같다.
+    let trip: Trip
+    /// 가운데가 이 여행에서 나온 장 수.
+    let photoCount: Int
+    /// 여행 폴더와 그 하위 폴더.
+    let folderIds: Set<Folder.ID>
+
+    var id: Folder.ID { trip.id }
+    var name: String { trip.card.folder.name }
+}
+
+/// 하나를 가운데 두고 같은 사진에 나온 이웃과 여행. 저장하지 않고 볼 때마다 센다.
 struct Connections: Sendable {
-    static let neighborLimit = 6
+    static let neighborLimit = 10
 
     let center: Connection
-    /// 함께 나온 사진이 많은 것부터.
+    /// 사람과 반려동물이 먼저, 남는 자리에 태그다. 각각 함께 나온 사진이 많은 것부터.
     let neighbors: [Connection]
+    /// 최근 여행부터.
+    let trips: [ConnectionTrip]
 }
 
 extension People {
     /// 합쳐서 없어진 사람처럼 더는 없으면 nil이다.
-    func connections(of node: ConnectionNode) -> Connections? {
-        guard let name = name(of: node) else { return nil }
-        let photos = photos(of: node)
+    func connections(of center: Tag.ID) -> Connections? {
+        guard let tag = tags.first(where: { $0.id == center }) else { return nil }
+        let photos = photos(of: center)
         return Connections(
-            center: Connection(node: node, name: name, photoCount: photos.count),
-            neighbors: Array(neighbors(of: node, in: photos).prefix(Connections.neighborLimit))
+            center: Connection(tag: tag, photoCount: photos.count),
+            neighbors: neighbors(of: center, in: photos),
+            trips: trips(in: photos)
         )
     }
 
-    /// 최근에 찍은 순서다. `neighbor`가 있으면 둘 다에 드는 사진만 남는다.
-    func photos(of node: ConnectionNode, with neighbor: ConnectionNode? = nil) -> [Photo] {
-        let photos = switch node {
-        case .tag(let id): photos(of: id)
-        // 사진마다 폴더가 하나라, 하위 폴더의 사진은 하위 폴더의 것으로만 센다.
-        case .folder(let id): photos.filter { $0.folderId == id }
-        case .roll: photos.filter { [ids = roll(of: node)?.photoIds ?? []] in ids.contains($0.id) }
+    /// 최근에 찍은 순서다. 이웃이나 여행을 골랐으면 모두에 드는 사진만 남는다.
+    func photos(of center: Tag.ID, with neighbor: Tag.ID?, in trip: ConnectionTrip?) -> [Photo] {
+        photos(of: center).filter { photo in
+            let hasNeighbor = neighbor.map { photoTags.contains(PhotoTag(photoId: photo.id, tagId: $0)) } ?? true
+            let isInTrip = trip.map { $0.folderIds.contains(photo.folderId) } ?? true
+            return hasNeighbor && isInTrip
         }
-        guard let neighbor else { return photos }
-        let neighborIds = Set(self.photos(of: neighbor).map(\.id))
-        return photos.filter { neighborIds.contains($0.id) }
     }
 
-    private func neighbors(of center: ConnectionNode, in photos: [Photo]) -> [Connection] {
+    private func neighbors(of center: Tag.ID, in photos: [Photo]) -> [Connection] {
         let photoIds = Set(photos.map(\.id))
-        var countByNode: [ConnectionNode: Int] = [:]
+        var countByTag: [Tag.ID: Int] = [:]
         // 숨긴 사람은 인물 탭처럼 이웃에도 나오지 않는다.
-        for photoTag in photoTags where photoIds.contains(photoTag.photoId) && !isHidden(photoTag.tagId) {
-            countByNode[.tag(photoTag.tagId), default: 0] += 1
+        for photoTag in photoTags
+        where photoTag.tagId != center && photoIds.contains(photoTag.photoId) && !isHidden(photoTag.tagId) {
+            countByTag[photoTag.tagId, default: 0] += 1
         }
-        for photo in photos { countByNode[.folder(photo.folderId), default: 0] += 1 }
-        for roll in rolls {
-            let count = roll.photoIds.intersection(photoIds).count
-            if count > 0 { countByNode[.roll(roll.photoIds)] = count }
-        }
-
-        return countByNode
-            .compactMap { node, count -> Connection? in
-                guard !node.isSame(as: center), let name = name(of: node) else { return nil }
-                return Connection(node: node, name: name, photoCount: count)
+        // 폴더와 필름은 넣지 않는다. 사진이 많은 `간직`이나 `받은 편지함`이 자리를 차지해서다(소유자 결정, 2026-12-29).
+        let group = { (tag: Tag) in tag.kind.isPerson ? 0 : 1 }
+        let neighbors = tags
+            .compactMap { tag in countByTag[tag.id].map { Connection(tag: tag, photoCount: $0) } }
+            .sorted {
+                (group($0.tag), $1.photoCount, $0.name, $0.id) < (group($1.tag), $0.photoCount, $1.name, $1.id)
             }
-            .sorted { ($1.photoCount, order(of: $0.node), $0.name) < ($0.photoCount, order(of: $1.node), $1.name) }
+        return Array(neighbors.prefix(Connections.neighborLimit))
     }
 
-    /// 함께 나온 수가 같을 때 놓는 순서. 사람과 반려동물이 먼저다.
-    private func order(of node: ConnectionNode) -> Int {
-        switch node {
-        case .tag(let id): tags.first { $0.id == id }?.kind.chipOrder ?? 0
-        case .folder: 10
-        case .roll: 11
+    /// 여행 목록과 같은 기준(`FolderTree.isTrip`, `Trip`)으로 찾고 같은 순서로 놓는다.
+    private func trips(in photos: [Photo]) -> [ConnectionTrip] {
+        let tree = FolderTree(folders: folders, photos: self.photos)
+        var tripByFolder: [Folder.ID: Folder] = [:]
+        for trip in folders where tree.isTrip(trip) {
+            for folder in [trip] + tree.descendants(of: trip) { tripByFolder[folder.id] = trip }
+        }
+        var countByTrip: [Folder.ID: Int] = [:]
+        for photo in photos {
+            if let trip = tripByFolder[photo.folderId] { countByTrip[trip.id, default: 0] += 1 }
+        }
+        let trips = countByTrip.keys.compactMap(tree.folder).map { folder in
+            let photos = tree.allPhotos(in: folder)
+            return Trip(card: tree.card(for: folder), period: TripPeriod(days: photos.map { $0.localDay(of: $0.takenAt) }))
+        }
+        return trips.recentFirst.map { trip in
+            ConnectionTrip(
+                trip: trip, photoCount: countByTrip[trip.id] ?? 0,
+                folderIds: Set(([trip.card.folder] + tree.descendants(of: trip.card.folder)).map(\.id))
+            )
         }
     }
-
-    private func name(of node: ConnectionNode) -> String? {
-        switch node {
-        case .tag(let id): return tags.first { $0.id == id }?.name
-        case .folder(let id):
-            guard let folder = folders.first(where: { $0.id == id }) else { return nil }
-            // "1일차"만으로는 어느 여행인지 알 수 없다. 맨 위 폴더는 시안처럼 뺀다.
-            let path = FolderTree(folders: folders, photos: []).path(to: folder).map(\.name)
-            return path.count > 1 ? path.dropFirst().joined(separator: " / ") : folder.name
-        case .roll: return roll(of: node).map { "롤 \($0.rollNo)" }
-        }
-    }
-
-    private func roll(of node: ConnectionNode) -> FilmRoll? { rolls.first { node.isSame(as: .roll($0.photoIds)) } }
 }
 
 extension Connection {
-    /// 이름 아래에 적는 글. 시안처럼 폴더와 필름은 종류를 적는다.
-    var countLabel: String {
-        switch node {
-        case .tag: "함께 \(photoCount.countText)"
-        case .folder: "폴더 · \(photoCount.countText)"
-        case .roll: "필름 · \(photoCount.countText)"
-        }
-    }
+    /// 이웃 상자의 이름 아래에 적는 글.
+    var countLabel: String { "함께 \(photoCount.countText)" }
 
-    /// "바다, 함께 8장", "간직 폴더, 함께 2장"
-    var spokenSummary: String {
-        let kind = switch node {
-        case .tag: ""
-        case .folder: " 폴더"
-        case .roll: " 필름"
-        }
-        return "\(name)\(kind), 함께 \(photoCount.photoCountText)"
-    }
+    /// "바다, 함께 8장"
+    var spokenSummary: String { "\(name), 함께 \(photoCount.photoCountText)" }
 }

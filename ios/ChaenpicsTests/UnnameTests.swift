@@ -119,7 +119,7 @@ struct UnnameTests {
 
         #expect(momPhotos(model).isEmpty)
         #expect(model.loader.value?.person("tag-mom")?.photoCount == 0)
-        #expect(model.loader.value?.connections(of: .tag("tag-mom"))?.center.photoCount == 0)
+        #expect(model.loader.value?.connections(of: "tag-mom")?.center.photoCount == 0)
         #expect(try await repository.tags().contains { $0.id == "tag-mom" })
     }
 

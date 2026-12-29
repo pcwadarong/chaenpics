@@ -8,13 +8,15 @@ struct ConnectionGraph: View {
     let moveToCenter: (Connection) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// 줄 사이. 상자 높이(44pt)에 위아래 상자가 닿지 않을 틈을 더했다. 글자가 커져 상자가 높아지면 같이 벌어진다.
+    @ScaledMetric(relativeTo: .footnote) private var rowStep: CGFloat = 58
 
-    /// 시안의 이웃 자리 여섯 개. 가로는 가까운 쪽 화면 끝에서 잰 거리다. 많이 나온 이웃부터 놓는다.
-    private static let slots: [(inset: CGFloat, isLeading: Bool, y: CGFloat)] = [
-        (62, true, 42), (60, false, 42), (48, true, 145), (48, false, 145), (80, true, 248), (70, false, 248),
+    /// 이웃 자리. 줄은 가운데 줄이 0이고 위가 음수다. 바깥 자리는 화면 끝에 붙고, 안쪽 자리(맨 위와 맨 아래 줄)는 가운데 둘레에 놓여
+    /// 선이 다른 상자 밑을 지나지 않는다. 많이 나온 이웃부터 이 순서로 채워, 이웃이 적어도 가운데를 두고 고르게 놓인다.
+    private static let slots: [(row: Int, isLeading: Bool, isOuter: Bool)] = [
+        (0, true, true), (0, false, true), (-2, true, false), (2, false, false), (-2, false, false),
+        (2, true, false), (-1, true, true), (1, false, true), (-1, false, true), (1, true, true),
     ]
-    private static let height: CGFloat = 290
-    private static let middleY: CGFloat = 145
     private static let centerWidth: CGFloat = 96
 
     var body: some View {
@@ -27,22 +29,31 @@ struct ConnectionGraph: View {
                 ForEach(connections.neighbors, content: neighborBox)
             }
         } else {
-            GeometryReader { graph(width: $0.size.width) }
-                .frame(height: Self.height)
+            let placed = Array(zip(connections.neighbors, Self.slots))
+            // 쓰는 줄만큼만 높다. 이웃이 둘이면 가운데 한 줄이다.
+            let rows = placed.map(\.1.row) + [0]
+            let top = rows.min() ?? 0
+            GeometryReader { graph(placed, width: $0.size.width, middleY: CGFloat(-top) * rowStep + rowStep / 2) }
+                .frame(height: CGFloat((rows.max() ?? 0) - top + 1) * rowStep)
         }
     }
 
-    private func graph(width: CGFloat) -> some View {
-        let middle = CGPoint(x: width / 2, y: Self.middleY)
+    private func graph(
+        _ placed: [(Connection, (row: Int, isLeading: Bool, isOuter: Bool))], width: CGFloat, middleY: CGFloat
+    ) -> some View {
+        let middle = CGPoint(x: width / 2, y: middleY)
         // 가운데 줄의 이웃이 가운데 상자에 닿지 않는 폭.
-        let maxWidth = min(120, (width - Self.centerWidth) / 2 - 10)
-        let placed = Array(zip(connections.neighbors, Self.slots))
+        let boxWidth = min(120, (width - Self.centerWidth) / 2 - 10)
+        let point = { (slot: (row: Int, isLeading: Bool, isOuter: Bool)) -> CGPoint in
+            let offset = slot.isOuter ? width / 2 - boxWidth / 2 : boxWidth / 2 + 6
+            return CGPoint(x: middle.x + (slot.isLeading ? -offset : offset), y: middle.y + CGFloat(slot.row) * rowStep)
+        }
 
         return ZStack {
             ForEach(placed, id: \.0.id) { neighbor, slot in
                 Path {
                     $0.move(to: middle)
-                    $0.addLine(to: CGPoint(x: slot.isLeading ? slot.inset : width - slot.inset, y: slot.y))
+                    $0.addLine(to: point(slot))
                 }
                 .stroke(Theme.Colors.ink, lineWidth: connections.lineWidth(to: neighbor))
             }
@@ -51,11 +62,9 @@ struct ConnectionGraph: View {
                 .frame(width: Self.centerWidth)
                 .position(middle)
             ForEach(placed, id: \.0.id) { neighbor, slot in
-                let isMiddleRow = slot.y == Self.middleY
-                let inset = isMiddleRow ? maxWidth / 2 : max(slot.inset, maxWidth / 2)
                 neighborBox(neighbor)
-                    .frame(width: maxWidth, alignment: isMiddleRow ? (slot.isLeading ? .leading : .trailing) : .center)
-                    .position(x: slot.isLeading ? inset : width - inset, y: slot.y)
+                    .frame(width: boxWidth, alignment: slot.isOuter ? (slot.isLeading ? .leading : .trailing) : .center)
+                    .position(point(slot))
             }
         }
     }
@@ -73,7 +82,7 @@ struct ConnectionGraph: View {
 
     private func neighborBox(_ neighbor: Connection) -> some View {
         NeighborBox(
-            neighbor: neighbor, isSelected: neighbor == selected, select: { select(neighbor) },
+            neighbor: neighbor, isSelected: neighbor.id == selected?.id, select: { select(neighbor) },
             moveToCenter: { moveToCenter(neighbor) }
         )
     }
@@ -108,21 +117,14 @@ private struct NeighborBox: View {
             .accessibilityAction(named: "가운데로 옮기기", moveToCenter)
     }
 
-    @ViewBuilder
     private var box: some View {
-        let fill = isSelected ? Theme.Colors.accent : Theme.Colors.white
-        let label = BoxLabel(
+        BoxLabel(
             name: neighbor.name, nameFont: Theme.Fonts.label.weight(.medium), count: neighbor.countLabel,
             countColor: isSelected ? Theme.Colors.ink : Theme.Colors.pencil, minWidth: 80
         )
         // 외곽선이 높이를 더하지 않게 안쪽으로 넣는다.
         .padding(-Theme.Shape.outline)
-        // 필름 롤은 폴더처럼 자리가 있는 것이 아니라 사진 정보라서 시안이 점선으로 구분한다.
-        if case .roll = neighbor.node {
-            label.dashedOutline(Theme.Colors.ink).background(fill)
-        } else {
-            label.outlined(fill: fill)
-        }
+        .outlined(fill: isSelected ? Theme.Colors.accent : Theme.Colors.white)
     }
 }
 
@@ -144,8 +146,6 @@ private struct BoxLabel: View {
                 .foregroundStyle(countColor)
         }
         .lineLimit(1)
-        // "2026.10 제주 / 1일차"와 "2일차"는 뒤를 자르면 같은 글이 된다.
-        .truncationMode(.head)
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
         .frame(minWidth: minWidth, minHeight: Theme.Spacing.minTouchTarget)

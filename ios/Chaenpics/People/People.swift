@@ -117,6 +117,8 @@ struct People: Sendable, PhotoEditable {
     /// 벡터가 아직 다 오지 않았으면 거리를 재지 않고 묻지도 추천하지도 않는다.
     private let suggestsNames: Bool
     private let loadId = UUID()
+    /// 사진, 태그, 폴더, 숨김이 바뀔 때마다 새 값이다. 화면이 센 것을 다시 쓸지 가른다(`ConnectionsScreen`).
+    private(set) var version = UUID()
     /// 얼굴의 이름이 바뀐 횟수. 다시 잰 것이 어느 때의 얼굴로 잰 것인지 가른다.
     private var revision = 0
     /// 얼굴이 빠졌는데 아직 다시 재지 않은 사람과 빠진 때. 빠진 얼굴로 잰 거리가 남아 있어 그 얼굴 때문에 닮았다고 볼 수 있다.
@@ -142,7 +144,6 @@ struct People: Sendable, PhotoEditable {
     private(set) var folders: [Folder]
     /// 고른 사진을 옮기는 시트가 쓴다(`MoveDestinations`). 읽지 못했으면 nil이다.
     let inboxId: Folder.ID?
-    private(set) var rolls: [FilmRoll] = []
     private(set) var unknownFaces: [UnknownFace] = []
     private(set) var hiddenFaces: [UnknownFace] = []
 
@@ -252,6 +253,7 @@ struct People: Sendable, PhotoEditable {
     /// 고른 사진을 옮기려고 새로 만든 폴더.
     mutating func addFolder(_ folder: Folder) {
         if !folders.contains(where: { $0.id == folder.id }) { folders.append(folder) }
+        version = UUID()
     }
 
     /// 여러 묶음에서 고른 얼굴을 이름 붙일 묶음 하나로. 사진은 최근에 찍은 순서, 한 사진 안에서는 id 순서다(`UnknownFace.init(members:)`).
@@ -373,7 +375,7 @@ struct People: Sendable, PhotoEditable {
 
     private mutating func summarize() {
         photos.sort { ($0.takenAt, $0.id) > ($1.takenAt, $1.id) }
-        rolls = FilmRoll.grouped(photos)
+        version = UUID()
         let order = Dictionary(uniqueKeysWithValues: photos.enumerated().map { ($1.id, $0) })
         let photoIdsByTag = Dictionary(grouping: photoTags.filter { order[$0.photoId] != nil }, by: \.tagId)
             .mapValues { $0.map(\.photoId).sorted { order[$0]! < order[$1]! } }

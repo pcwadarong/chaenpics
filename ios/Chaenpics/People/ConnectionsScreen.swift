@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 태그, 폴더, 필름 롤 하나를 가운데 두고, 같은 사진에 나온 이웃과 그 사진을 보여준다.
+/// 사람이나 태그 하나를 가운데 두고, 같은 사진에 나온 이웃과 여행, 그 사진을 보여준다.
 struct ConnectionsScreen: View {
     let repository: any PhotoRepository
     let open: (_ photoId: Photo.ID, _ photoIds: [Photo.ID], _ origin: String) -> Void
@@ -8,12 +8,18 @@ struct ConnectionsScreen: View {
     let didMerge: ((Tag.ID) -> Void)?
 
     @State private var model: PeopleModel
-    @State private var center: ConnectionNode
-    @State private var selectedNode: ConnectionNode?
+    @State private var center: Tag.ID
+    @State private var selectedNeighbor: Tag.ID?
+    @State private var selectedTrip: Folder.ID?
+    @State private var showsAllTrips = false
     @State private var isEditing = false
     @State private var isReviewingFaces = false
     /// 고르는 중이 아니면 nil이다. 인물 탭에서 연 이름 붙은 사람만 고를 수 있다.
     @State private var selection: PhotoSelection?
+    @State private var shownCache = ShownCache()
+
+    /// 접혀 있을 때 보이는 여행 수. 여행이 많아도 사진이 화면 아래로 밀려나지 않는다.
+    static let foldedTripCount = 2
 
     init(
         tagId: Tag.ID, model: PeopleModel, repository: any PhotoRepository,
@@ -23,13 +29,11 @@ struct ConnectionsScreen: View {
         self.open = open
         self.didMerge = didMerge
         _model = State(initialValue: model)
-        _center = State(initialValue: .tag(tagId))
+        _center = State(initialValue: tagId)
     }
 
     /// 가운데가 사람이나 반려동물일 때만 있다.
-    private var person: Person? {
-        if case .tag(let id) = center { model.loader.value?.person(id) } else { nil }
-    }
+    private var person: Person? { model.loader.value?.person(center) }
 
     /// 사진을 골라 옮기거나 "이 사람이 아니에요"로 뗄 수 있는지. 되돌리기 알림이 인물 탭에만 있어서 거기서 연 사람만이다.
     private var selectable: Person? {
@@ -37,16 +41,14 @@ struct ConnectionsScreen: View {
         return person
     }
 
-    /// 그리드에 보이는 사진. 이웃을 골랐으면 둘 다 나온 사진이다.
-    private func shownPhotos(_ people: People) -> (connections: Connections, selected: Connection?, photos: [Photo])? {
-        guard let connections = people.connections(of: center) else { return nil }
-        // 고른 뒤에 숨기거나 태그를 떼어 이웃에서 사라졌으면, 고른 표시 없이 사진만 줄어 있지 않게 푼다.
-        let selected = selectedNode.flatMap { node in connections.neighbors.first { $0.node.isSame(as: node) } }
-        return (connections, selected, people.photos(of: connections.center.node, with: selected?.node))
+    /// 보이는 값. 사진이 1만 장을 넘어도 화면을 그릴 때마다 세지 않게, 값이나 고른 것이 바뀔 때만 다시 센다.
+    private var shown: Shown? {
+        model.loader.value.flatMap { shownCache.value(people: $0, center: center, neighbor: selectedNeighbor, trip: selectedTrip) }
     }
 
     var body: some View {
-        let cells = selectable != nil ? model.loader.value.flatMap(shownPhotos).map { PhotoGridCell.cells($0.photos) } ?? [] : []
+        let shown = shown
+        let cells = selectable != nil ? shown?.cells ?? [] : []
 
         PhotoSelectionArea(
             selection: $selection, cells: cells, destinations: model, editor: model.editor, repository: repository,
@@ -64,18 +66,21 @@ struct ConnectionsScreen: View {
             },
             reload: model.loader.load
         ) {
-            scroll
+            scroll(shown)
         }
         // 모두 떼어 사진이 없어지면 "선택 취소"도 없다. 고르는 중으로 두면 빈 선택 막대만 남는다.
         .onChange(of: cells.isEmpty) { _, isEmpty in if isEmpty { selection = nil } }
+        // 고른 뒤에 숨기거나 태그를 떼거나 여행 밖으로 옮겨 사라졌으면 푼다. 그 뒤 되돌려도 저절로 다시 골라지지 않는다.
+        .onChange(of: shown?.neighbor?.id) { _, id in if id == nil { selectedNeighbor = nil } }
+        .onChange(of: shown?.trip?.id) { _, id in if id == nil { selectedTrip = nil } }
     }
 
-    private var scroll: some View {
+    private func scroll(_ shown: Shown?) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 LoadableView(loader: model.loader, failureMessage: "연결을 불러오지 못했어요") { people in
-                    if let shown = shownPhotos(people) {
-                        loaded(shown.connections, selected: shown.selected, photos: shown.photos, people: people)
+                    if let shown {
+                        loaded(shown, people: people)
                     } else {
                         MessageText("목록에서 없어졌어요")
                             .padding(.top, 16)
@@ -88,7 +93,7 @@ struct ConnectionsScreen: View {
         .refreshesLibrary()
         .background(Theme.Colors.paper)
         // 가운데의 이름을 제목으로 둔다. 사진을 보고 돌아올 때 뒤로 버튼이 "‹ 지민"처럼 누구에게 돌아가는지 알려 준다.
-        .navigationTitle(model.loader.value?.connections(of: center)?.center.name ?? "연결 보기")
+        .navigationTitle(shown?.connections.center.name ?? "연결 보기")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if person != nil, didMerge != nil, selection == nil {
@@ -101,7 +106,7 @@ struct ConnectionsScreen: View {
             if selectable != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     SelectToggle(selection: $selection)
-                        .disabled(selection == nil && model.loader.value.flatMap(shownPhotos)?.photos.isEmpty != false)
+                        .disabled(selection == nil && shown?.photos.isEmpty != false)
                         .barTint()
                 }
             }
@@ -119,14 +124,15 @@ struct ConnectionsScreen: View {
     }
 
     @ViewBuilder
-    private func loaded(_ connections: Connections, selected: Connection?, photos: [Photo], people: People) -> some View {
+    private func loaded(_ shown: Shown, people: People) -> some View {
+        let connections = shown.connections
         ConnectionGraph(
-            connections: connections, selected: selected,
-            select: { selectedNode = $0 == selected ? nil : $0.node }, moveToCenter: moveToCenter
+            connections: connections, selected: shown.neighbor,
+            select: { selectedNeighbor = $0.id == shown.neighbor?.id ? nil : $0.id }, moveToCenter: moveToCenter
         )
         .padding(.horizontal, Theme.Spacing.screenMargin)
         .padding(.top, 8)
-        summary(connections, selected: selected)
+        summary(shown)
             .padding(.horizontal, Theme.Spacing.screenMargin)
             .padding(.vertical, 8)
         // 추천할 얼굴이 있을 때만 둔다. 이름 바꾸기처럼 되돌리기 알림이 있는 인물 탭에서 열었을 때만이다.
@@ -141,33 +147,41 @@ struct ConnectionsScreen: View {
                 .padding(.bottom, 8)
             }
         }
-        if !photos.isEmpty {
+        if !connections.trips.isEmpty {
+            trips(connections.trips, selected: shown.trip)
+                .padding(.horizontal, Theme.Spacing.screenMargin)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
+        }
+        if !shown.photos.isEmpty {
             PhotoGrid(
-                sections: [PhotoGridSection(id: "photos", cells: PhotoGridCell.cells(photos))],
+                sections: [PhotoGridSection(id: "photos", cells: shown.cells)],
                 repository: repository, editCount: model.loader.appliedEditCount,
-                actions: .init(open: { open($0.id, photos.map(\.id), connections.center.name) }, toggleStack: { _ in }),
+                actions: .init(open: { open($0.id, shown.photos.map(\.id), connections.center.name) }, toggleStack: { _ in }),
                 selection: selectable != nil ? $selection : nil
             )
         }
     }
 
-    private func summary(_ connections: Connections, selected: Connection?) -> some View {
+    private func summary(_ shown: Shown) -> some View {
         AdaptiveStack(spacing: 8) {
-            Text([connections.center.name, selected?.name].compactMap(\.self).joined(separator: " + "))
+            Text([shown.connections.center.name, shown.neighbor?.name, shown.trip?.name].compactMap(\.self).joined(separator: " + "))
                 .font(Theme.Fonts.label.weight(.bold))
                 .foregroundStyle(Theme.Colors.ink)
             if let person, model.loader.value?.isHidden(person.id) == true { MetaBadge(text: "숨김") }
-            if let selected {
-                Text(selected.photoCount.photoCountText)
+            if shown.neighbor != nil || shown.trip != nil {
+                Text(shown.photos.count.photoCountText)
                     .centeredMetaFont()
                     .foregroundStyle(Theme.Colors.pencil)
+            }
+            if let neighbor = shown.neighbor {
                 Spacer(minLength: 0)
                 // 길게 누르기를 몰라도 같은 일을 할 수 있다.
-                Button("가운데로 옮기기") { moveToCenter(selected) }
+                Button("가운데로 옮기기") { moveToCenter(neighbor) }
                     .buttonStyle(OutlineButtonStyle(height: 36, typeface: .body(Theme.Fonts.label)))
-                    .accessibilityLabel("\(selected.name) 가운데로 옮기기")
-            } else {
-                Text(connections.hint)
+                    .accessibilityLabel("\(neighbor.name) 가운데로 옮기기")
+            } else if shown.trip == nil {
+                Text(shown.connections.hint)
                     .font(Theme.Fonts.caption)
                     .foregroundStyle(Theme.Colors.pencil)
             }
@@ -176,10 +190,99 @@ struct ConnectionsScreen: View {
         .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
     }
 
+    /// 가운데가 나온 여행. 처음에는 최근 여행 몇 개만 보이고 펼친다. 옆으로 넘기는 줄은 여행이 많으면 찾기 어렵다(소유자).
+    /// 테두리 있는 상자를 늘리지 않으려고 카드 없이 구분선만 둔다.
+    private func trips(_ trips: [ConnectionTrip], selected: ConnectionTrip?) -> some View {
+        let isFolded = !showsAllTrips && trips.count > Self.foldedTripCount
+        var shownTrips = isFolded ? Array(trips.prefix(Self.foldedTripCount)) : trips
+        // 고른 여행은 접어도 보여, 무엇으로 좁혔는지와 푸는 자리가 화면에 남는다.
+        if let selected, !shownTrips.contains(where: { $0.id == selected.id }) { shownTrips.append(selected) }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("여행")
+                .font(Theme.Fonts.label.weight(.bold))
+                .foregroundStyle(Theme.Colors.ink)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                ForEach(shownTrips) { trip in
+                    if trip.id != shownTrips.first?.id { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
+                    Button { selectedTrip = trip.id == selected?.id ? nil : trip.id } label: {
+                        TripRow(
+                            trip: trip.trip, details: [trip.photoCount.photoCountText], repository: repository,
+                            isSelected: trip.id == selected?.id
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    // 줄 안쪽 여백(8pt)만큼 내어, 대표 사진이 제목과 구분선의 왼쪽 끝에 맞는다.
+                    .padding(.horizontal, -8)
+                }
+                if trips.count > Self.foldedTripCount {
+                    Theme.Colors.divider.frame(height: Theme.Shape.divider)
+                    Button { showsAllTrips.toggle() } label: {
+                        Text(isFolded ? "\(trips.count - Self.foldedTripCount)개 더 보기" : "접기")
+                            .font(Theme.Fonts.label)
+                            .foregroundStyle(Theme.Colors.pencil)
+                            .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isFolded ? "여행 \(trips.count - Self.foldedTripCount)개 더 보기" : "여행 접기")
+                }
+            }
+        }
+    }
+
     private func moveToCenter(_ connection: Connection) {
-        center = connection.node
-        selectedNode = nil
+        center = connection.id
+        selectedNeighbor = nil
+        selectedTrip = nil
+        showsAllTrips = false
         AccessibilityNotification.Announcement("\(connection.name), 가운데로 옮겼어요").post()
+    }
+}
+
+/// 연결 보기에 보이는 값. 그리드와 고르기가 같은 칸(`cells`)을 써서, 고른 사진이 보이는 사진과 어긋나지 않는다.
+private struct Shown {
+    let connections: Connections
+    /// 고른 이웃과 여행. 고른 것이 더는 없으면 nil이다.
+    let neighbor: Connection?
+    let trip: ConnectionTrip?
+    /// 가운데의 사진 중 고른 이웃과 여행에 모두 드는 것. 최근에 찍은 순서다.
+    let photos: [Photo]
+    let cells: [PhotoGridCell]
+}
+
+/// 같은 값에서 같은 것을 고르면 전에 센 것을 쓴다. 값만 들고 화면을 다시 그리게 하지 않는다(`DaysScreen`의 `ShownCache`와 같다).
+@MainActor
+private final class ShownCache {
+    private struct Key: Equatable {
+        let version: UUID
+        let center: Tag.ID
+        let neighbor: Tag.ID?
+        let trip: Folder.ID?
+    }
+
+    /// 이웃이나 여행만 바꿔 고를 때는 이웃과 여행을 다시 세지 않는다.
+    private var connections: (version: UUID, center: Tag.ID, value: Connections?)?
+    private var shown: (key: Key, value: Shown?)?
+
+    func value(people: People, center: Tag.ID, neighbor: Tag.ID?, trip: Folder.ID?) -> Shown? {
+        let key = Key(version: people.version, center: center, neighbor: neighbor, trip: trip)
+        if let shown, shown.key == key { return shown.value }
+        let connections = if let cached = self.connections, cached.version == key.version, cached.center == center {
+            cached.value
+        } else {
+            people.connections(of: center)
+        }
+        self.connections = (key.version, center, connections)
+        let value = connections.map { connections in
+            let neighbor = neighbor.flatMap { id in connections.neighbors.first { $0.id == id } }
+            let trip = trip.flatMap { id in connections.trips.first { $0.id == id } }
+            let photos = people.photos(of: center, with: neighbor?.id, in: trip)
+            return Shown(connections: connections, neighbor: neighbor, trip: trip, photos: photos, cells: PhotoGridCell.cells(photos))
+        }
+        shown = (key, value)
+        return value
     }
 }
 
