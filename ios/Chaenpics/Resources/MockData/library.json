@@ -202,8 +202,8 @@
     {"group_id": "group-1", "photo_id": "photo-49", "distance": 0.21, "keep": false}
   ],
   "copy_pairs": [
-    {"photo_a": "photo-28", "photo_b": "photo-58", "method": 1, "distance": 0.002},
-    {"photo_a": "photo-02", "photo_b": "photo-19", "method": 1, "distance": 0.004},
-    {"photo_a": "photo-19", "photo_b": "photo-56", "method": 1, "distance": 0.006}
+    {"photo_a": "photo-28", "photo_b": "photo-58", "method": 1, "distance": 0.002, "found_at": "2026-12-28T00:00:00Z"},
+    {"photo_a": "photo-02", "photo_b": "photo-19", "method": 1, "distance": 0.004, "found_at": "2026-12-28T00:00:00Z"},
+    {"photo_a": "photo-19", "photo_b": "photo-56", "method": 1, "distance": 0.006, "found_at": "2026-12-28T00:00:00Z"}
   ]
 }

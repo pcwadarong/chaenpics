@@ -7,6 +7,8 @@ const server = useServer();
 const { request } = server;
 
 beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
+// 시드(앱의 library.json)에는 목데이터 화면용 짝이 들어 있다. 여기서는 아직 짝을 찾지 않은 서버에서 시작한다.
+beforeEach(() => sql("DELETE FROM copy_pairs"));
 afterEach(() => void vi.restoreAllMocks());
 
 const pair = (a: string, b: string, distance = 0.05) => ({ photo_ids: [a, b], distance });
