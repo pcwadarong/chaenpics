@@ -76,7 +76,10 @@ actor SimilarUploader {
         let autoMembers = library.members.filter { autoGroups.contains($0.groupId) }
         let groupOf = Dictionary(autoMembers.map { ($0.photoId, $0.groupId) }) { first, _ in first }
         let groupSizes = Dictionary(grouping: autoMembers, by: \.groupId).mapValues(\.count)
-        let replacing = { (photoIds: [Photo.ID]) in Set(photoIds.compactMap { groupOf[$0] }).reduce(0) { $0 + (groupSizes[$1] ?? 0) } }
+        let replacing = { (photoIds: [Photo.ID]) -> (members: Int, groups: Int) in
+            let touched = Set(photoIds.compactMap { groupOf[$0] })
+            return (touched.reduce(0) { $0 + (groupSizes[$1] ?? 0) }, touched.count)
+        }
 
         // 이미 올린 적 있는 덩어리(`regroups`)가 먼저다. 처음 분석이 밀려 있어도 다시 묶을 덩어리가 그날 예산을 먼저 쓴다.
         var regroups: [(session: [Photo.ID], hash: Data, dropped: [Photo.ID])] = []
@@ -112,13 +115,16 @@ actor SimilarUploader {
             let groups = SimilarPhotoFinder.groups(in: candidates, rule: rule)
             let grouped = Set(groups.flatMap { $0.members.map(\.photoId) })
             // 묶음과 혼자인 사진을 쪼갤 수 없는 조각으로 보고 요청에 담는다. 특징값을 읽지 못한 사진도 함께 적어 다시 읽지 않는다.
-            let atoms = groups.map { Atom(photoIds: $0.members.map(\.photoId), group: $0) }
-                + session.filter { !grouped.contains($0) }.map { Atom(photoIds: [$0], group: nil) }
+            // 묶는 계산은 덩어리 전체로 하되, 같은 해시로 이미 올린 조각은 빼고 보낸다. 큰 덩어리가 요청 여럿으로 나뉘어 예산이 모자란 날,
+            // 다음 날 앞 요청부터 다시 보내면 날마다 같은 앞 요청에 예산을 다 써서 뒤 요청이 영영 못 간다. 조각은 묶음 하나라 서버의 다른 묶음을 건드리지 않는다.
+            let atoms = (groups.map { Atom(photoIds: $0.members.map(\.photoId), group: $0) }
+                + session.filter { !grouped.contains($0) }.map { Atom(photoIds: [$0], group: nil) })
+                .filter { atom in atom.photoIds.contains { sent[$0] != hash } }
             for (at, atom) in atoms.enumerated() {
                 if pending.photoIds.count + atom.photoIds.count > maxPhotos {
-                    // 이 요청과 아직 담지 않은 조각, 뒤의 덩어리. 멈추면 모두 서버에 올라가지 않은 채 남는다.
+                    // 이 요청과 아직 담지 않은 조각, 뒤의 덩어리. 멈추면 모두 서버에 올라가지 않은 채 남는다. 이미 올린 사진은 세지 않는다.
                     let unsent = pending.photoIds.count + atoms[at...].reduce(0) { $0 + $1.photoIds.count }
-                        + ordered[(index + 1)...].reduce(0) { $0 + $1.session.count }
+                        + ordered[(index + 1)...].reduce(0) { total, item in total + item.session.count { sent[$0] != item.hash } }
                     guard await deliver(&pending, version: version, replacing: replacing, &report) else {
                         report.unsent = unsent
                         return report
@@ -132,6 +138,9 @@ actor SimilarUploader {
         if !pending.photoIds.isEmpty {
             let unsent = pending.photoIds.count
             if !(await deliver(&pending, version: version, replacing: replacing, &report)) { report.unsent = unsent }
+        } else if !pending.hashes.isEmpty {
+            // 조각을 모두 올렸고 뺀 사진만 남았다. 보낼 것은 없지만 적어야 그 덩어리를 다시 보지 않는다.
+            await mark(pending, version: version)
         }
         return report
     }
@@ -172,9 +181,10 @@ actor SimilarUploader {
     }
 
     /// 요청 하나를 보내고 비운다. 멈춰야 하면(닿지 못함, 취소, 화면이 낡음, 사진이 없어짐, 오늘 예산이 모자람) false다.
-    /// `replacing`은 요청의 사진이 든 서버의 자동 묶음 구성원 수다. 서버가 지우고 다시 쓰는 행으로 센다.
+    /// `replacing`은 요청의 사진이 든 서버의 자동 묶음 구성원과 묶음 수다. 서버가 지우고 다시 쓰는 행으로 센다.
     private func deliver(
-        _ pending: inout Pending, version: String, replacing: ([Photo.ID]) -> Int, _ report: inout SimilarUploadReport
+        _ pending: inout Pending, version: String, replacing: ([Photo.ID]) -> (members: Int, groups: Int),
+        _ report: inout SimilarUploadReport
     ) async -> Bool {
         defer { pending = Pending() }
         guard !Task.isCancelled else {
@@ -182,8 +192,9 @@ actor SimilarUploader {
             return false
         }
         let members = pending.groups.reduce(0) { $0 + $1.members.count }
-        let cost = WriteBudget.similar(members: members, replacing: replacing(pending.photoIds))
-        guard budget?.take(cost) ?? true else {
+        let old = replacing(pending.photoIds)
+        let cost = WriteBudget.similar(members: members, replacing: old.members, groups: pending.groups.count + old.groups)
+        guard let ticket = WriteBudget.take(budget, cost) else {
             report.isDeferred = true
             return false
         }
@@ -198,12 +209,12 @@ actor SimilarUploader {
             // 앱이 서버의 규칙과 다른 요청을 만들었다. 적지 않아 다음에 다시 해 보고, 뒤의 덩어리가 막히지 않게 넘어간다.
             let count = pending.photoIds.count
             Self.log.error("서버가 비슷한 사진 \(count)장을 거절했다: \(String(describing: error))")
-            budget?.use(-cost)
+            budget?.giveBack(ticket)
             report.rejected += count
             return true
         } catch {
             // 서버에 닿지 못했거나, 그사이 사진이 없어지거나 지우는 중이다. 다음에 목록을 다시 읽고 처음부터 한다.
-            if WriteBudget.wroteNothing(error) { budget?.use(-cost) }
+            if WriteBudget.wroteNothing(error) { budget?.giveBack(ticket) }
             report.isStopped = true
             return false
         }

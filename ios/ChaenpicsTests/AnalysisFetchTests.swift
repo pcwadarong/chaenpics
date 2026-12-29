@@ -200,20 +200,35 @@ struct FetchGateTests {
 
     /// 쓰기 예산은 요청 하나를 통째로 떼어 둔다. 모자라면 아무것도 떼지 않는다. 남길 몫이 있으면 그만큼 덜 쓴다.
     /// 그날 처음이면 예산보다 큰 요청도 들어간다. 돌려받아도 0 밑으로 내려가지 않는다.
-    @Test func writeBudgetTakesWholeRequests() {
+    @Test func writeBudgetTakesWholeRequests() throws {
         let clock = Clock(Date(timeIntervalSince1970: 1_798_502_340))
         let budget = DailyAllowance(key: "rows", limit: 100, defaults: emptyDefaults()) { clock.now }
-        #expect(budget.take(150))
-        #expect(!budget.take(1))
+        #expect(budget.take(150) != nil)
+        #expect(budget.take(1) == nil)
         clock.now = clock.now.addingTimeInterval(60)
-        #expect(budget.take(60))
-        #expect(!budget.take(30, keeping: 20))
+        let first = try #require(budget.take(60))
+        #expect(budget.take(30, keeping: 20) == nil)
         #expect(budget.remaining == 40)
-        #expect(budget.take(20, keeping: 20))
-        #expect(!budget.take(1, keeping: 20))
-        #expect(budget.take(20))
+        #expect(budget.take(20, keeping: 20) != nil)
+        #expect(budget.take(1, keeping: 20) == nil)
+        #expect(budget.take(20) != nil)
+        budget.giveBack(first)
+        #expect(budget.remaining == 60)
         budget.use(-500)
         #expect(budget.remaining == 100)
+    }
+
+    /// 자정 전에 떼어 두고 자정 뒤에 돌려받으면 새 날의 예산은 그대로다. 새 날에는 그 요청이 쓰지 않았다.
+    @Test func refundAfterMidnightLeavesTheNewDayAlone() throws {
+        let clock = Clock(Date(timeIntervalSince1970: 1_798_502_340))  // 2026-12-29 23:59 UTC
+        let budget = DailyAllowance(key: "rows", limit: 100, defaults: emptyDefaults()) { clock.now }
+        let before = try #require(budget.take(30))
+        clock.now = clock.now.addingTimeInterval(60)
+        #expect(budget.take(10) != nil)
+
+        budget.giveBack(before)
+
+        #expect(budget.remaining == 90)
     }
 
     /// 서버가 4xx로 답하면 아무것도 쓰지 않았다. 답을 못 받았거나 5xx면 썼을 수 있다.
@@ -222,6 +237,15 @@ struct FetchGateTests {
         #expect(WriteBudget.wroteNothing(PhotoRepositoryError.photoNotFound("p")))
         #expect(WriteBudget.wroteNothing(APIError.server(status: 404, code: "route_not_found")))
         #expect(!WriteBudget.wroteNothing(APIError.unreachable(.timedOut)))
+        #expect(!WriteBudget.wroteNothing(APIError.unreachable(.networkConnectionLost)))
+        #expect(!WriteBudget.wroteNothing(URLError(.timedOut)))
+        // 서버에 닿기 전에 실패했거나 보내기 전에 멈췄다.
+        for code in [URLError.Code.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed] {
+            #expect(WriteBudget.wroteNothing(APIError.unreachable(code)))
+            #expect(WriteBudget.wroteNothing(URLError(code)))
+        }
+        #expect(WriteBudget.wroteNothing(LibraryOutdated()))
+        #expect(WriteBudget.wroteNothing(ListChanged()))
         #expect(!WriteBudget.wroteNothing(APIError.server(status: 500, code: "internal")))
         #expect(!WriteBudget.wroteNothing(APIError.invalidResponse(status: 200)))
         #expect(!WriteBudget.wroteNothing(CancellationError()))

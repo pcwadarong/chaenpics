@@ -187,8 +187,8 @@ private struct BlurScene {
         }
     }
 
-    func uploader(maxPhotos: Int = BlurScoreUploader.maxPhotos) -> BlurScoreUploader {
-        BlurScoreUploader(ledger: ledger, maxPhotos: maxPhotos) { [sending] in try await sending.send($0) }
+    func uploader(maxPhotos: Int = BlurScoreUploader.maxPhotos, budget: DailyAllowance? = nil) -> BlurScoreUploader {
+        BlurScoreUploader(ledger: ledger, maxPhotos: maxPhotos, budget: budget) { [sending] in try await sending.send($0) }
     }
 
     func score(of id: Photo.ID) async throws -> Double? {
@@ -223,6 +223,16 @@ struct BlurScoreUploaderTests {
         #expect(report == BlurUploadReport(sent: 1, gone: ["photo-gone"]))
         #expect(try await scene.score(of: "photo-01") == 50)
         #expect(await scene.uploader().upload() == BlurUploadReport())
+    }
+
+    /// 서버에 없는 사진이 섞여 아무것도 쓰지 않은 요청은 쓰기 예산을 돌려받는다. 다시 보낸 요청만 센다.
+    @Test func goneRequestGivesTheBudgetBack() async throws {
+        let scene = try BlurScene()
+        try await scene.measure(["photo-01": 50, "photo-gone": 70])
+        let budget = DailyAllowance(key: "rows", limit: 100_000, defaults: UserDefaults(suiteName: "BlurBudget-\(UUID().uuidString)")!)
+
+        #expect(await scene.uploader(budget: budget).upload() == BlurUploadReport(sent: 1, gone: ["photo-gone"]))
+        #expect(budget.remaining == 100_000 - WriteBudget.blur(1))
     }
 
     /// 서버에 닿지 못하면 적지 않고 멈춘다. 다음에 같은 점수를 올린다.

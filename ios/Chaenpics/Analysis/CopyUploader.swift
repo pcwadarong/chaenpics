@@ -134,8 +134,7 @@ actor CopyUploader {
             report.isStopped = true
             return false
         }
-        let cost = WriteBudget.copies(pending.pairs.count)
-        guard budget?.take(cost, keeping: WriteBudget.similarReserve) ?? true else {
+        guard let ticket = WriteBudget.take(budget, WriteBudget.copies(pending.pairs.count), keeping: WriteBudget.similarReserve) else {
             report.isDeferred = true
             return false
         }
@@ -148,20 +147,20 @@ actor CopyUploader {
             return true
         } catch let error where FaceUploader.isRejection(error) {
             // 앱이 서버의 규칙과 다른 요청을 만들었다. 적지 않아 다음 차례에 다시 해 보고, 뒤의 묶음이 막히지 않게 넘어간다.
-            budget?.use(-cost)
+            budget?.giveBack(ticket)
             let count = pending.pairs.count
             Self.log.error("서버가 사본 짝 \(count)개를 거절했다: \(String(describing: error))")
             report.rejected += count
             return true
         } catch APIError.server(404, "route_not_found") {
             // 서버가 아직 사본 짝을 모른다(배포 전). 다음 차례에 다시 해 본다.
-            budget?.use(-cost)
+            budget?.giveBack(ticket)
             Self.log.info("서버가 아직 사본 짝을 받지 않는다")
             report.isStopped = true
             return false
         } catch {
             // 서버에 닿지 못했다. 다음 차례에 처음부터 다시 찾고 남은 묶음을 올린다.
-            if WriteBudget.wroteNothing(error) { budget?.use(-cost) }
+            if WriteBudget.wroteNothing(error) { budget?.giveBack(ticket) }
             report.isStopped = true
             return false
         }

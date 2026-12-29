@@ -135,8 +135,7 @@ actor FaceUploader {
         var faces = batch.filter { !run.isLeftOut($0) }
         while !faces.isEmpty {
             guard !Task.isCancelled else { return false }
-            let cost = WriteBudget.faces(faces.count)
-            guard budget?.take(cost, keeping: WriteBudget.similarReserve) ?? true else {
+            guard let ticket = WriteBudget.take(budget, WriteBudget.faces(faces.count), keeping: WriteBudget.similarReserve) else {
                 run.report.isDeferred = true
                 return false
             }
@@ -155,15 +154,15 @@ actor FaceUploader {
                 }
                 break
             } catch PhotoRepositoryError.photoNotFound(let photoId) where faces.contains(where: { $0.photoId == photoId }) {
-                budget?.use(-cost)
+                budget?.giveBack(ticket)
                 run.gone.insert(photoId)
                 run.report.gone.append(photoId)
                 await mark(photoId, version: run.version)
             } catch PhotoRepositoryError.photoPurging(let photoIds) where faces.contains(where: { photoIds.contains($0.photoId) }) {
-                budget?.use(-cost)
+                budget?.giveBack(ticket)
                 run.purging.formUnion(photoIds)
             } catch let error where Self.isRejection(error) {
-                budget?.use(-cost)
+                budget?.giveBack(ticket)
                 let photoIds = faces.map(\.photoId).reduce(into: [Photo.ID]()) { if $0.last != $1 { $0.append($1) } }
                 if photoIds.count > 1 {
                     let rejectedBefore = run.report.rejected.count
@@ -181,7 +180,7 @@ actor FaceUploader {
                 run.report.rejected.append(photoIds[0])
                 return true
             } catch {
-                if WriteBudget.wroteNothing(error) { budget?.use(-cost) }
+                if WriteBudget.wroteNothing(error) { budget?.giveBack(ticket) }
                 return false
             }
             faces.removeAll { run.isLeftOut($0) }

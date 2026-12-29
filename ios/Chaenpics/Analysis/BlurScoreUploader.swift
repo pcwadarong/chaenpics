@@ -61,8 +61,7 @@ actor BlurScoreUploader {
         var scores = batch
         while !scores.isEmpty {
             guard !Task.isCancelled else { return false }
-            let cost = WriteBudget.blur(scores.count)
-            guard budget?.take(cost, keeping: WriteBudget.similarReserve) ?? true else {
+            guard let ticket = WriteBudget.take(budget, WriteBudget.blur(scores.count), keeping: WriteBudget.similarReserve) else {
                 report.isDeferred = true
                 return false
             }
@@ -73,18 +72,18 @@ actor BlurScoreUploader {
                 return true
             } catch PhotoRepositoryError.photoNotFound(let photoId) where scores.contains(where: { $0.id == photoId }) {
                 // 서버가 없는 사진을 하나씩 알려 준다. 올릴 곳이 없어 끝난 것으로 적는다. 서버는 아무것도 쓰지 않았다.
-                budget?.use(-cost)
+                budget?.giveBack(ticket)
                 report.gone.append(photoId)
                 await mark([photoId])
                 scores.removeAll { $0.id == photoId }
             } catch let error where FaceUploader.isRejection(error) {
                 // 앱이 서버의 규칙과 다른 요청을 만들었다. 뒤의 요청이 막히지 않게 넘어간다.
-                budget?.use(-cost)
+                budget?.giveBack(ticket)
                 Self.log.error("서버가 선명도 \(scores.count)장을 거절했다: \(String(describing: error))")
                 report.rejected += scores.count
                 return true
             } catch {
-                if WriteBudget.wroteNothing(error) { budget?.use(-cost) }
+                if WriteBudget.wroteNothing(error) { budget?.giveBack(ticket) }
                 return false
             }
         }

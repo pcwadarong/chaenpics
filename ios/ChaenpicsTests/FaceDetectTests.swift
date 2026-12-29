@@ -361,6 +361,21 @@ struct FaceUploaderRetryTests {
         #expect(await uploader.upload() == FaceUploadReport())
     }
 
+    /// 거절된 요청과, 나눠 다시 보낸 뒤에도 거절된 사진의 요청은 쓰기 예산을 돌려받는다. 받아 준 요청만 센다.
+    @Test func rejectedSplitCountsOnlyAcceptedRequests() async throws {
+        let ledger = emptyLedger()
+        let sending = Sending(repository: MockPhotoRepository(library: try .load()))
+        try await record(ledger, ["photo-01": [box], "photo-02": [box], "photo-03": [box]])
+        let budget = DailyAllowance(key: "rows", limit: 100_000, defaults: UserDefaults(suiteName: "FaceBudget-\(UUID().uuidString)")!)
+        let uploader = FaceUploader(ledger: ledger, budget: budget) { faces, changeId in
+            if faces.contains(where: { $0.photoId == "photo-02" }) { throw PhotoRepositoryError.invalidRequest }
+            return try await sending.send(faces, changeId)
+        }
+
+        #expect(await uploader.upload().rejected == ["photo-02"])
+        #expect(budget.remaining == 100_000 - 2 * WriteBudget.faces(1))
+    }
+
     /// 로그인, 잦음, 화면이 낡음은 나중에 될 수 있어 거절로 보지 않고 멈춘다. 장부에 적지 않는다.
     @Test func retryableRefusalsStop() async throws {
         let refusals: [any Error] = [

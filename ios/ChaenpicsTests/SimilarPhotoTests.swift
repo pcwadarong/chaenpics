@@ -114,16 +114,20 @@ private actor Sending {
     let repository: MockPhotoRepository
     var requests: [SimilarUpload] = []
     var failures = 0
+    var failure: any Error = URLError(.notConnectedToInternet)
 
     init(repository: MockPhotoRepository) { self.repository = repository }
 
-    func setFailures(_ count: Int) { failures = count }
+    func setFailures(_ count: Int, with error: any Error = URLError(.notConnectedToInternet)) {
+        failures = count
+        failure = error
+    }
 
     func send(_ upload: SimilarUpload, _ changeId: PhotoChange.ID) async throws -> SavedSimilarGroups {
         requests.append(upload)
         if failures > 0 {
             failures -= 1
-            throw URLError(.notConnectedToInternet)
+            throw failure
         }
         return try await repository.saveSimilarGroups(upload, changeId: changeId)
     }
@@ -431,6 +435,61 @@ struct SimilarUploaderTests {
         #expect(try await scene.group(of: "photo-07") == ["photo-07", "photo-08"])
     }
 
+    /// 끝난 기준: 요청 셋으로 나뉜 덩어리가 첫날 둘만 가면, 다음 날에는 앞의 둘을 다시 보내지 않고 셋째만 보낸다.
+    /// 앞 요청부터 다시 보내면 날마다 같은 앞 요청에 예산을 다 써서 셋째가 영영 못 간다.
+    @Test func bigSessionSendsOnlyWhatIsLeftTheNextDay() async throws {
+        let scene = try Scene()
+        for (index, (id, x)) in zip(["photo-01", "photo-02", "photo-06", "photo-07", "photo-08", "photo-09"], [0, 0.1, 1, 1.1, 2, 2.1]).enumerated() {
+            try await scene.add(id, minutes: Double(index), x: Float(x))
+        }
+        let day = BudgetDay()
+        let request = WriteBudget.similar(members: 2, replacing: 0, groups: 1)
+        let budget = DailyAllowance(key: "rows", limit: 2 * request, defaults: day.defaults) { day.now }
+
+        let first = await scene.uploader(maxPhotos: 2, budget: budget).upload()
+        #expect(first.isDeferred && first.groups == 2 && first.unsent == 2)
+
+        day.nextDay()
+        let second = await scene.uploader(maxPhotos: 2, budget: budget).upload()
+
+        #expect(second == SimilarUploadReport(sentPhotos: 2, groups: 1))
+        #expect(budget.remaining == 2 * request - request)
+        let requests = await scene.sending.requests
+        #expect(requests.count == 3)
+        #expect(Set(requests.flatMap(\.photoIds)) == ["photo-01", "photo-02", "photo-06", "photo-07", "photo-08", "photo-09"])
+        #expect(try await scene.group(of: "photo-08") == ["photo-08", "photo-09"])
+        #expect(await scene.uploader(maxPhotos: 2, budget: budget).upload() == SimilarUploadReport())
+    }
+
+    /// 끝난 기준: 사진 한 장이 들어 해시가 바뀐 큰 덩어리도 날마다 앞으로 나아가 며칠 안에 끝난다.
+    @Test func changedBigSessionFinishesOverDays() async throws {
+        let scene = try Scene()
+        for (index, (id, x)) in zip(["photo-01", "photo-02", "photo-06", "photo-07", "photo-08", "photo-09"], [0, 0.1, 1, 1.1, 2, 2.1]).enumerated() {
+            try await scene.add(id, minutes: Double(index), x: Float(x))
+        }
+        _ = await scene.uploader(maxPhotos: 2).upload()
+        let before = await scene.sending.requests.count
+        // 같은 덩어리에 새 사진이 든다. 해시가 바뀌어 덩어리 전체를 다시 보내야 한다.
+        try await scene.add("photo-10", minutes: 7, x: 5)
+        let day = BudgetDay()
+        let regroup = WriteBudget.similar(members: 2, replacing: 2, groups: 2)
+        let budget = DailyAllowance(key: "rows", limit: 2 * regroup, defaults: day.defaults) { day.now }
+
+        var days = 0
+        var report = SimilarUploadReport(isDeferred: true)
+        while report.isDeferred, days < 5 {
+            report = await scene.uploader(maxPhotos: 2, budget: budget).upload()
+            days += 1
+            day.nextDay()
+        }
+
+        #expect(!report.isDeferred && !report.isStopped)
+        #expect(days == 2)
+        // 묶음 셋과 새 사진 하나가 요청 넷이다. 다시 보낸 요청이 없다.
+        #expect(await scene.sending.requests.count - before == 4)
+        #expect(await scene.uploader(maxPhotos: 2, budget: budget).upload() == SimilarUploadReport())
+    }
+
     /// 끝난 기준: 사진을 지워 다시 묶을 덩어리를 처음 올리는 덩어리보다 먼저 보낸다. 처음 분석이 밀려 있어도 지운 사진이 묶음에 남지 않는다.
     @Test func regroupsBeforeFirstUploads() async throws {
         let scene = try Scene()
@@ -446,7 +505,7 @@ struct SimilarUploaderTests {
         try await scene.add("photo-08", minutes: -299, x: 0.1)
         let day = BudgetDay()
         // 다시 묶을 덩어리 한 요청만 들어간다. 새 묶음 둘(01, 02)을 쓰고 서버의 묶음 셋을 지운다.
-        let regroup = WriteBudget.similar(members: 2, replacing: 3)
+        let regroup = WriteBudget.similar(members: 2, replacing: 3, groups: 2)
         let budget = DailyAllowance(key: "rows", limit: 1 + regroup, defaults: day.defaults) { day.now }
         budget.use(1)
 
@@ -458,19 +517,23 @@ struct SimilarUploaderTests {
         #expect(try await scene.group(of: "photo-07").isEmpty)
     }
 
-    /// 답을 못 받은 요청은 서버가 썼을 수 있어 쓴 것으로 센다.
+    /// 답을 못 받은 요청(시간 초과)은 서버가 썼을 수 있어 쓴 것으로 센다. 서버에 닿지 못한 요청은 돌려받는다.
     @Test func countsAnUnansweredRequest() async throws {
         let scene = try Scene()
         try await scene.add("photo-01", minutes: 0, x: 0)
         try await scene.add("photo-02", minutes: 1, x: 0.1)
-        await scene.sending.setFailures(1)
         let day = BudgetDay()
         let budget = DailyAllowance(key: "rows", limit: 1_000, defaults: day.defaults) { day.now }
 
+        await scene.sending.setFailures(1, with: URLError(.notConnectedToInternet))
+        #expect(await scene.uploader(budget: budget).upload().isStopped)
+        #expect(budget.remaining == 1_000)
+
+        await scene.sending.setFailures(1, with: URLError(.timedOut))
         let report = await scene.uploader(budget: budget).upload()
 
         #expect(report.isStopped && !report.isDeferred && report.unsent == 2)
-        #expect(budget.remaining == 1_000 - WriteBudget.similar(members: 2, replacing: 0))
+        #expect(budget.remaining == 1_000 - WriteBudget.similar(members: 2, replacing: 0, groups: 1))
     }
 
     /// 끝난 기준: 계산을 마쳤어도 예산이 모자라 묶음을 올리지 못한 사진은 정리 탭의 남은 수에 남는다. 다음 날 올리면 빠진다.
@@ -710,5 +773,6 @@ private final class BudgetDay: @unchecked Sendable {
     }
 
     var now: Date { lock.withLock { date } }
-    func nextDay() { lock.withLock { date = date.addingTimeInterval(60) } }
+    /// 다음 UTC 날로 넘어간다.
+    func nextDay() { lock.withLock { date = date.addingTimeInterval(24 * 60 * 60) } }
 }
