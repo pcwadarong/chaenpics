@@ -125,6 +125,17 @@ struct CopySignature: Equatable, Sendable {
         return CopyHash(across: across, down: down)
     }
 
+    /// 두 격자의 칸 밝기 차이의 제곱평균제곱근(0~255). 상관은 밝기를 통째로 올리거나 대비를 바꿔도 1이라,
+    /// 어두운 바탕에 밝은 곳 하나인 사진처럼 모양만 같은 다른 사진을 가르지 못한다. 사본은 밝기까지 거의 그대로다.
+    func difference(_ other: CopySignature) -> Double {
+        var sum = 0.0
+        for index in 0..<Self.cells {
+            let delta = Double(grid[index]) - Double(other.grid[index])
+            sum += delta * delta
+        }
+        return (sum / Double(Self.cells)).squareRoot()
+    }
+
     /// 두 격자의 피어슨 상관(-1~1). 한쪽이 한 색이면 0이다.
     func correlation(_ other: CopySignature) -> Double {
         let n = Double(Self.cells)
@@ -161,5 +172,107 @@ struct CopyHash: Equatable, Hashable, Sendable {
     /// 다른 비트 수(0~112).
     func distance(_ other: CopyHash) -> Int {
         (across ^ other.across).nonzeroBitCount + (down ^ other.down).nonzeroBitCount
+    }
+}
+
+extension CopyHash {
+    /// 해시를 만드는 방법의 이름. 바꾸면 올리고 `CopyRule.methods`에 새 번호를 더한다.
+    static let method = "grad8x8-112"
+}
+
+/// 사본으로 볼 기준. 코드로 그린 시험 그림으로 잰 값이다(`ios/tools/copy-lab`, PR 263의 표).
+/// 값을 바꾸면 `CopyRule.methods`에 새 번호를 더한다.
+struct CopyRule: Hashable, Sendable {
+    /// 해시(112비트)에서 다른 비트가 이만큼 이하인 쌍만 다시 본다. 사본은 0~2, 서로 다른 장면은 32 이상이었다.
+    /// 조각 색인(`CopyHash.pieces`)이 놓치지 않는 것은 6까지다.
+    var maxHash = 6
+    /// 격자의 상관이 이 값 이상이어야 한다. 줄이기, 다시 압축, 형식 바꿈은 1.000, 1.5% 옮긴 연사는 0.953~0.979였다.
+    var minCorrelation = 0.99
+    /// 칸 밝기 차이(`CopySignature.difference`, 0~255)가 이 값 이하여야 한다. 상관이 놓치는 밝기와 대비의 차이를 본다.
+    /// 줄이기, 다시 압축, 형식 바꿈, 돌림 사본은 0.0~0.7, 어두운 바탕에 밝은 곳 하나인 다른 사진은 2.3~11.2, 0.5% 옮긴 연사는 7.4~8.1이었다.
+    /// 대신 0.5%(1.9~2.8)와 1%(3.8~5.6)씩 자른 사본도 놓친다. 잘못 묶는 것이 놓치는 것보다 나빠서 골랐다.
+    var maxDifference = 1.5
+    /// 돌리지 않은 쌍은 특징값(`FeaturePrintAnalyzer`) 거리도 이 값 이하여야 한다. 시험 그림의 사본은 0.016~0.239였다.
+    var maxFeatureDistance = 0.3
+    /// 돌려야만 맞는 쌍의 해시. 특징값을 볼 수 없어서(돌리면 특징값이 달라진다) 돌리지 않은 쌍보다 조인다. 돌린 사본은 0~1이었다.
+    var maxTurnedHash = 2
+    /// 돌려야만 맞는 쌍의 격자 상관. 돌린 사본은 0.9995 이상이었다.
+    var minTurnedCorrelation = 0.998
+    /// 돌려야만 맞는 쌍에서, 사진을 그만큼 돌린 격자와 원래 격자의 상관이 이 값 이하여야 한다.
+    /// 돌려도 비슷한 사진(위아래가 대칭에 가까운 사진)은 어느 쪽이 맞는지 가를 수 없어 짝으로 내지 않는다.
+    var maxSelfSimilarity = 0.9
+    /// 격자 밝기의 표준편차가 이보다 작은 사진(거의 한 색)은 견주지 않는다. 시험 그림은 한 색이 1~2, 문서와 화면 캡처가 23 이상이었다.
+    var minContrast = 8.0
+    /// 가로세로 비율(로그)의 차이가 이만큼 안이어야 한다. 썸네일의 반올림과 1% 안쪽으로 자른 것만 받는다.
+    var aspectTolerance = 0.03
+    /// 한 사진이 견줄 때 남기는 후보의 수. 똑같은 사진이 아주 많아도(1,000장) 후보가 사진 수의 제곱으로 늘지 않게 한다.
+    /// 상관이 높은 것부터 남긴다. 한 묶음이 10장까지라 넉넉하다.
+    var maxMatchesPerPhoto = 32
+    /// 찍은 시각이 이만큼(초) 안인 두 장은 보지 않는다. 비슷한 사진(`SimilarPhotoFinder`)이 맡는다.
+    var window: TimeInterval = 30 * 60
+    /// 한 묶음의 최대 장 수. 묶음 안의 모든 쌍을 내서 한 묶음이 45짝을 넘지 않는다.
+    var maxGroupSize = 10
+
+    static let standard = CopyRule()
+
+    /// 견주는 기준. 바뀌면 모든 사진을 다시 견준다.
+    var scanKey: String {
+        "h\(maxHash)-c\(minCorrelation)-d\(maxDifference)-f\(maxFeatureDistance)-k\(minContrast)-a\(aspectTolerance)"
+            + "|th\(maxTurnedHash)-tc\(minTurnedCorrelation)-s\(maxSelfSimilarity)-n\(maxMatchesPerPhoto)"
+    }
+
+    /// 견줄 사진 하나를 네 방향으로 돌린 해시와 비율. 후보마다 다시 만들지 않으려고 한 번만 계산한다.
+    struct Query: Sendable {
+        let signature: CopySignature
+        let hashes: [CopyHash]
+        let aspects: [Double]
+
+        init(_ signature: CopySignature) {
+            self.signature = signature
+            let turned = (0..<4).map { signature.rotated($0) }
+            hashes = turned.map(\.hash)
+            aspects = turned.map(\.logAspect)
+        }
+    }
+
+    /// 비트 세기와 비율만으로 볼 때 `judge`를 통과할 수도 있는지. 상관을 계산하기 전에 대부분을 싸게 거른다.
+    func mightMatch(_ query: Query, hash: CopyHash, logAspect: Double) -> Bool {
+        (0..<4).contains { turns in
+            abs(query.aspects[turns] - logAspect) <= aspectTolerance
+                && query.hashes[turns].distance(hash) <= (turns == 0 ? maxHash : maxTurnedHash)
+        }
+    }
+
+    /// 두 격자를 견준 결과. 특징값을 봐야 하는지도 알려 준다.
+    struct Judgement: Equatable, Sendable {
+        /// `a`를 시계 방향으로 90도씩 돌린 횟수.
+        let turns: Int
+        let correlation: Double
+        var needsFeature: Bool { turns == 0 }
+    }
+
+    /// `a`와 `b`가 격자로 보아 사본인지. 대비가 낮은 사진은 미리 빼고 부른다.
+    ///
+    /// 돌리지 않은 쪽이 먼저다. 돌리지 않고 격자를 통과하면 그쪽으로 판정하고(특징값까지 본다) 돌린 쪽은 보지 않는다.
+    /// 돌린 쪽이 조금 더 비슷해도 돌린 쪽을 고르면 특징값을 건너뛰어, 위아래가 대칭에 가까운 다른 사진이 격자만으로 사본이 된다.
+    /// 돌려야만 맞는 쌍은 더 조인 기준과 함께, 그 사진이 돌려도 비슷하지 않을 때만 받는다.
+    func judge(_ a: CopySignature, _ b: CopySignature) -> Judgement? {
+        let upright = a.correlation(b)
+        if abs(a.logAspect - b.logAspect) <= aspectTolerance, a.hash.distance(b.hash) <= maxHash, upright >= minCorrelation,
+           a.difference(b) <= maxDifference {
+            return Judgement(turns: 0, correlation: upright)
+        }
+        // 돌리지 않은 쪽이 거의 맞았다면 돌린 쪽은 어느 쪽인지 가를 수 없다.
+        guard upright <= maxSelfSimilarity else { return nil }
+        var best: Judgement?
+        for turns in 1...3 {
+            let turned = a.rotated(turns)
+            guard abs(turned.logAspect - b.logAspect) <= aspectTolerance, turned.hash.distance(b.hash) <= maxTurnedHash else { continue }
+            let correlation = turned.correlation(b)
+            guard correlation >= minTurnedCorrelation, turned.difference(b) <= maxDifference, turned.correlation(a) <= maxSelfSimilarity,
+                  correlation > (best?.correlation ?? -1) else { continue }
+            best = Judgement(turns: turns, correlation: correlation)
+        }
+        return best
     }
 }

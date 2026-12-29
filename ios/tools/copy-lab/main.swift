@@ -123,6 +123,70 @@ func flat(seed: UInt64, width: Int = 2016, height: Int = 1512) -> CGImage {
     return c.makeImage()!
 }
 
+/// 같은 양식의 문서(신청서, 영수증). 칸과 머리글은 `template`이 정하고, 칸에 적힌 글과 숫자만 `fill`마다 다르다.
+func form(template: UInt64, fill: UInt64, width: Int = 1512, height: Int = 2016) -> CGImage {
+    var layout = Random(state: template)
+    var writing = Random(state: fill &* 977 &+ 13)
+    let c = context(width, height)
+    let w = CGFloat(width), h = CGFloat(height)
+    c.setFillColor(CGColor(gray: 0.98, alpha: 1))
+    c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    c.setFillColor(CGColor(gray: 0.3 + layout.unit() * 0.3, alpha: 1))
+    c.fill(CGRect(x: w * 0.06, y: h * 0.88, width: w * 0.88, height: h * 0.06))
+    let rows = 8 + Int(layout.unit() * 6)
+    c.setStrokeColor(CGColor(gray: 0.35, alpha: 1))
+    c.setLineWidth(3)
+    for row in 0..<rows {
+        let y = h * 0.82 - CGFloat(row) * h * 0.7 / CGFloat(rows)
+        c.stroke(CGRect(x: w * 0.06, y: y - h * 0.7 / CGFloat(rows), width: w * 0.88, height: h * 0.7 / CGFloat(rows)))
+        c.setFillColor(CGColor(gray: 0.45, alpha: 1))
+        c.fill(CGRect(x: w * 0.08, y: y - h * 0.035, width: w * (0.1 + layout.unit() * 0.12), height: h * 0.012))
+        // 칸에 적은 글과 숫자. 사람마다 다르다.
+        c.setFillColor(CGColor(gray: 0.15, alpha: 1))
+        c.fill(CGRect(x: w * 0.42, y: y - h * 0.035, width: w * (0.1 + writing.unit() * 0.4), height: h * 0.013))
+    }
+    return c.makeImage()!
+}
+
+/// 삼각대로 같은 자리에서 다른 날 찍은 사진. 구도는 그대로이고 빛(밝기, 한쪽에서 드는 그림자)과 사람(작은 도형)만 다르다.
+func tripod(seed: UInt64, day: UInt64, width: Int = 2016, height: Int = 1512) -> CGImage {
+    var people = Random(state: day &* 7919 &+ seed)
+    let base = scene(seed: seed, width: width, height: height, light: day == 0 ? 0 : 0.06)
+    let c = context(width, height)
+    c.draw(base, in: CGRect(x: 0, y: 0, width: width, height: height))
+    if day != 0 {
+        let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(), colors: [CGColor(gray: 0, alpha: 0.25), CGColor(gray: 0, alpha: 0)] as CFArray, locations: [0, 1])!
+        c.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: CGFloat(width) * 0.6, y: 0), options: [])
+    }
+    for _ in 0..<4 {
+        c.setFillColor(CGColor(srgbRed: people.unit(), green: people.unit(), blue: people.unit(), alpha: 1))
+        let size = CGFloat(width) * (0.03 + people.unit() * 0.03)
+        c.fillEllipse(in: CGRect(x: people.unit() * CGFloat(width) * 0.9, y: people.unit() * CGFloat(height) * 0.4, width: size, height: size * 2.5))
+    }
+    return c.makeImage()!
+}
+
+/// 어두운 바탕에 밝은 곳 하나(달, 무대 조명, 창문). 밝은 곳의 자리는 `seed`가 정하고, 모양과 무늬는 `variant`마다 조금 다르다.
+func darkSpot(seed: UInt64, variant: UInt64, width: Int = 2016, height: Int = 1512) -> CGImage {
+    var place = Random(state: seed)
+    var look = Random(state: variant &* 104_729 &+ seed)
+    let c = context(width, height)
+    c.setFillColor(CGColor(gray: 0.04, alpha: 1))
+    c.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    let center = CGPoint(x: (0.2 + place.unit() * 0.6) * CGFloat(width), y: (0.2 + place.unit() * 0.6) * CGFloat(height))
+    let radius = CGFloat(height) * (0.12 + place.unit() * 0.1) * (0.93 + look.unit() * 0.14)
+    c.setFillColor(CGColor(gray: 0.85 + look.unit() * 0.1, alpha: 1))
+    c.fillEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+    c.setFillColor(CGColor(gray: 0.6, alpha: 1))
+    for _ in 0..<6 {
+        let spot = radius * (0.1 + look.unit() * 0.2)
+        c.fillEllipse(in: CGRect(x: center.x + (look.unit() - 0.5) * radius, y: center.y + (look.unit() - 0.5) * radius, width: spot, height: spot))
+    }
+    c.setFillColor(CGColor(gray: 0.7, alpha: 1))
+    for _ in 0..<30 { c.fill(CGRect(x: look.unit() * CGFloat(width), y: look.unit() * CGFloat(height), width: 4, height: 4)) }
+    return c.makeImage()!
+}
+
 // MARK: 사본 만들기
 
 /// 파일로 쓰고 앱처럼 다시 읽는다. `orientation`은 EXIF 방향 값이다(픽셀은 그대로).
@@ -182,28 +246,31 @@ func distance(_ a: [Float], _ b: [Float]) -> Double {
 }
 
 struct Measure {
+    /// 돌리지 않은 채 잰 값.
     let hash: Int
-    let turns: Int
     let correlation: Double
     let feature: Double
     let contrast: Double
-    let aspect: Double
+    /// 앱과 같은 판정(`CopyRule.judge`). nil이면 격자에서 떨어졌다.
+    let judgement: CopyRule.Judgement?
+    /// 고른 돌림(통과 못 했으면 돌리지 않음)에서 칸 밝기 차이(`CopySignature.difference`).
+    let difference: Double
 
-    /// `CopyRule.standard`로 사본이라고 볼지. 돌리지 않은 쌍만 특징값을 본다.
+    /// 앱이 사본으로 볼지. 돌리지 않은 쌍은 특징값까지 본다.
     var passes: Bool {
-        hash <= 6 && correlation >= 0.99 && contrast >= 8 && aspect <= 0.03 && (turns != 0 || feature <= 0.3)
+        guard contrast >= CopyRule.standard.minContrast, let judgement else { return false }
+        return !judgement.needsFeature || feature <= CopyRule.standard.maxFeatureDistance
     }
 }
 
-/// 돌림 네 가지 중 해시가 가장 가까운 것으로 잰다(`CopyFinder`와 같다). 특징값은 돌리지 않은 그대로다.
+var rule = CopyRule.standard
+
 func measure(_ a: CGImage, _ b: CGImage) -> Measure {
     let sa = CopySignature(image: a)!, sb = CopySignature(image: b)!
-    let best = (0..<4).map { turns in (turns, sa.rotated(turns)) }
-        .min { $0.1.hash.distance(sb.hash) < $1.1.hash.distance(sb.hash) }!
     return Measure(
-        hash: best.1.hash.distance(sb.hash), turns: best.0, correlation: best.1.correlation(sb),
-        feature: distance(featurePrint(a), featurePrint(b)), contrast: min(sa.contrast, sb.contrast),
-        aspect: abs(best.1.logAspect - sb.logAspect)
+        hash: sa.hash.distance(sb.hash), correlation: sa.correlation(sb),
+        feature: distance(featurePrint(a), featurePrint(b)), contrast: min(sa.contrast, sb.contrast), judgement: rule.judge(sa, sb),
+        difference: sa.rotated(rule.judge(sa, sb)?.turns ?? 0).difference(sb)
     )
 }
 
@@ -216,10 +283,10 @@ func summary(_ row: Row) -> String {
     func range(_ xs: [Double], _ format: String) -> String {
         "\(String(format: format, xs.min()!))~\(String(format: format, xs.max()!))"
     }
-    let hashes = row.values.map { Double($0.hash) }, correlations = row.values.map(\.correlation), features = row.values.map(\.feature)
-    let contrasts = row.values.map(\.contrast)
-    let turns = Set(row.values.map(\.turns)).sorted().map(String.init).joined(separator: ",")
-    return "| \(row.label) | \(row.values.count) | \(range(hashes, "%.0f")) | \(range(correlations, "%.3f")) | \(range(features, "%.3f")) | \(range(contrasts, "%.0f")) | \(turns) | \(row.values.filter(\.passes).count) |"
+    let turns = Set(row.values.compactMap { $0.judgement?.turns }).sorted().map(String.init).joined(separator: ",")
+    return "| \(row.label) | \(row.values.count) | \(range(row.values.map { Double($0.hash) }, "%.0f")) | "
+        + "\(range(row.values.map(\.correlation), "%.3f")) | \(range(row.values.map(\.feature), "%.3f")) | "
+        + "\(range(row.values.map(\.contrast), "%.0f")) | \(range(row.values.map(\.difference), "%.1f")) | \(turns.isEmpty ? "-" : turns) | \(row.values.filter(\.passes).count) |"
 }
 
 // MARK: 돌리기
@@ -227,9 +294,9 @@ func summary(_ row: Row) -> String {
 let seeds: [UInt64] = Array(1...12)
 var rows: [Row] = []
 
-func copies(_ label: String, _ make: (CGImage) -> CGImage) {
+func copies(_ label: String, of source: (UInt64) -> CGImage = { scene(seed: $0) }, _ make: (CGImage) -> CGImage) {
     rows.append(Row(label: label, values: seeds.map { seed in
-        let original = scene(seed: seed)
+        let original = source(seed)
         return measure(upright(original), make(original))
     }))
 }
@@ -246,6 +313,10 @@ copies("사본: 오른쪽과 아래 8% 자름") { upright(cropped($0, 0.08, oneS
 copies("사본: 방향 정보만 다름(90도)") { thumbnail(encode($0, type: .jpeg, quality: 0.9, orientation: 6)) }
 copies("사본: 방향 정보만 다름(180도)") { thumbnail(encode($0, type: .jpeg, quality: 0.9, orientation: 3)) }
 
+copies("사본: 양식 문서를 1280px JPEG 0.7", of: { form(template: $0, fill: $0) }) { thumbnail(encode(resized($0, maxEdge: 1280), type: .jpeg, quality: 0.7)) }
+copies("사본: 어두운 바탕의 밝은 곳을 1280px JPEG 0.7", of: { darkSpot(seed: $0, variant: 0) }) { thumbnail(encode(resized($0, maxEdge: 1280), type: .jpeg, quality: 0.7)) }
+copies("사본: 삼각대 장면을 1280px JPEG 0.7", of: { tripod(seed: $0, day: 0) }) { thumbnail(encode(resized($0, maxEdge: 1280), type: .jpeg, quality: 0.7)) }
+
 func others(_ label: String, _ pair: (UInt64) -> (CGImage, CGImage)) {
     rows.append(Row(label: label, values: seeds.map { seed in
         let (a, b) = pair(seed)
@@ -261,10 +332,13 @@ others("다름: 흰 문서 둘") { (document(seed: $0), document(seed: $0 + 100)
 others("다름: 흰 문서와 화면 캡처") { (document(seed: $0), screenshot(seed: $0)) }
 others("다름: 화면 캡처 둘") { (screenshot(seed: $0), screenshot(seed: $0 + 100)) }
 others("다름: 거의 한 색 둘") { (flat(seed: $0), flat(seed: $0 + 100)) }
+others("다름: 같은 양식의 문서(글과 숫자만 다름)") { (form(template: $0, fill: $0), form(template: $0, fill: $0 + 100)) }
+others("다름: 삼각대로 같은 곳 다른 날(빛과 사람만 다름)") { (tripod(seed: $0, day: 0), tripod(seed: $0, day: 1)) }
+others("다름: 어두운 바탕에 밝은 곳 하나") { (darkSpot(seed: $0, variant: 0), darkSpot(seed: $0, variant: 1)) }
 others("다름: 서로 다른 장면") { (scene(seed: $0), scene(seed: $0 + 100)) }
 
-print("| 쌍 | 수 | 해시 거리(112비트) | 격자 상관 | 특징값 거리 | 낮은 쪽 대비 | 고른 돌림 | 사본으로 봄 |")
-print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+print("| 쌍 | 수 | 해시(돌리지 않음) | 격자 상관(돌리지 않음) | 특징값 거리 | 낮은 쪽 대비 | 밝기 차이 | 격자로 통과한 돌림 | 사본으로 봄 |")
+print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
 for row in rows { print(summary(row)) }
 
 // 서로 다른 장면 60장의 모든 쌍(1,770쌍)에서 해시 거리가 가장 가까운 것. 후보 거르기에서 몇 쌍이 남는지 본다.
@@ -302,46 +376,48 @@ func smoothGrid(_ random: inout Random) -> [UInt8] {
     }
 }
 
-let before = footprint()
 var random = Random(state: 99)
-let count = 16_000
-let library = (0..<count).map { index in
-    (id: String(format: "photo-%05d", index), data: CopySignature(width: 512, height: 384, grid: smoothGrid(&random)).data)
-}
-/// `CopyFinder.candidates`와 같은 고리. `fresh`의 사진만 조각이 같은 사진과 견준다.
-func run(_ entries: [(id: String, aspect: Double, hash: CopyHash, signature: CopySignature, rank: Int)], fresh: [Int]) -> (compared: Int, kept: Int) {
+/// `CopyFinder.candidates`와 같은 고리. `fresh`의 사진만, 네 방향 해시의 조각이 같은 사진과 `CopyRule.judge`로 견주고
+/// 한 사진에 후보를 `maxMatchesPerPhoto`개까지 남긴다. 특징값은 보지 않는다(맥에서 1만 6천 개를 만들 수 없다).
+func run(_ entries: [(id: String, signature: CopySignature, rank: Int)], fresh: [Int]) -> (judged: Int, kept: Int) {
     var buckets = Array(repeating: [UInt16: [Int]](), count: 7)
     for (index, entry) in entries.enumerated() {
-        for (piece, value) in entry.hash.pieces.enumerated() { buckets[piece][value, default: []].append(index) }
+        for (piece, value) in entry.signature.hash.pieces.enumerated() { buckets[piece][value, default: []].append(index) }
     }
-    var seen = Array(repeating: -1, count: entries.count), stamp = 0, compared = 0, kept = 0
+    let hashes = entries.map(\.signature.hash), aspects = entries.map(\.signature.logAspect)
+    var seen = Array(repeating: -1, count: entries.count), judged = 0, kept = 0
     for q in fresh {
         let rank = entries[q].rank
-        for turns in 0..<4 {
-            let turned = entries[q].signature.rotated(turns)
-            let hash = turned.hash
-            stamp += 1
-            for index in hash.pieces.enumerated().flatMap({ buckets[$0.offset][$0.element] ?? [] }) where seen[index] != stamp {
-                seen[index] = stamp
-                let entry = entries[index]
-                guard entry.rank < rank, abs(entry.aspect - turned.logAspect) <= 0.03 else { continue }
-                compared += 1
-                if hash.distance(entry.hash) <= 6, turned.correlation(entry.signature) >= 0.99 { kept += 1 }
+        var mine = 0
+        let query = CopyRule.Query(entries[q].signature)
+        for hash in query.hashes {
+            for (piece, value) in hash.pieces.enumerated() {
+                for index in buckets[piece][value] ?? [] where seen[index] != q {
+                    seen[index] = q
+                    guard entries[index].rank < rank,
+                          rule.mightMatch(query, hash: hashes[index], logAspect: aspects[index]) else { continue }
+                    judged += 1 // 비트와 비율을 넘어 격자 판정까지 간 쌍
+                    if rule.judge(entries[q].signature, entries[index].signature) != nil { mine += 1 }
+                }
             }
         }
+        kept += min(mine, rule.maxMatchesPerPhoto)
     }
-    return (compared, kept)
+    return (judged, kept)
 }
 
-let started = Date()
-let signatures = Dictionary(uniqueKeysWithValues: library.map { ($0.id, CopySignature($0.data)!) })
-let entries = signatures.filter { $0.value.contrast >= 8 }.sorted { $0.key < $1.key }.enumerated()
-    .map { (id: $0.element.key, aspect: $0.element.value.logAspect, hash: $0.element.value.hash, signature: $0.element.value, rank: $0.offset) }
-let first = run(entries, fresh: Array(entries.indices))
-print("\n1만 6천 장 처음 견줌: \(String(format: "%.2f", Date().timeIntervalSince(started)))초(장부 값 풀기 포함), 조각이 같아 비율까지 본 쌍 \(first.compared), 남은 쌍 \(first.kept), 메모리 +\(String(format: "%.1f", footprint() - before))MB(그림 만들기 포함)")
+func timed(_ label: String, _ signatures: [CopySignature], fresh: Int) {
+    let start = footprint()
+    let started = Date()
+    let decoded = signatures.map { CopySignature($0.data)! }.filter { $0.contrast >= rule.minContrast }
+    let entries = decoded.enumerated().map { (id: String(format: "photo-%05d", $0.offset), signature: $0.element, rank: $0.offset >= decoded.count - fresh ? $0.offset : -1) }
+    let result = run(entries, fresh: Array((entries.count - fresh)..<entries.count))
+    print("\(label): \(String(format: "%.3f", Date().timeIntervalSince(started)))초, 격자 판정까지 간 쌍 \(result.judged), 남긴 후보 \(result.kept), 메모리 +\(String(format: "%.1f", footprint() - start))MB")
+}
 
-// 사진이 100장 늘었을 때: 앞의 사진은 이미 견줬고(rank -1) 새 100장만 본다.
-let grown = entries.enumerated().map { index, entry in (id: entry.id, aspect: entry.aspect, hash: entry.hash, signature: entry.signature, rank: index >= entries.count - 100 ? index : -1) }
-let incremental = Date()
-let second = run(grown, fresh: Array((entries.count - 100)..<entries.count))
-print("100장 늘었을 때: \(String(format: "%.3f", Date().timeIntervalSince(incremental)))초, 비율까지 본 쌍 \(second.compared)")
+let library = (0..<16_000).map { _ in CopySignature(width: 512, height: 384, grid: smoothGrid(&random)) }
+print("")
+timed("1만 6천 장 처음 견줌", library, fresh: library.count)
+timed("1만 6천 장에서 100장 늘었을 때", library, fresh: 100)
+let same = Array(repeating: CopySignature(image: upright(scene(seed: 5)))!, count: 1_000)
+timed("똑같은 사진 1,000장 처음 견줌", same, fresh: same.count)
