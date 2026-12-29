@@ -205,9 +205,12 @@ struct CopyRule: Hashable, Sendable {
     var minContrast = 8.0
     /// 가로세로 비율(로그)의 차이가 이만큼 안이어야 한다. 썸네일의 반올림과 1% 안쪽으로 자른 것만 받는다.
     var aspectTolerance = 0.03
-    /// 한 사진이 견줄 때 남기는 후보의 수. 똑같은 사진이 아주 많아도(1,000장) 후보가 사진 수의 제곱으로 늘지 않게 한다.
-    /// 상관이 높은 것부터 남긴다. 한 묶음이 10장까지라 넉넉하다.
+    /// 한 사진이 장부에 남기는 짝의 수. 특징값까지 본 뒤 상관이 높은 것부터 남긴다. 한 묶음이 10장까지라 넉넉하다.
+    /// 넘쳐서 자른 사진은 남긴 짝이 휴지통에 가면 다시 견준다(`CopyFinder.scan`).
     var maxMatchesPerPhoto = 32
+    /// 한 사진이 특징값을 보기 전에 남기는 격자 후보의 수. 똑같은 사진이 아주 많아도(1,000장) 후보가 사진 수의 제곱으로 늘지 않게 한다.
+    /// 특징값에서 떨어질 후보가 진짜 짝을 밀어내지 않게 `maxMatchesPerPhoto`보다 넉넉히 둔다.
+    var maxCandidatesPerPhoto = 256
     /// 찍은 시각이 이만큼(초) 안인 두 장은 보지 않는다. 비슷한 사진(`SimilarPhotoFinder`)이 맡는다.
     var window: TimeInterval = 30 * 60
     /// 한 묶음의 최대 장 수. 묶음 안의 모든 쌍을 내서 한 묶음이 45짝을 넘지 않는다.
@@ -218,7 +221,7 @@ struct CopyRule: Hashable, Sendable {
     /// 견주는 기준. 바뀌면 모든 사진을 다시 견준다.
     var scanKey: String {
         "h\(maxHash)-c\(minCorrelation)-d\(maxDifference)-f\(maxFeatureDistance)-k\(minContrast)-a\(aspectTolerance)"
-            + "|th\(maxTurnedHash)-tc\(minTurnedCorrelation)-s\(maxSelfSimilarity)-n\(maxMatchesPerPhoto)"
+            + "|th\(maxTurnedHash)-tc\(minTurnedCorrelation)-s\(maxSelfSimilarity)-n\(maxMatchesPerPhoto)-p\(maxCandidatesPerPhoto)"
     }
 
     /// 견줄 사진 하나를 네 방향으로 돌린 해시와 비율. 후보마다 다시 만들지 않으려고 한 번만 계산한다.

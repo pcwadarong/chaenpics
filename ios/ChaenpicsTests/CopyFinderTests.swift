@@ -334,11 +334,14 @@ struct CopyFinderTests {
         #expect(pairs(await fixture.finder().pairs()).isEmpty)
 
         // 돌리지 않은 쪽이 격자를 못 넘어도 사진이 돌려서 비슷하면(자기 자신과 0.9 넘게 닮음) 돌린 쪽으로도 받지 않는다.
-        let loose = nearlySymmetric(seed: 2, wobble: 30)
+        // 돌린 쪽만 보면 똑같은 격자라(상관 1, 해시 0) 자기 닮음이 아니었다면 짝이었다.
+        let loose = nearlySymmetric(seed: 2, wobble: 15)
         let turnedLoose = loose.rotated(2)
-        if loose.correlation(turnedLoose) < CopyRule.standard.minCorrelation, loose.rotated(2).correlation(loose) > CopyRule.standard.maxSelfSimilarity {
-            #expect(CopyRule.standard.judge(loose, turnedLoose) == nil)
-        }
+        let selfSimilarity = loose.correlation(turnedLoose)
+        try #require(selfSimilarity < CopyRule.standard.minCorrelation && selfSimilarity > CopyRule.standard.maxSelfSimilarity)
+        #expect(loose.rotated(2).correlation(turnedLoose) > CopyRule.standard.minTurnedCorrelation)
+        #expect(CopyRule.standard.judge(loose, turnedLoose) == nil)
+        #expect(CopyRule(maxSelfSimilarity: 1).judge(loose, turnedLoose)?.turns == 2)
     }
 
     /// 늘어난 사진만 견준다. 이미 견준 사진의 기록과 전에 낸 짝은 그대로이고, 새 사진은 묶음에 들어 짝이 는다.
@@ -388,14 +391,52 @@ struct CopyFinderTests {
         #expect(Dictionary(grouping: fixture.photos.map(\.id), by: root).values.map(\.count).sorted() == [2, 10])
     }
 
-    /// 똑같은 사진이 아주 많아도 한 사진의 후보는 32개까지다. 사진 수의 제곱으로 늘지 않는다.
-    @Test func manyIdenticalPhotosKeepFewCandidates() throws {
+    /// 똑같은 사진이 아주 많아도 한 사진의 격자 후보는 256개, 장부에 남기는 짝은 32개까지다. 사진 수의 제곱으로 늘지 않는다.
+    @Test func manyIdenticalPhotosKeepFewCandidates() async throws {
         let value = try signature(SyntheticScene.image(seed: 9))
         let ids = (0..<300).map { String(format: "p-%03d", $0) }
         let found = CopyFinder.candidates(Dictionary(uniqueKeysWithValues: ids.map { ($0, value) }), fresh: ids, rule: .standard)
         let perPhoto = Dictionary(grouping: found, by: \.fresh).values.map(\.count)
-        #expect(perPhoto.allSatisfy { $0 <= CopyRule.standard.maxMatchesPerPhoto })
-        #expect(found.count <= ids.count * CopyRule.standard.maxMatchesPerPhoto)
+        #expect(perPhoto.max() == CopyRule.standard.maxCandidatesPerPhoto)
+        #expect(found.count <= ids.count * CopyRule.standard.maxCandidatesPerPhoto)
+
+        var fixture = Fixture()
+        for (index, id) in ids.enumerated() { try await fixture.add(id, value.data, days: Double(index)) }
+        let started = ContinuousClock.now
+        let pairs = try #require(await fixture.finder().pairs())
+        print("똑같은 사진 300장 처음 견줌: \(ContinuousClock.now - started), 짝 \(pairs.count)")
+        let scanned = await fixture.scanned()
+        #expect(scanned.values.map { CopyFinder.decode($0).count }.max() == CopyRule.standard.maxMatchesPerPhoto)
+        #expect(scanned.values.contains(where: CopyFinder.isTruncated))
+    }
+
+    /// 격자는 같은데 특징값이 먼 사진이 32장을 넘어도 진짜 사본을 밀어내지 않는다. 짝은 특징값까지 본 뒤에 자른다.
+    @Test func featurePrintMissesDoNotCrowdOutTheCopy() async throws {
+        var fixture = Fixture()
+        for index in 0..<40 { try await fixture.add(String(format: "d-%02d", index), scene: 3, days: Double(index), vector: [0.5, 0]) }
+        try await fixture.add("x", scene: 3, days: 50)
+        try await fixture.add("z", scene: 3, days: 60)
+        #expect(pairs(await fixture.finder().pairs()).contains(["x", "z"]))
+    }
+
+    /// 똑같은 사진이 33장을 넘으면 한 사진에 짝을 32개까지만 남겨 뒤의 사진이 처음에는 묶음에 들지 못한다.
+    /// 앞의 묶음을 휴지통에 넣으면 짝을 잘라 적은 사진을 남은 사진하고만 다시 견줘 묶음에 든다.
+    @Test func leftOutCopiesJoinOnceTheFirstGroupIsCleared() async throws {
+        var fixture = Fixture()
+        let ids = (0..<40).map { String(format: "p-%02d", $0) }
+        let value = try signature(reencoded(SyntheticScene.image(seed: 1), quality: 0.8, maxEdge: 512))
+        for (index, id) in ids.enumerated() { try await fixture.add(id, value.data, days: Double(index)) }
+        let first = Set(pairs(await fixture.finder().pairs()).joined())
+        #expect(first == Set(ids[..<33]))
+        #expect(await fixture.scanned().filter { CopyFinder.isTruncated($0.value) }.keys.sorted() == Array(ids[33...]))
+
+        for id in ids[..<10] { fixture.trash(id) }
+        let second = Set(pairs(await fixture.finder().pairs()).joined())
+        #expect(second == Set(ids[10...]))
+        let rescanned = await fixture.scanned()
+        #expect(ids[33...].allSatisfy { !CopyFinder.isTruncated(rescanned[$0]!) })
+        // 이미 견준 사진은 다시 견주지 않아서 다시 부르면 같은 짝이다.
+        #expect(Set(pairs(await fixture.finder().pairs()).joined()) == second)
     }
 
     /// 연사 두 장(20분 차)과 그중 하나의 사본(사흘 뒤). 사본은 셋 모두와 닮았지만 연사 두 장은 서로 짝이 아니라

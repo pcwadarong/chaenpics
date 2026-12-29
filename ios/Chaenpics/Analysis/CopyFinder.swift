@@ -24,9 +24,10 @@ struct CopySignatureFailure: Error {}
 extension CopyRule {
     /// 찾는 방법과 기준의 번호. 서버의 `method`(1~999,999,999)로 보낸다.
     /// 격자, 해시, 특징값 계산이나 아래 기준을 바꾸면 `methods`에 새 열쇠와 다음 번호를 더한다. 열쇠가 표에 없으면 시험이 실패한다.
-    /// 앱이 새 번호로 모두 다시 올린 뒤 읽는 쪽의 `min_method`를 올린다. 그 전에는 옛 번호의 짝도 함께 보인다.
+    /// `judge`의 식이나 견주는 순서만 바꿔 기준값의 글자가 그대로일 때도 `scanKeyVersion`의 이름(`copy`)을 올려 새 열쇠와 번호를 더한다. 시험은 이것을 잡지 못한다.
+    /// 앱이 새 번호로 모두 다시 올린 뒤(`CopyUploader.uploadedMethod`) 읽는 쪽의 `min_method`를 올린다. 그 전에는 옛 번호의 짝도 함께 보인다.
     static let methods: [String: Int] = [
-        "copy|gray-grid16-1|grad8x8-112|vision-featureprint-r2-1|h6-c0.99-d1.5-f0.3-k8.0-a0.03|th2-tc0.998-s0.9-n32|w1800-m10": 1,
+        "copy|gray-grid16-1|grad8x8-112|vision-featureprint-r2-1|h6-c0.99-d1.5-f0.3-k8.0-a0.03|th2-tc0.998-s0.9-n32-p256|w1800-m10": 1,
     ]
 
     /// 이 기준의 열쇠. 방법 이름과 모든 기준값이 들어 있다.
@@ -88,13 +89,15 @@ struct CopyOriginalRank: Comparable, Sendable {
     }
 }
 
-/// 날짜가 달라진 같은 사진을 찾는다. 장부의 격자와 특징값만 읽고 사진은 읽지 않는다. 서버에 보내지 않는다.
+/// 날짜가 달라진 같은 사진을 찾는다. 장부의 격자와 특징값만 읽고 사진은 읽지 않는다. 올리기는 `CopyUploader`가 한다.
 ///
 /// 1. 짝이 될 수 있는 사진(휴지통 밖의 사진, 라이브 포토, 필름 스캔. RAW 짝은 표지만) 중 아직 견주지 않은 것만 견준다.
 ///    사진마다 찾은 짝을 장부에 `scannedStep`으로 적어서 사진이 조금 늘면 늘어난 것만 다른 모든 사진과 견준다.
 ///    견줄 상대에는 휴지통 사진처럼 지금 목록에 없는 사진도 넣는다. 되살리면 다시 견주지 않아도 짝이 있다.
 /// 2. 해시 조각이 하나라도 같은 사진만 꺼내(`CopyHash.pieces`) 격자로 판정하고(`CopyRule.judge`),
-///    돌리지 않은 쌍은 특징값 거리로 다시 본다. 특징값(장마다 3KB)은 남은 쌍의 사진만 읽는다.
+///    돌리지 않은 쌍은 특징값 거리로 다시 본다. 특징값(장마다 3KB)은 남은 쌍의 사진만, 256장씩 나눠 읽는다.
+///    한 사진의 짝은 특징값까지 본 뒤 `maxMatchesPerPhoto`개까지 남긴다. 넘쳐서 자른 사진은 남긴 짝이 짝이 될 수 없게 되면(휴지통)
+///    짝이 될 수 있는 사진하고만 다시 견준다. 똑같은 사진이 33장을 넘어도 앞의 묶음을 정리하면 뒤의 사진이 묶음에 든다.
 /// 3. 짝을 낼 때 날짜가 30분 안인 쌍, 같은 비슷한 사진 묶음에 든 쌍, 지금 짝이 될 수 없는 사진은 뺀다.
 ///    모두가 서로 짝인 사진끼리만 묶고(한 사진은 한 묶음, 10장까지) 묶음 안의 모든 쌍을 낸다.
 ///
@@ -130,45 +133,90 @@ actor CopyFinder {
         )
     }
 
-    /// 짝이 될 수 있는 사진 중 아직 견주지 않은 것을 견주고 장부에 적는다. 취소되면 적지 않고 false다.
+    /// 짝이 될 수 있는 사진 중 아직 견주지 않은 것과, 자른 짝이 짝이 될 수 없게 된 것을 견주고 장부에 적는다. 취소되면 적지 않고 false다.
     func scan<Ids: Sequence>(_ pairable: Ids) async -> Bool where Ids.Element == Photo.ID {
         let pairable = Set(pairable)
         let printed = await ledger.done(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version)
-        let scanned = Set(await ledger.results(step: Self.scannedStep, version: rule.scanKeyVersion).keys)
+        let records = await ledger.results(step: Self.scannedStep, version: rule.scanKeyVersion)
+        let scanned = Set(records.keys)
         // 견줄 상대는 견준 적이 있는 사진(휴지통에 간 것도)과 이번에 견줄 사진이다. 동영상과 스크린샷은 견준 적이 없어 들지 않는다.
         let fresh = pairable.filter { printed.contains($0) && !scanned.contains($0) }.sorted()
-        guard !fresh.isEmpty else { return true }
+        // 짝을 잘라 적은 사진 중 남긴 짝이 휴지통에 갔거나 없어진 것. 그대로 두면 잘려 나간 사진과 다시 견주지 않는다.
+        let stale = records.filter { id, data in
+            pairable.contains(id) && Self.isTruncated(data) && Self.decode(data).contains { !pairable.contains($0.0) }
+        }.keys.sorted()
+        guard !fresh.isEmpty || !stale.isEmpty else { return true }
         let ids = scanned.union(fresh)
         let signatures = await ledger.results(step: CopySignatureAnalyzer.step, version: CopySignatureAnalyzer.version, of: Array(ids))
             .compactMapValues(CopySignature.init)
         // 격자가 없거나 망가진 사진은 견주지 않고 적지도 않는다. 다시 계산하면 그때 견준다.
+        var rows: [(photoId: Photo.ID, result: Data)] = []
         let ready = fresh.filter { signatures[$0] != nil }
-        guard !ready.isEmpty else { return true }
-
-        let found = Self.candidates(signatures, fresh: ready, rule: rule)
-        guard !Task.isCancelled else { return false }
-        // 돌리지 않은 쌍만 특징값을 본다. 남은 쌍의 사진만 읽어 메모리를 적게 쓴다.
-        let upright = found.filter(\.judgement.needsFeature)
-        let vectors = await ledger.results(
-            step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version,
-            of: Array(Set(upright.flatMap { [$0.fresh, $0.other] }))
-        ).compactMapValues(FeaturePrintAnalyzer.decode)
-        var matches: [Photo.ID: [(Photo.ID, Double)]] = [:]
-        for candidate in found {
-            if candidate.judgement.needsFeature {
-                guard let a = vectors[candidate.fresh], let b = vectors[candidate.other],
-                      FeaturePrintAnalyzer.distance(a, b) <= rule.maxFeatureDistance else { continue }
-            }
-            matches[candidate.fresh, default: []].append((candidate.other, 1 - candidate.judgement.correlation))
-        }
-        guard !Task.isCancelled else { return false }
-        let rows = ready.map { id in (photoId: id, result: Self.encode(matches[id] ?? [])) }
+        guard let found = await compare(ready, signatures) else { return false }
+        rows += found
+        // 다시 견줄 때는 짝이 될 수 있는 사진하고만 견준다. 휴지통 사진을 넣으면 같은 사진을 다시 남긴다.
+        let restaged = stale.filter { signatures[$0] != nil }
+        guard let again = await compare(restaged, signatures.filter { pairable.contains($0.key) }) else { return false }
+        rows += again
         do {
             try await ledger.record(rows, step: Self.scannedStep, version: rule.scanKeyVersion)
         } catch {
             // 다음에 다시 견준다. 사진은 그대로다.
         }
         return true
+    }
+
+    /// 특징값을 읽는 단위. 똑같은 사진이 아주 많을 때 한 번에 쥐는 후보가 `maxCandidatesPerPhoto` × 이만큼을 넘지 않는다.
+    static let chunk = 256
+
+    /// `fresh`의 사진마다 `signatures`의 다른 사진과 견줘 장부에 적을 값을 만든다. 취소되면 nil이다.
+    private func compare(_ fresh: [Photo.ID], _ signatures: [Photo.ID: CopySignature]) async -> [(photoId: Photo.ID, result: Data)]? {
+        guard !fresh.isEmpty else { return [] }
+        var index = Index(signatures, fresh: fresh, rule: rule)
+        var rows: [(photoId: Photo.ID, result: Data)] = []
+        for start in stride(from: 0, to: fresh.count, by: Self.chunk) {
+            let part = fresh[start..<min(start + Self.chunk, fresh.count)]
+            var found: [Photo.ID: [Candidate]] = [:]
+            var truncated: Set<Photo.ID> = []
+            for id in part {
+                let (kept, cut) = index.candidates(of: id)
+                found[id] = kept
+                if cut { truncated.insert(id) }
+            }
+            guard !Task.isCancelled else { return nil }
+            // 돌리지 않은 쌍만 특징값을 본다. 남은 쌍의 사진만 읽어 메모리를 적게 쓴다.
+            let upright = found.values.joined().filter(\.judgement.needsFeature)
+            let vectors = await ledger.results(
+                step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version,
+                of: Array(Set(upright.flatMap { [$0.fresh, $0.other] }))
+            ).compactMapValues(FeaturePrintAnalyzer.decode)
+            for id in part {
+                // 상관이 높은 것부터 특징값을 보고 짝이 다 차면 멈춘다. 똑같은 사진이 많아도 특징값 거리를 한 사진에 32번쯤만 잰다.
+                // 보지 않고 남은 후보가 있으면 자른 것으로 적는다. 그 후보가 특징값에서 떨어졌을지 모르지만 다시 견줄 때 볼 뿐이다.
+                var matches: [Candidate] = []
+                let ordered = Self.strongestFirst(found[id] ?? [])
+                for candidate in ordered {
+                    guard matches.count < rule.maxMatchesPerPhoto else {
+                        truncated.insert(id)
+                        break
+                    }
+                    if candidate.judgement.needsFeature {
+                        guard let a = vectors[candidate.fresh], let b = vectors[candidate.other],
+                              FeaturePrintAnalyzer.distance(a, b) <= rule.maxFeatureDistance else { continue }
+                    }
+                    matches.append(candidate)
+                }
+                let sorted = matches.sorted { $0.other < $1.other }.map { ($0.other, 1 - $0.judgement.correlation) }
+                rows.append((id, Self.encode(sorted, truncated: truncated.contains(id))))
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        return rows
+    }
+
+    /// 상관이 높은 것부터, 같으면 id가 작은 것부터.
+    static func strongestFirst(_ candidates: [Candidate]) -> [Candidate] {
+        candidates.sorted { ($0.judgement.correlation, $1.other) > ($1.judgement.correlation, $0.other) }
     }
 
     /// 격자로 통과한 쌍. 돌리지 않은 쌍의 특징값은 아직 보지 않았다.
@@ -179,22 +227,39 @@ actor CopyFinder {
         let judgement: CopyRule.Judgement
     }
 
-    /// `fresh`의 사진마다 `signatures`의 다른 사진과 견준다. `fresh`에 없는 사진(이미 견준 것)과 `fresh`에서 앞선 사진만 보니 한 쌍은 한 번만 본다.
-    /// 해시를 7조각으로 나눠 조각마다 같은 값의 사진을 모아 두고, 네 방향으로 돌린 해시의 조각 하나라도 같은 사진만 꺼내 본다(`CopyHash.pieces`).
-    /// 모든 쌍을 세면 1만 6천 장에 2억 번이 넘는다. 한 사진의 후보는 `maxMatchesPerPhoto`개까지 상관이 높은 것만 남긴다.
+    /// `fresh`의 사진마다 `signatures`의 다른 사진과 견준 격자 후보. 시험과 맥 도구가 본다.
     static func candidates(_ signatures: [Photo.ID: CopySignature], fresh: [Photo.ID], rule: CopyRule) -> [Candidate] {
-        let order = Dictionary(uniqueKeysWithValues: fresh.enumerated().map { ($0.element, $0.offset) })
-        let entries = signatures.filter { $0.value.contrast >= rule.minContrast }.sorted { $0.key < $1.key }
-            .map { (id: $0.key, signature: $0.value, hash: $0.value.hash, aspect: $0.value.logAspect, rank: order[$0.key] ?? -1) }
-        var buckets = Array(repeating: [UInt16: [Int]](), count: 7)
-        for (index, entry) in entries.enumerated() {
-            for (piece, value) in entry.hash.pieces.enumerated() { buckets[piece][value, default: []].append(index) }
+        var index = Index(signatures, fresh: fresh, rule: rule)
+        return fresh.flatMap { index.candidates(of: $0).kept }
+    }
+
+    /// 해시 조각 색인. `fresh`에 없는 사진(이미 견준 것)과 `fresh`에서 앞선 사진만 보니 한 쌍은 한 번만 본다.
+    /// 해시를 7조각으로 나눠 조각마다 같은 값의 사진을 모아 두고, 네 방향으로 돌린 해시의 조각 하나라도 같은 사진만 꺼내 본다(`CopyHash.pieces`).
+    /// 모든 쌍을 세면 1만 6천 장에 2억 번이 넘는다. 한 사진의 후보는 `maxCandidatesPerPhoto`개까지 상관이 높은 것만 남긴다.
+    struct Index {
+        private let rule: CopyRule
+        private let signatures: [Photo.ID: CopySignature]
+        private let rankOf: [Photo.ID: Int]
+        private let entries: [(id: Photo.ID, signature: CopySignature, hash: CopyHash, aspect: Double, rank: Int)]
+        private var buckets = Array(repeating: [UInt16: [Int]](), count: 7)
+        private var seen: [Int]
+
+        init(_ signatures: [Photo.ID: CopySignature], fresh: [Photo.ID], rule: CopyRule) {
+            self.rule = rule
+            self.signatures = signatures
+            let rankOf = Dictionary(uniqueKeysWithValues: fresh.enumerated().map { ($0.element, $0.offset) })
+            self.rankOf = rankOf
+            entries = signatures.filter { $0.value.contrast >= rule.minContrast }.sorted { $0.key < $1.key }
+                .map { (id: $0.key, signature: $0.value, hash: $0.value.hash, aspect: $0.value.logAspect, rank: rankOf[$0.key] ?? -1) }
+            for (index, entry) in entries.enumerated() {
+                for (piece, value) in entry.hash.pieces.enumerated() { buckets[piece][value, default: []].append(index) }
+            }
+            seen = Array(repeating: -1, count: entries.count)
         }
-        var seen = Array(repeating: -1, count: entries.count)
-        var found: [Candidate] = []
-        for (rank, id) in fresh.enumerated() {
-            if rank.isMultiple(of: 256), Task.isCancelled { return [] }
-            guard let signature = signatures[id], signature.contrast >= rule.minContrast else { continue }
+
+        /// `id`(`fresh`의 사진)의 후보와, `maxCandidatesPerPhoto`를 넘어 자른 것이 있는지.
+        mutating func candidates(of id: Photo.ID) -> (kept: [Candidate], truncated: Bool) {
+            guard let rank = rankOf[id], let signature = signatures[id], signature.contrast >= rule.minContrast else { return ([], false) }
             let query = CopyRule.Query(signature)
             var kept: [Candidate] = []
             for hash in query.hashes {
@@ -208,13 +273,9 @@ actor CopyFinder {
                     }
                 }
             }
-            if kept.count > rule.maxMatchesPerPhoto {
-                kept.sort { ($0.judgement.correlation, $1.other) > ($1.judgement.correlation, $0.other) }
-                kept.removeLast(kept.count - rule.maxMatchesPerPhoto)
-            }
-            found += kept.sorted { $0.other < $1.other }
+            guard kept.count > rule.maxCandidatesPerPhoto else { return (kept, false) }
+            return (Array(CopyFinder.strongestFirst(kept).prefix(rule.maxCandidatesPerPhoto)), true)
         }
-        return found
     }
 
     /// 장부에 적힌 짝. 같은 쌍은 한 번만 적혀 있다.
@@ -278,9 +339,17 @@ actor CopyFinder {
         return result.sorted { ($0.photoA, $0.photoB) < ($1.photoA, $1.photoB) }
     }
 
-    /// 짝마다 한 줄 `id\t거리`. 거리는 소수 여섯 자리까지.
-    static func encode(_ matches: [(Photo.ID, Double)]) -> Data {
-        Data(matches.map { "\($0.0)\t\(String(format: "%.6f", $0.1))" }.joined(separator: "\n").utf8)
+    /// 짝마다 한 줄 `id\t거리`. 거리는 소수 여섯 자리까지. 짝을 잘라 적었으면 끝에 `+` 한 줄을 둔다.
+    static func encode(_ matches: [(Photo.ID, Double)], truncated: Bool = false) -> Data {
+        let lines = matches.map { "\($0.0)\t\(String(format: "%.6f", $0.1))" } + (truncated ? [truncatedMark] : [])
+        return Data(lines.joined(separator: "\n").utf8)
+    }
+
+    private static let truncatedMark = "+"
+
+    /// 짝을 잘라 적은 기록인지.
+    static func isTruncated(_ data: Data) -> Bool {
+        String(decoding: data, as: UTF8.self).split(separator: "\n").last == Substring(truncatedMark)
     }
 
     static func decode(_ data: Data) -> [(Photo.ID, Double)] {
