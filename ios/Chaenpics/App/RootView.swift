@@ -41,6 +41,11 @@ struct RootView: View {
     @State private var isSelectingPhotos = false
     /// 한 탭에서 저장한 것이 다른 탭에도 바로 보이게 탭이 같이 쓴다.
     @State private var editor: PhotoEditor
+    /// 인물 탭과, 다른 탭에서 연 사진 화면과 연결 보기가 같이 쓰는 인물 값. 하나라 어느 탭에서 이름을 붙이거나 숨겨도 다른 탭에 바로 보이고,
+    /// 이름 붙이기에 딸린 "아니에요" 기록(`declinedByChange`)이 어느 탭의 알림으로 되돌려도 함께 거둬진다.
+    /// 만들기만 하고 읽지 않는다. 인물 탭을 열거나 사진 정보에서 얼굴을 누를 때 처음 읽어서, 앱을 켤 때 얼굴 벡터를 읽지 않는다.
+    /// 로그아웃하면 이 화면과 함께 버려진다.
+    @State private var people: PeopleModel
     /// 서버 저장소일 때만 있다. 서버에 닿지 못함, 보내지 못한 변경, 새로 읽어야 함을 탭 막대 위에 알린다.
     @State private var server: ServerStatusModel?
     /// 위젯을 누르면 받는 사진 주소. 앱이 꺼져 있다가 열려도, 이미 열려 있어도 여기로 온다.
@@ -64,7 +69,9 @@ struct RootView: View {
 
     init(repository: any PhotoRepository) {
         self.repository = repository
-        _editor = State(initialValue: PhotoEditor(repository: repository))
+        let editor = PhotoEditor(repository: repository)
+        _editor = State(initialValue: editor)
+        _people = State(initialValue: PeopleModel(repository: repository, editor: editor))
         let server = (repository as? any ServerConnection).map { ServerStatusModel(connection: $0) }
         _server = State(initialValue: server)
         // 새 사진이 기록되면 목록을 다시 받아 떠 있는 화면이 모두 다시 읽게 한다.
@@ -92,6 +99,7 @@ struct RootView: View {
                         .contentMargins(.bottom, tabsWithNotice.contains(tab) ? 0 : bottomBarHeight, for: .scrollContent)
                         .environment(\.tabBarHeight, bottomBarHeight)
                         .environment(\.showInDays, showInDays(from: tab))
+                        .environment(\.peopleModel, people)
                         .environment(\.noticeBottomInset, bottomBarHeight + photoBarLift)
                         .onPreferenceChange(TabBarClearanceKey.self) { isShowing in
                             if isShowing { tabsWithNotice.insert(tab) } else { tabsWithNotice.remove(tab) }
@@ -193,7 +201,7 @@ struct RootView: View {
         case .folders: FolderHomeScreen(repository: repository, editor: editor, photoLinks: photoLinks)
         // 탭을 처음 열 때 화면이 나타나며 읽는다(`LoadableView`). 앱을 열 때 폴더 탭과 같이 읽지 않는다.
         case .days: DaysTab(repository: repository, editor: editor, reveal: daysReveal)
-        case .people: PeopleScreen(repository: repository, editor: editor)
+        case .people: PeopleScreen(repository: repository, editor: editor, model: people)
         case .cleanup: CleanupScreen(repository: repository, editor: editor)
         case .settings: SettingsScreen(notifier: .live, homes: .live)
         }

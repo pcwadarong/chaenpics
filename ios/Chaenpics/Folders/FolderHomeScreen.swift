@@ -38,6 +38,9 @@ struct FolderHomeScreen: View {
     @State private var path: [FolderRoute] = []
     /// 서버를 쓰는 빌드에만 있다. 가져오기 화면과 새 사진 알림이 같이 쓴다.
     @State private var importModel: ImportModel?
+    /// 앱이 같이 쓰는 인물 값(`RootView.people`). 여기서 연 사진 화면이 얼굴에 이름을 붙이고, 아래 알림이 되돌린다.
+    /// 이 탭만 띄운 시험에서는 없다.
+    @Environment(\.peopleModel) private var people
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
     @Environment(\.scenePhase) private var scenePhase
 
@@ -73,6 +76,7 @@ struct FolderHomeScreen: View {
                 FolderDeleteNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
                 FolderBlogNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
                 TrashFolderNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
+                if let people { PersonChangeNotices(editor: editor, model: people) }
             }
             // 지운 폴더 안에 있던 화면은 바로 위로 돌아간다. 지우는 동안 이미 나왔으면 닫을 것이 없다.
             .deletesFolders(editor.folderDeleter) { path = FolderRoute.closing($0, in: path) }
@@ -116,7 +120,7 @@ struct FolderHomeScreen: View {
             )
         case .tag(let id):
             ConnectionsScreen(
-                tagId: id, model: PeopleModel(repository: repository, editor: editor), repository: repository,
+                tagId: id, model: people ?? PeopleModel(repository: repository, editor: editor), repository: repository,
                 open: { path.append(.photo($0, in: $1, from: $2)) }
             )
         // 메모와 검색에서 하루를 누르면 날짜별 탭으로 옮기지 않고 그 위에 쌓는다. 뒤로 가면 보던 목록으로 돌아오고, 날짜별 탭에서 보던 날은 그대로다.

@@ -16,10 +16,14 @@ struct PeopleScreen: View {
     @State private var mergeCount = 0
     @State private var model: PeopleModel
 
-    init(repository: any PhotoRepository, editor: PhotoEditor, rejections: NameSuggestionRejections = .standard) {
+    /// `model`은 앱이 탭들과 같이 쓰는 인물 값이다. 없으면(이 화면만 띄우는 시험) 이 화면이 만든다.
+    init(
+        repository: any PhotoRepository, editor: PhotoEditor, model: PeopleModel? = nil,
+        rejections: NameSuggestionRejections = .standard
+    ) {
         self.repository = repository
         self.editor = editor
-        _model = State(initialValue: PeopleModel(repository: repository, editor: editor, rejections: rejections))
+        _model = State(initialValue: model ?? PeopleModel(repository: repository, editor: editor, rejections: rejections))
     }
 
     var body: some View {
@@ -45,53 +49,13 @@ struct PeopleScreen: View {
                 // 사진 화면에서 대표를 바꾸거나 묶음에서 뺀 것도 되돌릴 수 있게 둔다.
                 SimilarNotices(editor: editor)
                 RejectionUndoNotice(model: model)
-                if let failure = model.unnameFailure {
-                    SaveNotice(message: failure, buttonTitle: "확인") { model.closeUnnameFailure() }
-                }
-                if let change = editor.personChanges.last {
-                    UndoNotice(
-                        editor: editor, id: change.id, kind: .person, message: summary(of: change),
-                        prompt: UndoPrompt(
-                            title: change.isUnname ? "이름 떼기 되돌리기" : change.merged == nil ? "이름 붙이기 되돌리기" : "합치기 되돌리기",
-                            detail: undoDetail(of: change), count: change.photoCount, laterChange: "태그를 바꾼",
-                            fileName: { model.loader.value?.fileName(of: $0) }
-                        ) { try await model.undo(change) }
-                    ) { editor.expirePersonChange(change.id) }
-                    // 이어서 바꿨을 때도 새로 나타난 것으로 보고 읽어 주고, 처음부터 다시 센다.
-                    .id(change.id)
-                }
+                PersonChangeNotices(editor: editor, model: model)
             }
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
+        .environment(\.peopleModel, model)
         // 휴지통에서 꺼낸 사진의 얼굴은 닮은 사람과 아직 재지 않았다. 이름 붙이기를 기다리지 않고 바로 잰다.
         .onChange(of: model.loader.appliedEditCount) { model.remeasure() }
-    }
-
-    private func summary(of change: PersonChange) -> String {
-        let name = model.currentName(of: change.tag)
-        if change.isUnname {
-            let count = change.photoCount
-            return count == 0 ? "\(name) · 얼굴에서 이름을 뗐어요" : "\(name) · 사진 \(count.photoCountText)에서 뗐어요"
-        }
-        return change.merged.map { "\($0.name) → \(name) · 합쳤어요" } ?? "\(name) · 얼굴에 이름을 붙였어요"
-    }
-
-    private func undoDetail(of change: PersonChange) -> String {
-        let name = model.currentName(of: change.tag)
-        if change.isUnname {
-            // 얼굴 쪽을 먼저 되돌렸으면 남은 것은 태그만 뗀 사진이다.
-            let hasFaces = change.hasFacePart && !change.faceIds.isEmpty
-            if change.photoCount == 0 { return "얼굴에 \(name) 이름을 다시 붙여요" }
-            let lead = "사진 \(change.photoCount.photoCountText)에 \(name) 태그를 다시 붙"
-            return hasFaces ? "\(lead)이고, 얼굴에도 이름을 다시 붙여요" : "\(lead)여요"
-        }
-        let countText = change.photoIds.count.photoCountText
-        if let merged = change.merged {
-            return "사진 \(countText)을 \(name)에게 합치기 전으로 돌려요. \(merged.name) 이름도 다시 생겨요"
-        }
-        return change.photoIds.isEmpty
-            ? "얼굴을 다시 이름 없는 얼굴로 돌려요. 사진의 태그는 그대로예요"
-            : "사진 \(countText)에서 \(name) 태그를 떼고, 얼굴을 다시 이름 없는 얼굴로 돌려요"
     }
 
     @ViewBuilder
@@ -340,8 +304,21 @@ private struct UnknownFaceCard: View {
         }
     }
 
-    /// 닮은 사람의 얼굴과 "엄마예요?" 한 줄, 맞아요와 아니에요.
     private func asking(_ person: Person) -> some View {
+        SuggestionQuestion(person: person, repository: repository, accept: accept, reject: reject)
+            .disabled(isHiding)
+    }
+}
+
+/// 닮은 사람의 얼굴과 "엄마예요?" 한 줄, 맞아요와 아니에요. 인물 탭의 카드와 사진 정보에서 연 얼굴 시트가 같이 쓴다.
+/// "맞아요"를 눌러도 바로 붙이지 않고 장 수를 확인받는다(`NamingSheet`).
+struct SuggestionQuestion: View {
+    let person: Person
+    let repository: any PhotoRepository
+    let accept: (Tag) -> Void
+    let reject: (Tag.ID) -> Void
+
+    var body: some View {
         AdaptiveStack(spacing: 6) {
             HStack(spacing: 8) {
                 FaceSquare(photoId: person.facePhotoId, face: person.faceBox, repository: repository)
@@ -360,7 +337,6 @@ private struct UnknownFaceCard: View {
                 .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.label)))
                 .accessibilityLabel("\(person.tag.name) 아니에요")
         }
-        .disabled(isHiding)
     }
 }
 
@@ -406,7 +382,9 @@ struct FaceStrip: View {
                 if index < photoIds.count {
                     let photoId = photoIds[index]
                     Button {
-                        viewing = face.members.first { $0.photoId == photoId }.map { ViewedFace(id: $0.id) }
+                        // 칸이 보여 준 얼굴(위치를 아는 얼굴 중 앞의 것, `UnknownFace.boxes`)부터 연다.
+                        let members = face.members.filter { $0.photoId == photoId }
+                        viewing = (members.first { $0.box != nil } ?? members.first).map { ViewedFace(id: $0.id) }
                     } label: {
                         ThumbnailView(photoId: photoId, repository: repository, face: face.boxes[photoId], outlinesFace: true)
                             .contentShape(.rect)

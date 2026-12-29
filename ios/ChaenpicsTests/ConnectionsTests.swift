@@ -370,7 +370,8 @@ struct ConnectionsScreenTests {
         try await screen.tap("지민, 함께 1장")
         try await screen.tap("지민 가운데로 옮기기")
         try await screen.find("가운데 지민, 3장")
-        try await screen.tap(try await repository.photo(id: "photo-24").spokenSummary)
+        // 지민의 얼굴이 나온 사진은 얼굴 칸의 메뉴로 열려서, 지민이 태그로만 붙은 사진의 칩으로 연다.
+        try await screen.tap(try await repository.photo(id: "photo-28").spokenSummary)
         try await screen.tap("정보 보기")
         try await screen.find("태그 추가")
         try await waitUntil { !screen.exists("가운데 지민, 3장") }
@@ -396,7 +397,8 @@ struct ConnectionsScreenTests {
         try await screen.tap("지민 가운데로 옮기기")
         try await screen.find("가운데 지민, 3장")
         if isFromPhotoInfo {
-            try await screen.tap(try await base.photo(id: "photo-24").spokenSummary)
+            // 지민의 얼굴이 나온 사진은 얼굴 칸의 메뉴로 열려서, 지민이 태그로만 붙은 사진의 칩으로 연다.
+            try await screen.tap(try await base.photo(id: "photo-28").spokenSummary)
             try await screen.tap("정보 보기")
             try await screen.find("태그 추가")
             try await waitUntil { !screen.exists("가운데 지민, 3장") }

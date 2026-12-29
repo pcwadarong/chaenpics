@@ -15,6 +15,9 @@ struct DaysTab: View {
     var reveal: DaysReveal?
 
     @State private var path: [DaysRoute] = []
+    /// 앱이 같이 쓰는 인물 값(`RootView.people`). 여기서 연 사진 화면이 얼굴에 이름을 붙이고, 아래 알림이 되돌린다.
+    /// 이 탭만 띄운 시험에서는 없다.
+    @Environment(\.peopleModel) private var people
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
 
     var body: some View {
@@ -38,6 +41,7 @@ struct DaysTab: View {
                 BatchUndoNotice(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
                 // 여기서 연 사진 화면에서도 비슷한 사진 묶음을 바꾼다.
                 SimilarNotices(editor: editor, isSelecting: isSelectingPhotos.wrappedValue)
+                if let people { PersonChangeNotices(editor: editor, model: people) }
             }
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
@@ -51,7 +55,7 @@ struct DaysTab: View {
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
         case .tag(let id):
             ConnectionsScreen(
-                tagId: id, model: PeopleModel(repository: repository, editor: editor), repository: repository,
+                tagId: id, model: people ?? PeopleModel(repository: repository, editor: editor), repository: repository,
                 open: { path.append(.photo($0, in: $1, from: $2)) }
             )
         }

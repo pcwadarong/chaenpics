@@ -169,7 +169,7 @@ struct FolderDetail: Sendable, PhotoEditable, SimilarEditable {
         source.photos.apply(savedEdits)
         for saved in savedEdits {
             switch saved {
-            case .photo, .trashed, .restored, .memos, .links: break
+            case .photo, .trashed, .restored, .memos, .links, .faces: break
             case .tags(let photoId, let choices): source.tagIdsByPhoto[photoId, default: []].apply(choices)
             case .newTag(let tag):
                 // 남기기로 해서 고정이 된 태그는 "· 임시"가 빠진 이름으로 바꾼다.

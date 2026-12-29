@@ -68,7 +68,7 @@ struct SimilarNamingTests {
         #expect(lock.canName(isRemeasuring: false))
     }
 
-    @Test("거절된 뒤 다시 읽는 동안 이름 붙이기와 아니에요를 끄고, 읽기가 끝나면 실패했어도 풀고 다시 확인하라는 글을 지워야 한다")
+    @Test("거절된 뒤 다시 읽는 동안 이름 붙이기와 아니에요를 끄고, 읽기가 끝나면 풀고 다시 확인하라는 글을 지워야 한다")
     func lockedWhileReloadingAfterOutdated() async {
         let form = NamingForm(subject: .face(UnknownFace(members: [])))
         _ = await form.save(.existing("mom"), faces: ["a"]) { _, _ in throw PhotoRepositoryError.facesChanged }
@@ -76,12 +76,47 @@ struct SimilarNamingTests {
 
         let lock = SimilarNamingLock()
         var seenWhileReading: (name: Bool, reject: Bool)?
-        // 읽기가 실패해 목록은 그대로여도 끝났으면 푼다.
-        await lock.reloadAfterOutdated(form) { seenWhileReading = (lock.canName(isRemeasuring: false), lock.canReject) }
+        await lock.reloadAfterOutdated(form) {
+            seenWhileReading = (lock.canName(isRemeasuring: false), lock.canReject)
+            return true
+        }
         #expect(seenWhileReading.map { !$0.name && !$0.reject } == true)
         #expect(lock.canName(isRemeasuring: false) && lock.canReject)
         #expect(form.step != .outdated)
         #expect(form.saving.errorMessage == nil)
+    }
+
+    @Test("거절된 뒤 다시 읽지 못했을 때, 잠금은 풀되 다시 불러오지 못했다고 알리고 거절된 얼굴로 다시 고르게 두지 않아야 한다")
+    func reloadFailureIsTold() async {
+        let form = NamingForm(subject: .face(UnknownFace(members: [])))
+        _ = await form.save(.existing("mom"), faces: ["a"]) { _, _ in throw PhotoRepositoryError.facesChanged }
+        let lock = SimilarNamingLock()
+        await lock.reloadAfterOutdated(form) { false }
+        #expect(lock.canName(isRemeasuring: false) && lock.canReject)
+        #expect(form.step == .outdated)
+        #expect(form.saving.errorMessage == NamingForm.reloadFailedMessage)
+    }
+
+    @Test("저장했는데 그 사람이 합쳐졌다는 답 뒤에는, 다시 읽어도 그 알림이 남고 다시 고르게 되지 않아야 한다")
+    func savedButMergedStays() async {
+        let form = NamingForm(subject: .face(UnknownFace(members: [])))
+        _ = await form.save(.existing("mom"), faces: ["a"]) { _, _ in throw PhotoRepositoryError.savedButPersonMerged }
+        let message = form.saving.errorMessage
+        #expect(message?.hasPrefix("저장했어요") == true)
+        await SimilarNamingLock().reloadAfterOutdated(form) { true }
+        #expect(form.step == .outdated)
+        #expect(form.saving.errorMessage == message)
+    }
+
+    @Test("서버가 분명히 거절한 실패 뒤에는, 저장되지 않은 것이라 고르기를 잠그지 않아야 한다", arguments: [
+        PhotoRepositoryError.photoNotFound("p"), .invalidRequest, .changeIdReused,
+    ])
+    func refusedDoesNotLock(_ error: PhotoRepositoryError) async {
+        let form = NamingForm(subject: .face(UnknownFace(members: [])))
+        #expect(!(await form.save(.existing("mom"), faces: ["a", "b"]) { _, _ in throw error }))
+        #expect(form.unanswered == nil)
+        // 얼굴을 바꾼 새 요청을 막지 않는다.
+        #expect(await form.save(.existing("mom"), faces: ["a"]) { _, _ in })
     }
 
     // MARK: 답을 모르는 실패
@@ -120,6 +155,18 @@ struct SimilarNamingTests {
         #expect(sent.requests.count == 2)
         #expect(sent.requests[1].1 == sent.requests[0].1)
         #expect(form.unanswered == nil)
+    }
+
+    @Test("답을 모르는 실패 뒤 다시 시도가 서버에 분명히 거절되면, 잠금이 풀려 다른 얼굴로 다시 고를 수 있어야 한다")
+    func refusedRetryUnlocks() async {
+        let form = NamingForm(subject: .face(UnknownFace(members: [])))
+        #expect(!(await form.save(.existing("mom"), faces: ["a", "b"]) { _, _ in throw Lost() }))
+        #expect(form.unanswered != nil)
+        // 같은 요청을 같은 id로 다시 보냈더니, 그사이 사진이 지워져 서버가 받지 않았다.
+        let refused: NamingForm.Store = { _, _ in throw PhotoRepositoryError.photoNotFound("p") }
+        #expect(!(await form.save(.existing("mom"), faces: ["a", "b"], with: refused)))
+        #expect(form.unanswered == nil)
+        #expect(await form.save(.existing("mom"), faces: ["a"]) { _, _ in })
     }
 
     @Test("확인이 필요하다고 거절되면 받지 않은 것이 확실해 잠그지 않고, 시트를 다시 확인할 단계로 보내야 한다")

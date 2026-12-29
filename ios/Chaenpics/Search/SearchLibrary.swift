@@ -110,7 +110,7 @@ struct SearchLibrary: Sendable, PhotoEditable {
         source.memos.apply(savedEdits)
         for saved in savedEdits {
             switch saved {
-            case .photo, .trashed, .restored, .memos, .links: break
+            case .photo, .trashed, .restored, .memos, .links, .faces: break
             case .tags(let photoId, let choices): source.tagIdsByPhoto[photoId, default: []].apply(choices)
             case .newTag(let tag):
                 if let index = source.tags.firstIndex(where: { $0.id == tag.id }) {

@@ -36,6 +36,10 @@ final class NamingForm {
 
     /// 답을 모르는 요청과 다른 요청을 막았을 때의 글.
     static let unansweredMessage = "앞의 저장이 됐는지 아직 몰라요. 먼저 다시 시도해 주세요"
+    static let reloadFailedMessage = "다시 불러오지 못했어요"
+
+    /// 저장은 됐는데 그사이 그 사람이 합쳐져 여기서 보여줄 수 없다. 다시 읽어도 이 시트에서는 할 일이 없어 알림을 남긴다.
+    private var isSavedButMerged = false
 
     fileprivate struct ChangeKey: Hashable {
         let name: PersonName
@@ -124,7 +128,8 @@ final class NamingForm {
         if isSaved {
             unanswered = nil
         } else if let thrown {
-            if saving.isUnanswered, !request.faces.isEmpty {
+            // 서버가 분명히 거절한 실패(없는 사진, 잘못된 요청, 다른 요청에 쓴 id)는 저장되지 않은 것이라 잠그지 않는다.
+            if saving.isUnanswered, !request.faces.isEmpty, !Self.wasRefused(thrown) {
                 unanswered = request
             } else if Self.reachedServer(thrown) {
                 unanswered = nil
@@ -132,6 +137,9 @@ final class NamingForm {
         }
         return isSaved
     }
+
+    /// 서버가 답한 거절인지(`PeopleModel.wasRefused`와 같은 판단). 이 요청은 저장되지 않았다.
+    private static func wasRefused(_ error: any Error) -> Bool { error is PhotoRepositoryError }
 
     /// 서버에 닿아 답을 받은 실패인지. 보내기 전에 멈춘 것(남은 변경, 새로 읽기, 먼저 저장할 태그, 장 수 다시 세기)은 아니다.
     private static func reachedServer(_ error: any Error) -> Bool {
@@ -143,9 +151,15 @@ final class NamingForm {
 
     /// 거절된 뒤 다시 읽었다. 닫고 다시 확인하라는 글을 지우고 다시 고를 수 있게 한다.
     func reloadedAfterOutdated() {
-        guard step == .outdated else { return }
+        guard step == .outdated, !isSavedButMerged else { return }
         saving.clearError()
         step = .editing
+    }
+
+    /// 거절된 뒤 다시 읽지 못했다. 보이는 값이 거절된 그대로라 고르게 두지 않는다.
+    func reloadFailed() {
+        guard step == .outdated, !isSavedButMerged else { return }
+        saving.explain(Self.reloadFailedMessage)
     }
 
     private func changedMessage(_ error: any Error) -> String? {
@@ -162,6 +176,7 @@ final class NamingForm {
             return "그사이에 사진이나 이름이 달라져서 저장하지 않았어요. 닫고 다시 확인해 주세요"
         case PhotoRepositoryError.savedButPersonMerged:
             step = .outdated
+            isSavedButMerged = true
             return "저장했어요. 그사이에 그 사람이 다른 사람과 합쳐져서 여기서는 보여줄 수 없어요. 닫고 인물 탭에서 확인해 주세요"
         case is UnsavedTagsError:
             return "아직 저장하지 못한 태그가 있어요. 태그를 먼저 저장해야 해서 이름은 바꾸지 않았어요. 다시 시도해 주세요"

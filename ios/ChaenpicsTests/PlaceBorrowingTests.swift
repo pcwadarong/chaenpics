@@ -246,7 +246,7 @@ struct PlaceBorrowFlowTests {
         var opened = 0
         let card = { (places: [BorrowedPlace]) in
             PhotoInfoView(
-                info: film, dateChange: nil, changeDate: {}, changeRollDate: { _ in }, undoDateChange: { _ in }, changeTags: {},
+                info: film, repository: base, dateChange: nil, changeDate: {}, changeRollDate: { _ in }, undoDateChange: { _ in }, changeTags: {},
                 editMemo: { _ in }, editLink: { _ in }, removedMemo: nil, removedLink: nil, undoRemoval: { _ in },
                 turnLiveVideo: { _ in }, placeSuggestions: places, borrowPlace: { opened += 1 }
             )

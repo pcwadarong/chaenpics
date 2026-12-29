@@ -14,6 +14,9 @@ struct CleanupScreen: View {
 
     @State private var path: [CleanupRoute] = []
     @State private var model: CleanupModel
+    /// 앱이 같이 쓰는 인물 값(`RootView.people`). 여기서 연 사진 화면이 얼굴에 이름을 붙이고, 아래 알림이 되돌린다.
+    /// 이 탭만 띄운 시험에서는 없다.
+    @Environment(\.peopleModel) private var people
 
     init(repository: any PhotoRepository, editor: PhotoEditor) {
         self.repository = repository
@@ -61,6 +64,7 @@ struct CleanupScreen: View {
                 // 여기서 연 사진 화면에서도 비슷한 사진 묶음을 바꾼다.
                 SimilarNotices(editor: editor)
                 TagDeletionUndoNotice(editor: editor) { model.loader.value?.fileName(of: $0) }
+                if let people { PersonChangeNotices(editor: editor, model: people) }
             }
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
@@ -75,7 +79,7 @@ struct CleanupScreen: View {
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
         case .tag(let id):
             ConnectionsScreen(
-                tagId: id, model: PeopleModel(repository: repository, editor: editor), repository: repository,
+                tagId: id, model: people ?? PeopleModel(repository: repository, editor: editor), repository: repository,
                 open: { path.append(.photo($0, in: $1, from: $2)) }
             )
         case .dismissed:

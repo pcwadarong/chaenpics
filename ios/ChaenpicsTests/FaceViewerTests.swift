@@ -90,6 +90,22 @@ struct FaceViewerTests {
         #expect((turned.width > turned.height) != (photo.width > photo.height))
     }
 
+    /// 크게 보기에서 사진 다음에 동영상 장으로 넘어가면 앞 사진의 원본을 놓는다. 남으면 동영상 장 위에 앞 사진이 그려질 수 있다.
+    @Test func videoReleasesPreviousOriginal() async throws {
+        let repository = MockPhotoRepository(library: try .load())
+        let photo = try await repository.photo(id: "photo-28")
+        let video = try #require(try await repository.allPhotos().first(where: \.isVideoFile))
+        let zoom = ZoomedOriginal(repository: repository, appliesEdit: false)
+        zoom.load(photo)
+        try await waitUntil { zoom.image != nil || zoom.failed }
+        #expect(zoom.photoId == photo.id)
+
+        zoom.load(video)
+        #expect(zoom.photoId == nil)
+        #expect(zoom.image == nil)
+        #expect(zoom.image(of: photo.id, editJson: nil) == nil)
+    }
+
     private func recommendation(_ ids: [Face.ID], prechecked: Set<Face.ID>) -> FaceRecommendation {
         FaceRecommendation(
             face: UnknownFace(members: ids.map { .init(id: $0, photoId: "photo-\($0)", box: nil) }), distance: 0.3, prechecked: prechecked

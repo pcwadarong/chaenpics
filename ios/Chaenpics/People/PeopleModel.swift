@@ -55,6 +55,9 @@ final class PeopleModel {
     private(set) var remeasuringCount = 0
     /// "이 사람이 아니에요"를 서버가 받지 않았다. 화면은 누르기 전으로 돌아갔고, 닫을 때까지 이유를 알린다.
     private(set) var unnameFailure: String?
+    /// "이 사람이 아니에요"를 보내는 중인 얼굴. 사진 정보는 이 얼굴의 칸을 다시 누르지 못하게 한다.
+    /// 끝나기 전에 또 보내면 서버가 앞의 것으로 이미 뗀 얼굴이라 거절해, 뗐는데도 실패했다는 알림이 뜬다.
+    private(set) var unnamingFaceIds: Set<Face.ID> = []
 
     init(repository: any PhotoRepository, editor: PhotoEditor, rejections: NameSuggestionRejections = .standard) {
         self.repository = repository
@@ -157,7 +160,9 @@ final class PeopleModel {
     /// 서버가 둘을 한 기록으로 받지 못해 차례로 보내고, 되돌리기 알림은 하나로 둔다(`PersonChange.tagOnly`).
     /// 뗀 얼굴은 그 사람에게 다시 추천하지 않게 적는다(`NameSuggestionRejections`). 되돌리면 이때 새로 적은 것만 거둔다.
     func unname(_ target: UnnameTarget) async {
-        guard !target.isEmpty else { return }
+        guard !target.isEmpty, unnamingFaceIds.isDisjoint(with: target.faceIds) else { return }
+        unnamingFaceIds.formUnion(target.faceIds)
+        defer { unnamingFaceIds.subtract(target.faceIds) }
         let tagId = target.person.id
         unnameFailure = nil
         // 서버보다 먼저 적는다. 그사이 다시 읽어도 뗀 얼굴을 그 사람에게 다시 묻지 않는다.
@@ -220,7 +225,7 @@ final class PeopleModel {
         }
         // 그 읽기가 옛 이름으로 다시 잰 얼굴은 여기서 이름 없는 얼굴이 되어, 다시 재야 다른 사람에게 추천된다.
         remeasure()
-        record([.newTag(change.tag)] + change.allPhotoIds.map { .tags($0, [tagId: false]) })
+        record([.newTag(change.tag), .faces(change.faceIds, nil)] + change.allPhotoIds.map { .tags($0, [tagId: false]) })
         if !rejected.isEmpty { declinedByChange[change.id] = (tagId, rejected) }
         editor.keep(change)
     }
@@ -311,7 +316,7 @@ final class PeopleModel {
     private func finish(_ change: PersonChange) {
         var choices = [change.tag.id: true]
         if let merged = change.merged { choices[merged.id] = false }
-        record([.newTag(change.tag)] + change.photoIds.map { .tags($0, choices) })
+        record([.newTag(change.tag), .faces(change.faceIds, change.tag.id)] + change.photoIds.map { .tags($0, choices) })
         loader.update {
             $0.apply(.faces(change.faceIds, change.tag.id))
             if let merged = change.merged { $0.apply(.removed(merged.id)) }
@@ -397,13 +402,14 @@ final class PeopleModel {
         }
         let stored = Set(photoTags)
         let tagIds = [change.tag.id, change.merged?.id].compactMap(\.self)
-        record((change.merged.map { [.newTag($0)] } ?? []) + change.photoIds.map { photoId in
+        let faceTag = change.isUnname ? change.tag.id : change.merged?.id
+        record((change.merged.map { [.newTag($0)] } ?? []) + [.faces(change.faceIds, faceTag)] + change.photoIds.map { photoId in
             .tags(photoId, Dictionary(uniqueKeysWithValues: tagIds.map {
                 ($0, stored.contains(PhotoTag(photoId: photoId, tagId: $0)))
             }))
         })
         loader.update {
-            $0.apply(.faces(change.faceIds, change.isUnname ? change.tag.id : change.merged?.id))
+            $0.apply(.faces(change.faceIds, faceTag))
             if let merged = change.merged { $0.apply(.hidden(.hiddenPerson, [merged.id], change.wasMergedHidden)) }
         }
         remeasure()

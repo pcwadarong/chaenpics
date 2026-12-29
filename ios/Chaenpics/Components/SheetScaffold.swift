@@ -5,18 +5,22 @@ struct SheetScaffold<Content: View>: View {
     /// 처음 열리는 높이. 반 높이 시트도 끌어 올리거나 내용을 위로 밀면 전체 높이가 된다.
     enum Height {
         case half, full
+        /// 내용만큼. 내용이 짧은 첫 단계에 쓴다. 다음 단계가 `full`이면 같은 시트가 그 높이로 커진다.
+        case fit
 
-        var detents: Set<PresentationDetent> {
+        func detents(fitting content: CGFloat) -> Set<PresentationDetent> {
             switch self {
             case .half: [.medium, .large]
             case .full: [.large]
+            case .fit: [.height(content)]
             }
         }
 
-        var initial: PresentationDetent {
+        func initial(fitting content: CGFloat) -> PresentationDetent {
             switch self {
             case .half: .medium
             case .full: .large
+            case .fit: .height(content)
             }
         }
     }
@@ -32,7 +36,12 @@ struct SheetScaffold<Content: View>: View {
     var height = Height.full
     @ViewBuilder let content: Content
 
+    /// 내용 위의 손잡이 자리. 이만큼 더해야 내용만큼인 시트에서 아래가 잘리지 않는다.
+    private static var fitAllowance: CGFloat { 12 }
+
     @State private var detent: PresentationDetent?
+    /// 내용의 높이(`fit`). 재기 전에는 시트가 너무 작게 열리지 않을 만큼 둔다.
+    @State private var contentHeight: CGFloat = 280
 
     var body: some View {
         ScrollView {
@@ -64,10 +73,15 @@ struct SheetScaffold<Content: View>: View {
             }
             .padding(.horizontal, Theme.Spacing.screenMargin)
             .padding(.vertical, 16)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 + Self.fitAllowance }
         }
         .scrollBounceBehavior(.basedOnSize)
         // 반 높이는 iOS 26에서 화면 가장자리에서 떠 있는 시트가 된다. 소유자가 이 모양을 골랐다.
-        .presentationDetents(height.detents, selection: Binding { detent ?? height.initial } set: { detent = $0 })
+        .presentationDetents(
+            height.detents(fitting: contentHeight),
+            // 내용만큼인 시트는 높이가 한 단계라 고른 단계를 들고 있지 않는다. 내용이 바뀌면 그 높이를 따른다.
+            selection: Binding { height == .fit ? height.initial(fitting: contentHeight) : detent ?? height.initial(fitting: contentHeight) } set: { detent = $0 }
+        )
         .presentationDragIndicator(.visible)
         // 쓸어 내리기는 닫기 버튼과 같은 때 막는다. 저장 중이면 닫지 못하고, 쓰던 글이 있으면 닫기 버튼으로 물어본다.
         .interactiveDismissDisabled(isCloseDisabled || askBeforeClosing != nil)

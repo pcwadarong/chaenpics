@@ -72,7 +72,12 @@ final class ZoomedOriginal {
     /// 받지 못하면 알리지 않고 썸네일을 그대로 보여 준다. 다른 사진으로 넘겼다 오거나 원래 크기에서 다시 키우기 시작하면 한 번 더 받는다.
     func load(_ photo: Photo) {
         let isSame = photoId == photo.id && editJson == photo.editJson
-        guard !photo.isVideoFile, !isSame || (image == nil && read == nil && !failed) else { return }
+        // 동영상은 원본을 받지 않지만, 앞 사진의 원본과 받기는 놓는다. 남으면 다른 장 위에 앞 사진이 그려질 수 있다.
+        if photo.isVideoFile {
+            if photoId != nil, photoId != photo.id { release() }
+            return
+        }
+        guard !isSame || (image == nil && read == nil && !failed) else { return }
         release()
         photoId = photo.id
         editJson = photo.editJson
