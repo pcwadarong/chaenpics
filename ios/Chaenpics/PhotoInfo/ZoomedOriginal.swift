@@ -23,13 +23,18 @@ final class ZoomedOriginal {
         self.fetch = fetch
     }
 
-    convenience init(repository: any PhotoRepository) {
+    /// `appliesEdit`가 false면 편집을 입히지 않고 원본 그대로 읽는다. 얼굴을 크게 볼 때 쓴다. 얼굴 위치(`FaceBox`)가 편집 전 원본의 것이다.
+    convenience init(repository: any PhotoRepository, appliesEdit: Bool = true) {
         if !Self.leftoversRemoved {
             Self.leftoversRemoved = true
             try? FileManager.default.removeItem(at: Self.directory)
         }
         self.init { photo in
-            guard let image = try await repository.viewOriginal(of: photo, decode: { Self.decode($0, photo: photo) }) else {
+            let maxPixels = Self.maxPixels(of: photo)
+            let read = try await repository.viewOriginal(of: photo) { url in
+                appliesEdit ? Self.decode(url, photo: photo) : Self.decode(url, maxPixels: maxPixels)
+            }
+            guard let image = read else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             return image

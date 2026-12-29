@@ -189,6 +189,7 @@ private struct PeopleHome: View {
                 let suggestion = people.suggestion(for: face)
                 UnknownFaceCard(
                     face: face, suggestion: suggestion, hasPeople: !people.namingCandidates().isEmpty, repository: repository,
+                    photo: { model.loader.value?.photo($0) },
                     hide: { try await model.setHidden(true, face: face) },
                     accept: { tag, picked in
                         sheet = .suggested(face.only(picked), tag, rest: face.faceIds.subtracting(picked))
@@ -287,6 +288,8 @@ private struct UnknownFaceCard: View {
     /// 고를 사람이 있는지. 없으면 "기존 인물"을 누를 수 없고 "새 인물"로만 붙인다.
     let hasPeople: Bool
     let repository: any PhotoRepository
+    /// 얼굴을 크게 볼 때 원본을 받을 사진 정보(`FacePicks.photo`).
+    let photo: (Photo.ID) -> Photo?
     let hide: () async throws -> Void
     let accept: (Tag, _ picked: Set<Face.ID>) -> Void
     let reject: (Tag.ID) -> Void
@@ -303,7 +306,7 @@ private struct UnknownFaceCard: View {
 
     init(
         face: UnknownFace, suggestion: Person?, hasPeople: Bool, repository: any PhotoRepository,
-        hide: @escaping () async throws -> Void, accept: @escaping (Tag, Set<Face.ID>) -> Void,
+        photo: @escaping (Photo.ID) -> Photo?, hide: @escaping () async throws -> Void, accept: @escaping (Tag, Set<Face.ID>) -> Void,
         reject: @escaping (Tag.ID) -> Void, pickExisting: @escaping (Set<Face.ID>) -> Void,
         create: @escaping (Set<Face.ID>) -> Void
     ) {
@@ -311,6 +314,7 @@ private struct UnknownFaceCard: View {
         self.suggestion = suggestion
         self.hasPeople = hasPeople
         self.repository = repository
+        self.photo = photo
         self.hide = hide
         self.accept = accept
         self.reject = reject
@@ -337,7 +341,10 @@ private struct UnknownFaceCard: View {
                     .foregroundStyle(Theme.Colors.ink)
             }
             if isPickable {
-                FacePicks(members: face.members, picked: $picked, repository: repository, limit: FaceStrip.count) { isPickingAll = true }
+                FacePicks(
+                    members: face.members, picked: $picked, repository: repository, limit: FaceStrip.count,
+                    showAll: { isPickingAll = true }, photo: photo
+                )
                 if picked.isEmpty {
                     Text("이름을 붙일 얼굴을 하나 이상 골라 주세요")
                         .font(Theme.Fonts.caption)
@@ -373,7 +380,7 @@ private struct UnknownFaceCard: View {
         .allowsHitTesting(acceptsTouch)
         .sheet(isPresented: $isPickingAll) {
             SheetScaffold(title: "얼굴 고르기", subtitle: "\(face.members.count.countText)개 중 \(picked.count.countText)개 골랐어요") {
-                FacePicks(members: face.members, picked: $picked, repository: repository)
+                FacePicks(members: face.members, picked: $picked, repository: repository, photo: photo)
             }
         }
         .task {
@@ -456,7 +463,8 @@ struct FaceStrip: View {
 }
 
 /// 얼굴마다 고르고 빼는 칸. 고른 얼굴은 오른쪽 위에 체크 표시가 있고, 뺀 얼굴은 흐려진다.
-/// "이 얼굴 누구예요?" 카드는 이름을 붙일 얼굴을, 숨긴 인물의 "이름 없는 얼굴"은 다시 보일 얼굴을 고른다.
+/// "이 얼굴 누구예요?" 카드는 이름을 붙일 얼굴을, 닮은 얼굴 시트는 넣을 얼굴을, 숨긴 인물의 "이름 없는 얼굴"은 다시 보일 얼굴을 고른다.
+/// 칸을 누르면 고르고, 왼쪽 아래 표시를 누르면 얼굴이 나온 사진을 크게 본다(`FaceViewer`). 흐린 얼굴은 크게 봐야 가릴 수 있다.
 ///
 /// `limit`이 있으면 한 줄에 그만큼만 두고, 얼굴이 더 많으면 마지막 칸이 모두 보는 버튼이 된다. 없으면 모두 격자로 두고 보이는 칸만 만든다.
 struct FacePicks: View {
@@ -465,12 +473,30 @@ struct FacePicks: View {
     let repository: any PhotoRepository
     var limit: Int?
     var showAll: () -> Void = {}
-    /// 무엇을 고르는지. VoiceOver 힌트에 쓴다("이름을 붙일 얼굴에서 빼요").
+    /// 무엇을 고르는지. VoiceOver 힌트와 크게 보기의 고르기 버튼에 쓴다("이름을 붙일 얼굴에서 빼요").
     var purpose = "이름을 붙일 얼굴"
     /// 고르지 않은 얼굴을 흐릴지. 숨긴 인물 격자는 처음에 아무것도 고르지 않아, 흐리면 누군지 알아보기 어려워 끈다.
     var dimsUnpicked = true
+    /// 크게 볼 때 원본을 받을 사진 정보. 모르면 크게 보기가 저장소에 묻는다.
+    var photo: (Photo.ID) -> Photo? = { _ in nil }
+
+    /// 크게 보기를 연 얼굴.
+    @State private var viewing: Face.ID?
+    @ScaledMetric(relativeTo: .caption) private var markSize = 12
 
     var body: some View {
+        content
+            .fullScreenCover(isPresented: Binding(get: { viewing != nil }, set: { if !$0 { viewing = nil } })) {
+                if let viewing {
+                    FaceViewer(
+                        members: members, start: viewing, picked: $picked, repository: repository, photo: photo, purpose: purpose
+                    )
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if let limit {
             let isCut = members.count > limit
             let shown = Array(members.prefix(isCut ? limit - 1 : limit))
@@ -520,25 +546,54 @@ struct FacePicks: View {
         // "선택됨" 특성까지 달면 같은 말을 두 번 읽는다.
         .accessibilityValue(isPicked ? "고름" : "뺌")
         .accessibilityHint(isPicked ? "\(purpose)에서 빼요" : "\(purpose)로 골라요")
+        // 크게 보는 버튼은 VoiceOver에서 숨기고 같은 일을 칸의 동작으로 둔다. 겹친 버튼에 이름을 달면 같은 칸이 둘로 읽힌다.
+        .accessibilityAction(named: "크게 보기") { viewing = member.id }
+        .overlay(alignment: .bottomLeading) { openButton(member) }
     }
+
+    /// 칸 왼쪽 아래의 크게 보기. 고르기 표시(오른쪽 위)와 맞은편 구석이라 얼굴을 덮지 않는다.
+    /// 누르는 자리는 칸 폭과 높이의 40%까지인 구석이다. 44pt로 두면 낮은 칸(54pt)에서는 얼굴 가운데까지 닿아,
+    /// 얼굴을 눌러 고르려던 손가락이 크게 보기를 열었다.
+    private func openButton(_ member: UnknownFace.Member) -> some View {
+        GeometryReader { proxy in
+            Button { viewing = member.id } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: markSize * 0.6, weight: .bold))
+                    .foregroundStyle(Theme.Colors.white)
+                    .frame(width: markSize, height: markSize)
+                    .background(Theme.Colors.ink)
+                    .padding(1)
+                    .frame(
+                        width: min(Theme.Spacing.minTouchTarget, proxy.size.width * Self.openReach),
+                        height: min(Theme.Spacing.minTouchTarget, proxy.size.height * Self.openReach),
+                        alignment: .bottomLeading
+                    )
+                    .contentShape(.rect)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .buttonStyle(.plain)
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// 크게 보기가 받는 구석의 크기. 칸 폭과 높이에 대한 비율이다.
+    private static let openReach: CGFloat = 0.4
 }
 
 /// 고른 얼굴은 민트 바탕의 체크, 뺀 얼굴은 빈 흰 칸. 색만으로 가르지 않는다.
-/// 묶음의 얼굴을 일부만 골랐으면(`isPartial`) 민트 바탕의 가로줄이다. iOS의 일부 선택 표시와 같다.
 /// 얼굴은 칸 높이의 80%쯤을 채우고 양옆에만 칸 폭의 20%쯤이 남는다. 그 틈의 맨 구석에 들어가는 크기라 얼굴 테두리와 눈, 입을 덮지 않는다.
 struct PickMark: View {
     let isPicked: Bool
-    var isPartial = false
 
     @ScaledMetric(relativeTo: .caption) private var size = 12
 
     var body: some View {
-        Image(systemName: isPartial ? "minus" : "checkmark")
+        Image(systemName: "checkmark")
             .font(.system(size: size * 0.55, weight: .bold))
             .foregroundStyle(Theme.Colors.ink)
-            .opacity(isPicked || isPartial ? 1 : 0)
+            .opacity(isPicked ? 1 : 0)
             .frame(width: size, height: size)
-            .background(isPicked || isPartial ? Theme.Colors.accent : Theme.Colors.white)
+            .background(isPicked ? Theme.Colors.accent : Theme.Colors.white)
             .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
             .accessibilityHidden(true)
     }

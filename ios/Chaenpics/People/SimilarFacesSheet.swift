@@ -1,14 +1,13 @@
 import SwiftUI
 
-/// 이름 붙은 사람의 연결 보기에서 여는 "닮은 얼굴". 닮은 이름 없는 얼굴을 묶음마다 한 칸으로 모아, 골라서 그 사람에게 한 번에 넣는다.
+/// 이름 붙은 사람의 연결 보기에서 여는 "닮은 얼굴". 닮은 이름 없는 얼굴을 얼굴 하나에 한 칸으로 모두 펼쳐, 골라서 그 사람에게 한 번에 넣는다.
+/// 같은 묶음의 얼굴은 이어서 놓고 묶음은 가까운 순서다(`People.recommendations`). 칸의 크게 보기로 얼굴이 나온 사진을 원본으로 본다(`FaceViewer`).
 ///
 /// 저절로 이름을 붙이지 않는다. "이 사람이 맞아요"는 "기존 인물"에서 고른 것과 같이 장 수 확인과 되돌리기를 거친다(`NamingSheet`).
 /// 고르지 않은 얼굴은 아니라고 적지 않는다. 사용자가 고른 얼굴에 "아니에요"를 눌렀을 때만 적는다(`NameSuggestionRejections`).
 struct SimilarFacesSheet: View {
     private enum Step: Equatable {
         case list
-        /// 묶음 하나를 펼쳐 얼굴마다 고른다. 값은 칸의 id(`FaceRecommendation.id`)다.
-        case cluster(Face.ID)
         /// 누른 순간 고른 얼굴로 정해 둔다. 그사이 추천이 바뀌어도 고르지 않은 얼굴에는 이름이 붙지 않는다.
         case confirming(UnknownFace)
     }
@@ -57,28 +56,18 @@ struct SimilarFacesSheet: View {
                     subject: .face(face), existing: person, back: .init(name: "닮은 얼굴") { step = .list },
                     model: model, repository: repository
                 )
-            case .cluster(let id):
-                if let shown = recommendations.first(where: { $0.id == id }) {
-                    SheetScaffold(title: "얼굴 \(shown.face.members.count.countText)개", back: .init(name: "닮은 얼굴") { step = .list }) {
-                        FacePicks(members: shown.face.members, picked: userPicked, repository: repository, purpose: "넣을 얼굴")
-                    }
-                    .safeAreaInset(edge: .bottom, spacing: 0) { actions(recommendations) }
-                } else {
-                    list(recommendations)
-                }
             case .list:
-                list(recommendations)
+                list(Shown(recommendations))
             }
         }
         .onChange(of: SyncKey(recommendations: recommendations, isRemeasuring: model.remeasuringCount > 0)) { sync(recommendations) }
     }
 
-    private func list(_ recommendations: [FaceRecommendation]) -> some View {
-        let all = recommendations.reduce(into: Set<Face.ID>()) { $0.formUnion($1.face.faceIds) }
-        return SheetScaffold(
-            title: "닮은 얼굴", subtitle: "\(all.count.countText)개 중 \(picked.intersection(all).count.countText)개 골랐어요"
+    private func list(_ shown: Shown) -> some View {
+        SheetScaffold(
+            title: "닮은 얼굴", subtitle: "\(shown.faceIds.count.countText)개 중 \(picked.intersection(shown.faceIds).count.countText)개 골랐어요"
         ) {
-            if recommendations.isEmpty {
+            if shown.members.isEmpty {
                 // 넣거나 아니라고 한 뒤 새로 닮은 얼굴을 재는 동안은 비었다고 말하지 않는다.
                 if model.remeasuringCount > 0 {
                     ProgressView().frame(maxWidth: .infinity)
@@ -88,55 +77,27 @@ struct SimilarFacesSheet: View {
                         .foregroundStyle(Theme.Colors.pencil)
                 }
             }
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.photoGrid), count: 4),
-                spacing: Theme.Spacing.photoGrid
-            ) {
-                ForEach(Array(recommendations.enumerated()), id: \.element.id) { index, shown in
-                    cell(shown, number: index + 1).frame(height: 80)
-                }
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) { actions(recommendations) }
-    }
-
-    /// 묶음 하나. 누르면 묶음의 얼굴을 모두 고르거나 모두 뺀다. 얼굴이 둘 이상이면 왼쪽 아래 수를 눌러 펼친다.
-    private func cell(_ shown: FaceRecommendation, number: Int) -> some View {
-        let faceIds = shown.face.faceIds
-        let pickedCount = picked.intersection(faceIds).count
-        let isAll = pickedCount == faceIds.count
-        let first = shown.face.members[0]
-        return Button {
-            if isAll { userPicked.wrappedValue.subtract(faceIds) } else { userPicked.wrappedValue.formUnion(faceIds) }
-        } label: {
-            ThumbnailView(
-                photoId: first.photoId, repository: repository, face: first.box, outlinesFace: true, dimsPhoto: pickedCount == 0
+            FacePicks(
+                members: shown.members, picked: userPicked, repository: repository, purpose: "넣을 얼굴",
+                photo: { id in model.loader.value?.photo(id) }
             )
-                .overlay(alignment: .topTrailing) { PickMark(isPicked: isAll, isPartial: !isAll && pickedCount > 0).padding(1) }
-                .clipped()
-                .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        // 펼치는 버튼은 VoiceOver에서 숨기고 같은 일을 칸의 동작으로 둔다. 겹친 버튼에 이름을 달면 같은 칸이 둘로 읽힌다.
-        .accessibilityLabel(faceIds.count > 1 ? "얼굴 \(number), \(faceIds.count.countText)개 묶음" : "얼굴 \(number)")
-        .accessibilityValue(isAll ? "고름" : pickedCount > 0 ? "\(pickedCount.countText)개 고름" : "뺌")
-        .accessibilityHint(isAll ? "넣을 얼굴에서 빼요" : "넣을 얼굴로 골라요")
-        .accessibilityAction(named: "펼치기") { if faceIds.count > 1 { step = .cluster(shown.id) } }
-        .overlay(alignment: .bottomLeading) {
-            if faceIds.count > 1 {
-                Button { step = .cluster(shown.id) } label: {
-                    MetaBadge(text: faceIds.count.countText)
-                        .frame(width: Theme.Spacing.minTouchTarget, height: Theme.Spacing.minTouchTarget, alignment: .bottomLeading)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHidden(true)
-            }
+        .safeAreaInset(edge: .bottom, spacing: 0) { actions(shown.faceIds) }
+    }
+
+    /// 보이는 얼굴을 한 번에 센다. 본문과 아래 막대가 같은 값을 쓴다.
+    private struct Shown {
+        /// 묶음 순서대로 펼친 얼굴.
+        let members: [UnknownFace.Member]
+        let faceIds: Set<Face.ID>
+
+        init(_ recommendations: [FaceRecommendation]) {
+            members = recommendations.flatMap(\.face.members)
+            faceIds = Set(members.map(\.id))
         }
     }
 
-    private func actions(_ recommendations: [FaceRecommendation]) -> some View {
-        let all = recommendations.reduce(into: Set<Face.ID>()) { $0.formUnion($1.face.faceIds) }
+    private func actions(_ all: Set<Face.ID>) -> some View {
         let chosen = picked.intersection(all)
         return VStack(spacing: 0) {
             // 시트가 인물 탭의 알림을 가려서 "아니에요"의 되돌리기를 여기에도 둔다.
@@ -151,7 +112,6 @@ struct SimilarFacesSheet: View {
             Button {
                 model.rejectSuggestion(person.id, for: chosen)
                 userPicked.wrappedValue.subtract(chosen)
-                step = .list
             } label: { Text("아니에요").frame(maxWidth: .infinity) }
                 .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.label)))
                 .accessibilityLabel("고른 얼굴은 \(person.name) 아니에요")

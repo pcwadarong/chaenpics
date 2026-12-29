@@ -194,7 +194,8 @@ struct People: Sendable, PhotoEditable {
         let all = photoTags.count { $0.tagId == id }
         return (all, all - photos(of: id).count)
     }
-    func fileName(of photoId: Photo.ID) -> String? { photos.first { $0.id == photoId }?.fileName }
+    func photo(_ id: Photo.ID) -> Photo? { photos.first { $0.id == id } }
+    func fileName(of photoId: Photo.ID) -> String? { photo(photoId)?.fileName }
 
     /// 이 묶음이 닮은, 이름 붙은 사람. 숨긴 사람과 반려동물은 묻지 않는다.
     /// 이름을 붙이거나 되돌린 얼굴은 다시 잴 때까지(`NearbyWork`) 견주지 않는다. 그동안은 묻지 않을 뿐 틀리게 묻지 않는다.
