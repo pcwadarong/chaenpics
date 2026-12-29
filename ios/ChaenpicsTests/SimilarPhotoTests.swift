@@ -114,16 +114,20 @@ private actor Sending {
     let repository: MockPhotoRepository
     var requests: [SimilarUpload] = []
     var failures = 0
+    var failure: any Error = URLError(.notConnectedToInternet)
 
     init(repository: MockPhotoRepository) { self.repository = repository }
 
-    func setFailures(_ count: Int) { failures = count }
+    func setFailures(_ count: Int, with error: any Error = URLError(.notConnectedToInternet)) {
+        failures = count
+        failure = error
+    }
 
     func send(_ upload: SimilarUpload, _ changeId: PhotoChange.ID) async throws -> SavedSimilarGroups {
         requests.append(upload)
         if failures > 0 {
             failures -= 1
-            throw URLError(.notConnectedToInternet)
+            throw failure
         }
         return try await repository.saveSimilarGroups(upload, changeId: changeId)
     }
@@ -134,6 +138,7 @@ private final class Scene: @unchecked Sendable {
     private let lock = NSLock()
     private var photos: [Photo] = []
     private var threshold = 0.3
+    private var libraryFails = false
     let ledger = AnalysisLedger(file: URL.temporaryDirectory.appending(path: "SimilarTests-\(UUID().uuidString)/ledger.sqlite"))
     let repository: MockPhotoRepository
     let sending: Sending
@@ -170,8 +175,19 @@ private final class Scene: @unchecked Sendable {
 
     func setThreshold(_ value: Double) { lock.withLock { threshold = value } }
 
-    func uploader(maxPhotos: Int = SimilarUploader.maxPhotos) -> SimilarUploader {
-        SimilarUploader(ledger: ledger, rule: { [self] in lock.withLock { SimilarRule(threshold: threshold) } }, maxPhotos: maxPhotos) { [self] in
+    /// 목록을 읽지 못하는 것처럼 한다.
+    func failLibrary() { lock.withLock { libraryFails = true } }
+
+    var rule: SimilarRule { lock.withLock { SimilarRule(threshold: threshold) } }
+
+    /// 휴지통으로 보낸 것처럼 목록에서 뺀다.
+    func remove(_ id: Photo.ID) { lock.withLock { photos.removeAll { $0.id == id } } }
+
+    func uploader(maxPhotos: Int = SimilarUploader.maxPhotos, budget: DailyAllowance? = nil) -> SimilarUploader {
+        SimilarUploader(
+            ledger: ledger, rule: { [self] in lock.withLock { SimilarRule(threshold: threshold) } }, maxPhotos: maxPhotos, budget: budget
+        ) { [self] in
+            if lock.withLock({ libraryFails }) { throw URLError(.notConnectedToInternet) }
             let photos = lock.withLock { self.photos }
             let current = try await SimilarLibrary.load(from: repository)
             return SimilarLibrary(
@@ -401,6 +417,206 @@ struct SimilarUploaderTests {
         #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02"])
     }
 
+    /// 끝난 기준: 쓰기 예산이 모자라면 요청 단위로 멈추고 올리지 않은 덩어리는 적지 않는다. 다음 날 이어서 올린다.
+    /// 요청 하나가 하루 예산보다 커도 그날 처음 쓰는 것이면 보낸다. 영영 못 보내는 요청이 없다.
+    @Test func waitsForTomorrowWhenTheBudgetIsShort() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0.1)
+        try await scene.add("photo-07", minutes: 300, x: 0)
+        try await scene.add("photo-08", minutes: 301, x: 0.1)
+        let day = BudgetDay()
+        let budget = DailyAllowance(key: "rows", limit: 5, defaults: day.defaults) { day.now }
+
+        let first = await scene.uploader(maxPhotos: 2, budget: budget).upload()
+
+        #expect(first == SimilarUploadReport(sentPhotos: 2, groups: 1, isDeferred: true, unsent: 2))
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02"])
+        #expect(try await scene.group(of: "photo-07").isEmpty)
+        // 같은 날 다시 해도 보내지 않는다.
+        #expect(await scene.uploader(maxPhotos: 2, budget: budget).upload().isDeferred)
+        #expect(await scene.sending.requests.count == 1)
+
+        day.nextDay()
+        #expect(await scene.uploader(maxPhotos: 2, budget: budget).upload() == SimilarUploadReport(sentPhotos: 2, groups: 1))
+        #expect(try await scene.group(of: "photo-07") == ["photo-07", "photo-08"])
+    }
+
+    /// 목록을 읽지 못하면 올리지 못한 사진 수를 모른다. 0장과 구분해 nil로 알려, 분석 차례가 앞의 값을 두게 한다.
+    @Test func unknownUnsentWhenTheLibraryFails() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        scene.failLibrary()
+
+        let report = await scene.uploader().upload()
+
+        #expect(report.isStopped && report.unsent == nil)
+    }
+
+    /// 다시 묶기와 처음 올리기는 한 요청에 섞지 않는다. 다시 묶기를 먼저 내보낸다.
+    @Test func regroupsGoInTheirOwnRequest() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0.1)
+        try await scene.add("photo-06", minutes: 2, x: 0.12)
+        _ = await scene.uploader().upload()
+        scene.remove("photo-06")
+        try await scene.add("photo-07", minutes: 300, x: 0)
+        try await scene.add("photo-08", minutes: 301, x: 0.1)
+        let before = await scene.sending.requests.count
+
+        let report = await scene.uploader().upload()
+
+        #expect(report == SimilarUploadReport(sentPhotos: 4, groups: 2))
+        let requests = await scene.sending.requests[before...].map { $0.photoIds.sorted() }
+        #expect(Array(requests) == [["photo-01", "photo-02"], ["photo-07", "photo-08"]])
+    }
+
+    /// 조각을 모두 같은 해시로 올렸고 끝난 것으로 본 사진만 남은 덩어리는 보내지 않고 장부에만 적는다. 다음에는 다시 보지 않는다.
+    @Test func recordsADroppedPhotoWithoutSending() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0.1)
+        try await scene.add("photo-06", minutes: 2, x: nil)
+        try await scene.giveUp("photo-06")
+        let version = SimilarUploader.version(scene.rule)
+        let hash = SimilarUploader.hash(["photo-01", "photo-02", "photo-06"])
+        try await scene.ledger.record(["photo-01", "photo-02"], step: SimilarUploader.sentStep, version: version, result: hash)
+
+        #expect(await scene.uploader().upload() == SimilarUploadReport())
+        #expect(await scene.sending.requests.isEmpty)
+        #expect(await scene.ledger.results(step: SimilarUploader.sentStep, version: version)["photo-06"] == hash)
+    }
+
+    /// 끝난 기준: 요청 셋으로 나뉜 덩어리가 첫날 둘만 가면, 다음 날에는 앞의 둘을 다시 보내지 않고 셋째만 보낸다.
+    /// 앞 요청부터 다시 보내면 날마다 같은 앞 요청에 예산을 다 써서 셋째가 영영 못 간다.
+    @Test func bigSessionSendsOnlyWhatIsLeftTheNextDay() async throws {
+        let scene = try Scene()
+        for (index, (id, x)) in zip(["photo-01", "photo-02", "photo-06", "photo-07", "photo-08", "photo-09"], [0, 0.1, 1, 1.1, 2, 2.1]).enumerated() {
+            try await scene.add(id, minutes: Double(index), x: Float(x))
+        }
+        let day = BudgetDay()
+        let request = WriteBudget.similar(members: 2, replacing: 0, groups: 1)
+        let budget = DailyAllowance(key: "rows", limit: 2 * request, defaults: day.defaults) { day.now }
+
+        let first = await scene.uploader(maxPhotos: 2, budget: budget).upload()
+        #expect(first.isDeferred && first.groups == 2 && first.unsent == 2)
+
+        day.nextDay()
+        let second = await scene.uploader(maxPhotos: 2, budget: budget).upload()
+
+        #expect(second == SimilarUploadReport(sentPhotos: 2, groups: 1))
+        #expect(budget.remaining == 2 * request - request)
+        let requests = await scene.sending.requests
+        #expect(requests.count == 3)
+        #expect(Set(requests.flatMap(\.photoIds)) == ["photo-01", "photo-02", "photo-06", "photo-07", "photo-08", "photo-09"])
+        #expect(try await scene.group(of: "photo-08") == ["photo-08", "photo-09"])
+        #expect(await scene.uploader(maxPhotos: 2, budget: budget).upload() == SimilarUploadReport())
+    }
+
+    /// 끝난 기준: 사진 한 장이 들어 해시가 바뀐 큰 덩어리도 날마다 앞으로 나아가 며칠 안에 끝난다.
+    @Test func changedBigSessionFinishesOverDays() async throws {
+        let scene = try Scene()
+        for (index, (id, x)) in zip(["photo-01", "photo-02", "photo-06", "photo-07", "photo-08", "photo-09"], [0, 0.1, 1, 1.1, 2, 2.1]).enumerated() {
+            try await scene.add(id, minutes: Double(index), x: Float(x))
+        }
+        _ = await scene.uploader(maxPhotos: 2).upload()
+        let before = await scene.sending.requests.count
+        // 같은 덩어리에 새 사진이 든다. 해시가 바뀌어 덩어리 전체를 다시 보내야 한다.
+        try await scene.add("photo-10", minutes: 7, x: 5)
+        let day = BudgetDay()
+        let regroup = WriteBudget.similar(members: 2, replacing: 2, groups: 2)
+        let budget = DailyAllowance(key: "rows", limit: 2 * regroup, defaults: day.defaults) { day.now }
+
+        var days = 0
+        var report = SimilarUploadReport(isDeferred: true)
+        while report.isDeferred, days < 5 {
+            report = await scene.uploader(maxPhotos: 2, budget: budget).upload()
+            days += 1
+            day.nextDay()
+        }
+
+        #expect(!report.isDeferred && !report.isStopped)
+        #expect(days == 2)
+        // 묶음 셋과 새 사진 하나가 요청 넷이다. 다시 보낸 요청이 없다.
+        #expect(await scene.sending.requests.count - before == 4)
+        #expect(await scene.uploader(maxPhotos: 2, budget: budget).upload() == SimilarUploadReport())
+    }
+
+    /// 끝난 기준: 사진을 지워 다시 묶을 덩어리를 처음 올리는 덩어리보다 먼저 보낸다. 처음 분석이 밀려 있어도 지운 사진이 묶음에 남지 않는다.
+    @Test func regroupsBeforeFirstUploads() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0.1)
+        try await scene.add("photo-06", minutes: 2, x: 0.12)
+        _ = await scene.uploader().upload()
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02", "photo-06"])
+
+        scene.remove("photo-06")
+        // 시각으로는 이 덩어리가 앞이다.
+        try await scene.add("photo-07", minutes: -300, x: 0)
+        try await scene.add("photo-08", minutes: -299, x: 0.1)
+        let day = BudgetDay()
+        // 다시 묶을 덩어리 한 요청만 들어간다. 새 묶음 둘(01, 02)을 쓰고 서버의 묶음 셋을 지운다.
+        let regroup = WriteBudget.similar(members: 2, replacing: 3, groups: 2)
+        let budget = DailyAllowance(key: "rows", limit: 1 + regroup, defaults: day.defaults) { day.now }
+        budget.use(1)
+
+        let report = await scene.uploader(maxPhotos: 2, budget: budget).upload()
+
+        #expect(report.isDeferred && report.unsent == 2)
+        #expect(await scene.sending.requests.last?.photoIds == ["photo-01", "photo-02"])
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02"])
+        #expect(try await scene.group(of: "photo-07").isEmpty)
+    }
+
+    /// 답을 못 받은 요청(시간 초과)은 서버가 썼을 수 있어 쓴 것으로 센다. 서버에 닿지 못한 요청은 돌려받는다.
+    @Test func countsAnUnansweredRequest() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0.1)
+        let day = BudgetDay()
+        let budget = DailyAllowance(key: "rows", limit: 1_000, defaults: day.defaults) { day.now }
+
+        await scene.sending.setFailures(1, with: URLError(.notConnectedToInternet))
+        #expect(await scene.uploader(budget: budget).upload().isStopped)
+        #expect(budget.remaining == 1_000)
+
+        await scene.sending.setFailures(1, with: URLError(.timedOut))
+        let report = await scene.uploader(budget: budget).upload()
+
+        #expect(report.isStopped && !report.isDeferred && report.unsent == 2)
+        #expect(budget.remaining == 1_000 - WriteBudget.similar(members: 2, replacing: 0, groups: 1))
+    }
+
+    /// 끝난 기준: 계산을 마쳤어도 예산이 모자라 묶음을 올리지 못한 사진은 정리 탭의 남은 수에 남는다. 다음 날 올리면 빠진다.
+    @MainActor
+    @Test func unsentPhotosStayInTheRemainingCount() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: nil)
+        try await scene.add("photo-02", minutes: 1, x: nil)
+        let queue = AnalysisQueue(ledger: scene.ledger, images: SceneImages(), analyzers: [SamePrint(), SharpnessAnalyzer()])
+        let day = BudgetDay()
+        let budget = DailyAllowance(key: "rows", limit: 100, defaults: day.defaults) { day.now }
+        budget.use(100)
+        let plan: AnalysisPlan = AnalysisPlan(photoIds: ["photo-01", "photo-02"], sessions: [["photo-01", "photo-02"]])
+
+        let runner = AnalysisRunner(queue: queue, similar: scene.uploader(budget: budget)) { plan }
+        runner.resume()
+        let report = try #require(await runner.finished())
+
+        #expect(Set(report.analyzed) == ["photo-01", "photo-02"])
+        #expect(runner.progress.similarRemaining == 2)
+        #expect(try await scene.group(of: "photo-01").isEmpty)
+
+        day.nextDay()
+        let next = AnalysisRunner(queue: queue, similar: scene.uploader(budget: budget)) { plan }
+        next.resume()
+        _ = await next.finished()
+        #expect(next.progress.similarRemaining == 0)
+        #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02"])
+    }
+
     /// 앱이 앞으로 와 분석을 돌리면, 계산을 마친 뒤 묶음까지 올린다.
     @MainActor
     @Test func runnerUploadsAfterAnalyzing() async throws {
@@ -595,4 +811,21 @@ struct SimilarSettingsScreenTests {
         #expect(SimilarSettings.level() == .loose)
         #expect(try await screen.find("느슨하게").isSelected)
     }
+}
+
+/// 시험이 옮기는 날과 따로 쓰는 저장소. 쓰기 예산은 UTC 날짜로 센다.
+private final class BudgetDay: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date = Date(timeIntervalSince1970: 1_798_502_340)  // 2026-12-29 23:59 UTC
+    let defaults: UserDefaults
+
+    init() {
+        let name = "SimilarBudget-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+    }
+
+    var now: Date { lock.withLock { date } }
+    /// 다음 UTC 날로 넘어간다.
+    func nextDay() { lock.withLock { date = date.addingTimeInterval(24 * 60 * 60) } }
 }

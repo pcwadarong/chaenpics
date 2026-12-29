@@ -30,8 +30,8 @@ private struct CopyScene {
     let ledger = AnalysisLedger(file: URL.temporaryDirectory.appending(path: "CopyUploaderTests-\(UUID().uuidString)/ledger.sqlite"))
     let sending = CopySending()
 
-    func uploader(method: Int = 1, maxPairs: Int = CopyUploader.maxPairs) -> CopyUploader {
-        CopyUploader(ledger: ledger, method: method, maxPairs: maxPairs) { [sending] in sending.pairs() } send: { [sending] in
+    func uploader(method: Int = 1, maxPairs: Int = CopyUploader.maxPairs, budget: DailyAllowance? = nil) -> CopyUploader {
+        CopyUploader(ledger: ledger, method: method, maxPairs: maxPairs, budget: budget) { [sending] in sending.pairs() } send: { [sending] in
             try sending.send($0)
         }
     }
@@ -64,6 +64,32 @@ struct CopyUploaderTests {
         scene.sending.clear()
         #expect(await scene.uploader(method: 3, maxPairs: 6).upload() == CopyUploadReport())
         #expect(scene.sending.requests.isEmpty)
+    }
+
+    /// 끝난 기준: 쓰기 예산이 모자라면 요청을 보내지 않고 멈춘다. 다 올리지 않았으니 방법 번호도 적지 않는다.
+    /// 답을 못 받은 요청은 쓴 것으로 세고, 거절된 요청은 돌려받는다.
+    @Test func stopsWhenTheWriteBudgetRunsOut() async throws {
+        let scene = CopyScene()
+        scene.sending.find(group(["a-1", "a-2"]) + group(["b-1", "b-2"]) + group(["c-1", "c-2"]))
+        let defaults = UserDefaults(suiteName: "CopyBudget-\(UUID().uuidString)")!
+        // 한 요청(짝 하나)만 들어가고 비슷한 묶음의 몫이 남는 예산.
+        let budget = DailyAllowance(key: "rows", limit: WriteBudget.similarReserve + 1 + WriteBudget.copies(1), defaults: defaults)
+        budget.use(1)
+
+        let report = await scene.uploader(method: 3, maxPairs: 1, budget: budget).upload()
+
+        #expect(report == CopyUploadReport(sentPairs: 1, isDeferred: true))
+        #expect(scene.sending.requests.count == 1)
+        #expect(await scene.uploaded == 1)
+
+        scene.sending.clear()
+        let unanswered = DailyAllowance(key: "rows", limit: 100_000, defaults: UserDefaults(suiteName: "CopyBudget-\(UUID().uuidString)")!)
+        scene.sending.fail(with: APIError.unreachable(.timedOut), PhotoRepositoryError.invalidRequest)
+        _ = await scene.uploader(method: 3, maxPairs: 1, budget: unanswered).upload()
+        #expect(unanswered.remaining == 100_000 - WriteBudget.copies(1))
+        _ = await scene.uploader(method: 3, maxPairs: 1, budget: unanswered).upload()
+        // 거절된 b는 돌려받고, 받아 준 c만 센다.
+        #expect(unanswered.remaining == 100_000 - 2 * WriteBudget.copies(1))
     }
 
     /// 서버에 닿지 못하면 그 자리에서 멈추고 다시 보내지 않는다. 다음에는 남은 묶음만 보낸다.
