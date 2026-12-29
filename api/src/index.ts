@@ -14,6 +14,7 @@ import { runSteps } from "./jobs/runSteps.ts";
 import { auth } from "./routes/auth.ts";
 import { backups } from "./routes/backups.ts";
 import { cleanup } from "./routes/cleanup.ts";
+import { copies } from "./routes/copies.ts";
 import { devices } from "./routes/devices.ts";
 import { folders } from "./routes/folders.ts";
 import { library } from "./routes/library.ts";
@@ -48,6 +49,7 @@ app.route("/", people);
 app.route("/", temporaryTags);
 app.route("/", cleanup);
 app.route("/", similar);
+app.route("/", copies);
 app.route("/", sync);
 app.post("/changes/:id/undo", async (c) => {
   const { confirmed_count } = await parseBody(c.req.raw, undoBody);

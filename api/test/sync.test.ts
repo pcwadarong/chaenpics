@@ -664,6 +664,7 @@ const WRITE_ROUTES: Record<string, string> = {
   "similar.ts POST /similar-groups/manual": "person_changes",
   "similar.ts PATCH /similar-groups/:id": "person_changes",
   "similar.ts POST /similar-groups/:id/members/remove": "person_changes",
+  "copies.ts POST /copy-pairs": "목록 밖(정리 탭이 GET /copy-groups로 그때그때 읽음)",
 };
 
 describe("쓰기 라우트 세기", () => {
