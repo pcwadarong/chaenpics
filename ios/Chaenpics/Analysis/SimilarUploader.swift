@@ -22,7 +22,7 @@ actor SimilarUploader {
     static let sentStep = "featureprint.grouped"
     /// 한 요청에 넣는 사진 수. 서버는 5,000장까지 받는다.
     /// 서버가 읽는 행은 요청마다 "서버의 자동 묶음 구성원 수 × 요청의 사진 수"라 나눠 보내도 합은 같다. 그래도 작게 두는 까닭은 둘이다.
-    /// 요청 하나가 쓰는 행이 예산의 절반(1만 2천 행) 안쪽이라 다른 올리기가 쓴 날에도 들어가고, 요청 하나가 서버에서 오래 걸려 답을 못 받고 다시 보내는 일이 준다.
+    /// 요청 하나가 쓰는 행이 가장 커도 16,010행(구성원 2,000 + 지우는 구성원 2,000, 묶음 1,000 + 지우는 묶음 1,000)으로 예산 안쪽이라 다른 올리기가 쓴 날에도 들어가고, 요청 하나가 서버에서 오래 걸려 답을 못 받고 다시 보내는 일이 준다.
     /// 앱이 2,000장 계산할 때마다 올려서(`AnalysisRunner.similarEvery`) 평소 요청은 이보다 작다.
     static let maxPhotos = 2_000
 
@@ -53,6 +53,7 @@ actor SimilarUploader {
         var report = SimilarUploadReport()
         guard let library = try? await library() else {
             report.isStopped = true
+            report.unsent = nil
             return report
         }
         let rule = rule()
@@ -103,6 +104,14 @@ actor SimilarUploader {
 
         var pending = Pending()
         for (index, (session, hash, dropped)) in ordered.enumerated() {
+            // 다시 묶기를 다 담았으면 처음 올리기를 담기 전에 내보낸다. 섞으면 예산이 모자란 날 다시 묶기까지 함께 밀린다.
+            if index == regroups.count, index > 0, !pending.photoIds.isEmpty {
+                let unsent = pending.photoIds.count + firsts.reduce(0) { total, item in total + item.session.count { sent[$0] != item.hash } }
+                guard await deliver(&pending, version: version, replacing: replacing, &report) else {
+                    report.unsent = unsent
+                    return report
+                }
+            }
             let vectors = await ledger.results(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version, of: session)
             let scores = await ledger.results(step: SharpnessAnalyzer.step, version: SharpnessAnalyzer.version, of: session)
             let candidates = session.compactMap { id -> SimilarCandidate? in
@@ -282,6 +291,6 @@ struct SimilarUploadReport: Equatable, Sendable {
     var isStopped = false
     /// 오늘 쓰기 예산이 모자라 남은 덩어리가 있다.
     var isDeferred = false
-    /// 계산은 마쳤는데 멈춰서(예산, 닿지 못함, 취소) 이번에 올리지 못한 덩어리의 사진 수.
-    var unsent = 0
+    /// 계산은 마쳤는데 멈춰서(예산, 닿지 못함, 취소) 이번에 올리지 못한 덩어리의 사진 수. 목록을 읽지 못해 모르면 nil이다.
+    var unsent: Int? = 0
 }

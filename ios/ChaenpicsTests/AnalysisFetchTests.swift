@@ -238,6 +238,10 @@ struct FetchGateTests {
         #expect(WriteBudget.wroteNothing(APIError.server(status: 404, code: "route_not_found")))
         #expect(!WriteBudget.wroteNothing(APIError.unreachable(.timedOut)))
         #expect(!WriteBudget.wroteNothing(APIError.unreachable(.networkConnectionLost)))
+        // 본문을 읽지 못한 답은 상태로 가른다. 4xx는 거절, 2xx(쓴 뒤 해석 실패)와 5xx는 썼을 수 있다.
+        #expect(WriteBudget.wroteNothing(APIError.invalidResponse(status: 400)))
+        #expect(WriteBudget.wroteNothing(APIError.invalidResponse(status: 413)))
+        #expect(!WriteBudget.wroteNothing(APIError.invalidResponse(status: 503)))
         #expect(!WriteBudget.wroteNothing(URLError(.timedOut)))
         // 서버에 닿기 전에 실패했거나 보내기 전에 멈췄다.
         for code in [URLError.Code.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed] {

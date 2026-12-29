@@ -110,6 +110,8 @@ enum WriteBudget {
         switch error {
         case is PhotoRepositoryError, is LibraryOutdated, is ListChanged: true
         case APIError.server(let status, _): (400..<500).contains(status)
+        // 본문을 읽지 못한 답. 4xx면 거절이고, 2xx(쓴 뒤 해석 실패)와 5xx는 썼을 수 있다.
+        case APIError.invalidResponse(let status): (400..<500).contains(status)
         case APIError.unreachable(let code): neverReached.contains(code)
         case let error as URLError: neverReached.contains(error.code)
         default: false

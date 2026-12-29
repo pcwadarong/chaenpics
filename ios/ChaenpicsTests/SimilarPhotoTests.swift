@@ -138,6 +138,7 @@ private final class Scene: @unchecked Sendable {
     private let lock = NSLock()
     private var photos: [Photo] = []
     private var threshold = 0.3
+    private var libraryFails = false
     let ledger = AnalysisLedger(file: URL.temporaryDirectory.appending(path: "SimilarTests-\(UUID().uuidString)/ledger.sqlite"))
     let repository: MockPhotoRepository
     let sending: Sending
@@ -174,6 +175,11 @@ private final class Scene: @unchecked Sendable {
 
     func setThreshold(_ value: Double) { lock.withLock { threshold = value } }
 
+    /// 목록을 읽지 못하는 것처럼 한다.
+    func failLibrary() { lock.withLock { libraryFails = true } }
+
+    var rule: SimilarRule { lock.withLock { SimilarRule(threshold: threshold) } }
+
     /// 휴지통으로 보낸 것처럼 목록에서 뺀다.
     func remove(_ id: Photo.ID) { lock.withLock { photos.removeAll { $0.id == id } } }
 
@@ -181,6 +187,7 @@ private final class Scene: @unchecked Sendable {
         SimilarUploader(
             ledger: ledger, rule: { [self] in lock.withLock { SimilarRule(threshold: threshold) } }, maxPhotos: maxPhotos, budget: budget
         ) { [self] in
+            if lock.withLock({ libraryFails }) { throw URLError(.notConnectedToInternet) }
             let photos = lock.withLock { self.photos }
             let current = try await SimilarLibrary.load(from: repository)
             return SimilarLibrary(
@@ -433,6 +440,52 @@ struct SimilarUploaderTests {
         day.nextDay()
         #expect(await scene.uploader(maxPhotos: 2, budget: budget).upload() == SimilarUploadReport(sentPhotos: 2, groups: 1))
         #expect(try await scene.group(of: "photo-07") == ["photo-07", "photo-08"])
+    }
+
+    /// 목록을 읽지 못하면 올리지 못한 사진 수를 모른다. 0장과 구분해 nil로 알려, 분석 차례가 앞의 값을 두게 한다.
+    @Test func unknownUnsentWhenTheLibraryFails() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        scene.failLibrary()
+
+        let report = await scene.uploader().upload()
+
+        #expect(report.isStopped && report.unsent == nil)
+    }
+
+    /// 다시 묶기와 처음 올리기는 한 요청에 섞지 않는다. 다시 묶기를 먼저 내보낸다.
+    @Test func regroupsGoInTheirOwnRequest() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0.1)
+        try await scene.add("photo-06", minutes: 2, x: 0.12)
+        _ = await scene.uploader().upload()
+        scene.remove("photo-06")
+        try await scene.add("photo-07", minutes: 300, x: 0)
+        try await scene.add("photo-08", minutes: 301, x: 0.1)
+        let before = await scene.sending.requests.count
+
+        let report = await scene.uploader().upload()
+
+        #expect(report == SimilarUploadReport(sentPhotos: 4, groups: 2))
+        let requests = await scene.sending.requests[before...].map { $0.photoIds.sorted() }
+        #expect(Array(requests) == [["photo-01", "photo-02"], ["photo-07", "photo-08"]])
+    }
+
+    /// 조각을 모두 같은 해시로 올렸고 끝난 것으로 본 사진만 남은 덩어리는 보내지 않고 장부에만 적는다. 다음에는 다시 보지 않는다.
+    @Test func recordsADroppedPhotoWithoutSending() async throws {
+        let scene = try Scene()
+        try await scene.add("photo-01", minutes: 0, x: 0)
+        try await scene.add("photo-02", minutes: 1, x: 0.1)
+        try await scene.add("photo-06", minutes: 2, x: nil)
+        try await scene.giveUp("photo-06")
+        let version = SimilarUploader.version(scene.rule)
+        let hash = SimilarUploader.hash(["photo-01", "photo-02", "photo-06"])
+        try await scene.ledger.record(["photo-01", "photo-02"], step: SimilarUploader.sentStep, version: version, result: hash)
+
+        #expect(await scene.uploader().upload() == SimilarUploadReport())
+        #expect(await scene.sending.requests.isEmpty)
+        #expect(await scene.ledger.results(step: SimilarUploader.sentStep, version: version)["photo-06"] == hash)
     }
 
     /// 끝난 기준: 요청 셋으로 나뉜 덩어리가 첫날 둘만 가면, 다음 날에는 앞의 둘을 다시 보내지 않고 셋째만 보낸다.

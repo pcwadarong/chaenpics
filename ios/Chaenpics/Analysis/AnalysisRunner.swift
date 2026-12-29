@@ -309,7 +309,8 @@ private struct Work: Sendable {
     /// 비슷한 사진 묶음과 사본 짝을 올리고, 올리지 못한 사진을 남은 수에 더한다.
     private func uploadSimilar(_ tally: inout Tally) async {
         if let similar {
-            tally.similarUnsent = await similar.upload().unsent
+            // 목록을 읽지 못해 모르면 앞의 값을 둔다. 0으로 두면 남은 수 안내가 사라진다.
+            if let unsent = await similar.upload().unsent { tally.similarUnsent = unsent }
             // 차례의 첫 올리기는 남은 사진을 세기 전이다. 세고 나서 함께 알린다.
             if tally.similarLeft != nil { await publish(tally) }
         }
