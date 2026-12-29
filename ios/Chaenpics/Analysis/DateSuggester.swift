@@ -95,8 +95,14 @@ struct DateEvidenceIndex: Sendable {
             self.lng = lng
         }
 
+        /// `nearDistance` 안에 들 수 있는 칸. 위도 한 칸(약 1.1km)은 어디서나 같아 위아래 한 칸이면 되지만,
+        /// 경도 한 칸은 위도가 높을수록 좁아(북위 60도면 절반) 그만큼 옆 칸을 더 본다. 실제 거리는 부르는 쪽이 다시 잰다.
         var neighbors: [PlaceCell] {
-            (-1...1).flatMap { dLat in (-1...1).map { dLng in PlaceCell(lat: lat + dLat, lng: lng + dLng) } }
+            // 이웃 줄 가운데 극에 가장 가까운 가장자리에서 칸이 가장 좁다.
+            let edge = min((Double(max(abs(lat), abs(lat + 1))) + 1) * DateSuggester.placeCellDegrees, 89)
+            let cellWidth = DateSuggester.placeCellDegrees * 111_320 * cos(edge * .pi / 180)
+            let span = Int((DateSuggester.nearDistance / cellWidth).rounded(.up))
+            return (-1...1).flatMap { dLat in (-span...span).map { dLng in PlaceCell(lat: lat + dLat, lng: lng + dLng) } }
         }
     }
 
@@ -177,7 +183,8 @@ enum DateSuggester {
         var perTarget: [[Period]] = []
         for target in targets {
             try Task.checkCancellation()
-            let periods = try self.periods(for: target, in: index, excluding: excluded)
+            // 시기를 가르지 못한 사진이 하나라도 있으면 그 사진의 날을 모르는 것이라, 나머지로 추천하지 않는다.
+            guard let periods = try self.periods(for: target, in: index, excluding: excluded) else { return [] }
             if !periods.isEmpty { perTarget.append(periods) }
         }
         guard var agreed = perTarget.first else { return [] }
@@ -186,10 +193,14 @@ enum DateSuggester {
         for periods in perTarget.dropFirst() {
             agreed = agreed.flatMap { period in periods.compactMap { period.intersected(with: $0) } }
         }
+        var shown: Set<Photo.ID> = []
         return agreed
-            .sorted { ($1.score, $0.best.evidence.id) < ($0.score, $1.best.evidence.id) }
+            .compactMap { period in period.best.map { (period, $0) } }
+            .sorted { ($1.0.score, $0.1.evidence.id) < ($0.0.score, $1.1.evidence.id) }
+            // 한 시기가 다른 사진의 두 시기와 겹치면 같은 근거가 두 줄로 나올 수 있다. 점수가 큰 쪽만 둔다.
+            .filter { shown.insert($0.1.evidence.id).inserted }
             .prefix(maxSuggestions)
-            .map { DateSuggestion(evidence: $0.best.evidence, reasons: $0.best.reasons, score: $0.score) }
+            .map { period, best in DateSuggestion(evidence: best.evidence, reasons: best.reasons, score: period.score) }
     }
 
     /// 확실한 사진 한 장이 `target`의 근거가 되는 정도.
@@ -206,7 +217,14 @@ enum DateSuggester {
         let firstDay: Int
         let lastDay: Int
         let score: Double
-        let best: Evidence
+        /// 묶음에 든 근거. 여러 장이면 장마다의 근거를 모두 든다.
+        let items: [Evidence]
+
+        /// 보여 줄 근거. 공통 구간 안(시작과 끝이 뒤집혔으면 그 사이)의 가장 센 것이다. 구간 밖의 근거는 다른 사진과 맞지 않는 날이다.
+        var best: Evidence? {
+            let window = min(firstDay, lastDay)...max(firstDay, lastDay)
+            return items.filter { window.contains($0.evidence.localDayNumber) }.max { DateSuggester.isStronger($1, than: $0) }
+        }
 
         /// 두 시기의 공통 구간. 가장 늦은 시작과 가장 이른 끝이 `periodGapDays` 안이면 같은 때로 본다.
         /// 공통 구간은 좁아지기만 해서, 여러 장을 차례로 견줘도 처음 사진과 마지막 사진이 멀어지지 않는다.
@@ -215,14 +233,12 @@ enum DateSuggester {
             let first = max(firstDay, other.firstDay)
             let last = min(lastDay, other.lastDay)
             guard first <= last + DateSuggester.periodGapDays else { return nil }
-            return Period(
-                firstDay: first, lastDay: last, score: score + other.score,
-                best: DateSuggester.isStronger(other.best, than: best) ? other.best : best
-            )
+            return Period(firstDay: first, lastDay: last, score: score + other.score, items: items + other.items)
         }
     }
 
-    static func periods(for target: Photo, in index: DateEvidenceIndex, excluding excluded: Set<Photo.ID>) throws -> [Period] {
+    /// `target`의 시기. 근거가 없으면 빈 목록, 비슷한 세기의 시기가 너무 많아 가르지 못하면 nil이다.
+    static func periods(for target: Photo, in index: DateEvidenceIndex, excluding excluded: Set<Photo.ID>) throws -> [Period]? {
         let evidence = try self.evidence(for: target, in: index)
             .filter { !excluded.contains($0.evidence.id) && $0.score >= minEvidenceScore }
             .sorted { $0.evidence.localDayNumber < $1.evidence.localDayNumber }
@@ -238,13 +254,12 @@ enum DateSuggester {
             // 같은 날의 사진이 많다고 시기가 더 확실해지지 않는다. 날마다 가장 센 근거만 더한다.
             let score = Dictionary(grouping: items, by: \.evidence.localDayNumber).values.map { $0.map(\.score).max()! }.reduce(0, +)
             return Period(
-                firstDay: items.first!.evidence.localDayNumber, lastDay: items.last!.evidence.localDayNumber, score: score,
-                best: items.max { isStronger($1, than: $0) }!
+                firstDay: items.first!.evidence.localDayNumber, lastDay: items.last!.evidence.localDayNumber, score: score, items: items
             )
         }
         guard let strongest = scored.map(\.score).max() else { return [] }
         let close = scored.filter { $0.score >= strongest * ambiguousRatio }
-        return close.count > maxSuggestions ? [] : close
+        return close.count > maxSuggestions ? nil : close
     }
 
     static func isStronger(_ lhs: Evidence, than rhs: Evidence) -> Bool {

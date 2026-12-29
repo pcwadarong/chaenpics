@@ -41,7 +41,8 @@ struct DateSuggestions: View {
                 members: shown.map { UnknownFace.Member(id: $0.id, photoId: $0.evidence.id, box: nil) },
                 start: start.id, picked: nil, repository: repository,
                 photo: { id in shown.first { $0.id == id }?.evidence }, purpose: "",
-                spokenPosition: { index, count in "사진 \(count.countText)장 중 \(index.countText)번째" }
+                spokenPosition: { index, count in "사진 \(count.countText)장 중 \(index.countText)번째" },
+                spokenItem: { "사진 \($0.countText)" }
             )
         }
     }

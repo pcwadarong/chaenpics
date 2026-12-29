@@ -11,6 +11,9 @@ struct DateSuggesterTests {
     static let busanHall = Coordinate(lat: 35.1798, lng: 129.0750)
     static let jejuMuseum = Coordinate(lat: 33.5130, lng: 126.5480)
     static let daejeonHall = Coordinate(lat: 36.3504, lng: 127.3845)
+    /// 헬싱키 대성당과 헬싱키 중앙도서관 오디. 북위 60도라 경도 한 칸이 550m쯤이다.
+    static let helsinkiCathedral = Coordinate(lat: 60.1704, lng: 24.9522)
+    static let helsinkiLibrary = Coordinate(lat: 60.1738, lng: 24.9380)
 
     /// 2024-01-01 00:00 KST부터 `day`일 뒤 `hour`시(찍은 곳 시각, 시차 +9).
     static func taken(day: Int, hour: Double = 12, tzOffset: Int = 540) -> Date {
@@ -279,6 +282,70 @@ struct DateSuggesterTests {
         #expect(try !DateSuggester.suggestions(for: Array(guessed.prefix(2)), in: index).isEmpty, "이틀 차이는 같은 때로 본다")
         #expect(try DateSuggester.suggestions(for: Array(guessed.prefix(3)), in: index).isEmpty, "0일과 4일은 같은 때가 아니다")
         #expect(try DateSuggester.suggestions(for: guessed, in: index).isEmpty)
+    }
+
+    @Test("여러 장 가운데 한 장이 시기를 가르지 못할 때, 다른 장에 근거가 있어도 추천하지 않아야 한다")
+    func ambiguousTargetBlocksAll() throws {
+        var random = SeededRandom(seed: 21)
+        let scene = FeaturePrintAnalyzer.encode(random.unitVector())
+        // look은 거의 같은 사진이 멀리 떨어진 네 날에 있어 시기를 가르지 못한다.
+        let lookalikes = [10, 50, 90, 130].map { Self.photo("same-\($0)", day: $0) }
+        let photos = lookalikes + [
+            Self.photo("garam", day: 200),
+            Self.photo("clear", day: 300, origin: .guessed), Self.photo("look", day: 300, origin: .guessed),
+            Self.photo("blank", day: 300, origin: .guessed),
+        ]
+        let vectors = Dictionary(uniqueKeysWithValues: (lookalikes.map(\.id) + ["look"]).map { ($0, scene) })
+        let tags = ["garam", "clear"].map { PhotoTag(photoId: $0, tagId: "tag-garam") }
+        let index = Self.index(photos, tags: tags, vectors: vectors)
+        let clear = photos[5], look = photos[6], blank = photos[7]
+        #expect(try DateSuggester.suggestions(for: [clear], in: index).map(\.evidence.id) == ["garam"])
+        #expect(try DateSuggester.suggestions(for: [look], in: index).isEmpty)
+        #expect(try DateSuggester.suggestions(for: [clear, blank], in: index).map(\.evidence.id) == ["garam"], "근거가 없는 장은 건너뛴다")
+        #expect(try DateSuggester.suggestions(for: [clear, look], in: index).isEmpty)
+    }
+
+    @Test("여러 장의 공통 구간이 좁을 때, 구간 안의 근거를 보이고 같은 근거를 두 줄로 보이지 않아야 한다")
+    func evidenceInsideSharedWindow() throws {
+        var random = SeededRandom(seed: 22)
+        let scene = FeaturePrintAnalyzer.encode(random.unitVector())
+        // a의 시기는 0~2일. 0일(가람, 부산시청)이 2일(닮은 장면)보다 세지만 b는 2일에만 맞는다.
+        let photos = [
+            Self.photo("day0", day: 0, at: Self.busanHall), Self.photo("day2", day: 2),
+            Self.photo("a", day: 300, at: Self.busanHall, origin: .guessed), Self.photo("b", day: 300, origin: .guessed),
+        ]
+        let tags = [
+            PhotoTag(photoId: "day0", tagId: "tag-garam"), PhotoTag(photoId: "a", tagId: "tag-garam"),
+            PhotoTag(photoId: "day2", tagId: "tag-narae"), PhotoTag(photoId: "b", tagId: "tag-narae"),
+        ]
+        let index = Self.index(photos, tags: tags, vectors: ["day2": scene, "a": scene])
+        #expect(try DateSuggester.suggestions(for: [photos[2]], in: index).map(\.evidence.id) == ["day0"])
+        #expect(try DateSuggester.suggestions(for: [photos[2], photos[3]], in: index).map(\.evidence.id) == ["day2"])
+
+        // c의 2일 근거가 d의 0일, 4일 두 시기와 모두 겹친다.
+        let more = [
+            Self.photo("mid", day: 2, at: Self.jejuMuseum), Self.photo("first", day: 0), Self.photo("last", day: 4),
+            Self.photo("c", day: 300, at: Self.jejuMuseum, origin: .guessed), Self.photo("d", day: 300, origin: .guessed),
+        ]
+        let moreTags = [
+            PhotoTag(photoId: "mid", tagId: "tag-garam"), PhotoTag(photoId: "c", tagId: "tag-garam"),
+            PhotoTag(photoId: "first", tagId: "tag-narae"), PhotoTag(photoId: "d", tagId: "tag-narae"),
+            PhotoTag(photoId: "last", tagId: "tag-dahye"), PhotoTag(photoId: "d", tagId: "tag-dahye"),
+        ]
+        let moreIndex = Self.index(more, tags: moreTags)
+        #expect(try DateSuggester.suggestions(for: [more[4]], in: moreIndex).map(\.evidence.id).sorted() == ["first", "last"])
+        #expect(try DateSuggester.suggestions(for: [more[3], more[4]], in: moreIndex).map(\.evidence.id) == ["mid"])
+    }
+
+    @Test("위도가 높은 곳일 때, 경도로 두 칸 떨어졌어도 1km 안이면 가까운 장소로 보아야 한다")
+    func longitudeNeighborsFollowLatitude() throws {
+        let library = Self.helsinkiLibrary, cathedral = Self.helsinkiCathedral
+        #expect(library.distance(to: cathedral) < DateSuggester.nearDistance)
+        #expect(abs(DateEvidenceIndex.PlaceCell(library).lng - DateEvidenceIndex.PlaceCell(cathedral).lng) == 2)
+        let photos = [Self.photo("library", day: 5, at: library), Self.photo("scan", day: 300, at: cathedral, origin: .guessed)]
+        let suggestions = try DateSuggester.suggestions(for: [photos[1]], in: Self.index(photos))
+        #expect(suggestions.map(\.evidence.id) == ["library"])
+        #expect(suggestions.first?.reasons == [.place])
     }
 
     @Test("작업이 취소됐을 때, 계산을 멈추고 취소를 던져야 한다")

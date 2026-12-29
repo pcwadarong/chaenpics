@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// 날짜 바꾸기 시트의 "이때쯤인가요?"가 추천을 읽는 길. 받아 둔 목록과 분석 장부만 읽고 서버에 묻지 않는다.
+/// 날짜 바꾸기 시트의 "이때쯤인가요?"가 추천을 읽는 길. 받아 둔 목록과 분석 장부를 읽고, 추천만을 위한 요청은 만들지 않는다.
 /// 계산한 대상과 결과를 함께 두어, 늦게 끝난 계산이 다른 사진의 추천으로 보이지 않게 한다.
 @MainActor @Observable
 final class DateSuggestionLoader {
@@ -40,11 +40,14 @@ final class DateSuggestionLoader {
         _ targets: [Photo], repository: any PhotoRepository, ledger: AnalysisLedger?
     ) async throws -> [DateSuggestion] {
         guard !targets.isEmpty, targets.count <= maxTargets, targets.allSatisfy({ $0.dateCertainty == .guessed }) else { return [] }
-        async let photos = repository.allPhotos()
-        async let photoTags = repository.photoTags()
-        async let tags = repository.tags()
-        async let faces = repository.faceSpots()
-        let library = try await (photos, photoTags, tags, faces)
+        // 네 목록이 같은 시점이어야 한다. 사진은 새 값인데 태그가 옛 값이면 없는 근거를 보이거나 있는 근거를 놓친다.
+        let library = try await SnapshotRead.together { [repository] in
+            async let photos = repository.allPhotos()
+            async let photoTags = repository.photoTags()
+            async let tags = repository.tags()
+            async let faces = repository.faceSpots()
+            return try await (photos, photoTags, tags, faces)
+        }
         try Task.checkCancellation()
         let peopleTags = Set(library.2.filter { $0.kind == .person || $0.kind == .pet }.map(\.id))
         // 근거가 될 사진과 대상 모두의 벡터를 읽는다. 대상의 벡터가 없으면 닮은 장면을 견줄 수 없다.
