@@ -102,8 +102,11 @@ actor AnalysisLedger {
                 rows = try stride(from: 0, to: photoIds.count, by: 500).flatMap { start in
                     let part = photoIds[start..<min(start + 500, photoIds.count)]
                     let marks = Array(repeating: "?", count: part.count).joined(separator: ", ")
+                    // `+step`, `+version`은 (step, version) 색인을 쓰지 않게 한다. 그 색인으로 찾으면 묶음마다 그 단계의 줄을 모두 훑어
+                    // 1만 3천 장을 500장씩 읽는 데 300ms가 넘는다. 사진 id의 기본 키로 찾게 둔다.
                     return try database.rows(
-                        "\(select) AND photo_id IN (\(marks))", [.text(step), .text(version)] + part.map { .text($0) }, columns: 2
+                        "SELECT photo_id, result FROM analyses WHERE photo_id IN (\(marks)) AND +step = ? AND +version = ?",
+                        part.map { .text($0) } + [.text(step), .text(version)], columns: 2
                     )
                 }
             } else {

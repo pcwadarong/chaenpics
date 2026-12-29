@@ -7,18 +7,20 @@ struct TakenDateSheet: View {
     /// 함께 바뀌는 장 수. RAW와 함께 찍은 사진이면 2장이고, 누르기 전에 보여준다.
     let count: Int
     let showShift: () -> Void
+    let repository: any PhotoRepository
     let store: (PhotoEdits.Override<Date>) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
 
     init(
-        photo: Photo, form: TakenDateForm, count: Int = 1, showShift: @escaping () -> Void,
+        photo: Photo, form: TakenDateForm, count: Int = 1, showShift: @escaping () -> Void, repository: any PhotoRepository,
         store: @escaping (PhotoEdits.Override<Date>) async throws -> Void
     ) {
         self.photo = photo
         self.form = form
         self.count = count
         self.showShift = showShift
+        self.repository = repository
         self.store = store
     }
 
@@ -60,6 +62,10 @@ struct TakenDateSheet: View {
                 .disabled(!form.canRevert)
             }
             TimeShiftButton(action: showShift).disabled(!form.canPickDay)
+            // 계산이 끝나 나타나도 위의 달력과 버튼이 밀리지 않게 맨 아래에 둔다. RAW 묶음도 날짜는 한 장의 것을 본다.
+            DateSuggestions(targets: [photo], pickedDay: form.day, isEnabled: form.canPickDay, repository: repository) {
+                form.day = $0.localClock
+            }
         }
     }
 }

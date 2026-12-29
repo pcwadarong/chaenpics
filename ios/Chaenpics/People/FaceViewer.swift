@@ -18,6 +18,10 @@ struct FaceViewer: View {
     let photo: (Photo.ID) -> Photo?
     /// 무엇을 고르는지(`FacePicks.purpose`). 고르기 버튼의 이름이다.
     let purpose: String
+    /// VoiceOver가 읽는 몇 번째인지. 얼굴이 아니라 사진을 넘겨 볼 때(시기 추천의 근거 사진) 바꾼다.
+    let spokenPosition: (_ index: Int, _ count: Int) -> String
+    /// VoiceOver가 크게 보는 칸을 읽는 이름. `spokenPosition`과 같이 바꾼다.
+    let spokenItem: (_ index: Int) -> String
 
     @State private var faceId: Face.ID
     @State private var isTurning = false
@@ -39,8 +43,12 @@ struct FaceViewer: View {
 
     init(
         members: [UnknownFace.Member], start: Face.ID, picked: Binding<Set<Face.ID>>?, repository: any PhotoRepository,
-        photo: @escaping (Photo.ID) -> Photo?, purpose: String
+        photo: @escaping (Photo.ID) -> Photo?, purpose: String,
+        spokenPosition: @escaping (_ index: Int, _ count: Int) -> String = { "얼굴 \($1.countText)개 중 \($0.countText)번째" },
+        spokenItem: @escaping (_ index: Int) -> String = { "얼굴 \($0.countText)" }
     ) {
+        self.spokenPosition = spokenPosition
+        self.spokenItem = spokenItem
         self.members = members
         self.picked = picked
         self.repository = repository
@@ -99,7 +107,7 @@ struct FaceViewer: View {
                 Text("\((index + 1).countText) / \(members.count.countText)")
                     .font(Theme.Fonts.meta())
                     .foregroundStyle(Theme.Colors.ink)
-                    .accessibilityLabel("얼굴 \(members.count.countText)개 중 \((index + 1).countText)번째")
+                    .accessibilityLabel(spokenPosition(index + 1, members.count))
             }
             Spacer(minLength: 0)
             // 닫기 버튼과 같은 폭을 비워 둬 몇 번째인지가 가운데에 온다.
@@ -187,7 +195,7 @@ struct FaceViewer: View {
             }
             .contentShape(.rect)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("얼굴 \(((members.firstIndex { $0.id == id } ?? 0) + 1).countText)")
+            .accessibilityLabel(spokenItem((members.firstIndex { $0.id == id } ?? 0) + 1))
             .accessibilityValue(picked.map { $0.wrappedValue.contains(id) ? "고름" : "뺌" } ?? "")
             .accessibilityAdjustableAction { direction in
                 switch direction {

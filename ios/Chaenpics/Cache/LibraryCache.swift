@@ -19,7 +19,9 @@ actor LibraryCache {
     /// 2: 태그, 사진의 태그, 메모, 링크, 다시 추천 안 함의 줄에 순번 대신 항목의 키를 둔다(`RowKey`). 쓰기의 답으로 그 줄만 고친다.
     /// 3: 사진 줄에 `edit_json`, `edited_from_id`를 둔다. 전에 받은 줄에는 없어서, 다시 받기 전까지 편집한 사진이 원본으로 보인다.
     /// 4: 얼굴 줄에서 벡터를 빼 `embeddings` 표에 두고, 얼굴 줄의 키를 얼굴 id로 둔다. 3인 파일은 벡터까지 옮겨 써서 다시 받지 않는다.
-    static let schemaVersion = 4
+    /// 5: 사진 줄에 `taken_at_from_exif`를 둔다. `/sync`는 바뀐 사진만 줘서 그대로인 사진에는 이 값이 오지 않는다.
+    ///    3, 4인 파일은 줄과 벡터를 두고 토큰만 지워, 다음에 받을 때 목록 전체를 한 번 받고 달라진 줄만 다시 쓴다. 벡터는 다시 받지 않는다.
+    static let schemaVersion = 5
 
     nonisolated let directory: URL
     private var database: SQLiteDatabase?
@@ -394,7 +396,7 @@ actor LibraryCache {
     }
 
     /// 열지 못하거나, 모양이 다르거나, 표를 만들다 꺼진 파일은 지우고 새로 만든다. 서버에서 다시 받으면 된다.
-    /// 버전 3을 옮기다 파일 탓이 아닌 오류로 멈췄으면 지우지 않고 `MoveDeferred`를 던진다. 이번 실행은 다시 옮기지 않는다.
+    /// 버전 3, 4를 옮기다 파일 탓이 아닌 오류로 멈췄으면 지우지 않고 `MoveDeferred`를 던진다. 이번 실행은 다시 옮기지 않는다.
     private func open() throws -> SQLiteDatabase {
         if let database { return database }
         if isMoveDeferred { throw MoveDeferred() }
@@ -434,12 +436,22 @@ actor LibraryCache {
             // 한 트랜잭션으로 옮긴다. 실패하면 3인 채로 남는다. 줄을 풀지 못했거나 파일이 깨졌으면 부르는 쪽(`open`)이 지워 서버에서 다시 받는다.
             // 디스크가 모자라거나 읽고 쓰지 못한 것이면 멀쩡한 파일이라 두고, 다음에 켤 때 다시 옮긴다. 디스크가 모자랄 때 지우면 서버에 닿지 못하는 동안 빈 화면이다.
             do {
-                try database.transaction { try Self.moveVectors(in: database) }
+                try database.transaction {
+                    try Self.moveVectors(in: database)
+                    try Self.forgetSyncPoint(in: database)
+                }
             } catch where !Self.isBroken(by: error) {
                 throw MoveDeferred()
             }
             // 벡터 줄이 4KB 페이지에 하나씩 들어가 파일이 줄지 않는다. 한 번 다시 짠다. 못 해도 파일은 그대로 쓸 수 있다.
             try? database.execute("PRAGMA page_size = \(Self.pageSize); VACUUM")
+            return database
+        case 4:
+            do {
+                try database.transaction { try Self.forgetSyncPoint(in: database) }
+            } catch where !Self.isBroken(by: error) {
+                throw MoveDeferred()
+            }
             return database
         default:
             throw SQLiteDatabase.Failure(code: -1)
@@ -465,6 +477,12 @@ actor LibraryCache {
         // 같은 id의 얼굴이 둘이면 키가 겹쳐 실패한다. 그때는 다시 받는다.
         try database.run("INSERT INTO items (list, key, seq, json) VALUES (?, ?, ?, ?)", faceRows)
         try database.run("INSERT INTO embeddings (id, vector) VALUES (?, ?)", vectorRows)
+    }
+
+    /// 버전 4까지의 사진 줄에는 서버가 새로 준 칸(`taken_at_from_exif`)이 없다. 토큰을 지워 다음에 목록 전체를 받게 하고 버전을 올린다.
+    /// 줄은 두어서 받기 전에도 화면이 비지 않는다. 받은 뒤에는 달라진 줄만 다시 쓴다(`save`).
+    private static func forgetSyncPoint(in database: SQLiteDatabase) throws {
+        try writeSyncPoint(nil, in: database)
         try database.execute("PRAGMA user_version = \(schemaVersion)")
     }
 

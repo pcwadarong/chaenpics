@@ -275,7 +275,7 @@ struct PhotoScreen: View {
                 dayTitle: "날짜 바꾸기", dayForm: TakenDateForm(photo: photo),
                 target: TimeShiftTarget(photo: photo, photos: photos), shift: shiftTime
             ) { form, showShift in
-                TakenDateSheet(photo: photo, form: form, count: photos.count, showShift: showShift) {
+                TakenDateSheet(photo: photo, form: form, count: photos.count, showShift: showShift, repository: repository) {
                     try await editor.save(PhotoEdits(takenAtOverride: $0), for: photos.map(\.id), confirmedCount: photos.count)
                 }
             }
