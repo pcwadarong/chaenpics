@@ -1,0 +1,300 @@
+import Accelerate
+import Foundation
+
+/// 사진의 찍은 날을 믿어도 되는지. 서버에는 "짐작"이라는 칸이 없어서 받아 둔 값으로 가린다.
+enum DateCertainty: Sendable {
+    /// 카메라가 적은 시각이다. 다른 사진의 시기를 짐작하는 근거가 된다.
+    case certain
+    /// 파일 이름이나 파일 수정 시각, 스캔한 시각 같은 짐작이다. 추천을 받는 사진이다.
+    case guessed
+    /// 소유자가 앱에서 고친 날짜다. 이미 정한 날이라 추천하지 않고, 근거로도 쓰지 않는다(고친 값이 맞는지 모른다).
+    case edited
+    /// 서버가 `taken_at_from_exif`를 주기 전이라 모른다. 짐작으로도 확실로도 보지 않는다.
+    case unknown
+}
+
+extension Photo {
+    var dateCertainty: DateCertainty {
+        if takenAtOverride != nil { return .edited }
+        // 필름 스캔의 시각은 스캔한 때일 수 있다. 폰 앱으로 올렸어도 마찬가지다.
+        if kind == .filmScan || source == .filmScan { return .guessed }
+        if isFromPhoneLibrary || takenAtFromExif == true { return .certain }
+        return takenAtFromExif == false ? .guessed : .unknown
+    }
+
+    /// 폰 앱이 사진 앱에서 올린 사진. 찍은 때는 사진 앱의 시각이다. 컴퓨터에서 올린 RAW 묶음은 `pc:`로 시작하는 id를 쓴다(docs/PLAN.md "출처").
+    private var isFromPhoneLibrary: Bool {
+        source == .photoLibrary && sourceAssetId.map { !$0.hasPrefix("pc:") } == true
+    }
+
+    /// 찍은 곳 달력의 날 번호(1970-01-01부터). 기기의 시간대와 상관없다.
+    var localDayNumber: Int { Int((localClock.timeIntervalSince1970 / 86_400).rounded(.down)) }
+}
+
+/// 추천 하나의 까닭. 화면에 보이는 순서다.
+enum DateSuggestionReason: Int, Comparable, Hashable, Sendable, CaseIterable {
+    case person, place, scene
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+/// "이때쯤인가요?"의 한 줄. 누르면 `evidence`의 날로 달력을 채운다.
+struct DateSuggestion: Hashable, Sendable, Identifiable {
+    /// 근거로 보여 줄 확실한 사진.
+    let evidence: Photo
+    let reasons: [DateSuggestionReason]
+    /// 같은 시기의 근거를 모두 더한 값. 클수록 앞에 온다.
+    let score: Double
+
+    var id: Photo.ID { evidence.id }
+}
+
+/// 추천에 쓰는 값을 한 번 모아 둔 것. 정리 탭이 여러 장을 한 번에 볼 때도 이것 하나로 돌려 쓴다.
+/// 사진 정보와 벡터는 폰에 받아 둔 것만 쓰고, 서버에 묻거나 분석을 새로 시작하지 않는다.
+struct DateEvidenceIndex: Sendable {
+    /// 근거가 될 수 있는 사진(`certain`).
+    let certain: [Photo]
+    /// 사진마다 나온 사람과 반려동물(사진의 태그와 이름 붙인 얼굴).
+    let people: [Photo.ID: Set<Tag.ID>]
+    /// `FeaturePrintAnalyzer`가 장부에 남긴 값 그대로. 아직 계산하지 않은 사진은 없다.
+    let vectors: [Photo.ID: Data]
+    /// 사람마다 확실한 사진이 있는 날의 수. 늘 같이 찍는 사람일수록 크다.
+    let personDays: [Tag.ID: Int]
+    /// 장소 칸마다 확실한 사진이 있는 날의 수. 자주 가는 곳일수록 크다.
+    let placeDays: [PlaceCell: Int]
+    private let certainByCell: [PlaceCell: [Int]]
+
+    /// 위도와 경도를 `DateSuggester.placeCellDegrees`로 자른 칸.
+    struct PlaceCell: Hashable, Sendable {
+        let lat: Int
+        let lng: Int
+
+        init(_ coordinate: Coordinate) {
+            lat = Int((coordinate.lat / DateSuggester.placeCellDegrees).rounded(.down))
+            lng = Int((coordinate.lng / DateSuggester.placeCellDegrees).rounded(.down))
+        }
+
+        init(lat: Int, lng: Int) {
+            self.lat = lat
+            self.lng = lng
+        }
+
+        var neighbors: [PlaceCell] {
+            (-1...1).flatMap { dLat in (-1...1).map { dLng in PlaceCell(lat: lat + dLat, lng: lng + dLng) } }
+        }
+    }
+
+    /// `peopleTags`는 사람과 반려동물 태그의 id다. 다른 종류의 태그는 시기를 가르지 못해 보지 않는다.
+    /// `hiding`의 사진은 확실해도 근거로 쓰지 않는다. 정확도를 잴 때 날짜를 가린 사진이다(`DateSuggestionAccuracy`).
+    init(
+        photos: [Photo], photoTags: [PhotoTag], faces: [Face], peopleTags: Set<Tag.ID>, vectors: [Photo.ID: Data],
+        hiding hidden: Set<Photo.ID> = []
+    ) {
+        var people: [Photo.ID: Set<Tag.ID>] = [:]
+        for tag in photoTags where peopleTags.contains(tag.tagId) { people[tag.photoId, default: []].insert(tag.tagId) }
+        for face in faces { if let tagId = face.tagId, peopleTags.contains(tagId) { people[face.photoId, default: []].insert(tagId) } }
+        let certain = photos.filter { $0.deletedAt == nil && $0.dateCertainty == .certain && !hidden.contains($0.id) }
+        var personDaySets: [Tag.ID: Set<Int>] = [:]
+        var placeDaySets: [PlaceCell: Set<Int>] = [:]
+        var byCell: [PlaceCell: [Int]] = [:]
+        for (index, photo) in certain.enumerated() {
+            for tag in people[photo.id] ?? [] { personDaySets[tag, default: []].insert(photo.localDayNumber) }
+            if let location = photo.location {
+                let cell = PlaceCell(location)
+                placeDaySets[cell, default: []].insert(photo.localDayNumber)
+                byCell[cell, default: []].append(index)
+            }
+        }
+        self.certain = certain
+        self.people = people
+        self.vectors = vectors
+        personDays = personDaySets.mapValues(\.count)
+        placeDays = placeDaySets.mapValues(\.count)
+        certainByCell = byCell
+    }
+
+    /// `location` 가까이(이웃 칸까지)에 있는 확실한 사진의 순번.
+    func certainNear(_ location: Coordinate) -> [Int] {
+        PlaceCell(location).neighbors.flatMap { certainByCell[$0] ?? [] }
+    }
+}
+
+/// 날짜를 짐작한 사진의 시기를 확실한 사진에서 찾는 순수 함수. 화면과 저장소는 모른다.
+///
+/// 확실한 사진마다 같은 사람, 가까운 장소, 닮은 장면을 견줘 점수를 매기고, 며칠 안쪽의 근거를 한 시기로 묶는다.
+/// 자주 가는 곳과 늘 같이 찍는 사람은 여러 날에 나와 점수가 작다. 틀린 추천보다 추천이 없는 편이 나아서,
+/// 근거 하나만 약하게 맞거나 비슷한 점수의 시기가 많으면 아무것도 주지 않는다.
+enum DateSuggester {
+    /// 많아야 이만큼 보인다.
+    static let maxSuggestions = 3
+    /// 장소 칸의 크기(도). 위도 0.01도는 약 1.1km다. 이웃 칸까지 보므로 같은 동네 안쪽을 가깝다고 본다.
+    static let placeCellDegrees = 0.01
+    /// 이 거리(미터) 안이면 가까운 장소다.
+    static let nearDistance: Double = 1_000
+    /// 특징값 거리가 이 값 이하면 닮은 장면이다. 실제 사진 30쌍에서 0.50 아래는 모두 "같다"였다(`SimilarSettings.Level`).
+    /// 그 위는 경계를 모르니 쓰지 않는다.
+    static let sceneDistance: Double = 0.45
+    /// 이 값 이하면 거의 같은 사진이라 그것만으로 근거가 된다(비슷한 사진 "보통"의 기준).
+    static let sameSceneDistance: Double = 0.3
+    /// 근거 사이가 이만큼(날) 안이면 한 시기로 묶는다.
+    static let periodGapDays = 2
+    /// 한 장의 근거가 이 점수에 닿아야 쓴다. 날이 하나뿐인 사람이나 장소, 거의 같은 사진 하나면 닿고,
+    /// 여러 날에 나오는 사람이나 장소는 다른 근거와 함께여야 닿는다.
+    static let minEvidenceScore = 1.0
+    /// 가장 센 시기의 이 비율 이상인 시기가 `maxSuggestions`보다 많으면 시기를 가르지 못한 것으로 보고 아무것도 주지 않는다.
+    static let ambiguousRatio = 0.5
+
+    /// 여러 날에 나올수록 작아진다. 하루면 1, 사흘이면 0.5, 열닷새면 0.25.
+    static func rarity(days: Int) -> Double { 1 / log2(1 + Double(max(days, 1))) }
+
+    /// `targets`의 시기 추천. 짐작한 사진이 아닌 것이 섞였거나 사진들이 서로 다른 시기로 보이면 빈 목록이다.
+    /// 오래 걸릴 수 있어 메인 스레드 밖에서 부르고, 작업이 취소되면 `CancellationError`를 던진다.
+    static func suggestions(for targets: [Photo], in index: DateEvidenceIndex) throws -> [DateSuggestion] {
+        guard targets.allSatisfy({ $0.dateCertainty == .guessed }) else { return [] }
+        return try ranked(for: targets, in: index)
+    }
+
+    /// 날짜가 확실한지 보지 않고 추천을 고른다. 정확도를 잴 때 날짜를 가린 확실한 사진에 쓴다.
+    static func ranked(for targets: [Photo], in index: DateEvidenceIndex) throws -> [DateSuggestion] {
+        guard !targets.isEmpty else { return [] }
+        let excluded = Set(targets.map(\.id))
+        var perTarget: [[Period]] = []
+        for target in targets {
+            try Task.checkCancellation()
+            let periods = try self.periods(for: target, in: index, excluding: excluded)
+            if !periods.isEmpty { perTarget.append(periods) }
+        }
+        guard var agreed = perTarget.first else { return [] }
+        // 고른 사진 모두에 맞는 시기만 남긴다. 근거가 하나도 없는 사진은 시기를 가르지 않아 건너뛴다.
+        for periods in perTarget.dropFirst() {
+            agreed = agreed.compactMap { period in
+                let matching = periods.filter { $0.overlaps(period) }
+                guard !matching.isEmpty else { return nil }
+                return matching.reduce(period) { $0.merged(with: $1) }
+            }
+        }
+        return agreed
+            .sorted { ($1.score, $0.best.evidence.id) < ($0.score, $1.best.evidence.id) }
+            .prefix(maxSuggestions)
+            .map { DateSuggestion(evidence: $0.best.evidence, reasons: $0.best.reasons, score: $0.score) }
+    }
+
+    /// 확실한 사진 한 장이 `target`의 근거가 되는 정도.
+    struct Evidence {
+        let evidence: Photo
+        let reasons: [DateSuggestionReason]
+        let score: Double
+        /// 닮은 장면이면 특징값 거리. 점수가 같을 때 더 닮은 사진을 보인다.
+        let sceneDistance: Double
+    }
+
+    /// 며칠 안쪽 근거의 묶음.
+    struct Period {
+        let firstDay: Int
+        let lastDay: Int
+        let score: Double
+        let best: Evidence
+
+        func overlaps(_ other: Period) -> Bool {
+            firstDay <= other.lastDay + DateSuggester.periodGapDays && other.firstDay <= lastDay + DateSuggester.periodGapDays
+        }
+
+        func merged(with other: Period) -> Period {
+            Period(
+                firstDay: min(firstDay, other.firstDay), lastDay: max(lastDay, other.lastDay), score: score + other.score,
+                best: DateSuggester.isStronger(other.best, than: best) ? other.best : best
+            )
+        }
+    }
+
+    static func periods(for target: Photo, in index: DateEvidenceIndex, excluding excluded: Set<Photo.ID>) throws -> [Period] {
+        let evidence = try self.evidence(for: target, in: index)
+            .filter { !excluded.contains($0.evidence.id) && $0.score >= minEvidenceScore }
+            .sorted { $0.evidence.localDayNumber < $1.evidence.localDayNumber }
+        var periods: [[Evidence]] = []
+        for item in evidence {
+            if let last = periods.last?.last, item.evidence.localDayNumber - last.evidence.localDayNumber <= periodGapDays {
+                periods[periods.count - 1].append(item)
+            } else {
+                periods.append([item])
+            }
+        }
+        let scored = periods.map { items in
+            // 같은 날의 사진이 많다고 시기가 더 확실해지지 않는다. 날마다 가장 센 근거만 더한다.
+            let score = Dictionary(grouping: items, by: \.evidence.localDayNumber).values.map { $0.map(\.score).max()! }.reduce(0, +)
+            return Period(
+                firstDay: items.first!.evidence.localDayNumber, lastDay: items.last!.evidence.localDayNumber, score: score,
+                best: items.max { isStronger($1, than: $0) }!
+            )
+        }
+        guard let strongest = scored.map(\.score).max() else { return [] }
+        let close = scored.filter { $0.score >= strongest * ambiguousRatio }
+        return close.count > maxSuggestions ? [] : close
+    }
+
+    static func isStronger(_ lhs: Evidence, than rhs: Evidence) -> Bool {
+        (lhs.score, -lhs.sceneDistance, rhs.evidence.id) > (rhs.score, -rhs.sceneDistance, lhs.evidence.id)
+    }
+
+    /// 근거가 하나라도 맞는 확실한 사진. 사람과 장소로 먼저 좁히지 않고 벡터는 모두와 견준다(장면만 닮은 사진도 근거다).
+    static func evidence(for target: Photo, in index: DateEvidenceIndex) throws -> [Evidence] {
+        let targetPeople = index.people[target.id] ?? []
+        let targetVector = index.vectors[target.id]
+        let nearby: Set<Int> = target.location.map { location in
+            Set(index.certainNear(location).filter { index.certain[$0].location.map { $0.distance(to: location) <= nearDistance } == true })
+        } ?? []
+        var found: [Evidence] = []
+        for (position, photo) in index.certain.enumerated() {
+            if position % 1_000 == 0 { try Task.checkCancellation() }
+            var reasons: [DateSuggestionReason] = []
+            var score = 0.0
+            var distance = Double.infinity
+            let shared = targetPeople.intersection(index.people[photo.id] ?? [])
+            if let rarest = shared.map({ rarity(days: index.personDays[$0] ?? 1) }).max() {
+                reasons.append(.person)
+                score += rarest
+            }
+            if nearby.contains(position), let location = photo.location {
+                reasons.append(.place)
+                score += rarity(days: index.placeDays[DateEvidenceIndex.PlaceCell(location)] ?? 1)
+            }
+            if let targetVector, let vector = index.vectors[photo.id] {
+                distance = featureDistance(targetVector, vector)
+                if distance <= sceneDistance {
+                    reasons.append(.scene)
+                    score += distance <= sameSceneDistance ? 1 : 0.5
+                }
+            }
+            if !reasons.isEmpty { found.append(Evidence(evidence: photo, reasons: reasons, score: score, sceneDistance: distance)) }
+        }
+        return found
+    }
+
+    /// 장부의 값(Float32, 리틀 엔디언)을 배열로 풀지 않고 바로 견준다. 1만 3천 장을 `FeaturePrintAnalyzer.decode`로 풀면 그것만으로 몇 초다.
+    /// 폰은 리틀 엔디언이라 바이트를 그대로 Float로 읽는다. 4바이트 경계에 놓이지 않은 값은 복사해 맞춘다.
+    /// 길이가 다르면 무한대다(`FeaturePrintAnalyzer.distance`와 같다).
+    static func featureDistance(_ a: Data, _ b: Data) -> Double {
+        guard a.count == b.count, !a.isEmpty, a.count % 4 == 0 else { return .infinity }
+        let count = vDSP_Length(a.count / 4)
+        var sum: Float = 0
+        withFloats(a) { left in
+            withFloats(b) { right in vDSP_distancesq(left, 1, right, 1, &sum, count) }
+        }
+        return Double(sum.squareRoot())
+    }
+
+    private static func withFloats(_ data: Data, _ body: (UnsafePointer<Float>) -> Void) {
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            if Int(bitPattern: base) % MemoryLayout<Float>.alignment == 0 {
+                body(base.assumingMemoryBound(to: Float.self))
+            } else {
+                let copy = [Float](unsafeUninitializedCapacity: raw.count / 4) { buffer, initialized in
+                    memcpy(buffer.baseAddress!, base, raw.count)
+                    initialized = raw.count / 4
+                }
+                copy.withUnsafeBufferPointer { body($0.baseAddress!) }
+            }
+        }
+    }
+}

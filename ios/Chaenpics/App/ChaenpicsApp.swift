@@ -9,6 +9,8 @@ struct ChaenpicsApp: App {
     private let widgetRefresher: WidgetRefresher?
     /// 폰에서 사진을 계산하는 일꾼. 돌릴 계산이 없거나 단위 테스트가 앱을 띄웠으면 없다.
     private let analysis: AnalysisRunner?
+    /// 날짜 바꾸기 시트가 시기를 추천할 때 사진 벡터를 읽는다(`DateSuggestions`). 분석이 쓰는 것과 같은 장부다.
+    private let ledger: AnalysisLedger
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -25,6 +27,7 @@ struct ChaenpicsApp: App {
         PhotoCheckTask.register(repository: repository)
         widgetRefresher = Self.suppliesWidget ? WidgetRefresher(repository: repository) : nil
         analysis = AnalysisRunner.live(repository: repository, backend: backend)
+        ledger = .standard(for: backend)
     }
 
     /// 단위 테스트가 앱을 띄울 때와 UI 테스트가 느리거나 실패하는 저장소를 고를 때는 위젯 목록을 쓰지 않는다.
@@ -116,6 +119,7 @@ struct ChaenpicsApp: App {
             .tint(Theme.Colors.accent)
             // 정리 탭이 비슷한 사진을 찾으려고 남은 사진 수를 본다.
             .environment(analysis?.progress)
+            .environment(\.analysisLedger, ledger)
             // 로그아웃된 동안 멈춰 둔 업로드를 다시 로그인하면 이어 간다. 서버 푸시를 받을 기기도 다시 등록한다.
             // 분석도 로그아웃하면 멈춘다. 그대로 두면 뒤에서 썸네일을 받는 요청이 401만 받는다.
             .onChange(of: login?.isSignedIn) { _, signedIn in

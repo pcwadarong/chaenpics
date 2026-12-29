@@ -45,6 +45,10 @@ struct BatchDateSheet: View {
         .disabled(!form.picker.canPick)
         TimeShiftButton(action: form.showShift)
             .disabled(!form.picker.canPick)
+        // 계산이 끝나 나타나도 위의 달력과 버튼이 밀리지 않게 맨 아래에 둔다.
+        DateSuggestions(
+            targets: form.picker.photos, pickedDay: form.day, isEnabled: form.picker.canPick, repository: repository
+        ) { form.day = $0.localClock }
     }
 
     @ViewBuilder

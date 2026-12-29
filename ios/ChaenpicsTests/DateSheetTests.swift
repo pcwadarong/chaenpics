@@ -54,7 +54,7 @@ struct DateSheetTests {
                 dayTitle: "날짜 바꾸기", dayForm: TakenDateForm(photo: photo),
                 target: TimeShiftTarget(photo: photo, photos: [photo]), shift: shift
             ) { form, showShift in
-                TakenDateSheet(photo: photo, form: form, showShift: showShift) { [editor, photo] in
+                TakenDateSheet(photo: photo, form: form, showShift: showShift, repository: base) { [editor, photo] in
                     try await editor.save(PhotoEdits(takenAtOverride: $0), for: [photo.id], confirmedCount: 1)
                 }
             }
@@ -114,6 +114,44 @@ struct DateSheetTests {
         try await screen.tap("7장 모두 바꾸기")
         for id in rollIds {
             try await waitUntil { (try? await savedDay(of: id)) == "2026-10-05" }
+        }
+    }
+
+    private func scanSheet(_ id: Photo.ID) throws -> (HostedScreen, TakenDateForm) {
+        let scan = try #require(library.photos.first { $0.id == id })
+        let form = TakenDateForm(photo: scan)
+        let sheet = TakenDateSheet(photo: scan, form: form, showShift: {}, repository: base) { [editor] in
+            try await editor.save(PhotoEdits(takenAtOverride: $0), for: [scan.id], confirmedCount: 1)
+        }
+        return (try HostedScreen(sheet), form)
+    }
+
+    @Test("날짜를 짐작한 필름 스캔의 시트일 때, 같은 사람이 나온 확실한 사진의 날을 추천하고 누르면 달력만 그 날로 바뀌어야 한다", .timeLimit(.minutes(1)))
+    func suggestsDayForGuessedScan() async throws {
+        // photo-60은 날짜를 고치지 않은 필름 스캔이고, 지민은 휴대폰 사진 photo-24(2026.11.15)에만 나온다.
+        let (screen, form) = try scanSheet("photo-60")
+        try await screen.find("이때쯤인가요?")
+        // 근거 사진 칸("… 사진 크게 보기")과 달력을 채우는 줄이 따로 눌린다.
+        let isRow = { (label: String?) in label?.hasPrefix("2026.11.15") == true && label?.hasSuffix("크게 보기") == false }
+        try await waitUntil { screen.elements.contains { isRow($0.accessibilityLabel) } }
+        #expect(screen.exists("2026.11.15 일 사진 크게 보기"))
+        let row = try #require(screen.elements.first { isRow($0.accessibilityLabel) }?.accessibilityLabel)
+        #expect(row.contains("같은 사람"), "\(row)")
+        #expect(try #require(screen.element("이 날짜로 바꾸기")).isEnabled == false)
+        try await screen.tap(row)
+        #expect(form.day.gmtDay == (try Date("2026-11-15T00:00:00Z", strategy: .iso8601)).gmtDay)
+        try await waitUntil { screen.element("이 날짜로 바꾸기")?.isEnabled == true }
+        // 저장은 하지 않는다.
+        #expect(try await base.photo(id: "photo-60").takenAtOverride == nil)
+    }
+
+    @Test("근거가 없는 짐작한 사진과 날짜가 확실한 사진의 시트일 때, 추천 칸이 없어야 한다", .timeLimit(.minutes(1)))
+    func hidesSuggestionsWithoutEvidence() async throws {
+        for id in ["photo-59", "photo-24"] {
+            let (screen, _) = try scanSheet(id)
+            try await screen.find("이 날짜로 바꾸기")
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(!screen.exists("이때쯤인가요?"), "\(id)")
         }
     }
 }
