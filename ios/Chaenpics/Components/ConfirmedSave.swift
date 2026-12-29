@@ -73,6 +73,12 @@ final class ConfirmedSave {
         isConfirming = false
     }
 
+    /// 보내지 않은 까닭을 알린다.
+    func explain(_ message: String) {
+        guard isReady else { return }
+        errorMessage = message
+    }
+
     /// 고른 값이 바뀌면 앞의 실패는 지난 일이다. 지우는 중이라는 안내는 값을 바꿔도 풀리지 않아 남긴다.
     func clearError() {
         if !isPurging { errorMessage = nil }

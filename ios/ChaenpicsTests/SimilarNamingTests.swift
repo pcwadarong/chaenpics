@@ -47,30 +47,41 @@ struct SimilarNamingTests {
     @Test("다시 재는 동안은 이름 붙이기 버튼을 꺼야 한다")
     func lockedWhileRemeasuring() {
         let lock = SimilarNamingLock()
-        #expect(lock.isLocked(isRemeasuring: true, loadedCount: 0))
-        #expect(!lock.isLocked(isRemeasuring: false, loadedCount: 0))
+        #expect(!lock.canName(isRemeasuring: true))
+        #expect(lock.canName(isRemeasuring: false))
     }
 
-    @Test("앱이 고른 것을 바꾼 직후 0.5초 동안 버튼을 끄고, 그 사이 또 바뀌면 다시 0.5초를 세야 한다")
+    @Test("앱이 고른 것을 바꾼 직후 잠그고, 기다린 뒤 풀되 그사이 새로 걸린 잠금은 남겨야 한다")
     func lockedRightAfterAppChange() {
         let start = ContinuousClock.now
-        var lock = SimilarNamingLock()
+        let lock = SimilarNamingLock()
         lock.appChanged(at: start)
-        lock.settle(at: start + .milliseconds(300))
-        #expect(lock.isLocked(isRemeasuring: false, loadedCount: 0))
+        let first = try? #require(lock.settlesAt)
+        #expect(first == start + SimilarNamingLock.settleTime)
+        #expect(!lock.canName(isRemeasuring: false))
+        // 기다리는 사이 또 바뀌었다. 앞의 타이머가 깨어나도 새 잠금은 풀리지 않는다.
         lock.appChanged(at: start + .milliseconds(400))
-        lock.settle(at: start + .milliseconds(600))
-        #expect(lock.isLocked(isRemeasuring: false, loadedCount: 0))
-        lock.settle(at: start + .milliseconds(900))
-        #expect(!lock.isLocked(isRemeasuring: false, loadedCount: 0))
+        if let first { lock.settle(first) }
+        #expect(!lock.canName(isRemeasuring: false))
+        // 새 잠금의 타이머가 깨어나면 시각을 다시 재지 않고 푼다.
+        if let second = lock.settlesAt { lock.settle(second) }
+        #expect(lock.canName(isRemeasuring: false))
     }
 
-    @Test("그사이 달라졌다고 거절되면 다시 읽은 목록이 올 때까지 버튼을 꺼야 한다")
-    func lockedUntilReloaded() {
-        var lock = SimilarNamingLock()
-        lock.waitForReload(after: 3)
-        #expect(lock.isLocked(isRemeasuring: false, loadedCount: 3))
-        #expect(!lock.isLocked(isRemeasuring: false, loadedCount: 4))
+    @Test("거절된 뒤 다시 읽는 동안 이름 붙이기와 아니에요를 끄고, 읽기가 끝나면 실패했어도 풀고 다시 확인하라는 글을 지워야 한다")
+    func lockedWhileReloadingAfterOutdated() async {
+        let form = NamingForm(subject: .face(UnknownFace(members: [])))
+        _ = await form.save(.existing("mom"), faces: ["a"]) { _, _ in throw PhotoRepositoryError.facesChanged }
+        #expect(form.step == .outdated && form.saving.errorMessage != nil)
+
+        let lock = SimilarNamingLock()
+        var seenWhileReading: (name: Bool, reject: Bool)?
+        // 읽기가 실패해 목록은 그대로여도 끝났으면 푼다.
+        await lock.reloadAfterOutdated(form) { seenWhileReading = (lock.canName(isRemeasuring: false), lock.canReject) }
+        #expect(seenWhileReading.map { !$0.name && !$0.reject } == true)
+        #expect(lock.canName(isRemeasuring: false) && lock.canReject)
+        #expect(form.step != .outdated)
+        #expect(form.saving.errorMessage == nil)
     }
 
     // MARK: 답을 모르는 실패
@@ -94,9 +105,15 @@ struct SimilarNamingTests {
         #expect(!(await form.save(.existing("mom"), faces: ["a", "b"], with: store)))
         #expect(form.unanswered?.faces == ["a", "b"])
 
-        // 얼굴을 바꾼 요청은 보내지 않는다.
+        // 얼굴을 바꾼 요청은 보내지 않고, 조용히 막지 않고 까닭을 알린다.
         #expect(!(await form.save(.existing("mom"), faces: ["a"], with: store)))
         #expect(sent.requests.count == 1)
+        #expect(form.saving.errorMessage == NamingForm.unansweredMessage)
+
+        // 보내기 전에 멈춘 실패는 앞의 요청이 저장됐는지 모르는 채라 남긴다.
+        let pending: NamingForm.Store = { _, _ in throw PhotoRepositoryError.pendingChangeNotSent([]) }
+        #expect(!(await form.save(.existing("mom"), faces: ["a", "b"], with: pending)))
+        #expect(form.unanswered?.faces == ["a", "b"])
 
         fails = false
         #expect(await form.retry())
@@ -112,5 +129,72 @@ struct SimilarNamingTests {
         #expect(!saved)
         #expect(form.unanswered == nil)
         #expect(form.step == .outdated)
+    }
+
+    @Test("반려동물 추가처럼 얼굴이 없는 요청은 답을 모르는 실패 뒤에도 고친 이름으로 보내야 한다")
+    func noFaceRequestSendsNewName() async {
+        let form = NamingForm(subject: .newPet)
+        let sent = Sent()
+        let store: NamingForm.Store = { name, changeId in
+            sent.requests.append((name, changeId))
+            if sent.requests.count == 1 { throw Lost() }
+        }
+        #expect(!(await form.save(.new("콩이"), with: store)))
+        #expect(form.unanswered == nil)
+        #expect(await form.save(.new("콩이2"), with: store))
+        #expect(sent.requests.map(\.0) == [.new("콩이"), .new("콩이2")])
+    }
+
+    @Test("이름 바꾸기에서 같은 이름이 있어 같은 사람으로 합칠 때도, 앞의 답 모르는 실패가 조용히 막지 않아야 한다")
+    func mergeAfterUnknownFailureSends() async throws {
+        let tags = try MockLibrary.load().tags.filter { $0.kind == .person }
+        let (person, other) = (try #require(tags.first), try #require(tags.dropFirst().first))
+        let form = NamingForm(subject: .person(person), name: other.name)
+        let sent = Sent()
+        let store: NamingForm.Store = { name, changeId in
+            sent.requests.append((name, changeId))
+            if sent.requests.count == 1 { throw Lost() }
+        }
+        #expect(!(await form.save(.new("다른 이름"), with: store)))
+        #expect(form.submit(among: tags) == nil)
+        form.confirmSamePerson()
+        #expect(await form.save(.existing(other.id), with: store))
+        #expect(sent.requests.last?.0 == .existing(other.id))
+    }
+
+    /// 서버는 저장했지만 답을 받지 못한 것처럼, 첫 요청은 저장소에 보낸 뒤 실패로 끝낸다.
+    @Test("답을 받지 못한 얼굴 이름 붙이기를 같은 id로 다시 보내면 한 번만 붙고, 되돌리면 모두 떨어져야 한다")
+    func retryEndsInSaveAndUndo() async throws {
+        var library = try MockLibrary.load()
+        let photo = try #require(library.photos.first { $0.deletedAt == nil }?.id)
+        library.faces = [Face(id: "u1", photoId: photo, tagId: nil, embedding: [1, 0], bbox: FaceBox(x: 0, y: 0, width: 0.2, height: 0.2))]
+        let repository = MockPhotoRepository(library: library)
+        let editor = PhotoEditor(repository: repository)
+        let suite = "SimilarNamingTests.\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let model = PeopleModel(repository: repository, editor: editor, rejections: NameSuggestionRejections(suiteName: suite))
+        await model.loader.load()
+        let face = try #require(model.loader.value?.unknownFaces.first { $0.faceIds == ["u1"] })
+        let tag = try #require(model.loader.value?.tags.first { $0.kind == .person })
+
+        let form = NamingForm(subject: .face(face))
+        var lost = true
+        let store: NamingForm.Store = { name, changeId in
+            if lost {
+                lost = false
+                _ = try await repository.nameFaces(face.faceIds, as: name, confirmedCount: 1, changeId: changeId)
+                throw Lost()
+            }
+            try await model.save(.face(face), as: name, confirmedCount: 1, changeId: changeId)
+        }
+        #expect(!(await form.save(.existing(tag.id), faces: face.faceIds, confirmedCount: 1, with: store)))
+        #expect(form.unanswered?.confirmedCount == 1)
+        #expect(await form.retry())
+        let change = try #require(editor.personChanges.last)
+        #expect(change.faceIds == ["u1"] && change.tag.id == tag.id)
+        #expect(try await repository.faces().first { $0.id == "u1" }?.tagId == tag.id)
+
+        try await model.undo(change)
+        #expect(try await repository.faces().first { $0.id == "u1" }?.tagId == nil)
     }
 }

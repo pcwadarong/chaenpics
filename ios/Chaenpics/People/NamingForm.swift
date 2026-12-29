@@ -28,9 +28,14 @@ final class NamingForm {
     /// 고른 얼굴이 달라지면 다른 요청이라 새 id다. 같은 id로 다른 얼굴을 보내면 앞의 저장으로 여겨질 수 있다.
     private var changeIds: [ChangeKey: PhotoChange.ID] = [:]
 
-    /// 서버가 받았는지 모르는 채로 실패한 요청. 있으면 이 요청만 같은 id로 다시 보낸다(`retry`).
+    /// 서버가 받았는지 모르는 채로 실패한 얼굴 요청. 있으면 이 요청만 같은 id로 다시 보낸다(`retry`).
     /// 얼굴이나 이름을 바꾼 새 요청을 보내면, 앞의 요청이 저장됐을 때 고르지 않은 얼굴까지 이름이 붙은 채로 남는다.
+    /// 얼굴이 없는 요청(이름 바꾸기, 반려동물, 합치기)은 바꾼 이름으로 다시 보내도 고르지 않은 얼굴이 없어 남기지 않는다.
+    /// 서버가 분명히 답했을 때만 지운다. 보내기 전에 멈춘 실패로는 앞의 요청이 저장됐는지 여전히 모른다.
     private(set) var unanswered: Request?
+
+    /// 답을 모르는 요청과 다른 요청을 막았을 때의 글.
+    static let unansweredMessage = "앞의 저장이 됐는지 아직 몰라요. 먼저 다시 시도해 주세요"
 
     fileprivate struct ChangeKey: Hashable {
         let name: PersonName
@@ -40,6 +45,8 @@ final class NamingForm {
     struct Request {
         let name: PersonName
         let faces: Set<Face.ID>
+        /// 확인받은 장 수. "사진 3장 다시 시도"로 보인다.
+        let confirmedCount: Int
         fileprivate let send: () async throws -> Void
         fileprivate var key: ChangeKey { ChangeKey(name: name, faces: faces) }
     }
@@ -89,13 +96,18 @@ final class NamingForm {
     }
 
     /// `faces`는 이번에 이름을 붙이는 얼굴이다. 얼굴이 아닌 것은 비워 둔다.
-    /// 답을 모르는 요청이 남아 있으면 그 요청과 같을 때만 보낸다. 다르면 보내지 않고 false다.
-    func save(_ name: PersonName, faces: Set<Face.ID> = [], with store: @escaping Store) async -> Bool {
+    /// 답을 모르는 요청이 남아 있으면 그 요청과 같을 때만 보낸다. 다르면 보내지 않고 그 까닭을 알린다.
+    func save(
+        _ name: PersonName, faces: Set<Face.ID> = [], confirmedCount: Int = 0, with store: @escaping Store
+    ) async -> Bool {
         let key = ChangeKey(name: name, faces: faces)
-        if let unanswered, unanswered.key != key { return false }
+        if let unanswered, unanswered.key != key {
+            saving.explain(Self.unansweredMessage)
+            return false
+        }
         let changeId = changeIds[key] ?? UUID().uuidString.lowercased()
         changeIds[key] = changeId
-        return await send(Request(name: name, faces: faces) { try await store(name, changeId) })
+        return await send(Request(name: name, faces: faces, confirmedCount: confirmedCount) { try await store(name, changeId) })
     }
 
     /// 답을 모르는 요청을 같은 id로 다시 보낸다.
@@ -105,9 +117,35 @@ final class NamingForm {
     }
 
     private func send(_ request: Request) async -> Bool {
-        let isSaved = await saving.save(request.send, changedMessage: changedMessage)
-        unanswered = !isSaved && saving.isUnanswered ? request : nil
+        var thrown: (any Error)?
+        let isSaved = await saving.save({
+            do { try await request.send() } catch { thrown = error; throw error }
+        }, changedMessage: changedMessage)
+        if isSaved {
+            unanswered = nil
+        } else if let thrown {
+            if saving.isUnanswered, !request.faces.isEmpty {
+                unanswered = request
+            } else if Self.reachedServer(thrown) {
+                unanswered = nil
+            }
+        }
         return isSaved
+    }
+
+    /// 서버에 닿아 답을 받은 실패인지. 보내기 전에 멈춘 것(남은 변경, 새로 읽기, 먼저 저장할 태그, 장 수 다시 세기)은 아니다.
+    private static func reachedServer(_ error: any Error) -> Bool {
+        switch error {
+        case is UnsavedTagsError, is PersonCountChangedError: false
+        default: ConfirmedSave.mayHaveReached(error)
+        }
+    }
+
+    /// 거절된 뒤 다시 읽었다. 닫고 다시 확인하라는 글을 지우고 다시 고를 수 있게 한다.
+    func reloadedAfterOutdated() {
+        guard step == .outdated else { return }
+        saving.clearError()
+        step = .editing
     }
 
     private func changedMessage(_ error: any Error) -> String? {

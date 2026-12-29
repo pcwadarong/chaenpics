@@ -158,7 +158,7 @@ struct NamingSheet: View {
             if let errorMessage = form.saving.errorMessage { ErrorText(errorMessage).id(errorMessage) }
             if case .existing(let id) = name, isHidden(id) { message("숨긴 \(kindName)이라 저장한 뒤에도 숨겨져 있어요") }
             Button { if form.unanswered != nil { retry() } else { save(name) } } label: {
-                Text(form.saving.isSaving ? "저장하는 중" : form.unanswered != nil ? "다시 시도" : pickingButton(name))
+                Text(form.saving.isSaving ? "저장하는 중" : form.unanswered.map { "사진 \($0.confirmedCount.photoCountText) 다시 시도" } ?? pickingButton(name))
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .multilineTextAlignment(.center)
@@ -223,7 +223,7 @@ struct NamingSheet: View {
         let declinesRest = suggestedId.map { name == .existing($0) } ?? false
         Task {
             let faces: Set<Face.ID> = if case .face(let face) = subject { face.faceIds } else { [] }
-            let isSaved = await form.save(name, faces: faces) {
+            let isSaved = await form.save(name, faces: faces, confirmedCount: confirmedCount) {
                 try await model.save(
                     subject, as: $0, confirmedCount: confirmedCount, changeId: $1, rest: rest, declinesRest: declinesRest
                 )
