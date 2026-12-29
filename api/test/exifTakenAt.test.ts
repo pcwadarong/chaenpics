@@ -3,8 +3,8 @@ import { chooseTakenAt, type DateInputs } from "../../scripts/bulk-upload/src/ta
 import { takenAtFromExif } from "../src/exifTakenAt.ts";
 import { useServer } from "./server.ts";
 
-/** 서울(+9시간)에서 2024-10-02 14:30:00에 찍은 사진. */
-const seoul = { taken_at_original: "2024-10-02T05:30:00Z", tz_offset: 540, mime: "image/jpeg" };
+/** 서울(+9시간)에서 2024-10-02 14:30:00에 찍어 2026-12-29에 올린 사진. */
+const seoul = { taken_at_original: "2024-10-02T05:30:00Z", tz_offset: 540, mime: "image/jpeg", imported_at: "2026-12-29T00:00:00Z" };
 const exif = (tags: Record<string, unknown>, row: Partial<typeof seoul> = {}) => ({ ...seoul, ...row, exif_json: JSON.stringify(tags) });
 const video = (tags: Record<string, unknown>, row: Partial<typeof seoul> = {}) => exif(tags, { mime: "video/quicktime", ...row });
 
@@ -37,6 +37,25 @@ describe("takenAtFromExif", () => {
     expect(takenAtFromExif(exif({ DateTimeOriginal: "1970:01:01 00:00:00" }, epoch))).toBe(false);
     expect(takenAtFromExif(exif({ DateTimeOriginal: "1970:01:01 09:00:00+09:00" }, { taken_at_original: "1970-01-01T00:00:00Z" }))).toBe(false);
     expect(takenAtFromExif(exif({ DateTimeOriginal: "1904:01:01 00:00:00" }, { ...epoch, taken_at_original: "1904-01-01T00:00:00Z" }))).toBe(false);
+  });
+
+  it("시차 없는 글자가 시작점인지 볼 때, 스크립트처럼 tz_offset이 아니라 UTC로 읽어야 한다", () => {
+    // UTC로는 시작점이 아니라 스크립트가 받은 글자다. 서울 시각으로 읽으면 시작점과 같아진다.
+    const seoulMorning = { taken_at_original: "1970-01-01T00:00:00Z", tz_offset: 540 };
+    expect(takenAtFromExif(exif({ DateTimeOriginal: "1970:01:01 09:00:00" }, seoulMorning))).toBe(true);
+    // UTC로 시작점이라 스크립트가 버린 글자다. 서울 시각으로 읽은 순간과 같아도 참이 아니다.
+    const seoulEpoch = { taken_at_original: "1969-12-31T15:00:00Z", tz_offset: 540 };
+    expect(takenAtFromExif(exif({ DateTimeOriginal: "1970:01:01 00:00:00" }, seoulEpoch))).toBe(false);
+  });
+
+  it("올린 때보다 하루 넘게 뒤이거나 1900년 전일 때, EXIF와 같아도 스크립트가 버린 시각이라 거짓이어야 한다", () => {
+    const future = { taken_at_original: "2030-12-31T15:00:00Z" };
+    expect(takenAtFromExif(exif({ DateTimeOriginal: "2031:01:01 00:00:00" }, future))).toBe(false);
+    const nextDay = { taken_at_original: "2026-12-29T15:00:00Z" };
+    expect(takenAtFromExif(exif({ DateTimeOriginal: "2026:12:30 00:00:00" }, nextDay))).toBe(true);
+    const old = { taken_at_original: "1899-12-31T00:00:00Z", tz_offset: 0 };
+    expect(takenAtFromExif(exif({ DateTimeOriginal: "1899:12:31 00:00:00" }, old))).toBe(false);
+    expect(takenAtFromExif(exif({ DateTimeOriginal: "2024:10:02 14:30:00" }, { imported_at: "올린 때 모름" }))).toBe(false);
   });
 
   it("소수 초가 붙은 DateTimeOriginal일 때, 초까지만 견줘야 한다", () => {
@@ -123,6 +142,8 @@ describe("스크립트와 같은 입력 표", () => {
     ["EXIF가 미래라 수정 시각", { exifOriginal: "2031:01:01 00:00:00" }, false],
     ["EXIF가 시작점이라 수정 시각(1970)", { exifOriginal: "1970:01:01 00:00:00", mtimeMs: 0, pcZone: "UTC" }, false],
     ["EXIF가 시작점이라 수정 시각(1904)", { exifOriginal: "1904:01:01 00:00:00", mtimeMs: Date.UTC(1904, 0, 1), pcZone: "UTC" }, false],
+    ["EXIF가 미래라 수정 시각, 둘이 같음", { exifOriginal: "2031:01:01 09:00:00", mtimeMs: Date.UTC(2031, 0, 1) }, false],
+    ["EXIF가 1900년 전이라 수정 시각, 둘이 같음", { exifOriginal: "1899:12:31 00:00:00", mtimeMs: Date.UTC(1899, 11, 31), pcZone: "UTC" }, false],
     ["파일 이름", { fileName: "IMG_20241002_143000.jpg" }, false],
     ["파일 이름과 같은 EXIF", { fileName: "IMG_20241002_143000.jpg", exifOriginal: "2024:10:02 14:30:00" }, true],
     ["테이크아웃", { takeoutSeconds: Date.UTC(2024, 9, 2, 5, 30) / 1000 }, false],
@@ -131,6 +152,9 @@ describe("스크립트와 같은 입력 표", () => {
     ["영상 CreationDate, 시차 없음", { isVideo: true, quicktimeLocal: "2024:10:02 14:30:00", fileZone: seoulZone }, true],
     ["영상 애플 CreateDate, 시차 없음(UTC로 읽음)", { isVideo: true, quicktimeUtc: "2024:10:02 05:30:00", fileName: "IMG_0001.MOV" }, false],
     ["영상 다른 카메라 CreateDate, 시차 0", { isVideo: true, quicktimeUtc: "2024:10:02 05:30:00", appleDevice: false, pcZone: "UTC" }, false],
+    ["영상 다른 카메라 CreateDate, 시차 있음", { isVideo: true, quicktimeUtc: "2024:10:02 05:30:00", appleDevice: false }, false],
+    ["영상 파일 이름", { isVideo: true, fileName: "VID_20241002_143000.mp4" }, false],
+    ["영상 수정 시각", { isVideo: true, fileName: "IMG_0001.MOV" }, false],
     [
       "영상 애플, 이름과 CreateDate가 같고 시간대 모름",
       { isVideo: true, quicktimeUtc: "2024:10:02 14:30:00", fileName: "VID_20241002_143000.mp4" },
@@ -151,6 +175,7 @@ describe("스크립트와 같은 입력 표", () => {
       taken_at_original: taken.takenAtOriginal,
       tz_offset: taken.tzOffset,
       mime: input.isVideo ? "video/quicktime" : "image/jpeg",
+      imported_at: new Date(input.nowMs).toISOString(),
       exif_json: JSON.stringify({
         DateTimeOriginal: input.exifOriginal ?? undefined,
         CreationDate: input.quicktimeLocal ?? undefined,

@@ -6,6 +6,8 @@
  * 스크립트는 시각 글자에 시차가 붙어 있으면 그대로 읽고, 없으면 파일의 시간대나 PC의 시간대로 읽어 그 시차를 `tz_offset`에 넣었다.
  * 그래서 시차가 없는 글자는 `tz_offset`을 빼서 견주면 스크립트가 쓴 시간대와 상관없이 맞는다.
  * EXIF에 시각이 있어도 `taken_at_original`과 다르면(미래 날짜라 건너뛰었거나 다른 값을 썼으면) 거짓이다.
+ * 스크립트가 믿지 않은 시각(올린 때보다 하루 넘게 뒤, 1900년 전)은 같아도 거짓이다. 시계가 틀린 카메라는 파일 수정 시각도
+ * 같은 값으로 남겨, 스크립트가 EXIF를 버리고 수정 시각을 써도 EXIF와 같아진다.
  *
  * 틀린 참보다 잃는 참이 낫다. 시차 없는 영상의 CreateDate는 스크립트가 UTC로 읽었는지 현지 시각으로 읽었는지, 애플 영상인지
  * 다른 카메라인지(`quicktime_camera`, 몇 시간 틀릴 수 있음)를 파일 이름과 파일의 시간대까지 봐야 가를 수 있고, 시간대는 EXIF 원문에
@@ -30,6 +32,8 @@ const validOffset = (minutes: number) => Number.isInteger(minutes) && minutes >=
 
 /** 시계를 맞추지 않은 기기가 적는 시작점. 스크립트는 이 순간의 시각을 빈 값으로 본다. */
 const EPOCHS = new Set([Date.UTC(1970, 0, 1), Date.UTC(1904, 0, 1)]);
+const DAY_MS = 24 * 60 * 60_000;
+const EARLIEST = Date.UTC(1900, 0, 1);
 
 type Wall = { ms: number; offsetMinutes: number | null };
 
@@ -52,17 +56,24 @@ function parseWall(value: unknown): Wall | null {
   return validOffset(minutes) ? { ms, offsetMinutes: minutes } : null;
 }
 
-/** 그 시각 글자를 찍은 곳의 시각으로 읽었을 때 `taken`과 같은지. 시작점은 시각으로 보지 않는다. */
+/**
+ * 그 시각 글자를 찍은 곳의 시각으로 읽었을 때 `taken`과 같은지. 시작점은 시각으로 보지 않는다.
+ * 시작점인지는 스크립트(`parseTagDate`)처럼 시차 없는 글자를 UTC로 읽어 본다. `tz_offset`으로 읽으면 스크립트가 버린 글자를 받는다.
+ */
 function matchesLocal(wall: Wall | null, taken: number, tzOffset: number): boolean {
-  if (wall === null) return false;
-  const instant = wall.ms - (wall.offsetMinutes ?? tzOffset) * 60_000;
-  return !EPOCHS.has(instant) && instant === taken;
+  if (wall === null || EPOCHS.has(wall.ms - (wall.offsetMinutes ?? 0) * 60_000)) return false;
+  return wall.ms - (wall.offsetMinutes ?? tzOffset) * 60_000 === taken;
 }
 
-export function isTakenAtFromExif(dates: ExifDates, row: { taken_at_original: unknown; tz_offset: unknown; mime: unknown }): boolean {
+type Row = { taken_at_original: unknown; tz_offset: unknown; mime: unknown; imported_at: unknown };
+
+export function isTakenAtFromExif(dates: ExifDates, row: Row): boolean {
   const taken = typeof row.taken_at_original === "string" ? Date.parse(row.taken_at_original) : Number.NaN;
+  const imported = typeof row.imported_at === "string" ? Date.parse(row.imported_at) : Number.NaN;
   const tzOffset = row.tz_offset;
   if (Number.isNaN(taken) || typeof tzOffset !== "number" || !validOffset(tzOffset)) return false;
+  // 스크립트의 `plausible`과 같다. 스크립트는 올리는 순간을 보고 서버는 올린 때를 남겨서, 서버 쪽이 조금 늦다.
+  if (Number.isNaN(imported) || taken < EARLIEST || taken > imported + DAY_MS) return false;
   if (matchesLocal(parseWall(dates.original), taken, tzOffset)) return true;
   // 사진의 CreationDate, CreateDate는 스크립트가 보지 않았다. 영상만 견준다.
   if (typeof row.mime !== "string" || !row.mime.startsWith("video/")) return false;
@@ -89,5 +100,5 @@ export function takenAtFromExif(row: Record<string, unknown>): boolean | undefin
   const raw = parsed as Record<string, unknown>;
   const dates: ExifDates =
     "exif_dates" in row ? raw : { original: raw.DateTimeOriginal, creation: raw.CreationDate, create: raw.CreateDate };
-  return isTakenAtFromExif(dates, row as { taken_at_original: unknown; tz_offset: unknown; mime: unknown });
+  return isTakenAtFromExif(dates, row as Row);
 }
