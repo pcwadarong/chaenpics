@@ -15,31 +15,30 @@ import os
 /// - `mismatched`(서버의 위치와 달라 벡터를 채우지 않은 id)도 로그만 남기고 다시 올리지 않는다. 그 얼굴은 벡터 없이 남는다.
 /// - 서버가 거절한 요청(4xx)은 사진마다 나눠 다시 보내고, 혼자서도 거절된 사진은 로그를 남기고 끝난 것으로 적는다.
 /// - 얼굴이 없는 사진도 끝난 것으로 적어 다음에 다시 읽지 않는다.
-/// - 하루(UTC)에 올리는 얼굴 수를 `allowance`로 나눈다. 넘으면 남은 얼굴은 장부에 그대로 두고 다음 날 올린다.
+/// - 하루(UTC) 쓰기 예산(`WriteBudget`)을 흐림, 비슷한 묶음, 사본 짝과 함께 쓴다. 요청 하나를 보내기 전에 그만큼 떼어 두고,
+///   모자라면 그 자리에서 멈춰 남은 얼굴을 장부에 그대로 두고 다음 날 올린다. 비슷한 묶음의 몫(`similarReserve`)은 쓰지 않는다.
+///   서버가 거절한 요청은 돌려받고, 답을 못 받은 요청은 썼을 수 있어 쓴 것으로 둔다.
 actor FaceUploader {
     static let sentStep = "faces.sent"
     /// 한 요청에 넣는 얼굴 수와 본문 크기. 서버 한도(100개, 1.9MB)보다 바이트를 넉넉히 남긴다. 벡터를 붙여도 얼굴 하나가 4KB 안팎이라 대개 개수가 먼저 찬다.
     static let maxCount = 100
     static let maxBytes = 1_500_000
-    /// 하루에 올리는 얼굴 수. 얼굴 하나가 D1에 4행쯤 쓴다(줄과 색인 셋). 8,000개면 3만 2천 행으로 하루 쓰기 한도(10만 행)의 3분의 1이다.
-    /// 1만 6천 장을 처음 계산하는 날에도 선명도(1만 6천 행)와 비슷한 사진 묶음을 함께 올릴 자리를 남긴다.
-    static let dailyLimit = 8_000
 
     private static let log = Logger(subsystem: "com.chaenpics", category: "FaceUploader")
 
     private let ledger: AnalysisLedger
     /// nil이거나 열지 못했으면(`isReady`) 벡터 없이 올린다.
     private let faceModel: (any FaceEmbeddingModel)?
-    private let allowance: DailyAllowance?
+    private let budget: DailyAllowance?
     private let send: @Sendable (_ faces: [DetectedFace], _ changeId: PhotoChange.ID) async throws -> AddedFaces
 
     init(
-        ledger: AnalysisLedger, faceModel: (any FaceEmbeddingModel)? = nil, allowance: DailyAllowance? = nil,
+        ledger: AnalysisLedger, faceModel: (any FaceEmbeddingModel)? = nil, budget: DailyAllowance? = nil,
         send: @escaping @Sendable (_ faces: [DetectedFace], _ changeId: PhotoChange.ID) async throws -> AddedFaces
     ) {
         self.ledger = ledger
         self.faceModel = faceModel
-        self.allowance = allowance
+        self.budget = budget
         self.send = send
     }
 
@@ -92,15 +91,10 @@ actor FaceUploader {
         var run = Run(version: version, lastFaceIds: Set(waiting.compactMap(\.faces.last?.id)))
         for batch in Self.batches(waiting.flatMap(\.faces)) {
             // 사진의 얼굴이 이 요청에서 끊겨도 내일 같은 id로 다시 보내면 서버가 있는 얼굴을 건너뛴다.
-            if let allowance, allowance.remaining < batch.count {
-                run.report.isDeferred = true
-                break
-            }
             guard await deliver(batch, &run) else {
-                run.report.isStopped = true
+                if !run.report.isDeferred { run.report.isStopped = true }
                 break
             }
-            allowance?.use(batch.count)
         }
         // 거절된 사진은 이번에 한 요청이라도 받아 준 때만 적는다. 하나도 받지 않았으면 사진 탓이 아니라 서버나 앱이 어긋난 것일 수 있어
         // (예: 새 앱이 아직 바뀌지 않은 서버에 보냄) 적지 않고 다음에 다시 해 본다. 적으면 서버가 고쳐져도 버전이 바뀔 때까지 안 올라간다.
@@ -131,7 +125,7 @@ actor FaceUploader {
         }
     }
 
-    /// 요청 하나를 보낸다. 멈춰야 하면(닿지 못함, 취소, 화면이 낡음) false다.
+    /// 요청 하나를 보낸다. 멈춰야 하면(닿지 못함, 취소, 화면이 낡음, 오늘 예산이 모자람) false다.
     /// 서버가 요청의 값을 거절하면(`isRejection`) 사진마다 나눠 다시 보내고, 혼자서도 거절된 사진만 건너뛴다(끝에 적는다).
     /// 거절된 요청에서 멈추면 사진 id 순이라 매번 같은 요청이 먼저 가서 그 뒤 얼굴이 영영 올라가지 않는다.
     /// 나눠 보낸 사진이 모두 거절되면 사진 탓이 아니라고 보고 멈춘다.
@@ -141,6 +135,11 @@ actor FaceUploader {
         var faces = batch.filter { !run.isLeftOut($0) }
         while !faces.isEmpty {
             guard !Task.isCancelled else { return false }
+            let cost = WriteBudget.faces(faces.count)
+            guard budget?.take(cost, keeping: WriteBudget.similarReserve) ?? true else {
+                run.report.isDeferred = true
+                return false
+            }
             do {
                 let answer = try await send(faces, PhotoChange.newId())
                 run.succeeded = true
@@ -156,12 +155,15 @@ actor FaceUploader {
                 }
                 break
             } catch PhotoRepositoryError.photoNotFound(let photoId) where faces.contains(where: { $0.photoId == photoId }) {
+                budget?.use(-cost)
                 run.gone.insert(photoId)
                 run.report.gone.append(photoId)
                 await mark(photoId, version: run.version)
             } catch PhotoRepositoryError.photoPurging(let photoIds) where faces.contains(where: { photoIds.contains($0.photoId) }) {
+                budget?.use(-cost)
                 run.purging.formUnion(photoIds)
             } catch let error where Self.isRejection(error) {
+                budget?.use(-cost)
                 let photoIds = faces.map(\.photoId).reduce(into: [Photo.ID]()) { if $0.last != $1 { $0.append($1) } }
                 if photoIds.count > 1 {
                     let rejectedBefore = run.report.rejected.count
@@ -179,6 +181,7 @@ actor FaceUploader {
                 run.report.rejected.append(photoIds[0])
                 return true
             } catch {
+                if WriteBudget.wroteNothing(error) { budget?.use(-cost) }
                 return false
             }
             faces.removeAll { run.isLeftOut($0) }
@@ -245,6 +248,6 @@ struct FaceUploadReport: Equatable, Sendable {
     var rejected: [Photo.ID] = []
     /// 서버에 닿지 못했거나 취소되어 남은 사진이 있다.
     var isStopped = false
-    /// 오늘 올릴 만큼 올려 남은 사진이 있다.
+    /// 오늘 쓰기 예산이 모자라 남은 사진이 있다.
     var isDeferred = false
 }

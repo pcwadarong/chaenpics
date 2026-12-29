@@ -104,6 +104,21 @@ private struct NamedAnalyzer: PhotoAnalyzer {
     struct Failed: Error {}
 }
 
+/// 선명도 계산 자리에 올릴 수 있는 점수를 적는다.
+private struct Sharp: PhotoAnalyzer {
+    let step = SharpnessAnalyzer.step
+    let version = SharpnessAnalyzer.version
+
+    func analyze(_ image: CGImage, photoId: Photo.ID) async throws -> Data { SharpnessAnalyzer.encode(100) }
+}
+
+private final class SentScores: @unchecked Sendable {
+    private let lock = NSLock()
+    private var total = 0
+    var count: Int { lock.withLock { total } }
+    func add(_ count: Int) { lock.withLock { total += count } }
+}
+
 /// 테스트가 옮기는 시계. 계산 실패는 하루에 한 번만 센다.
 private final class FailureClock: @unchecked Sendable {
     private let lock = NSLock()
@@ -181,6 +196,35 @@ struct FetchGateTests {
         // 앱을 다시 켜도 같은 날 쓴 양을 기억한다.
         allowance.use(4)
         #expect(DailyAllowance(key: "test", limit: 10, defaults: defaults) { clock.now }.remaining == 6)
+    }
+
+    /// 쓰기 예산은 요청 하나를 통째로 떼어 둔다. 모자라면 아무것도 떼지 않는다. 남길 몫이 있으면 그만큼 덜 쓴다.
+    /// 그날 처음이면 예산보다 큰 요청도 들어간다. 돌려받아도 0 밑으로 내려가지 않는다.
+    @Test func writeBudgetTakesWholeRequests() {
+        let clock = Clock(Date(timeIntervalSince1970: 1_798_502_340))
+        let budget = DailyAllowance(key: "rows", limit: 100, defaults: emptyDefaults()) { clock.now }
+        #expect(budget.take(150))
+        #expect(!budget.take(1))
+        clock.now = clock.now.addingTimeInterval(60)
+        #expect(budget.take(60))
+        #expect(!budget.take(30, keeping: 20))
+        #expect(budget.remaining == 40)
+        #expect(budget.take(20, keeping: 20))
+        #expect(!budget.take(1, keeping: 20))
+        #expect(budget.take(20))
+        budget.use(-500)
+        #expect(budget.remaining == 100)
+    }
+
+    /// 서버가 4xx로 답하면 아무것도 쓰지 않았다. 답을 못 받았거나 5xx면 썼을 수 있다.
+    @Test func onlyARefusalWroteNothing() {
+        #expect(WriteBudget.wroteNothing(PhotoRepositoryError.invalidRequest))
+        #expect(WriteBudget.wroteNothing(PhotoRepositoryError.photoNotFound("p")))
+        #expect(WriteBudget.wroteNothing(APIError.server(status: 404, code: "route_not_found")))
+        #expect(!WriteBudget.wroteNothing(APIError.unreachable(.timedOut)))
+        #expect(!WriteBudget.wroteNothing(APIError.server(status: 500, code: "internal")))
+        #expect(!WriteBudget.wroteNothing(APIError.invalidResponse(status: 200)))
+        #expect(!WriteBudget.wroteNothing(CancellationError()))
     }
 
     private final class Clock: @unchecked Sendable {
@@ -307,6 +351,34 @@ struct AnalysisFetchTests {
         third.resume()
         _ = await third.finished()
         #expect(third.progress.similarRemaining == 1)
+    }
+
+    /// 끝난 기준: 쓰기 예산이 다 찬 날에도 썸네일 받기와 계산은 이어지고 올리기만 쉰다. 썸네일 받기는 D1에 쓰지 않는다.
+    @Test func fullWriteBudgetStillFetchesAndAnalyzes() async throws {
+        let files = SavedFiles()
+        let fetcher = FakeFetcher(files: files)
+        let ledger = emptyLedger()
+        let queue = AnalysisQueue(ledger: ledger, images: files, analyzers: [NamedAnalyzer(step: FeaturePrintAnalyzer.step), Sharp()])
+        let budget = DailyAllowance(key: "rows", limit: 100, defaults: emptyDefaults())
+        budget.use(100)
+        let sent = SentScores()
+        let blur = BlurScoreUploader(ledger: ledger, budget: budget) { scores in
+            sent.add(scores.count)
+            return scores
+        }
+        let fetching = AnalysisRunner.Fetching(
+            fetcher: fetcher, gate: FakeGate(open: true), allowance: DailyAllowance(key: "fetch", limit: 100, defaults: emptyDefaults()),
+            interval: .zero
+        )
+        let plan = plan
+        let runner = AnalysisRunner(queue: queue, blur: blur, fetching: fetching) { plan }
+        runner.resume()
+        let report = try #require(await runner.finished())
+
+        #expect(Set(fetcher.fetched) == ["a1", "a2", "b1", "v1"])
+        #expect(Set(report.analyzed) == ["a1", "a2", "b1", "v1"])
+        #expect(sent.count == 0)
+        #expect(await blur.upload() == BlurUploadReport(isDeferred: true))
     }
 
     /// 받았는데 그림이 아닌 파일은 계산할 수 없다고 적어 영원히 남지 않게 한다.

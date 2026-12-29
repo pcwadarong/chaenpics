@@ -21,6 +21,7 @@ final class AnalysisRunner {
     /// 1만 6천 장이면 앱이 앞에 있는 시간으로 2시간 남짓이다. 스크롤과 화면의 받기가 끊기지 않게 느리게 둔다.
     nonisolated static let fetchInterval: Duration = .milliseconds(500)
     /// 하루(UTC)에 뒤에서 받는 썸네일 수. 한 장이 Worker 요청 1번, D1 읽기 1행이다. Worker 무료 한도(하루 10만 요청)의 10분의 1이다.
+    /// D1에 쓰지 않아 쓰기 예산(`WriteBudget`)과 따로 센다. 예산이 다 찬 날에도 받기와 계산은 이어지고 올리기만 다음 날로 미룬다.
     nonisolated static let dailyFetchLimit = 10_000
     /// 계산할 것이 남았는데 이번 차례에 하나도 못 했을 때 쉬는 시간. 받을 수 없을 때는 이 간격으로 받을 수 있는지만 본다.
     nonisolated static let restInterval: Duration = .seconds(60)
@@ -84,26 +85,25 @@ final class AnalysisRunner {
             }
         }
         let ledger = AnalysisLedger.standard(for: backend)
+        // 네 가지 올리기가 하루 쓰기 예산 하나를 함께 쓴다.
+        let budget = DailyAllowance(key: WriteBudget.key, limit: WriteBudget.dailyRows)
         // 모델이 없거나 열지 못하면 벡터 없이 얼굴을 올린다. 모델이 들어오면 올린 얼굴도 같은 id로 다시 올려 벡터를 채운다.
         let faceModel = CoreMLFaceEmbeddingModel.bundled()
         let queue = AnalysisQueue(ledger: ledger, images: images, analyzers: PhotoAnalyzers.all(ledger: ledger, faceModel: faceModel))
-        let uploader = FaceUploader(
-            ledger: ledger, faceModel: faceModel,
-            allowance: DailyAllowance(key: "analysis.faceUploads", limit: FaceUploader.dailyLimit)
-        ) { faces, changeId in
+        let uploader = FaceUploader(ledger: ledger, faceModel: faceModel, budget: budget) { faces, changeId in
             try await repository.addFaces(faces, changeId: changeId)
         }
-        let similar = SimilarUploader(ledger: ledger, rule: { SimilarSettings.rule() }) {
+        let similar = SimilarUploader(ledger: ledger, rule: { SimilarSettings.rule() }, budget: budget) {
             try await SimilarLibrary.load(from: repository)
         } send: { upload, changeId in
             try await repository.saveSimilarGroups(upload, changeId: changeId)
         }
         // 목데이터의 썸네일은 한 색이라 잰 점수가 모두 0이다. 올리면 목데이터(library.json)에 둔 점수를 덮어 모든 사진이 흐린 사진이 된다.
-        let blur = backend == .mock ? nil : BlurScoreUploader(ledger: ledger) { scores in try await repository.saveBlurScores(scores) }
+        let blur = backend == .mock ? nil : BlurScoreUploader(ledger: ledger, budget: budget) { scores in try await repository.saveBlurScores(scores) }
         // 목데이터 저장소에는 사본 짝을 받을 곳이 없다. 서버 빌드에서만 찾고 올린다.
         let copies = (repository as? HTTPPhotoRepository).map { server in
             let finder = CopyFinder(ledger: ledger) { try await SimilarLibrary.load(from: repository) }
-            return CopyUploader(ledger: ledger) { await finder.pairs() } send: { pairs in try await server.saveCopyPairs(pairs) }
+            return CopyUploader(ledger: ledger, budget: budget) { await finder.pairs() } send: { pairs in try await server.saveCopyPairs(pairs) }
         }
         return AnalysisRunner(
             queue: queue, uploader: uploader, similar: similar, blur: blur, copies: copies, fetching: fetching, rest: restInterval
@@ -147,6 +147,7 @@ final class AnalysisRunner {
 @Observable
 final class AnalysisProgress {
     /// 비슷한 사진을 찾으려고 아직 계산하지 않은 사진 수. 처음 세기 전에는 nil이다. `SimilarUploader`가 기다리는 사진과 같다.
+    /// 계산은 마쳤지만 쓰기 예산이 모자라거나 서버에 닿지 못해 묶음을 올리지 못한 사진도 더한다. 정리 탭에는 아직 묶음이 없는 사진이다.
     /// 계산할 수 없다고 적은 사진(서버에 없음, 그림이 아님)과 사흘 이어서 실패해 끝난 것으로 본 계산은 넣지 않는다. 동영상과 스크린샷은 처음부터 후보가 아니다.
     var similarRemaining: Int?
 }
@@ -209,19 +210,20 @@ private struct Work: Sendable {
         var sinceUpload = 0
         var unsentSimilar = 0
         /// 비슷한 사진을 찾으려고 남은 사진. 차례마다 한 번 장부에서 세고, 그 뒤로는 계산한 사진만 다시 본다.
-        var similarLeft: Set<Photo.ID> = []
+        var similarLeft: Set<Photo.ID>?
+        /// 계산은 마쳤지만 지난 묶음 올리기가 멈춰(쓰기 예산, 닿지 못함) 서버에 묶음이 없는 사진 수. 남은 수에 더한다.
+        var similarUnsent = 0
     }
 
     func run() async -> AnalysisReport? {
-        // 앞에서 네트워크가 없어 남긴 얼굴부터 올린다. 사진 목록을 못 읽어도(서버가 꺼짐) 장부만으로 해 본다.
+        // 앞에서 다 올리지 못한 것부터 올린다. 사진 목록을 못 읽어도(서버가 꺼짐) 장부만으로 해 본다.
+        // 비슷한 묶음이 먼저다. 소유자가 지운 사진의 덩어리를 다시 묶는 것이 그날 쓰기 예산을 얼굴과 흐림보다 먼저 쓴다.
+        // 사본은 비슷한 사진 묶음에 든 두 장을 빼고 내서 비슷한 사진 다음에 올린다.
+        var tally = Tally()
+        await uploadSimilar(&tally)
         _ = await uploader?.upload()
         _ = await blur?.upload()
-        // 지난번에 다 올리지 못한 묶음과, 기준값을 바꿔 다시 묶을 덩어리도 먼저 올린다.
-        // 사본은 비슷한 사진 묶음에 든 두 장을 빼고 내서 비슷한 사진 다음에 올린다.
-        _ = await similar?.upload()
-        _ = await copies?.upload()
         guard !Task.isCancelled, var plan = try? await plan() else { return nil }
-        var tally = Tally()
         while !Task.isCancelled {
             let before = tally.report.analyzed.count
             let pending = await queue.pending(plan.photoIds).filter { !tally.skipped.contains($0) }
@@ -299,10 +301,19 @@ private struct Work: Sendable {
         }
         if tally.unsentSimilar >= AnalysisRunner.similarEvery {
             tally.unsentSimilar = 0
-            _ = await similar?.upload()
-            _ = await copies?.upload()
+            await uploadSimilar(&tally)
         }
         return true
+    }
+
+    /// 비슷한 사진 묶음과 사본 짝을 올리고, 올리지 못한 사진을 남은 수에 더한다.
+    private func uploadSimilar(_ tally: inout Tally) async {
+        if let similar {
+            tally.similarUnsent = await similar.upload().unsent
+            // 차례의 첫 올리기는 남은 사진을 세기 전이다. 세고 나서 함께 알린다.
+            if tally.similarLeft != nil { await publish(tally) }
+        }
+        _ = await copies?.upload()
     }
 
     /// 차례가 끝날 때 쌓인 것을 올린다.
@@ -315,8 +326,7 @@ private struct Work: Sendable {
         }
         if tally.unsentSimilar > 0 {
             tally.unsentSimilar = 0
-            _ = await similar?.upload()
-            _ = await copies?.upload()
+            await uploadSimilar(&tally)
         }
     }
 
@@ -324,23 +334,26 @@ private struct Work: Sendable {
     /// 이번 작업에서 실패한 사진도 센다. 다음에 앱을 열 때 다시 해 보고, 사흘 이어서 실패하면 끝난 것으로 보아 빠진다(`AnalysisQueue.failureLimit`).
     private func count(_ plan: AnalysisPlan, _ tally: inout Tally) async {
         tally.similarLeft = Set(await queue.pending(plan.similarPhotoIds, steps: similarSteps))
-        await publish(tally.similarLeft.count)
+        await publish(tally)
     }
 
     /// 방금 계산하거나 적은 사진만 장부에서 다시 보고 남은 수를 고친다. 한 장마다 장부를 통째로 읽지 않는다.
     private func settle(_ ids: [Photo.ID], _ tally: inout Tally) async {
-        let counted = ids.filter(tally.similarLeft.contains)
+        guard let similarLeft = tally.similarLeft else { return }
+        let counted = ids.filter(similarLeft.contains)
         guard !counted.isEmpty else { return }
         let left = Set(await queue.pending(counted, steps: similarSteps))
-        tally.similarLeft.subtract(counted.filter { !left.contains($0) })
-        await publish(tally.similarLeft.count)
+        tally.similarLeft = similarLeft.subtracting(counted.filter { !left.contains($0) })
+        await publish(tally)
     }
 
     private var similarSteps: Set<String> {
         queue.readySteps.intersection([FeaturePrintAnalyzer.step, SharpnessAnalyzer.step])
     }
 
-    private func publish(_ left: Int) async {
+    /// 계산할 사진과, 계산은 마쳤지만 묶음을 올리지 못한 사진. 정리 탭에서는 둘 다 아직 묶음이 보이지 않는 사진이다.
+    private func publish(_ tally: Tally) async {
+        let left = (tally.similarLeft?.count ?? 0) + tally.similarUnsent
         await MainActor.run { progress.similarRemaining = left }
     }
 }
