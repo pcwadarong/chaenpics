@@ -35,11 +35,15 @@ struct TripYear: Identifiable, Sendable {
 }
 
 extension [Trip] {
-    /// 최근 여행이 위다. 같은 자리면 이름순이다.
+    /// 최근 여행이 앞이다. 같은 자리면 이름순이고, 날짜를 모르는 여행은 맨 뒤다.
+    var recentFirst: [Trip] {
+        sorted { ($0.sortKey ?? "", $1.card.folder.name) > ($1.sortKey ?? "", $0.card.folder.name) }
+    }
+
+    /// 최근 여행이 위다.
     var byYear: [TripYear] {
-        let sorted = self.sorted { ($0.sortKey ?? "", $1.card.folder.name) > ($1.sortKey ?? "", $0.card.folder.name) }
         var years: [TripYear] = []
-        for trip in sorted {
+        for trip in recentFirst {
             if let last = years.last, last.year == trip.year {
                 years[years.count - 1] = TripYear(year: last.year, trips: last.trips + [trip])
             } else {

@@ -24,7 +24,10 @@ struct TripList: View {
                             Theme.Colors.divider.frame(height: Theme.Shape.divider)
                         }
                         NavigationLink(value: FolderRoute.folder(trip.card.folder, parents: parents)) {
-                            TripRow(trip: trip, year: year.year, repository: repository)
+                            TripRow(
+                                trip: trip, details: [trip.period?.text(in: year.year), trip.card.photoCount.photoCountText],
+                                repository: repository
+                            )
                         }
                         .buttonStyle(.plain)
                         .folderMenu(menu(trip.card.folder))
@@ -37,17 +40,18 @@ struct TripList: View {
     }
 }
 
-/// 대표 사진, 이름, 기간, 장 수.
-private struct TripRow: View {
+/// 대표 사진, 이름, 그 아래 한 줄. 여행 목록과 인물의 연결 보기가 같이 쓴다.
+struct TripRow: View {
     let trip: Trip
-    let year: Int?
+    /// 이름 아래 줄에 " · "로 잇는 값. 여행 목록은 기간과 장 수다. nil은 뺀다.
+    let details: [String?]
     let repository: any PhotoRepository
+    var isSelected = false
 
     @ScaledMetric(relativeTo: .subheadline) private var coverSize: CGFloat = 52
 
     var body: some View {
-        let period = trip.period?.text(in: year)
-        let count = trip.card.photoCount.photoCountText
+        let details = details.compactMap(\.self)
         let hasBlog = trip.card.folder.blogLink != nil
 
         HStack(spacing: 12) {
@@ -73,17 +77,18 @@ private struct TripRow: View {
                             .foregroundStyle(Theme.Colors.pencil)
                     }
                 }
-                Text([period, count].compactMap(\.self).joined(separator: " · "))
+                Text(details.joined(separator: " · "))
                     .font(Theme.Fonts.meta(.small))
-                    .foregroundStyle(Theme.Colors.pencil)
+                    .foregroundStyle(isSelected ? Theme.Colors.ink : Theme.Colors.pencil)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(8)
+        .background(isSelected ? Theme.Colors.accent : .clear)
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([trip.card.folder.name, period, count, hasBlog ? "블로그 글 있음" : nil].compactMap(\.self).joined(separator: ", "))
-        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(([trip.card.folder.name] + details + (hasBlog ? ["블로그 글 있음"] : [])).joined(separator: ", "))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
