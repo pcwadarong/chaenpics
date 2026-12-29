@@ -159,12 +159,12 @@ struct TripListTests {
 
     @Test("맨 위에 여행 폴더가 있을 때만, 홈에 여행 칸과 여행 수가 있어야 한다")
     func homeTravelCell() throws {
-        let home = try FolderHome(folders: library.folders, photos: library.photos, memos: [], inboxId: "folder-inbox")
+        let home = try FolderHome(folders: library.folders, photos: library.photos, inboxId: "folder-inbox")
         #expect(home.travel?.id == "folder-travel")
         #expect(home.tripCount == 1)
 
         let renamed = library.folders.map { $0.id == "folder-travel" ? $0.renamed(to: "다녀온 곳") : $0 }
-        let without = try FolderHome(folders: renamed, photos: library.photos, memos: [], inboxId: "folder-inbox")
+        let without = try FolderHome(folders: renamed, photos: library.photos, inboxId: "folder-inbox")
         #expect(without.travel == nil)
     }
 

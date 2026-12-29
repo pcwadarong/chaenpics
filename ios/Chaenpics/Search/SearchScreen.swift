@@ -268,7 +268,7 @@ struct SearchScreen: View {
                 photos: result.photos, version: mapVersion, framing: query,
                 repository: repository, isLocked: selection != nil, shown: $shownPins
             ) { pin in
-                leave(to: .photo(pin.photoIds[0], in: pin.photoIds, from: "검색"))
+                leave(to: .photo(in: pin, from: "검색"))
             }
             .frame(height: Self.mapHeight)
             .padding(.horizontal, Theme.Spacing.screenMargin)
@@ -285,7 +285,7 @@ struct SearchScreen: View {
         let photoCount = mapGrid?.photoCount ?? result.photoCount
         let countText = if let mapGrid, !isMemoOnly {
             // 위치 없는 사진이 말없이 빠지면 검색 결과보다 적은 까닭을 모른다.
-            "지도 범위 \(photoCount.photoCountText)"
+            PhotoPins.rangeText(photoCount)
                 + (mapGrid.unlocatedCount > 0 ? " · 위치 없는 \(mapGrid.unlocatedCount.photoCountText) 빠짐" : "")
         } else {
             result.photoCount.photoCountText + (hasSubfolders ? " · 하위 폴더 포함" : "")

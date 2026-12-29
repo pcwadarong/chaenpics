@@ -198,27 +198,18 @@ struct AttachmentFormTests {
         try await expectOthersUnchanged(except: owner)
     }
 
-    @Test("하루 메모를 지웠을 때, 그날에만 되돌리기가 나오고 응답을 잃어도 되돌리면 달력과 모아보기에 다시 보여야 한다", arguments: [
+    @Test("하루 메모를 지웠을 때, 그날에만 되돌리기가 나오고 응답을 잃어도 되돌리면 달력에 다시 보여야 한다", arguments: [
         ScriptedRepository.Step.normal, .fail, .succeedThenFail,
     ])
     func undoDayRemoval(step: ScriptedRepository.Step) async throws {
         let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? step : .normal }, undoStep: { $0 == 1 ? step : .normal })
         let editor = PhotoEditor(repository: repository)
-        let home = FolderHomeModel(repository: base, editor: editor)
-        let memos = Loader(editor: editor) { [base] in try await MemoCollection(photos: base.allPhotos(), memos: base.memos()) }
         let days = Loader(editor: editor) { [base] in try await PhotoDays(photos: base.allPhotos(), memos: base.memos()) }
-        await home.loader.load()
-        await memos.load()
         await days.load()
         let owner = AttachmentOwner.day("2026-10-02")
         func dayMemoIds() throws -> [Memo.ID] {
-            home.loader.applySavedEdits()
-            memos.applySavedEdits()
             days.applySavedEdits()
-            let ids = try #require(days.value).day(gmtDay("2026-10-02")).memos.map(\.id)
-            #expect(memos.value?.entries.filter { $0.day != nil }.map(\.id) == ids)
-            #expect(home.loader.value?.dayMemoCount == ids.count)
-            return ids
+            return try #require(days.value).day(gmtDay("2026-10-02")).memos.map(\.id)
         }
         #expect(try dayMemoIds() == ["memo-4"])
 
@@ -443,22 +434,11 @@ struct AttachmentFormTests {
         let repository = ScriptedRepository(base: base, undoStep: { $0 == 1 ? step : .normal })
         let editor = PhotoEditor(repository: repository)
         let loader = PhotoLibrary.loader(repository: base, editor: editor)
-        let home = FolderHomeModel(repository: base, editor: editor)
-        let memos = Loader(editor: editor) { [base] in try await MemoCollection(photos: base.allPhotos(), memos: base.memos()) }
         await loader.load()
-        await home.loader.load()
-        await memos.load()
-        func applyAll() {
-            loader.applySavedEdits()
-            home.loader.applySavedEdits()
-            memos.applySavedEdits()
-        }
 
         #expect(await memoForm("memo-1", of: .photo("photo-40")).remove(with: store(editor, .photo("photo-40"))))
-        applyAll()
+        loader.applySavedEdits()
         #expect(loader.value?.info(of: "photo-40")?.memos.isEmpty == true)
-        #expect(home.loader.value?.memoPhotoCount == 2)
-        #expect(memos.value?.photoIds == ["photo-21", "photo-55"])
         #expect(editor.lastRemoved(.memo, of: .photo("photo-21")) == nil && editor.lastRemoved(.link, of: .photo("photo-40")) == nil)
 
         await editor.undo(try #require(editor.lastRemoved(.memo, of: .photo("photo-40"))))
@@ -467,35 +447,26 @@ struct AttachmentFormTests {
             #expect(failed.message == "메모를 되돌리지 못했어요. 다시 시도해 주세요")
             await editor.undo(failed)
         }
-        applyAll()
+        loader.applySavedEdits()
         #expect(editor.removedAttachments.isEmpty)
         #expect(loader.value?.info(of: "photo-40")?.memos.map(\.id) == ["memo-1"])
-        #expect(home.loader.value?.memoPhotoCount == 3)
-        #expect(memos.value?.photoIds == ["photo-21", "photo-40", "photo-55"])
         #expect(Set(try await base.memos()) == Set(library.memos))
     }
 
-    @Test("메모와 링크를 쓰고 고쳤을 때, 다시 읽지 않아도 사진 정보, 메모 모아보기, 폴더 홈에 바로 보여야 한다")
+    @Test("메모와 링크를 쓰고 고쳤을 때, 다시 읽지 않아도 사진 정보에 바로 보여야 한다")
     func everyScreenFollows() async throws {
         let editor = PhotoEditor(repository: base)
         let loader = PhotoLibrary.loader(repository: base, editor: editor)
-        let home = FolderHomeModel(repository: base, editor: editor)
-        let memos = Loader(editor: editor) { [base] in try await MemoCollection(photos: base.allPhotos(), memos: base.memos()) }
         await loader.load()
-        await home.loader.load()
-        await memos.load()
         _ = try await editor.saveMemo(.add(.photo("photo-01"), "새 글"), of: .photo("photo-01"), changeId: "1")
         _ = try await editor.saveMemo(.update("memo-3", "고친 글"), of: .photo("photo-55"), changeId: "2")
         let content = LinkContent(address: "https://stockroll.example/8", label: "롤 #08", app: "stockroll")
         _ = try await editor.saveLink(.add(.photo("photo-01"), content), of: .photo("photo-01"), changeId: "3")
         loader.applySavedEdits()
-        home.loader.applySavedEdits()
-        memos.applySavedEdits()
         #expect(loader.value?.info(of: "photo-01")?.memos.map(\.body) == ["새 글"])
         #expect(loader.value?.info(of: "photo-01")?.links.map(\.app) == ["stockroll"])
         #expect(loader.value?.info(of: "photo-40")?.links.count == 2)
-        #expect(home.loader.value?.memoPhotoCount == 4)
-        #expect(memos.value?.entries.map(\.memo.body).prefix(2) == ["고친 글", "새 글"])
+        #expect(loader.value?.info(of: "photo-55")?.memos.map(\.body) == ["고친 글"])
     }
 }
 

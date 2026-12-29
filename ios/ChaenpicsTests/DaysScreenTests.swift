@@ -159,16 +159,6 @@ struct DaysScreenTests {
         #expect(screen.element("이전 달")?.isEnabled == true && screen.element("다음 달")?.isEnabled == false)
     }
 
-    @Test("메모 모아보기에서 하루 메모를 눌렀을 때, 사진 화면이 아니라 그날이 열려야 한다", .timeLimit(.minutes(1)))
-    func memosOpenDay() async throws {
-        var opened: [FolderRoute] = []
-        let repository = MockPhotoRepository(library: try .load())
-        let screen = try HostedScreen(MemosScreen(repository: repository, editor: PhotoEditor(repository: repository)) { opened.append($0) })
-        try await screen.find("3장 · 하루 1개")
-        try await screen.tap("그날 메모 · 2026.10.02, 제주 첫날. 바람이 많이 불었지만 바다는 맑았다.")
-        #expect(opened == [.day(try gmtDay("2026-10-02"))])
-    }
-
     @Test("사진도 메모도 없을 때, 달력 대신 아직 사진이 없다고 알려야 한다", .timeLimit(.minutes(1)))
     func emptyLibrary() async throws {
         var library = try MockLibrary.load()

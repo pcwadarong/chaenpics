@@ -179,7 +179,7 @@ iOS 사진 앱은 각도를 바꾸면 그림을 키우지 않고 자르기 틀�
 
 | 곳 | 재료 | 방법 |
 | --- | --- | --- |
-| 앱 목록과 그리드를 쓰는 화면(폴더, 폴더 홈 표지, 날짜별, 메모 모아보기, 검색, 지도 핀, 휴지통, 정리 화면) | 512px 썸네일 | `ThumbnailView`가 사진의 `edit_json`을 받아 저장소의 `editedThumbnail`로 그리고, `LibraryCache/PhotoFiles/edited_thumb_sm/{사진 id의 해시}-{edit_json 해시}.jpg`에 둬요 |
+| 앱 목록과 그리드를 쓰는 화면(폴더, 폴더 홈 표지, 날짜별, 검색, 지도 핀, 휴지통, 정리 화면) | 512px 썸네일 | `ThumbnailView`가 사진의 `edit_json`을 받아 저장소의 `editedThumbnail`로 그리고, `LibraryCache/PhotoFiles/edited_thumb_sm/{사진 id의 해시}-{edit_json 해시}.jpg`에 둬요 |
 | 크게 보기 | 1600px 썸네일 | `LargeThumbnails`가 같은 방법으로 `Caches/PhotoFiles/edited_thumb_lg`에 둬요. 큰 썸네일과 합쳐 300MB 규칙 |
 | 확대 | 원본 | 편집한 그림의 긴 변을 4096px 안으로 그려요. 원본은 그 그림에 필요한 만큼만 줄여 풀고(`ZoomedOriginal.decodedEdge`), 풀 때 픽셀 수는 4096×4096(64MB) 안이에요. 그래서 많이 자른 사진은 4096px로 다 줄인 원본보다 크게 풀어 또렷하고, 4,800만 화소 원본도 통째로 풀지 않아요. 원본을 받을지는 편집 뒤 크기(`ZoomedOriginal.shownEdge`)로 재요. 받은 그림은 그린 편집과 함께 들고, 사진의 편집이 바뀌면 보이지 않아요 |
 | 위젯 | 1600px 썸네일 | 편집을 입힌 뒤 가운데를 정사각형으로 잘라요. 편집을 입혀 그리는 사진의 파일 이름(`WidgetSupplier.thumbnailName(of:)`)은 `{사진 id 해시}-{edit_json 해시}.jpg`이고, 편집이 없거나 앱이 모르는 편집이면 전처럼 사진 id 해시만이에요. 이름이 편집을 따라 바뀌어야 편집하거나 원래대로 한 뒤 앱을 열고 닫을 때 다시 그려요 |

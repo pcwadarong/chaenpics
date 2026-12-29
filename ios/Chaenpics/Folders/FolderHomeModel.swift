@@ -27,8 +27,7 @@ struct FolderHomeModel {
     private nonisolated static func fetchHome(from repository: any PhotoRepository) async throws -> FolderHome {
         async let folders = repository.folders()
         async let photos = repository.allPhotos()
-        async let memos = repository.memos()
         async let inboxId = repository.inboxFolderId()
-        return try await FolderHome(folders: folders, photos: photos, memos: memos, inboxId: inboxId)
+        return try await FolderHome(folders: folders, photos: photos, inboxId: inboxId)
     }
 }
