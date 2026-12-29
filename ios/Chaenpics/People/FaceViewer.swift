@@ -4,12 +4,15 @@ import SwiftUI
 /// 흐린 얼굴은 작은 칸으로는 누군지 가릴 수 없어 원본을 받는다. 원본은 이 화면에서 보이는 사진 한 장만 받고,
 /// 오기 전에는 목록 칸이 쓰던 작은 사진을 먼저 보인다. 키우는 손가락은 사진 화면과 같다(`PhotoZoom`).
 ///
+/// 고르는 자리(`FacePicks`)에서 열면 아래에 고르기 버튼이 있고, 보기만 하는 자리(`FaceStrip`)에서 열면 없다.
+///
 /// 얼굴 위치(`FaceBox`)는 편집 전 원본의 것이라 편집을 입히지 않고 그린다(`ThumbnailView`의 얼굴 칸과 같다).
 /// 고르기와 빼기는 늘 보이는 얼굴의 id로 한다. 보는 중에 추천이 바뀌어 그 얼굴이 빠지면 같은 자리의 다음 얼굴로 옮긴다.
 struct FaceViewer: View {
     /// 고르는 자리의 얼굴 전부. 바뀌면 바뀐 목록이 온다.
     let members: [UnknownFace.Member]
-    @Binding var picked: Set<Face.ID>
+    /// 고른 얼굴. nil이면 보기만 한다.
+    let picked: Binding<Set<Face.ID>>?
     let repository: any PhotoRepository
     /// 원본을 받을 사진 정보. 모르면 저장소에 묻는다.
     let photo: (Photo.ID) -> Photo?
@@ -19,8 +22,12 @@ struct FaceViewer: View {
     @State private var faceId: Face.ID
     @State private var isTurning = false
     @State private var tracking = ZoomTracking()
-    /// 보이는 얼굴과 앞뒤 얼굴의 작은 사진. 수백 장을 넘겨도 쌓이지 않게 멀어진 것은 놓는다.
-    @State private var thumbnails: [Photo.ID: Loadable<UIImage>] = [:]
+    /// 보이는 얼굴과 앞뒤 얼굴의 작은 사진.
+    @State private var thumbnails: FaceThumbnails
+    /// 원본이 없는 사진(동영상, 받지 못한 원본)의 큰 사진. 보이는 사진 한 장만 든다.
+    @State private var large: FaceThumbnails
+    /// 바로 앞의 얼굴 목록. 넘기는 중에 추천이 바뀌어 넘어간 얼굴이 목록에 없을 때 같은 자리를 찾는다.
+    @State private var previousIds: [Face.ID] = []
     @State private var original: ZoomedOriginal
     /// 원본을 받으려 한 사진. 동영상이면 원본을 받지 않는다.
     @State private var originalTarget: Photo?
@@ -31,16 +38,18 @@ struct FaceViewer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
-        members: [UnknownFace.Member], start: Face.ID, picked: Binding<Set<Face.ID>>, repository: any PhotoRepository,
+        members: [UnknownFace.Member], start: Face.ID, picked: Binding<Set<Face.ID>>?, repository: any PhotoRepository,
         photo: @escaping (Photo.ID) -> Photo?, purpose: String
     ) {
         self.members = members
-        _picked = picked
+        self.picked = picked
         self.repository = repository
         self.photo = photo
         self.purpose = purpose
         _faceId = State(initialValue: start)
         _original = State(initialValue: ZoomedOriginal(repository: repository, appliesEdit: false))
+        _thumbnails = State(initialValue: FaceThumbnails(repository: repository, size: .small))
+        _large = State(initialValue: FaceThumbnails(repository: repository, size: .large))
     }
 
     private var index: Int? { members.firstIndex { $0.id == faceId } }
@@ -55,21 +64,28 @@ struct FaceViewer: View {
                     .accessibilityHidden(id != faceId)
             }
             .clipped()
-            pickBar
+            if let picked { pickBar(picked) }
         }
         .background(Theme.Colors.paper)
         .accessibilityAction(.escape) { dismiss() }
         .onAppear { showNearby() }
         .onChange(of: faceId) {
             tracking.reset()
+            recoverIfGone()
             showNearby()
         }
-        .onChange(of: members.map(\.id)) { old, new in follow(from: old, to: new) }
+        .onChange(of: isTurning) { recoverIfGone() }
+        .onChange(of: members.map(\.id)) { old, new in
+            previousIds = old
+            follow(from: old, to: new)
+        }
+        .onChange(of: largeTarget, initial: true) { large.show(largeTarget.map { [$0] } ?? []) }
         // 장이 멈춘 뒤에 그 사진의 원본만 받는다. 넘기는 동안 지나간 사진은 받지 않는다.
         .task(id: OriginalRead(photoId: member?.photoId, isTurning: isTurning)) { await loadOriginal() }
         .onDisappear {
             original.release()
-            thumbnails = [:]
+            thumbnails.releaseAll()
+            large.releaseAll()
         }
     }
 
@@ -93,9 +109,9 @@ struct FaceViewer: View {
         .padding(.vertical, 4)
     }
 
-    private var pickBar: some View {
-        let isPicked = picked.contains(faceId)
-        return Button(action: toggle) {
+    private func pickBar(_ picked: Binding<Set<Face.ID>>) -> some View {
+        let isPicked = picked.wrappedValue.contains(faceId)
+        return Button { toggle(picked) } label: {
             HStack(spacing: 8) {
                 CheckBox(isOn: isPicked)
                 Text(purpose)
@@ -115,15 +131,21 @@ struct FaceViewer: View {
     }
 
     /// 보이는 얼굴만 고르거나 뺀다. 목록에서 빠진 얼굴은 건드리지 않는다.
-    private func toggle() {
+    private func toggle(_ picked: Binding<Set<Face.ID>>) {
         guard !isTurning, member != nil else { return }
-        if picked.contains(faceId) { picked.remove(faceId) } else { picked.insert(faceId) }
+        if picked.wrappedValue.contains(faceId) { picked.wrappedValue.remove(faceId) } else { picked.wrappedValue.insert(faceId) }
     }
 
     /// 추천이 바뀌어 보던 얼굴이 빠지면 같은 자리의 얼굴로 옮긴다. 다 빠지면 닫는다.
     private func follow(from old: [Face.ID], to new: [Face.ID]) {
         guard let next = Self.face(following: faceId, from: old, to: new) else { return dismiss() }
         faceId = next
+    }
+
+    /// 넘기는 중에 추천이 바뀌면 다 넘어간 얼굴이 이미 목록에 없을 수 있다. 빈 장에 멈추지 않게 `follow`와 같은 자리로 옮긴다.
+    private func recoverIfGone() {
+        guard !isTurning, index == nil else { return }
+        follow(from: previousIds, to: members.map(\.id))
     }
 
     /// 목록이 `old`에서 `new`로 바뀐 뒤 볼 얼굴. 보던 얼굴이 남았으면 그대로, 빠졌으면 같은 자리(맨 뒤였으면 새 맨 뒤)의 얼굴이다.
@@ -163,11 +185,10 @@ struct FaceViewer: View {
                     ProgressView().frame(width: bounds.width, height: bounds.height)
                 }
             }
-            .overlay(alignment: .bottomTrailing) { originalState(of: member.photoId, on: id) }
             .contentShape(.rect)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("얼굴 \(((members.firstIndex { $0.id == id } ?? 0) + 1).countText)")
-            .accessibilityValue(picked.contains(id) ? "고름" : "뺌")
+            .accessibilityValue(picked.map { $0.wrappedValue.contains(id) ? "고름" : "뺌" } ?? "")
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment: move(by: 1)
@@ -175,6 +196,8 @@ struct FaceViewer: View {
                 @unknown default: break
                 }
             }
+            // 사진 요소 밖에 둬 VoiceOver가 따로 읽는다.
+            .overlay(alignment: .bottomTrailing) { originalState(of: member.photoId, on: id) }
         } else {
             Color.clear
         }
@@ -195,10 +218,21 @@ struct FaceViewer: View {
         }
     }
 
-    /// 원본을 받았으면 원본, 아니면 작은 사진. 둘은 가로세로 비율이 같아 바꿔 그려도 얼굴 자리가 그대로다.
+    /// 원본, 큰 사진, 작은 사진 순으로 있는 것. 셋은 가로세로 비율이 같아 바꿔 그려도 얼굴 자리가 그대로다.
     private func image(of photoId: Photo.ID) -> Loadable<UIImage> {
         if let image = original.image(of: photoId) { return .loaded(image) }
-        return thumbnails[photoId] ?? .loading
+        if case .loaded(let image) = large.images[photoId] { return .loaded(image) }
+        return thumbnails.images[photoId] ?? .loading
+    }
+
+    /// 큰 사진을 받을 사진. 원본을 볼 수 없는 경우(동영상, 받지 못한 원본, 사진 정보를 찾지 못함)에만 받는다.
+    /// 원본이 오면 큰 사진은 쓰이지 않으니 늘 받지 않는다.
+    private var largeTarget: Photo.ID? {
+        guard !isTurning, let photoId = member?.photoId else { return nil }
+        if missingPhotoId == photoId { return photoId }
+        if original.photoId == photoId, original.failed { return photoId }
+        if originalTarget?.id == photoId, originalTarget?.isVideoFile == true { return photoId }
+        return nil
     }
 
     private func loadedImage(of photoId: Photo.ID) -> UIImage? {
@@ -229,21 +263,14 @@ struct FaceViewer: View {
     /// 보이는 얼굴과 앞뒤 얼굴의 작은 사진을 읽고, 그 밖의 것은 놓는다. 목록 칸이 이미 받아 둔 크기라 바로 온다.
     private func showNearby() {
         guard let index else { return }
-        let nearby = Set([index - 1, index, index + 1].filter(members.indices.contains).map { members[$0].photoId })
-        for id in Set(thumbnails.keys).subtracting(nearby) { thumbnails[id] = nil }
-        for id in nearby where thumbnails[id] == nil {
-            thumbnails[id] = .loading
-            Task {
-                let image = try? await repository.editedThumbnail(for: id, editJson: nil, size: .small)
-                // 그사이 멀어져 놓은 사진은 다시 넣지 않는다.
-                guard case .loading = thumbnails[id] else { return }
-                thumbnails[id] = image.map { .loaded($0) } ?? .failed
-            }
-        }
+        thumbnails.show(Set([index - 1, index, index + 1].filter(members.indices.contains).map { members[$0].photoId }))
     }
 
     private func loadOriginal() async {
         guard !isTurning, let photoId = member?.photoId else { return }
+        // 휙휙 넘기며 잠깐 지나간 장은 받지 않는다. 장이 0.3초 머물러야 받는다.
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
         var found = photo(photoId)
         if found == nil { found = try? await repository.photo(id: photoId) }
         guard !Task.isCancelled else { return }
@@ -299,6 +326,54 @@ struct FaceViewer: View {
 
     private func centered(_ location: CGPoint, in bounds: CGSize) -> CGPoint {
         CGPoint(x: location.x - bounds.width / 2, y: location.y - bounds.height / 2)
+    }
+}
+
+/// 크게 보기의 작은 사진. 보이는 얼굴과 앞뒤 얼굴의 사진만 들고 있어, 수백 장을 넘겨도 쌓이지 않는다.
+///
+/// 읽기마다 표를 두고, 끝날 때 그 표가 아직 그 사진의 마지막 읽기일 때만 쓴다. 멀리 넘겼다 돌아와 다시 읽는 사이
+/// 앞의 읽기가 늦게 실패하면, 표 없이는 새 읽기의 결과를 "불러오지 못했어요"로 덮는다. 취소는 이미 끝난 읽기를 막지 못한다.
+@MainActor @Observable
+final class FaceThumbnails {
+    private(set) var images: [Photo.ID: Loadable<UIImage>] = [:]
+
+    private let fetch: @Sendable (Photo.ID) async throws -> UIImage
+    private var reads: [Photo.ID: (token: UUID, task: Task<Void, Never>)] = [:]
+
+    init(fetch: @escaping @Sendable (Photo.ID) async throws -> UIImage) {
+        self.fetch = fetch
+    }
+
+    /// 얼굴 칸(`ThumbnailView`의 얼굴 init)과 같이 편집 없이 읽는다. 얼굴 위치가 편집 전 원본의 것이다.
+    convenience init(repository: any PhotoRepository, size: ThumbnailSize) {
+        self.init { try await repository.editedThumbnail(for: $0, editJson: nil, size: size) }
+    }
+
+    /// 이 사진들만 들고 있는다. 없던 사진은 읽고, 빠진 사진은 놓는다.
+    func show(_ photoIds: Set<Photo.ID>) {
+        for id in Set(images.keys).subtracting(photoIds) { release(id) }
+        for id in photoIds where images[id] == nil { read(id) }
+    }
+
+    func releaseAll() {
+        for id in Array(images.keys) { release(id) }
+    }
+
+    private func read(_ id: Photo.ID) {
+        let token = UUID()
+        images[id] = .loading
+        let task = Task { [weak self, fetch] in
+            let image = try? await fetch(id)
+            guard let self, reads[id]?.token == token else { return }
+            images[id] = image.map { .loaded($0) } ?? .failed
+            reads[id] = nil
+        }
+        reads[id] = (token, task)
+    }
+
+    private func release(_ id: Photo.ID) {
+        reads.removeValue(forKey: id)?.task.cancel()
+        images[id] = nil
     }
 }
 

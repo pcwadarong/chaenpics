@@ -1,15 +1,16 @@
 import SwiftUI
 
 /// 얼굴이나 사람의 이름을 정한다. 이미 있는 이름이면 같은 사람인지 묻고, 사진이 바뀌면 장 수를 확인받는다.
+///
+/// 얼굴은 장 수를 확인받는 자리에서 이름을 붙일 얼굴을 고른다. 처음엔 모두 골라져 있고, 칸을 눌러 뺀다.
+/// 버튼에 고른 얼굴이 나온 사진의 장 수와 이름을 적어("사진 3장에 엄마 이름 붙이기") 누르는 것이 장 수 확인이다
+/// (소유자 결정 2026-12-29). 고르는 자리와 확인하는 자리를 나누면 한 번 더 화면이 바뀌어 번거로웠다.
 struct NamingSheet: View {
     let model: PeopleModel
     let repository: any PhotoRepository
     /// 합친 뒤에 남은 사람을 알린다.
     var didMerge: (Tag.ID) -> Void = { _ in }
 
-    /// 얼굴 묶음에서 뺀 얼굴. 물은 사람에 "맞아요"를 눌렀으면 그 사람으로 저장할 때만 뺀 얼굴을 아니라고 적는다.
-    /// "기존 인물" 목록에서 골랐거나 새 이름을 적었으면 누구인지 답하지 않은 것이라 적지 않는다.
-    private let rest: Set<Face.ID>
     private let suggestedId: Tag.ID?
     /// "기존 인물" 목록에서 넘어왔으면 목록으로 돌아가는 길.
     private let back: BackButton.Stop?
@@ -18,6 +19,8 @@ struct NamingSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var form: NamingForm
+    /// 이름을 붙일 얼굴. 얼굴이 아닌 것은 비어 있다.
+    @State private var picked: Set<Face.ID>
     @State private var isHiding = false
     @State private var hideError: String?
     @FocusState private var isNameFocused: Bool
@@ -26,20 +29,32 @@ struct NamingSheet: View {
     /// - `existing`: "기존 인물" 목록에서 골랐다.
     /// 둘 다 이름을 다시 묻지 않고 장 수 확인부터 연다. 둘 다 없는 얼굴은 "새 인물"이라 이름을 적는 데서 시작한다.
     init(
-        subject: NamingSubject, name: String = "", suggested: Tag? = nil, existing: Tag? = nil, rest: Set<Face.ID> = [],
+        subject: NamingSubject, name: String = "", suggested: Tag? = nil, existing: Tag? = nil,
         back: BackButton.Stop? = nil, model: PeopleModel, repository: any PhotoRepository,
         didMerge: @escaping (Tag.ID) -> Void = { _ in }
     ) {
         self.model = model
         self.repository = repository
         self.didMerge = didMerge
-        self.rest = rest
         self.back = back
         suggestedId = suggested?.id
         startsWithName = suggested == nil && existing == nil
         let form = NamingForm(subject: subject, name: name)
         if let chosen = suggested ?? existing { form.chooseExisting(chosen) }
         _form = State(initialValue: form)
+        if case .face(let face) = subject { _picked = State(initialValue: face.faceIds) } else { _picked = State(initialValue: []) }
+    }
+
+    /// 얼굴의 장 수를 확인받으며 고르는 중인 얼굴 묶음.
+    private var pickingFace: UnknownFace? {
+        guard case .face(let face) = form.subject, case .confirming = form.step else { return nil }
+        return face
+    }
+
+    /// 저장할 얼굴. 고른 얼굴만 남긴 묶음이다.
+    private var pickedSubject: NamingSubject {
+        if case .face(let face) = form.subject { return .face(face.only(picked)) }
+        return form.subject
     }
 
     private var tags: [Tag] { model.loader.value?.tags ?? [] }
@@ -53,9 +68,9 @@ struct NamingSheet: View {
         }
     }
 
-    /// 바뀌는 사진의 장 수. 합칠 때는 휴지통에 있는 사진도 바뀐다.
+    /// 바뀌는 사진의 장 수. 합칠 때는 휴지통에 있는 사진도 바뀐다. 얼굴은 고른 얼굴이 나온 사진만 센다.
     private var count: (all: Int, trashed: Int) {
-        switch form.subject {
+        switch pickedSubject {
         case .face(let face): (face.photoIds.count, 0)
         case .person(let tag): model.loader.value?.taggedCount(of: tag.id) ?? (0, 0)
         case .newPet: (0, 0)
@@ -63,15 +78,25 @@ struct NamingSheet: View {
     }
 
     var body: some View {
-        SheetScaffold(title: title, isCloseDisabled: form.saving.isSaving || isHiding, back: back) {
-            if case .face(let face) = form.subject { FaceStrip(face: face, repository: repository) }
+        SheetScaffold(title: title, subtitle: pickingSubtitle, isCloseDisabled: form.saving.isSaving || isHiding, back: back) {
+            if let face = pickingFace {
+                FacePicks(
+                    members: face.members, picked: $picked, repository: repository, photo: { model.loader.value?.photo($0) }
+                )
+                .disabled(form.saving.isSaving)
+            } else if case .face(let face) = form.subject {
+                FaceStrip(face: face, repository: repository, photo: { model.loader.value?.photo($0) })
+            }
             switch form.step {
             case .editing: editing
             case .asking(let tag): question(tag)
-            case .confirming(let name): confirmation(name)
+            case .confirming(let name): if pickingFace == nil { confirmation(name) }
             case .outdated: EmptyView()
             }
-            if let errorMessage = form.saving.errorMessage ?? hideError { ErrorText(errorMessage).id(errorMessage) }
+            if pickingFace == nil, let errorMessage = form.saving.errorMessage ?? hideError { ErrorText(errorMessage).id(errorMessage) }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if pickingFace != nil, case .confirming(let name) = form.step { pickingBar(name) }
         }
         // 저장됐는지 모르는 채로 닫았을 수 있어, 저장된 값을 다시 읽는다.
         .onDisappear { if form.saving.errorMessage != nil { model.reload() } }
@@ -121,6 +146,38 @@ struct NamingSheet: View {
         button("다른 \(kindName)이에요") { form.chooseDifferentPerson(among: tags) }
     }
 
+    private var pickingSubtitle: String? {
+        guard let face = pickingFace else { return nil }
+        return "\(face.members.count.countText)개 중 \(picked.count.countText)개 골랐어요"
+    }
+
+    /// 얼굴을 고르는 자리의 아래 막대. 버튼이 장 수와 이름을 말해 누르는 것이 장 수 확인이다.
+    private func pickingBar(_ name: PersonName) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let errorMessage = form.saving.errorMessage { ErrorText(errorMessage).id(errorMessage) }
+            if case .existing(let id) = name, isHidden(id) { message("숨긴 \(kindName)이라 저장한 뒤에도 숨겨져 있어요") }
+            Button { save(name) } label: {
+                Text(form.saving.isSaving ? "저장하는 중" : pickingButton(name)).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(OutlineButtonStyle(
+                height: Theme.Spacing.minTouchTarget, prominence: .selected, typeface: .body(Theme.Fonts.label.weight(.bold))
+            ))
+            .disabled(!form.saving.isReady || picked.isEmpty)
+        }
+        .sheetBarStyle()
+    }
+
+    private func pickingButton(_ name: PersonName) -> String {
+        "사진 \(count.all.photoCountText)에 \(personName(name)) 이름 붙이기"
+    }
+
+    private func personName(_ name: PersonName) -> String {
+        switch name {
+        case .new(let name): name
+        case .existing(let id): tags.first { $0.id == id }?.name ?? form.name
+        }
+    }
+
     @ViewBuilder
     private func confirmation(_ name: PersonName) -> some View {
         message(confirmationText(name))
@@ -151,13 +208,19 @@ struct NamingSheet: View {
     }
 
     private func save(_ name: PersonName) {
-        // 누른 순간에 보이던 장 수를 보낸다.
+        // 누른 순간에 보이던 장 수와 고른 얼굴을 보낸다. 뺀 얼굴은 이름이 붙은 뒤 카드에 바로 다음으로 보인다.
+        // 물은 사람에 "맞아요"를 눌렀으면 그 사람으로 저장할 때만 뺀 얼굴을 아니라고 적는다. "기존 인물" 목록에서 골랐거나
+        // 새 이름을 적었으면 누구인지 답하지 않은 것이라 적지 않는다.
         let confirmedCount = count.all
+        let subject = pickedSubject
+        var rest = Set<Face.ID>()
+        if case .face(let face) = form.subject { rest = face.faceIds.subtracting(picked) }
         let declinesRest = suggestedId.map { name == .existing($0) } ?? false
         Task {
-            let isSaved = await form.save(name) {
+            let faces: Set<Face.ID> = if case .face(let face) = subject { face.faceIds } else { [] }
+            let isSaved = await form.save(name, faces: faces) {
                 try await model.save(
-                    form.subject, as: $0, confirmedCount: confirmedCount, changeId: $1, rest: rest, declinesRest: declinesRest
+                    subject, as: $0, confirmedCount: confirmedCount, changeId: $1, rest: rest, declinesRest: declinesRest
                 )
             }
             guard isSaved else { return }
@@ -200,15 +263,13 @@ struct NamingSheet: View {
     }
 }
 
-/// "이 얼굴 누구예요?"의 "기존 인물". 이름 붙은 사람 중 하나를 고르면 이름을 다시 묻지 않고 장 수 확인으로 넘어간다.
+/// "이 얼굴 누구예요?"의 "기존 인물". 이름 붙은 사람 중 하나를 고르면 이름을 다시 묻지 않고, 장 수를 확인받으며 얼굴을 고르는 데로 넘어간다.
 ///
-/// 얼굴은 시트를 열 때 고른 것으로 정해 둔다. 그사이 카드의 얼굴이 바뀌거나 인물 탭을 다시 읽어도 고르지 않은 얼굴이나
+/// 얼굴은 시트를 열 때의 묶음으로 정해 둔다. 그사이 카드의 얼굴이 바뀌거나 인물 탭을 다시 읽어도 고르지 않은 얼굴이나
 /// 다른 묶음에는 이름이 붙지 않는다. 그 얼굴에 서버에서 이름이 붙었으면 저장할 때 서버가 거절한다(`facesChanged`).
 struct ExistingPersonSheet: View {
-    /// 고른 얼굴만 남긴 묶음.
+    /// 누른 순간의 카드 묶음. 이름을 붙일 얼굴은 사람을 고른 다음 장 수를 확인받으며 고른다.
     let face: UnknownFace
-    /// 묶음에서 뺀 얼굴. 이름이 붙은 뒤 카드에 바로 다음으로 보인다.
-    let rest: Set<Face.ID>
     /// 카드가 물은 닮은 사람. 목록 맨 앞에 둔다.
     let suggestedId: Tag.ID?
     let model: PeopleModel
@@ -219,14 +280,14 @@ struct ExistingPersonSheet: View {
     var body: some View {
         if let chosen {
             NamingSheet(
-                subject: .face(face), existing: chosen, rest: rest, back: .init(name: "기존 인물") { self.chosen = nil },
+                subject: .face(face), existing: chosen, back: .init(name: "기존 인물") { self.chosen = nil },
                 model: model, repository: repository
             )
             // 다른 사람을 고르면 확인할 이름과 저장 상태를 새로 시작한다.
             .id(chosen.id)
         } else {
             SheetScaffold(title: "기존 인물") {
-                FaceStrip(face: face, repository: repository)
+                FaceStrip(face: face, repository: repository, photo: { model.loader.value?.photo($0) })
                 let candidates = model.loader.value?.namingCandidates(first: suggestedId) ?? []
                 if candidates.isEmpty {
                     Text("아직 이름을 붙인 사람이 없어요")

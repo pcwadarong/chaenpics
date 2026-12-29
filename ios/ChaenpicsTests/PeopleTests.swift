@@ -850,9 +850,10 @@ struct PeopleScreenTests {
         try await type("민수", in: screen)
         try await waitUntil { screen.element("저장")?.isEnabled == true }
         try await screen.tap("저장")
-        try await screen.find("이 얼굴이 나온 사진 4장에 ‘민수’ 이름을 붙여요")
+        // 장 수를 확인받는 자리에서 얼굴을 고른다. 처음엔 모두 골라져 있다.
+        try await screen.find("4개 중 4개 골랐어요")
         #expect(try await repository.tags().allSatisfy { $0.name != "민수" })
-        try await screen.tap("4장에 이름 붙이기")
+        try await screen.tap("사진 4장에 민수 이름 붙이기")
         try await screen.find("민수, 4장")
         try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
         try await screen.tap("되돌리기")

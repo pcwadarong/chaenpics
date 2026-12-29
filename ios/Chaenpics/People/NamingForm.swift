@@ -25,7 +25,13 @@ final class NamingForm {
         failureMessage: "저장하지 못했어요. 다시 시도해 주세요", purgingMessage: "완전히 지우는 중인 사진이 있어 저장할 수 없어요"
     )
     /// 저장됐는지 모르는 채로 다시 누를 수 있어, 같은 요청은 같은 id로 보낸다.
-    private var changeIds: [PersonName: PhotoChange.ID] = [:]
+    /// 고른 얼굴이 달라지면 다른 요청이라 새 id다. 같은 id로 다른 얼굴을 보내면 앞의 저장으로 여겨질 수 있다.
+    private var changeIds: [ChangeKey: PhotoChange.ID] = [:]
+
+    private struct ChangeKey: Hashable {
+        let name: PersonName
+        let faces: Set<Face.ID>
+    }
 
     init(subject: NamingSubject, name: String = "") {
         self.subject = subject
@@ -71,9 +77,11 @@ final class NamingForm {
         step = .editing
     }
 
-    func save(_ name: PersonName, with store: Store) async -> Bool {
-        let changeId = changeIds[name] ?? UUID().uuidString.lowercased()
-        changeIds[name] = changeId
+    /// `faces`는 이번에 이름을 붙이는 얼굴이다. 얼굴이 아닌 것은 비워 둔다.
+    func save(_ name: PersonName, faces: Set<Face.ID> = [], with store: Store) async -> Bool {
+        let key = ChangeKey(name: name, faces: faces)
+        let changeId = changeIds[key] ?? UUID().uuidString.lowercased()
+        changeIds[key] = changeId
         return await saving.save({ try await store(name, changeId) }, changedMessage: { error in
             switch error {
             case PhotoRepositoryError.tagNameTaken(let tag):
