@@ -22,6 +22,8 @@ actor MockPhotoRepository: PhotoRepository {
         var missingOriginalIds: Set<Photo.ID> = []
         /// 아직 `GET /copy-groups`가 없는 서버(404)처럼 사본 묶음을 주지 않는다.
         var hasNoCopyGroups = false
+        /// `GET /copy-groups`가 500으로 답하는 서버처럼 사본 묶음 읽기만 실패한다.
+        var failsCopyGroups = false
     }
 
     /// 사진 한 장에서 바꾼 값. 사진의 값, 태그, 메모, 링크를 같은 기록에 남겨 같은 방법으로 되돌린다.
@@ -549,6 +551,7 @@ actor MockPhotoRepository: PhotoRepository {
     /// 서버의 `GET /copy-groups`처럼 휴지통 사진, 다시 추천 안 함으로 한 짝, RAW와 JPEG 묶음, 같은 비슷한 사진 묶음에 든 짝을 뺀다.
     func copyGroups() async throws -> CopyGroups? {
         guard !trouble.hasNoCopyGroups else { return nil }
+        if trouble.failsCopyGroups { throw APIError.server(status: 500, code: "internal") }
         let shown = Dictionary(uniqueKeysWithValues: library.photos.filter { $0.deletedAt == nil }.map { ($0.id, $0) })
         let groupIds = Dictionary(grouping: library.similarMembers, by: \.photoId).mapValues { Set($0.map(\.groupId)) }
         let pairs = library.copyPairs.filter { pair in

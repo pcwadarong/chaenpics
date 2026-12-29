@@ -123,6 +123,19 @@ final class CleanupUITests: AppUITestCase {
         XCTAssertTrue(kept.exists)
     }
 
+    /// 사본 묶음 읽기만 실패하면(500) 다른 분류는 그대로 보이고, 사본 분류 없이 알림을 띄워야 한다.
+    func testCopyGroupsFailureKeepsOtherKinds() {
+        app.launchEnvironment["MOCK_COPY_GROUPS_FAIL"] = "1"
+        app.launch()
+        open("정리")
+        assertText("정리하면 아낄 수 있는 용량이에요")
+        assertText("똑같아 보이는 사진을 불러오지 못했어요")
+        // 카드의 이름은 "분류, 설명, 용량"이다. 알림의 글과 겹치지 않게 쉼표까지 본다.
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '똑같아 보이는 사진,'")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["다시 시도"].exists)
+        capture("copy-failed")
+    }
+
     /// 똑같아 보이는 사진은 지울 사진을 미리 고르지 않고, 크게 넘겨 견준 뒤 고른 칸만 지우며, 묶음 전체를 고르면 알려야 한다.
     /// 서버가 주소를 모르면 분류가 없어야 한다(전 화면). 고른 것과 지울 대상의 계산은 단위 테스트(`CopyCleanupModelTests`)가 본다.
     func testCopyGroupsCompareTrashAndDismiss() {
@@ -142,12 +155,11 @@ final class CleanupUITests: AppUITestCase {
         // 세 번째 카드라 반쯤 보인다. 보이는 왼쪽을 누르면 화면이 고른 카드를 가운데로 가져온다.
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
         assertText("똑같아 보이는 사진 · 2묶음")
-        // 모두 고르면 원본까지 골라져서 두지 않는다.
+        // 모두 고르면 남길 한 장까지 골라져서 두지 않는다.
         XCTAssertFalse(app.buttons["모두 고르기"].exists)
         assertText("3장 · 일부는 다를 수 있음")
         XCTAssertTrue(waitUntil(timeout: 5) { self.photoButtons.count >= 3 })
         XCTAssertFalse(photoButtons.allElementsBoundByIndex.contains(where: \.isSelected))
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS ', 원본 같음,'")).firstMatch.exists)
         capture("copy-after")
         app.swipeUp()
         capture("copy-after-scrolled")

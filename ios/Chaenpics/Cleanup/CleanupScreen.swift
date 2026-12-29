@@ -43,6 +43,12 @@ struct CleanupScreen: View {
                     SaveNotice(message: message, buttonTitle: "다시 저장", action: model.retry, close: model.dismissFailures)
                         .id(message)
                 }
+                if model.isCopyFailureShown {
+                    SaveNotice(
+                        message: "똑같아 보이는 사진을 불러오지 못했어요", buttonTitle: "다시 시도",
+                        action: model.reload, close: model.closeCopyFailure
+                    )
+                }
                 if let dismissal = model.dismissal {
                     // 알림이 사라져도 "다시 추천 안 하기로 한 항목"에서 되돌릴 수 있어 잠깐만 띄운다.
                     TimedNotice(

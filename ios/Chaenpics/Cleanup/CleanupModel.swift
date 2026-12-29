@@ -9,8 +9,11 @@ final class CleanupModel: MoveDestinations {
     private(set) var savingIds: Set<CleanupItem.ID> = []
     /// 마지막으로 다시 추천 안 함으로 한 항목. 아래 알림에서 한 번에 되돌린다.
     private(set) var dismissal: [CleanupItem.ID]?
-    /// 저장하지 못한 선택. 다시 추천 안 하려던 것은 true, 되돌리려던 것은 false다. 화면에는 저장된 값만 보여준다.
-    private var failedChoices: [CleanupItem.ID: Bool] = [:]
+    /// `dismissal`을 저장할 때 보낸 기록. 되돌리기는 이것만 지운다.
+    /// 사본 묶음은 예전에 숨긴 짝과 이어져 모아 보는 목록에서 한 묶음이 되어서, 그 묶음을 되돌리면 이번에 보내지 않은 짝까지 지워진다.
+    private var dismissalTargets: [CleanupItem.ID: [CleanupItem.ID]] = [:]
+    /// 저장하지 못한 선택. 화면에는 저장된 값만 보여준다.
+    private var failedChoices: [CleanupItem.ID: FailedChoice] = [:]
     /// 남기기를 저장하는 중인 임시 태그.
     private(set) var keepingTagIds: Set<Tag.ID> = []
     /// 남기기를 저장하지 못한 임시 태그.
@@ -38,24 +41,26 @@ final class CleanupModel: MoveDestinations {
         async let inboxId = repository.inboxFolderId()
         async let tags = repository.tags()
         async let photoTags = repository.photoTags()
-        async let copyGroups = copies.read(from: repository)
+        async let copyRead = copies.read(from: repository)
+        let copy = try await copyRead
         return try await CleanupContents(
             photos: photos, folders: folders, similarMembers: members, dismissed: dismissed,
-            tags: tags, photoTags: photoTags, copies: copyGroups, inboxId: inboxId, readAt: now()
+            tags: tags, photoTags: photoTags, copies: copy.groups, copyFailure: copy.failure, inboxId: inboxId, readAt: now()
         )
     }
 
     /// 다시 추천 안 함으로 하거나(true) 되돌린다. 누른 항목은 바로 목록에서 빼고 저장은 뒤에서 한다.
     /// 서버가 한 번에 하나씩 받아서 앱이 묶어 보낸다(`maxConcurrentSaves`개씩). 저장하지 못한 것만 목록에 다시 나오고 아래 알림으로 알린다.
     /// 되돌리기 알림은 이번에 저장한 것 모두를 한 번에 되돌린다.
-    func setDismissed(_ isDismissed: Bool, _ ids: [CleanupItem.ID]) async {
+    /// `targets`에 있는 항목은 지금 목록으로 셈하지 않고 그 기록을 보낸다(되돌리기, 다시 저장).
+    func setDismissed(_ isDismissed: Bool, _ ids: [CleanupItem.ID], targets given: [CleanupItem.ID: [CleanupItem.ID]] = [:]) async {
         let ids = ids.filter { savingIds.insert($0).inserted }
         guard !ids.isEmpty else { return }
         for id in ids { failedChoices[id] = nil }
         if isDismissed { dismissal = nil }
         defer { savingIds.subtract(ids) }
         let targets = Dictionary(uniqueKeysWithValues: ids.map { id in
-            (id, (isDismissed ? loader.value?.dismissalIds(dismissing: id) : loader.value?.dismissalIds(restoring: id)) ?? [id])
+            (id, given[id] ?? (isDismissed ? loader.value?.dismissalIds(dismissing: id) : loader.value?.dismissalIds(restoring: id)) ?? [id])
         })
         let results = await Self.forEach(ids, limit: Self.maxConcurrentSaves) { [repository] id in
             // 짝마다 남은 기록을 차례로 지운다. 항목의 id가 맨 뒤라 중간에 실패해도 다시 저장할 수 있다.
@@ -67,8 +72,11 @@ final class CleanupModel: MoveDestinations {
                 }
             } catch {
                 // 사본 묶음은 짝을 모두 함께 바꾼다. 일부만 바뀌면 남은 짝끼리 반쪽 묶음으로 보여서, 바꾼 짝을 되돌려 둔다.
-                if id.kind == .copyPair {
-                    for target in saved.reversed() { try? await repository.setDismissed(!isDismissed, target) }
+                guard id.kind == .copyPair else { throw error }
+                do {
+                    for target in saved.reversed() { try await repository.setDismissed(!isDismissed, target) }
+                } catch {
+                    throw PartialDismissal()
                 }
                 throw error
             }
@@ -79,10 +87,15 @@ final class CleanupModel: MoveDestinations {
                 for target in targets[id] ?? [id] { contents.setDismissed(target, at: isDismissed ? now() : nil) }
             }
         }
-        for id in ids where results[id] != nil { failedChoices[id] = isDismissed }
-        if isDismissed, !saved.isEmpty { dismissal = saved }
-        if results.values.contains(where: { $0 is PhotoRepositoryError }) {
-            // 저장소가 거절했으면 화면의 항목이 이미 없어진 것이다.
+        for id in ids where results[id] != nil {
+            failedChoices[id] = FailedChoice(isDismissed: isDismissed, targets: targets[id] ?? [id], isPartial: results[id] is PartialDismissal)
+        }
+        if isDismissed, !saved.isEmpty {
+            dismissal = saved
+            dismissalTargets = targets.filter { saved.contains($0.key) }
+        }
+        if results.values.contains(where: { $0 is PhotoRepositoryError || $0 is PartialDismissal }) {
+            // 저장소가 거절했으면 화면의 항목이 이미 없어진 것이다. 일부만 저장됐으면 서버에 있는 그대로 다시 보인다.
             await loader.load()
         } else if !saved.isEmpty {
             // 읽는 중이었으면 그 읽기가 버려져서, 다른 곳에서 바뀐 사진을 놓친다.
@@ -94,7 +107,8 @@ final class CleanupModel: MoveDestinations {
     func undoDismissal() {
         guard let dismissal else { return }
         self.dismissal = nil
-        Task { await setDismissed(false, dismissal) }
+        let targets = dismissalTargets
+        Task { await setDismissed(false, dismissal, targets: targets) }
     }
 
     /// 알림 시간이 다 됐을 때. 그사이 새 알림이 떴으면 그건 두고 그 알림 몫만 닫는다.
@@ -194,30 +208,47 @@ final class CleanupModel: MoveDestinations {
         return rest.defaultCellIds.isEmpty ? nil : rest
     }
 
-    /// 다시 읽어 보니 이미 저장됐거나 없어진 항목은 빠진다.
-    private var pendingChoices: [CleanupItem.ID: Bool] {
+    /// 저장하지 못한 선택. 다시 추천 안 하려던 것은 `isDismissed`가 참이고, 다시 저장할 때 `targets`를 그대로 보낸다.
+    private struct FailedChoice {
+        let isDismissed: Bool
+        let targets: [CleanupItem.ID]
+        /// 사본 묶음의 짝 일부만 저장됐고 되돌리지도 못했다. 다시 읽으면 묶음이 갈라지거나 id가 바뀌어 목록으로는 찾을 수 없다.
+        let isPartial: Bool
+    }
+
+    /// 사본 묶음을 일부만 저장했고, 저장한 짝을 되돌리지도 못했다.
+    private struct PartialDismissal: Error {}
+
+    /// 다시 읽어 보니 이미 저장됐거나 없어진 항목은 빠진다. 일부만 저장한 것은 다시 저장하거나 닫을 때까지 남는다.
+    private var pendingChoices: [CleanupItem.ID: FailedChoice] {
         guard let contents = loader.value else { return failedChoices }
         let shownIds = Set(CleanupKind.allCases.flatMap(contents.items).map(\.id))
         let dismissedIds = Set(contents.dismissedItems.map(\.id))
-        return failedChoices.filter { ($0.value ? shownIds : dismissedIds).contains($0.key) }
+        return failedChoices.filter { $0.value.isPartial || ($0.value.isDismissed ? shownIds : dismissedIds).contains($0.key) }
     }
 
     var failureMessage: String? {
         let choices = pendingChoices
-        let texts = [(true, "다시 추천 안 함"), (false, "다시 추천하기")].compactMap { isDismissed, name in
-            let count = choices.count { $0.value == isDismissed }
-            return count == 0 ? nil : "\(name) \(count.countText)개"
+        func texts(isPartial: Bool) -> [String] {
+            [(true, "다시 추천 안 함"), (false, "다시 추천하기")].compactMap { isDismissed, name in
+                let count = choices.values.count { $0.isDismissed == isDismissed && $0.isPartial == isPartial }
+                return count == 0 ? nil : "\(name) \(count.countText)개"
+            }
         }
         let keepCount = pendingKeepIds.count
-        let all = texts + (keepCount == 0 ? [] : ["태그 남기기 \(keepCount.countText)개"])
-        return all.isEmpty ? nil : all.joined(separator: ", ") + "를 저장하지 못했어요"
+        let failed = texts(isPartial: false) + (keepCount == 0 ? [] : ["태그 남기기 \(keepCount.countText)개"])
+        let partial = texts(isPartial: true)
+        let sentences = (failed.isEmpty ? [] : [failed.joined(separator: ", ") + "를 저장하지 못했어요"])
+            + (partial.isEmpty ? [] : [partial.joined(separator: ", ") + "를 일부만 저장했어요"])
+        return sentences.isEmpty ? nil : sentences.joined(separator: ". ")
     }
 
+    /// 처음 보내려던 기록을 모두 다시 보낸다. 이미 저장된 기록을 다시 보내도 서버는 같은 값으로 둔다.
     func retry() {
         let choices = pendingChoices
         for isDismissed in [true, false] {
-            let ids = choices.filter { $0.value == isDismissed }.map(\.key)
-            if !ids.isEmpty { Task { await setDismissed(isDismissed, ids) } }
+            let retried = choices.filter { $0.value.isDismissed == isDismissed }
+            if !retried.isEmpty { Task { await setDismissed(isDismissed, Array(retried.keys), targets: retried.mapValues(\.targets)) } }
         }
         let tags = loader.value?.temporaryTags.map(\.tag) ?? []
         for tag in tags where pendingKeepIds.contains(tag.id) { Task { await keep(tag) } }
@@ -251,6 +282,16 @@ final class CleanupModel: MoveDestinations {
 
     func reload() { Task { await loader.load() } }
 
+    /// 사본 묶음을 읽지 못한 알림. 닫으면 같은 실패가 이어지는 동안은 다시 띄우지 않는다.
+    var isCopyFailureShown: Bool {
+        guard let failure = loader.value?.copyFailure else { return false }
+        return failure != closedCopyFailure
+    }
+
+    private var closedCopyFailure: Int?
+
+    func closeCopyFailure() { closedCopyFailure = loader.value?.copyFailure }
+
     var tree: FolderTree? { loader.value?.tree }
     var inboxId: Folder.ID? { loader.value?.inboxId }
 
@@ -264,16 +305,33 @@ final class CleanupModel: MoveDestinations {
 /// 마지막으로 읽은 사본 묶음. 서버에 닿지 못하면 이것을 보인다. 다른 분류도 오프라인에서는 받아 둔 목록을 보여서 같게 한다.
 /// 사본은 `/sync`에 들지 않아 디스크에 두지 않는다. 앱을 새로 켜고 처음부터 오프라인이면 분류가 보이지 않는다.
 private actor LastCopyGroups {
-    private var last: CopyGroups?
+    struct Read {
+        /// nil이면 분류를 숨긴다.
+        var groups: CopyGroups?
+        /// 읽지 못했으면 몇 번째로 이어진 실패인지(`CleanupContents.copyFailure`).
+        var failure: Int?
+    }
 
-    /// 서버가 이 주소를 모르면(404) nil이고 분류를 숨긴다. 닿지 못한 것 말고 다른 실패는 다른 목록처럼 던진다.
-    func read(from repository: any PhotoRepository) async throws -> CopyGroups? {
+    private var last: CopyGroups?
+    private var failures = 0
+    private var isFailing = false
+
+    /// 서버가 이 주소를 모르면(404) 분류를 숨긴다. 그 밖의 실패(500, 모르는 답 모양)는 이 분류만 숨기고 알린다.
+    /// 다른 목록처럼 던지면 정리 탭 전체가 읽기 실패로 막힌다. 사본은 늦게 붙은 기능이라 이것 때문에 다른 분류를 못 보면 안 된다.
+    func read(from repository: any PhotoRepository) async throws -> Read {
         do {
             let groups = try await repository.copyGroups()
             last = groups
-            return groups
+            isFailing = false
+            return Read(groups: groups)
         } catch APIError.unreachable {
-            return last
+            return Read(groups: last)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if !isFailing { failures += 1 }
+            isFailing = true
+            return Read(groups: nil, failure: failures)
         }
     }
 }

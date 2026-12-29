@@ -45,10 +45,19 @@ actor Counter {
     }
 }
 
-/// 사본 묶음 읽기가 서버에 닿는지.
+/// 사본 묶음 읽기가 어떻게 실패하는지. nil이면 실패하지 않는다.
 actor CopyGroupsServer {
-    private(set) var isUnreachable = false
-    func set(unreachable: Bool) { isUnreachable = unreachable }
+    private(set) var failure: (any Error)?
+    func set(unreachable: Bool) { failure = unreachable ? APIError.unreachable(.notConnectedToInternet) : nil }
+    func set(failure: (any Error)?) { self.failure = failure }
+}
+
+/// 다시 추천 안 함(true)이나 되돌리기(false)가 실패할 짝. 차례가 아니라 무엇을 보냈는지로 정해서, 여러 묶음을 함께 보내도 같은 짝만 실패한다.
+actor FailingDismissals {
+    private struct Choice: Hashable { let isDismissed: Bool, id: DismissedCleanupItem.ID }
+    private var choices: Set<Choice> = []
+    func set(_ choices: [(isDismissed: Bool, id: DismissedCleanupItem.ID)]) { self.choices = Set(choices.map { Choice(isDismissed: $0.isDismissed, id: $0.id) }) }
+    func fails(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) -> Bool { choices.contains(Choice(isDismissed: isDismissed, id: id)) }
 }
 
 /// 서버에 닿는지. 끄면 `ScriptedRepository.serverFolderIds`가 nil이다(받아 둔 목록만 있다).
@@ -73,8 +82,10 @@ struct ScriptedRepository: PhotoRepository {
 
     let base: MockPhotoRepository
     let server = FolderListServer()
-    /// 사본 묶음 읽기(`copyGroups`)만 서버에 닿지 못하게 한다.
+    /// 사본 묶음 읽기(`copyGroups`)만 실패하게 한다.
     let copyGroupsServer = CopyGroupsServer()
+    /// 정해 둔 짝의 다시 추천 안 함, 되돌리기만 실패하게 한다.
+    let failingDismissals = FailingDismissals()
     let gate = Gate()
     let reads = Counter()
     let photoReads = Counter()
@@ -193,12 +204,13 @@ struct ScriptedRepository: PhotoRepository {
         try await edit { try await base.setHidden(isHidden, kind: kind, targetIds: targetIds) }
     }
     func dismissedCleanupItems() async throws -> [DismissedCleanupItem] { try await base.dismissedCleanupItems() }
-    /// `copyGroupsUnreachable`가 참이면 서버에 닿지 못한다(`APIError.unreachable`).
+    /// `copyGroupsServer`에 정한 실패가 있으면 그것을 던진다.
     func copyGroups() async throws -> CopyGroups? {
-        if await copyGroupsServer.isUnreachable { throw APIError.unreachable(.notConnectedToInternet) }
+        if let failure = await copyGroupsServer.failure { throw failure }
         return try await base.copyGroups()
     }
     func setDismissed(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) async throws {
+        if await failingDismissals.fails(isDismissed, id) { throw URLError(.notConnectedToInternet) }
         try await edit { try await base.setDismissed(isDismissed, id) }
     }
     func addFaces(_ faces: [DetectedFace], changeId: PhotoChange.ID) async throws -> AddedFaces {

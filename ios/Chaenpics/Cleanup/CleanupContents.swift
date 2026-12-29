@@ -24,14 +24,6 @@ struct CleanupItem: Identifiable, Hashable, Sendable {
     /// 사본 묶음에 서로 짝이 아닌 두 장이 있는지. 다른 사진을 거쳐 이어진 것이라 서로는 덜 닮았을 수 있다.
     var hasIndirectCopies: Bool { isCopyGroup && copyPairs.count < photos.count * (photos.count - 1) / 2 }
 
-    /// 사본 묶음에서 원본에 가까워 보이는 한 장(`CopyOriginalRank`). 다른 모든 장보다 해상도, 촬영 정보, 파일 크기에서 앞설 때만 준다.
-    /// 셋이 같은 사진이 있으면 찍은 때로 고르게 되어 근거가 없으니 고르지 않는다.
-    var likelyOriginal: Photo? {
-        guard isCopyGroup, let best = CopyOriginalRank.original(of: photos) else { return nil }
-        let rank = CopyOriginalRank(best)
-        return photos.allSatisfy { $0.id == best.id || rank < CopyOriginalRank($0) } ? best : nil
-    }
-
     /// 묶음의 이 구성원에 RAW와 JPEG 짝이 있는지. 짝은 따로 보이지 않거나, 구성원이라 옆 칸에 보인다.
     func hasPairedPhoto(_ photo: Photo) -> Bool {
         guard isGroup, let bundleId = photo.bundleId else { return false }
@@ -50,10 +42,12 @@ struct CleanupItem: Identifiable, Hashable, Sendable {
         return (photos + pairedPhotos).filter { !isKept($0) }
     }
 
-    /// 정리하면 줄어드는 용량을 셀 사진. 사본 묶음은 한 장은 남긴다고 보고, 원본에 가까워 보이는 것(없으면 `original(of:)`)과 그 짝을 뺀다.
-    /// 무엇을 지울지는 사용자가 고르니 어림이다. 사본까지 모두 더하면 지우면 안 되는 한 장까지 아낄 용량으로 보인다.
+    /// 정리하면 줄어드는 용량을 셀 사진. 사본 묶음은 한 장은 남긴다고 보고 가장 큰 한 장(같으면 앞의 것)과 그 RAW 짝을 뺀다.
+    /// 무엇을 지울지는 사용자가 고르니 어림이다. 모두 더하면 남겨야 할 한 장까지 아낄 용량으로 보인다.
+    /// 어느 것이 원본인지는 앱이 정하지 않는다. 목록에 촬영 정보가 없어 다시 저장해 커진 사본이 원본처럼 보일 수 있다.
     var savablePhotos: [Photo] {
-        guard isCopyGroup, let kept = likelyOriginal ?? CopyOriginalRank.original(of: photos) else { return removablePhotos }
+        // max(by:)는 더 클 때만 바꾸니 같은 크기면 앞의 것이 남는다.
+        guard isCopyGroup, let kept = photos.max(by: { $0.bytes < $1.bytes }) else { return removablePhotos }
         return removablePhotos.filter { $0.id != kept.id && (kept.bundleId == nil || $0.bundleId != kept.bundleId) }
     }
     var bytes: Int { savablePhotos.reduce(0) { $0 + $1.bytes } }
@@ -81,6 +75,9 @@ struct CleanupContents: Sendable, PhotoEditable {
     let hasCopyGroups: Bool
     /// 서버가 짝을 다 잇지 못했다(`CopyGroups.truncated`). 정리하면 더 나온다.
     let isCopyListTruncated: Bool
+    /// 사본 묶음을 읽지 못했다(500, 모르는 답 모양). 몇 번째로 이어진 실패인지라, 닫은 알림을 같은 실패에서 다시 띄우지 않는다.
+    /// 분류만 숨기고 다른 분류는 그대로 보인다. 정리할 것이 없는 것과 달라서 알림으로 알린다.
+    let copyFailure: Int?
     private var dismissedAtById: [DismissedCleanupItem.ID: Date]
     private var tags: [Tag]
     private var photoTags: Set<PhotoTag>
@@ -100,7 +97,8 @@ struct CleanupContents: Sendable, PhotoEditable {
 
     init(
         photos: [Photo], folders: [Folder], similarMembers: [SimilarMember], dismissed: [DismissedCleanupItem],
-        tags: [Tag] = [], photoTags: [PhotoTag] = [], copies: CopyGroups? = nil, inboxId: Folder.ID, readAt: Date
+        tags: [Tag] = [], photoTags: [PhotoTag] = [], copies: CopyGroups? = nil, copyFailure: Int? = nil,
+        inboxId: Folder.ID, readAt: Date
     ) {
         self.tags = tags
         self.photoTags = Set(photoTags)
@@ -110,6 +108,7 @@ struct CleanupContents: Sendable, PhotoEditable {
         dismissedAtById = Dictionary(uniqueKeysWithValues: dismissed.map { ($0.id, $0.dismissedAt) })
         hasCopyGroups = copies != nil
         isCopyListTruncated = copies?.truncated ?? false
+        self.copyFailure = copyFailure
         let dismissedPairs = dismissed.compactMap { $0.id.kind == .copyPair ? Self.copyPair(named: $0.id.targetId) : nil }
         copyPairs = Dictionary(((copies?.pairs ?? []) + dismissedPairs).map { ($0.targetId, $0) }) { first, _ in first }
         self.inboxId = inboxId

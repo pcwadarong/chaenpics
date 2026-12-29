@@ -20,19 +20,27 @@ private extension MockLibrary {
     var copies: CopyGroups { CopyGroups(pairs: copyPairs, truncated: false) }
 
     func photo(_ id: Photo.ID) throws -> Photo { try #require(photos.first { $0.id == id }) }
+
+    /// `id` 뒤에 RAW 짝("{id}-raw")을 넣는다. 사본 짝에는 JPEG만 들어 있다.
+    mutating func pairRaw(with id: Photo.ID) throws {
+        let index = try #require(photos.firstIndex { $0.id == id })
+        photos[index] = try photos[index].changing(id: id, ["bundleId": "bundle-\(id)"])
+        let raw = try photos[index].changing(id: "\(id)-raw", ["mime": "image/x-adobe-dng", "fileName": "\(id)-raw.DNG", "bytes": 25_000_000])
+        photos.insert(raw, at: index + 1)
+    }
 }
 
 private extension CleanupContents {
     func copyItem(_ id: CleanupItem.ID) throws -> CleanupItem { try #require(items(.copyPair).first { $0.id == id }) }
 }
 
-/// 짝을 묶음으로 잇고, 원본 같은 한 장을 고르고, 지우거나 다시 추천 안 함으로 한 짝을 빼는지.
+/// 짝을 묶음으로 잇고, 아낄 용량을 세고, 지우거나 다시 추천 안 함으로 한 짝을 빼는지.
 struct CopyCleanupContentsTests {
     private let library: MockLibrary
 
     init() throws { library = try .load() }
 
-    @Test("짝이 이어지면 한 묶음이고, 찍은 때 순이며, 원본 같은 한 장을 뺀 용량만 아낄 수 있어야 한다")
+    @Test("짝이 이어지면 한 묶음이고, 찍은 때 순이며, 가장 큰 한 장을 뺀 용량만 아낄 수 있어야 한다")
     func connectsPairs() throws {
         let contents = library.copyContents(library.copies)
         #expect(Set(contents.items(.copyPair).map(\.id)) == [pairGroup, chainGroup])
@@ -41,25 +49,24 @@ struct CopyCleanupContentsTests {
         #expect(chain.photos.map(\.id) == ["photo-56", "photo-19", "photo-02"])
         #expect(chain.copyPairIds == [chainGroup, chainEnd])
         #expect(chain.hasIndirectCopies && chain.isGroup && !chain.isRawPair)
-        #expect(chain.likelyOriginal?.id == "photo-56")
+        // 가장 큰 photo-56을 남긴다고 본다.
+        #expect(try chain.bytes == library.photo("photo-19").bytes + library.photo("photo-02").bytes)
         #expect(chain.cells.map(\.id) == chain.photos.map(\.id))
 
         let pair = try contents.copyItem(pairGroup)
-        #expect(!pair.hasIndirectCopies && pair.likelyOriginal?.id == "photo-58")
+        #expect(!pair.hasIndirectCopies)
         #expect(try pair.bytes == library.photo("photo-28").bytes)
         // 사본은 다른 분류와 겹치지 않아 그만큼 더해진다.
         #expect(contents.totalBytes == library.copyContents(nil).totalBytes + pair.bytes + chain.bytes)
     }
 
-    @Test("해상도, 촬영 정보, 크기가 모두 같은 사진이 있을 때, 원본 같음을 붙이지 않아야 한다")
-    func noOriginalWhenTied() throws {
+    @Test("가장 큰 사진이 둘일 때, 앞의 한 장만 남긴다고 보고 나머지는 세야 한다")
+    func largestTied() throws {
         var library = library
         let index = try #require(library.photos.firstIndex { $0.id == "photo-28" })
         library.photos[index] = try library.photos[index].changing(id: "photo-28", ["bytes": try library.photo("photo-58").bytes])
         let pair = try library.copyContents(library.copies).copyItem(pairGroup)
-        #expect(pair.likelyOriginal == nil)
-        // 그래도 한 장은 남긴다고 보고 센다.
-        #expect(try pair.bytes == library.photo("photo-28").bytes)
+        #expect(try pair.bytes == library.photo("photo-58").bytes)
     }
 
     @MainActor @Test("서버가 사본을 모르면 분류가 없고, 다 잇지 못했으면 묶음이 없어도 분류가 보여야 한다")
@@ -109,6 +116,53 @@ struct CopyCleanupContentsTests {
         #expect(contents.items(.copyPair).isEmpty)
     }
 
+    @Test("고른 뒤 다시 읽어 묶음이 갈라지거나 합쳐져 id가 바뀌면, 그 묶음에서 고른 것은 버려야 한다")
+    func regroupDropsPicks() throws {
+        let items = library.copyContents(library.copies).items(.copyPair)
+        var selection = CleanupSelection()
+        selection.toggle("photo-28", of: try #require(items.first { $0.id == pairGroup }))
+        selection.toggle("photo-56", of: try #require(items.first { $0.id == chainGroup }))
+        selection.toggle("photo-02", of: try #require(items.first { $0.id == chainGroup }))
+
+        // 02-19 짝이 빠져 세 장 묶음이 갈라졌다. 19-56은 새 id이고, 02는 어느 묶음에도 없다.
+        let split = library.copyContents(CopyGroups(pairs: library.copyPairs.filter { $0.dismissalId != chainGroup }, truncated: false))
+            .items(.copyPair)
+        var afterSplit = selection
+        afterSplit.limit(to: split)
+        #expect(afterSplit.removablePhotos(in: split).map(\.id) == ["photo-28"])
+
+        // 19-28 짝이 생겨 두 묶음이 하나로 합쳐졌다. 첫 짝이 같아 id가 남은 쪽의 칸만 남는다.
+        let merged = library.copyContents(CopyGroups(pairs: library.copyPairs + [CopyPair("photo-19", "photo-28", distance: 0, method: 1)], truncated: false))
+            .items(.copyPair)
+        #expect(merged.map(\.id) == [chainGroup])
+        var afterMerge = selection
+        afterMerge.limit(to: merged)
+        #expect(Set(afterMerge.removablePhotos(in: merged).map(\.id)) == ["photo-56", "photo-02"])
+        #expect(try #require(afterMerge.trashTarget(in: merged)).photos.count == 2)
+    }
+
+    @Test("RAW 짝이 있는 사진을 고르면, 지우기와 옮기기가 그 짝까지 두 장이고 고르지 않은 칸은 두어야 한다")
+    func rawSiblingsAndMove() throws {
+        var library = library
+        try library.pairRaw(with: "photo-19")
+        let items = library.copyContents(library.copies).items(.copyPair)
+        let chain = try #require(items.first { $0.id == chainGroup })
+        // RAW는 사본 짝이 아니라 칸이 아니다. 아낄 용량에는 남길 한 장이 아니니 더한다.
+        #expect(chain.cells.map(\.id) == ["photo-56", "photo-19", "photo-02"])
+        #expect(try chain.bytes == library.photo("photo-19").bytes + library.photo("photo-19-raw").bytes + library.photo("photo-02").bytes)
+
+        var selection = CleanupSelection()
+        selection.toggle("photo-19", of: chain)
+        let target = try #require(selection.trashTarget(in: items))
+        #expect(Set(target.photos.map(\.id)) == ["photo-19", "photo-19-raw"])
+        #expect(target.trashMessage.hasPrefix("사진 2장을"))
+        #expect(Set(selection.movablePhotos(in: items).map(\.id)) == ["photo-19", "photo-19-raw"])
+
+        // 고르지 않은 칸(photo-02, photo-56)은 옮기지 않는다.
+        selection.toggle("photo-02", of: chain)
+        #expect(Set(selection.movablePhotos(in: items).map(\.id)) == ["photo-19", "photo-19-raw", "photo-02"])
+    }
+
     @Test("짝의 이름은 작은 id가 앞인 두 id여야 하고, 모양이 다르면 읽지 않아야 한다")
     func pairNames() {
         #expect(CopyPair("b", "a", distance: 0, method: 1).targetId == "a b")
@@ -138,6 +192,7 @@ struct CopyCleanupModelTests {
         await screen.model.setDismissed(true, [chainGroup])
         #expect(Set(try await repository.dismissedCleanupItems().map(\.id)) == [chainGroup, chainEnd])
         #expect(screen.model.items(.copyPair).map(\.id) == [pairGroup])
+        #expect(!screen.model.isCopyFailureShown)
         #expect(screen.model.dismissedItems.map(\.id) == [chainGroup])
 
         let reopened = await open(repository)
@@ -162,6 +217,80 @@ struct CopyCleanupModelTests {
         screen.model.retry()
         try await waitUntil { screen.model.dismissedItems.map(\.id) == [chainGroup] }
         #expect(Set(try await base.dismissedCleanupItems().map(\.id)) == [chainGroup, chainEnd])
+    }
+
+    @Test("예전에 숨긴 짝과 이어진 묶음을 숨겼다가 되돌리면, 이번에 보낸 짝만 되돌려야 한다")
+    func undoOnlySentPairs() async throws {
+        // A-B(02-19)는 예전에 숨겼다. B-C-D(19-56-60)를 숨기면 모아 보는 목록에서는 A-B-C-D 한 묶음이 된다.
+        var library = library
+        let tail = CopyPair("photo-56", "photo-60", distance: 0, method: 1)
+        library.copyPairs.append(tail)
+        let repository = MockPhotoRepository(library: library)
+        try await repository.setDismissed(true, chainGroup)
+        let screen = await open(repository)
+        #expect(Set(screen.model.items(.copyPair).map(\.id)) == [pairGroup, chainEnd])
+
+        await screen.model.setDismissed(true, [chainEnd])
+        #expect(Set(try await repository.dismissedCleanupItems().map(\.id)) == [chainGroup, chainEnd, tail.dismissalId])
+        #expect(screen.model.dismissedItems.map(\.id) == [chainGroup])
+
+        screen.model.undoDismissal()
+        try await waitUntil { Set(screen.model.items(.copyPair).map(\.id)) == [pairGroup, chainEnd] }
+        #expect(try await repository.dismissedCleanupItems().map(\.id) == [chainGroup])
+        #expect(screen.model.dismissedItems.map(\.id) == [chainGroup] && screen.model.failureMessage == nil)
+    }
+
+    @Test("짝 일부만 저장하고 되돌리기도 실패했을 때, 다른 묶음이 저장돼 다시 읽어도 사실대로 알리고 다시 저장은 처음 짝 모두를 보내야 한다")
+    func partialAndRollbackFail() async throws {
+        let base = MockPhotoRepository(library: library)
+        let repository = ScriptedRepository(base: base)
+        let screen = await open(repository)
+        // 세 장 묶음은 chainEnd, chainGroup 순으로 보낸다. 둘째가 실패하고, 첫째를 되돌리는 것도 실패한다.
+        await repository.failingDismissals.set([(true, chainGroup), (false, chainEnd)])
+        await screen.model.setDismissed(true, [pairGroup, chainGroup])
+
+        // 두 장 묶음은 저장돼 목록을 다시 읽었다. 서버에는 chainEnd만 남아 세 장 묶음이 갈라져 보인다.
+        #expect(Set(try await base.dismissedCleanupItems().map(\.id)) == [pairGroup, chainEnd])
+        #expect(screen.model.items(.copyPair).map(\.id) == [chainGroup])
+        #expect(screen.model.failureMessage == "다시 추천 안 함 1개를 일부만 저장했어요")
+        #expect(screen.model.dismissal == [pairGroup])
+
+        await repository.failingDismissals.set([])
+        screen.model.retry()
+        try await waitUntil { (try? await base.dismissedCleanupItems().count) == 3 && screen.model.savingIds.isEmpty }
+        #expect(Set(try await base.dismissedCleanupItems().map(\.id)) == [pairGroup, chainGroup, chainEnd])
+        #expect(screen.model.failureMessage == nil && screen.model.items(.copyPair).isEmpty)
+    }
+
+    @Test("사본 묶음 읽기가 500이면, 다른 분류는 보이고 사본만 숨기며 한 번 알려야 한다")
+    func serverErrorHidesOnlyCopies() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: library))
+        let screen = await open(repository)
+        #expect(screen.model.items(.copyPair).count == 2 && !screen.model.isCopyFailureShown)
+
+        await repository.copyGroupsServer.set(failure: APIError.server(status: 500, code: "internal"))
+        await screen.model.loader.load()
+        #expect(!screen.model.loader.isReloadFailed)
+        #expect(screen.model.items(.copyPair).isEmpty && screen.model.items(.similarGroup).count == 1)
+        #expect(!CleanupModel.visibleKinds(screen.model.itemsByKind).contains(.copyPair))
+        #expect(screen.model.isCopyFailureShown)
+
+        // 닫으면 같은 실패가 이어지는 동안은 다시 띄우지 않는다.
+        screen.model.closeCopyFailure()
+        await screen.model.loader.load()
+        #expect(!screen.model.isCopyFailureShown)
+
+        // 답 모양이 다른 것도 같다. 한 번 읽힌 뒤 다시 실패하면 새로 알린다.
+        await repository.copyGroupsServer.set(failure: nil)
+        await screen.model.loader.load()
+        #expect(screen.model.items(.copyPair).count == 2 && !screen.model.isCopyFailureShown)
+        await repository.copyGroupsServer.set(failure: APIError.invalidResponse(status: 200))
+        await screen.model.loader.load()
+        #expect(screen.model.items(.copyPair).isEmpty && screen.model.isCopyFailureShown)
+
+        // 처음부터 실패해도 탭은 열린다.
+        let fresh = await open(repository)
+        #expect(fresh.model.loader.value != nil && fresh.model.isCopyFailureShown)
     }
 
     @Test("서버가 사본 주소를 모를 때(404), 실패 없이 읽고 분류만 없어야 한다")
@@ -250,5 +379,14 @@ struct CopyGroupsHTTPTests {
         #expect(groups.pairs.map(\.targetId) == ["a b", "b c"] && groups.truncated)
         let query = try #require(FakeServer.requests(host).first?.url?.query())
         #expect(query == "min_method=1")
+    }
+
+    @Test("서버가 500이거나 답 모양이 다를 때, nil로 숨기지 않고 던져야 한다")
+    func failuresThrow() async throws {
+        let broken = FakeServer.start { _ in .json(500, #"{"error":"internal"}"#) }
+        await #expect(throws: (any Error).self) { try await makeRepository(host: broken).copyGroups() }
+
+        let odd = FakeServer.start { _ in .json(200, #"{"groups": [{"pairs": [{"photo_a": "a"}]}], "truncated": false}"#) }
+        await #expect(throws: (any Error).self) { try await makeRepository(host: odd).copyGroups() }
     }
 }

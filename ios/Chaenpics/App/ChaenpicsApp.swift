@@ -97,7 +97,8 @@ struct ChaenpicsApp: App {
             conflictingEditCount: count("MOCK_EDIT_CONFLICTS"),
             purgingPhotoIds: ids("MOCK_PURGING_PHOTOS"),
             missingOriginalIds: ids("MOCK_MISSING_ORIGINALS"),
-            hasNoCopyGroups: environment["MOCK_NO_COPY_GROUPS"] != nil
+            hasNoCopyGroups: environment["MOCK_NO_COPY_GROUPS"] != nil,
+            failsCopyGroups: environment["MOCK_COPY_GROUPS_FAIL"] != nil
         )
     }
 

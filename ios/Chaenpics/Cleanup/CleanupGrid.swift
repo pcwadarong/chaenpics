@@ -121,7 +121,6 @@ private struct CleanupGridCell: View {
 
     var body: some View {
         let isKept = item.isKept(photo)
-        let isLikelyOriginal = item.likelyOriginal?.id == photo.id
 
         VStack(alignment: .leading, spacing: 4) {
             Button(action: open) {
@@ -134,7 +133,7 @@ private struct CleanupGridCell: View {
             .buttonStyle(.plain)
             .overlay { if isPicked { PickedCellRing() } }
             .overlay(alignment: .topLeading) {
-                if isKept { CellTag(text: "남김") } else if isLikelyOriginal { CellTag(text: "원본 같음") }
+                if isKept { CellTag(text: "남김") }
             }
             .overlay(alignment: .bottomLeading) {
                 if let badge = badgeText {
@@ -166,7 +165,7 @@ private struct CleanupGridCell: View {
         }
         // VoiceOver에서는 칸 하나가 한 요소다. 두 번 누르면 고르고, 동작으로 크게 본다. 고르는 것이 이 화면의 주된 일이다.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenLabel(isKept: isKept, isLikelyOriginal: isLikelyOriginal))
+        .accessibilityLabel(spokenLabel(isKept: isKept))
         .accessibilityAddTraits(isPicked ? [.isSelected, .isButton] : .isButton)
         .accessibilityHint(isPicked ? "고르기 해제" : "고르기")
         .accessibilityAction(.default, toggle)
@@ -199,10 +198,10 @@ private struct CleanupGridCell: View {
         ["\(photo.width)×\(photo.height)", folderName].compactMap(\.self).joined(separator: " · ")
     }
 
-    private func spokenLabel(isKept: Bool, isLikelyOriginal: Bool) -> String {
+    private func spokenLabel(isKept: Bool) -> String {
         [
             showsKind ? item.id.kind.title : nil, photo.spokenSummary, photo.shownDuration?.spokenText,
-            isPaired ? "RAW와 JPEG" : nil, isKept ? "남길 사진" : nil, isLikelyOriginal ? "원본 같음" : nil, bytes.byteText,
+            isPaired ? "RAW와 JPEG" : nil, isKept ? "남길 사진" : nil, bytes.byteText,
             item.isCopyGroup ? "\(photo.width) 곱하기 \(photo.height)" : nil, folderName,
         ].compactMap(\.self).joined(separator: ", ")
     }
