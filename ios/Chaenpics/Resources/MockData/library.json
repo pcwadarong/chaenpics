@@ -200,5 +200,10 @@
     {"group_id": "group-1", "photo_id": "photo-47", "distance": 0.08, "keep": false},
     {"group_id": "group-1", "photo_id": "photo-48", "distance": 0.15, "keep": false},
     {"group_id": "group-1", "photo_id": "photo-49", "distance": 0.21, "keep": false}
+  ],
+  "copy_pairs": [
+    {"photo_a": "photo-28", "photo_b": "photo-58", "method": 1, "distance": 0.002},
+    {"photo_a": "photo-02", "photo_b": "photo-19", "method": 1, "distance": 0.004},
+    {"photo_a": "photo-19", "photo_b": "photo-56", "method": 1, "distance": 0.006}
   ]
 }

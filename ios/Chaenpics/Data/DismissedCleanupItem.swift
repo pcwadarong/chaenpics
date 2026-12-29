@@ -5,6 +5,8 @@ import Foundation
 enum CleanupKind: String, CaseIterable, Sendable, Codable {
     case largeVideo = "large_video"
     case similarGroup = "similar_group"
+    /// 찍은 날이 달라진 똑같은 사진(사본)의 짝 하나. 정리 탭에서는 비슷한 사진 다음에 둔다. 묶음은 짝마다 따로 저장한다(`CopyPair.targetId`).
+    case copyPair = "copy_pair"
     case screenshot
     case blogWaiting = "blog_waiting"
     case blurry
@@ -15,7 +17,7 @@ enum CleanupKind: String, CaseIterable, Sendable, Codable {
 struct DismissedCleanupItem: Hashable, Sendable {
     struct ID: Hashable, Sendable {
         let kind: CleanupKind
-        /// 비슷한 사진이면 묶음의 id, 나머지는 사진의 id.
+        /// 비슷한 사진이면 묶음의 id, 사본이면 짝의 이름(`CopyPair.targetId`), 나머지는 사진의 id.
         let targetId: String
     }
 

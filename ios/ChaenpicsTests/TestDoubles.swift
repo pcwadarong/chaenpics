@@ -45,6 +45,12 @@ actor Counter {
     }
 }
 
+/// 사본 묶음 읽기가 서버에 닿는지.
+actor CopyGroupsServer {
+    private(set) var isUnreachable = false
+    func set(unreachable: Bool) { isUnreachable = unreachable }
+}
+
 /// 서버에 닿는지. 끄면 `ScriptedRepository.serverFolderIds`가 nil이다(받아 둔 목록만 있다).
 actor FolderListServer {
     private(set) var isOn = true
@@ -67,6 +73,8 @@ struct ScriptedRepository: PhotoRepository {
 
     let base: MockPhotoRepository
     let server = FolderListServer()
+    /// 사본 묶음 읽기(`copyGroups`)만 서버에 닿지 못하게 한다.
+    let copyGroupsServer = CopyGroupsServer()
     let gate = Gate()
     let reads = Counter()
     let photoReads = Counter()
@@ -185,6 +193,11 @@ struct ScriptedRepository: PhotoRepository {
         try await edit { try await base.setHidden(isHidden, kind: kind, targetIds: targetIds) }
     }
     func dismissedCleanupItems() async throws -> [DismissedCleanupItem] { try await base.dismissedCleanupItems() }
+    /// `copyGroupsUnreachable`가 참이면 서버에 닿지 못한다(`APIError.unreachable`).
+    func copyGroups() async throws -> CopyGroups? {
+        if await copyGroupsServer.isUnreachable { throw APIError.unreachable(.notConnectedToInternet) }
+        return try await base.copyGroups()
+    }
     func setDismissed(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) async throws {
         try await edit { try await base.setDismissed(isDismissed, id) }
     }

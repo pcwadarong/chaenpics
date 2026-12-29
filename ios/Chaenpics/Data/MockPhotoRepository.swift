@@ -20,6 +20,8 @@ actor MockPhotoRepository: PhotoRepository {
         var purgingPhotoIds: Set<Photo.ID> = []
         /// 원본을 받지 못하는 사진.
         var missingOriginalIds: Set<Photo.ID> = []
+        /// 아직 `GET /copy-groups`가 없는 서버(404)처럼 사본 묶음을 주지 않는다.
+        var hasNoCopyGroups = false
     }
 
     /// 사진 한 장에서 바꾼 값. 사진의 값, 태그, 메모, 링크를 같은 기록에 남겨 같은 방법으로 되돌린다.
@@ -176,7 +178,10 @@ actor MockPhotoRepository: PhotoRepository {
         self.now = now
         let startedAt = now()
         purgeAttemptedAt = Dictionary(uniqueKeysWithValues: trouble.purgingPhotoIds.map { ($0, startedAt) })
-        colorIndexes = Dictionary(uniqueKeysWithValues: library.photos.enumerated().map { ($1.id, $0) })
+        var colorIndexes = Dictionary(uniqueKeysWithValues: library.photos.enumerated().map { ($1.id, $0) })
+        // 사본 짝은 같은 색으로 그려 화면에서도 똑같아 보이게 한다. 이어진 짝은 앞 짝의 색을 따른다.
+        for pair in library.copyPairs { colorIndexes[pair.photoB] = colorIndexes[pair.photoA] }
+        self.colorIndexes = colorIndexes
     }
 
     /// 바꾼 뒤에 휴지통을 비우기 시작한 상황을 흉내 낸다.
@@ -539,6 +544,20 @@ actor MockPhotoRepository: PhotoRepository {
 
     func similarMembers() async throws -> [SimilarMember] {
         library.similarMembers
+    }
+
+    /// 서버의 `GET /copy-groups`처럼 휴지통 사진, 다시 추천 안 함으로 한 짝, RAW와 JPEG 묶음, 같은 비슷한 사진 묶음에 든 짝을 뺀다.
+    func copyGroups() async throws -> CopyGroups? {
+        guard !trouble.hasNoCopyGroups else { return nil }
+        let shown = Dictionary(uniqueKeysWithValues: library.photos.filter { $0.deletedAt == nil }.map { ($0.id, $0) })
+        let groupIds = Dictionary(grouping: library.similarMembers, by: \.photoId).mapValues { Set($0.map(\.groupId)) }
+        let pairs = library.copyPairs.filter { pair in
+            guard let a = shown[pair.photoA], let b = shown[pair.photoB] else { return false }
+            if a.bundleId != nil, a.bundleId == b.bundleId { return false }
+            if dismissedCleanupAt[.init(kind: .copyPair, targetId: pair.targetId)] != nil { return false }
+            return (groupIds[a.id] ?? []).isDisjoint(with: groupIds[b.id] ?? [])
+        }
+        return CopyGroups(pairs: pairs, truncated: false)
     }
 
     func faces() async throws -> [Face] {
@@ -922,10 +941,14 @@ actor MockPhotoRepository: PhotoRepository {
 
     func setDismissed(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) async throws {
         try await waitForEdit()
-        if id.kind != .similarGroup {
+        switch id.kind {
+        case .similarGroup:
+            if !library.similarGroups.contains(where: { $0.id == id.targetId }) { throw PhotoRepositoryError.invalidRequest }
+        case .copyPair:
+            // 서버처럼 없는 짝이면 `copy_pair_not_found`(404)다.
+            if !library.copyPairs.contains(where: { $0.targetId == id.targetId }) { throw PhotoRepositoryError.invalidRequest }
+        case .largeVideo, .screenshot, .blogWaiting, .blurry:
             _ = try index(of: id.targetId)
-        } else if !library.similarGroups.contains(where: { $0.id == id.targetId }) {
-            throw PhotoRepositoryError.invalidRequest
         }
         dismissedCleanupAt[id] = isDismissed ? now() : nil
     }

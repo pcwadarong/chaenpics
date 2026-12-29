@@ -23,12 +23,13 @@ final class CleanupModel: MoveDestinations {
         self.repository = repository
         self.editor = editor
         self.now = now
-        loader = Loader(editor: editor) { try await Self.fetch(from: repository, now: now) }
+        let copies = LastCopyGroups()
+        loader = Loader(editor: editor) { try await Self.fetch(from: repository, copies: copies, now: now) }
     }
 
     /// 사진이 많아도 화면이 멈추지 않게 메인 스레드 밖에서 계산한다.
     private nonisolated static func fetch(
-        from repository: any PhotoRepository, now: @Sendable () -> Date
+        from repository: any PhotoRepository, copies: LastCopyGroups, now: @Sendable () -> Date
     ) async throws -> CleanupContents {
         async let photos = repository.allPhotos()
         async let folders = repository.folders()
@@ -37,9 +38,10 @@ final class CleanupModel: MoveDestinations {
         async let inboxId = repository.inboxFolderId()
         async let tags = repository.tags()
         async let photoTags = repository.photoTags()
+        async let copyGroups = copies.read(from: repository)
         return try await CleanupContents(
             photos: photos, folders: folders, similarMembers: members, dismissed: dismissed,
-            tags: tags, photoTags: photoTags, inboxId: inboxId, readAt: now()
+            tags: tags, photoTags: photoTags, copies: copyGroups, inboxId: inboxId, readAt: now()
         )
     }
 
@@ -53,11 +55,23 @@ final class CleanupModel: MoveDestinations {
         if isDismissed { dismissal = nil }
         defer { savingIds.subtract(ids) }
         let targets = Dictionary(uniqueKeysWithValues: ids.map { id in
-            (id, isDismissed ? [id] : loader.value?.dismissalIds(restoring: id) ?? [id])
+            (id, (isDismissed ? loader.value?.dismissalIds(dismissing: id) : loader.value?.dismissalIds(restoring: id)) ?? [id])
         })
         let results = await Self.forEach(ids, limit: Self.maxConcurrentSaves) { [repository] id in
             // 짝마다 남은 기록을 차례로 지운다. 항목의 id가 맨 뒤라 중간에 실패해도 다시 저장할 수 있다.
-            for target in targets[id] ?? [id] { try await repository.setDismissed(isDismissed, target) }
+            var saved: [CleanupItem.ID] = []
+            do {
+                for target in targets[id] ?? [id] {
+                    try await repository.setDismissed(isDismissed, target)
+                    saved.append(target)
+                }
+            } catch {
+                // 사본 묶음은 짝을 모두 함께 바꾼다. 일부만 바뀌면 남은 짝끼리 반쪽 묶음으로 보여서, 바꾼 짝을 되돌려 둔다.
+                if id.kind == .copyPair {
+                    for target in saved.reversed() { try? await repository.setDismissed(!isDismissed, target) }
+                }
+                throw error
+            }
         }
         let saved = ids.filter { results[$0] == nil }
         loader.update { contents in
@@ -129,11 +143,12 @@ final class CleanupModel: MoveDestinations {
 
     /// 저장 중이라 숨긴 것을 뺀 항목. 화면, 고르기, 지울 대상 계산이 모두 이 값을 쓴다.
     /// 비슷한 사진 묶음은 저장 중인 구성원과 짝만 빼고, 지울 칸이 남지 않으면 묶음도 뺀다.
+    /// 사본 묶음은 남은 짝으로 다시 잇는다. 가운데 사진이 빠지면 둘로 갈라지고, 짝이 남지 않으면 묶음도 뺀다.
     func items(_ kind: CleanupKind) -> [CleanupItem] { items(kind, hiding: trashingIds) }
 
     /// 줄을 돌아 만드는 `trashingIds`를 항목마다 다시 만들지 않게 한 번 받아 넘긴다.
     private func items(_ kind: CleanupKind, hiding trashing: Set<Photo.ID>) -> [CleanupItem] {
-        (loader.value?.items(kind) ?? []).compactMap { shown($0, hiding: trashing) }
+        (loader.value?.items(kind) ?? []).flatMap { shown($0, hiding: trashing) }
     }
 
     /// 분류마다 보이는 항목. 줄을 돌아 만드는 `trashingIds`를 한 번만 만든다.
@@ -144,9 +159,13 @@ final class CleanupModel: MoveDestinations {
 
     /// 항목이 하나라도 있는 분류. 비면 카드를 숨긴다. 저장하는 중이라 잠깐 빈 분류도 숨고, 실패해 돌아오면 카드도 돌아온다.
     /// 아직 읽지 못했을 때도 비어 보이니, 읽은 뒤에만 부른다(`LoadableView` 안).
-    static func visibleKinds(_ itemsByKind: [CleanupKind: [CleanupItem]]) -> [CleanupKind] {
-        CleanupKind.allCases.filter { itemsByKind[$0]?.isEmpty == false }
+    /// 사본은 서버가 짝을 다 잇지 못했으면(`isCopyListTruncated`) 묶음이 없어도 보인다. 정리할 것이 없는 것과 다르다.
+    static func visibleKinds(_ itemsByKind: [CleanupKind: [CleanupItem]], isCopyListTruncated: Bool = false) -> [CleanupKind] {
+        CleanupKind.allCases.filter { itemsByKind[$0]?.isEmpty == false || ($0 == .copyPair && isCopyListTruncated) }
     }
+
+    /// 서버가 사본 짝을 다 잇지 못했다. 정리하면 더 나온다.
+    var isCopyListTruncated: Bool { loader.value?.isCopyListTruncated ?? false }
 
     /// 보고 있던 분류가 비면 남은 첫 분류로 옮긴다. 보던 분류를 따로 바꿔 두지 않아서,
     /// 지우다 실패해 항목이 돌아오면 보던 분류로 다시 돌아간다.
@@ -158,9 +177,14 @@ final class CleanupModel: MoveDestinations {
         (loader.value?.dismissedItems ?? []).compactMap { savingIds.contains($0.id) ? nil : $0 }
     }
 
-    private func shown(_ item: CleanupItem, hiding trashingIds: Set<Photo.ID>) -> CleanupItem? {
-        guard !savingIds.contains(item.id) else { return nil }
-        guard item.photos.contains(where: { trashingIds.contains($0.id) }) else { return item }
+    private func shown(_ item: CleanupItem, hiding trashingIds: Set<Photo.ID>) -> [CleanupItem] {
+        guard !savingIds.contains(item.id) else { return [] }
+        guard item.photos.contains(where: { trashingIds.contains($0.id) }) else { return [item] }
+        if item.isCopyGroup { return item.removingCopies(trashingIds) }
+        return shownSimilar(item, hiding: trashingIds).map { [$0] } ?? []
+    }
+
+    private func shownSimilar(_ item: CleanupItem, hiding trashingIds: Set<Photo.ID>) -> CleanupItem? {
         guard item.keptPhoto != nil else { return nil }
         let photos = item.photos.filter { !trashingIds.contains($0.id) }
         let paired = item.pairedPhotos.filter { !trashingIds.contains($0.id) }
@@ -235,4 +259,21 @@ final class CleanupModel: MoveDestinations {
     }
 
     func reloadTree() async { await loader.load() }
+}
+
+/// 마지막으로 읽은 사본 묶음. 서버에 닿지 못하면 이것을 보인다. 다른 분류도 오프라인에서는 받아 둔 목록을 보여서 같게 한다.
+/// 사본은 `/sync`에 들지 않아 디스크에 두지 않는다. 앱을 새로 켜고 처음부터 오프라인이면 분류가 보이지 않는다.
+private actor LastCopyGroups {
+    private var last: CopyGroups?
+
+    /// 서버가 이 주소를 모르면(404) nil이고 분류를 숨긴다. 닿지 못한 것 말고 다른 실패는 다른 목록처럼 던진다.
+    func read(from repository: any PhotoRepository) async throws -> CopyGroups? {
+        do {
+            let groups = try await repository.copyGroups()
+            last = groups
+            return groups
+        } catch APIError.unreachable {
+            return last
+        }
+    }
 }

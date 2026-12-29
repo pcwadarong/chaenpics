@@ -366,6 +366,7 @@ private actor CountingLiveRepository: PhotoRepository {
         try await base.setHidden(isHidden, kind: kind, targetIds: targetIds)
     }
     func dismissedCleanupItems() async throws -> [DismissedCleanupItem] { try await base.dismissedCleanupItems() }
+    func copyGroups() async throws -> CopyGroups? { try await base.copyGroups() }
     func setDismissed(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) async throws { try await base.setDismissed(isDismissed, id) }
     func addFaces(_ faces: [DetectedFace], changeId: PhotoChange.ID) async throws -> AddedFaces {
         try await base.addFaces(faces, changeId: changeId)

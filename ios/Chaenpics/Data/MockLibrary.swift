@@ -12,6 +12,8 @@ struct MockLibrary: Sendable, Decodable {
     var dismissedSuggestions: [DismissedSuggestion]
     var similarGroups: [SimilarGroup]
     var similarMembers: [SimilarMember]
+    /// 폰이 찾아 올린 사본 짝(`copy_pairs`). 정리 탭의 "똑같아 보이는 사진"이 읽는다.
+    var copyPairs: [CopyPair]
 
     static func load() throws -> MockLibrary {
         guard let url = Bundle.main.url(forResource: "library", withExtension: "json") else {

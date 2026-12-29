@@ -64,6 +64,7 @@ struct ServerError: Decodable, Equatable {
         case "not_cleanup_target": tagIds.map { .tagsChanged($0) }
         // `PhotoRepository.setDismissed`의 약속대로 없는 묶음은 `invalidRequest`다. 받는 쪽이 목록을 다시 읽는다.
         case "similar_group_not_found": .invalidRequest
+        case "copy_pair_not_found": .invalidRequest
         case "faces_changed": .facesChanged
         // 여러 장이 없어도 화면 오류는 첫 장만 담는다. 받는 쪽은 이 id로 어느 사진이 없는지 고르지 말고 목록을 다시 읽는다.
         // 여러 장을 보내는 쓰기(#14의 쓰기 조각)에서 장마다 알아야 하면 그때 [Photo.ID]로 넓힌다.

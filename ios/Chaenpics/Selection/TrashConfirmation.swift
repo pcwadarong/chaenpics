@@ -24,9 +24,9 @@ extension BatchTarget {
     /// 장 수와 남는 사진이 없는 묶음만 남기고, 남길 사진이 모두 남으면 한 장을 지울 때와 같은 글이다.
     var trashMessage: String {
         let lead = "사진 \(changingPhotos.count.photoCountText)을 휴지통으로 보내요."
-        let whole = keptGroups.filter { $0.keptPhotoId == nil }.count
+        let whole = keptGroups.filter { $0.keptPhotoId == nil }.count + emptiedCopyGroupCount
         if whole == 0 { return "\(lead) 30일 동안 되돌릴 수 있어요." }
-        if keptGroups.count == 1 { return "\(lead) 이 묶음에는 남는 사진이 없어요." }
+        if keptGroups.count + copyGroupCount == 1 { return "\(lead) 이 묶음에는 남는 사진이 없어요." }
         return "\(lead) 묶음 \(whole.countText)개에는 남는 사진이 없어요."
     }
 }

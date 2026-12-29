@@ -96,7 +96,7 @@ private struct CleanupHome: View {
 
     var body: some View {
         let itemsByKind = model.itemsByKind
-        let visibleKinds = CleanupModel.visibleKinds(itemsByKind)
+        let visibleKinds = CleanupModel.visibleKinds(itemsByKind, isCopyListTruncated: model.isCopyListTruncated)
         let kind = CleanupModel.shownKind(preferring: preferredKind, among: visibleKinds)
         let items = itemsByKind[kind] ?? []
 
@@ -164,11 +164,15 @@ private struct CleanupHome: View {
                         .foregroundStyle(Theme.Colors.ink)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 8)
-                    TextButton(isAllPicked ? "고르기 해제" : "모두 고르기") {
-                        if isAllPicked { selection.clear() } else { selection.selectAll(items) }
+                    // 사본은 지울 사진을 미리 고르지 않는다. 모두 고르면 원본까지 골라진다.
+                    if kind != .copyPair {
+                        TextButton(isAllPicked ? "고르기 해제" : "모두 고르기") {
+                            if isAllPicked { selection.clear() } else { selection.selectAll(items) }
+                        }
+                        .accessibilityHint(kind == .similarGroup ? "묶음마다 남길 사진은 빼고 골라요" : "")
                     }
-                    .accessibilityHint(kind == .similarGroup ? "묶음마다 남길 사진은 빼고 골라요" : "")
                 }
+                .frame(minHeight: Theme.Spacing.minTouchTarget)
                 .padding(.top, 12)
                 .padding(.bottom, 4)
                 // 다 봤는지 알 수 있게, 비슷한 사진을 찾으려고 남은 사진이 있는 동안만 보인다.
@@ -177,7 +181,13 @@ private struct CleanupHome: View {
                         .font(Theme.Fonts.body)
                         .foregroundStyle(Theme.Colors.pencil)
                 }
-                CleanupGrid(items: items, selection: $selection, repository: repository) { photo, item in
+                if kind == .copyPair, model.isCopyListTruncated {
+                    // 서버가 앞의 짝만 이었다. 묶음이 없으면 정리해도 더 나오지 않는다(한 묶음이 너무 크다).
+                    Text(items.isEmpty ? "이어진 사진이 너무 많아 묶음을 보여 줄 수 없어요" : "정리하면 더 보여요")
+                        .font(Theme.Fonts.body)
+                        .foregroundStyle(Theme.Colors.pencil)
+                }
+                CleanupGrid(items: items, selection: $selection, repository: repository, folderName: contents.folderName) { photo, item in
                     openPhoto(photo, of: item, in: items)
                 }
             }
@@ -225,7 +235,7 @@ private struct CleanupHome: View {
 
     /// 한 장짜리 항목은 이 분류의 사진을 이어서 넘겨 보고, 묶음은 그 묶음 안에서만 넘긴다.
     private func openPhoto(_ photo: Photo, of item: CleanupItem, in items: [CleanupItem]) {
-        let photos = item.id.kind == .similarGroup ? item.photos : items.flatMap(\.photos)
+        let photos = item.isGroup ? item.photos : items.flatMap(\.photos)
         open(.photo(photo.id, in: photos.map(\.id), from: AppTab.cleanup.label))
     }
 
@@ -292,7 +302,7 @@ private struct DismissedCleanupScreen: View {
         SubScreen(title: Self.title, meta: "\(items.count.countText)개") {
             EmptyView()
         } content: {
-            LoadableView(loader: model.loader, failureMessage: "항목을 불러오지 못했어요") { _ in
+            LoadableView(loader: model.loader, failureMessage: "항목을 불러오지 못했어요") { contents in
                 if items.isEmpty {
                     MessageText("다시 추천 안 하기로 한 항목이 없어요")
                 } else {
@@ -303,7 +313,9 @@ private struct DismissedCleanupScreen: View {
                                 if isAllPicked { selection.clear() } else { selection.selectAll(items) }
                             }
                         }
-                        CleanupGrid(items: items, selection: $selection, repository: repository, showsKind: true) { photo, item in
+                        CleanupGrid(
+                            items: items, selection: $selection, repository: repository, showsKind: true, folderName: contents.folderName
+                        ) { photo, item in
                             open(.photo(photo.id, in: item.photos.map(\.id), from: Self.title))
                         }
                     }
@@ -355,6 +367,7 @@ extension CleanupKind {
         switch self {
         case .largeVideo: "큰 동영상"
         case .similarGroup: "비슷한 사진"
+        case .copyPair: "똑같아 보이는 사진"
         case .screenshot: "스크린샷"
         case .blogWaiting: "블로그 대기"
         case .blurry: "흐린 사진"
@@ -365,6 +378,7 @@ extension CleanupKind {
         switch self {
         case .largeVideo: "1분 넘는 영상"
         case .similarGroup: "연사·재저장"
+        case .copyPair: "찍은 날이 다름"
         case .screenshot: "화면 녹화 포함"
         case .blogWaiting: "가져온 지 30일 넘음"
         case .blurry: "흔들림·초점 나감"
@@ -374,7 +388,7 @@ extension CleanupKind {
     fileprivate var unit: String {
         switch self {
         case .largeVideo: "개"
-        case .similarGroup: "묶음"
+        case .similarGroup, .copyPair: "묶음"
         case .screenshot, .blogWaiting, .blurry: "장"
         }
     }

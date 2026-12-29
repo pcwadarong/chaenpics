@@ -96,7 +96,8 @@ struct ChaenpicsApp: App {
             largeThumbnailDelay: seconds("MOCK_LARGE_THUMBNAIL_DELAY"),
             conflictingEditCount: count("MOCK_EDIT_CONFLICTS"),
             purgingPhotoIds: ids("MOCK_PURGING_PHOTOS"),
-            missingOriginalIds: ids("MOCK_MISSING_ORIGINALS")
+            missingOriginalIds: ids("MOCK_MISSING_ORIGINALS"),
+            hasNoCopyGroups: environment["MOCK_NO_COPY_GROUPS"] != nil
         )
     }
 

@@ -122,4 +122,71 @@ final class CleanupUITests: AppUITestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { self.photoButtons.count == 5 })
         XCTAssertTrue(kept.exists)
     }
+
+    /// 똑같아 보이는 사진은 지울 사진을 미리 고르지 않고, 크게 넘겨 견준 뒤 고른 칸만 지우며, 묶음 전체를 고르면 알려야 한다.
+    /// 서버가 주소를 모르면 분류가 없어야 한다(전 화면). 고른 것과 지울 대상의 계산은 단위 테스트(`CopyCleanupModelTests`)가 본다.
+    func testCopyGroupsCompareTrashAndDismiss() {
+        app.launchEnvironment["MOCK_NO_COPY_GROUPS"] = "1"
+        app.launch()
+        open("정리")
+        assertText("정리하면 아낄 수 있는 용량이에요")
+        let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '똑같아 보이는 사진'")).firstMatch
+        XCTAssertFalse(card.exists)
+        capture("copy-before")
+        app.terminate()
+
+        app.launchEnvironment["MOCK_NO_COPY_GROUPS"] = nil
+        app.launch()
+        open("정리")
+        XCTAssertTrue(card.appears(within: 5))
+        // 세 번째 카드라 반쯤 보인다. 보이는 왼쪽을 누르면 화면이 고른 카드를 가운데로 가져온다.
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+        assertText("똑같아 보이는 사진 · 2묶음")
+        // 모두 고르면 원본까지 골라져서 두지 않는다.
+        XCTAssertFalse(app.buttons["모두 고르기"].exists)
+        assertText("3장 · 일부는 다를 수 있음")
+        XCTAssertTrue(waitUntil(timeout: 5) { self.photoButtons.count >= 3 })
+        XCTAssertFalse(photoButtons.allElementsBoundByIndex.contains(where: \.isSelected))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS ', 원본 같음,'")).firstMatch.exists)
+        capture("copy-after")
+        app.swipeUp()
+        capture("copy-after-scrolled")
+        app.swipeDown()
+
+        // 크게 열면 그 묶음 안에서만 넘겨 본다.
+        photoButtons.element(boundBy: 0).tap()
+        page("3장 중 1번째").swipeLeft()
+        page("3장 중 2번째")
+        capture("copy-compare")
+        back(to: "정리")
+        assertText("똑같아 보이는 사진 · 2묶음")
+
+        let cells = (0..<3).map { photoButtons.element(boundBy: $0) }
+        check(cells[0])
+        check(cells[1])
+        check(cells[2])
+        XCTAssertTrue(waitUntil(timeout: 3) { cells.allSatisfy(\.isSelected) })
+        open("고른 사진 삭제")
+        let whole = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '이 묶음에는 남는 사진이 없어요'")).firstMatch
+        XCTAssertTrue(whole.appears(within: 5))
+        capture("copy-whole-group")
+        tapOutsideDialog()
+        XCTAssertTrue(whole.disappears(within: 5))
+
+        check(cells[2])
+        XCTAssertTrue(waitUntil(timeout: 3) { !cells[2].isSelected })
+        open("고른 사진 삭제")
+        confirmTrash()
+        // 한 장만 남은 묶음은 견줄 것이 없어 바로 빠진다.
+        assertText("똑같아 보이는 사진 · 1묶음")
+        capture("copy-trashed")
+        undo()
+        assertText("똑같아 보이는 사진 · 2묶음")
+
+        check(photoButtons.element(boundBy: 0))
+        open("고른 것 다시 추천 안 함")
+        assertText("똑같아 보이는 사진 · 1묶음")
+        open("되돌리기")
+        assertText("똑같아 보이는 사진 · 2묶음")
+    }
 }

@@ -27,6 +27,10 @@ struct BatchTarget: Hashable, Sendable {
     /// 비슷한 사진 묶음에서 지울 때 묶음마다 남기는 사진. 나머지를 보내는 사이에 남길 사진이 없어졌으면 묶음 전체가 사라지므로 보내지 않는다.
     /// 비어 있으면 묶음에서 지우는 것이 아니다.
     var keptGroups: [KeptGroup] = []
+    /// 고른 칸이 있는 사본 묶음의 수와, 그중 모든 칸을 골라 남는 사진이 없는 묶음의 수. 확인 창의 글에만 쓴다.
+    /// 사본 묶음은 서버가 몰라 `keptGroups`로 보내지 않는다.
+    var copyGroupCount = 0
+    var emptiedCopyGroupCount = 0
 
     /// 지키는 남길 사진. 남길 사진까지 고른 묶음은 없다.
     var keptPhotoIds: [Photo.ID] { keptGroups.compactMap(\.keptPhotoId) }
