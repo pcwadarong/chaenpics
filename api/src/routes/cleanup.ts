@@ -10,14 +10,21 @@ import { nowUtc, parseBody } from "../validate.ts";
  * 정리 화면의 분류. 앱의 `CleanupKind`(ios/Chaenpics/Data/DismissedCleanupItem.swift)와 같다.
  * 인물 탭에서 숨긴 것(`hidden_person`, `hidden_face`)도 같은 표에 있지만 여기서는 읽지도 바꾸지도 않는다.
  * `blurry`(흐린 사진, 대상은 사진 id)는 앱보다 먼저 더했고 지금은 앱도 쓴다(#17). 앱은 모르는 종류의 줄을 건너뛰고 나머지를 읽는다.
+ * `copy_pair`(찍은 날이 달라진 사본의 짝)도 앱보다 먼저 더했다. 대상은 `GET /copy-groups`가 짝마다 주는 `target_id`다.
  */
-const CLEANUP_KINDS = ["large_video", "similar_group", "screenshot", "blog_waiting", "blurry"] as const;
+const CLEANUP_KINDS = ["large_video", "similar_group", "screenshot", "blog_waiting", "blurry", "copy_pair"] as const;
 
 const target = z.strictObject({ kind: z.enum(CLEANUP_KINDS), target_id: z.string().min(1) });
 
-/** 가리키는 것이 있는지. 묶음은 묶음의 id, 나머지는 사진의 id다. 휴지통에 있는 사진도 있다고 본다. */
-const targetExists = (kind: string, id: string) => `iif(${kind} = 'similar_group',
-  EXISTS (SELECT 1 FROM similar_groups WHERE id = ${id}), EXISTS (SELECT 1 FROM photos WHERE id = ${id}))`;
+/**
+ * 가리키는 것이 있는지. 묶음은 묶음의 id, 사본은 짝의 이름(두 사진 id를 빈칸으로 이음), 나머지는 사진의 id다. 휴지통에 있는 사진도 있다고 본다.
+ * 사본의 짝은 짝의 줄과 두 사진이 모두 있어야 한다. 완전히 지운 사진의 짝은 줄이 남지만(0019_copy_pairs.sql) 여기서 걸러진다.
+ */
+const targetExists = (kind: string, id: string) => `CASE ${kind}
+  WHEN 'similar_group' THEN EXISTS (SELECT 1 FROM similar_groups WHERE id = ${id})
+  WHEN 'copy_pair' THEN EXISTS (SELECT 1 FROM copy_pairs c JOIN photos pa ON pa.id = c.photo_a JOIN photos pb ON pb.id = c.photo_b
+    WHERE c.photo_a = substr(${id}, 1, instr(${id}, ' ') - 1) AND c.photo_b = substr(${id}, instr(${id}, ' ') + 1))
+  ELSE EXISTS (SELECT 1 FROM photos WHERE id = ${id}) END`;
 
 /** `GET /cleanup/dismissed`가 주는 줄. `GET /sync`도 같은 줄을 준다. */
 export const CLEANUP_LISTED = `kind IN ('${CLEANUP_KINDS.join("', '")}') AND ${targetExists("kind", "target_id")}`;
@@ -50,9 +57,9 @@ async function setDismissed(db: D1Database, kind: string, targetId: string, dism
     db.prepare(SAVED).bind(kind, targetId),
   ]);
   if (results[0]!.results[0]!.found === 0) {
-    throw kind === "similar_group"
-      ? new ApiError(404, "similar_group_not_found", { group_ids: [targetId] })
-      : new ApiError(404, "photo_not_found", { photo_ids: [targetId] });
+    if (kind === "similar_group") throw new ApiError(404, "similar_group_not_found", { group_ids: [targetId] });
+    if (kind === "copy_pair") throw new ApiError(404, "copy_pair_not_found", { target_ids: [targetId] });
+    throw new ApiError(404, "photo_not_found", { photo_ids: [targetId] });
   }
   return { dismissed_suggestion: results.at(-1)!.results[0] ?? null };
 }
