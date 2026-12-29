@@ -424,21 +424,22 @@ export const photos = new Hono<AppEnv>()
    * 휴지통에 있는 사진에도 쓴다. 되살리면 다시 재지 않고 정리 화면에 나온다.
    * 없는 사진이 섞이면 아무것도 쓰지 않고 404다. 확인과 쓰기가 한 트랜잭션이라 그사이에 휴지통 비우기가 지운 사진도 걸린다.
    * 장 수를 확인받지 않는다. 사용자가 고른 값이 아니고 화면에서 보이는 사진도 바뀌지 않는다.
+   * 같은 값이면 쓰지 않는다. 답을 못 받아 다시 보내도 D1 하루 쓰기 한도(쓴 행)를 쓰지 않는다. 답에는 보낸 사진을 모두 지금 값으로 준다.
    */
   .post("/blur", async (c) => {
     const { photos } = await parseBody(c.req.raw, blurBody);
     const scores = JSON.stringify(photos);
     const missing = "SELECT s.value ->> 'id' AS id FROM json_each(?1) s WHERE s.value ->> 'id' NOT IN (SELECT id FROM photos)";
-    const [found, updated] = await c.env.DB.batch<{ id: string; blur_score: number }>([
+    const [found, , saved] = await c.env.DB.batch<{ id: string; blur_score: number }>([
       c.env.DB.prepare(missing).bind(scores),
       c.env.DB.prepare(
         `UPDATE photos SET blur_score = s.value ->> 'blur_score' FROM json_each(?1) s
-         WHERE photos.id = s.value ->> 'id' AND NOT EXISTS (${missing})
-         RETURNING photos.id, photos.blur_score`,
+         WHERE photos.id = s.value ->> 'id' AND photos.blur_score IS NOT s.value ->> 'blur_score' AND NOT EXISTS (${missing})`,
       ).bind(scores),
+      c.env.DB.prepare("SELECT id, blur_score FROM photos WHERE id IN (SELECT s.value ->> 'id' FROM json_each(?1) s)").bind(scores),
     ]);
     if (found!.results.length > 0) throw new ApiError(404, "photo_not_found", { photo_ids: found!.results.map(({ id }) => id) });
-    return c.json({ photos: updated!.results });
+    return c.json({ photos: saved!.results });
   })
   /**
    * 되돌릴 수 없다. 다른 작업과 달리 한 장이어도 장 수를 확인받는다.
