@@ -378,7 +378,9 @@ struct FaceStrip: View {
                 if index < photoIds.count {
                     let photoId = photoIds[index]
                     Button {
-                        viewing = face.members.first { $0.photoId == photoId }.map { ViewedFace(id: $0.id) }
+                        // 칸이 보여 준 얼굴(위치를 아는 얼굴 중 앞의 것, `UnknownFace.boxes`)부터 연다.
+                        let members = face.members.filter { $0.photoId == photoId }
+                        viewing = (members.first { $0.box != nil } ?? members.first).map { ViewedFace(id: $0.id) }
                     } label: {
                         ThumbnailView(photoId: photoId, repository: repository, face: face.boxes[photoId], outlinesFace: true)
                             .contentShape(.rect)

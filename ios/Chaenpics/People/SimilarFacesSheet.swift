@@ -51,7 +51,9 @@ struct SimilarFacesSheet: View {
 
     private func list(_ shown: Shown) -> some View {
         SheetScaffold(
-            title: "닮은 얼굴", subtitle: "\(shown.faceIds.count.countText)개 중 \(picked.intersection(shown.faceIds).count.countText)개 골랐어요"
+            title: "닮은 얼굴", subtitle: "\(shown.faceIds.count.countText)개 중 \(picked.intersection(shown.faceIds).count.countText)개 골랐어요",
+            // 저장하는 중에 닫으면 답을 보지 못해, 저장됐는지 모르는 채로 남는다.
+            isCloseDisabled: form.saving.isSaving
         ) {
             if shown.members.isEmpty {
                 // 넣거나 아니라고 한 뒤 새로 닮은 얼굴을 재는 동안은 비었다고 말하지 않는다.
@@ -95,7 +97,11 @@ struct SimilarFacesSheet: View {
         return VStack(spacing: 0) {
             // 시트가 인물 탭의 알림을 가려서 "아니에요"의 되돌리기를 여기에도 둔다.
             // 다른 사람의 "아니에요"를 되돌린 것이면 이 시트의 얼굴이 아니라 고르지 않는다.
-            RejectionUndoNotice(model: model) { if $0.tagId == person.id { userPicked.wrappedValue.formUnion($0.faceIds) } }
+            // 답을 모르는 요청만 다시 보내는 동안과 저장하는 동안은 고른 것을 바꾸지 않는다. 버튼의 장 수가 보낼 요청과 달라진다.
+            RejectionUndoNotice(model: model) {
+                guard $0.tagId == person.id, form.unanswered == nil, !form.saving.isSaving else { return }
+                userPicked.wrappedValue.formUnion($0.faceIds)
+            }
             actionButtons(chosen, photoCount: shown.photoCount(of: chosen))
         }
     }
@@ -169,7 +175,12 @@ struct SimilarFacesSheet: View {
     private func finishSave(_ isSaved: Bool) {
         if isSaved { return dismiss() }
         guard form.step == .outdated else { return }
-        Task { await lock.reloadAfterOutdated(form) { await model.loader.load() } }
+        Task {
+            await lock.reloadAfterOutdated(form) {
+                await model.loader.load()
+                return model.loader.value != nil && !model.loader.isReloadFailed
+            }
+        }
     }
 
     private func sync(_ recommendations: [FaceRecommendation]) {
@@ -250,12 +261,13 @@ final class SimilarNamingLock {
         if settlesAt == settled { settlesAt = nil }
     }
 
-    /// 거절된 뒤 다시 읽는다. 읽기가 끝나면(실패해도) 풀고, 닫고 다시 확인하라는 글도 지운다.
-    func reloadAfterOutdated(_ form: NamingForm, reload: () async -> Void) async {
+    /// 거절된 뒤 다시 읽는다. 읽기가 끝나면(실패해도) 풀고, 닫고 다시 확인하라는 글을 지운다.
+    /// `reload`는 읽었으면 true다. 읽지 못했으면 보이는 얼굴이 거절된 그대로라 그 까닭을 알린다.
+    func reloadAfterOutdated(_ form: NamingForm, reload: () async -> Bool) async {
         isReloading = true
-        await reload()
+        let isReloaded = await reload()
         isReloading = false
-        form.reloadedAfterOutdated()
+        if isReloaded { form.reloadedAfterOutdated() } else { form.reloadFailed() }
     }
 
     func canName(isRemeasuring: Bool) -> Bool { !isRemeasuring && settlesAt == nil && !isReloading }
