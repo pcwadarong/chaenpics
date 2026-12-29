@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Chaenpics
 
-/// "이 얼굴 누구예요?" 카드에서 묶음의 얼굴 몇 개만 골라 이름을 붙이는 것.
+/// "이 얼굴 누구예요?" 카드에서 연 이름 붙이기 시트가 장 수를 확인받으며 묶음의 얼굴 몇 개만 골라 이름을 붙이는 것.
 /// 틀린 사진에 이름이 붙는 것이 가장 나쁜 결과라, 한 사진에 얼굴이 여럿일 때의 얼굴과 태그 짝과 장 수를 본다.
 @MainActor
 struct FacePickTests {
@@ -152,7 +152,7 @@ struct FacePickTests {
         #expect(rejections.all == ["a": ["tag-mom"], "b": ["tag-jimin"]])
     }
 
-    @Test("카드에서 얼굴 하나를 빼고 맞아요를 누르면, 고른 얼굴의 장 수를 확인받고 그 얼굴에만 붙어야 한다", .timeLimit(.minutes(1)))
+    @Test("맞아요를 누른 뒤 장 수를 확인받는 자리에서 얼굴 하나를 빼면, 고른 얼굴의 장 수를 확인받고 그 얼굴에만 붙어야 한다", .timeLimit(.minutes(1)))
     func cardPicksAndAccepts() async throws {
         let library = try library()
         let order = People(
@@ -169,15 +169,16 @@ struct FacePickTests {
         ))
         try await screen.find("엄마예요?")
         #expect(screen.exists("사진 3장"))
-        let tile = try await screen.find(label)
-        #expect(tile.accessibilityValue == "고름" && tile.accessibilityTraits.contains(.button))
-        try await screen.tap(label)
-        try await waitUntil { screen.element(label)?.accessibilityValue == "뺌" }
-        try await screen.find("사진 2장")
+        // 카드에서는 고르지 않는다. 얼굴을 누르면 크게 본다.
+        #expect(!screen.exists(label) && screen.exists("얼굴 1 크게 보기"))
 
         try await screen.tap("엄마 맞아요")
-        try await screen.find("이 얼굴이 나온 사진 2장을 엄마에게 더해요")
-        try await screen.tap("2장에 이름 붙이기")
+        let tile = try await screen.find(label)
+        #expect(tile.accessibilityValue == "고름" && tile.accessibilityTraits.contains(.button))
+        try await screen.find("사진 3장에 엄마 이름 붙이기")
+        try await screen.tap(label)
+        try await waitUntil { screen.element(label)?.accessibilityValue == "뺌" }
+        try await screen.tap("사진 2장에 엄마 이름 붙이기")
         try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
         let faces = Dictionary(uniqueKeysWithValues: try await repository.faces().map { ($0.id, $0.tagId) })
         #expect(faces["u3"] == .some(nil) && faces["x"] == .some(nil))
@@ -199,7 +200,7 @@ struct FacePickTests {
         #expect(people.namingCandidates(first: "tag-jimin").map(\.id) == ["tag-jimin", "tag-mom", "tag-dad"])
     }
 
-    @Test("기존 인물 시트를 연 사이 카드의 묶음이 바뀌고 다시 읽혀도, 연 때 고른 얼굴에만 이름이 붙고 뺀 얼굴은 아니라고 적지 않아야 한다", .timeLimit(.minutes(1)))
+    @Test("기존 인물 시트를 연 사이 카드의 묶음이 바뀌고 다시 읽혀도, 연 때의 얼굴 중 고른 것에만 이름이 붙고 뺀 얼굴은 아니라고 적지 않아야 한다", .timeLimit(.minutes(1)))
     func existingPersonKeepsPickedFaces() async throws {
         let repository = MockPhotoRepository(library: try library())
         let suite = suiteName()
@@ -208,22 +209,24 @@ struct FacePickTests {
         let model = PeopleModel(repository: repository, editor: PhotoEditor(repository: repository), rejections: rejections)
         await model.loader.load()
         let face = try #require(model.loader.value?.unknownFaces.first { $0.faceIds.contains("u1") })
-        let picked: Set<Face.ID> = ["u1", "u2"]
-        let screen = try HostedScreen(ExistingPersonSheet(
-            face: face.only(picked), rest: face.faceIds.subtracting(picked), suggestedId: "tag-mom", model: model,
-            repository: repository
-        ))
+        let order = face.members.map(\.id)
+        let screen = try HostedScreen(ExistingPersonSheet(face: face, suggestedId: "tag-mom", model: model, repository: repository))
         try await screen.tap("엄마")
-        try await screen.find("이 얼굴이 나온 사진 2장을 엄마에게 더해요")
+        try await screen.find("사진 3장에 엄마 이름 붙이기")
         try await screen.tap("기존 인물로 돌아가기")
 
-        // 그사이 다른 기기에서 뺀 얼굴 u3에 지민 이름이 붙고 인물 탭을 다시 읽어, 카드에는 다른 묶음이 보인다.
+        // 그사이 다른 기기에서 u3에 지민 이름이 붙고 인물 탭을 다시 읽어, 카드에는 다른 묶음이 보인다.
         _ = try await repository.nameFaces(["u3"], as: .existing("tag-jimin"), confirmedCount: 1, changeId: "elsewhere")
         await model.loader.load()
         #expect(model.loader.value?.unknownFaces.first { $0.faceIds.contains("u1") }?.faceIds == ["u1", "u1b", "u2"])
 
         try await screen.tap("엄마")
-        try await screen.tap("2장에 이름 붙이기")
+        for id in ["u1b", "u3"] {
+            let label = "얼굴 \(try #require(order.firstIndex(of: id)) + 1)"
+            try await screen.tap(label)
+            try await waitUntil { screen.element(label)?.accessibilityValue == "뺌" }
+        }
+        try await screen.tap("사진 2장에 엄마 이름 붙이기")
         try await waitUntil { (try? await repository.faces())?.contains { $0.id == "u1" && $0.tagId != nil } == true }
         let faces = Dictionary(uniqueKeysWithValues: try await repository.faces().map { ($0.id, $0.tagId) })
         #expect(faces == ["mom": "tag-mom", "u1": "tag-mom", "u2": "tag-mom", "u1b": nil, "u3": "tag-jimin", "x": nil])

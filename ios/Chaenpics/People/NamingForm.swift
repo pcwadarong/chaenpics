@@ -25,7 +25,31 @@ final class NamingForm {
         failureMessage: "저장하지 못했어요. 다시 시도해 주세요", purgingMessage: "완전히 지우는 중인 사진이 있어 저장할 수 없어요"
     )
     /// 저장됐는지 모르는 채로 다시 누를 수 있어, 같은 요청은 같은 id로 보낸다.
-    private var changeIds: [PersonName: PhotoChange.ID] = [:]
+    /// 고른 얼굴이 달라지면 다른 요청이라 새 id다. 같은 id로 다른 얼굴을 보내면 앞의 저장으로 여겨질 수 있다.
+    private var changeIds: [ChangeKey: PhotoChange.ID] = [:]
+
+    /// 서버가 받았는지 모르는 채로 실패한 얼굴 요청. 있으면 이 요청만 같은 id로 다시 보낸다(`retry`).
+    /// 얼굴이나 이름을 바꾼 새 요청을 보내면, 앞의 요청이 저장됐을 때 고르지 않은 얼굴까지 이름이 붙은 채로 남는다.
+    /// 얼굴이 없는 요청(이름 바꾸기, 반려동물, 합치기)은 바꾼 이름으로 다시 보내도 고르지 않은 얼굴이 없어 남기지 않는다.
+    /// 서버가 분명히 답했을 때만 지운다. 보내기 전에 멈춘 실패로는 앞의 요청이 저장됐는지 여전히 모른다.
+    private(set) var unanswered: Request?
+
+    /// 답을 모르는 요청과 다른 요청을 막았을 때의 글.
+    static let unansweredMessage = "앞의 저장이 됐는지 아직 몰라요. 먼저 다시 시도해 주세요"
+
+    fileprivate struct ChangeKey: Hashable {
+        let name: PersonName
+        let faces: Set<Face.ID>
+    }
+
+    struct Request {
+        let name: PersonName
+        let faces: Set<Face.ID>
+        /// 확인받은 장 수. "사진 3장 다시 시도"로 보인다.
+        let confirmedCount: Int
+        fileprivate let send: () async throws -> Void
+        fileprivate var key: ChangeKey { ChangeKey(name: name, faces: faces) }
+    }
 
     init(subject: NamingSubject, name: String = "") {
         self.subject = subject
@@ -71,30 +95,79 @@ final class NamingForm {
         step = .editing
     }
 
-    func save(_ name: PersonName, with store: Store) async -> Bool {
-        let changeId = changeIds[name] ?? UUID().uuidString.lowercased()
-        changeIds[name] = changeId
-        return await saving.save({ try await store(name, changeId) }, changedMessage: { error in
-            switch error {
-            case PhotoRepositoryError.tagNameTaken(let tag):
-                step = .asking(tag)
-                return "그사이에 같은 이름이 생겼어요"
-            case PhotoRepositoryError.tagNameTooLong:
-                step = .editing
-                return "이름은 100자까지 쓸 수 있어요"
-            case PhotoRepositoryError.facesChanged, PhotoRepositoryError.confirmationRequired, PhotoRepositoryError.tagNotFound,
-                 PhotoRepositoryError.alreadyUndone:
-                step = .outdated
-                return "그사이에 사진이나 이름이 달라져서 저장하지 않았어요. 닫고 다시 확인해 주세요"
-            case PhotoRepositoryError.savedButPersonMerged:
-                step = .outdated
-                return "저장했어요. 그사이에 그 사람이 다른 사람과 합쳐져서 여기서는 보여줄 수 없어요. 닫고 인물 탭에서 확인해 주세요"
-            case is UnsavedTagsError:
-                return "아직 저장하지 못한 태그가 있어요. 태그를 먼저 저장해야 해서 이름은 바꾸지 않았어요. 다시 시도해 주세요"
-            case is PersonCountChangedError:
-                return "저장하지 못했던 태그를 저장해서 사진의 장 수가 달라졌어요. 장 수를 다시 확인해 주세요"
-            default: return nil
+    /// `faces`는 이번에 이름을 붙이는 얼굴이다. 얼굴이 아닌 것은 비워 둔다.
+    /// 답을 모르는 요청이 남아 있으면 그 요청과 같을 때만 보낸다. 다르면 보내지 않고 그 까닭을 알린다.
+    func save(
+        _ name: PersonName, faces: Set<Face.ID> = [], confirmedCount: Int = 0, with store: @escaping Store
+    ) async -> Bool {
+        let key = ChangeKey(name: name, faces: faces)
+        if let unanswered, unanswered.key != key {
+            saving.explain(Self.unansweredMessage)
+            return false
+        }
+        let changeId = changeIds[key] ?? UUID().uuidString.lowercased()
+        changeIds[key] = changeId
+        return await send(Request(name: name, faces: faces, confirmedCount: confirmedCount) { try await store(name, changeId) })
+    }
+
+    /// 답을 모르는 요청을 같은 id로 다시 보낸다.
+    func retry() async -> Bool {
+        guard let unanswered else { return false }
+        return await send(unanswered)
+    }
+
+    private func send(_ request: Request) async -> Bool {
+        var thrown: (any Error)?
+        let isSaved = await saving.save({
+            do { try await request.send() } catch { thrown = error; throw error }
+        }, changedMessage: changedMessage)
+        if isSaved {
+            unanswered = nil
+        } else if let thrown {
+            if saving.isUnanswered, !request.faces.isEmpty {
+                unanswered = request
+            } else if Self.reachedServer(thrown) {
+                unanswered = nil
             }
-        })
+        }
+        return isSaved
+    }
+
+    /// 서버에 닿아 답을 받은 실패인지. 보내기 전에 멈춘 것(남은 변경, 새로 읽기, 먼저 저장할 태그, 장 수 다시 세기)은 아니다.
+    private static func reachedServer(_ error: any Error) -> Bool {
+        switch error {
+        case is UnsavedTagsError, is PersonCountChangedError: false
+        default: ConfirmedSave.mayHaveReached(error)
+        }
+    }
+
+    /// 거절된 뒤 다시 읽었다. 닫고 다시 확인하라는 글을 지우고 다시 고를 수 있게 한다.
+    func reloadedAfterOutdated() {
+        guard step == .outdated else { return }
+        saving.clearError()
+        step = .editing
+    }
+
+    private func changedMessage(_ error: any Error) -> String? {
+        switch error {
+        case PhotoRepositoryError.tagNameTaken(let tag):
+            step = .asking(tag)
+            return "그사이에 같은 이름이 생겼어요"
+        case PhotoRepositoryError.tagNameTooLong:
+            step = .editing
+            return "이름은 100자까지 쓸 수 있어요"
+        case PhotoRepositoryError.facesChanged, PhotoRepositoryError.confirmationRequired, PhotoRepositoryError.tagNotFound,
+             PhotoRepositoryError.alreadyUndone:
+            step = .outdated
+            return "그사이에 사진이나 이름이 달라져서 저장하지 않았어요. 닫고 다시 확인해 주세요"
+        case PhotoRepositoryError.savedButPersonMerged:
+            step = .outdated
+            return "저장했어요. 그사이에 그 사람이 다른 사람과 합쳐져서 여기서는 보여줄 수 없어요. 닫고 인물 탭에서 확인해 주세요"
+        case is UnsavedTagsError:
+            return "아직 저장하지 못한 태그가 있어요. 태그를 먼저 저장해야 해서 이름은 바꾸지 않았어요. 다시 시도해 주세요"
+        case is PersonCountChangedError:
+            return "저장하지 못했던 태그를 저장해서 사진의 장 수가 달라졌어요. 장 수를 다시 확인해 주세요"
+        default: return nil
+        }
     }
 }

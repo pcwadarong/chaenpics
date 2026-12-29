@@ -265,9 +265,9 @@ struct NameSuggestionTests {
 
         try await screen.tap("숨기기")
         try await screen.tap("지민 맞아요")
-        try await screen.find("이 얼굴이 나온 사진 2장을 지민에게 더해요")
+        try await screen.find("사진 2장에 지민 이름 붙이기")
         #expect(try await repository.faces().first { $0.id == "b1" }?.tagId == nil)
-        try await screen.tap("2장에 이름 붙이기")
+        try await screen.tap("사진 2장에 지민 이름 붙이기")
         try await waitUntil { screen.window.rootViewController?.presentedViewController == nil }
         let faces = Dictionary(uniqueKeysWithValues: try await repository.faces().map { ($0.id, $0.tagId) })
         #expect(faces["b1"] == "tag-jimin" && faces["b2"] == "tag-jimin")
