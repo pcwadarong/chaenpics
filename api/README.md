@@ -73,6 +73,8 @@ node seed/run.ts --persist-to <폴더>
 
 응답의 키와 형식은 `library.json`과 같다. 사진 목록과 변경 응답에는 `exif_json`이 없다. 시각은 초까지만 있는 UTC(`2026-10-02T14:30:00Z`)로 주고받는다.
 
+사진 응답에는 DB에 없는 `taken_at_from_exif`(true/false)가 붙는다. `taken_at_original`이 EXIF(영상은 QuickTime)의 촬영 시각에서 왔으면 참이다. EXIF에 시각이 있어도 `taken_at_original`과 다르면 거짓이고, EXIF가 없거나 깨졌어도 거짓이다. 시차가 없는 시각 글자는 `tz_offset`의 시간대로 읽어 견준다(올리기 스크립트가 넣은 방식, `src/exifTakenAt.ts`). 목록은 EXIF 원문을 싣지 않고 그 행에서 시각 칸만 꺼내 계산한다. 사진 1만 3천 장에서 D1이 읽은 행은 그대로였고, 전체 목록은 249ms에서 274ms, 12.49MB에서 12.84MB로 늘었다(로컬 서버, EXIF 3KB인 사진 3분의 2, 5번의 가운데 값). 앱은 칸이 없으면 모름으로 본다.
+
 | 요청 | 하는 일 |
 | --- | --- |
 | `POST /auth/apple` | `{identity_token, nonce}`. Sign in with Apple의 토큰을 세션으로 바꾼다. 세션 없이 받는 유일한 라우트다(위 "로그인") |

@@ -15,6 +15,8 @@ const servedPhotos = library.photos!.map(
       edited_from_id: null,
       edit_save_id: null,
       ...photo,
+      // 목데이터의 EXIF는 모두 그 사진의 찍은 때와 맞게 적어 두었다. 규칙은 exifTakenAt.test.ts가 본다.
+      taken_at_from_exif: photo.exif_json != null,
     }) as Json,
 );
 /**

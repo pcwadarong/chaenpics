@@ -127,6 +127,8 @@ describe("POST /uploads", () => {
         edited_from_id: null,
         edit_save_id: null,
         ...existing,
+        // 목데이터의 EXIF 촬영 시각은 그 사진의 찍은 때와 같다.
+        taken_at_from_exif: true,
       },
     });
 
@@ -170,6 +172,8 @@ describe("POST /photos", () => {
       edit_json: null,
       edited_from_id: null,
       edit_save_id: null,
+      // EXIF에 촬영 시각이 없다.
+      taken_at_from_exif: false,
       imported_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
       deleted_at: null,
     });
