@@ -73,7 +73,13 @@ node seed/run.ts --persist-to <폴더>
 
 응답의 키와 형식은 `library.json`과 같다. 사진 목록과 변경 응답에는 `exif_json`이 없다. 시각은 초까지만 있는 UTC(`2026-10-02T14:30:00Z`)로 주고받는다.
 
-사진 응답에는 DB에 없는 `taken_at_from_exif`(true/false)가 붙는다. `taken_at_original`이 EXIF(영상은 QuickTime)의 촬영 시각에서 왔으면 참이다. EXIF에 시각이 있어도 `taken_at_original`과 다르면 거짓이고, EXIF가 없거나 깨졌어도 거짓이다. 시차가 없는 시각 글자는 `tz_offset`의 시간대로 읽어 견준다(올리기 스크립트가 넣은 방식, `src/exifTakenAt.ts`). 목록은 EXIF 원문을 싣지 않고 그 행에서 시각 칸만 꺼내 계산한다. 사진 1만 3천 장에서 D1이 읽은 행은 그대로였고, 전체 목록은 249ms에서 274ms, 12.49MB에서 12.84MB로 늘었다(로컬 서버, EXIF 3KB인 사진 3분의 2, 5번의 가운데 값). 앱은 칸이 없으면 모름으로 본다.
+사진 응답에는 DB에 없는 `taken_at_from_exif`(true/false)가 붙는다. `taken_at_original`이 EXIF(영상은 QuickTime)의 촬영 시각에서 왔으면 참이다. `taken_at_original`만 말하고, 소유자가 고친 날짜(`taken_at_override`)는 보지 않는다. 앱은 고친 날짜가 있는 사진을 이 값과 상관없이 근거로도 추천 대상으로도 쓰지 않는다.
+
+- 사진은 `DateTimeOriginal`, 영상은 그것과 `CreationDate`, 시차가 붙은 `CreateDate`를 본다. 시차가 없는 시각 글자는 `tz_offset`의 시간대로 읽어 견준다(올리기 스크립트가 넣은 방식, `src/exifTakenAt.ts`).
+- 시차 없는 `CreateDate`는 모두 거짓이다. 스크립트가 UTC로 읽었는지 현지 시각으로 읽었는지, 몇 시간 틀릴 수 있는 카메라 영상인지는 파일의 시간대까지 봐야 가르는데 그 값은 EXIF 원문에 남지 않는다. 틀린 참보다 잃는 참이 낫다.
+- EXIF에 시각이 있어도 `taken_at_original`과 다르면, 1970년이나 1904년의 시작점이면, 시차가 -12~+14시간 밖이면, EXIF가 없거나 깨졌으면 거짓이다.
+
+목록은 EXIF 원문을 싣지 않고 그 행에서 시각 칸만 꺼내 계산한다. 사진 1만 3천 장에서 D1이 읽은 행은 그대로였고, 전체 목록은 249ms에서 274ms, 12.49MB에서 12.84MB로 늘었다(로컬 서버, EXIF 3KB인 사진 3분의 2, 5번의 가운데 값). 앱은 칸이 없으면 모름으로 본다.
 
 | 요청 | 하는 일 |
 | --- | --- |

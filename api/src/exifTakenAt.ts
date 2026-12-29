@@ -1,10 +1,15 @@
 /**
  * `taken_at_original`이 EXIF(영상은 QuickTime)의 촬영 시각에서 왔는지. 앱이 날짜를 짐작한 사진과 확실한 사진을 가를 때 쓴다.
  * 어디서 정했는지는 올리기 스크립트의 보고에만 있어서(scripts/bulk-upload/src/takenAt.ts), 남은 EXIF 원문과 견줘 되짚는다.
+ * `taken_at_original`만 말한다. 소유자가 고친 날짜(`taken_at_override`)가 맞는지는 모른다.
  *
  * 스크립트는 시각 글자에 시차가 붙어 있으면 그대로 읽고, 없으면 파일의 시간대나 PC의 시간대로 읽어 그 시차를 `tz_offset`에 넣었다.
  * 그래서 시차가 없는 글자는 `tz_offset`을 빼서 견주면 스크립트가 쓴 시간대와 상관없이 맞는다.
  * EXIF에 시각이 있어도 `taken_at_original`과 다르면(미래 날짜라 건너뛰었거나 다른 값을 썼으면) 거짓이다.
+ *
+ * 틀린 참보다 잃는 참이 낫다. 시차 없는 영상의 CreateDate는 스크립트가 UTC로 읽었는지 현지 시각으로 읽었는지, 애플 영상인지
+ * 다른 카메라인지(`quicktime_camera`, 몇 시간 틀릴 수 있음)를 파일 이름과 파일의 시간대까지 봐야 가를 수 있고, 시간대는 EXIF 원문에
+ * 남지 않는다. 그래서 시차가 붙은 CreateDate만 본다.
  */
 
 /**
@@ -14,10 +19,17 @@
 export const EXIF_DATES_COLUMN = `CASE WHEN json_valid(exif_json) THEN json_object(
     'original', json_extract(exif_json, '$.DateTimeOriginal'),
     'creation', json_extract(exif_json, '$.CreationDate'),
-    'create', json_extract(exif_json, '$.CreateDate'),
-    'make', json_extract(exif_json, '$.Make')) END AS exif_dates`;
+    'create', json_extract(exif_json, '$.CreateDate')) END AS exif_dates`;
 
-type ExifDates = { original?: unknown; creation?: unknown; create?: unknown; make?: unknown };
+type ExifDates = { original?: unknown; creation?: unknown; create?: unknown };
+
+/** 서버가 받는 시차의 범위(분). 스크립트도 이 밖의 시차는 버린다. */
+const MIN_OFFSET = -12 * 60;
+const MAX_OFFSET = 14 * 60;
+const validOffset = (minutes: number) => Number.isInteger(minutes) && minutes >= MIN_OFFSET && minutes <= MAX_OFFSET;
+
+/** 시계를 맞추지 않은 기기가 적는 시작점. 스크립트는 이 순간의 시각을 빈 값으로 본다. */
+const EPOCHS = new Set([Date.UTC(1970, 0, 1), Date.UTC(1904, 0, 1)]);
 
 type Wall = { ms: number; offsetMinutes: number | null };
 
@@ -36,26 +48,27 @@ function parseWall(value: unknown): Wall | null {
   if (zone === "Z") return { ms, offsetMinutes: 0 };
   const offset = /^([+-])(\d{2}):?(\d{2})$/.exec(zone);
   if (offset === null) return null;
-  return { ms, offsetMinutes: (Number(offset[2]) * 60 + Number(offset[3])) * (offset[1] === "-" ? -1 : 1) };
+  const minutes = (Number(offset[2]) * 60 + Number(offset[3])) * (offset[1] === "-" ? -1 : 1);
+  return validOffset(minutes) ? { ms, offsetMinutes: minutes } : null;
 }
 
-/** 그 시각 글자를 찍은 곳의 시각으로 읽었을 때 `taken`과 같은지. */
-const matchesLocal = (wall: Wall | null, taken: number, tzOffset: number) =>
-  wall !== null && wall.ms - (wall.offsetMinutes ?? tzOffset) * 60_000 === taken;
+/** 그 시각 글자를 찍은 곳의 시각으로 읽었을 때 `taken`과 같은지. 시작점은 시각으로 보지 않는다. */
+function matchesLocal(wall: Wall | null, taken: number, tzOffset: number): boolean {
+  if (wall === null) return false;
+  const instant = wall.ms - (wall.offsetMinutes ?? tzOffset) * 60_000;
+  return !EPOCHS.has(instant) && instant === taken;
+}
 
 export function isTakenAtFromExif(dates: ExifDates, row: { taken_at_original: unknown; tz_offset: unknown; mime: unknown }): boolean {
   const taken = typeof row.taken_at_original === "string" ? Date.parse(row.taken_at_original) : Number.NaN;
   const tzOffset = row.tz_offset;
-  if (Number.isNaN(taken) || typeof tzOffset !== "number") return false;
+  if (Number.isNaN(taken) || typeof tzOffset !== "number" || !validOffset(tzOffset)) return false;
   if (matchesLocal(parseWall(dates.original), taken, tzOffset)) return true;
   // 사진의 CreationDate, CreateDate는 스크립트가 보지 않았다. 영상만 견준다.
   if (typeof row.mime !== "string" || !row.mime.startsWith("video/")) return false;
   if (matchesLocal(parseWall(dates.creation), taken, tzOffset)) return true;
   const create = parseWall(dates.create);
-  if (matchesLocal(create, taken, tzOffset)) return true;
-  // 시차 없는 CreateDate는 규격상 UTC다. 스크립트는 애플 기기일 때만 믿고, 다른 카메라는 몇 시간 틀릴 수 있다고 따로 셌다.
-  const apple = typeof dates.make === "string" && /apple/i.test(dates.make);
-  return apple && create !== null && create.offsetMinutes === null && create.ms === taken;
+  return create !== null && create.offsetMinutes !== null && matchesLocal(create, taken, tzOffset);
 }
 
 /**
@@ -75,6 +88,6 @@ export function takenAtFromExif(row: Record<string, unknown>): boolean | undefin
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
   const raw = parsed as Record<string, unknown>;
   const dates: ExifDates =
-    "exif_dates" in row ? raw : { original: raw.DateTimeOriginal, creation: raw.CreationDate, create: raw.CreateDate, make: raw.Make };
+    "exif_dates" in row ? raw : { original: raw.DateTimeOriginal, creation: raw.CreationDate, create: raw.CreateDate };
   return isTakenAtFromExif(dates, row as { taken_at_original: unknown; tz_offset: unknown; mime: unknown });
 }
