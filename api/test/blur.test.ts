@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import app from "../src/index.ts";
 import { PAGE_SIZE } from "../src/page.ts";
 import { useServer, type Json } from "./server.ts";
 
@@ -38,6 +39,31 @@ describe("흐림 점수", () => {
     await send([{ id: "photo-01", blur_score: 12.5 }]);
     expect((await send([{ id: "photo-01", blur_score: 3 }])).status).toBe(200);
     expect(await stored("photo-01")).toBe(3);
+  });
+
+  it("같은 값을 다시 보냈을 때, 쓰지 않고 답에는 보낸 사진을 모두 지금 값으로 줘야 한다. 다시 보내도 하루 쓰기 한도를 쓰지 않는다", async () => {
+    await send([{ id: "photo-01", blur_score: 12.5 }]);
+    const { DB } = await server.env();
+    let rowsWritten = 0;
+    const counting = {
+      prepare: (text: string) => DB.prepare(text),
+      batch: async (statements: D1PreparedStatement[]) => {
+        const results = await DB.batch(statements);
+        for (const { meta } of results) rowsWritten += meta.rows_written;
+        return results;
+      },
+    };
+    const body = JSON.stringify({ photos: [{ id: "photo-01", blur_score: 12.5 }, { id: "photo-02", blur_score: 4 }] });
+    const response = await app.fetch(
+      new Request("http://localhost/photos/blur", { method: "POST", headers: { "content-type": "application/json" }, body }),
+      { DB: counting, LOCAL_DEV: "1" },
+    );
+
+    expect(await response.json()).toEqual({
+      photos: expect.arrayContaining([{ id: "photo-01", blur_score: 12.5 }, { id: "photo-02", blur_score: 4 }]),
+    });
+    // photo-02만 쓴다(줄 하나).
+    expect(rowsWritten).toBe(1);
   });
 
   it("점수를 써도 변경 기록과 revision이 그대로여야 한다. 되돌리기 목록이 분석 기록으로 덮이지 않게 한다", async () => {

@@ -48,7 +48,8 @@ const MISSING = `SELECT DISTINCT j.value FROM json_each(?1) p, json_each(p.value
   WHERE j.value NOT IN (SELECT id FROM photos) ORDER BY j.value`;
 
 /**
- * 짝을 더하거나 고친다. 같은 짝이 있으면 번호가 같거나 새로울 때만 바꾼다. 옛 번호로 찾은 결과가 늦게 와도 새 결과를 덮지 않는다.
+ * 짝을 더하거나 고친다. 같은 짝이 있으면 번호가 새롭거나, 같은 번호에 거리가 다를 때만 바꾼다. 옛 번호로 찾은 결과가 늦게 와도 새 결과를 덮지 않는다.
+ * 번호와 거리가 같으면 쓰지 않는다. 다시 보낸 짝이 D1 하루 쓰기 한도(쓴 행)를 쓰지 않게 한다. `found_at`은 처음 찾은 때로 남는다.
  * 순서는 SQLite가 견준다(`min`, `max`). 표의 CHECK와 같은 견주기라 앱이 어느 순서로 보내도 맞는다.
  */
 const UPSERT = `INSERT INTO copy_pairs (photo_a, photo_b, method, distance, found_at)
@@ -56,7 +57,7 @@ const UPSERT = `INSERT INTO copy_pairs (photo_a, photo_b, method, distance, foun
     SELECT p.value ->> '$.photo_ids[0]' AS a, p.value ->> '$.photo_ids[1]' AS b, p.value ->> 'distance' AS distance FROM json_each(?1) p)
   WHERE a IN (SELECT id FROM photos) AND b IN (SELECT id FROM photos)
   ON CONFLICT (photo_a, photo_b) DO UPDATE SET method = excluded.method, distance = excluded.distance, found_at = excluded.found_at
-  WHERE excluded.method >= copy_pairs.method`;
+  WHERE excluded.method > copy_pairs.method OR (excluded.method = copy_pairs.method AND excluded.distance IS NOT copy_pairs.distance)`;
 
 /**
  * 정리 탭에 보일 짝. 지운 사진(휴지통이나 완전히 지운 것)의 짝, 다시 추천 안 함으로 한 짝,

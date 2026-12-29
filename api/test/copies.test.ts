@@ -7,6 +7,8 @@ const server = useServer();
 const { request } = server;
 
 beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
+// 시드(앱의 library.json)에는 목데이터 화면용 짝이 들어 있다. 여기서는 아직 짝을 찾지 않은 서버에서 시작한다.
+beforeEach(() => sql("DELETE FROM copy_pairs"));
 afterEach(() => void vi.restoreAllMocks());
 
 const pair = (a: string, b: string, distance = 0.05) => ({ photo_ids: [a, b], distance });
@@ -56,6 +58,15 @@ describe("POST /copy-pairs와 GET /copy-groups", () => {
     await send([pair("photo-02", "photo-01")]);
     const count = await (await server.env()).DB.prepare("SELECT count(*) AS n FROM copy_pairs").first<Json>();
     expect(count!.n).toBe(1);
+  });
+
+  it("번호와 거리가 같은 짝을 다시 보냈을 때, 쓰지 않아 written이 0이고 처음 찾은 때가 남아야 한다", async () => {
+    await send([pair("photo-01", "photo-02", 0.2)]);
+    await sql("UPDATE copy_pairs SET found_at = '2026-01-01T00:00:00Z'");
+
+    expect((await send([pair("photo-02", "photo-01", 0.2)])).body).toEqual({ written: 0, skipped_photo_ids: [] });
+    const row = await (await server.env()).DB.prepare("SELECT found_at FROM copy_pairs").first<Json>();
+    expect(row!.found_at).toBe("2026-01-01T00:00:00Z");
   });
 
   it("자동 묶음을 다시 올려도 사본 짝이 남고, 사본 짝을 올려도 비슷한 사진 묶음이 그대로여야 한다", async () => {

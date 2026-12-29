@@ -101,21 +101,49 @@ export const DETACH_PHOTOS = `${REMOVE.members} WHERE photo_id IN (SELECT value 
 /**
  * 폰이 다시 계산하면 지우는 자동 묶음. `?3`(계산한 사진의 JSON 배열) 중 한 장이라도 들어 있는 묶음이다.
  * 사용자가 만들거나 손댄 묶음(`manual`)과 정리 화면에서 다시 추천 안 함으로 한 묶음은 지우지 않는다. 그 묶음의 사진은 새 묶음에도 넣지 않는다.
+ * 요청의 사진마다 `similar_members_photo_id` 색인으로 묶음을 찾는다(`CROSS JOIN`이 순서를 묶는다). 묶음마다 요청의 사진 목록을 훑으면
+ * 읽은 행이 "묶음의 구성원 수 × 요청의 사진 수"가 된다(묶음 1,600개에 2,000장이면 608만 행).
  */
-const REPLACEABLE = `SELECT g.id AS value FROM similar_groups g WHERE g.origin = 'auto'
-  AND NOT EXISTS (SELECT 1 FROM dismissed_suggestions d WHERE d.kind = 'similar_group' AND d.target_id = g.id)
-  AND EXISTS (SELECT 1 FROM similar_members m WHERE m.group_id = g.id AND m.photo_id IN (SELECT value FROM json_each(?3)))`;
+const REPLACEABLE = `SELECT DISTINCT g.id AS value FROM json_each(?3) j
+  CROSS JOIN similar_members m ON m.photo_id = j.value
+  CROSS JOIN similar_groups g ON g.id = m.group_id
+  WHERE g.origin = 'auto'
+    AND NOT EXISTS (SELECT 1 FROM dismissed_suggestions d WHERE d.kind = 'similar_group' AND d.target_id = g.id)`;
+
+/**
+ * 새로 계산한 묶음(`?2`) 중 지금 있는 자동 묶음과 같은 것. `e`가 지금 묶음, `g`가 요청의 묶음이다.
+ * 남길 사진이 든 묶음을 찾아, 펼친 묶음이고 대표가 그 사진이고 구성원(사진, 거리, 남길 사진인지)이 하나도 다르지 않으면 같다.
+ * 구성원이 휴지통에 있으면 같지 않다. 전처럼 지우고 다시 쓰면 휴지통 사진이 빠져서다. 같은 묶음은 지우지 않고 id까지 그대로 둔다.
+ * 그대로 두어도 전처럼 지우고 새로 쓴 것과 모양(구성원, 대표, 남길 사진, 펼침, origin)이 같다(test/similarUnchanged.test.ts).
+ */
+const unchanged = (select: string) => `SELECT ${select} FROM json_each(?2) g
+  CROSS JOIN json_each(g.value, '$.members') k
+  CROSS JOIN similar_members km ON km.photo_id = k.value ->> 'photo_id'
+  CROSS JOIN similar_groups e ON e.id = km.group_id
+  WHERE k.value ->> 'keep' AND e.origin = 'auto' AND e.stacked = 1 AND e.cover_photo_id = km.photo_id
+    AND NOT EXISTS (SELECT 1 FROM dismissed_suggestions d WHERE d.kind = 'similar_group' AND d.target_id = e.id)
+    AND (SELECT count(*) FROM similar_members x WHERE x.group_id = e.id) = json_array_length(g.value, '$.members')
+    AND NOT EXISTS (SELECT 1 FROM json_each(g.value, '$.members') n WHERE NOT EXISTS (
+      SELECT 1 FROM similar_members x JOIN photos p ON p.id = x.photo_id
+      WHERE x.photo_id = n.value ->> 'photo_id' AND x.group_id = e.id AND p.deleted_at IS NULL
+        AND x.distance = n.value ->> 'distance' AND x.keep = n.value ->> 'keep'))`;
+
+/** 지울 자동 묶음. 바꿀 수 있는 묶음 중 새 묶음과 같은 것은 뺀다. */
+const REMOVED = `SELECT value FROM (${REPLACEABLE}) WHERE value NOT IN (${unchanged("e.id")})`;
 
 /**
  * 폰이 계산한 묶음으로 바꾼다. `?1` change_id, `?2` 새 묶음(`[{id, members: [{photo_id, distance, keep}]}]`), `?3` 계산한 사진, `?4` 시각.
- * 첫 문장이 기록을 남기고, 나머지는 그 기록이 있을 때만 쓴다. 새 묶음에는 휴지통에 있거나 다른 묶음에 남은 사진을 넣지 않는다.
+ * 첫 문장이 기록을 남기고, 나머지는 그 기록에 든 묶음만 쓴다. 새 묶음에는 휴지통에 있거나 다른 묶음에 남은 사진을 넣지 않는다.
+ * 지금 묶음과 같은 새 묶음은 기록에 넣지 않고 쓰지도 않는다. 기록의 `before_json`은 지운 묶음, `after_json`은 새로 쓴 묶음뿐이라
+ * `/sync`도 바뀐 묶음만 다시 준다. 바뀐 것이 없어도 기록 한 줄은 남겨 다시 보낸 요청을 알아본다(people.ts의 `personOnce`).
  */
 export const replaceAutoGroups = (guards: string) => [
   `INSERT INTO person_changes (change_id, action, before_json, after_json, changed_at)
    SELECT ?1, 'similar_detect',
-     json_object('similar_groups', json(${groupsNow(REPLACEABLE)}),
-       'similar_members', json(${membersNow(`SELECT photo_id AS value FROM similar_members WHERE group_id IN (${REPLACEABLE})`)})),
-     json_object('similar_groups', json((SELECT json_group_object(g.value ->> 'id', NULL) FROM json_each(?2) g)),
+     json_object('similar_groups', json(${groupsNow(REMOVED)}),
+       'similar_members', json(${membersNow(`SELECT photo_id AS value FROM similar_members WHERE group_id IN (${REMOVED})`)})),
+     json_object('similar_groups', json(ifnull((SELECT json_group_object(g.value ->> 'id', NULL) FROM json_each(?2) g
+         WHERE g.value ->> 'id' NOT IN (${unchanged("g.value ->> 'id'")})), '{}')),
        'similar_members', json('{}')),
      ?4
    WHERE ${guards}`,
@@ -126,17 +154,19 @@ export const replaceAutoGroups = (guards: string) => [
   // 대표 사진은 남길 사진으로 시작한다. 그 사진을 넣지 못했으면 FIX_GROUPS가 다시 고른다.
   `INSERT INTO similar_groups (id, stacked, cover_photo_id, origin)
    SELECT g.value ->> 'id', 1, (SELECT m.value ->> 'photo_id' FROM json_each(g.value, '$.members') m WHERE m.value ->> 'keep'), 'auto'
-   FROM json_each(?2) g WHERE ${RECORDED}`,
+   FROM json_each(?2) g WHERE g.value ->> 'id' IN (${RECORD_GROUPS})`,
   `INSERT INTO similar_members (group_id, photo_id, distance, keep)
    SELECT g.value ->> 'id', p.id, m.value ->> 'distance', m.value ->> 'keep'
    FROM json_each(?2) g, json_each(g.value, '$.members') m JOIN photos p ON p.id = m.value ->> 'photo_id'
-   WHERE p.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM similar_members x WHERE x.photo_id = p.id) AND ${RECORDED}`,
+   WHERE g.value ->> 'id' IN (${RECORD_GROUPS})
+     AND p.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM similar_members x WHERE x.photo_id = p.id)`,
   ...FIX_GROUPS,
   RECORD_AFTER,
-  // 보냈지만 어느 새 묶음에도 들어가지 않은 사진.
+  // 보냈지만 어느 새 묶음에도 들어가지 않은 사진. 그대로 둔 묶음의 사진은 들어가 있다.
   `UPDATE person_changes SET after_json = json_set(after_json, '$.skipped', json((
      SELECT json_group_array(m.value ->> 'photo_id') FROM json_each(?2) g, json_each(g.value, '$.members') m
-     WHERE NOT EXISTS (SELECT 1 FROM similar_members x WHERE x.photo_id = m.value ->> 'photo_id' AND x.group_id = g.value ->> 'id'))))
+     WHERE g.value ->> 'id' IN (SELECT k.key FROM json_each(person_changes.after_json, '$.similar_groups') k)
+       AND NOT EXISTS (SELECT 1 FROM similar_members x WHERE x.photo_id = m.value ->> 'photo_id' AND x.group_id = g.value ->> 'id'))))
    WHERE change_id = ?1`,
 ];
 
