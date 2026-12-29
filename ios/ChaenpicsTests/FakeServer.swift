@@ -197,14 +197,15 @@ func makeRepository(
     files: PhotoFileCache? = nil, cache: LibraryCache? = nil,
     pending: PendingChangeStore? = nil, retryDelays: [Duration] = [.zero, .zero],
     outsideWrites: @escaping @Sendable () -> Int = { 0 }, outsideWriteGap: Duration = .seconds(30),
-    contentHash: (@Sendable (Photo.ID) async -> String?)? = { testContentHash($0) }
+    contentHash: (@Sendable (Photo.ID) async -> String?)? = { testContentHash($0) },
+    copyMethod: @escaping @Sendable () async -> Int = { CopyGroups.minMethod }
 ) -> HTTPPhotoRepository {
     let client = makeClient(host: host)
     let directory = URL.temporaryDirectory.appending(path: "PhotoFileCacheTests-\(host)")
     return HTTPPhotoRepository(
         client: client, syncInterval: syncInterval, quietDelay: quietDelay, files: files ?? PhotoFileCache(directory: directory), cache: cache,
         pending: pending ?? pendingStore(host: host), retryDelays: retryDelays, outsideWrites: outsideWrites,
-        outsideWriteGap: outsideWriteGap, contentHash: contentHash
+        outsideWriteGap: outsideWriteGap, contentHash: contentHash, copyMethod: copyMethod
     )
 }
 

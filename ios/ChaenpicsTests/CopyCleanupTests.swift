@@ -381,6 +381,13 @@ struct CopyGroupsHTTPTests {
         #expect(query == "min_method=1")
     }
 
+    @Test("새 방법 번호로 다 올렸을 때, 그 번호부터의 짝만 읽어야 한다")
+    func readsFromUploadedMethod() async throws {
+        let host = FakeServer.start { _ in .json(200, #"{"groups": [], "truncated": false}"#) }
+        _ = try await makeRepository(host: host, copyMethod: { 2 }).copyGroups()
+        #expect(try #require(FakeServer.requests(host).first?.url?.query()) == "min_method=2")
+    }
+
     @Test("서버가 500이거나 답 모양이 다를 때, nil로 숨기지 않고 던져야 한다")
     func failuresThrow() async throws {
         let broken = FakeServer.start { _ in .json(500, #"{"error":"internal"}"#) }
