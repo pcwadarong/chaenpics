@@ -151,6 +151,18 @@ actor AnalysisLedger {
         }
     }
 
+    /// 사진마다 다른 값을 한 번에 적는다. 트랜잭션 하나다.
+    func record(_ rows: [(photoId: Photo.ID, result: Data)], step: String, version: String) throws {
+        guard !rows.isEmpty else { return }
+        let database = try open()
+        try database.transaction {
+            try database.run(
+                "INSERT OR REPLACE INTO analyses (photo_id, step, version, result) VALUES (?, ?, ?, ?)",
+                rows.map { [.text($0.photoId), .text(step), .text(version), .blob($0.result)] }
+            )
+        }
+    }
+
     /// 파일을 지운다. 다음에 쓸 때 새로 만든다.
     func removeAll() {
         database = nil

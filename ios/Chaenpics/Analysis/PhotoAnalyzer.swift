@@ -27,11 +27,13 @@ enum PhotoAnalyzers {
     ///
     /// 시뮬레이터의 Vision은 어느 사진에나 같은 특징값을 줘서(개정 2를 CPU로, 개정 1과 GPU는 열지도 못함) 모든 사진이 한 묶음이 된다.
     /// 그래서 시뮬레이터에서는 비슷한 사진을 계산하지 않는다. 묶는 규칙은 단위 테스트가 손으로 만든 특징값으로 본다.
-    /// 선명도는 Vision을 쓰지 않아(`SharpnessAnalyzer`) 시뮬레이터에서도 폰과 같이 잰다.
+    /// 선명도(`SharpnessAnalyzer`)와 사본 찾기의 격자(`CopySignatureAnalyzer`)는 Vision을 쓰지 않아 시뮬레이터에서도 폰과 같이 잰다.
     static func all(ledger: AnalysisLedger, faceModel: (any FaceEmbeddingModel)?) -> [any PhotoAnalyzer] {
         var analyzers: [any PhotoAnalyzer] = [FaceDetectAnalyzer()]
         if let faceModel { analyzers.append(FaceEmbeddingAnalyzer(model: faceModel, ledger: ledger)) }
         analyzers.append(SharpnessAnalyzer())
+        // 사본 찾기의 격자. 이미 다른 계산을 마친 사진도 이 계산만 남아, 썸네일이 폰에 있으면 받지 않고 채운다.
+        analyzers.append(CopySignatureAnalyzer())
         #if !targetEnvironment(simulator)
         analyzers.append(FeaturePrintAnalyzer())
         #endif
