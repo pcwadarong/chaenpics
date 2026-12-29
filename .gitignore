@@ -23,7 +23,7 @@ dist/
 DerivedData/
 *.xcresult/
 xcuserdata/
-node_modules/
+node_modules
 
 # wrangler 로컬 상태(로컬 D1, R2)
 .wrangler/

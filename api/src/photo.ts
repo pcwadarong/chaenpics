@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ApiError } from "./errors.ts";
+import { EXIF_DATES_COLUMN, takenAtFromExif } from "./exifTakenAt.ts";
 import { readPage, type List } from "./page.ts";
 import { toUtcSeconds, utcTime } from "./validate.ts";
 
@@ -134,6 +135,7 @@ const TRASH_FOLDER_ID = `CASE WHEN photos.deleted_at IS NOT NULL THEN (
 
 /**
  * 목록과 변경 응답에 넣는 컬럼. `exif_json`이 없다. 한 장에 몇 KB라 사진 정보의 대부분을 차지하는데 사진 정보 화면에서만 쓴다.
+ * 대신 찍은 때를 EXIF에서 정했는지 가릴 칸만 꺼내고(`EXIF_DATES_COLUMN`), `toPhoto`가 `taken_at_from_exif`로 바꾼다.
  * `edit_save_id`도 없다. 다시 보낸 `POST /photos`를 가리는 값이라 그 응답(모든 컬럼)에만 있으면 된다.
  * 컬럼을 더하면 여기에도 넣는다. 빠뜨리면 목록을 목데이터와 비교하는 테스트가 실패한다.
  * `photos`를 별칭 없이 읽는 문장에만 쓴다(`trash_folder_id`가 `photos.`로 가리킨다).
@@ -143,7 +145,7 @@ export const LIST_COLUMNS = [
   ...["duration_ms", "kind", "favorite", "film_stock", "roll_no", "taken_at_original", "taken_at_override", "tz_offset"],
   ...["lat", "lng", "location_override", "place_name", "place_detail", "source", "source_asset_id", "file_name", "imported_at"],
   ...["live_video_key", "live_video_off_at", "bundle_id", "deleted_at", "purge_requested_at", "purge_run_id", "purge_error"],
-  ...["blur_score", "edit_json", "edited_from_id", TRASH_FOLDER_ID],
+  ...["blur_score", "edit_json", "edited_from_id", TRASH_FOLDER_ID, EXIF_DATES_COLUMN],
 ].join(", ");
 
 /** 사진 목록 한 장. 목록마다 조건만 다르다. */
@@ -155,10 +157,12 @@ export const readPhotoPage = (db: D1Database, cursor: string | undefined, list: 
  * 라이브 포토의 영상을 끈 사진은 보통 사진으로 준다. 영상이 아직 있어 다시 켤 수 있을 때만 `live_video_off_at`이 있다.
  */
 export function toPhoto(row: PhotoRow) {
-  const { purge_requested_at, purge_run_id, purge_attempted_at, purge_erasing_at, purge_error, ...photo } = row;
+  const { purge_requested_at, purge_run_id, purge_attempted_at, purge_erasing_at, purge_error, exif_dates, ...photo } = row;
   const off = row.live_video_off_at !== null;
+  const fromExif = takenAtFromExif(row);
   return {
     ...photo,
+    ...(fromExif === undefined ? {} : { taken_at_from_exif: fromExif }),
     ...(off ? { kind: "photo", live_video_key: null } : {}),
     live_video_off_at: off && row.live_video_key !== null ? row.live_video_off_at : null,
     favorite: row.favorite === 1,
