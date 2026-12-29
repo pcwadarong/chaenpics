@@ -254,6 +254,34 @@ struct FaceVectorTests {
         #expect(try SQLiteDatabase(path: file.path()).column("PRAGMA user_version").first.map { String(decoding: $0, as: UTF8.self) } == "5")
     }
 
+    @Test("옛 서버가 주지 않은 찍은 때의 출처일 때, 버전 4 캐시를 연 뒤 목록 전체를 다시 받으며 채워야 한다")
+    func version4CacheFillsMissingExifFlag() async throws {
+        let server = try newServer()
+        let host = FakeServer.start(server.handle)
+        let cache = emptyCache()
+        let first = library(host, cache)
+        let fetched = try await first.refresh()
+        await first.untilVectorsFilled()
+        let target = try #require(fetched.photos.first)
+        #expect(target.takenAtFromExif == nil, "옛 서버는 값을 주지 않는다")
+        try SQLiteDatabase(path: cache.directory.appending(path: "library.sqlite").path()).execute("PRAGMA user_version = 4")
+
+        // 서버가 새 값을 알게 됐다.
+        server.changeElsewhere { seed in
+            for i in seed.library.photos.indices where seed.library.photos[i].id == target.id {
+                seed.library.photos[i].takenAtFromExif = true
+            }
+        }
+        let updated = library(host, cache)
+        let refetched = try await updated.refresh()
+        await updated.untilSavedSynced()
+        await updated.untilVectorsFilled()
+        #expect(fullFetches(host) == 2)
+        #expect(refetched.photos.first { $0.id == target.id }?.takenAtFromExif == true)
+        let saved = try #require(await LibraryCache(directory: cache.directory).load())
+        #expect(saved.photos.first { $0.id == target.id }?.takenAtFromExif == true)
+    }
+
     @Test("옮기기 오류는 줄을 풀지 못했거나 파일이 깨졌을 때만 파일 탓으로 보고, 디스크 모자람과 읽기·쓰기 오류는 다시 해야 한다")
     func moveFailureCauses() {
         for code in [SQLITE_FULL, SQLITE_IOERR, SQLITE_IOERR | (3 << 8), SQLITE_READONLY, SQLITE_BUSY, SQLITE_NOMEM] {

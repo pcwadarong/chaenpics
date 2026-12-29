@@ -18,13 +18,29 @@ extension Photo {
         if takenAtOverride != nil { return .edited }
         // 필름 스캔의 시각은 스캔한 때일 수 있다. 폰 앱으로 올렸어도 마찬가지다.
         if kind == .filmScan || source == .filmScan { return .guessed }
-        if isFromPhoneLibrary || takenAtFromExif == true { return .certain }
+        // 스크린샷과 화면 기록의 시각은 맞지만 무엇을 찍은 날인지와 상관없어 근거로 쓰지 않는다.
+        if kind == .screenshot || kind == .screenRecording { return .unknown }
+        if takenAtFromExif == true || (isFromPhoneLibrary && looksShotOnPhone) { return .certain }
         return takenAtFromExif == false ? .guessed : .unknown
     }
 
-    /// 폰 앱이 사진 앱에서 올린 사진. 찍은 때는 사진 앱의 시각이다. 컴퓨터에서 올린 RAW 묶음은 `pc:`로 시작하는 id를 쓴다(docs/PLAN.md "출처").
+    /// 폰 앱이 사진 앱에서 올린 사진. 컴퓨터에서 올린 RAW 묶음은 `pc:`로 시작하는 id를 쓴다(docs/PLAN.md "출처").
     private var isFromPhoneLibrary: Bool {
         source == .photoLibrary && sourceAssetId.map { !$0.hasPrefix("pc:") } == true
+    }
+
+    /// 사진 앱의 시각이 찍은 때라고 볼 만한 표시. 메신저에서 받아 저장한 사진은 사진 앱의 시각이 저장한 때이고,
+    /// 대개 위치가 지워진 JPEG이다. 받아 둔 목록에 있는 값만 본다(EXIF 원문은 목록에 없다).
+    /// - 파일의 위치(`lat`, `lng`). 빌려 온 위치(`locationOverride`)는 보지 않는다.
+    /// - HEIC, HEIF. 아이폰 카메라의 기본 형식이다.
+    /// - 라이브 포토. 지금 껐어도 영상이 있었으면 그렇다.
+    /// - RAW이거나 RAW와 함께 찍은 묶음.
+    private var looksShotOnPhone: Bool {
+        if lat != nil && lng != nil { return true }
+        let mime = mime.lowercased()
+        if mime == "image/heic" || mime == "image/heif" { return true }
+        if kind == .live || liveVideoKey != nil || liveVideoOffAt != nil { return true }
+        return isRaw || bundleId != nil
     }
 
     /// 찍은 곳 달력의 날 번호(1970-01-01부터). 기기의 시간대와 상관없다.
@@ -166,12 +182,9 @@ enum DateSuggester {
         }
         guard var agreed = perTarget.first else { return [] }
         // 고른 사진 모두에 맞는 시기만 남긴다. 근거가 하나도 없는 사진은 시기를 가르지 않아 건너뛴다.
+        // 합치지 않고 모두의 공통 구간을 좁혀 간다. 합치면 0, 2, 4, 6일처럼 이틀씩 이어진 사진들이 일주일로 번진다.
         for periods in perTarget.dropFirst() {
-            agreed = agreed.compactMap { period in
-                let matching = periods.filter { $0.overlaps(period) }
-                guard !matching.isEmpty else { return nil }
-                return matching.reduce(period) { $0.merged(with: $1) }
-            }
+            agreed = agreed.flatMap { period in periods.compactMap { period.intersected(with: $0) } }
         }
         return agreed
             .sorted { ($1.score, $0.best.evidence.id) < ($0.score, $1.best.evidence.id) }
@@ -195,13 +208,15 @@ enum DateSuggester {
         let score: Double
         let best: Evidence
 
-        func overlaps(_ other: Period) -> Bool {
-            firstDay <= other.lastDay + DateSuggester.periodGapDays && other.firstDay <= lastDay + DateSuggester.periodGapDays
-        }
-
-        func merged(with other: Period) -> Period {
-            Period(
-                firstDay: min(firstDay, other.firstDay), lastDay: max(lastDay, other.lastDay), score: score + other.score,
+        /// 두 시기의 공통 구간. 가장 늦은 시작과 가장 이른 끝이 `periodGapDays` 안이면 같은 때로 본다.
+        /// 공통 구간은 좁아지기만 해서, 여러 장을 차례로 견줘도 처음 사진과 마지막 사진이 멀어지지 않는다.
+        /// 시작이 끝보다 늦을 수 있다(하루 이틀 차이로 붙은 두 시기).
+        func intersected(with other: Period) -> Period? {
+            let first = max(firstDay, other.firstDay)
+            let last = min(lastDay, other.lastDay)
+            guard first <= last + DateSuggester.periodGapDays else { return nil }
+            return Period(
+                firstDay: first, lastDay: last, score: score + other.score,
                 best: DateSuggester.isStronger(other.best, than: best) ? other.best : best
             )
         }

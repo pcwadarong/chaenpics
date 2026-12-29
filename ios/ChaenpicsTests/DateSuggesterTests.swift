@@ -17,7 +17,8 @@ struct DateSuggesterTests {
         Date(timeIntervalSince1970: 1_704_067_200 + Double(day) * 86_400 + hour * 3_600 - Double(tzOffset) * 60)
     }
 
-    enum Origin { case phone, exif, guessed, unknown, film, edited }
+    /// `phone`은 폰 카메라로 찍은 HEIC, `saved`는 사진 앱에 있지만 찍은 표시가 없는 JPEG(메신저에서 받아 저장한 사진).
+    enum Origin { case phone, saved, exif, guessed, unknown, film, edited }
 
     static func photo(
         _ id: String, day: Int, hour: Double = 12, tzOffset: Int = 540, at place: Coordinate? = nil, origin: Origin = .exif
@@ -26,15 +27,15 @@ struct DateSuggesterTests {
         let fromExif: Bool? = switch origin {
         case .exif, .edited: true
         case .guessed, .film: false
-        case .phone, .unknown: nil
+        case .phone, .saved, .unknown: nil
         }
         return Photo(
             id: id, folderId: "inbox", sha256: id, r2Key: "originals/\(id).jpg", thumbSmKey: "", thumbLgKey: "",
-            mime: "image/jpeg", bytes: 1, width: 4, height: 3, durationMs: nil, kind: origin == .film ? .filmScan : .photo,
+            mime: origin == .phone ? "image/heic" : "image/jpeg", bytes: 1, width: 4, height: 3, durationMs: nil, kind: origin == .film ? .filmScan : .photo,
             favorite: false, filmStock: nil, rollNo: nil, takenAtOriginal: takenAt,
             takenAtOverride: origin == .edited ? takenAt.addingTimeInterval(86_400) : nil, tzOffset: tzOffset,
             lat: place?.lat, lng: place?.lng, locationOverride: nil, placeName: nil, source: origin == .film ? .filmScan : .photoLibrary,
-            sourceAssetId: origin == .phone ? "asset-\(id)" : nil, fileName: "\(id).jpg", importedAt: takenAt, exifJson: nil, deletedAt: nil,
+            sourceAssetId: origin == .phone || origin == .saved ? "asset-\(id)" : nil, fileName: "\(id).jpg", importedAt: takenAt, exifJson: nil, deletedAt: nil,
             takenAtFromExif: fromExif
         )
     }
@@ -63,6 +64,38 @@ struct DateSuggesterTests {
             sourceAssetId: "pc:bundle-1", fileName: "g.jpg", importedAt: .now, exifJson: nil, deletedAt: nil
         )
         #expect(bundled.dateCertainty == .unknown, "컴퓨터에서 올린 RAW 묶음의 id는 사진 앱 id가 아니다")
+    }
+
+    @Test("사진 앱에서 올린 사진일 때, 위치, HEIC, 라이브 포토, RAW 묶음 같은 찍은 표시가 있어야 확실하고 없으면 모름이어야 한다")
+    func phoneLibraryNeedsShotSign() {
+        // 메신저에서 받아 저장한 사진은 사진 앱의 시각이 저장한 때다.
+        #expect(Self.photo("saved", day: 0, origin: .saved).dateCertainty == .unknown)
+        #expect(Self.photo("located", day: 0, at: Self.cityHall, origin: .saved).dateCertainty == .certain)
+        #expect(Self.photo("heic", day: 0, origin: .phone).dateCertainty == .certain)
+        var live = Self.photo("live", day: 0, origin: .saved)
+        live.kind = .live
+        #expect(live.dateCertainty == .certain)
+        var liveOff = Self.photo("live-off", day: 0, origin: .saved)
+        liveOff.liveVideoOffAt = .now
+        #expect(liveOff.dateCertainty == .certain)
+        var paired = Self.photo("paired", day: 0, origin: .saved)
+        paired.bundleId = "bundle-1"
+        #expect(paired.dateCertainty == .certain)
+        // 빌려 온 위치는 찍은 표시가 아니다.
+        var borrowed = Self.photo("borrowed", day: 0, origin: .saved)
+        borrowed.locationOverride = Self.cityHall
+        #expect(borrowed.dateCertainty == .unknown)
+    }
+
+    @Test("스크린샷과 화면 기록일 때, 폰에서 찍었거나 EXIF가 있어도 근거로 쓰지 않아야 한다")
+    func screenshotsAreNotEvidence() {
+        for origin in [Origin.phone, .exif] {
+            var shot = Self.photo("shot", day: 0, at: Self.cityHall, origin: origin)
+            shot.kind = .screenshot
+            #expect(shot.dateCertainty == .unknown)
+            shot.kind = .screenRecording
+            #expect(shot.dateCertainty == .unknown)
+        }
     }
 
     @Test("서버 응답의 taken_at_from_exif를 읽을 때, 참과 거짓은 그대로이고 칸이 없으면 모름이어야 한다")
@@ -233,6 +266,21 @@ struct DateSuggesterTests {
         #expect(try DateSuggester.suggestions(for: [photos[2], photos[0]], in: index).isEmpty, "확실한 사진이 섞이면 추천하지 않는다")
     }
 
+    @Test("여러 장이 이틀씩 이어진 날(0, 2, 4, 6일)을 가리킬 때, 모두에 맞는 시기가 없으니 추천하지 않아야 한다")
+    func chainedDaysDoNotAgree() throws {
+        let people = ["tag-garam", "tag-narae", "tag-dahye", "tag-partner"]
+        let certain = people.indices.map { Self.photo("c\($0)", day: $0 * 2) }
+        let guessed = people.indices.map { Self.photo("g\($0)", day: 300, origin: .guessed) }
+        let tags = people.enumerated().flatMap { i, tag in
+            [PhotoTag(photoId: "c\(i)", tagId: tag), PhotoTag(photoId: "g\(i)", tagId: tag)]
+        }
+        let index = Self.index(certain + guessed, tags: tags)
+        #expect(try DateSuggester.suggestions(for: [guessed[0]], in: index).map(\.evidence.id) == ["c0"])
+        #expect(try !DateSuggester.suggestions(for: Array(guessed.prefix(2)), in: index).isEmpty, "이틀 차이는 같은 때로 본다")
+        #expect(try DateSuggester.suggestions(for: Array(guessed.prefix(3)), in: index).isEmpty, "0일과 4일은 같은 때가 아니다")
+        #expect(try DateSuggester.suggestions(for: guessed, in: index).isEmpty)
+    }
+
     @Test("작업이 취소됐을 때, 계산을 멈추고 취소를 던져야 한다")
     func cancellation() async throws {
         let photos = (0..<3_000).map { Self.photo("p\($0)", day: $0) } + [Self.photo("guess", day: 9_000, origin: .guessed)]
@@ -267,7 +315,7 @@ struct DateSuggesterTests {
         #expect(result.anyRight >= fake.hiddenEvents * 7 / 10, "행사 사진의 70% 이상은 맞는 시기가 나온다")
     }
 
-    @Test("사진 1만 3천 장, 벡터 768개일 때, 장부를 읽고 한 장과 스무 장을 추천하는 시간을 잰다")
+    @Test("사진 1만 3천 장, 벡터 768개일 때, 앱과 같은 길(500장씩 장부 읽기)로 한 장과 스무 장을 추천하는 시간과 메모리를 잰다")
     func timing() async throws {
         var random = SeededRandom(seed: 11)
         let count = 13_000
@@ -281,17 +329,39 @@ struct DateSuggesterTests {
         defer { try? FileManager.default.removeItem(at: ledgerFile) }
         let ledger = AnalysisLedger(file: ledgerFile)
         try await ledger.record(rows, step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version)
+        let guessed = photos.filter { $0.dateCertainty == .guessed }
 
         let clock = ContinuousClock()
-        var vectors: [Photo.ID: Data] = [:]
-        let read = await clock.measure { vectors = await ledger.results(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version) }
-        var index: DateEvidenceIndex?
-        let build = clock.measure { index = Self.index(photos, tags: tags, vectors: vectors) }
-        let guessed = photos.filter { $0.dateCertainty == .guessed }
-        let one = try clock.measure { _ = try DateSuggester.suggestions(for: [guessed[0]], in: index!) }
-        let twenty = try clock.measure { _ = try DateSuggester.suggestions(for: Array(guessed.prefix(20)), in: index!) }
-        print("date-suggest timing: vectors \(vectors.count), read \(read), index \(build), one \(one), twenty \(twenty)")
-        #expect(vectors.count == count)
+        let before = Self.footprint()
+        var peak = before
+        // 시트가 하는 대로 확실한 사진과 대상의 벡터만 읽는다.
+        func open(_ targets: [Photo]) async throws -> (read: Duration, index: Duration, suggest: Duration, vectors: Int) {
+            let wanted = photos.filter { $0.dateCertainty == .certain }.map(\.id) + targets.map(\.id)
+            var vectors: [Photo.ID: Data] = [:]
+            let read = try await clock.measure { vectors = try await DateSuggestionLoader.vectors(of: wanted, in: ledger) }
+            var index: DateEvidenceIndex?
+            let build = clock.measure { index = Self.index(photos, tags: tags, vectors: vectors) }
+            let suggest = try clock.measure { _ = try DateSuggester.suggestions(for: targets, in: index!) }
+            peak = max(peak, Self.footprint())
+            return (read, build, suggest, vectors.count)
+        }
+        let one = try await open([guessed[0]])
+        let twenty = try await open(Array(guessed.prefix(20)))
+        let thirty = try await open(Array(guessed.prefix(DateSuggestionLoader.maxTargets)))
+        print("date-suggest timing: one \(one), twenty \(twenty), thirty \(thirty)")
+        print("date-suggest memory: before \(before / 1_048_576)MB, peak \(peak / 1_048_576)MB")
+        #expect(one.vectors == count - guessed.count + 1)
+        #expect(thirty.read + thirty.index + thirty.suggest < .seconds(5), "시뮬레이터에서 1초 안쪽이어야 하는 계산이라 넉넉히 둔다")
+    }
+
+    /// 이 프로세스가 쓰는 메모리(phys_footprint, 바이트). Xcode 메모리 막대와 같은 값이다.
+    static func footprint() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var size = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(size)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &size) }
+        }
+        return result == KERN_SUCCESS ? info.phys_footprint : 0
     }
 }
 

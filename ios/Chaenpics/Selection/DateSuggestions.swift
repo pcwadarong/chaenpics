@@ -16,16 +16,10 @@ struct DateSuggestions: View {
     let pick: (Photo) -> Void
 
     @Environment(\.analysisLedger) private var ledger
-    /// 계산한 대상과 결과를 함께 둔다. 늦게 끝난 계산이 다른 대상의 결과로 보이지 않게 그릴 때 대상을 다시 견준다.
-    @State private var result: (targets: [Photo.ID], suggestions: [DateSuggestion])?
+    @State private var loader = DateSuggestionLoader()
     @State private var viewing: ViewedFace?
 
-    private var targetIds: [Photo.ID] { targets.map(\.id) }
-
-    private var shown: [DateSuggestion] {
-        guard let result, result.targets == targetIds else { return [] }
-        return result.suggestions
-    }
+    private var shown: [DateSuggestion] { loader.suggestions(for: targets) }
 
     var body: some View {
         // 추천이 없어도 비어 있는 이 상자는 남긴다. `Group`이면 안이 빌 때 `.task`를 붙일 곳이 없어 계산이 시작되지 않는다.
@@ -41,7 +35,7 @@ struct DateSuggestions: View {
             }
         }
         // 고른 사진이 바뀌면 하던 계산을 멈추고 새로 한다. 시트가 닫혀도 멈춘다.
-        .task(id: Key(targets: targets)) { await load() }
+        .task(id: Key(targets: targets)) { await loader.load(targets, repository: repository, ledger: ledger) }
         .fullScreenCover(item: $viewing) { start in
             FaceViewer(
                 members: shown.map { UnknownFace.Member(id: $0.id, photoId: $0.evidence.id, box: nil) },
@@ -91,39 +85,6 @@ struct DateSuggestions: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 6)
         .buttonCellFill()
-    }
-
-    /// 받아 둔 목록과 장부만 읽는다. 서버에 묻거나 분석을 새로 시작하지 않는다.
-    private func load() async {
-        let targets = targets
-        let ids = targetIds
-        guard !targets.isEmpty, targets.allSatisfy({ $0.dateCertainty == .guessed }) else {
-            result = (ids, [])
-            return
-        }
-        do {
-            async let photos = repository.allPhotos()
-            async let photoTags = repository.photoTags()
-            async let tags = repository.tags()
-            async let faces = repository.faceSpots()
-            let library = try await (photos, photoTags, tags, faces)
-            let peopleTags = Set(library.2.filter { $0.kind == .person || $0.kind == .pet }.map(\.id))
-            let certainIds = library.0.filter { $0.dateCertainty == .certain }.map(\.id)
-            let vectors = await ledger?.results(step: FeaturePrintAnalyzer.step, version: FeaturePrintAnalyzer.version, of: certainIds) ?? [:]
-            try Task.checkCancellation()
-            let work = Task.detached(priority: .userInitiated) {
-                let index = DateEvidenceIndex(
-                    photos: library.0, photoTags: library.1, faces: library.3, peopleTags: peopleTags, vectors: vectors
-                )
-                return try DateSuggester.suggestions(for: targets, in: index)
-            }
-            let suggestions = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
-            try Task.checkCancellation()
-            result = (ids, suggestions)
-        } catch {
-            // 추천은 덤이라, 읽지 못했거나 멈췄으면 칸을 숨긴다.
-            if !Task.isCancelled { result = (ids, []) }
-        }
     }
 
     /// 사진의 날짜가 바뀌면(저장, 다른 기기) 다시 계산한다.
