@@ -48,13 +48,12 @@ describe("takenAtFromExif", () => {
     expect(takenAtFromExif(exif({ DateTimeOriginal: "1970:01:01 00:00:00" }, seoulEpoch))).toBe(false);
   });
 
-  it("올린 때보다 하루 넘게 뒤이거나 1900년 전일 때, EXIF와 같아도 스크립트가 버린 시각이라 거짓이어야 한다", () => {
-    const future = { taken_at_original: "2030-12-31T15:00:00Z" };
-    expect(takenAtFromExif(exif({ DateTimeOriginal: "2031:01:01 00:00:00" }, future))).toBe(false);
-    const nextDay = { taken_at_original: "2026-12-29T15:00:00Z" };
-    expect(takenAtFromExif(exif({ DateTimeOriginal: "2026:12:30 00:00:00" }, nextDay))).toBe(true);
-    const old = { taken_at_original: "1899-12-31T00:00:00Z", tz_offset: 0 };
-    expect(takenAtFromExif(exif({ DateTimeOriginal: "1899:12:31 00:00:00" }, old))).toBe(false);
+  it("올린 때보다 뒤이거나 1900년 전일 때, EXIF와 같아도 스크립트가 버렸을 수 있는 시각이라 거짓이어야 한다", () => {
+    const at = (taken: string, wall: string, tz_offset = 0) => takenAtFromExif(exif({ DateTimeOriginal: wall }, { taken_at_original: taken, tz_offset }));
+    expect(at("2026-12-29T00:00:00Z", "2026:12:29 00:00:00")).toBe(true);
+    expect(at("2026-12-29T00:00:01Z", "2026:12:29 00:00:01")).toBe(false);
+    expect(at("1900-01-01T00:00:00Z", "1900:01:01 00:00:00")).toBe(true);
+    expect(at("1899-12-31T23:59:59Z", "1899:12:31 23:59:59")).toBe(false);
     expect(takenAtFromExif(exif({ DateTimeOriginal: "2024:10:02 14:30:00" }, { imported_at: "올린 때 모름" }))).toBe(false);
   });
 
@@ -130,7 +129,8 @@ describe("스크립트와 같은 입력 표", () => {
     fileName: "IMG_0001.JPG", mtimeMs: Date.UTC(2025, 0, 5, 3, 0, 0), fileZone: null, pcZone: "Asia/Seoul", nowMs: Date.UTC(2026, 11, 29),
   };
   const seoulZone = { zone: "Asia/Seoul", source: "file" as const };
-  const cases: [string, Partial<DateInputs>, boolean][] = [
+  /** 마지막 칸을 주면 올린 때(`imported_at`)가 훑은 때(`nowMs`)보다 그만큼(시간) 늦다. */
+  const cases: [string, Partial<DateInputs>, boolean, number?][] = [
     ["EXIF, 파일의 시간대", { exifOriginal: "2024:10:02 14:30:00", fileZone: seoulZone }, true],
     ["EXIF, PC 시간대", { exifOriginal: "2024:10:02 14:30:00" }, true],
     ["EXIF, 음수 시차 PC", { exifOriginal: "2024:10:02 14:30:00", pcZone: "America/New_York" }, true],
@@ -143,6 +143,9 @@ describe("스크립트와 같은 입력 표", () => {
     ["EXIF가 시작점이라 수정 시각(1970)", { exifOriginal: "1970:01:01 00:00:00", mtimeMs: 0, pcZone: "UTC" }, false],
     ["EXIF가 시작점이라 수정 시각(1904)", { exifOriginal: "1904:01:01 00:00:00", mtimeMs: Date.UTC(1904, 0, 1), pcZone: "UTC" }, false],
     ["EXIF가 미래라 수정 시각, 둘이 같음", { exifOriginal: "2031:01:01 09:00:00", mtimeMs: Date.UTC(2031, 0, 1) }, false],
+    ["EXIF가 훑은 때와 올린 때 사이", { exifOriginal: "2026:12:29 12:00:00" }, true, 5],
+    ["EXIF가 훑은 때 + 하루 안이지만 올린 때보다 뒤", { exifOriginal: "2026:12:29 19:00:00" }, false, 5],
+    ["EXIF가 서울 시각으로 1970 시작점이라 수정 시각, 둘이 같음", { exifOriginal: "1970:01:01 00:00:00", mtimeMs: Date.UTC(1969, 11, 31, 15) }, false],
     ["EXIF가 1900년 전이라 수정 시각, 둘이 같음", { exifOriginal: "1899:12:31 00:00:00", mtimeMs: Date.UTC(1899, 11, 31), pcZone: "UTC" }, false],
     ["파일 이름", { fileName: "IMG_20241002_143000.jpg" }, false],
     ["파일 이름과 같은 EXIF", { fileName: "IMG_20241002_143000.jpg", exifOriginal: "2024:10:02 14:30:00" }, true],
@@ -168,14 +171,14 @@ describe("스크립트와 같은 입력 표", () => {
     ["영상 CreateDate, Z 모양", { isVideo: true, quicktimeUtc: "2024:10:02 05:30:00Z" }, true],
   ];
 
-  it.each(cases)("%s", (_, overrides, expected) => {
+  it.each(cases)("%s", (_, overrides, expected, importedLaterHours = 0) => {
     const input = { ...base, ...overrides };
     const taken = chooseTakenAt(input);
     const row = {
       taken_at_original: taken.takenAtOriginal,
       tz_offset: taken.tzOffset,
       mime: input.isVideo ? "video/quicktime" : "image/jpeg",
-      imported_at: new Date(input.nowMs).toISOString(),
+      imported_at: new Date(input.nowMs + importedLaterHours * 3_600_000).toISOString(),
       exif_json: JSON.stringify({
         DateTimeOriginal: input.exifOriginal ?? undefined,
         CreationDate: input.quicktimeLocal ?? undefined,
