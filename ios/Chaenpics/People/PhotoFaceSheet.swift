@@ -44,7 +44,8 @@ struct PhotoFaceSheet: View {
     }
 
     private var choosing: some View {
-        SheetScaffold(title: Self.title) {
+        // 고르는 단계는 내용이 짧아 내용만큼 연다. "기존 인물", "새 인물"로 가면 그 시트의 높이로 커진다.
+        SheetScaffold(title: Self.title, height: .fit) {
             FaceStrip(face: face, repository: repository, photo: { model.loader.value?.photo($0) })
             LoadableContent(loader: model.loader, failureMessage: "인물을 불러오지 못했어요") { people in
                 VStack(alignment: .leading, spacing: 10) {
@@ -64,9 +65,11 @@ struct PhotoFaceSheet: View {
                     }
                 }
             }
+            // 시트가 탭의 알림을 가려서 "아니에요"의 되돌리기를 여기에도 둔다. 내용 안에 두어 시트 높이에 든다.
+            RejectionUndoNotice(model: model)
+                // 알림은 화면 끝 여백을 스스로 두어, 시트의 여백 안에서는 그만큼 바깥으로 낸다.
+                .padding(.horizontal, -Theme.Spacing.screenMargin)
         }
-        // 시트가 탭의 알림을 가려서 "아니에요"의 되돌리기를 여기에도 둔다.
-        .safeAreaInset(edge: .bottom, spacing: 0) { RejectionUndoNotice(model: model) }
         .task { await prepare() }
     }
 

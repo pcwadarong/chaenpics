@@ -61,8 +61,8 @@ struct PhotoScreen: View {
     @State private var editSession: PhotoEditSession?
     /// 지우려던 묶음의 사진마다 그 묶음의 사진 전부. 다시 읽은 목록에는 휴지통에 간 사진이 없어, 남은 사진을 여기서 찾는다.
     @State private var trashedBundles: [Photo.ID: [Photo.ID]] = [:]
-    /// 탭이 둔 인물 값. 얼굴에 이름을 붙이고 떼며, 탭의 알림이 되돌린다.
-    @Environment(\.peopleModel) private var tabPeople
+    /// 앱이 같이 쓰는 인물 값(`RootView.people`). 얼굴에 이름을 붙이고 떼며, 탭의 알림이 되돌린다.
+    @Environment(\.peopleModel) private var sharedPeople
     /// 탭이 인물 값을 두지 않았을 때(이 화면만 띄운 시험) 얼굴을 처음 누르면 만든다.
     @State private var ownPeople: PeopleModel?
     /// 이름을 붙이려고 누른 얼굴. 누른 순간의 얼굴로 정해 두어, 그 뒤 사진을 넘겨도 이 얼굴에만 붙는다.
@@ -407,7 +407,8 @@ struct PhotoScreen: View {
                         },
                         moveFolder: { movingPhotos = MovingPhotos(photos: bundle(of: info.photo)) },
                         nameFace: { namedFace = FaceNaming(face: $0, model: people()) },
-                        unnameFace: { unname($0, in: library) }
+                        unnameFace: { unname($0, in: library) },
+                        unnamingFaceIds: (sharedPeople ?? ownPeople)?.unnamingFaceIds ?? []
                     )
                 } else {
                     MessageText("사진을 찾을 수 없어요")
@@ -424,7 +425,7 @@ struct PhotoScreen: View {
     }
 
     private func people() -> PeopleModel {
-        if let tabPeople { return tabPeople }
+        if let sharedPeople { return sharedPeople }
         if let ownPeople { return ownPeople }
         let made = PeopleModel(repository: repository, editor: editor)
         ownPeople = made

@@ -41,8 +41,11 @@ struct PhotoLibrary: Sendable, PhotoEditable, SimilarEditable {
     private var photoIdsByBundle: [String: Set<Photo.ID>]
     private var similarGroups: [SimilarGroup]
     private var similarMembers: [SimilarMember]
-    /// 사진마다 찾은 얼굴. 숨긴 이름 없는 얼굴은 뺀다. 인물 탭에서 "숨기기"로 묻지 말라고 한 얼굴(지나가던 사람 같은)이라 사진마다 다시 늘어놓지 않는다.
+    /// 사진마다 찾은 얼굴. 숨긴 얼굴도 둔다. 숨긴 뒤 인물 탭에서 다시 보이게 하고 이름을 붙이면(`SavedEdit.faces`) 바로 얼굴 칸에 나와야 한다.
     private var facesByPhoto: [Photo.ID: [Face]]
+    /// 숨긴 이름 없는 얼굴. 인물 탭에서 "숨기기"로 묻지 말라고 한 얼굴(지나가던 사람 같은)이라 사진마다 늘어놓지 않는다.
+    /// 이름이 붙으면 숨김과 상관없이 보인다.
+    private let hiddenFaceIds: Set<Face.ID>
     /// 얼굴 이름이 바뀌었을 때 그 얼굴이 든 사진을 찾는다.
     private var photoIdByFace: [Face.ID: Photo.ID]
 
@@ -63,10 +66,9 @@ struct PhotoLibrary: Sendable, PhotoEditable, SimilarEditable {
         photoIdsByBundle = bundleIdByPhoto.reduce(into: [:]) { $0[$1.value, default: []].insert($1.key) }
         self.similarGroups = similarGroups
         self.similarMembers = similarMembers
-        let hiddenFaceIds = Set(dismissed.filter { $0.kind == .hiddenFace }.map(\.targetId))
-        let shownFaces = faces.filter { $0.tagId != nil || !hiddenFaceIds.contains($0.id) }
-        facesByPhoto = Dictionary(grouping: shownFaces, by: \.photoId)
-        photoIdByFace = Dictionary(shownFaces.map { ($0.id, $0.photoId) }) { first, _ in first }
+        hiddenFaceIds = Set(dismissed.filter { $0.kind == .hiddenFace }.map(\.targetId))
+        facesByPhoto = Dictionary(grouping: faces, by: \.photoId)
+        photoIdByFace = Dictionary(faces.map { ($0.id, $0.photoId) }) { first, _ in first }
     }
 
     /// 사진 정보의 얼굴 하나에서 그 사람을 뗄 것. 그 얼굴 하나의 이름만 뗀다.
@@ -84,6 +86,7 @@ struct PhotoLibrary: Sendable, PhotoEditable, SimilarEditable {
     /// 사진의 얼굴. 왼쪽에 있는 얼굴부터다. 위치를 모르는 얼굴은 맨 뒤다.
     func faces(of photoId: Photo.ID) -> [PhotoFace] {
         (facesByPhoto[photoId] ?? [])
+            .filter { $0.tagId != nil || !hiddenFaceIds.contains($0.id) }
             .sorted { ($0.bbox?.x ?? .infinity, $0.id) < ($1.bbox?.x ?? .infinity, $1.id) }
             .map { face in
                 PhotoFace(id: face.id, photoId: face.photoId, box: face.bbox, person: face.tagId.flatMap { tagsById[$0] })

@@ -28,6 +28,8 @@ struct PhotoInfoView: View {
     var nameFace: (PhotoFace) -> Void = { _ in }
     /// 이름 붙은 얼굴에 "이 사람이 아니에요"를 눌렀다.
     var unnameFace: (PhotoFace) -> Void = { _ in }
+    /// "이 사람이 아니에요"를 보내는 중인 얼굴. 끝날 때까지 그 칸을 누르지 못한다.
+    var unnamingFaceIds: Set<Face.ID> = []
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openConnections) private var openConnections
@@ -171,7 +173,7 @@ struct PhotoInfoView: View {
         }
     }
 
-    private static let faceSize: CGFloat = 56
+    private static let faceSize: CGFloat = 60
     private static let faceSpacing: CGFloat = 8
 
     /// 얼굴 하나. 이름이 있으면 그 이름, 없으면 "이름 붙이기"가 칸 아래에 있다. 이름 없는 얼굴은 인물 탭에서 묻는 얼굴처럼
@@ -186,6 +188,7 @@ struct PhotoInfoView: View {
                 faceLabel(face, title: person.name)
             }
             .buttonStyle(.plain)
+            .disabled(unnamingFaceIds.contains(face.id))
             .accessibilityLabel("\(person.name) 얼굴")
         } else {
             Button { nameFace(face) } label: { faceLabel(face, title: "이름 붙이기") }
@@ -211,9 +214,12 @@ struct PhotoInfoView: View {
                 .font(Theme.Fonts.caption)
                 .foregroundStyle(Theme.Colors.ink)
                 .lineLimit(1)
+                // "이름 붙이기"가 칸 폭을 조금 넘는다. 줄이지 않으면 끝이 잘리고, 칸을 넓히면 사진이 줄의 왼쪽 끝과 어긋난다.
+                .minimumScaleFactor(0.85)
                 .truncationMode(.tail)
         }
-        .frame(width: Self.faceSize + 8)
+        // 칸 폭을 사진과 같게 두어 사진의 왼쪽 끝이 제목과 "+ 추가"의 왼쪽 끝과 맞는다.
+        .frame(width: Self.faceSize)
         .contentShape(.rect)
     }
 

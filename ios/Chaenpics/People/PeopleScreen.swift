@@ -16,10 +16,14 @@ struct PeopleScreen: View {
     @State private var mergeCount = 0
     @State private var model: PeopleModel
 
-    init(repository: any PhotoRepository, editor: PhotoEditor, rejections: NameSuggestionRejections = .standard) {
+    /// `model`은 앱이 탭들과 같이 쓰는 인물 값이다. 없으면(이 화면만 띄우는 시험) 이 화면이 만든다.
+    init(
+        repository: any PhotoRepository, editor: PhotoEditor, model: PeopleModel? = nil,
+        rejections: NameSuggestionRejections = .standard
+    ) {
         self.repository = repository
         self.editor = editor
-        _model = State(initialValue: PeopleModel(repository: repository, editor: editor, rejections: rejections))
+        _model = State(initialValue: model ?? PeopleModel(repository: repository, editor: editor, rejections: rejections))
     }
 
     var body: some View {

@@ -14,14 +14,14 @@ struct CleanupScreen: View {
 
     @State private var path: [CleanupRoute] = []
     @State private var model: CleanupModel
-    /// 여기서 연 사진 화면이 얼굴에 이름을 붙이고, 아래 알림이 되돌린다. 얼굴을 누르기 전에는 읽지 않는다.
-    @State private var people: PeopleModel
+    /// 앱이 같이 쓰는 인물 값(`RootView.people`). 여기서 연 사진 화면이 얼굴에 이름을 붙이고, 아래 알림이 되돌린다.
+    /// 이 탭만 띄운 시험에서는 없다.
+    @Environment(\.peopleModel) private var people
 
     init(repository: any PhotoRepository, editor: PhotoEditor) {
         self.repository = repository
         self.editor = editor
         _model = State(initialValue: CleanupModel(repository: repository, editor: editor))
-        _people = State(initialValue: PeopleModel(repository: repository, editor: editor))
     }
 
     var body: some View {
@@ -64,11 +64,10 @@ struct CleanupScreen: View {
                 // 여기서 연 사진 화면에서도 비슷한 사진 묶음을 바꾼다.
                 SimilarNotices(editor: editor)
                 TagDeletionUndoNotice(editor: editor) { model.loader.value?.fileName(of: $0) }
-                PersonChangeNotices(editor: editor, model: people)
+                if let people { PersonChangeNotices(editor: editor, model: people) }
             }
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
-        .environment(\.peopleModel, people)
         // 보내지 못하면 다시 읽는다. 서버가 묶음이 달라졌다고 거절했으면(not_in_group) 옛 묶음이 남아 다시 골라도 같은 실패가 된다.
         .onChange(of: editor.batchSender.failures.count) { before, after in if after > before { model.reload() } }
     }
@@ -80,7 +79,7 @@ struct CleanupScreen: View {
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
         case .tag(let id):
             ConnectionsScreen(
-                tagId: id, model: PeopleModel(repository: repository, editor: editor), repository: repository,
+                tagId: id, model: people ?? PeopleModel(repository: repository, editor: editor), repository: repository,
                 open: { path.append(.photo($0, in: $1, from: $2)) }
             )
         case .dismissed:

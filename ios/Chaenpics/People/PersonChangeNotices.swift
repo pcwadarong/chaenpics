@@ -1,8 +1,8 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// 탭마다 하나 두는 인물 값. 그 탭에서 연 사진 화면이 얼굴에 이름을 붙이거나 떼고, 탭의 알림이 그것을 되돌린다.
-    /// 없으면(시험이 사진 화면만 띄울 때) 사진 화면이 자기 것을 만든다.
+    /// 앱이 하나 두고 모든 탭이 같이 쓰는 인물 값(`RootView.people`). 사진 화면이 얼굴에 이름을 붙이거나 떼고, 탭의 알림이 그것을 되돌린다.
+    /// 없으면(시험이 화면 하나만 띄울 때) 그 화면이 자기 것을 만든다.
     @Entry var peopleModel: PeopleModel?
 }
 

@@ -135,4 +135,77 @@ struct PhotoFaceTests {
         #expect(target?.faceIds == ["a"])
         #expect(target?.untaggedPhotoIds.isEmpty == true)
     }
+
+    // MARK: 앱이 같이 쓰는 인물 값
+
+    @Test("인물 탭에서 맞아요로 붙이며 뺀 얼굴을, 다른 탭의 알림으로 되돌려도 아니에요 기록이 거둬져야 한다", .timeLimit(.minutes(1)))
+    func otherTabUndoClearsDeclines() async throws {
+        let suite = "photo-face-\(UUID().uuidString)"
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let model = PeopleModel(repository: repository, editor: editor, rejections: NameSuggestionRejections(suiteName: suite))
+        await model.loader.load()
+        let cluster = try #require(model.loader.value?.unknownFaces.first { $0.faceIds.contains("face-a-1") })
+        let declined = cluster.faceIds.subtracting(["face-a-1", "face-a-2"])
+        try #require(!declined.isEmpty)
+
+        // 인물 탭의 카드가 물은 지민에 "맞아요"를 누르고 두 얼굴만 골랐다.
+        try await model.save(
+            .face(cluster.only(["face-a-1", "face-a-2"])), as: .existing("tag-jimin"), confirmedCount: 2, changeId: "c1",
+            rest: cluster.faceIds, declinesRest: true
+        )
+        #expect(NameSuggestionRejections(suiteName: suite).all.filter { $0.value.contains("tag-jimin") }.keys.sorted() == declined.sorted())
+
+        // 날짜별 탭은 앱이 준 같은 인물 값의 알림으로 되돌린다.
+        let screen = try HostedScreen(DaysTab(repository: repository, editor: editor).environment(\.peopleModel, model))
+        try await screen.find("지민 · 얼굴에 이름을 붙였어요")
+        try await screen.tap("되돌리기")
+        try await screen.tap("2장 모두 되돌리기")
+        try await waitUntil { editor.personChanges.isEmpty }
+        #expect(NameSuggestionRejections(suiteName: suite).all.isEmpty)
+    }
+
+    @Test("새 이름으로 붙였다가 되돌렸을 때, 그 이름이 기존 인물 목록에서 빠져야 한다")
+    func undoneNewPersonLeavesCandidates() async throws {
+        let model = try await loadedPeople()
+        try await model.save(.face(Self.face("face-a-1", in: "photo-28", x: 0.6)), as: .new("민수"), confirmedCount: 1, changeId: "c1")
+        #expect(model.loader.value?.namingCandidates().contains { $0.tag.name == "민수" } == true)
+        let change = try #require(editor.personChanges.last)
+        try await model.undo(change)
+        #expect(model.loader.value?.namingCandidates().contains { $0.tag.name == "민수" } == false)
+    }
+
+    @Test("이 사람이 아니에요를 보내는 동안에는 그 얼굴을 떼는 중으로 두고, 또 보내지 않아야 한다", .timeLimit(.minutes(1)))
+    func unnamingBlocksRepeat() async throws {
+        let scripted = ScriptedRepository(base: repository, editStep: { _ in .wait })
+        let model = PeopleModel(
+            repository: scripted, editor: PhotoEditor(repository: scripted),
+            rejections: NameSuggestionRejections(suiteName: "photo-face-\(UUID().uuidString)")
+        )
+        let library = try #require(try await photoLibrary().value)
+        let mom = try #require(library.faces(of: "photo-28").first)
+        let target = try #require(library.unnameTarget(of: mom))
+        let first = Task { await model.unname(target) }
+        await scripted.editGate.waitForCalls(1)
+        #expect(model.unnamingFaceIds == ["face-mom-1"])
+        // 끝나기 전에 또 누른 것은 보내지 않는다.
+        await model.unname(target)
+        #expect(await scripted.editCalls.count == 1)
+        await scripted.editGate.open(1)
+        await first.value
+        #expect(model.unnamingFaceIds.isEmpty)
+        #expect(model.unnameFailure == nil)
+    }
+
+    @Test("숨겼던 이름 없는 얼굴에 이름을 붙였을 때, 다시 읽지 않아도 얼굴 칸에 나와야 한다")
+    func hiddenFaceShowsOnceNamed() {
+        let jimin = Tag(id: "tag-jimin", kind: .person, name: "지민", status: .fixed)
+        var library = PhotoLibrary(
+            photos: [], folders: [], tags: [jimin], photoTags: [], memos: [], links: [],
+            faces: [Face(id: "hidden", photoId: "p", tagId: nil, embedding: nil)],
+            dismissed: [DismissedSuggestion(kind: .hiddenFace, targetId: "hidden", dismissedAt: .now)]
+        )
+        #expect(library.faces(of: "p").isEmpty)
+        library.apply([.faces(["hidden"], "tag-jimin")])
+        #expect(library.faces(of: "p").map(\.person?.name) == ["지민"])
+    }
 }

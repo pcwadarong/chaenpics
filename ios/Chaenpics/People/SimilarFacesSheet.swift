@@ -176,11 +176,19 @@ struct SimilarFacesSheet: View {
         if isSaved { return dismiss() }
         guard form.step == .outdated else { return }
         Task {
-            await lock.reloadAfterOutdated(form) {
-                await model.loader.load()
-                return model.loader.value != nil && !model.loader.isReloadFailed
-            }
+            await lock.reloadAfterOutdated(form) { await Self.reload(model.loader) }
         }
+    }
+
+    /// 다시 읽었으면 true. 이 읽기가 뒤의 읽기에 밀렸으면 그 읽기가 끝나기를 기다려 본다.
+    /// 끝난 것만으로 치면 밀리거나 취소된 읽기도 읽은 것이 되어, 거절된 그대로의 얼굴로 다시 고르게 된다.
+    static func reload(_ loader: Loader<People>) async -> Bool {
+        let before = loader.loadedCount
+        await loader.load()
+        while loader.loadedCount == before, loader.isLoading, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return loader.loadedCount > before
     }
 
     private func sync(_ recommendations: [FaceRecommendation]) {

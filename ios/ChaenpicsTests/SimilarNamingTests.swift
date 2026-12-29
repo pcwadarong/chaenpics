@@ -157,6 +157,18 @@ struct SimilarNamingTests {
         #expect(form.unanswered == nil)
     }
 
+    @Test("답을 모르는 실패 뒤 다시 시도가 서버에 분명히 거절되면, 잠금이 풀려 다른 얼굴로 다시 고를 수 있어야 한다")
+    func refusedRetryUnlocks() async {
+        let form = NamingForm(subject: .face(UnknownFace(members: [])))
+        #expect(!(await form.save(.existing("mom"), faces: ["a", "b"]) { _, _ in throw Lost() }))
+        #expect(form.unanswered != nil)
+        // 같은 요청을 같은 id로 다시 보냈더니, 그사이 사진이 지워져 서버가 받지 않았다.
+        let refused: NamingForm.Store = { _, _ in throw PhotoRepositoryError.photoNotFound("p") }
+        #expect(!(await form.save(.existing("mom"), faces: ["a", "b"], with: refused)))
+        #expect(form.unanswered == nil)
+        #expect(await form.save(.existing("mom"), faces: ["a"]) { _, _ in })
+    }
+
     @Test("확인이 필요하다고 거절되면 받지 않은 것이 확실해 잠그지 않고, 시트를 다시 확인할 단계로 보내야 한다")
     func confirmationRequiredIsAnswered() async {
         let form = NamingForm(subject: .face(UnknownFace(members: [])))
