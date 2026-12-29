@@ -18,14 +18,17 @@ actor AnalysisLedger {
 
     /// 서버 캐시(`LibraryCache.standardDirectory`) 안에 둔다. 다른 서버를 쓰면 캐시와 함께 지워진다(`LibraryCache.claim`).
     /// 사진 id가 같아도 다른 서버의 사진이라 장부도 같이 버려야 한다. 목데이터는 파일을 따로 둔다.
+    /// 같은 파일은 한 장부만 연다. 분석과 정리 탭(`CopyUploader.uploadedMethod`)이 따로 열면, 한쪽이 읽다 실패해 파일을 지울 때 다른 쪽이 쓰던 것까지 사라진다.
     static func standard(for backend: AppBackend) -> AnalysisLedger {
-        let directory = LibraryCache.standardDirectory.appending(path: "Analysis", directoryHint: .isDirectory)
-        let name = switch backend {
-        case .mock: "mock.sqlite"
-        case .http: "server.sqlite"
+        switch backend {
+        case .mock: mockLedger
+        case .http: serverLedger
         }
-        return AnalysisLedger(file: directory.appending(path: name))
     }
+
+    private static let directory = LibraryCache.standardDirectory.appending(path: "Analysis", directoryHint: .isDirectory)
+    private static let mockLedger = AnalysisLedger(file: directory.appending(path: "mock.sqlite"))
+    private static let serverLedger = AnalysisLedger(file: directory.appending(path: "server.sqlite"))
 
     /// `step`을 `version`으로 끝낸 사진. 사진마다 묻지 않고 한 번에 읽는다(2만 장이어도 한 번).
     func done(step: String, version: String) -> Set<Photo.ID> {

@@ -113,25 +113,34 @@ struct CleanupSelection: Equatable, Sendable {
     }
 
     /// 휴지통으로 갈 사진. 화면 아래 막대의 장 수와 용량, 확인 시트가 같은 값을 쓴다.
+    /// 한 RAW 묶음의 JPEG와 RAW가 서로 다른 사본 묶음에 들면 묶음마다 다른 쪽을 짝으로 함께 내서, 같은 사진이 두 번 나온다. 한 번만 둔다.
     func removablePhotos(in items: [CleanupItem]) -> [Photo] {
-        picked(in: items).flatMap { $0.item.removablePhotos(picking: $0.cellIds) }
+        picked(in: items).flatMap { $0.item.removablePhotos(picking: $0.cellIds) }.uniqueIds
     }
 
     /// "삭제"를 눌렀을 때의 대상. 고른 것이 없으면 nil이다.
     /// 비슷한 사진 묶음은 묶음마다 남길 사진을 함께 적는다. 남길 사진까지 골랐으면 그 묶음은 남길 사진 없이(`nil`) 지운다.
     func trashTarget(in items: [CleanupItem]) -> BatchTarget? {
         let picked = picked(in: items)
-        let photos = picked.flatMap { $0.item.removablePhotos(picking: $0.cellIds) }
+        let photos = picked.flatMap { $0.item.removablePhotos(picking: $0.cellIds) }.uniqueIds
         guard !photos.isEmpty else { return nil }
         let groups = picked.compactMap { $0.item.keptGroup(picking: $0.cellIds) }
-        return BatchTarget(action: .trash, photos: photos, keptGroups: groups)
+        // 사본 묶음은 서버가 묶음을 모르고 지키지도 않아 `keptGroups`로 보내지 않는다. 확인 창이 남는 사진이 없다고만 알린다.
+        let copies = picked.filter(\.item.isCopyGroup)
+        let emptied = copies.count { pick in pick.item.cells.allSatisfy { pick.cellIds.contains($0.id) } }
+        return BatchTarget(
+            action: .trash, photos: photos, keptGroups: groups, copyGroupCount: copies.count, emptiedCopyGroupCount: emptied
+        )
     }
 
     /// "다시 추천 안 함"으로 보낼 항목. 묶음은 한 칸만 골라도 묶음 하나로 보낸다. 다시 추천 안 함은 묶음 단위로만 저장된다.
     func itemIds(in items: [CleanupItem]) -> [CleanupItem.ID] { picked(in: items).map(\.item.id) }
 
     /// "이동"으로 옮길 사진. 묶음은 한 칸만 골라도 남길 사진과 짝까지 묶음 전체다(`CleanupItem.movablePhotos`).
-    func movablePhotos(in items: [CleanupItem]) -> [Photo] { picked(in: items).flatMap(\.item.movablePhotos) }
+    /// 사본 묶음은 그리드에서 접지 않아 고른 칸(과 그 RAW 짝)만 옮긴다.
+    func movablePhotos(in items: [CleanupItem]) -> [Photo] {
+        picked(in: items).flatMap { $0.item.isCopyGroup ? $0.item.removablePhotos(picking: $0.cellIds) : $0.item.movablePhotos }.uniqueIds
+    }
 
     private mutating func set(_ cells: [Photo.ID], isOn: Bool, of item: CleanupItem) {
         let changing = Set(cells.flatMap(item.siblingCellIds))
@@ -155,8 +164,8 @@ struct CleanupCell: Hashable, Sendable {
 }
 
 extension CleanupItem {
-    /// 그리드의 칸. 한 장짜리 항목은 표지 한 칸이고(RAW 짝은 같은 칸), 비슷한 사진 묶음은 구성원마다 한 칸이다(묶음 밖의 짝은 구성원 칸에 붙는다).
-    var cells: [Photo] { keptPhoto == nil ? Array(photos.prefix(1)) : photos }
+    /// 그리드의 칸. 한 장짜리 항목은 표지 한 칸이고(RAW 짝은 같은 칸), 묶음은 구성원마다 한 칸이다(묶음 밖의 짝은 구성원 칸에 붙는다).
+    var cells: [Photo] { isGroup ? photos : Array(photos.prefix(1)) }
 
     /// 묶음 전체를 고를 때의 칸. 남는 사진(남길 사진과 그 짝)은 뺀다.
     var defaultCellIds: [Photo.ID] { cells.filter { !isKept($0) }.map(\.id) }
@@ -165,7 +174,7 @@ extension CleanupItem {
 
     /// 이 칸과 함께 체크되는 칸. 같은 RAW와 JPEG 짝인 구성원이다. 남는 칸은 남는 칸끼리만 묶인다.
     fileprivate func siblingCellIds(_ cell: Photo.ID) -> [Photo.ID] {
-        guard keptPhoto != nil, let photo = cells.first(where: { $0.id == cell }), let bundleId = photo.bundleId else { return [cell] }
+        guard isGroup, let photo = cells.first(where: { $0.id == cell }), let bundleId = photo.bundleId else { return [cell] }
         return cells.filter { $0.bundleId == bundleId && isKept($0) == isKept(photo) }.map(\.id)
     }
 
@@ -175,7 +184,7 @@ extension CleanupItem {
     /// 고른 칸에서 휴지통으로 갈 사진. 한 장짜리 항목은 RAW 짝까지 함께다.
     /// 비슷한 사진 묶음은 고른 구성원과 그 짝이고, 남길 사진까지 골랐으면 짝까지 묶음 전체다.
     func removablePhotos(picking cellIds: Set<Photo.ID>) -> [Photo] {
-        guard keptPhoto != nil else { return cells.contains { cellIds.contains($0.id) } ? photos : [] }
+        guard isGroup else { return cells.contains { cellIds.contains($0.id) } ? photos : [] }
         let all = photos + pairedPhotos
         if picksKept(cellIds) { return all }
         let bundles = Set(cells.filter { cellIds.contains($0.id) }.compactMap(\.bundleId))

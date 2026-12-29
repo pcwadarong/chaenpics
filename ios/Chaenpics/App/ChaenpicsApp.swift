@@ -42,16 +42,18 @@ struct ChaenpicsApp: App {
             try library.addCopies(Int(ProcessInfo.processInfo.environment["MOCK_EXTRA_PHOTOS"] ?? "") ?? 0)
             return (MockPhotoRepository(library: library, trouble: trouble), nil)
         case .http(let baseURL):
+            // 분석이 쓰는 장부와 같은 것을 읽는다(`AnalysisLedger.standard`).
+            let copyMethod: @Sendable () async -> Int = { await CopyUploader.uploadedMethod(in: .standard(for: backend)) }
             #if LOCAL
             let login: any Login = LocalLogin()
-            let repository = HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: login))
+            let repository = HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: login), copyMethod: copyMethod)
             let model: LoginModel? = nil
             let isSignedIn: @MainActor () -> Bool = { true }
             #else
             // 업로드, 목록, 로그인 화면이 같은 세션을 본다. 401을 받은 쪽이 지우면 로그인 화면으로 돌아간다.
             let session = SessionLogin(store: KeychainTokenStore(server: baseURL))
             let login: any Login = session
-            let repository = HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: login))
+            let repository = HTTPPhotoRepository(client: APIClient(baseURL: baseURL, login: login), copyMethod: copyMethod)
             let model: LoginModel? = LoginModel(
                 session: session, server: HTTPLoginServer(baseURL: baseURL),
                 beforeSignOut: {
@@ -96,7 +98,9 @@ struct ChaenpicsApp: App {
             largeThumbnailDelay: seconds("MOCK_LARGE_THUMBNAIL_DELAY"),
             conflictingEditCount: count("MOCK_EDIT_CONFLICTS"),
             purgingPhotoIds: ids("MOCK_PURGING_PHOTOS"),
-            missingOriginalIds: ids("MOCK_MISSING_ORIGINALS")
+            missingOriginalIds: ids("MOCK_MISSING_ORIGINALS"),
+            hasNoCopyGroups: environment["MOCK_NO_COPY_GROUPS"] != nil,
+            failsCopyGroups: environment["MOCK_COPY_GROUPS_FAIL"] != nil
         )
     }
 

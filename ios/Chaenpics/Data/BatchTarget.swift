@@ -27,6 +27,23 @@ struct BatchTarget: Hashable, Sendable {
     /// 비슷한 사진 묶음에서 지울 때 묶음마다 남기는 사진. 나머지를 보내는 사이에 남길 사진이 없어졌으면 묶음 전체가 사라지므로 보내지 않는다.
     /// 비어 있으면 묶음에서 지우는 것이 아니다.
     var keptGroups: [KeptGroup] = []
+    /// 고른 칸이 있는 사본 묶음의 수와, 그중 모든 칸을 골라 남는 사진이 없는 묶음의 수. 확인 창의 글에만 쓴다.
+    /// 사본 묶음은 서버가 몰라 `keptGroups`로 보내지 않는다.
+    var copyGroupCount = 0
+    var emptiedCopyGroupCount = 0
+
+    /// 같은 사진이 두 번 와도 한 번만 둔다. 사진 id로 사전을 만드는 곳(`values(of:)`, `refreshed`)이 겹치면 앱이 죽고, 장 수도 틀린다.
+    init(
+        action: Action, photos: [Photo], tagIds: [Photo.ID: Set<Tag.ID>] = [:], keptGroups: [KeptGroup] = [],
+        copyGroupCount: Int = 0, emptiedCopyGroupCount: Int = 0
+    ) {
+        self.action = action
+        self.photos = photos.uniqueIds
+        self.tagIds = tagIds
+        self.keptGroups = keptGroups
+        self.copyGroupCount = copyGroupCount
+        self.emptiedCopyGroupCount = emptiedCopyGroupCount
+    }
 
     /// 지키는 남길 사진. 남길 사진까지 고른 묶음은 없다.
     var keptPhotoIds: [Photo.ID] { keptGroups.compactMap(\.keptPhotoId) }
@@ -105,7 +122,13 @@ struct KeptGroup: Hashable, Sendable {
 
 extension [Photo] {
     func values<Value>(of keyPath: KeyPath<Photo, Value>) -> [Photo.ID: Value] {
-        Dictionary(uniqueKeysWithValues: map { ($0.id, $0[keyPath: keyPath]) })
+        Dictionary(map { ($0.id, $0[keyPath: keyPath]) }) { first, _ in first }
+    }
+
+    /// 같은 id는 처음 것만 남긴다. 순서는 그대로다.
+    var uniqueIds: [Photo] {
+        var seen = Set<Photo.ID>()
+        return filter { seen.insert($0.id).inserted }
     }
 }
 

@@ -149,6 +149,9 @@ protocol PhotoRepository: OriginalFiles {
     /// 정리 화면에서 다시 추천하지 않거나, 그것을 되돌린다. 사진은 바꾸지 않는다. 같은 요청을 다시 보내도 결과가 같다.
     /// 없는 사진이면 `photoNotFound`, 없는 묶음이면 `invalidRequest`를 던진다.
     func setDismissed(_ isDismissed: Bool, _ id: DismissedCleanupItem.ID) async throws
+    /// 찍은 날이 달라진 똑같은 사진(사본)의 짝(`GET /copy-groups`). 휴지통 사진, 다시 추천 안 함으로 한 짝, 같은 비슷한 사진 묶음이나
+    /// RAW와 JPEG 묶음에 든 짝은 서버가 뺀다. 아직 이 주소가 없는 서버면 nil이다. 정리 탭에서만 쓴다.
+    func copyGroups() async throws -> CopyGroups?
     /// 폰이 찾은 얼굴을 더한다(`POST /faces`). 이미 있는 id는 덮어쓰지 않는다. 같은 사진의 id면 조용히 건너뛰고, 다른 사진의 id면 `skipped`로 준다.
     /// 휴지통에 있는 사진에도 더한다. 없는 사진이 하나라도 있으면 `photoNotFound`, 지우는 중이면 `photoPurging`이고 아무것도 더하지 않는다.
     /// 사진의 값은 바꾸지 않아 장 수를 확인받지 않고 되돌리지 않는다. 답을 못 받으면 새 `changeId`로 다시 보내도 얼굴이 늘지 않는다.

@@ -9,6 +9,8 @@ struct CleanupGrid: View {
     let repository: any PhotoRepository
     /// 여러 분류가 섞인 목록(다시 추천 안 함)에서 칸마다 분류를 적는다.
     var showsKind = false
+    /// 사본 묶음의 칸에 적을 폴더 이름.
+    var folderName: (Photo) -> String? = { _ in nil }
     let open: (Photo, CleanupItem) -> Void
 
     @State private var frames: [CleanupCell: CGRect] = [:]
@@ -20,9 +22,9 @@ struct CleanupGrid: View {
         let cells = items.flatMap(\.cellsInOrder)
 
         LazyVStack(alignment: .leading, spacing: 20) {
-            if items.contains(where: { $0.keptPhoto != nil }) {
+            if items.contains(where: \.isGroup) {
                 ForEach(items) { item in
-                    if item.keptPhoto != nil { group(item) } else { grid([item]) }
+                    if item.isGroup { group(item) } else { grid([item]) }
                 }
             } else {
                 grid(items)
@@ -52,6 +54,7 @@ struct CleanupGrid: View {
             ForEach(items.flatMap(\.cellsInOrder), id: \.self) { cell in
                 CleanupGridCell(
                     item: cell.item, photo: photo(of: cell), repository: repository, showsKind: showsKind,
+                    folderName: cell.item.isCopyGroup ? folderName(photo(of: cell)) : nil,
                     isPicked: selection.contains(cell.photoId, of: cell.item),
                     toggle: { selection.toggle(cell.photoId, of: cell.item) },
                     open: { open(photo(of: cell), cell.item) }
@@ -64,23 +67,30 @@ struct CleanupGrid: View {
 
     /// 비슷한 사진 묶음 하나. 머리글은 날짜와 장 수만 두고, 남길 사진을 뺀 칸을 한 번에 고르는 버튼을 옆에 둔다.
     /// 무엇이 남는지는 칸의 "남김" 표시가 말한다.
+    /// 사본 묶음은 찍은 날이 사진마다 달라 머리글에 장 수만 두고 날짜는 칸에 적는다. 지울 사진을 미리 고르지 않아 고르기 버튼도 없다.
+    /// 서로 짝이 아닌 두 장이 있으면(다른 사진을 거쳐 이어짐) 서로는 덜 닮았을 수 있어 머리글에 한마디 붙인다.
     private func group(_ item: CleanupItem) -> some View {
         let isAll = selection.picksAll(of: item)
         let pickable = item.defaultCellIds.count.photoCountText
+        let title = item.isCopyGroup
+            ? [item.photos.count.photoCountText, item.hasIndirectCopies ? "일부는 다를 수 있음" : nil].compactMap(\.self).joined(separator: " · ")
+            : "\(item.dayText) · \(item.photos.count.photoCountText)"
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
-                Text("\(item.dayText) · \(item.photos.count.photoCountText)")
+                Text(title)
                     .font(Theme.Fonts.meta())
                     .foregroundStyle(Theme.Colors.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button { selection.toggleAll(of: item) } label: {
-                    Text(isAll ? "고르기 해제" : "\(pickable) 고르기")
+                if !item.isCopyGroup {
+                    Button { selection.toggleAll(of: item) } label: {
+                        Text(isAll ? "고르기 해제" : "\(pickable) 고르기")
+                    }
+                    .buttonStyle(OutlineButtonStyle(height: Self.groupButtonHeight, typeface: .body(Theme.Fonts.label)))
+                    // 터치 영역은 44pt로 두고 간격은 보이는 크기로 맞춘다.
+                    .padding(.vertical, (Self.groupButtonHeight - Theme.Spacing.minTouchTarget) / 2)
+                    .accessibilityLabel(isAll ? "이 묶음 고르기 해제" : "이 묶음에서 남길 사진 빼고 \(pickable) 고르기")
                 }
-                .buttonStyle(OutlineButtonStyle(height: Self.groupButtonHeight, typeface: .body(Theme.Fonts.label)))
-                // 터치 영역은 44pt로 두고 간격은 보이는 크기로 맞춘다.
-                .padding(.vertical, (Self.groupButtonHeight - Theme.Spacing.minTouchTarget) / 2)
-                .accessibilityLabel(isAll ? "이 묶음 고르기 해제" : "이 묶음에서 남길 사진 빼고 \(pickable) 고르기")
             }
             .accessibilityElement(children: .contain)
             grid([item])
@@ -100,6 +110,8 @@ private struct CleanupGridCell: View {
     let photo: Photo
     let repository: any PhotoRepository
     let showsKind: Bool
+    /// 사본 묶음의 칸에만 준다. 있으면 크기와 함께 둘째 줄에 적는다.
+    let folderName: String?
     let isPicked: Bool
     let toggle: () -> Void
     let open: () -> Void
@@ -143,6 +155,13 @@ private struct CleanupGridCell: View {
                 .foregroundStyle(Theme.Colors.pencil)
                 .lineLimit(1)
                 .shrinksToMinimum(from: .small)
+            if item.isCopyGroup {
+                Text(detailText)
+                    .font(Theme.Fonts.meta(.small))
+                    .foregroundStyle(Theme.Colors.pencil)
+                    .lineLimit(1)
+                    .shrinksToMinimum(from: .small)
+            }
         }
         // VoiceOver에서는 칸 하나가 한 요소다. 두 번 누르면 고르고, 동작으로 크게 본다. 고르는 것이 이 화면의 주된 일이다.
         .accessibilityElement(children: .ignore)
@@ -163,7 +182,7 @@ private struct CleanupGridCell: View {
 
     /// 한 장짜리 항목은 짝까지 더한 용량, 묶음의 칸은 그 사진(과 함께 가는 짝)의 용량이다.
     private var bytes: Int {
-        guard item.keptPhoto != nil else { return item.bytes }
+        guard item.isGroup else { return item.bytes }
         return (item.photos + item.pairedPhotos)
             .filter { $0.id == photo.id || (photo.bundleId != nil && $0.bundleId == photo.bundleId) }
             .reduce(0) { $0 + $1.bytes }
@@ -174,10 +193,16 @@ private struct CleanupGridCell: View {
             .compactMap(\.self).joined(separator: " · ")
     }
 
+    /// 사본 묶음의 둘째 줄. 어느 것을 지울지 고르는 근거라 해상도와 폴더를 적는다.
+    private var detailText: String {
+        ["\(photo.width)×\(photo.height)", folderName].compactMap(\.self).joined(separator: " · ")
+    }
+
     private func spokenLabel(isKept: Bool) -> String {
         [
             showsKind ? item.id.kind.title : nil, photo.spokenSummary, photo.shownDuration?.spokenText,
             isPaired ? "RAW와 JPEG" : nil, isKept ? "남길 사진" : nil, bytes.byteText,
+            item.isCopyGroup ? "\(photo.width) 곱하기 \(photo.height)" : nil, folderName,
         ].compactMap(\.self).joined(separator: ", ")
     }
 }

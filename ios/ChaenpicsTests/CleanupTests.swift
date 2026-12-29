@@ -426,6 +426,7 @@ struct CleanupModelTests {
         var empty = byKind
         empty[.largeVideo] = []
         empty[.blurry] = []
+        empty[.copyPair] = []
         let visible = CleanupModel.visibleKinds(empty)
         #expect(visible == [.similarGroup, .screenshot, .blogWaiting])
         #expect(CleanupModel.shownKind(preferring: .largeVideo, among: visible) == .similarGroup)

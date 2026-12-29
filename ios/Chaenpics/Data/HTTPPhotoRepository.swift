@@ -15,6 +15,8 @@ struct HTTPPhotoRepository: PhotoRepository, AnalysisThumbnailFetcher {
     private let knownHash: (@Sendable (Photo.ID) async -> String?)?
     private let cache: LibraryCache?
     private let presets: ExportPresetStore
+    /// 사본 묶음을 읽을 방법 번호(`GET /copy-groups?min_method=`). 앱은 다 올린 번호(`CopyUploader.uploadedMethod`)를 준다.
+    let copyMethod: @Sendable () async -> Int
 
     /// `retryDelays`는 답을 못 받은 쓰기를 다시 보내기 전에 쉬는 시간이다. 테스트만 바꾼다.
     /// `syncInterval`, `changesInterval`, `quietDelay`, `outsideWriteGap`은 다시 받는 간격이다(`HTTPLibrarySync`). 테스트만 바꾼다.
@@ -25,9 +27,11 @@ struct HTTPPhotoRepository: PhotoRepository, AnalysisThumbnailFetcher {
         cache: LibraryCache? = .standard, pending: PendingChangeStore = .standard,
         retryDelays: [Duration] = [.seconds(1), .seconds(3)], presets: ExportPresetStore = .live,
         outsideWrites: @escaping @Sendable () -> Int = { OutsideWrites.count }, outsideWriteGap: Duration = .seconds(30),
-        contentHash: (@Sendable (Photo.ID) async -> String?)? = nil
+        contentHash: (@Sendable (Photo.ID) async -> String?)? = nil,
+        copyMethod: @escaping @Sendable () async -> Int = { CopyGroups.minMethod }
     ) {
         self.presets = presets
+        self.copyMethod = copyMethod
         knownHash = contentHash
         if let cache {
             // 다른 서버의 캐시면 사진 id가 같아도 다른 사진이다. 썸네일과 확대한 원본(`purgeable` 안)까지 지운다.
