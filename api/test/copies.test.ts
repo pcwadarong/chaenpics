@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { purgeTrash } from "../src/jobs/purgeTrash.ts";
-import { MAX_PAIRS } from "../src/routes/copies.ts";
+import { MAX_LISTED_PAIRS, MAX_METHOD, MAX_PAIRS } from "../src/routes/copies.ts";
 import { useServer, type Json } from "./server.ts";
 
 const server = useServer();
@@ -100,6 +100,23 @@ describe("POST /copy-pairs와 GET /copy-groups", () => {
     expect((await request("POST", `/changes/${trashed.body.change_id}/undo`, {})).status).toBe(200);
     expect(await groups()).toEqual([{ photo_ids: ["photo-01", "photo-02", "photo-03"], pairs: ["photo-01 photo-02", "photo-02 photo-03"] }]);
   });
+
+  it("A와 B, B와 C에서 가운데 B를 휴지통에 보내면, A와 C가 한 묶음으로 남지 않아야 한다", async () => {
+    await send([pair("photo-01", "photo-02"), pair("photo-02", "photo-03")]);
+    expect((await trash(["photo-02"])).status).toBe(200);
+    expect(await groups()).toEqual([]);
+  });
+
+  it("휴지통에 있는 사진의 짝도 다시 추천 안 함과 되돌리기가 되고, 복구해도 거절한 짝은 숨은 채여야 한다", async () => {
+    await send([pair("photo-01", "photo-02"), pair("photo-02", "photo-03")]);
+    const trashed = await trash(["photo-02"]);
+    expect((await dismiss("photo-01 photo-02")).status).toBe(200);
+    expect((await dismiss("photo-02 photo-03")).status).toBe(200);
+    expect((await undismiss("photo-02 photo-03")).status).toBe(200);
+
+    expect((await request("POST", `/changes/${trashed.body.change_id}/undo`, {})).status).toBe(200);
+    expect(await groups()).toEqual([{ photo_ids: ["photo-02", "photo-03"], pairs: ["photo-02 photo-03"] }]);
+  });
 });
 
 describe("찾는 방법의 번호", () => {
@@ -108,6 +125,31 @@ describe("찾는 방법의 번호", () => {
     expect((await send([pair("photo-01", "photo-02", 0.3)], 1)).body.written).toBe(0);
     const { body } = await request("GET", "/copy-groups?min_method=1");
     expect(body.groups[0].pairs[0]).toMatchObject({ method: 2, distance: 0.1 });
+  });
+
+  it("같은 번호로 다시 올리면 거리가 새 값으로 바뀌어야 한다", async () => {
+    await send([pair("photo-01", "photo-02", 0.1)], 2);
+    expect((await send([pair("photo-02", "photo-01", 0.3)], 2)).body.written).toBe(1);
+    const { body } = await request("GET", "/copy-groups?min_method=2");
+    expect(body.groups[0].pairs[0]).toMatchObject({ method: 2, distance: 0.3 });
+  });
+
+  it("A-B, B-C, C-D에서 가운데 짝만 옛 번호면, min_method를 올렸을 때 사슬이 둘로 끊겨야 한다", async () => {
+    await send([pair("photo-01", "photo-02"), pair("photo-03", "photo-04")], 2);
+    await send([pair("photo-02", "photo-03")], 1);
+    expect((await groups(1)).map(({ photo_ids }) => photo_ids)).toEqual([["photo-01", "photo-02", "photo-03", "photo-04"]]);
+    expect((await groups(2)).map(({ photo_ids }) => photo_ids)).toEqual([
+      ["photo-01", "photo-02"],
+      ["photo-03", "photo-04"],
+    ]);
+  });
+
+  it("올릴 수 있는 가장 큰 번호로 읽을 수 있고, 그보다 크면 올리기도 읽기도 400이어야 한다", async () => {
+    expect((await send([pair("photo-01", "photo-02")], MAX_METHOD)).status).toBe(200);
+    expect(await groups(MAX_METHOD)).toEqual([{ photo_ids: ["photo-01", "photo-02"], pairs: ["photo-01 photo-02"] }]);
+
+    expect(await send([pair("photo-01", "photo-02")], MAX_METHOD + 1)).toMatchObject({ status: 400, body: { error: "invalid_body" } });
+    expect(await request("GET", `/copy-groups?min_method=${MAX_METHOD + 1}`)).toMatchObject({ status: 400, body: { error: "invalid_query" } });
   });
 
   it("새 번호로 다시 올린 뒤 min_method를 올리면, 새 번호가 찾지 못한 옛 짝만 빠져야 한다", async () => {
@@ -203,13 +245,61 @@ describe("요청 확인", () => {
     ["같은 사진끼리", { method: 1, pairs: [pair("photo-01", "photo-01")] }],
     ["같은 짝이 두 번", { method: 1, pairs: [pair("photo-01", "photo-02"), pair("photo-02", "photo-01")] }],
     ["번호가 0", { method: 0, pairs: [pair("photo-01", "photo-02")] }],
+    ["번호가 정수가 아님", { method: 1.5, pairs: [pair("photo-01", "photo-02")] }],
     ["거리가 음수", { method: 1, pairs: [pair("photo-01", "photo-02", -1)] }],
     ["짝이 너무 많음", { method: 1, pairs: Array.from({ length: MAX_PAIRS + 1 }, (_, i) => pair(`a-${i}`, `b-${i}`)) }],
   ])("%s이면 400 invalid_body여야 한다", async (_, body) => {
-    expect((await request("POST", "/copy-pairs", body)).body.error).toBe("invalid_body");
+    expect(await request("POST", "/copy-pairs", body)).toMatchObject({ status: 400, body: { error: "invalid_body" } });
   });
 
   it.each(["", "min_method=0", "min_method=abc", "min_method=1.5"])("주소가 %s이면 400 invalid_query여야 한다", async (query) => {
-    expect((await request("GET", `/copy-groups?${query}`)).body.error).toBe("invalid_query");
+    expect(await request("GET", `/copy-groups?${query}`)).toMatchObject({ status: 400, body: { error: "invalid_query" } });
+  });
+});
+
+describe("상한을 넘을 때", () => {
+  /** 시드 사진(photo-10)을 본떠 사진을 더한다. 시드는 60장이라 5,000쌍을 채우지 못한다. */
+  async function clonePhotos(count: number) {
+    const { DB } = await server.env();
+    const columns = (await DB.prepare("SELECT name FROM pragma_table_info('photos')").all<{ name: string }>()).results.map(({ name }) => name);
+    const unique: Record<string, string> = { id: "'extra-' || n", sha256: "'extra-sha-' || n", r2_key: "'extra/' || n" };
+    const values = columns.map((name) => unique[name] ?? name).join(", ");
+    await DB.prepare(
+      `WITH RECURSIVE k(n) AS (SELECT 1000 UNION ALL SELECT n + 1 FROM k WHERE n < ${999 + count})
+       INSERT INTO photos (${columns.join(", ")}) SELECT ${values} FROM k, photos WHERE id = 'photo-10'`,
+    ).run();
+  }
+
+  it("잘린 뒤의 짝으로 더 이어지는 묶음은 빠지고, 잘리기 전에 끝난 묶음만 보여야 한다", async () => {
+    await clonePhotos(110); // 110장이면 짝이 5,995개
+    await send([pair("photo-01", "photo-02")]); // 앞에서 잘리지만 뒤의 photo-02 photo-03으로 이어진다
+    await send([pair("photo-20", "photo-21")]); // 잘리기 전에 끝난다
+    await sql(
+      `INSERT INTO copy_pairs (photo_a, photo_b, method, distance, found_at)
+       SELECT a.id, b.id, 1, 0.1, '2026-12-29T00:00:00Z' FROM photos a JOIN photos b ON a.id < b.id
+       WHERE a.id LIKE 'extra-%' AND b.id LIKE 'extra-%' ORDER BY a.id, b.id`,
+    );
+    await send([pair("photo-02", "photo-03")]);
+
+    const { status, body } = await request("GET", "/copy-groups?min_method=1");
+    expect(status).toBe(200);
+    expect(body.truncated).toBe(true);
+    // 더한 사진끼리의 묶음은 잘린 뒤로 이어져 빠지고, photo-01 photo-02도 photo-03으로 이어져 빠진다.
+    expect(body.groups.map(({ photo_ids }: Json) => photo_ids)).toEqual([["photo-20", "photo-21"]]);
+  });
+
+  it("상한까지만 있으면 잘리지 않아야 한다", async () => {
+    await clonePhotos(100); // 짝이 4,950개
+    await sql(
+      `INSERT INTO copy_pairs (photo_a, photo_b, method, distance, found_at)
+       SELECT a.id, b.id, 1, 0.1, '2026-12-29T00:00:00Z' FROM photos a JOIN photos b ON a.id < b.id
+       WHERE a.id LIKE 'extra-%' AND b.id LIKE 'extra-%'`,
+    );
+    const filler = 4_950;
+    const rest = Array.from({ length: MAX_LISTED_PAIRS - filler }, (_, i) => pair(`photo-${String(i + 1).padStart(2, "0")}`, "photo-60"));
+    await send(rest);
+    const { body } = await request("GET", "/copy-groups?min_method=1");
+    expect(body.truncated).toBe(false);
+    expect(body.groups.flatMap(({ pairs }: Json) => pairs)).toHaveLength(MAX_LISTED_PAIRS);
   });
 });
