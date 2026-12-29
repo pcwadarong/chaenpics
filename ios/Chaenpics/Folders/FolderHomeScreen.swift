@@ -16,6 +16,11 @@ enum FolderRoute: Hashable {
 }
 
 extension FolderRoute {
+    /// 지도의 핀에서 여는 사진. 핀에 보이는 대표 사진부터 열고, 넘겨 보는 순서는 핀 안의 순서 그대로다.
+    static func photo(in pin: PhotoPin, from origin: String) -> FolderRoute {
+        .photo(pin.coverId, in: pin.photoIds, from: origin)
+    }
+
     /// 지운 폴더의 화면과 그 위에 쌓인 화면을 뺀 길. 지운 폴더 안의 하위 폴더, 그 안에서 연 사진과 검색도 함께 닫는다.
     static func closing(_ gone: Set<Folder.ID>, in path: [FolderRoute]) -> [FolderRoute] {
         let first = path.firstIndex { route in

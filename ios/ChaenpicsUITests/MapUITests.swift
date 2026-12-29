@@ -27,6 +27,11 @@ final class MapUITests: AppUITestCase {
         return before
     }
 
+    /// 지도 위의 "→ 지도 범위 n장" 줄. 검색 지도의 장 수 줄과 같은 이름이다.
+    private var rangeRow: XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '사진 지도 범위 '")).firstMatch
+    }
+
     /// 돌아온 뒤 핀이 같은 자리에 있는지. 범위나 확대가 바뀌면 핀이 다른 자리에 그려진다.
     private func assertSameRegion(as before: [String: CGRect], file: StaticString = #filePath, line: UInt = #line) {
         // 다시 읽고 다시 묶을 때까지 기다린다.
@@ -51,6 +56,9 @@ final class MapUITests: AppUITestCase {
         tile.tap()
         XCTAssertTrue(app.navigationBars["지도"].appears(within: 5))
         XCTAssertTrue(pins.firstMatch.appears(within: 10), "지도에 핀이 없다")
+        XCTAssertTrue(rangeRow.appears(within: 5), "지도 범위 장 수가 없다")
+        // 장 수 줄은 내비게이션 막대 아래, 지도 위에 있어 뒤로 버튼과 겹치지 않는다.
+        XCTAssertGreaterThanOrEqual(rangeRow.frame.minY, app.navigationBars["지도"].frame.maxY)
         Thread.sleep(forTimeInterval: 1.5)
         capture("map")
         // 처음 범위에서 바꿔 둔다. 돌아와서 처음 범위로 다시 맞추면 핀 자리가 달라진다.
@@ -110,6 +118,9 @@ final class MapUITests: AppUITestCase {
         let firstPins = Date.now.timeIntervalSince(opened)
         Thread.sleep(forTimeInterval: 1)
         capture("map-10000")
+        // 파리 둘레의 2,000장은 한국과 너무 멀어 처음 범위에 담지 않는다. 장 수 줄이 그만큼 적어야 다른 곳에 사진이 더 있다는 것을 안다.
+        XCTAssertTrue(rangeRow.appears(within: 5))
+        XCTAssertNotEqual(rangeRow.label, "사진 지도 범위 10,042장")
 
         let map = app.maps.firstMatch
         XCTAssertTrue(map.exists)

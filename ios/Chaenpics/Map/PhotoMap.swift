@@ -2,6 +2,7 @@ import MapKit
 import SwiftUI
 
 /// 지도가 지금 보여 주는 핀. `version`이 지금 사진과 다르면 옛 사진으로 묶은 것이라, 지도 밖(검색의 그리드)에서는 쓰지 않는다.
+/// 지도 안에서도 같은 `framing`(같은 검색어)에서 다시 묶는 동안만 그리고, 누르지 못하게 한다.
 struct ShownPins<Version: Equatable & Sendable>: Sendable {
     let version: Version
     let pins: PhotoPins
@@ -27,6 +28,8 @@ struct PhotoMap<Version: Equatable & Sendable, Framing: Equatable>: View {
     /// 화면에 보이는 지도 범위. 움직임이 끝났을 때만 바뀐다.
     @State private var visible: MKMapRect?
     @State private var mapWidth: CGFloat = 0
+    /// 이 지도가 `shown`을 묶었을 때의 `framing`. 다른 검색어나 앞서 사라진 지도가 남긴 핀은 그리지 않는다.
+    @State private var pinsFraming: Framing?
 
     /// 이 값이 바뀌면 다시 묶는다.
     private struct Job: Equatable {
@@ -45,15 +48,16 @@ struct PhotoMap<Version: Equatable & Sendable, Framing: Equatable>: View {
     }
 
     var body: some View {
-        // 다시 묶는 동안에는 옛 핀을 둔다. 비우면 사진을 고치거나 다시 읽을 때마다 핀이 깜빡인다.
-        let pins = shown?.pins
+        let pins = Self.drawnPins(shown, version: version, framing: framing, pinsFraming: pinsFraming)
+        // 옛 사진으로 묶은 핀은 보이기만 한다. 누르면 지금 결과에 없는 사진이 열릴 수 있다.
+        let isCurrent = shown?.version == version
 
         Map(position: $position, interactionModes: isLocked ? [] : [.pan, .zoom]) {
             ForEach(pins?.pins ?? []) { pin in
                 Annotation("", coordinate: pin.coordinate, anchor: .center) {
                     Button { tap(pin) } label: { PinView(pin: pin, repository: repository) }
                         .buttonStyle(.plain)
-                        .disabled(isLocked)
+                        .disabled(isLocked || !isCurrent)
                         .accessibilityLabel(Self.spokenName(of: pin))
                 }
                 .annotationTitles(.hidden)
@@ -97,6 +101,7 @@ struct PhotoMap<Version: Equatable & Sendable, Framing: Equatable>: View {
             }.value
             guard !Task.isCancelled else { return }
             shown = ShownPins(version: version, pins: pins)
+            pinsFraming = framing
         }
     }
 
@@ -106,6 +111,15 @@ struct PhotoMap<Version: Equatable & Sendable, Framing: Equatable>: View {
         } else {
             withAnimation { position = .rect(pin.bounds.padded(minimumMeters: 0)) }
         }
+    }
+
+    /// 그릴 핀. 지금 사진으로 묶은 핀이거나, 이 지도가 같은 `framing`에서 묶은 옛 핀이다.
+    /// 같은 검색어에서 다시 묶는 동안 옛 핀을 두어 사진을 고치거나 다시 읽을 때 깜빡이지 않게 한다.
+    static func drawnPins(
+        _ shown: ShownPins<Version>?, version: Version, framing: Framing, pinsFraming: Framing?
+    ) -> PhotoPins? {
+        guard let shown, shown.version == version || pinsFraming == framing else { return nil }
+        return shown.pins
     }
 
     static func spokenName(of pin: PhotoPin) -> String {

@@ -27,11 +27,15 @@ struct PhotoMapScreen: View {
     var body: some View {
         LoadableView(loader: loader, failureMessage: "사진을 불러오지 못했어요") { photos in
             if photos.contains(where: { $0.location != nil && $0.deletedAt == nil }) {
-                PhotoMap(
-                    photos: photos, version: version, framing: true,
-                    repository: repository, isLocked: false, shown: $shownPins
-                ) { pin in
-                    open(.photo(pin.photoIds[0], in: pin.photoIds, from: Self.origin))
+                VStack(spacing: 0) {
+                    // 사진이 멀리 흩어지면 처음에 한 곳만 담는다. 검색 지도처럼 보이는 범위의 장 수를 적어 밖에도 있다는 것을 알린다.
+                    rangeRow
+                    PhotoMap(
+                        photos: photos, version: version, framing: true,
+                        repository: repository, isLocked: false, shown: $shownPins
+                    ) { pin in
+                        open(.photo(in: pin, from: Self.origin))
+                    }
                 }
             } else {
                 MessageText("위치가 있는 사진이 없어요")
@@ -41,6 +45,20 @@ struct PhotoMapScreen: View {
         .background(Theme.Colors.paper)
         .navigationTitle("지도")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// 검색의 장 수 줄과 같은 모양이다. 지도 위에 띄우지 않아 뒤로 버튼, 탭 막대, 법적 정보를 가리지 않는다.
+    private var rangeRow: some View {
+        let text = PhotoPins.rangeText(shownPins?.pins.photoIds.count ?? 0)
+        return Text("→ \(text)")
+            .centeredMetaFont()
+            .foregroundStyle(Theme.Colors.pencil)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Theme.Spacing.screenMargin)
+            .padding(.vertical, 8)
+            .opacity(shownPins == nil ? 0 : 1)
+            .accessibilityLabel("사진 \(text)")
+            .accessibilityHidden(shownPins == nil)
     }
 
     private var version: Version {

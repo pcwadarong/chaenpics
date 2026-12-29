@@ -28,9 +28,6 @@ extension Memo: PhotoAttachment {
 }
 
 extension [Memo] {
-    /// 메모가 있는 사진. 날짜 메모는 빠진다.
-    var photoIds: Set<Photo.ID> { Set(filter { $0.targetKind == .photo }.map(\.targetId)) }
-
     var newestFirst: [Memo] { sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) } }
 
     mutating func apply(_ savedEdits: [SavedEdit]) {

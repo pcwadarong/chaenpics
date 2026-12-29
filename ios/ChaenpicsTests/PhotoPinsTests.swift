@@ -35,6 +35,10 @@ struct PhotoPinsTests {
         return MKMapRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
     }
 
+    private func point(_ photo: Photo) -> MKMapPoint {
+        MKMapPoint(CLLocationCoordinate2D(latitude: photo.location!.lat, longitude: photo.location!.lng))
+    }
+
     private let jeju = (south: 33.1, west: 126.1, north: 33.6, east: 127.0)
 
     @Test("범위 안과 밖에 사진이 흩어져 있을 때, 핀의 장 수를 모두 더하면 범위 안의 사진 수와 같고 한 사진이 두 핀에 들지 않아야 한다")
@@ -99,9 +103,6 @@ struct PhotoPinsTests {
 
     @Test("사진이 지도 폭 안에 있으면 모두 담고, 지도 폭보다 멀리 흩어지면 가장 많이 모인 곳을 담아야 한다")
     func fitsAllOrDensest() throws {
-        func point(_ photo: Photo) -> MKMapPoint {
-            MKMapPoint(CLLocationCoordinate2D(latitude: photo.location!.lat, longitude: photo.location!.lng))
-        }
         // 서울시청, 부산역, 도쿄역. 경도 13도 안이다.
         let near = try [
             photo("seoul", lat: 37.5663, lng: 126.9779), photo("busan", lat: 35.1151, lng: 129.0422),
@@ -116,6 +117,47 @@ struct PhotoPinsTests {
         #expect(near.allSatisfy { farRect.contains(point($0)) })
         #expect(!farRect.contains(point(far[3])))
         #expect(farRect.width <= PhotoPins.maximumFittingWidth)
+    }
+
+    @Test("사진이 같은 경도에서 위아래로만 멀리 흩어졌을 때, 가장 많이 모인 곳을 담아야 한다")
+    func fitsDensestWhenOnlyTall() throws {
+        let korea = try [
+            photo("seoul", lat: 37.5663, lng: 126.9779), photo("busan", lat: 35.1151, lng: 129.0422),
+            photo("jeju", lat: 33.5104, lng: 126.4914),
+        ]
+        // 장보고과학기지. 경도는 37도 차이라 가로로는 지도 폭 안이지만 세로로는 지도 폭보다 멀다.
+        let station = try photo("jangbogo", lat: -74.6236, lng: 164.2283)
+        let rect = try #require(PhotoPins.fittingRect(for: korea + [station]))
+        #expect(korea.allSatisfy { rect.contains(point($0)) })
+        #expect(!rect.contains(point(station)))
+        #expect(rect.height <= PhotoPins.maximumFittingWidth * 1.4)
+    }
+
+    @Test("사진이 날짜변경선 양쪽에 있을 때, 지구를 한 바퀴 도는 범위가 아니라 선을 건너는 좁은 범위로 담아야 한다")
+    func fitsAcrossDateLine() throws {
+        // 피지 난디 공항, 사모아 아피아 항구.
+        let photos = try [photo("nadi", lat: -17.7554, lng: 177.4431), photo("apia", lat: -13.8333, lng: -171.7667)]
+        let rect = try #require(PhotoPins.fittingRect(for: photos))
+        let world = MKMapSize.world.width
+        #expect(photos.allSatisfy { rect.contains(point($0)) || rect.contains(MKMapPoint(x: point($0).x + world, y: point($0).y)) })
+        #expect(rect.width < world / 10)
+        #expect(rect.spans180thMeridian)
+    }
+
+    @Test("사진끼리 경도 90도 안이지만 넓히면 90도를 넘을 때, 모두 담고 세로로 긴 폰 지도에도 다 들어가야 한다")
+    func judgesSpreadBeforePadding() throws {
+        // 서울시청, 부산역과 아부다비 셰이크 자이드 모스크. 경도 75도쯤이라 넓히면(×1.4) 100도가 넘는다.
+        let photos = try [
+            photo("seoul", lat: 37.5663, lng: 126.9779), photo("busan", lat: 35.1151, lng: 129.0422),
+            photo("abudhabi", lat: 24.4128, lng: 54.4750),
+        ]
+        let rect = try #require(PhotoPins.fittingRect(for: photos))
+        #expect(photos.allSatisfy { rect.contains(point($0)) })
+        #expect(rect.width > PhotoPins.maximumFittingWidth)
+        // 한국과 파리를 넓혀 담을 때 지도는 극 너머가 필요해 핀 없는 가운데만 보였다.
+        // 폭을 맞춘 iPhone 16 Pro 지도(402×700pt쯤)의 세로가 세계 높이 안이면 범위가 그대로 보인다.
+        let widest = PhotoPins.maximumFittingWidth * 1.4
+        #expect(widest / 402 * 700 < MKMapSize.world.height)
     }
 
     @Test("핀에 든 사진의 이름이 섞였을 때, 긴 이름이 있으면 긴 이름을, 없으면 짧은 이름을 가장 많은 것으로 붙여야 한다")
@@ -136,7 +178,7 @@ struct PhotoPinsTests {
         #expect(PhotoMap<Int, Int>.spokenName(of: pin) == "사진 1장")
     }
 
-    @Test("핀을 누를 때, 한 자리에서 찍은 사진은 바로 열고 떨어진 사진은 확대해야 하며 대표는 가장 최근 사진이어야 한다")
+    @Test("핀을 누를 때, 한 자리에서 찍은 사진은 바로 열고 떨어진 사진은 확대해야 하며 대표는 가장 최근 사진이고 그 사진부터 열어야 한다")
     func pinTapAndCover() throws {
         let visible = rect(south: jeju.south, west: jeju.west, north: jeju.north, east: jeju.east)
         let samePlace = try [
@@ -147,6 +189,9 @@ struct PhotoPinsTests {
         #expect(together.isOnePlace)
         #expect(together.coverId == "new")
         #expect(together.photoIds == ["old", "new"])
+
+        // 누르면 핀에 보이는 대표 사진부터 열고, 넘겨 보는 순서는 핀 안의 순서 그대로다.
+        #expect(FolderRoute.photo(in: together, from: "지도") == .photo("new", in: ["old", "new"], from: "지도"))
 
         let apart = try samePlace + [photo("far", lat: 33.2541, lng: 126.5601)]
         let spread = try #require(PhotoPins(photos: apart, in: visible, cellSize: visible.width * 2).pins.first)
@@ -200,6 +245,60 @@ struct PhotoPinsTests {
         var photos = try #require(map.value)
         photos.apply([.trashed(["photo-05"])])
         #expect(PhotoPins(photos: photos, in: .world, cellSize: MKMapSize.world.width).photoIds.contains("photo-05") == false)
+    }
+
+    @Test("위치 고치기를 되돌리거나 휴지통에서 꺼냈을 때, 다시 읽지 않아도 지도의 핀과 폴더 홈의 지도 칸 수가 따라와야 한다")
+    @MainActor
+    func mapFollowsRevertAndRestore() async throws {
+        let base = MockPhotoRepository(library: try .load())
+        let editor = PhotoEditor(repository: base)
+        let home = FolderHomeModel(repository: base, editor: editor)
+        let map = Loader(editor: editor) { try await base.allPhotos() }
+        await home.loader.load()
+        await map.load()
+        let before = try #require(home.loader.value?.locatedCount)
+        func pinned(_ id: Photo.ID) -> Bool {
+            PhotoPins(photos: map.value ?? [], in: .world, cellSize: MKMapSize.world.width).photoIds.contains(id)
+        }
+
+        // photo-05는 위치가 없던 사진이다. 경복궁으로 고쳤다가 되돌린다.
+        try await editor.save(PhotoEdits(locationOverride: .set(Coordinate(lat: 37.5796, lng: 126.9770))), for: "photo-05")
+        try await editor.save(PhotoEdits(locationOverride: .clear), for: "photo-05")
+        home.loader.applySavedEdits()
+        map.applySavedEdits()
+        #expect(home.loader.value?.locatedCount == before)
+        #expect(!pinned("photo-05"))
+
+        // photo-29는 위치가 있는 사진이다. 휴지통에 보냈다가 꺼낸다.
+        let located = try #require(map.value?.first { $0.id == "photo-29" })
+        #expect(await BatchForm(target: BatchTarget(action: .trash, photos: [located]), editor: editor).save())
+        home.loader.applySavedEdits()
+        map.applySavedEdits()
+        #expect(home.loader.value?.locatedCount == before - 1)
+        #expect(!pinned("photo-29"))
+        let trashed = try #require(try await base.trashedPhotos().first { $0.photo.id == "photo-29" }?.photo)
+        #expect(await BatchForm(target: BatchTarget(action: .restore, photos: [trashed]), editor: editor).save())
+        home.loader.applySavedEdits()
+        map.applySavedEdits()
+        #expect(home.loader.value?.locatedCount == before)
+        #expect(pinned("photo-29"))
+    }
+
+    @Test("검색어가 바뀌었을 때, 앞 검색어로 묶은 핀은 그리지 않고 같은 검색어에서 다시 묶는 동안에만 옛 핀을 둬야 한다")
+    func dropsPinsOfOtherFraming() throws {
+        let visible = rect(south: jeju.south, west: jeju.west, north: jeju.north, east: jeju.east)
+        let pins = PhotoPins(photos: [try photo("aewol", lat: 33.463, lng: 126.309)], in: visible, cellSize: visible.width)
+        // "애월"을 찾아 묶은 핀. 판은 검색어와 고친 횟수다.
+        let shown = ShownPins(version: "애월#0", pins: pins)
+        typealias Map = PhotoMap<String, String>
+        // 같은 검색어에서 사진을 고쳐 다시 묶는 중이면 옛 핀을 둔다. 비우면 깜빡인다.
+        #expect(Map.drawnPins(shown, version: "애월#1", framing: "애월", pinsFraming: "애월")?.photoIds == ["aewol"])
+        // 다른 검색어로 바뀌었으면 옛 핀을 버린다. 누르면 지금 결과에 없는 사진이 열린다.
+        #expect(Map.drawnPins(shown, version: "협재#1", framing: "협재", pinsFraming: "애월") == nil)
+        // 위치 있는 사진이 없는 검색어를 거쳐 지도가 새로 생겼으면, 이 지도가 묶은 핀이 아니라 버린다.
+        #expect(Map.drawnPins(shown, version: "협재#1", framing: "협재", pinsFraming: nil) == nil)
+        // 지금 판으로 묶은 핀은 그대로 그린다.
+        #expect(Map.drawnPins(shown, version: "애월#0", framing: "애월", pinsFraming: nil)?.photoIds == ["aewol"])
     }
 
     @Test("1만 장에 위치가 흩어져 있을 때, 묶기와 처음 범위 계산이 화면을 끄는 동안 끝날 만큼 빨라야 한다")

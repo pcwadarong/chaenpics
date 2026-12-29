@@ -35,6 +35,9 @@ struct PhotoPins: Sendable {
         unlocatedCount = unlocated
     }
 
+    /// "지도 범위 12장". 검색과 전체 지도가 보이는 범위의 장 수를 같은 말로 적는다.
+    static func rangeText(_ count: Int) -> String { "지도 범위 \(count.photoCountText)" }
+
     /// 아래 왼쪽에 적는 이름. 가장 많이 든 핀의 이름이다.
     var mainName: String? {
         pins.filter { $0.name != nil }.max { ($0.count, $1.id) < ($1.count, $0.id) }?.name
@@ -50,13 +53,18 @@ struct PhotoPins: Sendable {
     }
 
     /// 사진이 모두 들어오는 범위. 한 곳에서만 찍었어도 동네가 보이게 최소 크기를 둔다.
-    /// 지도 폭(`maximumFittingWidth`)을 넘게 흩어져 있으면 사진이 가장 많이 모인 곳을 담는다.
+    /// 사진끼리 가로나 세로로 `maximumFittingWidth`(경도 90도)보다 멀리 흩어져 있으면 사진이 가장 많이 모인 곳을 담는다.
+    /// 멀다는 판단은 넓히기 전의 범위로 하고, 둘레 여유(×1.4)는 돌려줄 범위에만 둔다.
     static func fittingRect(for photos: [Photo]) -> MKMapRect? {
-        let points = photos.filter { $0.deletedAt == nil }.compactMap(\.location)
-            .map { MKMapPoint(CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng)) }
-        guard let all = bounds(of: points)?.padded(minimumMeters: minimumSpanMeters) else { return nil }
-        guard all.width > maximumFittingWidth || all.height > maximumFittingWidth else { return all }
-        // 지도 폭의 4분의 1 칸으로 나눠 가장 많이 든 칸의 가운데에서, 넓혀도 지도 폭 안에 드는 사진만 담는다.
+        let points = nearestAcrossDateline(
+            photos.filter { $0.deletedAt == nil }.compactMap(\.location)
+                .map { MKMapPoint(CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng)) }
+        )
+        guard let all = bounds(of: points) else { return nil }
+        guard all.width > maximumFittingWidth || all.height > maximumFittingWidth else {
+            return all.padded(minimumMeters: minimumSpanMeters)
+        }
+        // 지도 폭의 4분의 1 칸으로 나눠 가장 많이 든 칸의 가운데에서, 지도 폭 안에 드는 사진만 담는다.
         let cell = maximumFittingWidth / 4
         let cells = Dictionary(grouping: points) { Cell(x: Int(($0.x / cell).rounded(.down)), y: Int(($0.y / cell).rounded(.down))) }
         guard let densest = cells.max(by: { ($0.value.count, $1.key.x, $1.key.y) < ($1.value.count, $0.key.x, $0.key.y) })?.value
@@ -64,9 +72,18 @@ struct PhotoPins: Sendable {
         let center = MKMapPoint(
             x: densest.map(\.x).reduce(0, +) / Double(densest.count), y: densest.map(\.y).reduce(0, +) / Double(densest.count)
         )
-        let half = maximumFittingWidth / 1.4 / 2
+        let half = maximumFittingWidth / 2
         let window = MKMapRect(x: center.x - half, y: center.y - half, width: half * 2, height: half * 2)
-        return bounds(of: points.filter { window.contains($0) })?.padded(minimumMeters: minimumSpanMeters) ?? all
+        return (bounds(of: points.filter { window.contains($0) }) ?? all).padded(minimumMeters: minimumSpanMeters)
+    }
+
+    /// 날짜변경선 양쪽(피지와 사모아)은 서쪽 끝과 동쪽 끝이라 그대로 두면 지구 한 바퀴만큼 떨어진다.
+    /// 서반구의 점을 한 바퀴 돌려 동쪽에 붙인 쪽이 더 좁으면 그쪽을 쓴다. 지도의 묶기도 같은 까닭으로 한 바퀴 돌린 자리를 본다.
+    private static func nearestAcrossDateline(_ points: [MKMapPoint]) -> [MKMapPoint] {
+        let world = MKMapSize.world.width
+        let wrapped = points.map { $0.x < world / 2 ? MKMapPoint(x: $0.x + world, y: $0.y) : $0 }
+        guard let plain = bounds(of: points), let turned = bounds(of: wrapped), turned.width < plain.width else { return points }
+        return wrapped
     }
 
     private static func bounds(of points: [MKMapPoint]) -> MKMapRect? {
@@ -78,8 +95,8 @@ struct PhotoPins: Sendable {
 
     /// 사진이 모두 한 자리에 있어도 이만큼은 보인다.
     static let minimumSpanMeters: Double = 2_000
-    /// 처음 범위로 맞출 수 있는 가장 넓은 폭. 경도 90도다.
-    /// 납작한 지도는 극 너머를 보이지 못해, 세로로 긴 폰 화면에서는 이보다 넓게 멀어지지 못한다(iPhone 16 Pro 시뮬레이터에서 한국과 파리를 맞추면 그 사이의 중동만 보였다).
+    /// 한 범위에 담는 사진끼리의 가장 먼 거리. 경도 90도이고, 넓히면(×1.4) 126도까지 보인다.
+    /// 납작한 지도는 극 너머를 보이지 못해, 세로로 긴 폰 화면에서는 너무 넓게 멀어지지 못한다(iPhone 16 Pro 시뮬레이터에서 한국과 파리를 맞추면 그 사이의 중동만 보였다).
     static let maximumFittingWidth = MKMapSize.world.width / 4
 
     struct Cell: Hashable, Sendable {
