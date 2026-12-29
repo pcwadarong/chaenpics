@@ -138,7 +138,7 @@ struct FaceVectorTests {
         #expect(await cache.faceVectors()[gone.id] == nil)
     }
 
-    @Test("버전 3 캐시는 벡터까지 옮겨 써서, 업데이트 뒤 처음 켤 때 목록 전체도 벡터도 다시 받지 않아야 한다")
+    @Test("버전 3 캐시는 벡터까지 옮겨 써서, 업데이트 뒤 처음 켤 때 목록 전체는 한 번 다시 받고 벡터는 다시 받지 않아야 한다")
     func version3CacheMovesVectors() async throws {
         let server = try newServer()
         let host = FakeServer.start(server.handle)
@@ -152,12 +152,13 @@ struct FaceVectorTests {
         #expect(try await updated.current().faces == fetched.faces)
         await updated.untilSavedSynced()
         await updated.untilVectorsFilled()
-        #expect(fullFetches(host) == 1)
+        // 버전 5에서 사진 줄에 칸이 늘어 목록은 한 번 다시 받는다(`LibraryCache.schemaVersion`).
+        #expect(fullFetches(host) == 2)
         #expect(vectorRequests(host).count == 1)
         let compared = try await updated.comparableFaces()
         #expect(Dictionary(compared.compactMap { face in face.embedding.map { (face.id, $0) } }) { a, _ in a } == onDisk(try vectorsBySeed()))
         let database = try SQLiteDatabase(path: cache.directory.appending(path: "library.sqlite").path())
-        #expect(try database.column("PRAGMA user_version").first.map { String(decoding: $0, as: UTF8.self) } == "4")
+        #expect(try database.column("PRAGMA user_version").first.map { String(decoding: $0, as: UTF8.self) } == "5")
     }
 
     @Test("버전 3 캐시를 옮기지 못하면 목록 전체를 다시 받고, 캐시 폴더의 다른 파일과 보내지 못한 변경은 그대로 둬야 한다")
@@ -220,10 +221,37 @@ struct FaceVectorTests {
         #expect(try version() == "3")
         let next = LibraryCache(directory: cache.directory)
         #expect(try #require(await next.load()).faces == fetched.faces)
-        #expect(await next.syncPoint()?.token == token.map { String(decoding: $0, as: UTF8.self) })
+        // 옮기면서 토큰을 지워 다음에 목록 전체를 받는다.
+        #expect(await next.syncPoint() == nil)
         #expect(await next.inboxFolderId() != "folder-new")
         #expect(await next.faceVectors() == onDisk(try vectorsBySeed()))
-        #expect(try version() == "4")
+        #expect(try version() == "5")
+    }
+
+    @Test("버전 4 캐시일 때, 줄과 벡터는 두고 목록 전체를 한 번 다시 받아 사진의 새 칸을 채우고 벡터는 다시 받지 않아야 한다")
+    func version4CacheFetchesListOnce() async throws {
+        let server = try newServer()
+        let host = FakeServer.start(server.handle)
+        let cache = emptyCache()
+        let first = library(host, cache)
+        let fetched = try await first.refresh()
+        await first.untilVectorsFilled()
+        let file = cache.directory.appending(path: "library.sqlite")
+        try SQLiteDatabase(path: file.path()).execute("PRAGMA user_version = 4")
+
+        let opened = LibraryCache(directory: cache.directory)
+        // 받기 전에도 화면이 비지 않게 줄은 그대로 읽힌다.
+        #expect(try #require(await opened.load()).photos == fetched.photos)
+        #expect(await opened.syncPoint() == nil)
+        #expect(await opened.faceVectors() == onDisk(try vectorsBySeed()))
+
+        let updated = library(host, cache)
+        _ = try await updated.refresh()
+        await updated.untilSavedSynced()
+        await updated.untilVectorsFilled()
+        #expect(fullFetches(host) == 2)
+        #expect(vectorRequests(host).count == 1)
+        #expect(try SQLiteDatabase(path: file.path()).column("PRAGMA user_version").first.map { String(decoding: $0, as: UTF8.self) } == "5")
     }
 
     @Test("옮기기 오류는 줄을 풀지 못했거나 파일이 깨졌을 때만 파일 탓으로 보고, 디스크 모자람과 읽기·쓰기 오류는 다시 해야 한다")

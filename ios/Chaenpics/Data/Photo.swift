@@ -71,6 +71,9 @@ struct Photo: Identifiable, Hashable, Sendable, Codable {
     var editJson: String? = nil
     /// "새 사진으로 저장"으로 만든 사진이면 바탕 사진의 id. 정보 화면에만 쓴다.
     var editedFromId: Photo.ID? = nil
+    /// `takenAtOriginal`이 EXIF(영상은 QuickTime)의 촬영 시각에서 왔는지. DB 칸이 아니라 서버가 목록을 줄 때 계산한다(api/README "라우트").
+    /// 이 값을 주기 전의 서버이거나 그 전에 받아 둔 줄이면 nil이고, 모르는 것으로 본다(`dateCertainty`).
+    var takenAtFromExif: Bool? = nil
 }
 
 /// 사진 한 장의 선명도(`POST /photos/blur`의 한 줄).
