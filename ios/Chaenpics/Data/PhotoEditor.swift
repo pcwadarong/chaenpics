@@ -17,6 +17,8 @@ enum SavedEdit: Sendable {
     case trashed(Set<Photo.ID>)
     /// 휴지통에서 나온 사진. 화면의 목록에는 없는 사진이라 전체를 담는다.
     case restored([Photo])
+    /// 얼굴에 붙인 사람. nil이면 다시 이름 없는 얼굴이다. 인물 탭과 사진 정보의 얼굴 칸이 따로 읽어서 한쪽에서 바꾼 것을 다른 쪽에 알린다.
+    case faces(Set<Face.ID>, Tag.ID?)
 
     static func currentFavorite(of photo: Photo) -> SavedEdit {
         .photo(photo.id, PhotoEdits(favorite: photo.favorite))
@@ -879,7 +881,7 @@ extension Array: PhotoEditable where Element == Photo {
                 applyEdits()
                 let knownIds = Set(map(\.id))
                 append(contentsOf: photos.filter { !knownIds.contains($0.id) })
-            case .tags, .newTag, .removedTag, .memos, .links: break
+            case .tags, .newTag, .removedTag, .memos, .links, .faces: break
             }
         }
         applyEdits()

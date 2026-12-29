@@ -72,7 +72,7 @@ struct DaysLibrary: Sendable, PhotoEditable {
         revision = UUID()
         for saved in savedEdits {
             switch saved {
-            case .photo, .trashed, .restored, .memos, .links: break
+            case .photo, .trashed, .restored, .memos, .links, .faces: break
             case .tags(let photoId, let choices): tagIdsByPhoto[photoId, default: []].apply(choices)
             case .newTag(let tag):
                 if let index = tags.firstIndex(where: { $0.id == tag.id }) {

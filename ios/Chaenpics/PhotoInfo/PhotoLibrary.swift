@@ -11,6 +11,18 @@ struct PhotoInfo: Sendable {
     let links: [PhotoLink]
     /// 이 사진이 든 롤. 롤 번호가 없으면 nil이다.
     let roll: FilmRoll?
+    /// 이 사진에서 찾은 얼굴. 숨긴 이름 없는 얼굴은 없다.
+    var faces: [PhotoFace] = []
+}
+
+/// 사진 정보의 얼굴 칸 하나.
+struct PhotoFace: Identifiable, Hashable, Sendable {
+    let id: Face.ID
+    let photoId: Photo.ID
+    /// 얼굴 위치. 모르면 칸이 사진 전체를 보여준다.
+    let box: FaceBox?
+    /// 이름을 붙인 사람. 이름이 없으면 nil이다.
+    let person: Tag?
 }
 
 /// 사진 정보 화면이 읽는 값. 넘길 때마다 읽지 않게 모든 사진의 정보를 한 번에 들고 있는다.
@@ -29,10 +41,15 @@ struct PhotoLibrary: Sendable, PhotoEditable, SimilarEditable {
     private var photoIdsByBundle: [String: Set<Photo.ID>]
     private var similarGroups: [SimilarGroup]
     private var similarMembers: [SimilarMember]
+    /// 사진마다 찾은 얼굴. 숨긴 이름 없는 얼굴은 뺀다. 인물 탭에서 "숨기기"로 묻지 말라고 한 얼굴(지나가던 사람 같은)이라 사진마다 다시 늘어놓지 않는다.
+    private var facesByPhoto: [Photo.ID: [Face]]
+    /// 얼굴 이름이 바뀌었을 때 그 얼굴이 든 사진을 찾는다.
+    private var photoIdByFace: [Face.ID: Photo.ID]
 
     init(
         photos: [Photo], folders: [Folder], tags: [Tag], photoTags: [PhotoTag], memos: [Memo], links: [PhotoLink],
-        similarGroups: [SimilarGroup] = [], similarMembers: [SimilarMember] = []
+        similarGroups: [SimilarGroup] = [], similarMembers: [SimilarMember] = [], faces: [Face] = [],
+        dismissed: [DismissedSuggestion] = []
     ) {
         photosById = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
         foldersById = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
@@ -46,6 +63,31 @@ struct PhotoLibrary: Sendable, PhotoEditable, SimilarEditable {
         photoIdsByBundle = bundleIdByPhoto.reduce(into: [:]) { $0[$1.value, default: []].insert($1.key) }
         self.similarGroups = similarGroups
         self.similarMembers = similarMembers
+        let hiddenFaceIds = Set(dismissed.filter { $0.kind == .hiddenFace }.map(\.targetId))
+        let shownFaces = faces.filter { $0.tagId != nil || !hiddenFaceIds.contains($0.id) }
+        facesByPhoto = Dictionary(grouping: shownFaces, by: \.photoId)
+        photoIdByFace = Dictionary(shownFaces.map { ($0.id, $0.photoId) }) { first, _ in first }
+    }
+
+    /// 사진 정보의 얼굴 하나에서 그 사람을 뗄 것. 그 얼굴 하나의 이름만 뗀다.
+    /// 이 사진에 그 사람의 다른 얼굴이 남으면 태그는 그대로라(서버도 같다) 태그가 떨어지는 사진에 넣지 않는다.
+    func unnameTarget(of face: PhotoFace, unsavedTags: [Tag.ID: Bool] = [:]) -> UnnameTarget? {
+        guard let person = face.person else { return nil }
+        let others = faces(of: face.photoId).contains { $0.id != face.id && $0.person?.id == person.id }
+        let isTagged = info(of: face.photoId, unsavedTags: unsavedTags)?.tags.contains { $0.id == person.id } ?? false
+        return UnnameTarget(
+            person: person, faceIds: [face.id], facePhotoIds: [face.photoId],
+            untaggedPhotoIds: isTagged && !others ? [face.photoId] : [], tagOnlyPhotoIds: []
+        )
+    }
+
+    /// 사진의 얼굴. 왼쪽에 있는 얼굴부터다. 위치를 모르는 얼굴은 맨 뒤다.
+    func faces(of photoId: Photo.ID) -> [PhotoFace] {
+        (facesByPhoto[photoId] ?? [])
+            .sorted { ($0.bbox?.x ?? .infinity, $0.id) < ($1.bbox?.x ?? .infinity, $1.id) }
+            .map { face in
+                PhotoFace(id: face.id, photoId: face.photoId, box: face.bbox, person: face.tagId.flatMap { tagsById[$0] })
+            }
     }
 
     /// 이 사진이 든, 그리드에서 한 칸으로 겹쳐 보이는 비슷한 사진 묶음과 휴지통 밖의 장 수.
@@ -105,7 +147,8 @@ struct PhotoLibrary: Sendable, PhotoEditable, SimilarEditable {
             tags: tagIds.compactMap { tagsById[$0] }.inChipOrder,
             memos: memosByPhoto[photoId] ?? [],
             links: linksByPhoto[photoId] ?? [],
-            roll: rollsByPhoto[photoId].map { FilmRoll(rollNo: $0.rollNo, photos: $0.photoIds.compactMap { photosById[$0] }) }
+            roll: rollsByPhoto[photoId].map { FilmRoll(rollNo: $0.rollNo, photos: $0.photoIds.compactMap { photosById[$0] }) },
+            faces: faces(of: photoId)
         )
     }
 
@@ -128,6 +171,12 @@ struct PhotoLibrary: Sendable, PhotoEditable, SimilarEditable {
             case .removedTag(let tagId): tagsById[tagId] = nil
             case .memos(.photo(let photoId), let memos): memosByPhoto[photoId] = memos.newestFirst
             case .links(.photo(let photoId), let links): linksByPhoto[photoId] = links
+            case .faces(let faceIds, let tagId):
+                for faceId in faceIds {
+                    guard let photoId = photoIdByFace[faceId],
+                          let index = facesByPhoto[photoId]?.firstIndex(where: { $0.id == faceId }) else { continue }
+                    facesByPhoto[photoId]?[index].tagId = tagId
+                }
             case .memos(.day, _), .links(.day, _): break
             }
         }
@@ -161,9 +210,12 @@ extension PhotoLibrary {
             async let links = repository.links()
             async let groups = repository.similarGroups()
             async let members = repository.similarMembers()
+            // 받아 둔 목록의 얼굴이다. 벡터는 읽지 않는다(`faceSpots`).
+            async let faces = repository.faceSpots()
+            async let dismissed = repository.dismissedSuggestions()
             return try await PhotoLibrary(
                 photos: photos, folders: folders, tags: tags, photoTags: photoTags, memos: memos, links: links,
-                similarGroups: groups, similarMembers: members
+                similarGroups: groups, similarMembers: members, faces: faces, dismissed: dismissed
             )
         }
     }

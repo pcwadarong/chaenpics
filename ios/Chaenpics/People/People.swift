@@ -325,6 +325,8 @@ struct People: Sendable, PhotoEditable {
             case .newTag(let tag):
                 if let index = tags.firstIndex(where: { $0.id == tag.id }) { tags[index] = tag } else { tags.append(tag) }
             case .removedTag(let tagId): tags.removeAll { $0.id == tagId }
+            // 다른 화면(다른 탭의 사진 정보)에서 붙이거나 뗀 이름. 이 값에서 바꾼 것이면 이미 같아 아무것도 바뀌지 않는다.
+            case .faces(let faceIds, let tagId): setTag(tagId, of: faceIds)
             default: break
             }
         }

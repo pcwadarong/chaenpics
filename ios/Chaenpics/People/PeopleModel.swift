@@ -220,7 +220,7 @@ final class PeopleModel {
         }
         // 그 읽기가 옛 이름으로 다시 잰 얼굴은 여기서 이름 없는 얼굴이 되어, 다시 재야 다른 사람에게 추천된다.
         remeasure()
-        record([.newTag(change.tag)] + change.allPhotoIds.map { .tags($0, [tagId: false]) })
+        record([.newTag(change.tag), .faces(change.faceIds, nil)] + change.allPhotoIds.map { .tags($0, [tagId: false]) })
         if !rejected.isEmpty { declinedByChange[change.id] = (tagId, rejected) }
         editor.keep(change)
     }
@@ -311,7 +311,7 @@ final class PeopleModel {
     private func finish(_ change: PersonChange) {
         var choices = [change.tag.id: true]
         if let merged = change.merged { choices[merged.id] = false }
-        record([.newTag(change.tag)] + change.photoIds.map { .tags($0, choices) })
+        record([.newTag(change.tag), .faces(change.faceIds, change.tag.id)] + change.photoIds.map { .tags($0, choices) })
         loader.update {
             $0.apply(.faces(change.faceIds, change.tag.id))
             if let merged = change.merged { $0.apply(.removed(merged.id)) }
@@ -397,13 +397,14 @@ final class PeopleModel {
         }
         let stored = Set(photoTags)
         let tagIds = [change.tag.id, change.merged?.id].compactMap(\.self)
-        record((change.merged.map { [.newTag($0)] } ?? []) + change.photoIds.map { photoId in
+        let faceTag = change.isUnname ? change.tag.id : change.merged?.id
+        record((change.merged.map { [.newTag($0)] } ?? []) + [.faces(change.faceIds, faceTag)] + change.photoIds.map { photoId in
             .tags(photoId, Dictionary(uniqueKeysWithValues: tagIds.map {
                 ($0, stored.contains(PhotoTag(photoId: photoId, tagId: $0)))
             }))
         })
         loader.update {
-            $0.apply(.faces(change.faceIds, change.isUnname ? change.tag.id : change.merged?.id))
+            $0.apply(.faces(change.faceIds, faceTag))
             if let merged = change.merged { $0.apply(.hidden(.hiddenPerson, [merged.id], change.wasMergedHidden)) }
         }
         remeasure()

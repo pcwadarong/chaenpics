@@ -144,6 +144,7 @@ struct HTTPPhotoRepository: PhotoRepository, AnalysisThumbnailFetcher {
     func similarMembers() async throws -> [SimilarMember] { try await library.current().similarMembers }
     /// 인물 탭이 얼굴을 묶고 이름을 제안할 때만 부른다. 벡터를 디스크에서 읽어 붙인다(`HTTPLibrarySync.comparableFaces`).
     func faces() async throws -> [Face] { try await library.comparableFaces() }
+    func faceSpots() async throws -> [Face] { try await library.current().faces }
     func dismissedSuggestions() async throws -> [DismissedSuggestion] { try await library.current().hidden }
 
     /// 비우기 상태는 `revision`이 그대로여도 서버가 바꾸므로, 받아 둔 목록이 아니라 서버에서 처음부터 다시 받는다.

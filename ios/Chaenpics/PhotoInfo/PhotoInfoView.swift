@@ -3,6 +3,8 @@ import SwiftUI
 /// 사진 아래의 정보. 시안의 순서대로 찍은 날, 태그, 메모, 링크, 필름과 폴더를 놓고 파일에서 온 값을 그 아래에 둔다.
 struct PhotoInfoView: View {
     let info: PhotoInfo
+    /// 얼굴 칸의 사진을 읽는다.
+    let repository: any PhotoRepository
     let dateChange: DateChange?
     let changeDate: () -> Void
     let changeRollDate: (FilmRoll) -> Void
@@ -22,6 +24,10 @@ struct PhotoInfoView: View {
     var borrowPlace: () -> Void = {}
     /// 폴더 줄을 누르면 옮기기 시트를 연다.
     var moveFolder: () -> Void = {}
+    /// 이름 없는 얼굴을 눌렀다. 누구인지 고르는 시트를 연다.
+    var nameFace: (PhotoFace) -> Void = { _ in }
+    /// 이름 붙은 얼굴에 "이 사람이 아니에요"를 눌렀다.
+    var unnameFace: (PhotoFace) -> Void = { _ in }
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openConnections) private var openConnections
@@ -134,10 +140,19 @@ struct PhotoInfoView: View {
             .contentShape(.rect)
     }
 
+    /// 얼굴 칸에 이름으로 나온 사람. 태그 칩에는 다시 두지 않는다.
+    private var facePersonIds: Set<Tag.ID> { Set(info.faces.compactMap(\.person?.id)) }
+
     private var tags: some View {
         section("같이 나온 사람 · 태그") {
+            if !info.faces.isEmpty {
+                FlowLayout(spacing: Self.faceSpacing) {
+                    ForEach(info.faces) { face in faceCell(face) }
+                }
+                .padding(.bottom, 4)
+            }
             FlowLayout(spacing: 6) {
-                ForEach(info.tags) { tag in
+                ForEach(info.tags.filter { !facePersonIds.contains($0.id) }) { tag in
                     Button(tag.chipTitle) { openConnections(tag.id) }
                         .buttonStyle(OutlineButtonStyle(
                             height: Self.chipHeight, horizontalPadding: 10, typeface: .body(Theme.Fonts.label)
@@ -154,6 +169,52 @@ struct PhotoInfoView: View {
                 .padding(.vertical, Self.chipTouchInset)
             }
         }
+    }
+
+    private static let faceSize: CGFloat = 56
+    private static let faceSpacing: CGFloat = 8
+
+    /// 얼굴 하나. 이름이 있으면 그 이름, 없으면 "이름 붙이기"가 칸 아래에 있다. 이름 없는 얼굴은 인물 탭에서 묻는 얼굴처럼
+    /// 얼굴에 민트 테두리를 둘러, 한 사진에 여럿이어도 어느 얼굴인지 보인다.
+    @ViewBuilder
+    private func faceCell(_ face: PhotoFace) -> some View {
+        if let person = face.person {
+            Menu {
+                Button("\(person.name) 사진 보기") { openConnections(person.id) }
+                Button("이 사람이 아니에요", role: .destructive) { unnameFace(face) }
+            } label: {
+                faceLabel(face, title: person.name)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(person.name) 얼굴")
+        } else {
+            Button { nameFace(face) } label: { faceLabel(face, title: "이름 붙이기") }
+                .buttonStyle(.plain)
+                .accessibilityLabel(unnamedLabel(of: face))
+                .accessibilityHint("누구인지 골라요")
+        }
+    }
+
+    /// 이름 없는 얼굴이 여럿이면 왼쪽부터 번호를 붙여 VoiceOver가 서로 가른다.
+    private func unnamedLabel(of face: PhotoFace) -> String {
+        let unnamed = info.faces.filter { $0.person == nil }
+        guard unnamed.count > 1, let index = unnamed.firstIndex(of: face) else { return "이름 없는 얼굴" }
+        return "이름 없는 얼굴 \(index + 1)"
+    }
+
+    private func faceLabel(_ face: PhotoFace, title: String) -> some View {
+        VStack(spacing: 4) {
+            ThumbnailView(photoId: face.photoId, repository: repository, face: face.box, outlinesFace: face.person == nil)
+                .frame(width: Self.faceSize, height: Self.faceSize)
+                .clipped()
+            Text(title)
+                .font(Theme.Fonts.caption)
+                .foregroundStyle(Theme.Colors.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(width: Self.faceSize + 8)
+        .contentShape(.rect)
     }
 
     private var memos: some View {

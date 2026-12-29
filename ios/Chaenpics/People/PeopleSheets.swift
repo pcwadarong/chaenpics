@@ -3,6 +3,7 @@ import SwiftUI
 /// 얼굴이나 사람의 이름을 정한다. 이미 있는 이름이면 같은 사람인지 묻고, 사진이 바뀌면 장 수를 확인받는다.
 ///
 /// 얼굴은 장 수를 확인받는 자리에서 이름을 붙일 얼굴을 고른다. 처음엔 모두 골라져 있고, 칸을 눌러 뺀다.
+/// 얼굴이 하나면(사진 정보에서 누른 얼굴) 고를 것이 없어 격자 없이 그 얼굴만 보이고, 아래 버튼은 같다.
 /// 버튼에 고른 얼굴이 나온 사진의 장 수와 이름을 적어("사진 3장에 엄마 이름 붙이기") 누르는 것이 장 수 확인이다
 /// (소유자 결정 2026-12-29). 고르는 자리와 확인하는 자리를 나누면 한 번 더 화면이 바뀌어 번거로웠다.
 struct NamingSheet: View {
@@ -79,7 +80,7 @@ struct NamingSheet: View {
 
     var body: some View {
         SheetScaffold(title: title, subtitle: pickingSubtitle, isCloseDisabled: form.saving.isSaving || isHiding, back: back) {
-            if let face = pickingFace {
+            if let face = pickingFace, face.members.count > 1 {
                 FacePicks(
                     members: face.members, picked: $picked, repository: repository, photo: { model.loader.value?.photo($0) }
                 )
@@ -148,7 +149,7 @@ struct NamingSheet: View {
     }
 
     private var pickingSubtitle: String? {
-        guard let face = pickingFace else { return nil }
+        guard let face = pickingFace, face.members.count > 1 else { return nil }
         return "\(face.members.count.countText)개 중 \(picked.count.countText)개 골랐어요"
     }
 
@@ -286,6 +287,8 @@ struct ExistingPersonSheet: View {
     let face: UnknownFace
     /// 카드가 물은 닮은 사람. 목록 맨 앞에 둔다.
     let suggestedId: Tag.ID?
+    /// 사진 정보의 얼굴 시트에서 넘어왔으면 그리로 돌아가는 길.
+    var back: BackButton.Stop?
     let model: PeopleModel
     let repository: any PhotoRepository
 
@@ -300,7 +303,7 @@ struct ExistingPersonSheet: View {
             // 다른 사람을 고르면 확인할 이름과 저장 상태를 새로 시작한다.
             .id(chosen.id)
         } else {
-            SheetScaffold(title: "기존 인물") {
+            SheetScaffold(title: "기존 인물", back: back) {
                 FaceStrip(face: face, repository: repository, photo: { model.loader.value?.photo($0) })
                 let candidates = model.loader.value?.namingCandidates(first: suggestedId) ?? []
                 if candidates.isEmpty {

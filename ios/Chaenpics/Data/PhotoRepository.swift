@@ -54,6 +54,9 @@ protocol PhotoRepository: OriginalFiles {
     /// 모든 사진에서 찾은 얼굴. 휴지통에 있는 사진의 얼굴도 들어 있다.
     /// 벡터가 아직 폰에 오지 않은 얼굴은 `hasEmbedding`이 참이고 `embedding`이 nil이다.
     func faces() async throws -> [Face]
+    /// `faces`와 같은 얼굴이되 벡터를 붙이지 않는다. 사진 정보의 얼굴 칸처럼 견주지 않고 보이기만 할 때 쓴다.
+    /// 받아 둔 목록에서 읽어 서버에 새로 묻지 않고, 디스크의 벡터를 읽느라 사진 정보가 늦게 열리지 않는다.
+    func faceSpots() async throws -> [Face]
     func dismissedSuggestions() async throws -> [DismissedSuggestion]
     /// 사진마다 다른 값으로 한 번에 바꾸고, 되돌릴 수 있게 기록한다. 하나라도 없는 사진이면 아무것도 바꾸지 않는다.
     /// 두 장 이상이면 사용자가 확인한 장 수가 실제 장 수와 같아야 하고, 다르면 `confirmationRequired`를 던진다.
@@ -205,6 +208,11 @@ protocol PhotoRepository: OriginalFiles {
     func viewOriginal(of photo: Photo, decode: @Sendable (URL) -> UIImage?) async throws -> UIImage?
     /// 동영상 원본을 다 받기 전에 틀 수 있게 필요한 부분만 읽는 통로. 원본은 읽기만 한다.
     func originalStream(of photo: Photo) -> any OriginalStream
+}
+
+extension PhotoRepository {
+    /// 벡터를 따로 두지 않는 저장소(목데이터, 시험)는 `faces`가 곧 그 값이다.
+    func faceSpots() async throws -> [Face] { try await faces() }
 }
 
 extension PhotoRepository {

@@ -61,6 +61,19 @@ struct PhotoScreen: View {
     @State private var editSession: PhotoEditSession?
     /// 지우려던 묶음의 사진마다 그 묶음의 사진 전부. 다시 읽은 목록에는 휴지통에 간 사진이 없어, 남은 사진을 여기서 찾는다.
     @State private var trashedBundles: [Photo.ID: [Photo.ID]] = [:]
+    /// 탭이 둔 인물 값. 얼굴에 이름을 붙이고 떼며, 탭의 알림이 되돌린다.
+    @Environment(\.peopleModel) private var tabPeople
+    /// 탭이 인물 값을 두지 않았을 때(이 화면만 띄운 시험) 얼굴을 처음 누르면 만든다.
+    @State private var ownPeople: PeopleModel?
+    /// 이름을 붙이려고 누른 얼굴. 누른 순간의 얼굴로 정해 두어, 그 뒤 사진을 넘겨도 이 얼굴에만 붙는다.
+    @State private var namedFace: FaceNaming?
+
+    private struct FaceNaming: Identifiable {
+        let face: PhotoFace
+        let model: PeopleModel
+
+        var id: Face.ID { face.id }
+    }
 
     private struct SentTrash {
         /// 확인 창을 연 순간의 장.
@@ -311,6 +324,7 @@ struct PhotoScreen: View {
             }
         }
         .fullScreenCover(item: $editSession) { PhotoEditScreen(session: $0, repository: repository) }
+        .sheet(item: $namedFace) { PhotoFaceSheet(target: $0.face, model: $0.model, repository: repository) }
         .sheet(item: $editedMemo) { MemoSheet(target: $0, editor: editor, reload: reload) }
         .sheet(item: $editedLink) { LinkSheet(target: $0, editor: editor, reload: reload) }
     }
@@ -364,6 +378,7 @@ struct PhotoScreen: View {
                 if let info = bundleInfo(library, shown: photoId) {
                     PhotoInfoView(
                         info: info,
+                        repository: repository,
                         dateChange: editor.lastDateChange(of: photoId),
                         changeDate: { datedPhoto = info.photo },
                         changeRollDate: { datedRoll = DatedRoll(photo: info.photo, roll: $0) },
@@ -390,7 +405,9 @@ struct PhotoScreen: View {
                             guard !places.isEmpty else { return }
                             borrowedPlace = PlaceBorrowTarget(photos: bundle(of: info.photo), places: places)
                         },
-                        moveFolder: { movingPhotos = MovingPhotos(photos: bundle(of: info.photo)) }
+                        moveFolder: { movingPhotos = MovingPhotos(photos: bundle(of: info.photo)) },
+                        nameFace: { namedFace = FaceNaming(face: $0, model: people()) },
+                        unnameFace: { unname($0, in: library) }
                     )
                 } else {
                     MessageText("사진을 찾을 수 없어요")
@@ -404,6 +421,21 @@ struct PhotoScreen: View {
         .allowsHitTesting(!isTurning)
         // 다른 사진의 정보는 새로 만든다(펼친 EXIF 같은 상태를 잇지 않는다).
         .id(shownId)
+    }
+
+    private func people() -> PeopleModel {
+        if let tabPeople { return tabPeople }
+        if let ownPeople { return ownPeople }
+        let made = PeopleModel(repository: repository, editor: editor)
+        ownPeople = made
+        return made
+    }
+
+    /// 이름 붙은 얼굴에 "이 사람이 아니에요"를 눌렀다. 연결 보기의 떼기와 같은 길로 보낸다(`PeopleModel.unname`).
+    private func unname(_ face: PhotoFace, in library: PhotoLibrary) {
+        guard let target = library.unnameTarget(of: face, unsavedTags: editor.unsavedTags[face.photoId] ?? [:]) else { return }
+        let model = people()
+        Task { await model.unname(target) }
     }
 
     /// 장의 id가 묶음의 표지로 바뀌면 보던 자리를 그리로 옮긴다. 들어올 때 누른 사진이 RAW였거나(RAW만 보이는 그리드),
@@ -446,7 +478,8 @@ struct PhotoScreen: View {
         let ownerId = attachmentOwnerId
         guard ownerId != photoId, let owner = library.info(of: ownerId) else { return info }
         return PhotoInfo(
-            photo: info.photo, folderPath: info.folderPath, tags: info.tags, memos: owner.memos, links: owner.links, roll: info.roll
+            photo: info.photo, folderPath: info.folderPath, tags: info.tags, memos: owner.memos, links: owner.links, roll: info.roll,
+            faces: info.faces
         )
     }
 

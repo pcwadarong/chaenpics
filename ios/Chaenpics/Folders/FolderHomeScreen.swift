@@ -38,6 +38,8 @@ struct FolderHomeScreen: View {
     @State private var path: [FolderRoute] = []
     /// 서버를 쓰는 빌드에만 있다. 가져오기 화면과 새 사진 알림이 같이 쓴다.
     @State private var importModel: ImportModel?
+    /// 여기서 연 사진 화면이 얼굴에 이름을 붙이고, 아래 알림이 되돌린다. 얼굴을 누르기 전에는 읽지 않는다.
+    @State private var people: PeopleModel
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
     @Environment(\.scenePhase) private var scenePhase
 
@@ -46,6 +48,7 @@ struct FolderHomeScreen: View {
         self.editor = editor
         self.photoLinks = photoLinks
         _importModel = State(initialValue: ImportModel.live(repository: repository))
+        _people = State(initialValue: PeopleModel(repository: repository, editor: editor))
     }
 
     var body: some View {
@@ -73,12 +76,14 @@ struct FolderHomeScreen: View {
                 FolderDeleteNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
                 FolderBlogNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
                 TrashFolderNotices(editor: editor, isHidden: isSelectingPhotos.wrappedValue)
+                PersonChangeNotices(editor: editor, model: people)
             }
             // 지운 폴더 안에 있던 화면은 바로 위로 돌아간다. 지우는 동안 이미 나왔으면 닫을 것이 없다.
             .deletesFolders(editor.folderDeleter) { path = FolderRoute.closing($0, in: path) }
             .alertsFolderBlogFailures(editor.folderBlogLinker)
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
+        .environment(\.peopleModel, people)
         // 보던 폴더 위에 쌓지 않고 폴더 홈 바로 위에 연다. 돌아가면 늘 폴더 홈이라 어디로 가는지 헷갈리지 않는다.
         // 앱이 꺼져 있다가 열릴 때는 이 화면이 뜨기 전에 주소가 올 수 있어 처음에도 본다.
         .onChange(of: photoLinks?.opening, initial: true) { _, opening in
