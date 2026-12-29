@@ -11,6 +11,8 @@ final class ConfirmedSave {
     private(set) var errorMessage: String?
     /// 완전히 지우는 중인 사진이 섞여 있어 다시 시도해도 바꿀 수 없다.
     private(set) var isPurging = false
+    /// 마지막 실패가 서버가 받았는지 모르는 실패다. 다시 보낼 때는 같은 요청이어야 한다.
+    private(set) var isUnanswered = false
 
     /// 까닭을 모르는 실패의 글. 시트 밖의 알림은 이 글 대신 짧은 글을 쓴다(`BatchSender.Sending.failureMessage`).
     let failureMessage: String
@@ -37,6 +39,16 @@ final class ConfirmedSave {
         case let outdated as LibraryOutdated: outdated.rereadsQuietly ? quietlyOutdatedMessage : outdatedMessage
         case let error where error.isUnreachable: unreachableMessage
         default: nil
+        }
+    }
+
+    /// 서버가 받았을 수 있는 실패인지. 보내기 전에 멈춘 것(남은 변경, 새로 읽기)만 받지 않은 것이 확실하다.
+    /// 닿지 못했다는 실패도 보낸 뒤 답만 못 받은 것일 수 있어 받았을 수 있다고 본다.
+    static func mayHaveReached(_ error: any Error) -> Bool {
+        switch error {
+        case PhotoRepositoryError.pendingChangeNotSent, is PendingChangesUnreadable, is PendingChangesServerUnconfirmed,
+             is PendingChangesServerMarkerBroken, is LibraryOutdated: false
+        default: true
         }
     }
 
@@ -71,6 +83,7 @@ final class ConfirmedSave {
         guard isReady else { return false }
         isSaving = true
         errorMessage = nil
+        isUnanswered = false
         defer { isSaving = false }
         do {
             try await store()
@@ -86,6 +99,7 @@ final class ConfirmedSave {
                 isConfirming = false
             } else {
                 errorMessage = Self.reason(for: error) ?? failureMessage
+                isUnanswered = Self.mayHaveReached(error)
             }
         }
         return false

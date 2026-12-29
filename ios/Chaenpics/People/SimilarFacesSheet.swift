@@ -14,6 +14,8 @@ struct SimilarFacesSheet: View {
     @State private var picks: SimilarFacePicks
     /// 이름 붙이기의 저장 상태. 저장됐는지 모르는 채로 다시 누르면 같은 얼굴은 같은 요청으로 보낸다(`NamingForm.save`).
     @State private var form = NamingForm(subject: .face(UnknownFace(members: [])))
+    /// 버튼의 장 수가 사용자가 본 수가 아닐 수 있는 동안 버튼을 끈다.
+    @State private var lock = SimilarNamingLock()
     @Environment(\.dismiss) private var dismiss
 
     init(person: Tag, model: PeopleModel, repository: any PhotoRepository) {
@@ -39,6 +41,13 @@ struct SimilarFacesSheet: View {
             // 저장됐는지 모르는 채로 닫았을 수 있어, 저장된 값을 다시 읽는다.
             .onDisappear { if form.saving.errorMessage != nil { model.reload() } }
             .onChange(of: SyncKey(recommendations: recommendations, isRemeasuring: model.remeasuringCount > 0)) { sync(recommendations) }
+            // 앱이 고른 것을 바꾼 뒤 잠깐 기다렸다 버튼을 켠다.
+            .task(id: lock.settlesAt) {
+                guard let settlesAt = lock.settlesAt else { return }
+                try? await Task.sleep(until: settlesAt, clock: .continuous)
+                guard !Task.isCancelled else { return }
+                lock.settle(at: .now)
+            }
     }
 
     private func list(_ shown: Shown) -> some View {
@@ -59,7 +68,8 @@ struct SimilarFacesSheet: View {
                 members: shown.members, picked: userPicked, repository: repository, purpose: "넣을 얼굴",
                 photo: { id in model.loader.value?.photo(id) }
             )
-            .disabled(form.saving.isSaving)
+            // 답을 모르는 실패 뒤에는 같은 요청만 다시 보내서 얼굴을 바꾸지 못한다.
+            .disabled(form.saving.isSaving || form.unanswered != nil)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { actions(shown) }
     }
@@ -94,27 +104,41 @@ struct SimilarFacesSheet: View {
     private func actionButtons(_ chosen: Set<Face.ID>, photoCount: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let errorMessage = form.saving.errorMessage { ErrorText(errorMessage).id(errorMessage) }
-            HStack(spacing: 6) {
-                Button {
-                    model.rejectSuggestion(person.id, for: chosen)
-                    userPicked.wrappedValue.subtract(chosen)
-                } label: { Text("아니에요").padding(.horizontal, 6) }
-                    .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.label)))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel("고른 얼굴은 \(person.name) 아니에요")
-                Button { name(chosen, shownCount: photoCount) } label: {
-                    Text(form.saving.isSaving ? "저장하는 중" : "사진 \(photoCount.photoCountText)에 \(person.name) 이름 붙이기")
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                }
+            if form.unanswered != nil {
+                Button { retry() } label: { Text(form.saving.isSaving ? "저장하는 중" : "다시 시도").frame(maxWidth: .infinity) }
                     .buttonStyle(OutlineButtonStyle(
                         height: Theme.Spacing.minTouchTarget, prominence: .selected, typeface: .body(Theme.Fonts.label.weight(.bold))
                     ))
+                    .disabled(!form.saving.isReady)
+            } else {
+                choiceButtons(chosen, photoCount: photoCount)
             }
-            .disabled(chosen.isEmpty || !form.saving.isReady)
         }
         .sheetBarStyle()
+    }
+
+    private func choiceButtons(_ chosen: Set<Face.ID>, photoCount: Int) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                model.rejectSuggestion(person.id, for: chosen)
+                userPicked.wrappedValue.subtract(chosen)
+            } label: { Text("아니에요").padding(.horizontal, 6) }
+                .buttonStyle(OutlineButtonStyle(height: Theme.Spacing.minTouchTarget, typeface: .body(Theme.Fonts.label)))
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("고른 얼굴은 \(person.name) 아니에요")
+            Button { name(chosen, shownCount: photoCount) } label: {
+                Text(form.saving.isSaving ? "저장하는 중" : "사진 \(photoCount.photoCountText)에 \(person.name) 이름 붙이기")
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            }
+                .buttonStyle(OutlineButtonStyle(
+                    height: Theme.Spacing.minTouchTarget, prominence: .selected, typeface: .body(Theme.Fonts.label.weight(.bold))
+                ))
+                .disabled(lock.isLocked(isRemeasuring: model.remeasuringCount > 0, loadedCount: model.loader.loadedCount))
+        }
+        .disabled(chosen.isEmpty || !form.saving.isReady)
     }
 
     /// 고른 얼굴에 이 사람의 이름을 붙인다. 누른 순간 고른 얼굴로 정해, 저장하는 사이 추천이 바뀌어도 고르지 않은 얼굴에는 붙지 않는다.
@@ -123,17 +147,31 @@ struct SimilarFacesSheet: View {
     private func name(_ chosen: Set<Face.ID>, shownCount: Int) {
         guard let face = model.loader.value?.unknownFace(of: chosen), !face.members.isEmpty,
               face.faceIds == chosen, face.photoIds.count == shownCount else { return }
+        guard !lock.isLocked(isRemeasuring: model.remeasuringCount > 0, loadedCount: model.loader.loadedCount) else { return }
         let confirmedCount = face.photoIds.count
         Task {
             let isSaved = await form.save(.existing(person.id), faces: face.faceIds) {
                 try await model.save(.face(face), as: $0, confirmedCount: confirmedCount, changeId: $1)
             }
-            if isSaved { dismiss() }
+            finishSave(isSaved)
         }
     }
 
+    /// 답을 모르는 채로 실패한 요청을 같은 id, 같은 얼굴로 다시 보낸다.
+    private func retry() {
+        Task { finishSave(await form.retry()) }
+    }
+
+    /// 저장했으면 닫는다. 그사이 얼굴이나 이름이 달라져 거절됐으면 다시 읽고, 읽을 때까지 버튼을 꺼 둔다.
+    private func finishSave(_ isSaved: Bool) {
+        if isSaved { return dismiss() }
+        guard form.step == .outdated else { return }
+        lock.waitForReload(after: model.loader.loadedCount)
+        model.reload()
+    }
+
     private func sync(_ recommendations: [FaceRecommendation]) {
-        picks.sync(recommendations, isRemeasuring: model.remeasuringCount > 0)
+        if picks.sync(recommendations, isRemeasuring: model.remeasuringCount > 0) { lock.appChanged(at: .now) }
     }
 
     /// 다시 재기가 끝나면 그동안 보인 얼굴을 미리 고를지 정한다. 미리 고를 얼굴이 바뀌는 것도 본다.
@@ -170,16 +208,46 @@ struct SimilarFacePicks: Equatable {
 
     /// 넣거나 다시 재서 추천이 바뀌었다. 없어진 얼굴과, 앱이 미리 골랐는데 헷갈리게 된 얼굴은 뺀다.
     /// 처음 보이는 얼굴은 다시 재는 중이 아닐 때만 미리 고른다. 재는 중의 거리는 바뀌기 전 얼굴의 것일 수 있다.
-    mutating func sync(_ recommendations: [FaceRecommendation], isRemeasuring: Bool) {
+    /// 고른 얼굴이 바뀌었으면 true다. 사용자가 누르지 않았는데 버튼의 장 수가 바뀐다.
+    @discardableResult
+    mutating func sync(_ recommendations: [FaceRecommendation], isRemeasuring: Bool) -> Bool {
+        let before = picked
         let shown = recommendations.reduce(into: Set<Face.ID>()) { $0.formUnion($1.face.faceIds) }
         let prechecked = recommendations.reduce(into: Set<Face.ID>()) { $0.formUnion($1.prechecked) }
         let unclear = autoPicked.subtracting(prechecked)
         picked = picked.intersection(shown).subtracting(unclear)
         autoPicked = autoPicked.intersection(shown).subtracting(unclear)
-        guard !isRemeasuring else { return }
-        let fresh = prechecked.subtracting(seen)
-        picked.formUnion(fresh)
-        autoPicked.formUnion(fresh)
-        seen.formUnion(shown)
+        if !isRemeasuring {
+            let fresh = prechecked.subtracting(seen)
+            picked.formUnion(fresh)
+            autoPicked.formUnion(fresh)
+            seen.formUnion(shown)
+        }
+        return picked != before
+    }
+}
+
+/// 닮은 얼굴 시트의 이름 붙이기 버튼을 끄는 때. 확인 화면이 없어 버튼의 장 수가 곧 확인이라,
+/// 사용자가 본 적 없는 장 수로 눌리지 않게 한다.
+/// - 다시 재는 중: 재기가 끝나면 처음 보인 얼굴이 미리 골라져 장 수가 바뀐다.
+/// - 앱이 고른 것을 더하거나 뺀 직후(`settleTime`): 누르러 가는 사이 바뀐 수를 볼 틈을 준다.
+/// - 그사이 달라졌다고 거절된 뒤: 다시 읽은 목록이 올 때까지.
+struct SimilarNamingLock: Equatable {
+    static let settleTime: Duration = .milliseconds(500)
+
+    private(set) var settlesAt: ContinuousClock.Instant?
+    /// 이 횟수보다 많이 읽어야(`Loader.loadedCount`) 다시 켠다.
+    private(set) var reloadsAfter: Int?
+
+    mutating func appChanged(at now: ContinuousClock.Instant) { settlesAt = now + Self.settleTime }
+
+    mutating func settle(at now: ContinuousClock.Instant) {
+        if let settlesAt, now >= settlesAt { self.settlesAt = nil }
+    }
+
+    mutating func waitForReload(after loadedCount: Int) { reloadsAfter = loadedCount }
+
+    func isLocked(isRemeasuring: Bool, loadedCount: Int) -> Bool {
+        isRemeasuring || settlesAt != nil || reloadsAfter.map { loadedCount <= $0 } ?? false
     }
 }

@@ -83,7 +83,8 @@ struct NamingSheet: View {
                 FacePicks(
                     members: face.members, picked: $picked, repository: repository, photo: { model.loader.value?.photo($0) }
                 )
-                .disabled(form.saving.isSaving)
+                // 답을 모르는 실패 뒤에는 같은 요청만 다시 보내서 얼굴을 바꾸지 못한다.
+                .disabled(form.saving.isSaving || form.unanswered != nil)
             } else if case .face(let face) = form.subject {
                 FaceStrip(face: face, repository: repository, photo: { model.loader.value?.photo($0) })
             }
@@ -156,13 +157,17 @@ struct NamingSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             if let errorMessage = form.saving.errorMessage { ErrorText(errorMessage).id(errorMessage) }
             if case .existing(let id) = name, isHidden(id) { message("숨긴 \(kindName)이라 저장한 뒤에도 숨겨져 있어요") }
-            Button { save(name) } label: {
-                Text(form.saving.isSaving ? "저장하는 중" : pickingButton(name)).frame(maxWidth: .infinity)
+            Button { if form.unanswered != nil { retry() } else { save(name) } } label: {
+                Text(form.saving.isSaving ? "저장하는 중" : form.unanswered != nil ? "다시 시도" : pickingButton(name))
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(OutlineButtonStyle(
                 height: Theme.Spacing.minTouchTarget, prominence: .selected, typeface: .body(Theme.Fonts.label.weight(.bold))
             ))
-            .disabled(!form.saving.isReady || picked.isEmpty)
+            .disabled(!form.saving.isReady || (picked.isEmpty && form.unanswered == nil))
         }
         .sheetBarStyle()
     }
@@ -223,10 +228,19 @@ struct NamingSheet: View {
                     subject, as: $0, confirmedCount: confirmedCount, changeId: $1, rest: rest, declinesRest: declinesRest
                 )
             }
-            guard isSaved else { return }
-            dismiss()
-            if case .person = form.subject, case .existing(let id) = name { didMerge(id) }
+            if isSaved { finish(name) }
         }
+    }
+
+    /// 답을 모르는 채로 실패한 요청을 같은 id, 같은 얼굴로 다시 보낸다.
+    private func retry() {
+        guard let request = form.unanswered else { return }
+        Task { if await form.retry() { finish(request.name) } }
+    }
+
+    private func finish(_ name: PersonName) {
+        dismiss()
+        if case .person = form.subject, case .existing(let id) = name { didMerge(id) }
     }
 
     private func setHidden(_ isHidden: Bool, _ id: Tag.ID) {
