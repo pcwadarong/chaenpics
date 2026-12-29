@@ -13,7 +13,8 @@ import Observation
 final class AnalysisRunner {
     /// 이만큼 계산할 때마다 찾은 얼굴과 잰 선명도를 올린다. 2만 장을 다 계산할 때까지 기다리지 않는다.
     nonisolated static let uploadEvery = 200
-    /// 이만큼 계산할 때마다 비슷한 사진을 다시 묶어 올린다. 올릴 때마다 서버의 `revision`이 바뀌어 다른 기기가 목록을 다시 받으니 모아서 보낸다.
+    /// 이만큼 계산할 때마다 비슷한 사진을 다시 묶어 올리고, 이어서 날짜가 달라진 사본의 짝을 찾아 올린다.
+    /// 비슷한 사진은 올릴 때마다 서버의 `revision`이 바뀌어 다른 기기가 목록을 다시 받으니 모아서 보낸다. 사본은 늘어난 사진만 견주지만 라이브러리를 통째로 읽어 함께 모은다.
     /// 차례가 끝날 때도 남은 것을 올린다.
     nonisolated static let similarEvery = 2_000
     /// 뒤에서 받는 썸네일 사이의 가장 짧은 간격. 한 번에 한 장만 받으니 1초에 2장을 넘지 않는다.
@@ -46,13 +47,14 @@ final class AnalysisRunner {
     /// `rest`가 nil이면 한 차례만 돌고 끝난다. 테스트가 쓴다.
     init(
         queue: AnalysisQueue, uploader: FaceUploader? = nil, similar: SimilarUploader? = nil, blur: BlurScoreUploader? = nil,
-        fetching: Fetching? = nil, rest: Duration? = nil,
+        copies: CopyUploader? = nil, fetching: Fetching? = nil, rest: Duration? = nil,
         plan: @escaping @Sendable () async throws -> AnalysisPlan
     ) {
         let progress = AnalysisProgress()
         self.progress = progress
         work = Work(
-            queue: queue, uploader: uploader, similar: similar, blur: blur, fetching: fetching, rest: rest, plan: plan, progress: progress
+            queue: queue, uploader: uploader, similar: similar, blur: blur, copies: copies, fetching: fetching, rest: rest, plan: plan,
+            progress: progress
         )
     }
 
@@ -60,7 +62,7 @@ final class AnalysisRunner {
     /// 돌리면 목데이터 저장소의 읽기와 실패 횟수(`MOCK_*`)를 분석이 써 버려 화면이 기다리던 결과가 흔들린다.
     static let disabledKey = "CHAENPICS_ANALYSIS_OFF"
 
-    /// 휴지통 밖의 사진을 계산하고, 찾은 얼굴과 잰 선명도, 비슷한 사진 묶음을 올린다. 단위 테스트와 UI 테스트가 앱을 띄울 때는 돌리지 않는다.
+    /// 휴지통 밖의 사진을 계산하고, 찾은 얼굴과 잰 선명도, 비슷한 사진 묶음, 날짜가 달라진 사본의 짝을 올린다. 단위 테스트와 UI 테스트가 앱을 띄울 때는 돌리지 않는다.
     static func live(repository: any PhotoRepository, backend: AppBackend) -> AnalysisRunner? {
         let environment = ProcessInfo.processInfo.environment
         guard environment["XCTestConfigurationFilePath"] == nil, environment[disabledKey] == nil else { return nil }
@@ -98,8 +100,13 @@ final class AnalysisRunner {
         }
         // 목데이터의 썸네일은 한 색이라 잰 점수가 모두 0이다. 올리면 목데이터(library.json)에 둔 점수를 덮어 모든 사진이 흐린 사진이 된다.
         let blur = backend == .mock ? nil : BlurScoreUploader(ledger: ledger) { scores in try await repository.saveBlurScores(scores) }
+        // 목데이터 저장소에는 사본 짝을 받을 곳이 없다. 서버 빌드에서만 찾고 올린다.
+        let copies = (repository as? HTTPPhotoRepository).map { server in
+            let finder = CopyFinder(ledger: ledger) { try await SimilarLibrary.load(from: repository) }
+            return CopyUploader(ledger: ledger) { await finder.pairs() } send: { pairs in try await server.saveCopyPairs(pairs) }
+        }
         return AnalysisRunner(
-            queue: queue, uploader: uploader, similar: similar, blur: blur, fetching: fetching, rest: restInterval
+            queue: queue, uploader: uploader, similar: similar, blur: blur, copies: copies, fetching: fetching, rest: restInterval
         ) {
             AnalysisPlan.make(try await SimilarLibrary.load(from: repository), window: SimilarSettings.rule().window)
         }
@@ -188,6 +195,7 @@ private struct Work: Sendable {
     let uploader: FaceUploader?
     let similar: SimilarUploader?
     let blur: BlurScoreUploader?
+    let copies: CopyUploader?
     let fetching: AnalysisRunner.Fetching?
     let rest: Duration?
     let plan: @Sendable () async throws -> AnalysisPlan
@@ -209,7 +217,9 @@ private struct Work: Sendable {
         _ = await uploader?.upload()
         _ = await blur?.upload()
         // 지난번에 다 올리지 못한 묶음과, 기준값을 바꿔 다시 묶을 덩어리도 먼저 올린다.
+        // 사본은 비슷한 사진 묶음에 든 두 장을 빼고 내서 비슷한 사진 다음에 올린다.
         _ = await similar?.upload()
+        _ = await copies?.upload()
         guard !Task.isCancelled, var plan = try? await plan() else { return nil }
         var tally = Tally()
         while !Task.isCancelled {
@@ -290,6 +300,7 @@ private struct Work: Sendable {
         if tally.unsentSimilar >= AnalysisRunner.similarEvery {
             tally.unsentSimilar = 0
             _ = await similar?.upload()
+            _ = await copies?.upload()
         }
         return true
     }
@@ -305,6 +316,7 @@ private struct Work: Sendable {
         if tally.unsentSimilar > 0 {
             tally.unsentSimilar = 0
             _ = await similar?.upload()
+            _ = await copies?.upload()
         }
     }
 

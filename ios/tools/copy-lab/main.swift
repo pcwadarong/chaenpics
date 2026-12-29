@@ -355,7 +355,7 @@ for limit in [8, 12, 16, 20, 24] { print("  \(limit) 이하: \(closest.filter { 
 
 // MARK: 1만 6천 장의 시간과 메모리
 //
-// `CopyFinder.candidates`와 같은 고리(비율로 정렬, 해시로 거르고 남은 쌍만 격자 상관)를 1만 6천 장에 돌린다.
+// `CopyFinder.Index`와 같은 고리(비율로 정렬, 해시로 거르고 남은 쌍만 격자 상관)를 1만 6천 장에 돌린다.
 // 가장 나쁜 경우로 모두 4:3, 처음 견줌(모든 사진이 새 사진)이다. 격자는 4×4 난수를 부드럽게 늘린 것이다.
 
 func footprint() -> Double {
@@ -377,8 +377,9 @@ func smoothGrid(_ random: inout Random) -> [UInt8] {
 }
 
 var random = Random(state: 99)
-/// `CopyFinder.candidates`와 같은 고리. `fresh`의 사진만, 네 방향 해시의 조각이 같은 사진과 `CopyRule.judge`로 견주고
-/// 한 사진에 후보를 `maxMatchesPerPhoto`개까지 남긴다. 특징값은 보지 않는다(맥에서 1만 6천 개를 만들 수 없다).
+/// `CopyFinder.Index`와 같은 고리. `fresh`의 사진만, 네 방향 해시의 조각이 같은 사진과 `CopyRule.judge`로 견주고
+/// 한 사진에 격자 후보를 `maxCandidatesPerPhoto`개까지 남긴다. 특징값은 보지 않는다(맥에서 1만 6천 개를 만들 수 없다).
+/// 앱은 이 후보를 256장씩 특징값으로 거른 뒤 한 사진에 짝을 `maxMatchesPerPhoto`개까지 장부에 남긴다.
 func run(_ entries: [(id: String, signature: CopySignature, rank: Int)], fresh: [Int]) -> (judged: Int, kept: Int) {
     var buckets = Array(repeating: [UInt16: [Int]](), count: 7)
     for (index, entry) in entries.enumerated() {
@@ -401,7 +402,7 @@ func run(_ entries: [(id: String, signature: CopySignature, rank: Int)], fresh: 
                 }
             }
         }
-        kept += min(mine, rule.maxMatchesPerPhoto)
+        kept += min(mine, rule.maxCandidatesPerPhoto)
     }
     return (judged, kept)
 }
