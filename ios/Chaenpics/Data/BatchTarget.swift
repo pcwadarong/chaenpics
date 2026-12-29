@@ -32,6 +32,19 @@ struct BatchTarget: Hashable, Sendable {
     var copyGroupCount = 0
     var emptiedCopyGroupCount = 0
 
+    /// 같은 사진이 두 번 와도 한 번만 둔다. 사진 id로 사전을 만드는 곳(`values(of:)`, `refreshed`)이 겹치면 앱이 죽고, 장 수도 틀린다.
+    init(
+        action: Action, photos: [Photo], tagIds: [Photo.ID: Set<Tag.ID>] = [:], keptGroups: [KeptGroup] = [],
+        copyGroupCount: Int = 0, emptiedCopyGroupCount: Int = 0
+    ) {
+        self.action = action
+        self.photos = photos.uniqueIds
+        self.tagIds = tagIds
+        self.keptGroups = keptGroups
+        self.copyGroupCount = copyGroupCount
+        self.emptiedCopyGroupCount = emptiedCopyGroupCount
+    }
+
     /// 지키는 남길 사진. 남길 사진까지 고른 묶음은 없다.
     var keptPhotoIds: [Photo.ID] { keptGroups.compactMap(\.keptPhotoId) }
 
@@ -109,7 +122,13 @@ struct KeptGroup: Hashable, Sendable {
 
 extension [Photo] {
     func values<Value>(of keyPath: KeyPath<Photo, Value>) -> [Photo.ID: Value] {
-        Dictionary(uniqueKeysWithValues: map { ($0.id, $0[keyPath: keyPath]) })
+        Dictionary(map { ($0.id, $0[keyPath: keyPath]) }) { first, _ in first }
+    }
+
+    /// 같은 id는 처음 것만 남긴다. 순서는 그대로다.
+    var uniqueIds: [Photo] {
+        var seen = Set<Photo.ID>()
+        return filter { seen.insert($0.id).inserted }
     }
 }
 

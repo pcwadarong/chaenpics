@@ -113,15 +113,16 @@ struct CleanupSelection: Equatable, Sendable {
     }
 
     /// 휴지통으로 갈 사진. 화면 아래 막대의 장 수와 용량, 확인 시트가 같은 값을 쓴다.
+    /// 한 RAW 묶음의 JPEG와 RAW가 서로 다른 사본 묶음에 들면 묶음마다 다른 쪽을 짝으로 함께 내서, 같은 사진이 두 번 나온다. 한 번만 둔다.
     func removablePhotos(in items: [CleanupItem]) -> [Photo] {
-        picked(in: items).flatMap { $0.item.removablePhotos(picking: $0.cellIds) }
+        picked(in: items).flatMap { $0.item.removablePhotos(picking: $0.cellIds) }.uniqueIds
     }
 
     /// "삭제"를 눌렀을 때의 대상. 고른 것이 없으면 nil이다.
     /// 비슷한 사진 묶음은 묶음마다 남길 사진을 함께 적는다. 남길 사진까지 골랐으면 그 묶음은 남길 사진 없이(`nil`) 지운다.
     func trashTarget(in items: [CleanupItem]) -> BatchTarget? {
         let picked = picked(in: items)
-        let photos = picked.flatMap { $0.item.removablePhotos(picking: $0.cellIds) }
+        let photos = picked.flatMap { $0.item.removablePhotos(picking: $0.cellIds) }.uniqueIds
         guard !photos.isEmpty else { return nil }
         let groups = picked.compactMap { $0.item.keptGroup(picking: $0.cellIds) }
         // 사본 묶음은 서버가 묶음을 모르고 지키지도 않아 `keptGroups`로 보내지 않는다. 확인 창이 남는 사진이 없다고만 알린다.
@@ -138,7 +139,7 @@ struct CleanupSelection: Equatable, Sendable {
     /// "이동"으로 옮길 사진. 묶음은 한 칸만 골라도 남길 사진과 짝까지 묶음 전체다(`CleanupItem.movablePhotos`).
     /// 사본 묶음은 그리드에서 접지 않아 고른 칸(과 그 RAW 짝)만 옮긴다.
     func movablePhotos(in items: [CleanupItem]) -> [Photo] {
-        picked(in: items).flatMap { $0.item.isCopyGroup ? $0.item.removablePhotos(picking: $0.cellIds) : $0.item.movablePhotos }
+        picked(in: items).flatMap { $0.item.isCopyGroup ? $0.item.removablePhotos(picking: $0.cellIds) : $0.item.movablePhotos }.uniqueIds
     }
 
     private mutating func set(_ cells: [Photo.ID], isOn: Bool, of item: CleanupItem) {

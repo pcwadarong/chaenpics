@@ -101,7 +101,7 @@ struct CopyCleanupContentsTests {
         #expect(dismissed.id.kind.title == "똑같아 보이는 사진")
         // 묶음의 짝 모두를 지우고, 항목의 id가 맨 뒤다.
         #expect(contents.dismissalIds(restoring: chainGroup) == [chainEnd, chainGroup])
-        #expect(contents.dismissalIds(dismissing: pairGroup) == [pairGroup])
+        #expect(try contents.copyItem(pairGroup).dismissalIds == [pairGroup])
 
         contents.setDismissed(chainEnd, at: nil)
         contents.setDismissed(chainGroup, at: nil)
@@ -161,6 +161,39 @@ struct CopyCleanupContentsTests {
         // 고르지 않은 칸(photo-02, photo-56)은 옮기지 않는다.
         selection.toggle("photo-02", of: chain)
         #expect(Set(selection.movablePhotos(in: items).map(\.id)) == ["photo-19", "photo-19-raw", "photo-02"])
+    }
+
+    @Test("한 RAW 묶음의 두 장이 서로 다른 사본 묶음에 들고 둘 다 고르면, 대상에 한 번씩만 들고 장 수와 용량도 한 번만 세야 한다")
+    func bundleAcrossGroups() throws {
+        // photo-28(두 장 묶음)과 photo-19(세 장 묶음)를 한 RAW 묶음으로 둔다. 각 묶음에서 다른 쪽은 함께 가는 짝이다.
+        var library = library
+        for id in ["photo-28", "photo-19"] {
+            let index = try #require(library.photos.firstIndex { $0.id == id })
+            library.photos[index] = try library.photos[index].changing(id: id, ["bundleId": "bundle-28"])
+        }
+        let items = library.copyContents(library.copies).items(.copyPair)
+        var selection = CleanupSelection()
+        selection.toggle("photo-28", of: try #require(items.first { $0.id == pairGroup }))
+        selection.toggle("photo-19", of: try #require(items.first { $0.id == chainGroup }))
+
+        let expected = try library.photo("photo-28").bytes + library.photo("photo-19").bytes
+        #expect(selection.removablePhotos(in: items).map(\.id).sorted() == ["photo-19", "photo-28"])
+        #expect(selection.removablePhotos(in: items).reduce(0) { $0 + $1.bytes } == expected)
+        #expect(selection.movablePhotos(in: items).map(\.id).sorted() == ["photo-19", "photo-28"])
+        let target = try #require(selection.trashTarget(in: items))
+        #expect(target.photos.map(\.id).sorted() == ["photo-19", "photo-28"])
+        #expect(target.trashMessage.hasPrefix("사진 2장을"))
+        // 확인할 때 다시 읽은 값과 견주는 자리. 겹친 id가 있으면 여기서 앱이 죽었다.
+        #expect(target.isSame(as: target.refreshed(from: library.photos)))
+    }
+
+    @Test("겹친 사진이 와도 대상은 한 번씩만 들고 죽지 않아야 한다")
+    func batchTargetDropsRepeats() throws {
+        let photos = try ["photo-28", "photo-19", "photo-19", "photo-28"].map { try library.photo($0) }
+        let target = BatchTarget(action: .trash, photos: photos)
+        #expect(target.photos.map(\.id) == ["photo-28", "photo-19"])
+        #expect(photos.values(of: \.folderId).count == 2)
+        #expect(target.isSame(as: target.refreshed(from: library.photos)))
     }
 
     @Test("짝의 이름은 작은 id가 앞인 두 id여야 하고, 모양이 다르면 읽지 않아야 한다")
@@ -291,6 +324,74 @@ struct CopyCleanupModelTests {
         // 처음부터 실패해도 탭은 열린다.
         let fresh = await open(repository)
         #expect(fresh.model.loader.value != nil && fresh.model.isCopyFailureShown)
+    }
+
+    @Test("휴지통으로 보내는 중에 갈라진 묶음을 다시 추천 안 함으로 하면, 화면에 보인 그 묶음의 짝만 보내야 한다", .timeLimit(.minutes(1)))
+    func dismissSplitWhileTrashing() async throws {
+        var library = library
+        let ids = ["photo-01", "photo-06", "photo-28", "photo-08", "photo-09"]
+        library.copyPairs = zip(ids, ids.dropFirst()).map { CopyPair($0, $1, distance: 0, method: 1) }
+        let base = MockPhotoRepository(library: library)
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .wait : .normal })
+        let screen = await open(repository)
+        let chain = try #require(screen.model.items(.copyPair).first)
+        #expect(chain.photos.count == 5)
+        let target = try #require(CleanupSelection.picking(["photo-28"], of: chain).trashTarget(in: [chain]))
+        screen.editor.batchSender.send(BatchForm(target: target, editor: screen.editor))
+        await repository.editGate.waitForCalls(1)
+
+        // 가운데가 빠져 둘로 갈라졌다. 앞쪽은 읽은 묶음과 id가 같지만 짝은 하나뿐이다.
+        let head = CleanupItem.ID(kind: .copyPair, targetId: "photo-01 photo-06")
+        let tail = CleanupItem.ID(kind: .copyPair, targetId: "photo-08 photo-09")
+        #expect(Set(screen.model.items(.copyPair).map(\.id)) == [head, tail])
+        await screen.model.setDismissed(true, [head])
+        #expect(try await base.dismissedCleanupItems().map(\.id) == [head])
+        #expect(screen.model.items(.copyPair).map(\.id) == [tail])
+
+        await screen.model.setDismissed(true, [tail])
+        #expect(Set(try await base.dismissedCleanupItems().map(\.id)) == [head, tail])
+        await repository.editGate.open(1)
+        await screen.editor.batchSender.untilIdle()
+    }
+
+    @Test("다시 추천하기 직후 사본 읽기만 닿지 못할 때, 되살린 묶음이 보여야 한다")
+    func restoredWhileOffline() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: library))
+        let screen = await open(repository)
+        await screen.model.setDismissed(true, [chainGroup])
+        await screen.model.loader.load()
+        #expect(screen.model.items(.copyPair).map(\.id) == [pairGroup])
+
+        await repository.copyGroupsServer.set(unreachable: true)
+        await screen.model.setDismissed(false, [chainGroup])
+        await screen.model.loader.load()
+        #expect(Set(screen.model.items(.copyPair).map(\.id)) == [pairGroup, chainGroup])
+        #expect(try screen.model.items(.copyPair).first { $0.id == chainGroup }?.photos.count == 3)
+        #expect(screen.model.dismissedItems.isEmpty)
+    }
+
+    @Test("휴지통에서 되돌린 직후 사본 읽기만 닿지 못할 때, 그 사진이 빠진 마지막 답을 쓰지 않아야 한다")
+    func trashRestoredWhileOffline() async throws {
+        let repository = ScriptedRepository(base: MockPhotoRepository(library: library))
+        let screen = await open(repository)
+        let items = screen.model.items(.copyPair)
+        let pair = try #require(items.first { $0.id == pairGroup })
+        let target = try #require(CleanupSelection.picking(["photo-28"], of: pair).trashTarget(in: items))
+        #expect(await BatchForm(target: target, editor: screen.editor).save())
+        await screen.model.loader.load()
+        #expect(screen.model.items(.copyPair).map(\.id) == [chainGroup])
+
+        await repository.copyGroupsServer.set(unreachable: true)
+        try await screen.editor.undo(try #require(screen.editor.batchChanges.last))
+        await screen.model.loader.load()
+        // 돌아온 사진의 짝은 오프라인에서 알 수 없다. 두 장 묶음 없이 보이느니 분류를 숨긴다.
+        #expect(screen.model.items(.copyPair).isEmpty && !screen.model.isCopyFailureShown)
+        #expect(screen.model.loader.value != nil)
+
+        // 다시 닿으면 두 묶음이 모두 보인다.
+        await repository.copyGroupsServer.set(unreachable: false)
+        await screen.model.loader.load()
+        #expect(Set(screen.model.items(.copyPair).map(\.id)) == [pairGroup, chainGroup])
     }
 
     @Test("서버가 사본 주소를 모를 때(404), 실패 없이 읽고 분류만 없어야 한다")

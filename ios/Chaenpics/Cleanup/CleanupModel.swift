@@ -42,10 +42,11 @@ final class CleanupModel: MoveDestinations {
         async let tags = repository.tags()
         async let photoTags = repository.photoTags()
         async let copyRead = copies.read(from: repository)
-        let copy = try await copyRead
+        let (allPhotos, dismissedItems, copy) = try await (photos, dismissed, copyRead)
+        let copyGroups = await copies.settle(copy, photos: allPhotos, dismissed: dismissedItems)
         return try await CleanupContents(
-            photos: photos, folders: folders, similarMembers: members, dismissed: dismissed,
-            tags: tags, photoTags: photoTags, copies: copy.groups, copyFailure: copy.failure, inboxId: inboxId, readAt: now()
+            photos: allPhotos, folders: folders, similarMembers: members, dismissed: dismissedItems,
+            tags: tags, photoTags: photoTags, copies: copyGroups, copyFailure: copy.failure, inboxId: inboxId, readAt: now()
         )
     }
 
@@ -54,13 +55,15 @@ final class CleanupModel: MoveDestinations {
     /// 되돌리기 알림은 이번에 저장한 것 모두를 한 번에 되돌린다.
     /// `targets`에 있는 항목은 지금 목록으로 셈하지 않고 그 기록을 보낸다(되돌리기, 다시 저장).
     func setDismissed(_ isDismissed: Bool, _ ids: [CleanupItem.ID], targets given: [CleanupItem.ID: [CleanupItem.ID]] = [:]) async {
+        // 저장 중인 항목은 보이는 목록에서 빠지니, 넣기 전에 화면에 보인 사본 묶음을 잡아 둔다.
+        let shownCopies = isDismissed ? Dictionary(items(.copyPair).map { ($0.id, $0) }) { first, _ in first } : [:]
         let ids = ids.filter { savingIds.insert($0).inserted }
         guard !ids.isEmpty else { return }
         for id in ids { failedChoices[id] = nil }
         if isDismissed { dismissal = nil }
         defer { savingIds.subtract(ids) }
         let targets = Dictionary(uniqueKeysWithValues: ids.map { id in
-            (id, given[id] ?? (isDismissed ? loader.value?.dismissalIds(dismissing: id) : loader.value?.dismissalIds(restoring: id)) ?? [id])
+            (id, given[id] ?? (isDismissed ? shownCopies[id]?.dismissalIds : loader.value?.dismissalIds(restoring: id)) ?? [id])
         })
         let results = await Self.forEach(ids, limit: Self.maxConcurrentSaves) { [repository] id in
             // 짝마다 남은 기록을 차례로 지운다. 항목의 id가 맨 뒤라 중간에 실패해도 다시 저장할 수 있다.
@@ -310,9 +313,18 @@ private actor LastCopyGroups {
         var groups: CopyGroups?
         /// 읽지 못했으면 몇 번째로 이어진 실패인지(`CleanupContents.copyFailure`).
         var failure: Int?
+        /// 서버에 닿지 못해 마지막 답을 꺼냈다. 그 뒤에 바뀐 것을 `settle`이 맞춘다.
+        fileprivate var isLast = false
     }
 
-    private var last: CopyGroups?
+    /// 마지막 답과, 그 답을 읽을 때 휴지통 밖에 있던 사진과 다시 추천 안 함으로 한 짝.
+    private struct Last {
+        let groups: CopyGroups
+        let shownPhotoIds: Set<Photo.ID>
+        let dismissedPairs: Set<String>
+    }
+
+    private var last: Last?
     private var failures = 0
     private var isFailing = false
 
@@ -321,11 +333,11 @@ private actor LastCopyGroups {
     func read(from repository: any PhotoRepository) async throws -> Read {
         do {
             let groups = try await repository.copyGroups()
-            last = groups
+            if groups == nil { last = nil }
             isFailing = false
             return Read(groups: groups)
         } catch APIError.unreachable {
-            return Read(groups: last)
+            return Read(groups: last?.groups, isLast: true)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -333,5 +345,26 @@ private actor LastCopyGroups {
             isFailing = true
             return Read(groups: nil, failure: failures)
         }
+    }
+
+    /// 함께 읽은 사진과 다시 추천 안 함 목록에 맞춘 묶음.
+    /// 서버는 휴지통 사진과 다시 추천 안 함으로 한 짝을 빼고 준다. 그래서 마지막 답에는 그 뒤에 되살린 짝이 없다.
+    /// 다시 추천하기로 되살린 짝은 기록의 이름이 두 사진 id라 더한다. 휴지통에서 돌아온 사진의 짝은 알 수 없어 마지막 답을 버린다.
+    func settle(_ read: Read, photos: [Photo], dismissed: [DismissedCleanupItem]) -> CopyGroups? {
+        let shown = Set(photos.filter { $0.deletedAt == nil }.map(\.id))
+        let dismissedPairs = Set(dismissed.filter { $0.id.kind == .copyPair }.map(\.id.targetId))
+        guard read.isLast else {
+            if let groups = read.groups { last = Last(groups: groups, shownPhotoIds: shown, dismissedPairs: dismissedPairs) }
+            return read.groups
+        }
+        guard let last else { return nil }
+        guard shown.isSubset(of: last.shownPhotoIds) else {
+            self.last = nil
+            return nil
+        }
+        let restored = last.dismissedPairs.subtracting(dismissedPairs).sorted().compactMap { targetId in
+            CopyPair.photoIds(in: targetId).map { CopyPair($0.0, $0.1, distance: 0, method: 0) }
+        }
+        return CopyGroups(pairs: last.groups.pairs + restored, truncated: last.groups.truncated)
     }
 }

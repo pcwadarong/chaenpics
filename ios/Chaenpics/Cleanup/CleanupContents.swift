@@ -195,11 +195,6 @@ struct CleanupContents: Sendable, PhotoEditable {
         return others + [id]
     }
 
-    /// 다시 추천 안 함으로 보낼 기록. 사본 묶음은 짝 모두이고, 항목의 id(첫 짝)가 맨 뒤다. 나머지는 항목 하나다.
-    func dismissalIds(dismissing id: CleanupItem.ID) -> [CleanupItem.ID] {
-        guard id.kind == .copyPair, let item = items(.copyPair).first(where: { $0.id == id }) else { return [id] }
-        return item.copyPairIds.filter { $0 != id } + [id]
-    }
 
     /// 사진이 있는 폴더의 이름. 사본 묶음의 칸에 적어 어느 폴더의 것을 지울지 고르게 한다.
     func folderName(of photo: Photo) -> String? { tree.folder(photo.folderId)?.name }
@@ -265,6 +260,14 @@ extension CleanupContents {
 extension CopyPair {
     /// 다시 추천 안 함의 항목 id.
     var dismissalId: CleanupItem.ID { .init(kind: .copyPair, targetId: targetId) }
+}
+
+extension CleanupItem {
+    /// 다시 추천 안 함으로 보낼 기록. 사본 묶음은 이 항목의 짝 모두이고, 항목의 id(첫 짝)가 맨 뒤다. 나머지는 항목 하나다.
+    /// 화면에 보인 항목으로 센다. 휴지통으로 보내는 중에 갈라진 묶음은 읽은 목록의 묶음과 짝이 달라서다(`CleanupModel.shown`).
+    var dismissalIds: [CleanupItem.ID] {
+        isCopyGroup ? copyPairIds.filter { $0 != id } + [id] : [id]
+    }
 }
 
 extension CleanupItem {
