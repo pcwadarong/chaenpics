@@ -136,6 +136,19 @@ struct CleanupSelection: Equatable, Sendable {
     /// "다시 추천 안 함"으로 보낼 항목. 묶음은 한 칸만 골라도 묶음 하나로 보낸다. 다시 추천 안 함은 묶음 단위로만 저장된다.
     func itemIds(in items: [CleanupItem]) -> [CleanupItem.ID] { picked(in: items).map(\.item.id) }
 
+    /// "날짜 맞추기"의 대상. 고른 항목의 사진마다 그 항목에서 고른 추천의 날을 넣는다. RAW와 JPEG 묶음은 두 장 모두 같은 날로 간다.
+    /// 시각은 사진마다 그대로다(`Photo.takenAtMoved`). 고른 것이 없으면 nil이다.
+    func dateTarget(in items: [CleanupItem], choices: [CleanupItem.ID: Photo.ID]) -> BatchTarget? {
+        let picked = picked(in: items).map(\.item).filter { !$0.dateSuggestions.isEmpty }
+        guard !picked.isEmpty else { return nil }
+        var days: [Photo.ID: Date] = [:]
+        for item in picked {
+            let day = item.chosenDateSuggestion(choices[item.id]).evidence.localClock
+            for photo in item.photos { days[photo.id] = day }
+        }
+        return BatchTarget(action: .days(days), photos: picked.flatMap(\.photos))
+    }
+
     /// "이동"으로 옮길 사진. 묶음은 한 칸만 골라도 남길 사진과 짝까지 묶음 전체다(`CleanupItem.movablePhotos`).
     /// 사본 묶음은 그리드에서 접지 않아 고른 칸(과 그 RAW 짝)만 옮긴다.
     func movablePhotos(in items: [CleanupItem]) -> [Photo] {

@@ -79,6 +79,22 @@ struct DateEvidenceIndex: Sendable {
     /// 장소 칸마다 확실한 사진이 있는 날의 수. 자주 가는 곳일수록 크다.
     let placeDays: [PlaceCell: Int]
     private let certainByCell: [PlaceCell: [Int]]
+    /// 사람마다 그 사람이 나온 확실한 사진의 순번. 사람으로 근거를 찾을 때 모든 사진을 돌지 않는다.
+    private let certainByPerson: [Tag.ID: [Int]]
+    /// 확실한 사진의 벡터를 이어 붙인 행렬. 닮은 장면의 후보를 행렬 곱 한 번으로 거른다(`sceneMatches`).
+    private let scene: SceneMatrix?
+    /// 행렬과 길이가 다른 벡터를 가진 확실한 사진의 순번. 하나씩 견준다.
+    private let otherVectorPositions: [Int]
+
+    private struct SceneMatrix: Sendable {
+        /// 줄마다의 확실한 사진 순번.
+        let positions: [Int]
+        let dimension: Int
+        /// 줄 수 × `dimension`. 줄마다 한 장의 벡터다.
+        let values: [Float]
+        /// 줄마다 벡터 길이의 제곱.
+        let squaredNorms: [Float]
+    }
 
     /// 위도와 경도를 `DateSuggester.placeCellDegrees`로 자른 칸.
     struct PlaceCell: Hashable, Sendable {
@@ -119,8 +135,12 @@ struct DateEvidenceIndex: Sendable {
         var personDaySets: [Tag.ID: Set<Int>] = [:]
         var placeDaySets: [PlaceCell: Set<Int>] = [:]
         var byCell: [PlaceCell: [Int]] = [:]
+        var byPerson: [Tag.ID: [Int]] = [:]
         for (index, photo) in certain.enumerated() {
-            for tag in people[photo.id] ?? [] { personDaySets[tag, default: []].insert(photo.localDayNumber) }
+            for tag in people[photo.id] ?? [] {
+                personDaySets[tag, default: []].insert(photo.localDayNumber)
+                byPerson[tag, default: []].append(index)
+            }
             if let location = photo.location {
                 let cell = PlaceCell(location)
                 placeDaySets[cell, default: []].insert(photo.localDayNumber)
@@ -133,6 +153,101 @@ struct DateEvidenceIndex: Sendable {
         personDays = personDaySets.mapValues(\.count)
         placeDays = placeDaySets.mapValues(\.count)
         certainByCell = byCell
+        certainByPerson = byPerson
+        // 가장 흔한 길이의 벡터만 행렬에 넣는다. 모델이 바뀌어 길이가 섞여도 나머지는 하나씩 견준다.
+        var withVectors: [(position: Int, vector: Data)] = []
+        var lengthCounts: [Int: Int] = [:]
+        for (position, photo) in certain.enumerated() {
+            guard let vector = vectors[photo.id] else { continue }
+            withVectors.append((position, vector))
+            if !vector.isEmpty, vector.count % 4 == 0 { lengthCounts[vector.count, default: 0] += 1 }
+        }
+        let length = lengthCounts.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+        var rows: [Int] = []
+        var values: [Float] = []
+        var others: [Int] = []
+        for (position, vector) in withVectors {
+            guard let length, vector.count == length else {
+                others.append(position)
+                continue
+            }
+            rows.append(position)
+            vector.withUnsafeBytes { raw in
+                for offset in stride(from: 0, to: length, by: 4) { values.append(raw.loadUnaligned(fromByteOffset: offset, as: Float.self)) }
+            }
+        }
+        otherVectorPositions = others
+        if let length, !rows.isEmpty {
+            let columns = length / 4
+            let norms: [Float] = values.withUnsafeBufferPointer { buffer in
+                (0..<rows.count).map { row in
+                    var sum: Float = 0
+                    vDSP_svesq(buffer.baseAddress! + row * columns, 1, &sum, vDSP_Length(columns))
+                    return sum
+                }
+            }
+            scene = SceneMatrix(positions: rows, dimension: columns, values: values, squaredNorms: norms)
+        } else {
+            scene = nil
+        }
+    }
+
+    /// `name`이 나온 확실한 사진의 순번.
+    func certain(showing name: Tag.ID) -> [Int] { certainByPerson[name] ?? [] }
+
+    /// `vector`와 닮은 장면(`DateSuggester.sceneDistance` 이하)인 확실한 사진의 순번과 그 거리.
+    /// 행렬 곱으로 얻은 거리는 반올림 오차가 있어, 넉넉하게 거른 뒤 `DateSuggester.featureDistance`로 다시 잰 값만 쓴다.
+    /// 그래서 모든 사진과 하나씩 견준 것과 같은 결과다(`DateSuggesterTests.matchesPlainComparison`).
+    func sceneMatches(_ vector: Data) throws -> [Int: Double] {
+        try sceneMatches([vector])[0]
+    }
+
+    /// 여러 장을 한 번에 견준다. 행렬이 커서(1만 장이면 수십 MB) 한 장씩 곱하면 메모리를 읽는 시간이 대부분이라,
+    /// 여러 장을 묶어 행렬을 한 번만 읽는다.
+    func sceneMatches(_ targets: [Data]) throws -> [[Int: Double]] {
+        try Task.checkCancellation()
+        let limit = DateSuggester.sceneDistance
+        var matches = [[Int: Double]](repeating: [:], count: targets.count)
+        func check(_ position: Int, _ target: Int) {
+            guard let other = vectors[certain[position].id] else { return }
+            let distance = DateSuggester.featureDistance(targets[target], other)
+            if distance <= limit { matches[target][position] = distance }
+        }
+        if let scene {
+            let fitting = targets.indices.filter { targets[$0].count == scene.dimension * 4 }
+            if !fitting.isEmpty {
+                let columns = scene.dimension
+                // 대상을 열로 세운 행렬(columns x 대상 수)을 만든다.
+                var block = [Float](repeating: 0, count: columns * fitting.count)
+                var targetNorms = [Float](repeating: 0, count: fitting.count)
+                for (column, target) in fitting.enumerated() {
+                    DateSuggester.withFloats(targets[target]) { floats in
+                        for item in 0..<columns { block[item * fitting.count + column] = floats[item] }
+                        vDSP_svesq(floats, 1, &targetNorms[column], vDSP_Length(columns))
+                    }
+                }
+                var dots = [Float](repeating: 0, count: scene.positions.count * fitting.count)
+                vDSP_mmul(
+                    scene.values, 1, block, 1, &dots, 1,
+                    vDSP_Length(scene.positions.count), vDSP_Length(fitting.count), vDSP_Length(columns)
+                )
+                let squaredLimit = Float(limit * limit)
+                for row in scene.positions.indices {
+                    for (column, target) in fitting.enumerated() {
+                        let norms = scene.squaredNorms[row] + targetNorms[column]
+                        // 768개를 더한 Float 내적의 오차는 길이 제곱의 1만분의 1쯤이다. 그 열 배를 더 받아 둔다.
+                        if norms - 2 * dots[row * fitting.count + column] <= squaredLimit + norms * 1e-3 + 1e-4 {
+                            check(scene.positions[row], target)
+                        }
+                    }
+                }
+            }
+        }
+        // 길이가 행렬과 다른 벡터는 하나씩 견준다. 대상이 다른 길이면 행렬의 줄은 모두 길이가 달라 닮은 것이 없다.
+        for position in otherVectorPositions {
+            for target in targets.indices { check(position, target) }
+        }
+        return matches
     }
 
     /// `location` 가까이(이웃 칸까지)에 있는 확실한 사진의 순번.
@@ -171,20 +286,32 @@ enum DateSuggester {
 
     /// `targets`의 시기 추천. 짐작한 사진이 아닌 것이 섞였거나 사진들이 서로 다른 시기로 보이면 빈 목록이다.
     /// 오래 걸릴 수 있어 메인 스레드 밖에서 부르고, 작업이 취소되면 `CancellationError`를 던진다.
-    static func suggestions(for targets: [Photo], in index: DateEvidenceIndex) throws -> [DateSuggestion] {
+    /// `scenes`는 `sceneMatches(for:in:)`로 미리 잰 닮은 장면이다. 없는 사진은 여기서 잰다.
+    static func suggestions(
+        for targets: [Photo], in index: DateEvidenceIndex, scenes: [Photo.ID: [Int: Double]] = [:]
+    ) throws -> [DateSuggestion] {
         guard targets.allSatisfy({ $0.dateCertainty == .guessed }) else { return [] }
-        return try ranked(for: targets, in: index)
+        return try ranked(for: targets, in: index, scenes: scenes)
+    }
+
+    /// 여러 장의 닮은 장면을 한 번에 잰다. 많은 사진을 견줄 때 `suggestions(for:in:scenes:)`에 넘긴다.
+    static func sceneMatches(for photos: [Photo], in index: DateEvidenceIndex) throws -> [Photo.ID: [Int: Double]] {
+        let withVectors = photos.compactMap { photo in index.vectors[photo.id].map { (id: photo.id, vector: $0) } }
+        let found = try index.sceneMatches(withVectors.map { $0.vector })
+        return Dictionary(zip(withVectors.map { $0.id }, found), uniquingKeysWith: { first, _ in first })
     }
 
     /// 날짜가 확실한지 보지 않고 추천을 고른다. 정확도를 잴 때 날짜를 가린 확실한 사진에 쓴다.
-    static func ranked(for targets: [Photo], in index: DateEvidenceIndex) throws -> [DateSuggestion] {
+    static func ranked(
+        for targets: [Photo], in index: DateEvidenceIndex, scenes: [Photo.ID: [Int: Double]] = [:]
+    ) throws -> [DateSuggestion] {
         guard !targets.isEmpty else { return [] }
         let excluded = Set(targets.map(\.id))
         var perTarget: [[Period]] = []
         for target in targets {
             try Task.checkCancellation()
             // 시기를 가르지 못한 사진이 하나라도 있으면 그 사진의 날을 모르는 것이라, 나머지로 추천하지 않는다.
-            guard let periods = try self.periods(for: target, in: index, excluding: excluded) else { return [] }
+            guard let periods = try self.periods(for: target, in: index, excluding: excluded, scenes: scenes[target.id]) else { return [] }
             if !periods.isEmpty { perTarget.append(periods) }
         }
         guard var agreed = perTarget.first else { return [] }
@@ -238,8 +365,10 @@ enum DateSuggester {
     }
 
     /// `target`의 시기. 근거가 없으면 빈 목록, 비슷한 세기의 시기가 너무 많아 가르지 못하면 nil이다.
-    static func periods(for target: Photo, in index: DateEvidenceIndex, excluding excluded: Set<Photo.ID>) throws -> [Period]? {
-        let evidence = try self.evidence(for: target, in: index)
+    static func periods(
+        for target: Photo, in index: DateEvidenceIndex, excluding excluded: Set<Photo.ID>, scenes: [Int: Double]? = nil
+    ) throws -> [Period]? {
+        let evidence = try self.evidence(for: target, in: index, scenes: scenes)
             .filter { !excluded.contains($0.evidence.id) && $0.score >= minEvidenceScore }
             .sorted { $0.evidence.localDayNumber < $1.evidence.localDayNumber }
         var periods: [[Evidence]] = []
@@ -266,16 +395,19 @@ enum DateSuggester {
         (lhs.score, -lhs.sceneDistance, rhs.evidence.id) > (rhs.score, -rhs.sceneDistance, lhs.evidence.id)
     }
 
-    /// 근거가 하나라도 맞는 확실한 사진. 사람과 장소로 먼저 좁히지 않고 벡터는 모두와 견준다(장면만 닮은 사진도 근거다).
-    static func evidence(for target: Photo, in index: DateEvidenceIndex) throws -> [Evidence] {
+    /// 근거가 하나라도 맞는 확실한 사진. 같은 사람, 가까운 장소, 닮은 장면인 사진을 따로 모아 그 사진만 본다.
+    /// 벡터는 모두와 견준다(장면만 닮은 사진도 근거다). 순서는 확실한 사진의 순번 순이다.
+    static func evidence(for target: Photo, in index: DateEvidenceIndex, scenes known: [Int: Double]? = nil) throws -> [Evidence] {
         let targetPeople = index.people[target.id] ?? []
         let targetVector = index.vectors[target.id]
         let nearby: Set<Int> = target.location.map { location in
             Set(index.certainNear(location).filter { index.certain[$0].location.map { $0.distance(to: location) <= nearDistance } == true })
         } ?? []
+        let scenes = try known ?? targetVector.map(index.sceneMatches) ?? [:]
+        let positions = Set(targetPeople.flatMap(index.certain(showing:))).union(nearby).union(scenes.keys)
         var found: [Evidence] = []
-        for (position, photo) in index.certain.enumerated() {
-            if position % 1_000 == 0 { try Task.checkCancellation() }
+        for position in positions.sorted() {
+            let photo = index.certain[position]
             var reasons: [DateSuggestionReason] = []
             var score = 0.0
             var distance = Double.infinity
@@ -289,7 +421,7 @@ enum DateSuggester {
                 score += rarity(days: index.placeDays[DateEvidenceIndex.PlaceCell(location)] ?? 1)
             }
             if let targetVector, let vector = index.vectors[photo.id] {
-                distance = featureDistance(targetVector, vector)
+                distance = scenes[position] ?? featureDistance(targetVector, vector)
                 if distance <= sceneDistance {
                     reasons.append(.scene)
                     score += distance <= sameSceneDistance ? 1 : 0.5
@@ -313,7 +445,7 @@ enum DateSuggester {
         return Double(sum.squareRoot())
     }
 
-    private static func withFloats(_ data: Data, _ body: (UnsafePointer<Float>) -> Void) {
+    static func withFloats(_ data: Data, _ body: (UnsafePointer<Float>) -> Void) {
         data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return }
             if Int(bitPattern: base) % MemoryLayout<Float>.alignment == 0 {

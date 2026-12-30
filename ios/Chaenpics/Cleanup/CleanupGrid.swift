@@ -11,6 +11,9 @@ struct CleanupGrid: View {
     var showsKind = false
     /// 사본 묶음의 칸에 적을 폴더 이름.
     var folderName: (Photo) -> String? = { _ in nil }
+    /// 날짜 추천 항목마다 고른 추천의 근거 사진. 없으면 첫 추천이다.
+    var dateChoices: [CleanupItem.ID: Photo.ID] = [:]
+    var chooseDate: (CleanupItem, DateSuggestion) -> Void = { _, _ in }
     let open: (Photo, CleanupItem) -> Void
 
     @State private var frames: [CleanupCell: CGRect] = [:]
@@ -22,7 +25,10 @@ struct CleanupGrid: View {
         let cells = items.flatMap(\.cellsInOrder)
 
         LazyVStack(alignment: .leading, spacing: 20) {
-            if items.contains(where: \.isGroup) {
+            // 다시 추천 안 함 목록의 날짜 추천은 추천 없이 오니 다른 칸처럼 사진만 보인다.
+            if !items.isEmpty, items.allSatisfy({ !$0.dateSuggestions.isEmpty }) {
+                ForEach(items) { dateRow($0) }
+            } else if items.contains(where: \.isGroup) {
                 ForEach(items) { item in
                     if item.isGroup { group(item) } else { grid([item]) }
                 }
@@ -63,6 +69,20 @@ struct CleanupGrid: View {
                 .onDisappear { frames[cell] = nil }
             }
         }
+    }
+
+    /// 날짜 추천 한 줄. 끌어서 고를 때는 줄 전체가 한 칸이다.
+    private func dateRow(_ item: CleanupItem) -> some View {
+        let cell = CleanupCell(item: item, photoId: item.photos[0].id)
+        return DateSuggestionRow(
+            item: item, suggestion: item.chosenDateSuggestion(dateChoices[item.id]), repository: repository,
+            isPicked: selection.contains(cell.photoId, of: item),
+            toggle: { selection.toggle(cell.photoId, of: item) },
+            choose: { chooseDate(item, $0) },
+            open: { open($0, item) }
+        )
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frames[cell] = $0 }
+        .onDisappear { frames[cell] = nil }
     }
 
     /// 비슷한 사진 묶음 하나. 머리글은 날짜와 장 수만 두고, 남길 사진을 뺀 칸을 한 번에 고르는 버튼을 옆에 둔다.
@@ -256,5 +276,10 @@ struct CleanupSelectionBar<Buttons: View>: View {
 }
 
 extension CleanupItem {
+    /// 날짜 추천 항목에서 고른 추천. 고른 근거 사진이 추천에 없으면(다시 계산해 바뀜) 첫 추천이다.
+    func chosenDateSuggestion(_ evidenceId: Photo.ID?) -> DateSuggestion {
+        dateSuggestions.first { $0.id == evidenceId } ?? dateSuggestions[0]
+    }
+
     var dayText: String { photos.first.map { DayText.dotted($0.localDay(of: $0.takenAt)) } ?? "" }
 }

@@ -27,7 +27,7 @@ final class BatchForm: Identifiable {
             failureMessage: "태그를 바꾸지 못했어요. 다시 시도해 주세요",
             purgingMessage: "완전히 지우는 중인 사진이 있어 태그를 바꿀 수 없어요"
         )
-        case .day: ConfirmedSave(
+        case .day, .days: ConfirmedSave(
             failureMessage: "날짜를 바꾸지 못했어요. 다시 시도해 주세요",
             purgingMessage: "완전히 지우는 중인 사진이 있어 날짜를 바꿀 수 없어요"
         )
@@ -171,6 +171,7 @@ extension BatchTarget {
         case .move: "\(photos.count.photoCountText) 옮기기"
         case .tags: "\(photos.count.photoCountText) 태그"
         case .day: "\(photos.count.photoCountText) 날짜 바꾸기"
+        case .days: "\(photos.count.photoCountText) 날짜 맞추기"
         case .shift: "\(photos.count.photoCountText) 시간 밀기"
         case .trash: "휴지통으로 보내기"
         case .restore: "복구"
@@ -216,6 +217,11 @@ extension BatchTarget {
             guard count < photos.count else { return "\(target)을 \(dayText.withDirection) 바꿔요. 시각은 사진마다 그대로예요" }
             return "\(target) 중 \(count.photoCountText)을 \(dayText.withDirection) 바꿔요. 시각은 사진마다 그대로예요. "
                 + "\((photos.count - count).photoCountText)은 이미 그 날짜예요"
+        case .days:
+            if count == 0 { return "\(target)은 이미 추천한 날이거나 날짜를 고친 사진이에요" }
+            guard count < photos.count else { return "\(target)을 사진마다 추천한 날로 바꿔요. 시각은 사진마다 그대로예요" }
+            return "\(target) 중 \(count.photoCountText)을 사진마다 추천한 날로 바꿔요. 시각은 사진마다 그대로예요. "
+                + "\((photos.count - count).photoCountText)은 이미 추천한 날이거나 날짜를 고친 사진이에요"
         case .shift(let minutes):
             return "\(target)을 \(minutes.signedTimeText) 밀어요. 사진 사이의 간격과 순서는 그대로예요"
         case .trash:
@@ -266,6 +272,7 @@ extension BatchTarget {
         case .move: "\(countText) 옮기기"
         case .tags: "\(countText) 태그 바꾸기"
         case .day: "\(countText) 날짜 바꾸기"
+        case .days: "\(countText) 날짜 맞추기"
         case .shift: "\(countText) 시간 밀기"
         case .trash: "\(countText) 휴지통으로 보내기"
         case .restore: "\(countText) 복구하기"
@@ -288,10 +295,11 @@ extension BatchTarget {
         case .tags where isDone: "고른 사진의 태그가 이미 모두 고른 대로예요"
         case .tags: "그 사이에 태그가 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         case .day where isDone: "고른 사진이 모두 이미 그 날짜예요"
+        case .days where isDone: "고른 사진이 모두 이미 추천한 날이거나 날짜를 고친 사진이에요"
         case .shift(let minutes) where photos.values(of: \.takenAt)
             == confirmed.photos.values(of: \.takenAt).mapValues({ $0.shifted(byMinutes: minutes) }):
             .alreadyShifted(byMinutes: minutes)
-        case .day, .shift: "그 사이에 사진의 시각이 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
+        case .day, .days, .shift: "그 사이에 사진의 시각이 달라져서 아무것도 바꾸지 않았어요. 다시 확인해 주세요"
         case .liveVideo(false) where isDone: "고른 사진의 라이브가 모두 이미 꺼져 있어요"
         // 끈 표시가 없어졌는데 영상도 없으면, 그사이에 30일이 지나 영상이 지워진 것이다.
         case .liveVideo(true) where isDone: photos.contains(where: \.hasLiveVideo) ? "고른 사진의 라이브가 이미 켜져 있어요" : .liveVideoErased

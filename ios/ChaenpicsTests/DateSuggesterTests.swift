@@ -430,6 +430,92 @@ struct DateSuggesterTests {
         }
         return result == KERN_SUCCESS ? info.phys_footprint : 0
     }
+
+    // MARK: 따로 모아 견주기
+
+    @Test("사람, 장소, 장면으로 후보를 모아 견줄 때, 확실한 사진 모두와 하나씩 견준 것과 근거, 점수, 거리가 같아야 한다")
+    func matchesPlainComparison() throws {
+        var random = SeededRandom(seed: 23)
+        let places = [Self.cityHall, Self.museum, Self.busanHall, Self.helsinkiCathedral, Self.helsinkiLibrary]
+        let names = Array(Self.people)
+        let bases = (0..<6).map { _ in random.unitVector() }
+        var photos: [Photo] = []
+        var tags: [PhotoTag] = []
+        var vectors: [Photo.ID: Data] = [:]
+        for index in 0..<400 {
+            let place = Int.random(in: 0..<3, using: &random) == 0 ? nil : places.randomElement(using: &random)
+            let photo = Self.photo("p\(index)", day: Int.random(in: 0..<300, using: &random), at: place, origin: index < 40 ? .guessed : .exif)
+            photos.append(photo)
+            if Bool.random(using: &random) { tags.append(PhotoTag(photoId: photo.id, tagId: names.randomElement(using: &random)!)) }
+            // 장면의 경계(0.3, 0.45) 둘레에 고루 놓이게 퍼뜨린다. 몇 장은 길이가 다른 벡터다.
+            if index % 50 == 7 {
+                vectors[photo.id] = FeaturePrintAnalyzer.encode(random.unitVector(count: 512))
+            } else if index % 9 != 0 {
+                let spread = Float.random(in: 0.1...0.7, using: &random)
+                vectors[photo.id] = FeaturePrintAnalyzer.encode(random.near(bases.randomElement(using: &random)!, spread: spread))
+            }
+        }
+        let index = Self.index(photos, tags: tags, vectors: vectors)
+        var compared = 0
+        let batched = try DateSuggester.sceneMatches(for: Array(photos.prefix(40)), in: index)
+        for target in photos.prefix(40) {
+            let fast = try DateSuggester.evidence(for: target, in: index).map(Self.summary)
+            let plain = Self.plainEvidence(for: target, in: index).map(Self.summary)
+            let together = try DateSuggester.evidence(for: target, in: index, scenes: batched[target.id]).map(Self.summary)
+            #expect(fast == plain, "\(target.id)")
+            #expect(together == plain, "여러 장을 한 번에 견줘도 같아야 한다 \(target.id)")
+            compared += plain.filter { $0.reasons.contains(.scene) }.count
+        }
+        #expect(compared > 20, "닮은 장면이 충분히 섞여야 견줘 볼 수 있다")
+    }
+
+    private struct EvidenceSummary: Equatable {
+        let id: Photo.ID
+        let reasons: [DateSuggestionReason]
+        let score: Double
+        let sceneDistance: Double
+    }
+
+    private static func summary(_ evidence: DateSuggester.Evidence) -> EvidenceSummary {
+        EvidenceSummary(id: evidence.evidence.id, reasons: evidence.reasons, score: evidence.score, sceneDistance: evidence.sceneDistance)
+    }
+
+    /// 후보를 모으기 전의 방법 그대로. 확실한 사진마다 세 가지를 모두 견준다.
+    private static func plainEvidence(for target: Photo, in index: DateEvidenceIndex) -> [DateSuggester.Evidence] {
+        let targetPeople = index.people[target.id] ?? []
+        let targetVector = index.vectors[target.id]
+        let nearby: Set<Int> = target.location.map { location in
+            Set(index.certainNear(location).filter {
+                index.certain[$0].location.map { $0.distance(to: location) <= DateSuggester.nearDistance } == true
+            })
+        } ?? []
+        var found: [DateSuggester.Evidence] = []
+        for (position, photo) in index.certain.enumerated() {
+            var reasons: [DateSuggestionReason] = []
+            var score = 0.0
+            var distance = Double.infinity
+            let shared = targetPeople.intersection(index.people[photo.id] ?? [])
+            if let rarest = shared.map({ DateSuggester.rarity(days: index.personDays[$0] ?? 1) }).max() {
+                reasons.append(.person)
+                score += rarest
+            }
+            if nearby.contains(position), let location = photo.location {
+                reasons.append(.place)
+                score += DateSuggester.rarity(days: index.placeDays[DateEvidenceIndex.PlaceCell(location)] ?? 1)
+            }
+            if let targetVector, let vector = index.vectors[photo.id] {
+                distance = DateSuggester.featureDistance(targetVector, vector)
+                if distance <= DateSuggester.sceneDistance {
+                    reasons.append(.scene)
+                    score += distance <= DateSuggester.sameSceneDistance ? 1 : 0.5
+                }
+            }
+            if !reasons.isEmpty {
+                found.append(DateSuggester.Evidence(evidence: photo, reasons: reasons, score: score, sceneDistance: distance))
+            }
+        }
+        return found
+    }
 }
 
 /// 재현되는 난수. 시험이 돌 때마다 같은 가짜 데이터를 만든다.

@@ -11,6 +11,8 @@ struct CleanupItem: Identifiable, Hashable, Sendable {
     var pairedPhotos: [Photo] = []
     /// 사본 묶음을 이루는 짝. 다시 추천 안 함은 이 짝을 모두 보낸다. 하나만 보내면 남은 짝을 거쳐 다시 묶인다.
     var copyPairs: [CopyPair] = []
+    /// 날짜 추천 항목의 추천. 센 것부터다. 다른 분류에서는 비어 있다.
+    var dateSuggestions: [DateSuggestion] = []
 
     /// 찍은 날이 달라진 똑같은 사진(사본)의 묶음. 남길 사진을 정하지 않고 칸마다 고른다.
     var isCopyGroup: Bool { id.kind == .copyPair }
@@ -46,6 +48,8 @@ struct CleanupItem: Identifiable, Hashable, Sendable {
     /// 무엇을 지울지는 사용자가 고르니 어림이다. 모두 더하면 남겨야 할 한 장까지 아낄 용량으로 보인다.
     /// 어느 것이 원본인지는 앱이 정하지 않는다. 목록에 촬영 정보가 없어 다시 저장해 커진 사본이 원본처럼 보일 수 있다.
     var savablePhotos: [Photo] {
+        // 날짜 추천은 지우지 않아 아낄 용량이 없다.
+        if id.kind == .dateSuggestion { return [] }
         // max(by:)는 더 클 때만 바꾸니 같은 크기면 앞의 것이 남는다.
         guard isCopyGroup, let kept = photos.max(by: { $0.bytes < $1.bytes }) else { return removablePhotos }
         return removablePhotos.filter { $0.id != kept.id && (kept.bundleId == nil || $0.bundleId != kept.bundleId) }
@@ -81,6 +85,8 @@ struct CleanupContents: Sendable, PhotoEditable {
     private var dismissedAtById: [DismissedCleanupItem.ID: Date]
     private var tags: [Tag]
     private var photoTags: Set<PhotoTag>
+    /// 날짜 추천이 사람을 견줄 때 쓴다.
+    private var faces: [Face]
     /// 30일을 세는 기준. 읽은 때로 정해 두어 같은 화면에서 셈이 달라지지 않는다.
     let readAt: Date
     let inboxId: Folder.ID
@@ -90,6 +96,8 @@ struct CleanupContents: Sendable, PhotoEditable {
     private var itemsByKind: [CleanupKind: [CleanupItem]] = [:]
     /// 다시 추천 안 하기로 한 항목. 최근에 정한 것이 먼저다. 지금 조건에 맞지 않아 되돌려도 목록에 나오지 않을 것은 빠진다.
     private(set) var dismissedItems: [CleanupItem] = []
+    /// 날짜를 짐작했고 다시 추천 안 하기로 하지 않은 사진. 찍은 때 순이다.
+    private var dateCandidates: [CleanupItem] = []
     /// 지울지 물을 임시 태그. 적게 쓴 것부터, 같으면 먼저 만든 것부터.
     private(set) var temporaryTags: [TagUse] = []
     /// 보이는 항목을 모두 정리하면 줄어드는 용량. 여러 분류에 걸친 사진도 한 번만 더한다.
@@ -97,11 +105,12 @@ struct CleanupContents: Sendable, PhotoEditable {
 
     init(
         photos: [Photo], folders: [Folder], similarMembers: [SimilarMember], dismissed: [DismissedCleanupItem],
-        tags: [Tag] = [], photoTags: [PhotoTag] = [], copies: CopyGroups? = nil, copyFailure: Int? = nil,
+        tags: [Tag] = [], photoTags: [PhotoTag] = [], faces: [Face] = [], copies: CopyGroups? = nil, copyFailure: Int? = nil,
         inboxId: Folder.ID, readAt: Date
     ) {
         self.tags = tags
         self.photoTags = Set(photoTags)
+        self.faces = faces
         self.photos = photos
         self.folders = folders
         self.similarMembers = similarMembers
@@ -132,10 +141,30 @@ struct CleanupContents: Sendable, PhotoEditable {
             case .newTag(let tag):
                 if let index = tags.firstIndex(where: { $0.id == tag.id }) { tags[index] = tag } else { tags.append(tag) }
             case .removedTag(let tagId): tags.removeAll { $0.id == tagId }
-            case .photo, .trashed, .restored, .memos, .links, .faces: break
+            case .faces(let faceIds, let tagId):
+                for index in faces.indices where faceIds.contains(faces[index].id) { faces[index].tagId = tagId }
+            case .photo, .trashed, .restored, .memos, .links: break
             }
         }
         summarize()
+    }
+
+    /// 추천이 있는 날짜 추천 항목. 추천은 이 값 밖에서 계산한 만큼 들어온다(`CleanupModel.dateSuggestions`).
+    /// 이 값에 넣지 않는 것은, 계산이 끝날 때마다 목록 값을 바꾸면 그사이 다시 읽은 목록이 버려져서다(`Loader.update`).
+    func dateItems(_ suggestions: [Photo.ID: [DateSuggestion]]) -> [CleanupItem] {
+        dateCandidates.compactMap { item in
+            suggestions[item.id.targetId].map {
+                CleanupItem(id: item.id, photos: item.photos, keptPhoto: nil, dateSuggestions: $0)
+            }
+        }
+    }
+
+    /// 날짜 추천을 계산할 목록. 이 화면이 받은 것을 그대로 쓰고 따로 읽지 않는다.
+    var dateSuggestionInput: DateSuggestionScan.Input {
+        DateSuggestionScan.Input(
+            photos: photos, photoTags: Array(photoTags), faces: faces,
+            peopleTags: Set(tags.filter { $0.kind == .person || $0.kind == .pet }.map(\.id))
+        )
     }
 
     mutating func setDismissed(_ id: CleanupItem.ID, at date: Date?) {
@@ -161,11 +190,13 @@ struct CleanupContents: Sendable, PhotoEditable {
     private mutating func summarize() {
         tree = FolderTree(folders: folders, photos: photos)
         let blogPhotos = tree.topFolder(named: "블로그 대기").map(tree.allPhotos) ?? []
+        let dates = dateGroups
         let all = singles(.largeVideo, photos, where: \.isLargeVideo)
             + similarItems
             + singles(.screenshot, photos, where: \.isScreenCapture)
             + singles(.blogWaiting, blogPhotos) { $0.hasWaitedLong(at: readAt) }
             + singles(.blurry, photos, where: \.isBlurry)
+            + dates.dismissed
 
         let copies = copyItems
         let shown = all.filter { dismissedAtById[$0.id] == nil } + copies.shown
@@ -175,6 +206,7 @@ struct CleanupContents: Sendable, PhotoEditable {
             .sorted { ($1.1, $0.0.id.targetId) < ($0.1, $1.0.id.targetId) }
             .map(\.0)
         totalBytes = Self.totalBytes(of: shown)
+        dateCandidates = dates.candidates
 
         let photoIdsByTag = Dictionary(grouping: photoTags, by: \.tagId).mapValues { Set($0.map(\.photoId)) }
         temporaryTags = tags
@@ -210,6 +242,18 @@ struct CleanupContents: Sendable, PhotoEditable {
             let target = group.first { dismissedAtById[.init(kind: kind, targetId: $0.id)] != nil } ?? group[0]
             return CleanupItem(id: .init(kind: kind, targetId: target.id), photos: group, keptPhoto: nil)
         }
+    }
+
+    /// 날짜를 짐작한 사진의 항목. 그사이 날짜를 고쳤거나 휴지통으로 보냈으면 빠진다.
+    /// RAW와 JPEG 묶음은 두 장 모두 짐작한 날짜일 때 한 항목이고, 추천은 표지 id로 찾는다(`DateSuggestionScan`).
+    /// 다시 추천 안 하기로 한 것은 추천이 없어도 그 목록에 나온다. 되돌리면 추천이 있을 때만 다시 보인다.
+    private var dateGroups: (candidates: [CleanupItem], dismissed: [CleanupItem]) {
+        let items = photos.bundleGroups
+            .filter { group in group.allSatisfy { $0.dateCertainty == .guessed } }
+            .sorted { ($0[0].takenAt, $0[0].id) < ($1[0].takenAt, $1[0].id) }
+            .map { CleanupItem(id: .init(kind: .dateSuggestion, targetId: $0[0].id), photos: $0, keptPhoto: nil) }
+        let byDismissal = Dictionary(grouping: items) { dismissedAtById[$0.id] != nil }
+        return (byDismissal[false] ?? [], byDismissal[true] ?? [])
     }
 
     /// 두 장 이상 남고 지울 사진이 있는 묶음만. 한 장만 남은 묶음까지 보여주면 마지막 한 장을 지울 수 있다.
