@@ -9,7 +9,7 @@ private let stackIds: Set<Photo.ID> = ["photo-45", "photo-46", "photo-47", "phot
 private extension MockLibrary {
     func builder(similarGroups: [SimilarGroup]? = nil, hiddenTagIds: Set<Chaenpics.Tag.ID> = []) -> WidgetFeedBuilder {
         WidgetFeedBuilder(
-            folders: folders, photos: photos, tags: tags, photoTags: photoTags, memos: memos,
+            folders: folders, photos: photos, tags: tags, photoTags: photoTags,
             similarGroups: similarGroups ?? self.similarGroups, similarMembers: similarMembers, hiddenTagIds: hiddenTagIds
         )
     }
@@ -162,12 +162,25 @@ struct WidgetFeedBuilderTests {
         #expect(first.allSatisfy { $0.picks.count <= WidgetFeedBuilder.picksPerFeed })
         #expect(try first.draft(.favorites).picks.count == 7)
     }
+}
 
-    @Test("메모는 사진 메모의 첫 줄만 보여줘야 한다")
-    func memoLine() {
-        let builder = library.builder()
-        #expect(builder.memoLine(of: "photo-40") == "애월 카페 2층 창가. 콩이가 처음으로 바다 보고 짖음.")
-        #expect(builder.memoLine(of: "photo-01") == nil)
+/// 앱을 새로 깔아도 폰에 남은 예전 목록을 위젯이 읽어야 한다. 앱을 열기 전까지는 그 목록으로 그린다.
+struct WidgetFeedsCompatibilityTests {
+    @Test("폴더 이름, 메모, 필름 칸이 든 예전 목록도 읽어야 한다")
+    func readsOldFeeds() throws {
+        let old = """
+        {"day":"2026-12-22","feeds":[{"onThisDay":[],"picks":[{"day":"2025-08-14","film":"Portra 400 · 롤 07",\
+        "folderName":"2026.10 제주","memo":"애월 카페","photoId":"photo-40","thumbnail":"abc.jpg"}],\
+        "source":{"favorites":{}},"title":"즐겨찾기"}],"generatedAt":"2026-12-22T03:00:00Z","version":1}
+        """
+        let root = URL.temporaryDirectory.appending(path: "widget-old-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = WidgetStore(root: root)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data(old.utf8).write(to: store.feedsURL)
+        let feeds = try #require(try store.readFeeds())
+        #expect(feeds.feed(for: .favorites)?.picks == [WidgetPhoto(photoId: "photo-40", thumbnail: "abc.jpg", day: "2025-08-14")])
+        #expect(WidgetStore.wideName(of: "abc.jpg") == "abc-wide.jpg")
     }
 }
 
@@ -192,11 +205,17 @@ struct WidgetSupplierTests {
         try #require(try store.thumbnailURL(name).resourceValues(forKeys: [.fileSizeKey]).fileSize)
     }
 
+    /// 목록이 가리키는 정사각형과 가로 썸네일.
     private func referencedNames(_ feeds: WidgetFeeds) -> Set<String> {
-        Set(feeds.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) })
+        Set(feeds.feeds.flatMap { ($0.onThisDay + $0.picks).flatMap { [$0.thumbnail, WidgetStore.wideName(of: $0.thumbnail)] } })
     }
 
-    @Test("쓴 목록을 위젯 쪽에서 그대로 읽고, 목록의 썸네일이 모두 정사각형 파일로 있어야 한다")
+    private func pixelSize(of name: String) throws -> CGSize {
+        let image = try #require(UIImage(contentsOfFile: store.thumbnailURL(name).path(percentEncoded: false)))
+        return CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+    }
+
+    @Test("쓴 목록을 위젯 쪽에서 그대로 읽고, 목록의 사진마다 정사각형과 가로 썸네일이 있어야 한다")
     func writesFeedsAndThumbnails() async throws {
         let written = try await supplier().refresh(now: now, timeZone: seoul)
         let read = try #require(try store.readFeeds())
@@ -204,15 +223,12 @@ struct WidgetSupplierTests {
         #expect(read.day == "2026-12-22")
         let photos = read.feeds.flatMap { $0.onThisDay + $0.picks }
         #expect(!photos.isEmpty)
+        let side = CGFloat(WidgetSupplier.thumbnailSide)
         for photo in photos {
-            let image = try #require(UIImage(contentsOfFile: store.thumbnailURL(photo.thumbnail).path(percentEncoded: false)))
-            #expect(image.size.width * image.scale == CGFloat(WidgetSupplier.thumbnailSide))
-            #expect(image.size.height * image.scale == CGFloat(WidgetSupplier.thumbnailSide))
+            #expect(try pixelSize(of: photo.thumbnail) == CGSize(width: side, height: side))
+            #expect(try pixelSize(of: WidgetStore.wideName(of: photo.thumbnail)) == WidgetSupplier.wideSize)
         }
         let film = try #require(photos.first { $0.photoId == "photo-40" })
-        #expect(film.folderName == "1일차")
-        #expect(film.film == "Portra 400 · 롤 07")
-        #expect(film.memo == "애월 카페 2층 창가. 콩이가 처음으로 바다 보고 짖음.")
         // 파일의 11월 20일이 아니라 앱에서 바꾼 날짜다.
         #expect(film.day == "2026-10-02")
     }
@@ -262,6 +278,95 @@ struct WidgetSupplierTests {
 
         let full = try await supplier().refresh(now: now, timeZone: seoul)
         #expect(try await offline.refresh(now: now, timeZone: seoul) == full)
+    }
+
+    @Test("가로 썸네일이 없는 옛 썸네일은 다시 그려 둘 다 있어야 하고, 새로 받지 않을 때는 정사각형만으로 남아야 한다")
+    func upgradesSquareOnlyThumbnails() async throws {
+        let full = try await supplier().refresh(now: now, timeZone: seoul)
+        let squares = Set(full.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) })
+        for name in squares { try FileManager.default.removeItem(at: store.thumbnailURL(WidgetStore.wideName(of: name))) }
+
+        var offline = try supplier()
+        offline.fetchesNewThumbnails = false
+        #expect(try await offline.refresh(now: now, timeZone: seoul) == full)
+        #expect(try thumbnailNames() == squares)
+
+        #expect(try await supplier().refresh(now: now, timeZone: seoul) == full)
+        #expect(try thumbnailNames() == referencedNames(full))
+        for name in squares { #expect(try pixelSize(of: WidgetStore.wideName(of: name)) == WidgetSupplier.wideSize) }
+    }
+
+    private func failing() throws -> MockPhotoRepository {
+        var trouble = MockPhotoRepository.Trouble()
+        trouble.failedLargeThumbnailCount = 100_000
+        return try MockPhotoRepository(library: .load(), trouble: trouble)
+    }
+
+    @Test("가로가 없는 옛 썸네일은 큰 썸네일을 받지 못해도 정사각형으로 목록에 남고, 다음에 가로를 채워야 한다")
+    func keepsOldSquaresWhenFetchFails() async throws {
+        let full = try await supplier().refresh(now: now, timeZone: seoul)
+        let squares = Set(full.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) })
+        for name in squares { try FileManager.default.removeItem(at: store.thumbnailURL(WidgetStore.wideName(of: name))) }
+
+        // 비행기 모드나 5xx에서 사진이 모두 빠져 위젯이 비던 자리다.
+        #expect(try await supplier(failing()).refresh(now: now, timeZone: seoul) == full)
+        #expect(try thumbnailNames() == squares)
+
+        #expect(try await supplier().refresh(now: now, timeZone: seoul) == full)
+        #expect(try thumbnailNames() == referencedNames(full))
+    }
+
+    @Test("가로 한 쌍이 상한을 넘으면 옛 정사각형만으로 상한 안에 남아야 한다")
+    func keepsOldSquareWhenPairOverLimit() async throws {
+        let full = try await supplier().refresh(now: now, timeZone: seoul)
+        let squares = Set(full.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) })
+        for name in squares { try FileManager.default.removeItem(at: store.thumbnailURL(WidgetStore.wideName(of: name))) }
+        let squareTotal = try squares.reduce(0) { try $0 + size(of: $1) }
+
+        // 정사각형 합만큼이면 앞의 몇 장만 새 쌍이 들어가고, 뒤는 쌍이 넘쳐 옛 정사각형으로 남는다.
+        let feeds = try await supplier(byteLimit: squareTotal).refresh(now: now, timeZone: seoul)
+        let kept = feeds.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) }
+        let onDisk = try thumbnailNames()
+        #expect(try referencedNames(feeds).filter(onDisk.contains).reduce(0) { try $0 + size(of: $1) } <= squareTotal)
+        #expect(kept.contains { !onDisk.contains(WidgetStore.wideName(of: $0)) })
+        #expect(kept.contains { onDisk.contains(WidgetStore.wideName(of: $0)) })
+    }
+
+    @Test("가로만 있고 정사각형이 없으면 둘 다 다시 그리고, 받지 못하면 그 사진만 빠져야 한다")
+    func redrawsWhenOnlyWideExists() async throws {
+        let full = try await supplier().refresh(now: now, timeZone: seoul)
+        let squares = Set(full.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) })
+        for name in squares { try FileManager.default.removeItem(at: store.thumbnailURL(name)) }
+
+        let failed = try await supplier(failing()).refresh(now: now, timeZone: seoul)
+        #expect(failed.feeds.allSatisfy { $0.onThisDay.isEmpty && $0.picks.isEmpty })
+
+        #expect(try await supplier().refresh(now: now, timeZone: seoul) == full)
+        let side = CGFloat(WidgetSupplier.thumbnailSide)
+        for name in squares { #expect(try pixelSize(of: name) == CGSize(width: side, height: side)) }
+    }
+
+    @Test("중간에 취소돼도 그때까지 쓴 썸네일은 남고, 다음 새로 고침이 이어 받아 끝내야 한다")
+    func resumesAfterCancel() async throws {
+        var trouble = MockPhotoRepository.Trouble()
+        trouble.largeThumbnailDelay = .milliseconds(40)
+        let slow = try supplier(MockPhotoRepository(library: .load(), trouble: trouble))
+        let task = Task { try await slow.refresh(now: now, timeZone: seoul) }
+        try await Task.sleep(for: .milliseconds(400))
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        let written = try thumbnailNames().filter { !$0.hasSuffix("-wide.jpg") }
+        #expect(!written.isEmpty)
+
+        // 이미 쓴 썸네일은 다시 받지 않고 쓴다.
+        var offline = try supplier()
+        offline.fetchesNewThumbnails = false
+        let partial = try await offline.refresh(now: now, timeZone: seoul)
+        #expect(Set(partial.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) }) == written)
+
+        let full = try await supplier().refresh(now: now, timeZone: seoul)
+        #expect(full.feeds.flatMap { $0.onThisDay + $0.picks }.count > partial.feeds.flatMap { $0.onThisDay + $0.picks }.count)
+        #expect(try thumbnailNames() == referencedNames(full))
     }
 
     @Test("썸네일을 받지 못한 사진만 빠지고 나머지는 써야 한다")

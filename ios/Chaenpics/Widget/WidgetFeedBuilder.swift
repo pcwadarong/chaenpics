@@ -21,7 +21,6 @@ struct WidgetFeedBuilder: Sendable {
     let photos: [Photo]
     let tags: [Tag]
     let photoTags: [PhotoTag]
-    let memos: [Memo]
     let similarGroups: [SimilarGroup]
     let similarMembers: [SimilarMember]
     /// 인물 탭에서 숨긴 사람과 반려동물. 보고 싶지 않다는 뜻이라 위젯에도 목록을 만들지 않는다.
@@ -117,19 +116,6 @@ struct WidgetFeedBuilder: Sendable {
             return kept.id == photo.id
         }
         return (photos, Set(keptByStack.values.map(\.id)))
-    }
-
-    /// 사진 메모의 첫 줄. 여러 개면 최근에 고친 것이다.
-    func memoLine(of photoId: Photo.ID) -> String? {
-        memos.filter { $0.targetKind == .photo && $0.targetId == photoId }.newestFirst
-            .lazy
-            .compactMap { memo in
-                memo.body.split(whereSeparator: \.isNewline)
-                    .lazy
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
-                    .first { !$0.isEmpty }
-            }
-            .first
     }
 }
 

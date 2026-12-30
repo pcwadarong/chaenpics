@@ -6,7 +6,7 @@ private let seoul = TimeZone(identifier: "Asia/Seoul")!
 private let utc = TimeZone(identifier: "UTC")!
 
 private func photo(_ id: String, day: String = "2026-03-01") -> WidgetPhoto {
-    WidgetPhoto(photoId: id, thumbnail: "\(id).jpg", day: day, folderName: "2026.10 제주", memo: nil, film: nil)
+    WidgetPhoto(photoId: id, thumbnail: "\(id).jpg", day: day)
 }
 
 /// 2026-12-22 서울 09:00(00:00 UTC)에 만든 목록.
@@ -153,22 +153,25 @@ struct WidgetScheduleTests {
         #expect(WidgetEmpty.noPhotos.message == "보여줄 사진이 없어요")
     }
 
-    @Test("위젯 글은 시안처럼 고른 곳과 날짜를 적어야 한다")
+    @Test("화면에 없는 고른 곳과 날짜를 VoiceOver가 읽어야 한다")
     func copy() throws {
         let travel = try #require(WidgetSchedule.slots(
             feeds: feeds(), selection: WidgetSelection(source: .folder(id: "folder-travel")),
             from: start, timeZone: seoul, count: 1
         ).firstShown)
-        #expect(travel.sourceLine == "여행 폴더에서")
-        #expect(travel.sourceChip == "여행")
-        #expect(travel.dateText == "2026.03.01")
+        #expect(travel.accessibilityLabel == "여행 폴더 사진, 2026년 3월 1일")
         #expect(travel.url?.absoluteString == "chaenpics://photo/travel-1")
 
         let favorite = try #require(WidgetSchedule.slots(
             feeds: feeds(), selection: WidgetSelection(), from: start, timeZone: seoul, count: 1
         ).firstShown)
-        #expect(favorite.sourceChip == "★ 즐겨찾기")
-        #expect(favorite.sourceLine == "1년 전 오늘 · 즐겨찾기에서")
+        #expect(favorite.accessibilityLabel.hasPrefix("즐겨찾기 사진, "))
+        #expect(favorite.accessibilityLabel.hasSuffix(", 1년 전 오늘"))
+
+        let kong = try #require(WidgetSchedule.slots(
+            feeds: feeds(), selection: WidgetSelection(source: .tag(id: "tag-kong")), from: start, timeZone: seoul, count: 1
+        ).firstShown)
+        #expect(kong.accessibilityLabel.hasPrefix("콩이 태그 사진, "))
     }
 
     @Test("편집에 저장한 글에서 고른 곳을 되살려야 한다", arguments: [

@@ -69,8 +69,6 @@ enum Theme {
         static let infoTitle = Font.body.weight(.bold)
         /// 버튼 안의 별 16pt.
         static let symbol = Font.callout
-        /// 중간 위젯의 폴더 이름 16pt.
-        static let widgetTitle = Font.callout.weight(.bold)
 
         /// 날짜, 장 수, 용량, EXIF, 필름 정보.
         static func meta(_ size: MetaSize = .regular) -> Font {

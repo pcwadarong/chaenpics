@@ -141,14 +141,10 @@ targets:
       - ChaenpicsWidget
       - Shared
       - Chaenpics/Theme/Theme.swift
-      - Chaenpics/Components/MetaBadge.swift
-      - Chaenpics/Resources/Fonts/Orbit-Regular.ttf
     info:
       path: ChaenpicsWidget/Info.plist
       properties:
         CFBundleDisplayName: Chaenpics
-        # 날짜와 필름 정보의 글꼴. 빼면 에러 없이 시스템 글꼴로 나온다.
-        UIAppFonts: [Orbit-Regular.ttf]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
