@@ -10,6 +10,9 @@ enum CleanupKind: String, CaseIterable, Sendable, Codable {
     case screenshot
     case blogWaiting = "blog_waiting"
     case blurry
+    /// 날짜를 짐작한 사진 가운데 폰이 시기를 추천한 것(`DateSuggestionScan`). 사진 한 장이나 RAW와 JPEG 묶음이 한 항목이다.
+    /// 서버는 이 분류를 몰라 다시 추천 안 함을 폰에만 둔다(`DateSuggestionDismissals`).
+    case dateSuggestion = "date_suggestion"
 }
 
 /// `dismissed_suggestions`에서 정리 화면의 "다시 추천 안 함" 한 줄. 인물 탭에서 숨긴 것은 `DismissedSuggestion`이다.

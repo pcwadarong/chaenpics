@@ -9,6 +9,8 @@ struct BatchTarget: Hashable, Sendable {
         case tags(adding: [Tag], removing: [Tag])
         /// 시각은 사진마다 그대로 두고 날짜만 옮긴다. `Photo.localClock`처럼 GMT로 읽는다.
         case day(Date)
+        /// 사진마다 다른 날로 옮긴다(정리 탭의 날짜 추천). 시각은 `day`처럼 사진마다 그대로다. 날이 없는 사진은 바꾸지 않는다.
+        case days([Photo.ID: Date])
         /// 사진마다 같은 만큼 민다. 이르게 밀면 음수다.
         case shift(minutes: Int)
         case trash
@@ -58,6 +60,10 @@ struct BatchTarget: Hashable, Sendable {
         case .move(let folder): photos.filter { $0.folderId != folder.id }
         case .tags: photos.filter { !tagChoices(changing: $0).isEmpty }
         case .day(let day): photos.filter { $0.changesDay(to: day) }
+        // 추천을 계산한 뒤 다른 곳에서 날짜를 고친 사진은 덮지 않는다. 고친 날짜가 추천보다 앞선다.
+        case .days(let days): photos.filter { photo in
+            photo.dateCertainty == .guessed && days[photo.id].map(photo.changesDay) == true
+        }
         case .shift(let minutes): minutes == 0 ? [] : photos
         case .trash, .restore: photos
         case .liveVideo(let isOn): photos.filter { isOn ? $0.canTurnLiveVideoOn : $0.hasLiveVideo }
@@ -91,7 +97,7 @@ struct BatchTarget: Hashable, Sendable {
         return switch action {
         case .move, .trash: photos.values(of: \.folderId) == confirmed.photos.values(of: \.folderId)
         case .tags: photos.allSatisfy { tagChoices(changing: $0) == confirmed.tagChoices(changing: $0) }
-        case .day, .shift: photos.values(of: \.takenAt) == confirmed.photos.values(of: \.takenAt)
+        case .day, .days, .shift: photos.values(of: \.takenAt) == confirmed.photos.values(of: \.takenAt)
         case .favorite, .restore, .liveVideo, .place: true
         }
     }
@@ -174,6 +180,7 @@ extension BatchChange {
         case .move(let folder): "\(target) \(folder.name) 폴더로 옮겼어요"
         case .tags: "사진 \(count.photoCountText)의 태그를 바꿨어요"
         case .day(let day): "\(target) \(DayText.dotted(day.gmtDay).withDirection) 바꿨어요"
+        case .days: "\(target) 추천한 날로 바꿨어요"
         case .shift(let minutes): "사진 \(count.photoCountText)의 시각을 \(minutes.signedTimeText) 밀었어요"
         case .trash: "\(target) 휴지통으로 보냈어요"
         case .restore: "\(target) 복구했어요"
@@ -189,7 +196,7 @@ extension BatchChange {
         case .favorite: "즐겨찾기 되돌리기"
         case .move: "옮기기 되돌리기"
         case .tags: "태그 되돌리기"
-        case .day: "날짜 되돌리기"
+        case .day, .days: "날짜 되돌리기"
         case .shift: "시간 밀기 되돌리기"
         case .trash: "휴지통에서 꺼내기"
         case .restore: "복구 되돌리기"
@@ -208,6 +215,7 @@ extension BatchChange {
         case .move, .trash: "\(target) 원래 있던 폴더로 되돌려요"
         case .tags: "\(target) 태그를 바꾸기 전으로 되돌려요"
         case .day(let day): "\(target) \(DayText.dotted(day.gmtDay).withDirection) 바꾸기 전의 날짜로 되돌려요"
+        case .days: "\(target) 추천한 날로 바꾸기 전의 날짜로 되돌려요"
         case .shift(let minutes): "\(target) \(minutes.signedTimeText) 밀기 전의 시각으로 되돌려요"
         case .restore: "\(target) 다시 휴지통으로 보내요. 남은 날은 30일부터 다시 세요"
         case .liveVideo(false): "사진 \(count.photoCountText)의 라이브를 다시 켜요"
@@ -222,7 +230,7 @@ extension BatchChange {
         case .favorite: "즐겨찾기를 또 바꾼"
         case .move: "다른 폴더로 또 옮긴"
         case .tags: "같은 태그를 또 바꾼"
-        case .day, .shift: DateChange.laterChange
+        case .day, .days, .shift: DateChange.laterChange
         case .trash: "휴지통에서 꺼냈거나, 다시 버렸거나, 완전히 지운"
         case .restore: "다시 휴지통으로 보낸"
         case .liveVideo(false): "라이브를 다시 켠"

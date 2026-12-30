@@ -167,22 +167,45 @@ final class BatchSender {
 /// 알림에 보이는 글.
 @MainActor
 extension BatchSender.Sending {
-    /// "사진 2장 옮기는 중"
-    var progressMessage: String {
-        "사진 \(ids.count.photoCountText) \(form.target.action == .trash ? "삭제하는" : "옮기는") 중"
+    /// 이 줄로 보내는 일의 글. 옮기기, 삭제, 정리 탭의 날짜 맞추기다.
+    private var words: Words {
+        let photos = "사진 \(ids.count.photoCountText)"
+        return switch form.target.action {
+        case .trash: Words(
+            doing: "\(photos) 삭제하는 중", uncertain: "삭제됐는지", nothing: "아무것도 삭제하지", more: "더 삭제하지",
+            failed: "\(photos)을 삭제하지"
+        )
+        case .days: Words(
+            doing: "\(photos) 날짜를 바꾸는 중", uncertain: "날짜가 바뀌었는지", nothing: "아무 날짜도 바꾸지", more: "더 날짜를 바꾸지",
+            failed: "\(photos)의 날짜를 바꾸지"
+        )
+        default: Words(
+            doing: "\(photos) 옮기는 중", uncertain: "옮겨졌는지", nothing: "아무것도 옮기지", more: "더 옮기지",
+            failed: "\(photos)을 옮기지"
+        )
+        }
     }
+
+    private struct Words {
+        let doing: String
+        let uncertain: String
+        let nothing: String
+        let more: String
+        let failed: String
+    }
+
+    /// "사진 2장 옮기는 중"
+    var progressMessage: String { words.doing }
 
     /// 보내지 못한 까닭. 다시 하기 전에 할 일이 있거나(새로 불러오기, 남은 변경) 더 바꿀 사진이 없으면(묶음이 달라짐) 그 글을 그대로 쓴다.
     /// 시트의 "다시 확인해 주세요"는 시트가 닫혀 쓸 수 없어, 사진이 달라져 멈춘 것은 짧은 글로 바꾼다. 다시 고르면 새 장 수로 확인받는다.
     var failureMessage: String {
-        let isTrash = form.target.action == .trash
-        if form.isUncertain { return isTrash ? "삭제됐는지 확인하지 못했어요" : "옮겨졌는지 확인하지 못했어요" }
-        if form.isPartlyChanged { return "사진 일부가 이미 바뀌어 있어 더 \(isTrash ? "삭제하지" : "옮기지") 않았어요" }
+        let words = words
+        if form.isUncertain { return "\(words.uncertain) 확인하지 못했어요" }
+        if form.isPartlyChanged { return "사진 일부가 이미 바뀌어 있어 \(words.more) 않았어요" }
         // 다시 읽어 바뀐 것을 알면(`BatchForm.settle`) 앞의 실패 글이 남아 있어도 이 글이 먼저다.
-        if !form.isConfirming, form.hasPhotosToChange {
-            return "그사이 사진이 바뀌어 아무것도 \(isTrash ? "삭제하지" : "옮기지") 않았어요"
-        }
-        if form.hasPlainFailure { return "사진 \(ids.count.photoCountText)을 \(isTrash ? "삭제하지" : "옮기지") 못했어요" }
+        if !form.isConfirming, form.hasPhotosToChange { return "그사이 사진이 바뀌어 \(words.nothing) 않았어요" }
+        if form.hasPlainFailure { return "\(words.failed) 못했어요" }
         // 시트의 글은 시트를 닫고 아래 알림을 보라고 한다. 여기는 그 알림과 나란히 떠 있다.
         return switch form.errorMessage {
         case ConfirmedSave.pendingMessage: "앞서 보내지 못한 변경이 남아 있어 보내지 않았어요"

@@ -324,7 +324,7 @@ extension PhotoEditor {
         switch confirmed.action {
         case .favorite: for photo in confirmed.photos { await favoriteSaves[photo.id]?.value }
         case .tags: for photo in confirmed.photos { await tagSaves[photo.id]?.value }
-        case .move, .day, .shift, .trash, .restore, .liveVideo, .place: break
+        case .move, .day, .days, .shift, .trash, .restore, .liveVideo, .place: break
         }
         if confirmed.action == .restore {
             let target = confirmed.refreshed(from: try await repository.trashedPhotos().map(\.photo))
@@ -404,6 +404,9 @@ extension PhotoEditor {
             saved = (change.id, change.changedCount, change.isUndone)
         case .day(let day):
             saved = try await setTakenAt(of: target, changeId: changeId) { $0.takenAtMoved(to: day) }
+        case .days(let days):
+            // `changingPhotos`에는 날이 있는 사진만 든다.
+            saved = try await setTakenAt(of: target, changeId: changeId) { $0.takenAtMoved(to: days[$0.id] ?? $0.localClock) }
         case .shift(let minutes):
             saved = try await setTakenAt(of: target, changeId: changeId) { $0.takenAtShifted(byMinutes: minutes) }
         case .trash:
@@ -456,6 +459,7 @@ extension PhotoEditor {
         // 사진 정보에도 남긴다. 거기에 앞서 바꾼 롤 날짜만 보이면, 이미 더 바뀐 사진이라 되돌리기가 늘 거절된다.
         let dateAction: DateChange.Action? = switch target.action {
         case .day(let day): .day(DayText.dotted(day.gmtDay))
+        case .days: .suggestedDays
         case .shift(let minutes): .shift(minutes: minutes)
         case .favorite, .move, .tags, .trash, .restore, .liveVideo, .place: nil
         }
@@ -515,7 +519,7 @@ extension PhotoEditor {
         case .tags(let adding, let removing):
             let current = if let photoTags { photoTags } else { try await repository.photoTags() }
             showTags((adding + removing).map(\.id), of: change.fileNames.keys, in: current)
-        case .day, .shift: savedEdits += photos.map(SavedEdit.currentTakenAt)
+        case .day, .days, .shift: savedEdits += photos.map(SavedEdit.currentTakenAt)
         case .trash: savedEdits.append(.restored(photos.filter { $0.deletedAt == nil }))
         case .restore: savedEdits.append(.trashed(Set(photos.filter { $0.deletedAt != nil }.map(\.id))))
         case .liveVideo: savedEdits += photos.map(SavedEdit.currentLiveVideo)

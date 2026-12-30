@@ -5,6 +5,8 @@ struct DateChange: Identifiable, Hashable, Sendable {
     enum Action: Hashable, Sendable {
         /// 고른 날짜로 옮겼다. "2026.10.05"
         case day(String)
+        /// 사진마다 추천한 날로 옮겼다(정리 탭의 날짜 추천).
+        case suggestedDays
         /// 사진마다 같은 만큼 밀었다. 이르게 밀면 음수다.
         case shift(minutes: Int)
     }
@@ -35,6 +37,7 @@ extension DateChange {
     var summary: String {
         switch action {
         case .day(let day): "\(name)을 \(day.withDirection) 바꿨어요"
+        case .suggestedDays: "\(name)을 추천한 날로 바꿨어요"
         case .shift(let minutes): "\(name)의 시각을 \(minutes.signedTimeText) 밀었어요"
         }
     }
@@ -45,6 +48,7 @@ extension DateChange {
     var undoTitle: String {
         switch action {
         case .day: rollNo == nil ? "날짜 되돌리기" : "롤 날짜 되돌리기"
+        case .suggestedDays: "날짜 되돌리기"
         case .shift: "시간 밀기 되돌리기"
         }
     }
@@ -53,6 +57,7 @@ extension DateChange {
         let target = Self.target(rollNo: rollNo, count: photoIds.count)
         return switch action {
         case .day(let day): "\(target) \(day.withDirection) 바꾸기 전의 날짜로 되돌려요"
+        case .suggestedDays: "\(target) 추천한 날로 바꾸기 전의 날짜로 되돌려요"
         case .shift(let minutes): "\(target) \(minutes.signedTimeText) 밀기 전의 시각으로 되돌려요"
         }
     }

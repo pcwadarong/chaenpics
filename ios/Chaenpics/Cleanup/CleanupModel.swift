@@ -18,21 +18,29 @@ final class CleanupModel: MoveDestinations {
     private(set) var keepingTagIds: Set<Tag.ID> = []
     /// 남기기를 저장하지 못한 임시 태그.
     private var failedKeepIds: Set<Tag.ID> = []
+    /// 표지 사진 id마다의 날짜 추천. 계산이 끝난 만큼 들어온다(`scanDates`).
+    private(set) var dateSuggestions: [Photo.ID: [DateSuggestion]] = [:]
+    @ObservationIgnored private var dateScan: DateSuggestionScan?
     private let repository: any PhotoRepository
     private let editor: PhotoEditor
+    private let dismissals: DateSuggestionDismissals
     private let now: @Sendable () -> Date
 
-    init(repository: any PhotoRepository, editor: PhotoEditor, now: @escaping @Sendable () -> Date = { .now }) {
+    init(
+        repository: any PhotoRepository, editor: PhotoEditor, dismissals: DateSuggestionDismissals = .live,
+        now: @escaping @Sendable () -> Date = { .now }
+    ) {
         self.repository = repository
         self.editor = editor
+        self.dismissals = dismissals
         self.now = now
         let copies = LastCopyGroups()
-        loader = Loader(editor: editor) { try await Self.fetch(from: repository, copies: copies, now: now) }
+        loader = Loader(editor: editor) { try await Self.fetch(from: repository, copies: copies, dismissals: dismissals, now: now) }
     }
 
     /// 사진이 많아도 화면이 멈추지 않게 메인 스레드 밖에서 계산한다.
     private nonisolated static func fetch(
-        from repository: any PhotoRepository, copies: LastCopyGroups, now: @Sendable () -> Date
+        from repository: any PhotoRepository, copies: LastCopyGroups, dismissals: DateSuggestionDismissals, now: @Sendable () -> Date
     ) async throws -> CleanupContents {
         async let photos = repository.allPhotos()
         async let folders = repository.folders()
@@ -41,12 +49,14 @@ final class CleanupModel: MoveDestinations {
         async let inboxId = repository.inboxFolderId()
         async let tags = repository.tags()
         async let photoTags = repository.photoTags()
+        async let faces = repository.faceSpots()
         async let copyRead = copies.read(from: repository)
-        let (allPhotos, dismissedItems, copy) = try await (photos, dismissed, copyRead)
+        let (allPhotos, serverDismissed, copy) = try await (photos, dismissed, copyRead)
+        let dismissedItems = serverDismissed + dismissals.items
         let copyGroups = await copies.settle(copy, photos: allPhotos, dismissed: dismissedItems)
         return try await CleanupContents(
             photos: allPhotos, folders: folders, similarMembers: members, dismissed: dismissedItems,
-            tags: tags, photoTags: photoTags, copies: copyGroups, copyFailure: copy.failure, inboxId: inboxId, readAt: now()
+            tags: tags, photoTags: photoTags, faces: faces, copies: copyGroups, copyFailure: copy.failure, inboxId: inboxId, readAt: now()
         )
     }
 
@@ -65,7 +75,10 @@ final class CleanupModel: MoveDestinations {
         let targets = Dictionary(uniqueKeysWithValues: ids.map { id in
             (id, given[id] ?? (isDismissed ? shownCopies[id]?.dismissalIds : loader.value?.dismissalIds(restoring: id)) ?? [id])
         })
-        let results = await Self.forEach(ids, limit: Self.maxConcurrentSaves) { [repository] id in
+        // 날짜 추천은 서버가 모르는 분류라 폰에만 두고, 한 번에 쓴다.
+        let dateIds = ids.filter { $0.kind == .dateSuggestion }
+        if !dateIds.isEmpty { dismissals.set(isDismissed, dateIds.map(\.targetId), at: now()) }
+        let results = await Self.forEach(ids.filter { $0.kind != .dateSuggestion }, limit: Self.maxConcurrentSaves) { [repository] id in
             // 짝마다 남은 기록을 차례로 지운다. 항목의 id가 맨 뒤라 중간에 실패해도 다시 저장할 수 있다.
             var saved: [CleanupItem.ID] = []
             do {
@@ -164,8 +177,23 @@ final class CleanupModel: MoveDestinations {
     func items(_ kind: CleanupKind) -> [CleanupItem] { items(kind, hiding: trashingIds) }
 
     /// 줄을 돌아 만드는 `trashingIds`를 항목마다 다시 만들지 않게 한 번 받아 넘긴다.
+    /// 날짜 추천은 날짜를 바꾸러 보내는 중인 사진도 뺀다. 저장이 끝나면 고친 날짜가 되어 목록에서 빠진다.
     private func items(_ kind: CleanupKind, hiding trashing: Set<Photo.ID>) -> [CleanupItem] {
-        (loader.value?.items(kind) ?? []).flatMap { shown($0, hiding: trashing) }
+        guard kind == .dateSuggestion else { return (loader.value?.items(kind) ?? []).flatMap { shown($0, hiding: trashing) } }
+        let sending = editor.batchSender.hiddenIds(shownEditCount: loader.appliedEditCount)
+        return (loader.value?.dateItems(dateSuggestions) ?? [])
+            .filter { !savingIds.contains($0.id) && $0.photos.allSatisfy { !sending.contains($0.id) } }
+    }
+
+    /// 날짜를 짐작한 사진의 추천을 계산한다. 정리 탭이 보이는 동안만 돌고, 떠나면 멈춘다. 다시 오면 끝낸 사진은 건너뛴다.
+    /// 목록을 다시 읽거나 사진을 고칠 때마다 다시 부른다. 바뀐 것이 없으면 저장한 결과만 내보낸다(`DateSuggestionScan`).
+    func scanDates(ledger: AnalysisLedger?) async {
+        guard let input = loader.value?.dateSuggestionInput else { return }
+        let scan = dateScan ?? DateSuggestionScan(cacheFile: ledger.map(DateSuggestionScan.standardFile))
+        dateScan = scan
+        await scan.run(input, ledger: ledger) { found in
+            if found != dateSuggestions { dateSuggestions = found }
+        }
     }
 
     /// 분류마다 보이는 항목. 줄을 돌아 만드는 `trashingIds`를 한 번만 만든다.

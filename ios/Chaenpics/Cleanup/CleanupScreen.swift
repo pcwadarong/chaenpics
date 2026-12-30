@@ -98,11 +98,15 @@ private struct CleanupHome: View {
 
     /// 계산이 돌지 않는 빌드(UI 테스트)에는 없다.
     @Environment(AnalysisProgress.self) private var analysis: AnalysisProgress?
+    @Environment(\.analysisLedger) private var ledger
     /// 사용자가 고른 분류. 비어서 보이지 않는 분류면 보이는 분류가 따로 정해진다(`CleanupModel.shownKind`).
     @State private var preferredKind = CleanupKind.largeVideo
     @State private var selection = CleanupSelection()
     @State private var trashTarget: BatchTarget?
     @State private var moveForm: MoveForm?
+    /// 날짜 추천 항목마다 고른 추천의 근거 사진.
+    @State private var dateChoices: [CleanupItem.ID: Photo.ID] = [:]
+    @State private var dateTarget: BatchTarget?
 
     var body: some View {
         let itemsByKind = model.itemsByKind
@@ -124,7 +128,13 @@ private struct CleanupHome: View {
             .refreshesLibrary()
             .background(SwipeBackEnabler())
             .screenBackground()
-            if !selection.isEmpty { bar(items) }
+            if !selection.isEmpty {
+                if kind == .dateSuggestion { dateBar(items) } else { bar(items) }
+            }
+        }
+        // 정리 탭이 보이는 동안만 계산하고, 사진을 열거나 다른 탭으로 가면 멈춘다. 목록을 다시 읽거나 사진을 고치면 다시 맞춰 본다.
+        .task(id: DateScanKey(loaded: model.loader.loadedCount, edits: model.loader.appliedEditCount)) {
+            await model.scanDates(ledger: ledger)
         }
         .sheet(item: $moveForm) { form in
             MoveSheet(form: form) { selection.clear() }
@@ -197,7 +207,10 @@ private struct CleanupHome: View {
                         .font(Theme.Fonts.body)
                         .foregroundStyle(Theme.Colors.pencil)
                 }
-                CleanupGrid(items: items, selection: $selection, repository: repository, folderName: contents.folderName) { photo, item in
+                CleanupGrid(
+                    items: items, selection: $selection, repository: repository, folderName: contents.folderName,
+                    dateChoices: dateChoices, chooseDate: { dateChoices[$0.id] = $1.id }
+                ) { photo, item in
                     openPhoto(photo, of: item, in: items)
                 }
             }
@@ -243,15 +256,50 @@ private struct CleanupHome: View {
         }
     }
 
+    /// 날짜 추천의 막대. 지우거나 옮기지 않고, 다시 추천 안 함과 날짜 맞추기만 둔다.
+    private func dateBar(_ items: [CleanupItem]) -> some View {
+        let target = selection.dateTarget(in: items, choices: dateChoices)
+        let count = target?.photos.count ?? 0
+        let isTooMany = count > CleanupSelection.maxTrashCount
+        let summary = "\(count.photoCountText) 선택"
+
+        return CleanupSelectionBar(
+            summary: isTooMany ? "\(summary) · 한 번에 \(CleanupSelection.maxTrashCount.countText)장까지" : summary,
+            clear: { selection.clear() }
+        ) {
+            SelectionBarButton(title: "다시 추천 안 함", spokenTitle: "고른 것 다시 추천 안 함") {
+                let ids = selection.itemIds(in: items)
+                selection.clear()
+                Task { await model.setDismissed(true, ids) }
+            }
+            SelectionBarButton(title: "날짜 맞추기", spokenTitle: "고른 사진 추천한 날로 날짜 맞추기", prominence: .accentOnInk) {
+                dateTarget = target
+            }
+            // 고른 사진이 모두 이미 추천한 날이면 바꿀 것이 없다.
+            .disabled(isTooMany || target?.changingPhotos.isEmpty != false)
+            // 확인하면 저장은 뒤에서 한다. 그동안 그 줄은 목록에서 빠지고, 되돌리기와 실패는 아래 알림이 맡는다.
+            .dateConfirmation($dateTarget) { target in
+                editor.batchSender.send(BatchForm(target: target, editor: editor))
+                selection.clear()
+            }
+        }
+    }
+
     /// 한 장짜리 항목은 이 분류의 사진을 이어서 넘겨 보고, 묶음은 그 묶음 안에서만 넘긴다.
+    /// 날짜 추천은 날짜를 바꿀 사진과 고른 근거 사진을 넘겨 가며 견준다(RAW 짝은 표지만).
     private func openPhoto(_ photo: Photo, of item: CleanupItem, in items: [CleanupItem]) {
+        if item.id.kind == .dateSuggestion {
+            let pair = [item.photos[0], item.chosenDateSuggestion(dateChoices[item.id]).evidence]
+            return open(.photo(photo.id, in: pair.map(\.id), from: CleanupKind.dateSuggestion.title))
+        }
         let photos = item.isGroup ? item.photos : items.flatMap(\.photos)
         open(.photo(photo.id, in: photos.map(\.id), from: AppTab.cleanup.label))
     }
 
     private func card(_ cardKind: CleanupKind, selected: CleanupKind, items: [CleanupItem]) -> some View {
         let isSelected = cardKind == selected
-        let bytes = items.reduce(0) { $0 + $1.bytes }.savingText
+        // 날짜 추천은 지우지 않아 아낄 용량을 적지 않는다.
+        let bytes = cardKind == .dateSuggestion ? "" : items.reduce(0) { $0 + $1.bytes }.savingText
         let description = "\(cardKind.summary) \(items.count.countText)\(cardKind.unit)"
 
         return Button { preferredKind = cardKind } label: {
@@ -272,7 +320,7 @@ private struct CleanupHome: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(cardKind.title), \(description), \(bytes)")
+        .accessibilityLabel([cardKind.title, description, bytes].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -350,7 +398,26 @@ private struct DismissedCleanupScreen: View {
     }
 }
 
+/// 정리 탭이 날짜 추천을 다시 맞춰 볼 때. 목록을 새로 읽었거나 저장한 수정을 반영했을 때다.
+private struct DateScanKey: Hashable {
+    let loaded: Int
+    let edits: Int
+}
+
 private extension View {
+    /// "날짜 맞추기"의 장 수 확인. 삭제 확인(`trashConfirmation`)처럼 버튼에서 나온 작은 창이고, 바깥을 누르면 아무것도 하지 않는다.
+    /// 대상은 창을 연 순간의 것으로 정해 둔다. 사진마다 날이 달라 날짜는 적지 않고, 줄마다 보인 날로 간다는 것만 적는다.
+    func dateConfirmation(_ target: Binding<BatchTarget?>, confirm: @escaping (BatchTarget) -> Void) -> some View {
+        confirmationDialog(
+            "날짜 맞추기", isPresented: Binding(get: { target.wrappedValue != nil }, set: { if !$0 { target.wrappedValue = nil } }),
+            titleVisibility: .hidden, presenting: target.wrappedValue
+        ) { target in
+            Button("사진 \(target.changingPhotos.count.photoCountText) 날짜 맞추기") { confirm(target) }
+        } message: { _ in
+            Text("사진마다 고른 추천 날짜로 바꿔요. 시각은 그대로예요.")
+        }
+    }
+
     /// 고르는 동안 하단 탭을 숨겨 그 자리에 막대를 둔다. 다른 화면으로 가면 탭을 다시 보인다.
     func selectsCleanupItems(_ selection: CleanupSelection) -> some View {
         modifier(CleanupSelecting(isSelecting: !selection.isEmpty))
@@ -383,6 +450,7 @@ extension CleanupKind {
         case .screenshot: "스크린샷"
         case .blogWaiting: "블로그 대기"
         case .blurry: "흐린 사진"
+        case .dateSuggestion: "날짜 추천"
         }
     }
 
@@ -394,6 +462,7 @@ extension CleanupKind {
         case .screenshot: "화면 녹화 포함"
         case .blogWaiting: "가져온 지 30일 넘음"
         case .blurry: "흔들림·초점 나감"
+        case .dateSuggestion: "날짜를 짐작한 사진"
         }
     }
 
@@ -401,7 +470,7 @@ extension CleanupKind {
         switch self {
         case .largeVideo: "개"
         case .similarGroup, .copyPair: "묶음"
-        case .screenshot, .blogWaiting, .blurry: "장"
+        case .screenshot, .blogWaiting, .blurry, .dateSuggestion: "장"
         }
     }
 }

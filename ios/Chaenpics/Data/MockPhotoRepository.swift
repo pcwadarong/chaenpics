@@ -952,6 +952,9 @@ actor MockPhotoRepository: PhotoRepository {
             if !library.copyPairs.contains(where: { $0.targetId == id.targetId }) { throw PhotoRepositoryError.invalidRequest }
         case .largeVideo, .screenshot, .blogWaiting, .blurry:
             _ = try index(of: id.targetId)
+        case .dateSuggestion:
+            // 서버처럼 모르는 분류는 400이다. 앱은 이 분류를 폰에만 둔다(`DateSuggestionDismissals`).
+            throw PhotoRepositoryError.invalidRequest
         }
         dismissedCleanupAt[id] = isDismissed ? now() : nil
     }

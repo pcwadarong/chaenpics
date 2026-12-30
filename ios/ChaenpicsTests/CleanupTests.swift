@@ -420,7 +420,8 @@ struct CleanupModelTests {
     func hidesEmptyKinds() async throws {
         let screen = await open(MockPhotoRepository(library: library))
         let byKind = screen.model.itemsByKind
-        #expect(CleanupModel.visibleKinds(byKind) == CleanupKind.allCases)
+        // 날짜 추천은 폰에서 견준 뒤에야 항목이 생긴다(`DateSuggestionCleanupTests`).
+        #expect(CleanupModel.visibleKinds(byKind) == CleanupKind.allCases.filter { $0 != .dateSuggestion })
         #expect(CleanupModel.shownKind(preferring: .blurry, among: CleanupModel.visibleKinds(byKind)) == .blurry)
 
         var empty = byKind
