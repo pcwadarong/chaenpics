@@ -9,8 +9,45 @@ struct InPlaceOpening: Equatable {
     let id = UUID()
     /// 목록 화면이 사진 화면을 열었으면 참이다. 사진 화면에서 돌아와 목록을 다시 그려도 또 열지 않는다.
     var hasOpened = false
-    /// 사진 화면에서 마지막으로 본 사진. 넘겨 보다 돌아오면 목록이 그 칸을 보여 준다.
-    var lastShown: Photo.ID?
+    /// 목록 바로 위의 사진 화면에서 마지막으로 본 사진.
+    private(set) var lastShown: Photo.ID?
+    /// 그 사진 화면을 닫아 목록으로 돌아왔을 때 스크롤할 칸. 목록이 한 번 꺼내 쓰면 비운다.
+    /// 하위 폴더나 검색에서 돌아올 때는 채우지 않아 보던 자리에 둔다.
+    private(set) var returning: Photo.ID?
+
+    /// 목록 바로 위의 사진 화면이 보여 주는 사진이 바뀌었다.
+    mutating func show(_ photoId: Photo.ID) { lastShown = photoId }
+
+    /// 폴더 탭의 길이 바뀌었다. 이 목록 바로 위의 사진 화면을 닫았을 때만 돌아올 칸을 정한다.
+    /// 목록이 나타났는지로 가르지 않는다. 목록을 빨리 읽으면 목록이 처음 나타나는 것이 사진 화면을 연 뒤일 수 있다.
+    mutating func pathChanged(from old: [FolderRoute], to new: [FolderRoute]) {
+        guard hasOpened, new.last == route, old.dropLast().last == route, case .photo? = old.last else { return }
+        returning = lastShown
+    }
+
+    /// 목록이 스크롤할 칸. 꺼내면 비운다.
+    mutating func takeReturn() -> Photo.ID? {
+        defer { returning = nil }
+        return returning
+    }
+
+    /// 폴더 탭의 길이 바뀐 뒤에도 이 요청을 들고 있을지. 목록이 길에서 빠졌으면 버린다.
+    /// 아직 사진을 열지 않았는데 그 위에 다른 화면이 쌓였으면 버린다. 읽기가 늦게 끝나 그 위에 사진이 열리면 안 된다.
+    func isKept(in path: [FolderRoute]) -> Bool {
+        guard path.contains(route) else { return false }
+        return hasOpened || path.last == route
+    }
+
+    /// 연결 보기로 열 때의 태그.
+    var tagId: Tag.ID? {
+        if case .tag(let id) = route { id } else { nil }
+    }
+
+    /// 연결 보기가 위젯 태그의 전체 목록을 보여 주는지. 같은 화면에서 가운데를 다른 사람으로 옮겼거나 이웃·여행으로 좁혔으면
+    /// 아니다. 그때는 칸을 넘기지 않아 옛 목록에서 열지 않고, 화면이 되돌린 뒤에 연다.
+    func isWholeList(center: Tag.ID, neighbor: Tag.ID?, trip: Folder.ID?) -> Bool {
+        tagId == center && neighbor == nil && trip == nil
+    }
 
     enum Target: Equatable {
         /// 이 칸을 누른 것처럼 연다. RAW와 함께 찍은 칸이면 표지다.
@@ -80,10 +117,20 @@ private struct InPlaceOpener: ViewModifier {
                 of: Key(id: opening?.id, hasOpened: opening?.hasOpened ?? false, isLoaded: sections != nil, expandedStackIds: expandedStackIds),
                 initial: true
             ) { openIfReady() }
-            // 돌아오면 넘겨 보던 마지막 사진의 칸을 목록 가운데에 둔다. 사진 화면에 가려 있는 동안에는 스크롤이 먹지 않아 나타날 때 한다.
-            .onAppear {
-                if let current = opening, current.hasOpened, let photoId = current.lastShown { reveal = GridReveal(photoId: photoId) }
-            }
+            // 사진 화면에서 돌아오면 넘겨 보던 마지막 사진의 칸을 목록 가운데에 둔다. 가려 있는 동안에는 스크롤이 먹지 않아
+            // 길이 바뀐 뒤 목록이 나타날 때 한다. 둘 중 먼저 오는 쪽이 꺼내 한 번만 스크롤한다.
+            .onAppear(perform: revealReturn)
+            .onChange(of: opening?.returning) { revealReturn() }
+    }
+
+    private func revealReturn() {
+        guard let photoId = opening?.takeReturn() else { return }
+        // 목록을 빨리 읽어 그리드를 한 번도 그리지 않은 채 사진 화면에 가렸으면, 돌아와 처음 그릴 때 그릴 범위를 맨 위로 다시 잡아
+        // 바로 준 스크롤이 덮인다(받은 편지함 310장에서 봄). 처음 그리기가 끝난 뒤에 준다.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            reveal = GridReveal(photoId: photoId)
+        }
     }
 
     private func openIfReady() {

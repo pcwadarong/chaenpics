@@ -138,7 +138,6 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(petName.appears(within: 5))
     }
 
-    /// 새 폴더와 하위 폴더를 만들었을 때, 바로 보이고 들어갈 수 있으며 고른 순서대로 놓여야 한다
     /// 위젯을 누르면 고른 곳의 목록 안에서 사진을 열고, 넘기면 그 목록의 사진이, 닫으면 그 목록이 나와야 한다.
     func testWidgetOpensInPlace() {
         app.launch()
@@ -176,6 +175,22 @@ final class FolderUITests: AppUITestCase {
         pageStarting("7장 중 ")
         capture("widget-in-place-person")
         back(to: "엄마")
+        // 같은 화면에서 콩이를 가운데로 옮긴 뒤 엄마 위젯을 또 누르면 콩이가 아니라 엄마의 목록에서 열어야 한다.
+        let kongi = app.buttons["콩이, 함께 3장"]
+        XCTAssertTrue(kongi.appears(within: 5))
+        kongi.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["엄마, 함께 3장"].appears(within: 5))
+        openWidgetLink("chaenpics://photo/photo-28?from=tag:tag-mom")
+        pageStarting("7장 중 ")
+        back(to: "엄마")
+        // 이웃으로 좁혀 두어도 엄마의 전체 사진 안에서 연다.
+        let kongiAgain = app.buttons["콩이, 함께 3장"]
+        XCTAssertTrue(kongiAgain.appears(within: 5))
+        kongiAgain.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { self.photoButtons.count == 3 })
+        openWidgetLink("chaenpics://photo/photo-28?from=tag:tag-mom")
+        pageStarting("7장 중 ")
+        back(to: "엄마")
         back(to: "폴더")
 
         // 고르는 중이면 고른 것을 버리지 않고 알리기만 한다.
@@ -188,6 +203,30 @@ final class FolderUITests: AppUITestCase {
         capture("widget-in-place-selecting")
     }
 
+    /// 위젯으로 연 목록은 사진 화면에서 돌아올 때만 마지막 사진의 칸으로 가고, 검색에 갔다 돌아올 때는 보던 자리에 있어야 한다.
+    func testWidgetReturnScrollsOnce() {
+        app.launchEnvironment["MOCK_EXTRA_PHOTOS"] = "300"
+        app.launch()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '받은 편지함'")).firstMatch.appears(within: 10))
+        openWidgetLink("chaenpics://photo/photo-many-150?from=folder:folder-inbox")
+        pageStarting("310장 중 ")
+        back(to: "받은 편지함")
+        let widgetDay = app.buttons.matching(NSPredicate(format: "label CONTAINS '2026.12.12'"))
+        XCTAssertTrue(waitUntil(timeout: 5) { widgetDay.allElementsBoundByIndex.contains(where: \.isHittable) }, "돌아오면 그 칸이 보인다")
+        // 그 날에서 멀어진 뒤 검색에 갔다 온다.
+        for _ in 0..<4 { app.swipeUp() }
+        XCTAssertFalse(widgetDay.allElementsBoundByIndex.contains(where: \.isHittable))
+        let seen = photoButtons.allElementsBoundByIndex.first(where: \.isHittable)?.label
+        open("검색")
+        XCTAssertTrue(app.searchFields.firstMatch.appears(within: 5))
+        swipeFromLeftEdge()
+        XCTAssertTrue(app.searchFields.firstMatch.disappears(within: 5))
+        sleep(1)
+        XCTAssertFalse(widgetDay.allElementsBoundByIndex.contains(where: \.isHittable), "위젯 사진의 칸으로 또 스크롤하지 않는다")
+        XCTAssertEqual(photoButtons.allElementsBoundByIndex.first(where: \.isHittable)?.label, seen)
+        capture("widget-return-after-search")
+    }
+
     /// 값이 `prefix`로 시작하는 사진 화면의 쪽. 순서를 정하지 않고 몇 장 안에서 열렸는지만 볼 때 쓴다.
     @discardableResult
     private func pageStarting(_ prefix: String) -> XCUIElement {
@@ -196,6 +235,7 @@ final class FolderUITests: AppUITestCase {
         return page
     }
 
+    /// 새 폴더와 하위 폴더를 만들었을 때, 바로 보이고 들어갈 수 있으며 고른 순서대로 놓여야 한다
     func testCreateFolders() {
         app.launch()
         createFolder("빈 폴더", from: "새 폴더")

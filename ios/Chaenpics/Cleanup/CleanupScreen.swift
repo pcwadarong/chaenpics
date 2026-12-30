@@ -361,14 +361,29 @@ private struct CleanupSelecting: ViewModifier {
     let isSelecting: Bool
 
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
+    @Environment(\.hasPickedPhotos) private var hasPickedPhotos
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: isSelecting) { isSelectingPhotos.wrappedValue = isSelecting }
+            // 정리 항목은 고른 것이 있을 때만 고르는 중이라 두 값이 같다.
+            .onChange(of: isSelecting) {
+                isSelectingPhotos.wrappedValue = isSelecting
+                hasPickedPhotos.wrappedValue = isSelecting
+            }
             // 고르는 화면만 값을 바꾼다(`PhotoSelecting`과 같다). 탭을 옮길 때 고르지 않던 탭이 늦게 사라지며
             // 돌아온 탭의 고르는 중을 끄지 않게 한다.
-            .onAppear { if isSelecting { isSelectingPhotos.wrappedValue = true } }
-            .onDisappear { if isSelecting { isSelectingPhotos.wrappedValue = false } }
+            .onAppear {
+                if isSelecting {
+                    isSelectingPhotos.wrappedValue = true
+                    hasPickedPhotos.wrappedValue = true
+                }
+            }
+            .onDisappear {
+                if isSelecting {
+                    isSelectingPhotos.wrappedValue = false
+                    hasPickedPhotos.wrappedValue = false
+                }
+            }
     }
 }
 

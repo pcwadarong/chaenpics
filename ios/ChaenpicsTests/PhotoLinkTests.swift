@@ -325,19 +325,87 @@ struct PhotoLinkTests {
         #expect(opener.notice == nil)
     }
 
-    @Test("사진을 고르는 중이면 고른 것을 버리지 않고 마치고 다시 누르라고 알려야 한다")
+    @Test("고른 사진이 있으면 고른 것을 버리지 않고 마치고 다시 누르라고 알려야 한다")
     func selectingKeepsSelection() async throws {
         let opener = PhotoLinkOpener(repository: MockPhotoRepository(library: try .load())) { true }
-        opener.isSelectingPhotos = true
+        opener.hasPickedPhotos = true
         opener.show(.open("photo-01", in: .favorites))
         #expect(opener.opening == nil)
         #expect(opener.notice?.message == "고르기를 마치고 다시 눌러 주세요")
         #expect(opener.notice?.showsOverSheets == false, "시트가 없어 고르는 중 막대 위에 알린다")
 
-        opener.isSelectingPhotos = false
+        opener.hasPickedPhotos = false
         opener.show(.open("photo-01", in: .favorites))
         #expect(opener.opening?.photoId == "photo-01")
         #expect(opener.opening?.place == .favorites)
+    }
+
+    @Test("고르기만 켜고 아무것도 안 골랐으면 고른 것이 없어야 한다. 휴지통의 폴더 칸 화면은 늘 고르는 모양이라 위젯을 막으면 안 된다")
+    func pickedOnlyWhenChosen() throws {
+        #expect(!PhotoSelection.hasPicked(nil))
+        var selection = PhotoSelection()
+        #expect(!PhotoSelection.hasPicked(selection))
+        let photo = try #require(try MockLibrary.load().photos.first)
+        selection.toggle(PhotoGridCell(photo: photo))
+        #expect(PhotoSelection.hasPicked(selection))
+        selection.toggle(PhotoGridCell(photo: photo))
+        #expect(!PhotoSelection.hasPicked(selection), "모두 빼면 다시 열 수 있다")
+    }
+
+    // MARK: 목록 화면이 연 뒤
+
+    @Test("목록을 읽는 동안 그 위에 다른 화면을 쌓거나 목록을 떠나면 여는 요청을 버려야 한다")
+    func coveredRequestIsDropped() throws {
+        let library = try MockLibrary.load()
+        let (travel, jeju) = try (folder("folder-travel", in: library), folder("folder-jeju", in: library))
+        let route = FolderRoute.folder(jeju, parents: [travel])
+        let parent = FolderRoute.folder(travel, parents: [])
+        var opening = InPlaceOpening(route: route, photoId: "photo-28")
+        #expect(opening.isKept(in: [parent, route]))
+        // 읽는 동안 하위 폴더, 검색, 연결 보기로 들어갔다.
+        #expect(!opening.isKept(in: [parent, route, .search(in: jeju)]))
+        #expect(!opening.isKept(in: [parent, route, .tag("tag-mom")]))
+        // 위 폴더로 돌아갔다.
+        #expect(!opening.isKept(in: [parent]))
+        // 연 뒤에는 사진 화면이 그 위에 있어도 돌아올 자리를 위해 들고 있는다.
+        opening.hasOpened = true
+        #expect(opening.isKept(in: [parent, route, .photo("photo-28", in: ["photo-28"], from: jeju.name)]))
+        #expect(!opening.isKept(in: [parent]))
+    }
+
+    @Test("사진 화면에서 돌아올 때 한 번만 마지막 사진의 칸으로 가고, 하위 폴더나 검색에서 돌아올 때는 가지 않아야 한다")
+    func returnRevealsOnce() {
+        let list = FolderRoute.favorites
+        let photo = FolderRoute.photo("photo-30", in: ["photo-30", "photo-42"], from: "즐겨찾기")
+        var opening = InPlaceOpening(route: list, photoId: "photo-30")
+        #expect(opening.takeReturn() == nil)
+        opening.hasOpened = true
+        opening.show("photo-30")
+        // 목록을 빨리 읽어 목록이 처음 나타나는 것이 사진 화면을 연 뒤여도 그때 스크롤하지 않는다.
+        #expect(opening.takeReturn() == nil)
+        opening.show("photo-42")
+        opening.pathChanged(from: [list, photo], to: [list])
+        #expect(opening.takeReturn() == "photo-42")
+        #expect(opening.takeReturn() == nil, "나타날 때와 길이 바뀔 때 둘 다 불려도 한 번만 스크롤한다")
+        // 검색에 갔다 돌아온다.
+        opening.pathChanged(from: [list], to: [list, .search(in: nil)])
+        opening.pathChanged(from: [list, .search(in: nil)], to: [list])
+        #expect(opening.takeReturn() == nil)
+        // 사진 화면을 다시 열었다 닫는다.
+        opening.show("photo-30")
+        opening.pathChanged(from: [list, photo], to: [list])
+        #expect(opening.takeReturn() == "photo-30")
+    }
+
+    @Test("연결 보기는 위젯 태그의 전체 목록일 때만 칸을 넘겨야 한다. 가운데를 옮겼거나 좁혀 두었으면 옛 목록에서 열지 않는다")
+    func connectionsWaitForWholeList() {
+        let opening = InPlaceOpening(route: .tag("tag-mom"), photoId: "photo-28")
+        #expect(opening.tagId == "tag-mom")
+        #expect(opening.isWholeList(center: "tag-mom", neighbor: nil, trip: nil))
+        #expect(!opening.isWholeList(center: "tag-kongi", neighbor: nil, trip: nil), "그래프에서 콩이를 가운데로 옮겼다")
+        #expect(!opening.isWholeList(center: "tag-mom", neighbor: "tag-kongi", trip: nil), "같은 사람이어도 이웃으로 좁혔다")
+        #expect(!opening.isWholeList(center: "tag-mom", neighbor: nil, trip: "folder-jeju"), "여행으로 좁혔다")
+        #expect(InPlaceOpening(route: .favorites, photoId: "photo-30").tagId == nil)
     }
 
     @Test("로그인 전에 누른 주소는 맡아 두었다가 한 번만 꺼내야 한다")

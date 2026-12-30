@@ -22,7 +22,7 @@ final class PhotoLinkOpener {
         case trashed
         /// 저장 중이거나 쓰던 글이 있어 닫지 못하게 막은 시트가 떠 있다. 닫으면 글이 사라지거나 저장 결과를 볼 곳이 없어진다.
         case busy
-        /// 사진을 고르는 중이다. 폴더 탭의 화면을 바꾸면 고른 것이 말없이 사라진다.
+        /// 고른 사진이 있다. 폴더 탭의 화면을 바꾸면 고른 것이 말없이 사라진다.
         case selecting
         /// 저장소를 읽지 못했다. 다시 누르면 열릴 수 있다.
         case failed
@@ -57,8 +57,9 @@ final class PhotoLinkOpener {
     /// 마지막으로 열 사진. 비우지 않는다. 루트 화면과 폴더 탭이 같은 바뀜을 각자 보는데, 한쪽이 비우면 다른 쪽이 놓친다.
     private(set) var opening: Opening?
     private(set) var notice: Notice?
-    /// 어느 탭에서든 사진을 고르는 중인지. `RootView`가 알려 준다.
-    var isSelectingPhotos = false
+    /// 어느 탭에서든 고른 사진이나 정리 항목이 있는지. `RootView`가 알려 준다. 고르기만 켜고 아무것도 안 골랐으면 거짓이라
+    /// 열어도 잃는 것이 없다(휴지통의 폴더 칸 화면은 늘 고르는 모양이다).
+    var hasPickedPhotos = false
 
     private let repository: any PhotoRepository
     /// 떠 있는 시트를 지금 닫아도 되는지. 시험은 막힌 시트를 흉내 내려고 바꾼다.
@@ -80,11 +81,11 @@ final class PhotoLinkOpener {
         }
     }
 
-    /// 열 사진이 있어도 닫기를 막은 시트가 있거나 사진을 고르는 중이면 열지 않고 알리기만 한다. 사용자가 그 일을 마치고 위젯을 다시 누르면 된다.
+    /// 열 사진이 있어도 닫기를 막은 시트가 있거나 고른 사진이 있으면 열지 않고 알리기만 한다. 사용자가 그 일을 마치고 위젯을 다시 누르면 된다.
     func show(_ outcome: Outcome) {
         var outcome = outcome
         if case .open = outcome, !canDismissPresented() { outcome = .busy }
-        if case .open = outcome, isSelectingPhotos { outcome = .selecting }
+        if case .open = outcome, hasPickedPhotos { outcome = .selecting }
         notice = outcome.message.map { Notice(message: $0, showsOverSheets: outcome == .busy) }
         if case .open(let photoId, let place) = outcome { opening = Opening(photoId: photoId, place: place) }
     }

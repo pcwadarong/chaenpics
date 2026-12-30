@@ -93,7 +93,7 @@ struct FolderHomeScreen: View {
         // 위젯으로 연 목록 바로 위의 사진 화면만 센다. 거기서 다른 목록으로 더 들어가 본 사진은 그 목록에 없다.
         .environment(\.photoScreenShown) { photoId in
             guard let route = inPlace?.route, path.dropLast().last == route else { return }
-            inPlace?.lastShown = photoId
+            inPlace?.show(photoId)
         }
         // 보던 폴더 위에 쌓지 않고 폴더 홈에서 그 목록까지 새로 쌓는다. 뒤로 가면 평소처럼 위 폴더와 폴더 홈으로 돌아간다.
         // 앱이 꺼져 있다가 열릴 때는 이 화면이 뜨기 전에 주소가 올 수 있어 처음에도 본다.
@@ -109,8 +109,9 @@ struct FolderHomeScreen: View {
             inPlace = routes.last.map { InPlaceOpening(route: $0, photoId: opening.photoId) }
             path = routes
         }
-        .onChange(of: path) {
-            if let route = inPlace?.route, !path.contains(route) { inPlace = nil }
+        .onChange(of: path) { old, new in
+            inPlace?.pathChanged(from: old, to: new)
+            if let inPlace, !inPlace.isKept(in: new) { self.inPlace = nil }
         }
         // 앱을 켜면 처음 보이는 탭이라 여기서 시작한다. 한 번 시작하면 탭을 옮겨도 계속 돈다.
         .fillsPlaceNames(in: repository)

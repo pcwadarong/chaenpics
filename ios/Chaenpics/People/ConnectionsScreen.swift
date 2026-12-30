@@ -78,12 +78,26 @@ struct ConnectionsScreen: View {
         // 고른 뒤에 숨기거나 태그를 떼거나 여행 밖으로 옮겨 사라졌으면 푼다. 그 뒤 되돌려도 저절로 다시 골라지지 않는다.
         .onChange(of: shown?.neighbor?.id) { _, id in if id == nil { selectedNeighbor = nil } }
         .onChange(of: shown?.trip?.id) { _, id in if id == nil { selectedTrip = nil } }
+        // 같은 태그의 위젯을 다시 누르면 이 화면이 남아 있다. 가운데를 옮겼거나 좁혀 두었으면 위젯 태그의 전체 목록으로 되돌린다.
+        .onChange(of: opening?.id, initial: true) {
+            guard let opening, !opening.hasOpened, let tagId = opening.tagId,
+                  !opening.isWholeList(center: center, neighbor: selectedNeighbor, trip: selectedTrip) else { return }
+            center = tagId
+            selectedNeighbor = nil
+            selectedTrip = nil
+        }
         // 다 읽었는데 사람이나 태그가 없어졌으면 칸이 없어 그 사진 한 장만 연다.
-        .opensInPlace(
-            $opening, sections: model.loader.value == nil ? nil : shown.map(\.sections) ?? [], reveal: $reveal
-        ) { photoId, isAlone in
+        .opensInPlace($opening, sections: inPlaceSections(shown), reveal: $reveal) { photoId, isAlone in
             open(photoId, isAlone ? [photoId] : shown?.photos.map(\.id) ?? [photoId], shown?.connections.center.name ?? "")
         }
+    }
+
+    /// 위젯으로 연 사진을 찾을 칸. 위젯 태그의 전체 목록을 보여 주기 전에는 nil이라 기다린다.
+    private func inPlaceSections(_ shown: Shown?) -> [PhotoGridSection]? {
+        guard model.loader.value != nil,
+              opening?.isWholeList(center: center, neighbor: selectedNeighbor, trip: selectedTrip) != false
+        else { return nil }
+        return shown.map(\.sections) ?? []
     }
 
     private func scroll(_ shown: Shown?) -> some View {
