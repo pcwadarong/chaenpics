@@ -18,14 +18,14 @@ final class FolderUITests: AppUITestCase {
         openCleanupKind("흐린 사진, 흔들림·초점 나감 4장, 11.7MB")
         assertText("흐린 사진 · 4장")
         capture("cleanup-blurry")
-        openCleanupKind("비슷한 사진, 연사·재저장 1묶음, 12.6MB")
+        openCleanupKind("비슷한 사진, 30분 안에 찍음 1묶음, 12.6MB")
         // 정리 칸은 용량까지 읽어서 앞부분으로 찾는다.
         let kept = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '사진, 2026.10.03 · 서귀포, 남길 사진'")).firstMatch
         XCTAssertTrue(kept.appears(within: 5))
         kept.tap()
         page("5장 중 1번째")
         swipeFromLeftEdge()
-        XCTAssertTrue(app.buttons["비슷한 사진, 연사·재저장 1묶음, 12.6MB"].appears(within: 5))
+        XCTAssertTrue(app.buttons["비슷한 사진, 30분 안에 찍음 1묶음, 12.6MB"].appears(within: 5))
         capture("cleanup-similar")
         // 목데이터의 태그는 오늘 날짜로 세서, 날이 지나면 개수가 늘어난다.
         let temporaryTags = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '지울지 물을 임시 태그'")).firstMatch

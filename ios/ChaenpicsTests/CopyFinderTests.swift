@@ -166,7 +166,7 @@ private struct Fixture {
     }
 
     func finder(rule: CopyRule = .standard) -> CopyFinder {
-        let library = SimilarLibrary(photos: photos, groups: [], members: members, dismissedGroupIds: [])
+        let library = SimilarLibrary(photos: photos, groups: [], members: members, dismissedGroups: [:])
         return CopyFinder(ledger: ledger, rule: rule) { library }
     }
 

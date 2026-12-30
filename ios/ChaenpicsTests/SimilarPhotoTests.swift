@@ -191,7 +191,7 @@ private final class Scene: @unchecked Sendable {
             let photos = lock.withLock { self.photos }
             let current = try await SimilarLibrary.load(from: repository)
             return SimilarLibrary(
-                photos: photos, groups: current.groups, members: current.members, dismissedGroupIds: current.dismissedGroupIds
+                photos: photos, groups: current.groups, members: current.members, dismissedGroups: current.dismissedGroups
             )
         } send: { [sending] upload, changeId in
             try await sending.send(upload, changeId)
@@ -267,6 +267,33 @@ struct SimilarUploaderTests {
         #expect(try await scene.group(of: "photo-08") == ["photo-08", "photo-09"])
         #expect(try await scene.group(of: "photo-10") == ["photo-10", "photo-18"])
         #expect(try await scene.group(of: "photo-46") == ["photo-45", "photo-46", "photo-47", "photo-48", "photo-49"])
+    }
+
+    /// 다시 추천 안 함 뒤에 가져온 사진이 그 묶음과 30분 안에 찍혔고 닮았으면, 묶음 전체를 새 사진과 함께 다시 올린다.
+    /// 서버가 새 id의 묶음으로 바꿔 정리 탭에 다시 보인다. 다시 올린 뒤에는 그 덩어리를 또 보내지 않는다.
+    @Test func resurfacesDismissedGroupWithLaterPhoto() async throws {
+        let scene = try Scene { library in
+            library.photos = library.photos.map { $0.id == "photo-02" ? ((try? reimported($0, at: .distantFuture)) ?? $0) : $0 }
+        }
+        try await scene.repository.setDismissed(true, .init(kind: .similarGroup, targetId: "group-1"))
+        for (index, id) in ["photo-45", "photo-46", "photo-47", "photo-48", "photo-49"].enumerated() {
+            try await scene.add(id, minutes: Double(index), x: 0)
+        }
+        try await scene.add("photo-01", minutes: 300, x: 0)
+        _ = await scene.uploader().upload()
+        #expect(await scene.sending.requests.flatMap(\.photoIds) == ["photo-01"])
+
+        try await scene.add("photo-02", minutes: 6, x: 0.05)
+        _ = await scene.uploader().upload()
+
+        let last = try #require(await scene.sending.requests.last)
+        #expect(last.photoIds.sorted() == ["photo-02", "photo-45", "photo-46", "photo-47", "photo-48", "photo-49"])
+        #expect(try await scene.group(of: "photo-02") == ["photo-02", "photo-45", "photo-46", "photo-47", "photo-48", "photo-49"])
+        #expect(try await scene.repository.similarMembers().first { $0.photoId == "photo-02" }?.groupId != "group-1")
+
+        let count = await scene.sending.requests.count
+        _ = await scene.uploader().upload()
+        #expect(await scene.sending.requests.count == count)
     }
 
     /// 끝난 기준: 기준값을 바꾸면 올린 덩어리도 다시 묶어 올린다.
@@ -632,6 +659,75 @@ struct SimilarUploaderTests {
         #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02"])
     }
 
+    /// 다시 추천 안 함 묶음의 사진은 그 뒤에 가져온 휴지통 밖의 사진이 30분 안에 찍혔을 때만 다시 묶을 사진에 든다.
+    @Test func reopensDismissedGroupOnlyForLaterPhotoNearby() throws {
+        let photos = try MockLibrary.load().photos
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let dismissedAt = start.addingTimeInterval(86_400)
+        func photo(_ id: Photo.ID, minutes: Double, importedAt: Date, deleted: Bool = false) throws -> Photo {
+            var photo = try reimported(try #require(photos.first { $0.id == id }), at: importedAt)
+            photo.takenAtOverride = start.addingTimeInterval(minutes * 60)
+            photo.deletedAt = deleted ? dismissedAt : nil
+            return photo
+        }
+        let group = [try photo("photo-45", minutes: 0, importedAt: start), try photo("photo-46", minutes: 1, importedAt: start)]
+        let members = group.map { SimilarMember(groupId: "group-1", photoId: $0.id, distance: 0, keep: $0.id == "photo-46") }
+        let later = dismissedAt.addingTimeInterval(3_600)
+        func candidates(_ extra: [Photo], dismissed: Date = dismissedAt) -> Set<Photo.ID> {
+            let library = SimilarLibrary(
+                photos: group + extra, groups: [SimilarGroup(id: "group-1", stacked: true, coverPhotoId: "photo-46")], members: members,
+                dismissedGroups: ["group-1": dismissed]
+            )
+            return Set(library.candidates(window: 30 * 60).map(\.id))
+        }
+
+        #expect(candidates([]).isEmpty)
+        #expect(candidates([try photo("photo-02", minutes: 20, importedAt: later)]) == ["photo-02", "photo-45", "photo-46"])
+        #expect(candidates([try photo("photo-02", minutes: 120, importedAt: later)]) == ["photo-02"], "30분 밖")
+        #expect(candidates([try photo("photo-02", minutes: 20, importedAt: start)]) == ["photo-02"], "복구한 옛 사진")
+        #expect(candidates([try photo("photo-02", minutes: 20, importedAt: later, deleted: true)]) == ["photo-02"], "휴지통의 새 사진")
+        #expect(
+            candidates([try photo("photo-02", minutes: 20, importedAt: later)], dismissed: later.addingTimeInterval(60)) == ["photo-02"],
+            "새 사진과 함께 다시 보인 묶음을 또 다시 추천 안 함으로 함"
+        )
+
+        // 늦게 가져온 사진이 다른 다시 추천 안 함 묶음에 있으면 새 묶음에 들어가지 못하니 세지 않는다.
+        let other = try photo("photo-02", minutes: 20, importedAt: later)
+        let hiddenOther = SimilarLibrary(
+            photos: group + [other, try photo("photo-03", minutes: 21, importedAt: later)],
+            groups: [SimilarGroup(id: "group-1", stacked: true, coverPhotoId: "photo-46"), SimilarGroup(id: "g2", stacked: true, coverPhotoId: "photo-02")],
+            members: members + ["photo-02", "photo-03"].map { SimilarMember(groupId: "g2", photoId: $0, distance: 0, keep: $0 == "photo-02") },
+            dismissedGroups: ["group-1": dismissedAt, "g2": later.addingTimeInterval(60)]
+        )
+        #expect(hiddenOther.candidates(window: 30 * 60).isEmpty)
+    }
+
+    /// 다시 열지는 묶음 전체의 시간 범위가 아니라 구성원마다 앞뒤 30분으로 본다. 두 구성원 사이가 멀면 그 가운데 사진으로는 열지 않는다.
+    @Test func reopensByEachMemberWindow() throws {
+        let photos = try MockLibrary.load().photos
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let dismissedAt = start.addingTimeInterval(86_400)
+        func photo(_ id: Photo.ID, minutes: Double, importedAt: Date) throws -> Photo {
+            var photo = try reimported(try #require(photos.first { $0.id == id }), at: importedAt)
+            photo.takenAtOverride = start.addingTimeInterval(minutes * 60)
+            return photo
+        }
+        // 가운데 사진을 빼서 두 구성원이 90분 떨어진 묶음.
+        let group = [try photo("photo-45", minutes: 0, importedAt: start), try photo("photo-46", minutes: 90, importedAt: start)]
+        let members = group.map { SimilarMember(groupId: "group-1", photoId: $0.id, distance: 0, keep: $0.id == "photo-46") }
+        func candidates(newAt minutes: Double) throws -> Set<Photo.ID> {
+            let library = SimilarLibrary(
+                photos: group + [try photo("photo-02", minutes: minutes, importedAt: dismissedAt.addingTimeInterval(60))],
+                groups: [SimilarGroup(id: "group-1", stacked: true, coverPhotoId: "photo-46")], members: members,
+                dismissedGroups: ["group-1": dismissedAt]
+            )
+            return Set(library.candidates(window: 30 * 60).map(\.id))
+        }
+
+        #expect(try candidates(newAt: 45) == ["photo-02"])
+        #expect(try candidates(newAt: 110) == ["photo-02", "photo-45", "photo-46"])
+    }
+
     /// 동영상, 스크린샷과 RAW+JPEG의 RAW는 묶지 않는다.
     @Test func picksOnlyStillPhotosAndBundleCovers() throws {
         let photos = try MockLibrary.load().photos
@@ -644,8 +740,8 @@ struct SimilarUploaderTests {
         let jpeg = try changed("photo-01", ["bundleId": "bundle-1"])
         let screenshot = try #require(photos.first { $0.kind == .screenshot })
         let video = try #require(photos.first { $0.kind == .video })
-        let library = SimilarLibrary(photos: [raw, jpeg, screenshot, video], groups: [], members: [], dismissedGroupIds: [])
-        #expect(library.candidates.map(\.id) == ["photo-01"])
+        let library = SimilarLibrary(photos: [raw, jpeg, screenshot, video], groups: [], members: [], dismissedGroups: [:])
+        #expect(library.candidates(window: 30 * 60).map(\.id) == ["photo-01"])
     }
 }
 
@@ -705,6 +801,69 @@ struct MockSimilarGroupsTests {
         // 남길 사진(휴지통)을 넣지 못했으면 남은 것 중 가장 비슷한 것을 남긴다.
         #expect(saved.similarGroups.map(\.coverPhotoId) == ["photo-06"])
         #expect(try await repository.similarGroups().contains { $0.id == "group-1" })
+    }
+
+    /// 다시 추천 안 함 뒤에 가져온 사진으로 숨긴 묶음을 바꾸는 규칙. 서버의 `RESURFACED`와 같은 순서를 본다.
+    /// `late`의 사진은 첫 다시 추천 안 함보다 한 시간 늦게 가져왔다. 시계는 시험이 옮긴다.
+    private func hiding(late: [Photo.ID]) throws -> (MockPhotoRepository, TestClock) {
+        let start = Date(timeIntervalSince1970: 1_830_000_000)
+        var library = try MockLibrary.load()
+        library.photos = try library.photos.map { late.contains($0.id) ? try reimported($0, at: start.addingTimeInterval(3_600)) : $0 }
+        let clock = TestClock(start)
+        return (MockPhotoRepository(library: library, now: { clock.now }), clock)
+    }
+    private let seed = ["photo-45", "photo-46", "photo-47", "photo-48", "photo-49"]
+    private func save(_ repository: MockPhotoRepository, _ photoIds: [Photo.ID], _ groups: [SimilarUpload.Group]) async throws -> SavedSimilarGroups {
+        try await repository.saveSimilarGroups(SimilarUpload(photoIds: photoIds, groups: groups), changeId: PhotoChange.newId())
+    }
+    private func groupOf(_ repository: MockPhotoRepository, _ photoId: Photo.ID) async throws -> String? {
+        try await repository.similarMembers().first { $0.photoId == photoId }?.groupId
+    }
+
+    /// 늦게 가져온 사진이 그대로 남는 다른 숨긴 묶음에만 있으면 새 묶음에 들어가지 못하니, 두 묶음 모두 숨긴 채 둔다.
+    @Test func laterPhotoInAnotherHiddenGroupDoesNotCount() async throws {
+        let (repository, clock) = try hiding(late: ["photo-20", "photo-21", "photo-30"])
+        try await repository.setDismissed(true, .init(kind: .similarGroup, targetId: "group-1"))
+        _ = try await save(repository, ["photo-20", "photo-21"], [group("photo-20", "photo-21")])
+        let other = try #require(try await groupOf(repository, "photo-20"))
+        clock.advance(7_200)
+        try await repository.setDismissed(true, .init(kind: .similarGroup, targetId: other))
+
+        let saved = try await save(repository, seed + ["photo-20", "photo-21", "photo-30"], [group("photo-45", "photo-46", "photo-47", "photo-48", "photo-49", "photo-20", "photo-21")])
+
+        #expect(saved.removedGroupIds.isEmpty)
+        #expect(try await groupOf(repository, "photo-45") == "group-1")
+        #expect(try await groupOf(repository, "photo-20") == other)
+    }
+
+    /// 숨긴 묶음이 둘로 갈려 요청 둘에 걸치면 앞 요청만 와도, 뒤 요청까지 와도 숨긴 채 그대로 둔다. 어느 사진도 묶음을 잃지 않는다.
+    @Test func splitHiddenGroupStaysWhole() async throws {
+        let (repository, _) = try hiding(late: ["photo-01"])
+        try await repository.setDismissed(true, .init(kind: .similarGroup, targetId: "group-1"))
+
+        let first = try await save(repository, ["photo-45", "photo-46"], [group("photo-46", "photo-45")])
+        let second = try await save(repository, ["photo-47", "photo-48", "photo-49", "photo-01"], [group("photo-47", "photo-48", "photo-49", "photo-01")])
+
+        #expect(first.removedGroupIds.isEmpty && second.removedGroupIds.isEmpty)
+        for id in seed { #expect(try await groupOf(repository, id) == "group-1") }
+        #expect(try await groupOf(repository, "photo-01") == nil)
+    }
+
+    /// 숨긴 묶음 둘이 새 사진과 한 새 묶음에 모두 들면 둘 다 함께 바뀐다.
+    @Test func linkedHiddenGroupsResurfaceTogether() async throws {
+        let (repository, _) = try hiding(late: ["photo-01"])
+        try await repository.setDismissed(true, .init(kind: .similarGroup, targetId: "group-1"))
+        _ = try await save(repository, ["photo-20", "photo-21"], [group("photo-20", "photo-21")])
+        let other = try #require(try await groupOf(repository, "photo-20"))
+        try await repository.setDismissed(true, .init(kind: .similarGroup, targetId: other))
+
+        let saved = try await save(
+            repository, seed + ["photo-20", "photo-21", "photo-01"],
+            [group("photo-45", "photo-46", "photo-47", "photo-48", "photo-49", "photo-20", "photo-21", "photo-01")]
+        )
+
+        #expect(Set(saved.removedGroupIds) == ["group-1", other])
+        #expect(saved.similarGroups.count == 1 && saved.similarMembers.count == 8)
     }
 
     /// 서버가 거절하는 모양(한 사진이 두 묶음, 보내지 않은 사진, 남길 사진이 둘)은 아무것도 바꾸지 않는다.
@@ -828,4 +987,11 @@ private final class BudgetDay: @unchecked Sendable {
     var now: Date { lock.withLock { date } }
     /// 다음 UTC 날로 넘어간다.
     func nextDay() { lock.withLock { date = date.addingTimeInterval(24 * 60 * 60) } }
+}
+
+/// `importedAt`만 바꾼 사진. 값이 `let`이라 JSON으로 다시 만든다.
+private func reimported(_ photo: Photo, at importedAt: Date) throws -> Photo {
+    var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(photo)) as? [String: Any])
+    json["importedAt"] = importedAt.timeIntervalSinceReferenceDate
+    return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: json))
 }

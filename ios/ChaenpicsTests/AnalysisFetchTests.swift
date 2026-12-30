@@ -274,7 +274,7 @@ struct AnalysisPlanTests {
     @Test func plansSimilarCandidatesBeforeOtherPhotos() async throws {
         let library = try await SimilarLibrary.load(from: MockPhotoRepository(library: try .load()))
         let plan = AnalysisPlan.make(library, window: 30 * 60)
-        let candidates = Set(library.candidates.map(\.id))
+        let candidates = Set(library.candidates(window: 30 * 60).map(\.id))
         #expect(Set(plan.similarPhotoIds) == candidates)
         #expect(Array(plan.photoIds.prefix(candidates.count)) == plan.similarPhotoIds)
         #expect(Set(plan.photoIds) == Set(library.photos.map(\.id)))

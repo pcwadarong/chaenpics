@@ -170,7 +170,7 @@ struct AnalysisPlan: Sendable, ExpressibleByArrayLiteral {
 
     /// 묶는 사진(`SimilarLibrary.candidates`)을 `SimilarUploader`와 같은 덩어리로 나눈다.
     static func make(_ library: SimilarLibrary, window: TimeInterval) -> AnalysisPlan {
-        let sessions = SimilarPhotoFinder.sessions(library.candidates.map { ($0.id, $0.takenAt) }, window: window)
+        let sessions = SimilarPhotoFinder.sessions(library.candidates(window: window).map { ($0.id, $0.takenAt) }, window: window)
         let inSessions = Set(sessions.joined())
         return AnalysisPlan(photoIds: Array(sessions.joined()) + library.photos.map(\.id).filter { !inSessions.contains($0) }, sessions: sessions)
     }

@@ -13,6 +13,7 @@ import os
 ///   서버가 온전한 묶음을 통째로 지우고 일부로 바꾼다. 그래서 그리드에서 아직 보지 않은(썸네일이 없는) 사진이 있는 덩어리는
 ///   그 사진을 계산할 때까지 서버의 묶음을 그대로 둔다.
 /// - 직접 묶거나 손댄 묶음(`manual`), 푼 묶음, 다시 추천 안 함으로 한 묶음의 사진은 넣지 않는다. 서버도 지키지만 앱도 건너뛴다(소유자 결정).
+///   다시 추천 안 함 뒤에 가져온 사진이 그 묶음과 30분 안에 찍혔으면 그 묶음의 사진도 넣어, 새 사진과 묶이면 정리 탭에 다시 보이게 한다(`SimilarLibrary.candidates`).
 /// - 서버에 닿지 못하면 그 자리에서 멈추고 다음에 앱이 앞으로 올 때 다시 한다. 서버가 요청을 거절하면(400, 413) 그 요청만 남기고 다음으로 간다.
 /// - 하루 쓰기 예산(`WriteBudget`)을 얼굴, 흐림, 사본 짝과 함께 쓴다. 묶음이 갈리지 않게 요청 단위로 확인하고, 모자라면 그 자리에서 멈춰 다음 날 이어서 한다.
 ///   이미 올린 적 있는 덩어리(사진을 지우거나 되돌려 다시 묶을 것)를 처음 올리는 덩어리보다 먼저 보낸다. 얼굴과 흐림이 남겨 두는 몫(`similarReserve`)도 쓴다.
@@ -69,7 +70,7 @@ actor SimilarUploader {
             .union(ledger.done(step: AnalysisQueue.unreadableStep, version: AnalysisQueue.unreadableVersion))
             .union(givenUp)
         let onServer = Set(library.members.map(\.photoId))
-        let photos = library.candidates
+        let photos = library.candidates(window: rule.window)
         let byId = Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) })
         let sent = await ledger.results(step: Self.sentStep, version: version)
         // 서버가 요청의 사진이 든 자동 묶음을 지울 때 함께 지우는 구성원 수. 쓰는 행을 셀 때 쓴다.
@@ -246,21 +247,49 @@ struct SimilarLibrary: Sendable {
     let photos: [Photo]
     let groups: [SimilarGroup]
     let members: [SimilarMember]
-    /// 정리 화면에서 다시 추천 안 함으로 한 묶음.
-    let dismissedGroupIds: Set<String>
-
-    /// 사용자가 정한 묶음의 사진. 다시 계산해도 넣지 않는다.
-    var protectedPhotoIds: Set<Photo.ID> {
-        let groupIds = Set(groups.filter { $0.origin == .manual || !$0.stacked }.map(\.id)).union(dismissedGroupIds)
-        return Set(members.filter { groupIds.contains($0.groupId) }.map(\.photoId))
-    }
+    /// 정리 화면에서 다시 추천 안 함으로 한 묶음과 그 시각.
+    let dismissedGroups: [SimilarGroup.ID: Date]
 
     /// 묶을 사진. 사진, 라이브 포토, 필름 스캔만이다. 동영상과 스크린샷은 정리 화면이 따로 모은다.
     /// RAW와 함께 찍은 사진은 표지 한 장만 넣는다. 둘은 이미 한 칸이고, 넣으면 늘 서로 가장 비슷한 사진이 된다.
-    var candidates: [Photo] {
-        let protected = protectedPhotoIds
-        return photos.bundleGroups.map { $0[0] }
-            .filter { [.photo, .live, .filmScan].contains($0.kind) && !protected.contains($0.id) }
+    /// 사용자가 정한 묶음(직접 묶거나 손댄 것, 다시 추천 안 함)의 사진은 다시 계산해도 넣지 않는다. 다만 다시 추천 안 함 뒤에 가져온 사진이
+    /// 그 묶음과 `window` 안에 찍혔으면 그 묶음의 사진도 넣어 함께 다시 묶는다(`reopened`).
+    func candidates(window: TimeInterval) -> [Photo] {
+        let photos = photos.bundleGroups.map { $0[0] }.filter { [.photo, .live, .filmScan].contains($0.kind) }
+        let chosen = Set(groups.filter { $0.origin == .manual || !$0.stacked }.map(\.id))
+        let chosenPhotos = Set(members.filter { chosen.contains($0.groupId) }.map(\.photoId))
+        let free = photos.filter { !chosenPhotos.contains($0.id) }
+        let hidden = Set(dismissedGroups.keys).subtracting(reopened(among: free, window: window))
+        let hiddenPhotos = Set(members.filter { hidden.contains($0.groupId) }.map(\.photoId))
+        return free.filter { !hiddenPhotos.contains($0.id) }
+    }
+
+    /// 다시 추천 안 함으로 한 묶음 중, 그 뒤에 가져온 휴지통 밖의 사진이 묶음의 어느 한 장과 `window` 안에 찍힌 것.
+    /// 그 사진은 다른 다시 추천 안 함 묶음에 있으면 세지 않는다. 그 묶음에 남아 새 묶음에 들어가지 못해서다(서버의 `RESURFACED`와 같다).
+    /// 그 덩어리만 사진 목록이 달라져 다시 계산된다. 서버는 숨긴 묶음이 통째로 새 사진과 한 묶음이 됐을 때만 바꾸고, 아니면 그대로 둔다.
+    /// 기준값만 바꾸거나 옛 사진을 복구하면 가져온 때가 그 전이라 여기 들지 않는다.
+    /// 묶음 전체의 시간 범위가 아니라 구성원마다 앞뒤 `window`를 본다. 긴 묶음의 한가운데에서 멀리 떨어진 사진으로 헛되이 다시 계산하지 않는다.
+    /// 늦게 가져온 사진을 찍은 때 순으로 두고 구성원마다 그 범위만 찾아서(이분 탐색), 구성원마다 모든 사진을 훑지 않는다.
+    private func reopened(among photos: [Photo], window: TimeInterval) -> Set<SimilarGroup.ID> {
+        guard let earliest = dismissedGroups.values.min() else { return [] }
+        let hiddenPhotos = Set(members.filter { dismissedGroups[$0.groupId] != nil }.map(\.photoId))
+        let late = photos.filter { $0.deletedAt == nil && $0.importedAt > earliest && !hiddenPhotos.contains($0.id) }
+            .sorted { $0.takenAt < $1.takenAt }
+        guard !late.isEmpty else { return [] }
+        let takenAt = Dictionary(photos.map { ($0.id, $0.takenAt) }) { first, _ in first }
+        var found: Set<SimilarGroup.ID> = []
+        for member in members {
+            guard let since = dismissedGroups[member.groupId], !found.contains(member.groupId), let time = takenAt[member.photoId] else { continue }
+            let from = time.addingTimeInterval(-window), to = time.addingTimeInterval(window)
+            // `from`보다 먼저 찍은 사진의 수. 그 자리부터 `to`까지만 본다.
+            var low = 0, high = late.count
+            while low < high {
+                let middle = (low + high) / 2
+                if late[middle].takenAt < from { low = middle + 1 } else { high = middle }
+            }
+            if late[low...].prefix(while: { $0.takenAt <= to }).contains(where: { $0.importedAt > since }) { found.insert(member.groupId) }
+        }
+        return found
     }
 
     static func load(from repository: any PhotoRepository) async throws -> SimilarLibrary {
@@ -270,7 +299,9 @@ struct SimilarLibrary: Sendable {
         async let dismissed = repository.dismissedCleanupItems()
         return try await SimilarLibrary(
             photos: photos, groups: groups, members: members,
-            dismissedGroupIds: Set(dismissed.filter { $0.id.kind == .similarGroup }.map(\.id.targetId))
+            dismissedGroups: Dictionary(
+                dismissed.filter { $0.id.kind == .similarGroup }.map { ($0.id.targetId, $0.dismissedAt) }
+            ) { first, _ in first }
         )
     }
 }

@@ -1001,8 +1001,28 @@ actor MockPhotoRepository: PhotoRepository {
         try checkNotPurging(upload.photoIds)
 
         // 사용자가 정한 묶음(직접 묶거나 손댐, 다시 추천 안 함)과 휴지통 사진은 그대로 둔다.
-        let dismissed = Set(dismissedCleanupAt.keys.filter { $0.kind == .similarGroup }.map(\.targetId))
-        let keptGroups = Set(library.similarGroups.filter { $0.origin == .manual || dismissed.contains($0.id) }.map(\.id))
+        // 다시 추천 안 함 묶음도 새 묶음 하나에 휴지통 밖 구성원이 모두 들었고, 그 뒤에 가져온 휴지통 밖의 사진이 함께 있으면 바꾼다(서버의 `RESURFACED`).
+        // 그 사진이 직접 묶은 묶음이나 다른 다시 추천 안 함 묶음에 있으면 새 묶음에 들어가지 못해 세지 않는다.
+        let dismissed = Dictionary(dismissedCleanupAt.filter { $0.key.kind == .similarGroup }.map { ($0.key.targetId, $0.value) }) { first, _ in first }
+        let photoById = Dictionary(library.photos.map { ($0.id, $0) }) { first, _ in first }
+        let groupOf = Dictionary(library.similarMembers.map { ($0.photoId, $0.groupId) }) { first, _ in first }
+        let staying = Set(library.similarGroups.filter { $0.origin == .manual || dismissed[$0.id] != nil }.map(\.id))
+        let resurfaced = Set(upload.groups.flatMap { group in
+            let ids = Set(group.members.map(\.photoId))
+            return Set(group.members.compactMap { groupOf[$0.photoId] }).filter { id in
+                guard let since = dismissed[id] else { return false }
+                let whole = library.similarMembers.allSatisfy { member in
+                    member.groupId != id || photoById[member.photoId]?.deletedAt != nil || ids.contains(member.photoId)
+                }
+                return whole && group.members.contains { member in
+                    guard let photo = photoById[member.photoId], photo.deletedAt == nil, photo.importedAt > since else { return false }
+                    return groupOf[member.photoId].map { !staying.contains($0) } ?? true
+                }
+            }
+        })
+        let keptGroups = Set(library.similarGroups.filter {
+            $0.origin == .manual || (dismissed[$0.id] != nil && !resurfaced.contains($0.id))
+        }.map(\.id))
         let keptPhotos = Set(library.similarMembers.filter { keptGroups.contains($0.groupId) }.map(\.photoId))
         let trashed = Set(library.photos.filter { $0.deletedAt != nil }.map(\.id))
         let left = keptPhotos.union(trashed)
