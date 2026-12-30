@@ -170,7 +170,7 @@ describe("POST /similar-groups(폰이 계산한 묶음 올리기)", () => {
     it("다시 보인 묶음을 또 다시 추천 안 함으로 했을 때, 같은 사진으로 다시 계산해도 숨어 있어야 한다", async () => {
       await dismiss(SEED_GROUP);
       await importLater("photo-01");
-      await upload([...SEED_PHOTOS, "photo-01"], [group("photo-46", "photo-45", "photo-01")]);
+      await upload([...SEED_PHOTOS, "photo-01"], [group("photo-46", "photo-45", "photo-47", "photo-48", "photo-49", "photo-01")]);
       const made = (await groupOf())["photo-01"]!;
       await dismiss(made);
       // 시험의 새 사진은 먼 앞날에 가져온 것으로 두었으니, 다시 누른 때도 그 뒤로 맞춘다.
@@ -186,16 +186,20 @@ describe("POST /similar-groups(폰이 계산한 묶음 올리기)", () => {
     });
 
     it.each([
-      ["기준값이 바뀌어 옛 사진과만 새로 묶였을 때", async () => {}, ["photo-45", "photo-46", "photo-02"]],
+      ["기준값이 바뀌어 옛 사진과만 새로 묶였을 때", async () => {}, [...SEED_PHOTOS, "photo-02"]],
       ["복구한 옛 사진과 새로 묶였을 때", async () => {
         await trash(["photo-02"]);
         await server.request("POST", "/photos/restore", { photo_ids: ["photo-02"] });
-      }, ["photo-45", "photo-46", "photo-02"]],
+      }, [...SEED_PHOTOS, "photo-02"]],
       ["새 사진이 휴지통에 있을 때", async () => {
         await importLater("photo-02");
         await trash(["photo-02"]);
-      }, ["photo-45", "photo-46", "photo-02"]],
-      ["새 사진이 묶음의 사진과 다른 새 묶음에 들었을 때", async () => importLater("photo-02"), ["photo-45", "photo-46"]],
+      }, [...SEED_PHOTOS, "photo-02"]],
+      ["새 사진이 묶음의 사진과 다른 새 묶음에 들었을 때", async () => importLater("photo-02"), SEED_PHOTOS],
+      ["새 사진이 직접 묶은 묶음에 있을 때", async () => {
+        await manual(["photo-02", "photo-04"], "photo-02");
+        await importLater("photo-02");
+      }, [...SEED_PHOTOS, "photo-02"]],
     ])("%s, 묶음을 그대로 두어야 한다", async (_, arrange, withSeed) => {
       await dismiss(SEED_GROUP);
       await arrange();
@@ -209,10 +213,69 @@ describe("POST /similar-groups(폰이 계산한 묶음 올리기)", () => {
       expect(await dismissedIds()).toEqual([SEED_GROUP]);
     });
 
+    /** photo-20, photo-21로 자동 묶음을 만들어 다시 추천 안 함으로 한다. `late`면 두 장은 시드의 묶음을 숨긴 뒤에 가져왔고 묶음은 그 뒤에 숨겼다. */
+    async function hiddenPair(late: boolean) {
+      await upload(["photo-20", "photo-21"], [group("photo-20", "photo-21")]);
+      const id = (await groupOf())["photo-20"]!;
+      await dismiss(id);
+      if (late) {
+        await importLater("photo-20", "photo-21");
+        const { DB } = await server.env();
+        await DB.prepare("UPDATE dismissed_suggestions SET dismissed_at = '2999-06-01T00:00:00Z' WHERE target_id = ?").bind(id).run();
+      }
+      return id;
+    }
+
+    it("늦게 가져온 사진이 그대로 남는 다른 숨긴 묶음에만 있을 때, 두 묶음 모두 숨긴 채 두어야 한다", async () => {
+      await dismiss(SEED_GROUP);
+      const other = await hiddenPair(true);
+      await importLater("photo-30");
+      const before = await state();
+
+      const { body } = await upload(
+        [...SEED_PHOTOS, "photo-20", "photo-21", "photo-30"],
+        [group(...SEED_PHOTOS, "photo-20", "photo-21")],
+      );
+
+      expect(body.removed_group_ids).toEqual([]);
+      expect(await state()).toEqual(before);
+      expect((await dismissedIds()).sort()).toEqual([other, SEED_GROUP].sort());
+    });
+
+    it("숨긴 묶음 둘이 새 사진과 한 새 묶음에 모두 들었을 때, 둘 다 함께 바뀌어야 한다", async () => {
+      await dismiss(SEED_GROUP);
+      const other = await hiddenPair(false);
+      await importLater("photo-01");
+
+      const { body } = await upload(
+        [...SEED_PHOTOS, "photo-01", "photo-20", "photo-21"],
+        [group(...SEED_PHOTOS, "photo-20", "photo-21", "photo-01")],
+      );
+
+      expect(body.removed_group_ids.sort()).toEqual([other, SEED_GROUP].sort());
+      expect(Object.values(await state()).map(({ members }) => members.length)).toEqual([8]);
+      expect(await dismissedIds()).toEqual([]);
+    });
+
+    it("숨긴 묶음이 둘로 갈려 요청 둘에 걸쳤을 때, 앞 요청만 오고 멈춰도 뒤 요청까지 와도 묶음을 숨긴 채 그대로 두어야 한다", async () => {
+      await dismiss(SEED_GROUP);
+      await importLater("photo-01");
+      const before = await state();
+
+      // 폰이 2,000장 경계나 하루 예산에서 멈추면 뒤 요청은 다음 날에 온다.
+      expect((await upload(["photo-45", "photo-46"], [group("photo-46", "photo-45")])).body.removed_group_ids).toEqual([]);
+      expect(await state()).toEqual(before);
+      const { body } = await upload(["photo-47", "photo-48", "photo-49", "photo-01"], [group("photo-47", "photo-48", "photo-49", "photo-01")]);
+
+      expect(body.removed_group_ids).toEqual([]);
+      expect(await state()).toEqual(before);
+      expect(await dismissedIds()).toEqual([SEED_GROUP]);
+    });
+
     it("다시 보인 뒤 같은 계산을 다시 보냈을 때, 아무것도 바꾸지 않아야 한다", async () => {
       await dismiss(SEED_GROUP);
       await importLater("photo-01");
-      const calculation = [group("photo-46", "photo-45", "photo-01")];
+      const calculation = [group("photo-46", "photo-45", "photo-47", "photo-48", "photo-49", "photo-01")];
       const changeId = crypto.randomUUID();
       await upload([...SEED_PHOTOS, "photo-01"], calculation, changeId);
       const after = await state();
@@ -238,7 +301,7 @@ describe("POST /similar-groups(폰이 계산한 묶음 올리기)", () => {
 
       const { body } = await upload(
         [...SEED_PHOTOS, "photo-01", "photo-10", "photo-11", "photo-12", "photo-20", "photo-21"],
-        [group("photo-46", "photo-01"), group("photo-10", "photo-11", "photo-12"), group("photo-20", "photo-21")],
+        [group(...SEED_PHOTOS, "photo-01"), group("photo-10", "photo-11", "photo-12"), group("photo-20", "photo-21")],
       );
 
       expect(body.removed_group_ids).toEqual([SEED_GROUP]);

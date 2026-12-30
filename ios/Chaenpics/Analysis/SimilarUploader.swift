@@ -264,31 +264,32 @@ struct SimilarLibrary: Sendable {
         return free.filter { !hiddenPhotos.contains($0.id) }
     }
 
-    /// 다시 추천 안 함으로 한 묶음 중, 그 뒤에 가져온 휴지통 밖의 사진이 묶음의 사진과 `window` 안에 찍힌 것.
-    /// 그 덩어리만 사진 목록이 달라져 다시 계산된다. 서버는 새 사진과 실제로 함께 묶였을 때만 묶음을 바꾸고(`RESURFACED`), 아니면 그대로 둔다.
+    /// 다시 추천 안 함으로 한 묶음 중, 그 뒤에 가져온 휴지통 밖의 사진이 묶음의 어느 한 장과 `window` 안에 찍힌 것.
+    /// 그 사진은 다른 다시 추천 안 함 묶음에 있으면 세지 않는다. 그 묶음에 남아 새 묶음에 들어가지 못해서다(서버의 `RESURFACED`와 같다).
+    /// 그 덩어리만 사진 목록이 달라져 다시 계산된다. 서버는 숨긴 묶음이 통째로 새 사진과 한 묶음이 됐을 때만 바꾸고, 아니면 그대로 둔다.
     /// 기준값만 바꾸거나 옛 사진을 복구하면 가져온 때가 그 전이라 여기 들지 않는다.
-    /// 늦게 가져온 사진을 찍은 때 순으로 두고 묶음마다 앞뒤 `window`만 찾아서, 묶음마다 모든 사진을 훑지 않는다.
+    /// 묶음 전체의 시간 범위가 아니라 구성원마다 앞뒤 `window`를 본다. 긴 묶음의 한가운데에서 멀리 떨어진 사진으로 헛되이 다시 계산하지 않는다.
+    /// 늦게 가져온 사진을 찍은 때 순으로 두고 구성원마다 그 범위만 찾아서(이분 탐색), 구성원마다 모든 사진을 훑지 않는다.
     private func reopened(among photos: [Photo], window: TimeInterval) -> Set<SimilarGroup.ID> {
         guard let earliest = dismissedGroups.values.min() else { return [] }
-        let late = photos.filter { $0.deletedAt == nil && $0.importedAt > earliest }.sorted { $0.takenAt < $1.takenAt }
+        let hiddenPhotos = Set(members.filter { dismissedGroups[$0.groupId] != nil }.map(\.photoId))
+        let late = photos.filter { $0.deletedAt == nil && $0.importedAt > earliest && !hiddenPhotos.contains($0.id) }
+            .sorted { $0.takenAt < $1.takenAt }
         guard !late.isEmpty else { return [] }
         let takenAt = Dictionary(photos.map { ($0.id, $0.takenAt) }) { first, _ in first }
-        var spans: [SimilarGroup.ID: ClosedRange<Date>] = [:]
-        for member in members where dismissedGroups[member.groupId] != nil {
-            guard let time = takenAt[member.photoId] else { continue }
-            spans[member.groupId] = spans[member.groupId].map { min($0.lowerBound, time)...max($0.upperBound, time) } ?? time...time
-        }
-        return Set(spans.compactMap { id, span -> SimilarGroup.ID? in
-            let from = span.lowerBound.addingTimeInterval(-window), to = span.upperBound.addingTimeInterval(window)
+        var found: Set<SimilarGroup.ID> = []
+        for member in members {
+            guard let since = dismissedGroups[member.groupId], !found.contains(member.groupId), let time = takenAt[member.photoId] else { continue }
+            let from = time.addingTimeInterval(-window), to = time.addingTimeInterval(window)
             // `from`보다 먼저 찍은 사진의 수. 그 자리부터 `to`까지만 본다.
             var low = 0, high = late.count
             while low < high {
                 let middle = (low + high) / 2
                 if late[middle].takenAt < from { low = middle + 1 } else { high = middle }
             }
-            let since = dismissedGroups[id]!
-            return late[low...].prefix { $0.takenAt <= to }.contains { $0.importedAt > since } ? id : nil
-        })
+            if late[low...].prefix(while: { $0.takenAt <= to }).contains(where: { $0.importedAt > since }) { found.insert(member.groupId) }
+        }
+        return found
     }
 
     static func load(from repository: any PhotoRepository) async throws -> SimilarLibrary {
