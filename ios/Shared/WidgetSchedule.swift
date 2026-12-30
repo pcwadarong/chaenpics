@@ -52,24 +52,21 @@ struct WidgetShownPhoto: Hashable, Sendable {
     /// 그날 기준으로 몇 년 전 오늘인지. 오늘과 달과 날이 다르면 nil이다.
     let yearsAgo: Int?
 
-    /// 작은 위젯의 위 칩. "★ 즐겨찾기", "여행"
-    var sourceChip: String { source == .favorites ? "★ \(sourceTitle)" : sourceTitle }
-
-    /// 중간 위젯의 첫 줄. "여행 폴더에서", "1년 전 오늘 · 여행 폴더에서"
-    var sourceLine: String {
-        let from = switch source {
-        case .favorites: "즐겨찾기에서"
-        case .folder: "\(sourceTitle) 폴더에서"
-        case .tag: "\(sourceTitle) 태그에서"
-        }
-        return yearsAgoText.map { "\($0) · \(from)" } ?? from
-    }
-
     /// "1년 전 오늘"
     var yearsAgoText: String? { yearsAgo.map { "\($0)년 전 오늘" } }
 
-    /// "2025.08.14"
-    var dateText: String { photo.day.replacingOccurrences(of: "-", with: ".") }
+    /// VoiceOver가 읽는 글. 화면에는 사진만 있어서 고른 곳과 날짜는 여기에만 있다.
+    /// "여행 폴더 사진, 2026년 3월 1일", "즐겨찾기 사진, 2025년 12월 22일, 1년 전 오늘"
+    var accessibilityLabel: String {
+        let from = switch source {
+        case .favorites: sourceTitle
+        case .folder: "\(sourceTitle) 폴더"
+        case .tag: "\(sourceTitle) 태그"
+        }
+        let parts = photo.day.split(separator: "-").compactMap { Int($0) }
+        let date = parts.count == 3 ? "\(parts[0])년 \(parts[1])월 \(parts[2])일" : photo.day
+        return (["\(from) 사진", date] + [yearsAgoText].compactMap(\.self)).joined(separator: ", ")
+    }
 
     /// 위젯을 누르면 열 주소. 앱은 `RootView`에서 받아 그 사진 화면을 연다.
     var url: URL? { PhotoDeepLink.url(photoId: photo.photoId) }

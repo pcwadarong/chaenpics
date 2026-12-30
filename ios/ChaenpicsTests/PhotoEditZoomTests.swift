@@ -168,6 +168,9 @@ struct WidgetEditTests {
         let shown = try #require(feeds.feed(for: .folder(id: "folder-inbox"))?.picks.first { $0.photoId == "photo-07" })
         let image = try #require(UIImage(contentsOfFile: store.thumbnailURL(shown.thumbnail).path(percentEncoded: false))?.cgImage)
         #expect((image.width, image.height) == (WidgetSupplier.thumbnailSide, WidgetSupplier.thumbnailSide))
+        // 중간 위젯의 가로 썸네일도 같은 편집을 입혀 이름이 편집을 따른다.
+        let wide = try #require(UIImage(contentsOfFile: store.thumbnailURL(WidgetStore.wideName(of: shown.thumbnail)).path(percentEncoded: false)))
+        #expect(wide.size == WidgetSupplier.wideSize)
         return (shown.thumbnail, image)
     }
 

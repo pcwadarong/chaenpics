@@ -4,10 +4,12 @@ import UIKit
 /// 위젯이 네트워크 없이 쓸 썸네일과 목록을 공유 폴더에 미리 써 둔다. 원본은 읽지 않는다.
 /// 지우는 것은 공유 폴더의 위젯 썸네일뿐이고, 사진과 서버 데이터는 건드리지 않는다.
 struct WidgetSupplier: Sendable {
-    /// 가장 큰 아이폰의 작은 위젯(170pt)을 3배로 그린 크기. 시안의 위젯은 두 크기 모두 사진 칸이 정사각형이다.
+    /// 가장 큰 아이폰의 작은 위젯(170pt)을 3배로 그린 크기.
     static let thumbnailSide = 510
-    /// 한 장에 50KB 안팎이라 400장쯤 들어간다.
-    static let defaultByteLimit = 20 * 1024 * 1024
+    /// 가장 큰 아이폰의 중간 위젯(364×170pt)을 3배로 그린 크기. 정사각형을 늘리면 흐리고 위아래가 많이 잘린다.
+    static let wideSize = CGSize(width: 1092, height: 510)
+    /// 한 장에 정사각형 50KB, 가로 100KB 안팎이라 400장쯤 들어간다. 가로 썸네일을 더하기 전(20MB)과 같은 장 수다.
+    static let defaultByteLimit = 60 * 1024 * 1024
 
     let repository: any PhotoRepository
     let store: WidgetStore
@@ -25,14 +27,12 @@ struct WidgetSupplier: Sendable {
             photos: try await repository.allPhotos(),
             tags: try await repository.tags(),
             photoTags: try await repository.photoTags(),
-            memos: try await repository.memos(),
             similarGroups: try await repository.similarGroups(),
             similarMembers: try await repository.similarMembers(),
             hiddenTagIds: Set(try await repository.dismissedSuggestions().filter { $0.kind == .hiddenPerson }.map(\.targetId))
         )
         let today = now.addingTimeInterval(TimeInterval(timeZone.secondsFromGMT(for: now))).gmtDay
         let drafts = builder.drafts(today: today)
-        let folderNames = Dictionary(uniqueKeysWithValues: builder.folders.map { ($0.id, $0.name) })
         try FileManager.default.createDirectory(at: store.thumbnailsURL, withIntermediateDirectories: true)
 
         // 고른 곳마다 앞의 사진부터 번갈아 채운다. 상한에 닿아도 어느 곳이 통째로 비지 않는다.
@@ -46,14 +46,7 @@ struct WidgetSupplier: Sendable {
                 let photo = queue[index]
                 tried.insert(photo.id)
                 guard let name = await thumbnail(of: photo, usedBytes: &usedBytes) else { continue }
-                prepared[photo.id] = WidgetPhoto(
-                    photoId: photo.id,
-                    thumbnail: name,
-                    day: photo.localDay(of: photo.takenAt),
-                    folderName: folderNames[photo.folderId] ?? "",
-                    memo: builder.memoLine(of: photo.id),
-                    film: photo.filmText
-                )
+                prepared[photo.id] = WidgetPhoto(photoId: photo.id, thumbnail: name, day: photo.localDay(of: photo.takenAt))
             }
         }
 
@@ -72,7 +65,7 @@ struct WidgetSupplier: Sendable {
             }
         )
         try WidgetStore.encoder.encode(feeds).write(to: store.feedsURL, options: .atomic)
-        try removeOldThumbnails(keeping: Set(prepared.values.map(\.thumbnail)))
+        try removeOldThumbnails(keeping: Set(prepared.values.flatMap { [$0.thumbnail, WidgetStore.wideName(of: $0.thumbnail)] }))
         return feeds
     }
 
@@ -88,45 +81,49 @@ struct WidgetSupplier: Sendable {
         return PhotoFileCache.editedFileName(of: photo.id, editJson: editJson)
     }
 
-    /// 이미 있으면 다시 그리지 않고 쓴 시각만 새로 한다. 상한을 넘거나 받지 못하면 nil이다.
+    /// 정사각형과 가로 썸네일을 한 쌍으로 쓰고 정사각형의 이름을 돌려준다. 둘 다 있으면 다시 그리지 않고 쓴 시각만 새로 한다.
+    /// 가로가 없는 옛 썸네일은 큰 썸네일을 한 번 받아 둘 다 다시 그린다. 새로 받지 않을 때는 정사각형만으로 두고,
+    /// 중간 위젯은 그것을 늘려 그린다. 상한을 넘거나 받지 못하면 nil이다.
     private func thumbnail(of photo: Photo, usedBytes: inout Int) async -> String? {
         let name = Self.thumbnailName(of: photo)
-        let url = store.thumbnailURL(name)
-        let fileManager = FileManager.default
-        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+        let urls = [store.thumbnailURL(name), store.thumbnailURL(WidgetStore.wideName(of: name))]
+        let sizes = urls.map { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }
+        if let square = sizes[0], sizes[1] != nil || !fetchesNewThumbnails {
+            let size = square + (sizes[1] ?? 0)
             guard usedBytes + size <= byteLimit else { return nil }
-            try? fileManager.setAttributes([.modificationDate: Date.now], ofItemAtPath: url.path(percentEncoded: false))
+            for url in urls where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+                try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: url.path(percentEncoded: false))
+            }
             usedBytes += size
             return name
         }
         guard fetchesNewThumbnails else { return nil }
         // 1600px 썸네일을 줄인다. 512px는 3:2 사진의 짧은 변이 341px이라 정사각형으로 자르면 흐려진다.
-        // 편집한 사진은 편집을 입힌 뒤 가운데를 자른다(docs/PHOTO_EDIT.md 2절 "위젯").
+        // 편집한 사진은 편집을 입힌 뒤 자른다(docs/PHOTO_EDIT.md 2절 "위젯").
         guard let image = try? await repository.editedThumbnail(for: photo.id, editJson: photo.editJson, size: .large),
-              let data = Self.squareJPEG(image),
-              usedBytes + data.count <= byteLimit,
-              (try? data.write(to: url, options: .atomic)) != nil
+              let (square, wide) = Self.jpegs(image),
+              usedBytes + square.count + wide.count <= byteLimit,
+              (try? wide.write(to: urls[1], options: .atomic)) != nil,
+              (try? square.write(to: urls[0], options: .atomic)) != nil
         else { return nil }
-        usedBytes += data.count
+        usedBytes += square.count + wide.count
         return name
     }
 
-    /// 가운데를 정사각형으로 자른다.
-    static func squareJPEG(_ image: UIImage) -> Data? {
-        let width = image.size.width * image.scale
-        let height = image.size.height * image.scale
-        guard width > 0, height > 0 else { return nil }
+    /// 얼굴을 한 번 찾아 정사각형과 가로 썸네일을 같은 자리에 맞춰 자른다.
+    static func jpegs(_ image: UIImage) -> (square: Data, wide: Data)? {
+        let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        guard size.width > 0, size.height > 0 else { return nil }
+        let focus = WidgetCrop.focus(in: image)
         let side = CGFloat(thumbnailSide)
-        let scale = side / min(width, height)
-        let drawn = CGSize(width: width * scale, height: height * scale)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).jpegData(
-            withCompressionQuality: 0.8
-        ) { _ in
-            image.draw(in: CGRect(origin: CGPoint(x: (side - drawn.width) / 2, y: (side - drawn.height) / 2), size: drawn))
-        }
+        guard let square = WidgetCrop.jpeg(
+            image, crop: WidgetCrop.rect(in: size, aspect: 1, focus: focus), output: CGSize(width: side, height: side)
+        ),
+            let wide = WidgetCrop.jpeg(
+                image, crop: WidgetCrop.rect(in: size, aspect: wideSize.width / wideSize.height, focus: focus), output: wideSize
+            )
+        else { return nil }
+        return (square, wide)
     }
 
     /// 목록이 가리키지 않는 썸네일을 오래 안 쓴 것부터 지워 상한 아래로 맞춘다. 상한 안이면 남겨서, 새 목록을 받기 전의

@@ -18,19 +18,15 @@ enum WidgetSource: Hashable, Sendable, Codable {
     }
 }
 
-/// 위젯에 놓을 사진 한 장. 위젯은 저장소를 읽지 못해서 보여줄 글을 앱이 미리 만들어 둔다.
+/// 위젯에 놓을 사진 한 장. 위젯은 사진만 그리고, 날짜는 VoiceOver로만 읽는다.
+/// 예전 목록에 있던 `folderName`, `memo`, `film`은 읽을 때 건너뛴다.
 struct WidgetPhoto: Hashable, Sendable, Codable {
     let photoId: String
-    /// `WidgetStore.thumbnailURL(_:)`에 넣는 파일 이름.
+    /// 작은 위젯의 정사각형 썸네일. `WidgetStore.thumbnailURL(_:)`에 넣는 파일 이름이다.
+    /// 중간 위젯의 가로 썸네일 이름은 여기서 정한다(`WidgetStore.wideName(of:)`).
     let thumbnail: String
     /// 찍은 곳 기준의 날짜. "2026-10-02"
     let day: String
-    /// 사진이 바로 들어 있는 폴더의 이름. 고른 폴더가 아니라 그 하위 폴더일 수 있다.
-    let folderName: String
-    /// 사진 메모의 첫 줄. 날짜 메모는 넣지 않는다.
-    let memo: String?
-    /// "Portra 400 · 롤 07"
-    let film: String?
 }
 
 struct WidgetFeed: Hashable, Sendable, Codable {
@@ -78,6 +74,13 @@ struct WidgetStore: Sendable {
     var thumbnailsURL: URL { root.appending(path: "Thumbnails", directoryHint: .isDirectory) }
 
     func thumbnailURL(_ name: String) -> URL { thumbnailsURL.appending(path: name) }
+
+    /// 정사각형 썸네일 `abc.jpg`와 같은 사진의 가로 썸네일 `abc-wide.jpg`. 목록에 칸을 더하지 않고 이름으로 짝을 지어서,
+    /// 가로 썸네일이 생기기 전의 목록도 그대로 읽히고 위젯은 정사각형으로 대신 그린다.
+    static func wideName(of thumbnail: String) -> String {
+        let base = thumbnail.hasSuffix(".jpg") ? String(thumbnail.dropLast(4)) : thumbnail
+        return base + "-wide.jpg"
+    }
 
     /// 아직 쓴 적이 없거나 판이 다르면 nil이다.
     func readFeeds() throws -> WidgetFeeds? {
