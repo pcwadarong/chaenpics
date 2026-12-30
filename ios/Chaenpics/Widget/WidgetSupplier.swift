@@ -82,32 +82,40 @@ struct WidgetSupplier: Sendable {
     }
 
     /// 정사각형과 가로 썸네일을 한 쌍으로 쓰고 정사각형의 이름을 돌려준다. 둘 다 있으면 다시 그리지 않고 쓴 시각만 새로 한다.
-    /// 가로가 없는 옛 썸네일은 큰 썸네일을 한 번 받아 둘 다 다시 그린다. 새로 받지 않을 때는 정사각형만으로 두고,
-    /// 중간 위젯은 그것을 늘려 그린다. 상한을 넘거나 받지 못하면 nil이다.
+    /// 가로가 없는 옛 썸네일은 큰 썸네일을 한 번 받아 둘 다 다시 그린다. 받거나 그리지 못했거나 한 쌍이 상한을 넘으면
+    /// 있던 정사각형만으로 두고 다음 새로 고침에 다시 해 본다. 중간 위젯은 그동안 정사각형을 늘려 그린다.
+    /// 쓸 정사각형이 없거나 그것도 상한을 넘으면 nil이다.
     private func thumbnail(of photo: Photo, usedBytes: inout Int) async -> String? {
         let name = Self.thumbnailName(of: photo)
         let urls = [store.thumbnailURL(name), store.thumbnailURL(WidgetStore.wideName(of: name))]
-        let sizes = urls.map { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }
-        if let square = sizes[0], sizes[1] != nil || !fetchesNewThumbnails {
-            let size = square + (sizes[1] ?? 0)
+        let sizes = { urls.map { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } }
+        /// 이미 있는 파일을 쓴다. 상한 안이면 쓴 시각을 새로 해 오래 안 쓴 것부터 지울 때 남게 한다.
+        func reuse(_ sizes: [Int?]) -> String? {
+            let size = sizes.compactMap(\.self).reduce(0, +)
             guard usedBytes + size <= byteLimit else { return nil }
-            for url in urls where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+            for (url, size) in zip(urls, sizes) where size != nil {
                 try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: url.path(percentEncoded: false))
             }
             usedBytes += size
             return name
         }
-        guard fetchesNewThumbnails else { return nil }
+
+        let existing = sizes()
+        if existing[0] != nil, existing[1] != nil || !fetchesNewThumbnails { return reuse(existing) }
         // 1600px 썸네일을 줄인다. 512px는 3:2 사진의 짧은 변이 341px이라 정사각형으로 자르면 흐려진다.
         // 편집한 사진은 편집을 입힌 뒤 자른다(docs/PHOTO_EDIT.md 2절 "위젯").
-        guard let image = try? await repository.editedThumbnail(for: photo.id, editJson: photo.editJson, size: .large),
-              let (square, wide) = Self.jpegs(image),
-              usedBytes + square.count + wide.count <= byteLimit,
-              (try? wide.write(to: urls[1], options: .atomic)) != nil,
-              (try? square.write(to: urls[0], options: .atomic)) != nil
-        else { return nil }
-        usedBytes += square.count + wide.count
-        return name
+        if fetchesNewThumbnails,
+           let image = try? await repository.editedThumbnail(for: photo.id, editJson: photo.editJson, size: .large),
+           let (square, wide) = Self.jpegs(image),
+           usedBytes + square.count + wide.count <= byteLimit,
+           (try? wide.write(to: urls[1], options: .atomic)) != nil,
+           (try? square.write(to: urls[0], options: .atomic)) != nil {
+            usedBytes += square.count + wide.count
+            return name
+        }
+        // 서버에 닿지 않거나 5xx여도 업데이트 전의 정사각형으로 위젯이 비지 않게 한다. 가로만 새로 쓰였으면 그것도 센다.
+        let now = sizes()
+        return now[0] == nil ? nil : reuse(now)
     }
 
     /// 얼굴을 한 번 찾아 정사각형과 가로 썸네일을 같은 자리에 맞춰 자른다.

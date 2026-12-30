@@ -296,6 +296,79 @@ struct WidgetSupplierTests {
         for name in squares { #expect(try pixelSize(of: WidgetStore.wideName(of: name)) == WidgetSupplier.wideSize) }
     }
 
+    private func failing() throws -> MockPhotoRepository {
+        var trouble = MockPhotoRepository.Trouble()
+        trouble.failedLargeThumbnailCount = 100_000
+        return try MockPhotoRepository(library: .load(), trouble: trouble)
+    }
+
+    @Test("가로가 없는 옛 썸네일은 큰 썸네일을 받지 못해도 정사각형으로 목록에 남고, 다음에 가로를 채워야 한다")
+    func keepsOldSquaresWhenFetchFails() async throws {
+        let full = try await supplier().refresh(now: now, timeZone: seoul)
+        let squares = Set(full.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) })
+        for name in squares { try FileManager.default.removeItem(at: store.thumbnailURL(WidgetStore.wideName(of: name))) }
+
+        // 비행기 모드나 5xx에서 사진이 모두 빠져 위젯이 비던 자리다.
+        #expect(try await supplier(failing()).refresh(now: now, timeZone: seoul) == full)
+        #expect(try thumbnailNames() == squares)
+
+        #expect(try await supplier().refresh(now: now, timeZone: seoul) == full)
+        #expect(try thumbnailNames() == referencedNames(full))
+    }
+
+    @Test("가로 한 쌍이 상한을 넘으면 옛 정사각형만으로 상한 안에 남아야 한다")
+    func keepsOldSquareWhenPairOverLimit() async throws {
+        let full = try await supplier().refresh(now: now, timeZone: seoul)
+        let squares = Set(full.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) })
+        for name in squares { try FileManager.default.removeItem(at: store.thumbnailURL(WidgetStore.wideName(of: name))) }
+        let squareTotal = try squares.reduce(0) { try $0 + size(of: $1) }
+
+        // 정사각형 합만큼이면 앞의 몇 장만 새 쌍이 들어가고, 뒤는 쌍이 넘쳐 옛 정사각형으로 남는다.
+        let feeds = try await supplier(byteLimit: squareTotal).refresh(now: now, timeZone: seoul)
+        let kept = feeds.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) }
+        let onDisk = try thumbnailNames()
+        #expect(try referencedNames(feeds).filter(onDisk.contains).reduce(0) { try $0 + size(of: $1) } <= squareTotal)
+        #expect(kept.contains { !onDisk.contains(WidgetStore.wideName(of: $0)) })
+        #expect(kept.contains { onDisk.contains(WidgetStore.wideName(of: $0)) })
+    }
+
+    @Test("가로만 있고 정사각형이 없으면 둘 다 다시 그리고, 받지 못하면 그 사진만 빠져야 한다")
+    func redrawsWhenOnlyWideExists() async throws {
+        let full = try await supplier().refresh(now: now, timeZone: seoul)
+        let squares = Set(full.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) })
+        for name in squares { try FileManager.default.removeItem(at: store.thumbnailURL(name)) }
+
+        let failed = try await supplier(failing()).refresh(now: now, timeZone: seoul)
+        #expect(failed.feeds.allSatisfy { $0.onThisDay.isEmpty && $0.picks.isEmpty })
+
+        #expect(try await supplier().refresh(now: now, timeZone: seoul) == full)
+        let side = CGFloat(WidgetSupplier.thumbnailSide)
+        for name in squares { #expect(try pixelSize(of: name) == CGSize(width: side, height: side)) }
+    }
+
+    @Test("중간에 취소돼도 그때까지 쓴 썸네일은 남고, 다음 새로 고침이 이어 받아 끝내야 한다")
+    func resumesAfterCancel() async throws {
+        var trouble = MockPhotoRepository.Trouble()
+        trouble.largeThumbnailDelay = .milliseconds(40)
+        let slow = try supplier(MockPhotoRepository(library: .load(), trouble: trouble))
+        let task = Task { try await slow.refresh(now: now, timeZone: seoul) }
+        try await Task.sleep(for: .milliseconds(400))
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        let written = try thumbnailNames().filter { !$0.hasSuffix("-wide.jpg") }
+        #expect(!written.isEmpty)
+
+        // 이미 쓴 썸네일은 다시 받지 않고 쓴다.
+        var offline = try supplier()
+        offline.fetchesNewThumbnails = false
+        let partial = try await offline.refresh(now: now, timeZone: seoul)
+        #expect(Set(partial.feeds.flatMap { ($0.onThisDay + $0.picks).map(\.thumbnail) }) == written)
+
+        let full = try await supplier().refresh(now: now, timeZone: seoul)
+        #expect(full.feeds.flatMap { $0.onThisDay + $0.picks }.count > partial.feeds.flatMap { $0.onThisDay + $0.picks }.count)
+        #expect(try thumbnailNames() == referencedNames(full))
+    }
+
     @Test("썸네일을 받지 못한 사진만 빠지고 나머지는 써야 한다")
     func skipsFailedThumbnail() async throws {
         var trouble = MockPhotoRepository.Trouble()
