@@ -232,3 +232,17 @@ schemes:
       config: Prod
     archive:
       config: Prod
+  # 위젯을 고쳐서 바로 띄울 때 고른다. 스킴이 없으면 Xcode가 Debug로 만든 스킴을 써서 폰의 앱을 목데이터 앱으로 덮는다.
+  # 앱과 같은 Prod로 만들어 폰의 앱과 위젯을 같이 바꾼다. 테스트는 Chaenpics 스킴(목데이터)으로 돌린다.
+  ChaenpicsWidget:
+    build:
+      targets:
+        Chaenpics: all
+        ChaenpicsWidget: all
+    run:
+      config: Prod
+      executable: Chaenpics
+    profile:
+      config: Prod
+    archive:
+      config: Prod
