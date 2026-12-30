@@ -203,6 +203,29 @@ final class FolderUITests: AppUITestCase {
         capture("widget-in-place-selecting")
     }
 
+    /// 다른 폴더가 열린 채 위젯을 누르면 같은 깊이의 그 폴더 화면이 새 폴더로 바뀌어, 새 폴더의 목록 안에서 사진을 열어야 한다.
+    func testWidgetOpensOverOtherFolder() {
+        app.launch()
+        open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요")
+        openWidgetLink("chaenpics://photo/photo-11?from=folder:folder-archive")
+        pageStarting("8장 중 ")
+        back(to: "아카이브")
+        back(to: "폴더")
+
+        // 2일차 사진을 연 채로 1일차 사진을 누른다.
+        openWidgetLink("chaenpics://photo/photo-47?from=folder:folder-travel")
+        pageStarting("11장 중 ")
+        openWidgetLink("chaenpics://photo/photo-32?from=folder:folder-travel")
+        pageStarting("12장 중 ")
+        capture("widget-over-other-folder")
+        back(to: "1일차")
+        // 사진을 닫고 1일차 목록만 둔 채 2일차 사진을 누른다.
+        openWidgetLink("chaenpics://photo/photo-47?from=folder:folder-travel")
+        pageStarting("11장 중 ")
+        back(to: "2일차")
+        back(to: "2026.10 제주")
+    }
+
     /// 위젯으로 연 목록은 사진 화면에서 돌아올 때만 마지막 사진의 칸으로 가고, 검색에 갔다 돌아올 때는 보던 자리에 있어야 한다.
     func testWidgetReturnScrollsOnce() {
         app.launchEnvironment["MOCK_EXTRA_PHOTOS"] = "300"

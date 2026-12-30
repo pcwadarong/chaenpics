@@ -69,7 +69,9 @@ struct FolderHomeScreen: View {
                     .navigationTitle(AppTab.folders.label)
                     .toolbar(.hidden, for: .navigationBar)
                     .navigationDestination(for: FolderRoute.self) { route in
-                        destination(for: route).screenTint()
+                        // 위젯으로 길을 새로 쌓으면 같은 자리의 화면이 다른 폴더, 태그, 사진으로 바뀐다. 이름표가 없으면
+                        // 앞 화면의 상태(읽어 둔 목록, 보던 사진)가 남는다. 평소에는 길 끝에만 더하고 빼서 다시 만들어지지 않는다.
+                        destination(for: route).screenTint().id(route)
                     }
             }
             .barTint()

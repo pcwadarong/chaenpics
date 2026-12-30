@@ -184,7 +184,8 @@ struct ConnectionsScreen: View {
                 repository: repository, editCount: model.loader.appliedEditCount,
                 actions: .init(open: { open($0.id, shown.photos.map(\.id), connections.center.name) }, toggleStack: { _ in }),
                 selection: selectable != nil ? $selection : nil,
-                reveal: reveal
+                reveal: reveal,
+                revealed: { reveal = nil }
             )
         }
     }

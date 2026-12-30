@@ -225,7 +225,9 @@ struct FolderScreen: View {
             ),
             selection: $selection,
             scrollDate: scrollDate,
-            reveal: reveal
+            reveal: reveal,
+            // 스크롤하면 비운다. 남겨 두면 칩으로 칸이 다 걸러졌다가 풀려 그리드를 새로 그릴 때 그 칸으로 또 간다.
+            revealed: { reveal = nil }
         )
     }
 

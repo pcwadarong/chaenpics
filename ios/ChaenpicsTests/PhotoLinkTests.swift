@@ -397,6 +397,27 @@ struct PhotoLinkTests {
         #expect(opening.takeReturn() == "photo-30")
     }
 
+    @Test("연 사진 화면이 한 번도 보이지 않은 채 길에서 빠지면 한 번만 다시 열고, 보인 뒤에 닫았으면 다시 열지 않아야 한다")
+    func reopensDroppedPhotoOnce() {
+        let list = FolderRoute.favorites
+        let photo = FolderRoute.photo("photo-30", in: ["photo-30"], from: "즐겨찾기")
+        var opening = InPlaceOpening(route: list, photoId: "photo-30")
+        opening.hasOpened = true
+        opening.pathChanged(from: [list, photo], to: [list])
+        #expect(!opening.hasOpened, "보이지 않고 빠졌으니 다시 연다")
+        #expect(opening.takeReturn() == nil)
+        opening.hasOpened = true
+        opening.pathChanged(from: [list, photo], to: [list])
+        #expect(opening.hasOpened, "두 번째로 빠지면 더 열지 않는다")
+
+        var shown = InPlaceOpening(route: list, photoId: "photo-30")
+        shown.hasOpened = true
+        shown.show("photo-30")
+        shown.pathChanged(from: [list, photo], to: [list])
+        #expect(shown.hasOpened, "사용자가 닫은 사진은 다시 열지 않는다")
+        #expect(shown.takeReturn() == "photo-30")
+    }
+
     @Test("연결 보기는 위젯 태그의 전체 목록일 때만 칸을 넘겨야 한다. 가운데를 옮겼거나 좁혀 두었으면 옛 목록에서 열지 않는다")
     func connectionsWaitForWholeList() {
         let opening = InPlaceOpening(route: .tag("tag-mom"), photoId: "photo-28")

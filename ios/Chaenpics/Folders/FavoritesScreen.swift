@@ -33,7 +33,8 @@ struct FavoritesScreen: View {
                     PhotoGrid(
                         sections: Self.sections(photos), repository: repository, editCount: loader.appliedEditCount,
                         actions: .init(open: { open(Self.route($0.id, in: photos)) }, toggleStack: { _ in }),
-                        reveal: reveal
+                        reveal: reveal,
+                        revealed: { reveal = nil }
                     )
                 }
             }

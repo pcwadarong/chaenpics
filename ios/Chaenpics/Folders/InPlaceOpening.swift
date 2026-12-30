@@ -14,14 +14,23 @@ struct InPlaceOpening: Equatable {
     /// 그 사진 화면을 닫아 목록으로 돌아왔을 때 스크롤할 칸. 목록이 한 번 꺼내 쓰면 비운다.
     /// 하위 폴더나 검색에서 돌아올 때는 채우지 않아 보던 자리에 둔다.
     private(set) var returning: Photo.ID?
+    /// 연 사진 화면이 한 번도 보이지 않은 채 길에서 빠져 다시 열었으면 참이다. 한 번만 다시 연다.
+    private var hasReopened = false
 
     /// 목록 바로 위의 사진 화면이 보여 주는 사진이 바뀌었다.
     mutating func show(_ photoId: Photo.ID) { lastShown = photoId }
 
     /// 폴더 탭의 길이 바뀌었다. 이 목록 바로 위의 사진 화면을 닫았을 때만 돌아올 칸을 정한다.
     /// 목록이 나타났는지로 가르지 않는다. 목록을 빨리 읽으면 목록이 처음 나타나는 것이 사진 화면을 연 뒤일 수 있다.
+    /// 사진 화면이 한 번도 보이지 않았는데 빠졌으면 사용자가 닫은 것이 아니다. 다른 탭에서 넘어오며 쌓은 사진이
+    /// 길에서 빠진 것이라 한 번만 다시 연다. 보인 뒤에 빠졌으면 사용자가 닫은 것이라 다시 열지 않는다.
     mutating func pathChanged(from old: [FolderRoute], to new: [FolderRoute]) {
         guard hasOpened, new.last == route, old.dropLast().last == route, case .photo? = old.last else { return }
+        if lastShown == nil, !hasReopened {
+            hasReopened = true
+            hasOpened = false
+            return
+        }
         returning = lastShown
     }
 
