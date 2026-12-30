@@ -874,9 +874,9 @@ struct CleanupScreenTests {
     @Test("비슷한 사진을 묶음째 골라 지웠을 때, 남길 사진은 빼고 장 수를 확인받은 뒤 되돌리기가 나와야 한다", .timeLimit(.minutes(1)))
     func trashesSimilarPhotos() async throws {
         let screen = try screen(MockPhotoRepository(library: .load()))
-        try await screen.tap("비슷한 사진, 연사·재저장 1묶음, 12.6MB")
+        try await screen.tap("비슷한 사진, 30분 안에 찍음 1묶음, 12.6MB")
         let kept = try await cell("사진, 2026.10.03 · 서귀포, 남길 사진", in: screen)
-        #expect(try #require(screen.element("비슷한 사진, 연사·재저장 1묶음, 12.6MB")).isSelected)
+        #expect(try #require(screen.element("비슷한 사진, 30분 안에 찍음 1묶음, 12.6MB")).isSelected)
         try await screen.tap("이 묶음에서 남길 사진 빼고 4장 고르기")
         var labels: [String] { screen.elements.compactMap(\.accessibilityLabel) }
         // 창 아래의 칸은 그리지 않아 장 수는 막대로 보고, 보이는 칸은 남길 사진만 빼고 골랐는지 본다.

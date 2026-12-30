@@ -387,8 +387,8 @@ extension CleanupKind {
     fileprivate var summary: String {
         switch self {
         case .largeVideo: "1분 넘는 영상"
-        case .similarGroup: "연사·재저장"
-        case .copyPair: "찍은 날이 다름"
+        case .similarGroup: "30분 안에 찍음"
+        case .copyPair: "날짜가 다른 같은 사진"
         case .screenshot: "화면 녹화 포함"
         case .blogWaiting: "가져온 지 30일 넘음"
         case .blurry: "흔들림·초점 나감"

@@ -83,7 +83,7 @@ final class CleanupUITests: AppUITestCase {
     func testSimilarGroupKeepsKeptPhoto() {
         app.launch()
         open("정리")
-        openCleanupKind("비슷한 사진, 연사·재저장 1묶음, 12.6MB")
+        openCleanupKind("비슷한 사진, 30분 안에 찍음 1묶음, 12.6MB")
         XCTAssertTrue(waitUntil(timeout: 5) { self.photoButtons.count == 5 })
         let kept = app.buttons.matching(NSPredicate(format: "label CONTAINS ', 남길 사진,'")).firstMatch
         XCTAssertTrue(kept.exists)
@@ -115,7 +115,7 @@ final class CleanupUITests: AppUITestCase {
         XCTAssertTrue(partial.appears(within: 5))
         confirmTrash()
         // 남길 사진만 남은 묶음은 더 정리할 것이 없어 목록에서 빠진다.
-        XCTAssertTrue(waitUntil(timeout: 3) { !self.app.buttons["비슷한 사진, 연사·재저장 1묶음, 12.6MB"].exists })
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.app.buttons["비슷한 사진, 30분 안에 찍음 1묶음, 12.6MB"].exists })
         assertText("큰 동영상 · 1개")
 
         undo()
