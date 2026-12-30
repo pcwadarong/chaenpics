@@ -6,6 +6,8 @@ struct FolderScreen: View {
     let parents: [Folder]
     let repository: any PhotoRepository
     let editor: PhotoEditor
+    /// 위젯으로 이 폴더 안의 사진을 열 때만 있다.
+    @Binding var opening: InPlaceOpening?
     let open: (FolderRoute) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -22,18 +24,22 @@ struct FolderScreen: View {
     @State private var scrollDate = GridScrollDate()
     /// 고르는 중이 아니면 nil이다.
     @State private var selection: PhotoSelection?
+    /// 위젯으로 연 사진의 칸. 넘겨 보다 돌아오면 마지막 사진의 칸으로 바뀐다.
+    @State private var reveal: GridReveal?
 
     init(
         folder: Folder,
         parents: [Folder],
         repository: any PhotoRepository,
         editor: PhotoEditor,
+        opening: Binding<InPlaceOpening?> = .constant(nil),
         open: @escaping (FolderRoute) -> Void
     ) {
         self.folder = folder
         self.parents = parents
         self.repository = repository
         self.editor = editor
+        _opening = opening
         self.open = open
         _model = State(initialValue: FolderDetailModel(folderId: folder.id, repository: repository, editor: editor))
     }
@@ -65,6 +71,12 @@ struct FolderScreen: View {
         }
         .renamesFolder($renaming, in: repository) { try await model.renameFolder($0, to: $1) }
         .editsFolderBlog($linkingBlog) { folder, url in Task { await model.loader.linkBlog(folder, to: url) } }
+        .opensInPlace(
+            $opening, sections: grid?.sections, expandedStackIds: expandedStackIds,
+            expand: { expandedStackIds.insert($0) }, reveal: $reveal
+        ) { photoId, isAlone in
+            open(.photo(photoId, in: isAlone ? [photoId] : grid?.photoIds ?? [photoId], from: shown?.folder.name ?? current.name))
+        }
     }
 
     private func screen(_ current: Folder, shown: FolderDetail?, grid: FolderDetail.Grid?, filter: PhotoFilter) -> some View {
@@ -212,7 +224,8 @@ struct FolderScreen: View {
                 toggleStack: { expandedStackIds.formSymmetricDifference([$0]) }
             ),
             selection: $selection,
-            scrollDate: scrollDate
+            scrollDate: scrollDate,
+            reveal: reveal
         )
     }
 

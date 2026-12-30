@@ -139,6 +139,63 @@ final class FolderUITests: AppUITestCase {
     }
 
     /// 새 폴더와 하위 폴더를 만들었을 때, 바로 보이고 들어갈 수 있으며 고른 순서대로 놓여야 한다
+    /// 위젯을 누르면 고른 곳의 목록 안에서 사진을 열고, 넘기면 그 목록의 사진이, 닫으면 그 목록이 나와야 한다.
+    func testWidgetOpensInPlace() {
+        app.launch()
+        XCTAssertTrue(app.buttons["받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 10))
+
+        // 여행 위젯의 사진이 2일차의 접힌 비슷한 사진 묶음 안에 있다. 묶음을 펼친 2일차의 11장 안에서 연다.
+        openWidgetLink("chaenpics://photo/photo-47?from=folder:folder-travel")
+        let first = pageStarting("11장 중 ")
+        let opened = first.value as? String ?? ""
+        capture("widget-in-place-folder")
+        first.swipeLeft()
+        XCTAssertTrue(waitUntil(timeout: 8) { (pageStarting("11장 중 ").value as? String) != opened }, "옆 사진으로 넘어가야 한다")
+        capture("widget-in-place-folder-swiped")
+        back(to: "2일차")
+        // 묶음을 펼친 채로 돌아온다.
+        XCTAssertTrue(app.buttons["묶음 접기"].firstMatch.appears(within: 5))
+        capture("widget-in-place-folder-back")
+        // 위 폴더를 거쳐 폴더 홈으로 돌아간다.
+        back(to: "2026.10 제주")
+        back(to: "여행")
+        back(to: "폴더")
+        XCTAssertTrue(app.buttons["받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 5))
+
+        // 즐겨찾기 위젯은 즐겨찾기 7장 안에서 연다.
+        openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+        let favorite = pageStarting("7장 중 ")
+        let favoriteOpened = favorite.value as? String ?? ""
+        favorite.swipeLeft()
+        XCTAssertTrue(waitUntil(timeout: 8) { (pageStarting("7장 중 ").value as? String) != favoriteOpened })
+        back(to: "즐겨찾기")
+        back(to: "폴더")
+
+        // 인물 위젯은 그 사람의 사진 안에서 연다.
+        openWidgetLink("chaenpics://photo/photo-28?from=tag:tag-mom")
+        pageStarting("7장 중 ")
+        capture("widget-in-place-person")
+        back(to: "엄마")
+        back(to: "폴더")
+
+        // 고르는 중이면 고른 것을 버리지 않고 알리기만 한다.
+        open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요")
+        open("선택")
+        photoButtons.element(boundBy: 0).tap()
+        openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+        XCTAssertTrue(app.staticTexts["고르기를 마치고 다시 눌러 주세요"].appears(within: 5))
+        XCTAssertFalse(app.otherElements["사진 화면"].exists)
+        capture("widget-in-place-selecting")
+    }
+
+    /// 값이 `prefix`로 시작하는 사진 화면의 쪽. 순서를 정하지 않고 몇 장 안에서 열렸는지만 볼 때 쓴다.
+    @discardableResult
+    private func pageStarting(_ prefix: String) -> XCUIElement {
+        let page = app.buttons.matching(NSPredicate(format: "value BEGINSWITH %@", prefix)).firstMatch
+        XCTAssertTrue(waitUntil(timeout: 8) { page.exists && abs(page.frame.minX) < 0.5 }, prefix)
+        return page
+    }
+
     func testCreateFolders() {
         app.launch()
         createFolder("빈 폴더", from: "새 폴더")
