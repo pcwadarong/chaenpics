@@ -16,9 +16,14 @@ struct DateSuggestionDismissals: @unchecked Sendable {
         return saved.map { DismissedCleanupItem(id: .init(kind: .dateSuggestion, targetId: $0.key), dismissedAt: $0.value) }
     }
 
-    func set(_ isDismissed: Bool, _ photoId: Photo.ID, at date: Date) {
-        var saved = defaults.dictionary(forKey: Self.key) as? [String: Date] ?? [:]
-        saved[photoId] = isDismissed ? date : nil
-        defaults.set(saved, forKey: Self.key)
+    /// 여러 장을 한 번에 읽고 쓴다. 한 장씩 동시에 부르면 저마다 옛 사전을 읽고 통째로 다시 써서 서로 덮는다.
+    func set(_ isDismissed: Bool, _ photoIds: [Photo.ID], at date: Date) {
+        Self.lock.withLock {
+            var saved = defaults.dictionary(forKey: Self.key) as? [String: Date] ?? [:]
+            for photoId in photoIds { saved[photoId] = isDismissed ? date : nil }
+            defaults.set(saved, forKey: Self.key)
+        }
     }
+
+    private static let lock = NSLock()
 }

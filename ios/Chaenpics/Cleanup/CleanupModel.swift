@@ -75,11 +75,12 @@ final class CleanupModel: MoveDestinations {
         let targets = Dictionary(uniqueKeysWithValues: ids.map { id in
             (id, given[id] ?? (isDismissed ? shownCopies[id]?.dismissalIds : loader.value?.dismissalIds(restoring: id)) ?? [id])
         })
-        let results = await Self.forEach(ids, limit: Self.maxConcurrentSaves) { [repository, dismissals, now] id in
+        // 날짜 추천은 서버가 모르는 분류라 폰에만 두고, 한 번에 쓴다.
+        let dateIds = ids.filter { $0.kind == .dateSuggestion }
+        if !dateIds.isEmpty { dismissals.set(isDismissed, dateIds.map(\.targetId), at: now()) }
+        let results = await Self.forEach(ids.filter { $0.kind != .dateSuggestion }, limit: Self.maxConcurrentSaves) { [repository] id in
             // 짝마다 남은 기록을 차례로 지운다. 항목의 id가 맨 뒤라 중간에 실패해도 다시 저장할 수 있다.
             var saved: [CleanupItem.ID] = []
-            // 날짜 추천은 서버가 모르는 분류라 폰에만 둔다.
-            if id.kind == .dateSuggestion { return dismissals.set(isDismissed, id.targetId, at: now()) }
             do {
                 for target in targets[id] ?? [id] {
                     try await repository.setDismissed(isDismissed, target)

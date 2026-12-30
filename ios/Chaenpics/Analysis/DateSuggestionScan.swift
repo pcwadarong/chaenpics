@@ -76,8 +76,9 @@ final class DateSuggestionScan {
                 cache = Cache(version: Self.version, evidenceKey: plan.evidenceKey, entries: [:])
             }
             let photosById = Dictionary(input.photos.map { ($0.id, $0) }) { first, _ in first }
-            // 대상이 아닌 사진(날짜를 고쳤거나 지운 사진)의 결과는 버린다. 다시 대상이 되면 대상 지문이 같아도 새로 견준다.
-            cache.entries = cache.entries.filter { plan.targetKeys[$0.key] != nil }
+            // 대상이 아닌 사진(날짜를 고쳤거나 지운 사진)과 지문이 달라진 사진의 결과는 내보내기 전에 버린다.
+            // 다시 대상이 되면 대상 지문이 같아도 새로 견준다.
+            cache.entries = cache.entries.filter { plan.targetKeys[$0.key] == $0.value.key }
             publish(shown(photosById))
             defer { saveCache() }
             let todo = plan.targets.filter { cache.entries[$0[0].id]?.key != plan.targetKeys[$0[0].id] }
@@ -139,6 +140,8 @@ final class DateSuggestionScan {
             let shown = input.photos.filter { $0.deletedAt == nil }
             var evidence = StableHash()
             evidence.add(Self.version)
+            // 특징값을 새 방법으로 다시 계산하면 같은 사진이어도 벡터가 달라진다.
+            evidence.add(FeaturePrintAnalyzer.version)
             for photo in shown.filter({ $0.dateCertainty == .certain }).sorted(by: { $0.id < $1.id }) {
                 evidence.add(photo: photo, people: people[photo.id], hasVector: vectors[photo.id] != nil)
                 evidence.add(photo.localDayNumber)
@@ -147,12 +150,17 @@ final class DateSuggestionScan {
             let targets = shown.bundleGroups.filter { group in group.allSatisfy { $0.dateCertainty == .guessed } }
             let targetKeys = Dictionary(targets.map { group in
                 var key = StableHash()
+                key.add(FeaturePrintAnalyzer.version)
                 for photo in group { key.add(photo: photo, people: people[photo.id], hasVector: vectors[photo.id] != nil) }
                 return (group[0].id, key.value)
             }) { first, _ in first }
-            // 묶음은 대상의 벡터도 든다. 대상에 벡터가 새로 생기면 근거가 같아도 묶음을 다시 만든다.
+            // 묶음은 대상의 사람과 벡터도 든다. 대상의 사람 태그나 얼굴 이름이 바뀌거나 벡터가 새로 생기면 근거가 같아도 묶음을 다시 만든다.
             var indexKey = evidence
-            for photo in targets.joined() where vectors[photo.id] != nil { indexKey.add(photo.id) }
+            for photo in targets.joined() {
+                indexKey.add(photo.id)
+                for tag in (people[photo.id] ?? []).sorted() { indexKey.add(tag) }
+                indexKey.add(vectors[photo.id] != nil ? 1 : 0)
+            }
             let built = index.flatMap { $0.key == indexKey.value ? $0.value : nil } ?? DateEvidenceIndex(
                 photos: shown, photoTags: input.photoTags, faces: input.faces, peopleTags: input.peopleTags, vectors: vectors
             )
@@ -203,13 +211,17 @@ final class DateSuggestionScan {
 
     private func readCache() async throws {
         guard !isCacheRead else { return }
-        isCacheRead = true
-        guard let cacheFile else { return }
+        guard let cacheFile else {
+            isCacheRead = true
+            return
+        }
         let read = await Task.detached(priority: .utility) { () -> Cache? in
             guard let data = try? Data(contentsOf: cacheFile) else { return nil }
             return try? JSONDecoder().decode(Cache.self, from: data)
         }.value
+        // 읽다 취소되면 읽지 않은 것으로 두어 다음 계산이 다시 읽는다.
         try Task.checkCancellation()
+        isCacheRead = true
         if let read, read.version == Self.version { cache = read }
     }
 

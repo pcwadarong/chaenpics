@@ -273,9 +273,10 @@ private struct CleanupHome: View {
                 Task { await model.setDismissed(true, ids) }
             }
             SelectionBarButton(title: "날짜 맞추기", spokenTitle: "고른 사진 추천한 날로 날짜 맞추기", prominence: .accentOnInk) {
-                if target?.changingPhotos.isEmpty == false { dateTarget = target }
+                dateTarget = target
             }
-            .disabled(isTooMany)
+            // 고른 사진이 모두 이미 추천한 날이면 바꿀 것이 없다.
+            .disabled(isTooMany || target?.changingPhotos.isEmpty != false)
             // 확인하면 저장은 뒤에서 한다. 그동안 그 줄은 목록에서 빠지고, 되돌리기와 실패는 아래 알림이 맡는다.
             .dateConfirmation($dateTarget) { target in
                 editor.batchSender.send(BatchForm(target: target, editor: editor))

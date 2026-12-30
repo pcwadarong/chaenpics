@@ -185,6 +185,34 @@ struct DateSuggestionCleanupTests {
         #expect(model.items(.dateSuggestion).contains { $0.id == id })
     }
 
+    @Test("40줄을 한 번에 다시 추천 안 함으로 하고 되돌릴 때, 모두 저장되고 모두 돌아와야 한다")
+    func dismissesManyAtOnce() async throws {
+        // 줄마다 따로 떨어진 곳에서 확실한 사진 한 장과 짐작한 사진 한 장을 찍어 40줄을 만든다.
+        var library = library
+        for index in 0..<40 {
+            let place = Coordinate(lat: 60 + Double(index) * 0.1, lng: 10)
+            library.photos += [
+                Self.photo("tc\(index)", day: 50 + index * 7, at: place, origin: .exif),
+                Self.photo("tg\(index)", day: 900, at: place, origin: .guessed),
+            ]
+        }
+        let repository = MockPhotoRepository(library: library)
+        let model = await model(repository, editor: PhotoEditor(repository: repository))
+        let ids = model.items(.dateSuggestion).filter { $0.id.targetId.hasPrefix("tg") }.map(\.id)
+        #expect(ids.count == 40)
+
+        await model.setDismissed(true, ids)
+        #expect(Set(DateSuggestionDismissals(defaults: defaults).items.map(\.id)) == Set(ids), "한 장도 덮이지 않고 모두 남는다")
+        await model.loader.load()
+        #expect(!model.items(.dateSuggestion).contains { $0.id.targetId.hasPrefix("tg") })
+
+        model.undoDismissal()
+        for _ in 0..<100 where !DateSuggestionDismissals(defaults: defaults).items.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(DateSuggestionDismissals(defaults: defaults).items.isEmpty, "되돌리기도 모두 지운다")
+        await model.loader.load()
+        #expect(model.items(.dateSuggestion).count { $0.id.targetId.hasPrefix("tg") } == 40)
+    }
+
     @Test("다른 추천을 고를 때, 날짜 맞추기는 고른 추천의 날을 넣어야 한다")
     func usesChosenSuggestion() throws {
         let photo = Self.photo("g", day: 500, hour: 23.5, at: Self.sydney, origin: .guessed)
@@ -244,6 +272,50 @@ struct DateSuggestionCleanupTests {
         let newEvidence = moved + [Self.photo("c3", day: 300, at: Self.rio, origin: .exif)]
         await scan.run(input(newEvidence), ledger: nil) { _ in }
         #expect(scan.comparedCount == first * 2 + 1)
+    }
+
+    @Test("짐작한 사진에 사람 태그나 얼굴 이름을 붙였다 뗄 때, 추천이 그에 맞게 생기고 없어져야 한다")
+    func followsTargetPeople() async throws {
+        // 리우의 g3은 근거가 없다. 그 사람이 나온 확실한 사진(c4)은 다른 곳에서 하루만 찍었다.
+        let person = "tag-date-test"
+        let photos = library.photos + [Self.photo("c4", day: 300, at: Self.toronto, origin: .exif)]
+        let base = library.photoTags + [PhotoTag(photoId: "c4", tagId: person)]
+        let input = { (tags: [PhotoTag], faces: [Face]) in
+            DateSuggestionScan.Input(photos: photos, photoTags: tags, faces: library.faces + faces, peopleTags: people.union([person]))
+        }
+        let file = FileManager.default.temporaryDirectory.appending(path: "date-scan-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let scan = DateSuggestionScan(cacheFile: file)
+        var shown: [Photo.ID: [DateSuggestion]] = [:]
+        await scan.run(input(base, []), ledger: nil) { shown = $0 }
+        #expect(shown["g3"] == nil)
+
+        await scan.run(input(base + [PhotoTag(photoId: "g3", tagId: person)], []), ledger: nil) { shown = $0 }
+        #expect(shown["g3"]?.map(\.evidence.id) == ["c4"], "태그를 붙이면 그 사람으로 추천한다")
+
+        // 떼면 옛 추천을 한 번도 내보내지 않는다.
+        var everShown = false
+        await scan.run(input(base, []), ledger: nil) { found in
+            shown = found
+            if found["g3"] != nil { everShown = true }
+        }
+        #expect(!everShown && shown["g3"] == nil, "태그를 떼면 옛 추천이 남지 않는다")
+
+        let named = Face(id: "face-g3", photoId: "g3", tagId: person, embedding: nil)
+        await scan.run(input(base, [named]), ledger: nil) { shown = $0 }
+        #expect(shown["g3"]?.map(\.evidence.id) == ["c4"], "얼굴에 이름을 붙여도 그 사람으로 추천한다")
+
+        var unnamed = named
+        unnamed.tagId = nil
+        await scan.run(input(base, [unnamed]), ledger: nil) { shown = $0 }
+        #expect(shown["g3"] == nil, "얼굴에서 이름을 떼면 추천이 없어진다")
+
+        // 파일에도 옛 추천이 남지 않는다.
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: file.path()) { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(200))
+        var reread: [Photo.ID: [DateSuggestion]] = [:]
+        await DateSuggestionScan(cacheFile: file).run(input(base, [unnamed]), ledger: nil) { reread = $0 }
+        #expect(reread["g3"] == nil)
     }
 
     @Test("계산을 멈췄을 때, 끝낸 사진의 결과는 남고 다음에는 남은 사진만 견줘야 한다")

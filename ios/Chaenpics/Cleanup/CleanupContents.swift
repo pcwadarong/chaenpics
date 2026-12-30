@@ -153,7 +153,7 @@ struct CleanupContents: Sendable, PhotoEditable {
     /// 이 값에 넣지 않는 것은, 계산이 끝날 때마다 목록 값을 바꾸면 그사이 다시 읽은 목록이 버려져서다(`Loader.update`).
     func dateItems(_ suggestions: [Photo.ID: [DateSuggestion]]) -> [CleanupItem] {
         dateCandidates.compactMap { item in
-            suggestions[item.id.targetId].map {
+            suggestions[item.photos[0].id].map {
                 CleanupItem(id: item.id, photos: item.photos, keptPhoto: nil, dateSuggestions: $0)
             }
         }
@@ -251,7 +251,11 @@ struct CleanupContents: Sendable, PhotoEditable {
         let items = photos.bundleGroups
             .filter { group in group.allSatisfy { $0.dateCertainty == .guessed } }
             .sorted { ($0[0].takenAt, $0[0].id) < ($1[0].takenAt, $1[0].id) }
-            .map { CleanupItem(id: .init(kind: .dateSuggestion, targetId: $0[0].id), photos: $0, keptPhoto: nil) }
+            .map { group in
+                // 묶음으로 보기 전에 짝 한 장으로 다시 추천 안 하기로 했으면 그 기록을 따라야 숨겨지고 되돌릴 수 있다.
+                let target = group.first { dismissedAtById[.init(kind: .dateSuggestion, targetId: $0.id)] != nil } ?? group[0]
+                return CleanupItem(id: .init(kind: .dateSuggestion, targetId: target.id), photos: group, keptPhoto: nil)
+            }
         let byDismissal = Dictionary(grouping: items) { dismissedAtById[$0.id] != nil }
         return (byDismissal[false] ?? [], byDismissal[true] ?? [])
     }
