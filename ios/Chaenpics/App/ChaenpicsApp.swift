@@ -12,6 +12,8 @@ struct ChaenpicsApp: App {
     /// 날짜 바꾸기 시트가 시기를 추천할 때 사진 벡터를 읽는다(`DateSuggestions`). 분석이 쓰는 것과 같은 장부다.
     private let ledger: AnalysisLedger
     @Environment(\.scenePhase) private var scenePhase
+    /// 위젯을 누른 주소. 로그인 화면이 떠 있어도 받아 두었다가 앱 화면이 생기면 넘긴다.
+    @State private var photoLinkInbox = PhotoLinkInbox()
 
     init() {
         ExportWorkspace.removeLeftovers()
@@ -117,6 +119,8 @@ struct ChaenpicsApp: App {
                 }
             }
             .tint(Theme.Colors.accent)
+            .onOpenURL { photoLinkInbox.receive($0) }
+            .environment(photoLinkInbox)
             // 정리 탭이 비슷한 사진을 찾으려고 남은 사진 수를 본다.
             .environment(analysis?.progress)
             .environment(\.analysisLedger, ledger)

@@ -3,6 +3,8 @@ import SwiftUI
 /// 사람이나 태그 하나를 가운데 두고, 같은 사진에 나온 이웃과 여행, 그 사진을 보여준다.
 struct ConnectionsScreen: View {
     let repository: any PhotoRepository
+    /// 위젯으로 이 사람이나 태그의 사진을 열 때만 있다.
+    @Binding var opening: InPlaceOpening?
     let open: (_ photoId: Photo.ID, _ photoIds: [Photo.ID], _ origin: String) -> Void
     /// 합친 뒤에 남은 사람을 알린다. nil이면 이름을 바꾸거나 숨길 수 없다. 되돌리기 알림이 인물 탭에만 있어서다.
     let didMerge: ((Tag.ID) -> Void)?
@@ -17,15 +19,18 @@ struct ConnectionsScreen: View {
     /// 고르는 중이 아니면 nil이다. 인물 탭에서 연 이름 붙은 사람만 고를 수 있다.
     @State private var selection: PhotoSelection?
     @State private var shownCache = ShownCache()
+    /// 위젯으로 연 사진의 칸. 넘겨 보다 돌아오면 마지막 사진의 칸으로 바뀐다.
+    @State private var reveal: GridReveal?
 
     /// 접혀 있을 때 보이는 여행 수. 여행이 많아도 사진이 화면 아래로 밀려나지 않는다.
     static let foldedTripCount = 2
 
     init(
-        tagId: Tag.ID, model: PeopleModel, repository: any PhotoRepository,
+        tagId: Tag.ID, model: PeopleModel, repository: any PhotoRepository, opening: Binding<InPlaceOpening?> = .constant(nil),
         open: @escaping (Photo.ID, [Photo.ID], String) -> Void, didMerge: ((Tag.ID) -> Void)? = nil
     ) {
         self.repository = repository
+        _opening = opening
         self.open = open
         self.didMerge = didMerge
         _model = State(initialValue: model)
@@ -73,6 +78,26 @@ struct ConnectionsScreen: View {
         // 고른 뒤에 숨기거나 태그를 떼거나 여행 밖으로 옮겨 사라졌으면 푼다. 그 뒤 되돌려도 저절로 다시 골라지지 않는다.
         .onChange(of: shown?.neighbor?.id) { _, id in if id == nil { selectedNeighbor = nil } }
         .onChange(of: shown?.trip?.id) { _, id in if id == nil { selectedTrip = nil } }
+        // 같은 태그의 위젯을 다시 누르면 이 화면이 남아 있다. 가운데를 옮겼거나 좁혀 두었으면 위젯 태그의 전체 목록으로 되돌린다.
+        .onChange(of: opening?.id, initial: true) {
+            guard let opening, !opening.hasOpened, let tagId = opening.tagId,
+                  !opening.isWholeList(center: center, neighbor: selectedNeighbor, trip: selectedTrip) else { return }
+            center = tagId
+            selectedNeighbor = nil
+            selectedTrip = nil
+        }
+        // 다 읽었는데 사람이나 태그가 없어졌으면 칸이 없어 그 사진 한 장만 연다.
+        .opensInPlace($opening, sections: inPlaceSections(shown), reveal: $reveal) { photoId, isAlone in
+            open(photoId, isAlone ? [photoId] : shown?.photos.map(\.id) ?? [photoId], shown?.connections.center.name ?? "")
+        }
+    }
+
+    /// 위젯으로 연 사진을 찾을 칸. 위젯 태그의 전체 목록을 보여 주기 전에는 nil이라 기다린다.
+    private func inPlaceSections(_ shown: Shown?) -> [PhotoGridSection]? {
+        guard model.loader.value != nil,
+              opening?.isWholeList(center: center, neighbor: selectedNeighbor, trip: selectedTrip) != false
+        else { return nil }
+        return shown.map(\.sections) ?? []
     }
 
     private func scroll(_ shown: Shown?) -> some View {
@@ -155,10 +180,12 @@ struct ConnectionsScreen: View {
         }
         if !shown.photos.isEmpty {
             PhotoGrid(
-                sections: [PhotoGridSection(id: "photos", cells: shown.cells)],
+                sections: shown.sections,
                 repository: repository, editCount: model.loader.appliedEditCount,
                 actions: .init(open: { open($0.id, shown.photos.map(\.id), connections.center.name) }, toggleStack: { _ in }),
-                selection: selectable != nil ? $selection : nil
+                selection: selectable != nil ? $selection : nil,
+                reveal: reveal,
+                revealed: { reveal = nil }
             )
         }
     }
@@ -250,6 +277,8 @@ private struct Shown {
     /// 가운데의 사진 중 고른 이웃과 여행에 모두 드는 것. 최근에 찍은 순서다.
     let photos: [Photo]
     let cells: [PhotoGridCell]
+
+    var sections: [PhotoGridSection] { [PhotoGridSection(id: "photos", cells: cells)] }
 }
 
 /// 같은 값에서 같은 것을 고르면 전에 센 것을 쓴다. 값만 들고 화면을 다시 그리게 하지 않는다(`DaysScreen`의 `ShownCache`와 같다).

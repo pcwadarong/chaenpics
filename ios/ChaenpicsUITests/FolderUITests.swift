@@ -138,6 +138,188 @@ final class FolderUITests: AppUITestCase {
         XCTAssertTrue(petName.appears(within: 5))
     }
 
+    /// 위젯을 누르면 고른 곳의 목록 안에서 사진을 열고, 넘기면 그 목록의 사진이, 닫으면 그 목록이 나와야 한다.
+    func testWidgetOpensInPlace() {
+        app.launch()
+        XCTAssertTrue(app.buttons["받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 10))
+
+        // 여행 위젯의 사진이 2일차의 접힌 비슷한 사진 묶음 안에 있다. 묶음을 펼친 2일차의 11장 안에서 연다.
+        openWidgetLink("chaenpics://photo/photo-47?from=folder:folder-travel")
+        let first = pageStarting("11장 중 ")
+        let opened = first.value as? String ?? ""
+        capture("widget-in-place-folder")
+        first.swipeLeft()
+        XCTAssertTrue(waitUntil(timeout: 8) { (pageStarting("11장 중 ").value as? String) != opened }, "옆 사진으로 넘어가야 한다")
+        capture("widget-in-place-folder-swiped")
+        back(to: "2일차")
+        // 묶음을 펼친 채로 돌아온다.
+        XCTAssertTrue(app.buttons["묶음 접기"].firstMatch.appears(within: 5))
+        capture("widget-in-place-folder-back")
+        // 위 폴더를 거쳐 폴더 홈으로 돌아간다.
+        back(to: "2026.10 제주")
+        back(to: "여행")
+        back(to: "폴더")
+        XCTAssertTrue(app.buttons["받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 5))
+
+        // 즐겨찾기 위젯은 즐겨찾기 7장 안에서 연다.
+        openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+        let favorite = pageStarting("7장 중 ")
+        let favoriteOpened = favorite.value as? String ?? ""
+        favorite.swipeLeft()
+        XCTAssertTrue(waitUntil(timeout: 8) { (pageStarting("7장 중 ").value as? String) != favoriteOpened })
+        back(to: "즐겨찾기")
+        back(to: "폴더")
+
+        // 인물 위젯은 그 사람의 사진 안에서 연다.
+        openWidgetLink("chaenpics://photo/photo-28?from=tag:tag-mom")
+        pageStarting("7장 중 ")
+        capture("widget-in-place-person")
+        back(to: "엄마")
+        // 같은 화면에서 콩이를 가운데로 옮긴 뒤 엄마 위젯을 또 누르면 콩이가 아니라 엄마의 목록에서 열어야 한다.
+        let kongi = app.buttons["콩이, 함께 3장"]
+        XCTAssertTrue(kongi.appears(within: 5))
+        kongi.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["엄마, 함께 3장"].appears(within: 5))
+        openWidgetLink("chaenpics://photo/photo-28?from=tag:tag-mom")
+        pageStarting("7장 중 ")
+        back(to: "엄마")
+        // 이웃으로 좁혀 두어도 엄마의 전체 사진 안에서 연다.
+        let kongiAgain = app.buttons["콩이, 함께 3장"]
+        XCTAssertTrue(kongiAgain.appears(within: 5))
+        kongiAgain.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { self.photoButtons.count == 3 })
+        openWidgetLink("chaenpics://photo/photo-28?from=tag:tag-mom")
+        pageStarting("7장 중 ")
+        back(to: "엄마")
+        back(to: "폴더")
+
+        // 고르는 중이면 고른 것을 버리지 않고 알리기만 한다.
+        open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요")
+        open("선택")
+        photoButtons.element(boundBy: 0).tap()
+        openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+        XCTAssertTrue(app.staticTexts["고르기를 마치고 다시 눌러 주세요"].appears(within: 5))
+        XCTAssertFalse(app.otherElements["사진 화면"].exists)
+        capture("widget-in-place-selecting")
+    }
+
+    /// 다른 폴더가 열린 채 위젯을 누르면 같은 깊이의 그 폴더 화면이 새 폴더로 바뀌어, 새 폴더의 목록 안에서 사진을 열어야 한다.
+    func testWidgetOpensOverOtherFolder() {
+        app.launch()
+        open("받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요")
+        openWidgetLink("chaenpics://photo/photo-11?from=folder:folder-archive")
+        pageStarting("8장 중 ")
+        back(to: "아카이브")
+        back(to: "폴더")
+
+        // 2일차 사진을 연 채로 1일차 사진을 누른다.
+        openWidgetLink("chaenpics://photo/photo-47?from=folder:folder-travel")
+        pageStarting("11장 중 ")
+        openWidgetLink("chaenpics://photo/photo-32?from=folder:folder-travel")
+        pageStarting("12장 중 ")
+        capture("widget-over-other-folder")
+        back(to: "1일차")
+        // 사진을 닫고 1일차 목록만 둔 채 2일차 사진을 누른다.
+        openWidgetLink("chaenpics://photo/photo-47?from=folder:folder-travel")
+        pageStarting("11장 중 ")
+        back(to: "2일차")
+        back(to: "2026.10 제주")
+    }
+
+    /// 다른 탭을 보던 중 위젯을 눌러도 열리고, 닫은 뒤 탭을 오가도 그 사진이 다시 열리지 않아야 한다.
+    func testWidgetFromOtherTabs() {
+        app.launch()
+        XCTAssertTrue(app.buttons["받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 10))
+        for tab in ["날짜별", "설정"] {
+            tapTab(tab)
+            openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+            pageStarting("7장 중 ")
+            back(to: "즐겨찾기")
+            // 폴더 탭은 다시 나타날 때 같은 요청을 또 보지만 다시 열지 않는다.
+            tapTab("날짜별")
+            tapTab("폴더")
+            XCTAssertTrue(app.navigationBars.buttons["폴더"].appears(within: 5), "즐겨찾기 목록에 남아 있다")
+            XCTAssertFalse(app.otherElements["사진 화면"].appears(within: 2), "\(tab): 닫은 사진이 다시 열렸다")
+            back(to: "폴더")
+        }
+    }
+
+    /// 선택 바의 "날짜별"로 탭을 옮겨도 고른 것이 남아 위젯을 막고, 고른 것을 빼거나 그 화면을 닫으면 다시 열려야 한다.
+    func testWidgetKeepsPicksAcrossTabs() {
+        app.launch()
+        let inbox = "받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"
+        open(inbox)
+        open("선택")
+        photoButtons.element(boundBy: 0).tap()
+        open("날짜별에서 보기")
+        openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+        XCTAssertTrue(app.staticTexts["고르기를 마치고 다시 눌러 주세요"].appears(within: 5))
+        XCTAssertFalse(app.otherElements["사진 화면"].exists)
+        capture("widget-picks-other-tab")
+
+        // 폴더 탭으로 돌아오면 고른 그대로다. 고른 것을 빼면 막지 않는다.
+        tapTab("폴더")
+        XCTAssertTrue(app.buttons["고른 사진 이동"].appears(within: 5))
+        photoButtons.element(boundBy: 0).tap()
+        openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+        pageStarting("7장 중 ")
+        back(to: "즐겨찾기")
+        back(to: "폴더")
+
+        // 고른 채로 그 화면을 닫으면 풀린다.
+        open(inbox)
+        open("선택")
+        photoButtons.element(boundBy: 0).tap()
+        back(to: "폴더")
+        openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+        pageStarting("7장 중 ")
+    }
+
+    /// 하단 탭의 버튼. 폴더 탭의 뒤로 버튼도 이름이 "폴더"라 화면 아래쪽에 있는 것을 고른다.
+    /// 사진 화면을 닫는 동안에는 탭 막대가 숨어 있어 나올 때까지 기다린다.
+    private func tapTab(_ label: String) {
+        var tab: XCUIElement?
+        _ = waitUntil(timeout: 5) {
+            tab = app.buttons.matching(NSPredicate(format: "label == %@", label))
+                .allElementsBoundByIndex.last { $0.exists && $0.isHittable && $0.frame.minY > app.frame.midY }
+            return tab != nil
+        }
+        XCTAssertNotNil(tab, label)
+        tab?.tap()
+    }
+
+    /// 위젯으로 연 목록은 사진 화면에서 돌아올 때만 마지막 사진의 칸으로 가고, 검색에 갔다 돌아올 때는 보던 자리에 있어야 한다.
+    func testWidgetReturnScrollsOnce() {
+        app.launchEnvironment["MOCK_EXTRA_PHOTOS"] = "300"
+        app.launch()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '받은 편지함'")).firstMatch.appears(within: 10))
+        openWidgetLink("chaenpics://photo/photo-many-150?from=folder:folder-inbox")
+        pageStarting("310장 중 ")
+        back(to: "받은 편지함")
+        let widgetDay = app.buttons.matching(NSPredicate(format: "label CONTAINS '2026.12.12'"))
+        XCTAssertTrue(waitUntil(timeout: 5) { widgetDay.allElementsBoundByIndex.contains(where: \.isHittable) }, "돌아오면 그 칸이 보인다")
+        // 그 날에서 멀어진 뒤 검색에 갔다 온다.
+        for _ in 0..<4 { app.swipeUp() }
+        XCTAssertFalse(widgetDay.allElementsBoundByIndex.contains(where: \.isHittable))
+        let seen = photoButtons.allElementsBoundByIndex.first(where: \.isHittable)?.label
+        open("검색")
+        XCTAssertTrue(app.searchFields.firstMatch.appears(within: 5))
+        swipeFromLeftEdge()
+        XCTAssertTrue(app.searchFields.firstMatch.disappears(within: 5))
+        sleep(1)
+        XCTAssertFalse(widgetDay.allElementsBoundByIndex.contains(where: \.isHittable), "위젯 사진의 칸으로 또 스크롤하지 않는다")
+        XCTAssertEqual(photoButtons.allElementsBoundByIndex.first(where: \.isHittable)?.label, seen)
+        capture("widget-return-after-search")
+    }
+
+    /// 값이 `prefix`로 시작하는 사진 화면의 쪽. 순서를 정하지 않고 몇 장 안에서 열렸는지만 볼 때 쓴다.
+    @discardableResult
+    private func pageStarting(_ prefix: String) -> XCUIElement {
+        let page = app.buttons.matching(NSPredicate(format: "value BEGINSWITH %@", prefix)).firstMatch
+        XCTAssertTrue(waitUntil(timeout: 8) { page.exists && abs(page.frame.minX) < 0.5 }, prefix)
+        return page
+    }
+
     /// 새 폴더와 하위 폴더를 만들었을 때, 바로 보이고 들어갈 수 있으며 고른 순서대로 놓여야 한다
     func testCreateFolders() {
         app.launch()

@@ -1,5 +1,8 @@
 /// 그리드에서 고른 사진. 칸마다 고르지만 사진의 id로 기억해서, 접은 묶음은 안의 사진이 모두 들어간다.
 struct PhotoSelection: Equatable, Sendable {
+    /// 실제로 고른 것이 있는지. 고르기만 켜고 아무것도 안 골랐으면 거짓이다.
+    static func hasPicked(_ selection: PhotoSelection?) -> Bool { selection.map { !$0.photoIds.isEmpty } ?? false }
+
     /// 고른 순서. 내보내기가 이 순서로 파일을 넘긴다.
     private(set) var photoIds: [Photo.ID] = []
     /// `photoIds`와 같은 사진. 끌어 고르는 동안 칸마다 골랐는지 묻는 일이 많아 따로 둔다.

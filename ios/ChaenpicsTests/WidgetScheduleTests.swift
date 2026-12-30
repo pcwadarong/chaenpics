@@ -160,7 +160,7 @@ struct WidgetScheduleTests {
             from: start, timeZone: seoul, count: 1
         ).firstShown)
         #expect(travel.accessibilityLabel == "여행 폴더 사진, 2026년 3월 1일")
-        #expect(travel.url?.absoluteString == "chaenpics://photo/travel-1")
+        #expect(travel.url?.absoluteString == "chaenpics://photo/travel-1?from=folder:folder-travel")
 
         let favorite = try #require(WidgetSchedule.slots(
             feeds: feeds(), selection: WidgetSelection(), from: start, timeZone: seoul, count: 1

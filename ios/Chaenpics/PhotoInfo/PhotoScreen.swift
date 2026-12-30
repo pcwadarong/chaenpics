@@ -16,6 +16,7 @@ struct PhotoScreen: View {
     /// 이 화면이 떠 있는 동안 탭 막대를 숨기게 알린다.
     @Environment(\.photoScreenPresence) private var photoScreenPresence
     @State private var presenceId = UUID()
+    @Environment(\.photoScreenShown) private var photoScreenShown
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 칸에서 커져 들어왔으면 있다. 아래로 끌거나 오므려 그 칸으로 돌아간다.
     @Environment(\.photoZoomNamespace) private var zoomNamespace
@@ -231,6 +232,7 @@ struct PhotoScreen: View {
             .onChange(of: geometry.safeAreaInsets.bottom) { photoScreenPresence(presenceId, geometry.safeAreaInsets.bottom) }
             .onDisappear { photoScreenPresence(presenceId, nil) }
         }
+        .onChange(of: photoId, initial: true) { photoScreenShown(photoId) }
         .background(Theme.Colors.paper)
         // 손을 떼거나 i를 누른 뒤 정보가 움직이는 동안 그릴 때마다 자리를 센다(`InfoSpring`).
         .background {

@@ -68,8 +68,8 @@ struct WidgetShownPhoto: Hashable, Sendable {
         return (["\(from) 사진", date] + [yearsAgoText].compactMap(\.self)).joined(separator: ", ")
     }
 
-    /// 위젯을 누르면 열 주소. 앱은 `RootView`에서 받아 그 사진 화면을 연다.
-    var url: URL? { PhotoDeepLink.url(photoId: photo.photoId) }
+    /// 위젯을 누르면 열 주소. 앱은 `RootView`에서 받아 고른 곳의 목록 안에서 그 사진 화면을 연다.
+    var url: URL? { PhotoDeepLink.url(photoId: photo.photoId, source: source) }
 }
 
 /// 앱이 써 둔 목록에서 시간마다 보여줄 사진을 고른다. 네트워크와 저장소를 쓰지 않는다.

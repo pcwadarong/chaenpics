@@ -41,6 +41,8 @@ struct FolderHomeScreen: View {
     var photoLinks: PhotoLinkOpener?
 
     @State private var path: [FolderRoute] = []
+    /// 위젯으로 연 목록과 그 안에서 열 사진. 그 목록 화면이 길에서 빠지면 비운다.
+    @State private var inPlace: InPlaceOpening?
     /// 서버를 쓰는 빌드에만 있다. 가져오기 화면과 새 사진 알림이 같이 쓴다.
     @State private var importModel: ImportModel?
     /// 앱이 같이 쓰는 인물 값(`RootView.people`). 여기서 연 사진 화면이 얼굴에 이름을 붙이고, 아래 알림이 되돌린다.
@@ -67,7 +69,9 @@ struct FolderHomeScreen: View {
                     .navigationTitle(AppTab.folders.label)
                     .toolbar(.hidden, for: .navigationBar)
                     .navigationDestination(for: FolderRoute.self) { route in
-                        destination(for: route).screenTint()
+                        // 위젯으로 길을 새로 쌓으면 같은 자리의 화면이 다른 폴더, 태그, 사진으로 바뀐다. 이름표가 없으면
+                        // 앞 화면의 상태(읽어 둔 목록, 보던 사진)가 남는다. 평소에는 길 끝에만 더하고 빼서 다시 만들어지지 않는다.
+                        destination(for: route).screenTint().id(route)
                     }
             }
             .barTint()
@@ -88,11 +92,29 @@ struct FolderHomeScreen: View {
             .alertsFolderBlogFailures(editor.folderBlogLinker)
         }
         .environment(\.openConnections) { path.append(.tag($0)) }
-        // 보던 폴더 위에 쌓지 않고 폴더 홈 바로 위에 연다. 돌아가면 늘 폴더 홈이라 어디로 가는지 헷갈리지 않는다.
+        // 위젯으로 연 목록 바로 위의 사진 화면만 센다. 거기서 다른 목록으로 더 들어가 본 사진은 그 목록에 없다.
+        .environment(\.photoScreenShown) { photoId in
+            guard let route = inPlace?.route, path.dropLast().last == route else { return }
+            inPlace?.show(photoId)
+        }
+        // 보던 폴더 위에 쌓지 않고 폴더 홈에서 그 목록까지 새로 쌓는다. 뒤로 가면 평소처럼 위 폴더와 폴더 홈으로 돌아간다.
         // 앱이 꺼져 있다가 열릴 때는 이 화면이 뜨기 전에 주소가 올 수 있어 처음에도 본다.
-        .onChange(of: photoLinks?.opening, initial: true) { _, opening in
-            guard let opening else { return }
-            path = [.photo(opening.photoId, in: [opening.photoId], from: AppTab.folders.label)]
+        // 다른 탭에서 돌아와 다시 나타날 때도 불려서, 처리한 요청은 꺼내지 않는다(`takeOpening`).
+        .onChange(of: photoLinks?.opening, initial: true) {
+            guard let opening = photoLinks?.takeOpening() else { return }
+            guard let place = opening.place else {
+                // 고른 곳이 없는 옛 주소는 예전처럼 그 사진 한 장만 연다.
+                inPlace = nil
+                path = [.photo(opening.photoId, in: [opening.photoId], from: AppTab.folders.label)]
+                return
+            }
+            let routes = FolderRoute.path(to: place)
+            inPlace = routes.last.map { InPlaceOpening(route: $0, photoId: opening.photoId) }
+            path = routes
+        }
+        .onChange(of: path) { old, new in
+            inPlace?.pathChanged(from: old, to: new)
+            if let inPlace, !inPlace.isKept(in: new) { self.inPlace = nil }
         }
         // 앱을 켜면 처음 보이는 탭이라 여기서 시작한다. 한 번 시작하면 탭을 옮겨도 계속 돈다.
         .fillsPlaceNames(in: repository)
@@ -114,16 +136,19 @@ struct FolderHomeScreen: View {
     private func destination(for route: FolderRoute) -> some View {
         switch route {
         case .photoMap: PhotoMapScreen(repository: repository, editor: editor) { path.append($0) }
-        case .favorites: FavoritesScreen(repository: repository, editor: editor) { path.append($0) }
+        case .favorites:
+            FavoritesScreen(repository: repository, editor: editor, opening: opening(for: route)) { path.append($0) }
         case .trash: TrashScreen(repository: repository, editor: editor)
         case .folder(let folder, let parents):
-            FolderScreen(folder: folder, parents: parents, repository: repository, editor: editor) { path.append($0) }
+            FolderScreen(
+                folder: folder, parents: parents, repository: repository, editor: editor, opening: opening(for: route)
+            ) { path.append($0) }
         case .photo(let id, let photoIds, let origin):
             PhotoScreen(photoId: id, photoIds: photoIds, origin: origin, repository: repository, editor: editor)
         case .tag(let id):
             ConnectionsScreen(
                 tagId: id, model: people ?? PeopleModel(repository: repository, editor: editor), repository: repository,
-                open: { path.append(.photo($0, in: $1, from: $2)) }
+                opening: opening(for: route), open: { path.append(.photo($0, in: $1, from: $2)) }
             )
         // 검색에서 하루를 누르면 날짜별 탭으로 옮기지 않고 그 위에 쌓는다. 뒤로 가면 보던 목록으로 돌아오고, 날짜별 탭에서 보던 날은 그대로다.
         case .day(let date):
@@ -135,6 +160,14 @@ struct FolderHomeScreen: View {
                 .navigationBarTitleDisplayMode(.inline)
         case .importPhotos: ImportScreen(model: importModel)
         }
+    }
+
+    /// 위젯으로 연 목록 화면에만 넘긴다. 같은 폴더를 다른 길로 또 열어도 그 화면은 사진을 열지 않는다.
+    private func opening(for route: FolderRoute) -> Binding<InPlaceOpening?> {
+        Binding(
+            get: { inPlace?.route == route ? inPlace : nil },
+            set: { if inPlace?.route == route { inPlace = $0 } }
+        )
     }
 }
 

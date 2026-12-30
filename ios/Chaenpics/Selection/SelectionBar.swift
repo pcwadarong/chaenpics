@@ -197,6 +197,7 @@ private struct PhotoSelecting: ViewModifier {
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
 
     private var hidesTabBar: Bool { showsBar || selection != nil }
+    private var hasPicked: Bool { PhotoSelection.hasPicked(selection) }
 
     func body(content: Content) -> some View {
         content
@@ -207,6 +208,8 @@ private struct PhotoSelecting: ViewModifier {
             // 탭을 숨기는 화면만 값을 바꾼다. 탭을 옮길 때 고르지 않던 탭이 늦게 사라지며 돌아온 탭의 고르는 중을 끄지 않게 한다.
             .onAppear { if hidesTabBar { isSelectingPhotos.wrappedValue = true } }
             .onDisappear { if hidesTabBar { isSelectingPhotos.wrappedValue = false } }
+            // 탭 막대와 따로 센다. 고르기만 켠 화면에서는 위젯을 눌러도 잃을 것이 없다.
+            .recordsPicks(hasPicked)
     }
 }
 

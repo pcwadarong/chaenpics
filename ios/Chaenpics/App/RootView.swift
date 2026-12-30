@@ -39,6 +39,8 @@ struct RootView: View {
     let repository: any PhotoRepository
     @State private var selection = AppTab.folders
     @State private var isSelectingPhotos = false
+    /// 어느 탭에서든 실제로 고른 사진이나 정리 항목이 있는 화면들. 위젯으로 사진을 열 때만 본다(`PhotoLinkOpener`).
+    @State private var pickedScreens = PickedScreens()
     /// 한 탭에서 저장한 것이 다른 탭에도 바로 보이게 탭이 같이 쓴다.
     @State private var editor: PhotoEditor
     /// 인물 탭과, 다른 탭에서 연 사진 화면과 연결 보기가 같이 쓰는 인물 값. 하나라 어느 탭에서 이름을 붙이거나 숨겨도 다른 탭에 바로 보이고,
@@ -66,6 +68,8 @@ struct RootView: View {
     /// 다른 탭에서 "날짜별에서 보기"를 누른 사진. 날짜별 탭이 그날로 가서 보여 준다. 탭을 옮겨도 다른 탭의 화면은 그대로 남는다.
     @State private var daysReveal: DaysReveal?
     @Environment(\.sessionEnding) private var sessionEnding
+    /// 위젯을 누른 주소를 앱이 받아 둔 곳(`ChaenpicsApp`). 이 화면만 띄운 시험에는 없다.
+    @Environment(PhotoLinkInbox.self) private var linkInbox: PhotoLinkInbox?
 
     init(repository: any PhotoRepository) {
         self.repository = repository
@@ -129,7 +133,11 @@ struct RootView: View {
                 photoCopiedNotice
             }
         }
-        .onOpenURL { photoLinks.open($0) }
+        // 앱이 꺼져 있었거나 로그인 화면에서 누른 주소는 이 화면이 생기기 전에 와서 처음에도 본다.
+        .onChange(of: linkInbox?.received, initial: true) {
+            if let url = linkInbox?.take() { photoLinks.open(url) }
+        }
+        .onChange(of: pickedScreens.isEmpty, initial: true) { photoLinks.hasPickedPhotos = !pickedScreens.isEmpty }
         // 폴더 탭이 그 사진을 열기 전에 다른 탭과 떠 있는 시트를 치운다.
         .onChange(of: photoLinks.opening) { _, opening in
             guard opening != nil else { return }
@@ -151,6 +159,7 @@ struct RootView: View {
         .environment(\.serverReloads, server?.reloads ?? 0)
         .syncsLibrary(server)
         .environment(\.isSelectingPhotos, $isSelectingPhotos)
+        .environment(\.pickedScreens, pickedScreens)
         .environment(copies)
         .environment(\.photoScreenPresence) { id, bottomInset in photoScreens[id] = bottomInset }
         .exportsPhotos(from: repository) { photoCopied = UUID() }
