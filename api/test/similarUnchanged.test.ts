@@ -204,4 +204,51 @@ describe("바꿀 묶음 찾기의 읽은 행", () => {
     // 묶음마다 요청의 사진을 훑으면 구성원 1,000 × 사진 20으로 2만 행을 넘는다.
     expect(rowsRead).toBeLessThan(3_000);
   });
+
+  it("다시 추천 안 함 묶음 300개를 다시 보냈을 때, 묶음마다 요청을 다시 훑지 않아야 한다", async () => {
+    const { DB } = await server.env();
+    await DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 601)
+       INSERT INTO photos (id, folder_id, sha256, r2_key, thumb_sm_key, thumb_lg_key, mime, bytes, width, height, kind,
+         favorite, taken_at_original, tz_offset, source, file_name, imported_at)
+       SELECT 'bulk-' || i, folder_id, 'bulk-' || i, 'o/bulk-' || i, 's/bulk-' || i, 'l/bulk-' || i, mime, bytes, width, height, kind,
+         favorite, taken_at_original, tz_offset, source, file_name, imported_at
+       FROM n, photos p WHERE p.id = 'photo-01'`,
+    ).run();
+    const scope = Array.from({ length: 600 }, (_, k) => `bulk-${k + 1}`);
+    const many = Array.from({ length: 300 }, (_, k) => group(`bulk-${2 * k + 1}`, `bulk-${2 * k + 2}`));
+    await current(scope, many);
+    await DB.prepare(
+      `INSERT INTO dismissed_suggestions (kind, target_id, dismissed_at) SELECT 'similar_group', id, '2026-12-30T00:00:00Z' FROM similar_groups`,
+    ).run();
+    // 한 장은 다시 추천 안 함 뒤에 가져왔고 첫 묶음과 새로 묶인다.
+    await DB.prepare("UPDATE photos SET imported_at = '2999-01-01T00:00:00Z' WHERE id = 'bulk-601'").run();
+
+    let rowsRead = 0;
+    const counting = {
+      prepare: (text: string) => DB.prepare(text),
+      batch: async (statements: D1PreparedStatement[]) => {
+        const results = await DB.batch(statements);
+        for (const { meta } of results) rowsRead += meta.rows_read;
+        return results;
+      },
+    };
+    const response = await app.fetch(
+      new Request("http://localhost/similar-groups", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          change_id: crypto.randomUUID(),
+          photo_ids: [...scope, "bulk-601"],
+          groups: [group("bulk-1", "bulk-2", "bulk-601"), ...many.slice(1)],
+        }),
+      }),
+      { DB: counting, LOCAL_DEV: "1" },
+    );
+
+    expect(response.status).toBe(200);
+    expect((await response.json()) as Json).toMatchObject({ removed_group_ids: [expect.any(String)] });
+    // 지금은 13만 행쯤이다. 대부분 넣지 못한 사진을 세는 마지막 문장이다. 묶음마다 요청을 훑으면 230만 행을 넘는다.
+    expect(rowsRead).toBeLessThan(200_000);
+  });
 });

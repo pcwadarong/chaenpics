@@ -191,7 +191,7 @@ private final class Scene: @unchecked Sendable {
             let photos = lock.withLock { self.photos }
             let current = try await SimilarLibrary.load(from: repository)
             return SimilarLibrary(
-                photos: photos, groups: current.groups, members: current.members, dismissedGroupIds: current.dismissedGroupIds
+                photos: photos, groups: current.groups, members: current.members, dismissedGroups: current.dismissedGroups
             )
         } send: { [sending] upload, changeId in
             try await sending.send(upload, changeId)
@@ -267,6 +267,33 @@ struct SimilarUploaderTests {
         #expect(try await scene.group(of: "photo-08") == ["photo-08", "photo-09"])
         #expect(try await scene.group(of: "photo-10") == ["photo-10", "photo-18"])
         #expect(try await scene.group(of: "photo-46") == ["photo-45", "photo-46", "photo-47", "photo-48", "photo-49"])
+    }
+
+    /// 다시 추천 안 함 뒤에 가져온 사진이 그 묶음과 30분 안에 찍혔고 닮았으면, 묶음 전체를 새 사진과 함께 다시 올린다.
+    /// 서버가 새 id의 묶음으로 바꿔 정리 탭에 다시 보인다. 다시 올린 뒤에는 그 덩어리를 또 보내지 않는다.
+    @Test func resurfacesDismissedGroupWithLaterPhoto() async throws {
+        let scene = try Scene { library in
+            library.photos = library.photos.map { $0.id == "photo-02" ? ((try? reimported($0, at: .distantFuture)) ?? $0) : $0 }
+        }
+        try await scene.repository.setDismissed(true, .init(kind: .similarGroup, targetId: "group-1"))
+        for (index, id) in ["photo-45", "photo-46", "photo-47", "photo-48", "photo-49"].enumerated() {
+            try await scene.add(id, minutes: Double(index), x: 0)
+        }
+        try await scene.add("photo-01", minutes: 300, x: 0)
+        _ = await scene.uploader().upload()
+        #expect(await scene.sending.requests.flatMap(\.photoIds) == ["photo-01"])
+
+        try await scene.add("photo-02", minutes: 6, x: 0.05)
+        _ = await scene.uploader().upload()
+
+        let last = try #require(await scene.sending.requests.last)
+        #expect(last.photoIds.sorted() == ["photo-02", "photo-45", "photo-46", "photo-47", "photo-48", "photo-49"])
+        #expect(try await scene.group(of: "photo-02") == ["photo-02", "photo-45", "photo-46", "photo-47", "photo-48", "photo-49"])
+        #expect(try await scene.repository.similarMembers().first { $0.photoId == "photo-02" }?.groupId != "group-1")
+
+        let count = await scene.sending.requests.count
+        _ = await scene.uploader().upload()
+        #expect(await scene.sending.requests.count == count)
     }
 
     /// 끝난 기준: 기준값을 바꾸면 올린 덩어리도 다시 묶어 올린다.
@@ -632,6 +659,39 @@ struct SimilarUploaderTests {
         #expect(try await scene.group(of: "photo-01") == ["photo-01", "photo-02"])
     }
 
+    /// 다시 추천 안 함 묶음의 사진은 그 뒤에 가져온 휴지통 밖의 사진이 30분 안에 찍혔을 때만 다시 묶을 사진에 든다.
+    @Test func reopensDismissedGroupOnlyForLaterPhotoNearby() throws {
+        let photos = try MockLibrary.load().photos
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let dismissedAt = start.addingTimeInterval(86_400)
+        func photo(_ id: Photo.ID, minutes: Double, importedAt: Date, deleted: Bool = false) throws -> Photo {
+            var photo = try reimported(try #require(photos.first { $0.id == id }), at: importedAt)
+            photo.takenAtOverride = start.addingTimeInterval(minutes * 60)
+            photo.deletedAt = deleted ? dismissedAt : nil
+            return photo
+        }
+        let group = [try photo("photo-45", minutes: 0, importedAt: start), try photo("photo-46", minutes: 1, importedAt: start)]
+        let members = group.map { SimilarMember(groupId: "group-1", photoId: $0.id, distance: 0, keep: $0.id == "photo-46") }
+        let later = dismissedAt.addingTimeInterval(3_600)
+        func candidates(_ extra: [Photo], dismissed: Date = dismissedAt) -> Set<Photo.ID> {
+            let library = SimilarLibrary(
+                photos: group + extra, groups: [SimilarGroup(id: "group-1", stacked: true, coverPhotoId: "photo-46")], members: members,
+                dismissedGroups: ["group-1": dismissed]
+            )
+            return Set(library.candidates(window: 30 * 60).map(\.id))
+        }
+
+        #expect(candidates([]).isEmpty)
+        #expect(candidates([try photo("photo-02", minutes: 20, importedAt: later)]) == ["photo-02", "photo-45", "photo-46"])
+        #expect(candidates([try photo("photo-02", minutes: 120, importedAt: later)]) == ["photo-02"], "30분 밖")
+        #expect(candidates([try photo("photo-02", minutes: 20, importedAt: start)]) == ["photo-02"], "복구한 옛 사진")
+        #expect(candidates([try photo("photo-02", minutes: 20, importedAt: later, deleted: true)]) == ["photo-02"], "휴지통의 새 사진")
+        #expect(
+            candidates([try photo("photo-02", minutes: 20, importedAt: later)], dismissed: later.addingTimeInterval(60)) == ["photo-02"],
+            "새 사진과 함께 다시 보인 묶음을 또 다시 추천 안 함으로 함"
+        )
+    }
+
     /// 동영상, 스크린샷과 RAW+JPEG의 RAW는 묶지 않는다.
     @Test func picksOnlyStillPhotosAndBundleCovers() throws {
         let photos = try MockLibrary.load().photos
@@ -644,8 +704,8 @@ struct SimilarUploaderTests {
         let jpeg = try changed("photo-01", ["bundleId": "bundle-1"])
         let screenshot = try #require(photos.first { $0.kind == .screenshot })
         let video = try #require(photos.first { $0.kind == .video })
-        let library = SimilarLibrary(photos: [raw, jpeg, screenshot, video], groups: [], members: [], dismissedGroupIds: [])
-        #expect(library.candidates.map(\.id) == ["photo-01"])
+        let library = SimilarLibrary(photos: [raw, jpeg, screenshot, video], groups: [], members: [], dismissedGroups: [:])
+        #expect(library.candidates(window: 30 * 60).map(\.id) == ["photo-01"])
     }
 }
 
@@ -828,4 +888,11 @@ private final class BudgetDay: @unchecked Sendable {
     var now: Date { lock.withLock { date } }
     /// 다음 UTC 날로 넘어간다.
     func nextDay() { lock.withLock { date = date.addingTimeInterval(24 * 60 * 60) } }
+}
+
+/// `importedAt`만 바꾼 사진. 값이 `let`이라 JSON으로 다시 만든다.
+private func reimported(_ photo: Photo, at importedAt: Date) throws -> Photo {
+    var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(photo)) as? [String: Any])
+    json["importedAt"] = importedAt.timeIntervalSinceReferenceDate
+    return try JSONDecoder().decode(Photo.self, from: JSONSerialization.data(withJSONObject: json))
 }

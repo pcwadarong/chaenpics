@@ -99,8 +99,24 @@ export const FIX_GROUPS = [
 export const DETACH_PHOTOS = `${REMOVE.members} WHERE photo_id IN (SELECT value FROM json_each(?2)) AND ${RECORDED}`;
 
 /**
+ * 다시 추천 안 함으로 한 묶음 중 그 뒤에 가져온 사진과 새로 묶인 것. 새 묶음(`?2`) 하나에 그 묶음의 구성원과,
+ * 다시 추천 안 함으로 한 때보다 늦게 가져왔고 휴지통에 없는 사진이 함께 있으면 그렇다.
+ * 기준값이나 계산이 바뀌어 묶음만 달라졌거나 복구한 옛 사진이 들어오면 가져온 때가 그 전이라 아니다.
+ * 요청의 사진마다 색인으로 묶음과 다시 추천 안 함 줄을 한 번씩 찾고, 걸린 새 묶음의 사진만 읽는다. 상관 없는 부분 질의라 문장마다 한 번만 돈다.
+ * 다시 추천 안 함 묶음마다 요청을 훑으면 그 묶음 수만큼 요청을 다시 읽는다(묶음 999개면 읽은 행이 108만에서 2,508만이 된다).
+ */
+const RESURFACED = `SELECT x.group_id FROM json_each(?2) n
+  CROSS JOIN json_each(n.value, '$.members') a
+  CROSS JOIN similar_members x ON x.photo_id = a.value ->> 'photo_id'
+  CROSS JOIN dismissed_suggestions d ON d.kind = 'similar_group' AND d.target_id = x.group_id
+  WHERE EXISTS (SELECT 1 FROM json_each(n.value, '$.members') b CROSS JOIN photos p ON p.id = b.value ->> 'photo_id'
+    WHERE p.imported_at > d.dismissed_at AND p.deleted_at IS NULL)`;
+
+/**
  * 폰이 다시 계산하면 지우는 자동 묶음. `?3`(계산한 사진의 JSON 배열) 중 한 장이라도 들어 있는 묶음이다.
- * 사용자가 만들거나 손댄 묶음(`manual`)과 정리 화면에서 다시 추천 안 함으로 한 묶음은 지우지 않는다. 그 묶음의 사진은 새 묶음에도 넣지 않는다.
+ * 사용자가 만들거나 손댄 묶음(`manual`)은 지우지 않는다. 정리 화면에서 다시 추천 안 함으로 한 묶음도 지우지 않지만,
+ * 그 뒤에 가져온 사진과 새로 묶였으면(`RESURFACED`) 지우고 새 묶음으로 바꾼다. 새 묶음은 새 id라 다시 추천 안 함이 따라가지 않아 정리 화면에 다시 보인다.
+ * 지우지 않는 묶음의 사진은 새 묶음에도 넣지 않는다.
  * 요청의 사진마다 `similar_members_photo_id` 색인으로 묶음을 찾는다(`CROSS JOIN`이 순서를 묶는다). 묶음마다 요청의 사진 목록을 훑으면
  * 읽은 행이 "묶음의 구성원 수 × 요청의 사진 수"가 된다(묶음 1,600개에 2,000장이면 608만 행).
  */
@@ -108,7 +124,8 @@ const REPLACEABLE = `SELECT DISTINCT g.id AS value FROM json_each(?3) j
   CROSS JOIN similar_members m ON m.photo_id = j.value
   CROSS JOIN similar_groups g ON g.id = m.group_id
   WHERE g.origin = 'auto'
-    AND NOT EXISTS (SELECT 1 FROM dismissed_suggestions d WHERE d.kind = 'similar_group' AND d.target_id = g.id)`;
+    AND (NOT EXISTS (SELECT 1 FROM dismissed_suggestions d WHERE d.kind = 'similar_group' AND d.target_id = g.id)
+      OR g.id IN (${RESURFACED}))`;
 
 /**
  * 새로 계산한 묶음(`?2`) 중 지금 있는 자동 묶음과 같은 것. `e`가 지금 묶음, `g`가 요청의 묶음이다.

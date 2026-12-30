@@ -1001,8 +1001,19 @@ actor MockPhotoRepository: PhotoRepository {
         try checkNotPurging(upload.photoIds)
 
         // 사용자가 정한 묶음(직접 묶거나 손댐, 다시 추천 안 함)과 휴지통 사진은 그대로 둔다.
-        let dismissed = Set(dismissedCleanupAt.keys.filter { $0.kind == .similarGroup }.map(\.targetId))
-        let keptGroups = Set(library.similarGroups.filter { $0.origin == .manual || dismissed.contains($0.id) }.map(\.id))
+        // 다시 추천 안 함 묶음도 새 묶음 하나에 그 구성원과 그 뒤에 가져온 휴지통 밖의 사진이 함께 있으면 바꾼다(서버의 `RESURFACED`).
+        let dismissed = Dictionary(dismissedCleanupAt.filter { $0.key.kind == .similarGroup }.map { ($0.key.targetId, $0.value) }) { first, _ in first }
+        let photoById = Dictionary(library.photos.map { ($0.id, $0) }) { first, _ in first }
+        let groupOf = Dictionary(library.similarMembers.map { ($0.photoId, $0.groupId) }) { first, _ in first }
+        let resurfaced = Set(upload.groups.flatMap { group in
+            group.members.compactMap { groupOf[$0.photoId] }.filter { id in
+                guard let since = dismissed[id] else { return false }
+                return group.members.contains { photoById[$0.photoId].map { $0.deletedAt == nil && $0.importedAt > since } ?? false }
+            }
+        })
+        let keptGroups = Set(library.similarGroups.filter {
+            $0.origin == .manual || (dismissed[$0.id] != nil && !resurfaced.contains($0.id))
+        }.map(\.id))
         let keptPhotos = Set(library.similarMembers.filter { keptGroups.contains($0.groupId) }.map(\.photoId))
         let trashed = Set(library.photos.filter { $0.deletedAt != nil }.map(\.id))
         let left = keptPhotos.union(trashed)
