@@ -226,6 +226,68 @@ final class FolderUITests: AppUITestCase {
         back(to: "2026.10 제주")
     }
 
+    /// 다른 탭을 보던 중 위젯을 눌러도 열리고, 닫은 뒤 탭을 오가도 그 사진이 다시 열리지 않아야 한다.
+    func testWidgetFromOtherTabs() {
+        app.launch()
+        XCTAssertTrue(app.buttons["받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"].appears(within: 10))
+        for tab in ["날짜별", "설정"] {
+            tapTab(tab)
+            openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+            pageStarting("7장 중 ")
+            back(to: "즐겨찾기")
+            // 폴더 탭은 다시 나타날 때 같은 요청을 또 보지만 다시 열지 않는다.
+            tapTab("날짜별")
+            tapTab("폴더")
+            XCTAssertTrue(app.navigationBars.buttons["폴더"].appears(within: 5), "즐겨찾기 목록에 남아 있다")
+            XCTAssertFalse(app.otherElements["사진 화면"].appears(within: 2), "\(tab): 닫은 사진이 다시 열렸다")
+            back(to: "폴더")
+        }
+    }
+
+    /// 선택 바의 "날짜별"로 탭을 옮겨도 고른 것이 남아 위젯을 막고, 고른 것을 빼거나 그 화면을 닫으면 다시 열려야 한다.
+    func testWidgetKeepsPicksAcrossTabs() {
+        app.launch()
+        let inbox = "받은 편지함 10장, 아직 폴더에 안 넣은 사진이에요"
+        open(inbox)
+        open("선택")
+        photoButtons.element(boundBy: 0).tap()
+        open("날짜별에서 보기")
+        openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+        XCTAssertTrue(app.staticTexts["고르기를 마치고 다시 눌러 주세요"].appears(within: 5))
+        XCTAssertFalse(app.otherElements["사진 화면"].exists)
+        capture("widget-picks-other-tab")
+
+        // 폴더 탭으로 돌아오면 고른 그대로다. 고른 것을 빼면 막지 않는다.
+        tapTab("폴더")
+        XCTAssertTrue(app.buttons["고른 사진 이동"].appears(within: 5))
+        photoButtons.element(boundBy: 0).tap()
+        openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+        pageStarting("7장 중 ")
+        back(to: "즐겨찾기")
+        back(to: "폴더")
+
+        // 고른 채로 그 화면을 닫으면 풀린다.
+        open(inbox)
+        open("선택")
+        photoButtons.element(boundBy: 0).tap()
+        back(to: "폴더")
+        openWidgetLink("chaenpics://photo/photo-30?from=favorites")
+        pageStarting("7장 중 ")
+    }
+
+    /// 하단 탭의 버튼. 폴더 탭의 뒤로 버튼도 이름이 "폴더"라 화면 아래쪽에 있는 것을 고른다.
+    /// 사진 화면을 닫는 동안에는 탭 막대가 숨어 있어 나올 때까지 기다린다.
+    private func tapTab(_ label: String) {
+        var tab: XCUIElement?
+        _ = waitUntil(timeout: 5) {
+            tab = app.buttons.matching(NSPredicate(format: "label == %@", label))
+                .allElementsBoundByIndex.last { $0.exists && $0.isHittable && $0.frame.minY > app.frame.midY }
+            return tab != nil
+        }
+        XCTAssertNotNil(tab, label)
+        tab?.tap()
+    }
+
     /// 위젯으로 연 목록은 사진 화면에서 돌아올 때만 마지막 사진의 칸으로 가고, 검색에 갔다 돌아올 때는 보던 자리에 있어야 한다.
     func testWidgetReturnScrollsOnce() {
         app.launchEnvironment["MOCK_EXTRA_PHOTOS"] = "300"

@@ -195,7 +195,6 @@ private struct PhotoSelecting: ViewModifier {
     let showsBar: Bool
 
     @Environment(\.isSelectingPhotos) private var isSelectingPhotos
-    @Environment(\.hasPickedPhotos) private var hasPickedPhotos
 
     private var hidesTabBar: Bool { showsBar || selection != nil }
     private var hasPicked: Bool { PhotoSelection.hasPicked(selection) }
@@ -210,9 +209,7 @@ private struct PhotoSelecting: ViewModifier {
             .onAppear { if hidesTabBar { isSelectingPhotos.wrappedValue = true } }
             .onDisappear { if hidesTabBar { isSelectingPhotos.wrappedValue = false } }
             // 탭 막대와 따로 센다. 고르기만 켠 화면에서는 위젯을 눌러도 잃을 것이 없다.
-            .onChange(of: hasPicked) { hasPickedPhotos.wrappedValue = hasPicked }
-            .onAppear { if hasPicked { hasPickedPhotos.wrappedValue = true } }
-            .onDisappear { if hasPicked { hasPickedPhotos.wrappedValue = false } }
+            .recordsPicks(hasPicked)
     }
 }
 

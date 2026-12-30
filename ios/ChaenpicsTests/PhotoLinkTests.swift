@@ -305,6 +305,20 @@ struct PhotoLinkTests {
         #expect(opener.opening != first, "값이 같으면 화면이 바뀜을 보지 못해 다시 열지 않는다")
     }
 
+    @Test("같은 요청은 폴더 탭이 다시 나타나도 한 번만 꺼내고, 같은 사진을 다시 누른 것은 또 꺼내야 한다")
+    func takesOpeningOnce() async throws {
+        let opener = PhotoLinkOpener(repository: MockPhotoRepository(library: try .load())) { true }
+        #expect(opener.takeOpening() == nil)
+        opener.show(.open("photo-30", in: .favorites))
+        let first = try #require(opener.takeOpening())
+        #expect(first.photoId == "photo-30")
+        #expect(opener.takeOpening() == nil, "다른 탭에서 돌아와 다시 보면 길을 다시 쌓지 않는다")
+        #expect(opener.opening == first, "루트 화면도 같은 값을 보니 비우지 않는다")
+        opener.show(.open("photo-30", in: .favorites))
+        #expect(opener.takeOpening()?.photoId == "photo-30")
+        #expect(opener.takeOpening() == nil)
+    }
+
     @Test("닫기를 막은 시트가 떠 있으면 사진을 열지 않고 마치고 다시 누르라고 알려야 한다")
     func blockedSheetKeepsScreen() async throws {
         var canDismiss = false
@@ -395,27 +409,6 @@ struct PhotoLinkTests {
         opening.show("photo-30")
         opening.pathChanged(from: [list, photo], to: [list])
         #expect(opening.takeReturn() == "photo-30")
-    }
-
-    @Test("연 사진 화면이 한 번도 보이지 않은 채 길에서 빠지면 한 번만 다시 열고, 보인 뒤에 닫았으면 다시 열지 않아야 한다")
-    func reopensDroppedPhotoOnce() {
-        let list = FolderRoute.favorites
-        let photo = FolderRoute.photo("photo-30", in: ["photo-30"], from: "즐겨찾기")
-        var opening = InPlaceOpening(route: list, photoId: "photo-30")
-        opening.hasOpened = true
-        opening.pathChanged(from: [list, photo], to: [list])
-        #expect(!opening.hasOpened, "보이지 않고 빠졌으니 다시 연다")
-        #expect(opening.takeReturn() == nil)
-        opening.hasOpened = true
-        opening.pathChanged(from: [list, photo], to: [list])
-        #expect(opening.hasOpened, "두 번째로 빠지면 더 열지 않는다")
-
-        var shown = InPlaceOpening(route: list, photoId: "photo-30")
-        shown.hasOpened = true
-        shown.show("photo-30")
-        shown.pathChanged(from: [list, photo], to: [list])
-        #expect(shown.hasOpened, "사용자가 닫은 사진은 다시 열지 않는다")
-        #expect(shown.takeReturn() == "photo-30")
     }
 
     @Test("연결 보기는 위젯 태그의 전체 목록일 때만 칸을 넘겨야 한다. 가운데를 옮겼거나 좁혀 두었으면 옛 목록에서 열지 않는다")

@@ -39,8 +39,8 @@ struct RootView: View {
     let repository: any PhotoRepository
     @State private var selection = AppTab.folders
     @State private var isSelectingPhotos = false
-    /// 어느 탭에서든 실제로 고른 사진이나 정리 항목이 있는지. 위젯으로 사진을 열 때만 본다(`PhotoLinkOpener`).
-    @State private var hasPickedPhotos = false
+    /// 어느 탭에서든 실제로 고른 사진이나 정리 항목이 있는 화면들. 위젯으로 사진을 열 때만 본다(`PhotoLinkOpener`).
+    @State private var pickedScreens = PickedScreens()
     /// 한 탭에서 저장한 것이 다른 탭에도 바로 보이게 탭이 같이 쓴다.
     @State private var editor: PhotoEditor
     /// 인물 탭과, 다른 탭에서 연 사진 화면과 연결 보기가 같이 쓰는 인물 값. 하나라 어느 탭에서 이름을 붙이거나 숨겨도 다른 탭에 바로 보이고,
@@ -137,7 +137,7 @@ struct RootView: View {
         .onChange(of: linkInbox?.received, initial: true) {
             if let url = linkInbox?.take() { photoLinks.open(url) }
         }
-        .onChange(of: hasPickedPhotos, initial: true) { photoLinks.hasPickedPhotos = hasPickedPhotos }
+        .onChange(of: pickedScreens.isEmpty, initial: true) { photoLinks.hasPickedPhotos = !pickedScreens.isEmpty }
         // 폴더 탭이 그 사진을 열기 전에 다른 탭과 떠 있는 시트를 치운다.
         .onChange(of: photoLinks.opening) { _, opening in
             guard opening != nil else { return }
@@ -159,7 +159,7 @@ struct RootView: View {
         .environment(\.serverReloads, server?.reloads ?? 0)
         .syncsLibrary(server)
         .environment(\.isSelectingPhotos, $isSelectingPhotos)
-        .environment(\.hasPickedPhotos, $hasPickedPhotos)
+        .environment(\.pickedScreens, pickedScreens)
         .environment(copies)
         .environment(\.photoScreenPresence) { id, bottomInset in photoScreens[id] = bottomInset }
         .exportsPhotos(from: repository) { photoCopied = UUID() }
@@ -220,8 +220,6 @@ struct RootView: View {
 extension EnvironmentValues {
     /// 사진을 고르는 화면이 바꾼다. 하단 탭과 되돌리기 알림이 고르는 동안 자리를 비킨다.
     @Entry var isSelectingPhotos: Binding<Bool> = .constant(false)
-    /// 고르는 화면이 실제로 고른 것이 생기고 없어질 때 바꾼다. 하단 탭과 상관없고 위젯으로 사진을 열지 막을 때만 쓴다.
-    @Entry var hasPickedPhotos: Binding<Bool> = .constant(false)
     /// 사진 화면이 나타나면 아래 막대까지의 안전 영역 아래 여백을, 사라지면 nil을 알린다. 그동안 탭 막대를 숨긴다.
     @Entry var photoScreenPresence: (UUID, CGFloat?) -> Void = { _, _ in }
 }

@@ -56,6 +56,10 @@ final class PhotoLinkOpener {
 
     /// 마지막으로 열 사진. 비우지 않는다. 루트 화면과 폴더 탭이 같은 바뀜을 각자 보는데, 한쪽이 비우면 다른 쪽이 놓친다.
     private(set) var opening: Opening?
+    /// 폴더 탭이 처리한 마지막 요청. 폴더 탭은 다시 나타날 때마다 `opening`을 처음 보듯 다시 보는데(`onChange(initial:)`),
+    /// 그때 같은 요청으로 길을 다시 쌓으면 막 연 사진이 빠지거나 닫은 사진이 또 열린다. 폴더 탭 화면이 다시 만들어져도
+    /// 남게 여기에 둔다. 화면을 다시 그릴 일이 아니라 관찰하지 않는다.
+    @ObservationIgnored private var handledOpeningId: UUID?
     private(set) var notice: Notice?
     /// 어느 탭에서든 고른 사진이나 정리 항목이 있는지. `RootView`가 알려 준다. 고르기만 켜고 아무것도 안 골랐으면 거짓이라
     /// 열어도 잃는 것이 없다(휴지통의 폴더 칸 화면은 늘 고르는 모양이다).
@@ -91,6 +95,14 @@ final class PhotoLinkOpener {
     }
 
     func closeNotice() { notice = nil }
+
+    /// 아직 처리하지 않은 요청이면 처리한 것으로 적고 돌려준다. 같은 요청은 한 번만 나온다.
+    /// 같은 사진의 위젯을 다시 누르면 새 요청이라 다시 나온다.
+    func takeOpening() -> Opening? {
+        guard let opening, opening.id != handledOpeningId else { return nil }
+        handledOpeningId = opening.id
+        return opening
+    }
 
     /// 받아 둔 목록(`allPhotos`)에서 먼저 찾아 네트워크 없이도 연다. 목록에 없을 때만 한 장을 물어 휴지통인지 없는지 가린다.
     /// RAW+JPEG 묶음이면 휴지통 밖에 남은 것 중 표지를 연다. 사진 화면이 묶음을 표지 한 장으로 넘기기 때문이다.

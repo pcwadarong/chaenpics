@@ -99,8 +99,9 @@ struct FolderHomeScreen: View {
         }
         // 보던 폴더 위에 쌓지 않고 폴더 홈에서 그 목록까지 새로 쌓는다. 뒤로 가면 평소처럼 위 폴더와 폴더 홈으로 돌아간다.
         // 앱이 꺼져 있다가 열릴 때는 이 화면이 뜨기 전에 주소가 올 수 있어 처음에도 본다.
-        .onChange(of: photoLinks?.opening, initial: true) { _, opening in
-            guard let opening else { return }
+        // 다른 탭에서 돌아와 다시 나타날 때도 불려서, 처리한 요청은 꺼내지 않는다(`takeOpening`).
+        .onChange(of: photoLinks?.opening, initial: true) {
+            guard let opening = photoLinks?.takeOpening() else { return }
             guard let place = opening.place else {
                 // 고른 곳이 없는 옛 주소는 예전처럼 그 사진 한 장만 연다.
                 inPlace = nil
