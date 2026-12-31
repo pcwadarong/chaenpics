@@ -177,12 +177,18 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             let pan = UIPanGestureRecognizer(target: self, action: #selector(verticalPan(_:)))
             pan.delegate = self
             controller.view.addGestureRecognizer(pan)
+            verticalPanRecognizer = pan
             for case let scroll as UIScrollView in controller.view.subviews {
                 scroll.panGestureRecognizer.require(toFail: pan)
             }
         }
 
         private var yieldsToEdgeSwipe = false
+        private weak var verticalPanRecognizer: UIPanGestureRecognizer?
+        /// 위아래 끌기 인식기가 iOS의 닫기에 손가락을 넘기려고 시작했다. 이 손가락으로는 정보를 올리지 않는다.
+        private var isHoldingForDismiss = false
+        /// 이 손가락을 iOS의 닫기가 받아 화면이 손가락을 따라 작아지는 중이다.
+        private var dismissTookOver = false
 
         /// 사진이 화면을 채우면 왼쪽 끝에서 쓸어 돌아가기가 장을 넘기는 스크롤에 먹힌다. 끝에서 시작한 쓸기는 돌아가기가 먼저 받는다.
         /// 화면에 들어간 뒤에야 내비게이션을 알 수 있어 다시 그릴 때 한 번 건다.
@@ -207,10 +213,16 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
                 return pager.zoom?.canBegin == true && !yields
             case zoomPan: return gestures.movesPhoto
             default:
-                guard let pan = recognizer as? UIPanGestureRecognizer, let drag = pager.verticalDrag, gestures.liftsInfo else { return false }
-                let velocity = pan.velocity(in: pan.view)
-                // 사진만 보이고 원래 크기에서 아래로 끌면 iOS의 닫기가 받는다. 위로 끌면 정보를 올린다.
-                guard !yieldsToDismiss(.drag(velocity: CGVector(dx: velocity.x, dy: velocity.y))) else { return false }
+                guard let pan = recognizer as? UIPanGestureRecognizer, gestures.liftsInfo else { return false }
+                // 빠르게 쓸면 시작하는 순간 빠르기가 아직 0이다. 그때는 움직인 거리로 방향을 본다. 0으로 보면 방향이 없어 아무도 받지 않았다.
+                let measured = pan.velocity(in: pan.view)
+                let velocity = measured == .zero ? pan.translation(in: pan.view) : measured
+                // 사진만 보이고 원래 크기에서 아래로 끌면 iOS의 닫기가 받는다. 이 인식기도 같이 시작해 장을 넘기는 스크롤을 막는다.
+                // 실패로 물러나면 비스듬히 아래로 끈 손가락을 스크롤이 먼저 잡아 사진이 작아지지 않고 옆 장이 밀려 들어온다.
+                isHoldingForDismiss = yieldsToDismiss(.drag(velocity: CGVector(dx: velocity.x, dy: velocity.y)))
+                if isHoldingForDismiss { return pager.verticalDrag?.canBegin() ?? true }
+                // 위로 끌면 정보를 올린다.
+                guard let drag = pager.verticalDrag else { return false }
                 return abs(velocity.y) > abs(velocity.x) && drag.canBegin()
             }
         }
@@ -218,7 +230,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         private func yieldsToDismiss(_ motion: PhotoZoom.DismissMotion) -> Bool {
             guard let zoom = pager.zoom else { return false }
             return PhotoZoom.yieldsToDismiss(
-                motion, canDismiss: zoom.canDismiss, infoProgress: zoom.infoProgress, isZoomed: zoom.isZoomed, isPinching: isPinching
+                motion, canDismiss: zoom.dismiss != nil, infoProgress: zoom.infoProgress, isZoomed: zoom.isZoomed, isPinching: isPinching
             )
         }
 
@@ -227,7 +239,9 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         func gestureRecognizer(
             _ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
         ) -> Bool {
-            recognizer !== doubleTap && DismissGestures.makesWait(other, for: recognizer)
+            // 위아래 끌기는 iOS의 닫기와 함께 시작해야 해서 기다리게 하지 않는다. 정보를 올리는 중에는 둘이 함께 받지 않아 닫기가 끼지 않는다.
+            recognizer !== doubleTap && recognizer !== verticalPanRecognizer && recognizer !== pinch
+                && DismissGestures.makesWait(other, for: recognizer)
         }
 
         private static func isPaging(_ view: UIView) -> Bool {
@@ -238,7 +252,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         func gestureRecognizer(
             _ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
         ) -> Bool {
-            recognizer === doubleTap
+            recognizer === doubleTap || (recognizer === verticalPanRecognizer && isHoldingForDismiss)
         }
 
         // MARK: 확대
@@ -357,6 +371,7 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         }
 
         @objc private func verticalPan(_ pan: UIPanGestureRecognizer) {
+            guard !isHoldingForDismiss else { return holdForDismiss(pan) }
             guard let drag = pager.verticalDrag else { return }
             switch pan.state {
             case .began, .changed: drag.changed(-pan.translation(in: pan.view).y)
@@ -364,6 +379,26 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             case .cancelled, .failed: drag.ended(0)
             default: break
             }
+        }
+
+        /// iOS의 닫기는 거의 곧게 누른 채 내린 손가락만 받는다(시뮬레이터에서 확인). 빠르게 쓸거나 비스듬히 내린 손가락은 받지 않아
+        /// 아무 일도 없었다. 그 손가락이 닫을 만큼 내려왔으면 놓을 때 닫는다. 닫힐 때도 보던 사진의 칸으로 줄어든다.
+        private func holdForDismiss(_ pan: UIPanGestureRecognizer) {
+            let recognizers = DismissGestures.dismissRecognizers(around: pan.view ?? UIView())
+            if recognizers.contains(where: { $0.state == .began || $0.state == .changed }) { dismissTookOver = true }
+            guard [.ended, .cancelled, .failed].contains(pan.state) else { return }
+            defer {
+                isHoldingForDismiss = false
+                dismissTookOver = false
+            }
+            let translation = pan.translation(in: pan.view)
+            let velocity = pan.velocity(in: pan.view)
+            guard pan.state == .ended, !dismissTookOver, recognizers.contains(where: \.isEnabled),
+                  PhotoZoom.closesOnRelease(
+                      translation: CGVector(dx: translation.x, dy: translation.y), velocity: CGVector(dx: velocity.x, dy: velocity.y)
+                  )
+            else { return }
+            pager.zoom?.dismiss?()
         }
 
         func makePage(_ id: ID) -> PageController {
@@ -414,8 +449,9 @@ struct PagerZoom {
     /// 지금 벌리거나 두 번 눌러 키울 수 있는지.
     let canBegin: Bool
     let isZoomed: Bool
-    /// 아래로 끌거나 오므려 화면을 닫을 수 있는지. iOS의 확대 전환으로 들어왔을 때만 닫는 손가락이 있다.
-    var canDismiss = false
+    /// 화면을 닫는다. nil이면 아래로 끌거나 오므려 닫지 않는다. iOS의 확대 전환으로 들어왔을 때만 닫는 손가락이 있다.
+    /// 끄는 동안은 iOS의 닫기가 받고, iOS가 받지 않은 빠른 쓸기나 비스듬한 끌기는 놓을 때 이것으로 닫는다.
+    var dismiss: (() -> Void)?
     /// 오므려서도 닫히는지. 전체 화면으로 띄운 확대 전환은 아래로 끌기로만 닫혀(시뮬레이터에서 확인), 그때는 오므리기를 넘기지 않는다.
     var pinchDismisses = true
     /// 정보가 올라온 정도. 0이면 사진만 보인다.
@@ -433,7 +469,7 @@ extension PagerZoom {
     @MainActor
     static func image(
         _ image: UIImage?, tracking: Binding<ZoomTracking>, canBegin: Bool, reduceMotion: Bool,
-        canDismiss: Bool = false, pinchDismisses: Bool = true, infoProgress: CGFloat = 0,
+        dismiss: (() -> Void)? = nil, pinchDismisses: Bool = true, infoProgress: CGFloat = 0,
         settled: @escaping (_ step: ZoomTracking.Step, _ image: UIImage, _ container: CGSize) -> Void = { _, _, _ in }
     ) -> PagerZoom {
         func apply(_ step: ZoomTracking.Step, _ image: UIImage, _ bounds: CGSize) {
@@ -449,7 +485,7 @@ extension PagerZoom {
         return PagerZoom(
             canBegin: canBegin,
             isZoomed: tracking.wrappedValue.zoom.isZoomed,
-            canDismiss: canDismiss,
+            dismiss: dismiss,
             pinchDismisses: pinchDismisses,
             infoProgress: infoProgress,
             pinch: { ratio, location, bounds, phase in

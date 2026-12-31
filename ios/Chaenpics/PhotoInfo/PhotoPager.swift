@@ -23,7 +23,7 @@ struct PhotoPager: View {
     /// 위아래로 끄는 손가락. nil이면 받지 않아 바깥 스크롤이 받는다. 라이브 포토를 길게 누르는 중에는 시작하지 않는다.
     var verticalDrag: (changed: (CGFloat) -> Void, ended: (CGFloat) -> Void)?
     /// 사진만 보이고 원래 크기일 때 아래로 끌거나 오므려 화면을 닫을 수 있는지(iOS의 확대 전환으로 들어왔을 때).
-    var canDismiss = false
+    var dismiss: (() -> Void)?
     /// 휴지통으로 보내 사라지는 중인 장. 가운데로 줄며 흐려진다. 움직임 줄이기를 켰으면 줄지 않고 흐려지기만 한다.
     var vanishing: Photo.ID?
 
@@ -101,7 +101,7 @@ struct PhotoPager: View {
         return .image(
             image, tracking: $tracking,
             canBegin: PhotoZoom.canZoom(infoProgress: fill, isTurning: isTurning?.wrappedValue ?? false, isLoaded: image != nil),
-            reduceMotion: reduceMotion, canDismiss: canDismiss, infoProgress: fill, settled: loadSharper
+            reduceMotion: reduceMotion, dismiss: dismiss, infoProgress: fill, settled: loadSharper
         )
     }
 

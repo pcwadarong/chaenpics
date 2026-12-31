@@ -190,7 +190,7 @@ struct PhotoScreen: View {
                             changed: { panel.drag(lift: $0, over: wholeHeight - openHeight) },
                             ended: { velocity in releaseDrag(velocity: velocity, over: wholeHeight - openHeight) }
                         ),
-                        canDismiss: PhotoZoomTransition.isActive(namespace: zoomNamespace, reduceMotion: reduceMotion),
+                        dismiss: PhotoZoomTransition.isActive(namespace: zoomNamespace, reduceMotion: reduceMotion) ? { dismiss() } : nil,
                         vanishing: vanishingId
                     )
                     // 사라지는 동안은 넘기거나 누르지 않는다. 그 장은 이미 지운 사진이다.

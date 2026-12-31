@@ -317,4 +317,23 @@ struct ZoomTrackingTests {
         #expect(step == .init())
         #expect(tracking.zoom == PhotoZoom())
     }
+
+    @Test("iOS의 닫기가 받지 않은 아래 끌기는, 빠르게 쓸었거나 충분히 내렸을 때만 놓으면서 닫아야 한다")
+    func closesOnReleaseRule() {
+        func closes(_ dx: CGFloat, _ dy: CGFloat, vx: CGFloat = 0, vy: CGFloat) -> Bool {
+            PhotoZoom.closesOnRelease(translation: CGVector(dx: dx, dy: dy), velocity: CGVector(dx: vx, dy: vy))
+        }
+        // 짧고 빠른 쓸기
+        #expect(closes(0, 60, vy: 1_500))
+        // 비스듬히 충분히 내림(옆으로 120, 아래로 260)
+        #expect(closes(120, 260, vx: 100, vy: 200))
+        // 조금만 내렸다 천천히 놓음
+        #expect(!closes(0, 60, vy: 100))
+        // 내렸다가 위로 되돌리며 놓음
+        #expect(!closes(0, 200, vy: -300))
+        // 아래보다 옆으로 더 움직임
+        #expect(!closes(300, 200, vx: 900, vy: 900))
+        // 위로 쓸기
+        #expect(!closes(0, -200, vy: -1_500))
+    }
 }
