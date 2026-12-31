@@ -6,26 +6,27 @@ import UIKit
 @MainActor
 enum DismissGestures {
     /// `other`가 `recognizer`의 실패를 기다려야 하는지. 사진 화면의 손가락이 먼저 받게 할 때 쓴다.
-    /// 내비게이션 안에서 `recognizer`가 달린 뷰를 감싼 뷰의 인식기만 기다리게 한다. 창(UIWindow)의 홈 화면 가기 같은 시스템 손가락,
+    /// 내비게이션(전체 화면으로 띄운 화면이면 창) 안에서 `recognizer`가 달린 뷰를 감싼 뷰의 인식기만 기다리게 한다.
+    /// 창(UIWindow)의 홈 화면 가기 같은 시스템 손가락,
     /// 같은 뷰나 안쪽 뷰의 인식기, 왼쪽 끝 돌아가기, 감싼 스크롤 뷰의 인식기는 기다리게 하지 않는다.
     /// 감싼 스크롤은 정보가 열린 동안 사진과 정보를 함께 움직인다. 사진 칸의 오므리기는 한 손가락이면 손을 뗄 때까지 끝나지 않아,
     /// 그것을 기다리면 사진 위에서 시작한 스크롤이 움직이지 않는다.
     static func makesWait(_ other: UIGestureRecognizer, for recognizer: UIGestureRecognizer) -> Bool {
-        guard !(other is UIScreenEdgePanGestureRecognizer), !(other.view is UIScrollView),
+        guard !(other is UIScreenEdgePanGestureRecognizer), !(other.view is UIScrollView), !(other.view is UIWindow),
               let view = recognizer.view, let otherView = other.view, otherView !== view, view.isDescendant(of: otherView),
-              let navigationView = navigationView(of: view)
+              let root = root(of: view)
         else { return false }
-        return otherView.isDescendant(of: navigationView)
+        return otherView.isDescendant(of: root)
     }
 
-    /// `view`를 감싼 뷰에 달린 닫는 손가락. 내비게이션 안에서 UIKit이 단 인식기 중 왼쪽 끝 돌아가기와 스크롤의 것을 뺀 것이다.
+    /// `view`를 감싼 뷰에 달린 닫는 손가락. 내비게이션(또는 창) 안에서 UIKit이 단 인식기 중 왼쪽 끝 돌아가기와 스크롤의 것을 뺀 것이다.
     /// SwiftUI가 단 인식기(버튼, 손짓)는 SwiftUI 묶음의 클래스라 이름을 보지 않고도 뺄 수 있다.
     static func dismissRecognizers(around view: UIView) -> [UIGestureRecognizer] {
-        guard let navigationView = navigationView(of: view) else { return [] }
+        guard let root = root(of: view) else { return [] }
         let uiKit = Bundle(for: UIGestureRecognizer.self)
         var found: [UIGestureRecognizer] = []
         var current = view.superview
-        while let ancestor = current, ancestor !== navigationView, ancestor.isDescendant(of: navigationView) {
+        while let ancestor = current, ancestor !== root {
             if !(ancestor is UIScrollView) {
                 found += (ancestor.gestureRecognizers ?? []).filter {
                     !($0 is UIScreenEdgePanGestureRecognizer) && Bundle(for: type(of: $0)) == uiKit
@@ -36,8 +37,10 @@ enum DismissGestures {
         return found
     }
 
-    private static func navigationView(of view: UIView) -> UIView? {
-        sequence(first: view as UIResponder, next: { $0.next }).lazy.compactMap { $0 as? UINavigationController }.first?.view
+    /// 닫는 손가락을 찾는 바깥 끝. 밀어 들어온 사진 화면은 내비게이션의 뷰, 전체 화면으로 띄운 얼굴 크게 보기는 창이다.
+    /// 응답 사슬이 아니라 감싼 뷰를 따라 올라간다. 띄운 화면의 응답 사슬은 띄운 쪽 화면으로 넘어가 그쪽 내비게이션을 잡는다.
+    private static func root(of view: UIView) -> UIView? {
+        sequence(first: view, next: { $0.superview }).first { $0.next is UINavigationController || $0 is UIWindow }
     }
 }
 

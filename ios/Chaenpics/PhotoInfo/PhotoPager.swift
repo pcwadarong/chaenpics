@@ -78,7 +78,9 @@ struct PhotoPager: View {
         // 정보를 열면 사진이 작아지는 자리로 가니 확대를 푼다.
         .onChange(of: fill > 0) { _, isLifted in
             // 벌리거나 끌던 손가락은 Pager가 취소하고, 그 사이에 온 움직임은 `tracking`이 무시한다.
-            if isLifted, tracking != ZoomTracking() { animate { tracking.reset() } }
+            if isLifted, tracking != ZoomTracking() {
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) { tracking.reset() }
+            }
             // 정보를 올리면 영상을 멈추고 놓는다.
             if isLifted { videos.release() }
         }
@@ -96,34 +98,10 @@ struct PhotoPager: View {
 
     private var zoomGestures: PagerZoom {
         let image = loadedImage(photoId)
-        let canZoom = PhotoZoom.canZoom(infoProgress: fill, isTurning: isTurning?.wrappedValue ?? false, isLoaded: image != nil)
-        return .init(
-            canBegin: canZoom,
-            isZoomed: zoom.isZoomed,
-            canDismiss: canDismiss,
-            infoProgress: fill,
-            pinch: { ratio, location, bounds, phase in
-                guard let image else { return }
-                let step = tracking.pinch(
-                    ratio: ratio, at: centered(location, in: bounds), phase: phase, canZoom: canZoom,
-                    content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
-                )
-                apply(step, image: image, container: bounds)
-            },
-            pan: { translation, bounds, velocity in
-                guard let image else { return }
-                let step = tracking.pan(
-                    by: translation, velocity: velocity, canZoom: canZoom, content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
-                )
-                apply(step, image: image, container: bounds)
-            },
-            doubleTap: { location, bounds in
-                guard let image, canZoom else { return }
-                let step = tracking.doubleTap(
-                    at: centered(location, in: bounds), content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
-                )
-                apply(step, image: image, container: bounds)
-            }
+        return .image(
+            image, tracking: $tracking,
+            canBegin: PhotoZoom.canZoom(infoProgress: fill, isTurning: isTurning?.wrappedValue ?? false, isLoaded: image != nil),
+            reduceMotion: reduceMotion, canDismiss: canDismiss, infoProgress: fill, settled: loadSharper
         )
     }
 
@@ -152,16 +130,10 @@ struct PhotoPager: View {
         return image
     }
 
-    private func centered(_ location: CGPoint, in bounds: CGSize) -> CGPoint {
-        CGPoint(x: location.x - bounds.width / 2, y: location.y - bounds.height / 2)
-    }
-
-    /// 새로 키우기 시작했으면 원본 실패를 잊고, 손을 뗐으면 그 자리로 옮긴 뒤 썸네일로는 흐릴 만큼 커졌을 때 원본을 받는다.
-    private func apply(_ step: ZoomTracking.Step, image: UIImage, container: CGSize) {
+    /// 새로 키우기 시작했으면 원본 실패를 잊고, 손을 뗀 자리가 썸네일로는 흐릴 만큼 크면 원본을 받는다.
+    private func loadSharper(_ step: ZoomTracking.Step, image: UIImage, container: CGSize) {
         if step.beginsZoom { original.beginZoom() }
-        guard let settled = step.settled else { return }
-        animate { tracking.settle(to: settled) }
-        guard settled.isZoomed else { return }
+        guard let settled = step.settled, settled.isZoomed else { return }
         guard let photo = photo(photoId), original.image(of: photoId, editJson: photo.editJson) == nil else { return }
         let fitted = PhotoZoom.fitted(image.size, in: container)
         let originalEdge = CGFloat(ZoomedOriginal.shownEdge(of: photo))
@@ -170,10 +142,6 @@ struct PhotoPager: View {
             imageEdge: max(image.size.width, image.size.height) * image.scale, originalEdge: originalEdge
         )
         if needsSharper { original.load(photo) }
-    }
-
-    private func animate(_ change: () -> Void) {
-        withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) { change() }
     }
 
     @ViewBuilder

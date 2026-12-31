@@ -381,12 +381,14 @@ struct FaceStrip: View {
             ForEach(0..<Self.count, id: \.self) { index in
                 if index < photoIds.count {
                     let photoId = photoIds[index]
+                    // 칸이 보여 준 얼굴(위치를 아는 얼굴 중 앞의 것, `UnknownFace.boxes`)부터 연다.
+                    let members = face.members.filter { $0.photoId == photoId }
+                    let shown = (members.first { $0.box != nil } ?? members.first)?.id
                     Button {
-                        // 칸이 보여 준 얼굴(위치를 아는 얼굴 중 앞의 것, `UnknownFace.boxes`)부터 연다.
-                        let members = face.members.filter { $0.photoId == photoId }
-                        viewing = (members.first { $0.box != nil } ?? members.first).map { ViewedFace(id: $0.id) }
+                        viewing = shown.map { ViewedFace(id: $0) }
                     } label: {
                         ThumbnailView(photoId: photoId, repository: repository, face: face.boxes[photoId], outlinesFace: true)
+                            .photoZoomSource(shown ?? photoId)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -401,6 +403,8 @@ struct FaceStrip: View {
         .fullScreenCover(item: $viewing) { viewing in
             FaceViewer(members: face.members, start: viewing.id, picked: nil, repository: repository, photo: photo, purpose: "")
         }
+        // 크게 보기가 이 칸에서 커지고 이 칸으로 닫힌다. 바깥 탭의 사진 칸과 이름이 겹치지 않게 따로 둔다.
+        .photoZoomNamespace()
     }
 }
 
@@ -439,6 +443,7 @@ struct FacePicks: View {
         .fullScreenCover(item: $viewing) { viewing in
             FaceViewer(members: members, start: viewing.id, picked: $picked, repository: repository, photo: photo, purpose: purpose)
         }
+        .photoZoomNamespace()
     }
 
     /// 누르면 고르고, 길게 누르면 크게 본다. 구석의 표시를 조금 빗나가도 길게 누르면 열린다.
@@ -449,6 +454,7 @@ struct FacePicks: View {
             photoId: member.photoId, repository: repository, face: member.box,
             outlinesFace: true, dimsPhoto: !isPicked && dimsUnpicked
         )
+            .photoZoomSource(member.id)
             .overlay(alignment: .topTrailing) { PickMark(isPicked: isPicked).padding(1) }
             .clipped()
             .contentShape(.rect)

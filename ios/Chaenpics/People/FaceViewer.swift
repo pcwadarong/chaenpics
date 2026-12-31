@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 얼굴을 고르는 자리(`FacePicks`)에서 얼굴이 나온 사진 전체를 크게 본다. 옆으로 넘겨 다음 얼굴을 보고, 그 자리에서 고르거나 뺀다.
 /// 흐린 얼굴은 작은 칸으로는 누군지 가릴 수 없어 원본을 받는다. 원본은 이 화면에서 보이는 사진 한 장만 받고,
-/// 오기 전에는 목록 칸이 쓰던 작은 사진을 먼저 보인다. 키우는 손가락은 사진 화면과 같다(`PhotoZoom`).
+/// 오기 전에는 목록 칸이 쓰던 작은 사진을 먼저 보인다. 키우는 손가락과 칸으로 닫는 손가락은 사진 화면과 같다(`PagerZoom.image`).
 ///
 /// 고르는 자리(`FacePicks`)에서 열면 아래에 고르기 버튼이 있고, 보기만 하는 자리(`FaceStrip`)에서 열면 없다.
 ///
@@ -40,6 +40,8 @@ struct FaceViewer: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 칸에서 커져 열었으면 있다(`FaceStrip`, `FacePicks`, `DateSuggestions`가 단다).
+    @Environment(\.photoZoomNamespace) private var zoomNamespace
 
     init(
         members: [UnknownFace.Member], start: Face.ID, picked: Binding<Set<Face.ID>>?, repository: any PhotoRepository,
@@ -75,6 +77,9 @@ struct FaceViewer: View {
             if let picked { pickBar(picked) }
         }
         .background(Theme.Colors.paper)
+        // 넘어가는 동안 닫으면 아직 앞 얼굴의 칸으로 돌아가 닫는 손가락을 끈다. 닫기 버튼은 그대로다.
+        .background { DismissLock(isLocked: isTurning).accessibilityHidden(true) }
+        .photoZoomDestination(faceId)
         .accessibilityAction(.escape) { dismiss() }
         .onAppear { showNearby() }
         .onChange(of: faceId) {
@@ -196,6 +201,8 @@ struct FaceViewer: View {
             .contentShape(.rect)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spokenItem((members.firstIndex { $0.id == id } ?? 0) + 1))
+            // 화면 테스트가 확대했는지 본다(`PhotoPager`와 같다). VoiceOver는 읽지 않는다.
+            .accessibilityIdentifier(id == faceId && tracking.zoom.isZoomed ? "확대한 사진" : "사진")
             .accessibilityValue(picked.map { $0.wrappedValue.contains(id) ? "고름" : "뺌" } ?? "")
             .accessibilityAdjustableAction { direction in
                 switch direction {
@@ -300,41 +307,15 @@ struct FaceViewer: View {
 
     private var zoomGestures: PagerZoom {
         let image = member.flatMap { loadedImage(of: $0.photoId) }
-        let canZoom = PhotoZoom.canZoom(infoProgress: 0, isTurning: isTurning, isLoaded: image != nil)
-        return .init(
-            canBegin: canZoom,
-            isZoomed: tracking.zoom.isZoomed,
-            pinch: { ratio, location, bounds, phase in
-                guard let image else { return }
-                settle(tracking.pinch(
-                    ratio: ratio, at: centered(location, in: bounds), phase: phase, canZoom: canZoom,
-                    content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
-                ))
-            },
-            pan: { translation, bounds, velocity in
-                guard let image else { return }
-                settle(tracking.pan(
-                    by: translation, velocity: velocity, canZoom: canZoom,
-                    content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
-                ))
-            },
-            doubleTap: { location, bounds in
-                guard let image, canZoom else { return }
-                settle(tracking.doubleTap(
-                    at: centered(location, in: bounds), content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
-                ))
-            }
+        return .image(
+            image, tracking: $tracking,
+            canBegin: PhotoZoom.canZoom(infoProgress: 0, isTurning: isTurning, isLoaded: image != nil),
+            reduceMotion: reduceMotion, canDismiss: canDismiss, pinchDismisses: false
         )
     }
 
-    private func settle(_ step: ZoomTracking.Step) {
-        guard let settled = step.settled else { return }
-        withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) { tracking.settle(to: settled) }
-    }
-
-    private func centered(_ location: CGPoint, in bounds: CGSize) -> CGPoint {
-        CGPoint(x: location.x - bounds.width / 2, y: location.y - bounds.height / 2)
-    }
+    /// 칸에서 커져 열렸으면 사진 화면처럼 원래 크기에서 아래로 끌어 그 칸으로 닫는다. 오므리면 사진 화면과 달리 원래 크기로 돌아온다.
+    private var canDismiss: Bool { PhotoZoomTransition.isActive(namespace: zoomNamespace, reduceMotion: reduceMotion) }
 }
 
 /// 크게 보기의 작은 사진. 보이는 얼굴과 앞뒤 얼굴의 사진만 들고 있어, 수백 장을 넘겨도 쌓이지 않는다.

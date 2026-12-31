@@ -124,4 +124,49 @@ final class PeopleUITests: AppUITestCase {
         // 뺀 얼굴이 바로 다음 카드로 온다.
         XCTAssertTrue(app.staticTexts["사진 1장"].appears(within: 5))
     }
+
+    /// 얼굴 크게 보기는 사진 화면과 같은 손가락으로 움직여야 한다. 커진 동안 아래로 끌면 사진만 옮겨지고 닫히지 않으며,
+    /// 원래 크기에서 아래로 끌면 칸으로 닫힌다. 닫기 버튼도 그대로 닫는다
+    func testFaceViewerClosesLikePhoto() {
+        app.launch()
+        open("인물")
+        let strip = app.buttons["얼굴 1 크게 보기"]
+        let position = app.staticTexts["얼굴 4개 중 1번째"]
+        let photo = app.descendants(matching: .any)["사진"].firstMatch
+        let zoomed = app.descendants(matching: .any)["확대한 사진"].firstMatch
+        XCTAssertTrue(strip.appears(within: 5))
+        strip.tap()
+        XCTAssertTrue(position.appears(within: 5))
+        XCTAssertTrue(photo.appears(within: 5))
+
+        photo.doubleTap()
+        XCTAssertTrue(zoomed.appears(within: 5))
+        capture("face-zoomed")
+        drag(from: 0.4, to: 0.85)
+        XCTAssertTrue(position.exists, "커진 사진을 끈 손가락에 크게 보기가 닫혔다")
+        XCTAssertTrue(zoomed.exists)
+        zoomed.doubleTap()
+        XCTAssertTrue(zoomed.disappears(within: 5))
+
+        drag(from: 0.4, to: 0.85)
+        XCTAssertTrue(position.disappears(within: 5))
+        XCTAssertTrue(strip.appears(within: 5))
+        capture("face-dragged-closed")
+
+        // 오므리면 원래 크기로 돌아오고 닫히지 않는다. 전체 화면으로 띄운 확대 전환은 오므려 닫지 못한다.
+        strip.tap()
+        XCTAssertTrue(position.appears(within: 5))
+        Thread.sleep(forTimeInterval: 1)
+        photo.pinch(withScale: 0.6, velocity: -1)
+        XCTAssertTrue(position.exists)
+        XCTAssertTrue(photo.exists)
+
+        app.buttons["닫기"].firstMatch.tap()
+        XCTAssertTrue(position.disappears(within: 5))
+    }
+
+    private func drag(from start: CGFloat, to end: CGFloat) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: start))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: end)))
+    }
 }

@@ -45,6 +45,7 @@ struct DateSuggestions: View {
                 spokenItem: { "사진 \($0.countText)" }
             )
         }
+        .photoZoomNamespace()
     }
 
     private func row(_ suggestion: DateSuggestion) -> some View {
@@ -56,6 +57,7 @@ struct DateSuggestions: View {
                 ThumbnailView(photoId: evidence.id, editJson: evidence.editJson, repository: repository)
                     .frame(width: Theme.Spacing.minTouchTarget, height: Theme.Spacing.minTouchTarget)
                     .clipped()
+                    .photoZoomSource(suggestion.id)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(DayText.withWeekday(day)) 사진 크게 보기")
