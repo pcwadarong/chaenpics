@@ -86,7 +86,7 @@ final class PhotoScreenUITests: AppUITestCase {
         capture("live-off")
         back(to: "받은 편지함")
         open("바다")
-        assertText("바다 사진 · 1장")
+        XCTAssertTrue(waitUntil(timeout: 5) { photoButtons.count == 1 })
         XCTAssertFalse(app.buttons["콩이"].exists)
         open("전체")
         XCTAssertTrue(app.buttons["사진, 2026.12.18 · 서울, 즐겨찾기"].appears(within: 5))
