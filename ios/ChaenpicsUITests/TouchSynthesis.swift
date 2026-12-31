@@ -48,6 +48,37 @@ enum TouchSynthesis {
         return result
     }
 
+    /// 손가락을 뒤에서 보낸다. 끄는 도중의 화면을 읽으려고 쓴다. 다 보내면 `done`이 채워진다.
+    /// XCTest가 기록을 바로 보내는 길(`synthesizeWithError:`)이 있을 때만 된다.
+    static func performInBackground(_ fingers: [Finger], done: XCTestExpectation) {
+        Thread.detachNewThread {
+            if let record = record(fingers), record.responds(to: NSSelectorFromString("synthesizeWithError:")) {
+                call(record, "synthesizeWithError:", as: Synthesize.self) { _ = $0(record, $1, nil) }
+            }
+            done.fulfill()
+        }
+    }
+
+    private static func record(_ fingers: [Finger]) -> AnyObject? {
+        guard let pathClass = NSClassFromString("XCPointerEventPath") as? NSObject.Type,
+              let recordClass = NSClassFromString("XCSynthesizedEventRecord") as? NSObject.Type,
+              let record = make(recordClass, "initWithName:interfaceOrientation:", as: InitRecord.self, {
+                  $0($1, $2, "fingers" as NSString, 1)
+              })
+        else { return nil }
+        for finger in fingers {
+            guard let first = finger.moves.first,
+                  let path = make(pathClass, "initForTouchAtPoint:offset:", as: InitPath.self, { $0($1, $2, first.point, first.time) })
+            else { return nil }
+            for move in finger.moves.dropFirst() {
+                call(path, "moveToPoint:atOffset:", as: Move.self) { $0(path, $1, move.point, move.time) }
+            }
+            call(path, "liftUpAtOffset:", as: Lift.self) { $0(path, $1, finger.liftAt) }
+            call(record, "addPointerEventPath:", as: Add.self) { $0(record, $1, path) }
+        }
+        return record
+    }
+
     private typealias InitRecord = @convention(c) (AnyObject, Selector, NSString, Int) -> Unmanaged<AnyObject>?
     private typealias InitPath = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>?
     private typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void

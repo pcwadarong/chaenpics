@@ -117,6 +117,40 @@ class AppUITestCase: XCTestCase {
         XCTAssertTrue(element.isHittable && element.frame.maxY <= bottomBarTop, element.debugDescription)
     }
 
+    /// 손가락이 화면을 끄는 동안 `at`초에 화면을 찍는다. 다 움직인 뒤 돌려준다. 자리는 화면 비율이다.
+    /// 확대 전환이 줄이는 화면은 접근성 자리가 바뀌지 않아, 줄었는지는 찍은 화면으로 본다.
+    func screenshotWhileDragging(through points: [(x: CGFloat, y: CGFloat, time: Double)], liftAt: Double, at: Double) -> UIImage {
+        let size = app.frame.size
+        let finger = TouchSynthesis.Finger(
+            moves: points.map { (CGPoint(x: size.width * $0.x, y: size.height * $0.y), $0.time) }, liftAt: liftAt
+        )
+        let done = XCTestExpectation(description: "끌기")
+        TouchSynthesis.performInBackground([finger], done: done)
+        Thread.sleep(forTimeInterval: at)
+        let shot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = "while-dragging"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        _ = XCTWaiter.wait(for: [done], timeout: liftAt + 10)
+        return shot.image
+    }
+
+    /// 찍은 화면의 한 점의 색(0...255). 자리는 화면 비율이다.
+    func color(of image: UIImage, x: CGFloat, y: CGFloat) -> [Int] {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(
+            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        let point = CGPoint(x: image.size.width * image.scale * x, y: image.size.height * image.scale * y)
+        context.draw(image.cgImage!, in: CGRect(
+            x: -point.x, y: point.y - image.size.height * image.scale + 1,
+            width: image.size.width * image.scale, height: image.size.height * image.scale
+        ))
+        return pixel.prefix(3).map(Int.init)
+    }
+
     func capture(_ name: String) {
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = name

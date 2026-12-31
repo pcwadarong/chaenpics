@@ -77,8 +77,9 @@ struct FaceViewer: View {
             if let picked { pickBar(picked) }
         }
         .background(Theme.Colors.paper)
-        // 넘어가는 동안 닫으면 아직 앞 얼굴의 칸으로 돌아가 닫는 손가락을 끈다. 닫기 버튼은 그대로다.
-        .background { DismissLock(isLocked: isTurning).accessibilityHidden(true) }
+        // 넘어가는 동안 닫으면 아직 앞 얼굴의 칸으로 돌아가 닫는 손가락을 끈다. 커진 동안에는 사진 밖(위 막대)에서 끌어도 닫히지 않는다.
+        // 닫기 버튼은 그대로다.
+        .background { DismissLock(isLocked: isTurning || tracking.zoom.isZoomed).accessibilityHidden(true) }
         .photoZoomDestination(faceId)
         .accessibilityAction(.escape) { dismiss() }
         .onAppear { showNearby() }
@@ -310,12 +311,14 @@ struct FaceViewer: View {
         return .image(
             image, tracking: $tracking,
             canBegin: PhotoZoom.canZoom(infoProgress: 0, isTurning: isTurning, isLoaded: image != nil),
-            reduceMotion: reduceMotion, canDismiss: canDismiss, pinchDismisses: false
+            reduceMotion: reduceMotion, dismiss: closeByDrag, pinchDismisses: false
         )
     }
 
     /// 칸에서 커져 열렸으면 사진 화면처럼 원래 크기에서 아래로 끌어 그 칸으로 닫는다. 오므리면 사진 화면과 달리 원래 크기로 돌아온다.
-    private var canDismiss: Bool { PhotoZoomTransition.isActive(namespace: zoomNamespace, reduceMotion: reduceMotion) }
+    private var closeByDrag: (() -> Void)? {
+        PhotoZoomTransition.isActive(namespace: zoomNamespace, reduceMotion: reduceMotion) ? { dismiss() } : nil
+    }
 }
 
 /// 크게 보기의 작은 사진. 보이는 얼굴과 앞뒤 얼굴의 사진만 들고 있어, 수백 장을 넘겨도 쌓이지 않는다.

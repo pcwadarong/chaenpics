@@ -148,7 +148,13 @@ final class PeopleUITests: AppUITestCase {
         zoomed.doubleTap()
         XCTAssertTrue(zoomed.disappears(within: 5))
 
-        drag(from: 0.4, to: 0.85)
+        // 끄는 동안 사진이 손가락을 따라 작아진다.
+        // 사진 왼쪽 끝. 줄어들면 뒤의 인물 탭이 보인다.
+        let before = color(of: app.screenshot().image, x: 0.01, y: 0.5)
+        let held = screenshotWhileDragging(through: [
+            (0.5, 0.45, 0), (0.5, 0.5, 0.3), (0.5, 0.6, 0.8), (0.5, 0.65, 1.2), (0.5, 0.65, 2.4),
+        ], liftAt: 2.5, at: 1.8)
+        XCTAssertNotEqual(color(of: held, x: 0.01, y: 0.5), before, "끄는 동안 사진이 작아지지 않았다")
         XCTAssertTrue(position.disappears(within: 5))
         XCTAssertTrue(strip.appears(within: 5))
         capture("face-dragged-closed")

@@ -86,7 +86,7 @@ final class PhotoScreenUITests: AppUITestCase {
         capture("live-off")
         back(to: "받은 편지함")
         open("바다")
-        assertText("바다 사진 · 1장")
+        XCTAssertTrue(waitUntil(timeout: 5) { photoButtons.count == 1 })
         XCTAssertFalse(app.buttons["콩이"].exists)
         open("전체")
         XCTAssertTrue(app.buttons["사진, 2026.12.18 · 서울, 즐겨찾기"].appears(within: 5))
@@ -237,6 +237,43 @@ final class PhotoScreenUITests: AppUITestCase {
         XCTAssertTrue(app.buttons["즐겨찾기"].appears(within: 5))
         page("10장 중 2번째").swipeLeft()
         XCTAssertTrue(app.buttons["즐겨찾기 해제"].appears(within: 5))
+    }
+
+    /// 아래로 끄는 동안 사진이 손가락을 따라 작아지고, 되돌려 놓으면 그 사진에 남아야 한다.
+    /// 빠르게 짧게 쓸거나 비스듬히 끌어 내려도 목록으로 돌아간다. 둘 다 전에는 아무 일이 없거나 옆 사진이 밀려 들어왔다
+    func testDragDownShrinksAndCloses() {
+        app.launch()
+        openInbox()
+        let cell = app.buttons["사진, 2026.12.18 · 서울"]
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째")
+        // 사진 띠의 왼쪽 끝. 화면 전체가 사진일 때는 사진 색이고, 줄어들면 뒤의 목록이 보인다.
+        let edge = (x: CGFloat(0.01), y: CGFloat(0.45))
+        let before = color(of: app.screenshot().image, x: edge.x, y: edge.y)
+        let held = screenshotWhileDragging(through: [
+            (0.5, 0.4, 0), (0.5, 0.45, 0.2), (0.5, 0.55, 0.6), (0.5, 0.65, 1.0), (0.5, 0.65, 2.4), (0.5, 0.5, 2.9), (0.5, 0.4, 3.3),
+        ], liftAt: 3.5, at: 1.8)
+        XCTAssertNotEqual(color(of: held, x: edge.x, y: edge.y), before, "끄는 동안 사진이 작아지지 않았다")
+        XCTAssertTrue(app.buttons["정보 보기"].appears(within: 5), "되돌려 놓았는데 닫혔다")
+        page("10장 중 2번째")
+
+        // 짧고 빠르게 쓸기
+        XCTAssertTrue(TouchSynthesis.perform([.init(
+            moves: (0...8).map { (CGPoint(x: app.frame.width * 0.5, y: app.frame.height * (0.4 + 0.025 * CGFloat($0))), 0.015 * Double($0)) },
+            liftAt: 0.13
+        )]))
+        XCTAssertTrue(cell.appears(within: 5), "빠르게 쓸었는데 닫히지 않았다")
+
+        // 비스듬히 끌어 내리기
+        open("사진, 2026.12.18 · 서울")
+        page("10장 중 2번째")
+        let size = app.frame.size
+        XCTAssertTrue(TouchSynthesis.perform([.init(moves: [
+            (CGPoint(x: size.width * 0.5, y: size.height * 0.4), 0), (CGPoint(x: size.width * 0.6, y: size.height * 0.48), 0.3),
+            (CGPoint(x: size.width * 0.75, y: size.height * 0.65), 1.0), (CGPoint(x: size.width * 0.8, y: size.height * 0.7), 1.6),
+        ], liftAt: 1.7)]))
+        XCTAssertTrue(cell.appears(within: 5), "비스듬히 내렸는데 닫히지 않았다")
+        capture("dismiss-diagonal")
     }
 
     /// 정보를 올린 데서 한 번 더 올리면 사진과 정보가 함께 올라가야 한다. 천천히 내리면 스크롤만 되돌아가 정보가 남고,

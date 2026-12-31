@@ -142,6 +142,17 @@ struct PhotoZoom: Equatable {
         }
     }
 
+    /// 놓을 때 닫는 빠르기(pt/초)와 거리(pt). 사진 앱처럼 짧게 쓸어도 닫히고, 천천히 조금 내렸다 놓으면 남는다.
+    static let closeVelocity: CGFloat = 700
+    static let closeDistance: CGFloat = 120
+
+    /// iOS의 닫기가 받지 않은 아래 끌기를 놓을 때 닫을지. 아래로 빠르게 쓸었거나 충분히 내렸고, 옆보다 아래로 더 움직였어야 한다.
+    /// 거리와 속도는 아래와 오른쪽이 +다.
+    static func closesOnRelease(translation: CGVector, velocity: CGVector) -> Bool {
+        guard translation.dy > 0, translation.dy > abs(translation.dx) else { return false }
+        return velocity.dy > closeVelocity || (translation.dy > closeDistance && velocity.dy >= 0)
+    }
+
     private static func overdragged(_ value: CGFloat, within range: ClosedRange<CGFloat>) -> CGFloat {
         if value < range.lowerBound { return range.lowerBound - (range.lowerBound - value) * overdragRatio }
         if value > range.upperBound { return range.upperBound + (value - range.upperBound) * overdragRatio }
