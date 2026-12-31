@@ -89,4 +89,32 @@ struct PendingTrashScreenTests {
         await repository.editGate.open(1)
         await editor.batchSender.untilIdle()
     }
+
+    @Test("둘 다 즐겨찾기인 RAW와 JPEG 묶음에서 한 장만 지우는 동안, 남은 한 장만 칸과 장 수, 고른 대상에 있어야 한다")
+    func favoritesHideOneOfPair() async throws {
+        var library = try MockLibrary.load()
+        let index = try #require(library.photos.firstIndex { $0.id == "photo-30" })
+        let jpeg = try library.photos[index].changing(id: "photo-30", ["bundleId": "bundle-30"])
+        let raw = try jpeg.changing(id: "photo-30-raw", ["mime": "image/x-adobe-dng", "fileName": "photo-30-raw.DNG"])
+        library.photos[index] = jpeg
+        library.photos.insert(raw, at: index)
+        let favorites = FavoritePhotos(
+            all: library.photos, folders: library.folders, tags: library.tags, photoTags: library.photoTags, inboxId: "folder-inbox"
+        )
+        let pair = { (cells: [PhotoGridCell]) in cells.filter { $0.photo.bundleId == "bundle-30" } }
+        let all = favorites.shown(hiding: [])
+        #expect(pair(all.cells).map { $0.photos.map(\.id) } == [["photo-30", "photo-30-raw"]])
+
+        let withoutRaw = favorites.shown(hiding: ["photo-30-raw"])
+        #expect(pair(withoutRaw.cells).map { $0.photos.map(\.id) } == [["photo-30"]])
+        #expect(withoutRaw.photoCount == all.photoCount - 1 && withoutRaw.cells.count == all.cells.count)
+        var selection = PhotoSelection()
+        selection.selectAll(withoutRaw.cells)
+        let picked = selection.selected(in: withoutRaw.cells).photos.map(\.id)
+        #expect(picked.count == withoutRaw.photoCount && picked.contains("photo-30") && !picked.contains("photo-30-raw"))
+
+        let withoutJpeg = favorites.shown(hiding: ["photo-30"])
+        #expect(pair(withoutJpeg.cells).map { $0.photos.map(\.id) } == [["photo-30-raw"]])
+        #expect(withoutJpeg.photoCount == all.photoCount - 1 && withoutJpeg.cells.count == all.cells.count)
+    }
 }

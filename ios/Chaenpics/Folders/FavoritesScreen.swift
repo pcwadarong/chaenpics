@@ -12,6 +12,7 @@ struct FavoritesScreen: View {
     @State private var selection: PhotoSelection?
     /// 위젯으로 연 사진의 칸. 넘겨 보다 돌아오면 마지막 사진의 칸으로 바뀐다.
     @State private var reveal: GridReveal?
+    @State private var shownCache = ShownCache()
 
     init(
         repository: any PhotoRepository, editor: PhotoEditor, opening: Binding<InPlaceOpening?> = .constant(nil),
@@ -28,7 +29,7 @@ struct FavoritesScreen: View {
         let loader = model.loader
         // 휴지통으로 보내는 중인 사진은 칸과 장 수에서 뺀다. 실패하면 돌아온다(`BatchSender`).
         let trashing = editor.batchSender.trashingIds(shownEditCount: loader.appliedEditCount)
-        let shown = loader.value?.shown(hiding: trashing)
+        let shown = loader.value.map { shownCache.value(of: $0, hiding: trashing) }
         let cells = shown?.cells ?? []
         let sections = shown.map { [PhotoGridSection(id: "photos", cells: $0.cells)] }
         // 사진을 열 때만 늘어놓는다. 고르는 동안 다시 그릴 때마다 모든 사진을 훑지 않는다.
@@ -75,6 +76,22 @@ struct FavoritesScreen: View {
     }
 }
 
+/// 같은 사진에서 같은 것을 보내는 중이면 전에 묶은 칸을 쓴다. 1만 장에서 한 장을 빼고 다시 묶는 데 25ms쯤(Debug) 들어,
+/// 보내는 동안 그릴 때마다 하면 끊긴다. 값만 들고 화면을 다시 그리게 하지 않는다(`DaysScreen`의 `ShownCache`와 같다).
+@MainActor
+private final class ShownCache {
+    private var made: (version: UUID, trashing: Set<Photo.ID>, value: FavoritePhotos.Shown)?
+
+    func value(of favorites: FavoritePhotos, hiding trashing: Set<Photo.ID>) -> FavoritePhotos.Shown {
+        // 보내는 것이 없으면 들고 있는 칸을 그대로 받아 견줄 것이 없다.
+        guard !trashing.isEmpty else { return favorites.shown(hiding: trashing) }
+        if let made, made.version == favorites.version, made.trashing == trashing { return made.value }
+        let value = favorites.shown(hiding: trashing)
+        made = (favorites.version, trashing, value)
+        return value
+    }
+}
+
 /// 즐겨찾기 화면이 읽는 값과, 고른 사진을 옮길 폴더 만들기.
 @MainActor
 struct FavoritesModel: MoveDestinations {
@@ -99,6 +116,10 @@ struct FavoritesModel: MoveDestinations {
 /// 즐겨찾기를 켜거나 끈 사진이 다시 읽지 않아도 들어오고 빠지게 모든 사진을 들고 있는다.
 /// 고른 사진을 옮기고 태그를 바꾸는 시트가 쓰는 폴더와 태그도 들고 있다(`DaysLibrary`와 같다).
 struct FavoritePhotos: Sendable, PhotoEditable {
+    typealias Shown = (cells: [PhotoGridCell], photoCount: Int)
+
+    /// 읽거나 바꿀 때마다 새로 정한다. 화면이 보내는 사진을 뺀 칸을 다시 묶을지 이것으로 정한다(`ShownCache`).
+    private(set) var version = UUID()
     private var all: [Photo]
     private(set) var photos: [Photo]
     /// 머리글 없이 사진만 늘어놓은 칸. RAW와 함께 찍은 사진은 한 칸이다. 사진이 바뀔 때만 만든다.
@@ -132,10 +153,11 @@ struct FavoritePhotos: Sendable, PhotoEditable {
 
     /// 휴지통으로 보내는 중인 사진을 뺀 칸과 장 수. 보내는 것이 없으면 들고 있는 칸을 그대로 줘서,
     /// 고르는 동안 화면을 다시 그릴 때마다 1만 장을 훑지 않는다.
-    func shown(hiding trashing: Set<Photo.ID>) -> (cells: [PhotoGridCell], photoCount: Int) {
+    /// 칸이 아니라 사진을 빼고 다시 묶는다. RAW와 함께 찍은 사진은 한 장만 보낼 수 있어서, 남은 한 장이 혼자 칸이 된다.
+    func shown(hiding trashing: Set<Photo.ID>) -> Shown {
         guard !trashing.isEmpty else { return (cells, photos.count) }
-        let cells = cells.filter { !trashing.contains($0.photo.id) }
-        return (cells, cells.reduce(0) { $0 + $1.photos.count })
+        let photos = photos.filter { !trashing.contains($0.id) }
+        return (PhotoGridCell.cells(photos), photos.count)
     }
 
     var allTags: [Tag] { tags.inChipOrder }
@@ -152,6 +174,7 @@ struct FavoritePhotos: Sendable, PhotoEditable {
     }
 
     mutating func apply(_ savedEdits: [SavedEdit]) {
+        version = UUID()
         all.apply(savedEdits)
         photos = all.favoritesByNewest
         cells = PhotoGridCell.cells(photos)
