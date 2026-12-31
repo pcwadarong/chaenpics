@@ -2,6 +2,7 @@ import SwiftUI
 
 struct FavoritesScreen: View {
     let repository: any PhotoRepository
+    let editor: PhotoEditor
     /// 위젯으로 즐겨찾기 안의 사진을 열 때만 있다.
     @Binding var opening: InPlaceOpening?
     let open: (FolderRoute) -> Void
@@ -15,6 +16,7 @@ struct FavoritesScreen: View {
         open: @escaping (FolderRoute) -> Void
     ) {
         self.repository = repository
+        self.editor = editor
         _opening = opening
         self.open = open
         _loader = State(initialValue: Loader(editor: editor) {
@@ -23,10 +25,12 @@ struct FavoritesScreen: View {
     }
 
     var body: some View {
-        let photos = loader.value?.photos
-        SubScreen(title: "즐겨찾기", meta: photos?.count.photoCountText) {
-            LoadableView(loader: loader, failureMessage: "즐겨찾기를 불러오지 못했어요") { favorites in
-                let photos = favorites.photos
+        // 휴지통으로 보내는 중인 사진은 칸과 장 수에서 뺀다. 실패하면 돌아온다(`BatchSender`).
+        let trashing = editor.batchSender.trashingIds(shownEditCount: loader.appliedEditCount)
+        let shown = loader.value?.photos.filter { !trashing.contains($0.id) }
+        SubScreen(title: "즐겨찾기", meta: shown?.count.photoCountText) {
+            LoadableView(loader: loader, failureMessage: "즐겨찾기를 불러오지 못했어요") { _ in
+                let photos = shown ?? []
                 if photos.isEmpty {
                     MessageText("즐겨찾기한 사진이 없어요")
                 } else {
@@ -39,8 +43,8 @@ struct FavoritesScreen: View {
                 }
             }
         }
-        .opensInPlace($opening, sections: photos.map(Self.sections), reveal: $reveal) { photoId, isAlone in
-            open(isAlone ? .photo(photoId, in: [photoId], from: Self.origin) : Self.route(photoId, in: photos ?? []))
+        .opensInPlace($opening, sections: shown.map(Self.sections), reveal: $reveal) { photoId, isAlone in
+            open(isAlone ? .photo(photoId, in: [photoId], from: Self.origin) : Self.route(photoId, in: shown ?? []))
         }
     }
 

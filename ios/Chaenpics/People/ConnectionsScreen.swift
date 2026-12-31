@@ -47,8 +47,12 @@ struct ConnectionsScreen: View {
     }
 
     /// 보이는 값. 사진이 1만 장을 넘어도 화면을 그릴 때마다 세지 않게, 값이나 고른 것이 바뀔 때만 다시 센다.
+    /// 휴지통으로 보내는 중인 사진은 그리드와 장 수에서 뺀다. 옮긴 사진은 이 사람의 사진 그대로라 남긴다(`DaysScreen`과 같다).
     private var shown: Shown? {
-        model.loader.value.flatMap { shownCache.value(people: $0, center: center, neighbor: selectedNeighbor, trip: selectedTrip) }
+        let trashing = model.editor.batchSender.trashingIds(shownEditCount: model.loader.appliedEditCount)
+        return model.loader.value.flatMap {
+            shownCache.value(people: $0, center: center, neighbor: selectedNeighbor, trip: selectedTrip, hiding: trashing)
+        }
     }
 
     var body: some View {
@@ -187,6 +191,9 @@ struct ConnectionsScreen: View {
                 reveal: reveal,
                 revealed: { reveal = nil }
             )
+        } else if shown.neighbor != nil || shown.trip != nil {
+            MessageText("조건에 모두 맞는 사진이 없어요")
+                .padding(.top, 12)
         }
     }
 
@@ -289,28 +296,53 @@ private final class ShownCache {
         let center: Tag.ID
         let neighbor: Tag.ID?
         let trip: Folder.ID?
+        let hiding: Set<Photo.ID>
+    }
+
+    private struct Counted {
+        let version: UUID
+        let center: Tag.ID
+        let hiding: Set<Photo.ID>
+        /// 보내는 중인 사진까지 센 것과 뺀 것. 보내지 않을 때는 같다.
+        let all: Connections?
+        let shown: Connections?
     }
 
     /// 이웃이나 여행만 바꿔 고를 때는 이웃과 여행을 다시 세지 않는다.
-    private var connections: (version: UUID, center: Tag.ID, value: Connections?)?
+    private var counted: Counted?
     private var shown: (key: Key, value: Shown?)?
 
-    func value(people: People, center: Tag.ID, neighbor: Tag.ID?, trip: Folder.ID?) -> Shown? {
-        let key = Key(version: people.version, center: center, neighbor: neighbor, trip: trip)
+    func value(people: People, center: Tag.ID, neighbor: Tag.ID?, trip: Folder.ID?, hiding: Set<Photo.ID>) -> Shown? {
+        let key = Key(version: people.version, center: center, neighbor: neighbor, trip: trip, hiding: hiding)
         if let shown, shown.key == key { return shown.value }
-        let connections = if let cached = self.connections, cached.version == key.version, cached.center == center {
-            cached.value
-        } else {
-            people.connections(of: center)
-        }
-        self.connections = (key.version, center, connections)
-        let value = connections.map { connections in
-            let neighbor = neighbor.flatMap { id in connections.neighbors.first { $0.id == id } }
-            let trip = trip.flatMap { id in connections.trips.first { $0.id == id } }
-            let photos = people.photos(of: center, with: neighbor?.id, in: trip)
+        let counted = counted(people: people, center: center, hiding: hiding)
+        let value = counted.shown.map { connections in
+            // 보내는 사진을 빼서 고른 이웃이나 여행이 0장이 돼도 고른 것을 풀지 않는다. 실패하면 사진이 돌아와 그대로 좁혀 보인다.
+            let neighbor = neighbor.flatMap { id in
+                connections.neighbors.first { $0.id == id }
+                    ?? counted.all?.neighbors.first { $0.id == id }.map { Connection(tag: $0.tag, photoCount: 0) }
+            }
+            let trip = trip.flatMap { id in
+                connections.trips.first { $0.id == id }
+                    ?? counted.all?.trips.first { $0.id == id }.map { ConnectionTrip(trip: $0.trip, photoCount: 0, folderIds: $0.folderIds) }
+            }
+            let photos = people.photos(of: center, with: neighbor?.id, in: trip, hiding: hiding)
             return Shown(connections: connections, neighbor: neighbor, trip: trip, photos: photos, cells: PhotoGridCell.cells(photos))
         }
         shown = (key, value)
+        return value
+    }
+
+    private func counted(people: People, center: Tag.ID, hiding: Set<Photo.ID>) -> Counted {
+        if let counted, counted.version == people.version, counted.center == center, counted.hiding == hiding { return counted }
+        let all = if let counted, counted.version == people.version, counted.center == center {
+            counted.all
+        } else {
+            people.connections(of: center)
+        }
+        let shown = hiding.isEmpty ? all : people.connections(of: center, hiding: hiding)
+        let value = Counted(version: people.version, center: center, hiding: hiding, all: all, shown: shown)
+        self.counted = value
         return value
     }
 }

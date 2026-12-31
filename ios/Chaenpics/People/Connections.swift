@@ -35,10 +35,10 @@ struct Connections: Sendable {
 }
 
 extension People {
-    /// 합쳐서 없어진 사람처럼 더는 없으면 nil이다.
-    func connections(of center: Tag.ID) -> Connections? {
+    /// 합쳐서 없어진 사람처럼 더는 없으면 nil이다. `hiding`은 휴지통으로 보내는 중인 사진이다(`BatchSender`).
+    func connections(of center: Tag.ID, hiding: Set<Photo.ID> = []) -> Connections? {
         guard let tag = tags.first(where: { $0.id == center }) else { return nil }
-        let photos = photos(of: center)
+        let photos = photos(of: center, hiding: hiding)
         return Connections(
             center: Connection(tag: tag, photoCount: photos.count),
             neighbors: neighbors(of: center, in: photos),
@@ -47,12 +47,17 @@ extension People {
     }
 
     /// 최근에 찍은 순서다. 이웃이나 여행을 골랐으면 모두에 드는 사진만 남는다.
-    func photos(of center: Tag.ID, with neighbor: Tag.ID?, in trip: ConnectionTrip?) -> [Photo] {
-        photos(of: center).filter { photo in
+    func photos(of center: Tag.ID, with neighbor: Tag.ID?, in trip: ConnectionTrip?, hiding: Set<Photo.ID> = []) -> [Photo] {
+        photos(of: center, hiding: hiding).filter { photo in
             let hasNeighbor = neighbor.map { photoTags.contains(PhotoTag(photoId: photo.id, tagId: $0)) } ?? true
             let isInTrip = trip.map { $0.folderIds.contains(photo.folderId) } ?? true
             return hasNeighbor && isInTrip
         }
+    }
+
+    private func photos(of center: Tag.ID, hiding: Set<Photo.ID>) -> [Photo] {
+        let photos = photos(of: center)
+        return hiding.isEmpty ? photos : photos.filter { !hiding.contains($0.id) }
     }
 
     private func neighbors(of center: Tag.ID, in photos: [Photo]) -> [Connection] {
