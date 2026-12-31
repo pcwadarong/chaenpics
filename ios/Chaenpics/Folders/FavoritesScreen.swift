@@ -153,10 +153,10 @@ struct FavoritePhotos: Sendable, PhotoEditable {
 
     /// 휴지통으로 보내는 중인 사진을 뺀 칸과 장 수. 보내는 것이 없으면 들고 있는 칸을 그대로 줘서,
     /// 고르는 동안 화면을 다시 그릴 때마다 1만 장을 훑지 않는다.
-    /// 칸이 아니라 사진을 빼고 다시 묶는다. RAW와 함께 찍은 사진은 한 장만 보낼 수 있어서, 남은 한 장이 혼자 칸이 된다.
+    /// 칸이 아니라 사진을 빼고 다시 묶는다(`[Photo].hiding`).
     func shown(hiding trashing: Set<Photo.ID>) -> Shown {
         guard !trashing.isEmpty else { return (cells, photos.count) }
-        let photos = photos.filter { !trashing.contains($0.id) }
+        let photos = photos.hiding(trashing)
         return (PhotoGridCell.cells(photos), photos.count)
     }
 

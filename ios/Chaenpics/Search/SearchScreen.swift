@@ -53,9 +53,10 @@ struct SearchScreen: View {
     var body: some View {
         // 입력이 바뀔 때마다 들고 있는 값에서 바로 계산한다. 따로 도는 검색이 없어 옛 결과가 새 결과를 덮을 수 없다.
         let result = model.loader.value?.result(for: query)
-        let mapGrid = view == .map ? result.map { SearchMapGrid(result: $0, shown: shownPins, version: mapVersion) } : nil
-        let sections = (mapGrid?.sections ?? result?.sections ?? [])
-            .hiding(editor.batchSender.hiddenIds(shownEditCount: model.loader.appliedEditCount))
+        let hidden = editor.batchSender.hiddenIds(shownEditCount: model.loader.appliedEditCount)
+        let mapGrid = view == .map
+            ? result.map { SearchMapGrid(result: $0, shown: shownPins, version: mapVersion, hiding: hidden) } : nil
+        let sections = mapGrid?.sections ?? result?.sections(hiding: hidden) ?? []
 
         PhotoSelectionArea(
             selection: $selection, cells: sections.flatMap(\.cells), destinations: model, editor: editor, repository: repository,
@@ -385,13 +386,16 @@ struct SearchMapGrid {
     /// - 검색 조건이 다른 핀은 쓰지 않는다. 다시 묶을 때까지 비워 둔다.
     /// - 같은 조건에서 사진만 고친 동안에는 옛 핀을 쓴다. 비우면 "결과가 비면 선택을 푼다"는 규칙에 고르던 사진이 풀린다.
     /// - 장 수는 실제로 그린 칸으로 센다. 옛 핀에 든 사진이 결과에서 빠졌어도 장 수 줄과 그리드가 같다.
-    init(result: SearchResult, shown: ShownPins<SearchScreen.MapVersion>?, version: SearchScreen.MapVersion) {
+    init(
+        result: SearchResult, shown: ShownPins<SearchScreen.MapVersion>?, version: SearchScreen.MapVersion,
+        hiding: Set<Photo.ID> = []
+    ) {
         let photos = result.photos
         let locatedCount = photos.count { $0.location != nil }
         hasLocatedPhotos = locatedCount > 0
         unlocatedCount = photos.count - locatedCount
         let pins = hasLocatedPhotos ? shown.flatMap { $0.version.query == version.query ? $0.pins : nil } : nil
-        sections = pins.map { result.sections(onlyIn: $0.photoIds) } ?? []
+        sections = pins.map { result.sections(onlyIn: $0.photoIds, hiding: hiding) } ?? []
         photoCount = sections.reduce(0) { $0 + $1.cells.count }
     }
 }

@@ -61,14 +61,11 @@ struct PhotoGridSection: Identifiable, Hashable {
     let cells: [PhotoGridCell]
 }
 
-extension [PhotoGridSection] {
-    /// 보내는 중인 사진의 칸을 뺀다(`BatchSender`). 칸이 모두 빠진 날은 머리글도 뺀다.
-    func hiding(_ photoIds: Set<Photo.ID>) -> [PhotoGridSection] {
-        guard !photoIds.isEmpty else { return self }
-        return compactMap { section in
-            let cells = section.cells.filter { !photoIds.contains($0.photo.id) }
-            return cells.isEmpty ? nil : PhotoGridSection(id: section.id, header: section.header, cells: cells)
-        }
+extension [Photo] {
+    /// 보내는 중인 사진을 뺀다(`BatchSender`). 칸이 아니라 사진을 빼고 `PhotoGridCell.cells`로 다시 묶어야,
+    /// RAW와 JPEG 묶음에서 한 장만 보내는 동안 남은 한 장이 혼자 칸이 된다. 빼는 것이 없으면 그대로 준다.
+    func hiding(_ photoIds: Set<Photo.ID>) -> [Photo] {
+        photoIds.isEmpty ? self : filter { !photoIds.contains($0.id) }
     }
 }
 
