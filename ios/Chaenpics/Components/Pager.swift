@@ -203,7 +203,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             case pinch:
                 // 사진만 보이고 원래 크기에서 오므리면 iOS의 닫기가 받는다.
                 guard let pinch else { return false }
-                return pager.zoom?.canBegin == true && !yieldsToDismiss(.pinch(scale: pinch.scale, velocity: pinch.velocity))
+                let yields = pager.zoom?.pinchDismisses == true && yieldsToDismiss(.pinch(scale: pinch.scale, velocity: pinch.velocity))
+                return pager.zoom?.canBegin == true && !yields
             case zoomPan: return gestures.movesPhoto
             default:
                 guard let pan = recognizer as? UIPanGestureRecognizer, let drag = pager.verticalDrag, gestures.liftsInfo else { return false }
@@ -415,6 +416,8 @@ struct PagerZoom {
     let isZoomed: Bool
     /// 아래로 끌거나 오므려 화면을 닫을 수 있는지. iOS의 확대 전환으로 들어왔을 때만 닫는 손가락이 있다.
     var canDismiss = false
+    /// 오므려서도 닫히는지. 전체 화면으로 띄운 확대 전환은 아래로 끌기로만 닫혀(시뮬레이터에서 확인), 그때는 오므리기를 넘기지 않는다.
+    var pinchDismisses = true
     /// 정보가 올라온 정도. 0이면 사진만 보인다.
     var infoProgress: CGFloat = 0
     /// 벌리기 시작한 때부터의 배율과 두 손가락 가운데. 끝나면 `ended`가 true다.
@@ -422,6 +425,58 @@ struct PagerZoom {
     /// 커진 사진을 끈 거리. 끝나면 놓을 때의 속도(pt/초)를 준다.
     let pan: (_ translation: CGSize, _ bounds: CGSize, _ endVelocity: CGSize?) -> Void
     let doubleTap: (_ location: CGPoint, _ bounds: CGSize) -> Void
+}
+
+extension PagerZoom {
+    /// 그림 한 장을 키우는 손가락. 크게 보는 화면(사진 화면, 얼굴 크게 보기)이 모두 이것으로 `tracking`을 고쳐 같게 움직인다.
+    /// 손을 뗀 자리로는 움직임 줄이기를 따라 옮기고, 그 뒤 `settled`를 부른다. 그림이 없으면(읽는 중) 손가락을 받지 않는다.
+    @MainActor
+    static func image(
+        _ image: UIImage?, tracking: Binding<ZoomTracking>, canBegin: Bool, reduceMotion: Bool,
+        canDismiss: Bool = false, pinchDismisses: Bool = true, infoProgress: CGFloat = 0,
+        settled: @escaping (_ step: ZoomTracking.Step, _ image: UIImage, _ container: CGSize) -> Void = { _, _, _ in }
+    ) -> PagerZoom {
+        func apply(_ step: ZoomTracking.Step, _ image: UIImage, _ bounds: CGSize) {
+            if let zoom = step.settled {
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0)) { tracking.wrappedValue.settle(to: zoom) }
+            }
+            settled(step, image, bounds)
+        }
+        // Pager는 자리를 장의 왼쪽 위에서 재고, `PhotoZoom`은 화면 가운데에서 잰다.
+        func centered(_ location: CGPoint, in bounds: CGSize) -> CGPoint {
+            CGPoint(x: location.x - bounds.width / 2, y: location.y - bounds.height / 2)
+        }
+        return PagerZoom(
+            canBegin: canBegin,
+            isZoomed: tracking.wrappedValue.zoom.isZoomed,
+            canDismiss: canDismiss,
+            pinchDismisses: pinchDismisses,
+            infoProgress: infoProgress,
+            pinch: { ratio, location, bounds, phase in
+                guard let image else { return }
+                let step = tracking.wrappedValue.pinch(
+                    ratio: ratio, at: centered(location, in: bounds), phase: phase, canZoom: canBegin,
+                    content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
+                )
+                apply(step, image, bounds)
+            },
+            pan: { translation, bounds, velocity in
+                guard let image else { return }
+                let step = tracking.wrappedValue.pan(
+                    by: translation, velocity: velocity, canZoom: canBegin,
+                    content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
+                )
+                apply(step, image, bounds)
+            },
+            doubleTap: { location, bounds in
+                guard let image, canBegin else { return }
+                let step = tracking.wrappedValue.doubleTap(
+                    at: centered(location, in: bounds), content: PhotoZoom.fitted(image.size, in: bounds), container: bounds
+                )
+                apply(step, image, bounds)
+            }
+        )
+    }
 }
 
 /// 손가락으로 넘기는 상태를 단위 테스트에서 만들 때 쓴다. 장의 종류와 상관없이 `Coordinator`를 꺼내도록 따로 둔다.
