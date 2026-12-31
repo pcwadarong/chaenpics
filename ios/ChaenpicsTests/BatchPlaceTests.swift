@@ -175,28 +175,51 @@ struct BatchPlaceTests {
         )
     }
 
-    @Test("첫 보내기가 닿지 못한 사이 다른 곳에서 한 장에 위치가 생기면, 그 사진은 덮지 않고 새 장 수로 다시 확인받아야 한다")
+    @Test("실제 저장소: 첫 보내기가 닿지 못한 사이 한 장에 위치가 생기면 그 사진은 덮지 않고 새 장 수로 확인받으며, 앞의 파일을 보류한 뒤에야 새 id로 넣어야 한다")
     func lostRequestThenLocationElsewhere() async throws {
-        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .fail : .normal })
+        let server = try WriteServer()
+        let down = HitCount()
+        server.setMode { _, _ in down.value == 0 ? .drop : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
         let editor = PhotoEditor(repository: repository)
-        let form = form(try await picked(), editor: editor)
+        let all = try await repository.allPhotos()
+        let photos = try ["photo-42", "photo-43", "photo-32"].map { id in try #require(all.first { $0.id == id }) }
+        let form = BatchPlaceForm(photos: photos, editor: editor, lookup: FixedLookup(address: Self.aewolAddress), search: { _, _ in [] })
+        form.search.moved(to: Self.spot)
         await form.pickMapCenter()
         #expect(await form.picker.startSaving()?.value == false)
         #expect(form.picker.isUncertain)
+        let first = try #require(await repository.state().unsent.first?.changeId)
 
-        try await Self.addLocation(["photo-43"], in: base)
+        down.add()
+        server.changeElsewhere { seed in
+            for i in seed.library.photos.indices where seed.library.photos[i].id == "photo-43" {
+                seed.library.photos[i].locationOverride = Self.elsewhere
+            }
+        }
+        let location = { (id: Photo.ID) in server.photos.first { $0.id == id }?.locationOverride }
         #expect(await form.picker.startSaving()?.value == false)
         let batch = try #require(form.picker.batch)
         #expect(!batch.isUncertain && !batch.isConfirming)
         #expect(batch.errorMessage == "그 사이에 위치가 생긴 사진이 있어서 아무것도 바꾸지 않았어요. 다시 확인해 주세요")
-        #expect(batch.target.changingIds == ["photo-42"] && batch.target.confirmTitle == "1장 이 장소 넣기")
-        #expect(try await base.photo(id: "photo-42").location == nil, "다시 확인하기 전에는 아무것도 보내지 않는다")
+        #expect(batch.target.changingIds == ["photo-42"])
 
+        // 앞의 요청은 늦게 닿을 수 있어 그 파일을 저절로 지우지 않는다. 새 값은 그 파일이 풀릴 때까지 막힌다.
+        batch.confirmAgain()
+        #expect(await form.picker.startSaving()?.value == false)
+        #expect(batch.errorMessage == ConfirmedSave.pendingMessage)
+        #expect(location("photo-42") == nil && location("photo-43") == Self.elsewhere)
+
+        // "보내지 못한 변경"에서 앞의 것을 다시 보내면 위치가 생긴 사진이 있어 보류된다. 보류된 것은 뒤의 변경을 막지 않는다.
+        await #expect(throws: LocationAddedElsewhere()) { try await repository.resend(first) }
         batch.confirmAgain()
         #expect(await form.picker.startSaving()?.value == true)
-        #expect(try await base.photo(id: "photo-42").location == Self.spot)
-        #expect(try await base.photo(id: "photo-43").location == Self.elsewhere, "다른 곳에서 넣은 위치는 그대로다")
-        #expect(editor.batchChanges.last?.count == 1)
+        #expect(location("photo-42") == Self.spot && location("photo-43") == Self.elsewhere, "다른 곳에서 넣은 위치는 그대로다")
+        let ids = server.writeLog.compactMap { request in
+            (try? JSONSerialization.jsonObject(with: request.bodyData) as? [String: Any])?["change_id"] as? String
+        }
+        #expect(ids.last != first && Set(ids).count == 2, "다른 본문은 새 id로 보낸다")
     }
 
     @Test("저장됐는데 답만 잃은 사이 한 장의 위치가 바뀌면, 무엇이 들어갔는지 몰라 더 보내지 않아야 한다")

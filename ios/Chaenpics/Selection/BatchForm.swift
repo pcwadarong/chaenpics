@@ -151,6 +151,8 @@ final class BatchForm: Identifiable {
     /// - 모두 보낸 그 좌표면 첫 요청이 저장됐다. 불확실한 채로 같은 id와 본문을 보내 기록만 받는다.
     /// - 모두 아직 비어 있으면 저장되지 않았다. 보통처럼 `check`를 지나 같은 본문을 보낸다.
     /// - 하나도 그 좌표가 아닌데 위치가 생기거나 없어진 사진이 있으면 `check`가 새 장 수로 다시 확인받는다. 본문이 달라져 id도 바꾼다.
+    ///   앞의 id로 남은 대기 파일은 늦게 닿을 수 있어 지우지 않는다. 그 사진을 다시 보내면 "앞서 보내지 못한 변경"으로 막히고,
+    ///   "보내지 못한 변경"에서 그 파일을 다시 보내 보류하거나 버린 뒤에 보낸다.
     /// - 일부만 그 좌표면 무엇이 들어갔는지 몰라 더 보내지 않는다.
     private func settlePlace(at location: Coordinate) async throws {
         let current = Dictionary(uniqueKeysWithValues: try await editor.rereadPlace(target).map { ($0.id, $0.location) })
@@ -164,7 +166,7 @@ final class BatchForm: Identifiable {
             target = BatchTarget(action: target.action, photos: [])
             throw PlacePartlyChangedError()
         }
-        changeId = PhotoChange.newId()
+        // 위치가 생긴 사진이 있어 `check`가 새 장 수로 다시 확인받는다. 새 id는 `check`가 던질 때 정한다.
     }
 
     private func store() async throws {
@@ -173,7 +175,15 @@ final class BatchForm: Identifiable {
         // 같은 id로 다시 보내면 저장소가 두 번 바꾸지 않는다. 뒤에서 보내는 옮기기와 삭제는 그 전에 `settle`로 정한다.
         // 장소 넣기만은 다시 읽는다. 첫 요청이 저장되지 않았으면 같은 id로 보낸 본문이 그사이 생긴 위치를 덮는다.
         if isUncertain, case .place(let place) = target.action { try await settlePlace(at: place.location) }
-        if !isUncertain { try await editor.check(target) }
+        if !isUncertain {
+            do {
+                try await editor.check(target)
+            } catch let error as BatchTargetChangedError {
+                // 다시 확인한 뒤의 본문은 달라진다. 앞의 id로 보낸 요청이 늦게 닿았을 수 있어 같은 id로 다른 본문을 보내지 않는다.
+                if case .place = target.action { changeId = PhotoChange.newId() }
+                throw error
+            }
+        }
         isUncertain = true
         do {
             try await editor.apply(target, changeId: changeId)

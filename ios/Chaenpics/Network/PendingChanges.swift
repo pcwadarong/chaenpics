@@ -453,7 +453,7 @@ actor ChangeSender {
                 throw AttachmentChangedElsewhere()
             }
         }
-        if change.fillsEmptyLocation == true {
+        if change.fillsEmptyLocationByShape {
             // 장소 이름 채우기(`resendPlaceFills`)처럼 사진이 아직 모두 위치가 없을 때만 보낸다. 같은 id라 본문을 줄여 보낼 수 없다.
             let current = try await library.reload()
             let photos = Dictionary((current.photos + current.trashed.map(\.photo)).map { ($0.id, $0) }) { first, _ in first }
@@ -461,9 +461,14 @@ actor ChangeSender {
                 try store.remove(change.changeId)
                 return
             }
-            guard change.photoIds.allSatisfy({ photos[$0].map { $0.location == nil } ?? false }) else {
+            // 위치가 생긴 사진이 먼저다. 없어진 사진만 있으면 다른 일이라 글을 가른다.
+            if change.photoIds.contains(where: { photos[$0]?.location != nil }) {
                 try store.save(change.held())
                 throw LocationAddedElsewhere()
+            }
+            if change.photoIds.contains(where: { photos[$0] == nil }) {
+                try store.save(change.held())
+                throw PhotoGoneElsewhere()
             }
         }
         // 견주기를 다시 지나 보낸다. 답을 못 받으면 들어갔는지 모르는 변경이라 다시 순서를 지킨다.
@@ -863,6 +868,20 @@ extension PendingChange {
         return items.allSatisfy { item in
             guard let set = item["set"] as? [String: Any], !set.isEmpty else { return false }
             return set.allSatisfy { Self.placeKeys.contains($0.key) && $0.value is String }
+        }
+    }
+
+    /// 위치 없는 사진에만 장소를 넣는 변경인지. 표시(`fillsEmptyLocation`)가 없는 예전 빌드의 파일도 본문의 모든 사진이
+    /// `location_override`에 좌표를 쓰면 같이 본다. 앱이 좌표를 쓰는 길은 위치 없는 사진에 장소를 빌려 오거나 넣을 때뿐이다.
+    /// 되돌리기처럼 `location_override`를 비우는 본문은 해당하지 않는다.
+    var fillsEmptyLocationByShape: Bool {
+        if fillsEmptyLocation == true { return true }
+        guard method == .patch, path == "/photos",
+              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let items = json["photos"] as? [[String: Any]], !items.isEmpty else { return false }
+        return items.allSatisfy { item in
+            guard let set = item["set"] as? [String: Any], let point = set["location_override"] as? [String: Any] else { return false }
+            return point["lat"] is Double && point["lng"] is Double
         }
     }
 

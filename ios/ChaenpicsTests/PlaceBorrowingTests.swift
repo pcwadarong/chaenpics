@@ -166,6 +166,27 @@ struct PlaceBorrowingTests {
         }
     }
 
+    @Test("같은 날 사진끼리는 같은 이름의 자리가 500m 넘게 떨어져 있어도 권하되, 자리마다 시각과 함께 따로 보여야 한다")
+    func splitsSameNameFarApartOnOneDay() throws {
+        let morning = try photo("morning", "2026-10-01T01:00:00Z")
+        let noon = try photo("noon", "2026-10-01T01:20:00Z")
+        let near = Coordinate(lat: Self.aewol.lat + 0.0027, lng: Self.aewol.lng)
+        let far = Coordinate(lat: Self.aewol.lat + 0.0054, lng: Self.aewol.lng)
+        for (spot, rows) in [(near, 1), (far, 2)] {
+            let lenders = [
+                try photo("aewol-a", "2026-10-01T00:55:00Z", at: Self.aewol, name: "애월"),
+                try photo("aewol-b", "2026-10-01T01:25:00Z", at: spot, name: "애월"),
+            ]
+            let places = PlaceBorrowing.suggestions(forAll: [morning, noon], among: lenders)
+            #expect(places.count == rows, "\(spot)")
+            if rows == 1 {
+                #expect(places.first?.location == Self.aewol && places.first?.clock == nil, "가까우면 한 줄이고 빌려 주는 사진이 달라 시각을 뺀다")
+            } else {
+                #expect(places.map(\.location) == [Self.aewol, far] && places.map(\.clock) == ["09:55", "10:25"])
+            }
+        }
+    }
+
     @Test("지도에서 고른 자리는 주소가 있으면 이름을 함께, 없으면 좌표만 넣어야 한다")
     func pickedPlaceEdits() throws {
         let address = PlaceAddress(countryCode: "KR", administrativeArea: "제주특별자치도", locality: "제주시", subLocality: "애월읍")
