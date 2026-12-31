@@ -53,6 +53,9 @@ final class BatchPlaceUITests: AppUITestCase {
         row.tap()
         let confirm = app.buttons["1장 이 장소 넣기"]
         XCTAssertTrue(confirm.appears(within: 5))
+        // 지도가 권한 장소로 옮겨 가 멈춘 뒤에도 고른 장소가 그대로여야 한다.
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertTrue(confirm.exists)
         capture("place-sheet-picked")
         confirm.tap()
         XCTAssertTrue(app.buttons["선택"].firstMatch.appears(within: 5))

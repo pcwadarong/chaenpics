@@ -134,6 +134,8 @@ final class PendingChangesForm {
             "다른 곳에서 먼저 고쳐서 보내지 않았어요. 쓴 글은 목록에 남겨 뒀어요"
         case is AttachmentRemovedElsewhere:
             "다른 곳에서 지워서 보내지 않았어요. 쓴 글은 목록에 남겨 뒀어요"
+        case is LocationAddedElsewhere:
+            "다른 곳에서 위치가 생긴 사진이 있어서 보내지 않았어요. 목록에 남겨 뒀어요"
         case PhotoRepositoryError.editNotSupported:
             "서버를 새 버전으로 올려야 편집을 저장할 수 있어요. 목록에서 뺐어요"
         case is PhotoRepositoryError, APIError.server, APIError.invalidResponse:

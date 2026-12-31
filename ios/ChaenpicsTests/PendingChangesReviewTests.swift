@@ -49,6 +49,56 @@ struct PendingChangesReviewTests {
         #expect(await repository.state().unsent.isEmpty)
     }
 
+    /// 고른 사진 장소 넣기가 답 없이 남았다. "다시 보내기"는 사진이 아직 모두 위치가 없을 때만 같은 id와 바이트로 보낸다.
+    /// 그사이 다른 곳에서 한 장에 위치가 생겼으면 보내지 않고 목록에 남긴다. 같은 id라 그 사진만 빼고 보낼 수 없다.
+    /// 첫 요청이 실은 저장됐으면 보내지 않고 목록에서만 뺀다.
+    @Test(arguments: ["empty", "elsewhere", "saved"])
+    func unsentPlaceIsResentOnlyWhileLocationsAreEmpty(state: String) async throws {
+        let server = try WriteServer()
+        let down = HitCount()
+        server.setMode { _, _ in down.value == 0 ? (state == "saved" ? .saveThenDrop : .drop) : .normal }
+        let host = FakeServer.start(server.handle)
+        let repository = makeRepository(host: host)
+        let spot = Coordinate(lat: 33.4631, lng: 126.3092)
+        let other = Coordinate(lat: 33.2541, lng: 126.5601)
+        let place = PhotoEdits(locationOverride: .set(spot), placeDetail: .set("애월읍 · 제주"), placeName: .set("애월"))
+        let changeId = PhotoChange.newId()
+        await #expect(throws: APIError.self) {
+            try await EmptyLocationWrite.$isOn.withValue(true) {
+                try await repository.editPhotos(["photo-42": place, "photo-43": place], confirmedCount: 2, changeId: changeId)
+            }
+        }
+        if state == "elsewhere" {
+            server.changeElsewhere { seed in
+                for i in seed.library.photos.indices where seed.library.photos[i].id == "photo-43" {
+                    seed.library.photos[i].locationOverride = other
+                }
+            }
+        }
+        down.add()
+        let writes = server.writeLog.count
+        let location = { (id: Photo.ID) in server.photos.first { $0.id == id }?.locationOverride }
+
+        switch state {
+        case "elsewhere":
+            await #expect(throws: LocationAddedElsewhere()) { try await repository.resend(changeId) }
+            #expect(server.writeLog.count == writes)
+            #expect(location("photo-42") == nil && location("photo-43") == other)
+            #expect(await repository.state().unsent.map(\.changeId) == [changeId], "버리기 전까지 목록에 남는다")
+        case "saved":
+            try await repository.resend(changeId)
+            #expect(server.writeLog.count == writes)
+            #expect(location("photo-42") == spot && location("photo-43") == spot)
+            #expect(await repository.state().unsent.isEmpty)
+        default:
+            try await repository.resend(changeId)
+            #expect(server.writeLog.count == writes + 1)
+            #expect(server.writeLog.last?.bodyData == server.writeLog.first?.bodyData)
+            #expect(location("photo-42") == spot && location("photo-43") == spot)
+            #expect(await repository.state().unsent.isEmpty)
+        }
+    }
+
     /// 답만 끊겼고 실은 저장된 변경을 다시 보내도 서버에서 두 번 바뀌지 않는다.
     @Test func resendingAChangeThatReachedTheServerChangesNothingMore() async throws {
         let server = try WriteServer()

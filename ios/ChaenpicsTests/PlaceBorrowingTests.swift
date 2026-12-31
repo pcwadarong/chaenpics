@@ -149,6 +149,23 @@ struct PlaceBorrowingTests {
         #expect(PlaceBorrowing.suggestions(forAll: [located], among: lenders).isEmpty, "모두 위치가 있으면 권할 것이 없다")
     }
 
+    @Test("날짜가 달라 같은 이름의 장소를 서로 다른 사진에서 빌려 올 때, 그 자리들이 500m 넘게 떨어져 있으면 권하지 않아야 한다")
+    func skipsSameNameFarApart() throws {
+        let today = try photo("today", "2026-10-01T01:00:00Z")
+        let tomorrow = try photo("tomorrow", "2026-10-02T01:00:00Z")
+        let near = Coordinate(lat: Self.aewol.lat + 0.0027, lng: Self.aewol.lng)
+        let far = Coordinate(lat: Self.aewol.lat + 0.0054, lng: Self.aewol.lng)
+        #expect(Self.aewol.distance(to: near) < 500 && Self.aewol.distance(to: far) > 500)
+        for (spot, suggests) in [(near, true), (far, false)] {
+            let lenders = [
+                try photo("aewol-today", "2026-10-01T01:05:00Z", at: Self.aewol, name: "애월"),
+                try photo("aewol-tomorrow", "2026-10-02T01:05:00Z", at: spot, name: "애월"),
+            ]
+            let places = PlaceBorrowing.suggestions(forAll: [today, tomorrow], among: lenders)
+            #expect(places.map(\.location) == (suggests ? [Self.aewol] : []), "\(spot)")
+        }
+    }
+
     @Test("지도에서 고른 자리는 주소가 있으면 이름을 함께, 없으면 좌표만 넣어야 한다")
     func pickedPlaceEdits() throws {
         let address = PlaceAddress(countryCode: "KR", administrativeArea: "제주특별자치도", locality: "제주시", subLocality: "애월읍")

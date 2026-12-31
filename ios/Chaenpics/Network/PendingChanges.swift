@@ -26,6 +26,9 @@ struct PendingChange: Codable, Equatable, Sendable {
     /// 다른 곳에서 먼저 고쳤거나 지워 보내지 않은 메모, 링크의 글. 사용자가 읽고 버리게 남긴다.
     /// 저절로 나가지 않으므로 같은 사진의 다른 변경을 막지 않는다(`settle`). 다시 보내도 서버의 지금 값과 다시 견준다.
     var heldBack: Bool?
+    /// 위치가 없는 사진에만 고른 장소를 넣는 변경(고른 사진 장소 넣기). 다시 보낼 때 그 사진이 아직 모두 위치가 없어야 보낸다.
+    /// 그사이 다른 곳에서 위치를 넣었으면 같은 바이트로 덮게 된다. 이 칸이 생기기 전의 파일은 nil이고 견주지 않는다.
+    var fillsEmptyLocation: Bool?
 }
 
 /// 고치기에서 본 메모나 링크. 서버의 지금 목록에 그 id가 같은 값으로 있는지 본다.
@@ -45,6 +48,11 @@ enum AttachmentSeen: Codable, Equatable, Sendable {
 /// 지금 보내는 쓰기가 장소 이름 채우기인지. 채우기가 `editPhotos`를 이 안에서 부르면 `ChangeSender`가 대기 파일에 표시한다.
 /// 저장소 프로토콜에 인자를 더하지 않으려고 task-local로 둔다.
 enum PlaceFillWrite {
+    @TaskLocal static var isOn = false
+}
+
+/// 지금 보내는 쓰기가 위치 없는 사진에만 장소를 넣는 것인지(`PendingChange.fillsEmptyLocation`). `PlaceFillWrite`와 같은 까닭으로 task-local이다.
+enum EmptyLocationWrite {
     @TaskLocal static var isOn = false
 }
 
@@ -274,20 +282,21 @@ actor ChangeSender {
     ) async throws -> Response {
         guard PendingChangeStore.isValid(changeId) else { throw PhotoRepositoryError.invalidRequest }
         let isPlaceFill = PlaceFillWrite.isOn
+        let fillsEmptyLocation = EmptyLocationWrite.isOn
         return try await inOrder { [library] in
             try await library.confirmCurrent()
             let response: Response
             do {
                 response = try await self.save(
                     method, path, changeId: changeId.lowercased(), photoIds: photoIds, isPlaceFill: isPlaceFill,
-                    unchangedFrom: unchangedFrom, body: body
+                    fillsEmptyLocation: fillsEmptyLocation, unchangedFrom: unchangedFrom, body: body
                 )
             } catch PhotoRepositoryError.changeIdReused {
                 // 같은 id로 다른 내용이 먼저 저장됐다. 화면이 그 값을 보게 다시 받은 뒤에 이번 내용을 새 id로 보낸다.
                 try await library.refresh()
                 response = try await self.save(
                     method, path, changeId: PhotoChange.newId(), photoIds: photoIds, isPlaceFill: isPlaceFill,
-                    unchangedFrom: unchangedFrom, body: body
+                    fillsEmptyLocation: fillsEmptyLocation, unchangedFrom: unchangedFrom, body: body
                 )
             }
             await library.apply(patch(response))
@@ -297,12 +306,13 @@ actor ChangeSender {
 
     private func save<Response: Decodable & Sendable>(
         _ method: APIClient.Method, _ path: String, changeId: PhotoChange.ID, photoIds: Set<Photo.ID>, isPlaceFill: Bool,
-        unchangedFrom: AttachmentSeen?, body: @Sendable (PhotoChange.ID) throws -> Data
+        fillsEmptyLocation: Bool, unchangedFrom: AttachmentSeen?, body: @Sendable (PhotoChange.ID) throws -> Data
     ) async throws -> Response {
         func pending(_ id: PhotoChange.ID) throws -> PendingChange {
             PendingChange(
                 changeId: id, method: method, path: path, body: try body(id), photoIds: photoIds, savedAt: .now,
-                isPlaceFill: isPlaceFill ? true : nil, unchangedFrom: unchangedFrom
+                isPlaceFill: isPlaceFill ? true : nil, unchangedFrom: unchangedFrom,
+                fillsEmptyLocation: fillsEmptyLocation ? true : nil
             )
         }
         var change = try pending(changeId)
@@ -441,6 +451,19 @@ actor ChangeSender {
             if let seen = change.unchangedFrom, !seen.isCurrent(in: current) {
                 try store.save(change.held())
                 throw AttachmentChangedElsewhere()
+            }
+        }
+        if change.fillsEmptyLocation == true {
+            // 장소 이름 채우기(`resendPlaceFills`)처럼 사진이 아직 모두 위치가 없을 때만 보낸다. 같은 id라 본문을 줄여 보낼 수 없다.
+            let current = try await library.reload()
+            let photos = Dictionary((current.photos + current.trashed.map(\.photo)).map { ($0.id, $0) }) { first, _ in first }
+            if change.isApplied(to: photos) {
+                try store.remove(change.changeId)
+                return
+            }
+            guard change.photoIds.allSatisfy({ photos[$0].map { $0.location == nil } ?? false }) else {
+                try store.save(change.held())
+                throw LocationAddedElsewhere()
             }
         }
         // 견주기를 다시 지나 보낸다. 답을 못 받으면 들어갔는지 모르는 변경이라 다시 순서를 지킨다.
@@ -643,7 +666,7 @@ extension PendingChange {
         return PendingChange(
             changeId: newId, method: method, path: path, body: try JSONSerialization.data(withJSONObject: json),
             photoIds: photoIds, savedAt: savedAt, isPlaceFill: isPlaceFill, attachmentIdsBefore: attachmentIdsBefore,
-            unchangedFrom: unchangedFrom
+            unchangedFrom: unchangedFrom, fillsEmptyLocation: fillsEmptyLocation
         )
     }
 

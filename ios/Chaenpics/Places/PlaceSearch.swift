@@ -26,6 +26,13 @@ final class PlaceSearch {
     private(set) var searchMessage: String?
     /// 검색 결과를 눌러 옮긴 자리. 지도를 다시 움직이면 지운다.
     private(set) var picked: Place?
+    /// 지도를 옮겨 보여 줄 자리. 바뀔 때마다 지도가 그 자리로 간다(`PlaceSearchMap`). 같은 자리를 다시 골라도 옮기게 id를 둔다.
+    private(set) var shown: Shown?
+
+    struct Shown: Equatable {
+        let id = UUID()
+        let coordinate: Coordinate
+    }
 
     /// 찾을 말과 지금 지도 가운데. 가운데 가까운 곳이 먼저 나온다.
     private let search: (String, Coordinate) async throws -> [Place]
@@ -61,9 +68,16 @@ final class PlaceSearch {
     }
 
     func pick(_ place: Place) {
+        show(place.coordinate)
         picked = place
-        center = place.coordinate
+    }
+
+    /// 지도를 그 자리로 옮긴다. 검색 결과가 아닌 자리라 그 이름은 지운다.
+    func show(_ coordinate: Coordinate) {
+        picked = nil
+        center = coordinate
         results = []
+        shown = Shown(coordinate: coordinate)
     }
 
     /// 지도를 손으로 움직였을 때. 검색 결과로 옮긴 자리와 다르면 그 이름을 쓰지 않는다.
@@ -175,12 +189,6 @@ struct PlaceSearchMap: View {
                 if place.id != search.results.first?.id { Theme.Colors.divider.frame(height: Theme.Shape.divider) }
                 Button {
                     search.pick(place)
-                    withAnimation {
-                        position = .region(MKCoordinateRegion(
-                            center: CLLocationCoordinate2D(latitude: place.coordinate.lat, longitude: place.coordinate.lng),
-                            span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
-                        ))
-                    }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(place.title).font(Theme.Fonts.body)
@@ -204,6 +212,15 @@ struct PlaceSearchMap: View {
         Map(position: $position, interactionModes: [.pan, .zoom])
             .mapStyle(.standard(pointsOfInterest: .excludingAll))
             .mapControlVisibility(.hidden)
+            .onChange(of: search.shown) { _, shown in
+                guard let shown else { return }
+                withAnimation {
+                    position = .region(MKCoordinateRegion(
+                        center: CLLocationCoordinate2D(latitude: shown.coordinate.lat, longitude: shown.coordinate.lng),
+                        span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
+                    ))
+                }
+            }
             .onMapCameraChange(frequency: .onEnd) { context in
                 search.moved(to: Coordinate(lat: context.region.center.latitude, lng: context.region.center.longitude))
             }

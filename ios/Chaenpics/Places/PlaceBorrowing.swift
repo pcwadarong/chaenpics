@@ -79,6 +79,7 @@ enum PlaceBorrowing {
 
     /// 고른 사진 여러 장에 함께 권할 장소. 위치 없는 사진마다 `suggestions(for:among:)`를 구해, 모든 사진의 후보에 있는 장소만 남긴다.
     /// 한 장이라도 후보가 없거나 서로 겹치는 장소가 없으면(날짜가 다른 사진들) 비어 있다. 억지로 하나를 고르지 않는다.
+    /// 이름이 같아도 사진마다의 후보 자리가 서로 `sameNameSpread`보다 멀면 권하지 않는다.
     /// 순서와 빌려 주는 사진은 첫 사진의 것이다. 빌려 주는 사진이 사진마다 다르면 시각을 빼서, 한 사진의 시각을 모두의 것처럼 보이지 않는다.
     static func suggestions(forAll targets: [Photo], among photos: [Photo]) -> [BorrowedPlace] {
         let missing = targets.filter { $0.location == nil }
@@ -87,17 +88,27 @@ enum PlaceBorrowing {
         guard let first = missing.first else { return [] }
         var common = suggestions(for: first, among: lenders)
         var mixedLenders: Set<String> = []
+        var spots = Dictionary(uniqueKeysWithValues: common.map { ($0.key, [$0.location]) })
         for photo in missing.dropFirst() where !common.isEmpty {
             let places = Dictionary(suggestions(for: photo, among: lenders).map { ($0.key, $0) }) { first, _ in first }
-            common = common.filter { places[$0.key] != nil }
+            // 이름이 같아도 자리가 멀면 같은 곳이 아니다. 첫 사진의 좌표를 다른 날 사진에 넣게 된다.
+            common = common.filter { place in
+                guard let other = places[place.key] else { return false }
+                guard spots[place.key, default: []].allSatisfy({ $0.distance(to: other.location) <= sameNameSpread }) else { return false }
+                spots[place.key, default: []].append(other.location)
+                return true
+            }
             for place in common where places[place.key]?.sourceId != place.sourceId { mixedLenders.insert(place.key) }
         }
         return common.map { mixedLenders.contains($0.key) ? $0.withoutClock : $0 }
     }
+
+    /// 같은 이름의 후보가 이만큼 안쪽에 모여 있어야 같은 곳으로 보고 권한다(m). 데스크 결정(PR 282 리뷰).
+    static let sameNameSpread: Double = 500
 }
 
 private extension BorrowedPlace {
-    /// 사진마다 빌려 주는 사진이 다를 때. 위치는 첫 사진의 것을 쓴다(같은 이름은 같은 곳으로 본다).
+    /// 사진마다 빌려 주는 사진이 다를 때. 위치는 첫 사진의 것을 쓴다(같은 이름이고 `sameNameSpread` 안쪽이면 같은 곳으로 본다).
     var withoutClock: BorrowedPlace {
         var place = self
         place.clock = nil

@@ -14,6 +14,16 @@ struct BatchPlaceTests {
         }
     }
 
+    /// 문이 열릴 때까지 답하지 않는 주소 묻기.
+    private struct GatedLookup: PlaceLookup {
+        let gate: Gate
+        var address: PlaceAddress?
+        func address(at coordinate: Coordinate) async throws -> PlaceAddress? {
+            _ = await gate.enter()
+            return address
+        }
+    }
+
     private static let aewolAddress = PlaceAddress(
         countryCode: "KR", administrativeArea: "제주특별자치도", locality: "제주시", subLocality: "애월읍"
     )
@@ -153,6 +163,155 @@ struct BatchPlaceTests {
 
         try await editor.undo(change)
         #expect(try await base.allPhotos() == before)
+    }
+
+    private static let elsewhere = Coordinate(lat: 33.2541, lng: 126.5601)
+
+    /// 다른 기기가 위치를 넣은 것처럼 서버의 값만 바꾼다.
+    private static func addLocation(_ ids: [Photo.ID], in repository: MockPhotoRepository) async throws {
+        _ = try await repository.editPhotos(
+            Dictionary(uniqueKeysWithValues: ids.map { ($0, PhotoEdits(locationOverride: .set(elsewhere))) }),
+            confirmedCount: ids.count, changeId: PhotoChange.newId()
+        )
+    }
+
+    @Test("첫 보내기가 닿지 못한 사이 다른 곳에서 한 장에 위치가 생기면, 그 사진은 덮지 않고 새 장 수로 다시 확인받아야 한다")
+    func lostRequestThenLocationElsewhere() async throws {
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .fail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let form = form(try await picked(), editor: editor)
+        await form.pickMapCenter()
+        #expect(await form.picker.startSaving()?.value == false)
+        #expect(form.picker.isUncertain)
+
+        try await Self.addLocation(["photo-43"], in: base)
+        #expect(await form.picker.startSaving()?.value == false)
+        let batch = try #require(form.picker.batch)
+        #expect(!batch.isUncertain && !batch.isConfirming)
+        #expect(batch.errorMessage == "그 사이에 위치가 생긴 사진이 있어서 아무것도 바꾸지 않았어요. 다시 확인해 주세요")
+        #expect(batch.target.changingIds == ["photo-42"] && batch.target.confirmTitle == "1장 이 장소 넣기")
+        #expect(try await base.photo(id: "photo-42").location == nil, "다시 확인하기 전에는 아무것도 보내지 않는다")
+
+        batch.confirmAgain()
+        #expect(await form.picker.startSaving()?.value == true)
+        #expect(try await base.photo(id: "photo-42").location == Self.spot)
+        #expect(try await base.photo(id: "photo-43").location == Self.elsewhere, "다른 곳에서 넣은 위치는 그대로다")
+        #expect(editor.batchChanges.last?.count == 1)
+    }
+
+    @Test("저장됐는데 답만 잃은 사이 한 장의 위치가 바뀌면, 무엇이 들어갔는지 몰라 더 보내지 않아야 한다")
+    func lostResponseThenPartlyChanged() async throws {
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .succeedThenFail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let form = form(try await picked(), editor: editor)
+        await form.pickMapCenter()
+        #expect(await form.picker.startSaving()?.value == false)
+
+        try await Self.addLocation(["photo-43"], in: base)
+        let saved = try await base.allPhotos()
+        #expect(await form.picker.startSaving()?.value == false)
+        let batch = try #require(form.picker.batch)
+        #expect(batch.isPartlyChanged && !batch.hasPhotosToChange && !batch.isUncertain)
+        #expect(batch.errorMessage == "답을 받지 못한 사이 일부 사진의 위치가 바뀌어서 더 보내지 않았어요. 사진을 확인해 주세요")
+        #expect(try await base.allPhotos() == saved)
+        #expect(await repository.editCalls.count == 1, "다시 보내지 않는다")
+    }
+
+    @Test("답을 잃은 뒤 다시 읽어 보니 아무것도 들어가지 않았으면, 같은 id와 같은 값으로 한 번만 넣어야 한다")
+    func lostRequestIsResentWhileEmpty() async throws {
+        let repository = ScriptedRepository(base: base, editStep: { $0 == 1 ? .fail : .normal })
+        let editor = PhotoEditor(repository: repository)
+        let form = form(try await picked(), editor: editor)
+        await form.pickMapCenter()
+        #expect(await form.picker.startSaving()?.value == false)
+        #expect(await form.picker.startSaving()?.value == true)
+        for id in ["photo-42", "photo-43"] { #expect(try await base.photo(id: id).location == Self.spot) }
+        #expect(editor.batchChanges.count == 1 && editor.batchChanges.last?.count == 2)
+    }
+
+    @Test("접은 묶음과 RAW·JPEG 짝은 안의 사진까지 세고, 저장 직전에 그중 한 장에 위치가 생기면 멈추고 새 장 수로 다시 확인받아야 한다")
+    func countsStacksAndPairs() async throws {
+        var library = try MockLibrary.load()
+        for i in library.photos.indices where ["photo-52", "photo-53"].contains(library.photos[i].id) {
+            library.photos[i].bundleId = "bundle-film"
+        }
+        let base = MockPhotoRepository(library: library)
+        let editor = PhotoEditor(repository: base)
+        let photo = { (id: Photo.ID) in try await base.photo(id: id) }
+        let films = [try await photo("photo-41"), try await photo("photo-42"), try await photo("photo-43")]
+        let selected = SelectedCells(cells: [
+            PhotoGridCell(photo: films[0], stack: .collapsed(id: "group-films", photos: films)),
+            PhotoGridCell(photo: try await photo("photo-52"), bundled: [try await photo("photo-53")]),
+            PhotoGridCell(photo: try await photo("photo-32")),
+        ])
+        let form = BatchPlaceForm(
+            photos: selected.photos, editor: editor, lookup: FixedLookup(address: Self.aewolAddress), search: { _, _ in [] }
+        )
+        form.search.moved(to: Self.spot)
+        await form.pickMapCenter()
+        let target = try #require(form.picker.batch?.target)
+        #expect(target.confirmTitle == "5장 이 장소 넣기")
+        #expect(target.detail == "고른 사진 6장 중 위치 없는 5장에 고른 장소(애월읍 · 제주)를 넣어요. 파일의 위치 정보는 그대로예요")
+
+        // 묶음 안에 접혀 있던 한 장과 짝의 RAW에 다른 곳에서 위치가 생겼다.
+        try await Self.addLocation(["photo-43", "photo-53"], in: base)
+        #expect(await form.picker.startSaving()?.value == false)
+        let batch = try #require(form.picker.batch)
+        #expect(batch.errorMessage == "그 사이에 위치가 생긴 사진이 있어서 아무것도 바꾸지 않았어요. 다시 확인해 주세요")
+        #expect(batch.target.confirmTitle == "3장 이 장소 넣기")
+        #expect(try await photo("photo-41").location == nil)
+
+        batch.confirmAgain()
+        #expect(await form.picker.startSaving()?.value == true)
+        for id in ["photo-41", "photo-42", "photo-52"] { #expect(try await photo(id).location == Self.spot) }
+        for id in ["photo-43", "photo-53"] { #expect(try await photo(id).location == Self.elsewhere) }
+        #expect(editor.batchChanges.last?.count == 3)
+    }
+
+    @Test("이름을 묻는 사이 권한 장소를 고르면 늦게 온 답은 버리고, 지도는 고른 장소로 가며 그래도 고른 것이 풀리지 않아야 한다")
+    func suggestionWinsOverLateNaming() async throws {
+        let editor = PhotoEditor(repository: base)
+        let gate = Gate()
+        let form = BatchPlaceForm(
+            photos: try await picked(), editor: editor, lookup: GatedLookup(gate: gate, address: Self.aewolAddress),
+            search: { _, _ in [] }
+        )
+        form.search.moved(to: Self.spot)
+        let naming = Task { await form.pickMapCenter() }
+        await gate.waitForCalls(1)
+        #expect(form.isNaming)
+
+        let lender = try #require(BorrowedPlace(source: try await base.photo(id: "photo-32")))
+        form.pick(lender)
+        #expect(!form.isNaming)
+        #expect(form.search.center == lender.location && form.search.shown?.coordinate == lender.location)
+        await gate.open(1)
+        await naming.value
+        #expect(form.picked == lender, "늦게 온 지도 이름이 나중에 고른 장소를 덮지 않는다")
+
+        // 지도가 그 자리로 가며 멈춘 곳이 조금 달라도 고른 장소는 그대로다.
+        form.search.moved(to: Coordinate(lat: lender.location.lat + 0.0001, lng: lender.location.lng))
+        form.mapMoved()
+        #expect(form.picked == lender)
+    }
+
+    @Test("검색 결과로 옮긴 지도가 멈추며 50m 안쪽으로 밀려도 \"이 위치 쓰기\"는 막대에 올리고, 더 멀면 올리지 않아야 한다")
+    func searchResultThenUseCenter() async throws {
+        let editor = PhotoEditor(repository: base)
+        for (drift, picks) in [(0.0003, true), (0.003, false)] {
+            let gate = Gate()
+            let form = BatchPlaceForm(
+                photos: try await picked(), editor: editor, lookup: GatedLookup(gate: gate, address: Self.aewolAddress),
+                search: { _, _ in [] }
+            )
+            form.search.pick(PlaceSearch.Place(title: "애월", subtitle: nil, coordinate: Self.spot))
+            let naming = Task { await form.pickMapCenter() }
+            await gate.waitForCalls(1)
+            form.search.moved(to: Coordinate(lat: Self.spot.lat + drift, lng: Self.spot.lng))
+            await gate.open(1)
+            await naming.value
+            #expect((form.picked != nil) == picks, "\(drift)")
+        }
     }
 
     @Test("선택 바의 장소는 모두 위치가 있으면 꺼지고, 같은 날 사진의 장소를 넣으면 고르기가 끝나며 그리드에 바로 보여야 한다", .timeLimit(.minutes(1)))

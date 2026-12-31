@@ -15,6 +15,8 @@ final class BatchPlaceForm: Identifiable {
     private(set) var namingMessage: String?
 
     private let lookup: any PlaceLookup
+    /// 지금 기다리는 이름 묻기. 다른 장소를 고르면 바뀌어, 늦게 온 답이 나중에 고른 장소를 덮지 않는다.
+    private var naming = 0
 
     /// `photos`는 비어 있지 않다.
     init(
@@ -40,11 +42,15 @@ final class BatchPlaceForm: Identifiable {
         suggestions = await Task.detached { PlaceBorrowing.suggestions(forAll: targets, among: photos) }.value
     }
 
-    /// 권한 장소를 막대에 올린다. 저장은 막대의 확인 버튼이 한다.
+    /// 권한 장소를 막대에 올리고 지도를 그 자리로 옮긴다. 저장은 막대의 확인 버튼이 한다.
+    /// 지도의 이름을 묻는 중이었으면 그 답은 버린다.
     func pick(_ place: BorrowedPlace) {
         guard picker.canPick else { return }
+        naming += 1
+        isNaming = false
         namingMessage = nil
         picker.pick(.place(place))
+        search.show(place.location)
     }
 
     /// 지도 가운데를 막대에 올린다. 이름은 이름 채우기와 같은 규칙(`PlaceNames`)으로 짓는다.
@@ -52,9 +58,11 @@ final class BatchPlaceForm: Identifiable {
     /// 되돌리기가 `changed_later`로 막힌다(`BorrowedPlace.init(source:)`).
     func pickMapCenter() async {
         guard picker.canPick, !isNaming else { return }
+        naming += 1
+        let request = naming
         isNaming = true
         namingMessage = nil
-        defer { isNaming = false }
+        defer { if request == naming { isNaming = false } }
         let coordinate = search.center
         let names: PlaceNames?
         do {
@@ -62,11 +70,11 @@ final class BatchPlaceForm: Identifiable {
         } catch is CancellationError {
             return
         } catch {
-            namingMessage = "장소 이름을 찾지 못했어요. 인터넷 연결을 확인해 주세요"
+            if request == naming { namingMessage = "장소 이름을 찾지 못했어요. 인터넷 연결을 확인해 주세요" }
             return
         }
-        // 묻는 사이에 지도를 옮겼으면 사용자가 보고 있지 않은 자리라 올리지 않는다.
-        guard search.center == coordinate, picker.canPick else { return }
+        // 묻는 사이에 다른 장소를 골랐거나 지도를 옮겼으면 올리지 않는다. 검색 결과로 옮긴 지도가 멈추며 조금 밀린 것은 같은 자리다.
+        guard request == naming, search.center.distance(to: coordinate) <= PlaceSearch.sameSpot, picker.canPick else { return }
         picker.pick(.place(BorrowedPlace(picked: coordinate, names: names)))
     }
 

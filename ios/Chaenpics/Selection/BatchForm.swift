@@ -8,7 +8,8 @@ final class BatchForm: Identifiable {
     /// 응답을 받지 못해 저장됐는지 모른다. 이대로 닫으면 화면이 저장된 값과 다를 수 있다.
     private(set) var isUncertain = false
     let editor: PhotoEditor
-    private let changeId = PhotoChange.newId()
+    /// 같은 id로는 같은 본문만 보낸다. 답을 잃은 뒤 대상이 줄어 다른 본문을 보내야 하면 새 id로 바꾼다(`settlePlace`).
+    private var changeId = PhotoChange.newId()
     private let saving: ConfirmedSave
 
     init(target: BatchTarget, editor: PhotoEditor) {
@@ -105,6 +106,9 @@ final class BatchForm: Identifiable {
                     ? "남기려던 사진도 휴지통으로 갔거나 지워졌어요. 먼저 보낸 사진이 이미 휴지통에 있을 수 있으니 휴지통을 확인해 주세요"
                     : "남기려던 사진이 그사이에 휴지통으로 갔거나 지워져서 멈췄어요. 닫고 묶음을 다시 확인해 주세요"
             }
+            if error is PlacePartlyChangedError {
+                return "답을 받지 못한 사이 일부 사진의 위치가 바뀌어서 더 보내지 않았어요. 사진을 확인해 주세요"
+            }
             guard let changed = error as? BatchTargetChangedError else { return nil }
             defer { target = changed.target }
             return changed.target.changedMessage(from: target)
@@ -143,10 +147,32 @@ final class BatchForm: Identifiable {
         if isMoved { saving.leaveConfirmation() }
     }
 
+    /// 답을 잃은 장소 넣기를 다시 보내기 전에 서버의 지금 위치로 정한다.
+    /// - 모두 보낸 그 좌표면 첫 요청이 저장됐다. 불확실한 채로 같은 id와 본문을 보내 기록만 받는다.
+    /// - 모두 아직 비어 있으면 저장되지 않았다. 보통처럼 `check`를 지나 같은 본문을 보낸다.
+    /// - 하나도 그 좌표가 아닌데 위치가 생기거나 없어진 사진이 있으면 `check`가 새 장 수로 다시 확인받는다. 본문이 달라져 id도 바꾼다.
+    /// - 일부만 그 좌표면 무엇이 들어갔는지 몰라 더 보내지 않는다.
+    private func settlePlace(at location: Coordinate) async throws {
+        let current = Dictionary(uniqueKeysWithValues: try await editor.rereadPlace(target).map { ($0.id, $0.location) })
+        let sent = target.changingIds
+        let saved = sent.filter { current[$0] == .some(location) }
+        if saved.count == sent.count { return }
+        isUncertain = false
+        if sent.allSatisfy({ current[$0] == .some(nil) }) { return }
+        guard saved.isEmpty else {
+            isPartlyChanged = true
+            target = BatchTarget(action: target.action, photos: [])
+            throw PlacePartlyChangedError()
+        }
+        changeId = PhotoChange.newId()
+    }
+
     private func store() async throws {
         try await editor.checkKeptPhoto(of: target)
         // 응답을 받지 못한 뒤에는 다시 읽어 맞춰 보지 않는다. 이미 저장됐으면 사진이 휴지통에 있어 달라 보인다.
         // 같은 id로 다시 보내면 저장소가 두 번 바꾸지 않는다. 뒤에서 보내는 옮기기와 삭제는 그 전에 `settle`로 정한다.
+        // 장소 넣기만은 다시 읽는다. 첫 요청이 저장되지 않았으면 같은 id로 보낸 본문이 그사이 생긴 위치를 덮는다.
+        if isUncertain, case .place(let place) = target.action { try await settlePlace(at: place.location) }
         if !isUncertain { try await editor.check(target) }
         isUncertain = true
         do {
@@ -162,6 +188,9 @@ final class BatchForm: Identifiable {
         }
     }
 }
+
+/// 답을 잃은 장소 넣기를 다시 읽어 보니 일부 사진만 보낸 좌표였다.
+struct PlacePartlyChangedError: Error {}
 
 /// 시트에 보이는 글.
 extension BatchTarget {

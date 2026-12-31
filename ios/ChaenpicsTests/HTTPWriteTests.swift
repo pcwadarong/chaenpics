@@ -116,6 +116,14 @@ final class WriteServer: @unchecked Sendable {
                     count += 1
                 }
             }
+            if let value = set["location_override"] {
+                let point = value as? [String: Double]
+                let location = point.flatMap { point in point["lat"].flatMap { lat in point["lng"].map { Coordinate(lat: lat, lng: $0) } } }
+                if seed.library.photos[index].locationOverride != location {
+                    seed.library.photos[index].locationOverride = location
+                    count += 1
+                }
+            }
             if let value = set["place_name"] {
                 let name = value as? String
                 if seed.library.photos[index].placeName != name {

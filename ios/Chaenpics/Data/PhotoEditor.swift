@@ -373,6 +373,16 @@ extension PhotoEditor {
         return photos
     }
 
+    /// 답을 받지 못한 장소 넣기를 다시 보내기 전에 그 사진의 지금 값을 서버에 물어 모든 화면에 맞춘다.
+    /// 휴지통에 간 사진은 답에 없다. 묻지 못하면 던진다. 모르는 채로 보내면 그사이 생긴 위치를 덮을 수 있다.
+    func rereadPlace(_ target: BatchTarget) async throws -> [Photo] {
+        let ids = Set(target.photos.map(\.id))
+        let photos = try await repository.currentPhotos(ids)
+        savedEdits.append(.trashed(ids.subtracting(photos.map(\.id))))
+        savedEdits += photos.map(SavedEdit.currentPlace)
+        return photos
+    }
+
     /// 고른 사진을 기록 하나로 바꾼다. `check`를 지난 대상을 넘기고, 응답을 받지 못했으면 같은 `changeId`로 다시 부른다.
     func apply(_ target: BatchTarget, changeId: PhotoChange.ID) async throws {
         let photoIds = target.changingIds
@@ -444,10 +454,13 @@ extension PhotoEditor {
             savedEdits += change.photos.map(SavedEdit.currentLiveVideo)
             saved = (change.id, change.changedCount, change.isUndone)
         case .place(let place):
-            let change = try await repository.editPhotos(
-                Dictionary(uniqueKeysWithValues: photoIds.map { ($0, place.edits) }),
-                confirmedCount: photoIds.count, changeId: changeId
-            )
+            // 답을 잃고 남으면 "다시 보내기"가 위치가 아직 없는지 다시 본다(`PendingChange.fillsEmptyLocation`).
+            let change = try await EmptyLocationWrite.$isOn.withValue(true) {
+                try await repository.editPhotos(
+                    Dictionary(uniqueKeysWithValues: photoIds.map { ($0, place.edits) }),
+                    confirmedCount: photoIds.count, changeId: changeId
+                )
+            }
             savedEdits += change.photos.map(SavedEdit.currentPlace)
             saved = (change.id, photoIds.count, change.isUndone)
         }
