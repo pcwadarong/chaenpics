@@ -74,21 +74,21 @@ struct HomeLocationTests {
     func namesPickedPlace() async {
         let address = PlaceAddress(countryCode: "KR", administrativeArea: "제주특별자치도", locality: "제주시", subLocality: "애월읍")
         let named = HomeLocationForm(home: nil, lookup: FixedLookup(address: address), search: { _, _ in [] })
-        named.moved(to: AwayTrip.far)
+        named.search.moved(to: AwayTrip.far)
         #expect(await named.makeHome() == HomeLocation(coordinate: AwayTrip.far, name: "애월읍 · 제주"))
 
-        let place = HomeLocationForm.Place(title: "가상 공원", subtitle: nil, coordinate: AwayTrip.near)
+        let place = PlaceSearch.Place(title: "가상 공원", subtitle: nil, coordinate: AwayTrip.near)
         let offline = HomeLocationForm(
             home: nil, lookup: FixedLookup(address: nil, error: PlaceLookupUnavailable()), search: { _, _ in [place] }
         )
-        offline.query = "가상"
-        await offline.runSearch()
-        #expect(offline.results == [place])
-        offline.pick(place)
-        #expect(offline.results.isEmpty && offline.center == AwayTrip.near)
+        offline.search.query = "가상"
+        await offline.search.runSearch()
+        #expect(offline.search.results == [place])
+        offline.search.pick(place)
+        #expect(offline.search.results.isEmpty && offline.search.center == AwayTrip.near)
         #expect(await offline.makeHome().name == "가상 공원")
         // 지도를 다른 곳으로 움직이면 검색한 이름을 쓰지 않는다.
-        offline.moved(to: AwayTrip.far)
+        offline.search.moved(to: AwayTrip.far)
         #expect(await offline.makeHome() == HomeLocation(coordinate: AwayTrip.far, name: "고른 위치"))
     }
 
@@ -96,16 +96,16 @@ struct HomeLocationTests {
     func searchMessages() async {
         struct Offline: Error {}
         let empty = HomeLocationForm(home: nil, lookup: FixedLookup(address: nil), search: { _, _ in [] })
-        #expect(!empty.canSearch)
-        empty.query = "  없는 곳 "
-        await empty.runSearch()
-        #expect(empty.searchMessage == "찾는 곳이 없어요")
-        empty.query = "다시"
-        #expect(empty.searchMessage == nil)
+        #expect(!empty.search.canSearch)
+        empty.search.query = "  없는 곳 "
+        await empty.search.runSearch()
+        #expect(empty.search.searchMessage == "찾는 곳이 없어요")
+        empty.search.query = "다시"
+        #expect(empty.search.searchMessage == nil)
 
         let failing = HomeLocationForm(home: nil, lookup: FixedLookup(address: nil), search: { _, _ in throw Offline() })
-        failing.query = "가상"
-        await failing.runSearch()
-        #expect(failing.searchMessage == "찾지 못했어요. 인터넷 연결을 확인해 주세요")
+        failing.search.query = "가상"
+        await failing.search.runSearch()
+        #expect(failing.search.searchMessage == "찾지 못했어요. 인터넷 연결을 확인해 주세요")
     }
 }

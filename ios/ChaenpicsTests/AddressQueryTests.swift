@@ -53,7 +53,7 @@ struct AddressQueryTests {
 
 /// 주소 검색을 몇 번, 어떤 말로 묻고 무엇을 보여 주는지.
 struct AddressSearchTests {
-    typealias Place = HomeLocationForm.Place
+    typealias Place = PlaceSearch.Place
 
     private static func place(_ street: String, _ number: String, in city: String = "성남시 분당구") -> Place {
         Place(title: "\(street) \(number)", subtitle: "대한민국 \(city) \(street) \(number)",
@@ -75,7 +75,7 @@ struct AddressSearchTests {
     func gluedFirst() async throws {
         let right = Self.place("판교역로146번길", "20")
         let map = FakeMap(["성남시 분당구 판교역로146번길 20": [Self.place("판교역로", "20"), right]])
-        #expect(try await HomeLocationForm.find("성남시 분당구 판교역로 146번길 20", using: map.search) == [right])
+        #expect(try await PlaceSearch.find("성남시 분당구 판교역로 146번길 20", using: map.search) == [right])
         #expect(map.asked == ["성남시 분당구 판교역로146번길 20"])
     }
 
@@ -87,19 +87,19 @@ struct AddressSearchTests {
             "부산 해운대구 해운대해변로 264": [Self.place("해운대해변로", "263")],
             "해운대해변로 264": [elsewhere, busan],
         ])
-        #expect(try await HomeLocationForm.find("부산 해운대구 해운대해변로 264", using: map.search) == [busan, elsewhere])
+        #expect(try await PlaceSearch.find("부산 해운대구 해운대해변로 264", using: map.search) == [busan, elsewhere])
         #expect(map.asked.count == 2)
     }
 
     @Test("두 번 물어도 맞는 번지가 없을 때, 엉뚱한 곳 대신 빈 결과를 줘야 한다")
     func emptyWhenNoMatch() async throws {
         let map = FakeMap(["강남구 역삼동 737": [Self.place("역삼동", "707-24")], "역삼동 737": [Self.place("논현로72길", "7")]])
-        #expect(try await HomeLocationForm.find("강남구 역삼동 737", using: map.search).isEmpty)
+        #expect(try await PlaceSearch.find("강남구 역삼동 737", using: map.search).isEmpty)
         #expect(map.asked == ["강남구 역삼동 737", "역삼동 737"])
 
         // 길 이름과 번지만 쳤으면 다시 물을 말이 같아 한 번만 묻는다.
         let once = FakeMap([:])
-        #expect(try await HomeLocationForm.find("테헤란로 152", using: once.search).isEmpty)
+        #expect(try await PlaceSearch.find("테헤란로 152", using: once.search).isEmpty)
         #expect(once.asked.count == 1)
     }
 
@@ -108,7 +108,7 @@ struct AddressSearchTests {
         let street = Place(title: "자하문로5가길", subtitle: "대한민국 서울특별시 종로구 자하문로5가길",
                            coordinate: Coordinate(lat: 10, lng: 10), street: "자하문로5가길", number: nil)
         let map = FakeMap(["종로구 자하문로5가길 10": [Self.place("자하문로5가길", "12"), street]])
-        #expect(try await HomeLocationForm.find("종로구 자하문로 5가길 10", using: map.search) == [street])
+        #expect(try await PlaceSearch.find("종로구 자하문로 5가길 10", using: map.search) == [street])
         #expect(map.asked == ["종로구 자하문로5가길 10", "자하문로5가길 10"])
     }
 
@@ -117,7 +117,7 @@ struct AddressSearchTests {
         let avenue = Place(title: "Avenue des Champs-Élysées 101", subtitle: nil, coordinate: Coordinate(lat: 10, lng: 10),
                            street: "Avenue des Champs-Élysées", number: "101")
         let map = FakeMap(["샹젤리제 거리 101": [avenue]])
-        #expect(try await HomeLocationForm.find("샹젤리제 거리 101", using: map.search) == [avenue])
+        #expect(try await PlaceSearch.find("샹젤리제 거리 101", using: map.search) == [avenue])
         #expect(map.asked == ["샹젤리제 거리 101"])
     }
 
@@ -125,8 +125,8 @@ struct AddressSearchTests {
     func namesPassThrough() async throws {
         let palace = Place(title: "경복궁", subtitle: nil, coordinate: Coordinate(lat: 10, lng: 10))
         let map = FakeMap(["경복궁": [palace], "20 Pangyoyeok-ro 146beon-gil": [palace]])
-        #expect(try await HomeLocationForm.find("경복궁", using: map.search) == [palace])
-        #expect(try await HomeLocationForm.find("20 Pangyoyeok-ro 146beon-gil", using: map.search) == [palace])
+        #expect(try await PlaceSearch.find("경복궁", using: map.search) == [palace])
+        #expect(try await PlaceSearch.find("20 Pangyoyeok-ro 146beon-gil", using: map.search) == [palace])
         #expect(map.asked == ["경복궁", "20 Pangyoyeok-ro 146beon-gil"])
     }
 }

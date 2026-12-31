@@ -23,6 +23,12 @@ struct AttachmentChangedElsewhere: Error, Equatable {}
 /// 다시 보내려던 메모나 링크를 다른 곳에서 지웠다. 아무것도 보내지 않았고 쓴 글은 남겼다.
 struct AttachmentRemovedElsewhere: Error, Equatable {}
 
+/// 위치 없는 사진에 넣으려던 장소인데, 다시 보내기 전에 다른 곳에서 위치가 생긴 사진이 있다. 보내지 않고 파일은 `heldBack`으로 남긴다.
+struct LocationAddedElsewhere: Error, Equatable {}
+
+/// 위치 없는 사진에 넣으려던 장소인데, 다시 보내기 전에 서버에서 없어진 사진이 있다. 보내지 않고 파일은 `heldBack`으로 남긴다.
+struct PhotoGoneElsewhere: Error, Equatable {}
+
 enum AttachmentEdit<Item: PhotoAttachment>: Hashable, Sendable {
     case add(AttachmentOwner, Item.Content)
     case update(Item.ID, Item.Content)

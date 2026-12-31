@@ -60,17 +60,27 @@ struct PlaceBorrowSheet: View {
     }
 
     private func row(_ place: BorrowedPlace) -> some View {
-        let isPicked = picked == place
-        return Button { picker.pick(.place(place)) } label: {
+        BorrowedPlaceRow(place: place, isPicked: picked == place) { picker.pick(.place(place)) }
+    }
+}
+
+/// 빌려 올 장소 한 줄. 고르면 민트 바탕이다. 사진 한 장의 시트와 고른 사진의 장소 넣기 시트가 함께 쓴다.
+struct BorrowedPlaceRow: View {
+    let place: BorrowedPlace
+    let isPicked: Bool
+    let pick: () -> Void
+
+    var body: some View {
+        Button(action: pick) {
             OptionRow(title: place.title) {
-                Text("\(place.clock) 사진")
+                Text(place.clock.map { "\($0) 사진" } ?? "같은 날 사진")
                     .centeredMetaFont(.small)
                     .foregroundStyle(Theme.Colors.pencil)
             }
             .background(isPicked ? Theme.Colors.accent : Theme.Colors.white)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(place.title), \(place.clock)에 찍은 사진의 장소")
+        .accessibilityLabel(place.clock.map { "\(place.title), \($0)에 찍은 사진의 장소" } ?? "\(place.title), 같은 날 사진의 장소")
         .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 }
