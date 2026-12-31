@@ -10,6 +10,8 @@ struct SelectionBar: View {
     let move: ([Photo]) -> Void
     let changeTags: ([Photo]) -> Void
     let changeDates: ([Photo]) -> Void
+    /// 위치 없는 사진에 장소를 넣는다. 이미 위치가 있는 사진은 바꾸지 않는다.
+    let changePlace: ([Photo]) -> Void
     /// 비슷한 사진 묶음을 보여주는 그리드만 정한다. 묶음을 보이지 않는 곳에서 묶으면 바뀐 것이 보이지 않는다.
     var editSimilar: ((SimilarEdit) -> Void)?
     var isSavingSimilar = false
@@ -28,67 +30,19 @@ struct SelectionBar: View {
         let isEmpty = selected.cells.isEmpty
 
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text(selected.summary)
-                    .font(Theme.Fonts.meta())
-                    .foregroundStyle(Theme.Colors.white)
-                Spacer(minLength: 0)
-                if let editSimilar {
-                    let edit = selected.similarEdit
-                    let isUnstack = if case .unstack = edit { true } else { false }
-                    // 시안이 없어 날짜 버튼과 같은 모양으로 둔다(docs/DESIGN.md "비슷한 사진 묶음 관리").
-                    Button { if let edit { editSimilar(edit) } } label: {
-                        Text(isUnstack ? "풀기" : "묶기").accessibilityLabel(isUnstack ? "고른 묶음 풀기" : "고른 사진 묶기")
-                    }
-                    .buttonStyle(OutlineButtonStyle(
-                        height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
-                    ))
-                    .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
-                    .disabled(edit == nil || isDisabled || isSavingSimilar)
+            // 인물 화면은 "이 사람이 아니에요"까지 있어 한 줄에 다 들어가지 않는다. 글자를 자르지 않고 장 수를 윗줄로 올린다.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    summaryText
+                    Spacer(minLength: 0)
+                    actions(isEmpty: isEmpty)
                 }
-                if let notThisPerson {
-                    Button {
-                        // 누른 순간에만 센다. 꾹 눌러 끌며 고르는 동안 칸마다 다시 세지 않는다.
-                        // 한 장이면 묻지 않고 바로 뗀다. 되돌리기 알림이 뜬다.
-                        guard let ask = notThisPerson.ask(selected.photos) else { return }
-                        if ask.count > 1 { unnameAsk = ask } else { notThisPerson.unname(ask) }
-                    } label: {
-                        Text("이 사람이 아니에요").accessibilityLabel("고른 사진은 \(notThisPerson.name) 아니에요")
+                VStack(alignment: .leading, spacing: 10) {
+                    summaryText
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        actions(isEmpty: isEmpty)
                     }
-                    .buttonStyle(OutlineButtonStyle(
-                        height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
-                    ))
-                    .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
-                    .disabled(isEmpty || isDisabled)
-                    .confirmationDialog(
-                        "이 사람이 아니에요", isPresented: Binding(get: { unnameAsk != nil }, set: { if !$0 { unnameAsk = nil } }),
-                        titleVisibility: .hidden, presenting: unnameAsk
-                    ) { ask in
-                        Button("사진 \(ask.count.photoCountText)에서 떼기") { notThisPerson.unname(ask) }
-                    } message: { ask in
-                        Text(ask.message)
-                    }
-                }
-                // 시안의 다섯 칸에는 자리가 없다.
-                Button { changeDates(selected.photos) } label: {
-                    Text("날짜").accessibilityLabel("고른 사진 날짜와 시간")
-                }
-                .buttonStyle(OutlineButtonStyle(
-                    height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
-                ))
-                // 터치 영역은 44pt로 두고 간격은 보이는 크기로 맞춘다.
-                .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
-                .disabled(isEmpty || isDisabled)
-                // 고르기를 끝내지 않는다. 날짜별 탭으로 갔다 돌아오면 고른 그대로다. 여러 칸이면 그리드에서 맨 앞 칸을 보여 준다.
-                if let showInDays {
-                    Button { if let first = selected.firstInGrid { showInDays(first.photo.id) } } label: {
-                        Text("날짜별").accessibilityLabel("날짜별에서 보기")
-                    }
-                    .buttonStyle(OutlineButtonStyle(
-                        height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
-                    ))
-                    .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
-                    .disabled(isEmpty)
                 }
             }
             HStack(spacing: Self.spacing) {
@@ -109,6 +63,85 @@ struct SelectionBar: View {
             }
         }
         .selectionBarStyle()
+    }
+
+    private var summaryText: some View {
+        Text(selected.summary)
+            .font(Theme.Fonts.meta())
+            .foregroundStyle(Theme.Colors.white)
+    }
+
+    /// 장 수와 같은 줄의 버튼들. 시안의 다섯 칸 밖이라 그 줄에 둔다.
+    @ViewBuilder
+    private func actions(isEmpty: Bool) -> some View {
+        if let editSimilar {
+            let edit = selected.similarEdit
+            let isUnstack = if case .unstack = edit { true } else { false }
+            // 시안이 없어 날짜 버튼과 같은 모양으로 둔다(docs/DESIGN.md "비슷한 사진 묶음 관리").
+            Button { if let edit { editSimilar(edit) } } label: {
+                Text(isUnstack ? "풀기" : "묶기").accessibilityLabel(isUnstack ? "고른 묶음 풀기" : "고른 사진 묶기")
+            }
+            .buttonStyle(OutlineButtonStyle(
+                height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+            ))
+            .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
+            .disabled(edit == nil || isDisabled || isSavingSimilar)
+        }
+        if let notThisPerson {
+            Button {
+                // 누른 순간에만 센다. 꾹 눌러 끌며 고르는 동안 칸마다 다시 세지 않는다.
+                // 한 장이면 묻지 않고 바로 뗀다. 되돌리기 알림이 뜬다.
+                guard let ask = notThisPerson.ask(selected.photos) else { return }
+                if ask.count > 1 { unnameAsk = ask } else { notThisPerson.unname(ask) }
+            } label: {
+                Text("이 사람이 아니에요").accessibilityLabel("고른 사진은 \(notThisPerson.name) 아니에요")
+            }
+            .buttonStyle(OutlineButtonStyle(
+                height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+            ))
+            .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
+            .disabled(isEmpty || isDisabled)
+            .confirmationDialog(
+                "이 사람이 아니에요", isPresented: Binding(get: { unnameAsk != nil }, set: { if !$0 { unnameAsk = nil } }),
+                titleVisibility: .hidden, presenting: unnameAsk
+            ) { ask in
+                Button("사진 \(ask.count.photoCountText)에서 떼기") { notThisPerson.unname(ask) }
+            } message: { ask in
+                Text(ask.message)
+            }
+        }
+        // 시안의 다섯 칸에는 자리가 없다.
+        Button { changeDates(selected.photos) } label: {
+            Text("날짜").accessibilityLabel("고른 사진 날짜와 시간")
+        }
+        .buttonStyle(OutlineButtonStyle(
+            height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+        ))
+        // 터치 영역은 44pt로 두고 간격은 보이는 크기로 맞춘다.
+        .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
+        .disabled(isEmpty || isDisabled)
+        // 위치 없는 사진에만 넣어서, 모두 위치가 있으면 할 일이 없다.
+        let hasNoPlace = selected.photos.contains { $0.location == nil }
+        Button { changePlace(selected.photos) } label: {
+            Text("장소").accessibilityLabel("고른 사진 장소")
+        }
+        .buttonStyle(OutlineButtonStyle(
+            height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+        ))
+        .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
+        .disabled(!hasNoPlace || isDisabled)
+        .accessibilityHint(isEmpty || hasNoPlace ? "" : "고른 사진에 모두 위치가 있어요")
+        // 고르기를 끝내지 않는다. 날짜별 탭으로 갔다 돌아오면 고른 그대로다. 여러 칸이면 그리드에서 맨 앞 칸을 보여 준다.
+        if let showInDays {
+            Button { if let first = selected.firstInGrid { showInDays(first.photo.id) } } label: {
+                Text("날짜별").accessibilityLabel("날짜별에서 보기")
+            }
+            .buttonStyle(OutlineButtonStyle(
+                height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+            ))
+            .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
+            .disabled(isEmpty)
+        }
     }
 
     private func button(

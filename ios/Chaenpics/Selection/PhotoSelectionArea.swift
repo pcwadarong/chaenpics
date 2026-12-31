@@ -23,6 +23,7 @@ struct PhotoSelectionArea<Content: View>: View {
     @State private var moveForm: MoveForm?
     @State private var openTagForm: BatchTagForm?
     @State private var dateForm: BatchDateForm?
+    @State private var placeForm: BatchPlaceForm?
     @State private var isSavingWithoutSheet = false
 
     var body: some View {
@@ -40,6 +41,7 @@ struct PhotoSelectionArea<Content: View>: View {
                     },
                     changeTags: { openTagForm = tagForm($0) },
                     changeDates: { dateForm = BatchDateForm(photos: $0, editor: editor) },
+                    changePlace: { placeForm = BatchPlaceForm(photos: $0, editor: editor) },
                     // 사진 정보는 바꾸지 않아 장 수를 묻지 않고 바로 한다. 되돌리기와 실패는 탭 아래 알림이 맡는다.
                     editSimilar: groupsSimilar ? { edit in
                         Task { if await editor.editSimilar(edit) { selection = nil } }
@@ -67,6 +69,10 @@ struct PhotoSelectionArea<Content: View>: View {
         }
         .sheet(item: $dateForm) { form in
             BatchDateSheet(form: form, repository: repository) { selection = nil }
+                .onDisappear { if form.picker.isUncertain { Task { await reload() } } }
+        }
+        .sheet(item: $placeForm) { form in
+            BatchPlaceSheet(form: form, repository: repository) { selection = nil }
                 .onDisappear { if form.picker.isUncertain { Task { await reload() } } }
         }
         .selectsPhotos($selection, in: cells)

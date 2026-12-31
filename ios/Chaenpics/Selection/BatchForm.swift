@@ -177,7 +177,7 @@ extension BatchTarget {
         case .restore: "복구"
         case .liveVideo(false): "라이브 끄기"
         case .liveVideo(true): "라이브 다시 켜기"
-        case .place: "장소 빌려 오기"
+        case .place(let place): place.sourceId == nil ? "장소 넣기" : "장소 빌려 오기"
         }
     }
 
@@ -238,7 +238,14 @@ extension BatchTarget {
         case .place(let place):
             if count == 0 { return "\(target)은 이미 위치가 있어요" }
             let scope = count < photos.count ? "\(target) 중 위치 없는 \(count.photoCountText)" : target
-            return "\(scope)에 같은 날 \(place.clock)에 찍은 사진의 장소(\(place.title))를 넣어요. 파일의 위치 정보는 그대로예요"
+            let what = if place.placeDetail == nil {
+                "고른 위치를 넣어요. 주소가 없는 곳이라 장소 이름은 비워 둬요"
+            } else if let clock = place.clock {
+                "같은 날 \(clock)에 찍은 사진의 장소(\(place.title))를 넣어요"
+            } else {
+                "\(place.sourceId == nil ? "고른" : "같은 날 사진의") 장소(\(place.title))를 넣어요"
+            }
+            return "\(scope)에 \(what). 파일의 위치 정보는 그대로예요"
         }
     }
 

@@ -124,6 +124,42 @@ struct PlaceBorrowingTests {
         #expect(PlaceBorrowing.suggestions(for: target, among: candidates).map(\.sourceId) == ["named"])
         #expect(PlaceBorrowing.suggestions(for: target, among: Array(candidates.prefix(2))).isEmpty)
     }
+
+    @Test("여러 장을 골랐을 때, 모든 사진의 후보에 있는 장소만 권하고 빌려 주는 사진이 다르면 시각을 빼야 한다")
+    func suggestsOnlyPlacesFittingAll() throws {
+        let morning = try photo("morning", "2026-10-01T01:00:00Z")
+        let noon = try photo("noon", "2026-10-01T01:20:00Z")
+        let evening = try photo("evening", "2026-10-01T06:00:00Z")
+        let nextDay = try photo("next-day", "2026-10-02T01:00:00Z")
+        let located = try photo("located", "2026-10-01T01:10:00Z", at: Self.hyeopjae, name: "한림")
+        let lenders = [
+            try photo("aewol-am", "2026-10-01T01:05:00Z", at: Self.aewol, name: "애월"),
+            try photo("aewol-pm", "2026-10-01T06:05:00Z", at: Self.aewol, name: "애월"),
+            try photo("seogwipo-next", "2026-10-02T01:05:00Z", at: Self.seogwipo, name: "서귀포"),
+        ]
+
+        let same = PlaceBorrowing.suggestions(forAll: [morning, noon, located], among: lenders)
+        #expect(same.map(\.sourceId) == ["aewol-am"] && same.first?.clock == "10:05", "위치가 있는 사진은 보지 않는다")
+
+        let mixed = PlaceBorrowing.suggestions(forAll: [morning, evening], among: lenders)
+        #expect(mixed.map(\.title) == ["애월 · 제주"])
+        #expect(mixed.first?.clock == nil, "빌려 주는 사진이 사진마다 달라 한 시각을 보이지 않는다")
+
+        #expect(PlaceBorrowing.suggestions(forAll: [morning, nextDay], among: lenders).isEmpty, "날짜가 다르면 겹치는 장소가 없다")
+        #expect(PlaceBorrowing.suggestions(forAll: [located], among: lenders).isEmpty, "모두 위치가 있으면 권할 것이 없다")
+    }
+
+    @Test("지도에서 고른 자리는 주소가 있으면 이름을 함께, 없으면 좌표만 넣어야 한다")
+    func pickedPlaceEdits() throws {
+        let address = PlaceAddress(countryCode: "KR", administrativeArea: "제주특별자치도", locality: "제주시", subLocality: "애월읍")
+        let named = BorrowedPlace(picked: Self.aewol, names: PlaceNames(address))
+        #expect(named.sourceId == nil && named.clock == nil && named.title == "애월읍 · 제주")
+        #expect(named.edits == PhotoEdits(locationOverride: .set(Self.aewol), placeDetail: .set("애월읍 · 제주"), placeName: .set("애월")))
+
+        let sea = BorrowedPlace(picked: Self.aewol, names: nil)
+        #expect(sea.title == "고른 위치")
+        #expect(sea.edits == PhotoEdits(locationOverride: .set(Self.aewol)), "이름 칸은 건드리지 않는다")
+    }
 }
 
 /// 장소를 빌려 오는 저장과 되돌리기. 확인 전에는 저장하지 않는다(AGENTS.md 0-6).

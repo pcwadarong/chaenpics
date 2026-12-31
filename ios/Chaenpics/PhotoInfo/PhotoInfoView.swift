@@ -320,7 +320,7 @@ struct PhotoInfoView: View {
             let isSplit = placeSuggestions.count > 1
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isSplit ? "위치가 없어요. 같은 날 비슷한 때에 여러 곳에서 찍었어요" : "위치가 없어요. 같은 날 \(nearest.clock)에 찍은 사진의 장소는")
+                    Text(isSplit ? "위치가 없어요. 같은 날 비슷한 때에 여러 곳에서 찍었어요" : "위치가 없어요. 같은 날 \(nearest.clock ?? "")에 찍은 사진의 장소는")
                         .font(Theme.Fonts.caption)
                         .foregroundStyle(Theme.Colors.pencil)
                     Text(isSplit ? placeSuggestions.map(\.title).joined(separator: " / ") : nearest.title)
