@@ -127,6 +127,24 @@ struct SelectEverywhereTests {
         #expect(pickedCount(screen) == 6 && pickedCells(screen) == 6)
     }
 
+    @Test("고른 이웃의 사진을 모두 지우는 동안, 그래프에 0장으로 남아 눌러 풀 수 있어야 한다", .timeLimit(.minutes(1)))
+    func neighborStaysWhileTrashing() async throws {
+        let repository = ScriptedRepository(base: base, editStep: { _ in .wait })
+        let editor = PhotoEditor(repository: repository)
+        let screen = try connections("tag-mom", repository: repository, editor: editor)
+        try await waitUntil { photoCount(screen) == 7 }
+        try await screen.tap("카페, 함께 1장")
+        try await screen.find("엄마 + 카페")
+        let photos = try await base.allPhotos().filter { $0.id == "photo-40" }
+        editor.batchSender.send(BatchForm(target: BatchTarget(action: .trash, photos: photos), editor: editor))
+        try await screen.find("조건에 모두 맞는 사진이 없어요")
+        try await screen.tap("카페, 함께 0장")
+        try await waitUntil { !screen.exists("엄마 + 카페") && photoCount(screen) == 6 }
+        #expect(!screen.exists("카페, 함께 0장"), "풀면 0장인 이웃은 그래프에서 빠진다")
+        await repository.editGate.open(1)
+        await editor.batchSender.untilIdle()
+    }
+
     @Test("고른 여행의 사진을 모두 지우는 동안, 여행 칸이 남아 풀 수 있어야 한다", .timeLimit(.minutes(1)))
     func tripStaysWhileTrashing() async throws {
         let repository = ScriptedRepository(base: base, editStep: { _ in .wait })
@@ -213,10 +231,11 @@ struct SelectEverywhereTests {
     }
 }
 
-/// 즐겨찾기 1만 장을 고르는 동안 화면을 다시 그릴 때마다 사진을 다시 묶지 않는지. 맥의 시뮬레이터에서 잰다.
+/// 즐겨찾기 1만 장을 고르는 동안 화면을 다시 그릴 때마다 사진을 다시 묶지 않는지. 시간은 바쁜 맥에서 흔들려서,
+/// 들고 있는 칸을 그대로(같은 저장 공간으로) 주는지로 본다.
 @MainActor
-struct FavoritesRedrawMeasureTests {
-    @Test("즐겨찾기가 1만 장일 때, 고르는 동안 열 번 다시 그려도 칸을 한 번 묶는 일의 10분의 1보다 가벼워야 한다")
+struct FavoritesRedrawTests {
+    @Test("즐겨찾기가 1만 장일 때, 보내는 사진이 없으면 다시 그릴 때마다 묶어 둔 칸을 다시 만들지 않고 그대로 줘야 한다")
     func redrawDoesNotRegroup() throws {
         var library = try MockLibrary.load()
         try library.addCopies(10_000)
@@ -225,23 +244,12 @@ struct FavoritesRedrawMeasureTests {
             photo.favorite = photo.deletedAt == nil
             return photo
         }
-        let clock = ContinuousClock()
-        var favorites: FavoritePhotos?
-        let grouping = clock.measure {
-            favorites = FavoritePhotos(all: photos, folders: library.folders, tags: library.tags, photoTags: library.photoTags, inboxId: "folder-inbox")
+        let value = FavoritePhotos(all: photos, folders: library.folders, tags: library.tags, photoTags: library.photoTags, inboxId: "folder-inbox")
+        let storage = { (cells: [PhotoGridCell]) in cells.withUnsafeBufferPointer { $0.baseAddress } }
+        let first = value.shown(hiding: [])
+        #expect(first.photoCount == value.photos.count && value.photos.count > 10_000)
+        for _ in 0..<10 {
+            #expect(storage(value.shown(hiding: []).cells) == storage(first.cells), "다시 그릴 때 칸을 새로 만들었다")
         }
-        let value = try #require(favorites)
-        #expect(value.photos.count > 10_000)
-        // 화면이 그릴 때마다 하는 일: 보내는 중인 사진을 뺀 칸과 장 수, 고른 것을 줄일지 보려고 앞 칸과 견주기. 고르는 동안 열 번 그린다.
-        var previous = value.shown(hiding: []).cells
-        let redraws = clock.measure {
-            for _ in 0..<10 {
-                let shown = value.shown(hiding: [])
-                #expect(shown.cells == previous && shown.photoCount > 10_000)
-                previous = shown.cells
-            }
-        }
-        print("FAVORITES-REDRAW grouping \(grouping), 10 redraws \(redraws)")
-        #expect(redraws * 10 < grouping, "다시 그리기 열 번(\(redraws))이 한 번 묶기(\(grouping))의 10분의 1보다 무겁다")
     }
 }
