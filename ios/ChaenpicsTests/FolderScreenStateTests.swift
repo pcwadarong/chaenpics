@@ -102,7 +102,7 @@ struct FolderScreenStateTests {
         let editor = PhotoEditor(repository: repository)
         let loader = Loader(editor: editor) {
             if await calls.next() > 1 { throw URLError(.notConnectedToInternet) }
-            return try await FavoritePhotos(all: repository.allPhotos())
+            return try await FavoritePhotos.fetch(from: repository)
         }
         let content = { LoadableView(loader: loader, failureMessage: "") { Text("\($0.photos.count)장") } }
         var screen: HostedScreen? = try HostedScreen(content())
