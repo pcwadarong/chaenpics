@@ -248,7 +248,7 @@ struct PhotoEditorTests {
         let editor = PhotoEditor(repository: repository)
         let home = FolderHomeModel(repository: repository, editor: editor)
         let day1 = FolderDetailModel(folderId: "folder-jeju-day1", repository: repository, editor: editor)
-        let favorites = Loader(editor: editor) { [base] in try await FavoritePhotos(all: base.allPhotos()) }
+        let favorites = Loader(editor: editor) { [base] in try await FavoritePhotos.fetch(from: base) }
         // 검색은 여러 목록을 한 번에 읽어 실패 순서가 섞이지 않게 목데이터에서 바로 읽는다. 바꾼 값은 같은 편집기에서 받는다.
         let search = SearchModel(repository: base, editor: editor)
         await home.loader.load()

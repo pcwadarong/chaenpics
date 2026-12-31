@@ -6,7 +6,7 @@ struct ConnectionsScreen: View {
     /// 위젯으로 이 사람이나 태그의 사진을 열 때만 있다.
     @Binding var opening: InPlaceOpening?
     let open: (_ photoId: Photo.ID, _ photoIds: [Photo.ID], _ origin: String) -> Void
-    /// 합친 뒤에 남은 사람을 알린다. nil이면 이름을 바꾸거나 숨길 수 없다. 되돌리기 알림이 인물 탭에만 있어서다.
+    /// 합친 뒤에 남은 사람을 알린다. nil이면 이름을 바꾸거나 숨길 수 없다. 합친 뒤 남은 사람으로 다시 여는 일은 인물 탭만 한다.
     let didMerge: ((Tag.ID) -> Void)?
 
     @State private var model: PeopleModel
@@ -16,7 +16,7 @@ struct ConnectionsScreen: View {
     @State private var showsAllTrips = false
     @State private var isEditing = false
     @State private var isReviewingFaces = false
-    /// 고르는 중이 아니면 nil이다. 인물 탭에서 연 이름 붙은 사람만 고를 수 있다.
+    /// 고르는 중이 아니면 nil이다. 가운데가 무엇이든, 어느 탭에서 열었든 고를 수 있다. 되돌리기 알림(`BatchUndoNotice`)이 탭마다 있다.
     @State private var selection: PhotoSelection?
     @State private var shownCache = ShownCache()
     /// 위젯으로 연 사진의 칸. 넘겨 보다 돌아오면 마지막 사진의 칸으로 바뀐다.
@@ -40,8 +40,8 @@ struct ConnectionsScreen: View {
     /// 가운데가 사람이나 반려동물일 때만 있다.
     private var person: Person? { model.loader.value?.person(center) }
 
-    /// 사진을 골라 옮기거나 "이 사람이 아니에요"로 뗄 수 있는지. 되돌리기 알림이 인물 탭에만 있어서 거기서 연 사람만이다.
-    private var selectable: Person? {
+    /// 고른 사진을 "이 사람이 아니에요"로 뗄 수 있는 사람. 이름 바꾸기처럼 인물 탭에서 연 이름 붙은 사람만이다.
+    private var unnamable: Person? {
         guard let person, person.tag.kind == .person, didMerge != nil else { return nil }
         return person
     }
@@ -57,7 +57,7 @@ struct ConnectionsScreen: View {
 
     var body: some View {
         let shown = shown
-        let cells = selectable != nil ? shown?.cells ?? [] : []
+        let cells = shown?.cells ?? []
 
         PhotoSelectionArea(
             selection: $selection, cells: cells, destinations: model, editor: model.editor, repository: repository,
@@ -66,7 +66,7 @@ struct ConnectionsScreen: View {
                     BatchTagForm(photos: photos, tags: $0.allTags, tagIds: $0.tagIds(of: photos), editor: model.editor)
                 }
             },
-            notThisPerson: selectable.map { person in
+            notThisPerson: unnamable.map { person in
                 NotThisPerson(
                     name: person.tag.name,
                     target: { model.loader.value?.unnameTarget(of: Set($0.map(\.id)), from: person.id) },
@@ -132,12 +132,10 @@ struct ConnectionsScreen: View {
                 }
             }
             // 꾹 눌러 고르기를 몰라도 고를 수 있고, 고르는 동안에는 이 자리가 선택 취소다. 폴더 화면과 같다.
-            if selectable != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    SelectToggle(selection: $selection)
-                        .disabled(selection == nil && shown?.photos.isEmpty != false)
-                        .barTint()
-                }
+            ToolbarItem(placement: .topBarTrailing) {
+                SelectToggle(selection: $selection)
+                    .disabled(selection == nil && shown?.photos.isEmpty != false)
+                    .barTint()
             }
         }
         .sheet(isPresented: $isReviewingFaces) {
@@ -164,7 +162,7 @@ struct ConnectionsScreen: View {
         summary(shown)
             .padding(.horizontal, Theme.Spacing.screenMargin)
             .padding(.vertical, 8)
-        // 추천할 얼굴이 있을 때만 둔다. 이름 바꾸기처럼 되돌리기 알림이 있는 인물 탭에서 열었을 때만이다.
+        // 추천할 얼굴이 있을 때만 둔다. 이름 바꾸기처럼 인물 탭에서 열었을 때만이다.
         if let person, didMerge != nil {
             let count = people.recommendations(for: person.id).reduce(0) { $0 + $1.face.faceIds.count }
             if count > 0 {
@@ -176,7 +174,8 @@ struct ConnectionsScreen: View {
                 .padding(.bottom, 8)
             }
         }
-        if !connections.trips.isEmpty {
+        // 고른 여행의 사진을 모두 지우는 동안 그 여행이 목록에서 빠져도 푸는 자리가 남는다.
+        if !connections.trips.isEmpty || shown.trip != nil {
             trips(connections.trips, selected: shown.trip)
                 .padding(.horizontal, Theme.Spacing.screenMargin)
                 .padding(.top, 8)
@@ -187,7 +186,7 @@ struct ConnectionsScreen: View {
                 sections: shown.sections,
                 repository: repository, editCount: model.loader.appliedEditCount,
                 actions: .init(open: { open($0.id, shown.photos.map(\.id), connections.center.name) }, toggleStack: { _ in }),
-                selection: selectable != nil ? $selection : nil,
+                selection: $selection,
                 reveal: reveal,
                 revealed: { reveal = nil }
             )
@@ -214,8 +213,8 @@ struct ConnectionsScreen: View {
                 Button("가운데로 옮기기") { moveToCenter(neighbor) }
                     .buttonStyle(OutlineButtonStyle(height: 36, typeface: .body(Theme.Fonts.label)))
                     .accessibilityLabel("\(neighbor.name) 가운데로 옮기기")
-            } else if shown.trip == nil {
-                Text(shown.connections.hint)
+            } else if shown.trip == nil, let hint = shown.hint {
+                Text(hint)
                     .font(Theme.Fonts.caption)
                     .foregroundStyle(Theme.Colors.pencil)
             }
@@ -284,6 +283,8 @@ private struct Shown {
     /// 가운데의 사진 중 고른 이웃과 여행에 모두 드는 것. 최근에 찍은 순서다.
     let photos: [Photo]
     let cells: [PhotoGridCell]
+    /// 이웃을 고르지 않았을 때의 설명. 사진을 모두 휴지통으로 보내는 중이면 없다. 사진이 없다고 알리면 틀린 말이 된다.
+    let hint: String?
 
     var sections: [PhotoGridSection] { [PhotoGridSection(id: "photos", cells: cells)] }
 }
@@ -327,7 +328,11 @@ private final class ShownCache {
                     ?? counted.all?.trips.first { $0.id == id }.map { ConnectionTrip(trip: $0.trip, photoCount: 0, folderIds: $0.folderIds) }
             }
             let photos = people.photos(of: center, with: neighbor?.id, in: trip, hiding: hiding)
-            return Shown(connections: connections, neighbor: neighbor, trip: trip, photos: photos, cells: PhotoGridCell.cells(photos))
+            let isTrashingAll = connections.center.photoCount == 0 && counted.all?.center.photoCount ?? 0 > 0
+            return Shown(
+                connections: connections, neighbor: neighbor, trip: trip, photos: photos, cells: PhotoGridCell.cells(photos),
+                hint: isTrashingAll ? nil : connections.hint
+            )
         }
         shown = (key, value)
         return value

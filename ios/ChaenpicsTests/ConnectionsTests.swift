@@ -309,7 +309,7 @@ struct ConnectionsScreenTests {
         try await waitUntil { !screen.exists("받은 편지함, 10장") }
         try await screen.tap("콩이")
         try await screen.find("가운데 콩이, 14장")
-        // 되돌리기 알림이 없는 탭에서는 이름을 바꾸거나 합치지 않는다.
+        // 합친 뒤 남은 사람으로 다시 여는 일은 인물 탭만 해서, 다른 탭에서는 이름을 바꾸거나 합치지 않는다.
         #expect(!screen.exists("이름 · 숨기기"))
         try await screen.back(to: "사진")
         try await screen.find("태그 추가")
