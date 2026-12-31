@@ -19,17 +19,24 @@ struct ConnectionGraph: View {
     ]
     private static let centerWidth: CGFloat = 96
 
+    /// 그릴 이웃. 고른 이웃은 그 사진을 모두 지우는 동안 0장이 되어 목록에서 빠져도 남겨, 다시 눌러 풀 수 있다.
+    private var neighbors: [Connection] {
+        guard let selected, !connections.neighbors.contains(where: { $0.id == selected.id }) else { return connections.neighbors }
+        return Array(connections.neighbors.prefix(Self.slots.count - 1)) + [selected]
+    }
+
     var body: some View {
-        if connections.neighbors.isEmpty {
+        let neighbors = neighbors
+        if neighbors.isEmpty {
             centerBox.frame(maxWidth: .infinity, minHeight: 90)
         } else if dynamicTypeSize.isAccessibilitySize {
             // 글자가 크면 상자끼리 겹쳐서 한 줄씩 놓는다.
             VStack(alignment: .leading, spacing: 8) {
                 centerBox
-                ForEach(connections.neighbors, content: neighborBox)
+                ForEach(neighbors, content: neighborBox)
             }
         } else {
-            let placed = Array(zip(connections.neighbors, Self.slots))
+            let placed = Array(zip(neighbors, Self.slots))
             // 쓰는 줄만큼만 높다. 이웃이 둘이면 가운데 한 줄이다.
             let rows = placed.map(\.1.row) + [0]
             let top = rows.min() ?? 0
@@ -90,8 +97,10 @@ struct ConnectionGraph: View {
 
 extension Connections {
     /// 시안의 1pt에서 3pt 사이. 가장 많이 함께 나온 이웃이 3pt다.
+    /// 0장으로 남겨 둔 고른 이웃(`ConnectionGraph.neighbors`)은 가장 가는 1pt다.
     func lineWidth(to neighbor: Connection) -> CGFloat {
-        1 + 2 * CGFloat(neighbor.photoCount) / CGFloat(neighbors.map(\.photoCount).max() ?? neighbor.photoCount)
+        let most = max(neighbors.map(\.photoCount).max() ?? 0, neighbor.photoCount)
+        return most == 0 ? 1 : 1 + 2 * CGFloat(neighbor.photoCount) / CGFloat(most)
     }
 }
 
