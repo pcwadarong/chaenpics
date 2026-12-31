@@ -472,13 +472,18 @@ struct SearchResult: Sendable {
 
     var sections: [PhotoGridSection] { days.map(\.section) }
 
+    /// `hiding`은 옮기거나 지우려고 보내는 중인 사진이다(`BatchSender`). 사진이 모두 빠진 날은 머리글도 뺀다.
+    func sections(hiding: Set<Photo.ID>) -> [PhotoGridSection] {
+        days.map { $0.hiding(hiding) }.filter { !$0.photos.isEmpty }.map(\.section)
+    }
+
     /// 찾은 사진 전부. 그리드와 같은 순서다. 지도도 이 사진으로 핀을 만든다.
     var photos: [Photo] { days.flatMap(\.photos) }
 
     /// `photoIds`에 든 사진만 남긴 그리드. 지도에 보이는 범위의 사진을 보여 줄 때 쓴다.
-    func sections(onlyIn photoIds: Set<Photo.ID>) -> [PhotoGridSection] {
+    func sections(onlyIn photoIds: Set<Photo.ID>, hiding: Set<Photo.ID> = []) -> [PhotoGridSection] {
         days.compactMap { day in
-            let photos = day.photos.filter { photoIds.contains($0.id) }
+            let photos = day.photos.hiding(hiding).filter { photoIds.contains($0.id) }
             return photos.isEmpty ? nil : PhotoDays.Day(date: day.date, photos: photos, memos: day.memos).section
         }
     }

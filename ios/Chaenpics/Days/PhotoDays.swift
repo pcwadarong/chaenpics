@@ -39,9 +39,9 @@ struct PhotoDays: Sendable, PhotoEditable {
     func hasDays(before period: DayPeriod) -> Bool { days.last.map { $0.date < period.start } ?? false }
     func hasDays(after period: DayPeriod) -> Bool { days.first.map { $0.date >= period.end } ?? false }
 
-    /// 한 해는 달마다, 한 달과 한 주는 날마다 머리글을 둔다.
-    func sections(in period: DayPeriod) -> [PhotoGridSection] {
-        let days = days.filter { period.contains($0.date) && !$0.photos.isEmpty }
+    /// 한 해는 달마다, 한 달과 한 주는 날마다 머리글을 둔다. `hiding`은 휴지통으로 보내는 중인 사진이다(`BatchSender`).
+    func sections(in period: DayPeriod, hiding: Set<Photo.ID> = []) -> [PhotoGridSection] {
+        let days = days.filter { period.contains($0.date) }.map { $0.hiding(hiding) }.filter { !$0.photos.isEmpty }
         switch period.unit {
         case .year:
             let daysByMonth = Dictionary(grouping: days) { DayPeriod(.month, containing: $0.date) }
@@ -91,6 +91,11 @@ extension Memo {
 
 extension PhotoDays.Day {
     var owner: AttachmentOwner { .day(date.gmtDay) }
+
+    /// 보내는 중인 사진을 뺀 하루. 칸(`section`)은 남은 사진으로 다시 묶는다(`[Photo].hiding`).
+    func hiding(_ photoIds: Set<Photo.ID>) -> Self {
+        photoIds.isEmpty ? self : Self(date: date, photos: photos.hiding(photoIds), memos: memos)
+    }
 
     /// 달력 칸에 보이는 사진. 즐겨찾기가 먼저이고, 폴더의 대표 사진처럼 최근에 찍은 것을 쓴다.
     var cover: Photo? { photos.first(where: \.favorite) ?? photos.first }

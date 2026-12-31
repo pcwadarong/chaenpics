@@ -135,9 +135,9 @@ struct DaysScreen: View {
     /// 지금 보기에서 보이는 사진. 연, 월, 주는 그리드의 날짜들이고, 달력은 고른 날의 칸 중 접지 않은 것이다.
     private func shownPhotos(_ days: PhotoDays, date: Date, hiding trashing: Set<Photo.ID>) -> ShownPhotos {
         guard mode == .calendar else {
-            return ShownPhotos(sections: days.sections(in: DayPeriod(mode.unit, containing: date)).hiding(trashing))
+            return ShownPhotos(sections: days.sections(in: DayPeriod(mode.unit, containing: date), hiding: trashing))
         }
-        let cells = PhotoGridCell.cells(days.day(date).photos).filter { !trashing.contains($0.photo.id) }
+        let cells = PhotoGridCell.cells(days.day(date).hiding(trashing).photos)
         let folds = !showsWholeDay && cells.count > DayPanel.columnCount
         let dayCells = folds ? Array(cells.prefix(DayPanel.columnCount - 1)) : cells
         return ShownPhotos(dayCells: dayCells, foldedCount: cells.count - dayCells.count)
