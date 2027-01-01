@@ -378,6 +378,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         /// 지금 벌리기를 시작할지. 사진만 보이고 원래 크기에서 오므리면 iOS의 닫기에 넘기고, 거둔 동작이 아직 풀리는 중이면 기다린다.
         private func decidePinch(scale: CGFloat, velocity: CGFloat) -> PinchSequence.Decision {
             guard let zoom = pager.zoom, let pinch, let view = pinch.view, !pager.holdsPage else { return .wait }
+            // 창에서 빠진 화면은 끌 닫기를 찾지 못해, 시작하면 닫기가 켜진 채 벌리기가 돈다.
+            guard view.window != nil else { return .fail }
             if !undoingForPinch, zoom.pinchDismisses, yieldsToDismiss(.pinch(scale: scale, velocity: velocity)) { return .fail }
             guard zoom.canBegin, !Self.isPaging(view) else { return .wait }
             undoingForPinch = false
@@ -407,7 +409,12 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
                 hold(Self.contentPop(around: view))
             }
             // 커진 사진의 두 손가락은 오므려도 닫지 않는다.
-            if let view = pinch?.view, rule.undoes != nil || zoom.isZoomed { hold(DismissGestures.dismissRecognizers(around: view)) }
+            if let view = pinch?.view {
+                let closers = DismissGestures.dismissRecognizers(around: view)
+                // 거둘 동작이 없어도 한 손가락 끌어 닫기(팬)는 끈다. 켜 두면 옆으로 움직인 첫 손가락을 벌리기가 시작하기 전에 받아 화면이 닫혔다.
+                // 두 손가락 오므려 닫기는 팬이 아니라 그대로 두어, 원래 크기에서 늦게 닿은 둘째 손가락으로 오므려도 닫힌다.
+                hold(rule.undoes != nil || zoom.isZoomed ? closers : closers.filter { $0 is UIPanGestureRecognizer })
+            }
             guard let motion = rule.undoes else { return }
             undoingForPinch = true
             switch motion {

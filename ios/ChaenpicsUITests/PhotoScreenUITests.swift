@@ -194,9 +194,8 @@ final class PhotoScreenUITests: AppUITestCase {
         page("10장 중 2번째")
     }
 
-    /// 한 손가락이 먼저 닿아 아래, 위, 왼쪽으로 조금 움직인 뒤 둘째 손가락으로 벌려도 사진이 커지고, 그 뒤에도 넘기고 끌어 닫을 수 있어야 한다. 전에는 첫 손가락이 움직이는 사이
-    /// 시작한 다른 손가락 동작에 벌리기가 떨어져 커지지 않았다. 오른쪽은 합성이 둘째 손가락을 닿자마자 한 번 떼는 사이 남은 한 손가락의
-    /// 오른쪽 끌기를 iOS의 닫기가 받아 여기서 보지 못한다(`AppUITestCase.pinchAfterFirstFingerMoves`)
+    /// 한 손가락이 먼저 닿아 아래, 위, 왼쪽, 오른쪽으로 조금 움직인 뒤 둘째 손가락으로 벌려도 사진이 커지고, 그 뒤에도 넘기고 끌어 닫을 수 있어야 한다.
+    /// 전에는 첫 손가락이 움직이는 사이 시작한 다른 손가락 동작에 벌리기가 떨어져 커지지 않았다
     func testPinchAfterFirstFingerMoves() {
         app.launch()
         openInbox()
@@ -204,7 +203,7 @@ final class PhotoScreenUITests: AppUITestCase {
         let zoomed = app.buttons["확대한 사진"]
         for (name, lead) in [
             ("아래", CGVector(dx: 0, dy: 15)), ("위", CGVector(dx: 0, dy: -15)),
-            ("왼쪽", CGVector(dx: -15, dy: 0)),
+            ("왼쪽", CGVector(dx: -15, dy: 0)), ("오른쪽", CGVector(dx: 15, dy: 0)),
         ] {
             page("10장 중 2번째")
             pinchAfterFirstFingerMoves(lead)
