@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// 내보내기 시트에서 고르는 값. 처음 값은 시안에서 골라져 있는 값이다.
+/// 내보내기 시트에서 고르는 값. 처음 값은 시안에서 골라져 있는 값이다. 저장 방식만 예외로 각각 저장이다(아래 `packaging`).
 struct ExportSettings: Hashable, Sendable, Codable {
     enum Quality: Hashable, Sendable, Codable {
         /// 받은 파일 그대로.

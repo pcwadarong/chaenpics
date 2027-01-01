@@ -789,7 +789,7 @@ struct ExportTests {
 
     @Test("모두 실패할 때, 빈 ZIP을 만들지 않고 이유만 돌려줘야 한다")
     func allFailed() async throws {
-        let result = try await export([.exported("a")], [:], ExportSettings())
+        let result = try await export([.exported("a")], [:], ExportSettings(packaging: .zip(keepsFolders: true)))
         #expect(result.files.isEmpty && result.failures.count == 1 && leftovers.isEmpty)
     }
 
@@ -798,7 +798,7 @@ struct ExportTests {
         let data = imageData(.jpeg)
         let gate = Gate()
         let exporter = PhotoExporter(originals: TestOriginals(data: ["a": data, "b": data], gate: gate), folders: [], workspace: workspace)
-        let task = Task { try await exporter.export([.exported("a", data: data), .exported("b", data: data)], settings: ExportSettings()) }
+        let task = Task { try await exporter.export([.exported("a", data: data), .exported("b", data: data)], settings: ExportSettings(packaging: .zip(keepsFolders: true))) }
         await gate.waitForCalls(1)
         await gate.open(1)
         await gate.waitForCalls(2)
@@ -813,7 +813,7 @@ struct ExportTests {
         let exporter = PhotoExporter(
             originals: TestOriginals(error: CocoaError(.fileWriteOutOfSpace)), folders: [], workspace: workspace
         )
-        await #expect(throws: CocoaError.self) { try await exporter.export([.exported("a"), .exported("b")], settings: ExportSettings()) }
+        await #expect(throws: CocoaError.self) { try await exporter.export([.exported("a"), .exported("b")], settings: ExportSettings(packaging: .zip(keepsFolders: true))) }
         #expect(leftovers.isEmpty)
     }
 
@@ -837,10 +837,10 @@ struct ExportTests {
             PhotoExporter(originals: BlockedOriginals(data: data), folders: [], workspace: workspace, freeSpace: { _ in free })
         }
         let error = await #expect(throws: CocoaError.self) {
-            try await exporter(free: 1_000_000).export([.exported("a", data: data)], settings: ExportSettings())
+            try await exporter(free: 1_000_000).export([.exported("a", data: data)], settings: ExportSettings(packaging: .zip(keepsFolders: true)))
         }
         #expect(error?.code == .fileWriteOutOfSpace && leftovers.isEmpty)
-        let result = try await exporter(free: 1_000_000_000).export([.exported("a", data: data)], settings: ExportSettings())
+        let result = try await exporter(free: 1_000_000_000).export([.exported("a", data: data)], settings: ExportSettings(packaging: .zip(keepsFolders: true)))
         #expect(result.failures == [.init(photoId: "a", reason: .notCompressible)])
     }
 
