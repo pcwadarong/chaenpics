@@ -87,6 +87,16 @@ describe("html에 걸기", () => {
     expect(doc.state()).toEqual({ theme: null, media: ["(prefers-color-scheme: light)", "(prefers-color-scheme: dark)"] });
   });
 
+  it("light-dark()를 모르면 고른 값은 그대로 걸고 주소창 색은 밝은 쪽으로 둔다", () => {
+    const doc = fakeDocument();
+    for (const choice of ["dark", "light"] as const) {
+      applyTheme(doc, choice, false);
+      expect(doc.state()).toEqual({ theme: choice, media: ["all", "not all"] });
+    }
+    applyTheme(doc, "system", false);
+    expect(doc.state()).toEqual({ theme: null, media: ["all", "not all"] });
+  });
+
   it("theme-boot.js는 첫 그리기 전에 applyTheme과 같게 건다", () => {
     const boot = readFileSync(new URL("../../public/theme-boot.js", import.meta.url), "utf8");
     const cases: (Record<string, string> | "broken")[] = [
@@ -96,24 +106,32 @@ describe("html에 걸기", () => {
       { [THEME_KEY]: "blue" },
       "broken",
     ];
-    for (const stored of cases) {
-      const storage = stored === "broken" ? fakeStorage({}, true) : fakeStorage(stored);
-      const booted = fakeDocument();
-      new Function("localStorage", "document", boot)(storage, booted);
-      const expected = fakeDocument();
-      applyTheme(expected, readTheme(storage));
-      expect(booted.state(), JSON.stringify(stored)).toEqual(expected.state());
+    // `CSS`가 아예 없는 것도 모르는 쪽으로 친다.
+    const browsers = [
+      { lightDark: true, css: { supports: () => true } },
+      { lightDark: false, css: { supports: () => false } },
+      { lightDark: false, css: undefined },
+    ];
+    for (const { lightDark, css } of browsers) {
+      for (const stored of cases) {
+        const storage = stored === "broken" ? fakeStorage({}, true) : fakeStorage(stored);
+        const booted = fakeDocument();
+        new Function("localStorage", "document", "CSS", boot)(storage, booted, css);
+        const expected = fakeDocument();
+        applyTheme(expected, readTheme(storage), lightDark);
+        expect(booted.state(), JSON.stringify({ stored, lightDark })).toEqual(expected.state());
+      }
     }
   });
 });
 
 describe("바뀜 따라가기", () => {
-  function setup(stored: Record<string, string> = {}) {
+  function setup(stored: Record<string, string> = {}, lightDark = true) {
     const storage = fakeStorage(stored);
     const doc = fakeDocument();
     const media = Object.assign(new EventTarget(), { matches: false });
     const events = new EventTarget();
-    const theme = createTheme({ doc, storage, media, events });
+    const theme = createTheme({ doc, storage, media, events, lightDark });
     let calls = 0;
     theme.subscribe(() => calls++);
     /** 다른 탭이 저장소를 바꿨다. */
@@ -159,6 +177,18 @@ describe("바뀜 따라가기", () => {
     const { theme, systemTurns } = setup({ [THEME_KEY]: "light" });
     systemTurns(true);
     expect(theme.shown()).toBe("light");
+  });
+
+  it("light-dark()를 모르면 다크를 고르거나 시스템이 다크여도 보이는 쪽은 라이트다", () => {
+    const { theme, systemTurns, doc, storage } = setup({}, false);
+    systemTurns(true);
+    expect(theme.shown()).toBe("light");
+    theme.set("dark");
+    expect(theme.shown()).toBe("light");
+    // 고른 값은 그대로 저장하고 건다. 브라우저를 올리면 그때 다크로 보인다.
+    expect(theme.choice()).toBe("dark");
+    expect(storage.items.get(THEME_KEY)).toBe("dark");
+    expect(doc.state()).toEqual({ theme: "dark", media: ["all", "not all"] });
   });
 
   it("다른 탭에서 바꾸거나 저장소를 비우면 따라간다", () => {
@@ -279,6 +309,14 @@ describe("색 토큰", () => {
       for (const [what, fg, bg] of marks) expect(contrast(fg, bg), what).toBeGreaterThanOrEqual(3);
     });
   }
+
+  it("light-dark()를 모르는 브라우저는 다크를 골라도 color-scheme이 light다", () => {
+    const { css } = readTokens();
+    const block = css.slice(css.indexOf("@supports not"));
+    // 고른 값의 규칙(`:root[data-theme="dark"]`)과 무게가 같고 뒤에 있어야 덮는다.
+    expect(block).toMatch(/:root,\s*:root\[data-theme\]\s*\{\s*color-scheme: light;\s*\}/);
+    expect(css.indexOf(':root[data-theme="dark"]')).toBeLessThan(css.indexOf("@supports not"));
+  });
 
   it("app.css는 색을 바로 적지 않고 토큰을 쓴다", () => {
     const css = readFileSync(new URL("../styles/app.css", import.meta.url), "utf8");

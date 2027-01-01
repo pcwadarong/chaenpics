@@ -80,8 +80,17 @@
   color-scheme: dark;
 }
 
-/* light-dark()를 모르는 브라우저(Chrome 123, Safari 17.5, Firefox 120 전)는 밝은 값만 쓴다. 값은 위의 밝은 값과 같다(theme.test.ts가 본다). */
+/*
+ * light-dark()를 모르는 브라우저(Chrome 123, Safari 17.5, Firefox 120 전)는 밝은 값만 쓴다. 값은 위의 밝은 값과 같다(theme.test.ts가 본다).
+ * color-scheme도 light로 묶는다. 다크를 골랐거나 시스템이 다크여도 색은 밝은 값이라, 그대로 두면 입력칸과 스크롤바만 어두워진다.
+ * `:root[data-theme]`은 위의 `[data-theme="dark"]`와 무게가 같고 뒤에 있어 이긴다. 보이는 쪽을 묻는 theme.ts의 shown()도 이때는 light다.
+ */
 @supports not (color: light-dark(#000, #fff)) {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+  }
+
   :root {
     --ink: #1a1a1a;
     --paper: #f5f5f3;

@@ -11,6 +11,41 @@ export type LoginScreenOptions = {
   fetch?: typeof fetch;
 };
 
+type AppleButtonBox = {
+  getAttribute: (name: string) => string | null;
+  setAttribute: (name: string, value: string) => void;
+  hasAttribute: (name: string) => boolean;
+  contains: (other: Node | null) => boolean;
+  querySelector: (selector: string) => { focus: () => void } | null;
+};
+
+/**
+ * Apple 버튼을 그리는 일(`init`)을 맡는다. Apple JS는 init할 때 `box`의 data-color를 읽고 안의 버튼(`role="button"`, `tabindex="0"`)을
+ * 새것으로 갈아 끼운다. 그래서 Tab으로 버튼에 와 있던 사람은 초점을 잃고 Enter로 로그인하지 못한다.
+ * 그려진 색과 같으면 다시 그리지 않고, 색이 바뀌어 다시 그릴 때는 초점이 안에 있었으면 새 버튼에 돌려준다.
+ */
+export function appleButtonPainter(box: AppleButtonBox, focused: () => Element | null) {
+  let drawn: string | null = null;
+  const paint = (init: () => void) => {
+    const hadFocus = box.contains(focused());
+    init();
+    drawn = box.getAttribute("data-color");
+    if (hadFocus) box.querySelector('[role="button"]')?.focus();
+  };
+  return {
+    paint,
+    /**
+     * 테마 알림이 왔다. `init`은 넣을 값이 아직 없으면 null이다.
+     * 창이 열렸거나 서버에 보내는 동안(`inert`)은 그 시도가 끝난 뒤의 `paint`가 새 색으로 그린다.
+     */
+    recolor(color: string, init: (() => void) | null) {
+      box.setAttribute("data-color", color);
+      if (init === null || color === drawn || box.hasAttribute("inert")) return;
+      paint(init);
+    },
+  };
+}
+
 /**
  * 웹 로그인 화면(시안 WebLogin.dc.html). 가운데에 이름, Apple 공식 버튼(모서리 0), 그 아래 안내 한 칸이다.
  * 안내가 없어도 그 자리를 비워 둬서 버튼이 움직이지 않는다.
@@ -47,17 +82,18 @@ export function mountLoginScreen(
   show(notice);
 
   const attempts = createLoginAttempts({ exchange: (identityToken, nonce) => exchangeIdentityToken(send, identityToken, nonce) });
+  const painter = appleButtonPainter(appleButton, () => document.activeElement);
   /** 마지막으로 넣은 값. 테마가 바뀌면 같은 값으로 버튼만 다시 그린다. */
   let ready: { apple: AppleIdJs; request: AppleRequest } | null = null;
   const prepare = async (apple: AppleIdJs) => {
     const request = await attempts.prepare();
     ready = { apple, request };
-    prepareAppleId(apple, request);
+    painter.paint(() => prepareAppleId(apple, request));
   };
-  // Apple JS는 init할 때 data-color를 읽어 버튼을 그린다. 창이 열렸거나 서버에 보내는 동안은 그 시도가 끝난 뒤의 init이 새 색으로 그린다.
+  // 시스템 설정이 바뀌면 "라이트"를 골라 색이 그대로일 때도 알림이 온다. 다시 그릴지는 painter가 정한다.
   const stopTheme = theme.subscribe(() => {
-    appleButton.setAttribute("data-color", buttonColor());
-    if (ready !== null && !appleButton.hasAttribute("inert")) prepareAppleId(ready.apple, ready.request);
+    const now = ready;
+    painter.recolor(buttonColor(), now === null ? null : () => prepareAppleId(now.apple, now.request));
   });
   controller.signal.addEventListener("abort", stopTheme);
 

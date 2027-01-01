@@ -45,21 +45,29 @@ type ThemeDocument = {
 };
 
 /**
+ * 브라우저가 CSS의 light-dark()를 아는가. 모르면 tokens.css의 `@supports not` 묶음이 색을 밝은 값으로만 둔다.
+ * 그 묶음의 조건과 같아야 한다. public/theme-boot.js도 같은 것을 묻는다.
+ */
+export const knowsLightDark = () => typeof CSS !== "undefined" && CSS.supports("color", "light-dark(#000, #fff)");
+
+/**
  * html에 건다. 주소창 색(meta theme-color)은 index.html에 밝은 값과 어두운 값 두 개가 media로 갈려 있다.
  * 고르면 고른 쪽만 늘 맞게(`all`), 다른 쪽은 맞지 않게(`not all`) 바꾸고, 시스템이면 원래 media로 돌린다.
+ * light-dark()를 모르면 화면이 늘 밝아서 주소창 색도 밝은 쪽만 맞게 둔다. `data-theme`은 그때도 고른 값 그대로다.
  */
-export function applyTheme(doc: ThemeDocument, choice: ThemeChoice) {
+export function applyTheme(doc: ThemeDocument, choice: ThemeChoice, lightDark = true) {
   if (choice === "system") doc.documentElement.removeAttribute("data-theme");
   else doc.documentElement.setAttribute("data-theme", choice);
+  const fixed = lightDark ? choice : "light";
   for (const meta of doc.querySelectorAll('meta[name="theme-color"][data-scheme]')) {
     const scheme = meta.getAttribute("data-scheme");
-    meta.setAttribute("media", choice === "system" ? `(prefers-color-scheme: ${scheme})` : scheme === choice ? "all" : "not all");
+    meta.setAttribute("media", fixed === "system" ? `(prefers-color-scheme: ${scheme})` : scheme === fixed ? "all" : "not all");
   }
 }
 
-/** 지금 보이는 쪽. 시스템이면 브라우저 설정이다. */
-export const shownTheme = (choice: ThemeChoice, prefersDark: boolean): "light" | "dark" =>
-  choice === "system" ? (prefersDark ? "dark" : "light") : choice;
+/** 지금 보이는 쪽. 시스템이면 브라우저 설정이다. light-dark()를 모르면 무엇을 골랐든 밝은 쪽이다. */
+export const shownTheme = (choice: ThemeChoice, prefersDark: boolean, lightDark = true): "light" | "dark" =>
+  !lightDark ? "light" : choice === "system" ? (prefersDark ? "dark" : "light") : choice;
 
 /** localStorage를 읽기만 해도 던지는 브라우저가 있다(쿠키를 막은 사파리 등). */
 export function browserStorage(): Storage | null {
@@ -77,6 +85,8 @@ type ThemeDeps = {
   media: { matches: boolean } & Pick<EventTarget, "addEventListener">;
   /** 다른 탭의 저장(`storage` 이벤트)을 받는 곳. 브라우저에서는 window. */
   events: Pick<EventTarget, "addEventListener">;
+  /** `knowsLightDark()`. 아니면 고른 값은 저장하고 걸지만 보이는 쪽과 주소창 색은 밝은 쪽이다. */
+  lightDark: boolean;
 };
 
 export type Theme = {
@@ -88,13 +98,13 @@ export type Theme = {
 };
 
 /** 페이지에 하나만 만든다. 만들 때 저장된 값을 한 번 더 건다(theme-boot.js가 이미 걸었으면 그대로다). */
-export function createTheme({ doc, storage, media, events }: ThemeDeps): Theme {
+export function createTheme({ doc, storage, media, events, lightDark }: ThemeDeps): Theme {
   let choice = readTheme(storage);
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of listeners) listener();
   };
-  applyTheme(doc, choice);
+  applyTheme(doc, choice, lightDark);
   // 다른 탭이 바꾸거나 지웠다. key가 null이면 그 탭이 저장소를 통째로 비운 것이다.
   events.addEventListener("storage", (event) => {
     const key = (event as StorageEvent).key;
@@ -102,19 +112,19 @@ export function createTheme({ doc, storage, media, events }: ThemeDeps): Theme {
     const next = readTheme(storage);
     if (next === choice) return;
     choice = next;
-    applyTheme(doc, choice);
+    applyTheme(doc, choice, lightDark);
     notify();
   });
   // 색은 CSS가 바로 따라간다. 여기서는 색을 직접 고르는 것(Apple 버튼)에 알리기만 한다.
   media.addEventListener("change", notify);
   return {
     choice: () => choice,
-    shown: () => shownTheme(choice, media.matches),
+    shown: () => shownTheme(choice, media.matches, lightDark),
     set(next) {
       if (next === choice) return;
       choice = next;
       saveTheme(storage, next);
-      applyTheme(doc, next);
+      applyTheme(doc, next, lightDark);
       notify();
     },
     subscribe(listener) {
@@ -133,6 +143,7 @@ export function pageTheme(): Theme {
     storage: browserStorage(),
     media: matchMedia("(prefers-color-scheme: dark)"),
     events: window,
+    lightDark: knowsLightDark(),
   });
   return current;
 }

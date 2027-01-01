@@ -8,9 +8,11 @@
   } catch {
     // 저장소를 못 쓰면 시스템이다.
   }
-  if (choice === "system") return;
-  document.documentElement.setAttribute("data-theme", choice);
+  if (choice !== "system") document.documentElement.setAttribute("data-theme", choice);
+  // light-dark()를 모르는 브라우저는 색이 밝은 값뿐이라(tokens.css) 주소창 색도 밝은 쪽으로 둔다.
+  const shown = typeof CSS !== "undefined" && CSS.supports("color", "light-dark(#000, #fff)") ? choice : "light";
+  if (shown === "system") return;
   for (const meta of document.querySelectorAll('meta[name="theme-color"][data-scheme]')) {
-    meta.setAttribute("media", meta.getAttribute("data-scheme") === choice ? "all" : "not all");
+    meta.setAttribute("media", meta.getAttribute("data-scheme") === shown ? "all" : "not all");
   }
 })();
