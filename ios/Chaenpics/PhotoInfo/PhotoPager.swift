@@ -21,7 +21,7 @@ struct PhotoPager: View {
     /// 장이 넘어가는 동안 true다. 그동안 `photoId`는 아직 앞 장이다.
     var isTurning: Binding<Bool>?
     /// 위아래로 끄는 손가락. nil이면 받지 않아 바깥 스크롤이 받는다. 라이브 포토를 길게 누르는 중에는 시작하지 않는다.
-    var verticalDrag: (changed: (CGFloat) -> Void, ended: (CGFloat) -> Void)?
+    var verticalDrag: (changed: (CGFloat) -> Void, ended: (CGFloat) -> Void, cancelled: () -> Void)?
     /// 사진만 보이고 원래 크기일 때 아래로 끌거나 오므려 화면을 닫을 수 있는지(iOS의 확대 전환으로 들어왔을 때).
     var dismiss: (() -> Void)?
     /// 휴지통으로 보내 사라지는 중인 장. 가운데로 줄며 흐려진다. 움직임 줄이기를 켰으면 줄지 않고 흐려지기만 한다.
@@ -48,7 +48,10 @@ struct PhotoPager: View {
         Pager(
             ids: photoIds, selection: $photoId,
             verticalDrag: verticalDrag.map { drag in
-                .init(canBegin: { !liveVideos.ignoresTap(on: photoId) && !videos.isScrubbing }, changed: drag.changed, ended: drag.ended)
+                .init(
+                    canBegin: { !liveVideos.ignoresTap(on: photoId) && !videos.isScrubbing },
+                    changed: drag.changed, ended: drag.ended, cancelled: drag.cancelled
+                )
             },
             isTurning: isTurning,
             zoom: zoomGestures,

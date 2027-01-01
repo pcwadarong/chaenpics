@@ -188,7 +188,8 @@ struct PhotoScreen: View {
                         // 정보가 열린 동안의 위아래 끌기는 바깥 스크롤이 받는다.
                         verticalDrag: panel.isOpen ? nil : (
                             changed: { panel.drag(lift: $0, over: wholeHeight - openHeight) },
-                            ended: { velocity in releaseDrag(velocity: velocity, over: wholeHeight - openHeight) }
+                            ended: { velocity in releaseDrag(velocity: velocity, over: wholeHeight - openHeight) },
+                            cancelled: { cancelDrag() }
                         ),
                         dismiss: PhotoZoomTransition.isActive(namespace: zoomNamespace, reduceMotion: reduceMotion) ? { dismiss() } : nil,
                         vanishing: vanishingId
@@ -348,6 +349,13 @@ struct PhotoScreen: View {
     private func releaseDrag(velocity: CGFloat, over distance: CGFloat) {
         guard let progress = panel.dragProgress else { return }
         move(open: InfoPanel.opens(at: progress, velocity: velocity), velocity: velocity, over: distance)
+    }
+
+    /// 둘째 손가락이 닿아 끌기를 거뒀다. 놓은 자리가 아니라 잡기 전에 가던 쪽으로 돌아간다.
+    private func cancelDrag() {
+        guard panel.dragProgress != nil else { return }
+        if reduceMotion { return panel.jump(open: panel.isOpen) }
+        panel.cancelDrag(at: Date.timeIntervalSinceReferenceDate)
     }
 
     /// 정보를 닫는다. 정보를 더 올려 봤으면 스크롤을 맨 위로 되돌리되 그만큼 위로 옮겨 그려, 보이던 자리에서 닫히기 시작한다.

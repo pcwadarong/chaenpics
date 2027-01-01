@@ -70,6 +70,40 @@ struct InfoPanelTests {
         #expect(!panel.isOpen)
     }
 
+    @Test("닫히는 중에 반 넘은 자리에서 잡은 끌기를 거둘 때, 다시 열지 않고 잡기 전처럼 닫혀야 한다")
+    func cancelsDragWhileClosing() {
+        var panel = InfoPanel(isOpen: true)
+        panel.move(open: false, at: 0)
+        panel.tick(at: 0.02)
+        panel.drag(lift: 0, over: 400)
+        #expect(panel.progress >= 0.5)
+        #expect(InfoPanel.opens(at: panel.progress, velocity: 0), "손을 뗀 것으로 다루면 다시 열린다")
+
+        panel.cancelDrag(at: 1)
+        #expect(!panel.isOpen)
+        #expect(panel.dragProgress == nil)
+        #expect(panel.isMoving)
+        // 취소 뒤에 오는 손 뗌 알림은 할 일이 없다.
+        panel.endDrag(velocity: 0)
+        #expect(!panel.isOpen)
+        panel.tick(at: 10)
+        #expect(panel.progress == 0)
+        #expect(!panel.isMoving)
+    }
+
+    @Test("닫힌 데서 올리던 끌기를 거둘 때, 반을 넘겼어도 닫혀야 하고 끌지 않았으면 그대로여야 한다")
+    func cancelsLift() {
+        var panel = InfoPanel()
+        panel.cancelDrag(at: 0)
+        #expect(!panel.isMoving)
+
+        panel.drag(lift: 300, over: 400)
+        panel.cancelDrag(at: 0)
+        #expect(!panel.isOpen)
+        panel.tick(at: 10)
+        #expect(panel.progress == 0)
+    }
+
     @Test("거리를 모를 때, 끌어도 자리가 바뀌지 않아야 한다")
     func ignoresZeroDistance() {
         var panel = InfoPanel()

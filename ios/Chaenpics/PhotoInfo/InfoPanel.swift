@@ -76,6 +76,13 @@ struct InfoPanel: Equatable {
         move(open: Self.opens(at: dragProgress, velocity: velocity), velocity: velocity, over: distance, at: time)
     }
 
+    /// 끌기를 거둔다. 손을 뗀 것과 달리 끌던 자리를 보지 않고, 잡기 전에 가던 쪽(`isOpen`)으로 `time`부터 돌아간다.
+    /// 닫히는 중에 반 넘은 자리에서 잡았어도 닫힌다.
+    mutating func cancelDrag(at time: TimeInterval) {
+        guard dragProgress != nil else { return }
+        move(open: isOpen, at: time)
+    }
+
     /// `time`부터 `open` 쪽으로 움직인다. `velocity`는 pt/초(위로가 +)이고, `distance`는 사진만인 자리에서 다 열린 자리까지다.
     /// 움직이는 중에 다시 부르면 그때의 빠르기를 이어받는다(i를 잇달아 누를 때).
     mutating func move(open: Bool, velocity: CGFloat = 0, over distance: CGFloat = 1, at time: TimeInterval) {

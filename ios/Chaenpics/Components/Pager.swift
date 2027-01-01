@@ -25,6 +25,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         var canBegin: () -> Bool = { true }
         let changed: (_ lift: CGFloat) -> Void
         let ended: (_ velocity: CGFloat) -> Void
+        /// 끌기를 거둔다. 놓은 자리와 상관없이 잡기 전으로 돌아간다. 뒤따라 오는 `ended`는 할 일이 없어야 한다.
+        let cancelled: () -> Void
     }
 
     func makeUIViewController(context: Context) -> UIPageViewController {
@@ -404,7 +406,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             undoingForPinch = true
             switch motion {
             case .liftingInfo:
-                pager.verticalDrag?.changed(0)
+                // 잡은 자리로 되돌려 놓기만 하면, 닫히는 중에 반 넘은 자리에서 잡았을 때 취소의 `ended(0)`이 다시 연다.
+                pager.verticalDrag?.cancelled()
                 cancel(verticalPanRecognizer)
             case .closing: cancel(verticalPanRecognizer)
             case .movingPhoto: cancel(zoomPan)
