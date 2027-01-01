@@ -482,9 +482,9 @@ struct FacePicks: View {
         Button { viewing = ViewedFace(id: member.id) } label: {
             Image(systemName: "arrow.up.left.and.arrow.down.right")
                 .font(.system(size: markSize * 0.6, weight: .bold))
-                .foregroundStyle(Theme.Colors.white)
+                .foregroundStyle(Theme.Colors.Fixed.white)
                 .frame(width: markSize, height: markSize)
-                .background(Theme.Colors.ink)
+                .background(Theme.Colors.Fixed.ink)
                 .padding(1)
                 // 글자를 키워 표시가 커져도 누르는 자리가 표시보다 작아지지 않는다.
                 .frame(
@@ -513,11 +513,11 @@ struct PickMark: View {
     var body: some View {
         Image(systemName: "checkmark")
             .font(.system(size: size * 0.55, weight: .bold))
-            .foregroundStyle(Theme.Colors.ink)
+            .foregroundStyle(Theme.Colors.Fixed.ink)
             .opacity(isPicked ? 1 : 0)
             .frame(width: size, height: size)
-            .background(isPicked ? Theme.Colors.accent : Theme.Colors.white)
-            .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
+            .background(isPicked ? Theme.Colors.Fixed.accent : Theme.Colors.Fixed.white)
+            .overlay { Rectangle().strokeBorder(Theme.Colors.Fixed.ink, lineWidth: Theme.Shape.outline) }
             .accessibilityHidden(true)
     }
 }
@@ -536,7 +536,7 @@ struct FaceSquare: View {
                 // 이름이 정해진 인물의 대표 얼굴이라 묻지 않는다. 테두리를 두지 않는다.
                 ThumbnailView(photoId: photoId, repository: repository, face: face, outlinesFace: false)
             } else {
-                Theme.Colors.white
+                Theme.Colors.surface
             }
         }
         .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }

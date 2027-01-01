@@ -227,9 +227,9 @@ struct PlaceSearchMap: View {
             // 가운데 표시. 사진 핀처럼 모서리 없는 네모다.
             .overlay {
                 Rectangle()
-                    .fill(Theme.Colors.accent)
+                    .fill(Theme.Colors.Fixed.accent)
                     .frame(width: 14, height: 14)
-                    .border(Theme.Colors.ink, width: Theme.Shape.outline)
+                    .border(Theme.Colors.Fixed.ink, width: Theme.Shape.outline)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

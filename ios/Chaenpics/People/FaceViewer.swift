@@ -378,7 +378,7 @@ private struct FaceMark: View {
 
     var body: some View {
         Rectangle()
-            .strokeBorder(Theme.Colors.accent, lineWidth: Theme.Shape.faceOutline)
+            .strokeBorder(Theme.Colors.Fixed.accent, lineWidth: Theme.Shape.faceOutline)
             .frame(width: frame.width, height: frame.height)
             .position(x: frame.midX, y: frame.midY)
             .allowsHitTesting(false)

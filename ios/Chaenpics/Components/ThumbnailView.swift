@@ -125,10 +125,10 @@ struct ThumbnailView: View {
                         .resizable()
                         .frame(width: image.size.width * scale, height: image.size.height * scale)
                         .offset(x: -crop.minX * scale, y: -crop.minY * scale)
-                    if dimmed { Theme.Colors.white.opacity(0.6) }
+                    if dimmed { Theme.Colors.surface.opacity(0.6) }
                     if outlined, let mark = FaceCrop.outline(of: face, in: image.size, crop: crop) {
                         Rectangle()
-                            .strokeBorder(Theme.Colors.accent, lineWidth: Theme.Shape.faceOutline)
+                            .strokeBorder(Theme.Colors.Fixed.accent, lineWidth: Theme.Shape.faceOutline)
                             .frame(width: mark.width * proxy.size.width, height: mark.height * proxy.size.height)
                             .offset(x: mark.minX * proxy.size.width, y: mark.minY * proxy.size.height)
                     }
@@ -137,7 +137,7 @@ struct ThumbnailView: View {
                         .resizable()
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
-                    if dimmed { Theme.Colors.white.opacity(0.6) }
+                    if dimmed { Theme.Colors.surface.opacity(0.6) }
                 }
             }
         }

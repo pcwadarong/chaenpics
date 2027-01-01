@@ -77,7 +77,7 @@ struct BorrowedPlaceRow: View {
                     .centeredMetaFont(.small)
                     .foregroundStyle(Theme.Colors.pencil)
             }
-            .background(isPicked ? Theme.Colors.accent : Theme.Colors.white)
+            .background(isPicked ? Theme.Colors.accent : Theme.Colors.surface)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(place.clock.map { "\(place.title), \($0)에 찍은 사진의 장소" } ?? "\(place.title), 같은 날 사진의 장소")

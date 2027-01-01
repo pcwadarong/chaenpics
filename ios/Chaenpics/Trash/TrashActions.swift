@@ -18,7 +18,7 @@ struct TrashActionBar: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(summary)
                 .font(Theme.Fonts.meta())
-                .foregroundStyle(Theme.Colors.white)
+                .foregroundStyle(Theme.Colors.onInk)
             HStack(spacing: 6) {
                 if let selectAll {
                     SelectionBarButton(title: "모두 선택", action: selectAll)

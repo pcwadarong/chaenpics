@@ -146,7 +146,7 @@ private struct CleanupGridCell: View {
             Button(action: open) {
                 ThumbnailView(photoId: photo.id, editJson: photo.editJson, repository: repository, size: .large, fitsInside: true)
                     .aspectRatio(1, contentMode: .fit)
-                    .background(Theme.Colors.white)
+                    .background(Theme.Colors.surface)
                     .photoZoomSource(photo.id)
                     .contentShape(.rect)
             }
@@ -261,11 +261,11 @@ struct CleanupSelectionBar<Buttons: View>: View {
             HStack(spacing: 8) {
                 Text(summary)
                     .font(Theme.Fonts.meta())
-                    .foregroundStyle(Theme.Colors.white)
+                    .foregroundStyle(Theme.Colors.onInk)
                 Spacer(minLength: 0)
                 Button("고르기 해제", action: clear)
                     .buttonStyle(OutlineButtonStyle(
-                        height: 32, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+                        height: 32, prominence: .onInk(Theme.Colors.onInk), typeface: .body(Theme.Fonts.label)
                     ))
                     .padding(.vertical, (32 - Theme.Spacing.minTouchTarget) / 2)
             }

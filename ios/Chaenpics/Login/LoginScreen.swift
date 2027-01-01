@@ -54,6 +54,8 @@ extension EnvironmentValues {
 /// 시안 Login.dc.html. 가운데 앱 이름, 아래에 안내 한 칸과 Apple 버튼.
 struct LoginScreen: View {
     let model: LoginModel
+    /// 애플 로그인 버튼은 색을 고를 수 없고 흰색과 검정 중 하나다. 어두운 바탕에서는 흰색을 쓴다(애플 HIG).
+    @Environment(\.colorScheme) private var colorScheme
 
     /// 안내 칸의 높이(시안 64pt)와 버튼과의 간격(12pt). 안내가 없어도 자리를 비워 둬서 버튼이 움직이지 않는다.
     static let noticeHeight: CGFloat = 64
@@ -83,6 +85,8 @@ struct LoginScreen: View {
         .background(Theme.Colors.paper)
     }
 
+    private var isDark: Bool { colorScheme == .dark }
+
     private var appleButton: some View {
         SignInWithAppleButton(.signIn) { request in
             // 이름과 메일은 받지 않는다. 그래야 identity token에도 메일이 없다(docs/APPLE.md 8번).
@@ -91,13 +95,15 @@ struct LoginScreen: View {
         } onCompletion: { result in
             Task { await model.finish(AppleSignInOutcome(result)) }
         }
-        .signInWithAppleButtonStyle(.black)
+        .signInWithAppleButtonStyle(isDark ? .white : .black)
+        // 버튼 모양은 처음 만들 때만 정해져, 테마가 바뀌면 새로 만든다.
+        .id(isDark)
         .frame(height: Self.buttonHeight)
-        // 시스템 버튼은 모서리 반경을 바꿀 수 없다. 둥근 모서리 밖의 빈 곳을 같은 검정으로 채워 각진 모서리로 보이게 한다.
-        .background(Color.black)
+        // 시스템 버튼은 모서리 반경을 바꿀 수 없다. 둥근 모서리 밖의 빈 곳을 같은 색으로 채워 각진 모서리로 보이게 한다.
+        .background(isDark ? Color.white : Color.black)
         .disabled(model.isSigningIn)
         .overlay {
-            if model.isSigningIn { ProgressView().tint(.white) }
+            if model.isSigningIn { ProgressView().tint(isDark ? .black : .white) }
         }
     }
 }

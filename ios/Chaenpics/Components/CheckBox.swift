@@ -16,11 +16,11 @@ struct CheckBox: View {
     var body: some View {
         Image(systemName: "checkmark")
             .font(.system(size: size * 0.55, weight: .bold))
-            .foregroundStyle(Theme.Colors.ink)
+            .foregroundStyle(Theme.Colors.Fixed.ink)
             .opacity(isOn ? 1 : 0)
             .frame(width: size, height: size)
-            .background(isOn ? Theme.Colors.accent : Theme.Colors.white.opacity(0.85))
-            .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
+            .background(isOn ? Theme.Colors.Fixed.accent : Theme.Colors.Fixed.white.opacity(0.85))
+            .overlay { Rectangle().strokeBorder(Theme.Colors.Fixed.ink, lineWidth: Theme.Shape.outline) }
     }
 }
 
@@ -28,8 +28,8 @@ struct CheckBox: View {
 struct PickedCellRing: View {
     var body: some View {
         Rectangle()
-            .strokeBorder(Theme.Colors.accent, lineWidth: 3)
-            .overlay { Rectangle().inset(by: 3).strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
+            .strokeBorder(Theme.Colors.Fixed.accent, lineWidth: 3)
+            .overlay { Rectangle().inset(by: 3).strokeBorder(Theme.Colors.Fixed.ink, lineWidth: Theme.Shape.outline) }
             .allowsHitTesting(false)
     }
 }

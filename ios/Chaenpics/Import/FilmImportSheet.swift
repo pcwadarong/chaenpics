@@ -176,7 +176,7 @@ struct FilmImportSheet: View {
                 .shrinksToMinimum(from: .footnote)
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
-                .card(fill: isEditing ? Theme.Colors.accent : Theme.Colors.white)
+                .card(fill: isEditing ? Theme.Colors.accent : Theme.Colors.surface)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -229,7 +229,7 @@ struct FilmImportSheet: View {
         .padding(.leading, 14)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .card(fill: form.isFolderSuggested ? Theme.Colors.accent : Theme.Colors.white)
+        .card(fill: form.isFolderSuggested ? Theme.Colors.accent : Theme.Colors.surface)
     }
 
     // MARK: 가져오기

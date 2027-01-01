@@ -67,7 +67,7 @@ struct DateSuggestionRow: View {
         Button { open(photo) } label: {
             ThumbnailView(photoId: photo.id, editJson: photo.editJson, repository: repository, size: .large, fitsInside: true)
                 .aspectRatio(1, contentMode: .fit)
-                .background(Theme.Colors.white)
+                .background(Theme.Colors.surface)
                 .photoZoomSource(photo.id)
                 .contentShape(.rect)
         }

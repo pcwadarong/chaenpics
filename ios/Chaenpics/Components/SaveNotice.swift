@@ -71,7 +71,7 @@ struct SaveNotice<ButtonDialog: ViewModifier>: View {
             shape
                 .fill(.ultraThinMaterial)
                 .overlay(shape.fill(Theme.Colors.paper.opacity(0.35)))
-                .shadow(color: Theme.Colors.ink.opacity(0.12), radius: 10, y: 2)
+                .shadow(color: Theme.Colors.shadow, radius: 10, y: 2)
         }
         .accessibilityElement(children: .contain)
         .padding(.horizontal, Theme.Spacing.screenMargin)

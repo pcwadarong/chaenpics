@@ -22,6 +22,8 @@ enum OverSheetNotice {
         let window = self.window ?? PassthroughWindow(windowScene: scene)
         // 시트와 확인 창보다 위, 키보드는 아래쪽이라 위쪽 자리를 가리지 않는다.
         window.windowLevel = .alert + 1
+        // 앱 창과 따로 있는 창이라 설정의 테마를 직접 건다.
+        window.overrideUserInterfaceStyle = AppTheme.stored().interfaceStyle
         window.rootViewController = host
         window.isHidden = false
         self.window = window

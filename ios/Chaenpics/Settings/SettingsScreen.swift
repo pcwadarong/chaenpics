@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 설정 탭. 알림, 집 위치, 비슷한 사진 기준, 웹 바로가기가 있다. 시안이 없어 `docs/DESIGN.md`의 토큰과 공용 컴포넌트로 만들었다.
+/// 설정 탭. 알림, 집 위치, 비슷한 사진 기준, 테마, 웹 바로가기가 있다. 시안이 없어 `docs/DESIGN.md`의 토큰과 공용 컴포넌트로 만들었다.
 /// 설명 줄은 두지 않는다(소유자 결정, 2026-12-28). 놀랄 수 있는 것은 VoiceOver 힌트로만 알린다.
 struct SettingsScreen: View {
     let notifier: PhoneNotifier
@@ -15,6 +15,7 @@ struct SettingsScreen: View {
     @State private var placeEdit: PlaceEdit?
     @State private var confirmsSignOut = false
     @AppStorage(SimilarSettings.levelKey) private var similarLevel = SimilarSettings.levelDefault
+    @AppStorage(AppTheme.key) private var theme = AppTheme.defaultTheme
     #if DEBUG
     @State private var showsThresholdLab = false
     #endif
@@ -44,6 +45,10 @@ struct SettingsScreen: View {
                         sectionTitle("비슷한 사진")
                             .accessibilityHint("직접 묶거나 푼 건 두고, 다음에 앱을 열 때 다시 묶어요")
                         SegmentPicker(options: SimilarSettings.Level.allCases, selection: $similarLevel, title: \.title)
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        sectionTitle("테마")
+                        SegmentPicker(options: AppTheme.allCases, selection: $theme, title: \.title)
                     }
                     if webURL != nil || signOut != nil {
                         webAndAccount

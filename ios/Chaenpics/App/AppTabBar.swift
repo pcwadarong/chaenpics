@@ -99,13 +99,13 @@ private struct TabBarBackground: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
             // 유리만 두면 어두운 사진 위에서 유리가 같이 어두워져 ink 아이콘과 글자가 묻힌다. 흰빛을 섞어 늘 밝게 둔다.
-            content.glassEffect(.regular.tint(Theme.Colors.white.opacity(0.8)), in: .capsule)
+            content.glassEffect(.regular.tint(Theme.Colors.surface.opacity(0.8)), in: .capsule)
         } else {
             content.background {
                 Capsule()
                     .fill(.ultraThinMaterial)
                     .overlay(Capsule().fill(Theme.Colors.paper.opacity(0.35)))
-                    .shadow(color: Theme.Colors.ink.opacity(0.12), radius: 10, y: 2)
+                    .shadow(color: Theme.Colors.shadow, radius: 10, y: 2)
             }
         }
     }

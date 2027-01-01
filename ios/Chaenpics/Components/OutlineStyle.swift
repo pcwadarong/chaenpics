@@ -3,7 +3,7 @@ import SwiftUI
 extension View {
     /// 잉크 외곽선. 메인 색 버튼과 고른 칩, 연결 그림의 상자처럼 진한 테두리가 뜻을 가진 곳에만 쓴다(docs/DESIGN.md "테두리").
     /// 시안처럼 선 두께만큼 안쪽 내용이 밀린다.
-    func outlined(fill: Color = Theme.Colors.white, stroke: Color = Theme.Colors.ink) -> some View {
+    func outlined(fill: Color = Theme.Colors.surface, stroke: Color = Theme.Colors.ink) -> some View {
         padding(Theme.Shape.outline)
             // 상태 막대에 닿은 버튼의 바탕이 상태 막대까지 번지지 않게 한다.
             .background(fill, ignoresSafeAreaEdges: [])
@@ -14,7 +14,7 @@ extension View {
 
     /// 정보를 묶는 카드와 박스, 입력창. 바탕에 연한 테두리를 둘러 종이 위에서 묶음의 끝이 보이게 한다.
     /// 테두리는 안쪽에 겹쳐 그려 크기를 바꾸지 않는다.
-    func card(fill: Color = Theme.Colors.white) -> some View {
+    func card(fill: Color = Theme.Colors.surface) -> some View {
         background(fill, ignoresSafeAreaEdges: [])
             .overlay {
                 Rectangle()
@@ -94,10 +94,10 @@ struct OutlineButtonStyle: ButtonStyle {
     private func box(_ label: some View) -> some View {
         switch prominence {
         case .normal: filled(label, fill: Theme.Colors.ink.opacity(Self.tint))
-        case .primary: filled(label, fill: Theme.Colors.ink, color: Theme.Colors.white)
+        case .primary: filled(label, fill: Theme.Colors.ink, color: Theme.Colors.onInk)
         case .selected: innerText(label).outlined(fill: Theme.Colors.accent)
         case .dashed: innerText(label).dashedOutline()
-        case .destructive: filled(label, fill: Theme.Colors.red, color: Theme.Colors.white)
+        case .destructive: filled(label, fill: Theme.Colors.red, color: Theme.Colors.onInk)
         case .onInk(let color): filled(label, fill: color.opacity(Self.onInkTint), color: color)
         case .accentOnInk: filled(label, fill: Theme.Colors.accent)
         case .plain: filled(label, fill: .clear)

@@ -74,11 +74,11 @@ private struct ScrollDateLabel: View {
         let isShown = date.isScrolling && date.text != nil
         Text(date.text ?? " ")
             .centeredMetaFont(.small)
-            .foregroundStyle(Theme.Colors.white)
+            .foregroundStyle(Theme.Colors.Fixed.white)
             .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Theme.Colors.ink.opacity(0.85))
+            .background(Theme.Colors.Fixed.ink.opacity(0.85))
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { date.lineY = $0 }
             .padding(.top, 8)
             .opacity(isShown ? 1 : 0)

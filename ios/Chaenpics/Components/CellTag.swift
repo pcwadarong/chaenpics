@@ -11,11 +11,11 @@ struct CellTag: View {
     var body: some View {
         Text(text)
             .font(Theme.Fonts.caption.weight(.bold))
-            .foregroundStyle(Theme.Colors.ink)
+            .foregroundStyle(Theme.Colors.Fixed.ink)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Theme.Colors.accent)
-            .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline) }
+            .background(Theme.Colors.Fixed.accent)
+            .overlay { Rectangle().strokeBorder(Theme.Colors.Fixed.ink, lineWidth: Theme.Shape.outline) }
             .padding(6)
             .dynamicTypeSize(Self.typeSizes)
             .allowsHitTesting(false)

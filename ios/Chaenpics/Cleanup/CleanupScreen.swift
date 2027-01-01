@@ -316,7 +316,7 @@ private struct CleanupHome: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .frame(minWidth: 136, minHeight: Theme.Spacing.minTouchTarget, alignment: .leading)
-            .card(fill: isSelected ? Theme.Colors.accent : Theme.Colors.white)
+            .card(fill: isSelected ? Theme.Colors.accent : Theme.Colors.surface)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

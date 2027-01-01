@@ -60,6 +60,6 @@ struct FolderTreeRow: View {
             .accessibilityAddTraits(isPicked ? .isSelected : [])
         }
         .buttonStyle(.plain)
-        .background(isPicked ? Theme.Colors.accent.opacity(0.3) : Theme.Colors.white)
+        .background(isPicked ? Theme.Colors.accent.opacity(0.3) : Theme.Colors.surface)
     }
 }

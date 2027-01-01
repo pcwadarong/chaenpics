@@ -821,11 +821,11 @@ private struct PhotoCellView: View {
         MetaBadge(text: "▤ \(count.countText)")
             .background {
                 Rectangle()
-                    .fill(Theme.Colors.white)
+                    .fill(Theme.Colors.Fixed.white)
                     .overlay {
                         Rectangle()
                             .inset(by: -Theme.Shape.divider)
-                            .strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.divider)
+                            .strokeBorder(Theme.Colors.Fixed.ink, lineWidth: Theme.Shape.divider)
                     }
                     .offset(x: 3, y: -3)
             }
@@ -838,10 +838,10 @@ private struct FavoriteBadge: View {
     var body: some View {
         Text("★")
             .font(.system(size: Theme.Fonts.badgeSymbol * scale))
-            .foregroundStyle(Theme.Colors.ink)
+            .foregroundStyle(Theme.Colors.Fixed.ink)
             .frame(width: 20 * scale, height: 20 * scale)
-            .background(Theme.Colors.white)
-            .overlay { Rectangle().strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.divider) }
+            .background(Theme.Colors.Fixed.white)
+            .overlay { Rectangle().strokeBorder(Theme.Colors.Fixed.ink, lineWidth: Theme.Shape.divider) }
     }
 }
 
