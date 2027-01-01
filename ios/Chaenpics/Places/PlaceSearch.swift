@@ -224,12 +224,12 @@ struct PlaceSearchMap: View {
             .onMapCameraChange(frequency: .onEnd) { context in
                 search.moved(to: Coordinate(lat: context.region.center.latitude, lng: context.region.center.longitude))
             }
-            // 가운데 표시. 사진 핀처럼 모서리 없는 네모다.
+            // 가운데 표시. 사진 핀처럼 모서리 없는 네모다. 지도는 테마를 따라 어두워져 테두리는 바뀌는 ink로 둔다.
             .overlay {
                 Rectangle()
                     .fill(Theme.Colors.Fixed.accent)
                     .frame(width: 14, height: 14)
-                    .border(Theme.Colors.Fixed.ink, width: Theme.Shape.outline)
+                    .border(Theme.Colors.ink, width: Theme.Shape.outline)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

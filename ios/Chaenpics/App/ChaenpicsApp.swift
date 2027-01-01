@@ -14,8 +14,6 @@ struct ChaenpicsApp: App {
     @Environment(\.scenePhase) private var scenePhase
     /// 위젯을 누른 주소. 로그인 화면이 떠 있어도 받아 두었다가 앱 화면이 생기면 넘긴다.
     @State private var photoLinkInbox = PhotoLinkInbox()
-    /// 설정의 "테마". 창에 걸어 시트와 UIKit 화면까지 같이 바꾼다(`AppTheme.apply`).
-    @AppStorage(AppTheme.key) private var theme = AppTheme.defaultTheme
 
     init() {
         ExportWorkspace.removeLeftovers()
@@ -121,7 +119,8 @@ struct ChaenpicsApp: App {
                 }
             }
             .tint(Theme.Colors.accent)
-            .onChange(of: theme, initial: true) { theme.apply() }
+            // 설정의 "테마". 창에 걸어 시트와 UIKit 화면까지 같이 바꾼다(`AppTheme.apply`).
+            .followsAppTheme()
             .onOpenURL { photoLinkInbox.receive($0) }
             .environment(photoLinkInbox)
             // 정리 탭이 비슷한 사진을 찾으려고 남은 사진 수를 본다.

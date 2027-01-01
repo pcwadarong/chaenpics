@@ -43,3 +43,16 @@ enum AppTheme: String, CaseIterable, Sendable {
         }
     }
 }
+
+/// 앱의 맨 위 화면에 붙인다. 켤 때 저장된 값을 걸고, 설정에서 바꾸면 다시 건다.
+private struct AppThemeFollower: ViewModifier {
+    @AppStorage(AppTheme.key) private var theme = AppTheme.defaultTheme
+
+    func body(content: Content) -> some View {
+        content.onChange(of: theme, initial: true) { theme.apply() }
+    }
+}
+
+extension View {
+    func followsAppTheme() -> some View { modifier(AppThemeFollower()) }
+}

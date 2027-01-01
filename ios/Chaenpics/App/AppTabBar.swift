@@ -94,11 +94,11 @@ struct AppTabBar: View {
     }
 }
 
-/// 탭 막대의 바탕. iOS 26은 흰빛을 섞은 시스템 유리, 그 아래는 흐린 재료 위에 종이를 옅게 덮고 약한 그림자를 둔다.
+/// 탭 막대의 바탕. iOS 26은 surface를 섞은 시스템 유리, 그 아래는 흐린 재료 위에 종이를 옅게 덮고 약한 그림자를 둔다.
 private struct TabBarBackground: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
-            // 유리만 두면 어두운 사진 위에서 유리가 같이 어두워져 ink 아이콘과 글자가 묻힌다. 흰빛을 섞어 늘 밝게 둔다.
+            // 유리만 두면 뒤 사진의 밝기를 따라가 ink 아이콘과 글자가 묻힌다. surface를 섞어 테마의 바탕 밝기에 묶어 둔다.
             content.glassEffect(.regular.tint(Theme.Colors.surface.opacity(0.8)), in: .capsule)
         } else {
             content.background {

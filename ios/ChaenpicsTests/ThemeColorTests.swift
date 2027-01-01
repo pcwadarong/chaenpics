@@ -42,6 +42,47 @@ struct AppThemeTests {
         AppTheme.stored().apply(to: [scene])
     }
 
+    /// 켤 때는 값이 바뀌지 않아도 저장된 테마를 창에 건다. 앱 화면이 붙이는 `followsAppTheme`을 새 창에 띄워 본다.
+    @MainActor
+    @Test func appliesTheStoredThemeOnLaunch() async throws {
+        let before = UserDefaults.standard.string(forKey: AppTheme.key)
+        defer { UserDefaults.standard.set(before, forKey: AppTheme.key) }
+        // 앱 창도 같은 값을 보고 있어 저장하면 모든 창에 걸린다. 그게 끝난 뒤에 새 창을 만들어야 새 화면이 건 것만 본다.
+        for theme in [AppTheme.dark, .light] {
+            UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
+            try await waitUntil { UIApplication.shared.appWindows.allSatisfy { $0.overrideUserInterfaceStyle == theme.interfaceStyle } }
+            let screen = try HostedScreen(Color.clear)
+            #expect(screen.window.overrideUserInterfaceStyle == .unspecified)
+            let launched = try HostedScreen(Color.clear.followsAppTheme())
+            try await waitUntil { launched.window.overrideUserInterfaceStyle == theme.interfaceStyle }
+            #expect(launched.window.overrideUserInterfaceStyle == theme.interfaceStyle)
+        }
+    }
+
+    /// 시트 위 알림은 앱 창과 따로 뜨는 창이라 띄울 때 저장된 테마를 직접 건다.
+    @MainActor
+    @Test func overSheetNoticeFollowsTheStoredTheme() {
+        let before = UserDefaults.standard.string(forKey: AppTheme.key)
+        defer {
+            OverSheetNotice.hide()
+            UserDefaults.standard.set(before, forKey: AppTheme.key)
+        }
+        for theme in [AppTheme.dark, .light, .system] {
+            UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
+            OverSheetNotice.show("알림") {}
+            let window = UIApplication.shared.appWindows.first { $0.windowLevel == .alert + 1 && !$0.isHidden }
+            #expect(window?.overrideUserInterfaceStyle == theme.interfaceStyle)
+            OverSheetNotice.hide()
+        }
+    }
+
+    @MainActor
+    private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 where !condition() {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     /// 설정에서 고르면 바로 저장되고 앱의 창이 바뀐다. 시스템으로 돌아가면 창에 건 것이 풀린다.
     @MainActor
     @Test func settingsPickerChangesTheWindow() async throws {
@@ -203,4 +244,8 @@ private struct RGB {
         func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
     }
+}
+
+private extension UIApplication {
+    var appWindows: [UIWindow] { connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows) }
 }
