@@ -16,7 +16,7 @@ export const APPLE_SERVICES_ID = "com.pcwadarong.chaenpics.web";
  */
 export const RETURN_PATH = "/login";
 
-type AppleIdJs = { auth: { init: (config: Record<string, unknown>) => void } };
+export type AppleIdJs = { auth: { init: (config: Record<string, unknown>) => void } };
 
 declare global {
   interface Window {

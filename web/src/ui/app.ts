@@ -16,6 +16,7 @@ import { homeFolderCards } from "./folderCards.ts";
 import { createNav, type Layer } from "./history.ts";
 import { markPicked, photoGrid } from "./photoGrid.ts";
 import { emptySearch, type Place, readUrl, sameView, type View } from "./route.ts";
+import { bindThemeSelect, knowsLightDark, pageTheme, THEME_CHOICES } from "./theme.ts";
 import { openViewer, type Viewer } from "./viewer.ts";
 
 /**
@@ -58,6 +59,7 @@ export function mountApp(
   let screen = new AbortController();
 
   // 좁은 창에서는 사이드바를 숨기고 위 막대의 단추로 서랍에 담아 연다. 폭은 app.css의 @media와 같다.
+  const theme = themeField();
   const opener = iconButton("menu", "폴더 목록", () => folders.open(), "menu-button");
   opener.setAttribute("aria-haspopup", "dialog");
   opener.setAttribute("aria-expanded", "false");
@@ -89,6 +91,7 @@ export function mountApp(
         },
         "link-button",
       ),
+      theme.element,
       onSignOut && signOutButton(onSignOut),
     ),
   );
@@ -99,9 +102,10 @@ export function mountApp(
     h("div", { class: "main" }, h("header", { class: "topbar" }, opener, h("p", { class: "app-name", text: "chaenpics" })), pane),
   );
   const drawerDialog = h("dialog", { class: "drawer", attrs: { "aria-label": "폴더 목록" } });
-  // 다시 그릴 때마다(휴지통 보내기, 목록 새로 읽기) 지난 서랍이 창 폭을 지켜보던 것을 놓는다.
+  // 다시 그릴 때마다(휴지통 보내기, 목록 새로 읽기) 지난 서랍이 창 폭을 지켜보던 것과 지난 테마 칸을 놓는다.
   mounted.abort();
   mounted = new AbortController();
+  theme.follow(mounted.signal);
   const folders = drawer({ dialog: drawerDialog, sidebar, home: shell, opener, narrow: matchMedia(NARROW), signal: mounted.signal });
   root.replaceChildren(shell, drawerDialog);
   const nav = createNav({
@@ -541,7 +545,7 @@ export function mountApp(
     );
   }
 
-  /** 고르는 동안 그리드 아래에 붙는 막대. 앱의 선택 바처럼 ink 바탕에 장 수와 빨간 삭제다. */
+  /** 고르는 동안 그리드 아래에 붙는 막대. 앱의 선택 바처럼 막대 색(bar) 바탕에 장 수와 빨간 삭제다. */
   function selectionBar() {
     if (picked === null) {
       pickBar = null;
@@ -687,6 +691,26 @@ function signOutButton(onSignOut: () => Promise<SignOutResult>) {
     "link-button",
   );
   return element;
+}
+
+/**
+ * 테마 고르기. 브라우저의 고르기 칸이라 키보드와 화면 읽기가 그대로 된다. `follow`로 테마에 잇는다(`bindThemeSelect`).
+ * light-dark()를 모르는 브라우저는 색이 밝은 값뿐이라 골라도 달라지는 것이 없어 칸을 두지 않는다.
+ */
+function themeField() {
+  if (!knowsLightDark()) return { element: null, follow: () => {} };
+  const select = h("select", { class: "theme-select" });
+  for (const { value, label } of THEME_CHOICES) select.append(h("option", { text: label, attrs: { value } }));
+  return {
+    element: h(
+      "label",
+      { class: "theme-field" },
+      h("span", { text: "테마" }),
+      select,
+      h("span", { class: "theme-arrow", text: "▾", attrs: { "aria-hidden": "true" } }),
+    ),
+    follow: (signal: AbortSignal) => bindThemeSelect(select, pageTheme(), signal),
+  };
 }
 
 /** 사이드바의 검색. 맥의 사이드바 검색칸처럼 보이지만 누르면 검색 화면으로 간다. */

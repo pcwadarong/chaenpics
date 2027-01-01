@@ -14,28 +14,52 @@
   font-display: swap;
 }
 
+/*
+ * 색은 light-dark(밝은 값, 어두운 값)로 한 줄에 같이 둔다. 값은 docs/DESIGN.md "색"의 표와 같다(앱의 Theme.Colors).
+ * 어느 쪽을 쓸지는 color-scheme이 정한다. 시스템이면 브라우저 설정을 따르고, 고르면 html의 data-theme이 건다(src/ui/theme.ts).
+ */
 :root {
-  --ink: #1a1a1a;
-  --paper: #f5f5f3;
-  --white: #ffffff;
-  --pencil: #555555;
-  --line: #dcdcd8;
+  color-scheme: light dark;
+
+  --ink: light-dark(#1a1a1a, #ecebe6);
+  --paper: light-dark(#f5f5f3, #161615);
+  /* 한 층 위 바탕. 카드, 입력칸, 알림. */
+  --surface: light-dark(#ffffff, #1f1f1d);
+  /* ink와 red 바탕 위의 글자. 어두운 화면에서는 ink가 밝아지므로 어둡다. */
+  --on-ink: light-dark(#ffffff, #161615);
+  --pencil: light-dark(#555555, #a09f99);
+  --line: light-dark(#dcdcd8, #3a3a37);
+  /* 빈 사진 칸(line) 위의 글자. 어두운 화면에서 pencil은 line 위에서 4.3:1이라 ink 값을 쓴다. */
+  --on-line: light-dark(#555555, #ecebe6);
   /* 선택 상태, 추천, 받은 편지함 배너, 주요 버튼 하나에만. 메인 색을 바꿀 때는 이 값만 바꾼다. */
-  --accent: #85ced1;
+  --accent: light-dark(#85ced1, #2d6b6e);
   /* 삭제에만. ink 바탕 위의 삭제 버튼은 --red-on-ink(red는 ink 위에서 약 3.4:1). */
-  --red: #c93a15;
+  --red: light-dark(#c93a15, #e25c3c);
   --red-on-ink: #ff8a6b;
+  /* 화면 아래의 고르는 막대. 어두운 화면에서 ink로 뒤집으면 막대가 하얘져 눈부셔서 따로 둔다(DESIGN.md "막대는 뒤집지 않는다"). */
+  --bar: light-dark(#1a1a1a, #2c2c2a);
+  --on-bar: light-dark(#ffffff, #ecebe6);
+  /* 창(내보내기, 확인, 사진 보기)의 바탕. 어두운 화면에서는 테두리 없이 뒤판과 갈리게 막대(bar)만큼 밝힌다. */
+  --window: light-dark(#f5f5f3, #2c2c2a);
+
+  /*
+   * 사진 위에 얹는 표시(즐겨찾기, 동영상 길이, 고른 칸)와 사진 보기 바탕은 테마와 상관없다. 창의 뒤판도 그렇다(app.css의 ::backdrop).
+   * 뒤의 사진이 테마를 따라 바뀌지 않기 때문이다(DESIGN.md "사진 위 표시는 테마와 상관없다"). 밝은 값 그대로다.
+   */
+  --fixed-ink: #1a1a1a;
+  --fixed-white: #ffffff;
+  --fixed-mint: #85ced1;
 
   --radius: 0;
   --outline: 1.5px solid var(--ink);
   --divider: 1px solid var(--line);
   /* 카드와 안내 박스의 연한 테두리. 앱의 softEdge(ink 14%, docs/DESIGN.md "테두리")와 같다. */
-  --soft-edge: 1px solid rgb(26 26 26 / 0.14);
-  /* 보조 버튼과 칩의 옅은 바탕(ink 7%), 고른 나무 줄(ink 8%), 카드 안 구분선(ink 9%), 점선(ink 35%). docs/DESIGN.md "테두리". */
-  --soft-fill: rgb(26 26 26 / 0.07);
-  --soft-fill-strong: rgb(26 26 26 / 0.12);
-  --divider-soft: 1px solid rgb(26 26 26 / 0.09);
-  --rule: rgb(26 26 26 / 0.35);
+  --soft-edge: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  /* 선의 진하기는 ink에 곱해져 어두운 화면에서 같이 바뀐다. 보조 버튼과 칩의 옅은 바탕(ink 7%), 고른 나무 줄(ink 8%), 카드 안 구분선(ink 9%), 점선(ink 35%). docs/DESIGN.md "테두리". */
+  --soft-fill: color-mix(in srgb, var(--ink) 7%, transparent);
+  --soft-fill-strong: color-mix(in srgb, var(--ink) 12%, transparent);
+  --divider-soft: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+  --rule: color-mix(in srgb, var(--ink) 35%, transparent);
   --grid-gap: 2px;
   --page-inset: 20px;
   --hit: 44px;
@@ -48,4 +72,44 @@
   --font-body: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", system-ui, sans-serif;
   --font-title: "Neujot", var(--font-body);
   --font-meta: "Orbit", var(--font-body);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/*
+ * light-dark()를 모르는 브라우저(Chrome 123, Safari 17.5, Firefox 120 전)는 밝은 값만 쓴다. 값은 위의 밝은 값과 같다(theme.test.ts가 본다).
+ * color-scheme도 light로 묶는다. 다크를 골랐거나 시스템이 다크여도 색은 밝은 값이라, 그대로 두면 입력칸과 스크롤바만 어두워진다.
+ * `:root[data-theme]`은 위의 `[data-theme="dark"]`와 무게가 같고 뒤에 있어 이긴다. 보이는 쪽을 묻는 theme.ts의 shown()도 이때는 light다.
+ */
+@supports not (color: light-dark(#000, #fff)) {
+  :root,
+  :root[data-theme] {
+    color-scheme: light;
+  }
+
+  :root {
+    --ink: #1a1a1a;
+    --paper: #f5f5f3;
+    --surface: #ffffff;
+    --on-ink: #ffffff;
+    --pencil: #555555;
+    --line: #dcdcd8;
+    --on-line: #555555;
+    --accent: #85ced1;
+    --red: #c93a15;
+    --bar: #1a1a1a;
+    --on-bar: #ffffff;
+    --window: #f5f5f3;
+    --soft-edge: 1px solid rgb(26 26 26 / 0.14);
+    --soft-fill: rgb(26 26 26 / 0.07);
+    --soft-fill-strong: rgb(26 26 26 / 0.12);
+    --divider-soft: 1px solid rgb(26 26 26 / 0.09);
+    --rule: rgb(26 26 26 / 0.35);
+  }
 }

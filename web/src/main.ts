@@ -15,6 +15,7 @@ import { type MountedApp, mountApp, type SignOutResult, unmountApp } from "./ui/
 import { confirmSignOut } from "./ui/confirmSignOut.ts";
 import { button, h } from "./ui/dom.ts";
 import { isBusy, reloadOnPurpose } from "./ui/leaving.ts";
+import { pageTheme } from "./ui/theme.ts";
 import { isIosDevice } from "./upload/device.ts";
 import { mountUploader } from "./upload/uploadPanel.ts";
 
@@ -22,6 +23,8 @@ const app = document.querySelector<HTMLElement>("#app");
 /** 편집한 모습을 그리는 곳은 하나다. WebGL2 문맥 하나를 돌려 쓴다(docs/PHOTO_EDIT.md 4-2). */
 const { draw: drawEdit } = createEditRenderer();
 if (app === null) throw new Error("index.html에 #app이 없어요");
+// 첫 그리기 전의 테마는 theme-boot.js가 걸었다. 여기서는 다른 탭에서 바꾸는 것을 받기 시작한다.
+pageTheme();
 
 /**
  * 이 브라우저에 남긴 사진 정보가 어느 서버의 것인지. 배포한 웹은 출처(Pages 프로젝트)마다 서버가 하나라 출처로 가리고,
