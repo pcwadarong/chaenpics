@@ -134,6 +134,11 @@ struct PinchSequence {
     private mutating func update(pairChanged: Bool, time: TimeInterval, decide: Decide) {
         switch phase {
         case .possible:
+            // 기다리는 동안 두 손가락이 바뀌면 이전 두 손가락의 기록을 버린다. 남겨 두면 새로 벌린 첫 측정이 그 배율과 견줘져 속도가 -로 나온다.
+            if pairChanged {
+                last = nil
+                velocity = 0
+            }
             guard touches.count >= 2, touches.spread >= max(Self.beginSpread, touches.baseDistance * Self.beginRatio) else { return }
             measure(time)
             switch decide(scale, velocity) {

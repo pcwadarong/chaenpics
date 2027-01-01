@@ -149,6 +149,31 @@ struct TwoFingerPinchTests {
         #expect(abs(asked[1].velocity - 10.0 / 6) < 0.001)
     }
 
+    @Test("기다리는 동안 한 손가락을 바꿔 대고 벌리면, 이전 두 손가락의 기록과 견주지 않아 닫기에 넘기지 않고 시작해야 한다")
+    func swappedFingerWhileWaiting() {
+        var fingers = Fingers()
+        fingers.decision = .wait
+        fingers.down(0, 170, 400, at: 0)
+        fingers.down(1, 234, 400, at: 0)
+        // 사이 64pt에서 96pt로 벌렸지만 아직 시작할 수 없어 기다린다.
+        fingers.move(1, 266, 400, at: 0.1)
+        #expect(fingers.asked == 1)
+        #expect(fingers.sequence.phase == .possible)
+
+        fingers.up(1, at: 0.5)
+        fingers.down(2, 234, 400, at: 0.6)
+        var asked: [(scale: CGFloat, velocity: CGFloat)] = []
+        // 새 두 손가락이 64pt에서 72pt로 벌어진다. 사진 화면처럼 속도가 -거나, 속도가 0이고 오므렸으면 닫기에 넘긴다.
+        fingers.move([(2, 242, 400)], at: 0.85) { scale, velocity in
+            asked.append((scale, velocity))
+            return velocity < 0 || (velocity == 0 && scale < 1) ? .fail : .begin
+        }
+        #expect(asked.count == 1)
+        #expect(abs((asked.first?.scale ?? 0) - 1.125) < 0.001)
+        #expect(asked.first?.velocity == 0, "이전 두 손가락의 배율 1.5와 견줘 오므린 것으로 쟀다")
+        #expect(fingers.sequence.phase == .began)
+    }
+
     @Test("셋째 손가락은 무시하고, 벌리던 손가락 하나를 떼면 남은 두 손가락에서 배율을 다시 재야 한다. 한 손가락만 남아도 멈추지 않는다")
     func thirdFingerAndLifts() {
         var fingers = Fingers()
