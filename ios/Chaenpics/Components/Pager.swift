@@ -25,6 +25,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         var canBegin: () -> Bool = { true }
         let changed: (_ lift: CGFloat) -> Void
         let ended: (_ velocity: CGFloat) -> Void
+        /// 끌기를 거둔다. 놓은 자리와 상관없이 잡기 전으로 돌아간다. 뒤따라 오는 `ended`는 할 일이 없어야 한다.
+        let cancelled: () -> Void
     }
 
     func makeUIViewController(context: Context) -> UIPageViewController {
@@ -51,6 +53,11 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(pager: self) }
+
+    /// 벌리는 중에 화면이 사라지면 벌리기가 끝나지 않아, 꺼 둔 닫기와 쓸어 돌아가기를 여기서도 켠다.
+    static func dismantleUIViewController(_ controller: UIPageViewController, coordinator: Coordinator) {
+        coordinator.releaseClosers()
+    }
 
     final class PageController: UIHostingController<Page> {
         let id: ID
@@ -202,15 +209,12 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             // 손가락이 닿기만 해도 스크롤은 `isTracking`이라 `isMoving`으로는 거를 수 없다. 장이 실제로 움직이는 중만 막는다.
+            // 벌리기는 시작할지를 스스로 묻는다(`decidePinch`).
+            if recognizer === pinch { return true }
             guard let view = recognizer.view, !Self.isPaging(view), !pager.holdsPage else { return false }
             let gestures = zoomGestures
             switch recognizer {
             case doubleTap: return pager.zoom?.canBegin == true
-            case pinch:
-                // 사진만 보이고 원래 크기에서 오므리면 iOS의 닫기가 받는다.
-                guard let pinch else { return false }
-                let yields = pager.zoom?.pinchDismisses == true && yieldsToDismiss(.pinch(scale: pinch.scale, velocity: pinch.velocity))
-                return pager.zoom?.canBegin == true && !yields
             case zoomPan: return gestures.movesPhoto
             default:
                 guard let pan = recognizer as? UIPanGestureRecognizer, gestures.liftsInfo else { return false }
@@ -236,6 +240,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
 
         /// 사진 화면의 끌기와 벌리기가 먼저다. iOS의 닫기와 왼쪽 끝 돌아가기는 사진 화면이 받지 않은 손가락만 받는다.
         /// 커진 사진을 끌거나 오므리는 손가락, 정보를 닫는 아래 끌기가 화면을 닫지 않는다.
+        /// iOS의 닫기는 둘째 손가락 기다리기(`SecondFingerGate`)도 기다린다. 한 번 시작하면 늦게 닿은 둘째 손가락이 벌리기에 닿지 않아서다.
+        /// 벌리기는 한 손가락이면 손을 뗄 때까지 물러나지 않아 기다리게 하지 않는다.
         func gestureRecognizer(
             _ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
         ) -> Bool {
@@ -249,20 +255,27 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         }
 
         /// 사진 버튼은 첫 누름에서 끝나, 함께 받지 않으면 두 번 누르기가 두 번째 누름을 기다리지 못하고 실패한다.
+        /// 벌리기는 시작하기 전에는 모두와 함께 받는다. 손가락이 움직이면 SwiftUI의 인식기(`UIKitResponderGestureRecognizer`)나
+        /// iOS의 끌어 닫기가 먼저 시작해, 함께 받지 않으면 벌리기가 그때 떨어져 늦게 닿은 둘째 손가락을 받지 못했다(시뮬레이터에서 확인).
+        /// 시작한 뒤에는 iOS의 닫기와 함께 받지 않는다. 함께 받으면 커진 사진을 오므리는 손가락에 화면이 닫힌다.
         func gestureRecognizer(
             _ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
         ) -> Bool {
-            recognizer === doubleTap || (recognizer === verticalPanRecognizer && isHoldingForDismiss)
+            // 둘째 손가락 기다리기는 잡아 둔 두 손가락이 떨어질 때 끝나는데, 그때 다른 손가락 동작을 끊지 않는다.
+            if recognizer is SecondFingerGate || other is SecondFingerGate { return true }
+            if let pinch, let view = pinch.view, recognizer === pinch || other === pinch {
+                let partner = recognizer === pinch ? other : recognizer
+                return pinch.state == .possible || !DismissGestures.dismissRecognizers(around: view).contains(partner)
+            }
+            return recognizer === doubleTap || (recognizer === verticalPanRecognizer && isHoldingForDismiss)
         }
 
         // MARK: 확대
 
-        private weak var pinch: UIPinchGestureRecognizer?
+        private weak var pinch: TwoFingerPinch?
         private weak var doubleTap: UITapGestureRecognizer?
         private weak var zoomPan: UIPanGestureRecognizer?
         private var isPinching = false
-        /// 벌리는 중에 한 손가락을 뗐다. 다시 대면 새 가운데에서 잰다.
-        private var pinchLostFinger = false
 
         private var zoomGestures: PhotoZoom.Gestures {
             PhotoZoom.gestures(isZoomed: pager.zoom?.isZoomed == true, isPinching: isPinching)
@@ -272,7 +285,16 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
         func addZoom(to controller: UIPageViewController) {
             guard pager.zoom != nil else { return }
             let view = controller.view!
-            let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
+            let pinch = TwoFingerPinch(target: self, action: #selector(pinched(_:)))
+            pinch.secondFingerLanded = { [weak self] in self?.secondFingerLanded() }
+            pinch.decide = { [weak self] scale, velocity in self?.decidePinch(scale: scale, velocity: velocity) ?? .fail }
+            // 벌리기가 끝나면 장 넘기기 잠금을 다시 맞춘다. 배율이 그대로면 다시 그리지 않아 여기서 푼다.
+            pinch.didReset = { [weak self, weak view] in
+                self?.undoingForPinch = false
+                self?.holdsTwoFingers = false
+                self?.releaseClosers()
+                if let view { self?.lockForZoom(view) }
+            }
             let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
             doubleTap.numberOfTapsRequired = 2
             // 사진만 볼 때 한 번 누르기는 하는 일이 없지만, 정보가 열렸을 때 사진을 눌러 닫는 것이 두 번째 누름을 기다리지 않게 한다.
@@ -286,7 +308,17 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             for case let pan as UIPanGestureRecognizer in view.gestureRecognizers ?? [] where pan !== zoomPan {
                 pan.maximumNumberOfTouches = 1
             }
-            for case let scroll as UIScrollView in view.subviews { scroll.panGestureRecognizer.maximumNumberOfTouches = 1 }
+            let gate = SecondFingerGate(target: nil, action: nil)
+            gate.cancelsTouchesInView = false
+            gate.delaysTouchesEnded = false
+            gate.delegate = self
+            gate.keepsTwoFingers = { [weak self] in self?.pager.zoom?.isZoomed == true }
+            view.addGestureRecognizer(gate)
+            // 장을 넘기는 스크롤은 한 번 시작하면 늦게 닿은 둘째 손가락이 벌리기에 닿지 않아, 둘째 손가락을 잠깐 기다린 뒤 시작한다.
+            for case let scroll as UIScrollView in view.subviews {
+                scroll.panGestureRecognizer.maximumNumberOfTouches = 1
+                scroll.panGestureRecognizer.require(toFail: gate)
+            }
             self.pinch = pinch
             self.doubleTap = doubleTap
             self.zoomPan = zoomPan
@@ -315,32 +347,24 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
 
         /// 커져 있거나 벌리는 중에는 장이 넘어가지 않게 스크롤을 끈다. 끄면 하던 스크롤도 멈춘다.
         func lockForZoom(_ view: UIView) {
-            let turnsPage = zoomGestures.turnsPage && !pager.holdsPage
+            let turnsPage = zoomGestures.turnsPage && !pager.holdsPage && !holdsTwoFingers
             for case let scroll as UIScrollView in view.subviews where scroll.isScrollEnabled != turnsPage {
                 scroll.isScrollEnabled = turnsPage
             }
         }
 
-        @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
+        @objc private func pinched(_ pinch: TwoFingerPinch) {
             guard let zoom = pager.zoom, let view = pinch.view else { return }
             switch pinch.state {
             case .began:
                 isPinching = true
-                pinchLostFinger = false
                 lockForZoom(view)
                 zoom.pinch(pinch.scale, pinch.location(in: view), view.bounds.size, .moved)
             case .changed:
                 // 한 손가락을 먼저 떼면 가운데가 남은 손가락으로 튄다. 두 손가락일 때만 따라간다.
-                guard pinch.numberOfTouches >= 2 else {
-                    pinchLostFinger = true
-                    return
-                }
-                // 다시 대면 가운데가 달라져, 그 자리와 배율 1에서 새로 잰다.
-                let phase: ZoomTracking.PinchPhase = pinchLostFinger ? .regrabbed : .moved
-                if pinchLostFinger {
-                    pinchLostFinger = false
-                    pinch.scale = 1
-                }
+                guard pinch.pairCount >= 2 else { return }
+                // 다시 대거나 셋째 손가락으로 바뀌면 가운데가 달라져, 그 자리와 배율 1에서 새로 잰다.
+                let phase: ZoomTracking.PinchPhase = pinch.takeRegrab() ? .regrabbed : .moved
                 zoom.pinch(pinch.scale, pinch.location(in: view), view.bounds.size, phase)
             case .ended, .cancelled, .failed:
                 isPinching = false
@@ -349,6 +373,97 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
                 lockForZoom(view)
             default: break
             }
+        }
+
+        /// 지금 벌리기를 시작할지. 사진만 보이고 원래 크기에서 오므리면 iOS의 닫기에 넘기고, 거둔 동작이 아직 풀리는 중이면 기다린다.
+        private func decidePinch(scale: CGFloat, velocity: CGFloat) -> PinchSequence.Decision {
+            guard let zoom = pager.zoom, let pinch, let view = pinch.view, !pager.holdsPage else { return .wait }
+            // 창에서 빠진 화면은 끌 닫기를 찾지 못해, 시작하면 닫기가 켜진 채 벌리기가 돈다.
+            guard view.window != nil else { return .fail }
+            if !undoingForPinch, zoom.pinchDismisses, yieldsToDismiss(.pinch(scale: scale, velocity: velocity)) { return .fail }
+            guard zoom.canBegin, !Self.isPaging(view) else { return .wait }
+            undoingForPinch = false
+            // 벌리기가 시작하면 장 넘기기를 끄고(`lockForZoom`), 넘길 스크롤이 없으면 쓸어 돌아가기가 손가락을 받는다.
+            hold(DismissGestures.dismissRecognizers(around: view) + Self.contentPop(around: view))
+            return .begin
+        }
+
+        /// 벌리기가 받을 두 손가락이 닿아 있다. 그동안 장을 넘기지 않아, 한 손가락 동작을 거두는 사이 남은 손가락으로 장이 넘어가지 않는다.
+        /// 거둔 동작이 화면을 다시 그려도(`lockForZoom`) 풀리지 않고, 벌리기가 끝나면 푼다.
+        private var holdsTwoFingers = false
+
+        /// 둘째 손가락이 닿아 거둔 동작이 있다. 그 손짓에서는 오므려도 iOS의 닫기에 넘기지 않는다. 닫기는 이미 거뒀다.
+        private var undoingForPinch = false
+
+        /// 한 손가락이 먼저 닿아 시작한 동작을 거두고 벌리기에 넘긴다. 올리던 정보는 닫고, 끌어 닫으려고 들고 있던 손가락과
+        /// iOS의 닫기는 놓아도 닫지 않게 취소하고, 옮기던 사진은 그 자리에 둔다.
+        private func secondFingerLanded() {
+            guard let zoom = pager.zoom else { return }
+            let rule = PhotoZoom.secondFinger(
+                landedDuring: oneFingerMotion(), holdsPage: pager.holdsPage, hasImage: zoom.hasImage, infoProgress: zoom.infoProgress
+            )
+            guard rule.zooms else { return }
+            if let view = pinch?.view, !Self.isPaging(view) {
+                holdsTwoFingers = true
+                lockForZoom(view)
+                hold(Self.contentPop(around: view))
+            }
+            // 커진 사진의 두 손가락은 오므려도 닫지 않는다.
+            if let view = pinch?.view {
+                let closers = DismissGestures.dismissRecognizers(around: view)
+                // 거둘 동작이 없어도 한 손가락 끌어 닫기(팬)는 끈다. 켜 두면 옆으로 움직인 첫 손가락을 벌리기가 시작하기 전에 받아 화면이 닫혔다.
+                // 두 손가락 오므려 닫기는 팬이 아니라 그대로 두어, 원래 크기에서 늦게 닿은 둘째 손가락으로 오므려도 닫힌다.
+                hold(rule.undoes != nil || zoom.isZoomed ? closers : closers.filter { $0 is UIPanGestureRecognizer })
+            }
+            guard let motion = rule.undoes else { return }
+            undoingForPinch = true
+            switch motion {
+            case .liftingInfo:
+                // 잡은 자리로 되돌려 놓기만 하면, 닫히는 중에 반 넘은 자리에서 잡았을 때 취소의 `ended(0)`이 다시 연다.
+                pager.verticalDrag?.cancelled()
+                cancel(verticalPanRecognizer)
+            case .closing: cancel(verticalPanRecognizer)
+            case .movingPhoto: cancel(zoomPan)
+            }
+        }
+
+        /// 벌리기가 받는 동안 화면을 닫는 손가락을 끈다. 끄면 하던 닫기는 제자리로 돌아오고, 벌리기가 끝나면 다시 켠다.
+        /// 벌리기가 시작했거나 한 손가락 동작을 거둔 손짓, 커진 사진의 두 손가락에서는 iOS의 닫기를 끈다. 첫 손가락이 오래 닿아 있으면
+        /// 둘째 손가락 기다리기가 이미 물러나, 늦게 닿은 둘째 손가락을 iOS의 닫기가 받을 수 있다.
+        /// 장 넘기기를 끈 동안에는 iOS 26의 가운데에서 쓸어 돌아가기도 끈다. 넘길 스크롤이 없으면 벌리던 손가락을 돌아가기가 받아
+        /// 화면이 닫혔다(시뮬레이터에서 확인).
+        private func hold(_ recognizers: [UIGestureRecognizer]) {
+            for recognizer in recognizers where !heldClosers.contains(recognizer) {
+                if DismissGestures.lock(recognizer) { heldClosers.add(recognizer) }
+            }
+        }
+
+        /// 두 번 불러도 한 번만 푼다.
+        func releaseClosers() {
+            for recognizer in heldClosers.allObjects { DismissGestures.unlock(recognizer) }
+            heldClosers.removeAllObjects()
+        }
+
+        private let heldClosers = NSHashTable<UIGestureRecognizer>.weakObjects()
+
+        private static func contentPop(around view: UIView) -> [UIGestureRecognizer] {
+            guard #available(iOS 26, *) else { return [] }
+            let navigation = sequence(first: view as UIResponder, next: { $0.next }).first { $0 is UINavigationController }
+            return [(navigation as? UINavigationController)?.interactiveContentPopGestureRecognizer].compactMap { $0 }
+        }
+
+        private func oneFingerMotion() -> PhotoZoom.OneFingerMotion? {
+            let active: (UIGestureRecognizer?) -> Bool = { [.began, .changed].contains($0?.state) }
+            if active(zoomPan) { return .movingPhoto }
+            if active(verticalPanRecognizer) { return isHoldingForDismiss ? .closing : .liftingInfo }
+            return nil
+        }
+
+        /// 끄거나 켜면 하던 동작이 취소로 끝난다.
+        private func cancel(_ recognizer: UIGestureRecognizer?) {
+            guard let recognizer, recognizer.isEnabled else { return }
+            recognizer.isEnabled = false
+            recognizer.isEnabled = true
         }
 
         @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
@@ -456,6 +571,8 @@ struct PagerZoom {
     var pinchDismisses = true
     /// 정보가 올라온 정도. 0이면 사진만 보인다.
     var infoProgress: CGFloat = 0
+    /// 그림을 받았는지. 받기 전에는 둘째 손가락이 닿아도 하던 한 손가락 동작을 거두지 않는다.
+    var hasImage = true
     /// 벌리기 시작한 때부터의 배율과 두 손가락 가운데. 끝나면 `ended`가 true다.
     let pinch: (_ ratio: CGFloat, _ location: CGPoint, _ bounds: CGSize, _ phase: ZoomTracking.PinchPhase) -> Void
     /// 커진 사진을 끈 거리. 끝나면 놓을 때의 속도(pt/초)를 준다.
@@ -488,6 +605,7 @@ extension PagerZoom {
             dismiss: dismiss,
             pinchDismisses: pinchDismisses,
             infoProgress: infoProgress,
+            hasImage: image != nil,
             pinch: { ratio, location, bounds, phase in
                 guard let image else { return }
                 let step = tracking.wrappedValue.pinch(

@@ -167,6 +167,15 @@ final class PeopleUITests: AppUITestCase {
         XCTAssertTrue(position.exists)
         XCTAssertTrue(photo.exists)
 
+        // 한 손가락이 먼저 위나 아래로 조금 움직인 뒤 둘째 손가락으로 벌려도 커지고, 아래로 움직였어도 크게 보기가 닫히지 않는다.
+        for (name, lead) in [("위", CGVector(dx: 0, dy: -15)), ("아래", CGVector(dx: 0, dy: 15))] {
+            pinchAfterFirstFingerMoves(lead)
+            XCTAssertTrue(zoomed.appears(within: 3), "첫 손가락이 \(name)로 움직인 뒤 벌렸는데 커지지 않았다")
+            XCTAssertTrue(position.exists)
+            zoomed.doubleTap()
+            XCTAssertTrue(zoomed.disappears(within: 5))
+        }
+
         app.buttons["닫기"].firstMatch.tap()
         XCTAssertTrue(position.disappears(within: 5))
     }

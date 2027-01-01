@@ -117,6 +117,31 @@ struct PhotoZoom: Equatable {
         return Gestures(turnsPage: !isHolding, liftsInfo: !isHolding, movesPhoto: isZoomed && !isPinching)
     }
 
+    /// 둘째 손가락이 닿을 때 먼저 시작해 있던 한 손가락 동작.
+    /// 장을 넘기는 스크롤과 iOS의 닫기는 여기 없다. 둘 다 한 번 시작하면 둘째 손가락이 벌리기에 닿지 않아(시뮬레이터에서 확인),
+    /// 둘째 손가락을 잠깐 기다린 뒤 시작한다(`SecondFingerGate`).
+    enum OneFingerMotion: Equatable {
+        case liftingInfo
+        /// iOS의 닫기가 받지 않은 빠른 쓸기나 비스듬한 끌기를 놓을 때 닫으려고 들고 있는 중.
+        case closing
+        /// 커진 사진을 옮기는 중.
+        case movingPhoto
+    }
+
+    /// 둘째 손가락이 닿으면 벌리기가 이기는지와, 그때 되돌릴 한 손가락 동작.
+    struct SecondFinger: Equatable {
+        var zooms: Bool
+        /// 거둘 동작. 올리던 정보는 제자리로, 끌어 닫던 화면은 닫지 않고, 옮기던 사진은 그 자리에 둔다.
+        var undoes: OneFingerMotion?
+    }
+
+    /// 한 손가락이 먼저 닿아 `motion`을 시작한 뒤 둘째 손가락이 닿았다. 사진만 보이거나 손가락으로 정보를 올리던 중이면 벌리기가 이긴다.
+    /// 동영상 막대를 잡고 있거나(`holdsPage`), 그림을 아직 받지 못했거나, 정보가 열려 있으면 하던 동작을 그대로 둔다.
+    static func secondFinger(landedDuring motion: OneFingerMotion?, holdsPage: Bool, hasImage: Bool, infoProgress: CGFloat) -> SecondFinger {
+        let zooms = !holdsPage && hasImage && (infoProgress == 0 || motion == .liftingInfo)
+        return SecondFinger(zooms: zooms, undoes: zooms ? motion : nil)
+    }
+
     // MARK: 닫기
 
     /// 사진 화면을 닫을 수도 있는 손가락의 시작.
