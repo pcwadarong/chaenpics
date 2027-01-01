@@ -194,6 +194,26 @@ final class PhotoScreenUITests: AppUITestCase {
         page("10장 중 2번째")
     }
 
+    /// 한 손가락이 먼저 닿아 아래, 위로 조금 움직인 뒤 둘째 손가락으로 벌려도 사진이 커져야 한다. 전에는 첫 손가락이 움직이는 사이
+    /// 시작한 다른 손가락 동작에 벌리기가 떨어져 커지지 않았다. 옆으로 움직인 경우는 장 넘기기가 둘째 손가락을 0.12초만 기다리는데
+    /// 합성한 둘째 손가락이 그보다 늦게 닿아 여기서 보지 못한다(`AppUITestCase.pinchAfterFirstFingerMoves`)
+    func testPinchAfterFirstFingerMoves() {
+        app.launch()
+        openInbox()
+        open("사진, 2026.12.18 · 서울")
+        let zoomed = app.buttons["확대한 사진"]
+        for (name, lead) in [("아래", CGVector(dx: 0, dy: 15)), ("위", CGVector(dx: 0, dy: -15))] {
+            page("10장 중 2번째")
+            pinchAfterFirstFingerMoves(lead)
+            XCTAssertTrue(zoomed.appears(within: 3), "첫 손가락이 \(name)로 움직인 뒤 벌렸는데 커지지 않았다")
+            XCTAssertEqual(zoomed.value as? String, "10장 중 2번째")
+            XCTAssertFalse(app.buttons["정보 닫기"].exists)
+            capture("pinch-after-\(name)")
+            zoomed.doubleTap()
+            XCTAssertTrue(zoomed.disappears(within: 5))
+        }
+    }
+
     /// 사진만 보일 때 아래로 내리면 목록으로 돌아가야 한다. 넘겨서 다른 사진을 보다 내려도 목록으로 돌아가고,
     /// 조금만 내렸다 되돌리면 그 사진에 남아 별은 보이는 사진에 붙는다
     func testDragDownClosesPhoto() {

@@ -1,0 +1,293 @@
+import UIKit
+import UIKit.UIGestureRecognizerSubclass
+
+/// 화면에 닿은 손가락 가운데 벌리기에 쓰는 두 손가락. 먼저 닿은 두 손가락을 쓰고, 둘 중 하나가 떨어지면 남은 손가락 중
+/// 먼저 닿은 것이 대신 들어온다. 두 손가락이 바뀌면 그 자리에서 배율을 1부터 다시 잰다. 자리는 창의 pt다.
+struct PinchTouches {
+    private var touches: [(id: Int, point: CGPoint)] = []
+    /// 배율을 재기 시작한 두 손가락과 그때의 거리.
+    private var baseIds: [Int] = []
+    private(set) var baseDistance: CGFloat = 0
+
+    var count: Int { touches.count }
+    /// 배율을 재는 두 손가락.
+    var pairIds: [Int] { Array(touches.prefix(2).map(\.id)) }
+
+    /// 두 손가락이 없으면 nil이다.
+    var center: CGPoint? {
+        guard let (a, b) = pair else { return nil }
+        return CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+    }
+
+    /// 두 손가락을 잡은 때(또는 `rebase`한 때)부터 벌어진 배율. 두 손가락이 없으면 1이다.
+    var ratio: CGFloat {
+        guard let distance, baseDistance > 0 else { return 1 }
+        return distance / baseDistance
+    }
+
+    /// 잡은 때부터 손가락 사이가 벌어지거나 좁아진 거리(pt).
+    var spread: CGFloat {
+        guard let distance else { return 0 }
+        return abs(distance - baseDistance)
+    }
+
+    /// 손가락이 닿았다. 둘째 손가락이면 true다.
+    mutating func began(_ id: Int, at point: CGPoint) -> Bool {
+        touches.append((id, point))
+        rebaseIfPairChanged()
+        return touches.count == 2
+    }
+
+    mutating func moved(_ id: Int, to point: CGPoint) {
+        guard let index = touches.firstIndex(where: { $0.id == id }) else { return }
+        touches[index].point = point
+    }
+
+    /// 손가락을 뗐다. 두 손가락이 바뀌었으면 true다.
+    mutating func ended(_ id: Int) -> Bool {
+        touches.removeAll { $0.id == id }
+        return rebaseIfPairChanged()
+    }
+
+    /// 지금 자리에서 배율을 1부터 다시 잰다.
+    mutating func rebase() {
+        baseIds = Array(touches.prefix(2).map(\.id))
+        baseDistance = distance ?? 0
+    }
+
+    private var pair: (CGPoint, CGPoint)? {
+        guard touches.count >= 2 else { return nil }
+        return (touches[0].point, touches[1].point)
+    }
+
+    private var distance: CGFloat? {
+        guard let (a, b) = pair else { return nil }
+        return hypot(a.x - b.x, a.y - b.y)
+    }
+
+    @discardableResult
+    private mutating func rebaseIfPairChanged() -> Bool {
+        let ids = Array(touches.prefix(2).map(\.id))
+        guard ids.count == 2, ids != baseIds else { return false }
+        rebase()
+        return true
+    }
+}
+
+/// 두 손가락 벌리기 한 번의 흐름. 손가락이 닿고 움직이고 떨어질 때마다 어디까지 왔는지(`phase`)와 배율을 고친다.
+/// 인식기(`TwoFingerPinch`)가 이것을 그대로 따르고, 단위 테스트가 손가락 순서를 직접 넣어 본다.
+struct PinchSequence {
+    enum Phase: Equatable { case possible, began, changed, ended, failed }
+    enum Decision { case begin, wait, fail }
+    /// 시작할지 묻는다. 지금까지의 배율과 초당 배율을 준다.
+    typealias Decide = (_ scale: CGFloat, _ velocity: CGFloat) -> Decision
+
+    /// 두 손가락이 닿은 뒤 손가락 사이가 이만큼(pt), 그리고 처음 사이의 `beginRatio`만큼 벌어지거나 좁아져야 시작한다.
+    /// 손가락을 대기만 한 것은 벌리기로 보지 않고, 멀리 떨어진 두 손가락이 처음에 조금 흔들린 것으로 오므리기와 벌리기를 가르지 않는다.
+    static let beginSpread: CGFloat = 6
+    static let beginRatio: CGFloat = 0.04
+
+    private(set) var phase = Phase.possible
+    /// 시작한 때(또는 두 손가락이 바뀐 때)부터의 배율.
+    private(set) var scale: CGFloat = 1
+    /// 초당 배율. 오므리면 -다.
+    private(set) var velocity: CGFloat = 0
+    private var regrabbed = false
+    private var touches = PinchTouches()
+    private var last: (ratio: CGFloat, time: TimeInterval)?
+
+    var pairCount: Int { min(touches.count, 2) }
+    var center: CGPoint? { touches.center }
+
+    /// 손가락이 닿았다. 시작하기 전에 둘째 손가락이 닿았으면 true다. 먼저 시작한 한 손가락 동작을 거둘 때다.
+    mutating func began(_ id: Int, at point: CGPoint, time: TimeInterval, decide: Decide) -> Bool {
+        let pair = touches.pairIds
+        let isSecond = touches.began(id, at: point) && phase == .possible
+        update(pairChanged: touches.pairIds != pair, time: time, decide: decide)
+        return isSecond
+    }
+
+    mutating func moved(_ id: Int, to point: CGPoint, time: TimeInterval, decide: Decide) {
+        touches.moved(id, to: point)
+        update(pairChanged: false, time: time, decide: decide)
+    }
+
+    /// 손가락을 뗐다. 모두 떼면 시작했으면 끝나고, 아니면 물러난다. 한 손가락이 남으면 벌리기는 그대로 이어진다.
+    mutating func ended(_ id: Int, time: TimeInterval, decide: Decide) {
+        let pairChanged = touches.ended(id)
+        guard touches.count > 0 else {
+            phase = phase == .began || phase == .changed ? .ended : .failed
+            return
+        }
+        update(pairChanged: pairChanged, time: time, decide: decide)
+    }
+
+    /// 벌리는 동안 두 손가락이 바뀌어 배율을 1부터 다시 잰다. 읽으면 지운다.
+    mutating func takeRegrab() -> Bool {
+        defer { regrabbed = false }
+        return regrabbed
+    }
+
+    private mutating func update(pairChanged: Bool, time: TimeInterval, decide: Decide) {
+        switch phase {
+        case .possible:
+            guard touches.count >= 2, touches.spread >= max(Self.beginSpread, touches.baseDistance * Self.beginRatio) else { return }
+            measure(time)
+            switch decide(scale, velocity) {
+            case .begin:
+                // 기다리는 동안 벌어진 만큼 한 번에 커지지 않게 지금 자리에서 잰다.
+                touches.rebase()
+                scale = 1
+                last = (1, time)
+                phase = .began
+            case .fail: phase = .failed
+            case .wait: break
+            }
+        case .began, .changed:
+            if pairChanged, touches.count >= 2 {
+                regrabbed = true
+                last = nil
+            }
+            if touches.count >= 2 { measure(time) }
+            phase = .changed
+        case .ended, .failed: break
+        }
+    }
+
+    private mutating func measure(_ time: TimeInterval) {
+        let ratio = touches.ratio
+        if let last, time > last.time { velocity = (ratio - last.ratio) / CGFloat(time - last.time) }
+        last = (ratio, time)
+        scale = ratio
+    }
+}
+
+/// 두 손가락 벌리기. `UIPinchGestureRecognizer` 대신 쓴다. 그것은 한 손가락이 먼저 닿으면 그 뒤의 움직임과 둘째 손가락을 받지 않아,
+/// 사람 손처럼 손가락이 차례로 닿으면 커지지 않았다(시뮬레이터에서 확인).
+/// 이것은 사진 화면의 한 손가락 동작(정보 올리기, 끌어 닫기, 커진 사진 옮기기)과 함께 손가락을 받다가 둘째 손가락이 닿으면
+/// 알리고(`secondFingerLanded`), 손가락 사이가 벌어지면 `decide`에 물어 시작한다. 시작할 수 없는 동안에는 기다리고, 닫기에 넘길 때는
+/// 물러난다. 한 손가락이 닿아 있는 동안은 물러나지 않아, 늦게 닿은 둘째 손가락도 받는다.
+final class TwoFingerPinch: UIGestureRecognizer {
+    /// 둘째 손가락이 막 닿았다. 먼저 시작한 한 손가락 동작을 거둘 때 쓴다.
+    var secondFingerLanded: () -> Void = {}
+    /// 손가락 사이가 벌어졌을 때 시작할지. 이때는 `scale`과 `velocity`를 읽지 말고 받은 값을 쓴다(흐름을 고치는 중이다).
+    var decide: PinchSequence.Decide = { _, _ in .begin }
+    /// 손짓이 끝나 처음 상태로 돌아왔다. 시작하지 못하고 끝난 때도 부른다.
+    var didReset: () -> Void = {}
+
+    private var sequence = PinchSequence()
+    private var ids: [ObjectIdentifier: Int] = [:]
+    private var nextId = 0
+
+    var scale: CGFloat { sequence.scale }
+    var velocity: CGFloat { sequence.velocity }
+    var pairCount: Int { sequence.pairCount }
+    func takeRegrab() -> Bool { sequence.takeRegrab() }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            let id = nextId
+            nextId += 1
+            ids[ObjectIdentifier(touch)] = id
+            if sequence.began(id, at: touch.location(in: nil), time: touch.timestamp, decide: decide) { secondFingerLanded() }
+        }
+        follow()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        for touch in touches {
+            guard let id = ids[ObjectIdentifier(touch)] else { continue }
+            sequence.moved(id, to: touch.location(in: nil), time: touch.timestamp, decide: decide)
+        }
+        follow()
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+
+    override func location(in view: UIView?) -> CGPoint {
+        guard let center = sequence.center else { return super.location(in: view) }
+        return view?.convert(center, from: nil) ?? center
+    }
+
+    override func reset() {
+        super.reset()
+        sequence = PinchSequence()
+        ids = [:]
+        didReset()
+    }
+
+    private func lift(_ touches: Set<UITouch>) {
+        for touch in touches {
+            guard let id = ids.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
+            sequence.ended(id, time: touch.timestamp, decide: decide)
+        }
+        follow()
+    }
+
+    /// 흐름을 인식기의 상태로 옮긴다. UIKit이 이미 끝낸 인식기(다른 인식기에 밀려 실패)는 건드리지 않는다.
+    private func follow() {
+        switch sequence.phase {
+        case .possible: break
+        case .began, .changed:
+            if state == .possible { state = .began } else if state == .began || state == .changed { state = .changed }
+        case .ended: if state == .began || state == .changed { state = .ended }
+        case .failed: if state == .possible { state = .failed }
+        }
+    }
+}
+
+/// 한 손가락이 먼저 닿은 뒤 둘째 손가락을 잠깐 기다리는 인식기. 스스로 시작하지 않고, 장을 넘기는 스크롤과 iOS의 닫기가
+/// 이것이 물러나길 기다린다. 둘 다 한 번 시작하면 늦게 닿은 둘째 손가락이 벌리기에 닿지 않아(시뮬레이터에서 확인),
+/// 시작한 뒤에 거둘 수 없다. 사진 화면의 한 손가락 동작(정보 올리기, 끌어 닫기, 커진 사진 옮기기)은 기다리지 않는다.
+final class SecondFingerGate: UIGestureRecognizer {
+    /// 한 손가락만 닿은 채 이만큼 지나거나(초) 움직이면(pt) 물러난다. 스크롤과 iOS의 닫기는 이만큼 늦게 시작할 수 있다.
+    /// 빠르게 쓸면 거리로 먼저 물러나 늦지 않는다. 사람 손의 두 손가락이 닿는 시차를 잰 값이 아니라 추정값이다.
+    static let wait: TimeInterval = 0.12
+    static let slop: CGFloat = 24
+
+    static func stopsWaiting(elapsed: TimeInterval, moved: CGFloat) -> Bool {
+        elapsed >= wait || moved >= slop
+    }
+
+    /// 두 손가락을 벌리기에만 줄지. 커진 사진을 오므리면 iOS의 닫기가 받지 않고 작아져야 한다.
+    var keepsTwoFingers: () -> Bool = { false }
+
+    private var first: (time: TimeInterval, point: CGPoint)?
+    private var holdsTwoFingers = false
+
+    /// 둘째 손가락이 닿으면 물러난다. 두 손가락은 벌리기가 받고, 원래 크기에서 오므리면 iOS의 닫기가 받아야 한다.
+    /// 커져 있으면 손가락을 모두 뗄 때까지 물러나지 않는다.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if first == nil, touches.count == 1, let touch = touches.first {
+            first = (touch.timestamp, touch.location(in: nil))
+        } else if keepsTwoFingers() {
+            holdsTwoFingers = true
+        } else {
+            state = .failed
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard !holdsTwoFingers, let first, let touch = touches.first else { return }
+        let point = touch.location(in: nil)
+        if Self.stopsWaiting(elapsed: touch.timestamp - first.time, moved: hypot(point.x - first.point.x, point.y - first.point.y)) {
+            state = .failed
+        }
+    }
+
+    /// 두 손가락을 잡아 두었으면 물러나지 않고 끝난다. 물러나면 기다리던 iOS의 닫기가 그동안 잰 오므리기로 그제야 시작해 화면이 닫혔다.
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard holdsTwoFingers else { return state = .failed }
+        if touches.count >= numberOfTouches { state = .ended }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+
+    override func reset() {
+        super.reset()
+        first = nil
+        holdsTwoFingers = false
+    }
+}

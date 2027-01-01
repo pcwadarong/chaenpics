@@ -37,6 +37,26 @@ enum DismissGestures {
         return found
     }
 
+    /// 닫는 손가락을 끈 곳의 수. 사진 화면(`DismissLock`)과 벌리기(`Pager`)가 따로 끄고 켜, 모두 풀어야 다시 켠다.
+    /// 한쪽이 켜면 다른 쪽이 끈 채 두려던 닫기가 손가락을 받아, 벌리던 중에 화면이 닫혔다(시뮬레이터에서 확인).
+    private static let locks = NSMapTable<UIGestureRecognizer, NSNumber>.weakToStrongObjects()
+
+    /// 끈다. 다른 까닭(iOS가 끈 것)으로 이미 꺼져 있으면 손대지 않고 false를 준다. 그때는 `unlock`도 부르지 않는다.
+    static func lock(_ recognizer: UIGestureRecognizer) -> Bool {
+        let count = locks.object(forKey: recognizer)?.intValue ?? 0
+        guard count > 0 || recognizer.isEnabled else { return false }
+        locks.setObject(NSNumber(value: count + 1), forKey: recognizer)
+        recognizer.isEnabled = false
+        return true
+    }
+
+    static func unlock(_ recognizer: UIGestureRecognizer) {
+        let count = (locks.object(forKey: recognizer)?.intValue ?? 1) - 1
+        if count > 0 { return locks.setObject(NSNumber(value: count), forKey: recognizer) }
+        locks.removeObject(forKey: recognizer)
+        recognizer.isEnabled = true
+    }
+
     /// 닫는 손가락을 찾는 바깥 끝. 밀어 들어온 사진 화면은 내비게이션의 뷰, 전체 화면으로 띄운 얼굴 크게 보기는 창이다.
     /// 응답 사슬이 아니라 감싼 뷰를 따라 올라간다. 띄운 화면의 응답 사슬은 띄운 쪽 화면으로 넘어가 그쪽 내비게이션을 잡는다.
     private static func root(of view: UIView) -> UIView? {
@@ -79,15 +99,14 @@ struct DismissLock: UIViewRepresentable {
         }
 
         func unlock() {
-            for recognizer in disabled.allObjects { recognizer.isEnabled = true }
+            for recognizer in disabled.allObjects { DismissGestures.unlock(recognizer) }
             disabled.removeAllObjects()
         }
 
         private func apply() {
             guard isLocked, window != nil else { return unlock() }
-            for recognizer in DismissGestures.dismissRecognizers(around: self) where recognizer.isEnabled {
-                recognizer.isEnabled = false
-                disabled.add(recognizer)
+            for recognizer in DismissGestures.dismissRecognizers(around: self) where !disabled.contains(recognizer) {
+                if DismissGestures.lock(recognizer) { disabled.add(recognizer) }
             }
         }
     }

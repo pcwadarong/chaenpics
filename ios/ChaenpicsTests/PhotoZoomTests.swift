@@ -336,4 +336,20 @@ struct ZoomTrackingTests {
         // 위로 쓸기
         #expect(!closes(0, -200, vy: -1_500))
     }
+
+    @Test("한 손가락 동작 중에 둘째 손가락이 닿으면, 사진만 보일 때나 정보를 올리던 중이면 벌리기가 이기고 그 동작을 거둬야 한다")
+    func secondFingerRule() {
+        func rule(_ motion: PhotoZoom.OneFingerMotion?, holdsPage: Bool = false, hasImage: Bool = true, info: CGFloat = 0) -> PhotoZoom.SecondFinger {
+            PhotoZoom.secondFinger(landedDuring: motion, holdsPage: holdsPage, hasImage: hasImage, infoProgress: info)
+        }
+        #expect(rule(.closing) == .init(zooms: true, undoes: .closing))
+        #expect(rule(.movingPhoto) == .init(zooms: true, undoes: .movingPhoto))
+        // 올리던 정보 때문에 조금 올라와 있어도 벌리기가 이긴다.
+        #expect(rule(.liftingInfo, info: 0.2) == .init(zooms: true, undoes: .liftingInfo))
+        #expect(rule(nil) == .init(zooms: true, undoes: nil))
+        // 열려 있던 정보, 동영상 막대, 받지 못한 그림에서는 하던 동작을 그대로 둔다.
+        #expect(rule(nil, info: 1) == .init(zooms: false, undoes: nil))
+        #expect(rule(.closing, holdsPage: true) == .init(zooms: false, undoes: nil))
+        #expect(rule(.liftingInfo, hasImage: false) == .init(zooms: false, undoes: nil))
+    }
 }

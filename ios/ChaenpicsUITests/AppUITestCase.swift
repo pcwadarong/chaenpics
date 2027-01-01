@@ -136,6 +136,23 @@ class AppUITestCase: XCTestCase {
         return shot.image
     }
 
+    /// 한 손가락이 먼저 닿아 `lead`(pt)만큼 움직인 뒤 둘째 손가락이 닿아 가로로 벌린다. 첫 손가락은 0.08초 동안 움직이고 둘째는 0.1초에 닿는다.
+    /// XCTest 합성은 늦게 닿는 손가락을 닿자마자 한 번 뗐다 다시 대고, 첫 손가락보다 0.19초쯤 늦게 닿게 해 사람 손과 같지 않다.
+    /// 먼저 시작한 한 손가락 동작이 손가락을 가져가는지만 보고, 차례로 닿는 순서 자체는 `TwoFingerPinchTests`가 가짜 손가락으로 본다.
+    func pinchAfterFirstFingerMoves(_ lead: CGVector) {
+        let x = app.frame.width / 2, y = app.frame.height * 0.45
+        func spread(_ from: CGPoint, by dx: CGFloat) -> [(point: CGPoint, time: Double)] {
+            (1...10).map { (CGPoint(x: from.x + dx * CGFloat($0) / 10, y: from.y), 0.12 + 0.05 * Double($0)) }
+        }
+        let first = CGPoint(x: x - 30 + lead.dx, y: y + lead.dy)
+        let second = CGPoint(x: x + 30 + lead.dx, y: y + lead.dy)
+        XCTAssertTrue(TouchSynthesis.perform([
+            .init(moves: (0...4).map { (CGPoint(x: x - 30 + lead.dx * CGFloat($0) / 4, y: y + lead.dy * CGFloat($0) / 4), 0.02 * Double($0)) }
+                + spread(first, by: -100), liftAt: 0.7),
+            .init(moves: [(second, 0.1)] + spread(second, by: 100), liftAt: 0.7),
+        ]))
+    }
+
     /// 찍은 화면의 한 점의 색(0...255). 자리는 화면 비율이다.
     func color(of image: UIImage, x: CGFloat, y: CGFloat) -> [Int] {
         var pixel = [UInt8](repeating: 0, count: 4)

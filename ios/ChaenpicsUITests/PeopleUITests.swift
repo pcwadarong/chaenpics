@@ -167,6 +167,14 @@ final class PeopleUITests: AppUITestCase {
         XCTAssertTrue(position.exists)
         XCTAssertTrue(photo.exists)
 
+        // 한 손가락이 먼저 조금 움직인 뒤 둘째 손가락으로 벌려도 커진다. 아래로 움직이면 iOS의 닫기가 둘째 손가락을 0.12초만 기다리는데
+        // 합성한 둘째 손가락이 그보다 늦게 닿아, 여기서는 위로 움직여 본다.
+        pinchAfterFirstFingerMoves(CGVector(dx: 0, dy: -15))
+        XCTAssertTrue(zoomed.appears(within: 3), "첫 손가락이 먼저 움직인 뒤 벌렸는데 커지지 않았다")
+        XCTAssertTrue(position.exists)
+        zoomed.doubleTap()
+        XCTAssertTrue(zoomed.disappears(within: 5))
+
         app.buttons["닫기"].firstMatch.tap()
         XCTAssertTrue(position.disappears(within: 5))
     }
