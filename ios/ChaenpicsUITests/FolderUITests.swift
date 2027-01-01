@@ -638,6 +638,8 @@ final class FolderUITests: AppUITestCase {
 
         // 공유 시트를 열었다 닫으면 다시 공유할 수 있고, 내보내기를 닫아도 고른 사진은 그대로다.
         open("고른 사진 내보내기")
+        // 처음에는 각각 저장이 골라져 있어, 이 흐름이 보는 ZIP 하나는 직접 고른다.
+        open("ZIP 하나로, 파일 하나로")
         open("ZIP 만들어 저장")
         let share = app.otherElements["ActivityListView"]
         XCTAssertTrue(share.appears(within: 20))
