@@ -183,7 +183,7 @@ struct ExportFormTests {
     func photosThenVideos() async throws {
         let image = imageData(.jpeg)
         let picked = [Self.video("v1"), .exported("p", data: image), Self.video("v2")]
-        let form = form(picked, ["p": image, "v1": Self.video, "v2": Self.video], compress: Self.fakeCompress())
+        let form = form(picked, ["p": image, "v1": Self.video, "v2": Self.video], { $0.isZip = true }, compress: Self.fakeCompress())
         #expect(form.summary.hasSuffix(" · 긴 변 2048px · 영상 1080p"))
         form.make()
         try await finishMaking(form)
@@ -395,7 +395,7 @@ struct ExportFormTests {
         let picked = try ["photo-46", "photo-01", "photo-52"].map { id in try #require(library.photos.first { $0.id == id }) }
         _ = try await base.editPhotos(["photo-01": PhotoEdits(folderId: "folder-keep")], confirmedCount: nil)
         let form = ExportForm(photos: picked, repository: base, workspace: workspace)
-        form.draft = ExportDraft(.init(quality: .original, writesChangedDates: false, naming: .original))
+        form.draft = ExportDraft(.init(quality: .original, packaging: .zip(keepsFolders: true), writesChangedDates: false, naming: .original))
         form.make()
         try await finishMaking(form)
         let report = try shared(form)
@@ -455,15 +455,33 @@ struct ExportFormTests {
         #expect(form.summary.hasPrefix("2장 · ") && form.makeTitle == "2장 저장하기")
     }
 
+    @Test("시트를 처음 열 때, 각각 저장이 골라져 있고 ZIP을 고르면 폴더 구조 유지가 켜진 채로 나와야 한다")
+    func defaultPackaging() {
+        #expect(ExportSettings().packaging == .each)
+        let form = form([.exported("a")], [:])
+        #expect(!form.draft.isZip && form.draft.settings?.packaging == .each)
+        form.draft.isZip = true
+        #expect(form.draft.settings?.packaging == .zip(keepsFolders: true))
+    }
+
+    @Test("저장해 둔 프리셋을 읽을 때, 고른 저장 방식을 기본값으로 바꾸지 않아야 한다")
+    func savedPackagingIsKept() throws {
+        for packaging in [ExportSettings.Packaging.each, .zip(keepsFolders: true), .zip(keepsFolders: false)] {
+            let saved = try JSONEncoder().encode(ExportSettings(packaging: packaging))
+            #expect(try JSONDecoder().decode(ExportSettings.self, from: saved).packaging == packaging)
+        }
+    }
+
     @Test("예상 용량을 보여줄 때, 만들어 봐야 아는 크기에만 '약'이 붙어야 한다")
     func summary() {
         let data = Data(count: 2_000_000)
         let form = form([.exported("a", data: data), .exported("b", data: data)], [:])
-        #expect(form.summary == "2장 · 약 2.2MB · 긴 변 2048px" && form.makeTitle == "ZIP 만들어 저장")
+        #expect(form.summary == "2장 · 약 2.2MB · 긴 변 2048px" && form.makeTitle == "2장 저장하기")
         form.draft.isCompressed = false
-        #expect(form.summary == "2장 · 약 4.0MB · 원본")
+        #expect(form.summary == "2장 · 4.0MB · 원본")
+        form.draft.isZip = true
+        #expect(form.summary == "2장 · 약 4.0MB · 원본" && form.makeTitle == "ZIP 만들어 저장")
         form.draft.isZip = false
-        #expect(form.summary == "2장 · 4.0MB · 원본" && form.makeTitle == "2장 저장하기")
         form.draft.removesLocation = true
         #expect(form.summary == "2장 · 약 4.0MB · 원본")
     }
@@ -575,6 +593,7 @@ struct ExportScreenTests {
         try await screen.find("2일차 · 원본 15.8MB")
         try await screen.tap("위치정보 빼기")
         try await waitUntil { screen.element("위치정보 빼기")?.accessibilityValue == "1" }
+        try await screen.tap("ZIP 하나로, 파일 하나로")
         try await screen.tap("ZIP 만들어 저장")
         try await waitForMaking { screen.exists("내보낼 수 있는 사진이 없어요") }
         #expect(screen.elements.contains { $0.accessibilityLabel?.hasPrefix("원본을 받지 못했어요 · 5장") == true })

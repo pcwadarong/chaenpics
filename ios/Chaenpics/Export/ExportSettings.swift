@@ -51,7 +51,8 @@ struct ExportSettings: Hashable, Sendable, Codable {
     var quality = Quality.compressed(maxEdge: maxEdges[0])
     /// 프리셋에 이 값이 없던 때의 기본값도 1080p다.
     var video = Video.p1080
-    var packaging = Packaging.zip(keepsFolders: true)
+    /// 각각 저장이 처음 값이다(소유자 결정, 2027-01-02. 시안의 ZIP보다 우선). 저장된 프리셋은 고른 값 그대로 읽는다.
+    var packaging = Packaging.each
     /// 앱에서 바꾼 날짜가 있는 사진에만 쓴다. 바꾸지 않은 사진은 파일의 날짜가 그대로 남는다.
     var writesChangedDates = true
     var removesLocation = false

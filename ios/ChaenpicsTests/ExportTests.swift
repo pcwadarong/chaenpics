@@ -93,7 +93,7 @@ struct ExportTests {
             Photo.exported($0, data: $1, fileExtension: $0, mime: $0 == "mov" ? "video/quicktime" : "image/jpeg", override: changed)
         }
         let result = try await PhotoExporter(originals: TestOriginals(files: files), folders: [], workspace: workspace)
-            .export(photos, settings: ExportSettings(quality: quality, removesLocation: true))
+            .export(photos, settings: ExportSettings(quality: quality, packaging: .zip(keepsFolders: true), removesLocation: true))
         let copies = try readZip(#require(result.files.first))
         #expect(copies.count == 2 && copies.values.allSatisfy { !data.values.contains($0) })
         result.discard()
@@ -776,7 +776,7 @@ struct ExportTests {
         let result = try await export(
             [.exported("missing", data: data), .exported("damaged", data: data), live],
             ["damaged": data.dropLast(), "live": data],
-            ExportSettings(quality: .original)
+            ExportSettings(quality: .original, packaging: .zip(keepsFolders: true))
         )
         #expect(result.failures == [
             .init(photoId: "missing", reason: .originalUnavailable), .init(photoId: "damaged", reason: .originalDamaged),
@@ -894,7 +894,7 @@ struct ExportTests {
         let photos = zip(["1", "2", "3", "4", "5"], ["jeju", "jeju", "slash", "colon", "dots"]).map {
             Photo.exported($0, data: files[$0]!, folderId: $1)
         }
-        let kept = try await export(photos, files, ExportSettings(quality: .original), folders: folders)
+        let kept = try await export(photos, files, ExportSettings(quality: .original, packaging: .zip(keepsFolders: true)), folders: folders)
         #expect(try readZip(#require(kept.files.first)) == [
             "여행/2026.10 제주/20261002_1437.jpg": files["1"], "여행/2026.10 제주/20261002_1437_2.jpg": files["2"],
             "a_b/20261002_1437.jpg": files["3"], "a_b_2/20261002_1437.jpg": files["4"], "이름 없음/20261002_1437.jpg": files["5"],
@@ -947,7 +947,7 @@ struct ExportTests {
         let files = ["1": Data("1".utf8), "2": Data("2".utf8)]
         let result = try await export(
             [.exported("1", data: files["1"]!, folderId: "trip"), .exported("2", data: files["2"]!, folderId: "long")], files,
-            ExportSettings(quality: .original), folders: [Self.folder("trip", "여행"), Self.folder("long", Self.longCharacter, in: "trip")]
+            ExportSettings(quality: .original, packaging: .zip(keepsFolders: true)), folders: [Self.folder("trip", "여행"), Self.folder("long", Self.longCharacter, in: "trip")]
         )
         #expect(result.exported.map(\.path) == ["여행/20261002_1437.jpg", "여행/이름 없음/20261002_1437.jpg"])
     }
@@ -967,7 +967,7 @@ struct ExportTests {
     func estimatedSize() {
         let photos = [Photo.exported("a", data: Data(count: 3_000_000)), .exported("b", data: Data(count: 2_000_000))]
         #expect(original.estimatedSize(of: photos) == ExportSize(bytes: 5_000_000, isEstimate: false))
-        #expect(ExportSettings(quality: .original).estimatedSize(of: photos) == ExportSize(bytes: 5_000_000, isEstimate: true))
+        #expect(ExportSettings(quality: .original, packaging: .zip(keepsFolders: true)).estimatedSize(of: photos) == ExportSize(bytes: 5_000_000, isEstimate: true))
         let changedPhoto = Photo.exported("c", data: Data(count: 10), override: changed)
         #expect(original.estimatedSize(of: [changedPhoto]) == ExportSize(bytes: 10, isEstimate: true))
         var settings = original
