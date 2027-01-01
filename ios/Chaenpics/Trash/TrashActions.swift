@@ -18,12 +18,12 @@ struct TrashActionBar: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(summary)
                 .font(Theme.Fonts.meta())
-                .foregroundStyle(Theme.Colors.onInk)
+                .foregroundStyle(Theme.Colors.onBar)
             HStack(spacing: 6) {
                 if let selectAll {
                     SelectionBarButton(title: "모두 선택", action: selectAll)
                 }
-                SelectionBarButton(title: "복구", spokenTitle: restoreSpokenTitle, prominence: .accentOnInk, action: restore)
+                SelectionBarButton(title: "복구", spokenTitle: restoreSpokenTitle, prominence: .accentOnBar, action: restore)
                     .disabled(isEmpty)
                 SelectionBarButton(
                     title: isPurging ? "지우는 중" : "비우기", spokenTitle: isPurging ? nil : purgeSpokenTitle,

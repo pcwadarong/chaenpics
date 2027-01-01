@@ -261,11 +261,11 @@ struct CleanupSelectionBar<Buttons: View>: View {
             HStack(spacing: 8) {
                 Text(summary)
                     .font(Theme.Fonts.meta())
-                    .foregroundStyle(Theme.Colors.onInk)
+                    .foregroundStyle(Theme.Colors.onBar)
                 Spacer(minLength: 0)
                 Button("고르기 해제", action: clear)
                     .buttonStyle(OutlineButtonStyle(
-                        height: 32, prominence: .onInk(Theme.Colors.onInk), typeface: .body(Theme.Fonts.label)
+                        height: 32, prominence: .onBar(Theme.Colors.onBar), typeface: .body(Theme.Fonts.label)
                     ))
                     .padding(.vertical, (32 - Theme.Spacing.minTouchTarget) / 2)
             }

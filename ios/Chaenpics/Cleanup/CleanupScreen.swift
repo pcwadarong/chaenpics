@@ -238,7 +238,7 @@ private struct CleanupHome: View {
                 selection.clear()
                 Task { await model.setDismissed(true, ids) }
             }
-            SelectionBarButton(title: "이동", spokenTitle: "고른 사진 이동", prominence: .accentOnInk) {
+            SelectionBarButton(title: "이동", spokenTitle: "고른 사진 이동", prominence: .accentOnBar) {
                 moveForm = MoveForm(
                     photos: selection.movablePhotos(in: items), model: model, editor: editor,
                     homes: HomeLocationStore.live.homeCoordinates
@@ -272,7 +272,7 @@ private struct CleanupHome: View {
                 selection.clear()
                 Task { await model.setDismissed(true, ids) }
             }
-            SelectionBarButton(title: "날짜 맞추기", spokenTitle: "고른 사진 추천한 날로 날짜 맞추기", prominence: .accentOnInk) {
+            SelectionBarButton(title: "날짜 맞추기", spokenTitle: "고른 사진 추천한 날로 날짜 맞추기", prominence: .accentOnBar) {
                 dateTarget = target
             }
             // 고른 사진이 모두 이미 추천한 날이면 바꿀 것이 없다.
@@ -386,7 +386,7 @@ private struct DismissedCleanupScreen: View {
             if !selection.isEmpty {
                 let ids = selection.itemIds(in: items)
                 CleanupSelectionBar(summary: "\(ids.count.countText)개 선택", clear: { selection.clear() }) {
-                    SelectionBarButton(title: "다시 추천하기", spokenTitle: "고른 것 다시 추천하기", prominence: .accentOnInk) {
+                    SelectionBarButton(title: "다시 추천하기", spokenTitle: "고른 것 다시 추천하기", prominence: .accentOnBar) {
                         selection.clear()
                         Task { await model.setDismissed(false, ids) }
                     }

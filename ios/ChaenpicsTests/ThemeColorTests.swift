@@ -75,6 +75,7 @@ struct ThemeColorTests {
     @Test(arguments: [
         (C.ink, 0x1A1A1A), (C.paper, 0xF5F5F3), (C.surface, 0xFFFFFF), (C.onInk, 0xFFFFFF), (C.pencil, 0x555555),
         (C.line, 0xDCDCD8), (C.accent, 0x85CED1), (C.red, 0xC93A15),
+        (C.bar, 0x1A1A1A), (C.onBar, 0xFFFFFF), (C.barAccent, 0x85CED1), (C.onBarAccent, 0x1A1A1A),
         (C.Fixed.ink, 0x1A1A1A), (C.Fixed.white, 0xFFFFFF), (C.Fixed.accent, 0x85CED1),
     ])
     func lightValuesStayTheSame(color: Color, hex: Int) {
@@ -97,7 +98,7 @@ struct ThemeColorTests {
     }
 
     /// 글자와 바탕. 본문 글자는 4.5:1 이상이다(WCAG AA).
-    /// 보조 버튼은 ink 7%, 잉크 바탕 위 버튼은 글자색 16%를 바탕에 깐다(`OutlineButtonStyle`).
+    /// 보조 버튼은 ink 7%, 막대 위 버튼은 글자색 16%를 바탕에 깐다(`OutlineButtonStyle`).
     @Test(arguments: [UIUserInterfaceStyle.light, .dark])
     func textContrast(style: UIUserInterfaceStyle) {
         let pairs: [(String, Color, Color, Color?)] = [
@@ -113,7 +114,9 @@ struct ThemeColorTests {
             ("보조 버튼 글자/종이", C.ink, C.ink.opacity(OutlineButtonStyle.tint), C.paper),
             ("보조 버튼 글자/카드", C.ink, C.ink.opacity(OutlineButtonStyle.tint), C.surface),
             ("보조 글자/카드 안 버튼", C.pencil, C.ink.opacity(OutlineButtonStyle.tint), C.surface),
-            ("선택 바 버튼 글자", C.onInk, C.onInk.opacity(OutlineButtonStyle.onInkTint), C.ink),
+            ("선택 바 글자", C.onBar, C.bar, nil),
+            ("선택 바 흐린 버튼 글자", C.onBar, C.onBar.opacity(OutlineButtonStyle.onBarTint), C.bar),
+            ("선택 바 이동 버튼 글자", C.onBarAccent, C.barAccent, nil),
             ("사진 위 배지", C.Fixed.white, C.Fixed.ink, nil),
             ("사진 위 이름표", C.Fixed.ink, C.Fixed.accent, nil),
         ]
@@ -127,15 +130,24 @@ struct ThemeColorTests {
     @Test(arguments: [UIUserInterfaceStyle.light, .dark])
     func iconContrast(style: UIUserInterfaceStyle) {
         let pairs: [(String, Color, Color)] = [
-            ("잉크 바탕 위 메인 색 버튼", C.accent, C.ink),
+            ("선택 바 이동 버튼", C.barAccent, C.bar),
             ("잉크 버튼/종이", C.ink, C.paper),
             ("빨강 버튼/종이", C.red, C.paper),
-            ("빨강 버튼/선택 바", C.red, C.ink),
+            ("빨강 버튼/선택 바", C.red, C.bar),
         ]
         for (name, front, back) in pairs {
             let ratio = contrast(front, back, under: nil, style)
             #expect(ratio >= 3, "\(name) \(style == .dark ? "다크" : "라이트") \(ratio)")
         }
+    }
+
+    /// 막대는 테두리 없이 밝기로 뒤 목록(paper)과 카드(surface)보다 밝아야 갈린다. 어두운 화면에서 흰 막대가 되지 않는다.
+    @Test func barStandsApartInDark() {
+        let bar = RGB(C.bar, .dark).luminance
+        #expect(bar > RGB(C.surface, .dark).luminance)
+        #expect(bar > RGB(C.paper, .dark).luminance)
+        #expect(contrast(C.bar, C.paper, under: nil, .dark) >= 1.2)
+        #expect(bar < 0.05)
     }
 
     /// 반투명한 바탕은 `under` 위에 겹친 색으로 잰다.

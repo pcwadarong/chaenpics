@@ -12,8 +12,17 @@ enum Theme {
         static let paper = Color(light: 0xF5F5F3, dark: 0x161615)
         /// 한 층 위 바탕. 카드, 설정 줄 박스, 입력창, 빈 사진 칸.
         static let surface = Color(light: 0xFFFFFF, dark: 0x1F1F1D)
-        /// ink 바탕(주요 버튼, 선택 바)과 red 바탕 위의 글자와 아이콘.
+        /// ink 바탕(주요 버튼)과 red 바탕 위의 글자와 아이콘.
         static let onInk = Color(light: 0xFFFFFF, dark: 0x161615)
+        /// 화면 아래의 넓은 막대(선택 바, 휴지통과 정리의 고르는 중 막대). 밝은 화면은 ink와 같다.
+        /// 어두운 화면에서 ink처럼 뒤집으면 화면 아래가 통째로 하얘져 사진보다 먼저 보여, paper와 surface보다 한 단계 밝은 어두운 색으로 둔다.
+        /// 테두리 없이 밝기 차이로 뒤 목록과 갈린다.
+        static let bar = Color(light: 0x1A1A1A, dark: 0x2C2C2A)
+        /// 막대 위의 글자와 흐린 버튼.
+        static let onBar = Color(light: 0xFFFFFF, dark: 0xECEBE6)
+        /// 막대 위의 주요 버튼(이동, 복구). 어두운 막대 위에서 낮춘 accent는 경계가 묻혀, 밝은 mint를 조금 누른 값이다.
+        static let barAccent = Color(light: 0x85CED1, dark: 0x5FA6A9)
+        static let onBarAccent = Color(light: 0x1A1A1A, dark: 0x161615)
         static let pencil = Color(light: 0x555555, dark: 0xA09F99)
         static let line = Color(light: 0xDCDCD8, dark: 0x3A3A37)
         /// 카드, 박스, 입력창의 연한 테두리. 진하기는 이 값 하나로 앱 전체가 바뀐다.

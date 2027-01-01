@@ -51,12 +51,12 @@ struct OutlineButtonStyle: ButtonStyle {
         case selected
         /// 새로 만드는 버튼.
         case dashed
-        /// 삭제 버튼. 시트와 선택 바(ink 바탕) 모두 red 바탕에 흰 글자다.
+        /// 삭제 버튼. 시트와 선택 바 모두 red 바탕에 `onInk` 글자다.
         case destructive
-        /// 잉크 바탕 위의 버튼. 글자색을 정하고, 바탕은 그 색을 옅게 깐다.
-        case onInk(Color)
-        /// 잉크 바탕 위의 주요 버튼.
-        case accentOnInk
+        /// 막대(`Theme.Colors.bar`) 위의 버튼. 글자색을 정하고, 바탕은 그 색을 옅게 깐다.
+        case onBar(Color)
+        /// 막대 위의 주요 버튼.
+        case accentOnBar
         /// 바탕도 테두리도 없는 글자 버튼. 시트의 닫기와 뒤로.
         case plain
 
@@ -98,8 +98,8 @@ struct OutlineButtonStyle: ButtonStyle {
         case .selected: innerText(label).outlined(fill: Theme.Colors.accent)
         case .dashed: innerText(label).dashedOutline()
         case .destructive: filled(label, fill: Theme.Colors.red, color: Theme.Colors.onInk)
-        case .onInk(let color): filled(label, fill: color.opacity(Self.onInkTint), color: color)
-        case .accentOnInk: filled(label, fill: Theme.Colors.accent)
+        case .onBar(let color): filled(label, fill: color.opacity(Self.onBarTint), color: color)
+        case .accentOnBar: filled(label, fill: Theme.Colors.barAccent, color: Theme.Colors.onBarAccent)
         case .plain: filled(label, fill: .clear)
         }
     }
@@ -130,6 +130,6 @@ struct OutlineButtonStyle: ButtonStyle {
 
     /// 보조 버튼의 바탕. 종이와 흰 박스 위 어디서나 버튼 자리가 보이는 가장 옅은 값이다.
     static let tint = 0.07
-    /// 잉크 바탕 위 버튼의 바탕.
-    static let onInkTint = 0.16
+    /// 막대 위 버튼의 바탕.
+    static let onBarTint = 0.16
 }
