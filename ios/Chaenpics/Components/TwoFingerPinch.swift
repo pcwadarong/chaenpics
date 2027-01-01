@@ -244,48 +244,75 @@ final class TwoFingerPinch: UIGestureRecognizer {
     }
 }
 
+/// 한 손가락만 닿은 동안 둘째 손가락을 기다리는 흐름. 자리는 창의 pt, 시각은 초다.
+struct SecondFingerWait {
+    /// 한 손가락만 닿은 채 이만큼 지나거나(초) 움직이면(pt) 기다림을 끝낸다. 장 넘기기와 iOS의 닫기는 이만큼 늦게 시작할 수 있다.
+    /// 빠른 넘기기와 쓸어 닫기는 거리로 먼저 끝나 늦지 않고, 늦어지는 것은 천천히 끄는 손가락뿐이다.
+    /// 0.12초에서는 0.13초에 닿은 둘째 손가락보다 iOS의 끌어 닫기가 먼저 시작해 화면이 닫혔다(시뮬레이터에서 잼).
+    static let wait: TimeInterval = 0.3
+    static let slop: CGFloat = 24
+
+    enum Outcome: Equatable {
+        case waiting
+        /// 기다리는 동안 둘째 손가락이 닿았다. 두 손가락은 벌리기가 받는다.
+        case secondFinger
+        /// 한 손가락이 기다림 한도를 넘었다. 장 넘기기와 iOS의 닫기가 그제야 시작한다.
+        case oneFinger
+        /// 커진 사진에 두 손가락이 닿았다. 손을 모두 뗄 때까지 잡아 둔다.
+        case holding
+    }
+
+    private var first: (time: TimeInterval, point: CGPoint)?
+    private(set) var outcome = Outcome.waiting
+
+    private static func stopsWaiting(elapsed: TimeInterval, moved: CGFloat) -> Bool {
+        elapsed >= wait || moved >= slop
+    }
+
+    /// 손가락이 닿았다. `count`는 이번에 함께 닿은 손가락 수다. `keepsTwoFingers`는 두 손가락을 벌리기에만 줄지다.
+    mutating func began(count: Int, at point: CGPoint, time: TimeInterval, keepsTwoFingers: Bool) -> Outcome {
+        guard outcome == .waiting else { return outcome }
+        if first == nil, count == 1 {
+            first = (time, point)
+        } else {
+            outcome = keepsTwoFingers ? .holding : .secondFinger
+        }
+        return outcome
+    }
+
+    mutating func moved(to point: CGPoint, time: TimeInterval) -> Outcome {
+        guard outcome == .waiting, let first else { return outcome }
+        if Self.stopsWaiting(elapsed: time - first.time, moved: hypot(point.x - first.point.x, point.y - first.point.y)) {
+            outcome = .oneFinger
+        }
+        return outcome
+    }
+}
+
 /// 한 손가락이 먼저 닿은 뒤 둘째 손가락을 잠깐 기다리는 인식기. 스스로 시작하지 않고, 장을 넘기는 스크롤과 iOS의 닫기가
 /// 이것이 물러나길 기다린다. 둘 다 한 번 시작하면 늦게 닿은 둘째 손가락이 벌리기에 닿지 않아(시뮬레이터에서 확인),
 /// 시작한 뒤에 거둘 수 없다. 사진 화면의 한 손가락 동작(정보 올리기, 끌어 닫기, 커진 사진 옮기기)은 기다리지 않는다.
 final class SecondFingerGate: UIGestureRecognizer {
-    /// 한 손가락만 닿은 채 이만큼 지나거나(초) 움직이면(pt) 물러난다. 스크롤과 iOS의 닫기는 이만큼 늦게 시작할 수 있다.
-    /// 빠르게 쓸면 거리로 먼저 물러나 늦지 않는다. 사람 손의 두 손가락이 닿는 시차를 잰 값이 아니라 추정값이다.
-    static let wait: TimeInterval = 0.12
-    static let slop: CGFloat = 24
-
-    static func stopsWaiting(elapsed: TimeInterval, moved: CGFloat) -> Bool {
-        elapsed >= wait || moved >= slop
-    }
-
     /// 두 손가락을 벌리기에만 줄지. 커진 사진을 오므리면 iOS의 닫기가 받지 않고 작아져야 한다.
     var keepsTwoFingers: () -> Bool = { false }
 
-    private var first: (time: TimeInterval, point: CGPoint)?
-    private var holdsTwoFingers = false
+    private var wait = SecondFingerWait()
 
     /// 둘째 손가락이 닿으면 물러난다. 두 손가락은 벌리기가 받고, 원래 크기에서 오므리면 iOS의 닫기가 받아야 한다.
     /// 커져 있으면 손가락을 모두 뗄 때까지 물러나지 않는다.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if first == nil, touches.count == 1, let touch = touches.first {
-            first = (touch.timestamp, touch.location(in: nil))
-        } else if keepsTwoFingers() {
-            holdsTwoFingers = true
-        } else {
-            state = .failed
-        }
+        guard let touch = touches.first else { return }
+        let outcome = wait.began(count: touches.count, at: touch.location(in: nil), time: touch.timestamp, keepsTwoFingers: keepsTwoFingers())
+        if outcome == .secondFinger { state = .failed }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard !holdsTwoFingers, let first, let touch = touches.first else { return }
-        let point = touch.location(in: nil)
-        if Self.stopsWaiting(elapsed: touch.timestamp - first.time, moved: hypot(point.x - first.point.x, point.y - first.point.y)) {
-            state = .failed
-        }
+        guard let touch = touches.first else { return }
+        if wait.moved(to: touch.location(in: nil), time: touch.timestamp) == .oneFinger { state = .failed }
     }
 
-    /// 두 손가락을 잡아 두었으면 물러나지 않고 끝난다. 물러나면 기다리던 iOS의 닫기가 그동안 잰 오므리기로 그제야 시작해 화면이 닫혔다.
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard holdsTwoFingers else { return state = .failed }
+        guard wait.outcome == .holding else { return state = .failed }
         if touches.count >= numberOfTouches { state = .ended }
     }
 
@@ -293,7 +320,6 @@ final class SecondFingerGate: UIGestureRecognizer {
 
     override func reset() {
         super.reset()
-        first = nil
-        holdsTwoFingers = false
+        wait = SecondFingerWait()
     }
 }

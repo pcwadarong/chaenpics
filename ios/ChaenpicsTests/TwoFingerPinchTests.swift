@@ -181,11 +181,63 @@ struct TwoFingerPinchTests {
         #expect(fingers.sequence.phase == .ended)
     }
 
-    @Test("장 넘기기와 iOS의 닫기는 한 손가락이 잠깐 지나거나 멀리 움직이면 기다리지 않아야 한다")
-    func gateStopsWaiting() {
-        #expect(!SecondFingerGate.stopsWaiting(elapsed: 0.08, moved: 15))
-        #expect(SecondFingerGate.stopsWaiting(elapsed: SecondFingerGate.wait, moved: 0))
-        #expect(SecondFingerGate.stopsWaiting(elapsed: 0.03, moved: SecondFingerGate.slop))
+    /// 첫 손가락을 `at`초에 닿게 하고, `path`대로 움직인다. 자리는 닿은 곳부터 잰 pt다.
+    private func waited(_ path: [(x: CGFloat, y: CGFloat, time: TimeInterval)], zoomed: Bool = false) -> SecondFingerWait {
+        var wait = SecondFingerWait()
+        _ = wait.began(count: 1, at: CGPoint(x: 170, y: 400), time: 0, keepsTwoFingers: zoomed)
+        for step in path { _ = wait.moved(to: CGPoint(x: 170 + step.x, y: 400 + step.y), time: step.time) }
+        return wait
+    }
+
+    @Test(
+        "첫 손가락이 조금 움직인 뒤 늦게 닿은 둘째 손가락은 장 넘기기와 iOS의 닫기보다 먼저 닿아 벌리기가 받아야 한다",
+        arguments: [0.13, 0.2, 0.29]
+    )
+    func lateSecondFingerBeatsOneFinger(landing: TimeInterval) {
+        // 손가락 합성처럼 0.08초 동안 15pt 내린 뒤, 둘째가 닿기 직전까지 60Hz로 조금씩 더 움직인다.
+        var path: [(x: CGFloat, y: CGFloat, time: TimeInterval)] = (1...5).map { (0, 3 * CGFloat($0), 0.016 * Double($0)) }
+        var time = 0.08 + 1.0 / 60
+        while time < landing {
+            path.append((0, 15 + CGFloat((time - 0.08) * 20), time))
+            time += 1.0 / 60
+        }
+        var wait = waited(path)
+        #expect(wait.outcome == .waiting, "둘째 손가락이 닿기 전에 기다림이 끝났다")
+        // 둘째 손가락이 든 이벤트에서 첫 손가락도 함께 움직인다.
+        _ = wait.moved(to: CGPoint(x: 170, y: 416), time: landing)
+        #expect(wait.began(count: 1, at: CGPoint(x: 230, y: 416), time: landing, keepsTwoFingers: false) == .secondFinger)
+
+        var fingers = Fingers()
+        fingers.down(0, 170, 400, at: 0)
+        fingers.move(0, 170, 415, at: 0.08)
+        fingers.down(1, 230, 416, at: landing)
+        fingers.move(1, 290, 416, at: landing + 0.05)
+        #expect(fingers.sequence.phase == .began)
+    }
+
+    @Test("24pt를 먼저 움직인 한 손가락은 시간을 기다리지 않고 바로 장 넘기기와 iOS의 닫기에 넘겨야 한다")
+    func farFingerStopsWaiting() {
+        #expect(waited([(23, 0, 0.03)]).outcome == .waiting)
+        #expect(waited([(24, 0, 0.03)]).outcome == .oneFinger)
+        #expect(waited([(0, 24, 0.03)]).outcome == .oneFinger)
+        // 초당 900pt로 빠르게 넘기면 둘째 프레임(0.033초, 30pt)에서 끝난다.
+        #expect(waited([(-15, 0, 1.0 / 60)]).outcome == .waiting)
+        #expect(waited([(-15, 0, 1.0 / 60), (-30, 0, 2.0 / 60)]).outcome == .oneFinger)
+    }
+
+    @Test("천천히 끄는 한 손가락도 기다림 한도가 지나면 장 넘기기와 iOS의 닫기에 넘겨야 한다")
+    func slowFingerStopsAtLimit() {
+        #expect(waited([(0, 10, SecondFingerWait.wait - 0.01)]).outcome == .waiting)
+        #expect(waited([(0, 10, SecondFingerWait.wait)]).outcome == .oneFinger)
+    }
+
+    @Test("커진 사진에 둘째 손가락이 닿으면 물러나지 않고 잡아 두어야 한다")
+    func zoomedHoldsTwoFingers() {
+        var wait = waited([(0, 5, 0.05)], zoomed: true)
+        #expect(wait.began(count: 1, at: CGPoint(x: 230, y: 400), time: 0.1, keepsTwoFingers: true) == .holding)
+        #expect(wait.moved(to: CGPoint(x: 170, y: 600), time: 1) == .holding, "잡아 둔 두 손가락이 한도를 넘어 물러났다")
+        var twoAtOnce = SecondFingerWait()
+        #expect(twoAtOnce.began(count: 2, at: .zero, time: 0, keepsTwoFingers: false) == .secondFinger)
     }
 
     @Test("벌리기는 한 손가락이 오래 닿아 움직여도 물러나지 않고, 늦게 닿은 둘째 손가락으로 시작해야 한다")

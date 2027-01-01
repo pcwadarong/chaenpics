@@ -137,7 +137,7 @@ class AppUITestCase: XCTestCase {
     }
 
     /// 한 손가락이 먼저 닿아 `lead`(pt)만큼 움직인 뒤 둘째 손가락이 닿아 가로로 벌린다. 첫 손가락은 0.08초 동안 움직이고 둘째는 0.1초에 닿는다.
-    /// XCTest 합성은 늦게 닿는 손가락을 닿자마자 한 번 뗐다 다시 대고, 첫 손가락보다 0.19초쯤 늦게 닿게 해 사람 손과 같지 않다.
+    /// XCTest 합성은 늦게 닿는 손가락을 닿자마자 한 번 뗐다 다시 대고, 첫 손가락보다 0.13~0.19초 늦게 닿게 해 사람 손과 같지 않다.
     /// 먼저 시작한 한 손가락 동작이 손가락을 가져가는지만 보고, 차례로 닿는 순서 자체는 `TwoFingerPinchTests`가 가짜 손가락으로 본다.
     func pinchAfterFirstFingerMoves(_ lead: CGVector) {
         let x = app.frame.width / 2, y = app.frame.height * 0.45
