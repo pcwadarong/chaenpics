@@ -194,7 +194,7 @@ final class PhotoScreenUITests: AppUITestCase {
         page("10장 중 2번째")
     }
 
-    /// 한 손가락이 먼저 닿아 아래, 위로 조금 움직인 뒤 둘째 손가락으로 벌려도 사진이 커져야 한다. 전에는 첫 손가락이 움직이는 사이
+    /// 한 손가락이 먼저 닿아 아래, 위로 조금 움직인 뒤 둘째 손가락으로 벌려도 사진이 커지고, 그 뒤에도 넘기고 끌어 닫을 수 있어야 한다. 전에는 첫 손가락이 움직이는 사이
     /// 시작한 다른 손가락 동작에 벌리기가 떨어져 커지지 않았다. 옆으로 움직인 경우는 장 넘기기가 둘째 손가락을 0.12초만 기다리는데
     /// 합성한 둘째 손가락이 그보다 늦게 닿아 여기서 보지 못한다(`AppUITestCase.pinchAfterFirstFingerMoves`)
     func testPinchAfterFirstFingerMoves() {
@@ -212,6 +212,13 @@ final class PhotoScreenUITests: AppUITestCase {
             zoomed.doubleTap()
             XCTAssertTrue(zoomed.disappears(within: 5))
         }
+        // 벌리는 동안 끈 장 넘기기와 iOS의 닫기가 벌리기가 끝난 뒤 다시 켜진다.
+        let cell = app.buttons["사진, 2026.12.18 · 서울"]
+        page("10장 중 2번째").swipeLeft()
+        page("10장 중 3번째")
+        drag(from: 0.4, to: 0.8)
+        XCTAssertTrue(app.buttons["정보 보기"].disappears(within: 5), "벌린 뒤 끌어 내려도 닫히지 않았다")
+        XCTAssertTrue(cell.appears(within: 5))
     }
 
     /// 사진만 보일 때 아래로 내리면 목록으로 돌아가야 한다. 넘겨서 다른 사진을 보다 내려도 목록으로 돌아가고,

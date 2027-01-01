@@ -236,7 +236,9 @@ final class TwoFingerPinch: UIGestureRecognizer {
         case .possible: break
         case .began, .changed:
             if state == .possible { state = .began } else if state == .began || state == .changed { state = .changed }
-        case .ended: if state == .began || state == .changed { state = .ended }
+        case .ended:
+            // 셋째 손가락을 떼며 시작한 같은 이벤트에 남은 손가락도 떼면 시작한 적 없이 끝난다. 그대로 두면 손가락 없이 대기에 남는다.
+            if state == .began || state == .changed { state = .ended } else if state == .possible { state = .failed }
         case .failed: if state == .possible { state = .failed }
         }
     }

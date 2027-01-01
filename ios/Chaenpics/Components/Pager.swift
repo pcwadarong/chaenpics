@@ -54,6 +54,11 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(pager: self) }
 
+    /// 벌리는 중에 화면이 사라지면 벌리기가 끝나지 않아, 꺼 둔 닫기와 쓸어 돌아가기를 여기서도 켠다.
+    static func dismantleUIViewController(_ controller: UIPageViewController, coordinator: Coordinator) {
+        coordinator.releaseClosers()
+    }
+
     final class PageController: UIHostingController<Page> {
         let id: ID
 
@@ -376,7 +381,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             if !undoingForPinch, zoom.pinchDismisses, yieldsToDismiss(.pinch(scale: scale, velocity: velocity)) { return .fail }
             guard zoom.canBegin, !Self.isPaging(view) else { return .wait }
             undoingForPinch = false
-            hold(DismissGestures.dismissRecognizers(around: view))
+            // 벌리기가 시작하면 장 넘기기를 끄고(`lockForZoom`), 넘길 스크롤이 없으면 쓸어 돌아가기가 손가락을 받는다.
+            hold(DismissGestures.dismissRecognizers(around: view) + Self.contentPop(around: view))
             return .begin
         }
 
@@ -425,7 +431,8 @@ struct Pager<ID: Hashable, Page: View>: UIViewControllerRepresentable {
             }
         }
 
-        private func releaseClosers() {
+        /// 두 번 불러도 한 번만 푼다.
+        func releaseClosers() {
             for recognizer in heldClosers.allObjects { DismissGestures.unlock(recognizer) }
             heldClosers.removeAllObjects()
         }
