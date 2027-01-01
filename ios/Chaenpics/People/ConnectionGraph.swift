@@ -133,7 +133,7 @@ private struct NeighborBox: View {
         )
         // 외곽선이 높이를 더하지 않게 안쪽으로 넣는다.
         .padding(-Theme.Shape.outline)
-        .outlined(fill: isSelected ? Theme.Colors.accent : Theme.Colors.white)
+        .outlined(fill: isSelected ? Theme.Colors.accent : Theme.Colors.surface)
     }
 }
 

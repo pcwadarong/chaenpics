@@ -46,7 +46,7 @@ struct SelectionBar: View {
                 }
             }
             HStack(spacing: Self.spacing) {
-                button("이동", spokenTitle: "고른 사진 이동", prominence: .accentOnInk) { move(selected.photos) }
+                button("이동", spokenTitle: "고른 사진 이동", prominence: .accentOnBar) { move(selected.photos) }
                     .disabled(isEmpty || isDisabled)
                 button("태그", spokenTitle: "고른 사진 태그") { changeTags(selected.photos) }
                     .disabled(isEmpty || isDisabled)
@@ -68,7 +68,7 @@ struct SelectionBar: View {
     private var summaryText: some View {
         Text(selected.summary)
             .font(Theme.Fonts.meta())
-            .foregroundStyle(Theme.Colors.white)
+            .foregroundStyle(Theme.Colors.onBar)
     }
 
     /// 장 수와 같은 줄의 버튼들. 시안의 다섯 칸 밖이라 그 줄에 둔다.
@@ -82,7 +82,7 @@ struct SelectionBar: View {
                 Text(isUnstack ? "풀기" : "묶기").accessibilityLabel(isUnstack ? "고른 묶음 풀기" : "고른 사진 묶기")
             }
             .buttonStyle(OutlineButtonStyle(
-                height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+                height: Self.dateButtonHeight, prominence: .onBar(Theme.Colors.onBar), typeface: .body(Theme.Fonts.label)
             ))
             .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
             .disabled(edit == nil || isDisabled || isSavingSimilar)
@@ -97,7 +97,7 @@ struct SelectionBar: View {
                 Text("이 사람이 아니에요").accessibilityLabel("고른 사진은 \(notThisPerson.name) 아니에요")
             }
             .buttonStyle(OutlineButtonStyle(
-                height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+                height: Self.dateButtonHeight, prominence: .onBar(Theme.Colors.onBar), typeface: .body(Theme.Fonts.label)
             ))
             .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
             .disabled(isEmpty || isDisabled)
@@ -115,7 +115,7 @@ struct SelectionBar: View {
             Text("날짜").accessibilityLabel("고른 사진 날짜와 시간")
         }
         .buttonStyle(OutlineButtonStyle(
-            height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+            height: Self.dateButtonHeight, prominence: .onBar(Theme.Colors.onBar), typeface: .body(Theme.Fonts.label)
         ))
         // 터치 영역은 44pt로 두고 간격은 보이는 크기로 맞춘다.
         .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
@@ -126,7 +126,7 @@ struct SelectionBar: View {
             Text("장소").accessibilityLabel("고른 사진 장소")
         }
         .buttonStyle(OutlineButtonStyle(
-            height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+            height: Self.dateButtonHeight, prominence: .onBar(Theme.Colors.onBar), typeface: .body(Theme.Fonts.label)
         ))
         .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
         .disabled(!hasNoPlace || isDisabled)
@@ -137,7 +137,7 @@ struct SelectionBar: View {
                 Text("날짜별").accessibilityLabel("날짜별에서 보기")
             }
             .buttonStyle(OutlineButtonStyle(
-                height: Self.dateButtonHeight, prominence: .onInk(Theme.Colors.white), typeface: .body(Theme.Fonts.label)
+                height: Self.dateButtonHeight, prominence: .onBar(Theme.Colors.onBar), typeface: .body(Theme.Fonts.label)
             ))
             .padding(.vertical, (Self.dateButtonHeight - Theme.Spacing.minTouchTarget) / 2)
             .disabled(isEmpty)
@@ -146,7 +146,7 @@ struct SelectionBar: View {
 
     private func button(
         _ title: String, spokenTitle: String? = nil, font: Font = Theme.Fonts.label,
-        prominence: OutlineButtonStyle.Prominence = .onInk(Theme.Colors.white), action: @escaping () -> Void
+        prominence: OutlineButtonStyle.Prominence = .onBar(Theme.Colors.onBar), action: @escaping () -> Void
     ) -> some View {
         SelectionBarButton(title: title, spokenTitle: spokenTitle, font: font, prominence: prominence, action: action)
     }
@@ -186,7 +186,7 @@ struct SelectionBarButton: View {
     let title: String
     var spokenTitle: String?
     var font = Theme.Fonts.label
-    var prominence = OutlineButtonStyle.Prominence.onInk(Theme.Colors.white)
+    var prominence = OutlineButtonStyle.Prominence.onBar(Theme.Colors.onBar)
     let action: () -> Void
 
     var body: some View {
@@ -209,7 +209,7 @@ extension View {
             .padding(.horizontal, Theme.Spacing.screenMargin)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.Colors.ink, ignoresSafeAreaEdges: .bottom)
+            .background(Theme.Colors.bar, ignoresSafeAreaEdges: .bottom)
             .background {
                 GeometryReader { Color.clear.preference(key: SelectionBarHeightKey.self, value: $0.size.height) }
             }

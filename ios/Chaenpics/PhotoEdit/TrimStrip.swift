@@ -29,7 +29,7 @@ struct TrimStrip: View {
                 Text(Duration.milliseconds(trim.lengthMs).clockText)
                     .font(Theme.Fonts.meta(.small))
                     .monospacedDigit()
-                    .foregroundStyle(trim.isWhole ? .white : Theme.Colors.accent)
+                    .foregroundStyle(trim.isWhole ? .white : Theme.Colors.Fixed.accent)
                     .accessibilityHidden(true)
                 GeometryReader { proxy in
                     strip(width: proxy.size.width)
@@ -58,7 +58,7 @@ struct TrimStrip: View {
                 .offset(x: endX)
             // 고른 범위의 위아래 테두리. 시스템 동영상 편집의 노란 틀 자리를 mint로 둔다.
             Rectangle()
-                .strokeBorder(Theme.Colors.accent, lineWidth: 3)
+                .strokeBorder(Theme.Colors.Fixed.accent, lineWidth: 3)
                 .frame(width: endX - startX + Self.handleWidth * 2, height: Self.height)
                 .offset(x: startX - Self.handleWidth)
                 .allowsHitTesting(false)
@@ -103,11 +103,11 @@ struct TrimStrip: View {
     /// 손잡이 하나. 잡는 자리는 44pt로 넓히되 그림은 16pt다.
     private func handle(isStart: Bool, x: CGFloat, inner: CGFloat) -> some View {
         Rectangle()
-            .fill(Theme.Colors.accent)
+            .fill(Theme.Colors.Fixed.accent)
             .overlay {
                 Image(systemName: isStart ? "chevron.compact.left" : "chevron.compact.right")
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(Theme.Colors.ink)
+                    .foregroundStyle(Theme.Colors.Fixed.ink)
             }
             .frame(width: Self.handleWidth, height: Self.height)
             .frame(width: Theme.Spacing.minTouchTarget, height: Self.height + 16)

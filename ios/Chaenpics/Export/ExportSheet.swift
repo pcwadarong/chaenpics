@@ -363,7 +363,7 @@ private struct OptionCard: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .card(fill: isSelected ? Theme.Colors.accent : Theme.Colors.white)
+            .card(fill: isSelected ? Theme.Colors.accent : Theme.Colors.surface)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

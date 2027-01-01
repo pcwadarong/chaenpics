@@ -119,6 +119,8 @@ struct ChaenpicsApp: App {
                 }
             }
             .tint(Theme.Colors.accent)
+            // 설정의 "테마". 창에 걸어 시트와 UIKit 화면까지 같이 바꾼다(`AppTheme.apply`).
+            .followsAppTheme()
             .onOpenURL { photoLinkInbox.receive($0) }
             .environment(photoLinkInbox)
             // 정리 탭이 비슷한 사진을 찾으려고 남은 사진 수를 본다.

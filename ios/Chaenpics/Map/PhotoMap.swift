@@ -75,7 +75,7 @@ struct PhotoMap<Version: Equatable & Sendable, Framing: Equatable>: View {
                     .foregroundStyle(Theme.Colors.ink)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(Theme.Colors.white)
+                    .background(Theme.Colors.surface)
                     .border(Theme.Colors.ink, width: 1)
                     .padding(10)
                     .accessibilityHidden(true)
@@ -140,15 +140,15 @@ private struct PinView: View {
 
         ThumbnailView(photoId: pin.coverId, editJson: pin.coverEditJson, repository: repository)
             .frame(width: edge, height: edge)
-            .border(Theme.Colors.ink, width: 2)
+            .border(Theme.Colors.Fixed.ink, width: 2)
             .overlay(alignment: .topTrailing) {
                 if pin.count > 1 {
                     Text(pin.count.countText)
                         .font(Theme.Fonts.meta(.small))
-                        .foregroundStyle(Theme.Colors.white)
+                        .foregroundStyle(Theme.Colors.Fixed.white)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
-                        .background(Theme.Colors.ink)
+                        .background(Theme.Colors.Fixed.ink)
                         .fixedSize()
                         .offset(x: 10, y: -10)
                 }

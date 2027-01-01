@@ -36,7 +36,7 @@ struct FolderCardView: View {
             .padding(.bottom, 9)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(fill: isSelected ? Theme.Colors.accent : Theme.Colors.white)
+        .card(fill: isSelected ? Theme.Colors.accent : Theme.Colors.surface)
         .contentShape(.rect)
     }
 

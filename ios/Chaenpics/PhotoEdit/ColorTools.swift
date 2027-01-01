@@ -38,7 +38,7 @@ struct ColorTools: View {
                         // 12시에서 시작해 +는 시계 방향, -는 반시계 방향으로 값만큼 돈다.
                         Circle()
                             .trim(from: 0, to: Double(abs(value)) / 100)
-                            .stroke(Theme.Colors.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .stroke(Theme.Colors.Fixed.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                             .scaleEffect(x: value < 0 ? -1 : 1)
                     }

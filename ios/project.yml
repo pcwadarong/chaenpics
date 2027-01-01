@@ -54,10 +54,10 @@ targets:
       properties:
         CFBundleDevelopmentRegion: ko
         CFBundleDisplayName: Chaenpics
+        # 켜질 때의 첫 화면은 시스템 바탕색이라 폰 설정만 따른다. 설정의 테마는 창이 뜬 뒤 `AppTheme.apply`가 건다.
+        # 밝고 어두운 화면을 모두 쓴다. UIUserInterfaceStyle로 고정하면 설정의 "시스템"이 폰 설정을 따라가지 못한다.
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        # 종이 바탕 하나로만 디자인했다. 빼면 다크 모드에서 상태 막대 글자가 바탕에 묻힌다.
-        UIUserInterfaceStyle: Light
         # 공유 시트의 "이미지 저장"에 필요하다. 빼면 누르는 순간 앱이 꺼진다.
         NSPhotoLibraryAddUsageDescription: 내보낸 사진을 사진 앱에 저장할 때 써요
         # 사진 앱에서 원본을 가져올 때 필요하다. 빼면 권한을 묻는 순간 앱이 꺼진다.

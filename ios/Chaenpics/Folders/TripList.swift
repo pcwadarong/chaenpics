@@ -74,7 +74,7 @@ struct TripRow: View {
                     if hasBlog {
                         Image(systemName: "doc.text")
                             .font(Theme.Fonts.label)
-                            .foregroundStyle(Theme.Colors.pencil)
+                            .foregroundStyle(isSelected ? Theme.Colors.ink : Theme.Colors.pencil)
                     }
                 }
                 Text(details.joined(separator: " · "))

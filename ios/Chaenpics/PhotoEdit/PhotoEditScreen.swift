@@ -102,7 +102,7 @@ struct PhotoEditScreen: View {
                     .foregroundStyle(.white)
                 if let progress {
                     ProgressView(value: progress)
-                        .tint(Theme.Colors.accent)
+                        .tint(Theme.Colors.Fixed.accent)
                         .frame(width: 200)
                         .accessibilityValue("\(Int((progress * 100).rounded()))%")
                 } else {
@@ -193,10 +193,10 @@ struct PhotoEditScreen: View {
                     // 원래대로 돌린 것은 원본과 같은 바이트가 되어 새 사진이 생기지 않으니 묻지 않는다.
                     if session.hasChanges, session.isEdited, copies != nil { asksSaveKind = true } else { apply() }
                 } label: {
-                    Text("완료").foregroundStyle(Theme.Colors.ink)
+                    Text("완료").foregroundStyle(Theme.Colors.Fixed.ink)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Theme.Colors.accent)
+                .tint(Theme.Colors.Fixed.accent)
                 .disabled(image == nil || (isVideo && video == nil))
                 .confirmationDialog("저장", isPresented: $asksSaveKind, titleVisibility: .hidden) {
                     Button("이 \(thing)에 적용") { apply() }

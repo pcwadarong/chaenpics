@@ -49,7 +49,7 @@ struct EditRuler: View {
             Text(text)
                 .font(Theme.Fonts.meta(.small))
                 .monospacedDigit()
-                .foregroundStyle(value == 0 ? .white : Theme.Colors.accent)
+                .foregroundStyle(value == 0 ? .white : Theme.Colors.Fixed.accent)
             Canvas { context, size in
                 let middle = size.width / 2
                 let tick = Double(scale.tick)
@@ -69,7 +69,7 @@ struct EditRuler: View {
             .frame(height: 22)
             .overlay {
                 // 가리키는 자리. 눈금 위에 겹쳐 어느 값인지 보인다.
-                Rectangle().fill(Theme.Colors.accent).frame(width: 2, height: 30)
+                Rectangle().fill(Theme.Colors.Fixed.accent).frame(width: 2, height: 30)
             }
             .mask {
                 // 양 끝을 흐리게 해 눈금이 끝없이 이어지는 자처럼 보이게 한다.

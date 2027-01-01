@@ -1,13 +1,30 @@
 import SwiftUI
+import UIKit
 
 /// `docs/DESIGN.md`의 토큰. 화면에서는 색, 선, 간격, 글꼴을 직접 적지 않고 여기 값만 쓴다.
 enum Theme {
+    /// 밝은 값과 어두운 값을 함께 갖는다. 화면은 나누지 않고 이 이름만 쓰면 창의 테마(`AppTheme`)를 따라간다.
+    /// 어두운 값은 종이와 잉크를 뒤집은 것이다. 대비는 `ThemeColorTests`가 잰다.
     enum Colors {
-        static let ink = Color(hex: 0x1A1A1A)
-        static let paper = Color(hex: 0xF5F5F3)
-        static let white = Color(hex: 0xFFFFFF)
-        static let pencil = Color(hex: 0x555555)
-        static let line = Color(hex: 0xDCDCD8)
+        /// 글자, 남긴 외곽선, 주요 버튼과 선택 바의 바탕.
+        static let ink = Color(light: 0x1A1A1A, dark: 0xECEBE6)
+        /// 화면 바탕.
+        static let paper = Color(light: 0xF5F5F3, dark: 0x161615)
+        /// 한 층 위 바탕. 카드, 설정 줄 박스, 입력창, 빈 사진 칸.
+        static let surface = Color(light: 0xFFFFFF, dark: 0x1F1F1D)
+        /// ink 바탕(주요 버튼)과 red 바탕 위의 글자와 아이콘.
+        static let onInk = Color(light: 0xFFFFFF, dark: 0x161615)
+        /// 화면 아래의 넓은 막대(선택 바, 휴지통과 정리의 고르는 중 막대). 밝은 화면은 ink와 같다.
+        /// 어두운 화면에서 ink처럼 뒤집으면 화면 아래가 통째로 하얘져 사진보다 먼저 보여, paper와 surface보다 한 단계 밝은 어두운 색으로 둔다.
+        /// 테두리 없이 밝기 차이로 뒤 목록과 갈린다.
+        static let bar = Color(light: 0x1A1A1A, dark: 0x2C2C2A)
+        /// 막대 위의 글자와 흐린 버튼.
+        static let onBar = Color(light: 0xFFFFFF, dark: 0xECEBE6)
+        /// 막대 위의 주요 버튼(이동, 복구). 어두운 막대 위에서 낮춘 accent는 경계가 묻혀, 밝은 mint를 조금 누른 값이다.
+        static let barAccent = Color(light: 0x85CED1, dark: 0x5FA6A9)
+        static let onBarAccent = Color(light: 0x1A1A1A, dark: 0x161615)
+        static let pencil = Color(light: 0x555555, dark: 0xA09F99)
+        static let line = Color(light: 0xDCDCD8, dark: 0x3A3A37)
         /// 카드, 박스, 입력창의 연한 테두리. 진하기는 이 값 하나로 앱 전체가 바뀐다.
         static let softEdge = ink.opacity(0.14)
         /// 카드 안 줄 사이의 구분선. 카드 테두리(`softEdge`)보다 옅어 묶음의 끝과 안쪽 줄이 갈린다.
@@ -15,9 +32,19 @@ enum Theme {
         /// 점선 "+ 추가"와 시트·알림 막대의 가로선. 점선의 점이 보일 만큼은 진해야 해서 `softEdge`보다 진하다.
         static let rule = ink.opacity(0.35)
         /// 메인 색. 민트라는 이름 대신 역할로 불러야 핑크나 레몬으로 바꿔도 이름이 맞는다.
-        static let accent = Color(hex: 0x85CED1)
+        /// 어두운 값은 그 위의 ink 글자가 읽히게 낮춘 민트다.
+        static let accent = Color(light: 0x85CED1, dark: 0x2D6B6E)
         /// 삭제에만 쓴다.
-        static let red = Color(hex: 0xC93A15)
+        static let red = Color(light: 0xC93A15, dark: 0xE25C3C)
+        /// 떠 있는 탭 막대와 알림의 그림자. 어두운 바탕에서 ink로 그리면 빛처럼 번져 검정으로 둔다.
+        static let shadow = Color(light: 0x1A1A1A, dark: 0x000000, lightAlpha: 0.12, darkAlpha: 0.4)
+
+        /// 사진, 동영상, 지도 위에 얹는 표시와 늘 어두운 사진 편집 화면. 뒤의 사진은 테마와 상관없어 밝은 화면의 값 그대로 둔다.
+        enum Fixed {
+            static let ink = Color(hex: 0x1A1A1A)
+            static let white = Color(hex: 0xFFFFFF)
+            static let accent = Color(hex: 0x85CED1)
+        }
     }
 
     enum Shape {
@@ -193,13 +220,24 @@ private struct TitleModifier: ViewModifier {
     }
 }
 
-private extension Color {
-    init(hex: UInt32) {
-        self.init(
-            .sRGB,
-            red: Double(hex >> 16 & 0xFF) / 255,
-            green: Double(hex >> 8 & 0xFF) / 255,
-            blue: Double(hex & 0xFF) / 255
-        )
+extension Color {
+    fileprivate init(hex: UInt32) {
+        self.init(.sRGB, red: Self.channel(hex, 16), green: Self.channel(hex, 8), blue: Self.channel(hex, 0))
+    }
+
+    /// 창의 밝고 어두운 모드에 따라 바뀌는 색. SwiftUI와 UIKit(시트, 확인 창, `UIColor(_:)`로 넘긴 곳)이 같은 값을 읽는다.
+    init(light: UInt32, dark: UInt32, lightAlpha: Double = 1, darkAlpha: Double = 1) {
+        self.init(uiColor: UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark
+            let hex = isDark ? dark : light
+            return UIColor(
+                red: Self.channel(hex, 16), green: Self.channel(hex, 8), blue: Self.channel(hex, 0),
+                alpha: isDark ? darkAlpha : lightAlpha
+            )
+        })
+    }
+
+    private static func channel(_ hex: UInt32, _ shift: UInt32) -> Double {
+        Double(hex >> shift & 0xFF) / 255
     }
 }

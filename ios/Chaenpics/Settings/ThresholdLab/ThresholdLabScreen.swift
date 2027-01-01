@@ -158,7 +158,7 @@ private struct ThresholdLabTile: View {
     @State private var image: UIImage?
 
     var body: some View {
-        Theme.Colors.white
+        Theme.Colors.surface
             .aspectRatio(1, contentMode: .fit)
             .overlay {
                 if let image {

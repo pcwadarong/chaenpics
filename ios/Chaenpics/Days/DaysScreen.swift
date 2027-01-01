@@ -343,6 +343,10 @@ private struct DayCalendar: View {
 
     private func cell(_ day: PhotoDays.Day) -> some View {
         let isSelected = day.date == selected
+        // 사진이 있는 날의 표시는 사진 위라 테마와 상관없이 밝은 화면의 색이다.
+        let marks = day.cover == nil
+            ? (ink: Theme.Colors.ink, white: Theme.Colors.surface)
+            : (ink: Theme.Colors.Fixed.ink, white: Theme.Colors.Fixed.white)
 
         return Button {
             select(day.date)
@@ -351,7 +355,7 @@ private struct DayCalendar: View {
                 if let cover = day.cover {
                     ThumbnailView(photoId: cover.id, editJson: cover.editJson, repository: repository)
                 } else {
-                    Theme.Colors.white
+                    Theme.Colors.surface
                         .overlay { Rectangle().strokeBorder(Theme.Colors.softEdge, lineWidth: Theme.Shape.softEdge) }
                 }
             }
@@ -360,16 +364,16 @@ private struct DayCalendar: View {
             .overlay(alignment: .topLeading) {
                 Text("\(Calendar.gmtDays.component(.day, from: day.date))")
                     .font(Theme.Fonts.meta(.small))
-                    .foregroundStyle(Theme.Colors.ink)
+                    .foregroundStyle(marks.ink)
                     .padding(.horizontal, 2)
-                    .background(day.cover == nil ? .clear : Theme.Colors.white)
+                    .background(day.cover == nil ? .clear : marks.white)
                     .padding(isSelected ? SelectionRing.width : 3)
             }
             .overlay(alignment: .bottomTrailing) {
                 if !day.memos.isEmpty {
-                    Theme.Colors.ink
+                    marks.ink
                         .frame(width: 7, height: 7)
-                        .border(Theme.Colors.white, width: Theme.Shape.divider)
+                        .border(marks.white, width: Theme.Shape.divider)
                         .padding(isSelected ? SelectionRing.width : 3)
                 }
             }
@@ -381,18 +385,18 @@ private struct DayCalendar: View {
     }
 }
 
-/// 고른 날. 밝은 사진에서도 보이게 메인 색 안쪽에 잉크 선을 더한다.
+/// 고른 날. 밝은 사진에서도 보이게 메인 색 안쪽에 잉크 선을 더한다. 사진 위 표시라 테마와 상관없다.
 private struct SelectionRing: View {
     private static let accentWidth: CGFloat = 2
     static let width = accentWidth + Theme.Shape.outline
 
     var body: some View {
         Rectangle()
-            .strokeBorder(Theme.Colors.accent, lineWidth: Self.accentWidth)
+            .strokeBorder(Theme.Colors.Fixed.accent, lineWidth: Self.accentWidth)
             .overlay {
                 Rectangle()
                     .inset(by: Self.accentWidth)
-                    .strokeBorder(Theme.Colors.ink, lineWidth: Theme.Shape.outline)
+                    .strokeBorder(Theme.Colors.Fixed.ink, lineWidth: Theme.Shape.outline)
             }
     }
 }

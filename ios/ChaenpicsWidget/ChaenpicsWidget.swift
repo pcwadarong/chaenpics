@@ -75,6 +75,8 @@ struct PhotoWidgetView: View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .containerBackground(Theme.Colors.paper, for: .widget)
+            // 앱의 테마와 상관없이 지금 모양 그대로 둔다. 사진만 보이는 위젯이라 빈 칸의 색만 달라진다.
+            .environment(\.colorScheme, .light)
     }
 
     @ViewBuilder
