@@ -171,7 +171,8 @@ struct FilmImportSheet: View {
         } label: {
             Text(day.map(DayText.dotted) ?? placeholder)
                 .font(day == nil ? Theme.Fonts.caption : Theme.Fonts.meta(.large))
-                .foregroundStyle(day == nil ? Theme.Colors.pencil : Theme.Colors.ink)
+                // 편집 중인 칸은 mint 바탕이라 자리 글자도 ink로 쓴다. 연필색은 4.5:1에 못 미친다.
+                .foregroundStyle(day == nil && !isEditing ? Theme.Colors.pencil : Theme.Colors.ink)
                 .lineLimit(1)
                 .shrinksToMinimum(from: .footnote)
                 .padding(.horizontal, 10)

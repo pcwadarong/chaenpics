@@ -75,7 +75,8 @@ struct BorrowedPlaceRow: View {
             OptionRow(title: place.title) {
                 Text(place.clock.map { "\($0) 사진" } ?? "같은 날 사진")
                     .centeredMetaFont(.small)
-                    .foregroundStyle(Theme.Colors.pencil)
+                    // mint 바탕에서는 연필색이 4.5:1에 못 미쳐 ink로 쓴다.
+                    .foregroundStyle(isPicked ? Theme.Colors.ink : Theme.Colors.pencil)
             }
             .background(isPicked ? Theme.Colors.accent : Theme.Colors.surface)
         }

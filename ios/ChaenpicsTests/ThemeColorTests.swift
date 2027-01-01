@@ -50,6 +50,16 @@ struct AppThemeTests {
         let homes = HomeLocationStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
         let screen = try HostedScreen(SettingsScreen(notifier: .live, homes: homes))
 
+        // 이미 다크로 저장돼 있으면 "다크"를 눌러도 값이 그대로라 앱이 창을 바꾸지 않는다. 다크가 아닌 다른 값에서 시작한다.
+        // 값을 바꾸고 바로 누르면 앱이 두 번의 바뀜을 하나로 봐 넘기므로, 창에 다크를 걸어 두고 앱이 풀 때까지 기다린다.
+        let start = AppTheme.stored() == .light ? AppTheme.system : .light
+        screen.window.overrideUserInterfaceStyle = .dark
+        UserDefaults.standard.set(start.rawValue, forKey: AppTheme.key)
+        for _ in 0..<200 where screen.window.overrideUserInterfaceStyle != start.interfaceStyle {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(screen.window.overrideUserInterfaceStyle == start.interfaceStyle)
+
         try await screen.tap("다크")
         #expect(AppTheme.stored() == .dark)
         for _ in 0..<200 where screen.window.traitCollection.userInterfaceStyle != .dark {
