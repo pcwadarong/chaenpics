@@ -29,6 +29,8 @@
   --on-ink: light-dark(#ffffff, #161615);
   --pencil: light-dark(#555555, #a09f99);
   --line: light-dark(#dcdcd8, #3a3a37);
+  /* 빈 사진 칸(line) 위의 글자. 어두운 화면에서 pencil은 line 위에서 4.3:1이라 ink 값을 쓴다. */
+  --on-line: light-dark(#555555, #ecebe6);
   /* 선택 상태, 추천, 받은 편지함 배너, 주요 버튼 하나에만. 메인 색을 바꿀 때는 이 값만 바꾼다. */
   --accent: light-dark(#85ced1, #2d6b6e);
   /* 삭제에만. ink 바탕 위의 삭제 버튼은 --red-on-ink(red는 ink 위에서 약 3.4:1). */
@@ -37,8 +39,8 @@
   /* 화면 아래의 고르는 막대. 어두운 화면에서 ink로 뒤집으면 막대가 하얘져 눈부셔서 따로 둔다(DESIGN.md "막대는 뒤집지 않는다"). */
   --bar: light-dark(#1a1a1a, #2c2c2a);
   --on-bar: light-dark(#ffffff, #ecebe6);
-  /* 창(내보내기, 확인, 사진 보기)의 바탕. 어두운 화면에서는 뒤판에 묻히지 않게 한 층 위 바탕을 쓴다. */
-  --window: light-dark(#f5f5f3, #1f1f1d);
+  /* 창(내보내기, 확인, 사진 보기)의 바탕. 어두운 화면에서는 테두리 없이 뒤판과 갈리게 막대(bar)만큼 밝힌다. */
+  --window: light-dark(#f5f5f3, #2c2c2a);
 
   /*
    * 사진 위에 얹는 표시(즐겨찾기, 동영상 길이, 고른 칸)와 사진 보기 바탕은 테마와 상관없다. 창의 뒤판도 그렇다(app.css의 ::backdrop).
@@ -98,6 +100,7 @@
     --on-ink: #ffffff;
     --pencil: #555555;
     --line: #dcdcd8;
+    --on-line: #555555;
     --accent: #85ced1;
     --red: #c93a15;
     --bar: #1a1a1a;

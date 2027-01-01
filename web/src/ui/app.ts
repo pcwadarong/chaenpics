@@ -16,7 +16,7 @@ import { homeFolderCards } from "./folderCards.ts";
 import { createNav, type Layer } from "./history.ts";
 import { markPicked, photoGrid } from "./photoGrid.ts";
 import { emptySearch, type Place, readUrl, sameView, type View } from "./route.ts";
-import { pageTheme, THEME_CHOICES, type ThemeChoice } from "./theme.ts";
+import { bindThemeSelect, knowsLightDark, pageTheme, THEME_CHOICES } from "./theme.ts";
 import { openViewer, type Viewer } from "./viewer.ts";
 
 /**
@@ -694,15 +694,13 @@ function signOutButton(onSignOut: () => Promise<SignOutResult>) {
 }
 
 /**
- * 테마 고르기. 브라우저의 고르기 칸이라 키보드와 화면 읽기가 그대로 된다.
- * `follow`한 동안 다른 탭에서 바꾸면 따라 바뀌고, `signal`이 끝나면(다시 그리기) 더 받지 않는다.
+ * 테마 고르기. 브라우저의 고르기 칸이라 키보드와 화면 읽기가 그대로 된다. `follow`로 테마에 잇는다(`bindThemeSelect`).
+ * light-dark()를 모르는 브라우저는 색이 밝은 값뿐이라 골라도 달라지는 것이 없어 칸을 두지 않는다.
  */
 function themeField() {
-  const theme = pageTheme();
+  if (!knowsLightDark()) return { element: null, follow: () => {} };
   const select = h("select", { class: "theme-select" });
   for (const { value, label } of THEME_CHOICES) select.append(h("option", { text: label, attrs: { value } }));
-  select.value = theme.choice();
-  select.addEventListener("change", () => theme.set(select.value as ThemeChoice));
   return {
     element: h(
       "label",
@@ -711,12 +709,7 @@ function themeField() {
       select,
       h("span", { class: "theme-arrow", text: "▾", attrs: { "aria-hidden": "true" } }),
     ),
-    follow(signal: AbortSignal) {
-      const stop = theme.subscribe(() => {
-        select.value = theme.choice();
-      });
-      signal.addEventListener("abort", stop);
-    },
+    follow: (signal: AbortSignal) => bindThemeSelect(select, pageTheme(), signal),
   };
 }
 

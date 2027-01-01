@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { applyTheme, createTheme, readTheme, saveTheme, THEME_KEY, type ThemeChoice } from "./theme.ts";
+import { applyTheme, bindThemeSelect, createTheme, readTheme, saveTheme, THEME_KEY, type ThemeChoice } from "./theme.ts";
 
 /** 저장소 흉내. `broken`이면 읽고 쓸 때 던진다(쿠키를 막은 사파리, 용량 부족). */
 function fakeStorage(initial: Record<string, string> = {}, broken = false) {
@@ -203,6 +203,25 @@ describe("바뀜 따라가기", () => {
     expect(doc.state().theme).toBeNull();
     expect(calls()).toBe(2);
   });
+
+  it("사이드바 고르기 칸은 다른 탭에서 바꾼 값을 따라가고, 다시 그린 뒤의 지난 칸은 놓는다", () => {
+    const { theme, otherTab } = setup();
+    const select = Object.assign(new EventTarget(), { value: "" });
+    const lifetime = new AbortController();
+    bindThemeSelect(select, theme, lifetime.signal);
+    expect(select.value).toBe("system");
+    otherTab(THEME_KEY, "dark");
+    expect(select.value).toBe("dark");
+    otherTab(null);
+    expect(select.value).toBe("system");
+    // 이 칸에서 고르면 건다.
+    select.value = "light";
+    select.dispatchEvent(new Event("change"));
+    expect(theme.choice()).toBe("light");
+    lifetime.abort();
+    otherTab(THEME_KEY, "dark");
+    expect(select.value).toBe("light");
+  });
 });
 
 /** tokens.css의 `--이름: light-dark(밝은, 어두운)`을 읽는다. 시험이 보는 값과 화면이 쓰는 값이 같은 파일에서 나온다. */
@@ -247,6 +266,8 @@ describe("색 토큰", () => {
       "on-ink": "#ffffff",
       pencil: "#555555",
       line: "#dcdcd8",
+      // 빈 사진 칸 글자는 전에 pencil이었다.
+      "on-line": "#555555",
       accent: "#85ced1",
       red: "#c93a15",
       // 선택 바는 전에 ink 바탕에 흰 글자, 창은 전에 paper 바탕이었다.
@@ -268,12 +289,14 @@ describe("색 토큰", () => {
       "on-ink": "#161615",
       pencil: "#a09f99",
       line: "#3a3a37",
+      // 어두운 화면에서 pencil은 line 위에서 4.3:1이라 ink 값이다.
+      "on-line": "#ecebe6",
       accent: "#2d6b6e",
       red: "#e25c3c",
       bar: "#2c2c2a",
       "on-bar": "#ecebe6",
-      // 창은 어두운 화면에서 surface다.
-      window: "#1f1f1d",
+      // 창은 어두운 화면에서 bar만큼 밝혀 테두리 없이 뒤판과 갈린다.
+      window: "#2c2c2a",
     });
   });
 
@@ -297,7 +320,9 @@ describe("색 토큰", () => {
         ["삭제 버튼 글자", c("on-ink"), c("red")],
         ["고른 칩과 주요 버튼 글자", c("ink"), c("accent")],
         ["선택 바 글자", c("on-bar"), c("bar")],
-        ["빈 사진 칸 글자", scheme === "light" ? c("pencil") : c("ink"), c("line")],
+        ["빈 사진 칸 글자", c("on-line"), c("line")],
+        ["창 안 칸의 글자", c("ink"), c("surface")],
+        ["창 안 보조 버튼 글자(옅은 바탕)", c("ink"), over(c("ink"), 0.07, c("window"))],
       ];
       const marks: [string, string, string][] = [
         ["선택 바 위 삭제 버튼", c("red"), c("bar")],

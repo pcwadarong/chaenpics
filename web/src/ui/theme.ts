@@ -134,6 +134,21 @@ export function createTheme({ doc, storage, media, events, lightDark }: ThemeDep
   };
 }
 
+type SelectLike = { value: string } & Pick<EventTarget, "addEventListener">;
+
+/**
+ * 고르기 칸을 테마에 잇는다. 고르면 걸고, 다른 탭에서 바꾸거나 저장소를 비우면 칸의 값도 따라 바뀐다.
+ * `signal`이 끝나면(화면을 다시 그리면) 더 받지 않는다.
+ */
+export function bindThemeSelect(select: SelectLike, theme: Theme, signal: AbortSignal) {
+  select.value = theme.choice();
+  select.addEventListener("change", () => theme.set(select.value as ThemeChoice), { signal });
+  const stop = theme.subscribe(() => {
+    select.value = theme.choice();
+  });
+  signal.addEventListener("abort", stop);
+}
+
 let current: Theme | null = null;
 
 /** 브라우저의 테마. 처음 부를 때 만든다. */

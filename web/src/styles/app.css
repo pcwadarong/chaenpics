@@ -702,8 +702,7 @@ p.meta {
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  /* 어두운 화면의 빈 칸(line) 위에서 pencil은 4.3:1이라 ink로 읽힌다(theme.test.ts). 밝은 화면은 pencil 그대로다. */
-  color: light-dark(var(--pencil), var(--ink));
+  color: var(--on-line);
 }
 
 /* 검색. 맨 위에 입력칸과 취소, 알아들은 말은 mint 칩, 누르면 꺼진다. */
