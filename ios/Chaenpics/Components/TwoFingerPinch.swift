@@ -107,8 +107,11 @@ struct PinchSequence {
         return isSecond
     }
 
-    mutating func moved(_ id: Int, to point: CGPoint, time: TimeInterval, decide: Decide) {
-        touches.moved(id, to: point)
+    /// 한 이벤트에서 움직인 손가락을 모두 옮긴 뒤 한 번만 재고 묻는다. 하나씩 재면 두 손가락이 같은 쪽으로 흐르며 벌어질 때
+    /// 먼저 옮긴 손가락만 반영된 거리로 벌리기와 오므리기를 거꾸로 가르고, 같은 시각에 두 번 재어 속도도 틀린다.
+    /// 다른 이벤트에서 한 손가락만 움직였으면 실제로 그만큼 벌어지거나 좁아진 것이라 그대로 잰다.
+    mutating func moved(_ points: [(id: Int, point: CGPoint)], time: TimeInterval, decide: Decide) {
+        for (id, point) in points { touches.moved(id, to: point) }
         update(pairChanged: false, time: time, decide: decide)
     }
 
@@ -195,10 +198,11 @@ final class TwoFingerPinch: UIGestureRecognizer {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        for touch in touches {
-            guard let id = ids[ObjectIdentifier(touch)] else { continue }
-            sequence.moved(id, to: touch.location(in: nil), time: touch.timestamp, decide: decide)
+        let moved = touches.compactMap { touch in
+            ids[ObjectIdentifier(touch)].map { (id: $0, point: touch.location(in: nil), time: touch.timestamp) }
         }
+        guard let time = moved.map(\.time).max() else { return }
+        sequence.moved(moved.map { ($0.id, $0.point) }, time: time, decide: decide)
         follow()
     }
 

@@ -23,8 +23,13 @@ struct TwoFingerPinchTests {
         mutating func move(_ id: Int, _ x: CGFloat, _ y: CGFloat, at time: TimeInterval) {
             var asked = 0
             let decision = decision
-            sequence.moved(id, to: CGPoint(x: x, y: y), time: time, decide: { _, _ in asked += 1; return decision })
+            sequence.moved([(id, CGPoint(x: x, y: y))], time: time, decide: { _, _ in asked += 1; return decision })
             self.asked += asked
+        }
+
+        /// 한 이벤트에서 함께 움직인 손가락. 적은 순서대로 넣는다.
+        mutating func move(_ points: [(id: Int, x: CGFloat, y: CGFloat)], at time: TimeInterval, decide: PinchSequence.Decide) {
+            sequence.moved(points.map { ($0.id, CGPoint(x: $0.x, y: $0.y)) }, time: time, decide: decide)
         }
 
         mutating func up(_ id: Int, at time: TimeInterval) {
@@ -88,6 +93,60 @@ struct TwoFingerPinchTests {
         resting.up(0, at: 0.2)
         resting.up(1, at: 0.2)
         #expect(resting.sequence.phase == .failed)
+    }
+
+    /// 사진 화면처럼 오므리면 닫기에 넘기고 벌리면 시작한다.
+    private static func yieldsWhenClosing(_ scale: CGFloat, _: CGFloat) -> PinchSequence.Decision { scale < 1 ? .fail : .begin }
+
+    @Test("같은 이벤트의 두 손가락이 한쪽으로 흐르며 벌어지거나 좁아질 때, 어느 손가락을 먼저 넣어도 둘을 모두 옮긴 거리로 갈라야 한다", arguments: [
+        // 사이 60pt에서 66pt로 벌어진다. 왼쪽만 먼저 옮기면 54pt로 좁아져 보인다.
+        (left: 176.0, right: 242.0, phase: PinchSequence.Phase.began),
+        // 사이 60pt에서 54pt로 좁아진다. 오른쪽만 먼저 옮기면 66pt로 벌어져 보인다.
+        (left: 182.0, right: 236.0, phase: PinchSequence.Phase.failed),
+    ])
+    func sameEventFingers(left: CGFloat, right: CGFloat, phase: PinchSequence.Phase) {
+        let moves: [(id: Int, x: CGFloat, y: CGFloat)] = [(0, left, 400), (1, right, 400)]
+        for order in [moves, Array(moves.reversed())] {
+            var fingers = Fingers()
+            fingers.down(0, 170, 400, at: 0)
+            fingers.down(1, 230, 400, at: 0)
+            var asked = 0
+            fingers.move(order, at: 0.1) { scale, velocity in
+                asked += 1
+                return Self.yieldsWhenClosing(scale, velocity)
+            }
+            #expect(asked == 1, "한 이벤트에 여러 번 물었다")
+            #expect(fingers.sequence.phase == phase, "손가락 \(order[0].id)을 먼저 넣었을 때")
+        }
+    }
+
+    @Test("다른 이벤트에서 한 손가락만 움직여 좁아졌으면, 실제로 좁아진 것이라 닫기에 넘겨야 한다")
+    func oneFingerClosing() {
+        var fingers = Fingers()
+        fingers.down(0, 170, 400, at: 0)
+        fingers.down(1, 230, 400, at: 0)
+        fingers.move([(0, 176, 400)], at: 0.1, decide: Self.yieldsWhenClosing)
+        #expect(fingers.sequence.phase == .failed)
+    }
+
+    @Test("기다리는 동안 두 손가락이 함께 벌어질 때, 다시 물을 때의 속도는 +여야 한다")
+    func velocityWhileWaiting() {
+        var fingers = Fingers()
+        fingers.down(0, 170, 400, at: 0)
+        fingers.down(1, 230, 400, at: 0)
+        var asked: [(scale: CGFloat, velocity: CGFloat)] = []
+        let wait: PinchSequence.Decide = { scale, velocity in
+            asked.append((scale, velocity))
+            return .wait
+        }
+        // 사이 60pt에서 80pt, 90pt로 벌어진다.
+        fingers.move([(0, 160, 400), (1, 240, 400)], at: 0.1, decide: wait)
+        fingers.move([(1, 245, 400), (0, 155, 400)], at: 0.2, decide: wait)
+        #expect(asked.count == 2)
+        #expect(asked[0].velocity == 0, "처음 물을 때는 잰 속도가 없다")
+        #expect(abs(asked[1].scale - 1.5) < 0.001)
+        // 0.1초에 배율이 80/60에서 90/60으로 늘었다.
+        #expect(abs(asked[1].velocity - 10.0 / 6) < 0.001)
     }
 
     @Test("셋째 손가락은 무시하고, 벌리던 손가락 하나를 떼면 남은 두 손가락에서 배율을 다시 재야 한다. 한 손가락만 남아도 멈추지 않는다")
